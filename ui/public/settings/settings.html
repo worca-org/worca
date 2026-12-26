@@ -1,18 +1,5 @@
-        <!-- ===== VIEW: SETTINGS (tabbed) =====
-             Guardrails used to be a top-level view; it is a pane here now (the
-             Add-ons pages below went the other way). A pane deliberately carries NEITHER class="view" nor
-             the routing attribute: showView()'s views.forEach() would force
-             .hidden back on it at every navigation. The tab rides in the hash
-             param (#settings/<tab>, #settings/guardrails/<id>) — parseHash splits
-             on the FIRST '/' only, so the view stays 'settings'.
-             NOTE: the routed-view census (test/ui-boot.test.mjs) counts DOM
-             elements, not the literal routing attribute name in this source. -->
         <section class="view hidden" data-view="settings">
           <div class="tabs settings-tabs" id="settings-tabs" role="group" aria-label="Settings section">
-            <!-- On a wide screen the strip stands as a left column (info-tooltips.css); showSettingsTab lists the
-                 open tab's cards under General and Runs. Runs and Chat wear the left menu's own icons.
-                 Ordered by meaning: you, runs and what shapes them, chat and agents, Labs last. A mode hides
-                 its tabs wherever they stand. Plugins, Sets, Models and Providers left for the Add-ons pages. -->
             <button type="button" class="tab on" data-tab="general" data-min-level="simple" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h8M18 18h2"/><circle cx="15" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="15" cy="18" r="2.2"/></svg>General</button>
             <button type="button" class="tab" data-tab="runs" data-min-level="simple" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Runs</button>
             <button type="button" class="tab" data-tab="presets" data-min-level="advanced" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>Presets</button>
@@ -21,7 +8,6 @@
             <button type="button" class="tab" data-tab="ask" data-min-level="advanced" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5H4.5A2.5 2.5 0 0 0 2 7.5v8A2.5 2.5 0 0 0 4.5 18H6v2.2c0 .9 1.1 1.3 1.7.6L10.5 18h6A2.5 2.5 0 0 0 19 15.5v-3"/><path d="M18 2.2Q18.8 5.2 21.8 6Q18.8 6.8 18 9.8Q17.2 6.8 14.2 6Q17.2 5.2 18 2.2z"/></svg>Chat</button>
             <button type="button" class="tab" data-tab="guardrails" data-min-level="advanced" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.4 8-8 9-4.6-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4.5"/></svg>Guardrails</button>
             <button type="button" class="tab" data-tab="memory" data-min-level="advanced" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18H6zM9.5 3v18M13 8h2M13 12h2"/></svg>Memory</button>
-            <!-- Labs (docs/feature-flags.md) shows at every level: flags are not levels. -->
             <button type="button" class="tab" data-tab="experimental" data-min-level="simple" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6.5L4.8 18a2 2 0 0 0 1.7 3h11a2 2 0 0 0 1.7-3L14 9.5V3M7.5 15h9"/></svg>Labs</button>
           </div>
           <p id="settingsLoadMsg" class="form-msg err settings-load-msg" role="alert" hidden></p>
@@ -34,15 +20,12 @@
               <span class="howto-slot" data-howto-slot="settings"></span>
             </div>
 
-            <!-- Setup assistant: Run setup reopens the seven-step dialog with the saved values
-                 (ui/public/setup-assistant/guide.mjs). No info-tip and no static .hint (the row explains itself). -->
             <section class="card settings-card" id="setup-assistant-card" data-min-level="simple">
               <div class="label-row"><h2>Setup assistant</h2></div>
               <div class="gs-settings-row">
                 <p class="gs-settings-text">Configure your Worca installation.</p>
                 <button type="button" id="setupRunAgain" class="btn btn-sm">Run setup</button>
               </div>
-              <!-- What the saved setup comes to (setup-assistant/summary.mjs): runs start on, network, the three jobs. -->
               <div class="gs-setup-sum" id="setupSummary" hidden></div>
             </section>
 
@@ -87,7 +70,6 @@
               </div>
             </section>
 
-            <!-- Interface mode (docs/ui-levels.md): the same setting as the account menu's Interface mode row. -->
             <section class="card settings-card" id="mode-settings-card" data-min-level="simple">
               <div class="card-head">
                 <div class="label-row">
@@ -108,7 +90,6 @@
               </div>
             </section>
 
-            <!-- Alerts (ui/public/alerts.mjs): per browser, kept in this browser's localStorage. -->
             <section class="card settings-card" id="alerts-card" data-min-level="simple">
               <div class="card-head">
                 <div class="label-row">
@@ -134,9 +115,6 @@
               <button type="button" id="alertsTest" class="btn btn-sm alerts-test" disabled>Send test notification</button>
             </section>
 
-            <!-- Network proxy (docs/network-proxy.md, networkProxy.enabled): the corporate proxy Worca's local
-                 proxy logs in to, and the saved login (domain, user, NT hash). The body is built by
-                 settings-network-proxy.mjs; timeouts and the local port fold under "More". -->
             <section class="card settings-card" id="network-proxy-settings-card" data-min-level="simple">
               <div class="card-head">
                 <div class="label-row">
@@ -148,8 +126,6 @@
               </div>
               <div id="networkProxyBody"></div>
             </section>
-            <!-- Wait for the network (network-wait.mjs): a step that loses the network waits for its
-                 endpoint and retries by itself, up to the longest wait from the first failure. -->
             <section class="card settings-card" id="network-wait-settings-card" data-min-level="advanced">
               <div class="card-head">
                 <div class="label-row">
@@ -185,7 +161,6 @@
               </div>
             </section>
 
-            <!-- Credential broker (docs/credential-broker.md): shown only when worca runs with one. -->
             <section class="card settings-card" id="credentials-card" data-min-level="simple" hidden>
               <div class="card-head">
                 <div class="label-row">
@@ -199,9 +174,6 @@
               <div id="credentialsHost"></div>
             </section>
 
-            <!-- Getting started: the checklist's Hide is undone here. Only the checklist —
-                 the welcome dialog stays seen. No info-tip (the row explains itself);
-                 the .hint is painted by app.js like every other settings status line. -->
             <section class="card settings-card" id="getting-started-card" data-min-level="simple">
               <div class="label-row">
                 <h2>Getting started</h2>
@@ -213,7 +185,6 @@
               <small class="hint" id="gsSettingsMsg"></small>
             </section>
 
-            <!-- Browser extension (docs/browser-extension.md): install info painted by paintExtensionInstall, pairings by paintExtensionPairings. -->
             <section class="card settings-card" id="extension-settings-card" data-min-level="simple">
               <div class="card-head"><div class="label-row"><h2>Browser extension</h2> <button class="info-tip" type="button" aria-label="About the browser extension">i<span class="tip-content hidden">The Worca extension for Chrome, Edge and Firefox chats with this Worca from a browser sidebar and brings the page you are reading into context. It ships with Worca: install it from the folder below or from the release zips. Each paired extension has its own token, and you can revoke it here. It works with a local Worca only.</span></button></div></div>
               <div id="extensionInstallHost"></div>
@@ -259,11 +230,6 @@
               <small class="hint" id="settingsMsg"></small>
             </section>
 
-            <!-- Spawn-debug diagnostics: the stored side of WORCA_DEBUG_SPAWN.
-                 claude-runner.mjs reads the setting per spawn (UI server AND CLI);
-                 a non-empty env var overrides it. This card only flips the gate —
-                 the runner decides what is printable (routing keys readable,
-                 credentials as "<set, N chars>"). -->
             <section class="card settings-card" id="debug-spawn-settings-card" data-min-level="expert">
               <div class="card-head">
                 <div class="label-row">
@@ -289,24 +255,16 @@
               </div>
             </section>
 
-            <!-- About: no info-tip and no .hint. Links are anchors (target=_blank rel=noopener noreferrer). Controls: the update-check
-                 switch and Check now, plus the manual update row (Update to / Choose version… / Copy / Dismiss, issue #841).
-                 ui-settings-about.test.mjs pins this list. -->
             <section class="card settings-card" id="about-card" data-min-level="simple">
               <div class="label-row">
                 <h2>About</h2>
               </div>
               <div class="about-row">
                 <span class="about-key">Version</span>
-                <!-- href is painted from app.releaseUrl (the worca-app-v<version> tag);
-                     without one the anchor is plain text, so the placeholder never links. -->
                 <a class="about-val about-version" id="aboutVersion"
                    target="_blank" rel="noopener noreferrer">&mdash;</a>
-                <!-- GET /api/app/version (#841): "Latest" | "Update available: X.Y.Z" | "Source build" (a git checkout);
-                     hidden when unknown or ahead. -->
                 <span class="about-update" id="aboutUpdateState" hidden></span>
               </div>
-              <!-- Manual update (#841): painted by update-view.mjs from GET /api/app/update. -->
               <div class="about-row" id="aboutUpdateRow" hidden>
                 <span class="about-key">Update</span>
                 <div class="about-val about-update-body">
@@ -333,7 +291,6 @@
                   </div>
                 </div>
               </div>
-              <!-- Only while outdated: the new release's changelog page and the GitHub compare view. -->
               <div class="about-row" id="aboutUpdateLinks" hidden>
                 <span class="about-key"></span>
                 <a class="about-val about-link" id="aboutWhatsNew" hidden
@@ -360,9 +317,6 @@
               </div>
               <div class="about-row">
                 <span class="about-key">Feedback</span>
-                <!-- hrefs are repainted from app.bugsUrl (package.json bugs.url); the
-                     static fallback keeps the links usable before /api/settings lands.
-                     Anchors only, and neither the label nor the href carries a version string. -->
                 <a class="about-val about-link" id="aboutBugLink"
                    href="https://github.com/worca-org/worca/issues/new?labels=bug"
                    target="_blank" rel="noopener noreferrer">Report a bug</a>
@@ -375,8 +329,6 @@
               </div>
             </section>
 
-            <!-- Security (docs/security-overview.md): the posture GET /api/security/posture reports, painted by
-                 security-status-view.mjs. Read-only. -->
             <section class="card settings-card" id="security-card" data-min-level="advanced">
               <div class="card-head"><div class="label-row"><h2>Security</h2>
                 <button type="button" class="info-tip" aria-label="About the security status">i<span class="tip-content hidden">
@@ -385,8 +337,6 @@
               <div id="securityStatusBody"><p class="hint">Checking…</p></div>
             </section>
 
-            <!-- Secret vault (docs/secrets.md): state, key store, counts by kind, last check and the actions, painted by
-                 settings/secret-vault-card.mjs. -->
             <section class="card settings-card" id="secret-vault-card" data-min-level="simple">
               <div class="card-head"><div class="label-row"><h2>Secret vault</h2>
                 <button type="button" class="info-tip" aria-label="About the secret vault">i<span class="tip-content hidden">
@@ -395,12 +345,8 @@
               <div id="secretVaultBody"><p class="hint">Checking…</p></div>
             </section>
           </section>
-          <!-- /pane general -->
 
-          <!-- ===== TAB: TAGS — run tag rules (Settings › Tags): tag rows and "Require mandatory tags".
-               Every level. ===== -->
           <section class="settings-pane hidden" data-tab="tags">
-            <!-- No intro line here: the row holds only How it works, on the same spot as in every other section. -->
             <div class="topbar"><div></div><span class="howto-slot" data-howto-slot="settings"></span></div>
             <section class="card settings-card" id="tag-dims-settings-card" data-min-level="simple">
               <div class="card-head"><div class="label-row"><h2>Keys</h2></div></div>
@@ -419,38 +365,33 @@
               <div class="add-project-actions" style="margin-top:14px">
                 <button type="button" class="btn btn-primary btn-sm" id="tagDimsSave">Save</button>
               </div>
-            </section><!-- closes #tag-dims-settings-card -->
+            </section>
             <section class="card settings-card" id="labels-settings-card" data-min-level="simple" data-flag="runLabels">
               <div class="card-head"><div class="label-row"><h2>Free tags</h2></div></div>
               <p class="hint">Free tags organise runs. Rename, merge or delete one here and every run follows.</p>
               <p class="hint lbl-set-error" id="labelsSettingsError" role="alert" hidden></p>
               <div id="labelsSettingsList"></div>
             </section>
-          </section><!-- /pane tags -->
+          </section>
 
           <section class="settings-pane hidden" data-tab="presets">
-            <!-- No intro line here: the row holds only How it works, on the same spot as in every other section. -->
             <div class="topbar"><div></div><span class="howto-slot" data-howto-slot="settings"></span></div>
             <section class="card settings-card" id="presets-settings-card" data-min-level="advanced">
               <div class="card-head"><div class="label-row"><h2>Presets</h2></div></div>
               <p class="hint">Named New run setups. Pick one in New run, type a prompt and start: its choices apply to that run only.</p>
               <div id="presets-list"></div>
             </section>
-          </section><!-- /pane presets -->
+          </section>
 
-          <!-- Git event automations (#711, docs/git-automations.md): per project and workspace, Auto-handle + rules + what they did. -->
           <section class="settings-pane hidden" data-tab="automations">
-            <!-- No intro line here: the row holds only How it works, on the same spot as in every other section. -->
             <div class="topbar"><div></div><span class="howto-slot" data-howto-slot="settings"></span></div>
             <section class="card settings-card" id="automations-settings-card" data-min-level="advanced">
               <div class="card-head"><div class="label-row"><h2>Automations</h2></div></div>
               <p class="hint">Start a workflow when an issue or PR is created. Each project and workspace sets its own in its Automations tab.</p>
               <div id="automations-body"></div>
             </section>
-          </section><!-- /pane automations -->
+          </section>
 
-          <!-- ===== TAB: RUNS — how pipeline runs are capped, scheduled and reported.
-               Simple, for Budget; the two Advanced cards keep their own level. ===== -->
           <section class="settings-pane hidden" data-tab="runs">
             <div class="topbar">
               <div>
@@ -470,7 +411,6 @@
                 </div>
               </div>
               <div id="budgetReadout"></div>
-              <!-- Team policy (design board 7): each policy home's caps, read-only context. -->
               <div id="teamCapsReadout"></div>
               <div class="drows">
               <div class="field drow">
@@ -526,7 +466,6 @@
               <small class="hint" id="budgetMsg"></small>
             </section>
 
-            <!-- Smart run naming (Labs): the smartRunNaming flag, the same value as its Settings › Labs row. -->
             <section class="card settings-card" id="smart-naming-settings-card" data-min-level="simple">
               <div class="card-head">
                 <div class="label-row"><h2>Smart run naming</h2></div>
@@ -582,8 +521,6 @@
               <p class="form-msg" id="smartNamingMsg" role="status"></p>
             </section>
 
-            <!-- Away mode (src/core/night/*): the user layer of the Away mode config, rendered by
-                 night-mode-form.mjs with its live summary, plus the status buttons (nightModeToggle). -->
             <section class="card settings-card" id="night-settings-card" data-min-level="advanced">
               <div class="card-head">
                 <div class="label-row">
@@ -649,9 +586,6 @@
               </div>
             </section>
 
-            <!-- Chat notifications (chat-connectivity-design.md §4.8): which run
-                 events ping which chat channels. Body rendered by
-                 chat-settings-view.mjs; app.js owns fetch/save/Test wiring. -->
             <section class="card settings-card" id="chat-settings-card" data-min-level="advanced">
               <div class="label-row">
                 <h2>Chat notifications</h2>
@@ -662,9 +596,6 @@
               </div>
             </section>
 
-            <!-- Scheduled runs: the defaults a NEW schedule inherits. Each schedule keeps
-                 its own copy, so a change here never rewrites an existing one. -->
-            <!-- Sync before run (#527): the instance defaults each project inherits. -->
             <section class="card settings-card" id="sync-settings-card" data-min-level="advanced" data-needs-git>
               <div class="card-head">
                 <div class="label-row">
@@ -732,8 +663,6 @@
               </div>
             </section>
 
-            <!-- Actions (issue #529): keep policy for finished-run checkouts, the port range for
-                 automatic port variables, editor/terminal overrides and the checkout cap. -->
             <section class="card settings-card" id="actions-settings-card" data-min-level="advanced" data-needs-git>
               <div class="card-head"><div class="label-row"><h2>Actions</h2>
                 <button type="button" class="info-tip" aria-label="About actions">i<span class="tip-content hidden">
@@ -777,8 +706,6 @@
                 <button type="button" class="btn btn-primary btn-sm" id="act-save">Save</button></div>
             </section>
 
-            <!-- Machine load (runLimits; run-slots.mjs, run-retention.mjs): how many runs work at once, the
-                 test-worker cap every agent gets, and when finished runs are archived. -->
             <section class="card settings-card" id="run-limits-settings-card" data-min-level="advanced">
               <div class="card-head">
                 <div class="label-row">
@@ -881,9 +808,6 @@
               </div>
             </section>
 
-            <!-- Execution environment (docs/local-sandbox.md, docs/e2b.md): the user default of run.execEnv and the selected
-                 backend's limits. Rows carry data-exec-backend: only the selected backend's show (exec-env-settings-card.mjs),
-                 and Save sends every backend's fields, so switching the select loses nothing. -->
             <section class="card settings-card" id="e2b-settings-card" data-min-level="expert">
               <div class="card-head"><div class="label-row"><h2>Execution environment</h2>
                 <span class="exec-env-status" id="e2b-status-chip" role="status" hidden></span></div></div>
@@ -917,9 +841,7 @@
                 <button type="button" class="btn btn-primary btn-sm" id="e2b-settings-save">Save</button></div>
             </section>
           </section>
-          <!-- /pane runs -->
 
-          <!-- ===== TAB: EXPERIMENTAL (docs/feature-flags.md, D8) — every level ===== -->
           <section class="settings-pane hidden" data-tab="experimental">
             <div class="topbar">
               <div>
@@ -933,9 +855,7 @@
               <div id="flags-host" class="flags-host"></div>
             </section>
           </section>
-          <!-- /pane experimental -->
 
-          <!-- ===== TAB: ASK WORCA — the assistant chat's limits, tools, web access and history ===== -->
           <section class="settings-pane hidden" data-tab="ask">
             <div class="topbar">
               <div>
@@ -944,17 +864,13 @@
               <span class="howto-slot" data-howto-slot="settings"></span>
             </div>
 
-            <!-- Ask Worca's engine (cascading-settings-design.md D17): user-only — the engine new chats start on and
-                 each engine's chat model. Rendered by engine-settings-view.mjs renderAskEngineSection. -->
             <section class="card settings-card" id="ask-engine-card" data-min-level="simple">
               <div class="card-head"><div class="label-row"><h2>Engine &amp; models</h2></div></div>
               <div id="ask-engine-root" class="drows"></div>
               <small class="hint">Cursor and Antigravity (AGY) are not offered in Chat: Cursor has no verified shell/file lockdown, and Antigravity cannot disable its built-in web search (<code>search_web</code>), <code>schedule</code>, or user MCP servers.</small>
-              <!-- One Save per card, bottom right; the line beside it counts the unsaved changes (or says Saved.). -->
               <div class="add-project-actions engine-save-row" style="margin-top:14px"><small class="hint" id="askEngineMsg"></small><button type="button" id="askEngineSave" class="btn btn-primary btn-sm">Save</button></div>
             </section>
 
-            <!-- The switch is the library's Switch (settings/ask-cards.mjs paintChatLinksSettings): it saves at once, so the card has no Save. -->
             <section class="card settings-card" id="chat-links-card" data-min-level="simple" data-flag="toolPanel" data-flag-chip>
               <div class="card-head"><div class="label-row"><h2>Links in answers</h2></div></div>
               <div class="drows">
@@ -965,11 +881,6 @@
               </div>
               </div>
             </section>
-            <!-- Ask Worca (ask-worca-design §6.9): per-turn guards for the
-                 assistant chat. Read fresh on every turn (D12); a stored null
-                 budget means "no cap". Posted ALONE — never with root/budget keys. -->
-            <!-- Simple on purpose: the Ask Worca tab (Advanced) already gates it, and a deep link at a lower mode
-                 must still show the card under the level banner (docs/ui-levels.md rule 3). -->
             <section class="card settings-card" id="ask-settings-card" data-min-level="simple">
               <div class="card-head">
                 <div class="label-row">
@@ -999,33 +910,18 @@
                 <div class="drow-control"><input id="askMaxBudgetUsd" data-setting="askMaxBudgetUsd" class="input" type="number" min="0.1" max="100" step="0.1" inputmode="decimal" placeholder="No cap" autocomplete="off" />
                 <label class="check-row" for="askNoCap"><input id="askNoCap" data-setting="askMaxBudgetUsd" type="checkbox" /> No cap</label></div>
               </div>
-              <!-- Scripts workbench W20: the chat's save_script / test_script switch. Body
-                   rendered by chat-settings-view.mjs; saved with this card's Save button. -->
               <div class="field drow drow-stack" id="ask-script-tools-host"></div>
-              <!-- Summarise commands (#911, flag commandSummaries): rendered by chat-settings-view.mjs; saved with this card's Save. -->
               <div class="field drow drow-stack" id="ask-summaries-host" data-flag="commandSummaries"></div>
-              <!-- Ask next-prompt suggestions (ghost text after each reply): rendered by chat-settings-view.mjs; saved with
-                   this card's Save button. -->
               <div class="field drow drow-stack" id="ask-suggestions-host"></div>
-              <!-- Start runs without asking (chat flow C1): rendered by chat-settings-view.mjs; saved with this card's
-                   Save button. No flag: it shows wherever the card does. -->
               <div class="field drow drow-stack" id="ask-run-start-host"></div>
-              <!-- Reply when a run asks or ends (plan 06 C16): rendered by chat-settings-view.mjs; saved with
-                   this card's Save button. -->
               <div class="field drow drow-stack" id="ask-run-replies-host"></div>
-              <!-- Ask web access (off by default): rendered by chat-settings-view.mjs; saved with this
-                   card's Save button, and only when one of its fields was touched. -->
               <div class="field drow drow-stack" id="ask-web-host"></div>
-              <!-- Sets (docs/mcp-servers.md, docs/skills.md): the General set's servers and skills in one line, painted by
-                   mcp-view.mjs; the Edit General set link opens the Connectors page under the level banner. -->
               <div class="field drow drow-stack" id="ask-mcp-host"></div>
               </div>
               <div class="add-project-actions" style="margin-top:14px">
                 <button type="button" id="askLimitsReset" class="btn btn-sm">Use defaults</button>
                 <button type="button" id="askLimitsSave" class="btn btn-primary btn-sm">Save</button>
               </div>
-              <!-- Chat history: the counts paint with the view; the button opens a
-                   danger confirm quoting FRESH counts, then DELETE /api/ask/threads. -->
               <div class="drows" style="margin-top:14px">
               <div class="field drow">
                 <div class="label-row drow-label">
@@ -1041,9 +937,7 @@
               </div>
             </section>
           </section>
-          <!-- /pane ask -->
 
-          <!-- ===== TAB: GUARDRAILS (was the top-level Guardrails view) ===== -->
           <section class="settings-pane hidden" data-tab="guardrails">
             <div class="topbar">
               <div>
@@ -1060,9 +954,7 @@
             <p id="guardrails-msg" class="form-msg" aria-live="polite"></p>
             <div class="run-list" id="guardrails-list"></div>
           </section>
-          <!-- /pane guardrails -->
 
-          <!-- ===== TAB: MEMORY (agent-memory-design.md §10) ===== -->
           <section class="settings-pane hidden" data-tab="memory">
             <div class="topbar">
               <div>
@@ -1070,14 +962,8 @@
               </div>
               <span class="howto-slot" data-howto-slot="settings"></span>
             </div>
-            <!-- A Memory defragment run uses its run engine's "Memory defragment" helper job (Models › Jobs › Helper jobs) when
-                 that harness has one, else that harness's own Quick jobs role (Models › Jobs › Roles): settings-page.mjs
-                 paintMemoryModelLink sets the address and the words. -->
             <p class="hint mem-model-link" data-min-level="expert">The model every Memory defragment run uses is a helper job: <a href="#models/jobs/helpers">Models › Jobs › Helper jobs</a>.</p>
             <p id="memory-msg" class="form-msg" aria-live="polite"></p>
             <div id="memory-host" class="mem-host"></div>
           </section>
-          <!-- /pane memory -->
         </section>
-        <!-- /view settings -->
-

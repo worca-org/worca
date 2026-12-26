@@ -26,7 +26,7 @@ test('groups: open and closed, current value at a closed head; radios', () => {
   const f = setup({ runTags: ['client:acme'] });
   const heads = f.qa('.tg-head');
   assert.deepEqual(heads.map((h) => h.dataset.key), ['team', 'client']);
-  assert.deepEqual(heads.map((h) => h.getAttribute('aria-expanded')), ['true', 'true']);   // team required+missing, client has value
+  assert.deepEqual(heads.map((h) => h.getAttribute('aria-expanded')), ['true', 'true']);
   assert.ok(f.q('.tg-head[data-key=team] .tag-dim-req'));
   assert.deepEqual(f.qa('.tg-val[data-key=team]').map((r) => r.getAttribute('role')), ['radio', 'radio']);
   assert.equal(f.q('.tg-val[data-key=client][data-value=acme]').getAttribute('aria-checked'), 'true');
@@ -160,7 +160,7 @@ test('a refused pick drops the change queued behind it and shows the server valu
   const sent = [];
   const f = setup({ setKey: (c) => { sent.push(c); return Promise.reject(new Error('no')); } });
   f.q('.tg-val[data-key=client][data-value=globex]').click();
-  f.q('.tg-val[data-key=client][data-value=globex]').click();   // optimistic: now a remove, queued behind the set
+  f.q('.tg-val[data-key=client][data-value=globex]').click();
   await tick(); await tick(); await tick();
   assert.deepEqual(sent, [{ set: 'client:globex' }]);
   assert.equal(f.q('.tg-val[data-key=client][data-value=acme]').getAttribute('aria-checked'), 'true');
@@ -180,7 +180,7 @@ test('filter keyboard: heads are in the arrow order; Right and Left open and clo
   assert.equal(head().getAttribute('aria-expanded'), 'true');
   assert.equal(doc.activeElement, head());
   assert.ok(f.el.querySelector('.tg-val[data-value=acme]'));
-  key(head(), 'ArrowDown');   // the head's own "any value" box, then the value's
+  key(head(), 'ArrowDown');
   key(doc.activeElement, 'ArrowDown');
   assert.equal(doc.activeElement, f.el.querySelector('.tg-val[data-value=acme] .lp-check'));
   key(head(), 'ArrowLeft');

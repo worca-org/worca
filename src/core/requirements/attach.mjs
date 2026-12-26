@@ -1,8 +1,3 @@
-// src/core/requirements/attach.mjs
-// Attaching features to a run or a chat (FEAT-21): resolve the seqs to content, search features for the picker and the
-// `#` popover, and compose the prompt text. A feature that is Ready now sends its current spec, read again at each resolve;
-// one that is not Ready now sends its latest started version (req_starts); a draft that is not Ready is never sent.
-// Attaching writes nothing. Imports leaf siblings only (never routes.mjs); no top-level side effects.
 import { realpath } from 'node:fs/promises';
 import { RequirementsError, SCOPE_TYPES, parseFeatureSeq, featureId } from './spec.mjs';
 import { getFeature, latestStart, listFeatures, listTurns, listAttachments } from './store.mjs';
@@ -15,7 +10,6 @@ import { liveRunId } from './start.mjs';
 export const MAX_ATTACHED = 10;
 export const NOT_READY_LABEL = 'Not Ready yet';
 
-/** Distinct seqs in the order given; a bad one is BAD_REQUEST, more than MAX_ATTACHED is REQUIREMENTS_LIMIT. */
 function parseSeqs(seqs) {
   if (!Array.isArray(seqs)) throw new RequirementsError('BAD_REQUEST', 'seqs must be a list');
   const out = [];
@@ -32,8 +26,6 @@ function parseSeqs(seqs) {
 
 const realOrNull = async (p) => { try { return await realpath(p); } catch { return null; } };
 
-/** Whether a feature belongs to `scope` ({ type, key, projectDir? }): same type and key; a project also matches by the folder
- *  its key registers when the scope names a projectDir. A workspace is never matched by folder. */
 async function inScope(feature, scope) {
   if (feature.scopeType !== scope.type) return false;
   if (scope.key && feature.scopeKey === scope.key) return true;
@@ -45,8 +37,6 @@ async function inScope(feature, scope) {
   } catch { return false; }
 }
 
-/** `# FEAT-7 v2: title` as the first line, then the started spec as renderSpecMarkdown renders it. The heading carries the
- *  title the start froze, so a later rename never relabels a version. */
 function startedMarkdown(feature, start) {
   const title = start.title || feature.title;
   const lines = renderSpecMarkdown({ ...feature, title, spec: start.spec }).split('\n');
@@ -54,7 +44,6 @@ function startedMarkdown(feature, start) {
   return lines.join('\n');
 }
 
-/** `# FEAT-7 (current spec): title` as the first line, then the feature's current spec as renderSpecMarkdown renders it. */
 function currentMarkdown(feature) {
   const lines = renderSpecMarkdown(feature).split('\n');
   lines[0] = `# ${feature.id} (current spec): ${feature.title}`;
@@ -71,8 +60,6 @@ const targetCache = () => {
   };
 };
 
-/** Whether the feature is Ready now, read as the feature view reads it (its turns, pending round, files and target). An
- *  override does not count: only `ok` is Ready. */
 async function readyNow(feature, targetOf) {
   const turns = listTurns(feature.seq);
   const pending = feature.status === 'your_turn' ? pendingRound(turns) : null;
@@ -85,7 +72,6 @@ const blank = (seq, status, title = null) => ({
   current: null,
 });
 
-/** The fields of the text that would be attached: the current spec when Ready now, else the latest start, else none. */
 const sourceFields = (feature, start, current) => {
   if (current) return { version: null, ready: true, criteriaCount: feature.spec.criteria.length, current: true };
   if (start) return { version: start.version, ready: Boolean(start.ready), criteriaCount: start.spec.criteria.length, current: false };
@@ -114,8 +100,6 @@ async function resolveOne(seq, { scope, runSummary, withMarkdown, targetOf }) {
   };
 }
 
-/** Each seq's state and, when asked, its markdown: the current spec when the feature is Ready now, else the newest started
- *  version. Readiness is read again on every call. */
 export async function resolveAttachments(seqs, { scope = null, runSummary = null, withMarkdown = false } = {}) {
   const parsed = parseSeqs(seqs);
   const targetOf = targetCache();
@@ -126,8 +110,6 @@ export async function resolveAttachments(seqs, { scope = null, runSummary = null
 
 const rank = (r) => (!r.startable ? 2 : r.ready ? 0 : 1);
 
-/** One search row: `startable` means attachable (Ready now, or started); `ready` and `criteriaCount` are those of the text
- *  that would be attached. */
 async function searchRow(f, targetOf) {
   const start = latestStart(f.seq);
   const current = await readyNow(f, targetOf);
@@ -139,9 +121,6 @@ async function searchRow(f, targetOf) {
   };
 }
 
-/** Features of one scope for the picker and the `#` popover: archived and `exclude` left out; `q` is a case-insensitive title
- *  substring or an id (`FEAT-7`, `7`); Ready (now or at the latest start) first, then started, then not attachable; ties by
- *  seq, newest first. */
 export async function searchFeatures({ scopeType, scopeKey, q = '', exclude = [], limit = 50 } = {}) {
   if (!SCOPE_TYPES.includes(scopeType)) throw new RequirementsError('BAD_REQUEST', 'scopeType must be "project" or "workspace"');
   if (typeof scopeKey !== 'string' || !scopeKey.trim()) throw new RequirementsError('BAD_REQUEST', 'scopeKey is required');
@@ -157,7 +136,6 @@ export async function searchFeatures({ scopeType, scopeKey, q = '', exclude = []
   return { features: rows.slice(0, max) };
 }
 
-/** The user's text, then each attached feature's markdown under one heading. Pure. */
 export function composeAttachedPrompt(items, userText) {
   return `${userText || ''}\n\n## Attached requirements\n\n${items.map((i) => i.markdown).join('\n')}`;
 }
@@ -166,8 +144,6 @@ const UNAVAILABLE_WHY = { archived: 'archived', missing: 'deleted', not_ready: '
 const refuse = (status, body) => ({ refusal: { status, body } });
 const featureLabel = (f) => `${f.id}${f.title ? ` "${f.title}"` : ''}`;
 
-/** The 409 REQUIREMENTS_UNAVAILABLE refusal for the resolved `items` that are not `ok`, or null when every one is usable.
- *  One shape for a run start and a chat message. */
 export function unavailableRefusal(items) {
   const gone = items.filter((i) => i.status !== 'ok');
   if (!gone.length) return null;
@@ -176,10 +152,6 @@ export function unavailableRefusal(items) {
     error: `Remove ${featureLabel(features[0])} (${features[0].reason}) to continue.` });
 }
 
-/** A run start's attached requirements: `body.requirements` is `[{seq}]` and nothing else of it is read. Resolved now, from each
- *  feature's current spec when it is Ready, else its newest started version, against this run's own target. `{ attached: [], items: [] }` when the field is absent or
- *  empty (the start is unchanged); `{ refusal: { status, body } }` when it must not go on. `deps` carries the server's own
- *  `flagEnabled`, `resolveProjectDir`, `projectKey`, `runSummary` and the error-code `httpStatus` table. */
 export async function resolveRunAttachments(body, { noProject, hasWorkspace, source }, deps) {
   const none = { attached: [], items: [] };
   if (body.requirements === undefined || body.requirements === null) return none;

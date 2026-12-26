@@ -1,15 +1,3 @@
-// src/core/script-bench.mjs
-// The script test bench (workbench spec §4). ONE rule holds it together: the
-// bench never has its own idea of how a script runs. It builds a SYNTHETIC
-// execution context and calls the very `runScriptExecution` a pipeline run
-// calls, so "passes in the bench" and "works in a run" cannot drift.
-//
-// Everything a run would put in a pipeline dir lands under
-// <worcaHome()>/bench/<benchId>/ instead (W11): `pipeline/` for outputs, the
-// verdict and the envelope, `in/` for the hand-filled inputs, `cwd/` for the
-// scratch folder. Results OUTLIVE the run so the output tabs can read them;
-// one live folder per script key, and anything older than 24 h is swept at
-// server start. No DB row, no History entry, no ledger, no cost (W15).
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -34,8 +22,6 @@ import { casePortSet, evaluateExpect, MAX_CASE_INPUT_BYTES } from '../shared/gra
 import { firedOutputs } from '../shared/graph/ports.mjs';
 import { hasBlocking } from '../shared/graph/verdict.mjs';
 
-/** W14: the bench's OWN cap — bench runs are not run executions and must never
- *  starve, or be starved by, the scheduler's pools. */
 export const BENCH_MAX_PARALLEL = 2;
 export const BENCH_INLINE_BYTES = 262144;
 export const BENCH_SWEEP_MS = 24 * 60 * 60 * 1000;
@@ -44,23 +30,14 @@ const TAIL_LINES = 20;
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const benchError = (message, code) => Object.assign(new Error(message), { code });
 
-// Live bench bookkeeping for THIS process (W14 + W11). A bench is not durable:
-// a restart forgets them, and the 24 h sweep reclaims whatever they left.
 const activeIds = new Set();
 const activeByKey = new Map();
 const dirByKey = new Map();
 
-/** `<worcaHome()>/bench` — colon-free names (the Windows filename rule). */
 export function benchRoot(home = worcaHome()) {
   return join(home, 'bench');
 }
 
-/**
- * Remove bench folders older than `maxAgeMs`. Called once at server start.
- * Never throws: a missing root is an empty sweep, and a folder a just-killed
- * child still holds on Windows is simply left for the next boot.
- * @returns {Promise<string[]>} the folder names removed
- */
 export async function sweepBenchDirs(root, { maxAgeMs = BENCH_SWEEP_MS, now = Date.now() } = {}) {
   const removed = [];
   let entries;
@@ -74,18 +51,11 @@ export async function sweepBenchDirs(root, { maxAgeMs = BENCH_SWEEP_MS, now = Da
     try {
       await rm(dir, { recursive: true, force: true, maxRetries: 3 });
       removed.push(e.name);
-    } catch { /* still held (Windows): the next boot gets it */ }
+    } catch {}
   }
   return removed;
 }
 
-/**
- * Write the hand-filled inputs and return the bindings a run would have built.
- * A port that is not listed — and a void port whose box is unchecked — is
- * UNBOUND and absent from the envelope, exactly as in a run (W2).
- * @param {string} inDir @param {{inputs: Array}} ports @param {object} inputs
- * @returns {Promise<Record<string, {seq:number, type:string, path?:string}>>}
- */
 export async function writeBenchInputs(inDir, ports, inputs) {
   const given = isObject(inputs) ? inputs : {};
   const declared = new Map((ports?.inputs || [])
@@ -120,26 +90,15 @@ export async function writeBenchInputs(inDir, ports, inputs) {
   return bindings;
 }
 
-/**
- * The synthetic execution context (spec §4.1). Pure apart from the dirs it is
- * given: ONE cycle, ordinal 1, the run's own allocator against the bench's
- * `pipeline/`, and `bench: true` so the envelope and the shell env carry W12.
- */
 export function buildBenchCtx({ id, meta, resolved, ports, bindings, dirs, cwd, checkpointRef = null, signal = null, onEvent = () => {}, tryGuard = null }) {
   const node = { id: 'bench', kind: 'script', key: meta.key };
   const runCtx = { pipelineDir: dirs.pipeline, projectDir: cwd, baseName: 'bench' };
-  // W1: outputs, verdict and envelope live in the BENCH's folder, never in a
-  // project's plans/reviews store — so every port is allocated as store:'run'.
   const benchPorts = {
     inputs: ports.inputs || [],
     outputs: (ports.outputs || []).filter(Boolean).map((p) => ({ ...p, store: 'run' })),
     verdict: ports.verdict || null,
   };
   const executionId = 'x:bench:1';
-  // §4.1 step 2: the run-time facts come from the ONE builder resolveGraph and the
-  // resume path use (scriptNodeCtx), fed a synthetic node and the entry's two
-  // registry stamps — so a fresh run, a resumed run and a bench cannot drift.
-  // Only `mock` is overridden below (W13).
   const sn = scriptNodeCtx(
     { id: node.id, key: meta.key, config: { params: resolved.params, timeoutMs: resolved.timeoutMs } },
     { ...meta, scriptPath: resolved.file, commandResolved: resolved.command },
@@ -161,7 +120,7 @@ export function buildBenchCtx({ id, meta, resolved, ports, bindings, dirs, cwd, 
     outputs: allocateOutputs({ node, ports: benchPorts, executionId, ordinal: 1, runCtx }),
     verdict: allocateVerdict({ node, ports: benchPorts, ordinal: 1, runCtx }),
     bindings,
-    trigger: { wireIds: [], freshPorts: Object.keys(bindings) },   // every bound input is fresh
+    trigger: { wireIds: [], freshPorts: Object.keys(bindings) },
     script: {
       meta,
       runtime: sn.runtime,
@@ -169,18 +128,16 @@ export function buildBenchCtx({ id, meta, resolved, ports, bindings, dirs, cwd, 
       command: sn.command,
       params: sn.params,
       timeoutMs: sn.timeoutMs,
-      mock: null,                                                  // W13
+      mock: null,
     },
-    claudeOpts: { mock: false },                                   // W13: always run the program
-    bench: true,                                                   // W12
-    // Workflow tests 3a (final review I1, D56): a try's Library check runs under the try's outward guard. Absent otherwise.
+    claudeOpts: { mock: false },
+    bench: true,
     ...(tryGuard ? { tryGuard } : {}),
     signal,
     onEvent,
   };
 }
 
-/** The HEAD of a project checkout, or null when it is not a git repo. */
 function headRef(dir) {
   if (!gitAvailable() || blockedGitFile(dir)) return null;
   try {
@@ -188,18 +145,6 @@ function headRef(dir) {
   } catch { return null; }
 }
 
-/**
- * The bench's working directory (spec §4.1 step 5, W1) and the checkpoint a run
- * would have recorded for it. `scratch` is the bench folder's own empty cwd/
- * (created here); `project` is a REGISTERED project's checkout; `dir` is an
- * arbitrary folder and belongs to the CLI alone (`worca script test --cwd <dir>`,
- * spec §6) — the server never passes allowDirCwd, so a browser can never point a
- * bench run at a folder of its choosing.
- * @param {{kind?: string, projectKey?: string, dir?: string}|null|undefined} cwd
- * @param {{dirs: {cwd: string}, projects?: Function, allowDirCwd?: boolean}} opts
- * @returns {Promise<{cwd: string, checkpointRef: string|null}>}
- * @throws {Error} code BAD_REQUEST
- */
 export async function resolveBenchCwd(cwd, { dirs, projects = listProjects, allowDirCwd = false } = {}) {
   const kind = isObject(cwd) && cwd.kind !== undefined && cwd.kind !== null ? String(cwd.kind) : 'scratch';
   if (kind === 'project') {
@@ -224,7 +169,6 @@ export async function resolveBenchCwd(cwd, { dirs, projects = listProjects, allo
   return { cwd: dirs.cwd, checkpointRef: null };
 }
 
-/** V22's sentences with the bench's node id, so a bad param fails exactly as a run would. */
 function paramErrors(meta, values) {
   const declared = Array.isArray(meta.params) ? meta.params : [];
   const byId = new Map(declared.map((d) => [d.id, d]));
@@ -245,14 +189,11 @@ function paramErrors(meta, values) {
   return errors;
 }
 
-/** One case's folder set. A single run uses the bench folder itself (spec §4.1);
- *  Run all gives each case `case-<id>/` so its outputs survive the next case. */
 function dirsFor(benchDir, caseId) {
   const base = caseId ? join(benchDir, `case-${caseId}`) : benchDir;
   return { base, pipeline: join(base, 'pipeline'), in: join(base, 'in'), cwd: join(base, 'cwd') };
 }
 
-/** Read every declared output back, capped inline (the rest via the output route). */
 async function readOutputs(ports, allocated) {
   const out = {};
   for (const port of ports.outputs || []) {
@@ -263,25 +204,15 @@ async function readOutputs(ports, allocated) {
     let bytes = 0;
     let truncated = false;
     if (path) {
-      // Only the inline head is read. readFile() would pull the WHOLE file into
-      // memory to keep 256 KiB of it — a script that writes a 600 MB log spiked
-      // the host by half a gigabyte, and past 2 GiB readFile throws
-      // ERR_FS_FILE_TOO_LARGE, which reported the output as empty (bytes: 0).
       try {
         const fh = await openRegularFile(path);
         try {
           bytes = (await fh.stat()).size;
           truncated = bytes > BENCH_INLINE_BYTES;
           const head = await readAtMost(fh, Math.min(bytes, BENCH_INLINE_BYTES));
-          // Stream mode holds back a code point the byte cap cut in half instead of
-          // decoding it as U+FFFD — the head must never show a character the file
-          // does not contain. ONLY when the bytes were cut, though (C35): on a
-          // COMPLETE output that same hold silently drops the last character of a
-          // file that is not valid UTF-8, and `ignoreBOM` keeps the output's own
-          // bytes, which the streamed route serves too.
           text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(head, { stream: truncated });
         } finally { await fh.close(); }
-      } catch { /* the port did not fire, or nothing wrote it */ }
+      } catch {}
     }
     out[port.id] = { type: port.type, path, bytes, text, truncated };
   }
@@ -304,31 +235,23 @@ class Bench extends EventEmitter {
 
   getState() { return { benchId: this.id, key: this.key, status: this.status }; }
 
-  /** Abort the child (the runner's tree kill) and skip the remaining cases. */
   stop() {
     if (this.status === 'done' || this.status === 'error' || this.status === 'stopped') return;
     this.status = 'stopped';
-    try { this.abort.abort(); } catch { /* already aborted */ }
+    try { this.abort.abort(); } catch {}
   }
 
   _emit(type, payload) { this.emit(type, { benchId: this.id, ...payload }); }
 
-  /** NEVER throws: exactly one terminal scriptbench-done or scriptbench-error. */
   async run() {
     if (this.status === 'stopped') {
-      // stop() landed before run() (a CLI Ctrl-C, a chat-tool timeout holding the
-      // bench through deps.onBench): still exactly one terminal event, or
-      // runBenchOnce would never settle.
       this._emit('scriptbench-error', { message: 'bench stopped before it started', code: 'STOPPED' });
       return;
     }
-    if (this.status !== 'created') return;                 // a second run() is a no-op
+    if (this.status !== 'created') return;
     let held = false;
     try {
       if (!SCRIPT_KEY_RE.test(this.key)) throw benchError(`script not found: ${this.key}`, 'NOT_FOUND');
-      // Per-key BEFORE global: re-running the script you are looking at is the
-      // common refusal, and "already running" names the fix; the global cap is
-      // the one the OTHER tab hits.
       if (activeByKey.has(this.key)) throw benchError(`script "${this.key}" is already running in the bench`, 'BUSY');
       if (activeIds.size >= BENCH_MAX_PARALLEL) {
         throw benchError(`at most ${BENCH_MAX_PARALLEL} bench runs at once; wait for one to finish`, 'BUSY');
@@ -337,7 +260,7 @@ class Bench extends EventEmitter {
       activeByKey.set(this.key, this.id);
       held = true;
       this.status = 'running';
-      const plan = await this._plan();          // resolve first: a refusal leaves no folder behind
+      const plan = await this._plan();
       await this._makeDir();
       const result = this.request.all === true ? await this._runAll(plan) : await this._runOne(plan, plan.kase, null);
       if (this.status !== 'stopped') this.status = 'done';
@@ -350,7 +273,6 @@ class Bench extends EventEmitter {
     }
   }
 
-  /** W11: one live folder per script key — the previous one is reclaimed here. */
   async _makeDir() {
     const dir = join(benchRoot(this.deps.home || worcaHome()), this.id);
     const prev = dirByKey.get(this.key);
@@ -360,30 +282,20 @@ class Bench extends EventEmitter {
     this.benchDir = dir;
   }
 
-  /** Resolve the script (registry entry or draft) and the case, once per bench. */
   async _plan() {
     const registry = isObject(this.deps.registry)
       ? this.deps.registry
       : loadScriptRegistry({ agentKeys: this.deps.agentKeys ?? Object.keys(loadAgentRegistry()) });
-    // A registry is a plain object: `constructor`/`toString`/`valueOf`/`hasOwnProperty`
-    // pass SCRIPT_KEY_RE and would answer with a Function the bench then benches.
     const entry = Object.hasOwn(registry, this.key) ? registry[this.key] : null;
     const draftReq = isObject(this.request.draft) ? this.request.draft : null;
     let meta = entry;
     if (draftReq) {
-      // W10: a draft is the editor's unsaved meta + source. Only the user layer
-      // is writable, so a draft of a built-in or a plugin script is refused.
       const origin = String(entry?.origin || 'user');
       if (entry && origin !== 'user') {
         const why = origin.startsWith('plugin:') ? `it belongs to plugin "${origin.slice('plugin:'.length)}"` : 'it is a built-in script';
         throw benchError(`cannot bench a draft of "${this.key}": ${why}; duplicate it first`, 'BAD_REQUEST');
       }
-      // A key the store would refuse on Save must not bench green either: the
-      // reserved route segments in any case AND the Windows device stems (C29),
-      // read from the store's own gate so the two lists cannot drift apart.
       assertKeyAllowed(this.key);
-      // C23: one file holds `Lint` and `lint` on macOS and Windows, so the store
-      // refuses a key that differs from an existing one only in case (assertKeyFree).
       const twin = entry ? null : Object.keys(registry).find((k) => k.toLowerCase() === this.key.toLowerCase());
       if (twin) {
         throw benchError(`a script "${twin}" already exists; script keys differ only in case, and one file holds both `
@@ -392,17 +304,12 @@ class Bench extends EventEmitter {
       if (!entry && (this.deps.agentKeys ?? Object.keys(loadAgentRegistry())).includes(this.key)) {
         throw benchError(`"${this.key}" is an agent key; scripts and agents share one namespace, so pick another key`, 'BAD_REQUEST');
       }
-      // applyFileRules: a win32 program needs its POSIX twin. Without this the draft
-      // wrote an EMPTY `.sh` on POSIX, ran it, ignored the sidecar's `command` and
-      // reported `clean` — a green bench for a script the Save refuses.
       if (typeof draftReq.sourceWin32 === 'string' && draftReq.sourceWin32.trim()
         && !(typeof draftReq.source === 'string' && draftReq.source.trim())) {
         throw benchError('sourceWin32 needs a shell file; add the default source too', 'BAD_REQUEST');
       }
-      // The draft comes off the Overview form, which sends `null` for a cleared key.
       const raw = stripNullKeys({ ...(isObject(draftReq.meta) ? draftReq.meta : {}), key: this.key });
       for (const f of ['origin', 'scriptPath', 'scriptsDir', 'commandResolved', 'frontmatter']) delete raw[f];
-      // The store owns `file` on every write path; a draft is no exception.
       const hasSource = typeof draftReq.source === 'string' && draftReq.source.trim() !== '';
       raw.file = hasSource ? sourceFileFor(this.key, raw.runtime) : null;
       const issues = validateScriptMetaV2(raw).errors;
@@ -425,12 +332,10 @@ class Bench extends EventEmitter {
     return { meta, entry, draft: !!draftReq, draftReq, kase };
   }
 
-  /** Everything one execution needs: params, ports, inputs, cwd, the draft file. */
   async _prepare(plan, kase, caseId) {
     const { meta } = plan;
     const dirs = dirsFor(this.benchDir, caseId);
     await mkdir(dirs.pipeline, { recursive: true });
-    // §4.2: a case supplies everything; the loose request fields are ignored.
     const src = kase || this.request;
     const params = effectiveScriptParams(meta, { params: isObject(src.params) ? src.params : {} });
     const errors = paramErrors(meta, params);
@@ -443,8 +348,6 @@ class Bench extends EventEmitter {
     const timeoutMs = Number.isInteger(src.timeoutMs) && src.timeoutMs >= MIN_TIMEOUT_MS
       ? Math.min(src.timeoutMs, MAX_TIMEOUT_MS)
       : (Number.isInteger(meta.timeoutMs) ? meta.timeoutMs : DEFAULT_TIMEOUT_MS);
-    // The LAST write. _runOne's finally removes the file once a spec exists; a
-    // throw between here and the return would leak it, hence the catch below (W10).
     const draftPath = await this._writeDraft(plan, meta);
     try {
       return this._spec(plan, kase, caseId, { meta, ports, bindings, dirs, cwd, checkpointRef, params, timeoutMs, draftPath });
@@ -454,12 +357,8 @@ class Bench extends EventEmitter {
     }
   }
 
-  /** The synthetic ctx for one prepared execution (split out so _prepare can guard the draft file). */
   _spec(plan, kase, caseId, { meta, ports, bindings, dirs, cwd, checkpointRef, params, timeoutMs, draftPath }) {
     const file = draftPath ?? (plan.draft ? null : plan.entry.scriptPath ?? null);
-    // The registry stamps the host-platform command; a draft's own map is
-    // resolved here with the SAME reader (a per-platform command is the
-    // sidecar's business, so the bench must not ship the raw map to the runner).
     const command = plan.draft
       ? resolvePlatformValue(meta.command, this.platform)
       : (plan.entry.commandResolved ?? null);
@@ -467,7 +366,7 @@ class Bench extends EventEmitter {
       id: this.id, meta, resolved: { file, command, params, timeoutMs }, ports, bindings, dirs, cwd, checkpointRef,
       signal: this.abort.signal,
       onEvent: (e) => { if (e && e.type === 'text') this._line(caseId, e.text); },
-      ...(this.deps.tryGuard ? { tryGuard: this.deps.tryGuard } : {}),   // a try's check only (runScriptCheck); never from the server
+      ...(this.deps.tryGuard ? { tryGuard: this.deps.tryGuard } : {}),
     });
     return { meta, ports, ctx, dirs, draftPath, draft: plan.draft, expect: kase ? kase.expect : null };
   }
@@ -477,7 +376,7 @@ class Bench extends EventEmitter {
     if (!plan.draft) return null;
     const source = typeof plan.draftReq.source === 'string' ? plan.draftReq.source : '';
     const win = typeof plan.draftReq.sourceWin32 === 'string' ? plan.draftReq.sourceWin32 : '';
-    if (!source.trim() && !win.trim()) return null;              // an inline shell command has no file
+    if (!source.trim() && !win.trim()) return null;
     const useWin = this.platform === 'win32' && meta.runtime === 'shell' && win.trim() !== '';
     const basename = sourceFileFor(this.key, meta.runtime, { win32: useWin });
     if (!basename) return null;
@@ -489,8 +388,6 @@ class Bench extends EventEmitter {
     return path;
   }
 
-  /** W1: a scratch folder, or a REGISTERED project's real checkout — plus the
-   *  CLI-only `dir` arm, behind deps.allowDirCwd (resolveBenchCwd). */
   _cwd(cwd, dirs) {
     return resolveBenchCwd(cwd, {
       dirs,
@@ -526,9 +423,6 @@ class Bench extends EventEmitter {
         error: null,
       });
     } catch (e) {
-      // An EXECUTION failure is a RESULT — the bench exists to show it. Only the
-      // runner's own two non-failure throws are re-read: an abort is a stop, and
-      // the timeout sentence (P1a §6.3) is the timeout.
       const message = e?.message || String(e);
       const stopped = this.abort.signal.aborted || e?.name === 'AbortError';
       const status = stopped ? 'stopped' : /^script ".*" timed out after /.test(message) ? 'timeout' : 'error';
@@ -561,9 +455,6 @@ class Bench extends EventEmitter {
     return result;
   }
 
-  /** The result of a case whose preparation threw (Run all only): an `error`
-   *  result with the refusal as its message, checked against the expectation
-   *  like any other so an `expect.verdict: 'error'` case can still pass. */
   _unpreparedResult(plan, kase, e) {
     const result = {
       status: 'error', exitCode: null, runtime: plan.meta.runtime, durationMs: 0, summary: '', warnings: [],
@@ -575,7 +466,6 @@ class Bench extends EventEmitter {
     return result;
   }
 
-  /** §4.3: every saved case, sequentially, under one benchId; stop skips the rest. */
   async _runAll(plan) {
     const cases = this.cases || [];
     if (!cases.length) throw benchError(`script "${this.key}" has no saved cases`, 'BAD_REQUEST');
@@ -589,9 +479,6 @@ class Bench extends EventEmitter {
       try {
         result = await this._runOne(plan, kase, kase.id);
       } catch (e) {
-        // A case that cannot even be PREPARED (a param the sidecar no longer
-        // declares, a project that was unregistered) is that case's failure,
-        // never the batch's: the other cases still run.
         result = this._unpreparedResult(plan, kase, e);
       }
       out.push({ caseId: kase.id, result });
@@ -603,19 +490,8 @@ class Bench extends EventEmitter {
   }
 }
 
-/**
- * One bench run. The server wires it onto the WS bus the way wireAgentGen wires
- * an AgentGen; `run()` never throws and emits exactly one terminal event.
- * @param {object} request { key, caseId?, all?, draft?, params?, ports?, inputs?, cwd?, timeoutMs? }
- * @param {object} [deps] { home?, runner?, registry?, agentKeys?, projects?, platform?, onLine?, onBench?,
- *   allowDirCwd? } — allowDirCwd admits `cwd: { kind: 'dir', dir }`; the CLI sets it, the server never does.
- */
 export function createBench(request, deps = {}) { return new Bench(request, deps); }
 
-/** The same engine without a socket: the CLI (P3) and the chat tool (P4) use this.
- *  `deps.onLine({ benchId, caseId, stream, text })` receives every streamed line
- *  (the CLI prints them to stderr, the chat tool keeps the tail); `deps.onBench(bench)`
- *  hands the caller the live bench so it can `stop()` it (Ctrl-C, a tool timeout). */
 export function runBenchOnce(request, deps = {}) {
   const bench = createBench(request, deps);
   if (typeof deps.onLine === 'function') bench.on('scriptbench-line', deps.onLine);

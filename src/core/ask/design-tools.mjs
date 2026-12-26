@@ -1,18 +1,9 @@
-// src/core/ask/design-tools.mjs
-// The chat's design tools (docs/design.md). A chat with a design gets four: read it, start its build, change it, ask about it.
-// Any other chat of a Worca with Design on gets one, start_design, which hands the brief to the server.
-// No imports: the kit comes in through deps.design (design-deps.mjs), start_design through the tab bridge (deps.tabs).
-// start, change and questions never act here: their answer asks the turn's own process to.
-
-/** start_design's kinds: src/core/design/ids.mjs DESIGN_KINDS (no imports here; test/ask-start-design.test.mjs keeps them equal). */
 const START_DESIGN_KINDS = Object.freeze(['web', 'presentation', 'pitch', 'video', 'document']);
-/** The "new or change" decision start_design and change_design carry (design-payload.mjs validateDesignDecision). */
 const DESIGN_DECISION = (description) => ({ type: 'object', description,
   properties: { verdict: { type: 'string', enum: ['new', 'change'] }, reason: { type: 'string', description: 'in a few words, why this is a new design or a change' } },
   required: ['verdict', 'reason'] });
 const FROM_DESIGN_ID = 'a design of this chat whose files the new design builds on (optional)';
 
-/** The tools of a chat with a design: there with deps.design. */
 export function designToolFamily({ deps, SCHEMA, AskToolError, redactDeep }) {
   const defs = [
     { name: 'get_design',
@@ -71,7 +62,6 @@ export function designToolFamily({ deps, SCHEMA, AskToolError, redactDeep }) {
   ];
 
   const handlers = {
-    // The Design chat (P5): what the model reads is redacted, as get_canvas; the three requests come back as they are.
     async get_design(input) { return redactDeep(await deps.design.get(input)); },
     async start_design_build(input) {
       const r = await deps.design.start(input);
@@ -97,10 +87,7 @@ export function designToolFamily({ deps, SCHEMA, AskToolError, redactDeep }) {
   };
 }
 
-/** start_design: there when the server lists it on the tab bridge. */
 export function startDesignToolFamily({ deps, SCHEMA, str, AskToolError, tabCall, tabsOff }) {
-  /** What the call leaves out, or ''. The server checks it all again (its length, the kind, the project); this only names a
-   *  missing part early, in a chat without the tool too. */
   const missing = (input) => (!str(input.brief) ? 'start_design: brief is required'
     : START_DESIGN_KINDS.includes(str(input.kind)) ? '' : `start_design: kind is one of ${START_DESIGN_KINDS.join(', ')}`);
 
@@ -120,7 +107,6 @@ export function startDesignToolFamily({ deps, SCHEMA, str, AskToolError, tabCall
       if (wrong) throw new AskToolError(wrong);
       const brief = str(input.brief);
       const kind = str(input.kind);
-      // The decision only as a plain object of strings, and fromDesignId only when given: the server checks both.
       const d = input.decision;
       const decision = d !== null && typeof d === 'object' && !Array.isArray(d)
         ? { ...(typeof d.verdict === 'string' ? { verdict: d.verdict } : {}), ...(typeof d.reason === 'string' ? { reason: d.reason } : {}) } : null;

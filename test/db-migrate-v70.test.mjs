@@ -1,6 +1,3 @@
-// test/db-migrate-v70.test.mjs — v70: ask_attachments.source_run_id / source_project_key / source_rel, where a show_files
-// copy found under a run or project came from (Show in folder's fallback, docs/show-files.md). INCREMENTAL_COLUMNS
-// entries added by the hoisted repairSchemaGaps (a comment rung only).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

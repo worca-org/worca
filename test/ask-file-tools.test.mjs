@@ -1,5 +1,3 @@
-// test/ask-file-tools.test.mjs — Codex chats' worca file tools (cascading-settings-design.md D13, §8 test 15):
-// allowed under wt/**, att/** and the memory mount; every ASK_DENY_RULES path refused; symlinks resolved.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync, readFileSync } from 'node:fs';
@@ -29,7 +27,7 @@ put(join(wt, 'src', 'b.txt'), 'two words\n');
 put(join(wt, '.env'), 'TOKEN=abc\n');
 put(join(wt, 'cfg', 'secrets.json'), '{"k":"v"}\n');
 put(join(wt, '.worca-cc', 'store', 'x.log'), 'run log\n');
-put(join(wt, '.ssh', 'id_test'), 'PRIVATE\n');           // denied through ~/.ssh/** with home = wt (below)
+put(join(wt, '.ssh', 'id_test'), 'PRIVATE\n');
 put(join(wt, 'bin.dat'), Buffer.from([0x50, 0x00, 0x51]));
 put(join(att, 'att_00000001.txt'), 'attached text\n');
 put(join(mem, 'style.md'), 'Use tabs.\n');
@@ -121,7 +119,6 @@ test('grep: a catastrophically backtracking pattern is stopped at the time limit
 });
 
 test('grep: each search worker loads only the reader and its small imports, not the Worca home\'s database or settings', () => {
-  // Those modules (projects.mjs → db.mjs, store.mjs, settings.mjs) once made up about a third of a worker's start.
   const seen = new Set();
   const visit = (file) => {
     if (seen.has(file)) return;
@@ -254,7 +251,7 @@ test('read_file and grep redact before they cut: a long line, a private key acro
     const real = createAskFileReader({ roots: askFileRoots({ home, threadId: T }), home: wt });
     const long = real.readFile({ path: file, offset: 2, limit: 1 });
     assert.doesNotMatch(long.text, /ghp_A/);
-    const inKey = real.readFile({ path: file, offset: 4, limit: 1 });            // the page starts inside the key
+    const inKey = real.readFile({ path: file, offset: 4, limit: 1 });
     assert.equal(inKey.text, '     4\t<redacted>');
     assert.equal(real.readFile({ path: file, offset: 7 }).text, '     7\tafter the key', 'line numbers stay the file\'s own');
     assert.equal(real.readFile({ path: file }).totalLines, 7);

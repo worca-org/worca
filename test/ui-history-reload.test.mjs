@@ -1,6 +1,3 @@
-// test/ui-history-reload.test.mjs — the Runs page reloads History on pipelines-changed at once, then at most once per
-// short window: a burst of changes (a run's end writes several rows) costs two reads, not one per frame.
-// The window runs on the mocked clock, so it ends when a test says so, however slow the machine is.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useAppTimers } from './helpers/app-timers.mjs';
@@ -12,7 +9,6 @@ const row = (id) => ({ id, projectKey: KEY, projectName: 'proj', projectDir: '/t
   startedAt: '2026-09-29T09:18:00Z', mtime: 1 });
 const answer = (body) => ({ ok: true, status: 200, json: async () => body });
 
-// `rows` answers GET /api/history as it stood when asked; `hold` (an array) parks those answers until released.
 const box = { rows: [row('aaaa0001')], archived: [], hold: null };
 const app = useSharedApp({ before, beforeEach, after }, {
   hooks: { historyReloadDelayMs: WINDOW_MS },
@@ -28,14 +24,13 @@ const app = useSharedApp({ before, beforeEach, after }, {
   },
 });
 
-let timers;   // the running test's mocked clock, set by openRuns
+let timers;
 const settle = (n) => timers.settle(n);
 async function go(hash, turns = 3) {
   app.go(hash);
   await settle(turns);
 }
 const reads = (url = '/api/history') => app.calls.filter((c) => c.url === url).length;
-// Straight on the socket: app.recv drops the window first, as a later change would.
 const changed = () => app.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'pipelines-changed' }) });
 async function openRuns(t) {
   timers = useAppTimers(t);
@@ -44,7 +39,6 @@ async function openRuns(t) {
   await go('runs', 6);
   app.calls.length = 0;
 }
-/** The open window ends, not a millisecond early, and the read its end asked for has answered. */
 async function windowEnds() {
   const asked = app.calls.length;
   await timers.advance(WINDOW_MS - 1);
@@ -52,7 +46,6 @@ async function windowEnds() {
   await timers.advance(1);
   await settle(6);
 }
-/** A little later, after a window's end or a change: a read that only comes late has come and answered. */
 const shortlyAfter = async () => { await timers.advance(30); await settle(6); };
 const release = async () => { const held = box.hold || []; box.hold = null; for (const answerNow of held) answerNow(); await settle(6); };
 
@@ -115,7 +108,6 @@ test('off the Runs page the window\'s end reloads nothing', async (t) => {
   assert.equal(reads(), 1, 'nor shortly after it');
 });
 
-// #1659: the badge, Activity and the Chats column count a parked row on every page.
 test('off the Runs page a change reloads at once only while a parked row is in hand, and once more for what came meanwhile', async (t) => {
   await openRuns(t);
   await go('new');
@@ -130,7 +122,6 @@ test('off the Runs page a change reloads at once only while a parked row is in h
   await windowEnds();
   await shortlyAfter();
   assert.equal(reads(), 2);
-  /** The Runs page again with the rows in `box`, then off it. */
   async function openRuns2() {
     await go('runs', 6);
     await go('new');
@@ -139,13 +130,12 @@ test('off the Runs page a change reloads at once only while a parked row is in h
   }
 });
 
-// The page may be left inside the window: what an outdating change owed on the Runs page is still read.
 test('a change that can have outdated a parked row is read when the Runs page is left before its window ends', async (t) => {
   await openRuns(t);
   box.rows = [{ ...row('aaaa0001'), status: 'paused' }];
   changed(); await settle(6);
   assert.equal(reads(), 1, 'the first change reads at once: the row is parked now');
-  box.rows = [{ ...row('aaaa0001'), status: 'stopped' }];   // stopped by the CLI, inside the window
+  box.rows = [{ ...row('aaaa0001'), status: 'stopped' }];
   changed(); await settle(1);
   await go('new');
   assert.equal(reads(), 1, 'the window is still open');
@@ -156,17 +146,15 @@ test('a change that can have outdated a parked row is read when the Runs page is
   assert.equal(reads(), 2, 'and nothing after it: no row is parked any more');
 });
 
-// Before any row loads the Archived feed: the stale answer's check then asks for the feed, whose fresh answer would
-// let that stale History list call the run gone.
 test('an answer that lands while a reload is owed decides nothing: a remembered run stays until the owed reload lists it', async (t) => {
   await openRuns(t);
   const memory = JSON.stringify({ runId: '', pipelineId: 'bbbb0002', projectKey: KEY });
   app.window.localStorage.setItem('worca-cc.runs.last', memory);
   box.hold = [];
-  changed(); await settle(1);                // asked before the run's row existed
+  changed(); await settle(1);
   box.rows = [row('aaaa0001'), row('bbbb0002')];
-  changed(); await settle(1);                // the run's row: a reload is owed
-  await release();                           // the older answer, without the run
+  changed(); await settle(1);
+  await release();
   assert.equal(app.window.localStorage.getItem('worca-cc.runs.last'), memory, 'not called gone on a list already behind');
   await windowEnds();
   await shortlyAfter();
@@ -228,8 +216,8 @@ test('off the Runs page a change drops the loaded Archived feed, so coming back 
 test('a window that ends off the Runs page drops the loaded Archived feed too', async (t) => {
   await openRuns(t);
   await showArchived();
-  changed(); await settle(1);                // History and the feed reload at once
-  changed(); await settle(1);                // a reload is owed
+  changed(); await settle(1);
+  changed(); await settle(1);
   await go('new');
   await windowEnds();
   app.calls.length = 0;

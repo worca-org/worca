@@ -1,7 +1,3 @@
-// test/alerts.test.mjs — ui/public/alerts.mjs: browser notifications and the waiting badge
-// (Settings › General › Alerts). The pure parts (kind table, tag, title prefix, count), the
-// notification rules (D5–D8), the badge (title, favicon, app badge) and the Settings card,
-// all against a stubbed Notification, document, navigator and storage.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -35,7 +31,6 @@ function fakeNotification({ permission = 'granted', answer = 'granted' } = {}) {
   return N;
 }
 
-/** A document whose visibility and focus the test sets. */
 function fakeDoc({ visible = false, focused = false, html = '<!DOCTYPE html><html><head><title>Worca</title><link rel="icon" type="image/png" href="/assets/worca-favicon.png"></head><body></body></html>' } = {}) {
   const dom = new JSDOM(html, { url: 'http://localhost:4317/' });
   const doc = dom.window.document;
@@ -64,15 +59,12 @@ function setup({ notify = true, badge, permission = 'granted', answer, visible =
 }
 
 const RUN = { runId: 'r1', title: 'Fix the login bug' };
-/** The person looks away: the tab is hidden (visibilitychange), or the window loses focus (blur). */
 function leave(a, how = 'hide') {
   a.look.focused = false;
   if (how === 'hide') { a.look.visible = false; a.doc.dispatchEvent(new a.window.Event('visibilitychange')); }
   else a.win.dispatchEvent(new a.window.Event('blur'));
 }
 const Q = (id, kind = 'gate', extra = {}) => ({ type: 'question', runId: 'r1', id, kind, ...extra });
-
-// ── pure parts ────────────────────────────────────────────────────────────────
 
 test('kind table: each known kind has its title, an unknown kind falls back to the generic row, every title carries "Worca:"', () => {
   assert.equal(kindTitle('questions'), 'Worca: Questions waiting');
@@ -115,8 +107,6 @@ test('settings: off by default; badge follows notifications until set; a throwin
   assert.deepEqual(readAlertSettings(memStorage({ [ALERT_KEYS.badge]: '1' })), { notify: false, badge: true });
   assert.deepEqual(readAlertSettings(throwingStorage()), { notify: false, badge: false });
 });
-
-// ── notification rules ────────────────────────────────────────────────────────
 
 test('D5: no notification while the tab is visible and focused; one when it is hidden', () => {
   const a = setup({ visible: true, focused: true });
@@ -286,7 +276,6 @@ test('ask cards (chat flow C4): a card Worca is starting raises no notice, as a 
   assert.equal(a.N.shown.length, 0, 'Worca starts it: it waits on nobody');
   a.alerts.onAskFrame(frame('started', { runId: 'r1', starting: null, held: null }));
   assert.equal(a.N.shown.length, 0);
-  // The door refused: the card is held for the person (a cleared key is stored as null), and now it waits.
   a.alerts.onAskFrame({ type: 'ask-card', threadId: 't1', block: { kind: 'card', id: 'c2', state: 'proposed', starting: true, card: {} } });
   a.alerts.onAskFrame({ type: 'ask-message', threadId: 't1', message: { id: 'm1', blocks: [{ kind: 'card', id: 'c2', state: 'proposed', starting: null, held: { code: 'refused', why: 'No' }, card: {} }] } });
   assert.equal(a.N.shown.length, 1);
@@ -299,7 +288,6 @@ test('askCardsIn reads ask-card and ask-message frames and ignores the rest', ()
   assert.deepEqual(askCardsIn({ type: 'ask-message', threadId: 't1', message: { blocks: [{ kind: 'text' }, { kind: 'card', id: 'c2', state: 'proposed', card: {} }] } }).map((c) => c.block.id), ['c2']);
   assert.deepEqual(askCardsIn({ type: 'ask-message', threadId: 't1', message: { blocks: null } }), []);
   assert.deepEqual(askCardsIn(null), []);
-  // An old Shaper card left proposed is a closed line (plan 08, D14): no alert. Started, it still settles its tag.
   const old = (id, state, card) => ({ kind: 'card', id, state, card });
   assert.deepEqual(askCardsIn({ type: 'ask-message', threadId: 't1', message: { blocks: [old('c3', 'proposed', { shape: {} }),
     old('c4', 'proposed', { nudge: {} }), old('c5', 'proposed', { type: 'changes', featureId: 3 }),
@@ -356,8 +344,6 @@ test('test notification: shown only while notifications are on and granted, with
   assert.equal(c.alerts.showTest(), false);
 });
 
-// ── badge ─────────────────────────────────────────────────────────────────────
-
 test('badge: the title shows (2) with two waiting runs and goes back at 0; problems stay out of the title', () => {
   const calls = [];
   const a = setup({ badge: true, nav: { setAppBadge: (n) => { calls.push(n); } } });
@@ -374,7 +360,7 @@ test('unread schedule problems dot the favicon but never put a number in the tit
   const a = setup({ badge: true });
   a.alerts.updateBadge({ unreadProblems: 1 });
   assert.equal(a.doc.title, 'Worca');
-  await tick();   // applyBadge draws the dot in a microtask (ui/public/alerts.mjs), like the file's other favicon tests
+  await tick();
   assert.deepEqual(a.drawn, ['/assets/worca-favicon.png'], 'the favicon still gets its dot');
 });
 
@@ -387,7 +373,6 @@ test('badge: the favicon is swapped for the dotted one and restored at 0', async
   assert.equal(icon(), 'data:image/png;base64,DOT');
   a.alerts.updateBadge({ waitingRuns: 0 });
   assert.equal(icon(), '/assets/worca-favicon.png');
-  // a draw that resolves after the count went back to 0 does not swap
   const b = setup({ badge: true });
   b.alerts.updateBadge({ waitingRuns: 1 });
   b.alerts.updateBadge({ waitingRuns: 0 });
@@ -448,8 +433,6 @@ test('a throwing storage never breaks notifications or the badge', () => {
   });
 });
 
-// ── Settings card ─────────────────────────────────────────────────────────────
-
 const SHELL = readIndexHtml();
 function card(opts = {}) {
   const ctx = setup({ html: SHELL, ...opts });
@@ -507,7 +490,6 @@ test('card: unsupported (no Notification, or not a secure context) disables the 
   assert.equal(a.$('#alertsNotify').checked, false);
   assert.match(a.$('#alertsNotifyHint').textContent, /doesn't support/);
   assert.equal(a.$('#alertsNotifyHint').hidden, false);
-  // insecure: an http://<LAN IP> address
   const ctx = setup({ html: SHELL });
   const insecure = createAlerts({ Notification: ctx.N, doc: ctx.doc, nav: {}, storage: memStorage(), win: { isSecureContext: false, focus() {} } });
   mountAlertsCard({ doc: ctx.doc, alerts: insecure });
@@ -546,8 +528,6 @@ test('card: a throwing localStorage does not break the card', async () => {
   await assert.doesNotReject(() => a.flip('#alertsNotify'));
   await assert.doesNotReject(() => a.flip('#alertsBadge'));
 });
-
-// ── §5a.5: an alert says what the list says ───────────────────────────────────
 
 test('a run with a status line: title names the run, body is the line, click opens its href (§5a.5)', () => {
   const a = setup();

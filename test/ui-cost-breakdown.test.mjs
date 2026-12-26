@@ -1,7 +1,3 @@
-// test/ui-cost-breakdown.test.mjs — the run cost broken into agents, Away mode, Auto workflow and the
-// run title: the header cost's panel and the run card's Cost numeral (in the Overview tab), on the run page and
-// on the History run page. History boot + fixtures: helpers/history-detail-boot.mjs (its generic boot()
-// also drives the run page through the socket it captures).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,8 +11,6 @@ const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyF
 const boot = detailOn(app).page;
 const bootDetail = detailOn(app).detail;
 
-// Task 6's fixture: $3.3319 in all, $0.12 of it two Away mode reviews; one more review stopped (≥$0.0234)
-// and two agent turns a pause cut off (≥$0.31) — both lower bounds, apart from every total.
 const STEPS = () => ([
   { key: 'x:preflight:1', executionId: 'x:preflight:1', nodeId: 'preflight', status: 'done', costUsd: 0.0419,
     auxCosts: { auto: { usd: 0.0398, calls: 1 }, title: { usd: 0.0021, calls: 1 } } },
@@ -26,10 +20,9 @@ const STEPS = () => ([
   { key: 'n_impl:2', executionId: 'n_impl:2', nodeId: 'n_impl', status: 'start', costUsd: 0.71,
     stoppedTurns: { turns: 2, tokens: 21000, floorUsd: 0.31 } },
 ]);
-const OLD_STEPS = () => STEPS().map(({ auxCosts, stoppedTurns, ...s }) => s);   // a run from before the shares were kept
+const OLD_STEPS = () => STEPS().map(({ auxCosts, stoppedTurns, ...s }) => s);
 const TOTAL = 3.3319;
 
-/** [label, value, note] per panel row, in order. */
 const panelRows = (pop) => [...pop.querySelectorAll('.cost-bd-row')].map((r) => [
   r.querySelector('.cost-bd-l').textContent, r.querySelector('.cost-bd-v').textContent, r.querySelector('.cost-bd-n')?.textContent ?? '']);
 const EXPECTED_ROWS = [
@@ -41,13 +34,11 @@ const EXPECTED_ROWS = [
   ['Stopped reviews', '≥$0.02', '1 review · not in total'],
   ['Stopped agent turns', '≥$0.31', '2 turns · not in total'],
 ];
-/** [value, label] of the card's cost: the Progress card's Cost numeral (run page restyle run 06). */
 const glanceCost = (scope) => {
   const num = scope.querySelector('.rov-lead .rov-num[data-num="cost"]');
   return num ? [num.querySelector(':scope > dd.rov-num-v').dataset.text, num.querySelector(':scope > dt').textContent] : null;
 };
 
-// --- the run page: boot, hello, one run; frames through the socket the boot captured ---------------
 async function bootRun({ steps = STEPS(), total = TOTAL, hash = 'running/r1/details/overview' } = {}) {
   const ctx = await boot({ fetchHandler: (url) => (url.endsWith('/api/history') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ pipelines: [], ghAvailable: false }) }) : null) });
   const ws = ctx.wsBox.ws;
@@ -73,12 +64,10 @@ test('the panel body: Agents, one row per booked share, Total, then the stopped 
   assert.deepEqual([...el.children].map((c) => c.dataset.kind || c.tagName), ['agents', 'away', 'auto', 'title', 'HR', 'total', 'stopped', 'cut']);
   assert.deepEqual([...el.querySelectorAll('.cost-bd-floor')].map((r) => r.dataset.kind), ['stopped', 'cut']);
   assert.equal(costSummaryText(runCostBreakdown(STEPS(), TOTAL), fmt), 'incl. $0.12 Away mode');
-  // A run whose only review stopped: nothing booked to "include", and no "$0.00 · 0 reviews" share row.
   const onlyStopped = [{ key: 'a', costUsd: 1, auxCosts: { away: { usd: 0, calls: 0, floorUsd: 0.03, stopped: 1 } } }];
   assert.equal(costSummaryText(runCostBreakdown(onlyStopped, 1), fmt), '');
   assert.deepEqual(panelRows(panel(onlyStopped, 1)),
     [['Agents', '$1.00', ''], ['Total', '$1.00', ''], ['Stopped reviews', '≥$0.03', '1 review · not in total']]);
-  // No list price: "not priced"; a {free} model (floor 0): the count only, never "≥$0.00".
   assert.deepEqual(panelRows(panel([{ key: 'a', costUsd: 1, auxCosts: { away: { usd: 0, calls: 0, stopped: 2 } } }], 1)).at(-1),
     ['Stopped reviews', 'not priced', '2 reviews · not in total']);
   assert.deepEqual(panelRows(panel([{ key: 'a', costUsd: 0, auxCosts: { away: { usd: 0, calls: 0, floorUsd: 0, stopped: 1 } } }], 0)).at(-1),
@@ -105,29 +94,23 @@ test('run page: the header cost opens its breakdown; a repaint keeps it open; a 
   assert.equal(pop.hidden, false);
   assert.equal(rd.querySelector('.rd-meta .rd-cost').getAttribute('aria-expanded'), 'true');
   assert.deepEqual(panelRows(pop), EXPECTED_ROWS);
-  // Every frame repaints the header (its meta line only when what it says changed): the open panel
-  // (the same element) stays open.
   ctx.frame({ type: 'state', runId: 'r1', status: 'running', steps: STEPS(), totalCostUsd: TOTAL });
   await settle(window, 3);
   assert.equal(rd.querySelector('.rd-header > .cost-pop'), pop);
   assert.equal(pop.hidden, false, 'still open after a repaint');
   assert.equal(rd.querySelector('.rd-meta .rd-cost').getAttribute('aria-expanded'), 'true');
-  // Same numbers: the panel's rows are not rebuilt (no flicker under the pointer).
   const firstRow = pop.querySelector('.cost-bd-row');
   ctx.frame({ type: 'state', runId: 'r1', status: 'running', steps: STEPS(), totalCostUsd: TOTAL });
   await settle(window, 3);
   assert.equal(pop.querySelector('.cost-bd-row'), firstRow, 'unchanged numbers keep the same rows');
-  // New numbers repaint the open panel in place.
   const more = STEPS(); more[2].auxCosts.away = { usd: 0.09, calls: 2, floorUsd: 0.0234, stopped: 1 }; more[2].costUsd = 1.93;
   ctx.frame({ type: 'state', runId: 'r1', status: 'running', steps: more, totalCostUsd: 3.3519 });
   await settle(window, 3);
   assert.deepEqual(panelRows(pop)[1], ['Away mode', '$0.14', '3 reviews']);
-  // A click inside the panel keeps it; a click elsewhere closes it.
   click(window, pop.querySelector('.cost-bd-row .cost-bd-l'));
   assert.equal(pop.hidden, false);
   click(window, rd.querySelector('.rd-title'));
   assert.equal(pop.hidden, true);
-  // Escape closes an open panel and stays on the run (the capture-phase arm would otherwise leave for the list in the slide).
   doc.getElementById('runs-shell').dataset.layout = 'slide';
   rd.querySelector('.rd-meta .rd-cost').click();
   assert.equal(pop.hidden, false);
@@ -137,14 +120,13 @@ test('run page: the header cost opens its breakdown; a repaint keeps it open; a 
   assert.equal(pop.hidden, true, 'Escape closed the panel');
   assert.equal(window.location.hash, hash, 'and did not leave Details');
   assert.equal(doc.activeElement, rd.querySelector('.rd-meta .rd-cost'), 'focus back on the trigger');
-  // With the panel closed, Escape is the page's again: in the slide it goes back to the list.
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   await settle(window, 2);
   assert.equal(window.location.hash, '#runs');
 });
 
 test('run page: the panel\'s Total is the header\'s total, not a re-sum of the steps', async () => {
-  const ctx = await bootRun({ total: 3.5 });   // Σ steps is 3.3319: the run total is what the header says
+  const ctx = await bootRun({ total: 3.5 });
   const { rd } = ctx;
   const btn = rd.querySelector('.rd-meta .rd-cost');
   assert.equal(btn.textContent, '$3.50');
@@ -170,7 +152,6 @@ test('run page: agent turns a pause cut off open the breakdown even with no Away
   assert.deepEqual(glanceCost(rd.querySelector('.rd-glance')), ['$1.00', 'Cost']);
 });
 
-// --- the run page and the History run page ------------------------------------------------------
 const histDetail = (steps) => ({ ...DETAIL, state: { ...DETAIL.state, steps, totalCostUsd: TOTAL } });
 
 test('run page and History: the header cost opens the same breakdown; the card\'s Cost numeral carries the Away mode share', async () => {
@@ -196,7 +177,6 @@ test('run page and History: the header cost opens the same breakdown; the card\'
       btn.click();
       assert.equal(pop.hidden, false);
       assert.deepEqual(panelRows(pop), EXPECTED_ROWS);
-      // Escape closes the panel before History's capture-phase arm can leave the run.
       const hash = ctx.window.location.hash;
       doc.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await settle(ctx.window, 2);
@@ -244,8 +224,6 @@ test('awayTotalText: booked reviews, else the stopped reviews\' lower bound apar
   assert.equal(awayTotalText(runCostBreakdown(OLD_STEPS(), TOTAL), fmt), '');
 });
 
-// One level: no "Answered for you" on the History run page either (so no per-ask model or review cost, no summed
-// heading); the row that needs you keeps the counts (run 07, case 15), the Q&A tab lists each answer with its reason.
 test('History: the row that needs you counts the stored answers; no "Answered for you" section, no review cost', async () => {
   const decisions = [
     { questionId: 'c-1', kind: 'clarify', at: '2026-01-01T14:02:00', choice: 'Redis', strategy: 'analysis', model: null,

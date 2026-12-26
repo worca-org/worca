@@ -1,5 +1,3 @@
-// test/ask-surfaces.test.mjs — the chats with more to them than plain Ask (src/core/ask/surfaces.mjs): which chat is one,
-// what its row brings to the prompt, the tool server and the file tools, and what a turn does with its tools' answers.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -76,8 +74,6 @@ test('a design chat\'s own file reader sees the design\'s work folder, then its 
   assert.equal(await row('design').readRoots(bare.thread), null, 'a design deleted while its turn starts: no folders, and no error');
 });
 
-// ---- what a turn does with an answer ----
-/** A reply that keeps the blocks put on it, and what the row asked of the turn. */
 function fakeReply(more = {}) {
   const blocks = [];
   return { blocks, threadId: 'ask_00000001', composer: null, pinnedScope: null, ended: () => false,
@@ -90,7 +86,6 @@ test('the tools a row hears are the ones the stream reader hands over; an answer
   assert.equal(row('composer').resultTools, COMPOSER_CARD_TOOLS);
   assert.equal(row('design').resultTools, DESIGN_ACTION_TOOLS);
   assert.deepEqual([...COMPOSER_CARD_TOOLS].filter((n) => DESIGN_ACTION_TOOLS.has(n)), []);
-  // The stream reader names the composer's tools in full and a design's without the server's prefix.
   const card = fakeReply();
   await onSurfaceResult(card, answer('mcp__worca__build_workflow', GRAPH));
   assert.equal(card.blocks[0].card.type, 'workflow-build');
@@ -142,10 +137,8 @@ test('a design build: its card on the reply, its own row once the reply has ende
   assert.deepEqual(nobody.blocks, [], 'a turn nobody builds for');
 });
 
-// ---- the turn itself ----
 const push = (on, raw) => on({ type: raw.type, raw });
 const RESULT = { type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01, usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, duration_ms: 1, num_turns: 1, session_id: 's', permission_denials: [] };
-/** The cards of one finished reply whose assistant called the given tools and got the given answers. */
 async function cardsOf(thread, calls, options = {}, deps = {}) {
   const user = appendMessage(thread.id, { role: 'user', text: 'hi' });
   const asst = appendMessage(thread.id, { role: 'assistant', text: '', status: 'streaming' });

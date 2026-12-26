@@ -1,4 +1,3 @@
-// test/skills-resolve.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
@@ -23,15 +22,11 @@ test('resolveSkill: bundle, global, project, and miss in priority order', async 
   const projectDir = await tmp();
   const ctx = { repoRoot, homeDir, projectDir };
 
-  // miss
   assert.equal(resolveSkill('imagegen', ctx).source, null);
-  // project only
   await seedSkill(projectDir, '.claude/skills', 'imagegen');
   assert.equal(resolveSkill('imagegen', ctx).source, 'project');
-  // global shadows project
   await seedSkill(homeDir, '.claude/skills', 'imagegen');
   assert.equal(resolveSkill('imagegen', ctx).source, 'global');
-  // bundle shadows all
   await seedSkill(repoRoot, 'skills', 'imagegen');
   const hit = resolveSkill('imagegen', ctx);
   assert.equal(hit.source, 'bundle');
@@ -59,7 +54,7 @@ test('collectRequiredSkills (plan object): union with attribution, empty, ignore
     } },
     { name: 'collectRequiredSkills: ignores skills from agents not in the plan', run: () => {
       const registry = { artDirector: { requiresSkills: ['imagegen'] }, planner: {} };
-      const plan = { steps: [[{ key: 'planner' }]] }; // artDirector absent from plan
+      const plan = { steps: [[{ key: 'planner' }]] };
       assert.deepEqual(collectRequiredSkills(registry, plan), []);
     } },
     { name: 'collectRequiredSkills: a plan object still walks plan.steps (v1 path intact)', run: () => {
@@ -68,7 +63,6 @@ test('collectRequiredSkills (plan object): union with attribution, empty, ignore
       assert.deepEqual(collectRequiredSkills(registry, plan), [
         { skill: 'brainstorming', requiredBy: ['planner'] },
       ]);
-      // A plan is NOT iterable: it must not be treated as a key list.
       assert.equal(typeof plan[Symbol.iterator], 'undefined');
     } },
   ]);
@@ -106,12 +100,9 @@ test('collectRequiredSkills: accepts a Set of agent keys (harness entry point)',
     { skill: 'brainstorming', requiredBy: ['implementer', 'planner'] },
     { skill: 'tdd', requiredBy: ['implementer'] },
   ]);
-  // An array of keys is an iterable too.
   assert.deepEqual(collectRequiredSkills(registry, ['planner']), [
     { skill: 'brainstorming', requiredBy: ['planner'] },
   ]);
-  // Empty iterable -> empty union (NOT "walk everything").
   assert.deepEqual(collectRequiredSkills(registry, new Set()), []);
-  // A bare string is iterable but is NOT a key list: it must not union per character.
   assert.deepEqual(collectRequiredSkills({ ...registry, p: { requiresSkills: ['perChar'] } }, 'planner'), []);
 });

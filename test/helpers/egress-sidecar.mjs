@@ -1,5 +1,3 @@
-// test/helpers/egress-sidecar.mjs — an egress sidecar (`worca egress`, src/egress/main.mjs) on loopback for the
-// tests, in front of the fake corporate proxy (test/helpers/fake-upstream-proxy.mjs). No Docker.
 import net from 'node:net';
 import { rmSync } from 'node:fs';
 import { readSidecarConfig, startEgressSidecar } from '../../src/egress/main.mjs';
@@ -9,7 +7,6 @@ import { waitFor } from './wait.mjs';
 
 export const SECRET = 'e'.repeat(48);
 
-/** A TCP origin that answers every chunk with `echo:<chunk>`. */
 export function echoOrigin() {
   return new Promise((resolve) => {
     const s = net.createServer((c) => { c.on('error', () => {}); c.on('data', (d) => c.write(`echo:${d}`)); });
@@ -17,10 +14,6 @@ export function echoOrigin() {
   });
 }
 
-/**
- * Start a sidecar. `env`: extra sidecar env (HTTPS_PROXY = the corporate proxy, WORCA_EGRESS_LOGIN_FILE, ...).
- * Resolves {api(method, path, body), proxyPort, dataDir, logs, side, close}.
- */
 export async function startSidecar(env = {}, { dataDir = tmpDir('worca-egress-'), pollMs = 50 } = {}) {
   const full = { WORCA_EGRESS_SECRET: SECRET, WORCA_EGRESS_DATA_DIR: dataDir, WORCA_EGRESS_PORT: '0', WORCA_EGRESS_API_PORT: '0',
     WORCA_EGRESS_HOST: '127.0.0.1', ...env };
@@ -36,7 +29,6 @@ export async function startSidecar(env = {}, { dataDir = tmpDir('worca-egress-')
   };
 }
 
-/** CONNECT through the sidecar and send `ping`; resolves everything read (a refusal ends when the socket closes). */
 export function connectVia(port, target, { timeoutMs = 5000 } = {}) {
   return new Promise((resolve) => {
     const s = net.connect(port, '127.0.0.1', () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
@@ -53,5 +45,4 @@ export function connectVia(port, target, { timeoutMs = 5000 } = {}) {
   });
 }
 
-/** Poll until `cond()` holds; throws after `ms`. */
 export const until = (cond, ms = 3000, step = 20) => waitFor(cond, { timeout: ms, step });

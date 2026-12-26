@@ -1,7 +1,3 @@
-// test/ui-ask-run-snapshot.test.mjs — chat flow plan C7: the REST snapshot (snapshotFromState over GET /api/ask/runs/:id)
-// keeps the run facts it used to drop, and the response's `live` (what the server holds of a live run) fills in what a
-// saved row cannot know: the open question, what each agent does now, why a start failed, the wait and the clock. A
-// card beside the chat reads them from `snap.run`, as it reads a run the tab holds (chat/run-snapshots.mjs askRunSnapshot: `run: r`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { snapshotFromState } from '../ui/public/ask-run-card.mjs';
@@ -14,7 +10,6 @@ const PAUSE = { kind: 'pause', by: 'local', at: '2026-12-05T10:30:00.000Z' };
 const ASKING = { id: 'q1', kind: 'questions', heading: 'A question from Plan', text: 'Count pending invites as seats?', count: 1,
   nodeId: 'n_plan', executionId: 'x:n_plan:1' };
 const ACTIVITY = { 'x:n_plan:1': { text: 'Read src/core/seats.mjs', desc: '', at: '2026-12-05T10:31:00.000Z' } };
-/** `live` as the route answers it for an entry with no state, no question, no tool line and no error. */
 const LIVE_NULLS = { runId: 'uuid-LIVE', status: 'running', activity: {}, asking: null, error: null, setupStage: null, execEnvWaiting: null,
   lastAction: null, pauseReason: null, limitResetAt: null, elapsedMs: null, elapsedSince: null };
 const KEPT = ['wireDeliveries', 'gate', 'elapsedMs', 'elapsedSince', 'setupStage', 'lastAction', 'limitResetAt'];
@@ -26,7 +21,6 @@ test('the snapshot keeps wireDeliveries, gate and the elapsed time', () => {
     setupStage: 'Checking the setup', lastAction: PAUSE, limitResetAt: '2026-12-05T15:00:00.000Z' }), { now: 0 });
   assert.deepEqual(pick(s.run, KEPT), { wireDeliveries: { w1: 2, w3: 1 }, gate, elapsedMs: 40_000, elapsedSince: 1764930000000,
     setupStage: 'Checking the setup', lastAction: PAUSE, limitResetAt: '2026-12-05T15:00:00.000Z' });
-  // A saved row carries none of them (rowToState: no anchor on the wire, no setup stage): each is null, never undefined.
   const bare = snapshotFromState(STATE(), { now: 0 }).run;
   for (const k of KEPT) assert.ok(Object.hasOwn(bare, k) && bare[k] === null, `${k} is null on a row without it`);
 });
@@ -42,7 +36,6 @@ test('live fills the question and the activity', () => {
     setupStage: 'Waiting for a free run slot (3 of 3 in use)', execEnvWaiting: true, lastAction: PAUSE, pauseReason: 'usage_limit',
     limitResetAt: '2026-12-05T15:00:00.000Z', elapsedMs: 5_000, elapsedSince: 1764930000000 });
   assert.equal(s.pendingQuestion, null, "the old cards' question slot is untouched: it draws only a full question event");
-  // The one model reads the live question: the run needs its person.
   assert.equal(runModel(modelInput(s, s.status, null)).state, 'needs-you');
   assert.equal(runModel(modelInput(snapshotFromState(STATE(), { now: 0 }), 'running', null)).state, 'starting',
     'without live: no step has started yet, and nothing asks');

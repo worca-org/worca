@@ -1,7 +1,3 @@
-// test/ui-branch-sync-model.test.mjs
-// Sync before run (#527): the pure models behind the Branches rows, the Projects and Workspaces
-// lists, the Ask proposal note, the run header's Sync label and the refusal copy.
-// The models are plain functions; the DOM helpers at the end run under jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -41,7 +37,6 @@ test('runOutcomeModel: what the run gets, per state and per choice (Origin · la
   assert.equal(o(block({ stale: true }), false).text, 'Uses your local dev');
   assert.equal(o(block({ state: 'no-upstream' })).text, 'Not on origin yet · uses your local copy');
   assert.equal(o(block({ state: 'unknown' })).text, 'Status unknown');
-  // Dirty no longer hides behind: two facts, joined.
   const both = o(block({ state: 'behind', behind: 2, dirty: true }));
   assert.deepEqual([both.text, both.note], ['Gets 2 new commits from origin first', 'Uncommitted changes not included']);
   assert.equal(o(block({ dirty: true })).text, 'Uncommitted changes not included');
@@ -83,15 +78,12 @@ test('projectBarModel: the Projects list bar — tone, the ref it is compared wi
   assert.deepEqual(pick(m({ state: 'diverged', ahead: 3, behind: 8 })), ['amber', 'Diverged', '3 ahead, 8 behind · next run will ask', 'Review…', 'origin/dev', 'diverged']);
   assert.deepEqual(pick(m({ dirty: true })), ['peach', 'Uncommitted changes', 'Runs use committed code only', '', 'origin/dev', 'dirty']);
   assert.deepEqual(pick(m({ stale: true, fetchedAt: null })), ['grey', 'Can’t reach origin', 'Last fetched unknown (the last fetch failed)', 'Retry', 'origin/dev', 'offline']);
-  // Not on the remote: nothing to compare with, so no "vs" line.
   assert.deepEqual(pick(m({ base: 'feature/x', state: 'no-upstream' })), ['grey', 'Not on origin yet', 'Runs use your local copy', '', '', 'local']);
   assert.deepEqual(pick(m({ base: null, state: 'unknown' })), ['grey', 'Status unknown', '', '', '', null]);
   assert.equal(projectBarModel(block({ remote: 'upstream', base: 'main' })).vs, 'upstream/main', 'the compared ref follows the payload\'s remote');
-  // No remote: the bar says so instead of leaving a blank line.
   for (const b of [null, block({ remote: null, state: 'unknown' })]) {
     assert.deepEqual(pick(projectBarModel(b)), ['none', 'No git remote', 'Local folder · nothing to sync', '', '', 'local']);
   }
-  // No answer yet.
   assert.deepEqual(pick(projectBarModel(undefined)), ['grey', 'Checking…', '', '', '', null]);
   assert.equal(projectBarModel(undefined).icon, 'spin');
 });
@@ -125,13 +117,12 @@ test('syncPillModel: the four required colours, hidden without a remote, diverge
   assert.equal(syncPillModel(block({ state: 'behind', behind: 5, shallow: true })).label, 'at least 5 behind');
 });
 
-// The word the server counts a workspace's worst member by (project-sync.mjs) and the page paints.
 const CHIP_TABLE = [
   [block(), 'ok'],
   [block({ state: 'behind', behind: 1 }), 'behind'],
   [block({ state: 'diverged' }), 'diverged'],
   [block({ dirty: true }), 'dirty'],
-  [block({ dirty: true, checkedOutHere: false }), 'ok'],   // a dirty tree elsewhere is not this base
+  [block({ dirty: true, checkedOutHere: false }), 'ok'],
   [block({ stale: true }), 'offline'],
   [block({ state: 'no-upstream', base: 'feat/x' }), 'local'],
   [block({ state: 'missing' }), 'local'],
@@ -144,7 +135,6 @@ test('chipState table: no-upstream is a local chip, never "up to date"', () => {
 });
 
 test('worstChip: the worst member wins, independent of order', () => {
-  // One member: its own word, in its own colour. A branch that is not on the remote is grey, never green.
   const alone = (over) => { const { tone, text } = worstChip([block(over)]); return [tone, text]; };
   assert.deepEqual(alone({}), ['green', 'up to date']);
   assert.deepEqual(alone({ dirty: true }), ['amber', 'dirty']);
@@ -241,7 +231,6 @@ test('cssEscape works without window.CSS (jsdom) and escapes quotes', () => {
   assert.equal(cssEscape(null), '');
 });
 
-// ── DOM helpers (jsdom) ────────────────────────────────────────────────────
 const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
 async function dom(body = '') {
   const { JSDOM } = await import('jsdom');
@@ -280,12 +269,11 @@ test('openSyncDialog: rows, commits as text, Escape/scrim close with focus retur
 
       done = openSyncDialog({ sync: b, opener });
       const m2 = w.document.querySelector('.sync-modal');
-      m2.dispatchEvent(new w.Event('click', { bubbles: true }));            // a release with no press: not an outside click
+      m2.dispatchEvent(new w.Event('click', { bubbles: true }));
       assert.ok(m2.isConnected, 'a selection dragged out of the card does not close it');
-      backdropClick(w, m2);                                                   // press + release on the scrim
+      backdropClick(w, m2);
       assert.equal(await done, null);
 
-      // onSync returns nothing → the current block stays; returns a refused ff → the note explains.
       let answer;
       done = openSyncDialog({ sync: b, opener, onSync: async () => answer });
       const d3 = w.document.querySelector('.sync-modal');
@@ -303,7 +291,7 @@ test('openSyncDialog: rows, commits as text, Escape/scrim close with focus retur
       const { openSyncDialog } = await import('../ui/public/branch-sync.mjs');
       const opener = w.document.getElementById('opener');
       const fb = w.document.getElementById('sync-pill');
-      w.document.getElementById('sync-row').hidden = false;   // a painted row: jsdom 30 never focuses inside a hidden one
+      w.document.getElementById('sync-row').hidden = false;
       const done = openSyncDialog({ sync: block({ stale: true, fetchError: { kind: 'auth' } }), opener, fallbackFocus: () => fb });
       const d = w.document.querySelector('.sync-modal');
       assert.match(d.querySelector('.sync-note').textContent, /^Sign-in to origin failed/);
@@ -418,7 +406,6 @@ test('openSyncDialog prefs: "This project" loads, saves each select on change, r
   dlg.querySelector('.sync-x').click();
   assert.equal(await done, null);
 
-  // No prefs option → no section.
   const d2 = openSyncDialog({ sync: block(), opener });
   assert.equal(w.document.querySelector('.sync-modal .sync-prefs'), null);
   w.document.querySelector('.sync-modal .sync-x').click();

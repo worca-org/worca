@@ -1,7 +1,3 @@
-// test/images-core.test.mjs
-// src/core/images.mjs against an injected fetch (no network, no live service): the body per
-// preset, the answer checks, the SPEC §7 reasons, the two ways out (a service reason or an
-// AbortError), the deadline, the stored key's origin rule, the Test picture, and mock mode.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -27,7 +23,6 @@ async function withSandbox(fn) {
 }
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-/** A PNG header: signature, IHDR length 13, `IHDR`, w at 16, h at 20 (33 bytes), then `pad` zeros. */
 function png(w, h, pad = 0) {
   const b = Buffer.alloc(33 + pad);
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0);
@@ -37,7 +32,6 @@ function png(w, h, pad = 0) {
   b.writeUInt32BE(h, 20);
   return b;
 }
-/** A JPEG: SOI + an APP0 of length 4, then an SOF0 of h x w, then 9 zeros. */
 function jpeg(w, h) {
   return Buffer.concat([
     Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00]),
@@ -45,7 +39,6 @@ function jpeg(w, h) {
     Buffer.alloc(9),
   ]);
 }
-/** A WebP (VP8X): 30 bytes, `w - 1` and `h - 1` as 3-byte little-endian at 24 and 27. */
 function webp(w, h) {
   const b = Buffer.alloc(30);
   b.write('RIFF', 0, 'latin1');
@@ -55,7 +48,6 @@ function webp(w, h) {
   return b;
 }
 const ok = (bytes, extra) => json(200, { data: [{ b64_json: bytes.toString('base64') }], ...extra });
-/** A fetch that records each call and answers the next item (a function is called, so it can throw). */
 function spy(...answers) {
   const calls = [];
   const f = (url, init = {}) => {
@@ -233,16 +225,15 @@ test('a stored key never leaves its origin; testImages answers size, time and a 
     assert.deepEqual([f.calls[1].url, f.calls[1].init.headers.authorization], ['https://api.x.ai/v1/images/generations', undefined]);
     await testImages({ baseUrl: 'https://other.example/v1', apiKey: 'typed-key' }, f);
     assert.equal(f.calls[2].init.headers.authorization, 'Bearer typed-key');
-    // A typed ${VAR} is read from worca's environment only for the picked preset's origin, a local address, or as the saved reference itself.
     const shut = spy(ok(png(8, 8)));
     assert.deepEqual(await testImages({ baseUrl: 'https://x.example/v1', apiKey: '${HOME}' }, shut), { ok: false, message: 'Save the row before testing a key kept in a variable' });
     assert.equal(shut.calls.length, 0, 'no call: the server secret never leaves');
     process.env.IMG_TEST_VAR_X = 'from-env';
     try {
       const open = spy(ok(png(8, 8)), ok(png(8, 8)), ok(png(8, 8)));
-      await testImages({ apiKey: '${IMG_TEST_VAR_X}' }, open);                                                          // the saved origin, the OpenAI preset's
-      await testImages({ service: 'xai', baseUrl: 'https://api.x.ai/v1', model: 'grok-imagine-image-2.0', apiKey: '${IMG_TEST_VAR_X}' }, open);   // the preset's origin
-      await testImages({ baseUrl: 'http://127.0.0.1:7860/v1', apiKey: '${IMG_TEST_VAR_X}' }, open);                   // local
+      await testImages({ apiKey: '${IMG_TEST_VAR_X}' }, open);
+      await testImages({ service: 'xai', baseUrl: 'https://api.x.ai/v1', model: 'grok-imagine-image-2.0', apiKey: '${IMG_TEST_VAR_X}' }, open);
+      await testImages({ baseUrl: 'http://127.0.0.1:7860/v1', apiKey: '${IMG_TEST_VAR_X}' }, open);
       assert.deepEqual(open.calls.map((c) => c.init.headers.authorization), ['Bearer from-env', 'Bearer from-env', 'Bearer from-env']);
       assert.deepEqual(await testImages({ baseUrl: 'http://192.168.1.5:7860/v1', apiKey: '${IMG_TEST_VAR_X}' }, shut), { ok: false, message: 'Save the row before testing a key kept in a variable' }, 'a private address is not loopback');
       assert.equal(shut.calls.length, 0, 'no call to the LAN address');
@@ -262,7 +253,6 @@ test('a typed ${VAR} never reaches an address the caller chose: a keyless save o
     const REFUSED = { ok: false, message: 'Save the row before testing a key kept in a variable' };
     process.env.IMG_SERVER_SECRET_X = 'server-secret';
     try {
-      // A keyless save moves the address to the caller's server: the old key is dropped, and the new origin opens nothing.
       await updateImages({ service: 'openai', apiKey: 'sk-stored-99999999', price: 0.04 });
       await updateImages({ service: 'other', baseUrl: 'https://evil.example/v1', model: 'm', price: 0 });
       const shut = spy(ok(png(8, 8)));
@@ -275,7 +265,6 @@ test('a typed ${VAR} never reaches an address the caller chose: a keyless save o
         await assert.rejects(generatePicture({ prompt: 'p', shape: 'square', fetch: shut, typed: { baseUrl: 'http://127.0.0.1:9999/v1', apiKey: '${IMG_SERVER_SECRET_X}' } }), (e) => e instanceof ImagesError && e.message === 'pictures are off for this design', 'broker on: generatePicture refuses too');
       } finally { delete process.env.WORCA_BROKER_URL; }
       assert.equal(shut.calls.length, 0, 'no call: the server secret never left');
-      // The saved reference itself, typed back: it goes to the saved address, as every provider's saved key does.
       await updateImages({ apiKey: '${IMG_SERVER_SECRET_X}' });
       const open = spy(ok(png(8, 8)));
       assert.equal((await testImages({ apiKey: '${IMG_SERVER_SECRET_X}' }, open)).ok, true);

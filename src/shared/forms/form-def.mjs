@@ -1,8 +1,3 @@
-// src/shared/forms/form-def.mjs
-// Gate 1 (spec §5): is a declared form well-formed? Run by the agent registry (skip +
-// report), the plugin validator, the agent store (422) and the Agents view (live hints).
-// The last two checks are executable: the form's own `example` must pass its data
-// schema, and the auto answer built from it must pass gate 3 — a declaration proves itself.
 import { ASK_LIMITS, COMMON_ITEM_KEYS, LAYOUT_ITEM_KEYS, isKnownWidget, widgetClass, widgetAcceptsType } from './catalog.mjs';
 import { isValidPath, schemaAtPath } from './paths.mjs';
 import { checkDialect, validate, resolveAnswerSchema } from './schema.mjs';
@@ -18,20 +13,14 @@ const MAX_TITLE = 120;
 const isScalar = (v) => ['string', 'number', 'boolean'].includes(typeof v);
 const err = (path, code, message) => ({ path, code, message });
 
-/** Layout keys that hold a data path, per widget. */
 const BINDS = Object.freeze({ compare: ['before', 'after'] });
 const bindKeys = (item) => BINDS[item.widget] || (item.bind !== undefined ? ['bind'] : []);
-/** Widgets that cannot render without a data path. */
 const NEEDS_BIND = new Set(['markdown', 'image', 'gallery', 'pdf', 'code', 'diff', 'table', 'json', 'file-list', 'media',
   'rank', 'table-select', 'review-list']);
 // Why: `table` is left out on purpose: it may bind a `file`, and as a row widget such a form is refused.
 const ROW_WIDGETS = new Set(['rank', 'table-select', 'review-list', 'gallery', 'file-list']);
-/** Widgets that show ONE file. Only a `file` value is snapshotted at ask time (spec §7), so a
- *  path that lands on anything else leaves them nothing to show. */
 const FILE_WIDGETS = new Set(['image', 'pdf', 'media', 'compare']);
 
-/** What a layout key may HOLD. catalog.mjs says which keys exist; this says what is in them, so
- *  neither the renderer nor the text projection ever meets a shape it cannot read. */
 const TEXT_KEYS = new Set(['label', 'help', 'placeholder', 'unit', 'minLabel', 'maxLabel', 'titleKey', 'bodyKey', 'metaKey',
   'captionKey', 'fileKey', 'noteKey', 'notePlaceholder', 'text', 'title', 'tone', 'caption', 'beforeLabel', 'afterLabel',
   'name', 'lang', 'style']);
@@ -41,7 +30,6 @@ const STYLES = Object.freeze({ select: ['cards', 'segmented', 'dropdown'], multi
 const isText = (v) => typeof v === 'string';
 const optText = (v) => v === undefined || isText(v);
 
-/** → string[]: one message per key of `item` that holds the wrong kind of value. */
 function valueErrors(item) {
   const out = [];
   const w = item.widget;
@@ -68,30 +56,22 @@ function valueErrors(item) {
   if (w === 'columns' && !(Array.isArray(item.columns) && item.columns.length > 0 && item.columns.every(Array.isArray))) out.push('"columns" is a non-empty list of item lists');
   if (w === 'tabs' && !(Array.isArray(item.tabs) && item.tabs.length > 0
     && item.tabs.every((t) => isObj(t) && isText(t.label) && Array.isArray(t.children)))) out.push('"tabs" is a non-empty list of { label, children }');
-  // a column may carry more (align, mono, format: the renderer's business) — only what P1 reads is held
   if ((w === 'table' || w === 'table-select') && item.columns !== undefined && !(Array.isArray(item.columns) && item.columns.length > 0
     && item.columns.every((c) => isObj(c) && isText(c.key) && optText(c.label) && optText(c.unit)))) out.push('"columns" is a non-empty list of { key, label }');
   return out;
 }
 
-/** Why `schema` (what a row widget's `bind` landed on) cannot feed it, or null. Below an opaque
- *  object there is no schema to hold it to, so it is let through. */
 function rowBindError(widget, schema, needsId) {
   if (schema.type === undefined) return null;
   if (schema.type !== 'array' || !isObj(schema.items) || schema.items.type !== 'object') return `"${widget}" needs a list of objects`;
   const p = schema.items.properties;
-  // required, not only declared: a row the agent may leave without an id cannot be ranked, picked or judged
   const required = Array.isArray(schema.items.required) ? schema.items.required : [];
   if (needsId && isObj(p) && !(Object.hasOwn(p, 'id') && p.id.type === 'string' && required.includes('id'))) return `rows of "${widget}" need a required text "id"`;
   return null;
 }
 
-/** What a scalar schema type is to a reader; two types of one kind can stand in for each other. */
 const KIND = Object.freeze({ string: 'text', file: 'text', number: 'a number', integer: 'a number', boolean: 'on/off' });
 
-/** Why the data `path` lands on cannot feed `enumFrom` / `defaultFrom` of `node`, or null.
- *  `enumFrom` wants values — one, a list of them, or a column; `defaultFrom` wants one value for
- *  a scalar field and a list for a list field. Below an opaque object (C3) nothing is held. */
 function fromError(k, node, path, landed) {
   if (landed.type === undefined) return null;
   const many = path.includes('[]') || landed.type === 'array';
@@ -104,9 +84,6 @@ function fromError(k, node, path, landed) {
   return null;
 }
 
-/** Why a `when` on the answer property `schema` could never hold for `want`, or null. Equality is
- *  all `when` has: a list or an object never equals anything, a value of another type never
- *  matches, and one outside a closed `enum` is never chosen. (`enumFrom` is open until ask time.) */
 function whenError(f, schema, want) {
   if (!Object.hasOwn(KIND, schema.type)) return `"when" cannot compare "${f}": it is ${schema.type === 'array' ? 'a list' : 'an object'}`;
   const fits = (v) => (schema.type === 'integer' ? Number.isInteger(v) : typeof v === (schema.type === 'number' ? 'number' : schema.type));
@@ -114,7 +91,6 @@ function whenError(f, schema, want) {
   return never === undefined ? null : `"when" waits for ${f} = ${JSON.stringify(never)}, which "${f}" can never be`;
 }
 
-/** The first circle in `deps` (field → the fields its visibility waits on) as [a, b, …, a], or null. */
 function whenCycle(deps) {
   const done = new Set();
   const trail = [];
@@ -132,7 +108,6 @@ function whenCycle(deps) {
   return null;
 }
 
-/** → { ok, errors: [{ path, code, message }] } */
 export function validateFormDef(def, { id } = {}) {
   const errors = [];
   if (id !== undefined && !FORM_ID_RE.test(String(id))) errors.push(err('', 'bad-id', `form id "${id}" must match ${FORM_ID_RE}`));
@@ -149,7 +124,6 @@ export function validateFormDef(def, { id } = {}) {
   if (errors.length) return { ok: false, errors };
 
   const props = def.answer.properties || {};
-  // enumFrom / defaultFrom must point into the declared data
   (function paths(node, path) {
     if (!isObj(node)) return;
     for (const k of ['enumFrom', 'defaultFrom']) {
@@ -164,9 +138,9 @@ export function validateFormDef(def, { id } = {}) {
   })(def.answer, 'answer');
 
   const fields = new Set();
-  const whens = [];          // [{ at, field }] every field a `when` names, the item's own or an ancestor's
-  const deps = new Map();    // input field → the fields its visibility waits on
-  const whereOf = new Map(); // input field → its item's address
+  const whens = [];
+  const deps = new Map();
+  const whereOf = new Map();
   let n = 0;
   walkLayout(def.layout, (raw, eff, parents) => {
     const at = `layout#${n += 1}`;
@@ -198,7 +172,6 @@ export function validateFormDef(def, { id } = {}) {
         else {
           fields.add(eff.field);
           whereOf.set(eff.field, at);
-          // an ancestor's `when` hides this field too
           deps.set(eff.field, new Set([eff, ...parents].flatMap((p) => (isObj(p) && isObj(p.when) ? Object.keys(p.when) : []))));
         }
       }
@@ -209,10 +182,8 @@ export function validateFormDef(def, { id } = {}) {
       if (!landed) { errors.push(err(at, 'bad-bind', `"${k}": ${JSON.stringify(eff[k])} is not in the data schema`)); continue; }
       const why = k === 'bind' && ROW_WIDGETS.has(eff.widget) ? rowBindError(eff.widget, landed, cls === 'input') : null;
       if (why) errors.push(err(at, 'bad-bind', `"bind": ${why}`));
-      // a column resolves to a LIST whatever it holds, and these widgets show one file
       if (FILE_WIDGETS.has(eff.widget) && eff[k].includes('[]')) {
         errors.push(err(at, 'bad-bind', `"${k}": "${eff.widget}" shows one file, and ${eff[k]} is a column of them`));
-      // `landed.type` is undefined below an opaque object (C3): nothing to hold it to
       } else if (FILE_WIDGETS.has(eff.widget) && landed.type !== undefined && landed.type !== 'file') {
         errors.push(err(at, 'bad-bind', `"${k}": "${eff.widget}" shows a file, and ${eff[k]} is ${landed.type === 'string' ? 'a string' : `of type ${landed.type}`}`));
       }
@@ -232,7 +203,6 @@ export function validateFormDef(def, { id } = {}) {
         if (!Object.hasOwn(props, f)) errors.push(err(at, 'unknown-field', `"when" names "${f}", which is not an answer property`));
         else {
           whens.push({ at, field: f });
-          // a condition nobody can meet hides its item for good
           const never = shaped ? whenError(f, props[f], want) : null;
           if (never) errors.push(err(at, 'dialect', never));
         }
@@ -241,11 +211,6 @@ export function validateFormDef(def, { id } = {}) {
       }
     }
   });
-  // A `when` must be answerable. A field no input collects never gets a value, so the item could
-  // never be shown; and fields that wait on each other are all hidden from a human — whose EMPTY
-  // answer would then pass gate 3, while auto mode (which starts from every default) answers them.
-  // Held only on a layout that is otherwise sound: an item whose `field` is wrong already says why
-  // the field it meant is not collected, and must not be echoed by every `when` that names it.
   if (errors.length === 0) {
     for (const w of whens) if (!fields.has(w.field)) errors.push(err(w.at, 'unknown-field', `"when" names "${w.field}", which no item collects`));
     const circle = whenCycle(deps);
@@ -262,17 +227,11 @@ export function validateFormDef(def, { id } = {}) {
   return { ok: errors.length === 0, errors };
 }
 
-/** One line, no trailing period: it is interpolated into `BAD_ASK_FORM: <agent>/<form>: <reason>`. */
 const reasonOf = (errors) => errors.slice(0, 3)
   .map((e) => (e.path ? `${e.path}: ${e.message}` : e.message).replace(/\s+/g, ' ').replace(/\.$/, '')).join('; ');
 
-/** The depth cap of every form value: an agent's `ask` block here, its data and a posted answer in core's two gates.
- *  A byte limit does not bound the stack: 64 KB holds 30 000 levels of `[`, and Node 22 overflows
- *  near 5 000 of them inside JSON.stringify, which is the size check itself. So depth is counted
- *  first, and a block past this is refused by name. No written form comes near: the fixtures are 10. */
 export const MAX_JSON_DEPTH = 256;
 
-/** Is `v` nested deeper than `max`? `v` itself is level 1. A work list, never recursion: this is what guards the stack. */
 export function nestsDeeperThan(v, max) {
   const todo = [[v, 1]];
   while (todo.length) {
@@ -284,14 +243,11 @@ export function nestsDeeperThan(v, max) {
   return false;
 }
 
-/** The sidecar's `ask` block → the forms that passed gate 1 plus the ones that did not.
- *  Never throws: a broken block costs the agent its forms, never the agent. */
 export function normalizeAskBlock(raw) {
   if (raw === undefined || raw === null) return { forms: {}, dropped: [] };
   if (!isObj(raw) || !isObj(raw.forms)) return { forms: {}, dropped: [{ id: '*', reason: '"ask" is { forms: { <id>: <form> } }' }] };
   // Why: Keep before the size check: on Node 22 JSON.stringify overflows the stack on deep nesting.
   if (nestsDeeperThan(raw, MAX_JSON_DEPTH)) return { forms: {}, dropped: [{ id: '*', reason: `"ask" is nested deeper than ${MAX_JSON_DEPTH} levels` }] };
-  // bytes, not UTF-16 units: a block of non-Latin text is up to three times its `.length`
   if (new TextEncoder().encode(JSON.stringify(raw)).length > ASK_LIMITS.askBlockBytes) return { forms: {}, dropped: [{ id: '*', reason: `"ask" is larger than ${ASK_LIMITS.askBlockBytes} bytes` }] };
   const forms = {};
   const dropped = [];

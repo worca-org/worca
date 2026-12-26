@@ -1,9 +1,3 @@
-// test/ui-levels.test.mjs — the interface mode (docs/ui-levels.md): simple | advanced | expert.
-//
-// Two jobs. (1) The guard: every nav item, Settings tab, Settings card and detail tab carries an
-// EXPLICIT level — `simple` included — so a new one cannot ship without someone deciding where it
-// belongs. (2) The contract: the helpers, the CSS gate, the dialog, the setting, the shell render,
-// and the rules the mode never breaks (blocking prompts stay, deep links still open).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -34,8 +28,6 @@ const html = readIndexHtml();
 
 const shell = () => new JSDOM(html).window.document;
 const LEVEL_RE = /^(simple|advanced|expert)$/;
-
-// ── (1) the guard ─────────────────────────────────────────────────────────────
 
 test('every nav item, Settings tab and card declares an explicit, valid level', async () => {
   await checkRows([
@@ -73,7 +65,6 @@ test('every nav item, Settings tab and card declares an explicit, valid level', 
       for (const id of ['preset-row', 'preset-btn', 'preset-clear']) {
         assert.equal(doc.getElementById(id).closest('[data-min-level="advanced"], [data-min-level="expert"]'), null, `#${id} is Simple`);
       }
-      // The History page's Save as preset lives in #hist-detail-tpl: check inside the template and the template's own ancestors.
       const tpl = doc.getElementById('hist-detail-tpl');
       for (const n of [tpl.content.querySelector('.hd-save-preset'), tpl]) {
         assert.equal(n.closest('[data-min-level="advanced"], [data-min-level="expert"]'), null, 'Save as preset is Simple');
@@ -85,11 +76,9 @@ test('every nav item, Settings tab and card declares an explicit, valid level', 
   ]);
 });
 
-// The detail pages draw their tabs from tables in the modules of their feature, so these read the tabs a page really shows.
 const WORKSPACE = { id: 'ws_pair', name: 'Pair', projects: [{ projectKey: KEY, name: 'alpha', path: '/a' }] };
 const MEMORY = { changes: [{ at: '2026-10-12T10:00:00.000Z', executionId: null, cause: 'run', nodeName: 'Plan',
   added: [{ scope: 'global', name: 'a' }], updated: [], removed: [], conflicts: [], held: [], errors: [], pendingConflicts: false }] };
-// A saved run with something for every tab a git run can show, and a Folder run's page (Changes in place of Diff and Actions).
 const SAVED = { ...TABS_DETAIL, memory: MEMORY, state: { ...TABS_DETAIL.state, sessionHosts: { s1: {} } },
   artifacts: [...TABS_DETAIL.artifacts, { kind: 'plan', relPath: 'plan.md' }] };
 const FOLDER = { workMode: 'folder', branch: { workMode: 'folder', copyDir: '/tmp/copy' } };
@@ -103,7 +92,6 @@ const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url) =>
   if (path === '/api/team-metrics/scopes' || path === '/api/policy/scopes') return ok(NO_SCOPES);
   return history(url);
 } });
-/** The tabs a detail screen shows, as { key: its data-min-level }. */
 const tabLevels = (screen) => Object.fromEntries([...app.document.querySelectorAll(`${screen} [role="tab"][data-sec]`)].map((b) => [b.dataset.sec, b.dataset.minLevel]));
 const show = async (hash) => { app.go(hash); await app.settle(12); };
 
@@ -161,8 +149,6 @@ test('a page above the mode still opens from a link, under a banner naming its m
   assert.equal(banner().hidden, true, 'New run is Simple');
 });
 
-// ── (2) helpers ───────────────────────────────────────────────────────────────
-
 test('level helpers: ordered/cumulative with unknown -> expert, levelAtLeast reads <html data-level>, tagLevel/keepVisible/minLevelFor ancestry, applyLevel fires only on change', async () => {
   await checkRows([
     { name: 'levels are ordered and cumulative; unknown values normalise to expert (gate nothing)', run: () => {
@@ -213,11 +199,8 @@ test('level helpers: ordered/cumulative with unknown -> expert, levelAtLeast rea
   ]);
 });
 
-// ── run progress ──────────────────────────────────────────────────────────────
-
 test('run progress bars are Simple (no data-min-level); only the hover breakdown is Advanced', () => {
   const doc = new JSDOM(html).window.document;
-  // Run page restyle run 08 (D23): a line with no steps keeps the old stage bar, the Progress card's .rov-oldbar.
   const tpl = [...doc.querySelectorAll('template')].find((t) => t.content.querySelector('.rov-lead > .rov-oldbar'));
   assert.ok(tpl, 'the run page template carries the old bar\'s host');
   const host = tpl.content.querySelector('.rov-lead > .rov-oldbar');
@@ -229,15 +212,11 @@ test('run progress bars are Simple (no data-min-level); only the hover breakdown
   assert.equal(host.querySelector('.run-prog-detail').dataset.minLevel, 'advanced', 'the hover breakdown is Advanced');
 });
 
-// ── the CSS gate ──────────────────────────────────────────────────────────────
-
 test('the stylesheet gates exactly the three cumulative cases, and honours data-level-keep', () => {
   const gates = styleRules().filter((r) => r.sel.includes('[data-min-level="') && /display:\s*none/.test(r.body)).flatMap((r) => r.sel.split(/,\s*/));
   assert.deepEqual(gates.sort(), [['advanced', 'expert'], ['simple', 'advanced'], ['simple', 'expert']]
     .map(([mode, min]) => `:root[data-level="${mode}"] [data-min-level="${min}"]:not([data-level-keep])`), 'expert hides nothing, and nothing Simple is hidden');
 });
-
-// ── the switch ────────────────────────────────────────────────────────────────
 
 test('mode dialog: three radio cards, a click applies and saves, a failed save reverts; a [data-mode-set] control sets the mode without the dialog', async () => {
   await checkRows([
@@ -274,7 +253,6 @@ test('mode dialog: three radio cards, a click applies and saves, a failed save r
 
       doc.getElementById('mode-done').click();
       assert.ok(modal.classList.contains('hidden'), 'Done closes');
-      // jsdom lays nothing out (offsetParent is null), so the opener reads as gone: the fallback is the account corner.
       assert.equal(doc.activeElement, doc.getElementById('side-acct'), 'focus falls back to the account corner');
       doc.getElementById('modeSettingsChange').click();
       dragOut(dom.window, doc.querySelector('#mode-cards [data-level-choice]'), modal);
@@ -303,16 +281,12 @@ test('levelCardsHtml escapes and marks exactly one card checked', () => {
   assert.equal(doc.querySelectorAll('[role="radio"]').length, 3);
 });
 
-// ── the rules the mode never breaks ───────────────────────────────────────────
-
 test('blocking prompts are never under a gated ancestor in the shell', () => {
   const doc = shell();
   for (const sel of ['#run-detail-tpl', '#hist-detail-tpl']) {
     const tpl = doc.querySelector(sel).content;
-    assert.ok(tpl.querySelector('.rd-head-acts') && tpl.querySelector('.rd-route'), `${sel}: the card head and route`);   // slice 3, s2
-    // Run page restyle 10 (C1 row 9): the finished run's buttons in the header group, at every level.
+    assert.ok(tpl.querySelector('.rd-head-acts') && tpl.querySelector('.rd-route'), `${sel}: the card head and route`);
     assert.ok(tpl.querySelector('.rd-bar-end > .rd-bar-result'), `${sel}: the header's finished-run group`);
-    // Run page restyle run 07: the cost pause (and every other banner) is a case of the row that needs you (.rov-need).
     assert.ok(tpl.querySelector('.rov-need'), `${sel}: the row that needs you`);
     for (const q of tpl.querySelectorAll('.qpanel, .rov-need, .rd-head-acts, .rd-bar-result, .rd-pr-slot, .rd-route, .rd-questions')) {
       assert.equal(minLevelFor(q), 'simple', `${sel} ${q.className} must show at every level`);
@@ -347,14 +321,10 @@ test('a detail screen never opens on a tab the mode hides', () => {
   assert.deepEqual([open('simple'), open('advanced')], [['a'], ['b']]);
 });
 
-// ── the shell render ──────────────────────────────────────────────────────────
-
 test('renderIndexHtml writes data-level beside data-theme; omitted ⇒ no attribute', () => {
   assert.match(renderIndexHtml(html, 'dark', 'simple'), /<html lang="en" data-theme="dark" data-level="simple">/);
   assert.match(renderIndexHtml(html, 'light'), /<html lang="en" data-theme="light">/);
 });
-
-// ── the setting ───────────────────────────────────────────────────────────────
 
 let home, prevHome, prevProfile;
 before(async () => {

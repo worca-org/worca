@@ -45,7 +45,7 @@ describe('facts.collectFacts', () => {
   it('a pipe in a file\'s place is not waited on and reads as no file; a link to a file is read', { skip: process.platform === 'win32' }, async () => {
     const dir = tmpDir('pipe-');
     const pipe = join(dir, 'CLAUDE.md');
-    let waited = false;   // a read that waits is let go, so the row fails instead of hanging
+    let waited = false;
     const free = setTimeout(() => { waited = true; closeSync(openSync(pipe, fsc.O_RDWR | fsc.O_NONBLOCK)); }, 3000);
     try {
       execSync('mkfifo CLAUDE.md', { cwd: dir });
@@ -264,8 +264,6 @@ describe('facts.quickFingerprint', () => {
   });
 });
 
-// Security G2: every git call in a project goes through guardedGitEnv (src/core/git-guard.mjs). `git status` refreshes the
-// index, which runs core.fsmonitor; the check runs right after a run, when an agent could have written .git/config.
 describe('facts: git calls are async and guarded', () => {
   const POSIX = { skip: process.platform === 'win32' ? 'the planted command is a POSIX shell script' : false };
 
@@ -300,7 +298,7 @@ describe('facts: git calls are async and guarded', () => {
   it('a config the guard refuses gives an error, never "not a git repo"', async () => {
     const dir = gitDir();
     try {
-      execSync('git config core.gitProxy evil-proxy', { cwd: dir, stdio: 'ignore' });   // first-wins: the guard refuses it
+      execSync('git config core.gitProxy evil-proxy', { cwd: dir, stdio: 'ignore' });
       const f = await collectFacts(dir);
       assert.ok(f.error, 'the refusal is recorded');
       assert.equal(f.timedOut, false);
@@ -313,7 +311,6 @@ describe('facts: git calls are async and guarded', () => {
 
 });
 
-// A Folder project (vcs 'none', or no git installed) runs on a copy of the folder: worca never runs git in it.
 describe('facts: a Folder project runs no git', () => {
   const POSIX = { skip: process.platform === 'win32' ? 'the git shim is a POSIX shell script' : false };
   function withGitShim(fn) {

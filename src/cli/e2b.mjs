@@ -1,5 +1,3 @@
-// src/cli/e2b.mjs
-// `worca e2b` — the e2b execution environment's housekeeping (docs/e2b.md).
 import { sweepConfiguredSandboxes } from '../core/exec-env/sweep.mjs';
 
 export const E2B_HELP = `worca e2b: E2B sandboxes of the e2b execution environment

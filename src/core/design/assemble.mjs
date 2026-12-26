@@ -1,7 +1,3 @@
-// src/core/design/assemble.mjs
-// The Design assembler (SPEC C-7): shell.html plus each section's files into one page. Deterministic and
-// offline. Only the shell is parsed for markers and slots; section text is copied verbatim, so a marker or
-// slot written inside a section is never expanded.
 import { randomBytes } from 'node:crypto';
 import { closeSync, fstatSync, mkdirSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -20,14 +16,11 @@ import { readLookSource } from './look-source.mjs';
 import { SOUND_DIR, soundTracks } from './sound.mjs';
 import { escapeHtml } from '../../shared/html.mjs';
 
-/** The attribute that marks the bridge `<script>` (C-7, M10). `dist` and `standalone` never carry it. */
 export const BRIDGE_MARKER = 'data-worca-bridge';
-/** Inlining limits (L1.17): a bigger file, or one that would take the embedded total past the cap, is a `too-large` problem. */
 export const STANDALONE_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const STANDALONE_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 // Why: Node's realpath rereads the path at each link: a longer reference through links hangs the server.
 const PATH_MAX_BYTES = 4096;
-/** What build mode shows while shell.html is missing or invalid. */
 export const DEFAULT_SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><!--worca:sections--><!--worca:foot--></body></html>';
 
 const MODES = Object.freeze(['build', 'run', 'dist', 'standalone']);
@@ -36,7 +29,6 @@ const SLOT_ATTR = 'data-worca-slot';
 const NOT_SPACE = /[^ \t\n\f\r]/;
 const HTML_SPACE = /[ \t\n\f\r]/;
 const RM = Object.freeze({ recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-/** `mimeFor`'s table from assets/deck-kit/build-standalone.mjs (importing that file runs its main()), plus js, css and vtt. */
 const MIME = Object.freeze({
   woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf',
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif',
@@ -51,10 +43,7 @@ function mimeFor(url) {
   return Object.hasOwn(MIME, ext) ? MIME[ext] : 'application/octet-stream';
 }
 
-/** True when `p` is strictly below `root`; both already real paths. */
 const inside = (root, p) => pathInside(root, p, { strict: true, fold: process.platform === 'win32' });
-/** The real path of `p`, spelled as on the disk whatever a link in it says, or null. Node's own walk goes first: through links
- *  a path can be longer than the system takes in one piece. */
 const realOf = (p) => { try { return realOrNullSync(realpathSync(p)); } catch { return null; } };
 
 // Why: An agent can swap a folder for a link between a path check and the read, so only the opened file is judged.
@@ -68,7 +57,6 @@ export function readConfined(workDir, rel) {
   }
 }
 
-/** Why part of an HTML file was not read as a browser reads it (scanHtml's and shellMap's `unread`). */
 const UNREAD = Object.freeze({
   depth: `nests elements more than ${HTML_MAX_DEPTH} deep, so what follows that point cannot be read`,
   size: `is longer than ${HTML_MAX_SCAN_LENGTH / (1024 * 1024)} MiB, so what follows that point cannot be read`,
@@ -79,16 +67,6 @@ const UNREAD = Object.freeze({
   unclosed: 'ends inside a tag, comment or raw-text element, or leaves an svg, math, select, frameset or template open, or has an element inside one closed by another element\'s end tag, so a browser reads what follows it in the page differently: close every element explicitly, and end the file between tags',
 });
 
-/**
- * Markers, slots and the first `head` open tag of a shell, all found by the parser: marker text inside a
- * raw-text body or another comment is not a marker. `unread` as in scanHtml (without `unclosed`: nothing follows a
- * shell): such a shell is never assembled as is. `misplaced` names each marker and slot that sits where a browser
- * may read the text filled in there in another context than lint read it (divergenceWatch `inRegion`). `joined`
- * names each one right after a bare `<`: the parser reads that `<` as text, while in the page a browser starts a tag
- * with what fills it, or, when the fill is empty (no CSS, no script, a section with no html), with the shell after it.
- * @param {string} shell
- * @returns {{ markers: Record<'head'|'sections'|'foot', { start: number, end: number }[]>, head: { end: number }|null, slots: ReturnType<typeof scanShellSlots>, misplaced: string[], joined: string[], unread: null|'cdata'|'control'|'endtag'|'rawtext'|'depth'|'size' }}
- */
 function shellMap(shell) {
   const markers = { head: [], sections: [], foot: [] };
   const misplaced = [];
@@ -121,20 +99,8 @@ function shellMap(shell) {
   return { markers, head, slots, misplaced, joined, unread: watch.unread() ?? stopped };
 }
 
-/** Whether `kind`'s shell takes no slots: every design kind but the web. Anything that is not a design kind is read
- *  as the web, as it always was. */
 const slotless = (kind) => kitFolder(kind) !== null && !usesSlots(kind);
 
-/**
- * Why a mapped shell cannot be assembled: a shell not read to its end first, then markers (head, foot, sections),
- * then each malformed slot. Every kind but the web (a deck, a video, a document) puts every section at
- * `<!--worca:sections-->` in plan order, so its shell needs that marker exactly once, whatever slots it holds (L7.4).
- * @param {ReturnType<typeof shellMap>} map
- * @param {string[]} planIds
- * @param {boolean} needHead a bridge goes in right after the first `head` open tag
- * @param {string} kind the design kind
- * @returns {({ marker: 'shell'|'head'|'foot'|'sections', message: string }|{ slot: object, message: string })[]}
- */
 function shellFaults({ markers, head, slots, misplaced, joined, unread }, planIds, needHead, kind) {
   const faults = [];
   if (unread) faults.push({ marker: 'shell', message: `the shell ${UNREAD[unread]}` });
@@ -166,14 +132,6 @@ function shellFaults({ markers, head, slots, misplaced, joined, unread }, planId
   return faults;
 }
 
-/**
- * True when `bridge`, parsed alone, is exactly one complete top-level `<script>` element whose open tag
- * carries BRIDGE_MARKER, with only whitespace around it (M10). A substring test would pass `<div data-worca-bridge>`.
- * "Around it" is the raw text outside the last top-level element's span, so another element, a comment or a stray
- * end tag there fails too.
- * @param {unknown} bridge
- * @returns {boolean}
- */
 function isBridge(bridge) {
   if (typeof bridge !== 'string') return false;
   let depth = 0;
@@ -204,7 +162,6 @@ function isBridge(bridge) {
   return script && marked && end > start && blank(bridge.slice(0, start)) && blank(bridge.slice(end));
 }
 
-/** Ids `.crew.json` lists as `done`. A file that does not parse, or is not an array, reads as none (Review Focus 4). */
 function doneSections(workDir) {
   let crew;
   try {
@@ -216,11 +173,6 @@ function doneSections(workDir) {
   return new Set(crew.filter((e) => e && typeof e === 'object' && e.status === 'done' && typeof e.id === 'string').map((e) => e.id));
 }
 
-/**
- * The one include-or-placeholder rule, for a slot and the marker alike. Build shows a section once
- * `.crew.json` says `done` and its file reads (L1.11), without its active elements; the other modes take
- * the file text as written.
- */
 function fillSection(workDir, id, build, done) {
   const html = readConfined(workDir, `sections/${id}/index.html`);
   if (build) {
@@ -234,7 +186,6 @@ function fillSection(workDir, id, build, done) {
 const escapeStyle = (css) => css.replace(/<\/(style)/gi, (_, word) => `<\\/${word}`);
 const escapeScript = (js) => js.replace(/<\/(script)/gi, (_, word) => `<\\/${word}`).replace(/<!--/g, () => '<\\!--');
 
-/** `<!--worca:head-->`: tokens, global, then each included section's style.css in plan order. */
 function headText(workDir, included, tagged) {
   const sheets = [['tokens', 'tokens.css'], ['global', 'global.css'], ...included.map(({ id }) => [id, `sections/${id}/style.css`])];
   return sheets.flatMap(([name, rel]) => {
@@ -244,13 +195,6 @@ function headText(workDir, included, tagged) {
   }).join('\n');
 }
 
-/**
- * A kit script's text, read from `work/.kit/` as staged for the design's last round (L7.2). Missing, a link out of
- * work/, or not a regular file: an `IO` error whose `kitFile` names the file, which callers map by that field.
- * @param {string} workDir
- * @param {string} name a file name from `kitScriptNames`
- * @returns {string}
- */
 function readKit(workDir, name) {
   const text = readConfined(workDir, `.kit/${name}`);
   if (text === null) {
@@ -259,18 +203,6 @@ function readKit(workDir, name) {
   return text;
 }
 
-/**
- * The scripts of `<!--worca:foot-->`, one element per script, so one error stays local (L1.13): a film's FILM_PLAN
- * first, then a deck's or a film's kit scripts in `kitScriptNames` order, then global.js, then each included section's
- * script.js. A film registers each scene with `F.scene` and starts once after them; a scene whose script does not parse
- * loses only its own timeline, and a scene with no element keeps its window (L7.9). Other kinds wrap each script in an
- * IIFE. Each text is escaped for an inline `<script>`; each name is the sibling file it becomes with `scriptFiles`: the
- * kit's own name, `global.js`, then `section-<id>.js`.
- * @param {string} workDir
- * @param {{ id: string }[]} included
- * @param {{ kind: string, plan: object|null, mode: 'run'|'dist'|'standalone', embedded?: boolean }} opts
- * @returns {{ name: string, text: string }[]}
- */
 function footScripts(workDir, included, { kind, plan, mode, embedded = false }) {
   const film = isFilmKind(kind);
   const scripts = film ? [{ name: 'film-plan.js', text: filmPlanScript({ plan, mode, embedded }) }] : [];
@@ -291,18 +223,10 @@ function footScripts(workDir, included, { kind, plan, mode, embedded = false }) 
   return scripts;
 }
 
-/** `<!--worca:foot-->`: each script inline, or with `files` a `<script src>` naming its sibling file. */
 function footText(scripts, files) {
   return scripts.map(({ name, text }) => (files ? `<script src="${name}"></script>` : `<script>${text}</script>`)).join('\n');
 }
 
-/**
- * A film's sound (SPEC §5 Tracks) as the elements film.js plays when the film is opened alone: one `<audio>` per clip
- * in track order, then the music, each on its own line; '' for no tracks. Every value is escaped, so nothing in a
- * manifest an agent wrote can reach the page as markup.
- * @param {{ clips: { id: string, file: string, start: number, seconds: number }[], music: { file: string, seconds: number, gain: number }|null }|null} tracks
- * @returns {string}
- */
 function filmAudioText(tracks) {
   if (!tracks) return '';
   const src = (file) => escapeHtml(`${SOUND_DIR}/${file}`);
@@ -312,7 +236,6 @@ function filmAudioText(tracks) {
   return lines.join('\n');
 }
 
-/** Applies non-overlapping `{ start, end, text }` edits to `text` in one pass. */
 function splice(text, edits) {
   let out = '';
   let at = 0;
@@ -338,19 +261,11 @@ function insertBridge(html, bridge) {
   return html.slice(0, at) + bridge + html.slice(at);
 }
 
-/**
- * The real path of `p`, a resolved path below the real folder `root`: the real path of the deepest part of `p` that
- * exists, with the missing rest appended as written (`realpathish` in assets/deck-kit/build-standalone.mjs), so a
- * missing file behind a link out of work/ is still outside. When a part of `p` resolves, every shorter part does
- * too, so the deepest one is found by bisection, its folder tried first: a few realpaths per reference. Walking up
- * one part at a time took a realpath per part, which is quadratic in the reference's length.
- */
 function realpathish(root, p) {
   const real = (end) => realOf(p.slice(0, end));
   const whole = real(p.length);
   if (whole !== null) return whole;
-  if (!p.startsWith(root + sep)) return p; // Outside as written: the caller calls it escaped.
-  // ends[k] is where the part k folders below root ends; ends[0] is root itself, which is real.
+  if (!p.startsWith(root + sep)) return p;
   const ends = [root.length];
   for (let i = root.length + 1; i < p.length; i += 1) if (p[i] === sep) ends.push(i);
   let lo = 0;
@@ -364,22 +279,13 @@ function realpathish(root, p) {
   return join(found, p.slice(ends[lo] + 1));
 }
 
-/**
- * Turns a `local` rel into a `data:` URI, or says why it cannot: `escaped` when its real path leaves the real
- * workDir, `missing` when it is absent, unreadable or not a regular file (a dangling link included), or its path is
- * PATH_MAX_BYTES or longer, `too-large` past either byte limit. Each rel is read once. Every call is one copy written into the page, so the total counts
- * the file's bytes once per call: a file referenced again and again cannot take the page past the total.
- * @param {string} workDir
- * @returns {(rel: string) => { uri: string }|{ why: 'escaped'|'missing'|'too-large' }}
- */
 function embedder(workDir) {
-  const root = realOrNullSync(workDir);   // null: no work/ yet, so nothing in it can be embedded
+  const root = realOrNullSync(workDir);
   const cache = new Map();
   let total = 0;
   const load = (rel) => {
     if (root === null) return { why: 'missing' };
     const abs = resolve(root, rel);
-    // A browser cannot open it either; and node's realpath costs a pass over the whole path per link it follows.
     if (Buffer.byteLength(abs) >= PATH_MAX_BYTES) return { why: 'missing' };
     const real = realpathish(root, abs);
     if (!inside(root, real)) return { why: 'escaped' };
@@ -417,7 +323,6 @@ function embedder(workDir) {
   };
 }
 
-/** A piece of raw attribute text decoded the way the parser decodes an attribute value. */
 function decodeAttr(raw) {
   if (!raw.includes('&')) return raw;
   let value = raw;
@@ -426,16 +331,6 @@ function decodeAttr(raw) {
   return value;
 }
 
-/**
- * Every reference standalone mode reads in a page, in document order: resource attributes, `srcset` candidates, `style=`
- * values and `<style>` bodies, never slots or markers. `onRef(value, start, end)` gets the value decoded as the parser
- * decodes an attribute (a `<style>` body's url() as written) and its raw span. A `script[src]` value in `skip` is passed
- * over. A page nested deeper than HTML_MAX_DEPTH, or longer than HTML_MAX_SCAN_LENGTH, is read up to that point.
- * @param {string} html
- * @param {(value: string, start: number, end: number) => void} onRef
- * @param {{ skip?: Set<string>|null }} [opts]
- * @returns {{ stop: number, unread: null|'depth'|'size' }} `boundedParser`'s `read()`
- */
 function walkRefs(html, onRef, { skip = null } = {}) {
   const each = (offset, urls, decode) => {
     for (const u of urls) onRef(decode ? decodeAttr(u.value) : u.value, offset + u.start, offset + u.end);
@@ -465,7 +360,6 @@ function walkRefs(html, onRef, { skip = null } = {}) {
       if (name === 'style') style = { start: parser.endIndex + 1, end: parser.endIndex + 1 };
     },
     ontext() {
-      // A style body is raw text, so its text events are the body; a self-closed <svg><style/> has none.
       if (style) style.end = parser.endIndex + 1;
     },
     onclosetag(name) {
@@ -477,29 +371,10 @@ function walkRefs(html, onRef, { skip = null } = {}) {
   return read();
 }
 
-/**
- * Every reference standalone mode reads in `html`, named as its `problems` name one (decoded, trimmed), handed to
- * `onRef` in document order (C-7: the deck export asks which remotes its bundled output still loads).
- * @param {string} html
- * @param {(ref: string) => void} onRef
- * @returns {boolean} whether the whole page was read (HTML_MAX_DEPTH, HTML_MAX_SCAN_LENGTH)
- */
 export function eachStandaloneRef(html, onRef) {
   return walkRefs(html, (value) => onRef(String(value).trim())).unread === null;
 }
 
-/**
- * Embeds every local reference of a finished page as `data:` (standalone, or `inline: true`). It reads the references
- * `walkRefs` reads and edits the raw markup by span, so separators, quotes, descriptors and every other byte stay as
- * written. A reference it cannot embed stays as it is and is reported once per `{ ref, why }`. A page nested deeper
- * than HTML_MAX_DEPTH, or longer than HTML_MAX_SCAN_LENGTH, is read up to that point: what follows stays as written,
- * reported once as `{ ref: 'index.html', why: 'too-large' }`. A `script[src]` value in `skip` stays as written and is
- * never reported: the sibling files a deck's bundler inlines (`scriptFiles`).
- * @param {string} html
- * @param {string} workDir
- * @param {{ skip?: Set<string>|null }} [opts]
- * @returns {{ html: string, problems: { ref: string, why: 'missing'|'escaped'|'remote'|'too-large' }[] }}
- */
 function inlineRefs(html, workDir, { skip = null } = {}) {
   const embed = embedder(workDir);
   const problems = [];
@@ -522,7 +397,6 @@ function inlineRefs(html, workDir, { skip = null } = {}) {
   return { html: splice(html, edits), problems };
 }
 
-/** The shell to fill and its map. Only build falls back to DEFAULT_SHELL; the other modes throw BAD_SHELL. */
 function pickShell(workDir, mode, planIds, needHead, kind) {
   const build = mode === 'build';
   const raw = readConfined(workDir, 'shell.html');
@@ -537,13 +411,10 @@ function pickShell(workDir, mode, planIds, needHead, kind) {
   return { shell: DEFAULT_SHELL, map: shellMap(DEFAULT_SHELL) };
 }
 
-/** Copies one asset folder into the dist temp, skipping dot names and links; an absent folder is skipped. work/ is
- *  agent-writable (P8), so it is read by descriptor (copyTreeOut): a level swapped for a link is never followed. */
 function copyAssets(workDir, rel, tmp) {
   copyTreeOut(workDir, rel.split('/'), join(tmp, rel));
 }
 
-/** Every non-folder entry below `dir`, POSIX-relative: what the folder really holds. */
 function listFiles(dir, base = '') {
   return readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
     const rel = base ? `${base}/${d.name}` : d.name;
@@ -551,9 +422,6 @@ function listFiles(dir, base = '') {
   });
 }
 
-/** Builds `dist.tmp-<8 hex>` beside work/, then swaps it in for dist/. The temp, and so dist/, is worca's alone (0700,
- *  P8): the design folder is setgid in its owner's agent group, and a temp that group could write would let an agent
- *  plant a link the asset copies then write through. */
 function writeDist(workDir, html, ids) {
   const parent = dirname(workDir);
   const distDir = join(parent, 'dist');
@@ -569,42 +437,12 @@ function writeDist(workDir, html, ids) {
   } catch (err) {
     try {
       rmSync(tmp, RM);
-    } catch {
-      // The write failure below is the one worth reporting.
-    }
+    } catch {}
     throw new DesignError('IO', `could not write dist: ${err.message}`);
   }
   return { distDir, files };
 }
 
-/**
- * Assembles a design's work/ folder into one page (SPEC C-7). Any kind assembles by these rules (L1.16).
- * - `build`: finished sections per `.crew.json`, slots for the rest, no model JS; falls back to DEFAULT_SHELL.
- * - `run`: every section, inline JS, optional bridge.
- * - `dist`: the run page without a bridge, written with the assets to `dist/` beside work/.
- * - `standalone`: the dist page with every local reference embedded as `data:`, nothing written.
- * `inline: true` embeds the same way in any mode, before the bridge goes in. Whatever standalone or inline could not
- * embed (L1.17) is listed in `problems`, once each, and left as written; the other modes return `problems: []`.
- * The design kind is the plan's, else `kind` (a build doc is served before plan.json exists), else `web`. A board
- * kind (deck, video) takes no shell slot: each is emptied, and every section goes to the marker, in plan order. In
- * build a board kind's marker is the board (M9): `<deck-stage data-worca-board>` or `<div data-film data-worca-board>`
- * holding the fills and the sections comment the bridge places new slots by, with `<style data-worca-board-css>` last
- * in the head block and no kit or film script; with no plan, the same empty board. A
- * deck's marker is the real `deck-stage` outside build, and its foot inlines the kit scripts from `work/.kit/`, so
- * no doc references `.kit/` by URL (L7.2); a missing kit file is an `IO` error with `kitFile` set. A film outside
- * build puts its scenes in `<div data-film>`, and its foot is FILM_PLAN, the kit, global.js, one `F.scene` per
- * included scene, then `F.start()`. In `dist` and `standalone`, a film with sound (`soundTracks` of
- * `work/assets/sound/`, SPEC §5 Tracks) opens its foot with one `<audio data-film-clip>` per clip and the
- * `<audio data-film-music>`, before the first script, for film.js to play; standalone embeds them as any asset.
- * `sound: false` leaves them out (a still never carries the sound), and so do `run`, `build` and every other kind.
- * `embedded: true` makes a film's FILM_PLAN embedded outside `run` too (the MP4 export's capture page: no bar, and
- * nothing plays by itself).
- * `scriptFiles: true` (a deck's `standalone` only, for its bundler): the foot is one `<script src="<name>"></script>`
- * per script, and `scripts` holds each `{ name, text }` to write beside the page, so no code is in the page itself.
- * The inliner leaves those names as written. Asked for on another mode or kind, it is a `BAD_REQUEST`, before any read.
- * @param {{ workDir: string, plan: { kind?: string, sections?: { id: string }[] }|null, mode: 'build'|'run'|'dist'|'standalone', bridge?: string|null, inline?: boolean, kind?: string|null, scriptFiles?: boolean, sound?: boolean, embedded?: boolean }} opts
- * @returns {{ html: string, mode: string, sections: { id: string, state: 'included'|'slot'|'missing' }[], problems: { ref: string, why: 'missing'|'escaped'|'remote'|'too-large' }[], distDir?: string, files?: string[], scripts?: { name: string, text: string }[] }}
- */
 export function assembleDesign({ workDir, plan, mode, bridge = null, inline = false, kind = null, scriptFiles = false, sound = true, embedded = false } = {}) {
   if (!MODES.includes(mode)) throw new DesignError('BAD_REQUEST', `unknown assembly mode ${JSON.stringify(String(mode))}`);
   const build = mode === 'build';
@@ -620,7 +458,6 @@ export function assembleDesign({ workDir, plan, mode, bridge = null, inline = fa
   }
   const board = isBoardKind(designKind);
   const noSlots = slotless(designKind);
-  // The sections lintDesign judges, no others: a section lint never read must not reach the page.
   const ids = Array.isArray(plan?.sections) ? plan.sections.filter((s) => typeof s?.id === 'string').map((s) => s.id) : [];
   const { shell, map } = pickShell(workDir, mode, ids, bridge !== null, designKind);
   const done = build ? doneSections(workDir) : new Set();
@@ -630,8 +467,6 @@ export function assembleDesign({ workDir, plan, mode, bridge = null, inline = fa
 
   const edits = [];
   const slotted = new Set();
-  // Only the web takes slots. On a board a slot is no place: one left in a build doc would be the bridge's place for
-  // its section, off the board; a document's sections keep plan order, which its contents list and numbering follow.
   for (const slot of noSlots ? map.slots.filter((s) => s.ok) : []) edits.push({ start: slot.start, end: slot.end, text: '' });
   for (const slot of plan && !noSlots ? map.slots : []) {
     if (fills.has(slot.id)) {
@@ -642,25 +477,19 @@ export function assembleDesign({ workDir, plan, mode, bridge = null, inline = fa
     }
   }
   const fillMarker = (name, text) => { for (const at of map.markers[name]) edits.push({ ...at, text }); };
-  // A board's style goes last, so it wins over every section's own sizing on its tiles.
   const boardStyle = build && board ? `<style data-worca-board-css>${boardCss()}</style>` : '';
   fillMarker('head', [kindHead({ kind: designKind, mode, plan }), headText(workDir, included, live), boardStyle].filter(Boolean).join('\n'));
   const sectionFills = parts.filter((p) => !slotted.has(p.id) && p.fill).map((p) => p.fill).join('\n');
-  // A document's contents list, made from its included sections' headings in plan order, outside build.
   const toc = isDocKind(designKind) && !build && plan?.toc !== false
     ? tocHtml({ sections: included.map((p) => ({ id: p.id, html: p.fill })), numbered: plan?.numbered === true })
     : '';
   fillMarker('sections', wrapFills({ kind: designKind, mode, fills: sectionFills, toc }));
   const scripts = build ? [] : footScripts(workDir, included, { kind: designKind, plan, mode, embedded });
-  // A film opened alone plays its own sound: the elements go before the first script, which film.js reads at start.
   const audioText = plan && isFilmKind(designKind) && (mode === 'dist' || mode === 'standalone') && sound !== false
     ? filmAudioText(soundTracks(workDir, { ...plan, kind: designKind }))
     : '';
   fillMarker('foot', [audioText, footText(scripts, files)].filter(Boolean).join('\n'));
   let html = splice(shell, edits);
-  // Each piece was stripped alone, so text that is a tag only where two pieces meet (a fill ending `<scr`, the shell
-  // going on `ipt>`) is escaped here: build carries no model JS at all. Escaping alone, unbounded, because the joined
-  // page can nest deeper than each piece, where a second bounded strip would drop the rest. The bridge goes in after.
   if (build) html = escapeActive(html);
   let problems = [];
   if (mode === 'standalone' || inline === true) {
@@ -674,10 +503,8 @@ export function assembleDesign({ workDir, plan, mode, bridge = null, inline = fa
   return result;
 }
 
-/** Each plan part's file in a section folder, in judging order. Nothing else in the folder is judged. */
 const PART_FILES = Object.freeze([['html', 'index.html'], ['css', 'style.css'], ['js', 'script.js']]);
 const SHELL_FILE = 'shell.html';
-/** Global stylesheets: URL checks only, no scope, keyframes or vh rules. */
 const GLOBAL_CSS = Object.freeze(['tokens.css', 'global.css']);
 const LINT_MAX_FINDINGS = 200;
 
@@ -685,11 +512,6 @@ const finding = (rule, severity, section, file, message) => ({ rule, severity, s
 const listing = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 const reservedMessage = ({ tag, name }) => `<${tag} ${name}>: worca reserves data-worca-* attributes`;
 
-/**
- * The raw-text backstop for `reserved-attr` (M10): every `data-worca-` in a file's text that is not in an attribute
- * name lint parsed, as one finding, or null. A browser can read text htmlparser2 did not as markup, so this holds
- * whatever their parsers differ on; a mention in text or a comment is refused too.
- */
 function unparsedReserved(text, parsed, section, file) {
   const extra = reservedTextCount(text) - parsed;
   if (extra <= 0) return null;
@@ -697,17 +519,8 @@ function unparsedReserved(text, parsed, section, file) {
     `${file} holds "data-worca-" ${extra} more time${extra === 1 ? '' : 's'} than in attributes lint could read: worca reserves data-worca-* attributes, and a browser can read such text as one, so take it out`);
 }
 
-/** The most of a missing file's name a `missing-file` finding shows. */
 const MISSING_NAME_MAX = 200;
 
-/**
- * Whether a `local` rel of classifyRef is a plain file whose real path is inside work/, asked of the disk once per
- * rel; null when work/ itself is not there, so nothing is said about its files. A folder, a dangling link, a link
- * out of work/ and a name no disk can hold are all absent: none of them loads in an export (`embedder`'s `missing`
- * and `escaped`).
- * @param {string} workDir
- * @returns {((rel: string) => boolean)|null}
- */
 function filesOnDisk(workDir) {
   const root = realOrNullSync(workDir);
   if (root === null) return null;
@@ -728,11 +541,6 @@ function filesOnDisk(workDir) {
   };
 }
 
-/**
- * Pushes onto `out` a finding per reference that escapes work/, per one that loads from another site unless it only
- * navigates (L1.15), and, with `onDisk` (`filesOnDisk`), one `missing-file` per file that a reference loads and that
- * is not in work/: an `<img>` to a picture nobody put there shows an empty frame.
- */
 function refFindings(refs, section, file, out = [], onDisk = null) {
   const absent = new Set();
   for (const { value, nav } of refs) {
@@ -749,8 +557,6 @@ function refFindings(refs, section, file, out = [], onDisk = null) {
   return out;
 }
 
-/** Why a section's index.html lacks the one root its kind needs (C-2), or null: the first fault only. A file the
- *  scan could not read as a browser does (`unread`) cannot be shown to have it, so that comes first. */
 function rootFault({ roots, strayText, unread }, id, kind) {
   if (unread) return UNREAD[unread];
   if (roots.length !== 1) return `must hold exactly one root element, found ${roots.length}`;
@@ -763,7 +569,6 @@ function rootFault({ roots, strayText, unread }, id, kind) {
   return null;
 }
 
-/** One section's own findings, in rule order, and the ids its index.html holds. */
 function lintSection(workDir, { id, parts }, kind, onDisk = null) {
   const planned = Array.isArray(parts) ? parts : [];
   const findings = [];
@@ -809,7 +614,6 @@ function lintSection(workDir, { id, parts }, kind, onDisk = null) {
   return { findings, ids };
 }
 
-/** What makes a scene's script.js more than a function of film time (L7.19), each match naming its own token. */
 const FILM_JS = Object.freeze([
   /\b(?:setTimeout|setInterval|requestAnimationFrame|requestIdleCallback|fetch)\s*\(/g,
   /\bnew\s+Date\b/g,
@@ -820,10 +624,6 @@ const FILM_JS = Object.freeze([
   /\bawait\b/g,
   /\bwillChange\b/g,
 ]);
-/**
- * A CSS animation, transition or will-change property, in comment-stripped text: its name is group 2. will-change keeps
- * a layer rasterized by its history, so a time sought out of order paints other pixels (p8t1 live proof).
- */
 const FILM_CSS = /(^|[;{\s])((?:animation|transition)(?:-[a-z-]+)?|will-change)\s*:/g;
 const FILM_MEDIA = Object.freeze(['video', 'audio']);
 
@@ -851,29 +651,19 @@ function stripComments(text, line) {
   return out + text.slice(from);
 }
 
-/** One `film-determinism` error: `token` breaks a seek. */
 const filmFinding = (section, file, token) => finding('film-determinism', 'error', section, file, `${token} breaks a seek: the film must be a pure function of time`);
 
-/** What in a stylesheet breaks a seek: its `@keyframes`, then its animation, transition and will-change properties. */
 function filmCssTokens(css) {
   const props = [...stripComments(css, false).matchAll(FILM_CSS)].map((m) => m[2]);
   return [...scanCss(css).keyframes.map((name) => `@keyframes ${name}`), ...props];
 }
 
-/**
- * The `film-determinism` errors of one video scene (L7.19): one per distinct token per file, in the html, css, js
- * order of the other rules. A regex check that names what breaks a seek, never a run of the film: a false hit is a
- * lead's call at integration.
- * @param {string} id
- * @param {{ html: string|null, css: string|null, js: string|null }} text
- */
 function filmFindings(id, text) {
   const findings = [];
   const add = (name, tokens) => {
     const file = `sections/${id}/${name}`;
     for (const token of new Set(tokens)) findings.push(filmFinding(id, file, token));
   };
-  // `refs` misses a <video> that only holds a <source>, so every start tag is read.
   if (text.html !== null) add('index.html', scanTags(text.html).filter(({ name }) => FILM_MEDIA.includes(name)).map(({ name }) => `<${name}>`));
   if (text.css !== null) add('style.css', filmCssTokens(text.css));
   if (text.js !== null) {
@@ -884,12 +674,6 @@ function filmFindings(id, text) {
   return findings;
 }
 
-/**
- * The shell's findings, markers, slots, a board's stage, reserved attributes, then URLs, and the ids it holds. A
- * missing shell reads as ''. On every kind but the web (a board, a document) every slot is a `shell-slot-kind`
- * error, and on a board a `deck-stage` or `data-film` element is one `shell-stage` error: the assembler writes the
- * stage itself (L7.4).
- */
 function lintShell(workDir, planIds, kind, onDisk = null) {
   const shell = readConfined(workDir, SHELL_FILE) ?? '';
   const map = shellMap(shell);
@@ -936,12 +720,6 @@ function lintShell(workDir, planIds, kind, onDisk = null) {
   return { findings, ids: html.ids };
 }
 
-/**
- * A document section's heading warns: each `<h2>`/`<h3>` whose id the contents list cannot link to, no `<h2>` at all,
- * and an `<h3>` before the first `<h2>`. Nothing when index.html is missing (`missing-part` says so).
- * @param {string} workDir
- * @param {string} id
- */
 function docHeadingFindings(workDir, id) {
   const file = `sections/${id}/index.html`;
   const html = readConfined(workDir, file);
@@ -961,24 +739,12 @@ function docHeadingFindings(workDir, id) {
   return out;
 }
 
-/**
- * Lints a design's work/ folder against its plan: section roots per kind, CSS scope, references (a file they load
- * that is not in work/ too), reserved attributes, a film's determinism (its tokens.css and global.css too), the
- * shell's markers and slots; a document's brand.md `Look source:` line, its headings and a stray global.js. Never
- * throws.
- * Findings follow plan order, then tokens.css and global.css, the shell last; a `duplicate-id` goes last in its
- * first holder's group. `ok` means no error. At most 200 findings are listed, then one `truncated` warn; `counts`
- * counts every finding, the `truncated` line aside.
- * @param {{ workDir: string, plan: { kind?: string, sections?: { id: string, parts?: string[] }[] }|null }} opts
- * @returns {{ ok: boolean, findings: { rule: string, severity: 'error'|'warn', section: string|null, file: string|null, message: string }[], counts: { error: number, warn: number } }}
- */
 export function lintDesign({ workDir, plan } = {}) {
   const kind = plan?.kind;
   const sections = Array.isArray(plan?.sections) ? plan.sections.filter((s) => typeof s?.id === 'string') : [];
   const planIds = sections.map((s) => s.id);
   const onDisk = filesOnDisk(workDir);
   const groups = sections.map((s) => ({ name: s.id, section: s.id, file: `sections/${s.id}/index.html`, ...lintSection(workDir, s, kind, onDisk) }));
-  // A video's tokens.css and global.css style every scene, so the film's CSS rule holds there too (p8t1 live proof).
   const globals = GLOBAL_CSS.flatMap((file) => {
     const css = readConfined(workDir, file);
     if (css === null) return [];
@@ -987,7 +753,6 @@ export function lintDesign({ workDir, plan } = {}) {
   });
   if (isDocKind(kind)) {
     for (const group of groups) group.findings.push(...docHeadingFindings(workDir, group.section));
-    // Lint cannot know whether the lead had a project, so `project` passes here: the plan gate owns that rule.
     const look = readLookSource(readConfined(workDir, 'brand.md'), { hasProject: true });
     for (const message of look.errors ?? []) globals.push(finding('look-source', 'error', null, 'brand.md', message));
     if (readConfined(workDir, 'global.js') !== null) {
@@ -1020,5 +785,4 @@ export function lintDesign({ workDir, plan } = {}) {
   return { ok: counts.error === 0, findings, counts };
 }
 
-/** For tests: the sound lines, whose escaping no manifest that soundTracks passes can reach. */
 export const _testing = Object.freeze({ filmAudioText });

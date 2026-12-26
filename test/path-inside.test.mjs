@@ -1,6 +1,3 @@
-// test/path-inside.test.mjs — is a path in a folder (src/core/fs-scope.mjs pathInside)? The one rule behind every
-// containment check of the server: a wrong yes here reads or writes a file outside. And the real path of a folder, spelled as
-// on the disk, which is what such a check is asked about when somebody typed the path.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { mkdirSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -10,7 +7,6 @@ import { patchFs } from './helpers/fs-gate.mjs';
 import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const root = join(resolve(sep), 'srv', 'Work');
-// [path, inside, inside when strict, inside when folded, the row]
 const ROWS = [
   [root, true, false, true, 'the folder itself'],
   [root + sep, true, false, true, 'the folder itself, a separator at its end'],

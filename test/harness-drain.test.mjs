@@ -1,7 +1,3 @@
-// test/harness-drain.test.mjs
-// B2: RunHarness.pauseForDrain() — a run paused because the server is stopping saves its resume
-// point with pauseReason 'drain' and, after a resume, the person who resumed it (resumeAs), which
-// B3's auto-resume bills the next start to.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -15,7 +11,6 @@ useTempHome(after);
 
 const okVerifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '' }, summary: '' });
 
-/** A producer that calls `stop(orch)` on its first execution, then hangs until aborted. */
 function stopsOnce(getOrch, stop) {
   let fired = false;
   return async (ctx) => {
@@ -48,7 +43,6 @@ test('pauseForDrain parks the run with reason drain; after a resume the point na
   assert.equal(saved.resumePoint.resumeAs, undefined, 'never resumed: the starter (started_by) is billed');
   assert.equal(orch.pauseForDrain(), false, 'only a running run pauses');
 
-  // Resumed by ada, drained again: the point remembers ada.
   let orch2;
   orch2 = createOrchestrator({
     projectDir: dir, auto: true, claude: { mock: true }, resume: saved, resumedBy: 'ada@example.com',

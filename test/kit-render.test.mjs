@@ -1,6 +1,3 @@
-// test/kit-render.test.mjs — the /kit page pieces that need no server: renderKit (one section per registry component, a
-// labelled cell per option, escaping), the specimens that replace the old theme fixture, the pane's pseudo-state mirror,
-// the page's iframe sizing and name filter, and kit.css (only .kit-* selectors). Plan Step 3a.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -21,8 +18,6 @@ const doc = parse(html);
 const sectionOf = (id) => doc.querySelector(`section[data-kit-component="${id}"]`);
 const opts = (cell) => (cell.getAttribute('data-kit-opts') ?? '').split(' ');
 
-// The classes of test/fixtures/theme-kitchen-sink.html, captured before the fixture moved here (plan D11). Eight are not
-// listed: the old run row's (rc-sic, rc-status-word, st-violet) and the results block's (results-*) have no rule and no page.
 const FIXTURE_CLASSES = `
   agent-chip agent-origin agent-type-pill any ask-answer ask-answer-plain ask-cmd-pill ask-md ask-orb
   ask-rc-pill ask-thinking ask-thinking-label ask-thinking-meter badge btn btn-danger btn-icon btn-primary

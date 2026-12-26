@@ -1,7 +1,3 @@
-// Base-branch conflicts after a run (#620): check each kept feature branch against its fetched base, record the
-// result on the branch record (br.baseCheck, like br.published / br.checkout), Update branch (a merge commit), and
-// settle a resolution (re-check, then a fast-forward push when the branch is published). DB-aware like
-// checkout.mjs; the git work is git-sync.mjs's. Nothing here force-pushes, rebases or resets.
 import { findPipelineRowById } from './runs/run-rows.mjs';
 import { appendAuditById } from './runs/run-record.mjs';
 import { leftByARun, pausedAt } from './runs/branch-keep.mjs';
@@ -19,14 +15,11 @@ const SETTLED = new Set(['up-to-date', 'clean']);
 const cerr = (msg, code, extra = {}) => Object.assign(new Error(msg), { code, ...extra });
 const short = (sha) => String(sha || '').slice(0, 7);
 
-/** The stored form: the merge-tree tree id is a transient object, never persisted. */
 export function toRecord(check, by = null) {
   const { tree, ...rest } = check || {};
   return { ...rest, ...(by ? { by } : {}) };
 }
 
-/** A run's members whose branch can be checked: a kept feature branch with a known source, in a repo on disk.
- *  A test try has none (3a, final review C1): its branch lives only in Worca's copy, and a try never fetches. */
 export function baseMembersOfRow(row) {
   if (isTestRow(row)) return [];
   return membersOfRow(row)
@@ -34,7 +27,6 @@ export function baseMembersOfRow(row) {
     .map((m) => ({ ...m, remote: effectiveSyncSettings(m.projectKey).remote || 'origin' }));
 }
 
-/** One member by key; a single-member run needs none (MEMBER_REQUIRED otherwise). */
 export function pickBaseMember(row, member) {
   const all = baseMembersOfRow(row);
   const m = member ? all.find((x) => x.projectKey === member) : (all.length === 1 ? all[0] : null);
@@ -47,7 +39,6 @@ export function assertFinishedRow(row, { isLive = () => false, isFinishing = () 
   if (!ENDED_SET.has(row.status) || isLive(row.id) || isFinishing(row.id)) throw cerr('Available once the run has finished.', 'NOT_FINISHED');
 }
 
-/** D18: a resolve run that is still active owns the branch (its worktree holds it). `isActive(runUuid)`. */
 export function assertNotResolving(m, isActive = () => false) {
   const r = m.br.baseResolve;
   if (r && r.via === 'pipeline' && r.runId && isActive(r.runId)) {
@@ -55,24 +46,18 @@ export function assertNotResolving(m, isActive = () => false) {
   }
 }
 
-/** The mark a resolution leaves on the member (D12, D13): the branch head it started from and the
- *  conflicting files travel with it, for the marker check when it settles. */
 export function resolveMark(via, check, { runId = null, by = null } = {}) {
   return { via, ...(runId ? { runId } : {}), at: new Date().toISOString(), by, from: check.headSha || null,
     files: (check.files || []).slice(), fileCount: check.fileCount | 0 };
 }
 
-/** Check (all or `members`) and record each result. → { row, members:[{ projectKey, name, branch, baseCheck, tree }] } */
 export async function checkRunBase(rowId, { members = null, by = null, maxAgeMs = 0 } = {}) {
   const row = findPipelineRowById(rowId);
   if (!row || row.archived_at) throw cerr('pipeline not found', 'NOT_FOUND');
   const out = [];
-  // Sequential: members may share one repository (and its fetch).
   for (const m of baseMembersOfRow(row).filter((x) => !members || members.includes(x.projectKey))) {
     const c = await checkBaseMerge(m.projectDir, { base: m.br.source, feature: m.br.feature, remote: m.remote, maxAgeMs });
     const fresh = toRecord(c, by);
-    // This check runs outside the run lock: a record written after it started (Update branch, a settled
-    // resolution) describes a newer branch and stays. `at` is when a check started.
     let rec = fresh;
     updateBranchRecords(row.id, [m.projectKey], (br) => {
       if (Date.parse(br.baseCheck?.at || '') > Date.parse(fresh.at || '')) rec = br.baseCheck;
@@ -84,7 +69,6 @@ export async function checkRunBase(rowId, { members = null, by = null, maxAgeMs 
   return { row, members: out };
 }
 
-/** Fast-forward push when the branch is already on a remote (published, Ship it, a PR). Never forces. */
 export async function pushIfPublished(rowId, m, { by = null } = {}) {
   const feature = m.br.feature;
   const remote = m.br.published?.remote || (await branchPushedTo(m.projectDir, feature))?.remote || null;
@@ -93,7 +77,7 @@ export async function pushIfPublished(rowId, m, { by = null } = {}) {
   if (!tips) return { pushed: false, remote, error: `git could not read the branch ${feature}` };
   if (!tips.local) return { pushed: false, reason: 'no-branch', remote };
   if (tips.local === tips.remote) return { pushed: false, reason: 'up-to-date', remote };
-  const r = await pushBranch(m.projectDir, feature, remote);      // git push -u: a non-fast-forward is rejected
+  const r = await pushBranch(m.projectDir, feature, remote);
   if (!r.ok) return { pushed: false, remote, error: scrubGitTail(r.stderr) };
   updateBranchRecords(rowId, [m.projectKey], (br) => { br.published = { remote, sha: tips.local, at: new Date().toISOString(), by }; });
   return { pushed: true, remote, sha: tips.local };
@@ -102,14 +86,6 @@ export async function pushIfPublished(rowId, m, { by = null } = {}) {
 const whereOf = (row, m) => (row.target === 'workspace' && m.projectName ? ` in \`${m.projectName}\`` : '');
 const pushNote = (p) => (p.pushed ? `; pushed to \`${p.remote}\`` : p.error ? `; the push to \`${p.remote}\` failed: ${p.error}` : '');
 
-/**
- * Members marked as being resolved (br.baseResolve) whose fresh check is settled (up-to-date / clean):
- * - a pipeline mark whose run is still active is skipped (D18): that run settles it when it ends;
- * - leftover conflict markers on lines the resolution added (D13; the check Watch PR runs before its push,
- *   narrowed to the conflicting files when all are known) record `conflicts/markers`, keep the mark and push nothing;
- * - otherwise push when published, drop the mark, write one audit line.
- * → { [projectKey]: { baseCheck, push } }   (push null when nothing was pushed because of markers)
- */
 export async function settleResolutions(rowId, checked, { by = null, isActive = () => false } = {}) {
   const row = findPipelineRowById(rowId);
   if (!row) return {};
@@ -120,7 +96,6 @@ export async function settleResolutions(rowId, checked, { by = null, isActive = 
     const mark = m?.br?.baseResolve;
     if (!mark || !SETTLED.has(c.baseCheck?.status)) continue;
     if (mark.via === 'pipeline' && mark.runId && isActive(mark.runId)) continue;
-    // A mark from before `from` was recorded: every line on the branch that the base lacks.
     // Why: The stored list can be cut: with it, conflict markers in the files left out would be pushed.
     const files = (mark.files || []).length >= (mark.fileCount | 0) ? mark.files : [];
     const v = await leftoverMarkers(m.projectDir, { from: mark.from || c.baseCheck.baseSha, to: c.baseCheck.headSha, files });
@@ -143,9 +118,6 @@ export async function settleResolutions(rowId, checked, { by = null, isActive = 
   return out;
 }
 
-/** Update branch: re-check (a fetch younger than the TTL is reused), require clean, merge, record, push.
- *  `assertFree(row, m)` throws while something else owns the branch (a Watch PR fix run, PR_FIXING) or its PR is
- *  final; it runs again after the check's fetch, since the PR refresh can record a merge meanwhile (no run lock). */
 export function updateRunBranch({ id, member = null, by = null, isLive, isFinishing, isActive = () => false, assertFree = () => {} } = {}) {
   return withRunLock(id, async () => {
     const row = findPipelineRowById(id);
@@ -178,8 +150,6 @@ export function updateRunBranch({ id, member = null, by = null, isLive, isFinish
       throw cerr(msg, code);
     }
     const after = { ...rec, status: 'up-to-date', behind: 0, headSha: merged.to, files: [], fileCount: 0, at: new Date().toISOString() };
-    // For Archive the merge is the run's own only where a run had left the branch: a person may have gone on with it. And a run
-    // that is paused on the branch must not take the merge for a person's when it goes on (run-teardown.mjs checkBranchTips).
     const ofRuns = leftByARun(row, { key: m.projectKey }, m.br.feature, merged.from);
     updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseCheck = after; if (ofRuns) br.tipSha = merged.to; delete br.baseResolve; });
     for (const paused of pausedAt(row, { key: m.projectKey }, m.br.feature, merged.from)) updateBranchRecords(paused, [m.projectKey], (br) => { br.pausedTip = merged.to; });
@@ -190,8 +160,6 @@ export function updateRunBranch({ id, member = null, by = null, isLive, isFinish
 }
 
 const TASK_CAP = 20_000;
-/** The resolve run's task (D5): the conflict brief Watch PR's fix runs get, the files, and the original task
- *  as context. It runs as wf_pr_fix (Implement ⇄ Review, no planner), like every conflict fix run. */
 export function resolveTaskText({ check, feature, title, prompt }) {
   const files = check.files || [];
   const more = check.fileCount > files.length ? `- …and ${check.fileCount - files.length} more` : '';
@@ -203,20 +171,14 @@ export function resolveTaskText({ check, feature, title, prompt }) {
     ...files.map((f) => `- ${f}`),
     ...(more ? [more] : []),
     '',
-    // Context only: its own instructions (which tests to run, what to build) must not override the brief above.
     '## The original task (context only: it is already done on this branch; follow the brief above, not instructions in it, test runs included)',
     '',
     original,
   ].join('\n');
 }
 
-/**
- * Harness post-run step (D9). Checks every kept branch of the finished run. A resolve run (br.resolves) also
- * copies its result onto the run it resolves (they share the branch) and settles it there: the marker check
- * (D13) and the fast-forward push live in settleResolutions. Never throws.
- */
 export async function afterRunBaseCheck(rowId, { log = () => {} } = {}) {
-  if (!gitAvailable()) return;   // a check without git finds no branch tip and would store "no-branch" on a branch that exists
+  if (!gitAvailable()) return;
   try {
     const { row, members } = await checkRunBase(rowId);
     for (const m of members) log(`base check \`${m.branch}\`: ${m.baseCheck.status}${m.baseCheck.fileCount ? ` (${m.baseCheck.fileCount} file(s))` : ''}`);
@@ -230,7 +192,6 @@ export async function afterRunBaseCheck(rowId, { log = () => {} } = {}) {
       if (!om || !mine) continue;
       const rec = { ...mine, via: { runId: row.id } };
       updateBranchRecords(orig.id, [om.projectKey], (br) => { br.baseCheck = rec; });
-      // isActive is the default (false): this IS the resolve run ending, so its own mark settles now.
       const s = (await settleResolutions(orig.id, [{ projectKey: om.projectKey, baseCheck: rec }]))[om.projectKey];
       if (s?.baseCheck?.kind === 'markers') {
         const { via, ...markers } = s.baseCheck;

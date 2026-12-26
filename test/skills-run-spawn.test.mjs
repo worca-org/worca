@@ -1,6 +1,3 @@
-// test/skills-run-spawn.test.mjs — skills registry design §4.3, spawn side: the audit clause, runOpts'
-// one --plugin-dir per set plugin, and the executor's sideload safety net (a refused spawn is
-// dispatched once more without the set skills). No claude spawn: the executor's runClaude seam.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -18,7 +15,6 @@ afterEach(() => { _testing.runClaude = null; });
 
 const RO = { role: 'planner', prompt: 'p', systemPrompt: '', allowedTools: ['Read'] };
 const DIRS = [join(scratch, 'skills', 'billing'), join(scratch, 'skills', 'general')];
-// The CLI's refusal under managed `disableSideloadFlags` (P3 Task 0: the text read from the CLI binary), as the runner words a non-zero exit.
 const REFUSAL = "claude exited with code 1: --plugin-dir is disabled by your organization's managed settings (disableSideloadFlags)";
 
 test('renderSkillAudit / renderContextAudit: no layer ⇒ the line is unchanged; a layer appends its clause', () => {
@@ -40,7 +36,6 @@ test('runOpts: no set skills ⇒ pluginDirs stays absent (byte-identical spawn);
   assert.deepEqual(runOpts({ projectDir: scratch, claudeOpts: {}, skillPluginDirs: DIRS }, RO).pluginDirs, DIRS);
 });
 
-/** One agent execution through the real executor; `claudeOpts.mock` keeps any fallthrough offline. */
 const agentCtx = (over = {}) => ({
   node: { id: 'n_a', kind: 'agent', key: 'custom', config: {}, agentPrompt: 'You are custom.', tools: [] },
   nodeId: 'n_a', executionId: 'x:n_a:1', ordinal: 1, cycle: 1,
@@ -50,7 +45,6 @@ const agentCtx = (over = {}) => ({
   projectDir: scratch, pipelineDir: scratch, taskPrompt: 'T', toolInstruction: '', extras: [], agentPrompts: {}, workspace: null,
   claudeOpts: { mock: true }, ...over,
 });
-/** A fake runClaude: `script(opts, n)` answers call n (1-based); every call's options are kept. */
 const seam = (script) => {
   const calls = [];
   _testing.runClaude = async (opts) => { calls.push(opts); return script(opts, calls.length); };
@@ -103,7 +97,6 @@ test('safety net: the re-dispatch keeps the abort signal and reports ITS session
   const ac = new AbortController();
   const r = await runAgentExecution(agentCtx({ skillPluginDirs: DIRS, signal: ac.signal }));
   assert.equal(r.sessionId, 'sess-retry', 'a pause after the net resumes the session that ran');
-  // The child's signal folds the run's in with the node time limit (E4): a pause still reaches it.
   ac.abort();
   assert.equal(calls[1].signal.aborted, true, 'a pause still reaches the re-dispatched child');
 });

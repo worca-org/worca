@@ -1,5 +1,3 @@
-// test/ui-folder-changes.test.mjs — Projects, any way (P1b): folder-changes.mjs (counts, words, the Apply bar,
-// the Apply to folder dialog, Discard) and run-glance's headline for a finished folder run.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -273,7 +271,7 @@ test('Apply to folder dialog: keyboard, scrim and every error stay inside the di
         { path: '2026-03/i.pdf', reason: 'failed', message: 'ENOSPC: no space left on device' }] };
       const done = openApplyDialog({ doc, pipelineId: 'p1', fetch: planFetch([], { apply: () => json(200, result) }) });
       await tick(); await tick();
-      doc.querySelector('.fc-go').focus();   // jsdom's click() moves no focus: without this the Close-focus check below could not fail
+      doc.querySelector('.fc-go').focus();
       doc.querySelector('.fc-go').click();
       await tick(); await tick();
       const modal = doc.querySelector('.fc-modal');

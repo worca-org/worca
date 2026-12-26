@@ -1,7 +1,3 @@
-// src/core/house-brief.mjs — the per-project house brief: a deterministic digest of the project's worca memory
-// (trap/defect-class files as the known-bug list), CLAUDE.md, the design tokens in style.css, a one-line index of
-// components, card types, endpoints and workflows, and the open specs in plans/, kept within a word budget. Pinned
-// lines are stored apart and merged into every build; a build happens only when the source hash or the pins change.
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,11 +16,8 @@ export const HOUSE_BRIEF_PINS_FILE = 'house-brief-pins.json';
 export const PIN_MAX_LINES = 20;
 export const PIN_MAX_CHARS = 240;
 const LINE_MAX_CHARS = 240;
-const SOURCE_MAX_BYTES = 4 * 1024 * 1024; // ui/public/app.js is ~1.9 MB
+const SOURCE_MAX_BYTES = 4 * 1024 * 1024;
 
-// Brief order, highest priority first. The budget trims from the LAST section upward: the index
-// (endpoints, components, card types, workflows, tokens) goes before specs, memory, CLAUDE.md and
-// known bugs. Pinned lines are never trimmed.
 export const SECTIONS = Object.freeze([
   { kind: 'pinned', title: 'Pinned', trim: false },
   { kind: 'known-bugs', title: 'Known bugs (memory traps)', trim: true },
@@ -37,7 +30,6 @@ export const SECTIONS = Object.freeze([
   { kind: 'components', title: 'Components', trim: true },
   { kind: 'endpoints', title: 'Endpoints', trim: true },
 ]);
-// The sources Settings lists: one row per kind that had at least one file, in this order.
 export const SOURCE_LABELS = Object.freeze({
   memory: 'Memory', 'claude-md': 'CLAUDE.md', tokens: 'Design tokens', components: 'Components and card types',
   endpoints: 'Endpoints', workflows: 'Workflows', plans: 'Specs in plans/',
@@ -46,24 +38,20 @@ export const SOURCE_LABELS = Object.freeze({
 const sha1 = (s) => createHash('sha1').update(String(s), 'utf8').digest('hex');
 const depth = (rel) => rel.split('/').length;
 
-/** One brief line: no fence markers (proseWords drops text between them), one line, capped. */
 export function flat(s, max = LINE_MAX_CHARS) {
   const t = String(s ?? '').replace(/`{3,}/g, '').replace(/\s+/g, ' ').trim();
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 const firstSentence = (s) => { const t = flat(s); const m = /^(.+?[.;])(\s|$)/.exec(t); return m ? m[1] : t; };
 
-// ── Memory: the known-bug list (clarify answer: trap/defect-class files only) ──
 const BUG_KINDS = new Set(['trap', 'defect-class']);
 const BUG_NAME_RE = /(^|[-_.])(traps?|defects?|defect-class(es)?)($|[-_.])/i;
 const BUG_TEXT_RE = /\b(traps?|defect class(es)?)\b/i;
-/** Known bug: frontmatter `kind: trap|defect-class`, a trap/defect name segment, or a description naming one. */
 export function isKnownBugMemory({ name = '', description = '', extra = {} } = {}) {
   if (BUG_KINDS.has(String(extra?.kind || '').toLowerCase())) return true;
   return BUG_NAME_RE.test(name) || BUG_TEXT_RE.test(description || '');
 }
 
-// ── CLAUDE.md: prose lines; code fences and worca's own run block (src/core/run-manifest.mjs) dropped ──
 const WORCA_BLOCK_RE = /<!-- worca-cc:context:begin[^>]*-->[\s\S]*?<!-- worca-cc:context:end -->/g;
 export function claudeMdLines(text) {
   const out = [];
@@ -77,7 +65,6 @@ export function claudeMdLines(text) {
   return out;
 }
 
-// ── Design tokens: custom properties of bare :root blocks only (not :root[data-theme=…]) ──
 export function tokenLines(css) {
   const src = String(css || '').replace(/\/\*[\s\S]*?\*\//g, '');
   const out = [];
@@ -92,7 +79,6 @@ export function tokenLines(css) {
   return out;
 }
 
-// ── Components: path + the first sentence of the file's leading // comment ──
 export const COMPONENT_RE = /(^|\/)(components|ui\/public)\/.+\.(mjs|js|jsx|tsx|vue|svelte)$/;
 export const VENDOR_RE = /(^|\/)(vendor|vendored|third[-_]party)\//;
 const TOOL_DIRECTIVE_RE = /^\s*(?:@ts-|@jsx|@flow|\/\s*<reference|(?:eslint|oxlint|prettier|biome)-|#\s*source)/;
@@ -105,8 +91,6 @@ export function componentLine(rel, text) {
   return /\p{L}/u.test(desc) ? flat(`${rel} — ${desc}`) : rel;
 }
 
-// ── Card types: registerXCard('t'), card.type === 't', X_CARD_TYPE(S) = 't' | ['t', …] | new Set(['t', …]),
-//    X_CARD_BUILDERS = { t: build, … } ──
 const CARD_RES = [
   /\bregister\w*Card\(\s*['"]([\w-]+)['"]/g,
   /\bcard\.type\s*===?\s*['"]([\w-]+)['"]/g,
@@ -125,7 +109,6 @@ export function cardTypeNames(text) {
   return [...out];
 }
 
-// ── Endpoints: Express-style literal routes; the `// METHOD /path — text` line above is the one-liner ──
 export const ENDPOINT_FILE_RE = /(^|\/)((server|app|index|api|router|routes)\.(mjs|cjs|js|ts)|routes?\/[^/]+\.(mjs|cjs|js|ts))$/;
 const ROUTE_RE = /^[ \t]*(?:app|router|server)\.(get|post|put|patch|delete)\(\s*(['"`])(\/[^'"`$]*)\2\s*,\s*([\w.]+)?/gm;
 const ROUTE_NOTE_RE = /^\s*\/\/\s*(?:GET|POST|PUT|PATCH|DELETE)\s+\S+(?:\s*—|\s+->|\s+-(?!>))\s*(\S.*)$/;
@@ -138,7 +121,7 @@ export function endpointLines(text) {
   let lineNo = 0;
   for (const m of src.matchAll(ROUTE_RE)) {
     for (; pos < m.index; pos++) if (src.charCodeAt(pos) === 10) lineNo++;
-    if (m[4]?.startsWith('express.')) continue; // a body parser mounted on the route's path, not the route
+    if (m[4]?.startsWith('express.')) continue;
     const key = `${m[1].toUpperCase()} ${m[3]}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -148,7 +131,6 @@ export function endpointLines(text) {
   return out;
 }
 
-// ── Workflows: wf_ ids (literal or *_WORKFLOW_ID constants) with their names; JSON workflow files ──
 export const WORKFLOW_FILE_RE = /workflows?/i;
 export function workflowLines(rel, text) {
   const src = String(text || '');
@@ -158,7 +140,7 @@ export function workflowLines(rel, text) {
       const w = JSON.parse(src);
       if (w && typeof w.id === 'string' && (w.nodes || w.steps)) out.push(flat(`${w.id} — ${w.name || w.id} (${rel})`));
     // Why: One broken JSON file named like a workflow would cost the project its whole house brief.
-    } catch { /* not a workflow file */ }
+    } catch {}
     return out;
   }
   const names = new Map([...src.matchAll(/\b([A-Z][A-Z_]*)_WORKFLOW_NAME\s*=\s*['"]([^'"]+)['"]/g)].map((m) => [m[1], m[2]]));
@@ -172,7 +154,6 @@ export function workflowLines(rel, text) {
   return out;
 }
 
-// ── Specs: plans/*.md that are still open; "Title — first sentence (path)" ──
 const DONE_RE = /\b(implemented|shipped|done|merged|superseded|closed)\b/i;
 export function planLine(rel, text) {
   const lines = String(text || '').split(/\r?\n/);
@@ -186,8 +167,6 @@ export function planLine(rel, text) {
   return flat(one ? `${flat(title, 120)} — ${one} (${rel})` : `${flat(title, 120)} (${rel})`);
 }
 
-/** Read every source. No clock: the caller stamps readAt.
- *  → { lines: { [kind]: string[] }, groups: [{ kind, label, files, hash }], sourceHash } */
 export async function collectHouseBriefSources({ projectKey, projectDir, root = memoryRoot() }) {
   const lines = Object.fromEntries(SECTIONS.map((s) => [s.kind, []]));
   const groups = new Map();
@@ -248,7 +227,7 @@ export async function collectHouseBriefSources({ projectKey, projectDir, root = 
       if (text == null) continue;
       const line = planLine(f, text);
       if (line) lines.plans.push(line);
-      note('plans', f, sha1(text)); // a closed spec still counts: re-opening it must rebuild
+      note('plans', f, sha1(text));
     }
   }
 
@@ -258,8 +237,6 @@ export async function collectHouseBriefSources({ projectKey, projectDir, root = 
   return { lines, groups: out, sourceHash: sha1(out.map((g) => `${g.kind}:${g.hash}`).join('\n')) };
 }
 
-/** Pure: the markdown brief within `budget` words. Trims whole lines from the last trimmable section up.
- *  → { text, words, trimmed: { lines, bySection } } */
 export function renderHouseBrief(lines, pinned = [], { budget = HOUSE_BRIEF_WORD_BUDGET } = {}) {
   const HEAD = '# House brief';
   const kept = Object.fromEntries(SECTIONS.map((s) => [s.kind, s.kind === 'pinned' ? pinned.map((l) => flat(l)).filter(Boolean) : [...(lines?.[s.kind] || [])]]));
@@ -285,7 +262,6 @@ const briefPath = (projectKey) => join(projectStorePath(projectKey), HOUSE_BRIEF
 const pinsPath = (projectKey) => join(projectStorePath(projectKey), HOUSE_BRIEF_PINS_FILE);
 const readJson = (file) => { try { return parseJsonOr(readRegularTextSync(file), null); } catch { return null; } };
 
-/** → { pins } or { error } (the route answers 400 with it). Blank lines dropped, duplicates collapsed. */
 export function normalisePins(input) {
   if (!Array.isArray(input)) return { error: 'pinned must be a list of lines' };
   const pins = [];
@@ -311,8 +287,6 @@ export function writeHouseBriefPins(projectKey, input) {
 }
 export function readHouseBrief(projectKey) { return readJson(briefPath(projectKey)); }
 
-/** The stored brief; rebuilt first when the source hash, the pins or the budget changed, or on `force`.
- *  → { version, builtAt, sourceHash, pinsHash, budget, brief, words, trimmed, sources, pinned, rebuilt } */
 export async function ensureHouseBrief({ projectKey, projectDir, force = false, now = () => new Date(), root = memoryRoot(), budget = HOUSE_BRIEF_WORD_BUDGET }) {
   const pinned = readHouseBriefPins(projectKey);
   const pinsHash = sha1(pinned.join('\n'));

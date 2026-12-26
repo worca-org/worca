@@ -1,9 +1,5 @@
-// ui/public/workflows/versions-view.mjs — the Versions page of a workflow (plans/workflow-tests-plan.md Task 8;
-// canvas board 7). Pure DOM: app.js owns data and actions. Words per D10.
 import { button, h as el } from '../dom.mjs';
 
-// A history entry is the row as it was just BEFORE a write (workflow-revisions.mjs snapshotRowTx), stamped with the
-// write's time: each line says what Restore gives back, never the state after that write.
 const BEFORE_TEXT = {
   save: (at) => `Before the save of ${at}`,
   defaults: (at) => `Before step defaults changed, ${at}`,
@@ -12,15 +8,11 @@ const BEFORE_TEXT = {
 };
 
 const btn = (doc, label, onClick, cls = 'btn btn-sm') => button(doc, label, { cls, onClick });
-/** Row buttons share a short label; the accessible name says which version or save it acts on. */
 const named = (b, label) => { b.setAttribute('aria-label', label); return b; };
-/** A data-focus-key per button: app.js puts the focus back on it after a repaint, and a closing dialog finds it (layers.mjs). */
 const keyed = (b, key) => { b.dataset.focusKey = key; return b; };
-/** Who did it, or null: 'local' (a local install, identity.mjs actorLabel) is nobody in particular. */
 const who = (by) => (typeof by === 'string' && by.trim() && by.trim() !== 'local' ? by.trim() : null);
 const when = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 
-/** U-T7 (F14, D7): the Draft row against the LATEST version (what Save version compares with), so it is right at once after a save. */
 function draftSaid(o) {
   const si = o.sinceLatest || (o.draft ? { versionNo: o.liveVersionNo, changed: o.draft.changed, changes: o.draft.changes } : null);
   if (!si) return `Same as v${o.liveVersionNo}`;
@@ -28,13 +20,6 @@ function draftSaid(o) {
   return si.versionNo === o.liveVersionNo ? `Same as v${si.versionNo}` : `Same as v${si.versionNo} · new runs use v${o.liveVersionNo}`;
 }
 
-/**
- * @param {HTMLElement} root
- * @param {{name:string, liveVersionNo:number|null, draft:null|{changed:boolean, changes:string[]}, versions:Array, history:Array}} o
- * @param {{saveVersion:Function, useVersion:Function, restore:Function, openCanvas:Function}} actions
- * @param {{doc: Document, error?: string|null, loading?: boolean}} ctx  error: why there is no overview (the server's
- *   reason, or no answer); loading: the overview of the workflow now open is still being read
- */
 export function renderVersionsPage(root, o, actions, { doc, error = null, loading = false }) {
   root.replaceChildren();
   const wrap = el(doc, 'div', 'wfv-vpage');
@@ -59,7 +44,6 @@ export function renderVersionsPage(root, o, actions, { doc, error = null, loadin
     const table = el(doc, 'div', 'card wfv-vt');
     const draft = el(doc, 'div', 'wfv-vt-draft');
     const d = o.draft;
-    // M1: a workflow deleted and saved again keeps its old versions with none in use: new runs use the draft.
     const what = !Number.isInteger(o.liveVersionNo) ? 'No version in use yet: new runs use your draft' : draftSaid(o);
     draft.append(el(doc, 'span', 'wfv-vt-no', 'Draft'),
       (() => { const c = el(doc, 'span', 'wfv-vt-main'); c.append(el(doc, 'b', '', 'Your draft'), el(doc, 'span', 'hint', what)); return c; })(),

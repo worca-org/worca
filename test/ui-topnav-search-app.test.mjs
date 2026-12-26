@@ -1,8 +1,3 @@
-// test/ui-topnav-search-app.test.mjs — the top bar search inside the real app (app.js boots in jsdom):
-// ⌘K opens the search and not Ask Worca, rows come from the live runs, History, projects and the lazy
-// workflow / schedule reads (fetched once per open), each row routes, the Ask Worca row hands over to
-// the chat, and the Escape that closes the search never steps a run's detail back.
-// One app per file (test/helpers/shared-app-boot.mjs), so boot() below also undoes what the row before it left.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -24,8 +19,6 @@ const ARMS = [
 
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const DEFAULT = { config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 };
-/** The server's answer to one request. The rows of the Add-ons group for your own models come from the config read at
- *  boot, so every row's server knows one own model. `arms` win over the file's. */
 function answer(url, arms = [], threads = []) {
   const path = url.split('?')[0];
   const arm = [...arms, ...ARMS].find(([p]) => path === p);
@@ -33,8 +26,6 @@ function answer(url, arms = [], threads = []) {
   if (path.startsWith('/api/ask/threads')) return json({ threads: url.includes('q=') ? threads : [] });
   return json(DEFAULT);
 }
-// What the search reads on an open, with nothing in it: the last answer is kept for the next open, so boot() opens the
-// search on this once and a row never lists what an earlier one read.
 const NOTHING = [
   ['/api/workflows', () => ({ workflows: [] })],
   ['/api/schedules', () => ({ schedules: [], tickets: [], counts: {} })],
@@ -46,12 +37,10 @@ const NOTHING = [
 
 const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: (u) => answer(u),
-  // A series row routes to #schedules/s:<id>, and the Schedules page parses its icons with the global.
   setup: (window) => { globalThis.DOMParser = window.DOMParser; },
 });
 after(() => { delete globalThis.DOMParser; });
 
-/** Undo what a row leaves on the page: the mode dialog, the open provider rows, a highlight, words in the composer. */
 function tidy() {
   const { window, document: doc } = app;
   if (modeOpen(doc)) doc.getElementById('mode-done').click();
@@ -62,10 +51,6 @@ function tidy() {
   composer.dispatchEvent(new window.Event('input', { bubbles: true }));
 }
 
-// The shared app as a row wants it, with one live run (r1) and nothing read for the search yet.
-// `down`: path → 'reject' (the network fails) or an HTTP status (the server answers with an error).
-// `threads`: the /api/ask/threads?q= answer. `holds`: path → a promise the answer waits for (a test may add one after
-// boot, and lift `down` entries too).
 async function boot({ down = {}, threads = [], arms = [], holds = {} } = {}) {
   const { window, document: doc } = app;
   tidy();
@@ -86,7 +71,7 @@ async function boot({ down = {}, threads = [], arms = [], holds = {} } = {}) {
     target.dispatchEvent(e);
     return e;
   };
-  key(input, 'Escape');                                 // a row may leave the search open: the next ⌘K would close it
+  key(input, 'Escape');
   input.value = '';
   app.recv({ type: 'plugins-changed' });
   key(doc.body, 'k', { metaKey: true });
@@ -265,7 +250,6 @@ test('each row routes; the Ask in Chat row hands what was typed to the chat', as
       await settle(window);
       assert.equal(window.location.hash, '#schedules/s:sch_1');
     } },
-    // Ask worca beside the page (L7): on another page the row is "Ask worca · with this page" and opens the side column.
     { name: 'Ask worca with text, from another page: the side column opens with it in the composer, the page stays', run: async () => {
       const { window, doc, key, type, click } = await boot();
       window.location.hash = '#runs';
@@ -303,7 +287,7 @@ test('the Escape that closes the search never steps an open run back to the list
   const shell = doc.getElementById('runs-shell');
   const { layout } = shell.dataset;
   t.after(() => { if (layout === undefined) delete shell.dataset.layout; else shell.dataset.layout = layout; });
-  shell.dataset.layout = 'slide';                       // where a run's Escape does route back
+  shell.dataset.layout = 'slide';
   key(doc.body, 'k', { metaKey: true });
   assert.equal(doc.activeElement, input);
   const e = key(input, 'Escape');
@@ -316,7 +300,6 @@ test('the Escape that closes the search never steps an open run back to the list
   assert.equal(window.location.hash, '#runs', 'with the search shut, Escape is the page’s again');
 });
 
-// ── Settings and Add-ons rows (FEAT-1): the route, the highlight, and the hand-off after a locked pick ──
 async function searchPick(ctx, query, title) {
   ctx.key(ctx.doc.body, 'k', { metaKey: true });
   ctx.type(query);
@@ -451,7 +434,6 @@ test('a Labs-locked pick opens its row in Labs; turning it on takes the user on;
 
 const CHAT = (i) => ({ id: `ask_0000000${i}`, title: `Login chat ${i}`, updatedAt: AGO(i * 6e4), archivedAt: null, archived: false });
 
-// ── Marketplace plugins and Add-ons inner rows ─────────────────────────────
 const ZERO = { taskSources: 0, chatChannels: 0, mcpServers: 0, models: 0, agents: 0, scripts: 0, skills: 0, workflows: 0 };
 const JIRA = { name: 'jira', version: '1.0.0', pinnedSha: 'a'.repeat(40), repo: 'https://github.com/acme/plugins', subdir: 'plugins/jira',
   marketplace: 'acme', marketplaceName: 'Acme', enabled: true, linked: false, broken: false, apiMismatch: null, pythonMissing: false,
@@ -475,8 +457,6 @@ const MARKET_ARMS = [
     schema: [{ key: 'baseUrl', label: 'Base URL', required: true }], values: { baseUrl: '' } }], channels: [] })],
 ];
 const sheet = (doc) => doc.getElementById('mk-sheet');
-// searchPick types right after ⌘K, before loadTopnavLazy settles: rows that come from the lazy reads (plugins,
-// marketplaces, MCP servers) need the open to settle first.
 async function searchPickLoaded(ctx, query, title) {
   ctx.key(ctx.doc.body, 'k', { metaKey: true });
   await settle(ctx.window, 8);
@@ -522,7 +502,7 @@ test('the plugin lists are read once and kept until plugins-changed; never the m
   await open();
   const first = ctx.count('/api/plugins');
   assert.ok(first >= 1);
-  await open(); await open();                           // close, then open again
+  await open(); await open();
   assert.equal(ctx.count('/api/plugins'), first, 'a second open reads nothing new');
   ctx.recv({ type: 'plugins-changed', action: 'install' });
   await open(); await open();
@@ -587,7 +567,6 @@ test('Add-ons inner rows land on their row or card and flash it', async () => {
   ]);
 });
 
-// A model pick clears every narrowing the catalogue keeps (search box, chip, Source, Just imported, a folded group).
 const MODEL_ARMS = [
   ['/api/models', () => ({ models: [MY_GPT], plugin: [], policy: [], predefined: [], efforts: ['high'], codex: [], copilot: [] })],
   ['/api/providers', () => ({})],
@@ -633,7 +612,6 @@ test('a model pick lands on its row whatever the catalogue was narrowed by: a ch
         ['/api/providers/copilot/models', () => ({ models: [{ id: 'gpt-5', name: 'GPT-5', vendor: 'OpenAI' }] })],
         ['/api/providers/copilot/import-models', () => ({ created: ['copilot-gpt-5'], updated: [], skipped: [] })],
       ]);
-      // Add model › A provider (Copilot) › Next: step 2 lists Copilot's models.
       press(ctx, ctx.doc.getElementById('model-create-btn'));
       await settle(ctx.window, 2);
       press(ctx, ctx.doc.querySelector('#mv-editor-host .mdl-add[data-step="1"] .mdl-opt[data-where="provider"]'));
@@ -669,8 +647,8 @@ test('a failed plugin read leaves the lists stale: the next open reads again and
   ctx.type('slack');
   assert.equal(ctx.titles().includes('slack-chat'), false, 'the catalogue read failed');
   const reads = ctx.count('/api/marketplaces');
-  delete down['/api/marketplaces'];                     // the server is back
-  await toggle(); await toggle();                       // close, open again
+  delete down['/api/marketplaces'];
+  await toggle(); await toggle();
   assert.equal(ctx.count('/api/marketplaces'), reads + 1, 'the failed read is retried on the next open');
   ctx.type('slack');
   assert.ok(ctx.titles().includes('slack-chat'));
@@ -682,7 +660,7 @@ test('the Marketplace page\'s own reads refill the plugin lists: the search open
   ctx.window.location.hash = '#marketplace';
   await settle(ctx.window, 16);
   plugins = [JIRA, { ...JIRA, name: 'confluence', description: 'Confluence pages' }];
-  ctx.recv({ type: 'plugins-changed', action: 'install' });   // the page re-reads by itself
+  ctx.recv({ type: 'plugins-changed', action: 'install' });
   await settle(ctx.window, 16);
   const reads = ctx.count('/api/plugins');
   ctx.key(ctx.doc.body, 'k', { metaKey: true });
@@ -692,11 +670,9 @@ test('the Marketplace page\'s own reads refill the plugin lists: the search open
   assert.ok(ctx.titles().includes('confluence'), 'the page\'s answer is the search\'s list');
 });
 
-// A pick whose page loads slowly: the user moved on before the answer came, so nothing is flashed and no sheet opens. A
-// plugin pick needs a Marketplace page that never loaded: test/ui-topnav-search-app-first-load.test.mjs.
 const deferred = () => { let release; const promise = new Promise((r) => { release = r; }); return { promise, release }; };
 test('a landing that finishes after the user moved on flashes nothing and opens nothing', async () => {
-  const TYPING = 'typing in the top search';   // on the same address
+  const TYPING = 'typing in the top search';
   const moveOn = async (ctx, hold, to) => {
     if (to === TYPING) {
       ctx.input.focus();
@@ -708,7 +684,6 @@ test('a landing that finishes after the user moved on flashes nothing and opens 
     assert.equal(ctx.doc.querySelector('.is-found'), null, `nothing flashed after ${to}`);
     if (to === TYPING) assert.equal(ctx.doc.activeElement, ctx.input);
   };
-  // The Models page draws what it already read at once: an earlier visit that read none of it makes the pick wait.
   const visit = async (page, answers) => {
     const { window } = await boot(answers);
     window.location.hash = page;
@@ -773,7 +748,7 @@ test('#948 s2: a typed chat title lists under Chats, first on #chat and after Ru
   assert.equal(input.placeholder, 'Search chats or ask');
   key(doc.body, 'k', { metaKey: true });
   type('login');
-  await new Promise((r) => setTimeout(r, 200));   // past the 150ms debounce
+  await new Promise((r) => setTimeout(r, 200));
   await settle(window, 4);
   assert.ok(calls.some((u) => u.startsWith('/api/ask/threads?limit=5&q=login')));
   assert.equal(labels()[0], 'Chats');

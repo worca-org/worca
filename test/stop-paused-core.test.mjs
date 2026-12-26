@@ -1,7 +1,3 @@
-// test/stop-paused-core.test.mjs — stopPausedRun, the one action behind every surface:
-// refusals touch nothing (interrupted stays resumable), the happy path settles a seeded
-// paused row, beforeStop runs synchronously before the claim and can veto it, and two
-// concurrent stops of one run cannot both succeed.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -14,13 +10,10 @@ import { stopPausedRun, StopPausedError } from '../src/core/stop-paused.mjs';
 useTempHome(after);
 const dir = gitDir('stop-paused-core');
 const projectDirFor = () => dir;
-// mock: a mock run records no team metrics (no sink discovery) — hermetic and fast.
 const opts = (over = {}) => ({ projectDirFor, claude: { mock: true }, ...over });
 const rowOf = (id) => getDb().prepare('SELECT status, resume_point FROM pipelines WHERE id = ?').get(id);
 
-/** A paused row with a v2 resume point and no worktree (nothing to tear down). */
 async function pausedRow(status = 'paused') {
-  // The pipeline dir createPipeline made, under the temp home useTempHome removes.
   const { id, dir: pipelineDir } = await seedPipeline(dir, { title: 'parked', status });
   getDb().prepare('UPDATE pipelines SET resume_point = ? WHERE id = ?').run(JSON.stringify(graphResumePoint({ pipelineDir })), id);
   return id;

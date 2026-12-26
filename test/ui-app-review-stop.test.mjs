@@ -1,4 +1,3 @@
-// The app boots once, in before(), through test/helpers/shared-app-boot.mjs; every case resets it and uses its own ids.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -8,7 +7,6 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const fail = (status, body) => Promise.resolve({ ok: false, status, json: async () => body });
 
-// /api/whoami is fetched once, at import, so it is answered here and not per test.
 const fileHandler = (u) => {
   if (u.endsWith('/api/whoami')) return ok({ name: 'me@example.com', source: 'access', shared: true });
   if (u.endsWith('/api/history')) return ok({ pipelines: [], ghAvailable: false });

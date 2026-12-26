@@ -1,7 +1,3 @@
-// test/design-thumb.test.mjs — Design P6 Task 6: thumbnails. `createThumbs` renders a finished design's standalone
-// page with scripts off, sized by its canvas, once per newer dist, and stays quiet with no Chrome, after a failure and
-// for a design deleted mid-render. `GET /api/design/:id/thumb` serves the PNG, and the list rows carry `thumb` and
-// `costKnown`.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -31,7 +27,7 @@ after(async () => {
     await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500))]);
   }
 });
-useDesignEnv(after);   // the thumb route sits behind the design gate
+useDesignEnv(after);
 
 async function listen(app) {
   const srv = app.listen(0, '127.0.0.1');
@@ -40,7 +36,6 @@ async function listen(app) {
   return `http://127.0.0.1:${srv.address().port}`;
 }
 let exportBase = null;
-/** A GET on one listening `exportApp()`: `{status, headers, body}` with the body read. */
 async function get(path) {
   exportBase ??= await listen(exportApp());
   const r = await fetch(`${exportBase}${path}`);
@@ -92,7 +87,7 @@ test('a failure waits ten minutes; a throw in assembly counts as one and never e
   const { t } = rig({ now: () => clock, run: async () => { runs += 1; return { ok: false, reason: 'crash' }; } });
   t.ensure(d); await settle(); t.ensure(d); await settle(); assert.equal(runs, 1);
   clock += 600_001; t.ensure(d); await settle(); assert.equal(runs, 2);
-  const bad = seedDone(); writeFileSync(join(designWorkDir(bad.id), 'shell.html'), '<p>no markers');   // after seeding: seedDone's own dist assembly would throw BAD_SHELL
+  const bad = seedDone(); writeFileSync(join(designWorkDir(bad.id), 'shell.html'), '<p>no markers');
   rig().t.ensure(bad); await settle();
   assert.equal(thumbUrl(bad.id), null);
 });
@@ -116,7 +111,6 @@ test('list rows: thumb, and costKnown false once any agent has an unknown cost',
   assert.ok(designsWithUnknownCost().has(d.id));
 });
 
-// Beyond the plan's rows: each pins a part of thumb.mjs, the route or the list the rows above leave open.
 test('a folder removed under a live row: the copy never recreates it, and nothing is sent or warned', async () => {
   const d = seedDone(); const frames = []; const warned = []; const orig = console.warn; console.warn = (...a) => { warned.push(a.join(' ')); };
   try {
@@ -190,10 +184,10 @@ test('a render checks the round again when its turn comes: a round begun, a newe
 test('a dist rebuilt while Chrome runs (a restore): the old round never lands, and the next ensure draws the new one', async () => {
   const d = seedDone(); const w = designWorkDir(d.id); const frames = [];
   // Why: A coarse file clock can give the rebuild this build's own time: without an old stamp it flakes.
-  const past = new Date(Date.now() - 60_000); utimesSync(join(distDir(d.id), 'index.html'), past, past);   // the queued stamp: a coarse clock cannot give the rebuild the same one
+  const past = new Date(Date.now() - 60_000); utimesSync(join(distDir(d.id), 'index.html'), past, past);
   const t = createThumbs({ chrome: () => '/c', queue: inline, notify: (f) => frames.push(f), run: async (c, a, o) => {
     writeFileSync(join(w, 'sections/hero/index.html'), '<section data-section="hero">BACK TO BEFORE</section>');
-    assembleDesign({ workDir: w, plan: PLAN, mode: 'dist' });   // "Back to before this": work/ and dist/ rewritten, still done
+    assembleDesign({ workDir: w, plan: PLAN, mode: 'dist' });
     writeFileSync(o.outFile, 'PNG'); return { ok: true };
   } });
   t.ensure(d); await settle();
@@ -217,7 +211,7 @@ test('a dist rebuilt while the picture is copied in: the old round never lands, 
   const past = new Date(Date.now() - 60_000); utimesSync(join(distDir(d.id), 'index.html'), past, past);
   let rebuilt = false;
   const restore = patchFs('copyFile', (orig) => async (src, dst, ...a) => {
-    if (!rebuilt && String(dst).startsWith(`${thumbFile(d.id)}.tmp-`)) {   // after every check before the copy, before the part file is written
+    if (!rebuilt && String(dst).startsWith(`${thumbFile(d.id)}.tmp-`)) {
       rebuilt = true; writeFileSync(join(w, 'sections/hero/index.html'), '<section data-section="hero">NEW</section>'); assembleDesign({ workDir: w, plan: PLAN, mode: 'dist' });
     }
     return orig(src, dst, ...a);
@@ -230,7 +224,7 @@ test('nothing awaits between the last check and the rename: a dist rebuilt in an
   const d = seedDone(); const w = designWorkDir(d.id); const frames = [];
   const past = new Date(Date.now() - 60_000); utimesSync(join(distDir(d.id), 'index.html'), past, past);
   let rebuilt = false;
-  const restore = patchFs('rename', (orig) => async (src, dst) => {   // reached only by an awaited fs/promises rename
+  const restore = patchFs('rename', (orig) => async (src, dst) => {
     if (!rebuilt && dst === thumbFile(d.id)) { rebuilt = true; writeFileSync(join(w, 'sections/hero/index.html'), '<section data-section="hero">NEW</section>'); assembleDesign({ workDir: w, plan: PLAN, mode: 'dist' }); }
     return orig(src, dst);
   });
@@ -276,8 +270,6 @@ test('in the real list: each row has its thumb URL and costKnown, and every row 
   assert.ok(ensured.some(([id, status]) => id === known.id && status === 'done'));
 });
 
-// Design sound (B7): a still never carries the film's sound. The fixture's sound would play (soundTracks), so it is
-// the still's own call (`sound: false`) that keeps `<audio` out of the shot.
 const STILL_SAY = 'Every pot starts as a lump of clay.';
 const STILL_FILM = { v: 1, kind: 'video', title: 'Film', canvas: { w: 1920, h: 1080, fps: 60 }, notes: '',
   sections: [{ id: 'open', job: 'Open', brief: 'b', parts: ['html'], duration: 4, say: STILL_SAY }] };

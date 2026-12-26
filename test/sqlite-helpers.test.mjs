@@ -1,4 +1,3 @@
-// src/core/sqlite.mjs: how the database is opened, and what a schema step may ask an open one.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';

@@ -1,5 +1,3 @@
-// test/ui-marketplace-installed.test.mjs — the Installed tab mounted in the real app: one load, the live channel chip,
-// the row menu's Remove dialog, Check health's interim dialog, and trusted-home auto-install (S2 risks 2, 11).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -52,14 +50,14 @@ async function boot(over = {}) {
     const key = `${opts.method || 'GET'} ${u}`;
     calls.push({ key, body: opts.body ? JSON.parse(opts.body) : undefined });
     const hit = routes[key];
-    return Promise.resolve(typeof hit === 'function' ? hit() : hit).then((r) => {   // a route may answer later (a promise)
+    return Promise.resolve(typeof hit === 'function' ? hit() : hit).then((r) => {
       const { status, body } = r
         || ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], projects: [], workspaces: [], agents: [] });
       return { ok: status < 400, status, json: async () => body };
     });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   window.localStorage.clear();
@@ -92,7 +90,7 @@ test('a channel-status frame patches the live chip in Needs attention in place (
   assert.deepEqual([chip().textContent, chip().className], ['Slack · unconfigured', 'badge mk-chip mk-chip-off pl-channel']);
   recv({ type: 'channel-status', plugin: 'slack-chat', channelId: 'slack', platform: 'slack', state: 'connected', detail: null });
   assert.deepEqual([chip().textContent, chip().className], ['Slack · connected', 'badge mk-chip mk-chip-ok pl-channel']);
-  doc.querySelector('.mk-head-actions .mk-refresh').click();   // the refresh repaints from the page state, no new chat status
+  doc.querySelector('.mk-head-actions .mk-refresh').click();
   await settle();
   assert.equal(chip().textContent, 'Slack · connected', 'the page state followed the frame');
 });
@@ -121,7 +119,6 @@ test('⋯ → Check health opens the plugin sheet at Health; ⋯ → Remove… o
 
 test('trusted home: a missing required plugin installs once, silently, on entry; the card follows the policy', async () => {
   const REQ = { name: 'acme-jira', marketplace: 'worca-cc', minVersion: '1.2.0', state: 'missing', installed: null, homes: ['acme/gateway'] };
-  // The server reports `ok` once the install landed; a fixture that stays `missing` would install again on every reload.
   let installed = false;
   const { window, doc, go, calls } = await boot({
     'GET /api/policy/scopes': () => ok({ ...SCOPES, requirements: [installed ? { ...REQ, state: 'ok', installed: { version: '1.2.0', enabled: true } } : REQ] }),
@@ -146,7 +143,7 @@ test('Team policy card: Set up… opens today\'s setup checklist (deps.openSetup
 });
 
 test('Team policy card: Install opens P4\'s install sheet on the snapshot the policy names; an unlisted plugin gets P4\'s not-found toast', async () => {
-  const REQ = (name, marketplace) => ({ name, marketplace, minVersion: null, state: 'missing', installed: null, homes: ['acme/gateway'] });   // not a trusted home
+  const REQ = (name, marketplace) => ({ name, marketplace, minVersion: null, state: 'missing', installed: null, homes: ['acme/gateway'] });
   const policy = { 'GET /api/policy/scopes': ok({ ...SCOPES, requirements: [REQ('acme-jira', 'Worca CC Official'), REQ('ghost', 'gone')] }) };
   const sheetOpen = (doc) => { const h = doc.getElementById('mk-sheet-host'); return !!h && !h.hidden && !h.classList.contains('hidden'); };
   const one = await boot(policy);
@@ -252,7 +249,7 @@ test('P6: a stale catalog ("already installed") hands the install sheet to the p
 test('P6: Done after "Update all" (the button leaves with the reload) puts focus on the Installed tab, never <body>', async () => {
   const done = new Set();
   const plugins = () => PLUGINS.map((p) => (done.has(p.name) ? { ...p, latest: null } : p));
-  const seen = {};   // this file's boot calls a route with no body: the first POST is the preview, the second the confirm
+  const seen = {};
   const apply = (name) => () => ((seen[name] = (seen[name] || 0) + 1) > 1 ? (done.add(name), ok({ ok: true, updated: true }))
     : ok({ preview: PREVIEW('0.1.0', '0.2.0', name === 'github-source' ? [{ kind: 'secret', id: 'github.webhookSecret', red: true }] : []) }));
   const { window, doc, go } = await boot({
@@ -277,7 +274,6 @@ test('P6: a row Update that hands over to the review sheet (GIT_MISSING) gives f
   const { window, doc, go } = await boot({
     'POST /api/plugins/atlassian-mcp/update': { status: 409, body: { error: 'git is not installed on this machine', code: 'GIT_MISSING' } },
   });
-  // Chromium's focus fixup: the focused Update turns disabled (busy) and focus drops to <body>
   const P = window.HTMLButtonElement.prototype;
   const d = Object.getOwnPropertyDescriptor(P, 'disabled');
   Object.defineProperty(P, 'disabled', { configurable: true, get() { return d.get.call(this); },
@@ -330,7 +326,6 @@ test('P6: install → Done → "Manage <name>" opens the plugin sheet; closing i
     'GET /api/plugins/acme-jira': DETAIL('acme-jira', { taskSources: [{ id: 'jira', displayName: 'Jira' }] }),
     'GET /api/plugins/acme-jira/config': ok({ sources: [], channels: [] }),
   });
-  // Chromium: an element in a hidden subtree (the Browse panel once the Installed tab shows) cannot take focus
   const focus = window.HTMLElement.prototype.focus;
   window.HTMLElement.prototype.focus = function (o) { if (!this.closest('[hidden]')) focus.call(this, o); };
   await go('marketplace');
@@ -353,7 +348,7 @@ test('P6: a ⋯ Check for update that answers after the plugin sheet opened (typ
     'GET /api/plugins': ok({ plugins: [...PLUGINS, JIRA], orphans: [] }),
     'GET /api/plugins/jira-source': DETAIL('jira-source', { taskSources: [{ id: 'jira', displayName: 'Jira' }] }),
     'GET /api/plugins/jira-source/config': ok(cfg),
-    'POST /api/plugins/atlassian-mcp/update': () => held.then(() => ok({ preview: PREVIEW('0.1.0', '0.1.1') })),   // a git fetch takes seconds
+    'POST /api/plugins/atlassian-mcp/update': () => held.then(() => ok({ preview: PREVIEW('0.1.0', '0.1.1') })),
   });
   await go('marketplace/installed');
   doc.querySelector('section.mk-all .mk-more[data-name="atlassian-mcp"]').click();
@@ -432,7 +427,7 @@ test('P6: the entry refresh landing while "Review update" in the plugin sheet ha
   let release;
   const held = new Promise((r) => { release = r; });
   const { doc, go } = await boot({
-    'POST /api/marketplaces/refresh': () => held.then(() => ok({ ok: true, marketplaces: [MKT] })),   // a git fetch per marketplace: seconds
+    'POST /api/marketplaces/refresh': () => held.then(() => ok({ ok: true, marketplaces: [MKT] })),
     'GET /api/plugins/github-source': DETAIL('github-source', { taskSources: [{ id: 'github', displayName: 'GitHub Issues' }] }),
     'GET /api/plugins/github-source/config': ok({ sources: [], channels: [] }),
   });
@@ -455,7 +450,7 @@ test('P6: a plugin removed elsewhere closes its open sheet; focus lands on the I
   const nameBtn = doc.querySelector('section.mk-all button.mk-name[data-name="jira-source"]');
   nameBtn.focus(); nameBtn.click(); await settle();
   gone = true;
-  recv({ type: 'plugins-changed', action: 'remove' });   // the CLI or another tab removed it
+  recv({ type: 'plugins-changed', action: 'remove' });
   await settle(20);
   assert.deepEqual([doc.getElementById('mk-sheet-host').classList.contains('hidden'), doc.activeElement === doc.querySelector('.mk-tab[data-tab="installed"]')], [true, true]);
 });

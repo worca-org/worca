@@ -1,6 +1,3 @@
-// test/secrets-flag-off.test.mjs — with the secret vault off (secretVault.enabled false) and no vault file, an OS store
-// within reach changes nothing: same bytes, same modes, same stdout, no vault file, no OS-store call, no fake imported.
-// Plus the harness's own positive control.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -23,9 +20,7 @@ test('vault off: CLI help and the settings scenario are byte- and mode-identical
   assert.deepEqual(r.forbiddenHits, []);
   assert.deepEqual(r.flagOff.stdout, r.baseline.stdout);
   assert.equal(r.flagOff.stdout[1].trim(), 'vault: null');
-  // The scenario wrote settings, so the comparison covered real file writes.
   assert.ok(r.baseline.tree.has('home/.worca-cc/settings.json'));
-  // The recorder saw the child's modules.
   assert.ok(r.flagOff.imports.some((u) => u.includes('src/core/secrets/vault.mjs')));
 });
 
@@ -47,7 +42,6 @@ test('diffTrees reports missing, extra, bytes and mode', () => {
   assert.equal(snapshotTree(fileURLToPath(new URL('./fixtures/secrets', import.meta.url))).get('vault-child.mjs').mode === null, process.platform === 'win32');
 });
 
-// The CLI loads a command's file only when that command runs, so each of them is an entry of its own.
 const cliFiles = readdirSync(new URL('../src/cli/', import.meta.url)).filter((f) => f.endsWith('.mjs')).map((f) => `src/cli/${f}`);
 assert.ok(cliFiles.includes('src/cli/bare-run.mjs') && cliFiles.includes('src/cli/worca-cc.mjs'));
 
@@ -101,7 +95,6 @@ test('vault off: saving provider keys, model keys and env credentials matches a 
   assert.deepEqual(r.forbiddenHits, []);
   assert.deepEqual(r.vaultFiles, []);
   assert.deepEqual(r.flagOff.stdout, r.baseline.stdout);
-  // Positive control: the settings were really written as literal values, and the resolver was loaded.
   assert.ok(r.baseline.tree.has('home/.worca-cc/settings.json'));
   assert.ok(r.flagOff.imports.some((u) => u.includes('src/core/secrets/settings-resolver.mjs')));
 });
@@ -120,8 +113,6 @@ test('vault off: MCP, plugin and proxy saves and deletes match a run with no sto
   assert.equal(r.fakeCalls, 0);
   assert.deepEqual(r.forbiddenHits, []);
   assert.deepEqual(r.flagOff.stdout, r.baseline.stdout);
-  // Positive control: one surviving secret file per store, each holding the plain value (the hex NT hash for the proxy),
-  // so the byte comparison covered a record of every store.
   const file = (suffix) => {
     const rel = [...r.baseline.tree.keys()].find((p) => p.endsWith(suffix));
     assert.ok(rel, `${suffix} in ${[...r.baseline.tree.keys()].join(', ')}`);
@@ -142,8 +133,6 @@ test('vault off: seeding literals, the migrate child and worca models list match
   });
   roots.push(r.root);
   for (const side of [r.baseline, r.flagOff]) for (const run of side.runs) assert.equal(run.status, 0, `${run.args.join(' ')}: ${run.stderr}`);
-  // `models list` opens the run database: SQLite's WAL and shared-memory files carry random per-connection salts, so
-  // their bytes differ between any two runs, flag or not. Every other file must match.
   assert.deepEqual(r.diff.filter((d) => !/\/worca-cc\.db-(wal|shm)$/.test(d.path)), []);
   assert.deepEqual(r.vaultFiles, []);
   assert.equal(r.fakeCalls, 0);
@@ -151,7 +140,6 @@ test('vault off: seeding literals, the migrate child and worca models list match
   assert.deepEqual(r.flagOff.stdout, r.baseline.stdout);
   assert.equal(r.flagOff.stdout[1].trim(), '{"state":"off"}');
   for (const m of MIGRATION) assert.ok(!r.flagOff.imports.some((u) => u.includes(m)), `${m} was loaded`);
-  // Positive control: the literals were really seeded, and they are still literal values.
   const settings = readFileSync(`${r.flagOff.dir}/home/.worca-cc/settings.json`, 'utf8');
   assert.ok(settings.includes('cnry7d3f') && !settings.includes('worca:vault:'));
 });

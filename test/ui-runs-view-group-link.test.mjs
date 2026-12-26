@@ -1,6 +1,3 @@
-// test/ui-runs-view-group-link.test.mjs — a run group's link opened in a new tab, before the server's first hello: the
-// page asks for the groups itself, and Back lands on the Runs list as the app opens it for someone with nothing stored.
-// Both moments come once per load, so they are played in this file's before(). The rest is in ui-runs-view.test.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';

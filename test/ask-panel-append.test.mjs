@@ -1,5 +1,3 @@
-// makePanel from test/helpers/ask-panel-harness.mjs — no app boot; the panel takes
-// every dependency through its factory.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel } from './helpers/ask-panel-harness.mjs';

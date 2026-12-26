@@ -1,4 +1,3 @@
-// test/agent-store.test.mjs — user-agent CRUD over <WORCA_HOME>/.worca-cc/agents.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -51,7 +50,7 @@ test('createAgent rejects a builtin-key collision and an empty markdown', async 
   await assert.rejects(
     () => createAgent({ meta: { ...META, displayName: 'Empty Body' }, markdown: '   ' }),
     (e) => e.code === 'BAD_REQUEST');
-  await assert.rejects( // duplicate user key
+  await assert.rejects(
     () => createAgent({ meta: META, markdown: MD }),
     (e) => e.code === 'DUPLICATE');
 });
@@ -82,9 +81,8 @@ test('readAgent returns {meta, markdown} for user AND builtin agents', async () 
   assert.equal(user.markdown, MD);
   const builtin = await readAgent('planner');
   assert.equal(builtin.meta.origin, 'builtin');
-  assert.match(builtin.markdown, /\w/); // agents/worca-cc-planner.md body loaded
+  assert.match(builtin.markdown, /\w/);
   assert.equal(await readAgent('nope'), null);
-  // An Object.prototype name is no agent (the registry is a plain object; the Workflows chat's get_agent reads through here).
   for (const key of ['constructor', 'toString', 'hasOwnProperty']) assert.equal(await readAgent(key), null, key);
 });
 
@@ -93,7 +91,7 @@ test('updateAgent edits meta + markdown for user agents; built-ins are 409-coded
     meta: { ...META, displayName: 'Docs Writer v2' }, markdown: MD + 'More.\n',
   });
   assert.equal(upd.meta.displayName, 'Docs Writer v2');
-  assert.equal(upd.meta.key, 'docsWriter'); // key immutable
+  assert.equal(upd.meta.key, 'docsWriter');
   assert.equal((await readAgent('docsWriter')).markdown, MD + 'More.\n');
   await assert.rejects(() => updateAgent('planner', { meta: META }), (e) => e.code === 'BUILTIN');
   await assert.rejects(() => updateAgent('ghost', { meta: META }), (e) => e.code === 'NOT_FOUND');
@@ -116,9 +114,6 @@ test('AGENT_KEY_RE forecloses path traversal', () => {
   assert.equal(AGENT_KEY_RE.test('a/b'), false);
   assert.equal(AGENT_KEY_RE.test('docsWriter'), true);
 });
-
-// NOTE: this file is SEQUENTIAL and stateful — the deleteAgent test above
-// removed docsWriter, so the gate tests re-create what they need.
 
 test('createAgent 400s with the meta v2 rule text, one rule per broken field', async () => {
   const cases = [
@@ -162,7 +157,7 @@ test('createAgent 400s with the meta v2 rule text, one rule per broken field', a
 });
 
 test('updateAgent applies the same gate, and a clean v2 meta still round-trips', async () => {
-  await createAgent({ meta: META, markdown: MD });   // re-create docsWriter
+  await createAgent({ meta: META, markdown: MD });
   await assert.rejects(
     () => updateAgent('docsWriter', { meta: { ...META, outputs: [] } }),
     (e) => e.code === 'BAD_REQUEST' && /at least one output port is required/.test(e.message));
@@ -176,9 +171,6 @@ test('updateAgent applies the same gate, and a clean v2 meta still round-trips',
 });
 
 test('a complete v2 PUT CLEARS the optional capability surface', async () => {
-  // agent-store merges {...existing, ...raw}, so without the V2_CLEARABLE delete
-  // every one of these is a ONE-WAY switch: the editor omits a capability when
-  // it is off, and the omitted key would keep its stored value forever.
   await updateAgent('docsWriter', { meta: { ...META,
     sideEffect: 'code', placeable: false, scope: 'workspace-only',
     promptHints: 'be terse', requiresSkills: ['mock-skill'], domain: 'coding', progressStage: 'review' } });
@@ -187,8 +179,6 @@ test('a complete v2 PUT CLEARS the optional capability surface', async () => {
   assert.equal(on.meta.progressStage, 'review');
   assert.equal(on.meta.placeable, false);
   assert.equal(on.meta.scope, 'workspace-only');
-  // Now save the SAME agent with all of them off (i.e. absent) — exactly what
-  // agentFormRead emits when the boxes are cleared.
   const off = await updateAgent('docsWriter', { meta: { ...META } });
   assert.equal(off.meta.sideEffect, undefined, 'sideEffect can be turned OFF');
   assert.equal(off.meta.placeable, undefined, 'placeable:false can be undone');
@@ -197,13 +187,9 @@ test('a complete v2 PUT CLEARS the optional capability surface', async () => {
   assert.equal(off.meta.promptHints, '');
   assert.deepEqual(off.meta.requiresSkills, []);
   assert.equal(off.meta.domain, 'general');
-  // …and a markdown-only PUT still MERGES: it must not clear anything.
   await updateAgent('docsWriter', { meta: { ...META, sideEffect: 'code' } });
   const md = await updateAgent('docsWriter', { markdown: `${MD}\nmore\n` });
   assert.equal(md.meta.sideEffect, 'code', 'a body-only save never touches the capabilities');
-  // …and so does a PARTIAL meta PUT — one that does NOT declare metaVersion 2.
-  // This is what separates the `metaVersion === 2` gate from a bare `if (rawMeta)`:
-  // with the latter, any partial edit would silently wipe every capability.
   const partial = await updateAgent('docsWriter', { meta: { description: 'partial edit' } });
   assert.equal(partial.meta.sideEffect, 'code', 'a partial meta save never clears the capabilities');
   assert.equal(partial.meta.description, 'partial edit');
@@ -241,8 +227,6 @@ test('deleteAgent refuses while a v2 GRAPH or a workspace variant points at the 
   });
   await assert.rejects(() => deleteAgent('usedAgent'), (e) => e.code === 'REFERENCED' && /Uses It/.test(e.message));
 
-  // Only kind:'agent' nodes count. A flow card carrying a stray `key` names no
-  // agent, so a key-only walk would make an unused agent permanently undeletable.
   await createAgent({ meta: { ...META, displayName: 'Free Agent' }, markdown: MD });
   await writeGraphWorkflow({
     id: 'wf_flowonly', name: 'Flow Only', domain: 'general',
@@ -262,10 +246,6 @@ test('deleteAgent refuses while a v2 GRAPH or a workspace variant points at the 
     (e) => e.code === 'REFERENCED' && /variantAgent/.test(e.message));
 });
 
-// ── MAJ-15 (store half): a port change that strands a saved wire WARNS, never 409s.
-// A 409 would make renaming a port impossible — no saved template can reference the
-// new port before it exists — so the refusal lives on the run path
-// (assertRunnableWorkflow, INVALID_GRAPH) and the editor gets a heads-up here.
 test('updateAgent reports the saved pipelines a port change strands, and still saves', async () => {
   await createAgent({
     meta: { ...META, key: 'portee', displayName: 'Portee' },
@@ -300,13 +280,6 @@ test('updateAgent reports the saved pipelines a port change strands, and still s
   ]);
 });
 
-// ── MIN-19: a base-agent port edit must not strand its workspace variant ───────
-// resolveGraph refuses a workspace run whose variant's port SIGNATURE drifted from
-// its base (workflows.mjs portSignature), and the drift happened in the Agents
-// view minutes earlier: a run-start failure disconnected from its cause. A variant
-// is BY DEFINITION the same ports with a different workspace strategy, so the edit
-// propagates. The variant keeps every field the signature deliberately excludes
-// (`as`, filename, store) — that is what a variant is allowed to differ in.
 const VBASE = {
   metaVersion: 2, displayName: 'Base Guy', runnerType: 'producer', order: 42,
   inputs: [{ id: 'plan', type: 'md' }],
@@ -317,8 +290,6 @@ test('updateAgent propagates a base port change into its workspace variants', as
   const { resolveGraph, writeGraphWorkflow } = await import('../src/core/workflows.mjs');
   const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
   await createAgent({ meta: { ...VBASE, key: 'baseGuy' }, markdown: '# b\n\ntext\n' });
-  // The variant's own description is EMPTY and its .md carries one, so the registry
-  // resolves a DERIVED blurb (descriptionDerived) that no write path may persist.
   await createAgent({
     meta: {
       ...VBASE, key: 'baseGuyWs', displayName: 'Base Guy WS', description: '',
@@ -368,13 +339,6 @@ test('a base with no variants reports an empty updatedVariants list', async () =
   assert.deepEqual(out.updatedVariants, []);
 });
 
-// ── MIN-19 review: the two ways propagation used to give up ───────────────────
-
-// `as` is TYPE-COUPLED and readInputs materializes `as:'file'` on every non-void
-// input, so a base port that BECOMES void/worktree (exactly the shipped
-// reviewer + workspaceReviewer `done` port) used to leave the variant carrying
-// `as:'file'` on a void port: validateMetaV2 refused the merge and NOTHING
-// propagated. The base's routing must reach the variant instead.
 test('a base input that turns into a void/worktree port still propagates', async () => {
   const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
   const WT = { ...VBASE, inputs: [{ id: 'plan', type: 'md' }, { id: 'done', type: 'md' }] };
@@ -401,9 +365,6 @@ test('a base input that turns into a void/worktree port still propagates', async
   assert.equal(port.as, 'worktree', 'the base’s worktree routing reached the variant, not a stripped `as`');
 });
 
-// The base's OWN sidecar is already written when propagation runs, so a variant
-// that cannot be written must degrade to a warning: throwing reported a failed
-// save that had in fact succeeded, and abandoned the tree half-propagated.
 test('a variant whose sidecar cannot be written is warned about, not thrown', async () => {
   await createAgent({ meta: { ...VBASE, key: 'lockBase' }, markdown: '# b\n\ntext\n' });
   for (const key of ['lockAws', 'lockZws']) {
@@ -415,7 +376,6 @@ test('a variant whose sidecar cannot be written is warned about, not thrown', as
       markdown: '# b\n\ntext\n',
     });
   }
-  // Only this one sidecar's commit fails. A read-only file would not do: the rename replaces it.
   const restore = patchFs('rename', (orig) => async (from, to) => {
     if (String(to).endsWith('lockZws.meta.json')) throw Object.assign(new Error(`EACCES: permission denied, rename '${from}'`), { code: 'EACCES' });
     return orig(from, to);
@@ -430,7 +390,6 @@ test('a variant whose sidecar cannot be written is warned about, not thrown', as
     });
   } finally { restore(); }
   assert.deepEqual(out.updatedVariants, ['lockAws'], 'only a variant actually written is listed');
-  // The fs CODE only — never the message, which carries the absolute home path.
   assert.equal(out.warnings.length, 1, JSON.stringify(out.warnings));
   assert.match(out.warnings[0],
     /^workspace variant "lockZws" could not adopt the new ports \(write failed: EACCES\); re-point it by hand$/);
@@ -443,7 +402,6 @@ test('a link sitting at an agent file is replaced by every save, never written t
   skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false,
 }, async () => {
   const victims = tmpDir('worca-agent-victims-');
-  /** Puts a link at `name` whose target holds the same text, so the registry still reads the agent. */
   const plant = (name, text = readFileSync(join(userAgentsDir(), name), 'utf8')) => {
     const victim = join(victims, name);
     writeFileSync(victim, text);
@@ -473,7 +431,6 @@ test('a link sitting at an agent file is replaced by every save, never written t
   for (const check of saved.slice(1)) assert.equal(JSON.parse(check()).inputs.length, 2);
 });
 
-// ── icon write validation (D11): only what CHANGED is judged ────────────────────
 const ICON_OK = '<circle cx="12" cy="12" r="6" fill="currentColor"/>';
 const PNG_1PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');

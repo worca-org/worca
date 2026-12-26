@@ -1,8 +1,3 @@
-// src/broker/config.mjs
-// The credential broker's configuration (plans/credential-broker-design.html §6.2).
-// Pure: reads only the `env` it is given (plus the files its *_FILE variables name),
-// and returns every problem as a list instead of throwing, so the entry point can
-// print them all and exit 78 once.
 import { readFileSync } from 'node:fs';
 import { parseAddressList } from '../core/trusted-proxies.mjs';
 import { normalizeTeamDomain } from '../core/cf-access.mjs';
@@ -15,7 +10,6 @@ export const MODES = Object.freeze(['single', 'multi']);
 const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,64}$/;
 const DAY_MS = 86_400_000;
 
-/** "48h" | "90m" | "3600s" | "3600000" (ms) -> ms, or null. */
 export function parseDuration(v) {
   const s = String(v ?? '').trim();
   if (!s) return null;
@@ -29,7 +23,7 @@ export function parseDuration(v) {
 function parsePort(v, fallback) {
   if (v === undefined || v === '') return fallback;
   const n = Number(v);
-  return Number.isInteger(n) && n >= 0 && n < 65536 ? n : NaN;   // 0 = an ephemeral port (tests)
+  return Number.isInteger(n) && n >= 0 && n < 65536 ? n : NaN;
 }
 
 function parseUsd(v) {
@@ -38,13 +32,11 @@ function parseUsd(v) {
   return Number.isFinite(n) && n >= 0 ? n : NaN;
 }
 
-/** Peer addresses from a list of IPs and CIDRs ("172.30.0.10, 10.8.0.0/16 fd00::/8"). */
 function isLoopbackHost(h) {
   const host = String(h || '').toLowerCase().replace(/^\[|\]$/g, '');
   return host === 'localhost' || host === '::1' || /^127\./.test(host);
 }
 
-/** A 32-byte AES key from base64 (or base64url), or null. */
 export function decodeVaultKey(v) {
   if (!v) return null;
   let buf;
@@ -52,8 +44,6 @@ export function decodeVaultKey(v) {
   return buf.length === 32 ? buf : null;
 }
 
-/** Slot ids whose single-mode key is set: WORCA_BROKER_KEY_<SLOT>[_FILE]; and, from
- *  WORCA_BROKER_KEY_<SLOT>_ORIGIN, the one origin a plugin slot's key may go to. */
 function singleKeys(env, readFile, errors) {
   const keys = {};
   const origins = {};
@@ -77,10 +67,6 @@ function singleKeys(env, readFile, errors) {
   return { keys, origins };
 }
 
-/**
- * @param {Record<string,string|undefined>} env
- * @returns {{config: object, errors: string[]}}
- */
 export function readBrokerConfig(env = process.env, { readFile = readFileSync } = {}) {
   const errors = [];
   const mode = String(env.WORCA_BROKER_MODE || '').trim().toLowerCase();
@@ -138,7 +124,6 @@ export function readBrokerConfig(env = process.env, { readFile = readFileSync } 
     if (!teamDomain || !aud) errors.push('set both WORCA_CF_ACCESS_TEAM_DOMAIN and WORCA_CF_ACCESS_AUD (the AUD of the key page\'s own Access application)');
     else identity = { kind: 'access', teamDomain, aud };
   } else if (issuer) {
-    // A gate with its own issuer (W1): a JWT in X-Worca-Identity for the key page's host.
     const jwksUrl = String(env.WORCA_IDENTITY_JWKS_URL || '').trim() || `${issuer}/.well-known/jwks.json`;
     const audience = String(env.WORCA_IDENTITY_AUDIENCE || '').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
     if (!audience.length && publicUrl) audience.push(new URL(publicUrl).hostname);
@@ -150,8 +135,6 @@ export function readBrokerConfig(env = process.env, { readFile = readFileSync } 
   } else if (identityHeader) {
     if (!HEADER_NAME_RE.test(identityHeader)) errors.push('WORCA_IDENTITY_HEADER is not a valid header name');
     else {
-      // A header proves nothing by itself: anything on the broker's network (worca, its
-      // agents) could send it. It is believed only from the identity proxy's own address.
       const proxies = parseAddressList(env.WORCA_IDENTITY_TRUSTED_PROXIES);
       if (proxies.bad.length) errors.push(`WORCA_IDENTITY_TRUSTED_PROXIES has entries that are not an IP address or CIDR: ${proxies.bad.join(', ')}`);
       else if (!proxies.list.length && mode === 'multi') errors.push('WORCA_IDENTITY_HEADER needs WORCA_IDENTITY_TRUSTED_PROXIES: the address (or CIDR) the identity proxy connects to the key page from; the header from any other peer is refused');
@@ -177,9 +160,6 @@ export function readBrokerConfig(env = process.env, { readFile = readFileSync } 
     else tokenMaxTtlMs = t;
   }
 
-  // "Push as me": each person pastes a GitHub token on the key page (multi mode, no app
-  // needed) or, with this client ID, signs in with GitHub through the operator's GitHub App
-  // or OAuth App; worca's pushes and PRs then go out as them.
   const githubClientId = String(env.WORCA_BROKER_GITHUB_CLIENT_ID || '').trim() || null;
   const ghSecret = readSecretVar(env, 'WORCA_BROKER_GITHUB_CLIENT_SECRET', readFile);
   if (ghSecret.error) errors.push(ghSecret.error);
@@ -214,7 +194,6 @@ export function readBrokerConfig(env = process.env, { readFile = readFileSync } 
     allowTeamKeys: /^(1|true|yes|on)$/i.test(String(env.WORCA_BROKER_ALLOW_TEAM_KEYS || '')),
     defaultDailyUsd: Number.isNaN(defaultDailyUsd) ? null : defaultDailyUsd,
     defaultMonthlyUsd: Number.isNaN(defaultMonthlyUsd) ? null : defaultMonthlyUsd,
-    // The rate for a model with no list price; null = the highest list rate (usage.mjs UNPRICED_RATES).
     unpricedRates: unpriced && !Number.isNaN(unpriced) ? Object.freeze(unpriced) : null,
     tokenMaxTtlMs,
   });

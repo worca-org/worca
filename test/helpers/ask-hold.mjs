@@ -1,4 +1,3 @@
-// test/helpers/ask-hold.mjs — hold a MOCK_SLOW Ask turn open at a chosen frame until the test releases it.
 import { _testing } from '../../src/core/engines/mock.mjs';
 
 // Why: Await reached() before a mid-turn assertion: a hold that never matched leaves a race that can pass.

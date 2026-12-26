@@ -1,6 +1,3 @@
-// test/engine-setup.test.mjs — Connect <engine>, the one setup dialog for every chat engine: its data
-// (src/shared/engine-setup.mjs) against the engine registry and docs/models.md, the dialog's body and status words
-// (ui/public/engine-setup.mjs), and the server's answer for one engine (engines/readiness.mjs engineSetupStatus).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,7 +11,6 @@ import { inlineParts, renderEngineSetup, paintSetupDocsLink, setupTitle, setupSt
 
 const MODELS_MD = readFileSync(new URL('../docs/models.md', import.meta.url), 'utf8');
 const slug = (h) => h.trim().toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-');
-/** The text of docs/models.md's `## ` section whose heading slug is `anchor`, up to the next `## ` heading. */
 function section(anchor) {
   const parts = MODELS_MD.split(/^## /m).slice(1);
   const hit = parts.find((p) => slug(p.split('\n')[0]) === anchor);
@@ -55,7 +51,6 @@ test('setup prose takes `code` and [links](https://…) only', () => {
     [{ text: 'Set ' }, { code: 'X_BIN' }, { text: ' to its ' }, { link: 'path', href: 'https://example.test/a' }, { text: ' now.' }]);
   assert.deepEqual(inlineParts('a [link](javascript:alert(1)) <b>x</b>'), [{ text: 'a [link](javascript:alert(1)) <b>x</b>' }], 'no other link, no HTML');
   assert.deepEqual(inlineParts(''), []);
-  // Every entry's prose parses: an odd backtick would leave a stray one in the dialog.
   for (const [e, s] of Object.entries(ENGINE_SETUP)) {
     for (const t of [s.installNote, s.signIn.lead, ...s.signIn.notes]) {
       const left = inlineParts(t).filter((p) => p.text !== undefined).map((p) => p.text).join('');

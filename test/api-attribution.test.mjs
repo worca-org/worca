@@ -1,6 +1,3 @@
-// test/api-attribution.test.mjs — who started this (src/core/identity.mjs) through the real
-// server: /api/whoami, startedBy recorded on a mock run and persisted, an HTTP body cannot
-// claim someone else, and the PR body names the person (git/gh faked, no network).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -23,7 +20,6 @@ async function untilSettled(runId, ms = 60000) {
   const e = runs.get(runId);
   throw new Error(`run ${runId} never settled: status=${e?.status} phase=${e?.orch?.state?.phase} question=${!!e?.pendingQuestion} last=${JSON.stringify((e?.events || []).slice(-2)).slice(0, 400)}`);
 }
-/** Until the run has its pipeline row and branch (the default workflow then waits at Clarify). */
 async function untilRecorded(runId, ms = 30000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
@@ -33,7 +29,7 @@ async function untilRecorded(runId, ms = 30000) {
   }
   throw new Error(`run ${runId} never got a pipeline row`);
 }
-const stopRun = async (entry) => { try { entry.orch.stop(); } catch { /* already over */ } await untilSettled(entry.id).catch(() => {}); };
+const stopRun = async (entry) => { try { entry.orch.stop(); } catch {} await untilSettled(entry.id).catch(() => {}); };
 const post = (p, b, headers = {}) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(b) });
 
 before(async () => {
@@ -42,7 +38,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_IDENTITY_HEADER = 'X-Forwarded-Email';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs } } } = mod);
   ({ _testing: gitInfo } = await import('../src/core/git-info.mjs'));
@@ -92,7 +88,6 @@ test('the PR body names nobody, even for a named starter', async () => {
   const r = await post('/api/run', { projectDir: dir, prompt: 'z', mock: true, humanInLoop: false }, { 'X-Forwarded-Email': 'grace@example.com' });
   const { runId } = await r.json();
   const done = await untilRecorded(runId);
-  // Under load the live state can lead the row: wait until the PERSISTED row has the branch /api/pr reads.
   for (let i = 0; i < 400; i++) {
     const st = (await readPipeline(dir, done.orch.state.id))?.state;
     if (st?.branch?.feature) break;

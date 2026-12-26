@@ -1,14 +1,3 @@
-// src/core/chat/renderers.mjs
-// 1.0 orchestrator events -> NormalizedMessage (chat-connectivity-design.md
-// §4.5). Style/helpers ported from the pre-1.0 integrations/renderers.js
-// (markdown segments so each platform worker converts to its native format);
-// the event vocabulary is 1.0's: done {status: done|stopped|paused, reason},
-// error {message}, question {id, kind, questions, issues, recovery, agent}.
-//
-// The question renderer is the load-bearing one: it enumerates options with
-// ordinals and embeds the exact reply commands (/approve, /retry, /answer n…)
-// using the run-id wildcard-suffix convention the command router resolves.
-
 import { pauseConsequences, describePauseReason, giveUpOption } from '../failure-policy.mjs';
 import { projectForm } from '../../shared/forms/project.mjs';
 import { CHAT_PROJECTION_MAX } from '../ask-projection.mjs';
@@ -23,7 +12,6 @@ const md = (value) => ({ kind: 'markdown', value });
 
 // Why: Redact before the cut: half a credential matches no pattern and would go to the chat.
 const outside = (value, max = Infinity) => cut(redactAskText(value), max);
-/** A name, a question or an answer to pick, the same way, with its ordinary words whole. */
 const said = (value, max = Infinity) => cut(redactProse(value), max);
 const cut = (s, max) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
@@ -35,13 +23,10 @@ export function fmtMs(ms) {
   return m > 0 ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`;
 }
 
-/** A cost in a chat message; null for none, so the message drops its Cost line. */
 export function fmtUsd(usd) {
   return usd == null ? null : usdText(usd, { empty: null, round: 'fixed' });
 }
 
-/** A run's cost: fmtUsd (null when unset), or "cost unknown" on an engine that reports no cost — never $0.00; "cost
- *  partly unknown" on a run whose steps (`engines`) used such a harness beside one that reports a cost. */
 export function fmtRunCost(engine, usd, engines = null) {
   return runCostKnown(engine, engines) === 'all' ? fmtUsd(usd) : runCostLabel(engine, usd, fmtUsd, engines);
 }
@@ -50,7 +35,6 @@ function mdMsg(text, severity) {
   return { title: null, body: [md(text)], severity };
 }
 
-/** Short wildcard reference the command router resolves: last 4 id chars. */
 export function runRef(runId) {
   const id = String(runId || '');
   return id.length > 4 ? `*${id.slice(-4)}` : id || 'run';
@@ -63,38 +47,23 @@ function head(icon, meta) {
   return parts;
 }
 
-
-/**
- * done event: status done|stopped|paused (+reason for limit pauses, +limitEngine for a
- * usage limit an engine hit).
- * meta may carry {title, totalCostUsd, totalActiveMs, elapsedMs, runEngine} for the summary line.
- */
 export function renderDone(meta, payload = {}) {
   const status = payload.status || 'done';
   if (status === 'paused') {
-    // The icon, severity and wording follow the pause's reason (failure-policy.mjs):
-    // an error-pause IS the failure notification (no 'error' event precedes it).
     const { severity } = pauseConsequences(payload.reason);
     const isError = severity === 'error';
     const reason = payload.reason ? (describePauseReason(payload.reason) || payload.reason) : null;
     const parts = head(isError ? '\u{1F534}' : '⏸', meta);
     parts.push(`   **Status:** paused${reason ? `: ${reason}` : ''}`);
     if (payload.detail && payload.reason) {
-      // Already bounded (PAUSE_DETAIL_MAX, middle-clipped so the runner's trailing
-      // cause survives) — a head clip here would throw exactly that tail away.
       parts.push(`   **${isError ? 'Error' : 'Cause'}:** ${outside(payload.detail)}`);
     }
     pushAway(parts, meta);
     parts.push(`   Resume in the Worca UI, or reply: /resume ${runRef(meta.runId)}`);
-    // A usage limit the engine hit: each other engine has its own allowance. Chat never sends the engine gate's
-    // consent, and whether the gate refuses is known only at resume (the target engine's preflight, the guardrail set
-    // and project rules it reads then), so the hint says the switch may need the UI.
     for (const e of usageLimitSwitches(payload, readyEnginesCached())) {
       parts.push(`   Or continue now on ${engineLabel(e)}: /resume ${runRef(meta.runId)} ${e} (may need Allow unguarded in the Worca UI)`);
     }
-    // Any usage limit (the sign-in's or a provider's): a model on another connection has its own allowance.
     if (payload.reason === 'usage_limit') parts.push('   Or switch model and continue in the Worca UI (Resume › Switch model and continue…)');
-    // #1450: a premium model nobody chose — a person confirms it or switches; a plain /resume asks again.
     if (payload.reason === 'model_confirm') {
       const m = payload.modelConfirm?.model;
       parts.push(`   Continue on ${m || 'that model'} or switch model in the Worca UI (Resume › Continue on … / Switch model and continue…)`);
@@ -119,15 +88,6 @@ export function renderDone(meta, payload = {}) {
   return mdMsg(parts.join('\n'), 'success');
 }
 
-/** An unread direction, on EVERY terminal outcome. _finalizeDirections was moved
- *  onto all of them ("report an unread inbox on every terminal outcome") for this
- *  line's benefit, but it was reachable only from the completed branch: the
- *  `stopped` branch returns above it and renderError never had it at all. So on
- *  the two outcomes that comment singles out — a run that is then stopped, or
- *  errors — the person who posted the direction was never told it went unread,
- *  while the CLI (src/cli/render.mjs) and the audit line reported it regardless of
- *  status. */
-/** Away mode's answers on this run, so a run that finished overnight says what to look at. */
 function pushAway(parts, meta) {
   const line = awayAnswersSummary(meta.night);
   if (line) parts.push(`   **Away mode:** ${line}`);
@@ -138,8 +98,6 @@ function pushPending(parts, meta) {
   if (pending) parts.push(`   **Directions pending:** ${pending}`);
 }
 
-/** error event: {message}. A separate done{status:'error'} follows; the
- *  notifier sends only this one (richer) for the failure. */
 export function renderError(meta, payload = {}) {
   const parts = head('\u{1F534}', meta);
   parts.push('   **Status:** failed');
@@ -149,14 +107,6 @@ export function renderError(meta, payload = {}) {
   return mdMsg(parts.join('\n'), 'error');
 }
 
-/**
- * question event: {id, kind: clarify|questions|gate|recovery|workflow|form, questions,
- * issues, recovery, agent}. The reply instructions match the command router:
- *   gate/recovery -> /approve <ref> | /retry <ref>
- *   workflow -> /approve | /answer <change> | /cancel
- *   clarify/questions -> /answer <ref> <n|text> [| …] (one answer per question:
- *     an option number, or free text for questions without options)
- */
 export function renderQuestion(meta, payload = {}) {
   const ref = runRef(meta.runId);
   const kind = payload.kind || 'questions';
@@ -174,9 +124,6 @@ export function renderQuestion(meta, payload = {}) {
     if (kind === 'recovery' && payload.recovery?.message) {
       parts.push(`   **Cause:** ${outside(payload.recovery.message, 200)}`);
     }
-    // Commands ride inline code: plain `*ref … *ref` is an italic span in every
-    // markdown flavour (Telegram rendered "/approve <i>2951 … </i>2951"), and code
-    // is tap-to-copy on Telegram, so the whole command — ref included — is one tap.
     const giveUp = giveUpOption(payload.recovery?.options).id === 'abort' ? 'abort the run' : 'pause the run';
     parts.push(kind === 'gate'
       ? `   Reply: \`/approve ${ref}\`: no more cycles, continue · \`/retry ${ref}\`: run another cycle`
@@ -185,8 +132,6 @@ export function renderQuestion(meta, payload = {}) {
   }
 
   if (kind === 'workflow') {
-    // An Auto run's proposal (orchestrator _autoAsk). Without this branch it fell
-    // into the generic "has questions / /answer *x 1" text, which the router refuses.
     const wf = payload.workflow && typeof payload.workflow === 'object' ? payload.workflow : {};
     const name = String(wf.name || '').replace(/[*_`~]/g, '').trim();
     const n = wf.nodes && typeof wf.nodes === 'object' ? Object.keys(wf.nodes).length : 0;
@@ -196,19 +141,12 @@ export function renderQuestion(meta, payload = {}) {
   }
 
   if (kind === 'form') {
-    // A form ask (spec §8). The projection is P1's — display widgets as text, files
-    // as `rel (mime, size)` — capped so one message fits the tightest shipped
-    // platform (Discord: 2000 chars); the cap drops display text only and never the
-    // prompts or the reply command. A surface:'web' form stays OPEN here: a chat run
-    // lives in ui/server.mjs's runs Map, so a browser really can answer it.
     parts.push(`   **Status:** waiting on a form${payload.agent ? ` from ${payload.agent}` : ''}`);
     const webOnly = payload.surface === 'web';
     let projection;
     try {
       projection = projectForm(payload, { ...(webOnly ? {} : { ref }), maxChars: CHAT_PROJECTION_MAX });
     } catch {
-      // A junk envelope must still NOTIFY — the notifier's guard would otherwise
-      // swallow the throw and the user would never learn a run is waiting.
       projection = `${String(payload.title || payload.form || 'form')}${payload.agent ? ` (${payload.agent})` : ''}`;
     }
     for (const line of redactProse(projection).split('\n')) parts.push(line ? `   ${line}` : '');
@@ -229,22 +167,15 @@ export function renderQuestion(meta, payload = {}) {
   return mdMsg(parts.join('\n'), 'warning');
 }
 
-/** Canned message for the "Test" button / `worca plugin channel` smoke. */
-/**
- * A scheduled-run notification (src/core/notifications.mjs row). Run OUTCOMES are
- * not rendered here — the run's own done/error events already went out.
- */
 export function renderSchedule(n = {}) {
   const icon = n.severity === 'info' ? '\u{1F552}' : '\u{26A0}\u{FE0F}';
   const title = String(n.title || 'Scheduled run').trim();
   const name = said(title, 60);
   const kind = String(n.kind || '');
-  // #711 rides the same feed; so does a stopped run sequence's one notice (plan 04 C8).
   const label = kind.startsWith('automation_') ? 'Automation' : kind === 'sequence_stopped' ? 'Run sequence' : 'Schedule';
   return mdMsg(`${icon} **${label}:** ${name}\n   ${said(n.message || '', 300)}`, n.severity === 'info' ? 'info' : 'warning');
 }
 
-/** The away hours started or ended by themselves (night/hours-watch.mjs). */
 export function renderAway(text) {
   return mdMsg(`\u{1F552} **Away mode:** ${proseHead(text || '', 300)}`, 'info');
 }

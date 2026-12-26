@@ -1,6 +1,3 @@
-// test/engine-catalog.test.mjs — the engine-aware catalog (cascading-settings-design.md §3.1a):
-// engine on every row, Codex built-ins, globally unambiguous id shadowing, Claude-only hiding, and
-// custom Codex models that refuse routing env. Sandboxes HOME (settings.json) and WORCA_HOME.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile, readFile } from 'node:fs/promises';
@@ -54,7 +51,6 @@ test('a Codex custom entry replaces the same-id Codex built-in', async () => {
 });
 
 test('a legacy Claude entry shadows a same-id Codex built-in globally (Review Focus 1 and 6)', async () => {
-  // This shape predates engine-aware validation and is still a supported settings.json input.
   await mkdir(join(home, '.worca-cc'), { recursive: true });
   await writeFile(join(home, '.worca-cc', 'settings.json'), JSON.stringify({
     models: [{ id: 'gpt-5.5', label: 'GPT-5.5 via OpenRouter', env: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api' } }],
@@ -102,7 +98,6 @@ test('a Codex custom model takes Codex efforts and refuses env, a non-Responses 
 
 test('a stored Codex entry without efforts means the four it was saved with; all seven, chosen, are stored by name', async () => {
   const raw = async () => JSON.parse(await readFile(settingsFile(), 'utf8')).models;
-  // Saved when Codex had four efforts, all ticked: no `efforts` key on disk.
   await mkdir(dirname(settingsFile()), { recursive: true });
   await writeFile(settingsFile(), JSON.stringify({ models: [{ id: 'cx-old', engine: 'codex' }] }));
   assert.deepEqual(listGlobalModels().find((m) => m.id === 'cx-old').efforts, ['minimal', 'low', 'medium', 'high'], 'absent = the four, not all seven');
@@ -129,7 +124,6 @@ test('a Codex model takes an OpenAI-compatible Responses endpoint as its upstrea
   assert.equal(row.engine, 'codex');
   assert.equal(row.bridged, 'openai', 'the row names its provider, like a bridged one');
   assert.equal(row.upstreamModel, 'qwen3-coder');
-  // Its connection reaches both harnesses (src/shared/connections.mjs): Codex directly, Claude Code through the bridge.
   assert.equal(findBridgedEntry('cx-local')?.id, 'cx-local', 'a Claude run hands it to the bridge');
   process.env.CX_KEY = 'k-test';
   try { assert.equal(resolveModelEnv('cx-local').ANTHROPIC_MODEL, 'cx-local', 'claude reaches it through the bridge'); } finally { delete process.env.CX_KEY; }

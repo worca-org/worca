@@ -1,7 +1,3 @@
-// test/ui-schedules-after-card.test.mjs
-// Schedules with an after-ticket (run chains): its row on the page says what it waits for and how it stands (no
-// countdown), "Add a run after this one" deep-links, Details names the policy and the branch, a missed one is a Needs
-// you card, and the Runs list's upcoming() carries waiting after-tickets although their runAt is the sentinel.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,9 +10,7 @@ import { bootDetail, openDetail, deliverRows, ROW, DETAIL, ok, click, settle } f
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { buildRunsModel } from '../ui/public/runs-list.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
-// Each booted view is destroyed after its test (its minute timer and the calendar's document listener).
 const views = [];
 afterEach(() => { while (views.length) views.pop().destroy(); });
 
@@ -34,7 +28,6 @@ const PARKED_T = { ...AFTER_T, id: 'dddddddd-0000-4000-8000-000000000004', title
   after: { ...AFTER_T.after, policy: 'done', title: 'Slice 1', status: 'interrupted' } };
 const MISSED_I_T = { ...MISSED_T, id: 'eeeeeeee-0000-4000-8000-000000000005', failReason: 'The run before it was interrupted.',
   after: { ...MISSED_T.after, status: 'interrupted' } };
-/** The server's "did not start" notice of a missed ticket (scheduler recordOutcome): it makes the Needs you card. */
 const missedNotice = (t, id) => ({ id, scope: 'schedule', kind: 'missed', severity: 'problem', scheduleId: null, ticketId: t.id, pipelineId: null,
   projectDir: t.projectDir, title: t.title, message: 'did not start.', createdAt: new Date(Date.now() - 60_000).toISOString(), readAt: null, resolvedAt: null, unread: true });
 
@@ -69,7 +62,6 @@ async function boot(tickets = [AFTER_T], feed = [], schedules = []) {
 
 const rowOf = (host, key) => [...host.querySelectorAll('.sx-row[data-key]')].find((r) => r.dataset.key === key);
 const cardOf = (host, key) => [...host.querySelectorAll('.sx-need[data-key]')].find((r) => r.dataset.key === key);
-/** Open a row in place and return it (re-read: the click repaints). */
 function open(host, key) {
   rowOf(host, key).querySelector('.sx-row-btn').click();
   return rowOf(host, key);
@@ -77,7 +69,6 @@ function open(host, key) {
 const detailsOf = (row) => Object.fromEntries([...row.querySelectorAll('.sx-kvs .sx-kv')].map((r) => [r.querySelector('.sx-k').textContent, r.querySelector('.sx-v').textContent]));
 
 test('an after-ticket row names the run it waits for (no countdown) and offers Add a run after; a MISSED one is a Needs you card with its fail_reason and no Add a run after', async () => {
-  // Each row boots the pure view on its own ticket.
   await checkRows([
     { name: 'an after-ticket row names the run it waits for and offers Add a run after', run: async () => {
       const { host, view, window } = await boot();
@@ -86,7 +77,6 @@ test('an after-ticket row names the run it waits for (no countdown) and offers A
       assert.ok(closed, host.textContent);
       assert.deepEqual([closed.querySelector('.sx-t1').textContent, closed.querySelector('.sx-t2').textContent], ['Next', 'in line']);
       assert.equal(closed.querySelector('.sx-meta .sx-rule').textContent, 'After ‘Refactor’');
-      // How the run before it stands is its line's head.
       const head = closed.closest('.sx-chain').querySelector('.sx-line-head');
       assert.deepEqual([head.querySelector('.sx-line-title').textContent, head.querySelector('.sx-line-state').textContent], ['Refactor', 'running now']);
       assert.equal(closed.querySelector('.sx-eta').hasAttribute('data-at'), false, 'no countdown for a predecessor');
@@ -144,7 +134,6 @@ test('an after-ticket waiting on an interrupted run says it waits for a Resume; 
 
 test('the Running group row reads starts after ‘X’, never a countdown to the year 9999', async () => {
   const { view } = await boot();
-  // runs/run-items.mjs runsSchedItem's shape: the Runs list's Scheduled row is drawn from the page view's upcoming().
   const scheduled = view.upcoming(24 * 3600 * 1000).map((t) => ({ id: t.id, scheduleId: t.scheduleId || '', title: t.title, status: t.status,
     after: t.after ? { ...t.after } : null, queued: !!t.queued, retryAt: t.retryAt || null, runAt: t.runAt, createdAt: t.createdAt || null, groupKey: '', groupName: '', by: '' }));
   const rows = buildRunsModel({ scheduled }).sections.flatMap((s) => s.rows);
@@ -161,8 +150,6 @@ test('Cancel: the dependents read holds the button, so a double-click sends ONE 
   const cancel = row.querySelector('.sx-acts [data-act="cancel"]');
   assert.ok(cancel);
   assert.equal(cancel.textContent, 'Cancel this run');
-  // The second click lands while the dependents read is in flight (the first click's repaint left this node behind,
-  // still enabled): only the hold stops it.
   cancel.dispatchEvent(new globalThis.window.MouseEvent('click', { bubbles: true, detail: 1 }));
   cancel.dispatchEvent(new globalThis.window.MouseEvent('click', { bubbles: true, detail: 1 }));
   await tick(5);
@@ -170,9 +157,6 @@ test('Cancel: the dependents read holds the button, so a double-click sends ONE 
   assert.equal(calls.filter((c) => c.method === 'DELETE').length, 1);
 });
 
-// The run page's button, the History-detail button and the Archive note, driven through window.__np —
-// the app's own jsdom hooks (the test/ui-running-resume.test.mjs harness). Task 7's
-// dependents route is stubbed; nothing else in this file boots app.js.
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 async function bootLive(dependents = []) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
@@ -206,7 +190,6 @@ test('Run page: the after button appears once the pipeline id is known, deep-lin
     await tick(); await tick();
   };
   await open();
-  // A WS frame runs onState, then the frame hook repaints the open run page; drive both.
   const state = (msg) => { onState(r, msg); repaintRunDetail(r); };
   const btn = () => window.document.querySelector('#run-detail .rd-row1 > .rd-bar-end .rd-after');
   assert.ok(btn(), 'the button is in the run page bar controls, which end the header title row (#run-detail-tpl)');
@@ -217,7 +200,6 @@ test('Run page: the after button appears once the pipeline id is known, deep-lin
   assert.equal(btn().title, 'Schedule a run after this');
   btn().click();
   assert.equal(window.location.hash, '#new/after/p1a2b3c4');
-  // Once the run is over, the same button follows it up (the card carries no follow-up CTA).
   await open();
   assert.equal(btn().hidden, false, 'reopened while it still runs');
   state({ status: 'done' });
@@ -228,8 +210,6 @@ test('Run page: the after button appears once the pipeline id is known, deep-lin
   assert.equal(window.location.hash, '#new/after/p1a2b3c4');
 });
 
-// Run after is a quick button on both run pages' bars, beside the Resume split and Stop: no rule folds it into ⋯ (run
-// page restyle 09, D4), and ⋯ does not repeat it.
 test('Run after sits on the bar, not in ⋯: no rule hides it on any bar, and the run page\'s ⋯ leaves it out', async () => {
   const folds = styleRules().filter((r) => /\.(rd|hd)-after\b/.test(r.sel) && !/\[hidden\]/.test(r.sel) && /(?:^|[;\s])display:\s*none\b/.test(r.body));
   assert.deepEqual(folds.map((r) => r.sel), [], 'Run after is never folded off a bar');
@@ -243,7 +223,7 @@ test('Run after sits on the bar, not in ⋯: no rule hides it on any bar, and th
   await tick(); await tick();
   onState(r, { id: 'p2a2b3c4', status: 'running' });
   repaintRunDetail(r);
-  const bar = window.document.querySelector('#run-detail .rd-row1 > .rd-bar-end');   // the bar controls, in the header title row
+  const bar = window.document.querySelector('#run-detail .rd-row1 > .rd-bar-end');
   assert.equal(bar.querySelector('.rd-after').hidden, false);
   bar.querySelector('.rd-bar-more').click();
   const labels = [...window.document.querySelectorAll('.wfv-menu .wfv-menu-item .wfv-menu-l')].map((n) => n.textContent);
@@ -262,7 +242,6 @@ test('History detail: paintHdAfter shows the button for a record and deep-links;
   paintHdAfter(screen, { id: 'h0000001', status: 'paused' });
   assert.equal(screen.querySelector('.hd-after').hidden, false);
   assert.equal(screen.querySelector('.hd-after').title, 'Schedule a run after this', 'a parked run is waited for');
-  // The detail payload's status counts when the record carries none (a deep link's stub).
   paintHdAfter(screen, { id: 'h0000001' }, { state: { status: 'done' } });
   assert.equal(screen.querySelector('.hd-after').title, 'Start a follow-up run', 'a finished run is followed up');
   assert.equal(screen.querySelector('.hd-after').getAttribute('aria-label'), 'Start a follow-up run');

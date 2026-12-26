@@ -1,6 +1,3 @@
-// test/ui-runs-view-stored.test.mjs — the Runs page on what a browser kept from before: storage the app reads only while
-// it loads (the old filter and group-by keys, the folded sections, the list width, the runs that finished unread, the tool
-// panel's tabs). The page itself is tested in ui-runs-view.test.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -13,7 +10,6 @@ const HIST = [
   { id: 'aaaa0002', projectKey: KEY, projectName: 'proj', projectDir: PROJECT, title: 'Stopped thing', status: 'stopped',
     startedAt: '2026-09-29T08:00:00Z', mtime: 2 },
 ];
-// The archived run is another project's, so the folded section does not hide it.
 const ARCH = { id: 'cccc0009', projectKey: 'old-0000ffff', projectName: 'old', projectDir: '/tmp/old', title: 'Archived thing', status: 'done',
   startedAt: '2026-09-01T09:00:00Z', mtime: Date.parse('2026-09-01T10:00:00Z'), archived: true, archivedAt: '2026-09-01T10:00:00Z' };
 const TOOLS = { v: 1, tabs: [{ id: 'tab_arch1', kind: 'files', scope: { type: 'run', id: 'aaaa0001' }, state: {}, at: 1 },
@@ -33,7 +29,6 @@ const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: lists, l
   'worca-cc.tools': JSON.stringify(TOOLS),
 } });
 
-// The storage as the load left it: the reset before each test seeds it again.
 let loaded;
 before(() => {
   const read = (k) => app.window.localStorage.getItem(k);
@@ -45,14 +40,12 @@ const click = (node) => node.dispatchEvent(new app.window.Event('click', { bubbl
 const titles = () => [...app.document.querySelectorAll('#runs-list .runs-row-title')].map((n) => n.textContent);
 const chip = () => app.document.getElementById('runs-view-chip');
 const section = () => app.document.querySelector(`#runs-list .runs-sec[data-section="project:${KEY}"]`);
-/** Every run in one list: no filter, no groups. */
 function oneList() {
   click(chip().querySelector('.runs-view-reset'));
   click(app.document.getElementById('runs-view-btn'));
   click([...app.document.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((n) => (n.querySelector('.wfv-menu-l') || n).textContent === 'None'));
 }
 
-// First in the file: it reads the view as the load left it, and the × then clears the filter for good.
 test('the old filter / group-by keys migrate once into the one view record; the remembered Archived feed loads on the first paint; a section stays folded', async () => {
   assert.deepEqual(loaded, { view: { show: 'archived', groupBy: 'project', ...VIEW_DEFAULTS }, filter: null, groupBy: null });
   app.go('runs'); await app.settle(4);
@@ -112,7 +105,6 @@ test('Archive skips a live run and names it; Undo restores the archived ones', a
   const toast = doc.querySelector('#toasts .toast');
   assert.equal(toast.querySelector('.tt').textContent, 'Archived 1 run');
   assert.match(toast.querySelector('.td').textContent, /r1 \(still running\)/);
-  // The tool panel's tabs: the archived run's go, the skipped live run's stay.
   assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.tools')).tabs.map((t) => t.id), ['tab_live1'], 'the archived run\'s tool tabs closed');
   click(toast.querySelector('.toast-act'));
   await app.settle(8);

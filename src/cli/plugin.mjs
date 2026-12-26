@@ -1,7 +1,3 @@
-// src/cli/plugin.mjs
-// Thin wrappers over src/core/plugin-*.mjs. All imports of them are lazy, so
-// `worca plugin help` never loads the plugin machinery.
-// Exit codes: 0 ok, 1 failure/abort, 2 usage/validation errors (fail()).
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { cmdMarketplace } from './marketplace.mjs';
@@ -34,8 +30,6 @@ Usage:
 Exit codes: 0 ok, 1 failure, 2 usage/validation errors.
 `;
 
-/** "1 source, 2 agents, 1 skill" from an inventory/contributions bag (defensive:
- *  accepts arrays OR the numeric counts listInstalledPlugins() produces). */
 function contribSummary(x) {
   const n = (v) => (Array.isArray(v) ? v.length : Number.isFinite(v) ? v : 0);
   const b = x || {};
@@ -53,7 +47,6 @@ function contribSummary(x) {
   return parts.length ? parts.join(', ') : 'no contributions';
 }
 
-/** Print the post-export install inventory (spec §6.1 consent items). */
 async function printInventory(inv, { out, c }) {
   const i = inv || {};
   for (const s of i.taskSources || []) {
@@ -76,7 +69,6 @@ async function printInventory(inv, { out, c }) {
   for (const s of i.scripts || []) {
     out(`  script: ${s.key} (${s.runtime}${s.command ? `, ${s.command}` : s.file ? `, ${s.file}` : ''})`);
   }
-  // What ships in one line, plus the host-fact notice when it applies (§8.1).
   const { scriptsSummary, pythonNoticeFor } = await import('../core/plugin-store.mjs');
   const summary = scriptsSummary(i.scripts);
   if (summary) out(`  ${summary}`);
@@ -89,8 +81,6 @@ async function printInventory(inv, { out, c }) {
   for (const cmd of i.setupCommands || []) out(`  setup: ${cmd}`);
 }
 
-/** Contributions worca refused to load (spec §9.3): one yellow line each, so a
- *  receipt or a list never claims an agent/template that exists nowhere. */
 function printIgnored(ignored, { out, c }) {
   const list = Array.isArray(ignored) ? ignored : [];
   if (!list.length) return;
@@ -98,14 +88,12 @@ function printIgnored(ignored, { out, c }) {
   for (const i of list) out(c('yellow', `    ${i.file}: ${i.reason}`));
 }
 
-/** kebab plugin name -> camelCase stem for the scaffolded example agent key. */
 function camelizePluginName(name) {
   return name.replace(/-([a-z0-9])/g, (_, ch) => ch.toUpperCase());
 }
 
 const INIT_PARTS = ['task-source', 'agents', 'skills', 'workflows'];
 
-/** `worca plugin init <name>` — scaffold a complete working plugin. */
 async function pluginInit(rest, { out, fail }) {
   const pluginArgs = argsWith(fail);
   const a = pluginArgs(rest, ['--dir', '--with'], []);
@@ -116,8 +104,6 @@ async function pluginInit(rest, { out, fail }) {
   for (const part of withParts) {
     if (!INIT_PARTS.includes(part)) fail(`unknown --with part "${part}" (known: ${INIT_PARTS.join(', ')})`);
   }
-  // `--with workflows` no longer requires `agents`: a plugin template may reference
-  // built-in agents (#421), so a workflow-only plugin scaffolds a built-in chain.
   const target = resolve(process.cwd(), a.dir || name);
   const { mkdir, writeFile, chmod, readdir } = await import('node:fs/promises');
   try {
@@ -125,7 +111,7 @@ async function pluginInit(rest, { out, fail }) {
       process.stderr.write(`target dir ${target} exists and is not empty\n`);
       return 1;
     }
-  } catch { /* missing dir is the normal case */ }
+  } catch {}
 
   const agentKey = camelizePluginName(name) + 'Helper';
   const files = new Map();
@@ -223,10 +209,6 @@ async function pluginInit(rest, { out, fail }) {
     files.set('skills/example-skill/helper.sh', '#!/bin/sh\necho "example-skill helper ok"\n');
   }
   if (withParts.includes('workflows')) {
-    // A v2 graph: the Task and End cards are mandatory (V20/V21) and every input
-    // takes exactly one wire (V7). With agents, ports come from the sidecar above;
-    // without, the chain runs the built-in planner (a plugin template may
-    // reference built-ins — they are on every host).
     const withAgent = withParts.includes('agents');
     const key = withAgent ? agentKey : 'planner';
     const outPort = withAgent ? 'notes' : 'plan';
@@ -256,7 +238,6 @@ async function pluginInit(rest, { out, fail }) {
     await chmod(join(target, 'skills/example-skill/helper.sh'), 0o755);
   }
 
-  // Belt-and-suspenders: the scaffold must lint clean, strictly.
   const { validatePluginDir } = await import('../core/plugin-manifest.mjs');
   const v = validatePluginDir(target, { strict: true });
   if (!v.ok) {
@@ -271,9 +252,6 @@ async function pluginInit(rest, { out, fail }) {
   return 0;
 }
 
-/** `worca plugin new-script <key>` — the script half of the scaffold (spec §6):
- *  sidecar + source + one sample case, all three in the shape `worca plugin
- *  validate` accepts, so a plugin author never hand-rolls a meta v2 file. */
 async function pluginNewScript(rest, { out, fail }) {
   const pluginArgs = argsWith(fail);
   const { SCRIPT_RUNTIMES, validateScriptMetaV2, normalizeScriptMeta } = await import('../shared/graph/script-meta.mjs');
@@ -292,23 +270,14 @@ async function pluginNewScript(rest, { out, fail }) {
   }
 
   const tpl = await import('../shared/graph/script-templates.mjs');
-  // Line endings belong to the writer: the store's own rule (CRLF for a .cmd, LF
-  // for a .sh), so this scaffold and `worca script new` put the same bytes on disk.
   const { programText } = await import('../core/script-store.mjs');
   const meta = tpl.scriptMetaTemplate(key, runtime);
-  // The key gate is the normalizer's, not a second regex: one source of truth.
   const { errors } = validateScriptMetaV2(meta);
   if (errors.length) {
     for (const e of errors) process.stderr.write(`worca plugin new-script: ${e}\n`);
     return 2;
   }
 
-  // A key the HOST would never load is refused at the scaffold, not discovered
-  // after install: the reserved route segments and the Windows device stems (the
-  // store's own gate), and a key a built-in script or a built-in agent already
-  // holds — the registry drops the plugin's copy on every host (D16, builtin > plugin).
-  // Only the BUILT-IN layers are read: the author's user layer says nothing about
-  // the recipient's machine.
   const { assertKeyAllowed } = await import('../core/script-store.mjs');
   try { assertKeyAllowed(key); } catch (e) {
     process.stderr.write(`worca plugin new-script: ${e.message}\n`);
@@ -334,22 +303,18 @@ async function pluginNewScript(rest, { out, fail }) {
   const files = new Map();
   files.set(`${key}.meta.json`, JSON.stringify(meta, null, 2) + '\n');
   if (runtime === 'shell') {
-    // BOTH halves: on a Windows host the runner hands the platform's entry to
-    // cmd.exe, which cannot run a .sh (§10) — and a shared plugin must run on every OS.
     files.set(`${key}.sh`, programText('shell', tpl.scriptSourceTemplate(runtime)));
     files.set(`${key}.cmd`, programText('shell', tpl.scriptSourceTemplate(runtime, { win32: true }), { win32: true }));
   } else {
     files.set(`${key}.${runtime === 'python' ? 'py' : 'mjs'}`, tpl.scriptSourceTemplate(runtime));
   }
-  // The sample is built from the NORMALIZED meta, so the case that ships is the
-  // one `worca plugin validate --run-cases` will run.
   files.set(`${key}.tests.json`, JSON.stringify(tpl.sampleCasesTemplate(normalizeScriptMeta(meta).meta), null, 2) + '\n');
 
   const dir = join(target, 'scripts');
   for (const name of files.keys()) {
     if (existsSync(join(dir, name))) {
       process.stderr.write(`worca plugin new-script: scripts/${name} already exists in ${target}\n`);
-      return 1;                                        // nothing written: every target is checked first
+      return 1;
     }
   }
   const { mkdir, writeFile, chmod } = await import('node:fs/promises');
@@ -359,7 +324,7 @@ async function pluginNewScript(rest, { out, fail }) {
     out(`created\t${join(dir, name)}`);
   }
   if (runtime === 'shell') {
-    try { await chmod(join(dir, `${key}.sh`), 0o755); } catch { /* Windows has no mode bits */ }
+    try { await chmod(join(dir, `${key}.sh`), 0o755); } catch {}
   }
 
   const { validatePluginDir } = await import('../core/plugin-manifest.mjs');
@@ -370,7 +335,6 @@ async function pluginNewScript(rest, { out, fail }) {
   return 0;
 }
 
-/** `worca plugin <verb> …` — dispatch. */
 export async function cmdPlugin(argv, { out, c, fail }) {
   const pluginArgs = argsWith(fail);
   const verb = argv[0];
@@ -384,8 +348,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
   const { pluginsLockToChange } = await import('../core/plugins-lock.mjs');
   const repoMod = await import('../core/plugin-repo.mjs');
   const manifestMod = await import('../core/plugin-manifest.mjs');
-  // MCP registry (§4.4): persist the bases of servers that became honoured with
-  // no install event. Never fails the command; the next start or write retries.
   try {
     await (await import('../core/mcp/catalog.mjs')).reconcileMcpStore();
   } catch (err) {
@@ -407,7 +369,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         const name = a._[0];
         if (!name) fail('Usage: worca plugin install <name> [--repo <url>] [--marketplace <id>] [--ref <sha>] [--yes]');
         const mkt = await import('../core/marketplaces.mjs');
-        try { mkt.seedBuiltinMarketplace(); } catch { /* registry unwritable: go on without the builtin */ }
+        try { mkt.seedBuiltinMarketplace(); } catch {}
         let repoUrl = a.repo;
         let marketplace = a.marketplace || null;
         if (!repoUrl && marketplace) {
@@ -418,8 +380,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         if (!repoUrl) {
           let hit = mkt.resolveInstallSource(name, {});
           if (!hit && mkt.listMarketplaces().some((m) => !m.lastSync)) {
-            // builtin was seeded with no snapshot (no-git-ops seed) — sync unsynced ones, retry (C5)
-            for (const m of mkt.listMarketplaces()) { if (!m.lastSync) { try { await mkt.syncMarketplace(m.id); } catch { /* tolerate */ } } }
+            for (const m of mkt.listMarketplaces()) { if (!m.lastSync) { try { await mkt.syncMarketplace(m.id); } catch {} } }
             hit = mkt.resolveInstallSource(name, {});
           }
           if (hit && hit.candidates) {
@@ -440,10 +401,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           return 1;
         }
         const sha = a.ref || found.sha;
-        // Consent summary: everything knowable from the manifest BEFORE any code
-        // is exported or any setup runs (the web UI shows the richer exported
-        // inventory via its endpoint; the CLI prints the store's ground-truth
-        // inventory right after install).
         const m = entry.manifest;
         out(`will install ${m.name} ${m.version || ''} @ ${sha.slice(0, 7)} from ${repoUrl}`);
         if (m.description) out(`  ${m.description}`);
@@ -451,7 +408,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           const secrets = (s.configSchema || []).filter((f) => f.secret).map((f) => f.key);
           out(`  task source: ${s.id} (${s.displayName})${secrets.length ? `, requests secrets: ${secrets.join(', ')}` : ''}`);
         }
-        // MCP servers (registry §13): the honoured block is knowable before export too.
         for (const n of Object.keys(m.mcpServers || {}).sort()) {
           const s = store.mcpInventoryRow(n, m.mcpServers[n]);
           out(`  MCP server: ${s.name} (${s.type}): ${s.command || s.url}`);
@@ -473,7 +429,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         const plugins = store.listInstalledPlugins();
         if (!plugins.length) {
           // Why: A damaged lock reads as empty: this throws, instead of saying that no plugin is installed.
-          pluginsLockToChange();   // a damaged lock lists nothing: say that
+          pluginsLockToChange();
           out('No plugins installed. Browse marketplaces with `worca marketplace list` or add one with `worca marketplace add <repo-url>`.');
           return 0;
         }
@@ -499,7 +455,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         out(`${name}: ${cand.pinnedSha.slice(0, 7)} -> ${cand.candidateSha.slice(0, 7)}`);
         for (const commit of cand.commits) out(`  ${commit.sha.slice(0, 7)} ${commit.subject}`);
         if (cand.diffstat) out(cand.diffstat);
-        // §6.2 manifest delta — the red-flag review lines.
         const delta = cand.manifestDelta || {};
         for (const k of delta.newSecrets || []) out(c('red', `  NEW SECRET requested: ${k}`));
         for (const k of delta.newChannelSecrets || []) out(c('red', `  NEW CHAT SECRET requested: ${k}`));
@@ -518,7 +473,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           out('aborted (still pinned)');
           return 1;
         }
-        // The commit shown above is the one applied: a tip that moved on meanwhile is STALE_PREVIEW (exit 1).
         await store.updatePlugin(name, { expectSha: cand.candidateSha });
         out(`updated ${name} to ${cand.candidateSha.slice(0, 7)}`);
         return 0;
@@ -530,7 +484,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         const name = a._[0];
         if (!name) fail(`Usage: worca plugin ${verb} <name>${verb === 'remove' ? ' [--purge]' : ''}`);
         if (verb === 'purge' && !Object.hasOwn(pluginsLockToChange(), name)) {
-          await store.purgePluginData(name);   // a removed plugin's leftover data/ — what the remove note tells users to run
+          await store.purgePluginData(name);
           out(`purged ${name}: data/ deleted (config, secrets, state)`);
           return 0;
         }
@@ -568,8 +522,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           }
           if (!report.ok) allOk = false;
         }
-        // §6.4 heal path: --fix re-runs the DETERMINISTIC setup steps (npm ci /
-        // uv sync — never plugin-chosen commands) for every unhealthy plugin.
         if (!allOk && a.fix) {
           const { readFileSync } = await import('node:fs');
           const { pluginCurrentDir } = await import('../core/plugins-lock.mjs');
@@ -597,9 +549,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         if (!dir) fail('Usage: worca plugin link <dir>');
         const abs = resolve(process.cwd(), dir);
         const v = manifestMod.validatePluginDir(abs);
-        // Print EVERY level, pass or fail: a link that SUCCEEDS with warnings is
-        // the mid-migration case the author most needs to read (MAJ-12) — an
-        // API-1 plugin keeps linking, and now says why its agent is ignored.
         for (const p of v.problems) process.stderr.write(`${p.level}: ${p.message}\n`);
         if (!v.ok) return 2;
         const linked = await store.linkPlugin(v.manifest.name, abs);
@@ -636,14 +585,11 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         for (const p of v.problems) {
           out(`${p.level === 'error' ? c('red', 'error') : c('yellow', 'warn ')}: ${p.message}`);
         }
-        if (!v.ok) return 2;                    // a dir that does not lint never runs its cases
+        if (!v.ok) return 2;
         const warns = v.problems.length;
         out(`OK: ${v.manifest.name}${warns ? ` (${warns} warning${warns === 1 ? '' : 's'})` : ''}`);
         if (!a['run-cases']) return 0;
-        // --run-cases: every SHIPPED case through the real bench, scratch cwd (§8.1),
-        // under the two rules `worca script test` runs by: a signal STOPS the child tree
-        // instead of orphaning it (benchStopper), and the streamed lines can pass the
-        // 64 KiB pipe buffer — a CI log IS a pipe — so the exit code returns flushed.
+
         const { runPluginScriptCases } = await import('../core/plugin-script-cases.mjs');
         return await flushed((async () => {
           const stopper = benchStopper();
@@ -652,7 +598,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
             r = await runPluginScriptCases(abs, {
               onBench: stopper.onBench,
               stopRequested: stopper.requested,
-              // What the script printed is the evidence when a case goes red in CI.
               onLine: (ev) => process.stderr.write(`[${ev.key}/${ev.caseId}] ${String(ev.text || '').replace(/\n$/, '')}\n`),
             });
           } finally {
@@ -669,7 +614,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           const total = r.passed + r.failed + r.unchecked;
           out(total ? `${r.passed} passed, ${r.failed} failed, ${r.unchecked} unchecked` : 'no shipped cases');
           if (r.stopped) {
-            // Nothing past the stopped case ran: 2, like a stopped `worca script test`.
             process.stderr.write('worca plugin validate: stopped: the remaining cases did not run\n');
             return 2;
           }
@@ -681,7 +625,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         const a = pluginArgs(rest, ['--args', '--profile'], ['--inspect']);
         const [name, sourceId, op] = a._;
         if (!name || !sourceId || !op) fail("Usage: worca plugin exec <name> <sourceId> <op> [--args '<json>'] [--profile <id>] [--inspect]");
-        if (a.inspect) process.env.WORCA_PLUGIN_INSPECT = '1'; // shim spawns the child with --inspect-brk
+        if (a.inspect) process.env.WORCA_PLUGIN_INSPECT = '1';
         let args = {};
         if (a.args) {
           try {
@@ -691,10 +635,9 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           }
         }
         const { callSource } = await import('../core/plugin-shim.mjs');
-        // --profile targets one instance of a multi-profile source; absent, the
-        // shim falls back to the implicit default bucket (single-profile case).
+
         const result = await callSource({ plugin: name, sourceId, op, args, profile: a.profile || undefined });
-        process.stdout.write(JSON.stringify(result, null, 2) + '\n'); // stdout = result ONLY
+        process.stdout.write(JSON.stringify(result, null, 2) + '\n');
         return 0;
       }
 
@@ -710,8 +653,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           process.stdout.write(JSON.stringify(result, null, 2) + '\n');
           return result && result.ok ? 0 : 1;
         }
-        // Foreground worker: redacted frames echo to stderr; typed lines become
-        // simulated inbound text so the command loop is testable offline.
         const host = createChannelHost({
           logger: (level, msg) => process.stderr.write(`${level}: ${msg}\n`),
           onInbound: (ev) => process.stderr.write(`inbound: ${JSON.stringify(ev.msg)}\n`),
@@ -721,9 +662,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         const row = host.status().find((r) => r.plugin === name && r.channelId === channelId);
         if (!row) { await host.stop(); fail(`no chat channel "${name}/${channelId}"; is the plugin installed and enabled?`); }
         process.stderr.write(`worker for ${name}/${channelId} running; type text to simulate inbound, Ctrl-C to exit\n`);
-        // A second live worker on the same bot competes with the worca server:
-        // Telegram hands each update to ONE poller (the other gets HTTP 409), and the
-        // cursor state is shared — commands consumed here never reach the server.
         process.stderr.write('note: while this runs, chat commands go HERE, not to the worca UI server. Stop the server first, or use it only for a quick check.\n');
         const { createInterface } = await import('node:readline');
         const rl = createInterface({ input: process.stdin });

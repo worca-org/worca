@@ -1,9 +1,3 @@
-// src/core/policy/local.mjs
-// The developer's side of the fold (team-policy design §6): a snapshot of the local settings
-// a policy can govern, the installed-plugin map the deviations need, and the plugin / marketplace
-// requirements the Plugins page and the setup checklist show. Core-only (reads settings.json,
-// project_config, plugins.lock.json, marketplaces.json); nothing here touches git.
-
 import { createRequire } from 'node:module';
 import {
   readSettings, pipelineCostLimitUsd, totalCostLimitUsd, costLimitResetPeriod, humanRateUsdPerHour, askMaxTurns, askMaxBudgetUsd, hideBuiltinModels, askWeb,
@@ -28,11 +22,6 @@ import { parseJsonOr } from '../json-file.mjs';
 
 export const WORCA_VERSION = createRequire(import.meta.url)('../../../package.json').version;
 
-/**
- * { [policyKey]: { value, set } } — `set` is whether the DEVELOPER stored a value (the
- * default-kind rule keys off it), `value` is what Worca applies today (defaults included).
- * @param {string|null} projectDir  project-level keys are null without one
- */
 export function localSnapshot(projectDir = null) {
   const raw = readSettings();
   const has = (k) => raw[k] !== undefined && raw[k] !== null && raw[k] !== '';
@@ -50,7 +39,6 @@ export function localSnapshot(projectDir = null) {
     'ask.webEnabled': { value: web.enabled, set: typeof raw.askWeb?.enabled === 'boolean' || proj('askWeb') },
     'ask.webAllowedDomains': { value: web.allowedDomains, set: web.allowedDomains.length > 0 },
     'models.hideBuiltins': { value: hideBuiltinModels(), set: has('hideBuiltinModels') || raw.hideBuiltinModelsChosen === true },
-    // The Setup group (T22): what the developer stored, so the effective table shows team versus local per field.
     'models.roles': { value: modelRolesSetting(), set: Object.keys(modelRolesSetting()).length > 0 },
     'setup.uiLevel': { value: raw.uiLevel ?? null, set: has('uiLevel') },
     'setup.autoPrDescription': { value: raw.autoGeneratePrDescription ?? null, set: typeof raw.autoGeneratePrDescription === 'boolean' },
@@ -73,24 +61,17 @@ export function localSnapshot(projectDir = null) {
     out['metrics.record'] = { value: tm ? tm.record !== false : null, set: !!tm && tm.record === false };
     out['pr.open'] = { value: resolveSetting('pr.open', { projectDir }).layers.project ?? null, set: proj('pr.open') };
   }
-  // Night mode: the developer's own layers (project only with a project), never the team layer.
   const { config: nc, sources: ns } = effectiveNightConfigLocalOnly(projectDir);
   for (const f of NIGHT_FIELDS) out[`night.${f}`] = { value: nc[f], set: ns[f] === 'project' || ns[f] === 'user' };
   return out;
 }
 
-/** { name: { version, enabled } } from plugins.lock.json. */
 export function installedPluginsMap() {
   const out = {};
   for (const [name, e] of Object.entries(readPluginsLock())) out[name] = { version: e?.version ?? null, enabled: e?.enabled !== false, via: e?.via ?? null };
   return out;
 }
 
-/**
- * The union of `plugins.required` across policy homes, each with its installed state
- * (Plugins page strip, setup checklist, `worca policy setup`). Two homes → the higher floor.
- * @param {Array<{slug:string, doc:object}>} homes
- */
 export function pluginRequirements(homes) {
   const installed = installedPluginsMap();
   const byName = new Map();
@@ -117,13 +98,6 @@ export function pluginRequirements(homes) {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/**
- * Every home's `mcp.required` entries, each with its state on this machine (MCP registry spec §11.3:
- * the setup checklist, the MCP strip, "Yours"). Touches the MCP store only when a home lists entries.
- * Default: every cached home — the source the consent routes hash against. A registry fault yields no rows
- * (logged): it never takes the policy page, the scopes payload or `worca policy show` down with it.
- * @param {Array<{slug:string, sha?:string|null, doc:object}>} [homes]
- */
 export async function mcpRequirements(homes = cachedPolicyHomes()) {
   const listing = (homes || []).filter((h) => h.doc?.fields?.['mcp.required']?.value?.length);
   if (!listing.length) return [];
@@ -140,11 +114,6 @@ export async function mcpRequirements(homes = cachedPolicyHomes()) {
   }
 }
 
-/**
- * Every home's `skills.required` entries, each with its state on this machine (skills registry spec §5: the setup
- * checklist, "Yours"). Same contract as mcpRequirements: every cached home by default; a fault yields no rows (logged).
- * @param {Array<{slug:string, sha?:string|null, doc:object}>} [homes]
- */
 export async function skillRequirements(homes = cachedPolicyHomes()) {
   const listing = (homes || []).filter((h) => requiredSkillsOf(h.doc).length);
   if (!listing.length) return [];
@@ -160,8 +129,6 @@ export async function skillRequirements(homes = cachedPolicyHomes()) {
   }
 }
 
-/** `local` plus mcp.required's and skills.required's "Yours" for one home — the Team set's working members as they
- *  run here (§11.3; skills registry spec §5). */
 export async function withMcpLocal(local, home) {
   const rows = await mcpRequirements([home]);
   if (rows.length) local['mcp.required'] = { value: rows.filter((x) => x.working).map((x) => x.running), set: true };
@@ -170,7 +137,6 @@ export async function withMcpLocal(local, home) {
   return local;
 }
 
-/** Blocked plugins that are enabled here, per home. */
 export function blockedPluginFindings(homes) {
   const installed = installedPluginsMap();
   const out = [];
@@ -183,10 +149,6 @@ export function blockedPluginFindings(homes) {
   return out;
 }
 
-/**
- * Marketplace URLs a policy asks for that this machine has neither added nor deliberately
- * removed (marketplaces.json `policySeeded` remembers what policy added, design §6).
- */
 export function marketplaceSeedCandidates(homes, state = readMarketplaces()) {
   const seeded = new Set(Array.isArray(state.policySeeded) ? state.policySeeded : []);
   const present = new Set(Object.values(state.marketplaces).map((m) => m.url));
@@ -203,20 +165,13 @@ export function marketplaceSeedCandidates(homes, state = readMarketplaces()) {
   return [...out.values()];
 }
 
-/**
- * Add the candidate marketplaces (metadata only: a git archive, no code runs) and remember
- * each in `policySeeded`, added or not, so a later local removal is never undone. Best-effort:
- * one unreachable marketplace never blocks the others. `add` is injectable for tests.
- */
 export async function seedPolicyMarketplaces(homes, { add = addMarketplace } = {}) {
   if (!homes?.length) return [];
   const results = [];
-  // Read strictly: a list that cannot be read would bring back every marketplace a person has removed.
   for (const c of marketplaceSeedCandidates(homes, readMarketplaces({ toChange: true }))) {
     let entry = null; let error = null;
     try { entry = await add(c.url); }
     catch (err) {
-      // No git yet is not a decision: leave it unremembered so the first seed after git arrives adds it.
       if (err?.code === 'GIT_MISSING') { results.push({ url: c.url, homes: c.homes, added: false, error: err.message }); continue; }
       if (err?.code === 'EXISTS') entry = readMarketplaces().marketplaces[marketplaceId(c.url)] || null; else error = String(err?.message || err);
     }

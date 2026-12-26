@@ -1,7 +1,3 @@
-// test/run-environment.test.mjs
-// The run environment (process audit §8, performance audit §4/§7): the Machine load setting, the run
-// queue's slot files, the test-worker cap in every agent's env, the node_modules clone at checkout
-// creation, the retention sweep's branch guard, the size-capped mount rescue and the load-scaled budget.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -52,7 +48,6 @@ test('runLimits: 3 runs at once by default, workers and retention unset; a patch
 });
 
 test('every agent env carries WORCA_TEST_CONCURRENCY (the setting, else half the cores); a value already set wins', async () => {
-  // An agent shell inherits the variable, and an inherited value wins: the test owns its input.
   const inherited = process.env.WORCA_TEST_CONCURRENCY;
   try {
     delete process.env.WORCA_TEST_CONCURRENCY;
@@ -77,13 +72,11 @@ test('run slots: at most max runs hold one, the next waits until a release, a de
   const got = await c;
   assert.equal(got.waited, true);
   assert.deepEqual(liveRunSlots().map((s) => s.id).sort(), ['run-b', 'run-c']);
-  // A slot whose process is gone (a crash, kill -9) is free.
   const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
   writeFileSync(join(worcaHome(), 'run-slots', 'run-b.json'), JSON.stringify({ id: 'run-b', pid: Number(dead.stdout), at: 0 }));
   const d = await acquireRunSlot({ id: 'run-d', max: 2 });
   assert.equal(d.waited, false);
   assert.equal(existsSync(join(worcaHome(), 'run-slots', 'run-b.json')), false, 'the dead slot file was removed');
-  // A stop while waiting ends the wait with the check's error.
   let stop = false;
   const e = acquireRunSlot({ id: 'run-e', max: 2, pollMs: 20, check: () => { if (stop) throw Object.assign(new Error('stopped'), { name: 'AbortError' }); } });
   await new Promise((r) => setTimeout(r, 60));
@@ -110,7 +103,6 @@ test('dep seed: refuses without node_modules, with one already there, without a 
   assert.equal(seedRefusal(project, wt), 'yarn.lock differs from the project\'s', 'a lockfile only one side has differs');
   rmSync(join(project, 'yarn.lock'));
   assert.equal(seedRefusal(project, wt), null);
-  // A copy that fails tells cp's reason, not the command line in front of it.
   const bin = mk('worca-seed-bin-');
   writeFileSync(join(bin, 'cp'), '#!/bin/sh\necho "cp: no space left on device" >&2\nexit 1\n', { mode: 0o755 });
   const path = process.env.PATH;
@@ -122,7 +114,6 @@ test('dep seed: refuses without node_modules, with one already there, without a 
   assert.equal(readFileSync(join(wt, 'node_modules', 'left-pad', 'index.js'), 'utf8'), 'module.exports = 1;\n');
   assert.equal(spawnSync('git', ['status', '--porcelain'], { cwd: wt, encoding: 'utf8' }).stdout, '', 'the clone never shows in git');
   assert.equal(seedRefusal(project, wt), 'the checkout already has node_modules');
-  // A checkout that does not ignore node_modules never gets it: it would reach the commit.
   const open = templateRepo('seed-open', { branch: 'main', user: true, files: { 'package.json': '{}', 'package-lock.json': '{"v":1}' } });
   tmp.push(open);
   const r2 = await seedNodeModules({ projectDir: project, worktreeDir: open });
@@ -134,7 +125,7 @@ test('retention guard: a branch whose tip is on no other ref would lose commits;
   const repo = templateRepo('ret', { branch: 'main', user: true, files: { 'a.txt': 'a\n' } });
   tmp.push(repo);
   const git = (...a) => { const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
-  git('branch', 'merged');                               // same tip as main
+  git('branch', 'merged');
   git('checkout', '-q', '-b', 'lonely');
   writeFileSync(join(repo, 'b.txt'), 'b\n');
   git('add', 'b.txt'); git('commit', '-q', '-m', 'only here');
@@ -142,7 +133,7 @@ test('retention guard: a branch whose tip is on no other ref would lose commits;
   assert.equal(await onlyOnThisBranch(repo, 'merged'), false);
   assert.equal(await onlyOnThisBranch(repo, 'lonely'), true);
   assert.equal(await onlyOnThisBranch(repo, 'no-such-branch'), false);
-  git('update-ref', 'refs/remotes/origin/lonely', 'lonely');   // pushed
+  git('update-ref', 'refs/remotes/origin/lonely', 'lonely');
   assert.equal(await onlyOnThisBranch(repo, 'lonely'), false);
   assert.deepEqual(keptBranches({ projectDir: '/p', branch: { feature: 'f' } }), [['/p', 'f']]);
   assert.deepEqual(keptBranches({ target: 'workspace', projects: [{ projectKey: 'a', projectDir: '/a' }, { projectKey: 'b', projectDir: '/b' }],
@@ -159,9 +150,9 @@ test('mount rescue copies only the changed files: never node_modules or .git, ne
     mkdirSync(join(root, 'node_modules', 'dep'), { recursive: true });
     writeFileSync(join(root, 'SKILL.md'), 'same\n');
     writeFileSync(join(root, 'node_modules', 'dep', 'index.js'), 'dep\n');
-    if (process.platform !== 'win32') symlinkSync('node_modules', join(root, 'deps'));   // a link to a dir: same target, no change
+    if (process.platform !== 'win32') symlinkSync('node_modules', join(root, 'deps'));
   }
-  writeFileSync(join(skill, 'node_modules', 'dep', 'index.js'), 'changed dep\n');   // never compared
+  writeFileSync(join(skill, 'node_modules', 'dep', 'index.js'), 'changed dep\n');
   writeFileSync(join(skill, 'notes.md'), 'the agent wrote this\n');
   writeFileSync(join(skill, 'blob.bin'), Buffer.alloc(6 * 1024 * 1024));
   const warnings = await rescueModifiedMounts({ baseDir: base, entries: [{ path: '.claude/skills/big', source, kind: 'skill' }], pipelineDir, scope: 'p' });
@@ -170,7 +161,6 @@ test('mount rescue copies only the changed files: never node_modules or .git, ne
   assert.match(warnings[0], /not copied: over 5 MB or unreadable: `blob\.bin`/);
   const dest = join(pipelineDir, 'stray', 'p', '.claude', 'skills', 'big');
   assert.deepEqual(readdirSync(dest), ['notes.md']);
-  // An untouched mount (node_modules aside) is no change at all.
   rmSync(join(skill, 'notes.md')); rmSync(join(skill, 'blob.bin'));
   assert.deepEqual(await rescueModifiedMounts({ baseDir: base, entries: [{ path: '.claude/skills/big', source, kind: 'skill' }], pipelineDir, scope: 'q' }), []);
 });

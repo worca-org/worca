@@ -1,4 +1,3 @@
-// test/team-metrics-api.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -25,10 +24,6 @@ const get = (p) => fetch(`${base}${p}`);
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body ?? {}) });
 const patch = (p, body) => fetch(`${base}${p}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify(body) });
 
-// ---- environment sandbox: THIS MUST BE THE FIRST HOOK REGISTRATION IN THE FILE. ----
-// node:test runs before-hooks in registration order. `ui/server.mjs` (and everything
-// settingsFile() touches) resolves under HOME, not WORCA_HOME, so importing it ahead of this
-// hook evaluates the server against the developer's REAL home directory.
 useGitSandbox(before, after);
 
 before(async () => {
@@ -116,7 +111,7 @@ test('viewer: a local install names the git user and their actor key; a per-pers
 
 test('defer=1: the page read answers from the worktree and reports refresh.pending for the fetch it left running', { skip }, async () => {
   const readTesting = (await import('../src/core/metrics/read.mjs'))._testing;
-  let t = Date.now() + 120_000;                     // a fetch is due again (> 60 s since the inline one above)
+  let t = Date.now() + 120_000;
   readTesting.setNow(() => t);
   try {
     const r = await get(`/api/team-metrics?scope=project:${gwKey}&range=this-month&defer=1`);
@@ -187,7 +182,7 @@ test('PATCH workspaces metricsProject: home must be a member; stale home is repo
   const w = scopes.workspaces.find((x) => x.id === wsId);
   assert.equal(w.home.state, 'ok'); assert.equal(w.home.slug, 'gateway');
   assert.ok(scopes.scopes.workspaces.some((s) => s.id === `workspace:${wsId}`));
-  await patch(`/api/workspaces/${wsId}`, { metricsProject: dr });                  // dr has no branch → stale
+  await patch(`/api/workspaces/${wsId}`, { metricsProject: dr });
   const w2 = (await (await get('/api/team-metrics/scopes')).json()).workspaces.find((x) => x.id === wsId);
   assert.equal(w2.home.state, 'stale'); assert.equal(w2.home.code, 'HOME_BRANCH_MISSING');
   await patch(`/api/workspaces/${wsId}`, { metricsProject: null });
@@ -234,8 +229,6 @@ test('route all members creates a delegation marker per member and lists results
 test('flush route returns per-slug results; metrics files are not statically served', { skip }, async () => {
   const j = await (await post('/api/team-metrics/flush', { scope: `project:${gwKey}` })).json();
   assert.equal(j.results[0].ok, true);
-  // Unmatched non-/api GETs fall back to index.html (server.mjs:~5926), which itself mentions
-  // `worca-metrics` after Step 6 — so assert on the branch README's own sentence and the content type.
   const r = await get('/metrics/repos/gateway/README.md');
   assert.match(r.headers.get('content-type') || '', /text\/html/);
   assert.ok(!(await r.text()).includes('This branch is written by Worca team metrics'));
@@ -254,7 +247,6 @@ test('groupBy=tag:client: per-tag rows summing to the total; tag= narrows; the A
   assert.equal(Math.round(agg.breakdowns.tag.reduce((a, b) => a + b.usd, 0) * 100) / 100, agg.kpis.spendUsd);
   const narrowed = (await (await get(`/api/team-metrics?scope=project:${gwKey}&range=this-month&groupBy=tag:client&tag=client:acme`)).json()).aggregate;
   assert.equal(narrowed.kpis.runs, 1);
-  // Parity: the Ask deps' read and get_team_metrics see the same numbers as the endpoint.
   const deps = defaultMetricsDeps();
   const ask = (await deps.metrics.read({ kind: 'project', id: gwKey }, { range: 'this-month', groupBy: 'tag:client', filter: { tags: ['client:acme'] } })).agg;
   const pick = (b) => ({ label: b.label, usd: b.usd, runs: b.runs });

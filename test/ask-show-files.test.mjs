@@ -256,8 +256,6 @@ test('credentialReason / showFileKindFor / imageSize / kindOf', () => {
 });
 
 test('shownKindOf: a stored copy\'s card kind', () => {
-  // Every kind, stored the way show_files stores it: a text store carries the entry's label as its mime, a binary or
-  // image store the sniffed mime (an Office copy: its extension's mime).
   for (const entry of SHOW_FILE_KINDS) {
     const name = `file${entry.exts ? entry.exts[0] : ''}`;
     const mime = entry.store === 'text' ? entry.label : entry.kind === 'office' ? mimeForPath(name) : entry.mimes[0];

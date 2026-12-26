@@ -1,9 +1,6 @@
-// test/live/scenarios/30-ask.mjs
-// Ask Worca (the in-app assistant) through the UI server's HTTP API.
 import { checkWire } from '../lib/checks.mjs';
 import { GPT_RE, askTurn, flagOf, isAskTurnTap, newThread, serverWithProject, waitSpawnsIdle, waitTitle } from '../lib/server-api.mjs';
 
-/** Checks every settled assistant reply shares. */
 function checkReply(t, label, { post, msg }) {
   t.check(`${label}: message accepted (202)`, post.status === 202, `${post.status} ${post.text.slice(0, 300)}`);
   t.check(`${label}: reply settled`, !!msg, 'no settled assistant message');
@@ -14,7 +11,6 @@ function checkReply(t, label, { post, msg }) {
   t.check(`${label}: reply usage recorded`, !!msg.usage && (msg.usage.output || 0) > 0, JSON.stringify(msg.usage));
 }
 
-/** The worca MCP server reported connected in the chat's own init frame. */
 function checkMcpConnected(t, tp, label) {
   const servers = tp?.wire?.mainInit?.mcp || [];
   const worca = servers.find((s) => s.name === 'worca');
@@ -140,7 +136,6 @@ export default [
         const turn = t.sb.agentTaps().find(isAskTurnTap);
         const called = (turn?.wire?.tools || []).some((x) => /propose_workflow/.test(x.name));
         t.check('wire: propose_workflow called', called, (turn?.wire?.tools || []).map((x) => x.name).join(','));
-        // Every spawn that is neither the chat turn nor the chat-title helper: the nested classifier.
         const nested = t.sb.agentTaps().filter((tp) => !isAskTurnTap(tp) && !/title for this task/i.test(tp.site));
         t.note(`nested spawns: ${nested.map((x) => x.site).join(' | ')}`);
         t.check('nested classifier spawn recorded', nested.length > 0, t.sb.agentTaps().map((x) => x.site).join(' | '));
@@ -167,7 +162,6 @@ export default [
         const tid = await newThread(srv); settleOn = tid;
         const r = await askTurn(srv, tid, 'Reply with exactly the word PONG.', { model: t.model });
         if (/^(opus|sonnet|haiku)$/.test(t.model)) {
-          // Ask validates against the catalog, which has no bare aliases (unchanged from the pre-multi-harness build).
           t.check(`Ask refuses the bare alias ${t.model} with 400 unknown model`, r.post.status === 400 && /unknown model/.test(r.post.text), `${r.post.status} ${r.post.text.slice(0, 200)}`);
           t.check('no harness spawn for a refused model', t.sb.agentTaps().length === 0, `${t.sb.agentTaps().length}`);
           settleOn = null;

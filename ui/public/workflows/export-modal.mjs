@@ -1,5 +1,3 @@
-// ui/public/workflows/export-modal.mjs — Export of one workflow as a plugin: into a marketplace, a folder or a file, with the
-// plan the server answers shown before anything is written.
 import { failedTitle } from '../action-errors.mjs';
 import { jsonFetch, jsonResult, refusalText } from '../http.mjs';
 import { escapeHtml } from '../../../src/shared/html.mjs';
@@ -12,13 +10,6 @@ import {
 } from '../export-marketplace.mjs';
 import { createExportUse } from './export-use.mjs';
 
-// ---------------------------------------------------------------------------
-// Export to Claude Code — modal wiring. Turns a saved v2 workflow into a runnable
-// skill via POST /api/workflows/:id/export (dry-run = Plan, apply = Apply). The
-// modal opens from each v2 row's Export button in the Workflows view's Library and from Workflows ▾ › Export….
-// ---------------------------------------------------------------------------
-
-// Every export status line says whether it is an error.
 function exportSay(text, err = false) {
   const m = document.getElementById('export-msg');
   if (!m) return;
@@ -30,7 +21,6 @@ const exportCall = (id, opts) => jsonFetch('POST', `/api/workflows/${encodeURICo
 async function exportPlan(id, opts) { return exportCall(id, { ...opts, dryRun: true }); }
 async function exportApply(id, opts) { return exportCall(id, opts); }
 const exportModalHidden = () => { const m = document.getElementById('export-modal'); return !m || m.classList.contains('hidden'); };
-/** "Then run <code>x</code>": a text + code fragment for the next-step line. */
 function exportNextStep(before, code, after = '') {
   const frag = document.createDocumentFragment();
   frag.appendChild(document.createTextNode(before));
@@ -39,12 +29,10 @@ function exportNextStep(before, code, after = '') {
   if (after) frag.appendChild(document.createTextNode(after));
   return frag;
 }
-/** Mirrors src/core/workflow-share.mjs workflowFileSlug (the download's filename). */
 function exportJsonFilename(id) {
   const stem = String(id || '').replace(/^wf_/, '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
   return `${stem || 'workflow'}.json`;
 }
-/** GET /api/marketplaces/publish-targets → {targets, skipped} | {error} (the server's message, or that it did not answer). */
 async function exportFetchTargets() {
   const { ok, status, data: j } = await jsonResult('GET', '/api/marketplaces/publish-targets');
   if (!ok) return { error: refusalText(status, j, 'GET') };
@@ -54,38 +42,26 @@ async function exportFetchTargets() {
 export function createExportModal({ deps }) {
   const { openFolderBrowser, appendLog, pickFolder } = deps;
 
-  // format: 'json' (download the saved graph) | 'skill' (Claude Code skill; destination
-  // global|project) | 'plugin' (Worca plugin folder). The dialog asks for the format
-  // first — one Export… per row instead of one button per format.
-  // `planned`: a Preview (dry run) for the CURRENT inputs is on screen. Export runs
-  // its own dry run when there is none, so the primary button is never dead.
-  // `targets`: the PR-capable marketplaces (null until read; a failed read leaves it null so the next
-  // open retries), `skipped`: the registered ones the server left out, with why. `targetsLoad`: the
-  // read in flight, shared by every caller while it runs and reset per open (a reopen reads afresh;
-  // the older read's late answer is dropped). `busy`: a Preview or an Export is in flight. `seq`: bumped by every
-  // plan invalidation, close and open; a Preview answer that lands after a bump is for a dialog that no longer exists.
   const exportModalState = { item: null, format: 'json', destination: 'global', pluginDest: 'folder', targets: null, skipped: [], targetsLoad: null, busy: false, conflicts: [], planned: false, seq: 0 };
-  const exportUse = createExportUse({ doc: document, readVersions: (id) => deps.gvApi.versionsRead(id), modalHidden: exportModalHidden,   // the Version field
+  const exportUse = createExportUse({ doc: document, readVersions: (id) => deps.gvApi.versionsRead(id), modalHidden: exportModalHidden,
     guard: () => exportGuard, syncButtons: () => exportSyncMarketplaceButtons() });
-  // Set by bindExportModal. A form: a backdrop click never closes it; Escape asks once a choice changed; while
-  // a Preview or an Export is out, Cancel and Escape wait for its answer.
   let exportGuard = null;
 
   function openExportModal(item) {
     const modal = document.getElementById('export-modal');
     if (!modal) return;
-    exportModalState.seq++;                                 // a Preview still in flight belongs to the previous open
+    exportModalState.seq++;
     exportModalState.item = item;
     exportModalState.format = 'json';
     exportModalState.destination = 'global';
     exportModalState.pluginDest = 'folder';
-    exportModalState.targets = null;                       // re-read: a marketplace may have been added since
-    exportModalState.targetsLoad = null;                   // a read still in flight belongs to the previous open: its answer is dropped
+    exportModalState.targets = null;
+    exportModalState.targetsLoad = null;
     exportModalState.skipped = [];
     exportModalState.conflicts = [];
     exportModalState.planned = false;
     exportUse.open(item);
-    document.getElementById('export-draft').checked = false;   // draft is opt-in per export, never remembered
+    document.getElementById('export-draft').checked = false;
     exportSetBusy(false);
     document.getElementById('export-slug').value = '';
     document.getElementById('export-folder').value = '';
@@ -105,24 +81,19 @@ export function createExportModal({ deps }) {
   function closeExportModal() {
     const modal = document.getElementById('export-modal');
     if (modal) modal.classList.add('hidden');
-    exportModalState.seq++;                                 // a Preview still in flight has no dialog to land in
+    exportModalState.seq++;
     exportUse.close();
     exportSetDone(false);
   }
-  /** Swap the form for the result view (or back). The dialog stays open so the
-   *  user reads where the export went and what to do next, then clicks Done. */
   function exportSetDone(done) {
     const g = (id) => document.getElementById(id);
     g('export-form').classList.toggle('hidden', done);
     g('export-done').classList.toggle('hidden', !done);
     for (const id of ['export-cancel', 'export-plan-btn', 'export-apply-btn']) g(id).classList.toggle('hidden', done);
-    // Preview visibility is format-driven. Not while the dialog is hidden: closing swaps the view back too, and with
-    // Marketplace selected the sync would read the publish targets into a dialog nobody sees (its error line included).
     if (!done && exportModalState.item && !exportModalHidden()) exportSyncFormat();
     g('export-done-close').classList.toggle('hidden', !done);
     if (done) g('export-done-close').focus();
   }
-  /** @param {{title:string, lines:Array<[string, string|Node]>, next?:string|Node}} r */
   function exportShowDone(r) {
     const g = (id) => document.getElementById(id);
     g('export-subtitle').textContent = '';
@@ -140,7 +111,7 @@ export function createExportModal({ deps }) {
     if (typeof r.next === 'string') next.textContent = r.next; else if (r.next) next.appendChild(r.next);
     next.classList.toggle('hidden', !r.next);
     exportSetDone(true);
-    exportGuard?.markClean();   // exported: nothing left unsaved, Escape just closes
+    exportGuard?.markClean();
   }
   function exportSyncFormat() {
     const { format, destination } = exportModalState;
@@ -161,9 +132,6 @@ export function createExportModal({ deps }) {
     if (plugin) exportSyncPluginNamePreview();
     show('export-slug-field', skill);
     show('export-agents-field', skill);
-    // JSON downloads straight away. The other two formats offer an optional Preview
-    // (dry run); Export runs that dry run itself and writes unless it finds a
-    // conflict, which the user then resolves per file before exporting again.
     document.getElementById('export-plan-btn').classList.toggle('hidden', json);
     document.getElementById('export-plan-btn').disabled = false;
     const apply = document.getElementById('export-apply-btn');
@@ -188,28 +156,24 @@ export function createExportModal({ deps }) {
     if (market) void exportLoadTargets();
   }
   const exportIsMarketplace = () => exportModalState.format === 'plugin' && exportModalState.pluginDest === 'marketplace';
-  /** Fetch the PR-capable marketplaces once per open, fill the select, and disable Preview/Open pull request when
-   *  there are none. A failed read is not "no marketplaces": it is said as an error, both buttons stay disabled, and
-   *  nothing is cached, so the next open (or the next switch to Marketplace) retries. When the list is empty but the
-   *  server skipped registered marketplaces, the hint under the select says why. */
   async function exportLoadTargets() {
     const select = document.getElementById('export-marketplace');
     const skippedEl = document.getElementById('export-marketplace-skipped');
-    const fill = (targets, o) => {                           // the marketplace a fresh list starts on is no pick of the person's
+    const fill = (targets, o) => {
       let n = 0;
       exportGuard.fill(() => { n = fillMarketplaceSelect(select, targets, { doc: document, ...o }); });
       return n;
     };
     if (exportModalState.targets === null) {
-      exportSyncMarketplaceButtons(0);                       // nothing to send to until the list is in
-      fill([], { emptyText: 'Loading marketplaces…' });      // never the previous open's list
+      exportSyncMarketplaceButtons(0);
+      fill([], { emptyText: 'Loading marketplaces…' });
       renderMarketplaceSkipped(skippedEl, [], { doc: document });
       if (!exportModalState.targetsLoad) exportModalState.targetsLoad = exportFetchTargets();
       const load = exportModalState.targetsLoad;
       const loaded = await load;
-      if (exportModalState.targetsLoad !== load) return;     // the dialog was reopened meanwhile: this answer is stale, the new open reads again
+      if (exportModalState.targetsLoad !== load) return;
       exportModalState.targetsLoad = null;
-      if (!exportIsMarketplace()) return;                    // switched away while reading: nothing to show
+      if (!exportIsMarketplace()) return;
       if (loaded.error !== undefined) {
         fill([], { emptyText: 'Marketplaces could not be loaded' });
         renderMarketplaceSkipped(skippedEl, [], { doc: document });
@@ -230,11 +194,6 @@ export function createExportModal({ deps }) {
       { busy: exportModalState.busy, targets: n });
     exportUse.hold();
   }
-  /** A Preview or an Export starts (`busy`) or ends: Cancel is off while it runs (the guard holds Escape too). For a
-   *  marketplace request both action buttons are off as well, then back by the dialog's rule
-   *  (a no-op when the user switched destination meanwhile — that destination's own sync already set them). The inputs
-   *  the request was built from (name, marketplace, draft) are locked too, so the answer is for what the dialog shows;
-   *  they are unlocked UNCONDITIONALLY — the name field is shared with Local folder, whose sync never touches it. */
   function exportSetBusy(busy) {
     exportModalState.busy = busy;
     document.getElementById('export-cancel').disabled = busy;
@@ -248,9 +207,6 @@ export function createExportModal({ deps }) {
     }
     exportSyncMarketplaceButtons();
   }
-  /** Plugin names are kebab-case (worca-cc-plugin.json `name`). Derive one from
-   *  what the user typed, else from the folder's basename, and say so under the
-   *  field — the same look-before-you-export the skill slug has. */
   function exportPluginName() {
     const typed = document.getElementById('export-plugin-name').value.trim();
     const market = exportIsMarketplace();
@@ -276,7 +232,7 @@ export function createExportModal({ deps }) {
     const el = document.getElementById('export-slug-preview');
     el.textContent = valid ? `Command: ${preview}` : 'Invalid slug (letters, digits, . _ - only)';
   }
-  function exportBuildOpts() { return exportUse.withUse(exportBuildFormatOpts()); }   // + `use` while the Version field shows
+  function exportBuildOpts() { return exportUse.withUse(exportBuildFormatOpts()); }
   function exportBuildFormatOpts() {
     const dest = exportModalState.destination;
     if (exportModalState.format === 'plugin') {
@@ -291,8 +247,6 @@ export function createExportModal({ deps }) {
         pluginDir: document.getElementById('export-folder').value.trim(),
         keepVersion: document.getElementById('export-keep-version').checked,
       };
-      // Always the NORMALIZED name (typed, else the folder's basename): the server
-      // refuses anything but kebab-case, and "Full-Special" is a typo, not a choice.
       const { name } = exportPluginName();
       if (name) opts.pluginName = name;
       return opts;
@@ -319,8 +273,6 @@ export function createExportModal({ deps }) {
     for (const p of plan.created) line('create', p);
     for (const p of plan.updated) line('update', p);
     for (const p of plan.noop) line('no-op', p);
-    // A plugin plan's `skipped` entries are {path, reason} (a Worca-shipped skill
-    // that is not bundled); the skill export's are plain paths.
     for (const s of plan.skipped || []) line('skip', typeof s === 'string' ? s : `${s.path}: ${s.reason}`);
     for (const w of plan.warnings || []) {
       const row = document.createElement('div');
@@ -366,16 +318,12 @@ export function createExportModal({ deps }) {
     document.getElementById('export-apply-btn').disabled = !allResolved;
     exportUse.hold();
   }
-  // A plan is keyed to the slug/destination/include-agents/folder in effect when Plan ran.
-  // If any of those change afterward, the shown plan (and its gathered resolutions) no longer
-  // matches what Apply would do — drop it and re-disable Apply so the user must re-Plan.
   function exportInvalidatePlan() {
-    exportModalState.seq++;                                 // a Preview in flight was asked for the old inputs: its answer is dropped
+    exportModalState.seq++;
     exportModalState.conflicts = [];
     exportModalState.planned = false;
     const planEl = document.getElementById('export-plan');
     if (planEl) { planEl.textContent = ''; planEl.classList.add('hidden'); }
-    // Export re-plans on its own, so a stale preview never leaves the button dead.
     const applyBtn = document.getElementById('export-apply-btn');
     if (applyBtn) applyBtn.disabled = false;
     exportSyncMarketplaceButtons();
@@ -392,7 +340,6 @@ export function createExportModal({ deps }) {
       b.addEventListener('click', () => { exportModalState.destination = b.dataset.dest; exportInvalidatePlan(); exportSyncFormat(); });
     }
     for (const b of document.querySelectorAll('#export-plugin-dest .seg-btn')) {
-      // the name fallback changes with the destination (folder basename ↔ pipeline name), so re-render its preview
       b.addEventListener('click', () => { exportModalState.pluginDest = b.dataset.pdest; exportInvalidatePlan(); exportSyncFormat(); exportSyncPluginNamePreview(); });
     }
     document.getElementById('export-marketplace').addEventListener('change', exportInvalidatePlan);
@@ -402,10 +349,7 @@ export function createExportModal({ deps }) {
     document.getElementById('export-plugin-name').addEventListener('input', () => { exportSyncPluginNamePreview(); exportInvalidatePlan(); });
     document.getElementById('export-folder').addEventListener('input', () => { if (exportModalState.format === 'plugin') exportSyncPluginNamePreview(); });
     document.getElementById('export-keep-version').addEventListener('change', exportInvalidatePlan);
-    exportUse.bind(exportInvalidatePlan);   // the Version field
-    // Browse…: the native OS folder dialog (the server opens it — a web page never
-    // learns an absolute path from its own file picker), exactly like Add Project;
-    // the in-app browser is the fallback when the native one is unsupported.
+    exportUse.bind(exportInvalidatePlan);
     document.getElementById('export-browse').addEventListener('click', async () => {
       const folder = document.getElementById('export-folder');
       const set = (p) => { folder.value = p; exportInvalidatePlan(); };
@@ -417,13 +361,8 @@ export function createExportModal({ deps }) {
     });
     document.getElementById('export-cancel').addEventListener('click', () => exportGuard.cancel());
     document.getElementById('export-done-close').addEventListener('click', () => exportGuard.cancel());
-    // Preview: the optional dry run — shows what Export would write, writes nothing.
-    // The destination and the body are read ONCE, before the request, and the answer is shown only when the
-    // dialog still asks the same question: nothing invalidated the plan meanwhile (a typed name, another
-    // marketplace, a switched destination, a close) and the inputs still build the body that was sent. A
-    // marketplace plan has no `created` list, so rendering it after a switch to Local folder would also throw.
     document.getElementById('export-plan-btn').addEventListener('click', async () => {
-      if (exportUse.loading()) return;                       // a synthetic click reaches a disabled button too
+      if (exportUse.loading()) return;
       const market = exportIsMarketplace();
       const nameProblem = market ? marketplaceNameProblem(exportPluginName()) : '';
       if (nameProblem) { exportSay(nameProblem, true); return; }
@@ -450,15 +389,11 @@ export function createExportModal({ deps }) {
         exportSetBusy(false);
       }
     });
-    // Export: writes. Without a preview for the current inputs it runs the dry run
-    // itself first; a conflict (only the skill format can raise one) stops it and is
-    // shown for per-file resolution — nothing is ever written past an unresolved one.
     document.getElementById('export-apply-btn').addEventListener('click', async () => {
-      if (exportUse.loading()) return;                       // the default version is not known yet
+      if (exportUse.loading()) return;
       if (exportModalState.format === 'json') {
-        // A plain download of the stored graph — the server sets Content-Disposition.
         const a = document.createElement('a');
-        a.href = exportUse.jsonUrl(`/api/workflows/${encodeURIComponent(exportModalState.item.id)}/json`);   // or of the version picked
+        a.href = exportUse.jsonUrl(`/api/workflows/${encodeURIComponent(exportModalState.item.id)}/json`);
         a.setAttribute('download', '');
         document.body.appendChild(a);
         a.click();
@@ -475,10 +410,7 @@ export function createExportModal({ deps }) {
         if (nameProblem) { exportSay(nameProblem, true); return; }
         exportSay('Building the plugin in a copy of the marketplace, validating, then creating the PR…');
         // Why: This runs for about a minute: with the button on, a second click would start a second export.
-        exportSetBusy(true);                                 // about a minute: a second click must not start a second export
-        // The inputs are locked while it runs, so the result is for what the dialog shows — it reports what
-        // happened, not what would happen, so it is never stale. Only a dialog closed meanwhile is not painted:
-        // the log keeps the outcome (and the PR link) either way.
+        exportSetBusy(true);
         try {
           const r = await exportApply(exportModalState.item.id, exportBuildOpts());
           appendLog({ source: 'ui', level: 'info', text: `exported ${exportModalState.item.name} to marketplace ${r.marketplace.name}: ${r.status}${r.prUrl ? ` ${r.prUrl}` : ''}` });
@@ -496,7 +428,7 @@ export function createExportModal({ deps }) {
       exportSetBusy(true);
       exportSay('Exporting…');
       // Why: One body for both: an input changed during the dry run would send the write to an unchecked place.
-      const opts = exportBuildOpts();                        // ONE body per click: the dry run and the write agree
+      const opts = exportBuildOpts();
       try {
         if (!exportModalState.planned) {
           const plan = await exportPlan(exportModalState.item.id, opts);
@@ -516,8 +448,6 @@ export function createExportModal({ deps }) {
           exportSay(`${unwritten.length} unresolved conflict(s) were left unwritten. Resolve below and Export again.`, true);
           return;
         }
-        // A plugin folder that does not validate stays open: the recipient's
-        // `worca plugin link` would refuse it, so the problems are the outcome.
         if (applied.validation && !applied.validation.ok) {
           exportRenderPlan(applied);
           const problems = applied.validation.problems.filter((p) => p.level === 'error').map((p) => p.message);
@@ -527,14 +457,14 @@ export function createExportModal({ deps }) {
         }
         appendLog({ source: 'ui', level: 'info', text: `exported ${exportModalState.item.name}: ${applied.written.length} written, ${applied.skipped.length} skipped` });
         const files = `${applied.written.length} written, ${(applied.noop || []).length} unchanged`;
-        if (applied.validation) {                                  // plugin
+        if (applied.validation) {
           exportShowDone({
             title: `Plugin "${applied.name}" v${applied.version} exported`,
             lines: [['Folder', applied.dir], ['Files', files]],
             next: exportNextStep('Share the folder. The recipient pastes its path into Add marketplace on the Marketplace page, or runs ',
               `worca plugin link ${applied.dir}`, ' once. After a re-export they run worca plugin reimport.'),
           });
-        } else {                                                    // Claude Code skill
+        } else {
           const command = (document.getElementById('export-slug-preview').textContent.match(/\/[^\s]+/) || [''])[0];
           const where = exportModalState.destination === 'project'
             ? document.getElementById('export-folder').value.trim() : '~/.claude';
@@ -554,7 +484,6 @@ export function createExportModal({ deps }) {
     });
   }
 
-  /** The listeners of the page, put on once by app.js. */
   function wire() {
     bindExportModal();
   }

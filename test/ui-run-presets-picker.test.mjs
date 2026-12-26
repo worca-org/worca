@@ -1,5 +1,3 @@
-// test/ui-run-presets-picker.test.mjs — New run's Preset picker pieces (ui/public/run-presets-picker.mjs): menu groups,
-// the Simple-mode note items, the broken card, Reset, the Save dialog check and the preset-mode run config.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,7 +13,6 @@ test('presetMenuGroups: "Any project" first, then one group per pinned target; e
 });
 
 test('presetHiddenItems names picks, loops, Away mark, opt-outs, engine and mock', () => {
-  // `c` holds only its toggles (the stored full picks name every agent node, n_clarify included): not a model pick.
   const nodes = { a: { model: 'm1', effort: '' }, b: { model: 'm2', effort: 'high', fanOut: true }, c: { fanOut: false, askQuestions: true } };
   assert.deepEqual(presetHiddenItems({ overlay: { nodes, wires: { w: { maxCycles: 2 } } }, nightMode: true, mcpOptOut: ['x'], engine: 'codex', mock: true }),
     ['2 agent picks', '1 loop budget', 'Away mark', '1 Sets opt-out', 'OpenAI Codex engine', 'Mock mode']);

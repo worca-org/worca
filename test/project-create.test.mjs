@@ -1,5 +1,3 @@
-// test/project-create.test.mjs — src/core/project-create.mjs: the New name rule, create (with and without Use git),
-// add a folder with Use git, the folder probe. Nothing is created on any refusal. Real git (WORCA_GIT=1).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
@@ -18,7 +16,7 @@ import { planClone } from '../src/core/clone-project.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-cc-pcreate-');
-const made = [];                                                  // every temp folder this file makes; removed in after()
+const made = [];
 const keep = (d) => { made.push(d); return d; };
 const ROOT = keep(tmpDir('worca-pcreate-root-'));
 const tmp = (p) => keep(tmpDir(`worca-pcreate-${p}-`));
@@ -27,8 +25,8 @@ const outcome = async (p) => { try { await p; return 'ok'; } catch (e) { return 
 const SEP = 'the name must be one folder name, without / or \\';
 const HOLDS = 'INVALID: this folder holds worca\'s data or projects folder; Use git here would put every project inside one repository';
 const CHARS = 'the name cannot contain < > : " | ? * or control characters';
-const CJK = String.fromCodePoint(0x754c);                         // 3 UTF-8 bytes
-const EMOJI = String.fromCodePoint(0x1f600);                      // 2 UTF-16 units, 4 UTF-8 bytes
+const CJK = String.fromCodePoint(0x754c);
+const EMOJI = String.fromCodePoint(0x1f600);
 before(() => { process.env.WORCA_GIT = '1'; gitTesting.reset(); });
 after(() => { gitTesting.reset(); for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
 
@@ -62,7 +60,7 @@ test('folderNameFor: lowercase, each run of spaces one _; the New name rule stil
   assert.equal(folderNameFor('landing-page'), 'landing-page');
   assert.equal(folderNameFor('Проект Едно'), 'проект_едно');
   assert.throws(() => folderNameFor('a/b'), (e) => e instanceof ProjectAddError && e.code === 'INVALID' && e.message === SEP);
-  const grows = CJK.repeat(80) + 'İ'.repeat(7);                    // 254 UTF-8 bytes; lowercase 261 (İ is 2 bytes, i̇ is 3)
+  const grows = CJK.repeat(80) + 'İ'.repeat(7);
   assert.equal(checkFolderName(grows), grows);
   assert.throws(() => folderNameFor(grows), (e) => e instanceof ProjectAddError && e.message === 'the name is too long for a folder',
     'lowercase can grow the bytes: the folder name is checked too');
@@ -116,12 +114,12 @@ test('createProject: a folder under the projects root, Folder kind; useGit runs 
       assert.equal(await at({ name: 'nested' }, { enclosingRepo: enc(null) }), 'NESTED_IN_REPO: Inside a git repository');
       assert.equal(await at({ name: 'nested-git', useGit: true }, { enclosingRepo: enc(null), gitInit: async () => ({ ok: true, stderr: '' }) }), 'ok', 'Use git makes it its own repository');
       for (const n of ['x', 'nogit', 'nested']) assert.equal(existsSync(join(ROOT, n)), false, n);
-      const repoRoot = gitDir('pcreate-reporoot');               // a projects root that is itself a repository top
+      const repoRoot = gitDir('pcreate-reporoot');
       assert.equal(await outcome(createProject({ name: 'inner' }, { projectsRoot: repoRoot })), 'NESTED_IN_REPO: Inside a git repository');
       assert.equal(existsSync(join(repoRoot, 'inner')), false);
       assert.equal(await outcome(createProject({ name: 'inner', dryRun: true }, { projectsRoot: repoRoot })), 'NESTED_IN_REPO: Inside a git repository',
         'judged before any mkdir: a dry run refuses too');
-      const nfd = 'Cafe' + String.fromCharCode(0x301);           // macOS stores NFD; the compare is NFC + lowercase
+      const nfd = 'Cafe' + String.fromCharCode(0x301);
       mkdirSync(join(ROOT, nfd));
       assert.equal(await at({ name: 'caf' + String.fromCharCode(0xe9) }), `EXISTS: ${join(ROOT, nfd)} already exists; pick another name`);
     } },
@@ -196,19 +194,19 @@ test('addProjectFolder: Use git on a no-git folder runs git init once and stores
       assert.equal(existsSync(join(work, '.git')), false);
     } },
     { name: 'Use git never runs on a folder holding worca\'s own folders (the Worca home or the projects root)', run: async () => {
-      const base = process.env.WORCA_HOME;                         // useTempHome: the Worca home is <base>/.worca-cc
+      const base = process.env.WORCA_HOME;
       assert.equal(await outcome(addProjectFolder({ name: 'wh', path: base, useGit: true })), HOLDS);
       assert.equal(await outcome(addProjectFolder({ name: 'wh', path: base, useGit: true, dryRun: true })), HOLDS, 'the dry run (the Ask card) refuses too');
-      const outer = tmp('outer');                                   // a projects root that does not exist yet, below it
+      const outer = tmp('outer');
       assert.equal(await outcome(addProjectFolder({ name: 'outer', path: outer, useGit: true }, { projectsRoot: join(outer, 'projects') })), HOLDS);
       const upper = join(dirname(base), basename(base).toUpperCase());
-      if (existsSync(upper)) {                                      // a case-insensitive volume (macOS, Windows): the same folder
+      if (existsSync(upper)) {
         assert.equal(await outcome(addProjectFolder({ name: 'wh', path: upper, useGit: true })), HOLDS, 'the letter case as typed does not matter');
       }
       const realDir = tmp('linked'); const link = join(tmp('link'), 'to'); symlinkSync(realDir, link, 'junction');
       assert.equal(await outcome(addProjectFolder({ name: 'linked', path: realDir, useGit: true }, { projectsRoot: join(link, 'projects') })), HOLDS,
         'a projects root that does not exist yet, configured through a link');
-      const firm = join('/System/Volumes/Data', realpathSync(base));  // macOS firmlink: the same folder, a path realpath keeps
+      const firm = join('/System/Volumes/Data', realpathSync(base));
       if (process.platform === 'darwin' && existsSync(firm)) {
         assert.equal(await outcome(addProjectFolder({ name: 'wh', path: firm, useGit: true })), HOLDS, 'a path realpath does not map back');
       }
@@ -224,7 +222,7 @@ test('addProjectFolder: Use git on a no-git folder runs git init once and stores
       assert.equal(inits, 1, 'the second add waits for the first and never runs git init');
       assert.equal(existsSync(join(dir, '.git', 'HEAD')), true, 'the registered Git project keeps its .git');
       assert.equal((await listProjects()).find((p) => p.path === dir)?.vcs, 'git');
-      const plain = tmp('plainfirst');                               // a plain add (no lock) registers it as a Folder mid-way
+      const plain = tmp('plainfirst');
       const first = { gitInit: async (d) => { await addProject({ name: 'plain-first', path: d }); return runGitInit(d); } };
       assert.equal(await outcome(addProjectFolder({ name: 'git-second', path: plain, useGit: true }, first)), 'EXISTS: this project path is already registered');
       assert.equal(existsSync(join(plain, '.git')), false, 'the .git this call made is removed: the project there is a Folder');
@@ -264,7 +262,6 @@ test('probeFolder / countFiles: kind, file count, the R8 chips; .git never count
   assert.deepEqual(await probeFolder(join(mono, 'docs')), { path: join(mono, 'docs'), exists: true, isDir: true, vcs: 'none', files: null, filesCapped: false, insideRepo: true, partOf: 'mono-p', repoRoot: realpathSync(mono) });
   assert.deepEqual(await probeFolder(join(mono, 'docs'), { gitAvailable: () => false }),
     { path: join(mono, 'docs'), exists: true, isDir: true, vcs: 'none', files: null, filesCapped: false, insideRepo: true, partOf: 'mono-p', repoRoot: realpathSync(mono) }, 'no git: the stat-only walk still finds the repository (S53)');
-  // #693: a repository an older worca git-inited inside it: Git, not refused, with the fix text and the root.
   const made = join(mono, 'made'); mkdirSync(made);
   for (const a of [['init', '-q'], ['config', 'user.email', 'orchestrator@local']]) spawnSync('git', a, { cwd: made });
   const pm = await probeFolder(made);
@@ -308,7 +305,6 @@ test('checkRemoteUrl: https, ssh and scp forms pass; credentials, queries and op
       assert.match(ok('https://github.com/me/no tes'), /^INVALID: not a valid git remote URL/);
       assert.equal(ok('https://github.com/'), 'INVALID: the URL must name a repository path');
     } },
-    // One credential rule with Clone (fit): planClone (src/core/clone-project.mjs) answers the same for every https case.
     { name: 'parity with planClone on https credentials and the Azure user exception', run: () => {
       const clone = (u) => { try { planClone({ url: u }, { projectsRoot: ROOT }); return 'ok'; } catch (e) { return /credentials/.test(e.message) ? 'creds' : 'ok'; } };
       const mine = (u) => (/credentials/.test(ok(u)) ? 'creds' : 'ok');
@@ -332,7 +328,7 @@ const samePathReal = (a, b) => realpathSync(a) === realpathSync(b);
 const folderProject = async (tag) => {
   const dir = tmp(tag); writeFileSync(join(dir, 'a.txt'), 'x');
   await addProject({ name: tag, path: dir });
-  const p = (await listProjects()).find((x) => existsSync(x.path) && samePathReal(x.path, dir));   // an earlier test leaves a project whose folder is gone
+  const p = (await listProjects()).find((x) => existsSync(x.path) && samePathReal(x.path, dir));
   assert.equal(p.vcs, 'none');
   return p;
 };
@@ -360,7 +356,7 @@ test('makeGitProject: Folder → Git in place, Link remote on a Git project, and
       assert.equal(existsSync(join(p.path, '.git', 'HEAD')), true);
       assert.notEqual(git(p.path, 'rev-parse', '--verify', '-q', 'HEAD').status, 0, 'no commit was made');
       assert.equal((await listProjects()).find((x) => x.key === p.key).vcs, 'git');
-      _resetCanonicalRootCache();   // recompute from the new .git, not from the cached folder answer
+      _resetCanonicalRootCache();
       assert.equal(canonicalProjectRoot(p.path), rootBefore, 'the root (so slug-sha1[:8], the key) survives git init');
       assert.equal(readFileSync(join(p.path, 'a.txt'), 'utf8'), 'x');
     } },
@@ -399,8 +395,6 @@ test('makeGitProject: Folder → Git in place, Link remote on a Git project, and
       assert.equal(existsSync(join(a.path, '.git')), false, 'the URL is checked before git init');
       assert.equal(await outcome(makeGitProject({ key: a.key, remoteUrl: 42 })), 'INVALID: remoteUrl must be a string');
       assert.equal(await outcome(makeGitProject({ key: a.key }, { gitAvailable: () => false })), 'GIT_MISSING: git is not installed on this machine');
-      // Precedence: the URL is checked before git's presence, so a bad URL on a git-less machine answers INVALID.
-      // (Through the API the GIT_ONLY_ROUTES gate answers 409 GIT_MISSING first.)
       assert.match(await outcome(makeGitProject({ key: a.key, remoteUrl: 'https://u:p@github.com/me/x' }, { gitAvailable: () => false })), /^INVALID: the URL contains credentials/);
       assert.equal(existsSync(join(a.path, '.git')), false, 'git missing: nothing made');
       const b = await folderProject('mg-has');
@@ -412,7 +406,7 @@ test('makeGitProject: Folder → Git in place, Link remote on a Git project, and
       assert.equal(await outcome(makeGitProject({ key: c.key }, { enclosingRepo })), 'NESTED_IN_REPO: Part of r');
       assert.equal(existsSync(join(c.path, '.git')), false, 'nested: nothing made');
       const h = await folderProject('mg-holds');
-      mkdirSync(join(h.path, 'projects'));   // worca's projects root inside this folder (the projectsRoot seam)
+      mkdirSync(join(h.path, 'projects'));
       assert.match(await outcome(makeGitProject({ key: h.key }, { projectsRoot: join(h.path, 'projects') })), /^INVALID: this folder holds worca's data or projects folder/);
       assert.equal(existsSync(join(h.path, '.git')), false, 'holds worca: nothing made');
       for (const x of [a, c, h]) assert.equal((await listProjects()).find((y) => y.key === x.key).vcs, 'none');

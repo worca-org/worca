@@ -1,8 +1,3 @@
-// test/api-run-artifact.test.mjs
-// P6a — the End-result artifact routes: `rel` never reaches the filesystem, it
-// only SELECTS among the run's own indexed artifacts rows (exact rel_path, else
-// the longest path SUFFIX `…/<rel_path>`), and the STORED rel_path is what is
-// read — run dir first, store root second. Server idiom = test/history-api.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -23,8 +18,6 @@ before(async () => {
   _resetForTests();
   proj = tmpDir('worca-p6-art-proj-');
   ({ id, key, dir } = await seedPipeline(proj, { title: 'A', status: 'done' }));
-  // Indexed artifacts: one plain file, a basename COLLISION across two dirs, and
-  // a stored path with a `..` segment that must never be served.
   await writeFile(join(dir, 'plan-review.md'), '# review\n', 'utf8');
   await mkdir(join(dir, 'a'), { recursive: true });
   await mkdir(join(dir, 'b'), { recursive: true });
@@ -32,29 +25,23 @@ before(async () => {
   await writeFile(join(dir, 'a', 'plan.md'), '# a\n', 'utf8');
   await writeFile(join(dir, 'b', 'plan.md'), '# b\n', 'utf8');
   await writeFile(join(dir, '..', 'outside.md'), 'never\n', 'utf8');
-  await writeFile(join(dir, 'state.json'), '{}', 'utf8');            // present on disk, NOT indexed
+  await writeFile(join(dir, 'state.json'), '{}', 'utf8');
   recordArtifact(id, 'review', 'plan-review.md');
-  // An End node that bound a BARE `plan.md`: listArtifacts orders by (kind,
-  // rel_path), so this row is listed BEFORE `plan/a/plan.md` — a first-match
-  // `find` over the suffix test would serve it for `/x/a/plan.md`.
   recordArtifact(id, 'end', 'plan.md');
   recordArtifact(id, 'plan', 'a/plan.md');
   recordArtifact(id, 'plan', 'b/plan.md');
   recordArtifact(id, 'evil', '../outside.md');
-  // The shared plan/review markdown is STORE-ROOT-relative (store/<key>/plans/…), not run-dir-relative.
   await mkdir(join(dir, '..', '..', 'plans'), { recursive: true });
   await writeFile(join(dir, '..', '..', 'plans', 'shared.md'), '# shared\n', 'utf8');
   recordArtifact(id, 'plan', 'plans/shared.md');
-  // A workspace run under the workspace store namespace.
   const ws = await seedWorkspacePipeline(proj, WS_KEY, { title: 'ws run', status: 'done' },
     [{ projectKey: key, projectDir: proj, projectName: 'alpha' }]);
   wsId = ws.id;
   await writeFile(join(ws.dir, 'result.md'), '# ws\n', 'utf8');
   recordArtifact(wsId, 'result', 'result.md');
-  await writeFile(join(ws.dir, 'state.json'), '{}', 'utf8');         // present on disk, NOT indexed
+  await writeFile(join(ws.dir, 'state.json'), '{}', 'utf8');
   await writeFile(join(ws.dir, '..', 'outside.md'), 'never\n', 'utf8');
   recordArtifact(wsId, 'evil', '../outside.md');
-  // The same store-root-relative markdown, under the WORKSPACE's store folder.
   await mkdir(join(ws.dir, '..', '..', 'plans'), { recursive: true });
   await writeFile(join(ws.dir, '..', '..', 'plans', 'ws-shared.md'), '# ws shared\n', 'utf8');
   recordArtifact(wsId, 'plan', 'plans/ws-shared.md');
@@ -81,7 +68,6 @@ test('GET /api/runs/:id/artifact serves an indexed artifact by exact rel_path or
   const exact = await fetch(`${base}/api/runs/${id}/artifact${q('plan-review.md')}`);
   assert.equal(exact.status, 200);
   assert.deepEqual(await exact.json(), { rel: 'plan-review.md', text: '# review\n' });
-  // Store-root-relative rows are read from the store root when the run dir has no such file.
   const shared = await fetch(`${base}/api/runs/${id}/artifact${q('/abs/store/plans/shared.md')}`);
   assert.equal(shared.status, 200);
   assert.deepEqual(await shared.json(), { rel: 'plans/shared.md', text: '# shared\n' });
@@ -90,21 +76,16 @@ test('GET /api/runs/:id/artifact serves an indexed artifact by exact rel_path or
 test('a basename collision resolves by the longest SUFFIX, never by basename alone', async () => {
   const b = await fetch(`${base}/api/runs/${id}/artifact${q('/x/b/plan.md')}`);
   assert.deepEqual(await b.json(), { rel: 'b/plan.md', text: '# b\n' });
-  // The run also indexes a BARE `plan.md`, so `/x/a/plan.md` ends with the suffix
-  // of TWO rows (`/plan.md` and `/a/plan.md`): the longer one is the right file.
   const a = await fetch(`${base}/api/runs/${id}/artifact${q('/x/a/plan.md')}`);
   assert.deepEqual(await a.json(), { rel: 'a/plan.md', text: '# a\n' });
   const exactBare = await fetch(`${base}/api/runs/${id}/artifact${q('plan.md')}`);
   assert.deepEqual(await exactBare.json(), { rel: 'plan.md', text: '# bare\n' }, 'an EXACT rel_path still wins outright');
-  // `plans/shared.md` is indexed, `shared.md` is not: a bare basename never
-  // matches a nested row (the suffix must start at a '/').
   const bare = await fetch(`${base}/api/runs/${id}/artifact${q('shared.md')}`);
   assert.equal(bare.status, 404, 'a bare basename never matches a nested row');
 });
 
 test('un-indexed files, traversal and a stored `..` path all 404, for a project run and for a workspace run', async () => {
   for (const [run, runId] of [['a project run', id], ['a workspace run', wsId]]) {
-    // A stored `..` path is refused even when the request matches it exactly or by suffix.
     for (const rel of ['state.json', '../../../etc/passwd', '../outside.md', '/x/../outside.md']) {
       const r = await fetch(`${base}/api/runs/${runId}/artifact${q(rel)}`);
       assert.equal(r.status, 404, `${run}: ${rel}`);

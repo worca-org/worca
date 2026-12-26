@@ -1,6 +1,3 @@
-// test/chat-stream.test.mjs — how a chat reaches the page and stays up to date, on a ctx of its own: which answer may paint when a newer
-// load has overtaken it, the one re-read at a time, whose frame does what, and the one repaint per animation frame. The rows
-// drawn from it are pinned by ask-panel and ask-panel-stream.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, LOST, CUT_OFF } from './helpers/fake-host.mjs';
@@ -11,7 +8,6 @@ const A = 'ask_1'; const B = 'ask_2';
 const streams = [];
 afterEach(() => { for (const s of streams.splice(0)) s.destroy(); });
 
-/** The panel as the stream sees it: `got[id]` answers a chat's GET, `frames()` runs what waits for the next animation frame. */
 function rig({ ctx = {}, st: over = {}, stored = null } = {}) {
   const st = { destroyed: false, open: true, host: 'page', threadId: null, wantThread: undefined, model: null, loadGen: 0, designGen: 0, scopeHeld: null, unread: false,
     unreadThread: null, mcp: {}, queues: new Map(), askedIn: new Set(), commands: new Map(), rowEls: null, seenRows: new Set(), pinned: false, restoreTop: 12, stopBy: null, ...over };
@@ -32,7 +28,6 @@ function rig({ ctx = {}, st: over = {}, stored = null } = {}) {
   const of = (name) => asked.filter((a) => a[0] === name).map((a) => a.slice(1));
   return { stream, st, asked, names, got, chat, drawn, frames, reads, of, stop, el: deps.el, tick: (ms) => { clock += ms; } };
 }
-/** An answer the test gives when it wants. */
 function held() { let give; const said = new Promise((ok) => { give = ok; }); return [() => said, give]; }
 const open = async (r, id, more) => { if (more) r.got[id] = r.chat(id, more); await r.stream.switchThread(id); r.frames(); r.asked.length = 0; page.calls.length = 0; };
 const live = (id, seq, more = {}) => ({ type: 'ask-start', threadId: id, messageId: 'm1', seq, startedAt: new Date(1000).toISOString(), ...more });

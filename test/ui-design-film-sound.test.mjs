@@ -1,7 +1,3 @@
-// The preview's voice and music (ui/public/design/film-sound.mjs; SPEC D12, D13, U5; L6, L8, L14): the worca page holds
-// one `<audio>` per clip and one for the music, never attached, and follows the frame's `time` messages by the rule
-// film.js keeps for a film opened alone. The music follows the shared table of src/shared/sound-services.mjs; a clip
-// starts up to 0.1 s early, from its beginning, because the frame reports film time every 0.1 s.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,7 +8,6 @@ const r6 = (x) => Math.round(x * 1e6) / 1e6;
 const FILM = JSON.parse(readFileSync(new URL('./fixtures/film-sound-cases.json', import.meta.url), 'utf8'));
 const fileUrl = (name) => `/f/${name}`;
 
-// jsdom plays nothing and its `paused` is a getter: each method defines an own `paused` and records the call.
 function page() {
   const win = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' }).window;
   const calls = [];

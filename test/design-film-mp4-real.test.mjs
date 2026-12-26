@@ -1,7 +1,3 @@
-// test/design-film-mp4-real.test.mjs — Design: a video's MP4 export, for real (src/core/design/film-capture.mjs and
-// film-mp4-cli.mjs). A small film goes through the real child process, real Chromes and ffmpeg and comes out as an
-// H.264 MP4 with every frame and its sound; a stop ends the child; and the Chrome that runs the film's own scripts is
-// held to its one page: no file, no host, no other page. Skipped with a reason on a host with no Chrome or no ffmpeg.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -31,9 +27,6 @@ const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
 const tmp = (p) => { const d = tmpDir(p); dirs.push(d); return d; };
 
-/* ---------- the Chrome that runs a film's own scripts is held to its one page ---------- */
-
-/** A page that tries every way out and writes down what came of each (`window.R`), under `captureDoc` or bare. */
 function escapePage({ secretUrl, otherUrl, port }) {
   return `<!doctype html><html><head></head><body><script>
 window.R = {};
@@ -54,9 +47,7 @@ test('the capture Chrome reads no file, reaches no host and never leaves its pag
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   after(() => server.close());
   const urls = { secretUrl: pathToFileURL(join(dir, 'secret.txt')).href, otherUrl: pathToFileURL(join(dir, 'other.html')).href, port: server.address().port };
-  // Bare first: the Chrome alone must hold a page that carries no CSP at all. Then as the capture page is.
   const pages = [['bare', escapePage(urls)], ['capture', captureDoc(escapePage(urls), { script: 'window.__film={ready:false};' })]];
-  // The last way out is to leave: for another file, for a host, or by loading itself again.
   for (const [name, html] of pages) {
     const file = join(dir, `${name}.html`);
     writeFileSync(file, html);
@@ -67,12 +58,10 @@ test('the capture Chrome reads no file, reaches no host and never leaves its pag
         await b.goto(`${pathToFileURL(file).href}?export=1`);
         await b.evaluate('new Promise((r) => setTimeout(r, 900))');
         assert.deepEqual(await b.evaluate('window.R'), { fetchFile: 'blocked', fetchLoopback: 'blocked', imgLoopback: 'blocked' }, name);
-        // A frame fires `load` whether or not its page came, so the frames are asked what they hold: never the file.
         const { frameTree } = await b.page('Page.getFrameTree');
         const frames = [frameTree.frame, ...(frameTree.childFrames ?? []).map((c) => c.frame)].map((fr) => fr.url);
         assert.equal(frames.includes(urls.otherUrl), false, `${name}: ${frames}`);
         assert.equal(guard.left, false, `${name}: a refused fetch or frame is not leaving`);
-        // Leaving: refused, and that is the end of this browser. What it would have shown is never read.
         await b.evaluate(`void (location.href = ${JSON.stringify(to)})`).catch(() => {});
         await assert.rejects((async () => { for (let i = 0; i < 100; i++) { await b.evaluate('1'); await new Promise((r) => setTimeout(r, 50)); } })(), /closed/, `${name} -> ${to}`);
         assert.equal(guard.left, true, `${name} -> ${to}`);
@@ -82,15 +71,12 @@ test('the capture Chrome reads no file, reaches no host and never leaves its pag
   assert.deepEqual(hits, [], 'nothing reached the loopback server');
 });
 
-/* ---------- a real render ---------- */
-
 const SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><!--worca:sections--><!--worca:foot--></body></html>';
 const SAY = 'Every pot starts as a lump of clay.';
 const scene = (id, duration, say) => ({ id, job: id, brief: 'b', parts: ['html', 'css', 'js'], duration, ...(say ? { say } : {}) });
 const PLAN = { v: 1, kind: 'video', title: 'F', canvas: { w: 1920, h: 1080, fps: 60 }, notes: '', sections: [scene('a', 0.5, SAY), scene('b', 0.5)] };
 const VOICE = { id: 'voice-test', name: 'Test', model: 'eleven_multilingual_v2' };
 
-/** A finished one-second video with a voice clip and music; `scripts` are its scenes' own script.js. */
 async function seedFilm(scripts = {}) {
   const d = createDesign({ kind: 'video', title: 'Clay Day' }, { by: 'local' });
   const work = designWorkDir(d.id);
@@ -133,7 +119,6 @@ test('a video renders to an H.264 MP4 with every frame and its sound, through th
 test('a film whose own script tries to leave its page fails with that reason, at once', { skip }, async () => {
   const other = join(tmp('dfilm-other-'), 'other.html');
   writeFileSync(other, '<body>OTHER-PAGE</body>');
-  // As the film starts (the page still loading), and from a frame in the middle of the film.
   const leave = `location.href = ${JSON.stringify(pathToFileURL(other).href)};`;
   for (const script of [leave, `S.tl.call(function () { ${leave} }, null, 0.2);`]) {
     const d = await seedFilm({ b: script });

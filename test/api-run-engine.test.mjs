@@ -1,7 +1,3 @@
-// test/api-run-engine.test.mjs — POST /api/run's `engine` and `allowUnguardedEngine` body
-// fields (harness bridge §10.4): validation 400s, a default/Claude body passes no engine option
-// through, and a non-Claude engine's engineStartRefusal() answers 409 before the run is
-// registered — or starts cleanly once the consent is given.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -12,7 +8,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 // Why: Hooks run in this order: stop the runs first, or their probes write into the real home folder.
 after(() => runs && stopAndSettle(runs));
-useTempHome(after);   // outer isolation: mock runs below finish ASYNC in-process
+useTempHome(after);
 
 let sandboxHome, projectsRoot, srv, base, runs, mod;
 const prevEnv = {};
@@ -39,7 +35,7 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_PROJECTS_ROOT = projectsRoot;
   process.env.WORCA_MOCK = '1';
-  mod = await import('../ui/server.mjs');       // imported ⇒ no port bind
+  mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -80,9 +76,6 @@ test('engine: a default body, or Claude named, passes no engine option', async (
     assert.equal('engine' in o.opts.claude, false, JSON.stringify(extra));
     assert.equal('allowUnguardedEngine' in o.opts.claude, false, JSON.stringify(extra));
     assert.equal(o.claude.engine, 'claude');
-    // wf_default's clarify node always asks a human (only `auto: true` skips it, and a
-    // direct POST never sets that) — stop the run instead of waiting for it to finish on
-    // its own; the wiring asserted above is this test's whole point.
     await post('/api/stop', { runId });
     await untilSettled(runId);
   }
@@ -122,7 +115,6 @@ test('engine: with the consent the same run starts on codex', async () => {
   const o = runs.get(runId).orch;
   assert.equal(o.claude.engine, 'codex');
   assert.equal(o.opts.claude.allowUnguardedEngine, true);
-  // Same reason as the test above: wf_default's clarify node blocks on a human answer.
   await post('/api/stop', { runId });
   await untilSettled(runId);
 });

@@ -1,8 +1,3 @@
-// test/broker-ui.test.mjs
-// The key page in multi mode (plans/credential-broker-design.html §7.1, §8.2): the
-// broker verifies the Access token itself, keys are verified before they are stored
-// and never read back, each person sees only their own rows, and a state-changing
-// request must come from the key page (Origin + CSRF).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -105,7 +100,6 @@ test('a good key is stored encrypted, shown only as its last 4 characters, and n
   const slot = me.slots.find((s) => s.id === 'anthropic');
   assert.equal(slot.state, 'set');
   assert.ok(!JSON.stringify(me).includes(GOOD_KEY));
-  // Test re-verifies the stored key.
   assert.equal((await call('POST', '/api/slots/anthropic/test')).status, 200);
 });
 

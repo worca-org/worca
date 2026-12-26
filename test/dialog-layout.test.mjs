@@ -1,5 +1,3 @@
-// test/dialog-layout.test.mjs — the shared dialog anatomy: the helper, cardAlert placement, every migrated
-// dialog's head/body/foot (index.html and the JS builders), and the CSS that makes .dlg-body the one scroller.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -10,7 +8,6 @@ import { styleRules } from './helpers/css-rules.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// One test here reads the app, as it stands after its boot: no reset before each.
 const app = useSharedApp({ before, beforeEach: () => {}, after });
 const page = new JSDOM(readIndexHtml()).window.document;
 const ALL = styleRules();
@@ -20,14 +17,8 @@ const MIGRATED = ['#shipit-modal', '#publish-modal', '#export-modal', '#report-m
   '#scan-model-modal', '#stop-modal', '#mode-modal', '#welcome-modal', '#engine-setup-modal',
   '#project-add-modal', '#project-git-modal', '#project-bulk-modal', '#plugin-modal', '#viewer-card'];
 const NO_FOOT = new Set(['#viewer-card']);
-// Bordered, deliberately bounded boxes that may scroll inside a body (design-system.md › Modals).
-// If the census below names another bordered, bounded box on first run (e.g. a textarea rule), add it here
-// only after checking it is a framed widget; an unframed list (like .shipit-repos was) loses its cap instead.
 const INNER_OK = ['.export-plan', '.export-pr-preview > pre', '.proj-bulk-list', '.report-modal #report-preview', '.viewer', '.artifact-view'];
 
-// The JS builders' modal and column classes, as they build them (branch-sync.mjs:432/530, folder-changes.mjs:123,
-// schedule-sheet.mjs:152, scheduled-runs/schedule-dialog.mjs:312, setup-assistant/guide.mjs, modal-guard.mjs:152, models/model-dialog.mjs openModelEditorDialog → #mv-editor-host), so the CSS census
-// covers the JS-built dialogs too. The builders' real output is pinned by the extended suites below.
 const REGIONS = '<div class="dlg-head"></div><div class="dlg-body"></div><div class="dlg-foot"></div>';
 page.body.insertAdjacentHTML('beforeend', `
   <div class="viewer-modal confirm-modal sync-modal"><div class="card sync-card dlg" data-js="sync">${REGIONS}</div></div>
@@ -69,7 +60,7 @@ test('layoutDialog is idempotent, skips non-children and omits an empty head or 
   const stranger = node(d, 'div');
   layoutDialog(card, { head: [stranger], foot: [] });
   assert.deepEqual([...card.children].map((c) => c.className), ['dlg-body']);
-  layoutDialog(card, { head: [p] });           // second call: no-op
+  layoutDialog(card, { head: [p] });
   assert.equal(card.children.length, 1);
   assert.equal(card.querySelector('.dlg-body > p'), p);
 });
@@ -100,8 +91,8 @@ test('watchDialogEdges adds one capture scroll listener per document and reacts 
   d.addEventListener = (type, fn, opts) => { calls.push([type, opts]); return orig(type, fn, opts); };
   const card = node(d, 'div', 'card'); card.append(node(d, 'p'));
   d.body.append(card);
-  layoutDialog(card, {});                       // watches the card's document once
-  watchDialogEdges(d); watchDialogEdges(d);     // and again, twice: still one listener
+  layoutDialog(card, {});
+  watchDialogEdges(d); watchDialogEdges(d);
   assert.deepEqual(calls, [['scroll', true]]);
   const body = card.querySelector('.dlg-body');
   Object.defineProperty(body, 'scrollTop', { value: 40, configurable: true });
@@ -145,7 +136,6 @@ test('CSS: the .dlg card is a clipping column, the body is the one scroller, sea
   assert.ok(has('.shipit-after', /padding-bottom:0;/), 'Create PR: one 14px gap above the footer rule, not two');
   assert.ok(has('.shipit-desc-input', /overscroll-behavior:contain;/), 'scrolling the description never moves the form');
   assert.ok(has('.shipit-desc-preview', /overscroll-behavior:contain;/), 'nor does scrolling its preview');
-  // Add project's foot gap is 0 (the last .field brings 18px), so a trailing switch row needs its own 14px.
   assert.ok(has('#scan-model-modal .card.dlg,#project-add-modal .card.dlg', /--dlg-gap-foot:0px;/));
   assert.ok(has('#project-add-modal .dlg-body > .proj-add-git', /margin-bottom:14px;/), 'the Use git row keeps the 14px above the foot');
   assert.ok(has('.viewer-modal .dlg-body .card', /max-height:none;overflow:visible;/), 'a nested card never scrolls');
@@ -168,16 +158,13 @@ test('every migrated index.html dialog is .card.dlg > .dlg-head, .dlg-body[, .dl
     assert.deepEqual([...card.children].map((c) => [...c.classList].find((k) => k.startsWith('dlg-'))), want, id);
     if (!NO_FOOT.has(id)) assert.ok(card.querySelector(':scope > .dlg-foot .btn, :scope > .dlg-foot .confirm-actions'), `${id}: the actions live in the foot`);
   }
-  // The reported case: the title is head content, the zones are body content.
   assert.ok(page.querySelector('#shipit-modal .dlg-head > h2.shipit-title:only-child'));
   assert.ok(page.querySelector('#shipit-modal .dlg-body > .shipit-into + .shipit-prs + #shipit-repos + .shipit-desc + .shipit-slice-note + .shipit-after'));
-  // Status lines sit in the foot, above the actions, so a save error stays in view.
   for (const sel of ['#mode-msg', '#proj-add-msg', '#proj-git-msg', '#proj-bulk-msg']) {
     const s = page.querySelector(sel);
     assert.ok(s?.parentElement?.classList.contains('dlg-foot'), `${sel} is in .dlg-foot`);
     assert.ok(s.nextElementSibling, `${sel} comes before the action row`);
   }
-  // Hooks JS and tests use survive the wrap.
   for (const sel of ['#shipit-modal .shipit-ok', '#shipit-modal .shipit-cancel', '#shipit-desc-input', '#shipit-modal [data-card-actions]',
     '#confirm-ok', '#confirm-cancel', '#report-create-issue', '#viewer-full', '#viewer-close', '#plugin-modal-body', '#plugin-modal-actions'])
     assert.ok(page.querySelector(sel), sel);
@@ -195,8 +182,6 @@ test('no rule re-enables card scrolling (static and JS-built), and only bounded 
 });
 
 test('already-pinned dialogs keep their own head outside their scroller', () => {
-  // Add model's step 2 (the import inside it), laid out as models/add-model-flow.mjs showAddList does: the list scrolls in its own box,
-  // under the pinned head.
   const step2 = renderAddStep2({ provider: 'copilot' }, { doc: page });
   layoutDialog(step2, { head: [step2.querySelector(':scope > .mdl-add-head')], foot: [step2.querySelector(':scope > .mdl-add-foot')] });
   assert.ok(step2.querySelector(':scope > .dlg-head > .mdl-add-head'));

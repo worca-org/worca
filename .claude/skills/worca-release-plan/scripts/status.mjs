@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Fetch the status of the PRs and issues linked from a release thread.
-//
-//   node status.mjs [--repo owner/name] 1947 1950 1567 ...
-//
-// Numbers may be PRs or issues: GitHub resolves which. For every issue, the
-// PRs that close or reference it are found and fetched as well, so an issue
-// listed without a PR still gets one if it exists.
-// Prints one JSON document on stdout: { repo, items: [...] }.
 
 import { execFileSync } from 'node:child_process';
 
@@ -98,13 +90,13 @@ function shapePr(p) {
     number: p.number,
     title: p.title,
     url: p.url,
-    state: p.isDraft && p.state === 'OPEN' ? 'DRAFT' : p.state, // OPEN | DRAFT | MERGED | CLOSED
+    state: p.isDraft && p.state === 'OPEN' ? 'DRAFT' : p.state,
     mergedAt: p.mergedAt,
     author: p.author?.login,
     milestone: p.milestone?.title ?? null,
     conflicts: p.mergeable === 'CONFLICTING',
     mergeStateStatus: p.mergeStateStatus,
-    reviewDecision: p.reviewDecision, // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | null
+    reviewDecision: p.reviewDecision,
     reviews: p.latestReviews.nodes.map((r) => `${r.author?.login}:${r.state}`),
     checks: checks(p),
     closesIssues: [...new Set([...p.closingIssuesReferences.nodes.map((x) => x.number), ...bodyRefs(p.body)])],

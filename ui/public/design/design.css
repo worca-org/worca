@@ -1,11 +1,9 @@
-/* ---------- Design ---------- */
 body.view-design .main{display:flex;flex-direction:column;overflow:hidden;padding:0;}
 .view[data-view="design"]{flex:1 1 auto;min-height:0;position:relative;}
 #design-host{height:100%;display:flex;min-height:0;}
 .dz-spacer{flex:1 1 auto;}
 .dz-meta{color:var(--ink-2);font-size:var(--fs-meta);}
 
-/* The plan card in the chat */
 .dz-plan{gap:8px;padding:12px 8px 8px;border-width:1px;}
 .dz-plan-head{display:flex;align-items:baseline;gap:8px;padding:0 8px;}
 .dz-plan-head b{font-weight:600;}
@@ -32,7 +30,6 @@ body.view-design .main{display:flex;flex-direction:column;overflow:hidden;paddin
 .dz-plan-wrap{display:flex;flex-direction:column;gap:14px;}
 .dz-chat-slot > .dz-plan-wrap{padding:14px;}
 
-/* The stage */
 .dz-stage{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--panel);}
 .dz-stage-head{flex:none;display:flex;align-items:center;gap:10px;height:var(--chat-head-h);padding:0 14px;border-bottom:1px solid var(--line);position:relative;z-index:3;}
 .dz-state{display:inline-flex;align-items:center;gap:8px;font-weight:600;white-space:nowrap;}
@@ -46,8 +43,6 @@ body.view-design .main{display:flex;flex-direction:column;overflow:hidden;paddin
 .dz-wrap{position:relative;flex:1;min-height:0;background:var(--stage-well);overflow:hidden;}
 .dz-menu-anchor{position:relative;}
 
-/* The Export menu (board 6a) and its dialogs. The flyout writes the menu's viewport left and top, so it is fixed;
-   its z-index stays inside the stage head's stacking context, under the HUD and the Agents popover */
 .dz-export{position:fixed;width:244px;z-index:6;}
 .dz-export .menu-item svg{flex:none;width:16px;height:16px;color:var(--ink-2);}
 .dz-export .menu-item small{margin-left:auto;color:var(--ink-3);font-size:var(--fs-caption);}
@@ -59,17 +54,13 @@ body.view-design .main{display:flex;flex-direction:column;overflow:hidden;paddin
 .dsx-list small{flex:none;margin-left:auto;color:var(--ink-2);white-space:nowrap;}
 .dsx-more{margin:8px 0 0;color:var(--ink-2);font-size:var(--fs-meta);}
 .dsx-list .dsx-more{margin:0;}
-/* A video's render (Video (MP4)): one bar from 0 to 100 %, its number beside it. */
 .dsx-progress{display:flex;align-items:center;gap:12px;}
 .dsx-bar{flex:1 1 auto;min-width:0;height:6px;border-radius:var(--r-xs);background:var(--line-2);overflow:hidden;}
 .dsx-bar i{display:block;width:0;height:100%;border-radius:var(--r-xs);background:var(--ink);transition:width .4s ease;}
 .dsx-pct{flex:none;min-width:4ch;text-align:right;color:var(--ink-2);font-size:var(--fs-meta);font-variant-numeric:tabular-nums;}
 @media (forced-colors:active){.dsx-bar{background:Canvas;border:1px solid CanvasText;}.dsx-bar i{background:CanvasText;}}
-/* The engine gate's dialog (engine-gate-dialog.mjs): Cancel, Use Claude and Allow unguarded do not fit one row on a
-   phone, and `.confirm-actions` does not wrap, so the row ran out of the card on the left (390 px, Chrome) */
 .dz-gate-modal .confirm-actions{flex-wrap:wrap;}
 
-/* The HUD */
 .dz-hud{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);z-index:4;display:flex;align-items:center;gap:12px;height:44px;max-width:calc(100% - 16px);padding:0 6px 0 14px;color-scheme:dark;border:1px solid var(--glass-line);border-radius:var(--r-md);background:var(--panel-veil);-webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5);box-shadow:var(--shadow-pop);color:var(--ink);white-space:nowrap;font-size:var(--fs-meta);font-weight:500;font-variant-numeric:tabular-nums;}
 .dz-hud.is-none{display:none;}
 .dz-hud.is-confirm{padding-left:14px;}
@@ -87,13 +78,11 @@ body.view-design .main{display:flex;flex-direction:column;overflow:hidden;paddin
 .dz-hud .btn-icon svg{width:15px;height:15px;}
 .dz-hud .btn-icon.is-off{color:var(--ink-3);}
 
-/* The tooltip on a HUD dot */
 .dz-tip{position:absolute;left:50%;bottom:72px;transform:translateX(-50%);z-index:5;color-scheme:dark;display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border:1px solid var(--glass-line);border-radius:var(--r-sm);background:var(--panel);box-shadow:var(--shadow-pop);color:var(--ink);font-size:var(--fs-meta);white-space:nowrap;}
 .dz-tip-dot{width:8px;height:8px;border-radius:50%;background:var(--dot);}
 .dz-tip b{font-weight:600;}
 .dz-tip span{color:var(--ink-2);}
 
-/* The Agents popover */
 .dz-pop{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);z-index:5;width:min(640px,calc(100% - 16px));max-height:calc(100% - 96px);display:flex;flex-direction:column;color-scheme:dark;border:1px solid var(--glass-line);border-radius:var(--r-md);background:var(--panel);box-shadow:var(--shadow-sheet);color:var(--ink);}
 .dz-pop-head{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 6px 0 14px;border-bottom:1px solid var(--line);}
 .dz-pop-head b{font-weight:600;}
@@ -110,16 +99,13 @@ body.view-design .main{display:flex;flex-direction:column;overflow:hidden;paddin
 .dz-acost{text-align:right;color:var(--ink-2);}
 .dz-arow .btn svg{width:13px;height:13px;}
 
-/* The chat ask card at the column's width: the failed card sits in the chat column */
 .dz-chat .chat-rc-q{margin-top:0;}
 .dz-chat .chat-q .chat-rc-q-head{font-size:15px;margin-bottom:10px;}
 .dz-chat .chat-rc-q .qblock{padding:14px;}
 .dz-chat .chat-rc-q .qtext{font-size:var(--fs-body);}
 .dz-chat .qpanel-foot .btn{flex:none;}
-/* A fields card's footer wears the neutral line, as the questions card's (chat-scope.css): never the amber one. */
 .dz-chat .chat-q.chat-rc-q .qpanel[data-kind="form"] .qpanel-foot{border-color:var(--line);}
 
-/* The chat dock (chat.mjs): the mockup's chat column on the Ask classes; only the thread scrolls, so the composer stays in view */
 .dsc-root{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;}
 .dz-chat .ask-transcript{flex:1 1 auto;min-height:0;overflow-y:auto;padding:14px 14px 12px;scrollbar-width:thin;}
 .dz-chat .ask-transcript-col{gap:14px;}
@@ -134,13 +120,9 @@ body.view-design .main{display:flex;flex-direction:column;overflow:hidden;paddin
 .dz-fast{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 4px;color:var(--ink);font:500 var(--fs-meta)/1 var(--sans);white-space:nowrap;}
 .dz-fast-n{color:var(--ink-2);font-weight:400;}
 .dz-fast .switch-label{order:-1;font:inherit;color:inherit;}
-/* The lead's and the builders' model pickers (model-pills.mjs) wear the Chat picker's .ask-model-btn and .ask-pop-model;
-   only where the menu sits is Design's: a fixed popup placed by side-flyout.mjs beside its button. */
 .dz-models{display:inline-flex;align-items:center;gap:2px;min-width:0;}
 .dz-model-btn{flex:none;white-space:nowrap;}
 .ask-pop.dz-model-pop{position:fixed;right:auto;bottom:auto;z-index:6;max-height:min(420px,70vh);}
-/* The composer's settings popup (composer-settings.mjs): the two pickers as rows, then Build fast. The flyout writes its
-   viewport left and top, so it is fixed; a picker's menu opens beside it as its submenu. */
 .dz-set{display:inline-flex;}
 .dz-set-pop{position:fixed;width:264px;z-index:6;}
 .dz-set-pop .dz-models{display:flex;flex-direction:column;align-items:stretch;gap:0;}
@@ -152,7 +134,6 @@ body.view-design .main{display:flex;flex-direction:column;overflow:hidden;paddin
 .dz-set-pop .dz-fast-n{font-size:var(--fs-meta);}
 .dz-set-pop .dz-fast .switch{order:2;margin-left:auto;}
 .dsc-round-err{color:var(--red-ink);}
-/* The build's milestones as sentences (buildFeed). */
 .dsc-build{display:flex;flex-direction:column;align-items:flex-start;gap:6px;color:var(--ink-2);}
 .dsc-build-line{margin:0;line-height:1.5;}
 .dsc-build-line.is-fail{color:var(--red-ink);}
@@ -163,7 +144,6 @@ body.view-design .main{display:flex;flex-direction:column;overflow:hidden;paddin
 .dsc-round-err{flex-basis:100%;}
 .dsc-act{display:flex;align-items:center;gap:8px;padding:0 4px 6px;color:var(--ink-2);font-size:var(--fs-meta);}
 .dsc-note{margin:0 0 6px;padding:0 4px;color:var(--ink-2);font-size:var(--fs-meta);}
-/* Made pictures (pictures.mjs) */
 .dsc-pics{display:flex;flex-wrap:wrap;align-items:flex-end;gap:7px;}
 .dsc-pic{display:flex;flex-direction:column;gap:4px;min-width:0;padding:0;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);font:inherit;font-size:var(--fs-meta);line-height:1.4;text-align:left;}
 button.dsc-pic{cursor:pointer;}
@@ -184,8 +164,6 @@ button.dsc-pic:hover .dsc-pic-box{border-color:var(--hover-outline);}
 .dz-pics-model{min-width:0;overflow:hidden;text-overflow:ellipsis;}
 .dz-set-pop .dz-pics-off{cursor:default;}
 .dz-pics-off .dz-pics-setup{margin-left:auto;color:var(--blue-ink-strong);font-weight:500;text-decoration:none;}
-/* The chat dock's Sound row (createSoundRow): no switch, as the Pictures row's Set up. The label lines the summary up
-   with the pickers' model names; the quiet Change sits at the edge, its own padding in place of the row's. */
 .dz-set-pop .dz-sound-row{padding-right:2px;cursor:default;}
 .dz-sound-row .switch-label{flex:none;min-width:58px;}
 .dz-sound-sum{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink-2);font-weight:400;}
@@ -198,15 +176,11 @@ button.dsc-pic:hover .dsc-pic-box{border-color:var(--hover-outline);}
 .dz-pic-h{margin:0 0 4px;font-size:var(--fs-body);font-weight:600;}
 .dz-pic-desc{margin:0;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;}
 .dz-pic-facts{margin:8px 0 0;color:var(--ink-2);font-size:var(--fs-meta);font-variant-numeric:tabular-nums;}
-/* The sound cards (sound-card.mjs), the white ask card: a voice tile and its sample button side by side in one row.
-   In rows every tile is a first child and `.qopt.sel + .qopt` never matches, so the dividers are restated. */
 .dsc-sound-voice{display:flex;align-items:center;gap:4px;min-width:0;}
 .dsc-sound-voice > .qopt{flex:1;min-width:0;}
 .dsc-sound-play{flex:none;}
 .dsc-sound-voice + .dsc-sound-voice > .qopt{border-top-color:var(--line);}
 .dsc-sound-voice > .qopt.sel,.dsc-sound-voice:has(> .qopt.sel) + .dsc-sound-voice > .qopt{border-top-color:transparent;}
-/* A field under the tiles (the key, the music's words): the label, the input and the help line in the column of the
-   tiles, with the free-text answer's look (run-detail.css .qblock > .qfree). */
 .dsc-sound-field{grid-column:1;display:flex;flex-direction:column;gap:6px;margin-top:8px;}
 @container chat-q (min-width:640px){.chat-q.chat-rc-q .dsc-sound-field{grid-column:2;}}
 .dsc-sound-label{color:var(--ink);font-size:var(--fs-meta);font-weight:600;}
@@ -217,7 +191,6 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dsc-sound-help{margin:0;color:var(--ink-2);font-size:var(--fs-meta);line-height:1.5;}
 .dsc-sound-said{margin:0;padding:0 4px;color:var(--ink-2);font-size:var(--fs-meta);line-height:1.5;}
 
-/* The page, the frame and the overlay */
 .dz-studio{flex:1;min-width:0;min-height:0;display:flex;background:var(--panel);}
 .dz-chat{flex:0 0 360px;width:360px;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--panel);--ask-col-max:100%;--ask-col-inset:14px;--ask-box-top:calc(100% - 10px);}
 .dz-chat .chat-head{gap:6px;}
@@ -257,9 +230,6 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dz-slotline{position:absolute;left:0;width:100%;height:calc(1px * var(--k));background:var(--stage-slotline);}
 .dz-wire{position:absolute;box-sizing:border-box;background:var(--stage-wire);border:calc(1.2px * var(--k)) solid var(--stage-blue);--mc:var(--stage-blue);}
 .dz-wire.is-main{border-width:calc(2px * var(--k));}
-/* A deck's or a video's board: each tile's edge, dashed until it starts, and its "N job" chip
-   lifted inside the tile's bottom left. A video's HUD, tip and popover sit above its 128px timeline. A fitted run doc
-   is ringed and rounded */
 .dz-tile-edge{position:absolute;box-sizing:border-box;border:1px solid var(--stage-tile-line);border-radius:var(--r-md);pointer-events:none;}
 .dz-tile-edge.is-planned{border:1px dashed var(--stage-tile-dash);}
 .dz-tile-chip{position:absolute;height:17px;padding:0 5px;border-radius:var(--r-xs);background:var(--stage-tag-bg);color:var(--stage-tag-ink);font:500 11px/17px var(--sans);white-space:nowrap;transform:translate(6px,-23px);pointer-events:none;}
@@ -269,8 +239,6 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dz-wrap.is-film .dz-pop{bottom:194px;max-height:calc(100% - 216px);}
 .frame-box.is-fitted{border-radius:var(--r-md);box-shadow:0 0 0 1px var(--stage-tile-line);}
 .frame-box.is-fitted .dz-frame{border-radius:var(--r-md);}
-/* A finished deck's rail: one frame of thumbnails that takes no pointer events, the parent's
-   numbered buttons over it; the slide in view is ringed blue, a failed one red. Its focus ring is the stage's white */
 .dz-rail{position:absolute;left:0;top:0;bottom:0;width:148px;overflow-y:auto;scrollbar-width:thin;background:var(--stage-rail);border-right:1px solid var(--stage-edge);}
 .dz-rail-scroll{position:relative;}
 .dz-rail-frame-host{position:absolute;border-radius:var(--r-xs);overflow:hidden;}
@@ -282,9 +250,6 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dz-rail-tile:focus-visible{outline:2px solid var(--stage-handle);outline-offset:2px;}
 .dz-rail-num{position:absolute;right:calc(100% + 7px);top:50%;transform:translateY(-50%);color:color-mix(in srgb,var(--stage-handle) 50%,transparent);font:500 11px/1 var(--sans);}
 .dz-rail-tile[aria-current="true"] .dz-rail-num{color:var(--stage-handle);}
-/* A video's timeline: one block per scene from the plan's durations, dashed with a plus
-   until it starts, tinted with its crew while it builds. Over the run doc it is a slider with a playhead, and the
-   transport sits above it at the left */
 .dz-film-timeline{position:absolute;left:0;right:0;bottom:0;height:128px;color-scheme:dark;background:var(--stage-rail);box-shadow:inset 0 1px 0 var(--stage-edge);touch-action:none;}
 .dz-film-timeline[role="slider"]{cursor:pointer;}
 .dz-tl-ticks{position:absolute;left:16px;right:16px;top:0;height:34px;}
@@ -309,13 +274,8 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dz-transport{position:absolute;left:16px;bottom:140px;z-index:4;display:flex;align-items:center;gap:8px;height:36px;padding:0 10px 0 4px;color-scheme:dark;border:1px solid var(--glass-line);border-radius:var(--r-md);background:var(--panel-veil);color:var(--ink);font-size:var(--fs-meta);font-variant-numeric:tabular-nums;}
 .dz-transport .btn svg{width:14px;height:14px;}
 .dz-transport b{font-weight:500;}
-/* A finished film's transport and its end HUD share one row: the scene name stops short, and the HUD moves to the
-   right edge, no wider than the stage less the widest transport (286 px, a film under 100 minutes) and three 16 px
-   gaps. A phone's stage has no room for both: the HUD keeps its line and its buttons (224 px) there. */
 .dz-wrap.is-film .dz-transport b{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .dz-wrap.is-film:has(> .dz-transport) .dz-hud{left:auto;right:16px;transform:none;max-width:max(224px,calc(100% - 334px));}
-/* A stage with nothing to show yet: the frame waits out of sight (it still loads and measures), and the well says
-   what is going on. It fades in with the plan's first slots. */
 .frame-box{transition:transform var(--cam-ms,0ms) cubic-bezier(.65,0,.35,1),opacity .35s ease;}
 .dz-wrap.is-blank .frame-box{opacity:0;pointer-events:none;}
 .dz-standby{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;color-scheme:dark;color:var(--ink-2);font-size:var(--fs-body);text-align:center;pointer-events:none;}
@@ -326,8 +286,6 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dz-standby-doing{min-height:1.5em;font-size:var(--fs-meta);font-variant-numeric:tabular-nums;}
 @media (prefers-reduced-motion: reduce){.frame-box{transition:transform var(--cam-ms,0ms) cubic-bezier(.65,0,.35,1);}}
 .dz-lost,.dz-empty{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color-scheme:dark;color:var(--ink-2);font-size:var(--fs-body);}
-/* The designs (designs-grid.mjs, the Chat home's Your designs): the tiles and More designs. The body is a flex column,
-   so its [hidden] needs its own rule. */
 .dz-lib-body{display:flex;flex-direction:column;gap:14px;}
 .dz-lib-body[hidden]{display:none;}
 .dz-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:20px;}
@@ -343,7 +301,6 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dz-designs{width:100%;}
 .dz-lib-foot{display:flex;justify-content:center;margin-top:6px;}
 .dz-lib-foot[hidden]{display:none;}
-/* The chat head's More (Rename, Delete): the flyout writes the menu's viewport left and top, so it is fixed */
 .dz-more{position:fixed;min-width:160px;z-index:6;}
 @keyframes dz-fade{to{opacity:0;}}
 @keyframes dz-sweep-v{from{transform:scaleY(0);}to{transform:scaleY(1);}}
@@ -359,21 +316,15 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .ask-composer-ext[hidden]{display:none;}
 .chat-design{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;}
 .chat-design[hidden]{display:none;}
-/* A chat with a design: its plan, its build's questions and its feed follow the chat's last message, in the
-   transcript's own column (ask-panel placeDesignSlot), and scroll with it. */
 .chat-design[data-inline]{flex:none;width:100%;max-width:var(--ask-col-max);margin:16px auto 0;}
 .chat-design[data-inline] .dz-chat{max-width:none;}
-/* Once the newest round's card is in the chat, the plan and the build sit under it (design/chat.mjs placeRoot): the
-   slot at the transcript's end is empty then. */
 .chat-design[data-inline]:not(:has(.dsc-root)){display:none;}
 .dsc-card-host > .dsc-root{margin-top:12px;}
 .dsc-inline .dsc-scroll.ask-transcript{flex:none;overflow:visible;padding:0;container-type:normal;scrollbar-gutter:auto;}
 .dsc-inline .dsc-thread:not(:empty){padding:0;}
 .dsc-inline .dsc-composer.ask-composer{padding:0;}
-/* A design card in the chat's transcript (design/chat-cards.mjs): the dock's card looks, outside the dock. */
 .dsc-card-host{display:block;min-width:0;}
 .dsc-card-host .dsc-round{color:var(--ink-2);font-size:var(--fs-meta);}
-/* The design-gate card (design/gate-card.mjs): one line and its buttons, in the chat's own row. */
 .dsc-gate{display:flex;flex-direction:column;gap:8px;}
 .dsc-gate .ask-card-note{color:var(--ink);font-size:var(--fs-body);}
 .dsc-gate .ask-mcard-actions{display:flex;gap:8px;flex-wrap:wrap;}

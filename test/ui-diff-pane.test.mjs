@@ -1,6 +1,3 @@
-// test/ui-diff-pane.test.mjs — the one renderer of a file's diff (ui/public/diff-pane.mjs) on the pages that draw with
-// it: a live run's Diff tab and a Folder run's Changes tab read a long file to its end, a window of lines at a time.
-// The saved run's Diff tab has its own files (test/ui-history-detail-diff*.test.mjs).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { helloRun, runPageOn } from './helpers/run-page-boot.mjs';
@@ -17,7 +14,6 @@ const addedPatch = (path, lines) => `diff --git a/${path} b/${path}\nnew file mo
 const binaryPatch = (path) => `diff --git a/${path} b/${path}\nnew file mode 100644\nBinary files /dev/null and b/${path} differ\n`;
 const numbered = (n) => Array.from({ length: n }, (_, i) => `line ${i + 1}`);
 
-/** A live run's Diff tab over `files` ([path, lines]); `patch()` is read on every fetch. */
 async function liveTab(files) {
   const runId = app.uid();
   const id = app.uid('p');
@@ -37,8 +33,6 @@ async function liveTab(files) {
   return { ctx, box, sec: ctx.window.document.querySelector('#run-detail .rd-sec[data-sec="diff"]') };
 }
 
-/** A finished Folder run's Changes tab over `files` ([path, lines]; no lines: a binary file). `held`: how many of them the
- *  saved patch still holds, `cut`: whether the server says it was cut there. */
 async function folderTab(files, { held = files.length, cut = held < files.length } = {}) {
   const runId = app.uid();
   const id = app.uid('p');

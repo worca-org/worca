@@ -1,6 +1,3 @@
-// test/api-security-posture.test.mjs — the server side of the security setups UI (#1619): GET /api/security/posture,
-// GET /api/settings' `box` and the Local sandbox (Docker) settings, POST /api/settings' Docker fields, and the hardened
-// box's clone-only Add project (POST /api/projects and /bulk refuse a folder there).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

@@ -1,4 +1,3 @@
-// test/session-host-shared.test.mjs — "one conversation": every step a turn of the same session, opt-in only (Task 65).
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -39,7 +38,7 @@ after(() => { delete process.env.WORCA_FLAGS; });
 beforeEach(() => {
   mockT.resetSessions();
   Object.assign(mockT, { behave: null, onTurn: null, onMemberStart: null, spendBeforeHang: null, resolvedModel: null, restoreCutCost: true,
-    costFor: ({ turn }) => 0.01 * turn });                         // a distinct figure per turn: Δ, not the running total, is booked
+    costFor: ({ turn }) => 0.01 * turn });
 });
 
 test('members share one session id; the role travels in the user turn; no sub-agent records; cost is all the step\'s', { timeout: 120000 }, async () => {
@@ -71,7 +70,6 @@ test('members share one session id; the role travels in the user turn; no sub-ag
 });
 
 test('routing parity with the ungrouped run (launch order and loop deliveries)', { timeout: 180000 }, async () => {
-  // runOnce moved from test/graph-session-parity.test.mjs to test/helpers/session-parity.mjs in this task.
   const a = await runOnce('wf_shared_plain');
   const b = await runOnce('wf_shared');
   assert.deepEqual(b.starts, a.starts, 'launch order');
@@ -87,9 +85,9 @@ test('routing parity with the ungrouped run (launch order and loop deliveries)',
 
 test('a turn cut by a pause resumes the same conversation with RESUME_HEADER; its spend lands on its own row', { timeout: 120000 }, async () => {
   let orch = null;
-  mockT.resolvedModel = 'claude-haiku-4-5';                         // the cut is priced from its usage (C9)
+  mockT.resolvedModel = 'claude-haiku-4-5';
   mockT.spendBeforeHang = 0.07;
-  mockT.behave = ({ turn }) => (turn === 2 ? 'hang' : null);         // turn 2: Review, cycle 1
+  mockT.behave = ({ turn }) => (turn === 2 ? 'hang' : null);
   mockT.onMemberStart = ({ turn }) => { if (turn === 2) queueMicrotask(() => orch.pause()); };
   orch = createOrchestrator({ projectDir: gitDir('shared-pause'), workflowId: 'wf_shared', prompt: 'demo', auto: true, claude: { mock: true } });
   assert.equal((await orch.run()).status, 'paused');
@@ -118,14 +116,14 @@ test('a crash in the conversation\'s first turn: the resumed run continues that 
   mockT.spendBeforeHang = 0.07;
   let started;
   const atStart = new Promise((resolve) => { started = resolve; });
-  mockT.behave = ({ turn }) => (turn === 1 ? 'hang' : null);         // turn 1: Implementation, the conversation's first
+  mockT.behave = ({ turn }) => (turn === 1 ? 'hang' : null);
   mockT.onMemberStart = ({ turn }) => { if (turn === 1) started(); };
   const orch = createOrchestrator({ projectDir: gitDir('shared-crash'), workflowId: 'wf_shared', prompt: 'demo', auto: true, claude: { mock: true } });
-  orch.run().catch(() => {});                                        // never settles: the process "died" mid-turn
+  orch.run().catch(() => {});
   await atStart;
   await tick();
   const id = orch.getState().id;
-  orch._persist = async () => {};                                    // a dead process writes nothing more
+  orch._persist = async () => {};
   orch._stopHeartbeat();
   const db = getDb();
   db.prepare("UPDATE pipelines SET status = 'interrupted', heartbeat_at = ? WHERE id = ?").run(new Date(Date.now() - 300_000).toISOString(), id);
@@ -143,17 +141,13 @@ test('a crash in the conversation\'s first turn: the resumed run continues that 
   near(st.steps.filter((x) => x.session?.sid === SID).reduce((a, x) => a + (x.costUsd || 0), 0), truth, 'Σ member rows');
 });
 
-// ── the SessionHost's shared path, on a transport that plays NORMALIZED events (what runClaude hands a plain spawn) ──
 const M = 'claude-opus-5-5';
 const U = Object.freeze({ input_tokens: 5000, output_tokens: 700 });
-const INV = Object.freeze({ input_tokens: 9 });                      // an investigator's message: part of a cut turn's price (C33)
-/** A cut turn's price from turnEvents: its own message usage and its investigator's. */
+const INV = Object.freeze({ input_tokens: 9 });
 const turnPrice = (o) => priceUsage(M, U, o) + priceUsage(M, INV, o);
 const pick = (r, keys) => Object.fromEntries(keys.map((k) => [k, r[k]]));
 const abortErr = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
 const tick = () => new Promise((r) => setTimeout(r, 5));
-/** One turn's normalized events: two session events (the runner's, then the init), the turn's own usage, an investigator's
- *  usage (not the turn's), a text and the result (`usd` null: a result without its figure; `cumulative` false: a turn's own). */
 const turnEvents = ({ id = 'C1', usd = null, cumulative = true } = {}) => [
   { type: 'session', sessionId: id },
   { type: 'session', sessionId: id, model: M, init: true },
@@ -164,9 +158,6 @@ const turnEvents = ({ id = 'C1', usd = null, cumulative = true } = {}) => [
     ...(usd == null ? {} : { costUsd: usd, ...(cumulative ? { cumulativeCost: true } : {}) }) },
 ];
 const CU = Object.freeze({ input_tokens: 4000, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0, output_tokens: 300 });
-/** One Codex turn as its adapter hands it on (codex.mjs `createCodexNormalizer`): the thread named at `thread.started` (an
- *  init), the agent's message and `turn.completed`'s result, which has no turn count, no subtype and no session id. Codex
- *  emits no `usage` events. `usd`: the turn's figure (none: a model no list prices, e.g. one on its own endpoint). */
 const codexTurn = ({ thread = 'T1', usd = null, model = M } = {}) => {
   const n = createCodexNormalizer({ model });
   const out = [{ type: 'thread.started', thread_id: thread }, { type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: 'REPORT' } },
@@ -174,12 +165,8 @@ const codexTurn = ({ thread = 'T1', usd = null, model = M } = {}) => {
   if (usd != null) out.at(-1).costUsd = usd;
   return out;
 };
-/** A Codex turn that ended without `turn.completed` (it failed, hit its cap, was stopped or paused) still ran: codex.mjs's
- *  `settle` reads its spend from the thread's rollout and hands it on as an error result, again with no turn count,
- *  before the spawn throws (test/codex-ask-adapter.test.mjs pins that side). */
 const codexSettled = ({ thread = 'T1', usd = null } = {}) => [...codexTurn({ thread }).slice(0, 2),
   { type: 'result', subtype: 'error_during_execution', isError: true, text: '', usage: { ...CU }, ...(usd == null ? {} : { costUsd: usd }) }];
-/** `play(hostOpts, i)` → the events of call i; `hang(i)`: then wait for the kill; `fail(i)`: then reject with it. */
 function sharedTransport(play, { fail = () => null, hang = () => false } = {}) {
   const calls = [];
   const transport = async (hostOpts) => {
@@ -254,11 +241,9 @@ test('a shared turn: the member\'s own spawn, its role in the user turn, the con
     { executionId: 'x:n_a:1', memberUsd: 0.4, hostOverheadUsd: 0, costSource: 'harness' }, { executionId: 'x:n_b:1', memberUsd: 0.5, hostOverheadUsd: 0, costSource: 'harness' }]);
   assert.deepEqual(port.booked[0], { sid: SID, hostEpoch: 1, hostSessionId: 'C1', turnId: `t:${SID}:1`, dispatchId: 'd:x:n_a:1:a1', stepKey: 'x:n_a:1',
     nodeId: 'n_a', shared: true, cumulativeUsd: 0.4, carried: null, hostUsage: null, hostModel: null, memberUsage: { ...U }, memberModel: M, investigators: [], hookUsd: null });
-  // The member's row gets every frame as it comes, the result last, after its booking, marked booked.
   assert.deepEqual(ev.map((e) => e.type), ['session', 'session', 'usage', 'usage', 'text', 'result']);
   assert.deepEqual([ev.at(-1).sessionBooked, ev.at(-1).text, ev.at(-1).numTurns, ev.at(-1).usage, bookedAtResult], [true, 'REPORT', 3, { ...U }, 1]);
   assert.deepEqual(['costUsd' in ev.at(-1), 'cumulativeCost' in ev.at(-1)], [false, false], 'the conversation\'s running total is no step\'s figure');
-  // C43: the conversation's id is on the row and in the snapshot before the turn can be cut, then the full ref after its booking.
   assert.deepEqual(port.stamped.slice(0, 2), [
     { stepKey: 'x:n_a:1', ref: { sid: SID, hostEpoch: 1, hostSessionId: 'C1', turnId: `t:${SID}:1`, dispatchId: 'd:x:n_a:1:a1', attempt: 1, memberAgentId: null } },
     { stepKey: 'x:n_a:1', ref: { sid: SID, hostEpoch: 1, hostSessionId: 'C1', turnId: `t:${SID}:1`, dispatchId: 'd:x:n_a:1:a1', attempt: 1, memberAgentId: null,
@@ -389,7 +374,6 @@ test('a lost conversation (C20): one restart on a new conversation, a fresh atte
   assert.deepEqual(pick(restart, ['reason', 'fromSessionId']), { reason: 'vanished', fromSessionId: 'C1' });
   assert.deepEqual(port.records.filter((r) => r.kind === 'dispatch' && r.executionId === 'x:n_b:1').map((r) => [r.attempt, r.hostEpoch]), [[1, 1], [2, 2]]);
   assert.equal(host.hostSessionId, 'C2');
-  // Only in a log line (the runner's plain output) still counts, as before init.
   const p2 = fakePort({ mock: false });
   const said = sharedTransport((h, i) => (i === 1 ? [{ type: 'log', text: 'No conversation found with session ID: C1' }] : turnEvents({ usd: 0.1 })),
     { fail: (i) => (i === 1 ? new Error('claude exited with code 1') : null) });
@@ -397,7 +381,6 @@ test('a lost conversation (C20): one restart on a new conversation, a fresh atte
   await h2.run(memberOpts(), member('n_a'));
   await h2.run(memberOpts(), member('n_b'));
   assert.equal(said.calls.length, 3);
-  // Not lost: a first turn (no --resume), and a turn whose conversation already answered.
   for (const [play, n] of [[() => [], 0], [(h, i) => (i === 0 ? turnEvents({ usd: 0.1 }) : turnEvents({ usd: 0.2 }).slice(0, 2)), 1]]) {
     const p3 = fakePort({ mock: false });
     const err = lost('C1');
@@ -442,7 +425,6 @@ test('the real transport: a shared turn is the member\'s own spawn, its events n
       assert.ok(ev.every((e) => !['system', 'assistant', 'user'].includes(e.type)), JSON.stringify(ev.map((e) => e.type)));
       assert.deepEqual(pick(ev.at(-1), ['type', 'text', 'costUsd', 'cumulativeCost', 'sessionBooked']), { type: 'result', text: 'DONE', costUsd: undefined, cumulativeCost: undefined, sessionBooked: true });
       assert.deepEqual(pick(port.booked[0], ['hostSessionId', 'cumulativeUsd', 'shared']), { hostSessionId: 'S1', cumulativeUsd: 0.25, shared: true });
-      // A sub-agent host turn on the same transport still gets the raw frames its demux reads.
       const raw = [];
       await defaultTransport({ bin, cwd: dir, systemPrompt: 'S', prompt: 'P', permissionMode: 'acceptEdits', onEvent: (e) => raw.push(e) });
       assert.ok(raw.some((e) => e.type === 'system' && e.raw?.subtype === 'init'), JSON.stringify(raw.map((e) => e.type)));
@@ -451,7 +433,6 @@ test('the real transport: a shared turn is the member\'s own spawn, its events n
     }
   });
 
-// ── v2: rows the mutation sweep asked for ──
 test('v2 — the turn\'s records follow the member: no node id, a cold turn (a re-attached step, a cold re-dispatch), the verdict, the counters', async () => {
   const port = fakePort({ mock: false });
   const { transport } = sharedTransport((h, i) => turnEvents({ usd: 0.1 * (i + 1) }));
@@ -563,8 +544,6 @@ test('v2 — a stopped turn rejects as an AbortError: the runner\'s own, as it i
   }
 });
 
-// ── v3: what the refine's cycle-2 review found (Goose's running total, each engine's lost conversation, an id named
-// mid-turn); the override pricing is in test/session-harness-booking.test.mjs ──
 test('v3 — Goose reports the session\'s running total: its Δ is booked; its session-sum usage is no turn\'s', async () => {
   const port = fakePort({ mock: false, engine: 'goose' });
   const sum = (i) => ({ input_tokens: 1000 * (i + 1), output_tokens: 10 });
@@ -585,12 +564,11 @@ test('v3 — Goose reports the session\'s running total: its Δ is booked; its s
 test('v3 — a lost conversation in each engine\'s own words (C20); a name given before the CLI answered is no answer', async () => {
   const cases = [
     ['codex', [], 'codex: no rollout found for thread id C1'],
-    ['copilot', [{ type: 'session', sessionId: 'C1' }], 'copilot: No session, task, or name matched \'C1\''],   // named before it spawns
+    ['copilot', [{ type: 'session', sessionId: 'C1' }], 'copilot: No session, task, or name matched \'C1\''],
     ['claude', [{ type: 'stderr', stream: 'err', text: 'No conversation found with session ID: C1' }], 'claude exited with code 1'],
   ];
   for (const [engine, before, msg] of cases) {
     const port = fakePort({ mock: false, engine });
-    // Codex's turns as its adapter gives them (its ids `codex:<thread>`), the others' as before.
     const play = engine === 'codex' ? (id) => codexTurn({ thread: id, usd: 0.1 }) : (id) => turnEvents({ id, usd: 0.1 });
     const id = (x) => (engine === 'codex' ? `codex:${x}` : x);
     const { transport, calls } = sharedTransport((h, i) => (i === 1 ? before : play(['C1', null, 'C2'][i])),
@@ -601,7 +579,6 @@ test('v3 — a lost conversation in each engine\'s own words (C20); a name given
     assert.deepEqual(calls.map((h) => h.resumeSessionId), [undefined, id('C1'), undefined], engine);
     assert.equal(port.records.filter((r) => r.kind === 'restart').length, 1, engine);
   }
-  // Answered first (its init, or the model's own words), it is the runner's failure, unchanged.
   for (const said of [codexTurn({ thread: 'C1' }).slice(0, 1), codexTurn({ thread: 'C1' }).slice(1, 2)]) {
     const port = fakePort({ mock: false, engine: 'codex' });
     const err = new Error('codex: no rollout found for thread id C1');
@@ -629,8 +606,6 @@ test('v3 — an engine that names another conversation mid-turn (its own fresh s
 });
 
 test('v4 — Claude Code answers a lost conversation with a result of its own (the captured frame): one restart; nothing of it is booked, a held cut is booked at the restart (C20, C9)', async () => {
-  // test/fixtures/ask/bogus-resume.jsonl: `--resume` of a conversation that is gone gives one result frame (no init, no
-  // turn, $0, the loss in `errors`), then the CLI exits 1. Here only the frame says why: the runner's error does not.
   const line = readFileSync(new URL('./fixtures/ask/bogus-resume.jsonl', import.meta.url), 'utf8').split('\n')[0];
   const lostResult = createClaudeNormalizer()({ type: 'result', raw: JSON.parse(line.replaceAll('00000000-0000-0000-0000-000000000000', 'C1')) });
   assert.deepEqual(pick(lostResult[0], ['type', 'isError', 'numTurns', 'costUsd', 'sessionId']), { type: 'result', isError: true, numTurns: 0, costUsd: 0, sessionId: 'C1' });
@@ -656,8 +631,6 @@ test('v4 — Claude Code answers a lost conversation with a result of its own (t
   assert.deepEqual(port.records.filter((r) => r.kind === 'turn_end').map((r) => [r.exit, r.numTurns]), [['ok', 3], ['aborted', null], ['error', null], ['ok', 3]]);
   assert.deepEqual(ev.filter((e) => e.type === 'result').map((e) => [e.sessionId, e.sessionBooked]), [['C2', true]], 'the dead conversation\'s result never reaches the row');
   assert.equal(host.hostSessionId, 'C2');
-  // A result of a turn that ran is an answer, an error one too, and so is one that gives no count: the runner's failure
-  // then goes on unchanged, whatever the lines say.
   for (const res of [{ type: 'result', isError: true, numTurns: 2, errors: ['No conversation found with session ID: C1'] }, { type: 'result', isError: false, text: 'R' }]) {
     const p = fakePort({ mock: false });
     const err = new Error('claude exited with code 1');
@@ -672,7 +645,6 @@ test('v4 — Claude Code answers a lost conversation with a result of its own (t
 
 test('v5 — a result of a turn that never ran is no turn\'s: never booked or handed on, a held cut kept (a refusal before the CLI starts; a lost conversation\'s result as the turn is stopped)', async () => {
   const noTurn = (errors) => ({ type: 'result', text: '', isError: true, subtype: 'error_during_execution', numTurns: 0, costUsd: 0, cumulativeCost: true, sessionId: 'C1', errors });
-  // A refusal before the CLI starts (the sideload safety net runs it again): its error goes on unchanged, no restart.
   const port = fakePort({ mock: false });
   const ev = [];
   const refused = new Error('claude exited with code 1');
@@ -693,10 +665,9 @@ test('v5 — a result of a turn that never ran is no turn\'s: never booked or ha
   assert.deepEqual(ev.filter((e) => e.type === 'result'), [], 'nor handed on as the step\'s result');
   assert.equal(port.records.some((r) => r.kind === 'restart'), false);
   assert.deepEqual(port.records.filter((r) => r.kind === 'turn_end').map((r) => [r.exit, r.cumulativeUsd, r.numTurns]).at(-1), ['error', null, null]);
-  await host.run(memberOpts(), member('n_b', 2));                        // the retry: the conversation's next running total
+  await host.run(memberOpts(), member('n_b', 2));
   assert.deepEqual(calls.map((h) => h.resumeSessionId), [undefined, 'C1', 'C1', 'C1']);
   assert.deepEqual(port.booked.map((b) => [b.cumulativeUsd, b.carried?.turnId ?? null]), [[0.4, null], [1.3, held]], 'Δ 0.9 from 0.4, the cut carried back');
-  // Claude Code's answer to a lost conversation, when the turn is stopped before the CLI exits: no restart, no booking.
   const p2 = fakePort({ mock: false });
   const t2 = sharedTransport((h, i) => [turnEvents({ usd: 0.4 }), [noTurn(['No conversation found with session ID: C1'])]][i], { hang: (i) => i === 1 });
   const h2 = sharedHost(p2, t2.transport);
@@ -708,7 +679,6 @@ test('v5 — a result of a turn that never ran is no turn\'s: never booked or ha
   await s2;
   assert.deepEqual(p2.booked.map((b) => b.cumulativeUsd), [0.4]);
   assert.deepEqual([h2.lastCumulativeUsd, h2.openCut], [0.4, null]);
-  // Even after the model spoke, such a result is no running total: the turn is a cut, priced from what it reported.
   const p3 = fakePort({ mock: false });
   const h3 = sharedHost(p3, sharedTransport((h, i) => [turnEvents({ usd: 0.4 }), [...turnEvents().slice(0, 3), noTurn([])]][i]).transport);
   await h3.run(memberOpts(), member('n_a'));
@@ -717,7 +687,7 @@ test('v5 — a result of a turn that never ran is no turn\'s: never booked or ha
 });
 
 test('v5 — a bridged member\'s turn its upstream priced: booked now for its bridge figure, never a cut held or booked beside it (C34)', async () => {
-  const port = fakePort({ mock: false, bridgeUsd: (x) => (x.startsWith('x:n_a:') ? 0.02 : null) });   // n_a runs on a bridged model
+  const port = fakePort({ mock: false, bridgeUsd: (x) => (x.startsWith('x:n_a:') ? 0.02 : null) });
   const { transport } = sharedTransport((h, i) => [turnEvents().slice(0, 3), turnEvents(), turnEvents({ usd: 0.05 })][i], { hang: (i) => i === 0 });
   const host = sharedHost(port, transport);
   const ac = new AbortController();
@@ -728,7 +698,7 @@ test('v5 — a bridged member\'s turn its upstream priced: booked now for its br
   assert.equal(host.openCut, null);
   assert.deepEqual(port.booked.map((b) => [b.stepKey, b.shared, Number.isNaN(b.cumulativeUsd), b.carried, Object.hasOwn(b, 'cutEstimateUsd')]),
     [['x:n_a:1', true, true, null, false]], 'the booking takes the bridge\'s figure; the turn\'s Δ is none');
-  await host.run(memberOpts(), member('n_a', 2));                        // a figure-less result of the same bridged member: booked, not held
+  await host.run(memberOpts(), member('n_a', 2));
   assert.deepEqual([port.booked.length, host.openCut], [2, null]);
   await host.run(memberOpts(), member('n_b'));
   await host.close('stopped');
@@ -736,14 +706,12 @@ test('v5 — a bridged member\'s turn its upstream priced: booked now for its br
 });
 
 test('v4 — nothing priceable is no estimate: the turn books nothing and its row stays blank, never $0.00 (C24)', async () => {
-  const X = 'acme/unpriced-1';                                          // no operator price, no list price
-  // A result without its figure on a turn-cost engine, its usage at a model nothing prices: booked as it is (none).
+  const X = 'acme/unpriced-1';
   const codex = fakePort({ mock: false, engine: 'codex' });
   const a = sharedHost(codex, sharedTransport(() => codexTurn({ model: X })).transport);
   await a.run(memberOpts([], { model: X }), member('n_a'));
   assert.deepEqual(codex.booked.map((b) => [Object.hasOwn(b, 'cutEstimateUsd'), Number.isNaN(b.turnUsd)]), [[false, true]]);
   assert.deepEqual(pick(codex.records.find((r) => r.kind === 'cost'), ['costSource', 'memberUsd', 'cut']), { costSource: 'none', memberUsd: null, cut: undefined });
-  // Goose: its only usage is the session's sum, which prices no turn; a result without its figure holds no $0 cut.
   const goose = fakePort({ mock: false, engine: 'goose' });
   const g = sharedHost(goose, sharedTransport(() => [{ type: 'session', sessionId: 'goose:C1', model: M, init: true },
     { type: 'usage', phase: 'message', parentId: null, messageId: null, model: M, usage: { ...U }, total: true },
@@ -753,7 +721,6 @@ test('v4 — nothing priceable is no estimate: the turn books nothing and its ro
   assert.deepEqual(goose.booked.map((b) => [b.stepKey, Number.isNaN(b.cumulativeUsd)]), [['x:n_a:1', true]]);
   await g.close('done');
   assert.equal(goose.booked.length, 1, 'and none booked at the close');
-  // Stopped before the model said a word (its init only): nothing to price, nothing held or booked.
   const claude = fakePort({ mock: false });
   const { transport } = sharedTransport(() => turnEvents({ usd: 0.4 }).slice(0, 2), { hang: () => true });
   const c = sharedHost(claude, transport);
@@ -767,7 +734,6 @@ test('v4 — nothing priceable is no estimate: the turn books nothing and its ro
   assert.deepEqual([claude.booked.length, claude.records.filter((r) => r.kind === 'cost').length], [0, 0]);
 });
 
-// ── impl review, cycle 1: only Claude Code's result counts its turns; Codex's error result is a turn's (codex.mjs) ──
 test('a Codex turn that failed books the spend codex settled from its rollout, then its error goes on unchanged; the next turn and the epoch check count it', async () => {
   const port = fakePort({ mock: false, engine: 'codex' });
   const boom = Object.assign(new Error('codex: turn failed: boom'), { errorClass: 'rate_limit' });
@@ -797,7 +763,6 @@ test('a Codex turn stopped or paused books what codex settled as the spawn died;
   for (const [how, name] of [['stop', 'AbortError'], ['pause', 'PauseError']]) {
     const port = fakePort({ mock: false, engine: 'codex' });
     const [init, said, settled] = codexSettled({ usd: 0.4 });
-    // As runCodexProcess does: the kill ends the spawn, `settle` hands on the turn's spend, then the spawn throws.
     const transport = (h) => new Promise((_, reject) => {
       h.onEvent(init);
       h.onEvent(said);
@@ -842,7 +807,6 @@ test('the same no-count error result is still no turn on Claude Code (no engine 
     assert.deepEqual(calls.map((h) => h.resumeSessionId), [undefined, 'C1', undefined], JSON.stringify(over));
     assert.deepEqual(port.booked.map((b) => [b.stepKey, b.cumulativeUsd]), [['x:n_a:1', 0.4], ['x:n_b:1', 0.3]], JSON.stringify(over));
   }
-  // On Codex the same frame is a turn's: an answer (no restart, whatever the error says) and booked, both.
   const p2 = fakePort({ mock: false, engine: 'codex' });
   const err = new Error('codex: no rollout found for thread id T1');
   const t2 = sharedTransport((h, i) => [codexTurn({ usd: 0.1 }), [codexSettled({ usd: 0.4 })[2]]][i], { fail: (i) => (i === 1 ? err : null) });

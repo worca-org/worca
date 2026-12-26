@@ -10,7 +10,7 @@ test('v59 adds run_tags and run_tag_events to a v56 DB (57-58 belong to Shaper)'
   db.exec('DROP TABLE run_tag_events; DROP TABLE run_tags; PRAGMA user_version = 56');
   migrate(db);
   assert.ok(SCHEMA_VERSION >= 59);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);   // a later bump touches no test file (db.mjs)
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
   assert.deepEqual(shape(db), FRESH);
 });
 

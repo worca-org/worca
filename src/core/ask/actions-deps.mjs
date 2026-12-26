@@ -1,14 +1,3 @@
-// src/core/ask/actions-deps.mjs
-// The Actions dependency bundle of the Ask Worca tools (docs/actions.md "Chat"): the ONE module
-// that reads a project's actions, a workspace's stacks, a run's checkout and the running services on
-// the tools' behalf (tools.mjs may not import anything). Read-only, plus the card's validator:
-//   • the MCP child (mcp-stdio.mjs): deps.actions.* behind get_project_actions, get_workspace_stacks,
-//     get_run_checkout, list_running_actions and propose_actions_change (validate only);
-//   • the parent: turn.mjs re-validates a proposal with validateActionsChange, and the cards route
-//     applies a confirmed card with applyActionsChange.
-// Nothing here starts, stops, checks out or discards: that stays a person's click (D4).
-// Running services come from the state file the server's registry writes (registry.mjs
-// readActionsState), so the classic child, which has no registry, sees the same instances.
 import { basename } from 'node:path';
 import { listProjects, worcaHome } from '../projects.mjs';
 import { readProjectActions, writeProjectActions, readActionsMeta } from '../config.mjs';
@@ -31,7 +20,6 @@ async function registeredProject(key) {
   return ((await listProjects()) || []).find((p) => p && p.key === key) || null;
 }
 
-/** The workspace stacks that start one of this project's actions. */
 async function stacksUsing(key) {
   const out = [];
   for (const ws of await listWorkspaces()) {
@@ -44,7 +32,6 @@ async function stacksUsing(key) {
   return out;
 }
 
-/** The authoritative validator, over the real config and registry (the turn's default; the child's too). */
 export const validateActionsChange = createActionsChangeValidator({
   listProjects,
   readProjectActions,
@@ -55,12 +42,10 @@ export const validateActionsChange = createActionsChangeValidator({
   redact: redactAskText,
 });
 
-/** The instances the server's registry last published, oldest first. */
 function stateInstances() {
   return readActionsState(actionsStateFile(worcaHome()));
 }
 
-/** get_project_actions: the stored setup, actions (commands included) and built-ins of one project. */
 async function projectActions(key) {
   const p = await registeredProject(key);
   if (!p) return null;
@@ -69,7 +54,6 @@ async function projectActions(key) {
     lastSetupMs: readActionsMeta(key).lastSetupMs || null, stacksUsingIt: await stacksUsing(key) };
 }
 
-/** get_workspace_stacks: the stacks and, per member, its alias and action ids (what a step may name). */
 async function workspaceStacks(id) {
   const ws = await readWorkspace(id);
   const members = ws ? await workspaceMembers(id) : null;
@@ -80,7 +64,6 @@ async function workspaceStacks(id) {
       actions: readProjectActions(m.projectKey).actions.map(({ id: aid, label, kind }) => ({ id: aid, label, kind })) })) };
 }
 
-/** Why Check out is refused for this row, or null when it is offered (checkout.mjs assertEligible's words). */
 export function checkoutBlocked(row) {
   if (!gitAvailable()) return GIT_MISSING.message;
   if (row.archived_at) return 'the run is archived';
@@ -89,7 +72,6 @@ export function checkoutBlocked(row) {
   return null;
 }
 
-/** get_run_checkout: one run's checkout per member, its actions, and the instances started for it. */
 function runCheckout(row) {
   const rec = checkoutRecordsFor(row);
   const { serverRunning, instances } = stateInstances();
@@ -113,7 +95,6 @@ function runCheckout(row) {
   };
 }
 
-/** list_running_actions: every service or task still going, with the run it belongs to. */
 function runningActions() {
   const { serverRunning, instances } = stateInstances();
   const titles = new Map();
@@ -128,11 +109,6 @@ function runningActions() {
   };
 }
 
-/**
- * Apply a CONFIRMED actions card (ui/server.mjs cards route, after the user's click). Each write
- * re-validates against what is stored now. Returns a result the card renders and the event turn
- * quotes; throws on failure.
- */
 export async function applyActionsChange(card, io = {}) {
   const c = card.change || {};
   // Why: Await nothing between this check and the write: a change saved meanwhile would be undone.

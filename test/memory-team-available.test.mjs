@@ -1,6 +1,3 @@
-// test/memory-team-available.test.mjs — team memory E10: after a project is added, whether its origin already has a
-// worca-memory branch (one ls-remote through runGit), stored beside the seeding offer; the offer it raises, Not now,
-// and the switch taking it. Never a switch-on of its own.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, existsSync, readFileSync } from 'node:fs';
@@ -26,7 +23,6 @@ afterEach(() => { teamGit.reset(); });
 
 const NOW = '2026-10-24T10:00:00.000Z';
 const add = async (name, path) => (await addProject({ name, path })).find((p) => p.name === name);
-/** A bare origin whose worca-memory branch a teammate already pushed. */
 function sharedOrigin(name) {
   const bare = makeOrigin(root, name);
   const tm = cloneAs(root, 'teammate', bare, name);
@@ -46,7 +42,6 @@ test('a real origin WITH the branch: detected, stored, and offered while the pro
   const st = await teamMemoryStatus(p.key);
   assert.equal(st.enabled, false);
   assert.equal(st.available.offer, true);
-  // Beside offers/, outside projects/<key>: the switch-off's discard and an unregister keep it.
   assert.ok(existsSync(_testing.paths(p.key).available));
   assert.ok(!_testing.paths(p.key).available.startsWith(_testing.paths(p.key).dir));
 });
@@ -88,12 +83,10 @@ test('a failing or slow remote: null, never a throw, and the last verdict stays'
   teamGit.setGit(async () => { throw new Error('spawn failed'); });
   assert.equal(await detectTeamMemory(p.path), null);
   assert.deepEqual(teamMemoryAvailability(p.key), { branchOnOrigin: true, checkedAt: NOW, state: 'pending', offer: true });
-  // Slow: the timeout reaches git (runGit kills it), here the fake answers like a SIGKILLed command.
   let seen = null;
   teamGit.setGit(async (_cwd, args, opts) => { seen = { args, timeoutMs: opts?.timeoutMs }; return { ok: false, code: -1, stdout: '', stderr: 'killed' }; });
   assert.equal(await detectTeamMemory(p.path), null);
   assert.deepEqual(seen, { args: ['ls-remote', '--heads', 'origin', TEAM_MEMORY_BRANCH], timeoutMs: 10_000 });
-  // An origin that is gone: the real git fails, quickly.
   git(p.path, 'remote', 'set-url', 'origin', join(root, 'gone.git'));
   teamGit.reset();
   assert.equal(await detectTeamMemory(p.path), null);

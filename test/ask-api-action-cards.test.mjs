@@ -1,5 +1,3 @@
-// test/ask-api-action-cards.test.mjs — worca Chat P2 Task 6: the receipt's Revert, the stop card and the pull-request
-// card through POST /api/ask/threads/:id/cards/:cardId, over the real settings file, store and runs Map.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -24,7 +22,7 @@ let n = 0;
 const nextCardId = () => `card_${String(++n).padStart(8, '0')}`;
 
 before(async () => {
-  osHome = tmpDir('worca-cc-actcards-os-');   // settings.json lives under the OS home
+  osHome = tmpDir('worca-cc-actcards-os-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = osHome; process.env.USERPROFILE = osHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -46,7 +44,6 @@ after(async () => {
   await rm(osHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
 
-/** A thread whose one assistant message holds `block` (a card the host minted, or a hand-built one). */
 function seed(block) {
   const thread = store.createThread();
   const id = nextCardId();
@@ -55,7 +52,6 @@ function seed(block) {
 }
 const cardPost = (s, body) => post(`/api/ask/threads/${s.threadId}/cards/${s.cardId}`, body);
 const host = () => mod._testing.askChatActions;
-/** A runs-Map entry (test/ask-track-run.test.mjs makeEntry) whose orchestrator records the stop. */
 function liveEntry(over) {
   const orch = Object.assign(new EventEmitter(), { stop(by) { this.stoppedBy = by; } });
   const e = { id: 'uuid-stop', orch, projectDir: project.path, title: 'Fix login', status: 'running', startedAt: new Date().toISOString(), events: [], pendingQuestion: null, kind: 'run', ...over };
@@ -389,7 +385,6 @@ test('a changes card with a featureId can only be dismissed; a plain run\'s chan
   const d = await cardPost(s, { state: 'dismissed' });
   assert.equal(d.status, 200, await d.clone().text());
   assert.equal((await d.json()).block.state, 'dismissed');
-  // A landing in a feature's plan is a feature card too, whatever its featureId says (the closed line reads it the same way).
   const nextPlan = seed({ state: 'proposed', card: { type: 'changes', text: 'x', landing: { kind: 'next-plan', title: "Changes to Charts · into Run 3's plan", target: {} }, featureId: null, pipelineId: 'aaaa0001' } });
   assert.equal((await cardPost(nextPlan, { verb: 'start' })).status, 400);
   assert.equal((await (await cardPost(nextPlan, { state: 'dismissed' })).json()).block.state, 'dismissed');
@@ -411,7 +406,6 @@ test('one turn\'s set_away_now and change_setting both land: the Away switch sha
       assert.equal(b.ok, true, JSON.stringify(b));
       assert.equal((await get('/api/settings')).theme, 'dark', `theme kept (round ${i})`);
       assert.equal(nightModeToggle(), 'on', `Away switch kept (round ${i})`);
-      // An away-now Revert racing a chat change keeps both too.
       const s = seed({ state: 'applied', card: b.receipt });
       const [rv, c] = await Promise.all([cardPost(s, { state: 'reverted' }), h.apply({ kind: 'setting', id: 'theme', scope: 'user', value: 'light' }, { actor: 'local' })]);
       assert.equal(rv.status, 200, await rv.clone().text());
@@ -443,10 +437,9 @@ test('stop apply / decline and pull-request "Not now" start no event turn (lead 
 test('a real turn is wired through askChatTurnDeps(the TURN\'s reader): a shared sign-in\'s chat actions and Away switch are that person\'s, a thread owner\'s when no one is signed in on the request (refine cycle 3 mutation killer)', async () => {
   const { holdMockTurn } = await import('./helpers/ask-hold.mjs');
   const prev = process.env.WORCA_IDENTITY_HEADER;
-  process.env.WORCA_IDENTITY_HEADER = 'x-test-user';         // a per-person sign-in (identity.mjs 'header')
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const h = host(); const { apply, awaySwitch } = h;
-  /** Start a held mock turn on `thread` with `headers`, call its two chat deps, return what the host saw. */
   async function depsSeen(thread, headers) {
     const seen = [];
     h.apply = async (req, o) => { seen.push(['apply', req.kind, o]); return { ok: false, notice: 'x' }; };
@@ -467,7 +460,7 @@ test('a real turn is wired through askChatTurnDeps(the TURN\'s reader): a shared
     } finally {
       await fetch(`${base}/api/ask/threads/${thread.id}/stop`, { method: 'POST', headers: { ...JSONH, ...headers }, body: '{}' });
       hold.dispose();
-      for (let i = 0; i < 500 && mod._testing.askJobs.get(thread.id)?.status === 'running'; i++) await new Promise((res) => setTimeout(res, 10));   // settled (its grace entry stays)
+      for (let i = 0; i < 500 && mod._testing.askJobs.get(thread.id)?.status === 'running'; i++) await new Promise((res) => setTimeout(res, 10));
     }
   }
   try {
@@ -489,7 +482,7 @@ test('per-person Away on a shared sign-in: in an ownerless (legacy) thread every
   const prev = { pp: process.env.WORCA_AWAY_PER_PERSON, hdr: process.env.WORCA_IDENTITY_HEADER };
   process.env.WORCA_AWAY_PER_PERSON = '1';
   process.env.WORCA_IDENTITY_HEADER = 'X-Worca-User';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const { nightModeToggleFor } = await import('../src/core/settings.mjs');
   const h = host();
   const as = (who, s) => fetch(`${base}/api/ask/threads/${s.threadId}/cards/${s.cardId}`, { method: 'POST', headers: { ...JSONH, 'X-Worca-User': who }, body: JSON.stringify({ state: 'reverted' }) });
@@ -514,7 +507,7 @@ test('per-person Away on a shared sign-in: in an ownerless (legacy) thread every
 
 test('receipt Revert brings back the Settings page\'s "No cap" tick (a stored null), never an unset cap a team default fills', async () => {
   const { readSettings } = await import('../src/core/settings.mjs');
-  assert.equal((await post('/api/settings', { askMaxBudgetUsd: null })).status, 200);   // Settings › Chat: No cap ticked
+  assert.equal((await post('/api/settings', { askMaxBudgetUsd: null })).status, 200);
   assert.equal(readSettings().askMaxBudgetUsd, null);
   const minted = await host().apply({ kind: 'setting', id: 'askMaxBudgetUsd', scope: 'user', value: 5 }, { actor: 'local' });
   assert.equal(minted.ok, true, JSON.stringify(minted));
@@ -584,12 +577,10 @@ test('a started Changes card links its run to the chat, for both landing kinds (
       assert.equal(block.state, 'applied');
       const link = store.listRunLinks(s.threadId).find((l) => l.runId === block.card.result.runId);
       assert.ok(link, `${landing.kind}: the new run is in the thread's links`);
-      // The link names the run line posted below the card (#1838), and the line names the Changes card that started it.
       const line = store.findCard(s.threadId, link.cardId)?.block;
       assert.equal(line?.card?.type, 'progress', `${landing.kind}: the link's card is the run line`);
       assert.deepEqual(line.card.changes, { cardId: s.cardId, kind: landing.kind });
       assert.equal(link.origin, 'card');
-      // Followed like a proposal card's run: the follower fills the pipeline id, which the Changes check needs.
       assert.ok(mod._testing.ctx.askFollowers.get(s.threadId)?.size, `${landing.kind}: a follower is attached`);
       let pid = null;
       for (let i = 0; i < 100 && !pid; i++) {
@@ -599,7 +590,6 @@ test('a started Changes card links its run to the chat, for both landing kinds (
       assert.ok(pid, `${landing.kind}: the link gets the run's pipeline id`);
       const check = runChangesCheck({ pipelineId: pid, request: 'x' }, store.listRunLinks(s.threadId), { findPipelineRowById: () => null });
       assert.doesNotMatch(check.error || '', /does not follow/, `${landing.kind}: the chat follows the new run`);
-      // A request card is not a run card: the run failing never flips it to a live, refused Start card.
       mod._testing.ctx.liveRunEntry(link.runId).orch.emit('error', { message: 'boom' });
       const failedWake = () => woke.some((w) => w.threadId === s.threadId && / failed$/.test(w.notice || ''));
       for (let i = 0; i < 200 && !failedWake(); i++) await new Promise((res) => setTimeout(res, 25));
@@ -608,8 +598,6 @@ test('a started Changes card links its run to the chat, for both landing kinds (
       assert.equal(store.findCard(s.threadId, link.cardId).block.state, 'failed', `${landing.kind}: the run line fails with its run`);
     }
   } finally {
-    // The runs are real mock runs: stopped and settled here, while WORCA_MOCK is still set, so none is left doing git work
-    // or holding the process when after() removes it. Their followers go first, so a stop wakes nothing.
     for (const set of mod._testing.ctx.askFollowers.values()) for (const f of [...set]) if (startedRuns.includes(f.runId)) f.detach();
     await stopAndSettle(mod._testing.ctx.runs, (e) => startedRuns.includes(e.id));
     wake._testing.start = prevStart;

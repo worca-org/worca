@@ -1,7 +1,3 @@
-// test/design-kind-prompts.test.mjs — Design P7 Task 7: the lead and builder prompts per kind (src/core/design/kind-prompts.mjs,
-// src/core/design/prompts.mjs). Web keeps P2's bands and slots; decks and video swap them for a slide or scene block,
-// and a builder's user prompt names its slide or its scene's window. Every kind's builder shares the text up to its
-// last block: a web page ends with its Craft block, a deck or a video with its slide or scene block. SPEC C-2, C-3, M5, M9.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -9,9 +5,7 @@ import {
 } from '../src/core/design/prompts.mjs';
 import { boardShellRule, builderKindBlock, builderKindLines, docPlanShape, docShellRule, leadKindBlock, leadKindLines } from '../src/core/design/kind-prompts.mjs';
 
-/** A 3-scene video plan. */
 const PLAN = { kind: 'video', sections: [{ id: 'open', job: 'Open', parts: ['html', 'css', 'js'], duration: 6 }, { id: 'plan', job: 'Plan', parts: ['html', 'css', 'js'], duration: 5 }, { id: 'end', job: 'End', parts: ['html', 'css', 'js'], duration: 4 }] };
-/** SPEC §7's Sound block, word for word: the last block of a video lead's system prompt when its film has sound. */
 const SOUND_BLOCK = [
   'Sound (this video has a voice; worca makes it and plays it beside the scenes):',
   '- A scene may carry `"say"` in plan.json: the words the voice speaks during that scene, in the brief\'s language, as plain sentences. No stage directions, no markup, no emoji, at most 1500 characters.',
@@ -23,7 +17,6 @@ const SOUND_BLOCK = [
   '- Scenes never play sound themselves: no `<audio>`, no `<video>`.',
 ].join('\n');
 
-/** What every kind's builder reads before its own last block: the web prompt up to its `A web page:` block. */
 function sharedBuilderText() {
   const web = builderSystemPrompt();
   const at = web.lastIndexOf('\n\nA web page:\n');
@@ -31,7 +24,7 @@ function sharedBuilderText() {
   return web.slice(0, at);
 }
 
-test('web is the default kind, and adds no kind lines', () => {   // P2's web text stays pinned by test/design-spawn-options.test.mjs:107, :186-190, :244-250
+test('web is the default kind, and adds no kind lines', () => {
   assert.equal(leadSystemPrompt({ kind: 'web' }), leadSystemPrompt());
   assert.equal(builderSystemPrompt({ kind: 'web' }), builderSystemPrompt());
   assert.deepEqual(leadKindLines('web'), []);
@@ -44,7 +37,6 @@ test('a deck lead is told slides, not bands', () => {
     const s = leadSystemPrompt({ kind });
     assert.match(s, /one section is one slide/i); assert.match(s, /plan\.json last/i); assert.match(s, /<!--worca:sections-->/);
     for (const no of [/hero-copy/, /data-worca-slot/, /smallest piece/i, /\bband\b/i]) assert.doesNotMatch(s, no);
-    // The plan shape validatePlan needs (v, title, brief, parts), and P2's job, ids, parts and notes bullets.
     assert.ok(s.includes('{"v":1,"kind":"pitch","title":"…","canvas":{"w":1920,"h":1080},"notes":"…","sections":[{"id":"title","job":"Title","brief":"…","parts":["html","css"]}]}'));
     for (const bullet of ['- `job` is one line of at most 24 characters', '- Section ids match /^[a-z][a-z0-9-]{0,31}$/', '- `parts` names the files', '- `notes` is the shared contract']) {
       assert.ok(s.includes(bullet), bullet);
@@ -102,9 +94,6 @@ test('the kit\'s other files are named as not to be read', () => {
 });
 
 test('beyond the plan (p8t1 live proof): slides stay inside the canvas, and a film\'s CSS has no will-change', () => {
-  // A real 8-slide pitch bled decorative arcs past the canvas on 3 slides (scrollWidth 2440 of 1920), so the bridge
-  // reported them `overflow:true`. A real film's lead gave every word `will-change` in global.css, and a time sought
-  // out of order then painted 21,773 pixels differently.
   for (const kind of ['presentation', 'pitch']) {
     const deck = builderSystemPrompt({ kind });
     assert.match(deck, /Nothing reaches past the slide's edges/, kind);
@@ -132,7 +121,6 @@ test('review M11: each board kind\'s copy word for word, and the lead and builde
     assert.deepEqual([boardShellRule(kind), leadKindBlock(kind), builderKindBlock(kind), leadKindLines(kind)], [shell, lead, builder, kindLines], kind);
     if (kind === 'web') continue;
     const s = leadSystemPrompt({ kind });
-    // The board's shell rule in the web rule's place, never both: the mutant leadSystem(WEB_SHELL_RULE, …) reads the same otherwise.
     assert.deepEqual(s.split('\n').filter((l) => l.startsWith('Shell rules:')), [shell], `${kind}: one shell rule, the board's`);
     assert.ok(s.includes(`\n6. plan.json last, in the plan shape below.\n\n${shell}\n\n${lead}\n\nThe plan shape (`), kind);
     assert.equal(builderSystemPrompt({ kind }), `${sharedBuilderText()}\n\n${builder}`, kind);
@@ -171,7 +159,6 @@ test('a document: its lead block, builder block, kind lines and shell rule; part
   assert.deepEqual(builderKindLines({ kind: 'document', plan: PLAN, section: { id: 'ghost' } }), []);
   const p = builderPrompt({ section: { id: 'b', job: 'B', parts: ['html', 'css'], brief: 'Brief' }, notes: 'N', sectionDir: '/s', tokensCss: '/t', globalCss: '/g', crewJson: '/c', questionFile: '/q', kind: 'document', plan: PLAN });
   assert.ok(p.includes('Plan notes: N\nPart 2 of 3.\nPrinted page: Letter.\n\nBrief:\nBrief'));
-  // One cacheable builder prefix per kind: the plan never reaches the system prompt.
   assert.equal(builderSystemPrompt({ kind: 'document' }), builderSystemPrompt({ kind: 'document', plan: PLAN }));
   assert.ok(builderSystemPrompt({ kind: 'document' }).endsWith(builder));
 });
@@ -194,9 +181,9 @@ test('without sound every prompt is what it was', () => {
 test('with sound the lead is told how to write the words', () => {
   const base = leadSystemPrompt({ kind: 'video' });
   const sys = leadSystemPrompt({ kind: 'video', sound: true });
-  assert.equal(sys.replace('"brief":"…","say":"…"', '"brief":"…"'), `${base}\n\n${SOUND_BLOCK}`);   // only the shape and the last block differ
+  assert.equal(sys.replace('"brief":"…","say":"…"', '"brief":"…"'), `${base}\n\n${SOUND_BLOCK}`);
   const pics = leadSystemPrompt({ kind: 'video', pictures: true }).slice(base.length);
-  assert.equal(leadSystemPrompt({ kind: 'video', sound: true, pictures: true }), `${sys.slice(0, -(SOUND_BLOCK.length + 2))}${pics}\n\n${SOUND_BLOCK}`);   // Sound is last (SPEC §7)
+  assert.equal(leadSystemPrompt({ kind: 'video', sound: true, pictures: true }), `${sys.slice(0, -(SOUND_BLOCK.length + 2))}${pics}\n\n${SOUND_BLOCK}`);
   assert.deepEqual(leadKindLines('video', { sound: { music: true } }), ['This design is a video made of HTML and JavaScript. worca adds a voice and music. Aim at the length the brief names.']);
   assert.deepEqual(leadKindLines('video', { sound: { music: false } }), ['This design is a video made of HTML and JavaScript. worca adds a voice. Aim at the length the brief names.']);
   const p = leadPlanPrompt({ brief: 'b', kind: 'video', questionFile: 'q', planFile: 'p', sound: { music: true }, soundLine: 'Sound: voice "Ana"; music: calm' });

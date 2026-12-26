@@ -1,8 +1,3 @@
-// src/core/usage-limits.mjs — the providers' own plan-limit readings (the profile's usage rings).
-// Claude's `limit` events (runs and chats), Codex's session file and Gemini's quota call convert their figures with
-// `toUsagePct`/`toResetMs` and record them here. The latest reading per engine is kept in usage-limits.json under
-// WORCA_HOME (atomic write, only on a change) and served at GET /api/usage-limits. Only engine, kind, pct and times
-// are kept: never a token, account, path or plan name.
 import fs from 'node:fs';
 import path from 'node:path';
 import { worcaHome } from './projects.mjs';
@@ -10,32 +5,24 @@ import { writeJsonAtomic } from './json-atomic.mjs';
 
 export const KINDS = Object.freeze(['session', 'week', 'day']);
 export const ENGINES = Object.freeze(['claude', 'codex', 'gemini']);
-/** The window a usage-limit pause fills: each harness's primary 5-hour session window (pauseKindOf). */
 const PAUSE_KIND = Object.freeze({ claude: 'session', codex: 'session', gemini: 'session' });
-/** The window `engine`'s pause fills: its PAUSE_KIND one. Antigravity plans differ (the Starter plan has only a
- *  weekly limit), so a gemini reading without a session window pauses the first window it does report, never a
- *  Session ring agy does not have. */
 function pauseKindOf(engine, windows) {
   const kind = PAUSE_KIND[engine];
   if (engine !== 'gemini' || !windows || Object.hasOwn(windows, kind)) return kind;
   return KINDS.find((k) => Object.hasOwn(windows, k)) || kind;
 }
-/** Claude's window names the rings draw; any other (`seven_day_opus`, `overage`, …) is ignored. */
 const CLAUDE_KIND = Object.freeze({ five_hour: 'session', seven_day: 'week' });
 const SCALE = Object.freeze({ fraction: 100, percent: 1, 'fraction-left': 100 });
 
 const listeners = new Set();
-let cache = null; // { file, sig, harnesses: { [engine]: { observedAt, windows: { [kind]: { pct, resetsAt } } } } }
+let cache = null;
 
 const fileOf = () => path.join(worcaHome(), 'usage-limits.json');
 const isPct = (v) => Number.isInteger(v) && v >= 0 && v <= 100;
 const isTime = (v) => typeof v === 'number' && Number.isFinite(v);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-/** The file's mtime and size, or null when absent: another Worca process (a CLI run) may write it too. */
 const sigOf = (file) => { try { const st = fs.statSync(file); return `${st.mtimeMs}:${st.size}`; } catch { return null; } };
 
-/** A provider figure as an integer percent 0–100, half-up after cleaning float noise (0.485 → 49); null when not a
- *  finite number or the unit is unknown. `fraction-left` is a share LEFT (Gemini): used = 1 − it. */
 export function toUsagePct(value, unit) {
   if (typeof value !== 'number' || !Number.isFinite(value) || !(unit in SCALE)) return null;
   const x = unit === 'fraction-left' ? 1 - value : value;
@@ -43,14 +30,12 @@ export function toUsagePct(value, unit) {
   return Math.min(100, Math.max(0, pct)) || 0;
 }
 
-/** A reset time in ms: a number below 1e11 is seconds, from 1e11 ms; a string is an ISO date; else null. */
 export function toResetMs(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? (value < 1e11 ? value * 1000 : value) : null;
   if (typeof value === 'string') { const ms = Date.parse(value); return Number.isFinite(ms) ? ms : null; }
   return null;
 }
 
-/** A stored reading, or null when nothing in it is valid. */
 function validReading(r) {
   if (!isObj(r) || !isObj(r.windows)) return null;
   const windows = {};
@@ -62,7 +47,6 @@ function validReading(r) {
   return { observedAt: isTime(r.observedAt) ? r.observedAt : null, windows };
 }
 
-/** Reads usage-limits.json; a missing, unparsable or wrong-shaped file reads as no readings. Never throws. */
 export function loadUsageLimits() {
   let file = null;
   let sig = null;
@@ -73,12 +57,11 @@ export function loadUsageLimits() {
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));
     const h = isObj(j) && isObj(j.harnesses) ? j.harnesses : {};
     for (const engine of ENGINES) { const v = validReading(h[engine]); if (v) harnesses[engine] = v; }
-  } catch { /* none yet, or unreadable: empty */ }
+  } catch {}
   cache = { file, sig, harnesses };
   return harnesses;
 }
 
-/** The cached readings, read again when the file changed on disk since (so a write merges another process's). */
 const current = () => (cache && cache.file === fileOf() && cache.sig === sigOf(cache.file) ? cache.harnesses : loadUsageLimits());
 
 const LOCK_STALE_MS = 2000;
@@ -87,25 +70,17 @@ const LOCK_WAIT_MS = 10;
 
 const sameFile = (a, b) => a.ino === b.ino && a.dev === b.dev && a.mtimeMs === b.mtimeMs;
 
-/** Breaks `lock` only while it is still `seen` (the stale stat that judged it): renames it to a unique name, so of
- *  two breakers only one rename lands, then checks the renamed file is `seen`. When it is not (a fresh holder's lock
- *  took its place in between), it is linked back without replacing a newer lock. True when the stale lock was ours
- *  to break. */
 export function breakStaleLock(lock, seen) {
   const aside = `${lock}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
   try { fs.renameSync(lock, aside); } catch { return false; }
   let stale = false;
-  try { stale = sameFile(fs.statSync(aside), seen); } catch { /* gone */ }
+  try { stale = sameFile(fs.statSync(aside), seen); } catch {}
   // Why: link, not rename: a rename would replace a lock that another process has just taken.
-  if (!stale) { try { fs.linkSync(aside, lock); } catch { /* a newer lock is already there */ } }
-  try { fs.unlinkSync(aside); } catch { /* already gone */ }
+  if (!stale) { try { fs.linkSync(aside, lock); } catch {} }
+  try { fs.unlinkSync(aside); } catch {}
   return stale;
 }
 
-/** Runs `fn` holding `<file>.lock` (O_EXCL), so a second Worca process cannot commit between our re-read and our
- *  write. A lock older than LOCK_STALE_MS is a crashed holder's and is broken (`breakStaleLock`). Returns false,
- *  without running `fn`, when the lock stays held after a few short waits. On release it unlinks the lock only while
- *  it is still the file this call created. */
 export function withStoreLock(file, fn) {
   const lock = `${file}.lock`;
   let fd = null;
@@ -117,7 +92,7 @@ export function withStoreLock(file, fn) {
     try {
       const seen = fs.statSync(lock);
       if (Date.now() - seen.mtimeMs > LOCK_STALE_MS) { breakStaleLock(lock, seen); continue; }
-    } catch { continue; /* the holder just let go */ }
+    } catch { continue; }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_WAIT_MS);
   }
   if (fd === null) return false;
@@ -126,15 +101,11 @@ export function withStoreLock(file, fn) {
       const mine = fs.fstatSync(fd);
       const now = fs.statSync(lock);
       if (mine.ino === now.ino && mine.dev === now.dev) fs.unlinkSync(lock);
-    } catch { /* already gone */ }
+    } catch {}
     fs.closeSync(fd);
   }
 }
 
-/** Merges one reading into `harnesses[engine]` in place; true when a pct or reset changed. `observedAt` always
- *  moves forward; an engine with no reading and no valid window is left absent. A reading observed before the kept
- *  one changes nothing (two Codex threads, or two processes, report out of order); a reset still brings a window
- *  down, as the reading after it is newer. A kept time later than `now` (a clock set back) holds nothing back. */
 function mergeReading(harnesses, engine, observedAt, windows, now) {
   const prev = harnesses[engine];
   if (isTime(observedAt) && isTime(prev?.observedAt) && observedAt < prev.observedAt && prev.observedAt <= now) return false;
@@ -153,28 +124,23 @@ function mergeReading(harnesses, engine, observedAt, windows, now) {
   return changed;
 }
 
-/** Keeps one converted reading for `engine`: `windows` [{ kind, pct, resetsAt }], a reading replacing only the kinds
- *  it names. `observedAt` always moves forward in memory; only a pct or reset change writes the file, tells the
- *  listeners and returns true. The write re-reads and merges the file under the store lock; when the lock is held
- *  the write is skipped and the memory copy serves. */
 export function recordUsageReading(engine, { observedAt, windows } = {}, { now = Date.now() } = {}) {
   if (!ENGINES.includes(engine) || !Array.isArray(windows)) return false;
   if (!mergeReading(current(), engine, observedAt, windows, now)) return false;
   try {
     if (cache.file) withStoreLock(cache.file, () => {
-      const disk = loadUsageLimits(); // the fresh cache: the merge below lands in memory even if the write fails
+      const disk = loadUsageLimits();
       mergeReading(disk, engine, observedAt, windows, now);
       writeJsonAtomic(cache.file, { version: 1, harnesses: disk });
-      cache.sig = null; // read the file back on the next read, never a post-write stat another process may race
+      cache.sig = null;
     });
   // Why: A full or read-only disk must not throw into the run that brought the reading.
-  } catch { /* a display reading: the memory copy still serves */ }
+  } catch {}
   const view = usageLimits({ now });
-  for (const fn of listeners) { try { fn(view); } catch { /* a listener's own problem */ } }
+  for (const fn of listeners) { try { fn(view); } catch {} }
   return true;
 }
 
-/** Keeps one Claude `limit` event (from the normaliser): five_hour → session, seven_day → week. */
 export function recordClaudeLimit(limitEvent, opts) {
   if (limitEvent?.type !== 'limit' || !Array.isArray(limitEvent.windows)) return false;
   const windows = [];
@@ -185,8 +151,6 @@ export function recordClaudeLimit(limitEvent, opts) {
   return recordUsageReading('claude', { observedAt: opts?.now, windows }, opts);
 }
 
-/** `{ harnesses: [{ engine, observedAt, windows: [{ kind, pct, resetsAt }] }] }` from a reading map, engines and
- *  kinds in their fixed order, dropping passed resets and engines with none left. */
 function answerOf(map, now) {
   const harnesses = [];
   for (const engine of ENGINES) {
@@ -199,14 +163,10 @@ function answerOf(map, now) {
   return { harnesses };
 }
 
-/** The stored readings still live at `now`. */
 export function usageLimits({ now = Date.now() } = {}) {
   return answerOf(current(), now);
 }
 
-/** The API answer: the stored readings plus, for each usage-limit pause (`[{ engine, resetsAt, pausedAt }]`, ms) with
- *  a future reset, that engine's pause window at 100% until the pause's reset. A stored window already at 100 keeps
- *  its own reset; an engine with no reading takes the pause time as "as of". Never written to the store. */
 export function usageLimitsAnswer({ now = Date.now(), pauses = [] } = {}) {
   const stored = current();
   const map = {};
@@ -226,12 +186,6 @@ export function usageLimitsAnswer({ now = Date.now(), pauses = [] } = {}) {
   return answerOf(map, now);
 }
 
-/**
- * A server's poller for one engine's reading: every `intervalMs` while a Worca page is open, one call in flight; a
- * page opening calls at once only when the last call is `intervalMs` old. `run()` resolves `{ ok: true, reading }`
- * (recorded under `engine`), `{ ok: false, why }` (nothing recorded; one log line per change of `why`, none for
- * `no-sign-in`) or null (nothing to do). Gemini's quota call and Codex's rollout read use it.
- */
 export function createUsagePoller({ engine, label, run, record = recordUsageReading, log = () => {}, intervalMs = 60000,
   now = Date.now, timers = globalThis, quiet = ['no-sign-in'] } = {}) {
   let present = false;
@@ -252,7 +206,7 @@ export function createUsagePoller({ engine, label, run, record = recordUsageRead
         if (!silent.has(r.why)) log(`[usage] ${label}: no reading (${r.why})`);
       }
     // Why: Nobody awaits a tick: an error that leaves it is an unhandled rejection and ends the server.
-    } catch { /* a display figure: never into the server */ }
+    } catch {}
     finally { inFlight = false; }
   }
   return {
@@ -272,7 +226,6 @@ export function createUsagePoller({ engine, label, run, record = recordUsageRead
   };
 }
 
-/** Registers a listener for a changed reading (called with `usageLimits()`); returns its unsubscribe. */
 export function onUsageLimitsChanged(fn) {
   listeners.add(fn);
   return () => { listeners.delete(fn); };

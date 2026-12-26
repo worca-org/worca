@@ -1,4 +1,3 @@
-// test/folder-copy.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, chmodSync, symlinkSync, readlinkSync, rmSync, utimesSync, renameSync, realpathSync } from 'node:fs';
@@ -15,7 +14,6 @@ const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const tmp = (p) => { const d = tmpDir(`worca-fcopy-${p}-`); dirs.push(d); return d; };
 const posix = process.platform !== 'win32';
-/** `promise`, or `blocked` once `ms` pass; the timer is cleared either way, so it never holds the process after the test. */
 const within = (promise, ms, blocked) => {
   let timer;
   return Promise.race([promise, new Promise((res) => { timer = setTimeout(() => res(blocked), ms); })]).finally(() => clearTimeout(timer));
@@ -87,7 +85,7 @@ async function pair(files) {
 
 test('scanChanges: added / modified / deleted, sorted; touched-but-equal, excluded and .git paths are not changes', async () => {
   const { dest, manifest } = await pair({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'c.txt': 'c\n' });
-  writeFileSync(join(dest, 'a.txt'), 'A\n'); utimesSync(join(dest, 'a.txt'), 1, 1);   // same size as the copy: move its mtime off the fast path
+  writeFileSync(join(dest, 'a.txt'), 'A\n'); utimesSync(join(dest, 'a.txt'), 1, 1);
   rmSync(join(dest, 'b.txt')); writeFileSync(join(dest, 'new.txt'), 'new\n');
   utimesSync(join(dest, 'c.txt'), new Date(), new Date());
   mkdirSync(join(dest, '.claude', 'rules', 'worca'), { recursive: true }); writeFileSync(join(dest, '.claude', 'rules', 'worca', 'm.md'), 'm\n');
@@ -106,7 +104,7 @@ test('POSIX: an exec-bit flip alone is a modification', { skip: !posix }, async 
 
 test('buildChangesPatch: git-style sections the diff view reads, binary files named, numstat counted; the changes file round-trips', async () => {
   const { src, dest, manifest } = await pair({ 'one.txt': 'one\ntwo\n', 'gone.txt': 'gone\n' });
-  writeFileSync(join(dest, 'one.txt'), 'one\nTWO\n'); utimesSync(join(dest, 'one.txt'), 1, 1);   // same size: off the fast path
+  writeFileSync(join(dest, 'one.txt'), 'one\nTWO\n'); utimesSync(join(dest, 'one.txt'), 1, 1);
   rmSync(join(dest, 'gone.txt'));
   writeFileSync(join(dest, 'new.txt'), 'x\n'); writeFileSync(join(dest, 'bin.dat'), Buffer.from([0, 1, 2]));
   const { files, counts } = await scanChanges(dest, manifest);
@@ -128,9 +126,9 @@ test('buildChangesPatch: git-style sections the diff view reads, binary files na
 
 test('buildChangesPatch: past PATCH_MAX_EDIT_LENGTH edits a file is one whole-file hunk (jsdiff stays bounded)', async () => {
   const text = (f) => Array.from({ length: 4500 }, (_, i) => f(i)).join('\n') + '\n';
-  const before = text((i) => `row ${i}`); const after = text((i) => (i % 2 ? `ROW ${i}` : `row ${i}`));   // 4,500 edits
+  const before = text((i) => `row ${i}`); const after = text((i) => (i % 2 ? `ROW ${i}` : `row ${i}`));
   const { src, dest, manifest } = await pair({ 'big.csv': before });
-  writeFileSync(join(dest, 'big.csv'), after); utimesSync(join(dest, 'big.csv'), 1, 1);   // same size as the copy: off the fast path
+  writeFileSync(join(dest, 'big.csv'), after); utimesSync(join(dest, 'big.csv'), 1, 1);
   const { files } = await scanChanges(dest, manifest);
   const { patch, numstat } = await buildChangesPatch({ realRoot: src, copyDir: dest, manifest, files });
   assert.deepEqual(numstat.get('big.csv'), { added: 4500, removed: 4500, binary: false });
@@ -141,9 +139,9 @@ test('buildChangesPatch: past PATCH_MAX_EDIT_LENGTH edits a file is one whole-fi
 test('buildChangesPatch: a file jsdiff cannot finish within PATCH_DIFF_TIMEOUT_MS is one whole-file hunk too (repeating lines, under the edit cap)', async () => {
   const before = Array.from({ length: 400_000 }, (_, i) => (i % 2 ? 'a' : 'b'));
   const after = before.slice();
-  for (let i = 0; i < 1999; i++) { const j = (i * 200_003) % after.length; after[j] = after[j] === 'a' ? 'b' : 'a'; }   // ~4,000 edits: jsdiff alone takes ~3 s
+  for (let i = 0; i < 1999; i++) { const j = (i * 200_003) % after.length; after[j] = after[j] === 'a' ? 'b' : 'a'; }
   const { src, dest, manifest } = await pair({ 'rep.txt': before.join('\n') + '\n' });
-  writeFileSync(join(dest, 'rep.txt'), after.join('\n') + '\n'); utimesSync(join(dest, 'rep.txt'), 1, 1);   // same size: off the fast path
+  writeFileSync(join(dest, 'rep.txt'), after.join('\n') + '\n'); utimesSync(join(dest, 'rep.txt'), 1, 1);
   const { files } = await scanChanges(dest, manifest);
   const { numstat } = await buildChangesPatch({ realRoot: src, copyDir: dest, manifest, files });
   assert.deepEqual(numstat.get('rep.txt'), { added: 400_000, removed: 400_000, binary: false });
@@ -152,11 +150,10 @@ test('buildChangesPatch: a file jsdiff cannot finish within PATCH_DIFF_TIMEOUT_M
 test('scanChanges measures the worca home from the real folder: an agent file at its path in the copy is not a change', async () => {
   const src = tmp('src'); const dest = join(tmp('dst'), 'copy');
   writeFileSync(join(src, 'a.txt'), 'a\n'); mkdirSync(join(src, 'wh', '.worca-cc'), { recursive: true });
-  const prev = process.env.WORCA_HOME; process.env.WORCA_HOME = join(src, 'wh');   // worcaHome() = <WORCA_HOME>/.worca-cc, inside the folder
+  const prev = process.env.WORCA_HOME; process.env.WORCA_HOME = join(src, 'wh');
   try {
     const { manifest } = await copyFolder(src, dest);
     mkdirSync(join(dest, 'wh', '.worca-cc'), { recursive: true }); writeFileSync(join(dest, 'wh', '.worca-cc', 'x.txt'), 'x\n');
-    // the real folder comes from the caller (the run's record), never from the agent-writable manifest's `root`
     assert.deepEqual((await scanChanges(dest, { ...manifest, root: tmp('forged') }, { realRoot: src })).files, []);
   } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
 });
@@ -174,13 +171,12 @@ test('POSIX: the files of a folder the agent made unreadable in the copy are lis
   mkdirSync(join(src, 'keep')); writeFileSync(join(src, 'keep', 'k1.txt'), 'k1\n'); writeFileSync(join(src, 'keep', 'k2.txt'), 'k2\n');
   writeFileSync(join(src, 'top.txt'), 't\n');
   const { manifest } = await copyFolder(src, dest);
-  chmodSync(join(dest, 'keep'), 0o000);                              // the walk cannot read it: the copy's version is unknown
+  chmodSync(join(dest, 'keep'), 0o000);
   try {
     assert.deepEqual((await scanChanges(dest, manifest)).files.map((f) => `${f.change} ${f.path}`), ['modified keep/k1.txt', 'modified keep/k2.txt']);
   } finally { chmodSync(join(dest, 'keep'), 0o755); }
 });
 
-// v7: a FIFO the user put at a deleted path, a file the user cannot read, a folder the agent renamed in case and made unreadable.
 test('POSIX: a FIFO the user put in the folder at a path the run deleted never blocks the scan or the patch', { skip: process.platform === 'win32' }, async () => {
   const { execFileSync } = await import('node:child_process');
   const { openSync, closeSync, constants: fsc } = await import('node:fs');
@@ -190,7 +186,7 @@ test('POSIX: a FIFO the user put in the folder at a path the run deleted never b
     const scanAndPatch = scanChanges(dest, manifest).then(async (sc) => { await buildChangesPatch({ realRoot: src, copyDir: dest, manifest, files: sc.files }); return sc; });
     const r = await within(scanAndPatch, 3000, { files: 'blocked' });
     assert.deepEqual(r.files, [{ path: 'gone.txt', change: 'deleted', size: 2 }]);
-  } finally { try { closeSync(openSync(join(src, 'gone.txt'), fsc.O_WRONLY | fsc.O_NONBLOCK)); } catch { /* no opener was blocked */ } }
+  } finally { try { closeSync(openSync(join(src, 'gone.txt'), fsc.O_WRONLY | fsc.O_NONBLOCK)); } catch {} }
 });
 
 test('POSIX: a file the user cannot read is left out of the copy with the unreadable warning, never a failed copy', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
@@ -215,7 +211,6 @@ test('case-insensitive volumes: a folder the agent renamed in case and made unre
   } finally { chmodSync(join(dest, 'Docs'), 0o755); }
 });
 
-// v8: an entry removed from the folder between the walk and its copy (an editor's swap file, an Office lock file).
 test('POSIX: a file, a link or a folder removed from the folder while the copy runs is left out, never a failed copy', { skip: !posix }, async () => {
   const { createRequire, syncBuiltinESMExports } = await import('node:module');
   const fspCjs = createRequire(import.meta.url)('node:fs/promises');
@@ -223,7 +218,6 @@ test('POSIX: a file, a link or a folder removed from the folder while the copy r
   writeFileSync(join(src, 'a.txt'), 'a\n'); writeFileSync(join(src, '.a.txt.swp'), 'swap'); symlinkSync('a.txt', join(src, 'gone-link'));
   mkdirSync(join(src, '.~tmp')); writeFileSync(join(src, '.~tmp', 'x'), 'x');
   const { open: origOpen, readlink: origLink, readdir: origDir } = fspCjs;
-  // Linux opens a folder before listing it, through its parent's handle (`/proc/self/fd/<fd>/.~tmp`): remove it there too
   const dropTmp = (p) => { if (String(p).endsWith(`${sep}.~tmp`)) rmSync(join(src, '.~tmp'), { recursive: true, force: true }); };
   fspCjs.readdir = async (p, o) => { dropTmp(p); return origDir(p, o); };
   fspCjs.open = async (p, ...rest) => { dropTmp(p); if (String(p) === join(src, '.a.txt.swp')) rmSync(p, { force: true }); return origOpen(p, ...rest); };
@@ -252,7 +246,6 @@ test('win32 arm: a directory link is written resolved in the copy, never into th
   assert.deepEqual((await scanChanges(dest, r.manifest, { platform: 'win32' })).files, []);
 });
 
-// Hosted isolation: the pipeline dir is writable by the agent's uid, so folder-manifest.json and changes.json are agent input.
 test('readFolderManifest refuses a whole manifest naming a path that leaves the folder, and a manifest that is not a regular file', async () => {
   const { manifest } = await pair({ 'a.txt': 'a\n' });
   const mfPath = join(tmp('pipe'), 'folder-manifest.json');
@@ -290,7 +283,7 @@ test('POSIX: readChangesFile never follows a link at changes.json, nor blocks on
 test('POSIX: a side of the patch is never read through a link in a parent folder (a forged key under a folder link, a copy folder swapped for a link)', { skip: !posix }, async () => {
   const out = tmp('out'); writeFileSync(join(out, 'secret.txt'), 'CANARY\n'); writeFileSync(join(out, 'secret.bin'), Buffer.from('CANARY\0'));
   const { src, dest, manifest } = await pair({ 'a.txt': 'a\n' });
-  symlinkSync(out, join(src, 'lnk'));                                // a link the user keeps in the folder
+  symlinkSync(out, join(src, 'lnk'));
   const forged = { ...manifest, files: { ...manifest.files, 'lnk/secret.txt': manifest.files['a.txt'], 'lnk/secret.bin': manifest.files['a.txt'] } };
   const scan = await scanChanges(dest, forged, { realRoot: src });
   assert.deepEqual(scan.files, [{ path: 'lnk/secret.bin', change: 'deleted', size: 2 }, { path: 'lnk/secret.txt', change: 'deleted', size: 2 }],
@@ -299,7 +292,7 @@ test('POSIX: a side of the patch is never read through a link in a parent folder
   assert.doesNotMatch(old.patch, /CANARY/);
   mkdirSync(join(dest, 'd')); writeFileSync(join(dest, 'd', 'secret.txt'), 'mine\n');
   const listed = (await scanChanges(dest, manifest, { realRoot: src })).files;
-  rmSync(join(dest, 'd'), { recursive: true }); symlinkSync(out, join(dest, 'd'));   // swapped after the scan
+  rmSync(join(dest, 'd'), { recursive: true }); symlinkSync(out, join(dest, 'd'));
   const now = await buildChangesPatch({ realRoot: src, copyDir: dest, manifest, files: listed });
   assert.doesNotMatch(now.patch, /CANARY/);
 });
@@ -313,11 +306,9 @@ test('POSIX: folderCopyRoot answers the copy\'s realpath only for a real folder 
   assert.equal(await folderCopyRoot(copyOf('aaaa1111'), opts('bbbb2222')), null, 'another run\'s id');
   assert.equal(await folderCopyRoot(copyOf('aaaa1111'), opts('aaaa1111', 'other-1234abcd')), null, 'another member\'s key');
   assert.equal(await folderCopyRoot(join(home, 'runs', 'aaaa1111', 'repos', 'gone'), opts('aaaa1111', 'gone')), null, 'missing');
-  // a link at repos/<key>: the agent renamed its cwd away and linked a server-only folder in its place
   mkdirSync(join(home, 'runs', 'cccc3333', 'repos'), { recursive: true });
   symlinkSync(out, copyOf('cccc3333'));
   assert.equal(await folderCopyRoot(copyOf('cccc3333'), opts('cccc3333')), null, 'a link at repos/<key>');
-  // a link at repos/ and at runs/<id>: the copy path's last component is a real folder, its realpath is elsewhere
   mkdirSync(join(out, 'r', 'proj-1234abcd'), { recursive: true });
   mkdirSync(join(home, 'runs', 'dddd4444'), { recursive: true });
   symlinkSync(join(out, 'r'), join(home, 'runs', 'dddd4444', 'repos'));
@@ -325,7 +316,6 @@ test('POSIX: folderCopyRoot answers the copy\'s realpath only for a real folder 
   mkdirSync(join(out, 'run', 'repos', 'proj-1234abcd'), { recursive: true });
   symlinkSync(join(out, 'run'), join(home, 'runs', 'eeee5555'));
   assert.equal(await folderCopyRoot(copyOf('eeee5555'), opts('eeee5555')), null, 'a link at runs/<id>');
-  // a file at the copy's path
   mkdirSync(join(home, 'runs', 'ffff6666', 'repos'), { recursive: true }); writeFileSync(copyOf('ffff6666'), 'x\n');
   assert.equal(await folderCopyRoot(copyOf('ffff6666'), opts('ffff6666')), null, 'a file');
 });
@@ -368,7 +358,6 @@ test('an absolute link to a place in the folder leads into the copy, however the
   const away = tmp('away'); const by = tmp('by');
   symlinkSync(disk, join(by, 'folder')); symlinkSync(dirname(disk), join(by, 'above'));
   mkdirSync(join(disk, 'data'));
-  // The ways to say where the folder is, and, for a folder given through a link, the ways to say that link.
   const real = [disk, ...typed.map((w) => w.path)]; const above = real.map((p) => join(by, 'above', basename(p)));
   const ways = [...real.map((folder) => [folder, real]), ...above.map((folder) => [folder, [...real, ...above]]), [join(by, 'folder'), [...real, join(by, 'folder')]]];
   for (const [folder, says] of ways) for (const said of says) {
@@ -377,7 +366,6 @@ test('an absolute link to a place in the folder leads into the copy, however the
     await copyFolder(folder, dest, { home: tmp('home') });
     assert.deepEqual(['cur', 'out'].map((n) => readlinkSync(join(dest, n))), [join(dest, 'data'), away], `the folder as ${folder}, the link as ${said}`);
     for (const n of ['cur', 'out']) rmSync(join(disk, n));
-    // The way back: what an agent linked to in its copy.
     assert.equal(rewriteLinkTarget(join(said, 'new', 'x'), [folder], away), join(away, 'new', 'x'), 'a place that is not there yet');
     assert.equal(rewriteLinkTarget(`${said} 2${sep}x`, [folder], away), `${said} 2${sep}x`, 'the folder beside it');
   }
@@ -409,7 +397,7 @@ const toLink = (target) => (p) => { renameSync(p, `${p}-moved`); symlinkSync(tar
 test('POSIX: a file swapped for a link right after its lstat is never read by name: no side of the patch holds the link target', { skip: !posix }, async () => {
   const out = tmp('out'); writeFileSync(join(out, 'secret.txt'), 'CANARY-SECRET\n');
   const { src, dest, manifest } = await pair({ 'mod.txt': 'old\n', 'gone.txt': 'g\n' });
-  writeFileSync(join(dest, 'mod.txt'), 'newer\n'); writeFileSync(join(dest, 'add.txt'), 'added\n');   // a size change: off the fast path
+  writeFileSync(join(dest, 'mod.txt'), 'newer\n'); writeFileSync(join(dest, 'add.txt'), 'added\n');
   writeFileSync(join(src, 'gone.txt'), 'theirs\n'); rmSync(join(dest, 'gone.txt'));
   const { files } = await scanChanges(dest, manifest, { realRoot: src });
   assert.deepEqual(files.map((f) => `${f.change} ${f.path}`), ['added add.txt', 'deleted gone.txt', 'modified mod.txt']);
@@ -458,9 +446,6 @@ test('POSIX: a copy swapped for a link is never scanned, and the patch keeps the
   assert.doesNotMatch(patch, /CANARY/);
 });
 
-// M3 (hosted isolation): a FOLDER above a changed file swapped for a link, exactly while the file is lstat'ed and opened
-// (helpers/folder-flipper.mjs). The lstat and the open both resolve through the link, so only the descriptor's real path
-// (Linux /proc/self/fd; a stand-in elsewhere) tells the outside file.
 test('POSIX, M3: a folder above a changed file, a link exactly while the file is lstat\'ed and opened, never reaches the patch — copy side or real side — and every other side reads as before', { skip: !posix }, async () => {
   const out = tmp('out'); writeFileSync(join(out, 'a.txt'), 'CANARY-SECRET\n'); writeFileSync(join(out, 'm.txt'), 'CANARY-SECRET\n');
   const src = tmp('src'); const dest = join(tmp('dst'), 'copy');
@@ -501,7 +486,7 @@ test('POSIX, M3: with every open checked inside its root, the scan still hashes 
   const src = tmp('src'); const dest = join(tmp('dst'), 'copy');
   writeFileSync(join(src, 'same.txt'), 'same\n'); writeFileSync(join(src, 'gone.bin'), Buffer.from([1, 0, 2]));
   const { manifest } = await copyFolder(src, dest);
-  utimesSync(join(dest, 'same.txt'), 1, 1);                          // touched only: off the fast path, the hash decides
+  utimesSync(join(dest, 'same.txt'), 1, 1);
   rmSync(join(dest, 'gone.bin')); writeFileSync(join(dest, 'new.bin'), Buffer.from([0, 1]));
   const { result } = await withFlipper({}, () => scanChanges(dest, manifest, { realRoot: src }));
   assert.deepEqual(result.files, [{ path: 'gone.bin', change: 'deleted', size: 3, binary: true }, { path: 'new.bin', change: 'added', size: 2, binary: true }]);
@@ -525,13 +510,12 @@ test('an open handle on what is no path is in no folder, the current one include
 
 test('POSIX, M3: a folder missing at the patch\'s folder check is not inside (fails closed): a link that appears there before the lstat is never read', { skip: !posix }, async () => {
   const out = tmp('out'); writeFileSync(join(out, 'a.txt'), 'CANARY-SECRET\n');
-  // realpath'd folders: on macOS a tmpdir path (/var/…) is /private/var/… by realpath, which hides a resolve() fallback
   const src = realpathSync(tmp('src')); const dest = join(realpathSync(tmp('dst')), 'copy');
   writeFileSync(join(src, 'top.txt'), 't\n');
   const { manifest } = await copyFolder(src, dest);
   mkdirSync(join(dest, 'd')); writeFileSync(join(dest, 'd', 'a.txt'), 'mine\n');
   const { files } = await scanChanges(dest, manifest, { realRoot: src });
-  renameSync(join(dest, 'd'), join(dest, 'd-away'));                 // the gap of a non-atomic swap
+  renameSync(join(dest, 'd'), join(dest, 'd-away'));
   const { patch } = await afterFirstLstat([[join(dest, 'd', 'a.txt'), () => symlinkSync(out, join(dest, 'd'))]],
     () => buildChangesPatch({ realRoot: src, copyDir: dest, manifest, files, copyRoot: realpathSync(dest) }), { before: true });
   assert.equal(patch, 'diff --git a/d/a.txt b/d/a.txt\nnew file mode 100644\n');
@@ -551,9 +535,9 @@ test('Linux, M3: the scan lists a folder through its own checked handle — swap
     const orig = fspCjs[phase];
     fspCjs[phase] = async (p, ...rest) => {
       const s = String(p);
-      if (!swapped && phase === 'readdir' && viaFd(s) && readlinkSync(s) === dReal) swapD();   // after the open, before the listing
+      if (!swapped && phase === 'readdir' && viaFd(s) && readlinkSync(s) === dReal) swapD();
       const r = await orig(p, ...rest);
-      if (!swapped && phase === 'lstat' && viaFd(s) && s.endsWith('/d')) swapD();            // after the lstat, before the open
+      if (!swapped && phase === 'lstat' && viaFd(s) && s.endsWith('/d')) swapD();
       return r;
     };
     syncBuiltinESMExports();

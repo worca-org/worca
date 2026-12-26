@@ -1,9 +1,3 @@
-// test/ui-ask-card.test.mjs — the ask run-proposal card driven from inside the
-// real app shell (spec §10.5 + §10.2 seam 7). Boot preamble copied from
-// test/ui-ask-integration.test.mjs:1-115 (the house convention: duplicated per
-// suite, no shared harness), with a `runResponse` override, a `runBodies`
-// recorder and five extra fetch arms feeding the card's option loaders and the
-// New-Pipeline form's workflow/guardrail/workspace/branch loaders.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,7 +7,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { held } from './helpers/fake-host.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -32,8 +25,6 @@ const WF_DEFAULT_TPL = { id: 'wf_default', name: 'Default', version: 2,
           { id: 'w3', from: { node: 'n_impl', port: 'diff' }, to: { node: 'n_rev', port: 'diff' } },
           { id: 'w4', from: { node: 'n_rev', port: 'review' }, to: { node: 'n_impl', port: 'revise' }, config: { maxCycles: 3 } },
           { id: 'w5', from: { node: 'n_rev', port: 'pass' }, to: { node: 'n_end', port: 'result' } }] };
-// Ported metas (metaVersion 2), like the real /api/agents rows — the loop wire w4 is a
-// loop only because the reviewer's `review` output is when:'blocking' (loops.mjs:90-91).
 const AGENTS = [
   { key: 'planner', displayName: 'Plan', color: 'violet', metaVersion: 2, fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: true,
     inputs: [{ id: 'task', type: 'md', required: true }, { id: 'revise', type: 'md', required: false, loop: true }],
@@ -51,7 +42,6 @@ const MODELS = [
   { id: 'claude-fable-5-1', label: 'Fable 5.1 (1M)', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: ['medium', 'high'], custom: false },
 ];
-// The real GET /api/config envelope: {config, models, steps, efforts, subagentModels} (ui/server.mjs:3044-3050).
 function configBody() {
   return { config: { steps: {}, customModels: [], workflows: {} }, models: MODELS, steps: [], efforts: ['medium', 'high', 'xhigh', 'max'],
     subagentModels: ['sonnet', 'opus', 'fable', 'auto', 'inherit'] };
@@ -59,7 +49,6 @@ function configBody() {
 
 function askArms(url, opts) {
   const method = ((opts && opts.method) || 'GET').toUpperCase();
-  // FIRST: the thread-GET arm below matches with includes() and would swallow it.
   if (url.includes(`/api/ask/threads/${TID}/attachments/att_00000001`)) {
     return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode('hello').buffer, json: async () => ({}) };
   }
@@ -84,8 +73,6 @@ function askArms(url, opts) {
   return null;
 }
 
-// `workflows` is the LIVE list behind /api/workflows and /api/workflows/:id — a test
-// mutates it between two card renders to model a row saved mid-chat.
 async function boot({ url = 'http://localhost:4317/', runResponse = null, workflows = null, extra = null } = {}) {
   const wfList = workflows || [{ id: 'wf_default', name: 'Default' }, { id: 'wf_review', name: 'Review only' }];
   const dom = trackDom(new JSDOM(readIndexHtml(), { url }));
@@ -116,7 +103,6 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
       const r = typeof runResponse === 'function' ? runResponse(runBodies.length) : runResponse;
       return Promise.resolve(r || { ok: true, status: 200, json: async () => ({ runId: 'run-uuid-1' }) });
     }
-    // /api/workflows/:id serves the template for a LISTED id and 404s the rest, like the real route.
     const wfRow = path.match(/\/api\/workflows\/([^/]+)$/);
     if (wfRow) {
       return Promise.resolve(wfList.some((w) => w.id === wfRow[1])
@@ -126,8 +112,6 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
     if (path.endsWith('/api/agents')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ agents: AGENTS, mockWriterRoles: [] }) });
     if (path.endsWith('/api/config') && method === 'GET') return Promise.resolve({ ok: true, status: 200, json: async () => configBody() });
     if (path.endsWith('/api/config') && (method === 'PATCH' || method === 'POST')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: configBody().config }) });
-    // EXACT path match, not includes(): /api/workflows/:id is the per-workflow
-    // config fetch — a substring test hands it the LIST envelope instead.
     if (path.endsWith('/api/workflows')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ workflows: [...wfList] }) });
     }
@@ -140,7 +124,6 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
     if (path.endsWith('/api/branches')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ branches: ['main', 'dev'], current: 'main' }) });
     }
-    // Chat runs: source branch: Auto (HEAD), so a branchless card starts as today.
     if (path.endsWith('/api/run-defaults')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ engine: { value: 'claude', source: 'default' }, chatSourceBranch: { mode: 'current', source: 'default', needs: [] } }) });
     }
@@ -151,15 +134,11 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
   };
 
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
   window.localStorage.clear();
-  // renderProjectOptions (new-run/project-picker.mjs) restores the selection from
-  // worca-cc.lastProject BY NAME and otherwise leaves the disabled placeholder
-  // selected — with a cleared store selectedProjectPath() would be '' and the
-  // page context would carry no projectDir. Seed the remembered name.
   window.localStorage.setItem('worca-cc.lastProject', 'proj');
   window.__worcaTestHooks = { askMarkdown: async () => { throw new Error('markdown disabled in integration'); } };
 
@@ -177,7 +156,6 @@ async function settle(window, n = 4) {
 }
 
 async function openSheet(window) {
-  // worca Chat: the chat is a page and the boot page; route there only when the test left it.
   if (!/^#chat(\/|$)/.test(window.location.hash)) window.location.hash = '#chat';
   await settle(window);
 }
@@ -189,18 +167,16 @@ async function sendText(window, text) {
 }
 
 const CARD = { target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj', workspaceId: null, workspaceName: null, members: null, workflowId: 'wf_review', workflowName: 'Review only', guardrailsId: 'normal', brief: 'Fix the login bug', title: 'Fix login', sourceBranch: 'dev', featureBranch: 'worca/fix-login', sourceBranchByKey: null, note: 'why', attachments: [] };
-// The two exact-body pins above stay byte-identical: only these two tests carry a pill.
 const ATT_CARD = { ...CARD, attachments: [{ id: 'att_00000001', name: 'notes.md', bytes: 5, kind: 'text' }] };
-// A card with a shaping nudge from before the four-line card: one closed line (plan 05, 05-7).
 const NUDGE = { reason: 'decisions', size: 'large', openDecisions: ['Storage engine'], perspectives: ['qa'], estimates: { asIs: null, shaped: null }, asIsAuto: false };
 const WS_CARD ={ ...CARD, target: 'workspace', projectKey: null, projectName: null, projectDir: null, workspaceId: 'wks-team-00000001', workspaceName: 'team', members: [{ projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj' }, { projectKey: 'lib-00000002', projectName: 'lib', projectDir: '/repos/lib' }], sourceBranch: '', sourceBranchByKey: { 'lib-00000002': 'release' } };
 
 async function openCard(ctx, card) {
   await openSheet(ctx.window);
-  await sendText(ctx.window, 'please help');       // 202 wires the thread
+  await sendText(ctx.window, 'please help');
   ctx.recv({ type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't', threadId: TID, messageId: MID, seq: 1 });
   ctx.recv({ type: 'ask-card', block: { kind: 'card', id: 'card_00000001', state: 'proposed', card }, threadId: TID, messageId: MID, seq: 2 });
-  await settle(ctx.window, 6); // options load
+  await settle(ctx.window, 6);
 }
 
 test('ui-ask-card: Start posts the §9.4 body from inside the app; the page does not navigate', async () => {
@@ -210,14 +186,12 @@ test('ui-ask-card: Start posts the §9.4 body from inside the app; the page does
   ctx.window.document.querySelector('.rpc-card .rpc-start').click();
   await settle(ctx.window, 6);
   assert.equal(ctx.runBodies.length, 1);
-  // The card names no guardrails (Normal is not a pick): the server takes the install's default.
   assert.deepEqual(ctx.runBodies[0], {
     projectDir: '/repos/proj', prompt: 'Fix the login bug', workflowId: 'wf_review',
     title: 'Fix login', sourceBranch: 'dev', featureBranch: 'worca/fix-login', mock: false,
     askThreadId: TID, askCardId: 'card_00000001',
   });
   assert.equal(ctx.window.location.hash, before, 'beginRun is never called — no navigation');
-  // the flip frame turns the card into its one line with View run (plan 05, C10)
   ctx.recv({ type: 'ask-card', block: { kind: 'card', id: 'card_00000001', state: 'started', runId: 'run-uuid-1', card: CARD }, threadId: TID, messageId: MID, seq: 3 });
   await settle(ctx.window);
   assert.ok(ctx.window.document.querySelector('.rpc-card .rpc-line[data-line="started"]'));
@@ -285,7 +259,7 @@ test('ui-ask-card: Advanced prefills the form — project fields, or the workspa
       const ctx = await boot();
       await openCard(ctx, CARD);
       ctx.window.document.querySelector('.rpc-card .rpc-adv').click();
-      await settle(ctx.window, 8); // the async applier awaits workflows/guardrails/branches
+      await settle(ctx.window, 8);
       const doc = ctx.window.document;
       assert.equal(ctx.window.location.hash, '#new');
       assert.equal(doc.querySelector('section[data-view="chat"]').classList.contains('hidden'), true, 'New run replaced the Chat page');
@@ -316,8 +290,6 @@ test('ui-ask-card: Advanced prefills the form — project fields, or the workspa
 test('ui-ask-card: a workspace card Start posts the workspace §9.4 body from inside the app', async () => {
   const ctx = await boot();
   await openCard(ctx, WS_CARD);
-  // Captured before the click: a bare '#running' is normalized to '#runs' now, so comparing
-  // against either literal would pass even if Start navigated somewhere.
   const before = ctx.window.location.hash;
   ctx.window.document.querySelector('.rpc-card .rpc-start').click();
   await settle(ctx.window, 6);
@@ -336,7 +308,7 @@ test('ui-ask-card: the handoff owns the extras list — card pills arrive, a sta
       await openCard(ctx, ATT_CARD);
       await settle(ctx.window, 4);
       ctx.window.document.querySelector('.rpc-card .rpc-adv').click();
-      await settle(ctx.window, 12);                      // attachment fetch → prefill → view switch
+      await settle(ctx.window, 12);
       assert.equal(ctx.window.location.hash, '#new');
       const pills = [...ctx.window.document.querySelectorAll('#extrasPills .extra-pill .extra-pill-name')].map((p) => p.textContent);
       assert.deepEqual(pills, ['notes.md']);
@@ -345,12 +317,11 @@ test('ui-ask-card: the handoff owns the extras list — card pills arrive, a sta
     { name: 'ui-ask-card: a handoff with no pills clears the extras the user picked earlier', run: async () => {
       const ctx = await boot();
       const doc = ctx.window.document;
-      // Seed the New Pipeline form the way the OS picker does (the FileList is read-only).
       const input = doc.querySelector('#extras');
       Object.defineProperty(input, 'files', { value: [new ctx.window.File(['x'], 'stale.md', { type: 'text/plain' })], configurable: true });
       input.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
       assert.deepEqual([...doc.querySelectorAll('#extrasPills .extra-pill-name')].map((p) => p.textContent), ['stale.md']);
-      await openCard(ctx, CARD);                         // CARD carries no attachments
+      await openCard(ctx, CARD);
       await settle(ctx.window, 4);
       doc.querySelector('.rpc-card .rpc-adv').click();
       await settle(ctx.window, 12);

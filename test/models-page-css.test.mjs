@@ -1,6 +1,3 @@
-// test/models-page-css.test.mjs — the Models page's CSS base (models/models-page.css): its place in parts.json, the
-// hidden-panel contract, the colour and gradient rules, layout-only tab hooks, and the mark/state tokens in the first
-// :root of shell/self-hosted.css.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,7 +8,6 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
 const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
 const decls = (body, prop) => [...body.matchAll(new RegExp(`(?:^|;)\\s*(${prop})\\s*:\\s*([^;]+)`, 'g'))]
   .map((m) => [m[1], m[2].trim()]);
-/** Split on top-level commas only: commas inside :is(…), var(…) or a gradient stay. */
 const splitTop = (v) => {
   const out = []; let depth = 0; let cur = '';
   for (const ch of v) {
@@ -57,8 +53,6 @@ test('the two gradients: the own mark and the Best chip', () => {
   const body = (sel) => rules.filter((r) => r.sel === sel && r.media === '').map((r) => r.body.replace(/\s+/g, '')).join(';');
   assert.match(body('.mdl-mark.own'), /background:linear-gradient\(135deg,var\(--ga\),var\(--gb\)\)/);
   assert.match(body('.mdl-best'), /background:linear-gradient\(135deg,var\(--best-a\),var\(--best-b\)\)/);
-  // verify:theme skips a gradient and reads background-color: without a solid one it measured the white words on the
-  // tile's --panel (ratio 1). The shorthand resets background-color, so the solid token must come AFTER it.
   const best = [...body('.mdl-best').matchAll(/(?:^|;)(background(?:-color)?):([^;]+)/g)].map((m) => [m[1], m[2]]);
   const solid = best.findLastIndex(([p]) => p === 'background-color');
   assert.ok(solid > best.findLastIndex(([p]) => p === 'background'), 'background-color follows the gradient shorthand');
@@ -66,7 +60,6 @@ test('the two gradients: the own mark and the Best chip', () => {
 });
 
 test('the Beta chip on a Catalogue group head and on a harness tile wears the strong blue ink (verify:theme, AA on --blue-bg)', () => {
-  // The shared .badge.blue (scheduled-runs.css) is --blue-ink on --blue-bg, ~3.6:1; --blue-ink-strong is ~5:1.
   const rules = cssRules(part()).filter((r) => r.media === '');
   for (const host of ['.mdl-grp-toggle', '.mdl-hx-t']) {
     const sel = `${host} > .badge.blue`;
@@ -144,20 +137,15 @@ test("Add model's blocked box draws no border of its own inside the dialog's car
 
 test("the model picker's menu is fixed over the page, at two classes so the Chat composer's .ask-pop rules lose", () => {
   const pop = cssRules(part()).filter((r) => r.media === '' && splitTop(r.sel).some((s) => /\.mdl-pick-pop(?![\w-])/.test(s)));
-  // chat/workflow-card.css loads later (parts.json) and sets .ask-pop{position:absolute;z-index:3} and .ask-pop-model's
-  // right and bottom at one class each: a one-class .mdl-pick-pop would lose on order; .ask-pop.mdl-pick-pop (0,2,0) wins.
   assert.deepEqual(pop.map((r) => r.sel), ['.ask-pop.mdl-pick-pop']);
   const body = pop[0].body.replace(/\s+/g, '');
   for (const d of ['position:fixed', 'right:auto', 'bottom:auto']) assert.match(body, new RegExp(`(?:^|;)${d}(?:;|$)`), d);
   assert.equal(zIndexOf(pop[0].body), 58);
 });
 
-// The whole-menu walk (P7): rows that a live page showed wrong.
 const ruleOf = (sel, media = '') => cssRules(part()).filter((r) => r.sel === sel && r.media === media).map((r) => r.body.replace(/\s+/g, '')).join(';');
 
 test('an empty message line under the tabs takes no room: the toolbar sits under the tab row, as on the mock', () => {
-  // Each tab's first child is p.form-msg (models.html): margin 12px + min-height 16px + the panel's 16px gap = 44px of
-  // blank page above every tab while it is empty (reportStatus sends ok/err to a toast and blanks it).
   const body = ruleOf('.mdl-panel > .form-msg:empty');
   assert.match(body, /(?:^|;)display:none(?:;|$)/);
 });
@@ -165,7 +153,6 @@ test('an empty message line under the tabs takes no room: the toolbar sits under
 test("a picked small harness tile keeps its state line clear of the tick disc (JOB-1: 'Ready · Default for new runs')", () => {
   const on = ruleOf('.mdl-hx-t.on .mdl-hx-state');
   const pad = Number(on.match(/(?:^|;)padding-right:(\d+)px(?:;|$)/)?.[1] || 0);
-  // The disc: right 10px + 20px wide, inside the tile's 10px padding = 20px of the content box, plus a 4px gap.
   assert.ok(pad >= 24, `padding-right ${pad}px`);
   assert.match(on, /(?:^|;)white-space:normal(?:;|$)/, 'a long state wraps beside the disc instead of running under it');
   assert.match(on, /(?:^|;)align-items:flex-start(?:;|$)/, 'wrapped, its dot stays on the first line');
@@ -183,13 +170,10 @@ test("a Providers fold row's keyboard ring clears its state word (the head is a 
 });
 
 test('narrow (VIS-4, ≤860px): a Providers row\'s field grids are one column and its body loses the 88px indent', () => {
-  // The walk at 800px: Base URL, API key and the cap stayed three columns (model-bridge.css stacks them only at 720px or
-  // in a 560px card), and Base URL showed "https://api.openai.co". The mock stacks every card grid at 860px.
   const at = (sel) => cssRules(part()).filter((r) => r.media === '@media (max-width:860px)' && splitTop(r.sel).includes(sel)).map((r) => r.body.replace(/\s+/g, '')).join(';');
   assert.match(at('.mdl-prov .mv-pv-card .mv-pv-row .mv-pv-ctl'), /(?:^|;)grid-template-columns:minmax\(0,1fr\)(?:;|$)/);
   assert.match(at('.mdl-prov .mv-im-row .mdl-adv'), /(?:^|;)grid-template-columns:minmax\(0,1fr\)(?:;|$)/, "the image row's Advanced fields too");
   assert.match(at('.mdl-fold-body'), /(?:^|;)padding-left:0(?:px)?(?:;|$)/);
-  // OpenRouter's key spans two columns: in one column that span made an implicit second track (the walk at 800px).
   assert.match(at('.mdl-prov .mv-or-row .mv-or-key'), /(?:^|;)grid-column:auto(?:;|$)/);
 });
 

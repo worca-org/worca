@@ -1,5 +1,3 @@
-// test/ui-copy-button.test.mjs — the one copy button (docs/design-system.md › Copy button): copy-button.mjs's look and
-// feedback, and a scan that keeps every clipboard button on it.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -16,7 +14,6 @@ import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const UI = join(ROOT, 'ui/public');
 
-/** A jsdom window whose timers are held, so a test fires the 1200 ms reset by hand. */
 function page() {
   const { window } = new JSDOM('<!doctype html><body></body>');
   const timers = [];
@@ -89,11 +86,8 @@ test('a second click inside the window never makes a flash the resting title', (
   assert.equal(b.querySelectorAll('.copy-btn-msg').length, 1, 'one caption, reused');
 });
 
-// The scan: a button whose visible words are "Copy…" must be a .copy-btn. Menu items and these labelled dialog
-// footer actions are not copy buttons (design-system.md › Copy button, item 4).
 const LABELLED_ACTIONS = ['report-copy', 'tp-copy-json'];
-// The same kind of button without a class of its own to name it by: its file and its call.
-const DIALOG_ACTIONS = [['design/export-dialog.mjs', "button(doc, 'Copy', { variant: 'primary'"]];   // copies the design's files into a project
+const DIALOG_ACTIONS = [['design/export-dialog.mjs', "button(doc, 'Copy', { variant: 'primary'"]];
 function sources() {
   const out = [];
   const walk = (dir) => {
@@ -107,18 +101,16 @@ function sources() {
   return out;
 }
 const TYPED_COPY = [
-  /<button\b[^>]*>\s*copy\b[^<]*<\/button>/gi,                          // markup: <button …>Copy…</button>
-  /\(\s*doc(?:ument)?\s*,\s*'button'\s*,\s*'([^']*)'\s*,\s*'copy\b[^']*'/gi, // h(doc, 'button', 'cls', 'Copy…')
-  /make\(\s*'button'\s*,\s*'([^']*)'\s*,\s*'copy\b[^']*'/gi,             // make('button', 'cls', 'Copy…')
-  /\bbtn\(\s*doc\s*,\s*'([^']*)'\s*,\s*'copy\b[^']*'/gi,                // script-wizard's btn(doc, 'cls', 'Copy')
-  /\.textContent\s*=\s*'(?:copy|copied)'/gi,                            // a label flashed to "Copied" and back
-  /classList\.(?:toggle|add)\(\s*'copied'/g,                              // a hand-rolled tick outside copy-button.mjs
-  /\bbtn\(\s*doc\s*,\s*'copy\b[^']*'/gi,                                  // a view's btn(doc, 'Copy…', …) (label first)
-  /setAttribute\(\s*'aria-label'\s*,\s*'copy\b[^']*'/gi,                    // a hand-built icon copy (Run Actions had one)
-  // The shared button(doc, 'Copy…', { … }) and a file's wrapper over it: the match runs through its options, so a class
-  // that names a labelled action counts.
+  /<button\b[^>]*>\s*copy\b[^<]*<\/button>/gi,
+  /\(\s*doc(?:ument)?\s*,\s*'button'\s*,\s*'([^']*)'\s*,\s*'copy\b[^']*'/gi,
+  /make\(\s*'button'\s*,\s*'([^']*)'\s*,\s*'copy\b[^']*'/gi,
+  /\bbtn\(\s*doc\s*,\s*'([^']*)'\s*,\s*'copy\b[^']*'/gi,
+  /\.textContent\s*=\s*'(?:copy|copied)'/gi,
+  /classList\.(?:toggle|add)\(\s*'copied'/g,
+  /\bbtn\(\s*doc\s*,\s*'copy\b[^']*'/gi,
+  /setAttribute\(\s*'aria-label'\s*,\s*'copy\b[^']*'/gi,
   /\b(?:button|btn|iconButton)\(\s*(?:[\w.]+\s*,\s*)?(['"`])copy\b[^'"`]*\1(?:\s*,\s*\{[^{}]*\})?/gi,
-  /\b(?:button|btn|iconButton)\([^;]*?\b(?:label|title)\s*:\s*(['"`])copy\b[^'"`]*\1[^{}]*\}?/gi,   // …or its icon-only form
+  /\b(?:button|btn|iconButton)\([^;]*?\b(?:label|title)\s*:\s*(['"`])copy\b[^'"`]*\1[^{}]*\}?/gi,
 ];
 
 test('the scan knows a copy button built by button()', () => {

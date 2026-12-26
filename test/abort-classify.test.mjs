@@ -1,8 +1,3 @@
-// test/abort-classify.test.mjs
-// isAbort must classify by the AbortError NAME every abort/stop site sets —
-// never by sniffing the message, or a genuine CLI failure that merely MENTIONS
-// "aborted"/"stopped" is silently treated as a user stop (no terminal error
-// line, no recovery, wrong decomposed abort-on-first-failure detection).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isAbort } from '../src/core/run-harness.mjs';

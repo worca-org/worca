@@ -7,11 +7,6 @@ const subLanguagesOf = (lang) => (
   Object.hasOwn(HLJS_SUB_LANGUAGES, lang) ? HLJS_SUB_LANGUAGES[lang] : []
 );
 
-// Retry-on-next-call exists for a blip (a server restart mid-session), not for
-// a /vendor that fails forever: without a ceiling every selection costs one
-// doomed import per missing resource, one console error each, and a new
-// `?retry=N` entry in the module map. After this many failed loads of a
-// resource the loader answers null for the rest of the page's life.
 export const MAX_RESOURCE_FAILURES = 3;
 const coreUrl = (attempt) => `/vendor/hljs/core.min.js?retry=${attempt}`;
 const grammarUrl = (lang, attempt) =>
@@ -96,10 +91,6 @@ export function createHljsLoader(options = {}) {
     const subs = subLanguagesOf(lang);
     const pending = Promise.all([getCoreFactory(), getGrammar(lang), ...subs.map(getGrammar)])
       .then(([factory, grammar, ...subGrammars]) => {
-        // All-or-nothing: a binding is cached only when its whole closure
-        // loaded, so a transient grammar failure degrades to plain rows now
-        // and retries just that grammar on the next selection — it never
-        // yields a cached binding whose output depends on what happened to load.
         if (!factory || !grammar || subGrammars.some((sub) => !sub)) return null;
         const hljs = factory.newInstance();
         if (!validInstance(hljs)) throw new TypeError('invalid highlight.js instance');

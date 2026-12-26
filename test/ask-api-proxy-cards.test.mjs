@@ -1,8 +1,3 @@
-// test/ask-api-proxy-cards.test.mjs
-// The corporate proxy card over the cards route (ui/server.mjs, WORCA_MOCK): Apply of a settings card and of the
-// enable card saves through the PUT /api/proxy/settings path (proxyHost.saveSettings and its UNTESTED gate: an
-// untested upstream is tested first); an agent under isolation cannot apply; the event turn says what happened.
-// HOME is pinned to a temp dir: settings.json (networkProxy) lives under HOME, never WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -40,7 +35,7 @@ async function withAgent(fn) {
 
 before(async () => {
   homeDir = tmpDir('worca-cc-askproxy-');
-  osHome = tmpDir('worca-cc-askproxy-os-');   // settings.json lives under the OS home
+  osHome = tmpDir('worca-cc-askproxy-os-');
   for (const k of ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', ...PROXY_ENV]) prevEnv[k] = process.env[k];
   for (const k of PROXY_ENV) delete process.env[k];
   delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME;
@@ -58,7 +53,7 @@ before(async () => {
 
 after(async () => {
   testing?.setEgress(null);
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -70,7 +65,6 @@ after(async () => {
   for (const d of [homeDir, osHome]) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
 
-/** A thread with one assistant message holding a proposed proxy card. */
 async function seedCard(card) {
   const thread = (await (await post('/api/ask/threads', {})).json()).thread;
   await post(`/api/ask/threads/${thread.id}/messages`, { text: 'hello', model: 'claude-opus-5-5', effort: 'high' });
@@ -103,7 +97,7 @@ test('proxy card: Apply with the proxy off saves with no test, an agent cannot a
   const { threadId, cardId } = await seedCard(SETTINGS_CARD);
   await withAgent(async () => {
     const r = await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' });
-    assert.deepEqual([r.status, (await r.json()).code], [403, 'AGENT_CALLER_BLOCKED']);   // G1: the global gate answers first
+    assert.deepEqual([r.status, (await r.json()).code], [403, 'AGENT_CALLER_BLOCKED']);
   });
   const res = await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' });
   assert.equal(res.status, 200, await res.clone().text());

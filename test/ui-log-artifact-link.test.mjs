@@ -1,10 +1,3 @@
-// test/ui-log-artifact-link.test.mjs
-// Regression for the live streaming path of clickable artifact log lines
-// (plan v3 §4.3). onArtifact forwards {path,kind} into onLog; onLog must copy
-// them onto the record it pushes to r.logLines, or buildLogLine's artifact
-// branch (level === 'artifact' && path) never fires and the line renders as a
-// plain span. History replay routes through projectLogRecord (covered by
-// test/log-line.test.mjs); this pins the LIVE path.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath  = fileURLToPath(new URL('../ui/public/app.js',   import.meta.url));
@@ -44,8 +36,6 @@ async function boot() {
 }
 const settle = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 
-// Registers a run over the WebSocket and opens its run page on the Live log tab
-// (the Running list card carries no log). Returns the run and the `.log` pane.
 async function openLogs({ window, np, recv }, { runId = 'p1', status = 'running', pipelineId = 'p1', logLines } = {}) {
   recv({ type: 'hello', runs: [{ runId, title: 't', projectDir: PROJECT, status, kind: 'run', startedAt: '10:00:00', pendingQuestion: null }] });
   await settle();
@@ -60,7 +50,6 @@ async function openLogs({ window, np, recv }, { runId = 'p1', status = 'running'
   return { r, sec, pane: sec.querySelector('.log') };
 }
 
-// The record onArtifact builds and hands to onLog for a live artifact.
 const artifactMsg = () => ({
   source: 'artifact', level: 'artifact',
   text: 'deck: deck/deck.html', ts: 1,
@@ -74,29 +63,20 @@ test('onLog preserves path/kind so a live artifact line renders as a clickable l
 
   np.onLog(r, artifactMsg());
 
-  // The record kept in the model carries the fields the renderer needs.
   const rec = r.logLines[r.logLines.length - 1];
   assert.equal(rec.path, 'deck/deck.html');
   assert.equal(rec.kind, 'deck');
 
-  // The line mirrored into the open run page's Logs tab is the clickable anchor, not a plain span.
   const a = sec.querySelector('.log a.log-artifact');
   assert.ok(a, 'live artifact log line is an <a class="log-artifact">');
   assert.equal(a.dataset.path, 'deck/deck.html');
   assert.equal(a.dataset.kind, 'deck');
 });
 
-// One boot; each row opens its own run, so the per-run burst counters never bleed
-// from one row into the next.
 test('artifact log capping: a sweep logs its first five per kind/node/execution (restarting on kind, node or cycle), distinct deliverables each get a line, concurrent executions are capped independently, and every artifact still reaches the Artifacts tab', async () => {
   const ctx = await boot();
   const { np } = ctx;
   await checkRows([
-    // The deck audit indexes one screenshot per slide — 43 on a real run, 84 on a
-    // three-deck one — and one log line each buried the run's narrative. But the
-    // suppression has to be a BURST rule, not an "adjacent duplicates" rule: the
-    // export step emits deck.html, deck.standalone.html and deck.pdf back to back,
-    // all kind `deck` from the same node, and those are three distinct deliverables.
     { name: 'a folder sweep logs its first few files, not all of them', run: async () => {
       const { r, sec } = await openLogs(ctx, { runId: 'cap1', pipelineId: 'pcap1' });
 
@@ -111,7 +91,6 @@ test('artifact log capping: a sweep logs its first five per kind/node/execution 
     { name: 'distinct deliverables from one step each get their own log line', run: async () => {
       const { r, sec } = await openLogs(ctx, { runId: 'cap2', pipelineId: 'pcap2' });
 
-      // deckExport's real emission order, one node, one kind, three separate files.
       for (const path of ['deck/deck.html', 'deck/deck.standalone.html', 'deck/deck.pdf']) {
         np.onArtifact(r, { kind: 'deck', path, nodeId: 'n_export' });
       }
@@ -127,13 +106,8 @@ test('artifact log capping: a sweep logs its first five per kind/node/execution 
       np.onArtifact(r, { kind: 'deck-audit', path: 'deck-audit-cycle1.md', nodeId: 'n_audit' });
       for (let i = 1; i <= 6; i++) np.onArtifact(r, { kind: 'deck-shot', path: `shots/b${i}.png`, nodeId: 'n_review' });
 
-      // 5 of the first sweep + the audit md + 5 of the second sweep.
       assert.equal(sec.querySelectorAll('.log a.log-artifact').length, 11);
     } },
-    // The counter must reset per EXECUTION, not per run. Keyed on kind+node alone it
-    // stays over the threshold for the rest of the run, so cycle 2 of the
-    // build/audit loop logs none of its screenshots at all — the opposite of "the
-    // first few of such a run".
     { name: 'a later cycle of the same node logs its own first few', run: async () => {
       const { r, sec } = await openLogs(ctx, { runId: 'cap4', pipelineId: 'pcap4' });
 
@@ -147,22 +121,13 @@ test('artifact log capping: a sweep logs its first five per kind/node/execution 
 
       assert.equal(sec.querySelectorAll('.log a.log-artifact').length, 10,
         'five from each cycle, not five from the first and silence after');
-      // The audit RESHOOTS the same eight paths, so the tab holds eight files, not
-      // sixteen — each carrying the cycle that last wrote it.
       assert.equal(r.artifacts.length, 8);
       assert.deepEqual([...new Set(r.artifacts.map((a) => a.cycle))], [2]);
       assert.deepEqual([...new Set(r.artifacts.map((a) => a.stepKey))], ['x:n_audit:2']);
     } },
-    // The flood suppressor kept ONE slot keyed by kind+execution+node and reset the
-    // count whenever the key changed. _indexExtraFiles awaits between files, so two
-    // executions sweeping folders concurrently (a workspace fan-out of an
-    // extraFiles-declaring agent) interleave: the key flips on every event, the count
-    // never passes the threshold, and every screenshot gets a log line — the exact
-    // flood BULK_KIND_THRESHOLD exists to stop.
     { name: 'two executions indexing at once are each capped, not mutually reset', run: async () => {
       const { r, sec } = await openLogs(ctx, { runId: 'cap5', pipelineId: 'pcap5' });
 
-      // 8 shots each, interleaved, from two executions of the same node kind.
       for (let i = 0; i < 8; i++) {
         for (const exec of ['audit#1', 'audit#2']) {
           np.onArtifact(r, { kind: 'deck-shot', path: `/abs/${exec}/shots/s${i}.png`, nodeId: 'n_audit', executionId: exec, cycle: 1 });
@@ -181,10 +146,6 @@ test('the repainted and the run-detail log panes both carry the artifact click c
   const ctx = await boot();
   const { np, window } = ctx;
   await checkRows([
-    // delegated click handler walks up from the link for `_artifactCtx`. It was stamped
-    // only when a LIVE line arrived, so links in a pane painted from the model found
-    // no context and did nothing when clicked. Every pane is rebuilt by
-    // renderLines (run-page/live-log.mjs), so the context is stamped there.
     { name: 'a repainted log pane carries the artifact click context', run: async () => {
       const { pane } = await openLogs(ctx, { runId: 'r1', pipelineId: 'p1', logLines: [{
         ts: 1, source: 'artifact', level: 'artifact', text: 'deck: deck/deck.html',
@@ -194,10 +155,6 @@ test('the repainted and the run-detail log panes both carry the artifact click c
       assert.ok(pane._artifactCtx, 'and the pane carries the context the click handler looks for');
       assert.equal(pane._artifactCtx.runId, 'p1');
     } },
-    // rdRepaintLog rebuilds the Running-detail Logs pane — the DEFAULT tab — and
-    // never stamped the click context; only the dashboard card and History did. The
-    // delegated handler walks up for `_artifactCtx`, finds none, preventDefaults and
-    // does nothing, so artifact links were dead on the screen people actually watch.
     { name: 'the run-detail log pane carries the artifact click context', run: async () => {
       const r = np.upsertRun({ runId: 'r1', pipelineId: 'p1', title: 't', projectDir: PROJECT, status: 'running' });
       r.logLines = [{

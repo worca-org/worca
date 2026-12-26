@@ -1,5 +1,3 @@
-// test/wsmap-graph-merge.test.mjs — the merged cross-repo graph: viability, bridges, stubs,
-// neighbourhood, streaming, and the enrich hook through joinMap (wsmap P7).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
@@ -18,7 +16,6 @@ const fx = await makeGraphWorkspace();
 after(() => fx.ws.cleanup());
 const { dir, members, E1, E2, E4, mapOf, out } = fx;
 const readJson = async (p) => JSON.parse(await readFile(p, 'utf8'));
-/** The temp files beside the outputs: the writer leaves none, whatever their names were. */
 const temps = () => readdirSync(dirname(out('x'))).filter((f) => f.endsWith('.tmp'));
 
 test('full merge: graphify-compatible JSON, every link endpoint a node, one bridge per non-rejected edge (killer: bridges)', async () => {
@@ -111,7 +108,7 @@ test('an unwritable output → mode none with an error, never a throw', async ()
 test('a failure inside the writer\'s own setup leaves no temp file (killer: writer cleanup)', async () => {
   const outPath = out('blocked.json');
   const tmpNames = { nodes: `${outPath}.nodes.tmp`, links: `${outPath}.links.tmp` };
-  await mkdir(tmpNames.links); // the links side file cannot be opened
+  await mkdir(tmpNames.links);
   const r = await mergeWorkspaceGraph(mapOf(), { members, outPath, tmpNames });
   assert.equal(r.mode, 'none');
   assert.match(r.error, /E[A-Z]+/);
@@ -141,7 +138,6 @@ test('a file swapped for a link while the graph is written never ends up in the 
   const secret = out('secret.txt');
   const tmpNames = { nodes: `${outPath}.nodes.tmp`, links: `${outPath}.links.tmp` };
   await writeFile(secret, '"canary"');
-  // The links go to a side file and are read back at the end: swap it for a link between the two.
   const restore = patchFs('open', (orig) => async (path, ...rest) => {
     const handle = await orig(path, ...rest);
     if (String(path) === tmpNames.links) { await rm(tmpNames.links); await symlink(secret, tmpNames.links); }
@@ -155,7 +151,6 @@ test('a file swapped for a link while the graph is written never ends up in the 
   assert.ok(!(await readFile(outPath, 'utf8')).includes('canary'));
   assert.deepEqual(temps(), []);
 
-  // The stored graph a member removal rewrites, swapped between the check and the read.
   const stored = out('stored.json');
   await writeFile(stored, await readFile(outPath, 'utf8'));
   const elsewhere = out('elsewhere.json');
@@ -168,8 +163,6 @@ test('a file swapped for a link while the graph is written never ends up in the 
   try { assert.equal(await pruneWorkspaceGraph(stored, { keep: ['a'], outPath: out('stored-out.json') }), null); } finally { undo(); }
 });
 
-/** Two members built the way graphify writes them: p has all its code under src/, so graphify's
- *  source_file is relative to src/ ("api.ts"); q has code at the top level. */
 async function rootedPair(extraNodes = [], extraLinks = []) {
   const w = await makeRepos({ p: { 'src/api.ts': 'x\n', 'src/page.ts': 'x\n', 'package.json': '{}\n' }, q: { 'routes.ts': 'x\n', 'main.ts': 'x\n' } });
   const [p, q] = w.members;
@@ -177,7 +170,6 @@ async function rootedPair(extraNodes = [], extraLinks = []) {
   const doc = (d, nodes, links = []) => JSON.stringify({ directed: false, multigraph: false, graph: {}, nodes, links, hyperedges: [], built_at_commit: git(d, 'rev-parse', 'HEAD') });
   await writeFiles(p.dir, { 'graphify-out/graph.json': doc(p.dir, [n('api_ts', 'api.ts', 'api.ts', 'L1'), n('api_load', 'loadInvoice()', 'api.ts', 'L2'), n('page_ts', 'page.ts', 'page.ts', 'L1'), ...extraNodes], extraLinks) });
   await writeFiles(q.dir, { 'graphify-out/graph.json': doc(q.dir, [n('routes_ts', 'routes.ts', 'routes.ts', 'L1'), n('routes_get', 'getInvoice()', 'routes.ts', 'L2'), n('main_ts', 'main.ts', 'main.ts', 'L1')]) });
-  // The consumer cites package.json first: its end resolves through the second item (so does the bridge's location).
   const e = edge('p', 'q', 'http', 'http:GET /invoices/{}', [{ file: 'package.json', line: 1, match: 'x' }, { file: 'src/api.ts', line: 3, match: 'x' }], [{ file: 'routes.ts', line: 2, match: 'x' }]);
   const map = { version: 1, workspace: { name: 'Shop' }, scannedAt: 't', members: [{ key: 'p', name: 'P', coverage: {} }, { key: 'q', name: 'Q', coverage: {} }],
     edges: [e], graph: { mode: 'none', file: null, nodes: 0, bridges: 0 }, errors: [] };
@@ -204,7 +196,7 @@ test('graphify paths relative to the common code dir still resolve: context and 
 });
 
 test('the merged graph and the edge context carry no raw secret from node text (killer: D21 redaction)', async () => {
-  const GHP = 'ghp_0123456789abcdefghijklmnopqrstuvwxyz'; // graphify slugs document text into ids
+  const GHP = 'ghp_0123456789abcdefghijklmnopqrstuvwxyz';
   const secretNodes = [{ id: 'api_why', label: 'Connect with password=hunter2', file_type: 'rationale', source_file: 'api.ts', source_location: 'L3' },
     { id: 'api_tok', label: 'withToken(token: abc123def)', file_type: 'code', source_file: 'api.ts', source_location: 'L3' },
     { id: 'api_boot', label: 'boot(password=hunter2x)', file_type: 'code', source_file: 'page.ts', source_location: 'L1' },

@@ -1,7 +1,3 @@
-// v115: seed AND refresh the shipped Shaper workflow (wf_plans, plan 07 C15, README S2/S23) as a v2 row — the V113
-// (Build a plan) shape for one more shipped graph. A fresh DB and a DB stamped at v114 both gain it; an archived row
-// or a person's own live row holding the id is never resurrected or rewritten; a person-edited seed is left alone by
-// the refresh that runs on every later bump, and a deleted row is not seeded again.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -121,8 +117,6 @@ test('the refresh on a later bump leaves a person-edited seed and a pinned curre
 });
 
 test('a deleted wf_plans is not brought back by a later bump', async () => {
-  // Stamped at the seed's own rung or later, a bump must not re-run the INSERT (deleteWorkflow really DELETEs).
-  // The stamps extend by themselves as SCHEMA_VERSION grows.
   const stamps = Array.from({ length: SCHEMA_VERSION - 114 }, (_, i) => 115 + i);
   await checkRows([
     { name: 'db.mjs seeds at its own rung, never at every bump', run: () => {

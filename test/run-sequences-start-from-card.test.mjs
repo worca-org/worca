@@ -1,7 +1,3 @@
-// test/run-sequences-start-from-card.test.mjs — chat flow C6: the sequence card's door without a request.
-// startSequenceFromCard answers what POST /api/run-sequences answers for the same card (the started, the refused and the
-// already-started card, the lock), flips the card with `starting: null, held: null` (C4), and answers 503 while Worca
-// drains. Booted like test/api-run-sequences-card.test.mjs (mock mode, no scheduler timer).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -37,7 +33,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no reply turn on a member's run
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
   ({ _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   store = await import('../src/core/ask/store.mjs');
@@ -65,7 +61,6 @@ after(async () => {
 
 const mode = (m) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': m });
 let cardN = 0;
-/** A proposed `run-sequence` card in a fresh chat; `block` adds keys to the stored block. */
 function sequenceCard(over = {}, block = {}) {
   const thread = store.createThread();
   const id = `card_5f${String(++cardN).padStart(6, '0')}`;
@@ -112,7 +107,6 @@ test('the started card: 201 { id } as the route answers, the card flips with sta
   assert.equal(row.ask_card_id, link.askCardId);
   const [m1] = getDb().prepare('SELECT * FROM run_sequence_members WHERE sequence_id = ? ORDER BY position').all(r.body.id);
   assert.ok(runs.get(m1.ticket_id), 'member 1 runs: the scheduler ticked after the create, as created() does');
-  // The route's flip carries the same two keys.
   assert.equal(cardOf(twin).starting, null);
   assert.equal(cardOf(twin).held, null);
   startedLink = link;
@@ -139,7 +133,6 @@ test('the refused card: the branch rule, the card\'s type, an unknown chat or ca
     assert.deepEqual(await door(b), r);
     assert.equal(cardOf(a).state, 'proposed');
     assert.deepEqual(counts(), before, 'nothing is staged or queued');
-    // A refused start holds no lock: the same card with a branch picked starts.
     const picked = await fromCard(a, { sourceBranch: branch });
     assert.equal(picked.status, 201, JSON.stringify(picked.body));
   } finally { mode('current'); }
@@ -154,7 +147,6 @@ test('the refused card: the branch rule, the card\'s type, an unknown chat or ca
   assert.deepEqual(await door(ghostThread), await fromCard(ghostThread));
   const ghostCard = { askThreadId: thread.id, askCardId: 'card_0e0e0e0e' };
   assert.deepEqual(await fromCard(ghostCard), { status: 400, body: { error: 'unknown askCardId' } });
-  // A branch picked on the card wins over the one the card names: it starts, as the route's door does.
   const named = sequenceCard({ sourceBranch: branch });
   const picked = await fromCard(named, { sourceBranch: branch });
   assert.equal(picked.status, 201, JSON.stringify(picked.body));

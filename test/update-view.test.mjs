@@ -1,6 +1,3 @@
-// test/update-view.test.mjs
-// The About card's manual update models (issue #841): the version picker rows, the default pick,
-// the action per pick, and the Update row per status and eligibility. Pure: no jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pickerRows, defaultSelection, pickAction, updateRowModel, manualCommand } from '../ui/public/update-view.mjs';

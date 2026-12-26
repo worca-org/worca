@@ -1,7 +1,3 @@
-// test/skills-pipeline-sideload.test.mjs — skills registry design §4.1/§4.3, the safety net end to end:
-// a mock run through the REAL executor whose runClaude seam refuses --plugin-dir before init (a managed
-// `disableSideloadFlags` Worca could not read). The refused agent is dispatched again without the set
-// plugins, every later agent spawns without them, and the run says so once and goes on.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -26,7 +22,7 @@ test('a refused --plugin-dir drops the set skills for the rest of the run: one r
   _testing.runClaude = async (opts) => {
     calls.push(opts.pluginDirs);
     if (opts.pluginDirs?.length) throw new Error(REFUSAL);
-    return runClaude(opts);                       // the offline mock runner
+    return runClaude(opts);
   };
   const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true } });
   assert.equal((await orch.run()).status, 'done', 'the run goes on');

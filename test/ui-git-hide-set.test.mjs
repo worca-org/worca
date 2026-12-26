@@ -1,5 +1,3 @@
-// test/ui-git-hide-set.test.mjs (part 1) — the shell's git-only markup carries data-needs-git and is gated at first
-// paint while git is off; the U2a surfaces never are.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -13,13 +11,11 @@ const rules = styleRules();
 const MARKUP = ['#branch-fields', '#proj-add-tab-clone', '#sync-settings-card', '#actions-settings-card', '#pr-settings-card',
   '.rd-base', '.rd-branch-copy', '.rd-sync', '.hist-merge', '.hd-pr',
   '.hd-publish', '.hd-pr-link', '.hd-push', '.hd-published', '.hd-base-check', '.hd-pr-repos', '.hd-base', '.hd-branch-copy',
-  '.wiz-import', '[data-pdest="marketplace"]', '#export-marketplace-field'];   // dev's git-spawning workspace import and #717 export
+  '.wiz-import', '[data-pdest="marketplace"]', '#export-marketplace-field'];
 const KEPT = ['[data-nav="workspaces"]', '[data-nav="marketplace"]', '[data-nav="team-metrics"]', '[data-nav="team-policy"]',
   '#mk-root', '#proj-add-tab-folder', '#projectSelect'];
 const doc = (git) => trackDom(new JSDOM(renderIndexHtml(html, 'system', 'expert', undefined, { git }))).window.document;
 const gated = (el, d = el.ownerDocument) => d.documentElement.dataset.git === 'off' && !!el.closest('[data-needs-git]');
-// The run and History pages are <template>s (#run-detail-tpl, #hist-detail-tpl): querySelectorAll never enters a
-// template's content, whose nodes belong to an inert document — search every template too and read data-git off the shell.
 const all = (d, s) => [d, ...[...d.querySelectorAll('template')].map((t) => t.content)].flatMap((r) => [...r.querySelectorAll(s)]);
 
 test('hide set: static markup', async () => {
@@ -47,12 +43,12 @@ test('hide set: static markup', async () => {
 });
 
 import { bootGitApp } from './helpers/git-app-boot.mjs';
-import * as homeFeatures from '../ui/public/chat/home-features.mjs';   // namespace: a missing FEATURE_CARDS is a row failure, not a link error
+import * as homeFeatures from '../ui/public/chat/home-features.mjs';
 import { buildPullRequestCard } from '../ui/public/chat/action-cards.mjs';
 import { createSchedulesView } from '../ui/public/schedules-view.mjs';
 const bootApp = (o = {}) => bootGitApp({ trackDom, ...o });
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const pastCoalesce = () => new Promise((r) => setTimeout(r, 400));   // refreshSyncChips is coalesced (SYNC_CHIPS_MS = 300)
+const pastCoalesce = () => new Promise((r) => setTimeout(r, 400));
 
 test('hide set: JS-built surfaces and requests', async () => {
   await checkRows([
@@ -81,13 +77,12 @@ test('hide set: JS-built surfaces and requests', async () => {
     { name: 'New run without git: picking a project asks for no branch list', run: async () => {
       const { window, doc, calls } = await bootApp({ git: false });
       window.location.hash = 'new'; for (let i = 0; i < 6; i++) await tick();
-      const sel = doc.querySelector('#projectSelect');                   // a fresh boot selects nothing: pick the project
+      const sel = doc.querySelector('#projectSelect');
       sel.value = '/data/alpha'; sel.dispatchEvent(new window.Event('change', { bubbles: true }));
       for (let i = 0; i < 6; i++) await tick();
       assert.ok(!calls.some((u) => u.startsWith('/api/branches')));
     } },
     { name: 'Start without git sends none of the branch choices still in the form; with git the same form sends them', run: async () => {
-      // A workspace of Git projects: the one target whose form keeps its branch fields while git is missing.
       const started = async (git) => {
         const { window, doc } = await bootApp({ git });
         const bodies = []; const base = window.fetch;
@@ -187,8 +182,6 @@ test('hide set: JS-built surfaces and requests', async () => {
   ]);
 });
 
-// Part 3 — the plugin install sheet while git is off: the server decides (P6 installs GitHub repos over HTTPS
-// without git), and its GIT_MISSING refusal stays inside the sheet (U17).
 const MKT = { id: 'gh', url: 'https://github.com/acme/m', name: 'GH', builtin: false, warnings: [],
   lastSync: { sha: 'a'.repeat(40), at: '2026-10-01T00:00:00.000Z' }, plugins: [{ name: 'gh-plugin', subdir: 'p', inventory: {} }] };
 const sheetOpen = (doc) => { const h = doc.getElementById('mk-sheet-host'); return !!h && !h.hidden && !h.classList.contains('hidden'); };
@@ -211,7 +204,7 @@ async function installScenario(git, answer) {
   window.location.hash = '#marketplace'; for (let i = 0; i < 8; i++) await wait(5);
   doc.querySelector('button.mk-tile[data-key="gh/gh-plugin"]').click(); await wait(5);
   const install = doc.querySelector('#mk-sheet .mk-sheet-foot [data-act="install"]');
-  install.click(); if (!git) install.click();   // no git: a double click while the request runs must not POST twice
+  install.click(); if (!git) install.click();
   for (let i = 0; i < 20; i++) await wait(10);
   const chipEl = doc.querySelector('#mk-sheet .mk-src .pl-needs-git');
   return { posts: posts.length, sheetOpen: sheetOpen(doc), chip: chipEl ? chipEl.textContent : null,
@@ -260,7 +253,6 @@ test('hide set: the plugin install sheet while git is off', async () => {
   ]);
 });
 
-// Part 4 — gates the rows above leave unpinned (review cycle 1: each row fails with its gate deleted).
 import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
 import { registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
@@ -359,15 +351,12 @@ test('hide set: chained tickets, a live flip on New run, the workspace Actions l
   ]);
 });
 
-// Part 5 — the run pages, New run, Team policy, Schedules and the chat's context popover, driven through the app.
 import { ROW, DETAIL, DETAIL_URL, detailHash } from './helpers/history-detail-boot.mjs';
 import { bootApp as bootRunPage, helloRun } from './helpers/run-page-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { GIT_MISSING_TEXT } from '../ui/public/git-gate.mjs';
 
 const ticks = async (n = 10) => { for (let i = 0; i < n; i++) await tick(); };
-/** Answer some of a booted app's requests: `answers(url, opts)` gives a body (or a promise of one; a body with a `code` is
- *  a 409), undefined leaves the request to the boot's own fetch. Returns the "METHOD url" list asked from here on. */
 function answering(window, answers) {
   const asked = []; const base = window.fetch;
   const fake = (url, opts = {}) => {
@@ -385,7 +374,6 @@ test('hide set: the run pages, New run, Team policy, Schedules and the context p
   await checkRows([
     { name: 'run pages: a link opens no tab the page hides (Diff and Actions without git, Agents at Simple), drawn or still loading; without git More lists neither and Create PR in Chat opens no Ship it', run: async () => {
       const { window, doc, ws } = await bootApp({ git: false });
-      // jsdom lays nothing out: every tab is 100px wide in a 320px bar, so most of them go under More.
       Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.matches('.rd-tabs, .hd-tabs') ? 320 : 0; } });
       window.HTMLButtonElement.prototype.getBoundingClientRect = () => ({ width: 100 });
       answering(window, (u) => (u.endsWith('/api/history') ? { pipelines: [{ ...ROW, pr: null }], ghAvailable: true } : u.endsWith(DETAIL_URL) ? DETAIL : undefined));
@@ -406,7 +394,7 @@ test('hide set: the run pages, New run, Team policy, Schedules and the context p
       for (const page of [detailHash, 'running/r1']) {
         for (const [level, hidden] of [['simple', ['agents']], ['expert', ['diff', 'actions']]]) {
           doc.documentElement.dataset.level = level;
-          window.location.hash = 'projects'; await ticks();                    // the next visit draws the page anew
+          window.location.hash = 'projects'; await ticks();
           assert.equal(await opens(page, hidden[0]), 'overview', `${page}, still loading: ${hidden[0]} stays closed`);
           assert.equal(await opens(page, 'task'), 'task');
           for (const tab of hidden) assert.equal(await opens(page, tab), 'task', `${page}, drawn: ${tab} stays closed`);
@@ -461,7 +449,7 @@ test('hide set: the run pages, New run, Team policy, Schedules and the context p
       let answer = null;
       const asked = answering(window, (u) => (u === '/api/plugins/install' ? new Promise((r) => { answer = r; })
         : u.startsWith('/api/marketplaces') ? { ok: true, marketplaces: [MKT] } : u.startsWith('/api/plugins') ? { plugins: [], orphans: [] } : undefined));
-      window.location.hash = 'marketplace'; await ticks();                     // the dialog reads the marketplaces the page loaded
+      window.location.hash = 'marketplace'; await ticks();
       const row = Object.assign(doc.createElement('button'), { className: 'pl-policy-install' });
       row.dataset.name = 'gh-plugin';
       doc.querySelector('section[data-view="team-policy"]').append(row);
@@ -485,7 +473,7 @@ test('hide set: the run pages, New run, Team policy, Schedules and the context p
     } },
     { name: 'Schedules in the app: an opened row names its branches with git, and none once git is off', run: async () => {
       const { window, doc, ws } = await bootApp({ git: true });
-      globalThis.DOMParser = window.DOMParser;                                 // the page's icons
+      globalThis.DOMParser = window.DOMParser;
       const at = new Date(Date.now() + 3600_000).toISOString();
       const ticket = { id: 't1', kind: 'once', scheduleId: null, title: 't1', runAt: at, scheduledFor: at, status: 'scheduled', ifMissed: 'run', graceMin: 360,
         summary: { target: 'project', workflowId: 'wf_default', prompt: 'p', source: null, sourceBranch: 'main', featureBranch: 'feat-x', mock: false } };

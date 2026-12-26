@@ -1,4 +1,3 @@
-// test/results-assemble.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bucketFiles, selectKeyChecks, splitNitpicks, linkIssues, assembleResults, joinMemberPatches, splitMemberPatches }
@@ -19,7 +18,7 @@ test('bucketFiles splits new vs changed and sums lines', () => {
   const b = bucketFiles(ns, num);
   assert.deepEqual(b.newFiles.map((f) => f.path), ['src/new.ts']);
   assert.equal(b.counts.filesNew, 1);
-  assert.equal(b.counts.filesChanged, 3); // M + D + R
+  assert.equal(b.counts.filesChanged, 3);
   assert.equal(b.counts.filesDeleted, 1);
   assert.equal(b.counts.linesAdded, 14);
   assert.equal(b.counts.linesRemoved, 3);
@@ -38,10 +37,10 @@ test('selectKeyChecks keeps latest cycle, critical+major, sorted, deduped', () =
     { kind: 'plan', cycle: 1, issues: [{ severity: 'major', title: 'B', detail: 'd', location: '' }], summary: '' },
   ];
   const checks = selectKeyChecks(reviews);
-  assert.deepEqual(checks.map((c) => c.title), ['A', 'B']); // critical first, dedup B across kinds
-  assert.equal(checks.find((c) => c.title === 'B').kind, 'impl,plan'); // cross-kind tag
+  assert.deepEqual(checks.map((c) => c.title), ['A', 'B']);
+  assert.equal(checks.find((c) => c.title === 'B').kind, 'impl,plan');
   assert.ok(checks.every((c) => c.id));
-  assert.ok(!checks.some((c) => c.title === 'old')); // cycle 1 superseded
+  assert.ok(!checks.some((c) => c.title === 'old'));
 });
 
 test('splitNitpicks returns only minor+suggestion of latest cycle', () => {
@@ -73,7 +72,7 @@ test('assembleResults is deterministic (byte-identical)', () => {
   const r = assembleResults(input);
   assert.equal(r.summary.blockingIssues, 1);
   assert.equal(r.summary.filesNew, 1);
-  assert.equal(r.keyThingsToCheck[0].file, 'b.ts'); // linked
+  assert.equal(r.keyThingsToCheck[0].file, 'b.ts');
 });
 
 test('assembleResults adds the latest checklist tally only when a review carries one (spec D7)', () => {

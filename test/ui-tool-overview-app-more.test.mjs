@@ -1,4 +1,3 @@
-// test/ui-tool-overview-app-more.test.mjs — the tool panel's Overview in the real app, part 2 (issue 1064): no-project and run-page Overviews, live runs, Background and Context.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PK, TID, NOPROJ, WSCHAT, wait, until, boot } from './helpers/tool-overview-boot.mjs';
@@ -19,7 +18,7 @@ test('in the real app: the run page Overview shows its branch and PR', async () 
   const a = await boot({ url: `http://localhost:4317/#history/${KEY}/${ROW.id}`, rows: [ROW] });
   await a.settle(12);
   await a.openOverview();
-  assert.ok(await until(() => a.rowsOf('environment').includes(ROW.branch)), JSON.stringify(a.rowsOf('environment')));   // historyRow: the History row's branch
+  assert.ok(await until(() => a.rowsOf('environment').includes(ROW.branch)), JSON.stringify(a.rowsOf('environment')));
   assert.ok(a.rec.askRuns.some((p) => p.endsWith(`/api/ask/runs/${ROW.id}`)), a.rec.askRuns.join());
   assert.ok(await until(() => a.rowsOf('pr').includes('o/r#9')), JSON.stringify(a.rowsOf('pr')));
 });
@@ -32,7 +31,7 @@ test('in the real app: a live run overlays the saved row (runStore); a workspace
   await a.openOverview();
   assert.ok(await until(() => /Running/.test(a.sec('runs')?.querySelector('.tov-meta')?.textContent || '')), a.sec('runs')?.textContent);
   const w = await boot({ url: `http://localhost:4317/#chat/${WSCHAT}` });
-  w.dispatch({ type: 'workspaces-changed' });   // the chat page loads workspace names on demand
+  w.dispatch({ type: 'workspaces-changed' });
   await w.settle(8);
   await w.openOverview();
   assert.ok(await until(() => w.rowsOf('environment').includes('Shop')), JSON.stringify(w.rowsOf('environment')));
@@ -128,7 +127,7 @@ test('in the real app: Context\'s actions are the chat panel\'s: one worktree re
   assert.ok(await until(() => a.sec('context')?.querySelector('.tov-body .ask-wt-row')), 'the worktree row');
   await a.settle(12);
   assert.equal(gets.length, before + 1, 'refresh: one worktrees GET when Context opens');
-  a.dispatch({ type: 'ask-worktrees', threadId: TID, worktrees: [WT] });   // a later redraw of Context
+  a.dispatch({ type: 'ask-worktrees', threadId: TID, worktrees: [WT] });
   await a.settle(12);
   await wait(40);
   assert.ok(a.sec('context').querySelector('.tov-body .ask-wt-row'));

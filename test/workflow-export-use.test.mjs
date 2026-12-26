@@ -1,7 +1,3 @@
-// test/workflow-export-use.test.mjs — D17 (plans/workflow-tests-plan.md): every export path takes `use`,
-// 'draft' (the default: today's behaviour) or a version number, and exports exactly that. The fixture is one
-// workflow whose version 1 has a user agent the draft has since dropped, and whose draft has another name.
-// No flag: an explicit version number needs none (runnableOf).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -34,7 +30,6 @@ before(async () => {
     wires: [wire('w1', 'n_task', 'task', 'n_plan', 'task'), wire('w2', 'n_plan', 'plan', 'n_shared', 'task'),
       wire('w3', 'n_shared', 'out', 'n_end', 'result')] });
   assert.equal((await createVersion(ID, { note: 'First version for the team' })).versionNo, 1);
-  // The draft drops the user agent and is renamed.
   await writeGraphWorkflow({ id: ID, name: 'Export Use Draft', domain: 'coding', nodes: [task, plan, end],
     wires: [wire('w1', 'n_task', 'task', 'n_plan', 'task'), wire('w2', 'n_plan', 'plan', 'n_end', 'result')] });
 });
@@ -79,7 +74,6 @@ test('Claude Code skill: planExport({ use: 1 }) builds from version 1, the defau
 });
 
 test('Claude Code skill: the skill (its slug, its command) is the workflow\'s, whatever version is exported', async () => {
-  // Version 1 is named "Export Use", the draft "Export Use Draft": exporting v1 updates the same skill.
   const has = (p, re) => [...p.created, ...p.updated, ...p.noop].some((f) => re.test(f.split(sep).join('/')));
   for (const use of [1, 'draft', undefined]) {
     const plan = await planExport({ workflowId: ID, destination: 'project', projectDir: await tmp(), ...(use === undefined ? {} : { use }) });

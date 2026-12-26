@@ -1,5 +1,3 @@
-// src/core/update-eligibility.mjs
-// Who may update this Worca from the app (issue #841). Pure apart from probeNpmGlobal.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
@@ -21,7 +19,6 @@ export const UPDATE_MESSAGES = Object.freeze({
   mock: 'Updates are off in mock mode.',
 });
 
-/** Shared = not a local deployment, or a trusted-header shared sign-in. WORCA_IDENTITY_NAME does not count. */
 export function isSharedInstall({ deployment, env = process.env }) {
   return deployment !== 'local' || !!String(env.WORCA_IDENTITY_HEADER || '').trim();
 }
@@ -40,7 +37,6 @@ export function updateEligibility({ deployment, env = process.env, sourceBuild, 
   return { canUpdate: true, reason: null, message: '', dryRun: false };
 }
 
-/** Where `npm install -g` puts @worca/app, whether this package is that copy, and whether npm may write there. */
 export async function probeNpmGlobal({ packageRoot, exec = execFileP, platform = process.platform, fsx = fs, env = process.env, execPath = process.execPath } = {}) {
   const opts = { windowsHide: true, timeout: 15_000 };
   const npm = (args) => runNpm(exec, args, opts, { platform, env, execPath, exists: (f) => fsx.existsSync(f) });
@@ -54,7 +50,7 @@ export async function probeNpmGlobal({ packageRoot, exec = execFileP, platform =
   const real = (p) => { try { return fsx.realpathSync(p); } catch { return p; } };
   const norm = (p) => (platform === 'win32' ? p.toLowerCase() : p);
   const realRoot = real(root);
-  const onDisk = (p) => { try { return fsx.realpathSync.native(p); } catch { return p; } };   // npm's prefix can be typed in other letter case
+  const onDisk = (p) => { try { return fsx.realpathSync.native(p); } catch { return p; } };
   const underRoot = norm(onDisk(packageRoot)) === norm(P.join(onDisk(root), '@worca', 'app'));
   const binDir = platform === 'win32' ? prefix : P.join(prefix, 'bin');
   const dirs = [realRoot, P.join(realRoot, '@worca'), binDir].filter(Boolean);

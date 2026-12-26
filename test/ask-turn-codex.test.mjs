@@ -1,4 +1,3 @@
-// test/ask-turn-codex.test.mjs — an Ask turn on Codex (cascading-settings-design.md §4.6, D13, D15, §8 tests 16–17).
 import { test, after } from 'node:test';
 import { rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -8,7 +7,6 @@ import { createThread, appendMessage, getMessage, getThread } from '../src/core/
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json lives under $HOME/.worca-cc (the Ask slot, the Ask caps): HOME is a scratch dir too.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 const scratchHome = tmpDir('worca-2b-home-');
 process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -18,7 +16,6 @@ after(() => {
   }
   rmSync(scratchHome, { recursive: true, force: true });
 });
-// A short lockdown and a codex that has its features: what reaches the spawn is the adapter's concern (codex-ask-adapter).
 const TEST_LOCKDOWN = () => ['--disable', 'shell_tool'];
 
 function seed() {

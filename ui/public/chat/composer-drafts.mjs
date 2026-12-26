@@ -1,20 +1,16 @@
-// The Chat composer's drafts: one per chat and one for New chat. Text and attached Requirements features persist under
-// one storage key; files and the quote stay in memory, so a reload loses them. Every write re-reads storage first, so
-// two tabs editing different chats never wipe each other's drafts. No DOM.
 import { normalizeAttached } from '../requirements-attach/store.mjs';
 
 export const DRAFTS_KEY = 'worca-cc.ask.drafts';
-export const NEW_CHAT = 'new';            // thread ids are ask_<8 hex>, so this cannot collide with one
+export const NEW_CHAT = 'new';
 export const MAX_DRAFTS = 50;
 
 const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isRecord = (v) => isMap(v) && typeof v.text === 'string';
 
 export function createComposerDrafts({ storage, key = DRAFTS_KEY, max = MAX_DRAFTS, now = Date.now }) {
-  const memory = new Map();    // chatKey → { files, quote }
-  const unsaved = new Map();   // chatKey → record, or null (removed): what storage has not taken (full, blocked)
+  const memory = new Map();
+  const unsaved = new Map();
 
-  /** The stored records, or null when storage cannot be read. */
   function readStored() {
     let raw;
     try { raw = storage.getItem(key); } catch { return null; }
@@ -22,7 +18,7 @@ export function createComposerDrafts({ storage, key = DRAFTS_KEY, max = MAX_DRAF
     try {
       const parsed = JSON.parse(raw);
       if (isMap(parsed)) for (const [k, v] of Object.entries(parsed)) if (isRecord(v)) out.set(k, v);
-    } catch { /* corrupt: the next write replaces it */ }
+    } catch {}
     return out;
   }
 
@@ -32,12 +28,11 @@ export function createComposerDrafts({ storage, key = DRAFTS_KEY, max = MAX_DRAF
   }
   const records = () => withUnsaved(readStored() || new Map());
 
-  /** One read-modify-write. `changes`: chatKey → its record, or null to remove it. */
   function write(changes) {
     for (const [k, rec] of changes) unsaved.set(k, rec);
     const stored = readStored();
     // Why: Storage that cannot be read is not empty: a write now would wipe the drafts of every other chat.
-    if (!stored) return;                  // unreadable: writing now would wipe what is there
+    if (!stored) return;
     const next = withUnsaved(stored);
     const evicted = [...next]
       .filter(([k]) => !changes.has(k))
@@ -48,7 +43,7 @@ export function createComposerDrafts({ storage, key = DRAFTS_KEY, max = MAX_DRAF
     try {
       storage.setItem(key, JSON.stringify(Object.fromEntries(next)));
     } catch {
-      return;                             // quota, private mode: memory still drives the open tab
+      return;
     }
     unsaved.clear();
     for (const k of evicted) memory.delete(k);
@@ -61,11 +56,10 @@ export function createComposerDrafts({ storage, key = DRAFTS_KEY, max = MAX_DRAF
       text: rec ? rec.text : '',
       features: normalizeAttached(rec?.features),
       files: kept ? [...kept.files] : [],
-      quote: kept ? kept.quote : null,    // the same object: a send knows its own quote by identity
+      quote: kept ? kept.quote : null,
     };
   }
 
-  /** `ids`: chat keys; null = every one but New chat's. */
   function dropMany(ids) {
     const gone = ids || [...new Set([...records().keys(), ...memory.keys()])].filter((k) => k !== NEW_CHAT);
     for (const k of gone) memory.delete(k);

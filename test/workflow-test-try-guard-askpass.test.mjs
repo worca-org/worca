@@ -1,6 +1,3 @@
-// test/workflow-test-try-guard-askpass.test.mjs — workflow tests 3b, final review E1: git in a try cannot sign in through an
-// askpass program (GIT_ASKPASS, SSH_ASKPASS, core.askPass, VS Code's askpass and its IPC handle) or a credential helper an
-// inherited GIT_CONFIG_PARAMETERS names. git runs against a server on 127.0.0.1 only.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -69,7 +66,7 @@ test('E1 probe: with an inherited askpass, core.askPass and a GIT_CONFIG_PARAMET
   try {
     for (const [name, extra] of Object.entries(cases)) {
       const env0 = { ...process.env, ...reset, ...extra };
-      for (const k of Object.keys(env0)) if (/askpass/i.test(k) && !(k in extra)) delete env0[k];   // VS Code's own, when the test runs in it
+      for (const k of Object.keys(env0)) if (/askpass/i.test(k) && !(k in extra)) delete env0[k];
       rmSync(marker, { force: true }); auths = [];
       await gitAsync(env0);
       assert.ok(auths.some(Boolean), `control (${name}): without the guard git signs in`);

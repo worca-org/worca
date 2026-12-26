@@ -6,9 +6,9 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export default defineConfig({
   testDir: '.',
   testMatch: /.*\.spec\.mjs$/,
-  testIgnore: specIgnores(ROOT, process.env), // quarantined specs (test/quarantine.json) run in quarantine.yml only
+  testIgnore: specIgnores(ROOT, process.env),
   // Why: A shorter limit times out in the emulated Linux container that renders the baselines.
-  timeout: 120_000,   // v8: headroom for update-linux under amd64 emulation on Apple Silicon
+  timeout: 120_000,
   workers: 1,
   retries: 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]] : 'list',

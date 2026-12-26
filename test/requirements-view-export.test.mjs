@@ -1,5 +1,3 @@
-// test/requirements-view-export.test.mjs — Export to a tracker on the Requirements page in jsdom with a fake API
-// (plans/requirements-a6-design.md §7; design round 5, boards 26–31). No server, no tracker.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -16,7 +14,6 @@ const settle = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
 after(() => window.close());
 const { createRequirementsView } = await import('../ui/public/requirements-view.mjs');
 
-/** Routes: `METHOD url` → a value, or (body) => value (may be a promise); a value { __status, body } answers that status. */
 function fakeApi(routes) {
   const calls = [];
   globalThis.fetch = async (url, opts = {}) => {
@@ -81,8 +78,6 @@ const menuItems = (host) => [...host.querySelectorAll('[data-menu="export"] [rol
 const pick = (sel, value) => { sel.value = value; sel.dispatchEvent(new window.Event('change')); };
 const optionTexts = (sel) => [...sel.options].map((o) => o.textContent);
 
-// ── the menu (board 26's note, D1) ──
-
 test('board 26: Export ▾ ends with a separator, Export to Jira… and Export setup…', async () => {
   const { host } = await openFeature(feature());
   assert.deepEqual(menuItems(host), ['Save to specs/', 'Copy Markdown', 'Download .md', '—', 'Export to Jira…', 'Export setup…']);
@@ -137,8 +132,6 @@ test('Connect a tracker…: a modal dialog with the line, Close focused, the Mar
   assert.equal(nav.getAttribute('inert'), null, 'released');
   assert.equal(document.activeElement, q('menu-export', host));
 });
-
-// ── the setup (board 26, D2, D16) ──
 
 test('board 26: the first Export to Jira… opens Set up export for shop, each select loaded through options as the one before it', async () => {
   const { host, calls } = await openFeature(feature({ export: XV({ hasSetup: false }) }), SETUP_ROUTES());
@@ -203,7 +196,6 @@ test('setup: labels added (Enter) and removed, a Jira field for the criteria, a 
 
 test('setup: an answer for a connection no longer chosen is dropped; a failure shows the server\'s sentence; a Jira too old says so', async () => {
   let release;
-  // openFeature copies the routes, so the options route reads `options`, which the test swaps below
   let options = (b) => (b.profile === 'acme' && !b.project ? new Promise((r) => { release = () => r(optionsAnswer(b)); }) : optionsAnswer(b));
   const routes = SETUP_ROUTES();
   routes[`POST ${SETUP_URL}/options`] = (b) => options(b);
@@ -239,9 +231,6 @@ test('CSS: the A6 rules sit inside the Requirements block and use tokens only', 
   assert.ok(mine.every((l) => !bad.test(l)), mine.filter((l) => bad.test(l)).join('\n'));
 });
 
-// ── the setup: typed labels, a gone connection, the focus, the selects ──
-
-/** A route that answers only when the test lets it: `hold.route` for the fake API, `hold.release()` answers. */
 const held = (answer) => {
   const hold = { release: null };
   hold.route = (b) => new Promise((r) => { hold.release = () => r(typeof answer === 'function' ? answer(b) : answer); });
@@ -360,7 +349,6 @@ test('setup: Shift+Tab from the title wraps to the last control; Escape while co
   assert.equal(dlg(), null);
 });
 
-/** Type `value` into a Labels field and press Enter. */
 const addLabel = async (input, value) => {
   input.value = value;
   input.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -450,7 +438,7 @@ test('setup: a label typed before the setup loaded is a change; Escape asks afte
   const input = q('setup-lab-in');
   input.value = 'web';
   input.dispatchEvent(new window.Event('input', { bubbles: true }));
-  for (let i = 0; i < 3; i += 1) { slow.release(); await settle(); }   // the projects, the issue types, the fields
+  for (let i = 0; i < 3; i += 1) { slow.release(); await settle(); }
   assert.equal(q('setup-project').value, 'SHOP', 'loaded');
   pressEscape(window);
   assert.ok(discardPrompt(document), 'the load does not make the typed words the starting point');
@@ -511,7 +499,6 @@ test('CSS (board 26): the label field shares the chips row, the buttons sit unde
   assert.match(css, /\.req-export-menupop\[hidden\]\{display:none\}/);
 });
 
-// ── the preview, Export anyway, Export again, the comment, the chip, History (boards 27, 28) ──
 const DESC = ['## Goal', '', 'Customers cancel an order themselves until it leaves the warehouse.', '', 'Measure: a third fewer support calls.', '',
   '## Main flow', '', '1. Open the order.', '2. Cancel it.', '',
   '## Acceptance criteria', '', '- R-po-1 A customer can cancel a paid order.', '- R-po-2 <img src=x onerror=alert(1)> stays text', '',
@@ -545,7 +532,6 @@ test('board 27: with a setup a Ready feature goes straight to the preview: the f
   assert.equal(text(document.getElementById(d.getAttribute('aria-labelledby'))), 'Export FEAT-7 to Jira');
   const title = d.querySelector('h2');
   assert.deepEqual([document.activeElement, title.getAttribute('tabindex')], [title, '-1'], 'the focus is in the dialog, on its title');
-  // board 31's phone title: CSS hides this part at 900 px and narrower and shows the line under the title
   assert.deepEqual([text(title.querySelector('.req-export-tid')), text(d.querySelector('.req-export-sub'))],
     ['FEAT-7', 'FEAT-7 · Cancel an order before it ships']);
   assert.equal(text(d.querySelector('.req-dlg-lead')), 'This is the ticket Worca will create in SHOP. Change the issue type, labels or priority for this export.');
@@ -781,7 +767,6 @@ test('a ticket URL that is not http(s) is no link: the chip and the History line
   assert.equal(host.querySelector('a[href^="javascript"], a[href*="data:"]'), null);
 });
 
-// ── the server's answers and the dialogs' rules ──
 const STALE_MSG = 'The spec changed since the preview. Look at the preview again.';
 
 test('a stale preview: the sentence, then a fresh preview (its hash) on screen; Create in Jira sends that one', async () => {
@@ -960,7 +945,6 @@ test('CSS: the preview and again rules sit in the Requirements block (tokens onl
   assert.doesNotMatch(rule('.req-export-mode:has(input:checked)'), /background/);
 });
 
-// ── the edited alert, Not Ready on send, a linked ticket, the previews as regions ──
 const NOT_READY_MSG = 'This feature is not Ready. Give a reason to export it anyway.';
 
 test('board 28: the edited alert sits under the choices, what changed and the note, so picking a choice moves no card', async () => {
@@ -1070,7 +1054,6 @@ test('CSS (boards 28, 29): the edited alert borders with --amber-line; the chip 
   assert.doesNotMatch(rule('.req-export-done'), /background/);
 });
 
-// ── board 29's states, Report back ──
 test('board 29 (1): Worca cannot reach Jira: the sentence (role=alert), "Nothing was recorded…", Try again sends again; the preview stays', async () => {
   let fail = true;
   const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: () => preview(),
@@ -1084,7 +1067,6 @@ test('board 29 (1): Worca cannot reach Jira: the sentence (role=alert), "Nothing
   assert.equal(text(d.querySelector('.req-export-alert-hint')),
     'Nothing was recorded. The preview stays open, so you can try again once the connection is fixed on the Marketplace page (Installed › Jira).');
   assert.deepEqual([text(q('export-go')), q('export-go').disabled, q('export-cancel').disabled], ['Try again', false, false]);
-  // board 29 (1): the alert, then Cancel and Try again, then the note
   const [alertEl, btnRow, note] = [d.querySelector('[role="alert"]'), q('export-go').closest('.req-dlg-btns'), d.querySelector('.req-export-alert-hint')];
   assert.ok(alertEl.compareDocumentPosition(btnRow) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'the buttons under the alert');
   assert.ok(btnRow.compareDocumentPosition(note) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'the note under the buttons');
@@ -1208,7 +1190,7 @@ test('D15, board 29 (6): Report back to SHOP-123 on the Ready to build card, on 
   assert.equal(text(document.getElementById(sw.getAttribute('aria-describedby'))), 'When the run ends, Worca comments with the result and the pull request link, '
     + 'and moves the ticket to Done (the status named in the Jira connection; without one, it only comments).');
   const stranger = document.createElement('input'); stranger.type = 'checkbox'; stranger.checked = true;
-  stranger.setAttribute('data-ui', 'report-other');   // another view's control with a like name is not this switch
+  stranger.setAttribute('data-ui', 'report-other');
   document.body.append(stranger);
   sw.checked = false;
   sw.dispatchEvent(new window.Event('change'));
@@ -1216,7 +1198,7 @@ test('D15, board 29 (6): Report back to SHOP-123 on the Ready to build card, on 
   stranger.remove();
   q('start-go', m.host).click();
   await settle();
-  document.querySelector('[data-ui="runsetup-go"]').click();   // every start goes through the overlay's note step
+  document.querySelector('[data-ui="runsetup-go"]').click();
   await settle();
   assert.equal(m.calls.find((c) => c.url === `${F}/start`).body.reportBack, false);
   m = await openFeature(feature({ export: XV({ link: LINK }) }));
@@ -1245,7 +1227,7 @@ test('D15: the start-before-Ready dialog and the runs card carry the same switch
   area.dispatchEvent(new window.Event('input'));
   [...dlg().querySelectorAll('.btn-primary')].at(-1).click();
   await settle();
-  document.querySelector('[data-ui="runsetup-go"]').click();   // every start goes through the overlay's note step
+  document.querySelector('[data-ui="runsetup-go"]').click();
   await settle();
   assert.equal(calls.find((c) => c.url === `${F}/start`).body.reportBack, true);
   const started = await openFeature(feature({ state: 'started', export: XV({ link: LINK }), changedSinceStart: [{ kind: 'goal', field: 'text', before: 'a', after: 'b' }],
@@ -1257,7 +1239,7 @@ test('D15: without a ticket the start sends no reportBack', async () => {
   const { host, calls } = await openFeature(feature(), { [`POST ${F}/start`]: () => ({ runId: 'r1', version: 1, feature: feature(), turns: [] }) });
   q('start-go', host).click();
   await settle();
-  document.querySelector('[data-ui="runsetup-go"]').click();   // every start goes through the overlay's note step
+  document.querySelector('[data-ui="runsetup-go"]').click();
   await settle();
   assert.equal('reportBack' in calls.find((c) => c.url === `${F}/start`).body, false);
 });
@@ -1300,10 +1282,6 @@ test('NOT_READY mid-dialog: the Not Ready dialog lists the feature as it is now 
   assert.ok(calls.filter((c) => c.method === 'GET' && c.url === F).length >= 2, 'the feature was fetched again');
 });
 
-// ── board 31's phone sheet, leaving the view (D20) ──
-
-/** A phone: window.matchMedia answers (max-width:900px) with `phone.on`; `phone.set` fires a resize across 900 px. Install it
- *  before the view is made (it listens from then on). */
 function withPhone(on = true) {
   const phone = { on, listeners: new Set() };
   const before = window.matchMedia;
@@ -1405,7 +1383,7 @@ test('D20 with A3: an export dialog closed over an open Feature chat phone sheet
     q('mi-export', m.host).click();
     await settle();
     assert.ok(dlg());
-    phone.set(true);   // the window is narrowed to a phone while the export dialog is open
+    phone.set(true);
     q('export-cancel').click();
     assert.equal(dlg(), null);
     assert.ok(m.nav.inert, 'the Feature chat sheet is modal again: the app chrome is inert');
@@ -1419,15 +1397,15 @@ test('D20 (phone): leaving the view with a sheet open leaves nothing inert; a re
   try {
     const m = await openFeature(feature(), { ...SETUP_ROUTES(), [`POST ${PREVIEW_URL}`]: () => preview() });
     const section = document.createElement('section'); section.className = 'view';
-    const other = document.createElement('section'); other.className = 'view hidden';   // another view of the app
+    const other = document.createElement('section'); other.className = 'view hidden';
     document.body.prepend(section, other);
     section.append(m.host);
     q('menu-export', m.host).click();
     q('mi-export', m.host).click();
     await settle();
     assert.ok(dlg() && other.inert && m.nav.inert, 'the sheet is open: the rest of the app is inert');
-    section.classList.add('hidden'); other.classList.remove('hidden');   // the app shows another view ...
-    m.view.leave();                                                       // ... and tells this one
+    section.classList.add('hidden'); other.classList.remove('hidden');
+    m.view.leave();
     assert.equal(dlg(), null, 'the sheet is closed');
     assert.deepEqual(inertIn(), [], 'leaving releases the page');
     phone.set(false); phone.set(true);
@@ -1459,15 +1437,11 @@ test('CSS (board 31): at 900 px and narrower an export dialog is a sheet of the 
   assert.ok(media > start && at < close, 'the sheet rule is inside the 900 px query');
   const phone = css.slice(media, close);
   const rule = css.slice(at, css.indexOf('}', at));
-  // 390×844: fixed to the viewport (inset:0), never the content's size; no cap, no rounded box; it scrolls inside
   for (const decl of ['position:fixed', 'inset:0', 'width:auto', 'height:auto', 'max-width:none', 'max-height:none', 'overflow-y:auto', 'border-radius:0']) {
     assert.ok(rule.includes(decl), decl);
   }
   assert.match(phone, /\.viewer-modal\.req-dlg-wrap\.req-dlg-sheet\{padding:0;place-items:stretch\}/);
-  // the button row (or the preview's footer) stays at the bottom of the sheet while the body scrolls
   assert.match(phone, /\.req-dlg-sheet \.req-export > \.req-dlg-btns,\s*\.req-dlg-sheet \.req-export > \.req-export-foot\{[^}]*position:sticky;bottom:0;[^}]*margin-top:auto[^}]*background:var\(--panel\)/);
-  // full-width buttons; 44 px hit areas as ::after (never min-height:44px): a 32 px .btn grows 7 px each way (30 + 14), a
-  // 28 px .btn-sm 9 px (26 + 18)
   assert.match(phone, /\.req-export \.req-dlg-btns \.btn,\.req-export \.req-export-alert-btns \.btn\{width:100%;position:relative\}/);
   assert.match(phone, /\.req-export \.req-dlg-btns \.btn::after,[^{]*\{content:"";position:absolute;inset:-7px 0\}/);
   assert.match(phone, /\.req-export \.req-export-alert-btns \.btn-sm::after\{inset:-9px 0\}/);
@@ -1475,9 +1449,7 @@ test('CSS (board 31): at 900 px and narrower an export dialog is a sheet of the 
   assert.match(phone, /a\.chip\.req-export-chip::after\{content:"";position:absolute;inset:-8px 0\}/);
   assert.match(phone, /\.req-export-back::after\{content:"";position:absolute;inset:-14px -8px\}/);
   assert.match(phone, /\.req-export-desc\.folded\{max-height:180px;overflow:hidden\}/);
-  // one rule above a footer at every width: the footer's own (the button row inside it drops board 26's rule)
   assert.ok(css.slice(start, media).includes('\n.req-export .req-export-foot .req-dlg-btns{padding-top:0;border-top:0}'), 'outside the phone query');
-  // ← FEAT-7 only on the phone; board 31's title at 900 px and narrower
   const hide = css.indexOf('.req-export-back{display:none}');
   assert.ok(hide > start && hide < media, '← FEAT-7 is hidden above 900 px');
   assert.match(phone, /\.req-export-back\{display:inline-flex;/);
@@ -1485,8 +1457,6 @@ test('CSS (board 31): at 900 px and narrower an export dialog is a sheet of the 
   assert.match(css, /@media \(max-width:900px\)\{\s*\.req-export-title \.req-export-tid\{display:none\}\s*\.req-export-sub\{display:block\}/);
   assert.ok(!/min-height:44px/.test(phone), 'no 44 px min-height in the sheet');
 });
-
-// ── the page inert at every width, focus after a failed send, Forget the link ──
 
 test('Export again: a Try again answering gone puts the focus on the title once (never on Forget the link first)', async () => {
   const REACH = 'Worca could not reach Jira: the API token was refused.';
@@ -1515,7 +1485,7 @@ test('a failed send (unreachable, or a plain refusal) hands the focus back to th
   go.focus();
   go.click();
   assert.equal(go.disabled, true);
-  dropFocus();   // a browser drops the focus of a button that turns disabled (jsdom keeps it: a focused node removed drops it)
+  dropFocus();
   await settle();
   assert.deepEqual([text(go), go.disabled, document.activeElement], ['Try again', false, go], 'unreachable: on Try again');
   go.click();

@@ -1,5 +1,3 @@
-// test/ui-start-submit.test.mjs — New run's Start always comes back: after a pick that failed, a refusal or a lost
-// connection the form says so, both Start buttons work again and the next Start is sent.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { cardAlertOf } from './helpers/feedback.mjs';
@@ -9,7 +7,7 @@ import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const json = (status, body) => Promise.resolve({ ok: status < 300, status, json: async () => body });
 const posts = [];
-let answer;   // what POST /api/run answers: () => a Response, or a throw
+let answer;
 
 const app = useSharedApp({ before, beforeEach, after }, {
   resetHash: 'new',
@@ -31,7 +29,6 @@ function press() { $('run-form').dispatchEvent(new app.window.Event('submit', { 
 async function start() { press(); await app.settle(10); }
 
 const file = (name, body = name) => new app.window.File([body], name, { lastModified: 1000 });
-/** A file whose size can not be read: the pick that holds it fails. */
 function brokenFile(name) {
   const f = file(name);
   Object.defineProperty(f, 'size', { get() { throw new Error(`${name} is gone`); } });
@@ -111,7 +108,7 @@ test('a Start while one is on its way sends nothing, and both buttons wait for t
   await start();
   assert.equal(posts.length, 1);
   assert.deepEqual([$('start-btn').disabled, $('start-more').disabled], [true, true]);
-  await start();   // Enter in a field submits past the disabled button
+  await start();
   assert.equal(posts.length, 1, 'the second Start is ignored');
   release();
   await app.settle(10);

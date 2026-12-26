@@ -1,6 +1,3 @@
-// ui/public/ask-command-card.mjs
-// Ask agent mode (#574): one command Ask ran, live in the chat. A pure DOM factory (doc injected), like
-// ask-run-card.mjs: the panel owns hydration (GET …/commands/:blockId) and the ask-command frames.
 import { paintStatusDot } from './status-dot.mjs';
 import { RUN_STATES } from '../../src/shared/run-model.mjs';
 import { button, h } from './dom.mjs';
@@ -19,7 +16,6 @@ export function pillOf(v) {
   return { text: `exit ${v.exitCode}`, family: v.exitCode === 0 ? 'green' : 'red' };
 }
 
-/** The output toggle's words: how many lines the tail holds ("last N" when the server clipped it). */
 function outputLabel(v) {
   const n = String(v.tail).replace(/\n+$/, '').split('\n').length;
   return `Output · ${v.truncated ? 'last ' : ''}${n} line${n === 1 ? '' : 's'}`;
@@ -28,7 +24,6 @@ function outputLabel(v) {
 const DONE_DOT = Object.freeze({ state: 'done', word: 'Done', dot: 'green', pulse: false, symbol: null });
 const ENDED_DOT = Object.freeze({ ...RUN_STATES.stopped, state: 'ended', word: 'Ended' });
 
-/** The runs status dot for a command view (#911): the same states and colours the Runs list draws. */
 export function dotOf(v) {
   if (!v || v.status === 'running') return { ...RUN_STATES.working, state: 'working' };
   if (v.status === 'stopped' || v.status === 'interrupted') return { ...RUN_STATES.stopped, state: 'stopped' };
@@ -36,7 +31,6 @@ export function dotOf(v) {
   return v.exitCode === 0 ? DONE_DOT : { ...RUN_STATES.failed, state: 'failed' };
 }
 
-/** The row's right-hand words: the time, with pillOf's words in front when the command did not pass. */
 export function metaOf(v, now = Date.now()) {
   const dur = fmtCmdDur(elapsedMs(v, now));
   if (!v || v.status === 'running' || (v.status === 'done' && v.exitCode === 0)) return dur;
@@ -45,8 +39,6 @@ export function metaOf(v, now = Date.now()) {
 
 const OPS = ['&&', '||', '|', ';'];
 
-/** #911: the command cut for light colour (D10). `cmd`: each segment's first word; `op`: |, &&, || and ;; `flag`: -x, --x;
- *  `str`: a word opening with a quote; `text`: the rest, spaces included. Joined, the tokens are the command again. */
 export function commandTokens(cmd) {
   const s = String(cmd || '');
   const out = [];
@@ -59,14 +51,14 @@ export function commandTokens(cmd) {
   while (i < s.length) {
     const c = s[i];
     if (c === ' ' || c === '\t' || c === '\n') {
-      if (c === '\n' && s[i - 1] !== '\\') head = true;          // a new line is a new command, unless continued
+      if (c === '\n' && s[i - 1] !== '\\') head = true;
       push('text', c); i += 1; continue;
     }
     const op = OPS.find((o) => s.startsWith(o, i));
     if (op) { push('op', op); i += op.length; head = true; continue; }
     let j = i;
     while (j < s.length && !/[\s|;]/.test(s[j]) && !s.startsWith('&&', j)) {
-      if (s[j] === '"' || s[j] === "'") {                          // a quoted span stays in its word
+      if (s[j] === '"' || s[j] === "'") {
         const q = s[j];
         j += 1;
         while (j < s.length && s[j] !== q) j += s[j] === '\\' && q === '"' ? 2 : 1;
@@ -88,15 +80,12 @@ export function commandSpans(doc, cmd) {
   return commandTokens(cmd).map((k) => (k.t === 'text' ? doc.createTextNode(k.s) : h(doc, 'span', `ask-cmd-tk-${k.t}`, k.s)));
 }
 
-/** The card's copy button (copy-button.mjs): an icon square named `name`; `read()` gives the text at click time. */
 function cardCopyButton(doc, read, name) {
   const btn = copyButton(doc, { name, cls: 'ask-cmd-copy' });
   btn.addEventListener('click', () => { void copyFromButton(btn, read()); });
   return btn;
 }
 
-/** A click that shows the command's terminal tab. `show()` resolving false means its shell has closed (idle, or Worca
- *  restarted): the control says so and stops offering it, instead of a click that does nothing. */
 const SHELL_CLOSED = 'This command\'s shell has closed (it was idle, or Worca restarted). Its output stays here.';
 function showOrSayClosed(control, show, relabel = () => {}) {
   Promise.resolve(show()).then((shown) => {
@@ -107,26 +96,16 @@ function showOrSayClosed(control, show, relabel = () => {}) {
   }, () => {});
 }
 
-/** The Stop control of a running command: a quiet square-stop icon (as the composer's Stop), never a red button. A stack
- *  of commands shows one at a time, and a red one beside every running line read as an alarm. */
 function stopButton(doc, label, onClick) {
   return button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon ask-cmd-stop', icon: icon(doc, 'stop-square', 14),
     title: label, label, onClick: (e) => { e.currentTarget.disabled = true; onClick(); } });
 }
 
-/** A command long enough that the 3-line clamp may cut it (jsdom cannot measure, so this is a length test). */
 export function longCommand(cmd) {
   const s = String(cmd || '');
   return s.split('\n').length > 3 || s.length > 180;
 }
 
-/** `expanded` / `onToggle`: the full card's output fold, held by the panel per blockId so it outlives a rebuild of the
- *  card. The summary row ignores them: its open state is its output's (one fold).
- *  `keepInPlace(control, change)`: a click folds or unfolds inside it, so the host can keep the toggle where it was
- *  on screen (a transcript pinned to its end would otherwise follow the opened output).
- *  `summarise` (#911): the one-line row, folded until the person opens it (a failure too). `rowOpen`: the person's
- *  open choice; `onRowToggle(open)` reports a click so the panel keeps it across a rebuild.
- *  `now`: the clock (tests pass a fake). */
 export function createCommandCard({ doc, card, onStop, onShow = () => {}, expanded = false, onToggle = () => {},
   keepInPlace = (control, change) => change(), summarise = false, rowOpen, onRowToggle = () => {}, now = () => Date.now(), onTick = () => {} }) {
   if (summarise) return createCommandRow({ doc, card, onStop, onShow, keepInPlace, rowOpen, onRowToggle, now, onTick });
@@ -135,14 +114,12 @@ export function createCommandCard({ doc, card, onStop, onShow = () => {}, expand
   const head = h(doc, 'div', 'ask-cmd-head');
   const pill = h(doc, 'span', 'ask-cmd-pill st-peach', 'running');
   const stop = stopButton(doc, 'Stop this command', () => onStop(card.sessionId));
-  // The folder names the terminal the command runs in: a click shows that tab in the terminal pane.
   const folder = h(doc, 'button', 'ask-cmd-folder', card.folder || '');
   folder.type = 'button';
   folder.title = 'Show in the terminal';
   folder.addEventListener('click', () => showOrSayClosed(folder, () => onShow(card.sessionId)));
   head.append(h(doc, 'span', 'ask-cmd-kicker', 'Command'), pill, folder, h(doc, 'span', 'ask-rc-spacer'), stop);
   const line = h(doc, 'div', 'ask-cmd-line', `$ ${card.command}`);
-  // A long command is clamped to 3 lines (style.css); Show all opens it in place.
   const more = h(doc, 'button', 'btn btn-sm btn-quiet ask-cmd-more', 'Show all');
   more.type = 'button';
   more.hidden = !longCommand(card.command);
@@ -154,7 +131,6 @@ export function createCommandCard({ doc, card, onStop, onShow = () => {}, expand
   }));
   const warning = h(doc, 'div', 'ask-cmd-warning', card.warning || '');
   warning.hidden = !card.warning;
-  // The tail is folded behind this toggle (the head and the command line are the card); no output, no toggle.
   const toggle = h(doc, 'button', 'ask-cmd-toggle');
   toggle.type = 'button';
   toggle.hidden = true;
@@ -213,8 +189,6 @@ function createCommandRow({ doc, card, onStop, onShow, keepInPlace, rowOpen, onR
   const chev = h(doc, 'span', 'ask-cmd-chev', '›');
   chev.setAttribute('aria-hidden', 'true');
   row.append(btn, stop, chev);
-  // The detail (#911): the whole command (light colour, copy), its folder and Show in terminal, then the output.
-  // Opening the row shows the output: one fold.
   const detail = h(doc, 'div', 'ask-cmd-detail');
   const cmdBox = h(doc, 'div', 'ask-cmd-cmd');
   const code = h(doc, 'code', 'ask-cmd-code');
@@ -244,15 +218,14 @@ function createCommandRow({ doc, card, onStop, onShow, keepInPlace, rowOpen, onR
 
   let view = null;
   let rowIsOpen = rowOpen === true;
-  let stick = true;               // the output follows its newest line until the person scrolls up
+  let stick = true;
   const win = doc.defaultView;
-  let ticker = null;              // one 1 s interval while the command runs (D17)
-  const given = !!card.summary;                    // #911 slice 2: a chat-given summary is never replaced
+  let ticker = null;
+  const given = !!card.summary;
   let text = card.summary || card.command;
   function paintDot(v) {
     const m = dotOf(v);
     paintStatusDot(dot, m);
-    // The row button speaks the state (D18), so the dot is decoration even when it draws "!".
     dot.removeAttribute('role'); dot.removeAttribute('aria-label'); dot.setAttribute('aria-hidden', 'true');
     return m;
   }
@@ -262,7 +235,6 @@ function createCommandRow({ doc, card, onStop, onShow, keepInPlace, rowOpen, onR
     btn.setAttribute('aria-label', `${m.word}: ${text}, ${meta.textContent}`);
   }
   function setTicker(live) {
-    // Each tick also tells the panel, which repaints the group head's live total (#911).
     if (live && !ticker && win) ticker = win.setInterval(() => { paintMeta(); onTick(); }, 1000);
     if (!live && ticker) { win.clearInterval(ticker); ticker = null; }
   }
@@ -295,12 +267,11 @@ function createCommandRow({ doc, card, onStop, onShow, keepInPlace, rowOpen, onR
       const top = out.scrollTop;
       out.textContent = v && v.tail ? v.tail : '';
       outLabel.textContent = out.textContent ? outputLabel(v) : '';
-      if (!stick) out.scrollTop = top;               // scrolled up: the new tail does not pull the person down
+      if (!stick) out.scrollTop = top;
       el.classList.toggle('is-live', live);
       el.classList.toggle('is-failed', isFailed(v));
       paint();
     },
-    /** #911 slice 2: the Command summaries helper job's line, for a row the chat gave no summary. In place. */
     setSummary(s) {
       const line = typeof s === 'string' ? s.trim() : '';
       if (!line || given) return;
@@ -310,7 +281,6 @@ function createCommandRow({ doc, card, onStop, onShow, keepInPlace, rowOpen, onR
       paintMeta();
     },
     get view() { return view; },
-    /** The row's line (the summary, else the command): a running group's head leads with it. */
     get text() { return text; },
     destroy() { setTicker(false); el.remove(); },
   };
@@ -318,10 +288,6 @@ function createCommandRow({ doc, card, onStop, onShow, keepInPlace, rowOpen, onR
 
 let groupSeq = 0;
 
-/** #911: a group of 2+ consecutive commands: one quiet disclosure head over ONE card (`body`); the panel moves the rows'
- *  elements into `body`. Folded until the person opens it. `choice`: the recorded fold (a click; undefined = none);
- *  `onToggle(open)` reports it, so the panel keeps it across a rebuild (D3, D4). `onStop`: the head's Stop while a
- *  member runs, so a folded group can still stop its command. */
 export function createCommandGroup({ doc, choice, onToggle = () => {}, onStop = () => {}, keepInPlace = (control, change) => change() }) {
   const el = h(doc, 'div', 'ask-cmd-group');
   const top = h(doc, 'div', 'ask-cmd-gtop');
@@ -346,7 +312,6 @@ export function createCommandGroup({ doc, choice, onToggle = () => {}, onStop = 
     open = groupOpen(chosen);
     head.setAttribute('aria-expanded', String(open));
     body.hidden = !open;
-    // Stop stands in for the running row's Stop while the group is folded; open, the row's own Stop is on screen.
     stop.hidden = !running || open;
   }
   head.addEventListener('click', () => {
@@ -356,8 +321,6 @@ export function createCommandGroup({ doc, choice, onToggle = () => {}, onStop = 
   return {
     el,
     body,
-    /** The member views (null: not loaded yet); `live`: this message is the live turn (D5); `current`: the running
-     *  member's line. */
     update(vs, { now = Date.now(), live = false, current = '' } = {}) {
       const p = groupHeadParts(vs, now, live, current);
       const parts = [doc.createTextNode(p.lead)];

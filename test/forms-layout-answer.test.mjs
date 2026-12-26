@@ -1,5 +1,3 @@
-// test/forms-layout-answer.test.mjs — layout walking, `when`, fallback, the auto answer,
-// gate-3 collection and file references (ask-forms P1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { effectiveItem, childrenOf, walkLayout, whenOk, visibleFields, widgetsUsed } from '../src/shared/forms/layout.mjs';

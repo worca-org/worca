@@ -1,18 +1,3 @@
-/**
- * Bot Framework JWT validation, node:crypto only (chat-connectivity-design.md
- * §4.7/§4.9). The host forwards inbound Teams webhooks verbatim; THIS is the
- * security boundary that decides an Activity really came from the Bot
- * Framework service:
- *   - RS256 signature against Microsoft's JWKS (OpenID metadata -> jwks_uri,
- *     cached ~24h; unknown `kid` refetches at most once per 5 minutes). A JWKS
- *     outage falls back to the cache for up to 7 days, then rejects (401) —
- *     it never throws out of validate().
- *   - iss === https://api.botframework.com
- *   - aud === our app id
- *   - a numeric exp is MANDATORY; exp / nbf with ±300s clock skew
- *   - the token's serviceUrl claim === the activity's serviceUrl (spoof guard)
- */
-
 import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
 
 const OPENID_METADATA_URL = 'https://login.botframework.com/v1/.well-known/openidconfiguration';
@@ -39,9 +24,8 @@ export function decodeJwt(token) {
   }
 }
 
-/** JWKS cache + validator factory. fetchFn/now injectable for tests. */
 export function createJwtValidator({ appId, fetchFn = globalThis.fetch, now = Date.now }) {
-  let keys = null;         // kid -> KeyObject
+  let keys = null;
   let fetchedAt = 0;
   let lastMissFetch = 0;
 
@@ -59,7 +43,7 @@ export function createJwtValidator({ appId, fetchFn = globalThis.fetch, now = Da
       if (!jwk.kid) continue;
       try { next.set(jwk.kid, createPublicKey({ key: jwk, format: 'jwk' })); }
       // Why: One key that Node cannot read must not throw here, or every message gets a 401.
-      catch { /* unsupported key type: skip */ }
+      catch {}
     }
     if (!next.size) throw new Error('jwks contained no usable keys');
     keys = next;
@@ -68,11 +52,6 @@ export function createJwtValidator({ appId, fetchFn = globalThis.fetch, now = Da
   }
 
   return {
-    /**
-     * @param {string} authHeader "Bearer <jwt>"
-     * @param {string} activityServiceUrl the Activity's serviceUrl field
-     * @returns {Promise<{ok:true, payload:object}|{ok:false, reason:string}>}
-     */
     async validate(authHeader, activityServiceUrl) {
       const m = /^Bearer\s+(.+)$/i.exec(String(authHeader || ''));
       if (!m) return { ok: false, reason: 'missing bearer token' };
@@ -91,8 +70,8 @@ export function createJwtValidator({ appId, fetchFn = globalThis.fetch, now = Da
       let key = byKid.get(jwt.header.kid);
       if (!key && now() - lastMissFetch > KID_REFRESH_MIN_MS) {
         // Why: Without the throttle anyone could make this public webhook refetch the keys on every request.
-        lastMissFetch = now();          // key rotation: refetch, throttled
-        try { byKid = await loadKeys(true); } catch { /* keep the cache */ }
+        lastMissFetch = now();
+        try { byKid = await loadKeys(true); } catch {}
         key = byKid.get(jwt.header.kid);
       }
       if (!key) return { ok: false, reason: 'unknown signing key' };
@@ -104,8 +83,6 @@ export function createJwtValidator({ appId, fetchFn = globalThis.fetch, now = Da
       const nowSec = Math.floor(now() / 1000);
       if (p.iss !== EXPECTED_ISSUER) return { ok: false, reason: 'bad issuer' };
       if (p.aud !== appId) return { ok: false, reason: 'bad audience' };
-      // exp is MANDATORY: a signed token without a numeric exp must not become
-      // a non-expiring credential on the public webhook.
       if (!Number.isFinite(p.exp)) return { ok: false, reason: 'missing or non-numeric exp' };
       if (nowSec > p.exp + CLOCK_SKEW_SEC) return { ok: false, reason: 'token expired' };
       if (p.nbf !== undefined && (!Number.isFinite(p.nbf) || nowSec < p.nbf - CLOCK_SKEW_SEC)) {

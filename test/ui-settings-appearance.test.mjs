@@ -1,8 +1,3 @@
-// test/ui-settings-appearance.test.mjs — Settings › General › Appearance (dark-mode
-// design §5.3/§5.5): GET paints the segmented control and <html data-theme>, a
-// click applies at once and POSTs exactly { theme }, a 400 reverts to the server
-// value and shows the error, settings-changed re-applies, and boot needs no
-// matchMedia.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,7 +8,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -52,13 +46,13 @@ async function boot({ postResponse, initialTheme = 'system', initialScreensaver 
       return Promise.resolve({ ok: true, status: 200, json: async () => GET_BODY(box.theme, box.screensaver) });
     }
     if (u.includes('/api/budget'))
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ pipelineLimitUsd: null, totalLimitUsd: null, resetPeriod: 'monthly', windowStartMs: 0, windowEndMs: 0, msUntilReset: 0, windowSpendUsd: 0, allTimeSpendUsd: 0, remainingUsd: null, blocked: false }) });   // the house shape (test/ui-settings-debug-spawn.test.mjs)
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ pipelineLimitUsd: null, totalLimitUsd: null, resetPeriod: 'monthly', windowStartMs: 0, windowEndMs: 0, msUntilReset: 0, windowSpendUsd: 0, allTimeSpendUsd: 0, remainingUsd: null, blocked: false }) });
     if (u.includes('/api/projects'))
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [] }) });
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   const themeEvents = [];
@@ -82,7 +76,6 @@ test('boot: no matchMedia in jsdom, the server-rendered attribute is normalised 
 });
 
 test('GET paints the segmented control and applies the stored mode; an unknown mode from the server is treated as system', async () => {
-  // Each row boots with its own stored mode.
   await checkRows([
     { name: 'GET paints the segmented control and applies the stored mode', run: async () => {
       const { $, openSettings, root, on } = await boot({ initialTheme: 'dark' });
@@ -131,7 +124,7 @@ test('a 400 reverts to the server value and raises an error toast', async () => 
 
 test('settings-changed from another tab re-fetches and re-applies, on any view', async () => {
   const { tick, recv, root, box, on } = await boot({ initialTheme: 'system' });
-  box.theme = 'dark';                             // another tab saved
+  box.theme = 'dark';
   recv({ type: 'settings-changed' });
   await tick(); await tick();
   assert.equal(root(), 'dark');
@@ -199,7 +192,7 @@ test('a 400 on the switch reverts it and toasts', async () => {
 test('settings-changed repaints the Screensaver row', async () => {
   const { $, tick, recv, box, openSettings } = await boot();
   await openSettings();
-  box.screensaver = { enabled: true, idleMinutes: 20 };   // another browser saved
+  box.screensaver = { enabled: true, idleMinutes: 20 };
   recv({ type: 'settings-changed' });
   await tick(); await tick();
   assert.equal($('#screensaverOn').checked, true);
@@ -218,7 +211,6 @@ test('boot applies the saved screensaver setting to the screensaver', async () =
       window.__np.timerTick();
       assert.equal($('.ss'), null, `enabled ${enabled}: not before the idle time`);
       skew += 5 * 60_000;
-      // On: the app's own 1 s timer has to start it. Off: a tick by hand, as there is nothing to wait for.
       if (enabled) await waitFor(() => $('.ss'), { timeout: 3000 });
       else window.__np.timerTick();
       assert.equal($('.ss') !== null, enabled, `enabled ${enabled}`);

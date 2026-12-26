@@ -55,8 +55,6 @@ test('autoLayout: x = 60 + rank*320, y snapped to 11, deterministic and idempote
 test('autoLayout/rankNodes never throw: malformed entries ignored, empty and wireless templates', async () => {
   await checkRows([
     { name: 'malformed nodes/wires entries never throw and are never laid out', run: () => {
-      // `filter(Boolean)` kept a truthy non-object (`7`) and indexed an id-less node
-      // under `undefined`, so nonLoopEdges resolved a half-wire through it and threw.
       const tpl = { version: 2, nodes: [null, 7, {}, ...TPL.nodes], wires: [{}, 'junk', { id: 'w0' }, ...TPL.wires] };
       const loops = classifyLoops(tpl, portsFn);
       const rank = rankNodes(tpl, loops);

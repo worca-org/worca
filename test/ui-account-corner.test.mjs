@@ -1,10 +1,3 @@
-// test/ui-account-corner.test.mjs — the account corner at the foot of the sidebar and the menu it
-// opens, booted for real (index.html + app.js under jsdom): the menu's order and roles, opening and
-// closing (outside click, Escape, a route), the keyboard, the Interface mode side menu, the spend
-// card's free-request row, the stylesheet rules that keep the corner whole on the rail, and the
-// mockup's look (row icons, the Appearance row, the padded sheet with its inset hairlines).
-// Who the corner names is test/ui-attribution.test.mjs; the spend ring and card are
-// test/ui-budget-indicator.test.mjs; the away row is test/ui-night-mode.test.mjs.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,7 +12,6 @@ import { readStyleCss } from '../src/core/read-style-css.mjs';
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const css = readStyleCss();
 const trackDom = useDomRelease(afterEach);
-// account-corner.css alone, comments stripped; cssRule: the body of the first rule whose selector is exactly `sel`.
 const CORNER_CSS = readFileSync(fileURLToPath(new URL('../ui/public/shell/account-corner.css', import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const cssRule = (sel, text = css) => { const m = text.match(new RegExp(`(?:^|[\\s,}])${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`)); return m ? m[1] : null; };
 const DAY = 86400000;
@@ -30,9 +22,6 @@ const BUDGET = () => ({ totalLimitUsd: 50, resetPeriod: 'monthly', windowStartMs
   msUntilReset: 4 * DAY, windowSpendUsd: 20, blocked: false });
 const FREE = { enabled: true, known: true, limit: 50, remaining: 4, resetAt: new Date(Date.now() + 3 * 3600000).toISOString(), models: [] };
 
-// width: a viewport (the nav tiers read `(max-width: …)` queries); hover: a mouse (`(hover: hover)` matches);
-// budget: false makes GET /api/budget fail (no snapshot ever arrives). keepAwake: the setting GET /api/settings reports;
-// keepAwakeSave: 'ok', or the { status, error } the server answers a {keepAwake} save with.
 async function boot({ whoami = { name: 'ada.lovelace@acme.dev', source: 'access', shared: true }, free = FREE, width = null, hover = false, budget = true, levelSave = 'ok', keepAwake = true, keepAwakeSave = 'ok', usage = { harnesses: [] } } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/', pretendToBeVisual: true }));
   const { window } = dom;
@@ -62,13 +51,12 @@ async function boot({ whoami = { name: 'ada.lovelace@acme.dev', source: 'access'
     if (method === 'POST') {
       const body = JSON.parse(opts.body);
       posts.push({ url, body });
-      // levelSave: 'ok', or the error the server answers a {uiLevel} save with.
       if (body.uiLevel && levelSave !== 'ok') return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: levelSave }) });
       if ('keepAwake' in body && keepAwakeSave !== 'ok') return Promise.resolve({ ok: false, status: keepAwakeSave.status, json: async () => ({ error: keepAwakeSave.error }) });
       return ok(body);
     }
     if (url.endsWith('/api/settings')) return ok({ keepAwake, chat: {} });
-    if (url.endsWith('/api/whoami')) return whoami instanceof Promise ? whoami.then(ok) : ok(whoami);   // a Promise: the answer comes later
+    if (url.endsWith('/api/whoami')) return whoami instanceof Promise ? whoami.then(ok) : ok(whoami);
     if (url.endsWith('/api/usage-limits')) return ok(usageBox.answer);
     if (url.includes('/api/budget')) return budget ? ok(BUDGET()) : Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
     if (url.includes('/api/openrouter/free-daily')) return ok(free || { enabled: false });
@@ -76,23 +64,20 @@ async function boot({ whoami = { name: 'ada.lovelace@acme.dev', source: 'access'
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
   await settle();
   const doc = window.document;
-  doc.activeElement?.blur?.();                         // the Chat page focused its composer at boot; start these rows with focus free
+  doc.activeElement?.blur?.();
   const $ = (id) => doc.getElementById(id);
   const click = (el, detail = 1) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail }));
-  // Keys go where focus is, as in a browser (the menu reads its arrows on itself; Escape is the document's).
   const key = (k) => (doc.activeElement || doc.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
-  // A server push: the frame through the page's socket, then the refetch it starts.
   const push = async (frame) => { wsBox.ws?.dispatch('message', { data: JSON.stringify(frame) }); await settle(); };
   return { window, doc, $, click, key, posts, usageBox, push };
 }
 
-// Two providers with readings (the mocks' figures): the avatar's rings, the Usage row and its submenu.
 const HOUR = 3600000;
 const USAGE = () => ({ harnesses: [
   { engine: 'claude', observedAt: Date.now(), windows: [{ kind: 'session', pct: 41, resetsAt: Date.now() + HOUR }, { kind: 'week', pct: 73, resetsAt: Date.now() + 100 * HOUR }] },
@@ -156,7 +141,7 @@ test('resting the pointer on the corner for 2 s opens nothing', async () => {
   globalThis.setTimeout = (fn, ms, ...rest) => { timers.push({ fn, ms }); return timers.length; };
   try {
     for (const type of ['mouseenter', 'mouseover', 'mousemove']) $('side-acct').dispatchEvent(new window.MouseEvent(type, { bubbles: true }));
-    for (const t of timers.filter((x) => x.ms <= 2000)) t.fn();   // everything a hover could have scheduled for 2 s
+    for (const t of timers.filter((x) => x.ms <= 2000)) t.fn();
   } finally { globalThis.setTimeout = realSet; }
   await settle();
   assert.equal($('acct-menu').hidden, true, 'the menu stays shut');
@@ -178,7 +163,7 @@ test('click opens the menu; Enter opens it and focuses the first menuitem; Escap
   assert.equal($('acct-menu').hidden, false, 'a click opens it');
   click(doc.body);
   assert.equal($('acct-menu').hidden, true, 'an outside click closes it');
-  click($('side-acct'), 0);   // Enter on a button clicks it with detail 0
+  click($('side-acct'), 0);
   assert.equal($('acct-menu').hidden, false, 'Enter opens it');
   const firstItem = [...$('acct-menu').querySelectorAll('[role^="menuitem"]')].find((el) => !el.closest('[hidden]'));
   assert.ok(firstItem, 'a visible menuitem exists');
@@ -312,7 +297,6 @@ test('Interface mode: the row opens its side menu; a choice applies and saves, b
   assert.deepEqual([$('acct-menu').hidden, $('lvl-menu').hidden], [true, true], 'closing the menu closes its side menu');
 });
 
-// jsdom lays nothing out: give the corner, the menus and the window the sizes a browser would.
 function stubLayout(window, el, { left = 0, top = 0, width = 0, height = 0 }) {
   Object.defineProperty(el, 'offsetWidth', { configurable: true, get: () => width });
   Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => height });
@@ -583,7 +567,7 @@ test('stylesheet: the dot stacks above the avatar circle', () => {
 
 test('usage: rings on the avatar, the Usage row directly under the spend card, its submenu beside it; Escape closes only the submenu', async () => {
   const { window, doc, $, click, key, usageBox, push } = await boot({ usage: USAGE() });
-  await push({ type: 'usage-limits-changed', action: null });   // the page reads usage on hello and on each push
+  await push({ type: 'usage-limits-changed', action: null });
   await checkRows([
     { name: 'two rings: Codex on the Session slot (amber), Claude Code on the Week slot; the avatar names them', run: () => {
       const btn = $('side-acct');

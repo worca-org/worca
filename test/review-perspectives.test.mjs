@@ -6,8 +6,6 @@ import {
 import { DEFAULT_PERSPECTIVES } from '../src/shared/review/perspectives.mjs';
 import { roleBriefBlock } from '../src/shared/review/role-review.mjs';
 
-// The old Shaper's plan sections and its Perspectives prompt block (sectionsFor, missingSections, ownersOf,
-// perspectivesBlock, withProjectFit, chipsHiddenFor) left in plan 08 (08-12a); the role list and its keys stay.
 const KEYS = PERSPECTIVES.map((p) => p.key);
 
 test('every perspective but Devil\'s advocate has at least one section, and every section key is known', () => {
@@ -64,7 +62,6 @@ test('normalizePerspectives rejects an unknown key, naming it and the known keys
   assert.equal(normalizePerspectives(undefined).ok, false);
 });
 
-/** Product's brief before Devil's advocate existed (roleRule must not change it). */
 const PRODUCT_BRIEF = "## Your role: Product\n\nYou review this plan as **Product** only. Problem, goal, users, success criteria, out of scope. Your role has no checklist: judge \"Problem and goal\" and \"Out of scope\".\n\nFind what is wrong; do NOT rewrite the plan. You do not see the other roles' reviews.\n\nIn the review JSON, every issue carries `severity`, `title`, `section` (the plan section) and `fix` (one concrete change). Add `\"checklist\": [{ \"id\": \"R-\u2026\", \"status\": \"met\" | \"unmet\" | \"na\", \"evidence\": \"\u2026\" }]`, one entry per item above.\n\n";
 
 test('Devil\'s advocate: not a default; picked, it adds no plan section and no checklist; its brief carries its rule', () => {
@@ -79,7 +76,6 @@ test('Devil\'s advocate: not a default; picked, it adds no plan section and no c
   assert.equal(roleBriefBlock('product', ''), PRODUCT_BRIEF, 'Product\'s brief is byte-identical');
 });
 
-// Small runs B3: Compliance is a perspective only under the flag; a stored list keeps it.
 test('perspectivesFor: off deep-equals PERSPECTIVES; on lists Compliance once, after DevOps, and keeps Release', async () => {
   const { perspectivesFor } = await import('../src/shared/review/perspectives.mjs');
   assert.deepEqual(perspectivesFor({ smallRuns: false }), PERSPECTIVES);

@@ -1,6 +1,3 @@
-// test/secrets-store-vault.test.mjs — the MCP, plugin and proxy stores' seal and release (store-vault.mjs), in
-// process over the file-backed OS-store fake (the vault on). Each case gets its own Worca home and fake state file,
-// passed through the `env` option, so one home's primed key never answers for another.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,7 +28,6 @@ const { osItemName } = await import('../src/core/secrets/os-store.mjs');
 const { resolveVaultRefSync } = await import('../src/core/secrets/settings-resolver.mjs');
 
 let n = 0;
-/** A fresh Worca home with its own fake state file; `state` the fake's state. */
 function fresh(state = 'available') {
   const dir = mkdtempSync(join(ROOT, `case${++n}-`));
   const home = join(dir, 'worca');
@@ -105,7 +101,6 @@ test('a reference in the store file refuses the plain fallback', async () => {
 
 test('a refusal outside the availability codes never falls back, even with nothing vaulted', async () => {
   const c = fresh();
-  // A seal inside a vault transaction is refused lock-nested: not a store-availability code.
   await c.vault().transaction(async () => {
     await assert.rejects(sealStoreSecrets('mcp', [{ field: 'a/b', value: 'v-0002', current: undefined }], { home: c.home, env: c.env }),
       (err) => err.code === 'VAULT_UNREACHABLE' && err.reason === 'lock-nested');
@@ -144,7 +139,7 @@ test('a lockless release (graceMs) marks a dropped entry, unmarks it when writte
   assert.deepEqual(await release([{ ref: r1, field: F }]), { removed: 0, kept: 0, marked: 1 });
   assert.deepEqual(await marks(), { [r1]: t, [other]: null });
   assert.deepEqual(resolveVaultRefSync(r1, { store: 'proxy', field: F }), { value: 'h1-0001' }, 'a marked entry still resolves');
-  held = new Set([r1]);   // a stale writer wrote r1 back: the next release of the field clears the mark
+  held = new Set([r1]);
   const { values: [r2] } = await sealStoreSecrets('proxy', [{ field: F, value: 'h2-0003' }], { home: c.home, env: c.env });
   t += 1000;
   assert.deepEqual(await release([{ ref: r2, field: F }]), { removed: 0, kept: 1, marked: 1 });
@@ -220,8 +215,6 @@ test('settleDroppedOnPrime leaves the entries of a store whose file cannot be re
   }
 });
 
-/** A home whose vault (made through the direct fake, so this process never primed it) holds one proxy entry marked
- * past the grace; `setState(state)` switches the fake and keeps its items. */
 async function pendingCase() {
   const c = fresh();
   const owner = { store: 'proxy', field: 'login.ntHash' };

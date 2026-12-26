@@ -1,5 +1,3 @@
-// test/page-modules.test.mjs — the page names the modules its browser would find late, so that it fetches them ahead. The
-// list must be what the browser would find by itself, and it must never stop the page.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -15,7 +13,6 @@ import { lateModules } from '../src/core/page-modules.mjs';
 
 useTempHome(after);
 
-// Set up to be reached through a proxy, as a hosted Worca is; the requests come from this machine and need no sign-in.
 const REMOTE = { WORCA_ALLOWED_HOSTS: 'worca.example.com', WORCA_INSECURE_NO_IDENTITY_CHECK: '1' };
 let srv, base;
 before(async () => {
@@ -30,8 +27,6 @@ after(async () => {
   for (const name of Object.keys(REMOTE)) delete process.env[name];
 });
 
-/** What a browser loads for `entry`, address → the number of imports on the way there: it asks for a module, parses it,
- *  and asks for each module that one imports. */
 async function loadedFor(entry) {
   const urls = new Map([[entry, 0]]);
   for (const [url, level] of urls) {
@@ -75,8 +70,6 @@ test('the page of a hosted Worca asks, once its stylesheet is there, for exactly
   assert.deepEqual(links.sort(), [...loaded].filter(([, level]) => level > 1).map(([url]) => url).sort());
 });
 
-/** A small tree: `files` by path below its folder. The page's script imports first.mjs and near.mjs, so the browser finds these
- *  two by itself. `list()` is what the page of /app.js would name. */
 function tree(files) {
   const dir = tmpDir('worca-page-modules-');
   const write = (rel, text, time = new Date()) => {
@@ -95,10 +88,10 @@ function tree(files) {
 test('every static form counts, on every level and over both folders; import(), packages, other hosts and queries do not', () => {
   const t = tree({
     'ui/public/first.mjs': "import { a } from './a.mjs';\nimport './chat/side.mjs';\nimport {\n  b,\n} from \"./b.mjs\";\nimport x from 'pkg';\nimport y from '//other.host/y.mjs';\nimport './q.mjs?v=2';\n"
-      + "import './near.mjs';\n// import './comment.mjs';\nconst later = () => import('./lazy.mjs');\n",   // near.mjs: the shortest way to it counts
+      + "import './near.mjs';\n// import './comment.mjs';\nconst later = () => import('./lazy.mjs');\n",
     'ui/public/a.mjs': "export * from '../../src/shared/s.mjs';\nimport './..%2f..%2fout.mjs';\n",
-    'out.mjs': '',   // no address of the page leads out of its folders
-    'ui/public/b.mjs': "import './app.js';\nimport './first.mjs';\n",   // back to the start: no endless walk
+    'out.mjs': '',
+    'ui/public/b.mjs': "import './app.js';\nimport './first.mjs';\n",
     'ui/public/chat/side.mjs': "import { s } from '../../../src/shared/s.mjs';\nexport { a } from '../a.mjs';\n",
     'ui/public/lazy.mjs': "import './only-lazy.mjs';\n",
     'ui/public/only-lazy.mjs': '',
@@ -134,9 +127,9 @@ test('a changed, a new and a removed file are in the next list, without a restar
   assert.deepEqual(t.list(), ['/a.mjs', '/new.mjs']);
   const later = new Date(Date.now() + 5000);
   t.write('ui/public/two.mjs', '');
-  t.write('ui/public/a.mjs', "import './two.mjs';\n", later);   // the same size, another time
+  t.write('ui/public/a.mjs', "import './two.mjs';\n", later);
   assert.deepEqual(t.list(), ['/a.mjs', '/two.mjs']);
-  t.write('ui/public/a.mjs', '', later);   // the same time, another size
+  t.write('ui/public/a.mjs', '', later);
   assert.deepEqual(t.list(), ['/a.mjs']);
   t.remove('ui/public/a.mjs');
   assert.deepEqual(t.list(), []);

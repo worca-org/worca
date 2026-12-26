@@ -1,5 +1,3 @@
-// test/exec-env-spec-dockerfile.test.mjs — the backend-neutral spec renderer (src/core/exec-env/spec-dockerfile.mjs):
-// deterministic, strict, and no value ever leaves its single quotes or starts a new instruction.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeEnvSpec } from '../src/core/exec-env/env-spec.mjs';
@@ -58,7 +56,6 @@ test('hostile-looking values the spec accepts stay inside one quoted word', () =
   const text = lines.join('\n');
   for (const t of s.tools) assert.ok(text.includes(` ${shellWord(`${t.name}@${t.version}`)}`), t.name);
   for (const p of s.apt) assert.ok(text.includes(` '${p}'`), p);
-  // Every physical line is an instruction or a ` && ` continuation of the one before.
   for (const l of text.split('\n')) assert.ok(INSTRUCTION.test(l) || l.startsWith(' && '), `stray line: ${l}`);
   const words = /^RUN mise use --global (.*?) \\$/m.exec(text)[1].split(' ');
   for (const w of words) assert.match(w, /^'[A-Za-z0-9._/:@+-]+'$/);
@@ -76,7 +73,6 @@ test('random values from the accepted alphabets never escape their quotes', () =
     const s = spec([...tools].filter(([, v]) => v !== 'latest').map(([name, version]) => ({ name, version })), apt);
     const text = renderSpecLayers(s).join('\n');
     for (const l of text.split('\n')) assert.ok(INSTRUCTION.test(l) || l.startsWith(' && '), l);
-    // With every quoted word blanked, the text is the fixed template: nothing else got in.
     const ref = spec(s.tools.map((_, i) => ({ name: `t${i}`, version: '1' })), s.apt.map((_, i) => `p${i}x`));
     const blank = (t) => t.replace(/'[^'\n]*'/g, "''").replace(/sha256:[0-9a-f]{64}/, 'H');
     assert.equal(blank(text), blank(renderSpecLayers(ref).join('\n')), 'nothing outside quotes but the fixed text');
@@ -99,7 +95,7 @@ test('values a spec would refuse are refused here too, before any line is writte
     forged({ apt: ['Curl'] }),
     forged({ hash: `${s.hash}\nRUN id` }),
     forged({ hash: 'sha256:nothex' }),
-    forged({ secret: 'x' }) && { ...s, tools: [{ name: 'python', version: '3.13.1' }] },   // content changed, hash kept
+    forged({ secret: 'x' }) && { ...s, tools: [{ name: 'python', version: '3.13.1' }] },
     null,
     'node@1',
   ];

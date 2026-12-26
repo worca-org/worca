@@ -1,11 +1,8 @@
-// src/core/night/strategies.mjs
-// Pure decision rules. The only side effect is the injected `analyze` call.
 import { BLOCKING, SEVERITIES, normalizeSeverity } from '../../shared/graph/verdict.mjs';
 import { proseHead } from '../ask/redact.mjs';
 
 const realOpts = (q) => (Array.isArray(q?.options) ? q.options.filter((o) => typeof o === 'string' && o.trim()) : []);
 
-/** Weights threshold (confidence ≥ minConfidence, lead over the runner-up ≥ minMargin). */
 export function weightsVerdict(q, cfg) {
   const opts = realOpts(q);
   const conf = Array.isArray(q?.confidence) && q.confidence.length === opts.length ? q.confidence : null;
@@ -17,7 +14,6 @@ export function weightsVerdict(q, cfg) {
   return { met: c >= cfg.minConfidence && margin >= cfg.minMargin, confidence: c, margin, choice: opts[idx] };
 }
 
-/** Normalized weighted score (0-100) per option from 0-10 criterion scores. */
 export function weightedTotals(scores, criteria, options) {
   const wsum = Object.values(criteria).reduce((a, b) => a + b, 0) || 1;
   const out = {};
@@ -30,7 +26,6 @@ export function weightedTotals(scores, criteria, options) {
   return out;
 }
 
-/** The option with the fewest irreversible effects: highest `reversible` score, ties → higher total, then order. */
 export function mostReversible(options, scores, totals) {
   const r = (x) => (Number.isFinite(scores?.[x]?.reversible) ? scores[x].reversible : -1);
   let best = options[0];
@@ -40,16 +35,8 @@ export function mostReversible(options, scores, totals) {
   return best;
 }
 
-/**
- * Decide ONE clarify/questions question.
- * @param {object} q normalized question ({options, confidence?, recommended?})
- * @param {object} cfg resolved night config
- * @param {{analyze?:(q)=>Promise<object>}} env
- * @returns {Promise<{id, choice, strategy, confidence, scores, rationale, reversible, flagged}>}
- */
 export async function decideQuestion(q, cfg, { analyze } = {}) {
   const opts = realOpts(q);
-  // The question's own words ride along: the run page lists each answer under the question it answers.
   const asked = typeof q.question === 'string' && q.question.trim() ? { question: proseHead(q.question.trim(), 500) } : {};
   const base = { id: q.id, ...asked, scores: null, reversible: null };
   if (!opts.length) return { ...base, choice: '', strategy: 'none', confidence: null, rationale: 'free-text question; worca cannot answer it', flagged: true };
@@ -78,21 +65,17 @@ export async function decideQuestion(q, cfg, { analyze } = {}) {
       : `the review picked "${proseHead(a.choice, 80)}", which is not an option; took the best-scored option. ${String(a.rationale || '')}`.trim();
     return { ...base, choice: pick, strategy: 'analysis', confidence: conf, scores, rationale, reversible: a.reversible === true, flagged: !valid };
   }
-  // Both sources agree (the analysis picked the option the clarifier recommended): take it, flagged, even under the
-  // confidence bar. A low confidence alone is no reason to swap an agreed answer for a different one.
   if (valid && pick === q.recommended) {
     return { ...base, choice: pick, strategy: 'analysis', confidence: conf, scores,
       rationale: `the agent was not sure enough, but it picked the option the clarifier recommended. ${String(a.rationale || '')}`.trim(),
       reversible: a.reversible === true, flagged: true };
   }
-  // User decision "never park": continue with the most reversible option, flagged.
   const rev = mostReversible(opts, scores, totals);
   return { ...base, choice: rev, strategy: 'analysis', confidence: conf, scores,
     rationale: `the agent was not sure enough; took the option easiest to undo. ${String(a.rationale || '')}`.trim(),
     reversible: true, flagged: true };
 }
 
-/** Extra fix rounds for every issue the review loop blocks on (critical AND major), read the way the loop reads them. */
 export function gateRule({ issues = [], extraUsed = 0 }, cfg) {
   const sev = issues.map((i) => normalizeSeverity(i?.severity)).filter((s) => BLOCKING.has(s));
   if (!sev.length) return { decision: 'continue', flagged: false, reason: 'no critical or major issues left, continuing' };
@@ -110,16 +93,10 @@ export function workflowRule({ proposal, budget }) {
   return { payload, flagged: !!tight, reason: tight ? `workflow accepted; ${Math.round((budget.spent / budget.cap) * 100)}% of the away spend cap used` : 'workflow accepted as proposed' };
 }
 
-/**
- * A plan ask (the attached-requirements agreement is the one a run raises): a person answers what to build, Away
- * handles how. An allowlist over the ask's fields (they all share kind 'plan'): whatever it does not recognise as clean
- * waits. The order is the decision.
- * @returns {{payload:object, flagged:boolean, reason:string, ask:'plan'}|null} null = waits for a person
- */
 export function planRule(q) {
   const p = q?.plan;
-  if (!p || p.error || p.criteria) return null;     // the Requirements hold, or an ask that needs a retry
-  if (p.attached) return null;                      // attached requirements: only a person can agree to them
+  if (!p || p.error || p.criteria) return null;
+  if (p.attached) return null;
   if (p.check?.ok !== true || p.outlineChange || p.notes?.length) return null;
   if (Object.hasOwn(p, 'coverage') && p.coverage?.ok !== true) return null;
   const open = p.openConflicts > 0 ? p.openConflicts : 0;

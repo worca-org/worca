@@ -1,6 +1,3 @@
-// test/cf-access.test.mjs
-// createAccessVerifier (src/core/cf-access.mjs): the Cloudflare Access JWT check
-// behind remote access. Local RSA keys + a fake certs endpoint; no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAccessVerifier, normalizeTeamDomain } from '../src/core/cf-access.mjs';
@@ -56,7 +53,6 @@ test('rejects alg none / HS256, a tampered payload, a foreign key and garbage', 
   assert.equal(await verify(`${h}.${forged}.${s}`), null, 'tampered payload');
   assert.equal(await verify(signAccessJwt(keyA, {}, { alg: 'none' })), null, 'alg none');
   assert.equal(await verify(signAccessJwt(keyA, {}, { alg: 'HS256' })), null, 'HS256');
-  // Signed by B but claiming A's kid.
   assert.equal(await verify(signAccessJwt({ ...keyB, kid: 'kid-a' })), null, 'wrong key for kid');
   for (const junk of [undefined, '', 'abc', 'a.b', 'a.b.c', '..', `${h}.${forged}.`]) {
     assert.equal(await verify(junk), null, `junk ${JSON.stringify(junk)}`);
@@ -69,7 +65,6 @@ test('an unknown kid refetches the keys (rotation), at most once per 30 s', asyn
   assert.ok(await verify(signAccessJwt(keyA)));
   assert.equal(fetchImpl.calls, 1);
 
-  // Rotation: B appears. The first unknown-kid request inside 30 s cannot refetch.
   ref.keys = [keyA, keyB];
   clock.t += 5_000;
   assert.equal(await verify(signAccessJwt(keyB)), null, 'refetch throttled');

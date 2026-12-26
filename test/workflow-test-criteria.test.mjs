@@ -1,5 +1,3 @@
-// test/workflow-test-criteria.test.mjs — Part 4 (plans/workflow-tests-part4-plan.md D86, D87): an example's criteria and its
-// checking model; neither changes the example fingerprint, so tries stay reusable.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

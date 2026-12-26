@@ -1,7 +1,3 @@
-// test/git-no-answer.test.mjs
-// A git that gives no answer (too slow and ended, held by a pipe an agent put in its folder) is not a git that says "no".
-// One row per place that asks git something and acts on the answer, each with a git on the PATH that is ended by a signal,
-// as SYNC_GIT_LIMIT ends a slow one. A file of its own: the PATH is the whole process's.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -38,10 +34,8 @@ function repo(files = { 'a.txt': 'a\n' }) {
 }
 const forget = () => { _resetCanonicalRootCache(); _isGitRepoTesting.reset(); guardTesting.clearMemo(); };
 
-/** The clock stands a little over a minute later from here to the end of the test `t`. */
 const later = (t) => { const now = Date.now(); t.mock.method(Date, 'now', () => now + 61_000); };
 
-/** `fn` with a git that is ended before it answers anything but the words of `answers`; resolves with the calls it got. */
 async function withoutAnswer(fn, answers = ['config']) {
   const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   const bin = tmpDir('worca-no-answer-bin-');
@@ -67,7 +61,7 @@ test('a project keeps its key and its root, a worktree\'s too, and git is asked 
   const key = projectKey(dir);
   const want = places.map((p) => canonicalProjectRoot(p));
   assert.equal(want[2], dir);
-  const other = join(dir, 'other');   // no key of it is kept yet
+  const other = join(dir, 'other');
   mkdirSync(other);
   const calls = await withoutAnswer(() => {
     assert.deepEqual(places.map((p) => canonicalProjectRoot(p)), want);
@@ -76,7 +70,6 @@ test('a project keeps its key and its root, a worktree\'s too, and git is asked 
   });
   assert.equal(calls.length, places.length + 1, 'a git that is held up is asked once a minute at most, not on every call');
   assert.equal((await withoutAnswer(() => { canonicalProjectRoot(dir); later(t); assert.equal(canonicalProjectRoot(dir), dir); })).length, 2, 'and once more after it');
-  // A folder whose `.git` git alone could judge has no key to keep: the next one is git's.
   const wtNew = join(dirname(wt), 'wt2');
   git(dir, 'worktree', 'add', '-q', '--detach', wtNew);
   const pointer = readFileSync(join(wtNew, '.git'), 'utf8');
@@ -149,7 +142,6 @@ test('a branch git said nothing about is kept, a graph is not built where the re
   });
   git(dir, 'update-ref', 'refs/heads/own', git(dir, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'only here'));
   assert.equal(await withDiskError((p) => p === dir, () => onlyOnThisBranch(dir, 'own')), true, 'nor does a disk that errors say that there is no repository');
-  // In a folder of the repository: a line for the wrong place would leave the file in every commit.
   await withoutAnswer(() => assert.throws(() => writeProjectFiles('cursor', join(dir, 'pkg'), { '.cursor/cli.json': '{}' }), /git gave no answer in /),
     ['config', '--is-inside-work-tree', 'ls-files']);
   forget();
@@ -218,7 +210,6 @@ test('a pipe at a file git opens is seen before git is started: nobody waits for
     });
     assert.deepEqual([sync?.code, calls], ['GIT_CONFIG_UNREADABLE', []], name);
   }
-  // A linked worktree is held by the folder it shares; a folder in no repository is not looked at.
   const main = repo();
   const wt = join(realpathSync(tmpDir('worca-no-answer-wt-')), 'wt');
   git(main, 'worktree', 'add', '-q', '--detach', wt);

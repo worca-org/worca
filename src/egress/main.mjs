@@ -1,18 +1,3 @@
-// src/egress/main.mjs — `worca egress`: the egress sidecar that holds the corporate proxy login (docs/network-proxy.md,
-// "Worca in a container"; #1619). One process, two listeners, both on the compose network only (never published):
-//
-//   WORCA_EGRESS_PORT (3128)      the forward proxy every container points HTTPS_PROXY at. It relays (the same
-//                                 createProxy as the old single-file sidecar) and chains to the corporate proxy
-//                                 with the saved login: NTLMv2 / Negotiate / Digest / Basic (src/core/upstream-proxy.mjs).
-//   WORCA_EGRESS_API_PORT (3129)  the internal API (src/egress/api.mjs), behind WORCA_EGRESS_SECRET(_FILE).
-//
-// Policy: WORCA_EGRESS_MODE (open | block | allow, the platform contract) wins; else WORCA_EGRESS_ALLOWLIST=1
-// (set by compose.egress.yml) keeps the allow-list overlay's meaning (WORCA_EGRESS_ALLOW, empty = the defaults);
-// else open: every host, and the sidecar only does the login (compose.proxy.yml).
-//
-// The corporate proxy: <dataDir>/proxy-settings.json (written through the API), else the sidecar's own
-// HTTPS_PROXY / HTTP_PROXY / NO_PROXY (from the container .env, so a Basic or Digest login in that URL lives here,
-// never in the box). The old entry, /usr/local/lib/worca-egress-proxy.mjs, stays a plain relay for old compose files.
 import { mkdirSync, readFileSync } from 'node:fs';
 import process from 'node:process';
 import { createProxy, readEgressPolicy, parseAllow } from '../core/egress-proxy.mjs';
@@ -24,7 +9,6 @@ import { createSettingsSource, createLoginSource } from './store.mjs';
 import { createSidecarApi } from './api.mjs';
 
 const EX_CONFIG = 78;
-/** The image label `worca container` checks before it starts this entry (docker/Dockerfile). */
 export const SIDECAR_API_VERSION = 1;
 
 const parsePort = (v, d) => {
@@ -33,7 +17,6 @@ const parsePort = (v, d) => {
   return Number.isInteger(n) && n >= 0 && n < 65536 ? n : NaN;
 };
 
-/** The sidecar's configuration from `env` (pure apart from the secret file). @returns {{config: object, errors: string[]}} */
 export function readSidecarConfig(env = process.env, readFile = readFileSync) {
   const errors = [];
   const port = parsePort(env.WORCA_EGRESS_PORT, 3128);
@@ -59,21 +42,14 @@ const listen = (server, port, host) => new Promise((resolve, reject) => {
   server.listen(port, host, () => { server.off('error', reject); resolve(server.address().port); });
 });
 
-/** In the corporate proxy's place while nobody can tell which one to use: every host is refused, with the reason. Going
- *  direct instead would open a way past the corporate proxy. */
 const refuseAll = (why) => ({ route: () => 'upstream', tunnel: async () => { throw new ProxyError(502, why); }, close: () => {},
   forward: (_req, res) => res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end(`Worca: ${why}\n`) });
 
-/**
- * Start the sidecar. Resolves {ports: {proxy, api}, close, status, rebuild}.
- * @param {{config: object, env?: object, log?: (l: string) => void, pollMs?: number, now?: () => number}} o
- *   `env`: where the corporate proxy URL comes from when the settings file names none (HTTPS_PROXY ...).
- */
 export async function startEgressSidecar({ config, env = process.env, log = (l) => process.stdout.write(`${l}\n`), pollMs = 1000, now = Date.now }) {
   const dataDir = config.dataDir;
   if (dataDir) mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const managed = !!config.loginFile;
-  const say = (l) => { try { log(l); } catch { /* a logger must not take the sidecar down */ } };
+  const say = (l) => { try { log(l); } catch {} };
   // Why: A settings file left on the volume would send the operator's login to the proxy it names.
   const settings = createSettingsSource({ dataDir: managed ? null : dataDir, waitMs: pollMs });
   const logins = createLoginSource({ dataDir, env, settings, loginFile: config.loginFile, now, onDrop: (why) => say(`Corporate proxy: ${why}`) });
@@ -86,9 +62,9 @@ export async function startEgressSidecar({ config, env = process.env, log = (l) 
 
   let connector = null;
   let currentKey = null;
-  let builtFor = null;         // the settings of the last rebuild
+  let builtFor = null;
   let upstreamError = null;
-  let refused = null;          // why nothing is connected to (refuseAll), or null
+  let refused = null;
   let loginUnusable = false;
   let warnings = [];
   const settingsKey = () => JSON.stringify([settings.known() || settings.problem(), settings.current()]);
@@ -96,7 +72,6 @@ export async function startEgressSidecar({ config, env = process.env, log = (l) 
   const server = createProxy({ ...(config.policy ? { policy: config.policy } : { allow: config.allow }),
     log: (line) => { if (/ DENY /.test(line)) say(line); } });
 
-  /** Build the connector for the current settings and login; swap it in when either changed (D7: open tunnels finish on the old one). */
   function rebuild({ force = false } = {}) {
     const np = settings.current();
     const login = logins.current();
@@ -125,16 +100,13 @@ export async function startEgressSidecar({ config, env = process.env, log = (l) 
   tellProblem();
   rebuild({ force: true });
   const stopWatch = dataDir && !managed ? watchProxyLogin(() => rebuild(), { home: dataDir, intervalMs: pollMs }) : () => {};
-  // What a person changes in an editor: the operator's login file, or the settings file. It counts once it reads the same twice.
-  // While nothing changed the saved login is not read again: one read that fails would stop it for that time. One that could
-  // not be used is, because a later read may find it well.
   let seen = logins.managedSig();
   const managedSettled = () => { const last = seen; seen = logins.managedSig(); return seen === last; };
   const editTimer = managed || dataDir ? setInterval(() => {
     settings.poll();
     tellProblem();
     // Why: An error thrown in a timer ends the sidecar, and with it every connection out of the box.
-    try { if (managed ? managedSettled() : loginUnusable || settingsKey() !== builtFor) rebuild(); } catch { /* the timer must not take the sidecar down */ }
+    try { if (managed ? managedSettled() : loginUnusable || settingsKey() !== builtFor) rebuild(); } catch {}
   }, pollMs) : null;
   editTimer?.unref();
 
@@ -163,8 +135,6 @@ export async function startEgressSidecar({ config, env = process.env, log = (l) 
 
 const CLIENT_VERBS = new Set(['status', 'login', 'logout', 'test']);
 
-/** `worca egress [serve]` (the sidecar), or `worca egress status|login|logout|test` run INSIDE the sidecar
- *  (`worca container proxy …` execs these): they call this sidecar's own API on loopback. */
 export async function runEgressCli(args = [], { env = process.env, out = (s) => process.stdout.write(`${s}\n`), fail = (s) => process.stderr.write(`worca egress: ${s}\n`) } = {}) {
   const sub = args[0] || 'serve';
   if (CLIENT_VERBS.has(sub)) {
@@ -174,7 +144,6 @@ export async function runEgressCli(args = [], { env = process.env, out = (s) => 
   }
   if (sub !== 'serve') { process.stderr.write('usage: worca egress [serve | status | login | logout | test]\n'); return 2; }
   const { config, errors } = readSidecarConfig(env);
-  // Read once: no later code (and no child, though the sidecar starts none) sees the secret in the environment.
   delete env[EGRESS_SECRET_VAR]; delete env[`${EGRESS_SECRET_VAR}_FILE`];
   if (errors.length) { for (const e of errors) fail(e); return EX_CONFIG; }
   const s = await startEgressSidecar({ config, env });

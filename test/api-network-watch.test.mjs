@@ -1,6 +1,3 @@
-// test/api-network-watch.test.mjs
-// The server's network watch (network-wait.mjs + startNetworkWatch in ui/server.mjs): which
-// paused / interrupted rows it resumes once the endpoint answers again, and how.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -38,7 +35,7 @@ before(async () => {
   process.env.HOME = userHome;
   process.env.USERPROFILE = userHome;
   process.env.WORCA_NETWORK_WAIT = '1';
-  delete process.env.WORCA_NETWORK_WAIT_MAX_MS;   // the 4 h default
+  delete process.env.WORCA_NETWORK_WAIT_MAX_MS;
   mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
@@ -60,14 +57,12 @@ after(async () => {
 const since = () => new Date(Date.now() - 10 * 60_000).toISOString();
 const net = (over = {}) => ({ since: since(), origin: 'https://api.anthropic.com', reachable: false, waiting: false, ...over });
 
-/** A resumable fixture (v2 point + a real worktree dir) whose resume point carries `over`. */
 async function seedRun(over = {}, status = 'paused') {
   const wt = tmpDir('net-watch-wt-');
   const branch = { source: 'main', feature: 'feat/x', worktreeDir: wt, reusedExisting: false };
   const { id } = await seedPipeline(dir, { title: 'Net feat', status, branch, resumePoint: graphResumePoint({ pipelineDir: dir, ...over }) });
   return id;
 }
-/** Park a row so later passes never see it. */
 const retire = (id) => getDb().prepare("UPDATE pipelines SET status = 'stopped' WHERE id = ?").run(id);
 
 test('the watcher resumes only network pauses parked while unreachable, inside the window, and keeps --yes', async () => {

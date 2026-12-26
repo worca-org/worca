@@ -1,36 +1,3 @@
-// src/core/ask-files.mjs
-// Preview files for an ask form (spec §7). Agents reference files by a
-// RUN-RELATIVE path; the host resolves, sniffs, caps and SNAPSHOTS them at ask
-// time, then serves them by (runId, askId, index). Nothing downstream ever takes
-// a path from the agent or from HTTP.
-//
-// Three refusals, in order, and each is a gate-2 error the agent is resumed with:
-//   1. SHAPE     — refusePathShape, pure, platform-independent (a run authored on
-//                  Linux is read back on Windows, so every Windows rule applies
-//                  everywhere). Only the case-FOLD of the containment comparison
-//                  is platform-conditional, and `platform` is injectable.
-//   2. CONTAINMENT — realpath(candidate) must sit inside realpath(one root); a
-//                  symlink out of the tree therefore refuses itself.
-//   3. KIND      — magic bytes decide. The extension and the agent's claim are
-//                  IGNORED (§7). Text has no magic, so a UTF-8-clean body is
-//                  probed by content: xml/svg, JSON, a diff header, any other
-//                  leading '<' is markup and REFUSED, else text/plain.
-//
-// The allowlist below IS the §7 trust table. It is deliberately NOT
-// src/core/ask/attachment-kind.mjs: that is the chat-attachment policy (no SVG,
-// no media, no diff) and the two must be able to diverge.
-//
-// CROSS-PLATFORM CONTRACT
-//   · Every path SHAPE rule is enforced on every platform: a run authored on
-//     Linux is read back on Windows, and the snapshot dir must be portable.
-//     `test/ask-files.test.mjs` therefore covers CON / COM1 / `C:x` / UNC /
-//     `<>:"|?*` / trailing dot / trailing space from a macOS or Linux host.
-//   · Only the case-FOLD of the containment comparison is platform-conditional,
-//     through the injectable `platform` option (win32 + darwin fold, linux does
-//     not). Both arms are exercised on one host.
-//   · Paths are built with path.join / path.resolve only — never a string '/'.
-//     `stored` is `<index><ext>`, which is a legal basename on every platform.
-//   · Snapshot dirs are removed with the pipeline dir; nothing here unlinks.
 import { createHash } from 'node:crypto';
 import { constants as fsc, createReadStream } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
@@ -43,8 +10,6 @@ import { writeFileAtomic } from './fs-atomic.mjs';
 import { inRealFolder } from './real-folder.mjs';
 import { copyRegularFile, readRegularBytes, readRegularText } from './regular-file.mjs';
 
-/** §7's trust table: sniffed mime -> { ext, trust }. `trust` is what the P3
- *  renderer switches on; the ext is the on-disk suffix of the snapshot. */
 export const ASK_FILE_MIMES = Object.freeze({
   'image/png':       { ext: '.png',  trust: 'inline' },
   'image/jpeg':      { ext: '.jpg',  trust: 'inline' },
@@ -63,43 +28,19 @@ export const ASK_FILE_MIMES = Object.freeze({
   'audio/ogg':       { ext: '.ogg',  trust: 'media'  },
 });
 
-/** The basename a snapshot may have — the ONLY string the file route ever joins
- *  onto a directory. `<index><ext>`, nothing else, ever. */
 const STORED_RE = /^\d{1,2}\.[a-z0-9]{1,5}$/;
 
-/** ISO 32000-1 note 13: `%PDF-` may sit behind up to 1024 bytes of preamble. */
 const PDF_HEADER_WINDOW = 1024;
-/** Magic-byte window; also the head we decode for the text probes' cheap path. */
 const SNIFF_HEAD = 4096;
-/** A body with no binary magic bigger than this is refused by SIZE (`too-big`,
- *  naming this cap) rather than read whole into memory to be proved text. */
 const TEXT_SNIFF_MAX = 1024 * 1024;
-/** sniffFile's answer for such a body: the caller turns it into a size refusal
- *  that names the cap, so the agent learns to pick a smaller file — not "not a
- *  file type worca can display", which sent it back with the same file. */
 const TEXT_TOO_BIG = Symbol('text-too-big');
 
-/** MS-DOS device names: reserved in EVERY directory on Windows, with or without
- *  an extension, case-insensitively. */
 const WIN_DEVICE_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
-/** Characters Windows forbids in a path component (`:` included — it is also how
- *  a drive-relative path smuggles itself in). */
 const WIN_RESERVED_CHARS_RE = /[<>:"|?*]/;
-/** ISO-BMFF major brands that are MP4-family video. Everything else sharing the
- *  `ftyp` container (HEIC, QuickTime, M4A, 3GP) is refused as unrecognized. */
 const MP4_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'mp71', 'avc1', 'dash', 'M4V ']);
 
-/**
- * Why this run-relative path is refused, or null when its SHAPE is acceptable.
- * Pure, and platform-independent on purpose (E10): the snapshot must be
- * reproducible on every host that later reads the run.
- * @param {unknown} rel
- * @returns {string|null}
- */
 export function refusePathShape(rel) {
   if (typeof rel !== 'string' || !rel.trim()) return 'a file value must be a non-empty path';
-  // Windows forbids every C0 control and DEL in a name, and a newline in `rel` would
-  // split the one-line audit entry the refusal lands on — so the reason is JSON-quoted.
   for (let i = 0; i < rel.length; i++) {
     const k = rel.charCodeAt(i);
     if (k < 32 || k === 127) return `${JSON.stringify(rel)} contains a control character`;
@@ -118,9 +59,6 @@ export function refusePathShape(rel) {
   return null;
 }
 
-/** Does the sniffed mime satisfy the field's `accept` patterns? An empty/absent
- *  accept means "anything on the allowlist". `text/plain` stands in for any
- *  `text/*` pattern, because markdown and csv are not separately sniffable (E9). */
 export function mimeMatchesAccept(mime, accept) {
   const list = Array.isArray(accept) ? accept.filter((a) => typeof a === 'string' && a.trim()) : [];
   if (!list.length) return true;
@@ -134,38 +72,24 @@ export function mimeMatchesAccept(mime, accept) {
   });
 }
 
-/**
- * The real mime of a body, from its leading bytes, or null when it is not a type
- * worca will display. The extension and whatever the agent claimed are ignored.
- * @param {Buffer} buf
- * @returns {string|null}
- */
 export function sniffMime(buf) {
   if (!Buffer.isBuffer(buf) || !buf.length) return null;
   if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
     && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) return 'image/png';
-  // SOI (FF D8) plus the first marker: a bare FF D8 FF stub is not a JPEG.
   if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff && buf[3] >= 0xc0) return 'image/jpeg';
   if (buf.length >= 6) {
     const head6 = buf.toString('latin1', 0, 6);
     if (head6 === 'GIF87a' || head6 === 'GIF89a') return 'image/gif';
   }
   if (buf.length >= 12 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
-  // ISO-BMFF: `....ftyp<brand>`. avif/mp4 share the container; the brand decides.
   if (buf.length >= 12 && buf.toString('latin1', 4, 8) === 'ftyp') {
     const brand = buf.toString('latin1', 8, 12);
     if (brand === 'avif' || brand === 'avis') return 'image/avif';
-    // Only the MP4 family is video/mp4. HEIC/HEIF (heic, mif1 …), QuickTime (qt  ) and
-    // M4A share the container and are not types worca displays: refused, not mislabelled.
     return MP4_BRANDS.has(brand) ? 'video/mp4' : null;
   }
-  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'video/webm'; // EBML
+  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'video/webm';
   if (buf.length >= 4 && buf.toString('latin1', 0, 4) === 'OggS') return 'audio/ogg';
   if (buf.length >= 12 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WAVE') return 'audio/wav';
-  // MPEG audio: an ID3v2 tag, or a Layer III frame sync — the 11 sync bits, layer bits `01`,
-  // a legal bitrate index (not 1111) and sampling-rate index (not 11). The bare 11-bit sync
-  // alone matched a UTF-16LE BOM (FF FE) and any FF-FF run; Layer I/II are not types worca
-  // plays, so they fall through and are refused as unrecognized.
   if (buf.length >= 3 && (buf.toString('latin1', 0, 3) === 'ID3'
     || (buf[0] === 0xff && (buf[1] & 0xe6) === 0xe2 && (buf[2] & 0xf0) !== 0xf0 && (buf[2] & 0x0c) !== 0x0c))) return 'audio/mpeg';
   if (buf.length >= 5) {
@@ -175,9 +99,6 @@ export function sniffMime(buf) {
   return sniffText(buf);
 }
 
-/** The body after the prelude an XML file may carry: an `<?xml … ?>` prolog, comments, one
- *  DOCTYPE (with or without an internal subset). A DOCTYPE names the document type outright,
- *  so only `svg` may pass it. Null when the prelude is unterminated or names another type. */
 function afterXmlPrelude(head) {
   let s = head;
   if (s.startsWith('<?xml')) {
@@ -193,7 +114,6 @@ function afterXmlPrelude(head) {
       s = s.slice(end + 3);
       continue;
     }
-    // The lookahead ends the name at its own end, so a long tag that never closes is read once.
     const doctype = /^<!doctype\s+([^\s>\[]+)(?![^\s>\[])[^>\[]*(?:\[[\s\S]*?\]\s*)?>/i.exec(s);
     if (doctype) {
       if (doctype[1].toLowerCase() !== 'svg') return null;
@@ -204,12 +124,6 @@ function afterXmlPrelude(head) {
   }
 }
 
-/** A body that opens with '<': its ROOT element decides. Only a root `svg` (prefixed or not)
- *  is an inert image; any other root element is markup and refused, whatever prolog it wears
- *  (an XHTML document that merely CONTAINS an svg is markup). A prelude followed by PROSE —
- *  a markdown file that opens with an HTML comment — is text, exactly like a body that never
- *  started with '<'; a prelude followed by nothing, or by a non-element such as `<?php`, is
- *  unrecognized. */
 function sniffMarkup(head) {
   const rest = afterXmlPrelude(head);
   if (!rest) return null;
@@ -218,12 +132,6 @@ function sniffMarkup(head) {
   return rest.startsWith('<') ? null : 'text/plain';
 }
 
-/** E9: text has no magic number, so it is probed by CONTENT. A body that is not
- *  clean UTF-8, or whose first non-space byte is '<' without being xml/svg, is
- *  refused — that is §7's "html, xhtml, anything scriptable or unrecognized". */
-/** Strict text: clean UTF-8 with no C0 control but tab / LF / CR, a leading BOM dropped. → the text, or null.
- *  sniffText's first half, shared with show_files (src/core/ask/show-files.mjs), which keeps markup sniffText refuses
- *  (an HTML page) as source text. */
 export function decodePlainText(buf) {
   let text;
   try {
@@ -231,8 +139,6 @@ export function decodePlainText(buf) {
   } catch {
     return null;
   }
-  // A C0 control other than tab / LF / CR is not text (and no regex here: a `\\u` escape
-  // in source is a trap for the tools that copy this file).
   for (let i = 0; i < text.length; i++) {
     const k = text.charCodeAt(i);
     if (k < 32 && k !== 9 && k !== 10 && k !== 13) return null;
@@ -244,12 +150,10 @@ function sniffText(buf) {
   const text = decodePlainText(buf);
   if (text == null) return null;
   const head = text.trimStart();
-  if (!head) return null;                             // an empty or blank body is nothing worca can display
-  // Markup is decided by its ROOT element, read through the prelude an SVG file may open
-  // with (a prolog, comments, an svg DOCTYPE) — see sniffMarkup.
+  if (!head) return null;
   if (head.startsWith('<')) return sniffMarkup(head);
   if (head.startsWith('{') || head.startsWith('[')) {
-    try { JSON.parse(text); return 'application/json'; } catch { /* not json after all */ }
+    try { JSON.parse(text); return 'application/json'; } catch {}
   }
   if (/^diff --git /m.test(head) || (/^--- /m.test(head) && /^\+\+\+ /m.test(head))) return 'text/x-diff';
   return 'text/plain';
@@ -258,8 +162,6 @@ function sniffText(buf) {
 // Why: An agent can swap the file for a link or a pipe after the check: never follow it, never wait on it.
 const READ_FILE = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 
-/** Sniff a file on disk: the magic window first, and only a small body is read
- *  whole for the text probes; a larger body with no binary magic is TEXT_TOO_BIG. */
 async function sniffFile(abs, size) {
   const fh = await open(abs, READ_FILE);
   try {
@@ -274,18 +176,13 @@ async function sniffFile(abs, size) {
   return sniffText(await readRegularBytes(abs));
 }
 
-/** sniffMime minus the text fallback — used when the head alone is in hand. */
 function sniffBinaryOnly(head) {
   const mime = sniffMime(head);
   return mime && ASK_FILE_MIMES[mime].trust !== 'text' && mime !== 'image/svg+xml' ? mime : null;
 }
 
-/** Is `candidate` (already realpath'd) inside `root` (already realpath'd)? Exported so the
- *  case-fold arm is testable directly: macOS realpath() preserves whatever case it was
- *  handed, so no on-disk fixture can prove the fold on one host. */
 export { pathInside as isInside };
 
-/** sha256 of a file, streamed (a 25 MB body must never be buffered to be hashed). */
 function hashFile(abs) {
   return new Promise((res, rej) => {
     const h = createHash('sha256');
@@ -296,24 +193,6 @@ function hashFile(abs) {
   });
 }
 
-/**
- * Snapshot every file an ask references (spec §7). Resolves each ref against the
- * roots IN ORDER (the node working tree, then the pipeline dir), refuses
- * anything that fails the shape / containment / kind / cap rules, and copies the
- * survivors to `<destDir>/<index><ext>` beside a `manifest.json` that is the ONE
- * source both file routes read.
- *
- * ANY error means the whole ask is refused by gate 2, so the caller must check
- * `errors` before using `files`.
- *
- * `destDir` is `<pipelineDir>/ask-files/<askId>`. The agent can write in the pipeline dir, so both folders are reached
- * from it without following a link: a link standing at either throws, and nothing is written behind it.
- *
- * @param {{refs: Array<{path:string, rel:string, accept?:string[]}>, roots: string[],
- *          destDir: string, platform?: string}} args
- * @returns {Promise<{files: Array<{index:number, rel:string, name:string, mime:string,
- *          bytes:number, sha256:string, stored:string}>, errors: Array<{path:string, code:string, message:string}>}>}
- */
 export async function snapshotAskFiles({ refs, roots, destDir, platform = process.platform }) {
   const files = [];
   const errors = [];
@@ -326,10 +205,8 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
   const realRoots = [];
   for (const r of roots || []) {
     if (!r) continue;
-    try { realRoots.push(await realpath(r)); } catch { /* a root that does not exist contains nothing */ }
+    try { realRoots.push(await realpath(r)); } catch {}
   }
-  // macOS and Windows are case-insensitive by default; Linux is not. Injected so
-  // both arms are testable from one host.
   const fold = platform === 'win32' || platform === 'darwin';
   const inAskDir = (fn) => inRealFolder(dirname(dirname(destDir)), destDir, fn);
   let total = 0;
@@ -341,8 +218,6 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
 
     const shape = refusePathShape(rel);
     if (shape) { fail('file-path', shape); continue; }
-    // Either separator is accepted by the shape rule, so the segments are joined
-    // NATIVELY here: a `mockups\a.png` an agent wrote on Windows resolves on every host.
     const segments = rel.split(/[\\/]+/).filter(Boolean);
 
     let abs = null;
@@ -350,7 +225,7 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
     for (const root of realRoots) {
       let candidate;
       try { candidate = await realpath(resolve(root, ...segments)); } catch { continue; }
-      if (!pathInside(root, candidate, { fold })) continue;     // a symlink out of the tree refuses itself
+      if (!pathInside(root, candidate, { fold })) continue;
       abs = candidate;
       top = root;
       break;
@@ -387,7 +262,7 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
     // Why: Without `root`, an agent could swap a folder for a link after the check above and leak a file.
     try { await inAskDir(async (dir) => { await copyRegularFile(abs, dir.at(stored), { root: top }); sha256 = await hashFile(dir.at(stored)); }); }
     catch (err) {
-      if (err?.code !== 'EOUTSIDE') throw err;   // a folder on the way became a link after the check above
+      if (err?.code !== 'EOUTSIDE') throw err;
       fail('file-path', `"${rel}" is not inside the node working tree or the pipeline dir`);
       continue;
     }
@@ -403,14 +278,6 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
   return { files, errors };
 }
 
-/**
- * The file routes' reader: ONE manifest entry by its index. The returned
- * `stored` is re-validated against STORED_RE, so even a hand-edited manifest can
- * never name a path — it is the only string the route joins onto `dir`.
- * @param {string} dir  `<pipelineDir>/ask-files/<askId>`
- * @param {number} index
- * @returns {Promise<{index:number, stored:string, mime:string, name:string, bytes:number, sha256:string}|null>}
- */
 export async function readAskFileEntry(dir, index) {
   let manifest;
   try {

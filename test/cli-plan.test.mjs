@@ -1,8 +1,3 @@
-// test/cli-plan.test.mjs — `--plan PATH` and `--plan-run ID:PATH` in the CLI (plan 03 C12, slice 03-6): the flags'
-// reading (planFromFlags), the bare run (the workflow check, the run's plan_ref, the staging folder removed) and a
-// schedule (`--every` refused, `--at` staged once with planForTicket and fired from that copy). The spawned rows use
-// the test/cli-args.test.mjs harness; `worca run --preset` is in test/cli-run-preset.test.mjs, `--wait` in
-// test/cli-schedule.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -60,33 +55,27 @@ test('planFromFlags: --plan relative to the shell, kept inside the project; --pl
   const proj = scratchDir('worca-cc-cliplan-flags-');
   const sub = join(proj, 'docs');
   mkdirSync(sub);
-  // Neither flag: no plan.
   assert.deepEqual(planFromFlags({}, { projectDir: proj, cwd: proj }), { plan: null });
-  // Relative to the shell's folder, then to the project.
   assert.deepEqual(planFromFlags({ plan: 'plans/a.md' }, { projectDir: proj, cwd: sub }), { plan: { file: 'docs/plans/a.md' } });
   assert.deepEqual(planFromFlags({ plan: '../plans/a.md' }, { projectDir: proj, cwd: sub }), { plan: { file: 'plans/a.md' } });
   assert.deepEqual(planFromFlags({ plan: join(proj, 'plans', 'a.md') }, { projectDir: proj, cwd: tmpdir() }), { plan: { file: 'plans/a.md' } });
-  // Outside the project, or the project itself: filePath.
   assert.deepEqual(planFromFlags({ plan: '../outside.md' }, { projectDir: proj, cwd: proj }), { error: E.filePath });
   assert.deepEqual(planFromFlags({ plan: '.' }, { projectDir: proj, cwd: proj }), { error: E.filePath });
   assert.deepEqual(planFromFlags({ plan: join(tmpdir(), 'x.md') }, { projectDir: proj, cwd: proj }), { error: E.filePath });
-  // A project named through a link, the plan through its real path: the same project.
   const link = join(scratchDir('worca-cc-cliplan-link-'), 'proj');
   symlinkSync(proj, link);
   assert.deepEqual(planFromFlags({ plan: join(proj, 'plans', 'a.md') }, { projectDir: link, cwd: proj }), { plan: { file: 'plans/a.md' } });
-  // One of the two typed in another spelling than on the disk; a folder beside the project stays outside.
   const { disk, typed } = respelledTmpDir('worca-cc-cliplan-typed-');
   for (const { how, path } of typed) for (const [from, dir] of [[disk, path], [path, disk]]) {
     assert.deepEqual(planFromFlags({ plan: join(from, 'plans', 'a.md') }, { projectDir: dir, cwd: from }), { plan: { file: 'plans/a.md' } }, how);
     assert.deepEqual(planFromFlags({ plan: join(`${from} 2`, 'a.md') }, { projectDir: dir, cwd: from }), { error: E.filePath }, how);
   }
-  // --plan-run: the run id, then the path in that run (a colon in the path stays in the path).
+
   assert.deepEqual(planFromFlags({ planRun: 'ab12cd34:plans/a:b.md' }, { projectDir: proj, cwd: proj }),
     { plan: { artifact: { run: 'ab12cd34', path: 'plans/a:b.md' } } });
   for (const bad of ['ab12cd34', ':plans/a.md', 'ab12cd34:', 'not-a-run:plans/a.md', 'ab12cd34:../a.md']) {
     assert.deepEqual(planFromFlags({ planRun: bad }, { projectDir: proj, cwd: proj }), { error: E.artifactShape }, bad);
   }
-  // Both: refused with one sentence.
   assert.deepEqual(planFromFlags({ plan: 'plans/a.md', planRun: 'ab12cd34:plan.md' }, { projectDir: proj, cwd: proj }), { error: PLAN_FLAGS_BOTH });
   assert.equal(PLAN_FLAGS_BOTH, 'Give --plan or --plan-run, not both.');
 });
@@ -103,7 +92,6 @@ test('a bare run with --plan on Default fails with the workflowPlans text and st
     assert.equal(r.status, 2, `${args.join(' ')}\n${r.stdout}\n${r.stderr}`);
     assert.match(r.stderr, /^worca: "[^"]+" writes its own plan, so it cannot take one\. Pick a workflow that takes a plan, or Auto\.$/m);
   }
-  // Both flags, a path outside the project, a missing file: one line each, before anything starts.
   const both = runCli(['--project', repo, '--plan', 'plans/billing.md', '--plan-run', 'ab12cd34:x.md', '--workflow', 'auto', '--yes'], { cwd: repo });
   assert.equal(both.status, 2, both.stderr);
   assert.equal(both.stderr.trim(), `worca: ${PLAN_FLAGS_BOTH}`);
@@ -119,7 +107,6 @@ test('a bare run with --plan on Default fails with the workflowPlans text and st
 test('--plan with --workflow auto runs in mock mode; the run\'s plan_ref is from file', () => {
   const repo = freshRepo();
   const tmp = scratchDir('worca-cc-cliplan-tmp-');
-  // The shell sits in the plans folder: the path is relative to it.
   const r = runCli(['--project', repo, '--plan', 'billing.md', '--workflow', 'auto', '--mock', '--yes'],
     { cwd: join(repo, 'plans'), env: { TMPDIR: tmp } });
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
@@ -129,7 +116,6 @@ test('--plan with --workflow auto runs in mock mode; the run\'s plan_ref is from
   assert.equal(row.prompt, '', 'the plan is not the request');
   assert.equal(row.status, 'done');
   assert.deepEqual(readdirSync(tmp).filter((n) => n.startsWith('worca-plan-')), [], 'the staging folder is removed after the run');
-  // With a request beside it, the request is the prompt and the plan's title is still kept (D9: no generated title).
   const withPrompt = runCli(['--project', repo, '--plan', 'plans/billing.md', '--prompt', 'and add the tests', '--workflow', 'auto', '--mock', '--yes'],
     { cwd: repo, env: { TMPDIR: tmp } });
   assert.equal(withPrompt.status, 0, `${withPrompt.stdout}\n${withPrompt.stderr}`);
@@ -144,7 +130,8 @@ test('--plan with --every is refused; with --at it stages the plan with planForT
   assert.equal(every.stderr.trim(), `worca: ${E.repeat}`);
   assert.equal(listSchedules({ includeEnded: true }).length, 0, 'no schedule written');
 
-  const gone = runCli(['--project', repo, '--plan', 'plans/nope.md', '--workflow', 'auto', '--at', 'tomorrow 02:00', '--extras', 'seed.txt'], { cwd: repo });   // --extras: a stage folder exists when the plan is refused
+  const gone = runCli(['--project', repo, '--plan', 'plans/nope.md', '--workflow', 'auto', '--at', 'tomorrow 02:00', '--extras', 'seed.txt'], { cwd: repo });
+
   assert.equal(gone.status, 2, gone.stderr);
   assert.equal(gone.stderr.trim(), `worca: ${E.fileNotThere('plans/nope.md')}`);
   assert.equal(listTickets().length, 0, 'no ticket for a plan that cannot be read');
@@ -165,7 +152,6 @@ test('--plan with --every is refused; with --at it stages the plan with planForT
   assert.deepEqual(request.internal.extrasPaths, []);
   assert.equal(t.title, 'Billing page');
 
-  // The project's file changes after queuing: the fired ticket reads only its copy.
   writeFileSync(join(repo, 'plans', 'billing.md'), '# Something else\n');
   const fired = await planAtStart(request, { internal: { ticket: t }, stored: request.internal, runId: t.id,
     target: { noProject: false, projectDir: repo, projectKey: null, workspaceId: null }, workflow: { auto: true, name: 'Auto' } });
@@ -174,7 +160,6 @@ test('--plan with --every is refused; with --at it stages the plan with planForT
   assert.deepEqual(fired.plan.extras, [request.internal.planPath]);
 });
 
-// Nobody can answer a `plan` question in a terminal: it waits in the worca app, so the run pauses and stays resumable.
 test('the CLI pauses a run on a `plan` question, under --yes too, and leaves the other questions to auto mode', async () => {
   const asked = async (question) => {
     const calls = [];
@@ -187,7 +172,7 @@ test('the CLI pauses a run on a `plan` question, under --yes too, and leaves the
     const lines = [];
     const code = await attachAndDrive(orch, { auto: true }, async () => {
       orch.emit('question', question);
-      calls.push('asked');   // the orchestrator parks the question only after this event: a pause before it would lose it
+      calls.push('asked');
       setImmediate(() => settle({ status: 'stopped' }));
       return ended;
     }, { out: (s) => lines.push(s), c: (_k, s) => s, fail: (m) => { throw new Error(m); } });

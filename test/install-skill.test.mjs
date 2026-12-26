@@ -1,7 +1,3 @@
-// test/install-skill.test.mjs
-// tools/install.mjs rewrites the <WORCA_REPO> placeholder in the copied SKILL.md. The
-// source once named the placeholder in its own prose, so the installed copy read
-// "`/opt/.../@worca/app` below is the absolute path ... rewrites `/opt/.../@worca/app`".
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

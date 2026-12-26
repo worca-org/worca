@@ -1,13 +1,3 @@
-// src/core/policy/sync.mjs
-// The worca-policy branch: discovery, the local worktree, enable / follow, publish, status
-// (team-policy design §4, §9). The git protocol is team-branch.mjs's; the orphan commit and the
-// identity rules are metrics/sync.mjs's, so a policy commit follows the same ones as a metrics commit.
-//
-// Unlike metrics, policy is few writers editing ONE file: there is no outbox, no flush loop,
-// and the branch is expected to be PROTECTED (only maintainers push). Every read comes from
-// the discovery cache in project_config.extra.teamPolicy — no git call ever sits on a run's
-// path except the one bounded fetch a project with no cache at all pays.
-
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -43,7 +33,6 @@ const README_TEXT = `# worca-policy\n\nThis branch carries the team policy Worca
 export const policyEvents = new EventEmitter();
 const emit = (slug, action, extra = {}) => policyEvents.emit('changed', { slug, action, ...extra });
 
-// ---- paths ------------------------------------------------------------------
 export function policyRoot() { return join(worcaHome(), 'policy'); }
 export function worktreePath(slug) { return join(policyRoot(), 'repos', slugDirName(slug)); }
 function lockFile(slug) { return join(policyRoot(), 'locks', `${slugDirName(slug)}.lock`); }
@@ -51,11 +40,8 @@ function lockFile(slug) { return join(policyRoot(), 'locks', `${slugDirName(slug
 function policyError(code, message, extra = {}) { return Object.assign(new Error(message), { code, ...extra }); }
 const iso = (ms) => new Date(ms).toISOString();
 
-// In-process serialization per slug, then the cross-process lock file (metrics/lock.mjs).
 function withSlugLock(slug, fn) { return withQueuedLock(lockFile(slug), fn); }
 
-// ---- git ----------------------------------------------------------------------
-/** The branch's policy.json text (null = missing) → the normalised read. Never throws. */
 export function parseRemotePolicy(text) {
   if (text == null) return { doc: null, warnings: [`${POLICY_FILE} is missing on the branch`], unknownSchema: false, delegateTo: null };
   let raw;
@@ -63,23 +49,13 @@ export function parseRemotePolicy(text) {
   return normalizePolicyDoc(raw);
 }
 
-/** The policy hint for a push rejection: protection is EXPECTED here, so the hint is about rights, not exemption. */
 const rightsHint = (stderr) => pushHint(stderr, PROTECTION_HINT, { permission: true });
-// P6: over the GitHub API a credential without write rights is refused with an HTTP 403 ("Resource not accessible by …")
-// or, on a repository it may read, a 404 on the write: the same rights hint.
 const httpsRightsHint = (stderr) => rightsHint(stderr) || (/\(HTTP 403\)|Resource not accessible|not found on GitHub/i.test(String(stderr || '')) ? PROTECTION_HINT : null);
 
-// ---- discovery (§9) ---------------------------------------------------------------
-/**
- * `git ls-remote --heads origin worca-policy`, cached in project_config.extra.teamPolicy.
- * Offline keeps the previous verdict and does not advance checkedAt. Same shape and race
- * rules as metrics discoverProject.
- */
 export async function discoverPolicy(projectDir, { force = false, now = Date.now(), lsTimeoutMs = 20_000, fetchTimeoutMs = 120_000 } = {}) {
   const key = projectKey(projectDir);
   const prev = readTeamPolicyPrefs(key) || {};
   if (!force && prev.checkedAt && now - Date.parse(prev.checkedAt) < DISCOVERY_TTL_MS) return prev;
-  // P6: over HTTPS a failed attempt waits DISCOVERY_RETRY_MS before an unforced trigger asks GitHub again.
   if (!force && prev.lastDiscoveryError && now - Date.parse(prev.lastDiscoveryAt) < DISCOVERY_RETRY_MS && teamOverHttps(projectDir)) return prev;
   if (!existsSync(projectDir)) return readTeamPolicyPrefs(key);
   const { slug, hasOrigin, remotesOk, originUrl, needsGit } = await projectSlug(projectDir);
@@ -95,7 +71,6 @@ export async function discoverPolicy(projectDir, { force = false, now = Date.now
     return write({ present: false, hasOrigin: false, slug, originDisplay: null, doc: null, docKnown: false, delegateTo: null, headSha: null, checkedAt: iso(now) });
   }
   const https = teamOverHttps(projectDir);
-  // A repository the slug misnames (projectSlugHttps's needsGit: `acme/.github`) is asked nothing — a host slug's answer.
   const ls = https ? (needsGit ? { ok: false, stdout: '', stderr: gitMissingMessage(slug) } : await lsRemoteHttps(slug, POLICY_BRANCH, { timeoutMs: lsTimeoutMs })) : await runTeamGit(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${POLICY_BRANCH}`], { timeoutMs: lsTimeoutMs });
   if (!ls.ok) return write({ hasOrigin: true, slug, originDisplay, lastDiscoveryError: gitReasonLine(ls.stderr), lastDiscoveryAt: iso(now) });
   const sha = ls.stdout.trim().split(/\s+/)[0] || null;
@@ -105,8 +80,6 @@ export async function discoverPolicy(projectDir, { force = false, now = Date.now
     return next;
   }
   let { doc = null, docKnown = false, warnings = [], unknownSchema = false, delegateTo = null, headSha = null } = prev;
-  // A head cached by a build that did not know a field ("unknown field <key>") is read again once this build knows
-  // it: mcp.required published before a teammate upgraded is not lost until the next publish (MCP registry spec §11.1).
   const staleRead = (Array.isArray(prev.warnings) ? prev.warnings : []).some((w) => {
     const m = typeof w === 'string' && /^(?:workspaceRuns\.)?unknown field (\S+)$/.exec(w);
     return !!(m && fieldMeta(m[1]));
@@ -128,27 +101,15 @@ export async function discoverPolicy(projectDir, { force = false, now = Date.now
   return next;
 }
 
-/** Discovery over every project and policy home, and one project's cached prefs (createDiscovery says when origin is
- *  asked). A run starts with 'if-missing': the cache first, an old one refreshed behind it for the next run. */
 const { discoverAll: discoverAllPolicies, prefsFor } = createDiscovery({ readPrefs: readTeamPolicyPrefs, discover: discoverPolicy, homeField: 'policyProject', refreshStale: true });
 export { discoverAllPolicies };
 
-/** A project carries a policy (present, read, not a marker). */
 export const carriesPolicy = (prefs) => !!prefs?.present && !!prefs.docKnown && !prefs.delegateTo && !prefs.unknownSchema;
-// P6: a GitHub team repository never read over HTTPS (a private one without a token, GitHub unreachable) is not read
-// yet — never "off"; with git a failed first discovery reads as before. One that needs git (a repository the slug misnames
-// answers GIT_MISSING) is off, as a host slug.
 const unreadOverHttps = (prefs, dir) => !prefs?.present && !!prefs?.lastDiscoveryError && ![GIT_MISSING.message, BITBUCKET_NEEDS_GIT].includes(prefs.lastDiscoveryError)
   && !prefs.checkedAt && !!repoOfSlug(prefs.slug) && teamOverHttps(dir);
 
-// ---- resolver (§6) ----------------------------------------------------------------
 function invalid(code, detail) { return { ok: false, reason: 'delegate-invalid', code, detail }; }
 
-/**
- * The policy that governs single-project runs on `projectDir`: its own, or the home it follows.
- * @returns {Promise<{ok:true, home:string, homeDir:string, sha:string|null, doc:object, delegated:boolean, from:string, warnings:string[], checkedAt:string|null}
- *                  | {ok:false, reason:'no-origin'|'not-enabled'|'unsupported'|'delegate-invalid', code?:string, detail?:string}>}
- */
 export async function resolveProjectPolicy(projectDir, { discover = true } = {}) {
   const own = await prefsFor(projectDir, { discover });
   if (own?.hasOrigin === false) return { ok: false, reason: 'no-origin' };
@@ -163,7 +124,6 @@ export async function resolveProjectPolicy(projectDir, { discover = true } = {})
   const target = await findLocalRepoBySlug(own.delegateTo);
   if (!target) return invalid('DELEGATE_UNKNOWN', `follows ${own.delegateTo}, which is not a project in Worca on this machine`);
   const t = await prefsFor(target.path, { discover });
-  // P6: a home never read over HTTPS (private without a token, GitHub down at its first read) is not read yet, never gone.
   if (unreadOverHttps(t, target.path)) return { ok: false, reason: 'not-enabled', code: 'DOC_UNKNOWN', detail: `follows ${own.delegateTo}: ${t.lastDiscoveryError}` };
   if (!t?.present) return invalid('DELEGATE_DANGLING', `follows ${own.delegateTo}, which no longer carries a policy`);
   if (!t.docKnown) return invalid('DELEGATE_UNKNOWN_CONFIG', `follows ${own.delegateTo}, whose branch could not be fetched yet`);
@@ -172,10 +132,6 @@ export async function resolveProjectPolicy(projectDir, { discover = true } = {})
   return { ok: true, home: t.slug, homeDir: target.path, sha: t.headSha, doc: t.doc, delegated: true, from: own.slug, warnings: t.warnings || [], checkedAt: t.checkedAt ?? null };
 }
 
-/**
- * The policy that governs runs of a workspace: its policy home's (a member that carries a
- * policy OR follows one — design §9 "follows the home the member follows").
- */
 export async function resolveWorkspacePolicy(workspaceOrId, { discover = true } = {}) {
   const ws = typeof workspaceOrId === 'string' ? await readWorkspace(workspaceOrId) : workspaceOrId;
   if (!ws) return { ok: false, reason: 'not-enabled' };
@@ -188,11 +144,8 @@ export async function resolveWorkspacePolicy(workspaceOrId, { discover = true } 
   return { ...r, workspace: ws };
 }
 
-// ---- worktree, enable / follow, publish (§9) --------------------------------------
-/** git worktree of the project repo at policy/repos/<slug>, detached at origin/worca-policy. */
 export async function ensureWorktree(slug, projectDir) { return ensureBranchWorktree(worktreePath(slug), projectDir, POLICY_BRANCH); }
 
-/** @returns {Promise<{slug:string}>} the validated home to follow */
 async function validateFollowTarget(delegateTo, ownSlug) {
   const want = canonicalMetricsSlug(String(delegateTo || '').toLowerCase());
   if (!want) throw policyError('BAD_REQUEST', 'delegateTo is required');
@@ -208,18 +161,11 @@ async function validateFollowTarget(delegateTo, ownSlug) {
 }
 
 const stampNow = (now) => now.toISOString().replace(/\.\d{3}Z$/, 'Z');
-/** Equal documents up to the stamp (updatedAt / updatedBy): title, notes, fields, workspaceRuns, catalogs. */
 function sameContent(a, b) {
   const strip = (d) => serializePolicyDoc({ ...d, updatedAt: null, updatedBy: null });
   return strip(a) === strip(b);
 }
 
-/**
- * POST /api/projects/:key/policy/enable (design §9, board 3).
- * mode 'here'   → create the orphan branch with README + an EMPTY policy; or join if it exists.
- * mode 'follow' → create a marker { delegateTo }; or join; with change:true rewrite an existing marker.
- * @returns {Promise<{action:'created'|'joined'|'changed', slug:string}>}
- */
 export async function enableTeamPolicy(projectDir, { mode = 'here', delegateTo = null, change = false, title = '', now = new Date(), by = null } = {}) {
   if (mode !== 'here' && mode !== 'follow') throw policyError('BAD_REQUEST', 'mode must be "here" or "follow"');
   const { slug, hasOrigin, needsGit, repoInput } = await projectSlug(projectDir);
@@ -227,7 +173,6 @@ export async function enableTeamPolicy(projectDir, { mode = 'here', delegateTo =
   if (repoInput) throw policyError('REPO_REQUIRED', 'type the GitHub repository (owner/name)');
   if (!hasOrigin) throw policyError('NO_ORIGIN', 'this project has no origin remote; a team policy lives on origin, so there is nowhere to put it');
   const target = mode === 'follow' ? (await validateFollowTarget(delegateTo, slug)).slug : null;
-  // The person who asked (identity.mjs) when known; else, as before, the checkout's git user.
   const user = (typeof by === 'string' && by.trim() && by !== 'local' ? by.trim() : null) ?? await gitUserName(projectDir);
   const doc = mode === 'follow'
     ? { schema: POLICY_SCHEMA, enabledAt: stampNow(now), enabledBy: user, delegateTo: target }
@@ -264,7 +209,6 @@ export async function enableTeamPolicy(projectDir, { mode = 'here', delegateTo =
   return { action: result.action, slug };
 }
 
-/** Rewrite the marker on an existing branch (the "Change…" action). */
 async function rewriteMarker(slug, projectDir, doc) {
   const dir = await ensureWorktree(slug, projectDir);
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
@@ -286,7 +230,6 @@ async function rewriteMarker(slug, projectDir, doc) {
   throw policyError('PUSH_RETRIES_EXHAUSTED', `the ${POLICY_BRANCH} branch kept moving; try again`);
 }
 
-/** P6: the branch head over HTTPS, or a coded error. */
 async function headHttps(slug) {
   if (!repoOfSlug(slug)) throw policyError('GIT_MISSING', gitMissingMessage(slug));
   const ls = await lsRemoteHttps(slug, POLICY_BRANCH);
@@ -296,7 +239,6 @@ async function headHttps(slug) {
   throw policyError('FETCH_FAILED', gitReasonLine(stderr), moreStderr(stderr));
 }
 
-/** P6: rewriteMarker over the GitHub API. */
 async function rewriteMarkerHttps(slug, doc) {
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
     const head = await headHttps(slug);
@@ -314,7 +256,6 @@ async function rewriteMarkerHttps(slug, doc) {
   throw policyError('PUSH_RETRIES_EXHAUSTED', `the ${POLICY_BRANCH} branch kept moving; try again`);
 }
 
-/** P6: publishPolicy's lock body over the GitHub API. */
 async function publishHttps(slug, doc, body, commitMsg) {
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
     const head = await headHttps(slug);
@@ -332,12 +273,6 @@ async function publishHttps(slug, doc, body, commitMsg) {
   throw policyError('PUSH_RETRIES_EXHAUSTED', `the ${POLICY_BRANCH} branch kept moving; try again`);
 }
 
-/**
- * Publish a document to a home's branch (the editor's "Publish to worca-policy", §11 board 5).
- * Validates strictly — the editor never sends a field the reader would drop, so any warning
- * is a caller bug and answers BAD_REQUEST with the list. A rejection is thrown VERBATIM.
- * @returns {Promise<{ok:true, slug:string, sha:string|null, doc:object}>}
- */
 export async function publishPolicy(projectDir, rawDoc, { message = null, now = new Date(), by = null } = {}) {
   const prefs = (await discoverPolicy(projectDir, { force: true }).catch(() => null)) || readTeamPolicyPrefs(projectKey(projectDir)) || {};
   if (!prefs.present) throw policyError('NOT_HOME', `this project has no ${POLICY_BRANCH} branch`);
@@ -354,7 +289,6 @@ export async function publishPolicy(projectDir, rawDoc, { message = null, now = 
   const commitMsg = message && String(message).trim() ? `policy: ${String(message).trim().slice(0, 120)}` : 'policy: update team policy';
   const out = await withSlugLock(slug, async () => {
     if (teamOverHttps(projectDir)) {
-      // A repository the slug misnames (projectSlugHttps's needsGit: `acme/.github`) needs git, as a host slug (headHttps).
       if ((await projectSlug(projectDir)).needsGit) throw policyError('GIT_MISSING', gitMissingMessage(slug));
       return publishHttps(slug, doc, body, commitMsg);
     }
@@ -364,8 +298,6 @@ export async function publishPolicy(projectDir, rawDoc, { message = null, now = 
       if (!f.ok) throw policyError('FETCH_FAILED', gitReasonLine(f.stderr), { stderr: f.stderr });
       const reset = await runTeamGit(dir, ['reset', '--hard', REMOTE_REF]);
       if (!reset.ok) { await removeWorktreeDir(dir, projectDir); throw policyError('WORKTREE_FAILED', gitReasonLine(reset.stderr), { stderr: reset.stderr }); }
-      // Same content as the branch (everything but the stamp): nothing to publish. Compared on
-      // the normalised shape, so a re-publish of what is already there never mints a commit.
       const current = await readFile(join(dir, POLICY_FILE), 'utf8').then((t) => normalizePolicyDoc(JSON.parse(t)).doc).catch(() => null);
       if (current && sameContent(current, doc)) {
         const head = await runTeamGit(dir, ['rev-parse', 'HEAD']);
@@ -393,8 +325,6 @@ export async function publishPolicy(projectDir, rawDoc, { message = null, now = 
   return { ok: true, slug, sha: fresh?.headSha ?? out.sha, doc: fresh?.doc ?? doc, unchanged: out.unchanged };
 }
 
-// ---- statuses (§11) --------------------------------------------------------------------
-/** Status for the Projects cell, the scope list and the Settings readout. */
 export async function projectPolicyStatus(p, { discover = false } = {}) {
   const prefs = await prefsFor(p.path, { discover }) || {};
   const status = {
@@ -406,15 +336,13 @@ export async function projectPolicyStatus(p, { discover = false } = {}) {
     origin: prefs.originDisplay ?? null, checkedAt: prefs.checkedAt ?? null, lastDiscoveryError: prefs.lastDiscoveryError ?? null,
     carries: carriesPolicy(prefs),
   };
-  // P6: over HTTPS (no git, or a typed team repository) the answer comes from .git/config / the typed repo; a folder
-  // with neither stays unsettled (hasOrigin null) so "Set up…" — with its GitHub repository field — stays offered.
   const s = p.exists && teamOverHttps(p.path) ? await projectSlug(p.path).catch(() => null) : null;
   if (s?.needsGit) status.needsGit = true;
   if (s?.repoInput) status.repoInput = true;
   if (s && unreadOverHttps(prefs, p.path)) status.unread = true;
   if (status.hasOrigin == null && p.exists) {
     if (s) { status.hasOrigin = s.remotesOk ? s.hasOrigin : null; if (status.slug == null) status.slug = s.slug; }
-    else try { const { hasOrigin, slug } = await projectSlug(p.path); status.hasOrigin = hasOrigin; if (status.slug == null) status.slug = slug; } catch { /* leave null */ }
+    else try { const { hasOrigin, slug } = await projectSlug(p.path); status.hasOrigin = hasOrigin; if (status.slug == null) status.slug = slug; } catch {}
   }
   if ((!status.present && !status.unread) || !p.exists) return status;
   const r = await resolveProjectPolicy(p.path, { discover });
@@ -428,11 +356,10 @@ export async function projectPolicyStatus(p, { discover = false } = {}) {
   status.home = r.home; status.sha = r.sha; status.title = r.doc?.title || null; status.updatedAt = r.doc?.updatedAt || null; status.updatedBy = r.doc?.updatedBy || null;
   status.fieldCount = fieldCount(r.doc); status.caps = capSummary(r.doc); status.workspaceCaps = capSummary(r.doc, { workspaceRun: true });
   status.warnings = r.warnings || [];
-  try { const hk = getProjectByFolder(r.homeDir) ?? (await listProjects()).find((x) => samePath(x.path, r.homeDir)); status.homeKey = hk ? hk.key : null; } catch { /* optional */ }
+  try { const hk = getProjectByFolder(r.homeDir) ?? (await listProjects()).find((x) => samePath(x.path, r.homeDir)); status.homeKey = hk ? hk.key : null; } catch {}
   return status;
 }
 
-/** Workspace card status (board 6): the home, where each member's policy comes from. */
 export async function workspacePolicyStatus(ws, { discover = false } = {}) {
   const members = [];
   let homeR = null;
@@ -442,7 +369,6 @@ export async function workspacePolicyStatus(ws, { discover = false } = {}) {
     homeR = r.ok ? r : null;
     home = r.ok
       ? { state: 'ok', path: ws.policyProject, slug: r.home, follows: r.delegated ? r.from : null, detail: null, code: null, sha: r.sha, title: r.doc?.title || null, updatedAt: r.doc?.updatedAt || null, workspaceCaps: capSummary(r.doc, { workspaceRun: true }), workspaceFields: Object.keys(r.doc?.workspaceRuns || {}).length,
-        // What the workspaceRuns block CHANGES for workspace runs, by name (board 6): never the fall-through values.
         workspaceRuns: effectiveRows({ doc: r.doc, workspaceRun: true }).filter((x) => x.team?.fromWorkspaceRuns).map((x) => ({ key: x.key, label: x.label, display: x.team.display })) }
       : { state: 'stale', path: ws.policyProject, slug: null, follows: null, detail: r.detail || 'the policy home is stale', code: r.code || null };
   }
@@ -461,9 +387,8 @@ export async function workspacePolicyStatus(ws, { discover = false } = {}) {
     counts: { onHome: members.filter((m) => m.state === 'home' || m.state === 'follows-home' || m.state === 'is-home').length, none: members.filter((m) => m.state === 'none' || m.state === 'no-origin').length } };
 }
 
-/** The ONE member whose policy resolves, or the home every resolving member shares; else null. */
 export async function autoPolicyHome(ws) {
-  const seen = new Map();   // home slug → { carrier, first }: a member that CARRIES the policy beats one that follows it
+  const seen = new Map();
   for (const path of ws.projectPaths || []) {
     const r = await resolveProjectPolicy(path, { discover: false }).catch(() => null);
     if (!r?.ok) continue;
@@ -476,7 +401,6 @@ export async function autoPolicyHome(ws) {
   return carrier || first;
 }
 
-/** "Route all members to the policy home": one marker push per member without a branch. */
 export async function routeWorkspaceMembersPolicy(workspaceId) {
   const r = await resolveWorkspacePolicy(workspaceId);
   if (!r.ok) throw policyError('NOT_ENABLED', r.detail || 'this workspace has no valid policy home');
@@ -493,7 +417,6 @@ export async function routeWorkspaceMembersPolicy(workspaceId) {
   return { home: r.home, results };
 }
 
-/** Scope list + statuses in one call (Team policy page, Projects cells, workspace cards, Settings readout). */
 export async function listPolicyScopes({ discover = false } = {}) {
   const projects = [];
   for (const p of await listProjects()) projects.push(await projectPolicyStatus(p, { discover }));
@@ -511,7 +434,6 @@ export async function listPolicyScopes({ discover = false } = {}) {
   return { projects, workspaces, scopes, homes: [...homes.values()], anyEnabled: scopes.projects.length + scopes.workspaces.length > 0 };
 }
 
-/** UI server: discovery on start, then hourly (half-TTL interval, like metrics). Returns a stop function. */
 export function startTeamPolicyBackground({ log = (m) => console.warn(m), onTick = null } = {}) {
   const tick = async (force) => {
     try { await discoverAllPolicies({ force }); } catch (err) { log(`[worca-ui] team policy discovery: ${err?.message || err}`); }
@@ -520,7 +442,6 @@ export function startTeamPolicyBackground({ log = (m) => console.warn(m), onTick
   tick(true);
   const timer = setInterval(() => tick(false), DISCOVERY_TTL_MS / 2);
   timer.unref?.();
-  // git arriving runs discovery at once instead of waiting up to half the TTL.
   const offGit = onGitChange((s) => { if (s.available) void tick(true); });
   return () => { offGit(); clearInterval(timer); };
 }

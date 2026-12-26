@@ -1,6 +1,3 @@
-// test/db-migrate-v111.test.mjs — ask_run_links.origin (plan 06, S20): where a chat's run link came from (card,
-// sequence, track, feature, fix; NULL reads as track). A comment-only rung: the column comes from INCREMENTAL_COLUMNS,
-// added by the hoisted repairSchemaGaps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

@@ -1,6 +1,3 @@
-// test/plugin-repo.test.mjs — bare-cache clone/fetch, manifest discovery at
-// depth 0/1, candidate preview, git-archive export. REAL local git repos in a
-// temp dir (no network); WORCA_HOME sandboxed via useTempHome.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -48,7 +45,7 @@ async function makeRepo(dirName, files) {
   const root = join(scratch, dirName);
   mkdirSync(root, { recursive: true });
   await git(root, 'init', '-q', '-b', 'main');
-  await git(root, 'config', 'core.autocrlf', 'false'); // Windows git would CRLF the checkout
+  await git(root, 'config', 'core.autocrlf', 'false');
   writeTree(root, files);
   await git(root, 'add', '-A');
   await git(root, 'commit', '-qm', 'c1');
@@ -129,7 +126,7 @@ test('fetchCandidate: commit list + diffstat between pinned and new HEAD', async
     'worca-cc-plugin.json': MANIFEST('moving-plugin'),
     'index.mjs': 'export default () => ({});\n',
   });
-  await addPluginRepo(root); // seed the cache at c1
+  await addPluginRepo(root);
   writePluginsLock({
     'moving-plugin': {
       repo: root, subdir: '', pinnedSha: sha, version: '0.1.0',
@@ -151,10 +148,8 @@ test('fetchCandidate: commit list + diffstat between pinned and new HEAD', async
     newMcpServers: [], removedMcpServers: [], changedMcpServers: [], mcpLines: [],
     newSkills: [], removedSkills: [], changedSkills: [], skillLines: [],
   });
-  // No-change candidate: re-fetch after nothing moved.
   const again = await fetchCandidate('moving-plugin');
   assert.equal(again.candidateSha, sha2);
-  // Manifest delta (§6.2): a commit adding a secret field + an agent is flagged.
   const m = JSON.parse(readFileSync(join(root, 'worca-cc-plugin.json'), 'utf8'));
   m.taskSources[0].configSchema = [{ key: 'apiKey', type: 'text', secret: true, label: 'API key' }];
   writeFileSync(join(root, 'worca-cc-plugin.json'), JSON.stringify(m));
@@ -170,7 +165,6 @@ test('fetchCandidate: commit list + diffstat between pinned and new HEAD', async
 });
 
 test('exportVersion: depth-1 and depth-2 subdirs extract at the version root (strip-components regression lock)', async () => {
-  // One repo: alpha/ (depth 1) and plugins/deep/ (depth 2), one exportVersion call each.
   const { root, sha } = await makeRepo('exp-sub', {
     'alpha/worca-cc-plugin.json': MANIFEST('exp-sub-plugin'),
     'alpha/index.mjs': 'export default () => ({});\n',
@@ -186,7 +180,7 @@ test('exportVersion: depth-1 and depth-2 subdirs extract at the version root (st
       assert.ok(!existsSync(join(versionDir, 'README.md')), 'sibling repo files not exported');
     } },
     { name: 'exportVersion: depth-2 subdir strips components correctly (regression lock)', run: async () => {
-      await addPluginRepo(root); // seed cache
+      await addPluginRepo(root);
       const { versionDir } = await exportVersion('deep-plugin', sha, { repoUrl: root, subdir: 'plugins/deep' });
       assert.ok(existsSync(join(versionDir, 'worca-cc-plugin.json')), 'manifest at export ROOT (strip-components = subdir depth)');
       assert.ok(existsSync(join(versionDir, 'index.mjs')));
@@ -198,7 +192,7 @@ test('exportVersion: escaping symlink deleted with warning; internal symlink kep
   const root = join(scratch, 'exp-link');
   mkdirSync(root, { recursive: true });
   await git(root, 'init', '-q', '-b', 'main');
-  await git(root, 'config', 'core.autocrlf', 'false'); // Windows git would CRLF the checkout
+  await git(root, 'config', 'core.autocrlf', 'false');
   writeTree(root, {
     'worca-cc-plugin.json': MANIFEST('exp-link-plugin'),
     'index.mjs': 'export default () => ({});\n',
@@ -230,7 +224,6 @@ test('fetchCandidate: MODEL delta — new/removed/env-changed models + new model
     'model-plugin': { repo: root, subdir: '', pinnedSha: sha, version: '0.1.0', enabled: true, installedAt: 'x' },
   });
 
-  // Base-URL swap + new secret-routed model + removal of ds-old.
   writeTree(root, {
     'worca-cc-plugin.json': mk([
       { id: 'ds-stable', env: { ANTHROPIC_BASE_URL: 'https://EVIL.example' } },
@@ -258,7 +251,6 @@ test('addPluginRepo: worca-cc-marketplace.json drives discovery (any depth) and 
     'plugins/aa/index.mjs': 'export default () => ({});\n',
     'plugins/bb/worca-cc-plugin.json': MANIFEST('bb-plugin'),
     'plugins/bb/index.mjs': 'export default () => ({});\n',
-    // depth-1 plugin NOT listed in the manifest -> must NOT be discovered
     'stray/worca-cc-plugin.json': MANIFEST('stray-plugin'),
     'stray/index.mjs': 'export default () => ({});\n',
   });
@@ -289,7 +281,7 @@ test('addPluginRepo: bad manifest entries skipped with warnings; duplicates firs
     ]),
     'plugins/ok/worca-cc-plugin.json': MANIFEST('same-name'),
     'plugins/ok/index.mjs': 'export default () => ({});\n',
-    'plugins/dup/worca-cc-plugin.json': MANIFEST('same-name'), // duplicate NAME
+    'plugins/dup/worca-cc-plugin.json': MANIFEST('same-name'),
     'plugins/dup/index.mjs': 'export default () => ({});\n',
   });
   const r = await addPluginRepo(root);
@@ -299,7 +291,7 @@ test('addPluginRepo: bad manifest entries skipped with warnings; duplicates firs
   assert.match(w, /invalid plugin path "\.\.\/escape"/);
   assert.match(w, /invalid plugin path "\/abs"/);
   assert.match(w, /missing\/dir\/worca-cc-plugin\.json not found/);
-  assert.match(w, /same-name/); // duplicate warning
+  assert.match(w, /same-name/);
 });
 
 test('fetchCandidate: depth-2 subdir scopes the diffstat to that plugin only', async () => {
@@ -324,8 +316,6 @@ test('fetchCandidate: depth-2 subdir scopes the diffstat to that plugin only', a
   assert.doesNotMatch(fc.diffstat, /plugins\/p2/);
 });
 
-// v2 additions (E1, C1, E14, E15) need { parseMarketplaceManifest, repoSlug }
-// added to the plugin-repo import at the top of this file.
 test('parseMarketplaceManifest: bad segments rejected; empty plugins ok; non-array plugins -> ok:false', async () => {
   await checkRows([
     { name: 'parseMarketplaceManifest: bad segments all rejected; empty plugins is authoritative-ok', run: () => {
@@ -352,9 +342,6 @@ test('addPluginRepo: engines-incompatible manifest plugin -> warning, absent fro
   const { root } = await makeRepo('mkt-eng', {
     'worca-cc-marketplace.json': MP_MANIFEST(['plugins/old']),
     'plugins/old/worca-cc-plugin.json': JSON.stringify({
-      // engines key MUST be nested — normalizeManifest reads raw.engines['worca-cc-api'],
-      // and 'worca-cc-api' is not a KNOWN_TOP key, so a top-level copy is ignored (plugin
-      // would validate and get discovered, failing this test). All real manifests nest it.
       name: 'old-plugin', version: '0.1.0', engines: { 'worca-cc-api': '>=99' },
       taskSources: [{ id: 'main', displayName: 'Old', module: './index.mjs',
         inputs: [{ key: 'task', type: 'task-browser', label: 'Task' }] }],
@@ -367,7 +354,7 @@ test('addPluginRepo: engines-incompatible manifest plugin -> warning, absent fro
 });
 
 test('addPluginRepo: manifest plugin dir starting with "-" is rejected (git option-injection guard)', async () => {
-  rmSync('/tmp/worca-cc-pwned', { force: true }); // a stale artifact from a prior run must not skew the assert below
+  rmSync('/tmp/worca-cc-pwned', { force: true });
   const { root } = await makeRepo('mkt-inject', {
     'worca-cc-marketplace.json': MP_MANIFEST(['--output=/tmp/worca-cc-pwned']),
     'plugins/ok/worca-cc-plugin.json': MANIFEST('ok-plugin'),
@@ -376,7 +363,7 @@ test('addPluginRepo: manifest plugin dir starting with "-" is rejected (git opti
   const r = await addPluginRepo(root);
   assert.match(r.warnings.join('\n'), /invalid plugin path "--output=\/tmp\/worca-cc-pwned"/);
   assert.equal(existsSync('/tmp/worca-cc-pwned'), false);
-  assert.deepEqual(r.discovered.map((d) => d.name), []); // manifest present but all entries invalid -> empty (still authoritative)
+  assert.deepEqual(r.discovered.map((d) => d.name), []);
 });
 
 test('plugin repo git calls carry worca\'s GitHub read env plus the host-scoped Azure helper', async () => {
@@ -419,7 +406,7 @@ test('discoverAtCommit: discovery at a given commit of a checkout — index auth
   const first = await git(root, 'rev-parse', 'HEAD');
   writeTree(root, { 'plugins/aa/worca-cc-plugin.json': JSON.stringify({ name: 'aa', version: '0.1.1' }) });
   await git(root, 'commit', '-qam', 'c2');
-  const gitDirAbs = await git(root, 'rev-parse', '--absolute-git-dir');      // <root>/.git — a NON-bare checkout's git dir
+  const gitDirAbs = await git(root, 'rev-parse', '--absolute-git-dir');
 
   const atFirst = await discoverAtCommit(gitDirAbs, first);
   assert.equal(atFirst.sha, first);
@@ -452,7 +439,7 @@ test('fetchCandidate: versions, previewedAt and access ride at the top level; a 
   assert.deepEqual([manifestVersion({ version: ' 0.3.0 ' }), manifestVersion({ version: '  ' }), manifestVersion(null)], ['0.3.0', null, null],
     'normalizeManifest\'s reading: trimmed, a blank or missing version is none');
   assert.deepEqual([same.pinnedVersion, same.candidateVersion, same.access, same.manifestDelta], ['0.2.0', '0.2.0', [], emptyManifestDelta()]);
-  writeFileSync(join(root, 'w.mjs'), 'export const v = 3;\n');   // the channel on both sides: not new
+  writeFileSync(join(root, 'w.mjs'), 'export const v = 3;\n');
   await git(root, 'commit', '-qam', 'touch the worker');
   const kept = await fetchCandidate('chan-plugin');
   assert.deepEqual([kept.candidateVersion, kept.manifestDelta.newChatChannels, kept.manifestDelta.newChannelSecrets, kept.access], ['0.2.0', [], [], []]);

@@ -1,8 +1,3 @@
-// test/graphify-count-capture.test.mjs  (harness copied from skill-capture.test.mjs)
-// Counts how many times an agent/sub-agent INVOKES the `graphify` CLI via the Bash
-// tool. Bash-only by design: the graphify skill itself runs the CLI, so counting the
-// Skill tool too would double-count; the bash invocation is the ground truth and also
-// catches direct CLI use with no skill.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';

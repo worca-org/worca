@@ -1,9 +1,3 @@
-// test/forms-secret-env.test.mjs — the text widget's `secret` and `envDefault` options.
-//
-// `envDefault` names an environment variable the ENGINE resolves (never an agent, never the
-// browser). `secret` keeps the value out of every stored artifact: the stored ask carries only
-// `envSet`, and the stored answer carries a marker. These tests pin both halves, and that the
-// shipped deckOutputs form uses them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -69,7 +63,6 @@ test('an env-set secret is reported as set, and its value reaches no stored stru
   assert.equal(keyItem.envSet, true);
   assert.equal(r.secrets.apiKey.value, KEY);
   assert.equal(r.secrets.apiKey.env, 'ELEVENLABS_API_KEY');
-  // The sidecar's own definition is not mutated by the resolution.
   assert.equal(META.ask.forms['deck-outputs'].layout.find((i) => i.field === 'apiKey').envSet, undefined);
 });
 

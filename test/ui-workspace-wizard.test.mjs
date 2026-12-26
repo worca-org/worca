@@ -1,6 +1,3 @@
-// test/ui-workspace-wizard.test.mjs — jsdom boot tests for the one-step creation wizard:
-// gating, the scan POST, the hand-off to the run's row on Runs, error handling
-// (409 stays), leave-reset, JSON safety (.textContent only), and the retired steps.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -15,7 +12,6 @@ const PROJECTS = [
   { name: 'gone', path: '/a/gone', exists: false },
 ];
 
-// The server of the test that runs: its own handler first, then the plain answers.
 let handler = null;
 const answer = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const app = useSharedApp({ before, beforeEach, after }, {
@@ -30,8 +26,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   },
 });
 
-/** The app against the test's own server. Leaving the wizard clears it; the project and workspace lists, read as the
- *  app loads, are read again. */
 async function boot({ fetchHandler = null } = {}) {
   for (let i = 0; i < 6 && openDialog(app.document); i += 1) { pressEscape(app.window); await tick(); }
   assert.equal(openDialog(app.document), undefined, 'the last test left a dialog open');
@@ -232,8 +226,6 @@ test('a refused scan (409) stays in the wizard with the error as TEXT and Scan r
   ]);
 });
 
-// D13: a scan that saves a workspace in the background rebuilds the New Pipeline picker on ANY
-// view, and a still-selected workspace keeps its member branch picks.
 const ALPHA = { id: 'wks-alpha-00000001', name: 'Alpha WS', description: '', projectPaths: ['/a/svc-iam', '/a/svc-ui'],
   projectKeys: ['svc-iam-aaaa1111', 'svc-ui-bbbb2222'], exists: [true, true] };
 const BETA = { id: 'wks-beta-00000002', name: 'Beta WS', description: '', projectPaths: ['/a/svc-pay', '/a/svc-ui'],
@@ -268,7 +260,6 @@ test('workspaces-changed and a background scan save rebuild the New Pipeline wor
       const branchSel = doc.querySelector('#ws-source-branches select.ws-src-select');
       assert.ok(branchSel, 'member branch pickers rendered');
       branchSel.value = 'feature';
-      // The scan hand-off parks the user on Running; the scan then saves Beta.
       window.location.hash = 'running'; window.dispatchEvent(new window.Event('hashchange'));
       await tick();
       list.push(BETA);
@@ -353,7 +344,6 @@ test('Scan waits for the Models column: a click before it has painted still send
   assert.deepEqual(posts[0].models, WS_SETTINGS.workspaceScan, 'the pick Settings holds, not four empty strings');
 });
 
-// Workspace size (D24): the note under the project list and the 2–40 gate on Scan.
 const MANY = Array.from({ length: 45 }, (_, i) => {
   const name = `svc-${String(i + 1).padStart(2, '0')}`;
   return { name, path: `/m/${name}`, exists: true };
@@ -361,7 +351,6 @@ const MANY = Array.from({ length: 45 }, (_, i) => {
 const withMany = (posts = []) => (u, opts) => (u.includes('/api/projects')
   ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: MANY }) })
   : scanOk(posts)(u, opts));
-/** Tick exactly the first n rows, firing `change` only where a box flips. */
 function tickFirst(window, n) {
   [...window.document.querySelectorAll('#wiz-projects .wiz-proj-cb')].forEach((cb, i) => {
     if (cb.checked === (i < n)) return;
@@ -425,7 +414,6 @@ test('size limits: no note up to 10, warnings above 10 and 20, Scan blocked abov
   ]);
 });
 
-// P5: registered Folder projects can be workspace members (U8), so the wizard offers them next to Git ones.
 const KINDS = [{ name: 'api', path: '/p/api', exists: true, key: 'k1', vcs: 'git' }, { name: 'notes', path: '/p/notes', exists: true, key: 'k2', vcs: 'none' }];
 const withKinds = (u) => (u.includes('/api/projects') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: KINDS }) }) : null);
 
@@ -441,8 +429,6 @@ test('the create wizard lists Folder projects next to Git ones, each with its ki
   assert.equal(doc.querySelector('#wiz-start-scan').disabled, false, 'a Git and a Folder project make a workspace');
 });
 
-// The wizard's Escape arm runs in the capture phase and stands down while a pop-up is up
-// (modal-guard dialogOpen), so that pop-up alone takes the Escape.
 test('Escape over a pop-up on the wizard closes only that pop-up and the wizard stays; with nothing on top, Escape leaves it', async () => {
   await checkRows([
     { name: 'the folder browser', run: async () => {
@@ -491,8 +477,6 @@ const FOUND = [
   { path: '/x/mono', name: 'mono', key: 'mono-0000cccc', status: 'new', problem: null, liftedFrom: ['/x/mono/packages/web'] },
   { path: '/x/docs', name: 'docs', key: '', status: 'problem', problem: 'Not in a git repository', liftedFrom: [] },
 ];
-// The import routes, recording each request body in `sent`: Add… (pick-folder), the candidates,
-// the bulk registration, the scan, and a one-folder listing for Worca's folder browser.
 function importRoutes({ pick = { status: 'picked', path: '/x/acme.code-workspace', paths: ['/x/acme.code-workspace'] },
   found = FOUND, workspaceName = null, importStatus = 200, bulk = null, sent = {} } = {}) {
   const log = (k, opts) => (sent[k] ||= []).push(JSON.parse(opts.body || '{}'));
@@ -520,7 +504,6 @@ const addPasted = async (window, text) => {
   click(window, window.document.querySelector('#wiz-import-paste-add'));
   await settle();
 };
-// The wizard with its import answer held until release(): what the user does while it runs.
 async function bootHeldImport(body) {
   let release;
   const answer = new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => body }); });
@@ -849,7 +832,6 @@ test("a disabled box never shows a tick: a problem row, even when the project ro
   const sent = {};
   const found = [
     { path: '/a/svc-ui', name: 'svc-ui', key: '', status: 'problem', problem: 'Has no commit yet', liftedFrom: [] },
-    // Back on disk since the page read the project list: the import finds it registered.
     { path: '/a/gone', name: 'gone', key: 'gone-0000eeee', status: 'registered', problem: null, liftedFrom: [] },
   ];
   const { window } = await boot({ fetchHandler: importRoutes({ found, pick: { status: 'unsupported' }, sent }) });
@@ -884,7 +866,7 @@ test('Escape in the Connect Claude Code dialog closes the dialog, not the wizard
   pick(window, ['/a/svc-iam', '/a/svc-ui']);
   click(window, doc.querySelector('#wiz-start-scan'));
   await settle();
-  click(window, doc.querySelector('#wiz-step1-hint a'));          // Sign in… opens it the way a person does
+  click(window, doc.querySelector('#wiz-step1-hint a'));
   assert.ok(!doc.querySelector('#engine-setup-modal').classList.contains('hidden'), 'the dialog is open');
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await settle();
@@ -902,7 +884,6 @@ test("Escape closes Worca's folder browser but leaves the wizard and its import 
   click(window, doc.querySelector('#wiz-import-add'));
   await settle();
   assert.ok(!doc.querySelector('#folder-browser').classList.contains('hidden'), 'the browser is open');
-  // cancelable: a real key event is; without it preventDefault() is a no-op in jsdom.
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await settle();
   assert.ok(doc.querySelector('#folder-browser').classList.contains('hidden'), 'the browser closed');
@@ -962,8 +943,6 @@ test('with an Everyday tasks role covering the scan, Scan sends no pick (re-scan
   assert.deepEqual(posts2.at(-1).models, { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'opus', agentEffort: 'medium' }, 'a changed picker is a choice: it is sent');
 });
 
-// The Engine select (issue #1690): the wizard shows the engine the scan runs on, sends an engine only once it is
-// picked, and handles the scan's 428 (no model on that engine) and 409 (the guardrail consent).
 const ENGINE_CATALOG = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'], harnesses: ['claude'] },
   { id: 'claude-sonnet-5', label: 'Sonnet 5', efforts: ['medium', 'high', 'xhigh', 'max'], harnesses: ['claude'] },
@@ -971,7 +950,6 @@ const ENGINE_CATALOG = [
 ];
 const CODEX_SENT = { scanModel: 'gpt-5.5', scanEffort: null, agentModel: null, agentEffort: null, engine: 'codex' };
 const CODEX_REFUSAL = { code: 'engine-refused', overridable: true, error: 'engine codex: guardrail set "normal" has permission rules this engine cannot enforce' };
-// `answers(i)`: the i-th scan POST's { status, body }, else the run starts.
 const withEngine = (posts, settings, answers = () => null) => (u, opts) => {
   if (u.includes('/api/settings')) return Promise.resolve({ ok: true, status: 200, json: async () => settings });
   if (u.includes('/api/config')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: ENGINE_CATALOG, efforts: [] }) });

@@ -33,7 +33,7 @@ test('createProgress: percent follows the expected seconds, the total follows ea
   assert.deepEqual(p.snapshot(0), { percent: 0, done: 0, total: 105, failed: 0, etaSec: null });
   p.fileDone('a', true);
   assert.deepEqual(p.snapshot(10_000), { percent: 10, done: 100, total: 105, failed: 0, etaSec: 90 });
-  p.fileDone('b', false); // its counts still wait behind `long`
+  p.fileDone('b', false);
   assert.deepEqual(p.snapshot(20_000), { percent: 20, done: 100, total: 105, failed: 1, etaSec: 80 });
   p.fileCounts('b', { tests: 7, failed: 3 });
   assert.deepEqual(p.snapshot(20_000), { percent: 20, done: 107, total: 112, failed: 3, etaSec: 80 });
@@ -101,7 +101,6 @@ test('sendNotification: macOS only, and the words are arguments, never script te
   assert.ok(!args.slice(0, 6).join(' ').includes('boom'));
 });
 
-// A throwaway repo with a copy of the runner: a whole suite there is three tiny files.
 const suiteRepo = (d) => {
   const root = join(d, 'repo');
   mkdirSync(join(root, 'test', 'helpers'), { recursive: true });
@@ -122,7 +121,7 @@ test('a real suite run: the file appears while it runs, names the failure early,
   const child = spawn(process.execPath, [join(root, 'tools', 'test.mjs'), '--concurrency', '3'], { cwd: root, env: { ...env, WORCA_TEST_PROGRESS: '1' }, stdio: 'ignore' });
   const closed = new Promise((r) => child.on('close', r));
   const seen = [];
-  const poll = setInterval(() => { try { seen.push(JSON.parse(readFileSync(join(dir, `${child.pid}.json`), 'utf8'))); } catch { /* not there yet */ } }, 100);
+  const poll = setInterval(() => { try { seen.push(JSON.parse(readFileSync(join(dir, `${child.pid}.json`), 'utf8'))); } catch {} }, 100);
   const code = await closed;
   clearInterval(poll);
   assert.equal(code, 1);
@@ -130,7 +129,6 @@ test('a real suite run: the file appears while it runs, names the failure early,
   assert.equal(seen[0].v, PROGRESS_VERSION);
   assert.equal(seen[0].pid, child.pid);
   assert.equal(seen[0].percent, 0);
-  // The red file ends while the slow one, listed first, still runs.
   const late = seen.at(-1);
   assert.equal(late.failed, 1);
   assert.ok(late.percent > 0 && late.percent < 100, String(late.percent));

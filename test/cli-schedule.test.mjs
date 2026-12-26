@@ -1,6 +1,3 @@
-// test/cli-schedule.test.mjs — `worca … --at/--every/--cron/--after` and the `worca schedule`
-// verbs. The `--wait` foreground mode runs end to end in test/cli-schedule-wait.test.mjs (slow
-// tier); readScheduleFlags' refusals and waitAndRun are pinned in test/cli-verbs-inproc.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, readFileSync, existsSync, readdirSync } from 'node:fs';
@@ -20,11 +17,9 @@ const home = useTempHome(after);
 const proj = gitDir('cli-sched');
 writeFileSync(join(proj, 'task.md'), '# Tidy the README\n\nMake it friendlier.\n');
 
-/** What a `--wait` run leaves behind (test/cli-schedule-wait.test.mjs drives one end to end): a
- *  one-off ticket, fired, whose pipeline finished done. */
 function seedFiredTicket(title) {
   const t = createTicket({ title, projectDir: proj, runAtMs: Date.now() - 60_000, request: { prompt: title } });
-  const pipelineId = 'feed0001'; // a pipeline's own 8-hex id: reusing the ticket's first 8 would make `--after <8>` ambiguous
+  const pipelineId = 'feed0001';
   const ts = new Date().toISOString();
   getDb().prepare(`
     INSERT INTO pipelines (id, project_key, target, title, status, phase, cycle, started_at, updated_at)
@@ -37,7 +32,6 @@ function seedFiredTicket(title) {
 
 function run(args, extraEnv = {}) {
   return new Promise((res) => {
-    // HOME too: settings.json (the schedule defaults) resolves under HOME, not WORCA_HOME.
     const env = { ...process.env, WORCA_MOCK: '1', WORCA_HOME: home, HOME: home, USERPROFILE: home, TZ: 'Europe/Berlin', ...extraEnv };
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], { env, cwd: proj, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';
@@ -110,8 +104,6 @@ test('--every with a step and a time range prints the sub-daily sentence', async
 });
 
 test('bad schedule flags fail with exit 2 and a usable message, before anything is written', async () => {
-  // Every readScheduleFlags message is pinned in-process (test/cli-verbs-inproc.test.mjs). The
-  // spawns left: one of them end to end, and the two guards that live in main() itself.
   const before = listTickets({ all: true }).length + listSchedules().length;
   const bad = async (args, re) => { const r = await run(['--project', proj, '--prompt', 'x', ...args]); assert.equal(r.code, 2, r.stdout); assert.match(r.stderr, re); };
   await bad(['--at', 'yesterday'], /^worca: --at: cannot read "yesterday"/m);
@@ -164,18 +156,11 @@ test('--after writes a chained ticket; Run now on it, a lone --source-from-previ
   assert.deepEqual(t.after, { kind: 'ticket', id: pred.id, policy: 'any' });
   assert.equal(t.sourceFromPrevious, true);
   assert.equal(t.runAt, '9999-12-31T00:00:00.000Z');
-  // Run now on it would force the gate open with nothing to branch from — the server's 409, as an exit 2.
   const rn = await run(['schedule', 'run-now', t.id.slice(0, 8)]);
   assert.equal(rn.code, 2); assert.match(rn.stderr, /Start ‘Refactor’ first, or change its source branch/);
   assert.equal(listTickets().find((x) => x.id === t.id).forced, false, 'nothing was forced');
-  // readScheduleFlags' --after refusals are pinned in-process (test/cli-verbs-inproc.test.mjs).
-  // With NO schedule flag at all readScheduleFlags never runs — the lone flag must still be refused.
-  // Keep the stderr match: without the guard the CLI still exits 2 (the stdin/--yes refusal), so the
-  // exit code alone proves nothing.
   const lone = await run(['--project', proj, '--prompt', 'x', '--source-from-previous']);
   assert.equal(lone.code, 2); assert.match(lone.stderr, /need --after/);
-  // `--after ""` (an unset shell variable in a chaining script) is scheduling that fails — never a run
-  // started now. End to end: the empty value must survive parseArgs into wantsSchedule.
   const empty = await run(['--project', proj, '--prompt', 'x', '--after', '']);
   assert.equal(empty.code, 2); assert.match(empty.stderr, /--after needs a run id/);
 });
@@ -197,7 +182,6 @@ test('schedule list / show print the predecessor; move --after re-chains a ticke
   assert.equal(mv.code, 0, mv.stderr);
   assert.match(mv.stdout, /Moved [0-9a-f]{8} after ‘Other’/);
   assert.equal(listTickets().find((x) => x.id === t.id).after.id, o.id);
-  // `--at` and `--after` together are refused on move as on create; a flag BEFORE the id still moves the id.
   const mixed = await run(['schedule', 'move', t.id.slice(0, 8), '--after', o.id.slice(0, 8), '--at', 'tomorrow 05:00']);
   assert.equal(mixed.code, 2); assert.match(mixed.stderr, /use --at or --after, not both/);
   const swapped = await run(['schedule', 'move', '--after', o.id.slice(0, 8), t.id.slice(0, 8)]);
@@ -208,25 +192,20 @@ test('schedule list / show print the predecessor; move --after re-chains a ticke
   assert.equal(listTickets().find((x) => x.id === t.id).after.policy, 'any');
   const cyc = await run(['schedule', 'move', pred.id.slice(0, 8), '--after', t.id.slice(0, 8)]);
   assert.equal(cyc.code, 2); assert.match(cyc.stderr, /already waits for this run/);
-  // A FIRED one-off ticket is still a valid predecessor: the gate follows it into its pipeline.
   const done = seedFiredTicket('Wait mode demo');
   const chain = await run(['--project', proj, '--prompt', 'After the wait run', '--after', done.id.slice(0, 8), '--yes']);
   assert.equal(chain.code, 0, chain.stderr);
   assert.match(chain.stdout, /Scheduled [0-9a-f]{8} after ‘Wait mode demo’ \(fired\)/);
-  // `list` prints the predecessor's title whole — a title with parentheses must keep its closing quote.
   const paren = await run(['--project', proj, '--prompt', 'Refactor (v2)', '--at', 'tomorrow 06:00', '--yes']);
   assert.equal(paren.code, 0, paren.stderr);
   const pv = listTickets().find((x) => x.title === 'Refactor (v2)');
   const onto = await run(['--project', proj, '--prompt', 'Onto parens', '--after', pv.id.slice(0, 8), '--yes']);
   assert.equal(onto.code, 0, onto.stderr);
   assert.match((await run(['schedule', 'list'])).stdout, /after ‘Refactor \(v2\)’  ·  waiting/);
-  // An occurrence of a repeating schedule as --after is refused in-process (test/cli-verbs-inproc.test.mjs).
 });
 
 test('the management verbs find an after-ticket on a busy home: it sits at the 9999 sentinel, past listTickets\' cap', async () => {
-  const t = listTickets().find((x) => x.title === 'Add tests');   // still chained after the moves above
-  // 2000 ended one-offs dated BEFORE the sentinel: listTickets({ all: true, limit: 2000 }) is ORDER BY
-  // run_at, so the after-ticket is the first row it drops — resolveItem must read the row by prefix.
+  const t = listTickets().find((x) => x.title === 'Add tests');
   const ins = getDb().prepare("INSERT INTO scheduled_runs (id, title, project_dir, run_at, request, status, created_at, updated_at) VALUES (?, 'filler', ?, ?, '{}', 'canceled', ?, ?)");
   const ts = new Date().toISOString();
   for (let i = 0; i < 2000; i++) ins.run(`ffff${String(i).padStart(4, '0')}-0000-4000-8000-000000000000`, proj, `2000-01-01T00:00:00.${String(i % 1000).padStart(3, '0')}Z`, ts, ts);
@@ -238,7 +217,6 @@ test('the management verbs find an after-ticket on a busy home: it sits at the 9
   assert.equal(listTickets({ all: true, limit: 2000 }).some((x) => x.id === t.id), false, 'the premise: the cap really hides it');
 });
 
-// The child inherits NODE_TEST_CONTEXT, so it reads settings.json only with the home-fallback opt-in.
 const writeHomeSettings = (obj) => {
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify(obj));
@@ -295,7 +273,6 @@ test('worca schedule run-now, cancel and move refuse a run sequence member\'s ti
       }
       assert.equal(getTicket(m.ticketId).status, 'scheduled');
     }
-    // Show says what the held member does when the run before it ends badly (Δ6).
     const show = await run(['schedule', 'show', s.members[1].ticketId.slice(0, 8)]);
     assert.equal(show.code, 0, show.stderr);
     assert.match(show.stdout, /on error {3}wait for its run sequence/);
@@ -304,7 +281,6 @@ test('worca schedule run-now, cancel and move refuse a run sequence member\'s ti
   }
 });
 
-// 03-6 Δ2: the plan is staged once, when the ticket is made; `--wait` runs from that copy, never the project's file.
 test('--plan with --at --wait: the source edited after the ticket, the run gets the staged text', { timeout: 120000 }, async () => {
   const { createHash } = await import('node:crypto');
   const { readFileSync } = await import('node:fs');
@@ -330,7 +306,6 @@ test('--plan with --at --wait: the source edited after the ticket, the run gets 
   assert.equal(r.code, 0, r.stderr + r.stdout.slice(-600));
   assert.ok(r.edited, 'the source was edited while the ticket waited');
   assert.match(r.stdout, /Starting the scheduled run/);
-  // By title, straight from the DB: the busy-home row above left more tickets than listTickets returns.
   const t = getTicket(getDb().prepare("SELECT id FROM scheduled_runs WHERE title = 'Wait plan'").get().id);
   assert.equal(t.status, 'fired');
   const row = getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(t.pipelineId);
@@ -342,8 +317,6 @@ test('--plan with --at --wait: the source edited after the ticket, the run gets 
   assert.deepEqual(readdirSync(tmp).filter((n) => n.startsWith('worca-plan-')), [], 'a --wait run stages nothing of its own');
 });
 
-// #1659: a series whose paused run was stopped where no outcome was recorded says stopped, and its "is paused" problem
-// closes when the CLI reads the log (`worca stop` needs no server to do that).
 test('schedule show and log read a stopped run as stopped, not paused', async () => {
   const { schedule, ticket } = createSchedule({ title: 'Stopped series', projectDir: proj, request: { prompt: 'x' }, rule: { freq: 'daily', time: '02:00', tz: 'Europe/Berlin', anchor: '2030-01-01' } });
   const ts = new Date().toISOString();

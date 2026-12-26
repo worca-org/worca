@@ -1,7 +1,3 @@
-// test/ui-script-forms.test.mjs — the shared script forms (scripts-workbench C3):
-// the params form, the port editor and the param-definition editor, plus their
-// collectors. Pure jsdom; the composer's inspector uses the SAME functions
-// (test/ui-inspector-script.test.mjs pins them through renderNodeInspector).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -75,7 +71,6 @@ test('paramEditorLanguage: command is a shell, code follows its declared languag
   assert.equal(paramEditorLanguage(null), 'javascript');
 });
 
-// One row per param kind: a js code param (and the no-highlighter fallback), a command param, a python code param.
 test('paramEditorHook builds ONE code editor per command/code param with the right grammar (javascript, bash with 3 rows, python) and hands the handle back; no highlighter, no editor', async () => {
   await checkRows([
     { name: 'paramEditorHook builds ONE editor per command/code param and hands the handle back', run: async () => {
@@ -106,7 +101,6 @@ test('paramEditorHook builds ONE code editor per command/code param with the rig
       editors.forEach((e) => e.destroy());
     } },
     { name: 'paramEditorHook mounts a python code param with the python grammar (workbench §7)', run: async () => {
-      // The shape the built-in `py` card ships: type code, language python, 8 rows.
       const editors = [];
       const meta = { key: 'py', displayName: 'Python', runtime: 'python',
         params: [{ id: 'source', type: 'code', language: 'python', label: 'Source', required: true }] };
@@ -190,8 +184,6 @@ test('applyPortEdit is pure and mints the composer`s ids and filenames', () => {
   assert.deepEqual(applyPortEdit(twice, { remove: 'outputs:9' }).outputs.map((p) => p.id), ['out', 'out2'], 'an unknown index is a no-op');
   assert.deepEqual(applyPortEdit(undefined, { add: 'inputs' }), { inputs: [{ id: 'in', type: 'md', required: false }], outputs: [] });
 });
-
-// ---- gutter, grip, expand and shell lint on the param editors ---------------------
 
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const CMD_META = { key: 'shell', displayName: 'Shell', params: [{ id: 'command', type: 'command', label: 'Command', required: true }] };

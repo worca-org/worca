@@ -8,8 +8,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { auditButtons, auditSurface, BUTTON_SPEC, SURFACE_SPEC } from './button-audit.mjs';
 
-// `ready` must be on screen before the audits run (the tool fails otherwise, so a card screen never measures a stand-in);
-// `also` is a second view of the same screen, audited into the same row: the saved run page's tab strip lives in its Details mode.
 const view = (v) => `[data-view="${v}"]:not(.hidden)`;
 export const SCREENS = Object.freeze([
   { key: 'chat', hash: '#chat', ready: '.chat-home-title' }, { key: 'new-run', hash: '#new', ready: view('new') },
@@ -22,7 +20,6 @@ export const SCREENS = Object.freeze([
 ].map(Object.freeze));
 export const MATRIX = Object.freeze({ themes: ['light', 'dark'], widths: [1280, 375, 290] });
 
-/** One Markdown row per screen × theme × width: violations before → after. */
 export function table(before, after) {
   const k = (m) => `${m.screen}|${m.theme}|${m.width}`;
   const a = new Map(after.map((m) => [k(m), m]));
@@ -31,7 +28,6 @@ export function table(before, after) {
   return lines.join('\n');
 }
 
-// The measured heights the PR quotes beside the counts (page-side, serialised like the audits).
 function measure() {
   const hs = (sel) => [...new Set([...document.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect().height)).filter((h) => h > 0))];
   const h1 = document.querySelector('.rd-page-title, .gpage-title');
@@ -62,7 +58,6 @@ async function main(argv) {
     process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
   }
 
-  // ---- a sandboxed HOME (settings) and WORCA_HOME (the DB), then the server in process.
   home = await mkdtemp(path.join(tmpdir(), 'worca-polish-home-'));
   // Why: Settings live under HOME, not WORCA_HOME: without HOME this changes your real settings.
   process.env.HOME = home; process.env.USERPROFILE = home;
@@ -81,7 +76,6 @@ async function main(argv) {
   { const r = await post('/api/settings', { uiLevel: 'expert' });
     if (!r.ok) throw new Error(`could not pin the interface mode: HTTP ${r.status}`); }
 
-  // ---- the world: a git project with three finished runs, a merged PR each, in one run group.
   proj = await mkdtemp(path.join(tmpdir(), 'worca-polish-proj-'));
   for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
   await writeFile(path.join(proj, 'README.md'), '# polish proof\n');
@@ -104,7 +98,6 @@ async function main(argv) {
   const hashOf = (s) => s.hash.replace(/\{(\w+)\}/g, (_, k) => fill[k]);
   log(`server ${base} · group ${group.id}`);
 
-  // ---- chrome + cdp
   profile = await mkdtemp(path.join(tmpdir(), 'worca-polish-profile-'));
   chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`,
     '--window-size=1280,900', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank'],
@@ -143,7 +136,6 @@ async function main(argv) {
   };
   await cdp('Page.enable'); await cdp('Runtime.enable');
 
-  // A screen whose `ready` never shows is a failed measurement, not a row of zeros.
   const waitFor = async (sel, screen, ms = 15000) => {
     const until = Date.now() + ms;
     while (Date.now() < until) {
@@ -164,7 +156,7 @@ async function main(argv) {
         const rows = new Map(MATRIX.themes.map((theme) => [theme, { screen: s.key, theme, width, violations: 0, buttons: [], surface: [], heights: {} }]));
         for (const pass of [s, ...(s.also ? [s.also] : [])]) {
           await cdp('Page.navigate', { url: `${base}/?w=${width}${hashOf(pass)}` });
-          await sleep(1500);   // boot, the hello and the first paints
+          await sleep(1500);
           await waitFor(pass.ready, s.key);
           for (const theme of MATRIX.themes) {
             await ev(`document.documentElement.dataset.theme=${JSON.stringify(theme)};0`);

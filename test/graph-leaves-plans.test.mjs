@@ -1,6 +1,3 @@
-// workflowLeavesPlans (chat flow C16): a workflow leaves plans when a node of it has an output file of the given name.
-// The caller hands the name (the plan index's, src/core/plan-index.mjs) and the reader of a node's output files; the
-// function is given no workflow id.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { workflowLeavesPlans } from '../src/shared/graph/leaves-plans.mjs';

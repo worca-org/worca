@@ -1,6 +1,3 @@
-// test/proofs-manifest.test.mjs — tools/proofs.json lists every browser proof (tools/verify-*-cdp.mjs): where it runs and how
-// many checks it must pass. A proof nobody runs, or one that lost checks, protects nothing and says nothing about it. This
-// holds the list, the npm scripts, the proofs' own code and the `cdp` job of ci.yml together.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -24,7 +21,6 @@ const REAL = {
   groups: Object.fromEntries(matrix.map((g) => [g.group, words(g.proofs)])),
 };
 
-/** What is wrong with the proofs, one sentence each. */
 function problems({ list, source, scripts, groups }) {
   const out = [];
   for (const file of Object.keys(source)) {

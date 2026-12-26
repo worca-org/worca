@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 // Why: Until this probe has run, the process takes git for missing and every run pauses.
-await (await import('../src/core/git-available.mjs')).gitState();   // P0: a process that never probes reads git as missing
+await (await import('../src/core/git-available.mjs')).gitState();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = resolve(__dirname, '..', 'test', 'fixtures', 'plugins', 'mock-source');
@@ -18,7 +18,6 @@ function die(msg) {
   process.exitCode = 1;
 }
 
-/** A fresh throwaway git repo with one commit, on branch `main`. */
 async function freshRepo() {
   const dir = await mkdtemp(join(tmpdir(), 'worca-cc-smoke-plugin-proj-'));
   const g = (args) => spawnSync('git', args, { cwd: dir });
@@ -32,14 +31,13 @@ async function freshRepo() {
 }
 
 async function main() {
-  process.env.WORCA_MOCK = process.env.WORCA_MOCK || '1'; // offline everywhere
+  process.env.WORCA_MOCK = process.env.WORCA_MOCK || '1';
   const home = await mkdtemp(join(tmpdir(), 'worca-cc-smoke-plugin-home-'));
   // Why: Started without npm, the smoke would else link its plugin into your own Worca home.
-  applyIsolatedHome(home); // BEFORE any core import runs a query — worcaHome()/getDb() resolve lazily
+  applyIsolatedHome(home);
 
   const scratch = [home];
   try {
-    // Dynamic imports AFTER the env is pinned keep the isolation order obvious.
     const { linkPlugin, listInstalledPlugins } = await import('../src/core/plugin-store.mjs');
     const { readPluginState } = await import('../src/core/plugin-config.mjs');
     const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
@@ -47,21 +45,18 @@ async function main() {
     const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
     const { prepare } = await import('../src/core/db.mjs');
 
-    // 1) INSTALL the fixture (dev-mode link — the local-path mechanism, Task 5).
     await linkPlugin('mock-source', FIXTURE);
     const installed = listInstalledPlugins().find((p) => p.name === 'mock-source');
     if (!installed) return die('linkPlugin did not produce a lock entry for mock-source');
     if (!installed.enabled) return die('linked plugin is not enabled');
     console.log(`  link: mock-source linked from ${FIXTURE}`);
 
-    // 2) REGISTRY serves the plugin agent with a plugin origin.
     const registry = loadAgentRegistry();
     const helper = registry.mockHelper;
     if (!helper) return die('mockHelper missing from the merged agent registry');
     if (helper.origin !== 'plugin:mock-source') return die(`mockHelper origin is ${helper.origin}, expected plugin:mock-source`);
     console.log('  registry: mockHelper served with origin plugin:mock-source');
 
-    // 3) SOURCES: listed, and resolveTaskInput returns the canned task.
     const sources = listTaskSources();
     const mockSource = sources.find((s) => s.type === 'plugin' && s.plugin === 'mock-source' && s.sourceId === 'mock');
     if (!mockSource) return die(`mock source not listed (got: ${JSON.stringify(sources)})`);
@@ -77,7 +72,6 @@ async function main() {
     }
     console.log('  source: resolveTaskInput returned the canned MOCK-1 task');
 
-    // 4) FULL mock pipeline from the plugin source (Task 13 threading).
     const orch = createOrchestrator({
       projectDir: proj,
       source,
@@ -88,7 +82,6 @@ async function main() {
     if (res.status !== 'done') return die(`pipeline did not complete: status=${res.status}`);
     const state = orch.getState();
 
-    // 5) source_type / source_ref persisted on the pipelines row (Task 10/13).
     const row = prepare('SELECT source_type, source_ref FROM pipelines WHERE id = ?').get(state.id);
     if (!row) return die(`no pipelines row for ${state.id}`);
     if (row.source_type !== 'plugin') return die(`source_type=${row.source_type}, expected plugin`);
@@ -97,7 +90,6 @@ async function main() {
     if (ref.plugin !== 'mock-source' || ref.taskId !== 'MOCK-1') return die(`source_ref wrong: ${row.source_ref}`);
     console.log(`  run:  status=done, source_ref persisted (${row.source_ref})`);
 
-    // 6) WRITE-BACK ran: the reportResult frame's stateDelta landed in state.json.
     const pstate = readPluginState('mock-source');
     if (!pstate.lastReport) return die(`no lastReport in plugin state (state=${JSON.stringify(pstate)})`);
     const report = JSON.parse(pstate.lastReport);

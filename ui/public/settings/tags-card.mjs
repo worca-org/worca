@@ -1,4 +1,3 @@
-// ui/public/settings/tags-card.mjs — Settings › Tags: the tag rows a run is given, whether one is required, and the free tags in use.
 import { jsonResult, refusalText } from '../http.mjs';
 import { flagOn } from '../flags.mjs';
 import { createDimensionEditor } from '../tag-input.mjs';
@@ -14,9 +13,8 @@ function labelSettingsError(msg) {
 export function createTagsCard({ deps }) {
   const { settingsCardPainted, confirmModal, promptModal, mountSettingsCard } = deps;
 
-  // Settings › Tags: the local tag rows and "Require mandatory tags" (a team policy that sets either locks it).
   const tagDimsEditor = createDimensionEditor(document, { value: [] });
-  let tagsTeam = null;            // { home, dims, enforce } | null — GET /api/tag-dimensions (machine-wide)
+  let tagsTeam = null;
   let tagsLocal = { tagDimensions: [], enforceTags: false };
 
   function paintTagsTab() {
@@ -26,14 +24,13 @@ export function createTagsCard({ deps }) {
     const dimsLocked = !!tagsTeam?.dims;
     const enforceLocked = dimsLocked || tagsTeam?.enforce != null;
     tagDimsEditor.set(dimsLocked ? tagsTeam.dims : tagsLocal.tagDimensions);
-    tagDimsEditor.setLocked(dimsLocked);          // after set(): set() re-creates the rows
+    tagDimsEditor.setLocked(dimsLocked);
     if (sw) { sw.checked = enforceLocked ? tagsTeam?.enforce === true : tagsLocal.enforceTags === true; sw.disabled = enforceLocked; }
     if (note) { note.hidden = !tagsTeam; note.textContent = tagsTeam ? `Set by your team (${tagsTeam.home}).` : ''; }
     if (save) save.hidden = dimsLocked && enforceLocked;
     paintTagsEnforceNone();
     settingsCardPainted('tagDimsSave');
   }
-  // The switch on with no tag ticked Mandatory requires nothing: say so, so turning it on never looks like it did nothing.
   function paintTagsEnforceNone() {
     const sw = document.getElementById('tagsEnforce');
     const hint = document.getElementById('tagsEnforceNone');
@@ -43,7 +40,6 @@ export function createTagsCard({ deps }) {
     tagsLocal = { tagDimensions: Array.isArray(data?.tagDimensions) ? data.tagDimensions : [], enforceTags: data?.enforceTags === true };
     paintTagsTab();
   }
-  // s2: Settings › Tags › Free tags. Re-read on every visit to the tab.
   async function loadLabelsSection() {
     const host = document.getElementById('labelsSettingsList');
     if (!host || !flagOn('runLabels')) return;
@@ -58,14 +54,13 @@ export function createTagsCard({ deps }) {
     const r = await act();
     if (r && !r.ok) labelSettingsError(refusalText(r.status, r.data));
     if (r) await loadLabelsSection();
-    // The closing modal releases focus only at the next frame (as presetMenuAct): then move it onto the first row's ⋯.
     await new Promise((res) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => res()) : setTimeout(res, 0)));
     document.querySelector('#labelsSettingsList .lbl-set-more')?.focus();
   }
   async function renameLabelFlow(row, labels) {
     const v = await promptModal({ title: 'Rename tag', fields: [{ id: 'label', label: 'Tag', value: row.label, required: true }] });
     if (!v) return null;
-    const to = normaliseLabel(v.label).label;   // undefined for a bad name: the server answers 400 with the reason
+    const to = normaliseLabel(v.label).label;
     if (to === row.label) return null;
     if (to && labels.some((l) => l.label === to)
       && !(await confirmModal({ title: 'Merge tags', message: `Merge “${row.label}” into “${to}” on ${runCount(row.count)}?`, confirmLabel: 'Merge' }))) return null;
@@ -85,7 +80,6 @@ export function createTagsCard({ deps }) {
     paintTagsTab();
   }
 
-  /** A value the team policy sets is not sent. */
   function readTagDims() {
     const body = {};
     if (!document.getElementById('tagsEnforce').disabled) body.enforceTags = document.getElementById('tagsEnforce').checked;
@@ -93,14 +87,12 @@ export function createTagsCard({ deps }) {
     return body;
   }
 
-  /** The card's listeners, put on once. */
   function wire() {
     document.getElementById('tagDimsEditor')?.appendChild(tagDimsEditor.el);
     document.getElementById('tagsEnforce')?.addEventListener('change', () => {
       paintTagsEnforceNone();
-      document.getElementById('tagDimsEditor')?.dispatchEvent(new Event('input', { bubbles: true }));   // marks the card dirty (the tracker listens for input)
+      document.getElementById('tagDimsEditor')?.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    // A Mandatory tick, a row added or removed: the hint follows (the editor's own inputs bubble input / change / click).
     for (const ev of ['input', 'change', 'click']) document.getElementById('tagDimsEditor')?.addEventListener(ev, () => paintTagsEnforceNone());
     mountSettingsCard({ card: 'tag-dims-settings-card', save: 'tagDimsSave', read: readTagDims,
       paint: (d) => { paintTagDimsSettings(d); deps.allTagDimsCache = null; } });

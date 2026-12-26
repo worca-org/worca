@@ -1,6 +1,3 @@
-// test/api-workflow-export-use.test.mjs — D17 over HTTP: GET /api/workflows/:id/json?use= and POST .../export
-// { use } export the draft (missing or 'draft') or a saved version (a positive integer), with the flag on. Pre-merge
-// check: with the flag off, `use` is ignored and the draft is exported, exactly as on dev (the last test).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -81,8 +78,6 @@ test('POST …/export { use }: the skill dry run builds from that version; a wri
     assert.equal(r.status, 200);
     return r.json();
   };
-  // Version 1 is "Export API", the draft "Export API draft": the skill is the workflow's, so every use gives the same
-  // default slug (the dialog previews it from the workflow's name) and exporting v1 updates that one skill.
   assert.equal(skillDir(await plan({ use: 1 })), 'export-api-draft');
   assert.equal(skillDir(await plan({ use: 'draft' })), 'export-api-draft');
   assert.equal(skillDir(await plan({})), 'export-api-draft');

@@ -1,10 +1,3 @@
-// src/core/model-test.mjs
-// One minimal live claude spawn to verify a catalog model actually works —
-// the Models-view Test button (POST /api/models/:id/test). Mirrors the cheap
-// aux-run pattern of title.mjs: the model's catalog routing env travels with
-// the id via resolveModelEnv, no tools, low effort, hard timeout. Never
-// throws — the outcome is a result object either way.
-
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,8 +24,6 @@ const REPLY_CAP = 100;
 
 const SYSTEM = 'You are a connectivity check. Reply with exactly OK.';
 
-/** Actionable hint for a recovery class ('' when there is nothing to add —
- *  the raw runner message already carries the detail). Pure, for tests. */
 export function hintFor(errorClass) {
   switch (errorClass) {
     case 'auth': return 'authentication failed; check the token/secret for this model';
@@ -48,12 +39,9 @@ export function hintFor(errorClass) {
 
 export const CLAUDE_SIGNED_OUT_HINT = "Claude Code isn't signed in: run `claude` in a terminal and type /login";
 export const CODEX_SIGNED_OUT_HINT = "codex isn't signed in: run `codex login` in a terminal";
-/** What a signed-out CLI of each non-Claude engine is told to do (the Test button's hint). */
 const SIGNED_OUT_HINTS = Object.freeze({ codex: CODEX_SIGNED_OUT_HINT, cursor: CURSOR_SIGNED_OUT_HINT, gemini: GEMINI_SIGNED_OUT_HINT, goose: GOOSE_SIGNED_OUT_HINT, opencode: OPENCODE_SIGNED_OUT_HINT, qwen: QWEN_SIGNED_OUT_HINT, copilot: COPILOT_SIGNED_OUT_HINT });
-/** A Codex model on its own endpoint that the endpoint did not answer. */
 export const CODEX_ENDPOINT_NETWORK_HINT = "endpoint unreachable; check this model's Base URL, or the OpenAI-compatible provider's";
 
-/** Actionable hint for a bridge readiness failure (config.mjs resolveModelEnv). Pure. */
 export function bridgeHintFor(reason, provider = 'the provider') {
   switch (reason) {
     case 'not_signed_in': return `sign in to ${provider} under Models › Providers (or \`worca models login ${provider}\`)`;
@@ -62,13 +50,6 @@ export function bridgeHintFor(reason, provider = 'the provider') {
   }
 }
 
-/**
- * Whether the Test button's route (POST /api/models/:id/test) takes `id`, compared case-insensitively: a global
- * entry, a plugin model, a team-policy model (every cached home) or a Claude built-in. A Codex or Copilot built-in
- * is not, until the route supports them. GET /api/models stamps this on every row as `testable`.
- * @param {string} id catalog model id
- * @returns {boolean}
- */
 export function canTestModel(id) {
   const lc = String(id ?? '').toLowerCase();
   if (!lc) return false;
@@ -76,14 +57,6 @@ export function canTestModel(id) {
   return has(PREDEFINED_MODELS) || has(listGlobalModels()) || has(listPluginModels()) || has(policyCatalogModels());
 }
 
-/**
- * Live connectivity check for a catalog model id (global or plugin — the
- * resolution precedence is resolveModelEnv's). Explicit user action only.
- * @param {string} id catalog model id
- * @param {{signal?:AbortSignal, bin?:string, run?:typeof runClaude, signedOut?:typeof failedBecauseSignedOut}} [opts]
- *   `run` / `signedOut` are injectable for unit tests.
- * @returns {Promise<{ok:true, text:string}|{ok:false, errorClass:(string|null), message:string, hint?:string}>}
- */
 export async function testModel(id, { signal, bin, run = runClaude, signedOut = failedBecauseSignedOut, engine = engineOfModel(id) || 'claude' } = {}) {
   const onClaude = engine === 'claude';
   const ctrl = new AbortController();
@@ -94,43 +67,30 @@ export async function testModel(id, { signal, bin, run = runClaude, signedOut = 
   }
   const timer = setTimeout(() => ctrl.abort(), TEST_TIMEOUT_MS);
   timer.unref?.();
-  // A bridged model's failure is recorded by the in-process bridge with the
-  // upstream's reason; the CLI's stderr for such a run carries only warnings
-  // (unrecognized_model, connectors disabled), so that reason wins. The test's
-  // own call is untagged (resolveModelEnv(id) passes no execution id); a
-  // pipeline node run on the same model is tagged and ignored. An untagged
-  // call (Ask, titles) failing on the same id during the Test is picked up
-  // too — rare, and still a real failure of this model.
   const want = String(id || '').toLowerCase();
   let bridgeFailure = null;
   const onBridgeFailure = (e) => { if (e && !e.tag && String(e.catalogId || '').toLowerCase() === want) bridgeFailure = e; };
   bridgeEvents.on('failure', onBridgeFailure);
-  // A test on an own-sign-in engine (Cursor, Gemini CLI, Goose, OpenCode, Qwen Code) never runs in the server's cwd: the agent has its shell and file tools on (no read-only
-  // mode), and the cwd may be $HOME, whose .cursor/ or .gemini/ holds the user's own config. Nor does a Copilot one: copilot
-  // reads the cwd's .github/ (agents, instructions) and .mcp.json.
   // Why: These CLIs read config from their folder and some keep a shell on: never the server's own folder.
   let scratch = null;
   try {
-    if (OWN_SIGNIN_ENGINES.includes(engine) || engine === 'copilot') scratch = mkdtempSync(join(tmpdir(), 'worca-model-test-'));   // inside: a throw here still runs the finally
+    if (OWN_SIGNIN_ENGINES.includes(engine) || engine === 'copilot') scratch = mkdtempSync(join(tmpdir(), 'worca-model-test-'));
     const { text } = await run({
       cwd: scratch || process.cwd(),
       systemPrompt: SYSTEM,
       prompt: 'Reply with exactly OK.',
       model: id,
       modelEnv: onClaude ? resolveModelEnv(id) : undefined,
-      // Codex and Copilot run it read-only. The sign-in engines have no read-only mode; the prompt is worca's own text.
       ...(onClaude ? {} : { engine, ...(engine === 'codex' || engine === 'copilot' ? { sandbox: 'read-only' } : {}) }),
-      // Copilot refuses --reasoning-effort on a model without reasoning (Claude Haiku 4.5: "does not support reasoning
-      // effort configuration"), and its built-in rows cannot tell which: the test names no effort there.
       ...(engine === 'copilot' ? {} : { effort: AUX_EFFORT }),
       permissionMode: 'acceptEdits',
-      allowedTools: [],          // empty → no --allowedTools flag; pure text gen
+      allowedTools: [],
       // Why: With only allowedTools: [] every tool stays on, so a tested endpoint could edit the server's folder.
-      ...(onClaude ? { tools: [], strictMcpConfig: true } : {}),   // and no tools at all: cwd is the server's own checkout
+      ...(onClaude ? { tools: [], strictMcpConfig: true } : {}),
       signal: ctrl.signal,
       bin,
       onEvent: () => {},
-      spawnKind: 'test',         // credential broker: a 10-minute token (broker-client.mjs)
+      spawnKind: 'test',
     });
     const reply = String(text || '').split(/\r?\n/).map((l) => l.trim()).find((l) => l) || '';
     if (!reply) {
@@ -138,9 +98,6 @@ export async function testModel(id, { signal, bin, run = runClaude, signedOut = 
     }
     return { ok: true, text: reply.slice(0, REPLY_CAP) };
   } catch (err) {
-    // The Test's own timer can fire while the CLI still retries a failure the
-    // bridge booked (it retries a 5xx well past TEST_TIMEOUT_MS): that failure
-    // is the answer. A Test the caller cancelled stays a timeout.
     const booked = bridgeFailure && bridgeFailure.message && !(signal && signal.aborted);
     if (err && err.name === 'AbortError' && !booked) {
       return { ok: false, errorClass: 'timeout', message: `Timed out after ${TEST_TIMEOUT_MS / 1000}s`, hint: hintFor('timeout') };
@@ -151,14 +108,6 @@ export async function testModel(id, { signal, bin, run = runClaude, signedOut = 
     const errorClass = bridgeFailure && bridgeFailure.message
       ? classifyError(message)
       : ((err && err.errorClass) || classifyError(message));
-    // A bridged model whose provider is not usable (model-bridge-design.md
-    // §8.5): resolveModelEnv fails fast with `bridgeReason`, and the hint
-    // names the fix instead of the generic credential advice. A bridge failure
-    // classed `network` ("endpoint unreachable", "upstream error (500)") is not
-    // an ANTHROPIC_BASE_URL problem: no hint, so the UI shows the message.
-    // A signed-out CLI is not this model's token: a first-party model needs the
-    // Claude Code sign-in (and signed out the CLI may only say `unrecognized_model`),
-    // so say that instead of the generic advice.
     const cliSignedOut = onClaude && !(err && err.bridgeReason) && !bridgeFailure
       && await signedOut({ message, model: id, ...(bin ? { bin } : {}) });
     const hint = err && err.bridgeReason ? bridgeHintFor(err.bridgeReason, err.bridgeProvider)

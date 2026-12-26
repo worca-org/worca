@@ -1,5 +1,3 @@
-// test/worktree-notice.test.mjs — the summary card's worktree notice, pure: the model from a run's
-// retained-work / checkout facts, the kept work's commit commands (retainedCommands), the copy helpers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

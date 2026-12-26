@@ -1,7 +1,3 @@
-// test/design-preview-gate.test.mjs - P3 Task 11: the preview gate at /design-preview. It answers every request itself
-// (a 599 sentinel mounted after it proves nothing falls through), checks the Host (403), the flag (404), the path and
-// token (404), the design (404, which also drops the grant) and the method (405), then serves the generated doc or a
-// file under work/ with C-7's headers. Refusals stay bare.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -15,7 +11,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'symlinks' : false };
 
-// The real path of the temp root: macOS /var is a link to /private/var.
 const root = realpathSync(tmpDir('worca-gate-'));
 const servers = [];
 after(async () => {
@@ -24,7 +19,6 @@ after(async () => {
 });
 
 const work = join(root, 'd_a', 'work');
-// The NFC name the request `caf%C3%A9.png` decodes to, built in code so no editor can change its spelling.
 const CAFE = 'caf' + String.fromCharCode(0xe9) + '.png';
 const FIXTURE = {
   [join(work, 'plan.json')]: '{}',
@@ -50,8 +44,6 @@ for (const [file, text] of Object.entries(FIXTURE)) {
 
 const DESIGNS = { d_a: { workDir: work, kind: 'web' }, d_b: { workDir: join(root, 'd_b', 'work'), kind: 'web' } };
 const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
-// Parses the Host with `new URL` as hostGuard does, so `localhost/;script-src *` passes here and only the gate's
-// previewBase re-check can refuse it (L3.3).
 const hostNameOk = (host) => {
   try { return LOCAL_NAMES.has(new URL(`http://${host}`).hostname); } catch { return false; }
 };
@@ -80,7 +72,6 @@ async function boot({ now, renderDoc, enabled, inlineDefault } = {}) {
   servers.push(server);
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address();
-  // http.request sends the path as written (no `..` folding, unlike fetch) and, by default, `Host: 127.0.0.1:<port>`.
   const raw = (path, { method = 'GET', headers = {} } = {}) => new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path, method, headers, agent: false }, (res) => {
       const chunks = [];

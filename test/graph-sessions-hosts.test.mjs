@@ -1,4 +1,3 @@
-// test/graph-sessions-hosts.test.mjs — thumbnails, chat flow cards and the chat run card keep the tray.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { thumbnailSvg } from '../src/shared/graph/thumbnail.mjs';
@@ -40,20 +39,17 @@ test('focusBoundsFor adds the header segment above the focus only when a member 
   const view = { bounds: () => ({ x: 0, y: 100, w: 500, h: 200 }),
     sessionRects: () => new Map([['s_aaaaaaaa', { x: -12, y: 46, w: 1200, h: 216, head: { x: -12, y: 46, w: 1200, h: 24 } }]]) };
   const specs = [{ sid: 's_aaaaaaaa', members: ['n_impl', 'n_review'] }];
-  // Upward to the strip, never sideways: a 4-step strip is ~1,200 px, and its width would zoom the running step away.
   assert.deepEqual(focusBoundsFor(view, ['n_review'], specs), { x: 0, y: 46, w: 500, h: 254 });
   assert.deepEqual(focusBoundsFor(view, ['n_plan'], specs), { x: 0, y: 100, w: 500, h: 200 });
 });
 
 test('flow order keeps members adjacent', () => {
-  // An illegal pair on purpose (Review sits between them): adjacency is a drawing rule, so the test bites.
   const t = seed('wf_no-clarify');
   for (const id of ['n_impl', 'n_check']) t.nodes.find((n) => n.id === id).config.session = 's_aaaaaaaa';
   const order = flowOrder(t, portsFn);
   assert.equal(order.indexOf('n_check'), order.indexOf('n_impl') + 1);
 });
 
-// ── corrections: every branch the plan pins has its own case ──
 const grouped = () => {
   const t = loopFixture();
   for (const id of ['n_agent', 'n_rev']) t.nodes.find((n) => n.id === id).config.session = 's_aaaaaaaa';
@@ -61,7 +57,6 @@ const grouped = () => {
 };
 
 test('thumbnail: the tile is fitted around the tray, not only the cards and wires', () => {
-  // Two members side by side: the width binds, and the tray's 12px sides pass the 8px tile pad.
   const t = { nodes: [{ id: 'n_a', kind: 'agent', key: 'planner', x: 0, y: 100, config: { session: 's_aaaaaaaa' } },
     { id: 'n_b', kind: 'agent', key: 'planner', x: 320, y: 100, config: { session: 's_aaaaaaaa' } }],
   wires: [{ id: 'w1', from: { node: 'n_a', port: 'plan' }, to: { node: 'n_b', port: 'task' } }] };
@@ -83,14 +78,13 @@ test('a flow host draws one headerless segment per row, open where the session w
   const { doc, host } = boot();
   const view = createGraphView(host, { doc, mode: 'static', layout: 'flow', portsFn: viewPorts, agents: AGENTS });
   view.render(grouped(), {});
-  view.relayout(600);                                    // scale 1: two cards a row, [Task, Plan] [Plan, End]
+  view.relayout(600);
   const segs = [...host.querySelectorAll('.gv-sess')];
   assert.deepEqual(segs.map((s) => [s.dataset.sessionId, s.classList.contains('open-right'), s.classList.contains('open-left')]),
     [['s_aaaaaaaa', true, false], ['s_aaaaaaaa', false, true]]);
   assert.ok(segs.every((s) => s.querySelector('.gv-sess-head').hidden));
   assert.deepEqual([...view.sessionRects().keys()], ['s_aaaaaaaa:0', 's_aaaaaaaa:1']);
   assert.equal(host.querySelector('.nsess'), null);
-  // The gate decides on flow hosts too (C14): flag on with the gate shut is dashed, with it open solid.
   const flowView = (verified) => {
     const b = boot();
     const v = createGraphView(b.host, { doc: b.doc, mode: 'static', layout: 'flow', portsFn: viewPorts, agents: AGENTS, sessionsOn: true, sessionVerified: verified });
@@ -101,7 +95,6 @@ test('a flow host draws one headerless segment per row, open where the session w
   assert.deepEqual(flowView({ claude: false }).segs.map((x) => x.classList.contains('fallback')), [true, true]);
   const lit = flowView({ claude: true });
   assert.deepEqual(lit.segs.map((x) => x.classList.contains('fallback')), [false, false]);
-  // Run decor names the sid (Task 56's applyDecor): it reaches every row segment.
   lit.v.setSessionChrome('s_aaaaaaaa', { status: 'skipped' });
   assert.deepEqual(lit.segs.map((x) => x.classList.contains('is-skipped')), [true, true]);
 });
@@ -120,7 +113,6 @@ test('focusBoundsFor without a focused member is view.bounds itself; the real vi
 });
 
 test('flow order moves the whole closure: a combine between two members stays before the step it feeds', () => {
-  // wf_quick-fix with Plan reaching Implementation only through a combine both of whose inputs Plan feeds (legal).
   const t = seed('wf_quick-fix');
   t.nodes.push({ id: 'n_comb', kind: 'combine', x: 500, y: 198, config: { arity: 2 } });
   t.wires.find((w) => w.id === 'w2').to = { node: 'n_comb', port: 'in1' };
@@ -142,8 +134,6 @@ test('a monitor flow host (the Workflow popup) draws no member chip either', () 
 });
 
 test('flow order: a branch into a later member moves before the block, so no wire runs backwards', () => {
-  // wf_quick-fix with Review's plan coming from a two-step branch off Plan: {Implementation, Review} is legal, and
-  // today the branch sits between them.
   const t = seed('wf_quick-fix');
   t.nodes.push({ id: 'n_x1', kind: 'agent', key: 'planner', x: 660, y: 400, config: {} },
     { id: 'n_x2', kind: 'agent', key: 'planner', x: 960, y: 400, config: {} });
@@ -157,7 +147,6 @@ test('flow order: a branch into a later member moves before the block, so no wir
 
 test('flow order with two sessions: a later session\'s pass moves an earlier block whole, so neither tray splits', async () => {
   const { sessionLegal } = await import('../src/shared/graph/sessions.mjs');
-  // S1 = [a, b] and S2 = [c, d], both legal; c feeds b's answers, so today c sits between a and b.
   const agent = (id, x) => ({ id, kind: 'agent', key: 'planner', x, y: 100, config: {} });
   const t = { nodes: [{ id: 'n_t', kind: 'task', x: 0, y: 100, config: {} }, agent('n_a', 200), agent('n_b', 400),
     agent('n_c', 600), agent('n_d', 800), { id: 'n_e', kind: 'end', x: 1000, y: 100, config: {} }],
@@ -177,8 +166,6 @@ test('flow order with two sessions: a later session\'s pass moves an earlier blo
 
 test('flow order with two sessions: an earlier block moved after drags along what it feeds, so no wire runs backwards', async () => {
   const { sessionLegal } = await import('../src/shared/graph/sessions.mjs');
-  // A = [a, d] and B = [b, e], both legal; b feeds d's answers and a also feeds the plain step c. B's pass moves A
-  // after B, so c (fed by a, never reached from B) must follow A instead of staying before B.
   const agent = (id, x) => ({ id, kind: 'agent', key: 'planner', x, y: 100, config: {} });
   const t = { nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 100, config: {} }, agent('n_a', 200), agent('n_b', 400),
     agent('n_c', 600), agent('n_d', 800), agent('n_e', 1000), { id: 'n_end', kind: 'end', x: 1200, y: 100, config: {} }],
@@ -199,7 +186,6 @@ test('flow order with two sessions: an earlier block moved after drags along wha
 
 test('flow order with two crossed sessions: both trays stay whole, and the one wire no order can keep forward runs back', async () => {
   const { sessionLegal } = await import('../src/shared/graph/sessions.mjs');
-  // [p, q] and [x, y], both legal; p feeds y's answers and x feeds q's answers. Either tray first sends one wire back.
   const agent = (id, x) => ({ id, kind: 'agent', key: 'planner', x, y: 100, config: {} });
   const t = { nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 100, config: {} }, agent('n_p', 200), agent('n_x', 400),
     agent('n_q', 600), agent('n_y', 800), { id: 'n_end', kind: 'end', x: 1000, y: 100, config: {} }],

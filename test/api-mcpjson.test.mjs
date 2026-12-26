@@ -1,6 +1,3 @@
-// test/api-mcpjson.test.mjs — GET /api/mcp/projects/:key/mcpjson and POST …/mcpjson/approve: a registered
-// project's committed .mcp.json servers with their status, and Approve writing the untracked settings.local.json.
-// Boots the real express app (imported ⇒ no port bind) against a sandboxed WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -11,7 +8,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-process.env.GIT_CONFIG_GLOBAL = '/dev/null';   // the machine's global gitignore must not decide
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 
 let srv, base, key, repo;
 const call = async (method, p, b) => {

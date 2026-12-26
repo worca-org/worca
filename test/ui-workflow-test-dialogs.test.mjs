@@ -1,5 +1,3 @@
-// test/ui-workflow-test-dialogs.test.mjs — Use this run as a test example (board 3, C4), the run picker (G7), and the
-// rule for the run page's ⋯ item (G6), and Test a version with its Connectors section (boards 4, 30; C12, C16, C19).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -137,7 +135,7 @@ test('one file, no questions, no name: the words follow, and a name is needed', 
   const { doc, win } = dom();
   openFromRunDialog({ doc, win, past: past({ files: ['usage.csv'], qa: [], title: '' }), onSubmit: async () => ({ ok: false, error: 'Never sent.' }) });
   assert.deepEqual([...doc.querySelectorAll('.wft-keep .wft-chk')].map((l) => l.textContent), ['The request and its file (usage.csv)']);
-  doc.querySelector('#wft-fr-name').value = '';   // Fix round 1 (F33): an empty title now gives a default name; the person clears it
+  doc.querySelector('#wft-fr-name').value = '';
   click(doc.querySelector('.wft-dlg-ok'));
   await tick();
   assert.equal(doc.querySelector('.wft-dlg-error').textContent, 'Give the example a name.');
@@ -171,7 +169,6 @@ test('U-T4 (F4, board UfFirstRun): the empty picker has Cancel, "Run it once" an
   const calls = [];
   openPickRunDialog({ doc, win, workflowName: 'Product brief writer', runs: [], dateText: () => '', onPick: () => calls.push('pick'),
     onRunOnce: () => calls.push('once'), onWrite: () => calls.push('write') });
-  // U-T9 (board UfFirstRun): the link sits at the left of the footer row, Cancel and Run it once on the right.
   assert.deepEqual([...doc.querySelectorAll('.mk-dialog-foot button')].map((b) => b.textContent), ['Or write an example yourself', 'Cancel', 'Run it once']);
   assert.ok(doc.querySelector('.mk-dialog-foot > .wft-linkbtn').classList.contains('mk-foot-start'), 'pushed to the left of the row');
   assert.equal(doc.querySelector('.mk-dialog-body .wft-linkbtn'), null, 'not in the body');
@@ -202,7 +199,6 @@ test('U-T4: an identical draft compared with another version reads "your draft (
   boxB.checked = true; change(boxB);
   const text = doc.querySelector('.wft-reuse').textContent + estRows(doc).flat().join(' ');
   assert.doesNotMatch(text, /your changes/);
-  // U-T9: no possessive after a parenthesis.
   assert.ok(boxB.closest('label').textContent.startsWith('Use the results of v4 (your draft is the same) from 19 Oct. Nothing in v4 or in the examples has changed since, so only '),
     boxB.closest('label').textContent);
   assert.doesNotMatch(text, /\)'s/);
@@ -259,7 +255,6 @@ test('C11: an exactly equal request says so in the picker, with the badge of the
     [['badge green', 'Finished'], ['badge red', 'Failed'], ['badge', 'Stopped'], ['badge', 'Same request as another']]);
 });
 
-// ── Test a version (boards 4, 30; C12, C16, C19) ──
 const SIX = [1, 2, 3, 4, 5, 6].map((id) => ({ id, name: `Example ${id}`, tries: 3 }));
 const OPTIONS = [{ use: 3, label: 'v3' }, { use: 4, label: 'v4 · the team uses it' }, { use: 'draft', label: 'v5 draft · your changes' }];
 const planFor = (q, over = {}) => {
@@ -286,7 +281,7 @@ const notesOf = (doc) => [...doc.querySelectorAll('.wft-conn-notes li')].map((li
 
 test('board 4: v4 against the draft, v4 reused, the live estimate, Start N tries', async () => {
   const { doc, plans, started } = openTv();
-  assertRunIcon(doc.querySelector('.wft-dlg-ok'), 'Start');   // before the estimate arrives
+  assertRunIcon(doc.querySelector('.wft-dlg-ok'), 'Start');
   assertNoRunIcon([...doc.querySelectorAll('#mk-dialog .btn')].find((b) => b.textContent === 'Cancel'));
   await tick();
   assert.equal(doc.querySelector('#mk-dialog-title').textContent, 'Test a version');
@@ -307,7 +302,7 @@ test('board 4: v4 against the draft, v4 reused, the live estimate, Start N tries
   assert.equal(doc.querySelector('#wft-tv-cap').closest('.field').querySelector('.hint').textContent, 'Tests count in your spending limit. You can close this page: Worca tells you when the results are ready.');
   const ok = doc.querySelector('.wft-dlg-ok');
   assert.deepEqual([ok.textContent, ok.disabled], ['Start 18 tries', false]);
-  assertRunIcon(ok, 'Start 18 tries');   // the estimate relabels the button: the icon stays
+  assertRunIcon(ok, 'Start 18 tries');
   click([...doc.querySelectorAll('.wft-tv-tries .seg button')].find((b) => b.textContent === '1 · quick look'));
   await tick();
   assert.equal(plans.at(-1).tries, '1');
@@ -335,7 +330,7 @@ test('board 30: Connectors, Pretend by default with its notes; Real warns, hides
     'RealTries use your real connectors. If the workflow posts or sends something, it does it in every try: 18 times in this test.',
   ]);
   assert.deepEqual(notesOf(doc), [
-    'Jira team, Slack team: pretend',   // one shared name helper (Task 14 fix 2)
+    'Jira team, Slack team: pretend',
     "Google Drive is switched off: Worca can't pretend for claude.ai connectors.",
     'Confluence team is switched off: test it once in Connectors so Worca knows its tools.',
   ]);
@@ -352,7 +347,6 @@ test('board 30: Connectors, Pretend by default with its notes; Real warns, hides
   assert.equal(scriptCaution([]), null);
   const two = scriptCaution(['Publish to wiki', 'Post to Slack']);
   assert.equal(two.lead + two.name + two.rest, 'The script steps Publish to wiki and Post to Slack run as in a normal run. If they post or send something, they do it in every try.');
-  // M2 (final review): the free quick check runs a script step with no mock of its own for real too.
   const words = (c) => c.lead + c.name + c.rest + (c.more ? c.more.lead + c.more.name + c.more.rest : '');
   assert.equal(words(scriptCaution(['Publish to wiki'], ['Publish to wiki'])),
     'The script step Publish to wiki runs as in a normal run. If it posts or sends something, it does it in every try and in the free quick check.');
@@ -371,7 +365,7 @@ test('reuse is offered ticked for the older version only, whichever side it is o
   await tick();
   assert.deepEqual(both(doc), [true, false]);
   const a = doc.querySelector('#wft-tv-a'); const b = doc.querySelector('#wft-tv-b');
-  b.value = '3'; change(b);   // v4 with v3: v3 is the older one
+  b.value = '3'; change(b);
   await tick();
   assert.deepEqual(both(doc), [false, true]);
   a.value = '3'; b.value = '4'; change(b);
@@ -422,9 +416,8 @@ test('C16 with no saved version; two equal versions; one example starts at its o
   assert.equal(none.doc.querySelector('.wft-tv-note').textContent, 'Save a version first: a test compares two versions. Try your draft once now tries it on one example.');
   assert.deepEqual([none.doc.querySelector('.wft-dlg-ok').disabled, none.doc.querySelector('.wft-dlg-ok').textContent], [true, 'Start']);
   assert.equal(none.plans.length, 0);
-  // M6 (board 29): only the two selects, the sentence, Cancel and Start.
   const shown = (doc) => [...doc.querySelector('#mk-dialog .wft-vs').parentElement.children]
-    .filter((n) => !n.hidden && !n.classList.contains('wft-dlg-error')).map((n) => n.className);   // the error line is empty
+    .filter((n) => !n.hidden && !n.classList.contains('wft-dlg-error')).map((n) => n.className);
   assert.deepEqual(shown(none.doc), ['wft-vs', 'hint wft-tv-note']);
   assert.equal(none.doc.querySelector('#wft-tv-cap').closest('.field').hidden, true);
   assert.deepEqual([...none.doc.querySelectorAll('#mk-dialog button')].filter((x) => !x.closest('[hidden]')).map((x) => x.textContent),
@@ -446,7 +439,6 @@ test('C16 with no saved version; two equal versions; one example starts at its o
   assert.equal(one.doc.querySelector('.wft-tv-tries .seg button.on').textContent, '5');
   const cap = one.doc.querySelector('#wft-tv-cap');
   cap.value = 'lots'; cap.dispatchEvent(new one.doc.defaultView.Event('input'));
-  // Pre-merge QA (B8): said under the box as it is typed, before any Start
   assert.deepEqual([one.doc.querySelector('#wft-tv-cap-err').textContent, cap.getAttribute('aria-invalid'), cap.getAttribute('aria-describedby')],
     ['Give the cost limit in dollars, such as $15.', 'true', 'wft-tv-cap-err']);
   click(one.doc.querySelector('.wft-dlg-ok'));
@@ -495,7 +487,7 @@ test('"Test a version": an estimate that comes while someone is in the emptied l
   assert.match(plans, /^\$\d/);
   assert.notEqual(doc.activeElement, cap, 'an estimate never takes the focus');
   const typed = (v) => { cap.value = v; cap.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true })); };
-  click([...doc.querySelectorAll('.wft-tv-tries .seg button')].find((b) => b.textContent === '5'));   // a new estimate is on its way
+  click([...doc.querySelectorAll('.wft-tv-tries .seg button')].find((b) => b.textContent === '5'));
   cap.focus();
   typed('');
   await tick();
@@ -508,7 +500,6 @@ test('"Test a version": an estimate that comes while someone is in the emptied l
   assert.equal(cap.value, '50', 'their own number stays with the next estimate');
 });
 
-// U-T7 (F13, D7): a draft identical to a saved version.
 const SAME_OPTIONS = [{ use: 3, label: 'v3' }, { use: 4, label: 'v4 · the team uses it' }, { use: 'draft', label: 'v5 draft · your changes', sameAs: 4 }];
 
 test('U-T7: defaults when the draft equals a version: a = the version in use if not the latest, else the one before; b = the latest', () => {
@@ -559,7 +550,6 @@ test('U-T7: one version and a draft identical to it: change the draft first, not
 test('C16 every result reused: Start 0 tries, disabled; C12 a cost not known yet', async () => {
   const all = openTv({}, { b: { use: 'draft', label: 'v5 draft · your changes', short: 'v5 draft', want: 18, reusable: 18, reusableAt: '2026-10-20T10:00:00Z', perTryUsd: 0.52, savesUsd: 9.36 } });
   await tick();
-  // M3 (board 4): only the older version's results are reused unless the person ticks the newer one too.
   assert.deepEqual([all.doc.querySelector('#wft-tv-reuse-a').checked, all.doc.querySelector('#wft-tv-reuse-b').checked], [true, false]);
   assert.equal(all.doc.querySelector('.wft-dlg-ok').textContent, 'Start 18 tries');
   const boxB = all.doc.querySelector('#wft-tv-reuse-b');
@@ -600,7 +590,6 @@ test('Start posts once while busy; a refusal or a throw gives the button back wi
   click(ok);
   await tick();
   assert.deepEqual([calls, ok.disabled, doc.querySelector('.wft-dlg-error').textContent], [2, false, 'Worca did not answer.']);
-  // Two picks, the first answer last: the dialog shows the second pick's plan.
   const slow = [];
   const { doc: d2 } = openTv({ loadPlan: (q) => new Promise((r) => slow.push(() => r(planFor(q)))) });
   click([...d2.querySelectorAll('.wft-tv-tries .seg button')].find((x) => x.textContent === '1 · quick look'));
@@ -621,12 +610,11 @@ test('board 30 (Task 13 review): an off reason Worca does not know reads generic
   const all = openTv({}, { b: { use: 'draft', label: 'v5 draft · your changes', short: 'v5 draft', want: 18, reusable: 18, reusableAt: '2026-10-20T10:00:00Z', perTryUsd: 0.52, savesUsd: 9.36 } });
   await tick();
   const reuseB = all.doc.querySelector('#wft-tv-reuse-b');
-  reuseB.checked = true; change(reuseB);   // everything reused: nothing to try
+  reuseB.checked = true; change(reuseB);
   assert.equal(all.doc.querySelectorAll('.wft-conn .radio-card-text')[1].textContent,
     'RealTries use your real connectors. If the workflow posts or sends something, it does it in every try.');
 });
 
-// ── U-T14: the smaller words (F22, F28, F33) ──
 test('U-T14 (F22): the shield line says it is about Pretend', async () => {
   const { doc } = openTv();
   await tick();

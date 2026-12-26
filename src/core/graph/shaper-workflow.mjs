@@ -1,12 +1,3 @@
-// src/core/graph/shaper-workflow.mjs
-// The shipped Shaper workflow. Seeded by schema V115 as a v2 row (INSERT OR IGNORE), so a person who edits or
-// deletes it keeps their choice; refreshed on later bumps only while the stored shape is one worca shipped
-// (SHAPER_SHIPPED_FINGERPRINTS), exactly like the Presentation seed.
-//
-//   Task ─┬─▶ Split ──split──▶ Plan (once per brief, in waves) ──plan (a signal)──▶ Sweep ──index──▶ End
-//         ├──────────task─────▲                                                     ▲ ▲
-//         │          └───────────────────────────split──────────────────────────────┘ │
-//         └──────────────────────────────────task──────────────────────────────────────┘
 import { deepFreeze } from './builtin-workflows.mjs';
 
 export const SHAPER_WORKFLOW_ID = 'wf_plans';

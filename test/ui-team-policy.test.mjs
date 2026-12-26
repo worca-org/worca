@@ -1,7 +1,3 @@
-// test/ui-team-policy.test.mjs — the team-policy surfaces wired through the REAL index.html +
-// app.js in jsdom (team-policy design §11): the page (table / empty state / editor / Plugins tab),
-// the project page's set-up dialog, the New pipeline MCP servers and policy notes, the team-cap
-// pause banner with its "continue past" flow, and the MCP strip / checklist. One app for the file.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -71,7 +67,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   },
 });
 
-// The page as its first visit shows it: boot() below puts it back on the Policy tab before every other test.
 let firstVisit;
 before(async () => {
   app.go('team-policy');
@@ -79,9 +74,6 @@ before(async () => {
   firstVisit = Object.fromEntries(['policy', 'plugins'].map((tab) => [tab, !app.document.getElementById(`tp-sec-${tab}`)?.hidden]));
 });
 
-// The app on its home page with this test's answers: no dialog open, the Team policy page back on its Policy tab (it
-// remembers the last one), and the policy scopes the app keeps for a while marked old, so the first page that needs
-// them asks again.
 const openDialog = (doc) => [...doc.querySelectorAll('[aria-modal="true"]')].find((d) => !d.closest('.hidden, [hidden]'));
 async function boot({ fetchHandler = null, scopes = SCOPES, policy = POLICY } = {}) {
   server = { fetchHandler, scopes, policy };
@@ -455,7 +447,6 @@ test('Project page: "Set up team policy…" opens the dialog; the follow mode po
   });
   await go('projects/billing-00000002');
   await settle();
-  // The Overview card reads the state and opens the Team tab.
   const card = doc.querySelector('#proj-detail .pd-ov-card-policy');
   assert.equal(card.querySelector('.pd-ov-value').textContent, 'Off');
   assert.equal(card.querySelector('.pd-ov-sub').textContent, 'your settings apply');
@@ -509,8 +500,6 @@ test('"Set up team policy": while the enable POST is out, Escape and the header 
 test('Configure…: an installed plugin opens its settings pane with the policy\'s seeds filled into blank fields', async () => {
   const REQ = { name: 'acme-jira', marketplace: 'acme', minVersion: '1.2.0', state: 'ok', installed: { version: '1.3.0', enabled: true }, homes: ['acme/gateway'], config: { baseUrl: 'https://acme.atlassian.net', projectKey: 'GW' } };
   const configGets = [];
-  // Installed and configured is not "off-policy", so the Settings panel is gone; the Team policy
-  // page's Plugins tab still lists it, with Configure… on the row.
   const { doc, go, settle } = await boot({
     scopes: { ...SCOPES, requirements: [REQ] },
     policy: { ...POLICY, requirements: [REQ], deviations: [] },
@@ -556,7 +545,6 @@ test('New pipeline: MCP servers paints under Guardrails; an unticked membership 
   const CONFIG = { config: { steps: { planner: { model: 'gw-gpt' } }, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [], plugins: [], marketplaces: [] };
   let previewFails = false;
   const { doc, go, settle, window, fetchCalls } = await boot({ fetchHandler: (u) => (u === '/api/mcp/preview' ? (previewFails ? json({ error: 'boom' }, 500) : json(PREVIEW)) : u.startsWith('/api/config') ? json(CONFIG) : null) });
-  // The preview paints behind a debounce that every late load restarts: wait for the refetch, not a fixed time.
   const previews = () => fetchCalls.filter((c) => c.url === '/api/mcp/preview').length;
   const nextPreview = async (n) => {
     await waitFor(() => previews() > n);
@@ -582,7 +570,6 @@ test('New pipeline: MCP servers paints under Guardrails; an unticked membership 
   assert.equal(doc.activeElement?.dataset.keys, 'billing|manual:pg', 'the re-render keeps the keyboard focus on the ticked box');
   assert.equal(doc.activeElement?.dataset.kind, 'row');
   assert.ok(fetchCalls.some((c) => c.url.includes('/api/policy/notes') && new URL(c.url, 'http://x').searchParams.get('mcpOptOut') === 'billing|manual:pg'));
-  // A failed preview refetch hides the control but keeps the opt-out (the server drops unknown entries).
   const repaint = async () => {
     const n = previews();
     sel.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -599,7 +586,6 @@ test('New pipeline: MCP servers paints under Guardrails; an unticked membership 
   await repaint();
   assert.equal(doc.getElementById('mcpRunsField').hidden, false);
   assert.equal(doc.getElementById('mcpRunsLabel').textContent, '1 of 2 MCP servers', 'the opt-out held through the failed fetch');
-  // §6.1: a memory-defrag run gets no registry servers: the control hides and the body carries none.
   const runs = fetchCalls.filter((c) => c.url === '/api/run').length;
   const wf = doc.getElementById('workflowSelect');
   wf.append(Object.assign(doc.createElement('option'), { value: 'wf_memory_defrag', textContent: 'Memory defragment' }));
@@ -628,7 +614,7 @@ test('Running: a cost_pipeline_policy pause is the row\'s team-cap case; "Contin
   const needs = doc.querySelector('#runs-list .runs-sec[data-section="needs"] .runs-row[data-run-id="r1"]');
   assert.ok(needs, 'Needs you says the run is parked');
   assert.equal(word(needs), 'Paused · team cap');
-  await ctx.go('running/r1');                                  // the row that needs you lives on the run page
+  await ctx.go('running/r1');
   await settle(6);
   const need = doc.querySelector('#run-detail .rov-lead > .rov-need[data-need="cost"]');
   assert.ok(need, 'the run page\'s row says the team cap (run page restyle run 07)');
@@ -663,7 +649,7 @@ test('MCP rows in the setup checklist: Install opens the consent dialog, then po
     scopes: { ...SCOPES, mcpRequirements: [LINEAR, SENTRY] },
     fetchHandler: (u, opts) => {
       if (u.startsWith('/api/mcp/teams/') && opts.method === 'POST') { posts.push({ url: u, body: JSON.parse(opts.body) }); return json({ ok: true, setId: LINEAR.setId, serverId: LINEAR.serverId }); }
-      if (u.startsWith('/api/mcp/sets')) return json({ error: 'not in this test' }, 404);   // the card Install opens (P6's view)
+      if (u.startsWith('/api/mcp/sets')) return json({ error: 'not in this test' }, 404);
       return null;
     },
   });
@@ -685,7 +671,7 @@ test('MCP rows in the setup checklist: Install opens the consent dialog, then po
   assert.match(modal.textContent, /https:\/\/mcp\.linear\.app\/mcp/);
   assert.equal(posts.length, 0, 'nothing is posted before the click in the dialog');
   const install = [...modal.querySelectorAll('#plugin-modal-actions button')].find((b) => b.textContent === 'Install');
-  install.click(); install.click();   // a double click posts once
+  install.click(); install.click();
   await settle(6);
   assert.deepEqual(posts, [{ url: '/api/mcp/teams/acme%2Fgateway/members/policy%3Aacme%2Fgateway%2Flinear/install', body: { expectHash: 'd'.repeat(64) } }]);
   assert.equal(window.location.hash, '#connectors/sets/team-acme-gateway-1a2b', 'Install opens its card');
@@ -701,7 +687,7 @@ test('the MCP tab strip: a Team action reloads the Sets view under it; a row tha
     fetchHandler: (u, opts) => {
       if (u.includes('/api/policy/scopes')) return json({ ...SCOPES, mcpRequirements: rows });
       if (u.startsWith('/api/mcp/teams/') && opts.method === 'POST') { posts.push(u); return json({ ok: true, setId: PG.setId, serverId: PG.serverId }); }
-      if (u.startsWith('/api/mcp/sets')) return json({ error: 'not in this test' }, 404);   // P6's Sets view: only its reloads are counted
+      if (u.startsWith('/api/mcp/sets')) return json({ error: 'not in this test' }, 404);
       return null;
     },
   });
@@ -712,29 +698,25 @@ test('the MCP tab strip: a Team action reloads the Sets view under it; a row tha
   assert.ok(strip(), 'the strip paints above the Sets view');
   const before = setGets();
   const pg = strip().querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]');
-  pg.click(); pg.click();   // Off · Turn on: consented, no dialog; a double click posts once
+  pg.click(); pg.click();
   await settle(8);
   assert.deepEqual(posts, ['/api/mcp/teams/acme%2Fgateway/members/policy%3Aacme%2Fgateway%2Fpg/turn-on']);
   assert.ok(setGets() > before, 'the Sets view reloads: its card never contradicts the strip');
-  // The team changed the definition; the strip still shows the Turn on it painted. The click repaints (Update), never posts.
   rows = [{ ...PG, state: 'changed', hash: 'f'.repeat(64), before: { def: PG.def, values: {} } }];
   strip().querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]').click();
   await settle(8);
   assert.equal(posts.length, 1, 'no consent without the dialog');
   assert.equal(strip().querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]').dataset.action, 'update');
-  // A policy change elsewhere (discovery, another tab) reloads the pane and its strip.
   const n = setGets();
   recv({ type: 'team-policy-changed', action: 'updated' });
   await settle(8);
   assert.ok(setGets() > n, 'team-policy-changed reloads the MCP pane');
-  // Every repaint of the pane (a token set, a switch on a card) reads the scopes again, never a copy up to 15 s old.
   rows = [];
   await go('connectors/servers');
   await settle(8);
   assert.equal(strip(), null, 'nothing open: no strip');
 });
 
-// One Team member switched off (consented): its strip row is "Off · Turn on", with no consent dialog.
 const PG_OFF = { home: 'acme/gateway', sha: '3f2a1bc0', setId: 'team-acme-gateway-1a2b', setName: 'Team · acme/gateway', serverId: 'policy:acme/gateway/pg', name: 'pg', plugin: null, type: 'stdio',
   state: 'off', working: false, hash: 'e'.repeat(64), field: null, problem: null, base: 'pg', def: { type: 'stdio', command: 'pg-mcp', fields: [], description: '' }, values: {}, before: null, running: null };
 
@@ -777,7 +759,7 @@ test('the MCP tab strip shows while an item is open and stays painted across a p
       const host = () => doc.querySelector('[data-view="connectors"] [data-mcp-strip]');
       assert.equal(host().hidden, false);
       let release; hold = new Promise((res) => { release = res; });
-      recv({ type: 'team-policy-changed', action: 'updated' });   // reloads the pane: P6 hands the strip a fresh, hidden host
+      recv({ type: 'team-policy-changed', action: 'updated' });
       await settle(8);
       assert.equal(host().hidden, false, 'the last state stays painted while the scopes are read again: no flicker');
       assert.ok(host().querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]'));
@@ -811,7 +793,7 @@ test('the checklist on the Team policy page closes and reloads the page after a 
   await openChecklist();
   assert.equal(modal.classList.contains('hidden'), false);
   const n = policyGets();
-  modal.querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]').click();   // Off · Turn on: consented, no dialog
+  modal.querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]').click();
   await settle(8);
   assert.equal(posts.length, 1);
   assert.equal(modal.classList.contains('hidden'), true, 'done: the checklist closes');
@@ -822,7 +804,7 @@ test('the checklist on the Team policy page closes and reloads the page after a 
   await settle(8);
   assert.equal(posts.length, 1, 'never posted for a row that moved on');
   assert.equal(modal.querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]').dataset.action, 'update', 'the checklist repaints at the new state');
-  modal.querySelector('.tp-mcp-act[data-server="policy:acme/gateway/github"]').click();   // Set Token
+  modal.querySelector('.tp-mcp-act[data-server="policy:acme/gateway/github"]').click();
   await settle(8);
   assert.equal(window.location.hash, `#connectors/sets/${PG_OFF.setId}`, 'Set Token opens the Team set');
   assert.equal(modal.classList.contains('hidden'), true, 'the checklist closes over the Team set it opens');
@@ -860,10 +842,10 @@ test('a strip Turn on (no dialog) that lands later never closes a dialog opened 
   await settle(8);
   const host = () => doc.querySelector('[data-view="connectors"] [data-mcp-strip]');
   let release; hold = new Promise((res) => { release = res; });
-  host().querySelector('.tp-mcp-act').click();   // Off · Turn on: consented, no dialog; its POST is still out
+  host().querySelector('.tp-mcp-act').click();
   await settle(8);
   assert.equal(posts.length, 1);
-  host().querySelector('.pl-policy-setup').click();   // the user opens a dialog meanwhile
+  host().querySelector('.pl-policy-setup').click();
   await settle(8);
   const modal = doc.getElementById('plugin-modal');
   assert.equal(modal.classList.contains('hidden'), false);
@@ -890,12 +872,12 @@ test('a consent dialog whose POST lands after the user moved on never closes the
   const modal = doc.getElementById('plugin-modal');
   const button = (label) => [...modal.querySelectorAll('#plugin-modal-actions button')].find((b) => b.textContent === label);
   const turnOn = host().querySelector('.tp-mcp-act');
-  turnOn.click();   // Off · Turn on, never consented: the consent dialog first
+  turnOn.click();
   await settle(8);
   assert.equal(doc.getElementById('plugin-modal-title').textContent, 'Turn on MCP server');
   button('Cancel').click();
   assert.ok(turnOn.isConnected);
-  turnOn.click();   // the same button again: a cancelled dialog never leaves it dead
+  turnOn.click();
   await settle(8);
   assert.equal(modal.classList.contains('hidden'), false, 'the consent dialog opens again');
   let release; hold = new Promise((res) => { release = res; });
@@ -903,7 +885,7 @@ test('a consent dialog whose POST lands after the user moved on never closes the
   await settle(8);
   assert.equal(posts.length, 1);
   button('Cancel').click();
-  host().querySelector('.pl-policy-setup').click();   // the user opens the checklist while the POST is out
+  host().querySelector('.pl-policy-setup').click();
   await settle(8);
   assert.equal(doc.getElementById('plugin-modal-title').textContent, 'Set up for acme/gateway');
   release();
@@ -911,7 +893,6 @@ test('a consent dialog whose POST lands after the user moved on never closes the
   assert.equal(modal.classList.contains('hidden'), false, 'the Turn on that landed never closes the checklist the user opened');
 });
 
-// ---- required skills (skills registry spec §5, §6 boards 1 and 10): the checklist and the Sets-tab strip, wired ----
 const SKILL_NEW = { home: 'acme/gateway', sha: '3f2a1bc0', setId: 'team-acme-gateway-1a2b', setName: 'Team · acme/gateway', skillId: 'skill:plugin:acme/deploy-checklist',
   name: 'deploy-checklist', plugin: 'acme', state: 'never-consented', working: false, hash: 'd'.repeat(64), problem: null, code: '3f9a1c2', files: 2, bytes: 900,
   scripts: ['scripts/preflight.sh'], shellBlocks: 1, description: 'Pre-deploy checks' };
@@ -951,7 +932,6 @@ test('required skills: the checklist row opens the consent dialog; Turn on posts
   await settle(8);
   assert.deepEqual(posts, [['/api/sets/teams/acme%2Fgateway/skills/skill%3Aplugin%3Aacme%2Fdeploy-checklist/turn-on', { expectHash: 'd'.repeat(64) }]]);
   assert.equal(modal.classList.contains('hidden'), true, 'done: the dialog closes');
-  // An off row turns on at once and closes the checklist it came from; a row that moved on repaints that checklist.
   rows = [{ ...SKILL_NEW, state: 'off' }];
   doc.querySelector('#tp-sec-plugins .pl-policy-setup').click();
   await settle(6);

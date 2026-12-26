@@ -1,9 +1,3 @@
-// src/core/ask/mcp-tools.mjs
-// The chat's MCP server tools (docs/mcp-servers.md "Chat"): read the registry, find what other tools define, and a card that
-// adds, imports or changes one. They never write; a server reaches chats and runs only once the user turns it on in a set.
-// No imports: the registry and the check of a change come in through deps.mcpServers (mcp-deps.mjs).
-
-/** The MCP server tools: there with deps.mcpServers. */
 export function mcpToolFamily({ deps, SCHEMA, pinnedScope, redactDeep }) {
   const defs = [
     { name: 'list_mcp_servers',
@@ -35,7 +29,6 @@ export function mcpToolFamily({ deps, SCHEMA, pinnedScope, redactDeep }) {
       return redactDeep(await deps.mcpServers.discover({ pin: pinnedScope() }));
     },
     async propose_mcp_change(input) {
-      // The pinned project picks which project files an import reads (turn.mjs replays it with its own pin).
       return deps.mcpServers.validateChange(input, { pin: pinnedScope() });
     },
   };

@@ -1,5 +1,3 @@
-// Feature chat on its own (ui/public/requirements/helper-panel.mjs), over a stand-in page: what a send, a proposal and a draft do, what is
-// kept across paints, and that a reply for a feature that is no longer shown changes nothing.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';
@@ -18,7 +16,6 @@ const ROUND = { turnId: 11, questions: [{ id: 'when', question: 'Until when?', o
 
 const held = () => { let give; const p = new Promise((r) => { give = r; }); return { route: () => p, give }; };
 
-/** Feature chat over a stand-in page that paints the panel alone. `state.server` is the chat a repaint reads. */
 function rig(f = feature()) {
   page.body('<div id="host"></div>');
   const host = page.$('#host');
@@ -90,7 +87,7 @@ test('a reply for a feature that is no longer shown is dropped, and holds up not
   const first = held(); const second = held();
   page.answers[`POST ${HELPER}/messages`] = (c) => (c.body.text === 'For the first one' ? first.route() : second.route());
   page.click(ui('helper-send'));
-  part.reset();   // another feature, and back to this one
+  part.reset();
   part.takeChat(chat());
   part.keepText('');
   state.f = feature();
@@ -133,7 +130,7 @@ test('a late answer or refusal is dropped, for a send and for a proposal', async
     const second = held();
     page.answers[`POST ${HELPER}${path}`] = second.route;
     page.click(ui(press));
-    part.reset();   // away and back: the same feature, another visit
+    part.reset();
     visit(held().route);
     second.give(late);
     await page.settle();

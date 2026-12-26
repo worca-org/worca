@@ -61,7 +61,7 @@ new file mode 100644
 +hi
 `;
       const s = splitPatchSections(txt);
-      assert.equal(s[0].path, 'gone.txt');   // +++ is /dev/null -> old side
+      assert.equal(s[0].path, 'gone.txt');
       assert.equal(s[1].path, 'fresh.txt');
     } },
     { name: 'rename keeps both paths', run: () => {
@@ -106,10 +106,6 @@ new mode 100755
 test('workspace "# <projectKey>" markers scope sections; an empty member patch is tolerated', async () => {
   await checkRows([
     { name: 'workspace "# <projectKey>" markers scope the project + separate sections', run: () => {
-      // TWO blank lines before the second marker, not one. `git diff` output ends in
-      // '\n' and orchestrator.mjs:3443 joins members with '\n\n', so the REAL seam is
-      // `+y\n` + `\n\n` + `# proj-beta…` — three consecutive newlines. Modelling only
-      // one blank line leaves the trailing-'' pop untested at the shape it exists for.
       const txt = `# proj-alpha-12345678
 diff --git a/a.js b/a.js
 --- a/a.js
@@ -136,7 +132,6 @@ diff --git a/a.js b/a.js
       assert.ok(idx.get(sectionKey('proj-beta-87654321', 'a.js')));
       assert.notEqual(idx.get(sectionKey('proj-alpha-12345678', 'a.js')),
                       idx.get(sectionKey('proj-beta-87654321', 'a.js')));
-      // the blank line from the '\n\n' member join must not become a phantom ctx row
       const f = parseFileSection(s[0].raw);
       assert.equal(f.hunks[0].lines.length, 2);
     } },
@@ -160,10 +155,6 @@ test('section cap: truncates at a line boundary, snaps to the header for one ove
       assert.ok(f.hunks[0].lines.every((l) => l.text === 'x'), 'no half-line at the cut');
     } },
     { name: 'one line longer than the cap -> truncated hunk with ZERO lines (no crash)', run: () => {
-      // The only newline at or before the cap is the one ending the @@ header, so the
-      // snap yields a hunk with an empty `lines` array. Pinned so no painter or test
-      // ever assumes `truncated === true` implies at least one line (Task 6 iterates
-      // hunk.lines, so it renders the header + the truncation note and nothing else).
       const big = 'diff --git a/one.txt b/one.txt\n--- a/one.txt\n+++ b/one.txt\n@@ -1 +1 @@\n'
         + '+' + 'x'.repeat(MAX_FILE_SECTION_CODE_UNITS + 10) + '\n';
       const f = parseFileSection(splitPatchSections(big)[0].raw);
@@ -175,13 +166,9 @@ test('section cap: truncates at a line boundary, snaps to the header for one ove
       const source = '😀'.repeat(Math.ceil(MAX_FILE_SECTION_CODE_UNITS / 2) + 10);
       const parsed = parseFileSection(`@@ -0,0 +1 @@\n+${source}`);
       assert.equal(parsed.truncated, true);
-      // The only newline sits right after the header, so the cut snaps there and
-      // the hunk keeps no rows — the mid-line path is pinned by the "a mid-line cut" row below.
       assert.deepEqual(parsed.hunks[0].lines, []);
     } },
     { name: 'a mid-line cut (no newline within the cap) never leaves a lone high surrogate', run: () => {
-      // No newline anywhere, so lastIndexOf('\\n') is -1 and the cut lands on a code
-      // unit boundary: 3 + 499,997 units ends INSIDE a surrogate pair.
       const parsed = parseFileSection('@@@' + '😀'.repeat(MAX_FILE_SECTION_CODE_UNITS));
       assert.equal(parsed.truncated, true);
       assert.equal(parsed.hunks.length, 1);
@@ -210,8 +197,6 @@ test('hunkRange: unified headers accepted (incl. U+2028/U+2029/CR function conte
       assert.equal(hunkRange('@@ -9007199254740992 +1 @@'), null);
     } },
     { name: 'hunkRange keeps the range when git\'s function context carries U+2028/U+2029 or a CR', run: () => {
-      // git copies the funcname line verbatim (default xfuncname = any letter-initial
-      // line), so these reach the header unescaped; `.` would reject all three.
       const want = { oldStart: 5, oldCount: 7, newStart: 5, newCount: 7 };
       assert.deepEqual(hunkRange('@@ -5,7 +5,7 @@ function f(sep = "\u2028") {'), want);
       assert.deepEqual(hunkRange('@@ -5,7 +5,7 @@ const x = "\u2029"'), want);
@@ -267,9 +252,6 @@ test('line numbering: both sides local, reset per hunk, CR kept; malformed range
 });
 
 test('every row under the section cap is parsed — the DOM window is the renderer\'s job', () => {
-  // A 6,000-line lockfile hunk is ~60 KB, far below MAX_FILE_SECTION_CODE_UNITS;
-  // the parser must hand back all of it with exact numbering and no truncation
-  // flag. diff-pane.mjs windows what it CONNECTS, never what it parses.
   const lines = ['@@ -0,0 +1,6000 @@'];
   for (let i = 1; i <= 6000; i += 1) lines.push(`+${i}`);
   const parsed = parseFileSection(lines.join('\n'));

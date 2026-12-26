@@ -1,6 +1,3 @@
-// propose_network_proxy_change / propose_corporate_proxy_on: validate and build the confirm card. Never writes;
-// proxy-deps.mjs applyProxyChange does, behind the card's Apply. A proxy password never passes through here (no
-// field takes one; an upstream with user:pass is refused by settings.mjs).
 import { clip, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 import { isObj } from '../../shared/is.mjs';
 
@@ -30,11 +27,6 @@ const flat = (np = {}) => ({ enabled: np.enabled, upstream: np.upstream, auth: n
   'timeouts.connectMs': np.timeouts?.connectMs, 'timeouts.authMs': np.timeouts?.authMs, 'timeouts.idleMs': np.timeouts?.idleMs });
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/**
- * @param {{ current: () => object, preview: (patch: object) => object }} r
- *   preview: settings.mjs previewNetworkProxy (assert + merge, the PUT /api/proxy/settings code); it throws the field error.
- *   Works with the proxy off too: the values are saved, and used once it is turned on.
- */
 export function createProxyChangeValidator({ current, preview }) {
   return async function validateProxyChange(input = {}) {
     const inp = isObj(input) ? input : {};
@@ -58,7 +50,6 @@ export function createProxyChangeValidator({ current, preview }) {
   };
 }
 
-/** propose_corporate_proxy_on: the card that sets networkProxy.enabled: true. @param {{ enabledNow: () => boolean }} r */
 export function createProxyFlagValidator({ enabledNow }) {
   return async function validateProxyFlagOn(input = {}) {
     if (enabledNow()) return { ok: false, errors: ['the corporate proxy (networkProxy.enabled) is already on; call get_network_proxy'] };
@@ -69,8 +60,6 @@ export function createProxyFlagValidator({ enabledNow }) {
   };
 }
 
-/** `[worca event] …` — the synthetic turn's prompt after the user acted on a proxy card. */
 export const proxyEventPrompt = (answer) => cardEventPrompt('proxy', answer, { summary: 160, error: 200, detail: 300 });
 
-/** The user-row notice above the event turn. */
 export const proxyNoticeText = (answer) => cardNoticeText(answer, { summary: 120 });

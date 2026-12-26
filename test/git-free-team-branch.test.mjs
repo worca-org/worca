@@ -1,4 +1,3 @@
-// test/git-free-team-branch.test.mjs — worca-metrics / worca-policy branch reads and writes over the GitHub API (P6 Task 8).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -139,7 +138,7 @@ test('syncSnapshot: past 20 changed files one archive replaces the per-file read
     if (!POSIX) return;
     const locked = join(dir, '.worca-metrics', 'runs', '2026', '09');
     gh.commit('acme/many', { branch: 'worca-metrics', files: { [`${R}/11/b.jsonl`]: 'B\n' } });
-    gh.failOnce(500, null, { match: '/compare/' });   // the full path; its folder cannot be emptied (stands in for Windows EBUSY)
+    gh.failOnce(500, null, { match: '/compare/' });
     chmodSync(locked, 0o555);
     let r;
     try { r = await syncSnapshot('acme/many', 'worca-metrics', dir, { keep }); } finally { chmodSync(locked, 0o755); }
@@ -204,14 +203,12 @@ test('syncSnapshot: a local error applying an update (a kept folder that became 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-/** All files under `d` (relative, sorted) with their text. */
 const tree = (d) => readdirSync(d, { recursive: true }).map(String).filter((p) => statSync(join(d, p)).isFile()).sort().map((p) => [p, readFileSync(join(d, p), 'utf8')]);
 
 test('syncSnapshot: a record that is a symlink is never written, though GitHub\'s contents API answers the file it names', { skip: !POSIX }, async () => {
   gh.repo('acme/ghlink', { files: { a: '1' } });
   gh.commit('acme/ghlink', { branch: 'worca-metrics', orphan: true, files: { [`${R}/09/a.jsonl`]: 'A\n', [`${R}/09/b.jsonl`]: 'B\n' } });
   const root = tmpDir('worca-gf-ln-');
-  // GitHub follows a link whose target is in the repository: the target's answer, under the target's own path.
   ghTesting.setFetch(async (url, init) => {
     const u = new URL(url);
     const m = /^\/repos\/acme\/ghlink\/contents\/(.+)$/.exec(u.pathname);
@@ -240,7 +237,6 @@ test('syncSnapshot: a branch force-pushed from an older base (GitHub\'s three-do
   const base = gh.commit('acme/div', { branch: 'worca-metrics', orphan: true, files: { [`${R}/09/a.jsonl`]: 'A\n' } });
   gh.commit('acme/div', { branch: 'worca-metrics', files: { [`${R}/09/bad.jsonl`]: 'BAD\n' } });
   const root = tmpDir('worca-gf-div-');
-  // GitHub compares merge-base(A, B)...B (the fake diffs A..B): the files of the rewrite only, with the real status.
   ghTesting.setFetch(async (url, init) => {
     const m = /\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(new URL(url).pathname);
     if (!m) return gh.fetch(url, init);
@@ -281,7 +277,6 @@ test('syncSnapshot: a compare of 300 files is downloaded whole, though only one 
   gh.repo('acme/cap300', { files: { a: '1' } });
   gh.commit('acme/cap300', { branch: 'worca-metrics', orphan: true, files: { [`${R}/09/a.jsonl`]: 'A\n' } });
   const root = tmpDir('worca-gf-cap-');
-  // One commit of 300 files, 299 of them outside .worca-metrics/ (listed in the answer, as GitHub lists them).
   ghTesting.setFetch(async (url, init) => {
     if (!/\/compare\//.test(new URL(url).pathname)) return gh.fetch(url, init);
     const j = await (await gh.fetch(url, init)).json();
@@ -347,12 +342,10 @@ test('syncSnapshot: GitHub failing half-way through an update leaves the copy at
     const keep = (p) => p.startsWith('.worca-metrics/');
     const s1 = await syncSnapshot('acme/half', 'worca-metrics', dir, { keep });
     const before = tree(dir);
-    // a changed, d removed, z changed — GitHub fails the read of z, after a's
     gh.commit('acme/half', { branch: 'worca-metrics', files: { [`${R}/09/a.jsonl`]: 'A1\n', [`${R}/09/d.jsonl`]: null, [`${R}/09/z.jsonl`]: 'Z1\n' } });
     gh.failOnce(500, null, { match: `/contents/${R}/09/z.jsonl` });
     assert.equal((await syncSnapshot('acme/half', 'worca-metrics', dir, { keep })).ok, false);
     assert.deepEqual([tree(dir), readFileSync(`${dir}@sha`, 'utf8').trim()], [before, s1.sha]);
-    // a and d back to their first content: since the copy's commit only z changed
     gh.commit('acme/half', { branch: 'worca-metrics', files: { [`${R}/09/a.jsonl`]: 'A0\n', [`${R}/09/d.jsonl`]: 'D0\n' } });
     assert.equal((await syncSnapshot('acme/half', 'worca-metrics', dir, { keep })).ok, true);
     const full = join(root, 'full');
@@ -369,11 +362,9 @@ test('syncSnapshot: an update applied half-way (a local error, then GitHub faili
     const dir = join(root, 'acme~halfapply');
     const keep = (p) => p.startsWith('.worca-metrics/');
     await syncSnapshot('acme/halfapply', 'worca-metrics', dir, { keep });
-    // a is written, then the file x cannot replace the folder x (EISDIR): one full download, which GitHub fails
     gh.commit('acme/halfapply', { branch: 'worca-metrics', files: { [`${R}/09/a.jsonl`]: 'A1\n', '.worca-metrics/x/k.json': null, '.worca-metrics/x': 'now a file' } });
     gh.failOnce(500, null, { match: '/tarball/' });
     assert.deepEqual([(await syncSnapshot('acme/halfapply', 'worca-metrics', dir, { keep })).ok, existsSync(`${dir}@sha`)], [false, false]);
-    // everything but a new file back as it was: the next sync must not trust the half-applied copy
     gh.commit('acme/halfapply', { branch: 'worca-metrics', files: { [`${R}/09/a.jsonl`]: 'A0\n', '.worca-metrics/x': null, '.worca-metrics/x/k.json': '{}', [`${R}/10/b.jsonl`]: 'B\n' } });
     assert.equal((await syncSnapshot('acme/halfapply', 'worca-metrics', dir, { keep })).ok, true);
     const full = join(root, 'full');
@@ -388,7 +379,6 @@ test('syncSnapshot: a full download has no entry cap (a branch keeps one file pe
   for (let i = 0; i < 6; i++) runs[`${R}/09/r${i}.jsonl`] = `${i}\n`;
   gh.commit('acme/runs', { branch: 'worca-metrics', orphan: true, files: runs });
   const root = tmpDir('worca-gf-cap-');
-  // The shared caps lowered (3 entries, 64 bytes) stand in for ARCHIVE_LIMITS' 200 000 entries and 1 GiB.
   branchTesting.setArchiveLimits({ ...ARCHIVE_LIMITS, entries: 3, extractBytes: 64 });
   try {
     const keep = (p) => p.startsWith('.worca-metrics/');

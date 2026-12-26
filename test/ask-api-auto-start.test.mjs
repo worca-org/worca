@@ -1,11 +1,3 @@
-// test/ask-api-auto-start.test.mjs — chat flow C5 end to end over WORCA_MOCK (docs/chat.md "Work starts when you ask for
-// it"): one person's message gives one started card, one link with origin `card` and one run, started by the person
-// (a local install and a shared sign-in); enforced tags and a preset of the person's own pass as for a click; a click
-// racing Worca's start makes one run; a widget button the person's turn wrote starts on a press, one a woken turn wrote
-// posts its card; outside text (a page read, an extension message, a quoted file), the chat's confirm, the setting
-// `ask` and a chat bound to a chat app post the card (with its reason where it has one); the cards line reads
-// `starting`, and the boot turns a card left starting into one that waits. The full in-process server (a real mock
-// pipeline runs).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -52,14 +44,14 @@ before(async () => {
   homeDir = tmpDir('worca-cc-autostart-');
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';   // the tag settings are read from this file's sandbox HOME
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   mod = await import('../ui/server.mjs');
   store = await import('../src/core/ask/store.mjs');
   widgets = await import('../src/core/chat-widgets/store.mjs');
   conversations = await import('../src/core/chat/conversations.mjs');
   checker = await import('../src/shared/chat-widgets/check.mjs');
   settings = await import('../src/core/settings.mjs');
-  await settings.setChatPrefs({ replyToRuns: false });   // no reply turn to a card's run: the runs are stopped by hand
+  await settings.setChatPrefs({ replyToRuns: false });
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -67,12 +59,12 @@ before(async () => {
   gitInit(projectDir);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });
-  await setCurrentSourceBranch(projectDir);   // the cards name no branch
+  await setCurrentSourceBranch(projectDir);
   projectKey = (await listProjects()).find((p) => p.path === projectDir).key;
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   await stopAndSettle(mod._testing.ctx.runs).catch(() => {});
   if (srv) {
     await Promise.race([
@@ -101,7 +93,6 @@ async function until(pred, ms = 20000) {
     await new Promise((r) => setTimeout(r, 20));
   }
 }
-/** The stored card once the reply ended and no start is under way. */
 async function settledCard(threadId, headers = {}) {
   return until(async () => {
     if (mod._testing.ctx.askInFlight(threadId)) return null;
@@ -137,14 +128,12 @@ test('one message of the person: one started card, one link with origin card, on
 
 test('chat flow C16: a message that asks to plan first starts one growing sequence', async () => {
   const before = runIdsNow();
-  // The words also hold "run": the plain propose arm stays off for a plan-first message (one card, never two).
   const { thread, card } = await ask('plan first, then run it: team accounts with roles, invites and billing');
   assert.equal(cardsOf(await snapshot(thread.id)).length, 1, 'one card in the chat');
   assert.equal(card.card.type, 'run-sequence', JSON.stringify(card));
   assert.deepEqual([card.state, Boolean(card.starting), Boolean(card.held)], ['started', false, false], JSON.stringify(card));
   assert.match(card.sequenceId, /^seq_[0-9a-f]{12}$/);
   assert.equal(card.card.members.length, 1, 'one planning member, never an empty list');
-  // The two workflows are the catalog's marks (the first that writes plans, the first that takes a plan), never named.
   const { buildCatalog, planningPair } = await import('../src/core/ask/catalog.mjs');
   const pair = planningPair(await buildCatalog());
   assert.ok(pair, 'this install can plan first');
@@ -154,12 +143,10 @@ test('chat flow C16: a message that asks to plan first starts one growing sequen
   assert.deepEqual([view.grow.state, view.grow.workflowId], ['pending', pair.build.id], 'the build waits for the plans');
   const { getDb } = await import('../src/core/db.mjs');
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences WHERE ask_thread_id = ?').get(thread.id).n, 1, 'one sequence for the chat');
-  // The planning run starts on the door's tick, which can land after the card flipped: wait for it, then clean up.
   const planningRuns = await until(() => { const added = addedRuns(before); return added.length ? added : null; });
   assert.equal(planningRuns.length, 1, 'one planning run');
   await (await post(`/api/run-sequences/${card.sequenceId}/cancel`, {})).arrayBuffer();
   for (const runId of planningRuns) await stopRun(runId);
-  // #1898: member 1 stores the name and source a run this turn started records (startOrigin on the same request).
   const { internal } = JSON.parse(getDb().prepare('SELECT request FROM run_sequence_members WHERE sequence_id = ? AND position = 1').get(card.sequenceId).request);
   assert.deepEqual([internal.startedBy, internal.startedBySource], ['local', 'local']);
 });
@@ -230,8 +217,6 @@ test('Start pressed while Worca starts the card: one run, the other start is ref
   for (const clickFirst of [false, true]) {
     const thread = store.createThread({ title: 'race' });
     const id = store.newAskId('card');
-    // Both starts name the branch: the door's isValidSourceRef git spawn is its slow step, and each start passes the
-    // door's first `proposed` check before the other returns from it (the double-Start row of ask-api-cards does the same).
     const card = { target: 'project', projectKey, projectName: 'demo', projectDir, workflowId: 'wf_default', title: 'Race', brief: 'Race the click', sourceBranch: 'main' };
     store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed', starting: true, card }] });
     const before = runIdsNow();
@@ -249,10 +234,7 @@ test('Start pressed while Worca starts the card: one run, the other start is ref
   }
 });
 
-// ── the project card (propose_scope_switch) ─────────────────────────────────────────────────────────────────────
 const SCOPE_CARD = 'card_0000ab01';
-/** A No-project chat whose reply posted the project card for `demo`: the reply to the person's typed message, or
- *  (`woken`) the reply to an event row that came after it. */
 function projectCardChat({ woken = false } = {}) {
   const id = store.createThread({ title: 'chat' }).id;
   store.updateThread(id, { context: { pinned: false } });
@@ -265,7 +247,6 @@ function projectCardChat({ woken = false } = {}) {
     card: { type: 'scope-switch', reason: 'You named demo.', summary: 'demo', candidates: [{ projectKey, name: 'demo', path: projectDir, vcs: 'git' }] } }] });
   return id;
 }
-/** Pick the project on the card, then the run card of the reply that continues the message, once nothing is under way. */
 async function pickProject(threadId) {
   const r = await post(`/api/ask/threads/${threadId}/cards/${SCOPE_CARD}`, { choice: projectKey });
   assert.equal(r.status, 200, await r.clone().text());
@@ -295,7 +276,6 @@ test('a project card a woken turn posted: picking the project posts the run card
   assert.deepEqual(addedRuns(before), [], 'the card waits for the person');
 });
 
-// ── widget buttons (C11) ────────────────────────────────────────────────────────────────────────────────────────
 const button = (input = { title: 'Build it', brief: 'Build the plans' }) => ({ id: 'build', label: 'Build it', propose: { tool: 'propose_run', input } });
 const P = (b = button()) => ({ id: 'plans', title: 'Plans', rows: [{ label: 'Draft', state: 'done' }], buttons: [b] });
 const Q = () => ({ id: 'notes', title: 'Notes', rows: [{ label: 'One' }, { label: 'Two' }] });
@@ -332,7 +312,7 @@ test('a press of a button the person\'s own turn wrote starts it, as the person'
 test('chat flow C4: a press Worca starts holds its button as starting, never as waiting for an answer; after a restart the button waits with its card', async () => {
   const id = chatWith([P()], 'person');
   const start = mod._testing.ctx.autoStarter.start;
-  mod._testing.ctx.autoStarter.start = async () => ({ started: false, code: 'held-for-test' });   // the start is still under way
+  mod._testing.ctx.autoStarter.start = async () => ({ started: false, code: 'held-for-test' });
   let cardId;
   try {
     const r = await post(`/api/ask/threads/${id}/widgets/plans/buttons/build/press`, {});
@@ -360,7 +340,6 @@ test('a button a woken turn wrote posts its card, also after a person\'s list ke
   const second = await press(kept);
   assert.equal(second.card.state, 'proposed');
   assert.ok(!second.card.held);
-  // A person's turn that sends the woken turn's widget again WHOLE and unchanged (copied from get_widgets), plus a new one.
   const resent = chatWith([P()], 'event');
   widgets.writeWidgetList(resent, canon(P(), Q()), { origin: 'person', whole: ['plans', 'notes'], tierOf: () => 3 });
   assert.deepEqual(widgets.readWidgetDoc(resent).writers, { plans: 'event', notes: 'person' });
@@ -368,7 +347,6 @@ test('a button a woken turn wrote posts its card, also after a person\'s list ke
   const third = await press(resent);
   assert.deepEqual([third.card.state, Boolean(third.card.starting)], ['proposed', false]);
   assert.deepEqual(addedRuns(before), [], 'the woken turn\'s proposal posts its card');
-  // The same proposal spelled another way (its input keys in another order) after a drop: still the woken turn's.
   const respelled = chatWith([P()], 'event');
   widgets.writeWidgetList(respelled, canon(Q()), { origin: 'person', whole: ['notes'], tierOf: () => 3 });
   widgets.writeWidgetList(respelled, canon(P(button({ brief: 'Build the plans', title: 'Build it' })), Q()), { origin: 'person', whole: ['plans'], tierOf: () => 3 });
@@ -390,12 +368,10 @@ test('a press behind a shared sign-in starts the run as the person who pressed, 
     const body = await r.json();
     assert.equal(r.status, 200, JSON.stringify(body));
     const card = await until(() => { const f = store.findCard(id, body.cardId); return f && !f.block.starting ? f.block : null; });
-    // As the press's person: their own preset is found, and the run is theirs (never "local").
     assert.equal(card.state, 'started', JSON.stringify(card.held || null));
     assert.deepEqual(addedRuns(before), [card.runId]);
     assert.equal(mod._testing.ctx.runs.get(card.runId).startedBy, ALICE);
     await stopRun(card.runId);
-    // The proposal is checked as the press's person too: a preset someone else saved is not theirs to name.
     const theirs = createPreset({ name: 'Not hers', scope: { kind: 'project', ref: projectKey }, setup: { workflowId: 'wf_default', guardrailsId: 'normal' } }, { owner: 'bob@example.com' });
     const other = chatWith([P(button({ title: 'Build it', brief: 'Build the plans', presetId: theirs.id }))], 'person', ALICE);
     const again = runIdsNow();
@@ -409,8 +385,6 @@ test('a press behind a shared sign-in starts the run as the person who pressed, 
   }
 });
 
-/** Press while `during()` runs inside the route's window: the second askInFlight read comes right after the proposal's
- *  check (its await), before the widget is read again. */
 async function pressDuring(threadId, during) {
   const jobs = mod._testing.askJobs;
   let reads = 0;
@@ -425,7 +399,6 @@ async function pressDuring(threadId, during) {
 test('a button a woken turn wrote again while its proposal was checked posts the card: the writer is read after the check', async () => {
   const id = chatWith([P()], 'person');
   const before = runIdsNow();
-  // The same proposal under a changed row: a woken turn's whole write (the button did not change, so no 409 changed).
   const out = await pressDuring(id, () => widgets.writeWidgetList(id, canon({ ...P(), rows: [{ label: 'Draft', state: 'done' }, { label: 'Review' }] }),
     { origin: 'event', whole: ['plans'], tierOf: () => 3 }));
   assert.equal(widgets.readWidgetDoc(id).writers.plans, 'event', 'precondition: the woken turn wrote it last');
@@ -441,7 +414,6 @@ test('a press whose chat-app binding cannot be read posts the card: a failed rea
   const seen = [];
   let renamed = false;
   const restore = () => { if (renamed) { getDb().exec('ALTER TABLE chat_conversations_off RENAME TO chat_conversations'); renamed = false; } };
-  // The channel is read as the verdict's argument: the table is gone from the window until the verdict is called.
   mod._testing.ctx.autoStarter.verdict = function (a) { restore(); seen.push(a.channel); return verdict.call(this, a); };
   const before = runIdsNow();
   let out;
@@ -464,7 +436,7 @@ test('a press after the chat read outside text, a press with the chat\'s confirm
   const confirm = chatWith([P(button({ title: 'Drop', brief: 'Drop the old tables', confirm: 'This deletes the v1 tables.' }))], 'person');
   const b = await press(confirm);
   assert.deepEqual([b.card.state, b.card.held], ['proposed', { code: 'confirm', why: 'This deletes the v1 tables.' }]);
-  const bound = chatWith([P()], 'person');   // a chat bound to a chat app's thread keeps its Start button (D3.2)
+  const bound = chatWith([P()], 'person');
   conversations.createConversation({ plugin: 'discord-chat', channelId: 'main', platform: 'discord', parentChatId: 'C1',
     chatId: `T-${bound}`, ownerUserId: 'U1', worcaIdentity: 'local', askThreadId: bound });
   const before = runIdsNow();
@@ -474,14 +446,13 @@ test('a press after the chat read outside text, a press with the chat\'s confirm
 });
 
 test('a new press never replaces a card of that button Worca is still starting (its hold went with a rewrite of its proposal)', async () => {
-  const id = chatWith([P()], 'event');   // the new press posts its card: only the supersede step is under test
+  const id = chatWith([P()], 'event');
   const old = store.newAskId('card');
   const older = { tool: 'propose_run', input: { title: 'Build it', brief: 'An older proposal' } };
   store.appendMessage(id, { role: 'assistant', text: '', status: 'done', blocks: [
     { kind: 'card', id: old, state: 'proposed', starting: true, card: { brief: 'x', workflowId: 'wf_default', projectDir }, from: { widget: 'plans', button: 'build' },
       fromProposal: widgets.proposalHash(older) }] });
   assert.equal(widgets.readWidgetDoc(id).holds['plans/build'], undefined, 'precondition: no hold, as after a rewrite of the button');
-  // Chat flow D20: while the button still offers the card's own proposal, a press opens the card Worca is starting.
   const same = chatWith([P(button(older.input))], 'event');
   const starting = store.newAskId('card');
   store.appendMessage(same, { role: 'assistant', text: '', status: 'done', blocks: [
@@ -526,14 +497,11 @@ test('a reply that read a web page, an extension message and a quoted file each 
   assert.deepEqual(addedRuns(before), [], 'nothing started');
 });
 
-// ── a run from outside (C2) ─────────────────────────────────────────────────────────────────────────────────────
-/** A real pipelines row on the project whose task came from a tracker; → its id. */
 async function trackerRun() {
   const p = await createPipeline(projectDir, { prompt: 'Fix PROJ-7: the issue text', title: 'Fix PROJ-7' });
   getDb().prepare('UPDATE pipelines SET source_type = ? WHERE id = ?').run('plugin', p.id);
   return p.id;
 }
-/** A chat whose stored reply read run `pid` with get_run (no mark). */
 function chatThatRead(pid) {
   const t = store.createThread({ title: 'read a run' });
   store.updateThread(t.id, { context: { pinned: true, projectKey } });
@@ -593,7 +561,6 @@ test('chat flow C2: a tracker run that wakes the chat marks it, and the person\'
   }
 });
 
-// ── the chat's cards line and the boot (C4) ─────────────────────────────────────────────────────────────────────
 const seedStarting = () => {
   const id = store.createThread({ title: 'cards' }).id;
   store.appendMessage(id, { role: 'assistant', text: '', status: 'done', blocks: [

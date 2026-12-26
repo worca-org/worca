@@ -1,27 +1,3 @@
-// ui/public/c4/c4-view.mjs — the Worca C4 viewer.
-//
-// One module, three layers, no framework:
-//   parseC4(text)        a LikeC4 SUBSET parser (specification, model, deployment, views)
-//   buildViews(model)    resolves every view into nodes + edges
-//   <worca-c4>           a web component that draws a view as SVG, in Worca's own tokens,
-//                        with pan, zoom, selection, an optional info rail and JPEG/PNG export
-//
-// Deployment views follow ONE convention, nothing else: every top-level deployment node is a
-// horizontal BAND in declaration order; any node with children is a FRAME, recursively; leaves
-// are TILES. A node's `metadata { order '…' }` picks how its children are placed: `declared`
-// (default), `alphabetical`, or `dependencies` (a top-to-bottom dependency layout, wide ranks
-// wrapped). `metadata { criteria '…' }` is prose for the agent that places elements; the viewer
-// shows it in the info rail and never interprets it.
-//
-// Layout for element views needs dagre (window.dagre, or pass `dagre` to the component). Without
-// it, element views fall back to rows. The deployment sheet needs dagre only for `dependencies`.
-//
-// Embedding:  <worca-c4 src="docs/architecture.c4" view="deployment" info toolbar></worca-c4>
-//             el.load(text | json); el.view = 'id'; el.export({ format: 'jpeg', scale: 2 }) → Blob
-// Events:     c4-ready (views), c4-select ({ id, node }), c4-error (message)
-
-// ───────────────────────────────────────── tokenizer ─────────────────────────────────────────
-
 function tokenize(src) {
   const toks = []; let i = 0; let line = 1;
   const n = src.length;
@@ -46,7 +22,7 @@ function tokenize(src) {
     if (/[A-Za-z_*]/.test(c)) { let j = i; while (j < n && /[\w.*-]/.test(src[j])) j += 1; push('id', src.slice(i, j)); i = j; continue; }
     if (/[0-9]/.test(c)) { let j = i; while (j < n && /[\w.%]/.test(src[j])) j += 1; push('num', src.slice(i, j)); i = j; continue; }
     if (c === '(' || c === ')' || c === '[' || c === ']') { push(c, c); i += 1; continue; }
-    i += 1; // anything else is ignored
+    i += 1;
   }
   push('eof', null);
   return toks;
@@ -57,10 +33,6 @@ function dedent(s) {
   return lines.map((l) => l.slice(Number.isFinite(ind) ? ind : 0)).join('\n');
 }
 
-// ───────────────────────────────────────── parser ─────────────────────────────────────────
-
-// split literal: test/shared-graph-purity scans ui/public for module specifiers, and a quoted
-// keyword right after the word reads to it as one.
 const KW_IMPORT = 'im' + 'port';
 
 const LIKEC4_COLORS = { primary: 'blue', secondary: 'slate', muted: 'slate', sky: 'blue', gray: 'slate', grey: 'slate', blue: 'blue', indigo: 'indigo', red: 'red', green: 'green', amber: 'amber', slate: 'slate' };
@@ -76,7 +48,6 @@ export function parseC4(text) {
   const m = { spec: { elements: {}, nodes: {}, relationships: {}, tags: [], colors: {} }, elements: {}, relations: [], deployment: {}, deploymentOrder: [], deploymentRelations: [], views: [], viewOrder: [] };
 
   const readProps = (into, allowNested) => {
-    // Reads a `{ … }` body: properties, metadata, style, tags, nested elements, relations.
     expect('{');
     while (!is('}') && !is('eof')) {
       if (is('hash')) { into.tags.push(next().v); continue; }
@@ -89,7 +60,6 @@ export function parseC4(text) {
       if (is('id', 'metadata')) { next(); expect('{'); while (!is('}') && !is('eof')) { const k = next().v; const v = accept('str'); into.metadata[k] = v ? v.v : ''; } expect('}'); continue; }
       if (is('id', 'style')) { next(); expect('{'); while (!is('}') && !is('eof')) { const k = next().v; const v = next(); into.style[k] = v.v; } expect('}'); continue; }
       if (allowNested && allowNested(into)) continue;
-      // unknown keyword: swallow a value or a block
       const t = next();
       if (is('{')) skipBlock(); else if (is('str') || is('num') || is('id')) { if (t.t === 'id' && !['this', 'it'].includes(t.v)) next(); }
     }
@@ -98,7 +68,6 @@ export function parseC4(text) {
   const blank = (extra) => ({ title: '', description: '', technology: '', tags: [], links: [], metadata: {}, style: {}, ...extra });
 
   const parseRelationTail = (from, scope, list, implicitSource) => {
-    // after `from` has been read: `->` or `-[kind]->`, then target, optional label and body
     let kind = null;
     if (is('-[')) kind = next().v; else expect('->');
     const to = expect('id').v;
@@ -109,7 +78,6 @@ export function parseC4(text) {
   };
 
   const parseElementBody = (el, fqn, list) => readProps(el, (into) => {
-    // nested element: `id = kind 'title' {…}` | `kind id 'title'` | relation `-> x` / `a -> b`
     if (is('->') || is('-[')) { parseRelationTail(fqn, fqn, list, true); return true; }
     if (is('id') && peek(1).t === '=') { parseElementDecl(fqn, list); return true; }
     if (is('id') && (peek(1).t === '->' || peek(1).t === '-[')) { const from = next().v; parseRelationTail(from, fqn, list, false); return true; }
@@ -131,7 +99,6 @@ export function parseC4(text) {
   }
 
   function parseDeploymentDecl(parentFqn) {
-    // `id = kind 'title' {…}` | `id = instanceOf ref {…}` | `instanceOf ref`
     let name = null;
     if (is('id', 'instanceOf')) { next(); const ref = expect('id').v; name = ref.split('.').pop(); return finishInstance(name, ref, parentFqn); }
     name = next().v; expect('=');
@@ -159,14 +126,13 @@ export function parseC4(text) {
   }
 
   const parsePredicates = () => {
-    // comma separated: ref | ref.* | ref.** | * | ref -> ref | * -> * | ref ->  …  (relation predicates kept as {rel:true})
     const out = [];
     const one = () => {
       const a = next().v;
       if (is('->')) { next(); const b = next().v; out.push({ rel: true, from: a, to: b }); }
       else if (is('<->')) { next(); const b = next().v; out.push({ rel: true, from: a, to: b, both: true }); }
       else out.push({ ref: a });
-      if (is('{')) skipBlock(); // `include x { style … }` and `where` blocks are ignored
+      if (is('{')) skipBlock();
     };
     one(); while (accept(',')) one();
     return out;
@@ -242,7 +208,6 @@ export function parseC4(text) {
     next();
   }
 
-  // resolve relation refs (innermost scope outwards), drop the unresolvable with a note
   const resolveIn = (table, ref, scope) => {
     if (table[ref]) return ref;
     let s = scope;
@@ -264,15 +229,12 @@ export function parseC4(text) {
     const ref = resolveIn(m.elements, d.modelRef, null);
     if (!ref) { m.problems.push(`instance ${d.id} references unknown element ${d.modelRef}`); continue; }
     d.modelRef = ref; const el = m.elements[ref];
-    // an instance inherits what it does not restate; its own technology is read as badges
     if (!d.title) d.title = el.title; if (!d.description) d.description = el.description; d.ownTechnology = d.technology; if (!d.technology) d.technology = el.technology;
     d.tags = [...new Set([...(el.tags || []), ...(d.tags || [])])]; d.kind = el.kind; d.style = { ...el.style, ...d.style };
   }
   for (const v of m.views) if (v.of) v.of = resolveIn(m.elements, v.of, null) || v.of;
   return m;
 }
-
-// ──────────────────────────────────── view resolution ────────────────────────────────────
 
 const isAncestor = (a, b) => b.startsWith(`${a}.`);
 const txt = (v) => (v && typeof v === 'object' ? (v.txt ?? v.md ?? '') : (v || ''));
@@ -285,9 +247,6 @@ function expandPred(table, pred, scopeOf) {
   return table[r] ? [r] : [];
 }
 
-
-// LikeC4: `include *` in a scoped view also brings in the outside neighbours of the scope's
-// children, collapsed to the level of the scope's siblings (or to the top level).
 function neighbours(m, table, scope) {
   const scopeParent = table[scope] ? table[scope].parent : null; const out = new Set();
   const collapse = (id) => { if (scopeParent && isAncestor(scopeParent, id)) return `${scopeParent}.${id.slice(scopeParent.length + 1).split('.')[0]}`; return id.split('.')[0]; };
@@ -308,13 +267,11 @@ export function buildViews(m) {
       if (rule.include && pred.ref === '*' && v.type === 'element' && v.of) for (const id of neighbours(m, table, v.of)) if (!inc.has(id)) { inc.add(id); nb.add(id); }
     }
     if (v.type === 'element' && !v.rules.length && v.of) for (const id of expandPred(table, { ref: '*' }, v.of)) inc.add(id);
-    // deployment views draw every ancestor of an included node as a group (LikeC4 does the same)
     if (v.type === 'deployment') for (const id of [...inc]) { let pth = table[id] ? table[id].parent : null; while (pth) { inc.add(pth); pth = table[pth].parent; } }
     const nearest = (id) => { let s = id; while (s) { if (inc.has(s)) return s; s = table[s] ? table[s].parent : null; } return null; };
     const nodes = [...inc].map((id) => { const e = table[id]; return { id, parent: nearest(e.parent), title: e.title, description: e.description, technology: e.technology, ownTechnology: e.ownTechnology, tags: e.tags, kind: e.kind, metadata: e.metadata, links: e.links, instance: !!e.instance, modelRef: e.modelRef || null, style: e.style, children: [] }; });
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
     for (const n of nodes) if (n.parent && byId[n.parent]) byId[n.parent].children.push(n.id);
-    // declaration order for deployment, model order otherwise
     const order = v.type === 'deployment' ? m.deploymentOrder : Object.keys(m.elements);
     nodes.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     const edges = new Map();
@@ -325,13 +282,10 @@ export function buildViews(m) {
     };
     if (!dropEdges) {
       if (v.type === 'deployment') {
-        // an instance stands for its model element and that element's descendants
         const instOf = (elId) => { let s = elId; while (s) { const hit = nodes.filter((n) => n.instance && n.modelRef === s); if (hit.length) return hit; s = m.elements[s] ? m.elements[s].parent : null; } return []; };
         for (const r of m.relations) for (const a of instOf(r.source)) for (const b of instOf(r.target)) addEdge(a.id, b.id, r);
         for (const r of m.deploymentRelations) addEdge(nearest(r.source), nearest(r.target), r);
       } else {
-        // a scoped `include *` draws no relation between two outside neighbours
-        // a neighbour brought in by `include *` only keeps the relations that brought it in
         const inScope = (id) => v.of && (id === v.of || isAncestor(v.of, id));
         for (const r of m.relations) { const a = nearest(r.source); const b = nearest(r.target); if ((nb.has(a) && !inScope(r.target)) || (nb.has(b) && !inScope(r.source))) continue; addEdge(a, b, r); }
       }
@@ -350,7 +304,6 @@ function buildDynamic(m, v) {
   return { id: v.id, type: 'dynamic', title: v.title, description: v.description, nodes, edges: steps.map((s, i) => ({ id: `s${i + 1}`, source: s.from, target: s.to, labels: [s.title], kinds: [], step: i + 1 })), steps };
 }
 
-// Accepts LikeC4's own JSON export too (likec4 export json), so a CLI-produced file works as-is.
 export function fromExport(json) {
   const m = { spec: { elements: {}, nodes: {}, relationships: {}, tags: [], colors: {} }, elements: {}, relations: [], deployment: {}, deploymentOrder: [], deploymentRelations: [], views: [], viewOrder: [], problems: [], prebuilt: [] };
   for (const [k, s] of Object.entries(json.specification?.elements || {})) m.spec.elements[k] = { kind: k, style: s.style || {}, technology: s.technology || '' };
@@ -366,7 +319,6 @@ export function fromExport(json) {
   for (const [id, v] of Object.entries(json.views || {})) {
     const type = v._type === 'deployment' ? 'deployment' : v._type === 'dynamic' ? 'dynamic' : 'element';
     const view = { id, type, title: v.title || id, description: txt(v.description), of: v.viewOf || null, autoLayout: v.autoLayout?.direction || 'TopBottom', rules: [], steps: [], tags: v.tags || [] };
-    // keep the export's own node/edge set: rebuild from its nodes and edges
     const ids = new Set(v.nodes.map((n) => n.id));
     view.rules.push({ include: true, preds: [...ids].map((r) => ({ ref: r })) });
     if (type === 'dynamic') view.steps = v.edges.map((e) => ({ from: e.source, to: e.target, title: txt(e.label) }));
@@ -375,15 +327,12 @@ export function fromExport(json) {
   return m;
 }
 
-// ───────────────────────────────────────── palette ─────────────────────────────────────────
-
 const FALLBACK = {
   light: { bg: '#F1F1EF', canvas: '#FBFBF9', panel: '#FFFFFF', field: '#F6F6F4', ink: '#19191B', ink2: '#5C5C63', ink3: '#9A9AA1', onInk: '#FFFFFF', line: '#ECECEA', line2: '#E3E3E0', seq: '#B7B7BC', amber: '#E6962A', amberBg: '#FCE8C8', amberInk: '#A66510', amberWash: '#FEF7EC', amberLine: '#F5D9A8', peachBg: '#FCEEDA', peachInk: '#B5751A', peachLine: '#F1DCBD', indigo: '#6A7FD8', indigoBg: '#E3E7F9', indigoInk: '#4457B5', greenBg: '#E2F3DF', greenInk: '#2F7A38', blueBg: '#DEEFF7', blueInk: '#2E6E8E', redBg: '#FBE3E0', redInk: '#C5483A', violetBg: '#EAE6F8', violetInk: '#6353B8', tealBg: '#DDF2EF', tealInk: '#2A8A80', pinkBg: '#FBE4EE', pinkInk: '#B84A7C', limeBg: '#EEF4D5', limeInk: '#6E8A14', cocoaBg: '#F1E7DB', cocoaInk: '#7E5D33', slateBg: '#E8ECF0', slateInk: '#58646F' },
   dark: { bg: '#000000', canvas: '#0D0D0D', panel: '#151515', field: '#0D0D0D', ink: '#EDEDED', ink2: '#B4B4B4', ink3: '#9E9E9E', onInk: '#000000', line: '#2A2A2A', line2: '#3A3A3A', seq: '#8E8E8E', amber: '#E6962A', amberBg: '#332715', amberInk: '#F0B45A', amberWash: '#322816', amberLine: '#6A5228', peachBg: '#33261A', peachInk: '#F2B96A', peachLine: '#504029', indigo: '#6A7FD8', indigoBg: '#232739', indigoInk: '#A3B0EE', greenBg: '#1C2F1D', greenInk: '#8FD48F', blueBg: '#1A2A33', blueInk: '#9FD3EE', redBg: '#34201D', redInk: '#F08C7E', violetBg: '#262336', violetInk: '#B3A8EE', tealBg: '#1A2E2B', tealInk: '#86D3CA', pinkBg: '#33202A', pinkInk: '#F0A2C3', limeBg: '#262E15', limeInk: '#C7DB6E', cocoaBg: '#2F2620', cocoaInk: '#D2B08A', slateBg: '#262A2E', slateInk: '#B3BEC8' },
 };
 const TOKEN_VARS = { bg: '--bg', canvas: '--canvas-2', panel: '--panel', field: '--field', ink: '--ink', ink2: '--ink-2', ink3: '--ink-3', onInk: '--on-ink', line: '--line', line2: '--line-2', seq: '--seq', amber: '--amber', amberBg: '--amber-bg', amberInk: '--amber-ink', amberWash: '--amber-wash', amberLine: '--amber-line', peachBg: '--peach-bg', peachInk: '--peach-ink', peachLine: '--peach-line', indigo: '--indigo', indigoBg: '--indigo-bg', indigoInk: '--indigo-ink', greenBg: '--green-bg', greenInk: '--green-ink', blueBg: '--blue-bg', blueInk: '--h-blue-ink', redBg: '--red-bg', redInk: '--red-ink', violetBg: '--violet-bg', violetInk: '--violet-ink', tealBg: '--teal-bg', tealInk: '--teal-ink', pinkBg: '--pink-bg', pinkInk: '--pink-ink', limeBg: '--lime-bg', limeInk: '--lime-ink', cocoaBg: '--cocoa-bg', cocoaInk: '--cocoa-ink', slateBg: '--slate-bg', slateInk: '--slate-ink' };
 
-/** Resolve Worca's tokens off the host element; light-dark() values are resolved by a probe. */
 function readPalette(host) {
   const dark = (() => { const t = host.ownerDocument.documentElement.getAttribute('data-theme'); if (t === 'dark') return true; if (t === 'light') return false; return host.ownerDocument.defaultView.matchMedia('(prefers-color-scheme: dark)').matches; })();
   const base = { ...(dark ? FALLBACK.dark : FALLBACK.light) };
@@ -400,7 +349,6 @@ const hexToRgb = (h) => { const s = h.replace('#', ''); const n = parseInt(s.len
 const toRgb = (c) => { if (c.startsWith('#')) return hexToRgb(c); const m = c.match(/[\d.]+/g); return m ? m.slice(0, 3).map(Number) : [128, 128, 128]; };
 const mix = (a, b, t) => { const A = toRgb(a); const B = toRgb(b); return `rgb(${A.map((x, i) => Math.round(x + (B[i] - x) * t)).join(',')})`; };
 
-/** A LikeC4 colour name or hex → { bg (head tint), ink (head text), line (border) } in Worca's families. */
 function family(pal, spec, color) {
   const name = LIKEC4_COLORS[color] || color || 'slate';
   const fam = { blue: ['blueBg', 'blueInk'], indigo: ['indigoBg', 'indigoInk'], red: ['redBg', 'redInk'], green: ['greenBg', 'greenInk'], amber: ['amberBg', 'amberInk'], slate: ['slateBg', 'slateInk'], violet: ['violetBg', 'violetInk'], peach: ['peachBg', 'peachInk'], teal: ['tealBg', 'tealInk'], pink: ['pinkBg', 'pinkInk'], lime: ['limeBg', 'limeInk'], cocoa: ['cocoaBg', 'cocoaInk'] }[name];
@@ -409,8 +357,6 @@ function family(pal, spec, color) {
   if (hex) return { bg: mix(pal.panel, hex, pal.dark ? 0.28 : 0.16), ink: mix(hex, pal.ink, pal.dark ? 0.45 : 0.25) };
   return { bg: pal.slateBg, ink: pal.slateInk };
 }
-
-// ───────────────────────────────────────── layout ─────────────────────────────────────────
 
 const FONT = "'Poppins', system-ui, -apple-system, 'Segoe UI', sans-serif";
 const MONO = "'JetBrains Mono', ui-monospace, Menlo, monospace";
@@ -427,7 +373,6 @@ const ell = (s, size, maxW) => { const n = Math.floor(maxW / charW(size)); retur
 
 const SHEET = { W: 1120, TILE_W: 176, TILE_H: 44, CARD_H: 86, CARD_MAX: 300, GAP: 10, BAND_GAP: 44, LABEL: 28, PAD: 18, FRAME_HEAD: 60, MAXCOL: 6, RGAP: 14 };
 
-/** The deployment sheet: bands → frames → tiles by the convention in the file header. */
 function layoutSheet(view, dagre) {
   const byId = Object.fromEntries(view.nodes.map((n) => [n.id, n]));
   const kids = (n) => n.children.map((id) => byId[id]);
@@ -435,7 +380,6 @@ function layoutSheet(view, dagre) {
   const edgesAmong = (ids) => view.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
   const boxes = {}; const frames = []; const tiles = []; const bands = [];
 
-  // size pass: a leaf is a tile (or a card at band level); a container is as big as its children's layout
   function measure(n, depth) {
     const ch = kids(n);
     if (!ch.length) return { w: SHEET.TILE_W, h: depth === 1 ? SHEET.CARD_H : SHEET.TILE_H };
@@ -443,7 +387,6 @@ function layoutSheet(view, dagre) {
     return { w: lay.w + 2 * SHEET.PAD, h: lay.h + SHEET.FRAME_HEAD + SHEET.PAD, lay };
   }
   function arrange(n, ch, depth) {
-    // a band (depth 0) keeps one row unless told otherwise; a frame whose children call each other lays them out by dependency
     const order = (n.metadata && n.metadata.order) || (depth > 0 && edgesAmong(new Set(ch.map((c) => c.id))).length && dagre ? 'dependencies' : 'declared');
     const sized = ch.map((c) => ({ c, s: measure(c, depth + 1) }));
     if (order === 'alphabetical') sized.sort((a, b) => a.c.title.localeCompare(b.c.title));
@@ -454,7 +397,6 @@ function layoutSheet(view, dagre) {
       for (const { c, s } of sized) g.setNode(c.id, { width: s.w, height: s.h });
       for (const e of edgesAmong(new Set(ch.map((c) => c.id)))) if (e.source !== e.target) g.setEdge(e.source, e.target);
       dagre.layout(g);
-      // wrap wide ranks, then centre each rank
       const ranks = new Map(); for (const { c } of sized) { const d = g.node(c.id); if (!ranks.has(d.y)) ranks.set(d.y, []); ranks.get(d.y).push(c.id); }
       let y = 0;
       for (const ry of [...ranks.keys()].sort((a, b) => a - b)) {
@@ -462,18 +404,14 @@ function layoutSheet(view, dagre) {
         const rows = ids.length > SHEET.MAXCOL ? Math.ceil(ids.length / SHEET.MAXCOL) : 1; const cols = Math.ceil(ids.length / rows);
         let rowH = 0; const rowsOut = [];
         for (let r = 0; r < rows; r += 1) { const slice = ids.slice(r * cols, (r + 1) * cols); let x = 0; const hh = Math.max(...slice.map((id) => g.node(id).height)); for (const id of slice) { pos[id] = { x, y: y + rowsOut.reduce((s, rr) => s + rr, 0) + r * SHEET.GAP }; x += g.node(id).width + SHEET.RGAP; } rowsOut.push(hh); w = Math.max(w, x - SHEET.RGAP); rowH += hh + (r ? SHEET.GAP : 0); }
-        // centre this rank's rows
         for (let r = 0; r < rows; r += 1) { const slice = ids.slice(r * cols, (r + 1) * cols); const rw = slice.reduce((s, id) => s + g.node(id).width, 0) + (slice.length - 1) * SHEET.RGAP; for (const id of slice) pos[id].x += (Math.max(w, rw) - rw) / 2; }
         y += rowH + 46;
       }
       h = y - 46;
-      // re-centre every row against the final width
-      for (const id of Object.keys(pos)) { /* widths already centred per rank against w; nothing to do */ }
+      for (const id of Object.keys(pos)) {}
     } else {
-      // rows: at band level equal-width cards fill the row; nested leaves keep the tile size
       const leafOnly = sized.every(({ c }) => !c.children.length);
       if (depth === 0 && leafOnly) {
-        // equal widths, capped so a band of one or two cards does not stretch them across the sheet
         const cw = Math.min(SHEET.CARD_MAX, (innerW - SHEET.GAP * (sized.length - 1)) / sized.length);
         const off = (innerW - (cw * sized.length + SHEET.GAP * (sized.length - 1))) / 2;
         sized.forEach(({ c, s }, i) => { pos[c.id] = { x: off + i * (cw + SHEET.GAP), y: 0 }; s.w = cw; });
@@ -484,7 +422,6 @@ function layoutSheet(view, dagre) {
         h = y + rowH;
         if (depth === 0) {
           w = Math.max(w, innerW);
-          // a band's rows are centred on the sheet, like its cards
           for (const row of rows) { const rw = row.reduce((t, r) => t + r.w, 0) + SHEET.RGAP * (row.length - 1); for (const r of row) pos[r.id].x += (innerW - rw) / 2; }
         }
       }
@@ -508,11 +445,10 @@ function layoutSheet(view, dagre) {
     const size = { w: lay.w, h: lay.h, lay };
     const isFrameBand = band.kind !== 'zone' && (band.technology || band.description) && ch.some((c) => c.children.length);
     if (isFrameBand) {
-      // a host-like band draws as a dashed boundary with its own tag row
       const bx = 0; const by = y + 22; const bh = lay.h + 2 * SHEET.PAD + 14;
       boxes[band.id] = { x: bx, y: by, w: SHEET.W, h: bh };
       frames.push({ node: band, depth: 0, boundary: true, x: bx, y: by, w: SHEET.W, h: bh });
-      for (const { c, s } of lay.sized) { const p = lay.pos[c.id]; place(c, bx + Math.max(SHEET.PAD, p.x), by + SHEET.PAD + 14 + p.y, 1, s); }   // rows are centred on the sheet already
+      for (const { c, s } of lay.sized) { const p = lay.pos[c.id]; place(c, bx + Math.max(SHEET.PAD, p.x), by + SHEET.PAD + 14 + p.y, 1, s); }
       bands[bands.length - 1].boundary = true; y = by + bh + SHEET.BAND_GAP;
     } else {
       for (const { c, s } of lay.sized) { const p = lay.pos[c.id]; place(c, p.x, y + SHEET.LABEL + p.y, 1, s); }
@@ -520,7 +456,6 @@ function layoutSheet(view, dagre) {
     }
   }
   const H = Math.max(y - SHEET.BAND_GAP, 10);
-  // edges from boxes: down from the bottom edge, up from the top edge, sideways when level
   const cx = (b) => b.x + b.w / 2; const r1 = (v) => Math.round(v * 10) / 10;
   const spread = (b, list, id) => (list.length > 1 ? b.x + b.w * (list.indexOf(id) + 1) / (list.length + 1) : cx(b));
   const vert = (sx, sy, tx, ty) => { const k = (ty - sy) / 2; return `M${r1(sx)} ${r1(sy)} C${r1(sx)} ${r1(sy + k)} ${r1(tx)} ${r1(ty - k)} ${r1(tx)} ${r1(ty)}`; };
@@ -537,15 +472,12 @@ function layoutSheet(view, dagre) {
   return { kind: 'sheet', w: SHEET.W, h: H, bands, frames, tiles, edges, boxes };
 }
 
-/** Element and dynamic views: dagre with compound frames; rows without dagre. */
 function layoutGraph(view, dagre) {
   const byId = Object.fromEntries(view.nodes.map((n) => [n.id, n]));
   const leaves = view.nodes.filter((n) => !n.children.length);
   const size = (n) => { const lines = wrap(n.description, 11, 196, 3).length; return { w: 220, h: 40 + (n.technology ? 16 : 0) + (lines ? lines * 15 + 10 : 0) + 8 }; };
   const boxes = {}; const frames = []; let W = 0; let H = 0; let edges = [];
   const dir = view.type === 'dynamic' ? 'LR' : (view.autoLayout || 'TopBottom').replace('TopBottom', 'TB').replace('LeftRight', 'LR').replace('BottomTop', 'BT').replace('RightLeft', 'RL');
-  // dagre cannot lay out an edge whose end is a compound node (a frame): it throws mid-rank. Those
-  // edges are left out of the layout and routed between the boxes afterwards.
   const isLeaf = (id) => byId[id] && !byId[id].children.length;
   let g = null;
   if (dagre) {
@@ -557,18 +489,15 @@ function layoutGraph(view, dagre) {
       for (const e of view.edges) if (e.source !== e.target && isLeaf(e.source) && isLeaf(e.target)) g.setEdge(e.source, e.target, { width: Math.min(160, (e.labels[0] || '').length * 6.2), height: e.labels.length ? 16 : 0, labelpos: 'c' }, e.id);
       dagre.layout(g);
     // Why: dagre throws on some graphs: uncaught, the whole view is an error instead of plain rows.
-    } catch { g = null; }   // a layout dagre cannot do falls back to rows rather than failing the view
+    } catch { g = null; }
   }
   if (g) {
     for (const n of leaves) { const d = g.node(n.id); boxes[n.id] = { x: d.x - d.width / 2, y: d.y - d.height / 2, w: d.width, h: d.height }; }
     for (const n of view.nodes) if (n.children.length) { const d = g.node(n.id); if (!d || !d.width) continue; const b = { x: d.x - d.width / 2 - 12, y: d.y - d.height / 2 - 30, w: d.width + 24, h: d.height + 42 }; boxes[n.id] = b; frames.push({ node: n, ...b }); }
     W = g.graph().width + 20; H = g.graph().height + 20;
     edges = view.edges.map((e) => { const ge = g.edge(e.source, e.target, e.id); if (!ge) return frameEdge(e); const pts = ge.points; let d = `M${pts[0].x} ${pts[0].y}`; for (let i = 1; i < pts.length - 1; i += 1) { const a = pts[i]; const b = pts[i + 1]; const last = i === pts.length - 2; d += ` Q${a.x} ${a.y} ${last ? b.x : (a.x + b.x) / 2} ${last ? b.y : (a.y + b.y) / 2}`; } if (pts.length === 2) d += ` L${pts[1].x} ${pts[1].y}`; return { ...e, d, lx: ge.x, ly: ge.y }; }).filter(Boolean);
-    // frames: grow to contain children (dagre's cluster box can be tight)
     for (const f of frames) { for (const id of byId[f.node.id].children) { const b = boxes[id]; if (!b) continue; f.x = Math.min(f.x, b.x - 12); f.y = Math.min(f.y, b.y - 30); f.w = Math.max(f.w, b.x + b.w + 12 - f.x); f.h = Math.max(f.h, b.y + b.h + 12 - f.y); } boxes[f.node.id] = { x: f.x, y: f.y, w: f.w, h: f.h }; }
-    // edges at a frame were deferred until the frames had their final boxes
     edges = edges.map((e) => (e.deferred ? routeBetween(e, boxes) : e)).filter(Boolean);
-    // deepest frames drawn last so they sit on top of their parents
     frames.sort((a, b) => depthOf(byId, a.node) - depthOf(byId, b.node));
   } else {
     let x = 0; let y = 0; let rowH = 0;
@@ -579,9 +508,7 @@ function layoutGraph(view, dagre) {
   }
   return { kind: 'graph', w: W, h: H, boxes, frames, tiles: leaves.map((n) => ({ node: n, ...boxes[n.id] })), edges };
 }
-/** An edge dagre did not lay out (one end is a frame): marked, routed once the boxes are final. */
 const frameEdge = (e) => ({ ...e, deferred: true });
-/** A curve from the side of one box that faces the other to the facing side of the other. */
 function routeBetween(e, boxes) {
   const s = boxes[e.source]; const t = boxes[e.target]; if (!s || !t) return null;
   const sc = { x: s.x + s.w / 2, y: s.y + s.h / 2 }; const tc = { x: t.x + t.w / 2, y: t.y + t.h / 2 };
@@ -597,8 +524,6 @@ function routeBetween(e, boxes) {
   return { ...rest, d, lx: (a.x + b.x) / 2, ly: (a.y + b.y) / 2 };
 }
 const depthOf = (byId, n) => (n.parent && byId[n.parent] ? 1 + depthOf(byId, byId[n.parent]) : 0);
-
-// ───────────────────────────────────────── SVG ─────────────────────────────────────────
 
 // Why: The docs site ships this file alone: an import here breaks its architecture page.
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -629,8 +554,6 @@ function renderSVG(view, lay, m, pal, opts = {}) {
         parts.push(`<g opacity="${dim(f.node.id)}"><rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="12" fill="${pal.panel}" stroke="${pal.line2}"/>${text(f.x + f.w / 2, f.y + 23, f.node.title, 15, pal.ink, 'text-anchor="middle" font-weight="700"')}${badgeRow(f.x + f.w / 2, f.y + 31, badgesOf(f.node, m), 'blue')}</g>`);
       }
     }
-    // edges under tiles
-    // a dense sheet draws its edges quieter at rest; hovering or selecting a tile lights its own up
     const rest = lay.edges.length > 40 ? 0.32 : lay.edges.length > 20 ? 0.5 : 0.8;
     parts.push(`<g fill="none" stroke-linecap="round">${lay.edges.map((e) => { const on = sel && (e.source === sel || e.target === sel); const out = sel && e.source === sel; const col = !sel ? pal.indigo : on ? (out ? pal.indigoInk : pal.amber) : pal.indigo; const op = !sel ? rest : on ? 1 : 0.08; const w = on ? 2.4 : 1.6; return `<path d="${e.d}" stroke="${col}" stroke-width="${w}" opacity="${op}" marker-end="url(#${out ? 'c4-ao' : on ? 'c4-ai' : 'c4-a'})"><title>${esc(e.labels.join('; '))}</title></path>`; }).join('')}</g>`);
     for (const t of lay.tiles) {
@@ -646,7 +569,6 @@ function renderSVG(view, lay, m, pal, opts = {}) {
       } else {
         const bl = badgesOf(n, m);
         parts.push(`<rect x="${t.x + 1}" y="${t.y + 1}" width="5" height="${t.h - 2}" rx="2" fill="${fam.bg}"/>`);
-        // a long title wraps onto a second line when the tile has no badge row to make room for
         const tl = bl.length ? [ell(n.title, 12.5, t.w - 22)] : wrap(n.title, 12, t.w - 22, 2);
         if (tl.length === 2) tl.forEach((l, i) => parts.push(text(t.x + 14, t.y + 18 + i * 14.5, l, 12, pal.ink, 'font-weight="600"')));
         else parts.push(text(t.x + 14, t.y + (bl.length ? 18 : t.h / 2 + 4.5), tl[0], 12.5, pal.ink, 'font-weight="600"'));
@@ -673,8 +595,6 @@ function renderSVG(view, lay, m, pal, opts = {}) {
   const defs = `<defs>${mk('c4-a', pal.indigo)}${mk('c4-ao', pal.indigoInk)}${mk('c4-ai', pal.amber)}${mk('c4-am', pal.amber)}${mk('c4-ag', pal.seq)}</defs>`;
   return { inner: defs + parts.join(''), w: lay.w, h: lay.h };
 }
-
-// ───────────────────────────────────── web component ─────────────────────────────────────
 
 const ICON = {
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/><circle cx="12" cy="12" r="2.2"/>', dl: '<path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 19h14"/>', chev: '<path d="M9 6l6 6-6 6"/>', full: '<path d="M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15"/>',
@@ -734,7 +654,6 @@ export class WorcaC4 extends Base {
   set selected(id) { this._sel = id || null; this._render(false); this._info(); }
 
   async _fetch(url) { try { const r = await fetch(url); if (!r.ok) throw new Error(`${r.status} ${r.statusText}`); const t = await r.text(); this.load(t); } catch (e) { this._error(`Could not load ${url}: ${e.message}`); } }
-  /** Load LikeC4 source text, a LikeC4 JSON export (object or string), or an already parsed model. */
   load(input) {
     try {
       let m;
@@ -803,13 +722,10 @@ export class WorcaC4 extends Base {
       else if (pts.size === 2) { const before = span(); p.x = e.clientX; p.y = e.clientY; const after = span(); const a = [...pts.values()]; const r = st.getBoundingClientRect(); moved = true; if (before > 0) this.zoom(after / before, (a[0].x + a[1].x) / 2 - r.left, (a[0].y + a[1].y) / 2 - r.top); }
     };
     const up = (e) => { if (e.pointerType === 'mouse') { drag = null; st.classList.remove('panning'); } else pts.delete(e.pointerId); };
-    // Window- and document-level listeners live only while the element is connected (_attach /
-    // _detach): a viewer opened and closed in a dialog a hundred times must not leave a hundred.
     this._globals = [[window, 'pointermove', move], [window, 'pointerup', up], [window, 'pointercancel', up]];
     st.addEventListener('wheel', (e) => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); const r = st.getBoundingClientRect(); this.zoom(Math.exp(-e.deltaY * 0.002), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
     st.addEventListener('click', (e) => { if (moved) { moved = false; return; } if (e.target.closest('button,select')) return; const g = e.target.closest('.c4-node'); const id = g ? g.dataset.id : null; this._sel = id; this._render(false); this._info(); this.dispatchEvent(new CustomEvent('c4-select', { detail: { id, node: id ? this._cur.nodes.find((n) => n.id === id) : null } })); });
     st.addEventListener('keydown', (e) => { if (e.key === 'Escape') { this._sel = null; this._render(false); this._info(); } });
-    // hover previews a tile's relationships; a click pins them (selection wins over hover)
     st.addEventListener('pointerover', (e) => { if (e.pointerType !== 'mouse' || drag) return; const g = e.target.closest && e.target.closest('.c4-node'); const id = g ? g.dataset.id : null; if (id === this._hover) return; this._hover = id; if (!this._sel) this._render(false); });
     st.addEventListener('pointerleave', () => { if (this._hover) { this._hover = null; if (!this._sel) this._render(false); } });
     if (typeof ResizeObserver === 'function') { let lastW = 0; let lastH = 0; this._ro = new ResizeObserver(() => { const w = st.clientWidth; const h = st.clientHeight; if (w && (w !== lastW || h !== lastH)) { lastW = w; lastH = h; if (this._lay) this.fit(); } }); }
@@ -829,7 +745,6 @@ export class WorcaC4 extends Base {
     this._mo.disconnect();
   }
   disconnectedCallback() { if (this._bound) this._detach(); }
-  /** The browser's full screen for this element; a second call leaves it. */
   toggleFullscreen() {
     if (document.fullscreenElement === this) { document.exitFullscreen().catch(() => {}); return; }
     if (typeof this.requestFullscreen === 'function') this.requestFullscreen().catch(() => {});
@@ -860,7 +775,6 @@ export class WorcaC4 extends Base {
     void m;
   }
 
-  /** Rasterise the current view. { format: 'jpeg'|'png', scale, background, font: { family, dataUrl } } → Blob */
   async export({ format = 'jpeg', scale = 2, background = null, font = null, view = null } = {}) {
     const v = view ? this._views.find((x) => x.id === view) : this._cur; if (!v) throw new Error('no view');
     const dagre = this.dagre || window.dagre; const lay = v === this._cur ? this._lay : (v.type === 'deployment' ? layoutSheet(v, dagre) : layoutGraph(v, dagre));
@@ -876,13 +790,11 @@ export class WorcaC4 extends Base {
       return await new Promise((res) => c.toBlob(res, format === 'png' ? 'image/png' : 'image/jpeg', 0.92));
     } finally { URL.revokeObjectURL(url); }
   }
-  /** The SVG markup of the current view, standalone. */
   toSVG() { const { inner, w, h } = renderSVG(this._cur, this._lay, this._model, this._pal, { selected: null }); return `<svg xmlns="http://www.w3.org/2000/svg" width="${w + 80}" height="${h + 60}" viewBox="-40 -30 ${w + 80} ${h + 60}">${inner}</svg>`; }
 }
 
 if (typeof customElements !== 'undefined' && !customElements.get('worca-c4')) customElements.define('worca-c4', WorcaC4);
 
-/** Headless use (node, tests, the render script): the SVG string for a view, with a fixed palette. */
 export function renderToSVG(model, viewId, { dagre = null, dark = false } = {}) {
   const views = buildViews(model); const v = views.find((x) => x.id === viewId) || views[0]; if (!v) throw new Error('no such view');
   const lay = v.type === 'deployment' ? layoutSheet(v, dagre) : layoutGraph(v, dagre);

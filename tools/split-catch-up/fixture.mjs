@@ -1,15 +1,11 @@
-// tools/split-catch-up/fixture.mjs — a fixture "old" PR for split:catch-up: a route, a CSS rule and a markup line, written
-// at anchors inside mapped feature regions (so the coverage guard stays green), committed in a scratch clone.
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const FIXTURE_ROUTE = "app.get('/api/settings/catch-up-fixture', (req, res) => res.json({ fixture: true }));";
 export const FIXTURE_CSS = '.catch-up-fixture { outline: 0; }';
 export const FIXTURE_HTML = '<span class="catch-up-fixture" hidden></span>';
-const ROUTE_ANCHOR = "app.get('/api/settings', ";        // '/api/settings' is the settings feature's route prefix
-const CSS_ANCHOR = '/* ---------- Settings cards ---------- */';   // feature-map css "^Settings cards"
-// In index.html, inside the shell feature's "<!-- Action results" region. Not the Main column marker: a span there sits
-// between aside.sidebar and .main-col, which test/ui-topnav-shell.test.mjs pins as adjacent siblings.
+const ROUTE_ANCHOR = "app.get('/api/settings', ";
+const CSS_ANCHOR = '/* ---------- Settings cards ---------- */';
 const HTML_ANCHOR = '<div id="toasts"';
 const FILES = { server: 'ui/server.mjs', css: 'ui/public/style.css', html: 'ui/public/index.html' };
 const IDENT = ['-c', 'user.name=worca catch-up', '-c', 'user.email=catch-up@worca.invalid'];
@@ -24,7 +20,6 @@ export function fixtureEdits({ server, css, html }) {
     html: `${html.slice(0, h)}${FIXTURE_HTML}\n${html.slice(h)}` };
 }
 
-/** A scratch clone of `base` with the fixture commit on top; returns { dir, head }. */
 export function makeFixturePr({ run, cloneAt, root, base, dir }) {
   cloneAt(run, root, base, dir);
   const read = (k) => readFileSync(join(dir, FILES[k]), 'utf8');
@@ -36,7 +31,6 @@ export function makeFixturePr({ run, cloneAt, root, base, dir }) {
   return { dir, head: run('git', ['-C', dir, 'rev-parse', 'HEAD']).stdout.trim() };
 }
 
-/** Where the three edits landed in a caught-up tree. */
 export function checkFixture(dir) {
   const list = (d) => (existsSync(join(dir, d)) ? readdirSync(join(dir, d), { recursive: true }).map(String) : []);
   const has = (p) => readFileSync(join(dir, p), 'utf8').includes('catch-up-fixture');

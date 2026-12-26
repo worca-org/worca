@@ -1,6 +1,3 @@
-// The cards route, one table over every settings card and the run-stop card (ui/routes/chat/thread-cards.mjs): what is
-// refused first, what a card that cannot be applied keeps, and which event the chat reads. Called through the route's own
-// handler: over HTTP an agent on this machine never gets as far as a card's own refusal.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -25,7 +22,7 @@ const KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK', 'WORCA_AGENT_US
 
 before(async () => {
   home = tmpDir('worca-cc-cardorder-');
-  osHome = tmpDir('worca-cc-cardorder-os-');   // an Apply that writes settings.json must never reach the real one
+  osHome = tmpDir('worca-cc-cardorder-os-');
   for (const k of KEYS) saved[k] = process.env[k];
   delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME;
   Object.assign(process.env, { WORCA_HOME: home, HOME: osHome, USERPROFILE: osHome, WORCA_MOCK: '1', WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
@@ -44,7 +41,7 @@ const settled = async () => {
 };
 
 after(async () => {
-  try { await settled(); } catch { /* reported by its row */ }
+  try { await settled(); } catch {}
   for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
   closeDbForTests();
   for (const d of [home, osHome]) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
@@ -53,9 +50,7 @@ after(async () => {
 const APPLIED_OR_DECLINED = 'state must be "applied" or "declined"';
 const GONE = 'nowhere-0000aaaa';
 const TOKEN = `ghp_${'a1B2c3D4e5F6'.repeat(3)}`;
-/** No token shape anybody knows: only the MCP card's own rule takes a word like this for a secret. */
 const OPAQUE = 'f3a91c0e7b5d42688e0f1a2b3c4d5e6f7a8b9c0d';
-/** Per card: a change no store can take, so Apply ends in `failed` and writes nothing, and the keys its result keeps. */
 const CARDS = {
   schedule: { card: { action: 'nope', id: 'sch_0000abcd' }, keeps: ['error', 'ok'] },
   model: { card: { kind: 'remove', change: { kind: 'remove', id: 'no-such-model' } }, keeps: ['error', 'ok'] },
@@ -75,7 +70,6 @@ const CARDS = {
 };
 
 let seq = 0;
-/** A card of `type` in a chat of its own. */
 function seed(type, state = 'proposed') {
   seq += 1;
   const cardId = `card_${String(seq).padStart(8, '0')}`;
@@ -84,7 +78,6 @@ function seed(type, state = 'proposed') {
   return { id: thread.id, cardId };
 }
 const stateOf = (at) => store.findCard(at.id, at.cardId).block.state;
-/** One press on a card → { status, body }. */
 async function press(at, body, { headers = {}, ...req } = {}) {
   let out = null;
   const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(p) { out = { status: this.statusCode, body: p }; return this; } };
@@ -95,7 +88,6 @@ const applyBody = (type) => ({ state: 'applied', ...CARDS[type].apply });
 
 test('every settings card refuses in one order: a wrong verb, a wrong body, a settled card, who asks', async () => {
   for (const type of Object.keys(CARDS)) {
-    // The verb comes before the card's own state.
     assert.deepEqual(await press(seed(type, 'applied'), { state: 'nope' }), { status: 400, body: { error: APPLIED_OR_DECLINED } }, type);
     if (type === 'web') assert.deepEqual(await press(seed(type, 'applied'), { state: 'applied', scope: 'ever' }), { status: 400, body: { error: 'scope must be "chat" or "always"' } }, 'the body, before the state');
     for (const body of [applyBody(type), { state: 'declined' }]) {
@@ -131,7 +123,7 @@ test('a declined card answers with the chat\'s turn, and the event names the car
     assert.ok(event.text.startsWith(`[worca event] ${type === 'script-approval' ? 'script' : type} card ${at.cardId} declined`), `${type}: ${event.text}`);
     assert.match(event.blocks[0].text, new RegExp(`^Declined: Change ${type} with `));
     assert.ok(!event.text.includes(TOKEN) && !event.blocks[0].text.includes(TOKEN), `${type}: no secret reaches the model or the row above`);
-    await settled();   // the server runs only a few chat turns at once
+    await settled();
   }
 });
 
@@ -175,8 +167,6 @@ test('a team branch the host refuses: the card keeps the hint and git\'s words, 
   }
 });
 
-/** The card types whose answer is no event of their own: the run's or the design's frames say it, the card continues the
- *  person's message, or the page saves it. */
 const NO_EVENT = ['canvas-edit', 'workflow-build', 'agent-draft', 'script-draft', 'receipt', 'run-stop', 'pull-request', 'ship', 'changes', 'route',
   'req-change', 'sequence-stop', 'scope-switch', 'design-round', 'design-questions', 'design-sound', 'run-question'];
 
@@ -194,7 +184,6 @@ test('every card type of the chat has the words for its event, or is known to ha
     assert.match(prompt(said), /^\[worca event\] /, type);
     assert.equal(notice(said), 'Declined: Change it', type);
   }
-  // Worded as another kind, the chat would be told of a change nobody made.
   for (const type of [...NO_EVENT, 'toString', undefined]) {
     assert.throws(() => cardEventTexts(type), /has no chat event/, String(type));
     assert.equal(kinds.cardStepsOf(type) === null, type !== 'run-stop', String(type));
@@ -203,7 +192,6 @@ test('every card type of the chat has the words for its event, or is known to ha
 });
 
 test('every kind of card says whether a chat platform may answer it; one that says nothing is refused there', () => {
-  // Every type the app declares: test/chat-moments.test.mjs keeps these two lists complete.
   const types = [...MOMENT_CARD_TYPES, ...NOT_MOMENT_CARD_TYPES];
   assert.deepEqual(types.filter((type) => !kinds.chatAppMayAnswer(type)).sort(), ['actions', 'design-gate', 'design-sound', 'script-approval']);
   assert.equal(kinds.chatAppMayAnswer(undefined), true, 'a run card has no type');
@@ -243,7 +231,6 @@ test('a change that lands tells the open pages, and the live runs of a new Away 
   const frames = [];
   ws.on('message', (d) => { const f = JSON.parse(String(d)); if (/^(settings|scripts|workspaces|team-policy)-changed$/.test(f.type)) frames.push(f.action ? `${f.type} ${f.action}` : f.type); });
   await new Promise((resolve, reject) => { ws.on('open', resolve); ws.on('error', reject); });
-  /** The change frames sent up to now: a pong follows every frame sent before the ping. */
   const sent = async () => { const pong = new Promise((r) => { ws.once('pong', r); }); ws.ping(); await pong; return frames.splice(0); };
   await sent();
 

@@ -1,7 +1,3 @@
-// test/ui-addons-pages-first-load.test.mjs — the rows of test/ui-addons-pages.test.mjs that need a page that has just
-// loaded: an address the app reads while it starts, a history with one entry, reads the app sends only at its start, and
-// a Models page that has read nothing yet. Each row therefore loads the app itself; they are the rows of one test, so
-// the file stays one booting test.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +7,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const html = readIndexHtml();
@@ -26,7 +21,6 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
-/** The server's answer to one request. `routes`: a body per URL prefix, or a function returning the whole response (a failure). */
 function answer(s, routes = {}) {
   for (const [prefix, body] of Object.entries(routes)) if (s.startsWith(prefix)) return typeof body === 'function' ? Promise.resolve(body()) : json(body);
   if (s.startsWith('/api/providers')) return json({});
@@ -40,7 +34,6 @@ function answer(s, routes = {}) {
   return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: 0, pipelines: 0, workspaces: 0, projects_list: [], guardrails: GSETS });
 }
 
-// `hash`: the address the page loads on. `routes`: see answer().
 async function boot({ hash = '', routes = {} } = {}) {
   const { window } = trackDom(new JSDOM(html, { url: `http://localhost:4319/${hash ? `#${hash}` : ''}` }));
   const { wsBox } = installAppDom(window);
@@ -56,7 +49,6 @@ async function boot({ hash = '', routes = {} } = {}) {
   return { window, doc: window.document, calls };
 }
 
-// The assignment pushes one history entry, as a click on a link does. jsdom also delivers its hashchange, on a timer.
 async function go(window, hash) {
   window.location.hash = hash;
   window.dispatchEvent(new window.Event('hashchange'));
@@ -65,10 +57,8 @@ async function go(window, hash) {
 
 const shownView = (doc) => [...doc.querySelectorAll('section.view[data-view]')].filter((v) => !v.classList.contains('hidden')).map((v) => v.dataset.view);
 
-// Throws in DOM listeners never fail a test (jsdom reports them on window): collect them.
 const errorsOf = (window) => { const list = []; window.addEventListener('error', (e) => list.push(e.message)); return list; };
 const pvCard = (doc, p) => doc.querySelector(`#providers-list .mv-pv-row[data-provider="${p}"]`)?.closest('.mv-pv-card');
-/** An answer that waits for release(): a network failure when the body is an Error. */
 const heldRoute = (body) => {
   let release;
   const held = new Promise((r) => { release = r; });
@@ -76,7 +66,6 @@ const heldRoute = (body) => {
 };
 
 test('a page that just loaded: an old address is replaced, a link finds its row once its page has read, and the Models page reads what it has not read yet', async () => {
-  // [old address, the address it becomes, the view that shows]
   const moves = [
     ['settings/plugins', '#marketplace', 'marketplace'],
     ['settings/plugins/x', '#marketplace/x', 'marketplace'],
@@ -91,7 +80,6 @@ test('a page that just loaded: an old address is replaced, a link finds its row 
     ['settings/mcp/sets/billing', '#connectors/sets/billing', 'connectors'],
     ['guardrails/gr_org', '#settings/guardrails/gr_org', 'settings'],
   ];
-  // GET /api/providers with two rows set up.
   const P = {
     openai: { configured: true, keyOptional: false, keySet: true, keySource: 'stored', keyRef: null, keyMasked: '••••••abcd', baseUrl: 'https://gw.example/v1', maxConcurrent: 8 },
     images: { service: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-image-2.6-flare', price: 0.04, configured: true, keySet: true, keySource: 'stored', keyRef: null, keyMasked: '••••••efgh', keyMissing: false },
@@ -168,7 +156,6 @@ test('a page that just loaded: an old address is replaced, a link finds its row 
       assert.equal(doc.getElementById('topnav-title').textContent, 'Models');
       assert.equal(doc.querySelector('#settings-tabs button[data-tab="models"]'), null);
       assert.equal(doc.querySelector('[data-view="settings"] #models-list'), null);
-      // The Jobs tab opens on the default harness the settings name, its "Default for new runs" pressed.
       await go(window, 'models/jobs');
       assert.equal(doc.querySelector('#jobs-root .mdl-hx [aria-pressed="true"]')?.dataset.engine, 'codex');
       assert.equal(doc.querySelector('#jobs-root .mdl-default-btn').getAttribute('aria-pressed'), 'true');

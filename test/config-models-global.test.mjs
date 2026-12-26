@@ -1,11 +1,3 @@
-// test/config-models-global.test.mjs
-// Phase 2 of configurable models (design §4.2/§4.4/§4.5): effective catalog
-// composition (predefined ⊕ global ⊕ legacy project), resolveModelEnv, node
-// validation parity with setStep, and global removal clearing cross-project
-// refs with the shadow/legacy carve-outs.
-//
-// Sandboxes BOTH stores: WORCA_HOME (the DB) and HOME (settings.json, where
-// the global catalog lives).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -34,7 +26,7 @@ async function freshStores() {
   _resetForTests();
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_HOME = whome;
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1'; // catalog guard: HOME is sandboxed above
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 }
 async function freshProject() {
   const d = tmpDir('worca-cc-gm-proj-');
@@ -60,9 +52,7 @@ test('catalog: global entries appear for every project; legacy project entries r
   assert.deepEqual(glm, { id: 'glm-4.7', label: 'GLM', efforts: ['medium'], engine: 'claude', custom: 'global', hasEnv: true, routed: true, connection: { kind: 'env' }, harnesses: ['claude'] });
   const proj = models.find((m) => m.id === 'proj-model');
   assert.deepEqual(proj, { id: 'proj-model', label: 'proj-model', efforts: [...EFFORTS], engine: 'claude', custom: 'project', hasEnv: false, routed: false, connection: { kind: 'signin', engine: 'claude' }, harnesses: ['claude'] });
-  // Env VALUES never leak into the catalog shape.
   assert.equal(Object.keys(glm).includes('env'), false);
-  // Another project sees the global entry but not this project's legacy one.
   const p2 = await freshProject();
   const models2 = await listModels(p2);
   assert.ok(models2.some((m) => m.id === 'glm-4.7'));
@@ -71,19 +61,16 @@ test('catalog: global entries appear for every project; legacy project entries r
 
 test('catalog: a global entry SHADOWS its predefined twin (id casing kept); legacy dup is dropped', async () => {
   const p = await freshProject();
-  await addCustomModel(p, { id: 'glm-4.7' });                       // legacy first
-  await addGlobalModel({ id: 'GLM-4.7', label: 'Routed GLM' });     // global wins over legacy
+  await addCustomModel(p, { id: 'glm-4.7' });
+  await addGlobalModel({ id: 'GLM-4.7', label: 'Routed GLM' });
   await addGlobalModel({ id: 'claude-sonnet-4-6', label: 'Sonnet via proxy', efforts: ['medium', 'high'], env: { ANTHROPIC_BASE_URL: 'https://p' } });
 
   const models = await listModels(p);
-  // Predefined shadow: same slot, predefined id casing, overridden metadata.
   const sonnet = models.find((m) => m.id === 'claude-sonnet-4-6');
   assert.deepEqual(sonnet, { id: 'claude-sonnet-4-6', label: 'Sonnet via proxy', efforts: ['medium', 'high'], engine: 'claude', custom: 'global', hasEnv: true, routed: true, connection: { kind: 'env' }, harnesses: ['claude'] });
   assert.equal(models.filter((m) => m.id.toLowerCase() === 'claude-sonnet-4-6').length, 1);
-  // Legacy dup of a global id is dropped from the composed view.
   assert.equal(models.filter((m) => m.id.toLowerCase() === 'glm-4.7').length, 1);
   assert.equal(models.find((m) => m.id.toLowerCase() === 'glm-4.7').custom, 'global');
-  // Un-shadowed predefined entries are unchanged.
   const opus = models.find((m) => m.id === 'claude-opus-5-6');
   assert.deepEqual(opus, { ...PREDEFINED_MODELS[0], engine: 'claude', custom: false, hasEnv: false, routed: false, connection: { kind: 'signin', engine: 'claude' }, harnesses: ['claude'] });
 });
@@ -103,19 +90,15 @@ test('resolveModelEnv: global env only, ${VAR} expanded, case-insensitive id, un
 
   process.env.GM_TEST_TOKEN = 'sk-42';
   try {
-    // An endpoint-routed entry also carries the CLI tier keys = its own id (#422,
-    // test/model-env-tier.test.mjs) — the canonical spelling, not the lookup's —
-    // and the CLI's cloud transports turned off.
     const tier = Object.fromEntries(TIER_MODEL_ENV_KEYS.map((k) => [k, 'glm-4.7']));
     assert.deepEqual(resolveModelEnv('GLM-4.7'), { ANTHROPIC_BASE_URL: 'https://x', ANTHROPIC_AUTH_TOKEN: 'sk-42', ...tier, ...modesOff });
   } finally {
     delete process.env.GM_TEST_TOKEN;
   }
-  // Unset ref -> that key dropped, the rest survives.
   assert.deepEqual(resolveModelEnv('glm-4.7'), { ANTHROPIC_BASE_URL: 'https://x', ...Object.fromEntries(TIER_MODEL_ENV_KEYS.map((k) => [k, 'glm-4.7'])), ...modesOff });
-  assert.equal(resolveModelEnv('plain-model'), undefined);   // global, no env
-  assert.equal(resolveModelEnv('proj-model'), undefined);    // legacy: never env
-  assert.equal(resolveModelEnv('claude-opus-5-5'), undefined); // predefined, unshadowed
+  assert.equal(resolveModelEnv('plain-model'), undefined);
+  assert.equal(resolveModelEnv('proj-model'), undefined);
+  assert.equal(resolveModelEnv('claude-opus-5-5'), undefined);
   assert.equal(resolveModelEnv(''), undefined);
 });
 
@@ -128,9 +111,7 @@ test('setNodeModel validates like setStep: unknown model/effort, unsupported eff
   await assert.rejects(setNodeModel(p, 'wf_x', 's0_0', { model: 'narrow', effort: 'low' }), /does not support effort "low"/, 'low is a Codex effort now, not unknown');
   await assert.rejects(setNodeModel(p, 'wf_x', 's0_0', { model: 'narrow', effort: 'max' }), /does not support effort/);
   await assert.rejects(setNodeModel(p, 'wf_x', 's0_0', { effort: 'high' }), /select a model before choosing an effort/);
-  // Nothing was persisted by the failed writes.
   assert.deepEqual((await resolveRunConfig(p, 'wf_x')).nodes, {});
-  // Valid writes still work, including toggle-only writes (no model/effort).
   await setNodeModel(p, 'wf_x', 's0_0', { model: 'narrow', effort: 'medium' });
   await setNodeModel(p, 'wf_x', 's1_0', { fanOut: true });
   const { nodes } = await resolveRunConfig(p, 'wf_x');
@@ -143,13 +124,9 @@ test('globalModelRefs + removeGlobalModelAndRefs: cross-project purge with carve
   const pB = await freshProject();
   const pC = await freshProject();
   await addGlobalModel({ id: 'glm-4.7' });
-  // A: node + step refs (must be purged). B: node ref (must be purged).
   await setStep(pA, 'implementer', { model: 'glm-4.7' });
   await setNodeModel(pA, 'wf_x', 's2_0', { model: 'glm-4.7', effort: 'high' });
   await setNodeModel(pB, 'wf_y', 's1_0', { model: 'glm-4.7' });
-  // C: carries a legacy custom model with the SAME id -> its refs survive.
-  // (Add the legacy entry by writing it while the global exists is rejected, so
-  // seed it via the DB row shape addCustomModel would have produced.)
   getDb().prepare(`
     INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
     VALUES (?, '{}', ?, NULL, '{}')
@@ -167,7 +144,6 @@ test('globalModelRefs + removeGlobalModelAndRefs: cross-project purge with carve
   assert.deepEqual((await readConfig(pA)).steps, {});
   assert.deepEqual((await resolveRunConfig(pA, 'wf_x')).nodes, {});
   assert.deepEqual((await resolveRunConfig(pB, 'wf_y')).nodes, {});
-  // The carve-out project keeps both its legacy entry and its node ref.
   assert.deepEqual((await resolveRunConfig(pC, 'wf_z')).nodes.s0_0, { model: 'glm-4.7' });
   assert.ok((await listModels(pC)).some((m) => m.id === 'glm-4.7' && m.custom === 'project'));
 });
@@ -180,7 +156,6 @@ test('removing a predefined SHADOW reverts the override and purges nothing', asy
   assert.deepEqual(globalModelRefs('claude-sonnet-4-6'), { predefinedShadow: true, steps: [], nodes: [] });
   const result = await removeGlobalModelAndRefs('claude-sonnet-4-6');
   assert.deepEqual(result, { clearedSteps: 0, clearedNodes: 0, predefinedShadow: true });
-  // The ref survives — it now points at the built-in entry again.
   assert.deepEqual((await resolveRunConfig(p, 'wf_x')).nodes.s0_0, { model: 'claude-sonnet-4-6', effort: 'high' });
   const entry = (await listModels(p)).find((m) => m.id === 'claude-sonnet-4-6');
   assert.deepEqual(entry, { ...PREDEFINED_MODELS.find((m) => m.id === 'claude-sonnet-4-6'), engine: 'claude', custom: false, hasEnv: false, routed: false, connection: { kind: 'signin', engine: 'claude' }, harnesses: ['claude'] });
@@ -258,8 +233,6 @@ test('the built-in catalog: Fable 5.1 (not 5), Mythos 5.2 and 5.1 after it, Opus
   ]);
 });
 
-// Settings › Memory: the defragment model is a GLOBAL ref — listed by the refs preview and cleared
-// with the entry (its effort with it); a predefined shadow keeps resolving, so it stays.
 test('globalModelRefs / removeGlobalModelAndRefs: the Memory defragment model is listed and cleared with the entry', async () => {
   await addGlobalModel({ id: 'glm-4.7', efforts: ['medium', 'high'] });
   await setMemoryDefragModel({ model: 'glm-4.7', effort: 'high' });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitEnvFor, stripHostCredentials, hostLookupNeeded, githubOnlyEnv, stripAllForgesExcept, TRACKER_STRIP_ONLY_KEYS, isTrackerTokenKey, pickBackendSecrets } from '../src/core/host-credentials.mjs';
-import '../src/core/exec-env/index.mjs';   // loads the registry, which registers each backend's secretEnv
+import '../src/core/exec-env/index.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -16,7 +16,6 @@ import { _testing as gitInfo } from '../src/core/git-info.mjs';
 
 const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined,
   WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined };
-/** Every ambient variable that opens a D6/D7/D20 host-lookup gate: Azure credentials, push-as-person, App mode. */
 const CLOSED_GATES = { ...NO_ADO, WORCA_GH_AS_PERSON: undefined, WORCA_BROKER_URL: undefined,
   WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
 
@@ -62,7 +61,6 @@ test('stripHostCredentials removes GitHub, Azure and Bitbucket keys, including t
 
 test('stripHostCredentials and every git env drop the strip-only tracker tokens (jira-source)', async () => {
   assert.ok(TRACKER_STRIP_ONLY_KEYS.includes('WORCA_JIRA_TOKEN'));
-  // One variable per Jira profile: WORCA_JIRA_TOKEN and WORCA_JIRA_TOKEN_<NAME>, any case (Windows).
   const jira = { WORCA_JIRA_TOKEN: 'j', WORCA_JIRA_TOKEN_DC: 'd', worca_jira_token_cloud: 'c' };
   assert.deepEqual(stripHostCredentials({ ...base, ...jira, WORCA_JIRA_TOKENX: 'kept', WORCA_JIRA_TOKEN_: 'kept too' }),
     { PATH: '/bin', WORCA_JIRA_TOKENX: 'kept', WORCA_JIRA_TOKEN_: 'kept too' });
@@ -115,8 +113,6 @@ test('hostLookupNeeded: only App mode, an Azure credential, or (for pushes) push
 });
 
 test('githubOnlyEnv: the closed-gate env keeps the GitHub token and drops the Boards token (s4)', async () => {
-  // CLOSED_GATES also clears push-as-person + broker and App mode; the split GitHub tokens are cleared
-  // so an ambient WORCA_GH_WRITE_TOKEN cannot replace GH_TOKEN.
   const r = await withEnv({ ...CLOSED_GATES, WORCA_GH_READ_TOKEN: undefined, WORCA_GH_WRITE_TOKEN: undefined,
     GH_TOKEN: 'ghp_x', WORCA_ADO_BOARDS_TOKEN: 'b', WORCA_BB_GIT_TOKEN: 'x' },
   () => githubOnlyEnv('write', { repo: null }));
@@ -126,7 +122,6 @@ test('githubOnlyEnv: the closed-gate env keeps the GitHub token and drops the Bo
   assert.equal(r.env.WORCA_BB_GIT_TOKEN, undefined, 'no Bitbucket helper variable on a GitHub-only env');
 });
 
-/** One value under every kind of name a git child of worca's own must not see beside its forge's. */
 const EVERY = { PATH: '/bin', GH_TOKEN: 'g', WORCA_ADO_TOKEN: 'a', WORCA_ADO_BOARDS_TOKEN: 'ab', WORCA_BB_TOKEN: 'b', WORCA_BB_SERVER_TOKEN: 's',
   WORCA_JIRA_TOKEN: 'j', E2B_API_KEY: 'e', WORCA_E2B_TEMPLATE: 't' };
 
@@ -176,7 +171,7 @@ test("each forge's git settings follow the ones already there: an empty value fi
   const keys = ['core.hooksPath', 'core.fsmonitor', 'commit.gpgsign'];
   assert.deepEqual(pairs(withSafeGitConfig(there, home)).map(([k]) => k), ['http.proxy', ...keys]);
   await withEnv({ GIT_CONFIG_COUNT: undefined, WORCA_ROW: 'x' }, () => {
-    const env = withSafeGitConfig(null, home);   // no env given: this process's own
+    const env = withSafeGitConfig(null, home);
     assert.equal(env.WORCA_ROW, 'x');
     assert.deepEqual(pairs(env).map(([k]) => k), keys);
   });

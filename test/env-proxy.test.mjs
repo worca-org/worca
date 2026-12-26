@@ -1,8 +1,3 @@
-// test/env-proxy.test.mjs
-// useEnvProxy(): Node's fetch() ignores HTTP(S)_PROXY unless the process opts in, so on a
-// proxy-only network every outbound call died with "fetch failed" (Copilot sign-in first).
-// Unit cases use a fake `api`; the real cases run whichever path this Node takes
-// (http.setGlobalProxyFromEnv, else undici's EnvHttpProxyAgent) against a local proxy.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -62,7 +57,6 @@ test('real fetch: a *.name NO_PROXY entry sends the name itself direct too, as w
   const r = useEnvProxy({ env: { HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl, NO_PROXY: '*.apex.invalid' } });
   try {
     assert.equal(r.status, 'on');
-    // Direct, these names do not resolve; only whether the proxy was asked matters.
     for (const host of ['apex.invalid', 'sub.apex.invalid']) {
       await fetch(`http://${host}/`, { signal: AbortSignal.timeout(5000) }).catch(() => {});
     }
@@ -104,7 +98,6 @@ test('a malformed proxy URL: invalid, never throws, and the message hides the UR
 
 test('real fetch: an outside host goes through the proxy, loopback (v4 and v6) goes direct', async () => {
   const seen = [];
-  // The proxy only records what it was asked for (absolute-form GET or CONNECT), then refuses.
   const proxy = http.createServer((req, res) => { seen.push(req.url); res.writeHead(502).end(); });
   proxy.on('connect', (req, socket) => { seen.push(req.url); socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); });
   const direct = http.createServer((req, res) => res.end('direct'));

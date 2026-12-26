@@ -1,5 +1,3 @@
-// test/api-runs-bulk.test.mjs — POST /api/runs/bulk (runs redesign §3.2): Stop / Archive / Delete / restore over HTTP,
-// booted like test/archive-api.test.mjs.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -34,13 +32,12 @@ before(async () => {
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
   PROJECT = tmpDir('worca-cc-bulk-proj-');
-  await addProject({ name: 'bulk-proj', path: PROJECT });   // an interrupted run with a resume point resumes only while onboarded
+  await addProject({ name: 'bulk-proj', path: PROJECT });
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 afterEach(() => runs.clear());
-// A stand-in open tab: every frame the server broadcasts lands in `frames`.
 function listen() {
   const frames = [];
   const ws = { OPEN: 1, readyState: 1, send: (t) => frames.push(JSON.parse(t)) };
@@ -88,7 +85,6 @@ test('API: an interrupted run archives and deletes, resume point or not; Stop st
   assert.deepEqual(listed, { [dead]: false, [parked]: true });
   const st = await post('/api/runs/bulk', { action: 'stop', targets: [{ pipelineId: parked }] });
   assert.deepEqual(st.body.skipped.map((s) => [s.title, s.reason]), [['Parked run', 'interrupted; resume it first']]);
-  // A parked lineage the server drove is still in the runs Map: archiving the run drops it, so no hello replays a ghost.
   runs.set('r-parked', { id: 'r-parked', pipelineId: parked, projectDir: PROJECT, status: 'interrupted', title: 'Parked run' });
   const tab = listen();
   const r = await post('/api/runs/bulk', { action: 'archive', targets: [{ pipelineId: dead }, { pipelineId: parked }] });
@@ -96,9 +92,7 @@ test('API: an interrupted run archives and deletes, resume point or not; Stop st
   assert.deepEqual([r.body.done.map((d) => d.id), r.body.skipped], [[dead, parked], []]);
   for (const id of [dead, parked]) assert.ok(getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get(id).archived_at);
   assert.equal(runs.has('r-parked'), false);
-  // ...and the open tabs learn which live card to drop: the frame names it.
   assert.deepEqual(tab.frames.filter((f) => f.type === 'pipelines-changed').map((f) => f.removedRunIds), [['r-parked']]);
-  // Restore (Undo) brings the record back, never the resume point: it reads as not resumable.
   await post('/api/runs/bulk', { action: 'restore', targets: [{ pipelineId: parked }] });
   assert.equal(getDb().prepare('SELECT resume_point FROM pipelines WHERE id = ?').get(parked).resume_point, null);
   const h2 = await fetch(`${base}/api/history`).then((r) => r.json());
@@ -139,7 +133,6 @@ test('API: an interrupted run whose project was removed lists as not resumable, 
     assert.ok(getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get(a).archived_at);
     const del = await post('/api/runs/bulk', { action: 'delete', targets: [{ pipelineId: b }] });
     assert.deepEqual([del.body.done.map((d) => d.id), del.body.skipped], [[b], []]);
-    // The run's own "…" menu archives by key alone: the project cannot be resolved to a dir any more.
     const one = await fetch(`${base}/api/runs/${c}?projectKey=${projectKey(gone)}`, { method: 'DELETE' });
     assert.equal(one.status, 200, await one.text());
     assert.ok(getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get(c).archived_at);
@@ -159,7 +152,6 @@ test('API: an interrupted workspace run whose workspace is gone lists as not res
 });
 
 const stamps = (id) => ({ ...getDb().prepare('SELECT archived_at, deleted_at FROM pipelines WHERE id = ?').get(id) });
-/** 'waiting' when `promise` has no answer after `ms`. */
 const answered = (promise, ms = 300) => Promise.race([promise.then(() => 'answered'), new Promise((r) => setTimeout(() => r('waiting'), ms))]);
 
 test('API: bulk Archive, Delete and Restore, and one run\'s own Archive and Restore, each wait for the run lock', async () => {
@@ -181,7 +173,7 @@ test('API: bulk Archive, Delete and Restore, and one run\'s own Archive and Rest
     const run = await seed({ archived });
     const before = stamps(run.id);
     let done;
-    await withRunLock(run.id, async () => {              // an Apply to folder, a Check out
+    await withRunLock(run.id, async () => {
       done = ask(run);
       assert.equal(await answered(done), 'waiting', name);
       assert.deepEqual(stamps(run.id), before, `${name}: nothing happens before its turn`);
@@ -200,7 +192,7 @@ test('API: a Check out while bulk Archive or Delete looks at the run comes after
     const { id, key, dir } = await seedPipeline(repo, { status: 'done', title: 'Raced run',
       branch: { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
     await writeFile(join(dir, 'overview.json'), '{}');
-    const look = gateOpen((p) => p === join(dir, 'overview.json'));   // read after the last look for a checkout
+    const look = gateOpen((p) => p === join(dir, 'overview.json'));
     let checkout;
     try {
       const bulk = post('/api/runs/bulk', { action, targets: [{ pipelineId: id }] });
@@ -217,7 +209,6 @@ test('API: a Check out while bulk Archive or Delete looks at the run comes after
 test('API: Archive and Delete leave a run alone whose work was never committed, until the person was asked about just that', async () => {
   const repo = templateRepo('bulk-uncommitted', { branch: 'main', user: true, files: { 'README.md': '# hi\n' } });
   await addProject({ name: 'bulk-uncommitted', path: repo });
-  /** The server stopped after `done` was saved and before the work was committed: no record says that the checkout is kept. */
   const cutShort = async (feature) => {
     const { id, key } = await seedPipeline(repo, { status: 'done', title: 'Cut short' });
     const { worktreeDir } = await createWorktree({ projectDir: repo, pipelineId: id, sourceBranch: 'main', featureBranch: feature, baseDir: join(worcaHome(), 'runs', id, 'repos'), checkoutName: 'm' });
@@ -339,7 +330,7 @@ test('API: an archive the server stopped in is finished by the next Archive, and
   ].map(({ name, action }) => ({ name, run: async () => {
     const { id, dir } = await seedPipeline(PROJECT, { status: 'done', title: 'Cut short' });
     await writeFile(join(dir, 'prompt.md'), 'secret plan\n');
-    const claim = claimForArchive(id);                      // and then the server stopped
+    const claim = claimForArchive(id);
     const r = await post('/api/runs/bulk', { action, targets: [{ pipelineId: id }] });
     assert.deepEqual([r.body.done.map((d) => d.id), existsSync(dir)], [[id], false]);
     assert.equal(stamps(id).archived_at, claim);
@@ -374,7 +365,6 @@ test('API: Delete of a run whose archive left a folder behind never takes the br
 });
 
 test('API: bulk Archive waits for a run still in its teardown, then reclaims its run dir', async () => {
-  // The run's row and its done frame read stopped while the harness's finally still writes run.json into its dir.
   const { id, dir } = await seedPipeline(PROJECT, { status: 'stopped', title: 'Finishing run' });
   const entry = { id: 'r-finishing', pipelineId: id, projectDir: PROJECT, status: 'stopped', title: 'Finishing run', settled: false };
   let wrote = false;
@@ -388,8 +378,6 @@ test('API: bulk Archive waits for a run still in its teardown, then reclaims its
   assert.equal(existsSync(dir), false, 'the run dir is gone, not re-created by the teardown');
 });
 
-// #1659: after a server restart a tab holds a paused copy the server has no entry for, so `removedRunIds` is empty. The
-// frames name the pipelines too, and the tab drops its copy by that.
 test('API: archive and delete name removedPipelineIds with no server entry; a skipped target and restore name none', async () => {
   const seed = async (title) => (await seedPipeline(PROJECT, { status: 'stopped', title })).id;
   const [a, d, one] = [await seed('Bulk archived'), await seed('Bulk deleted'), await seed('Single archived')];

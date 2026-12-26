@@ -1,5 +1,3 @@
-// test/secrets-keyring-backend.test.mjs — the @napi-rs/keyring backend, over a fake module: the Secret Service pin
-// on every entry, create-only setKey, the error mapping, the lazy load, the in-flight guard and the primed answer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -8,7 +6,6 @@ import { callStore } from '../src/core/secrets/os-store.mjs';
 
 const ITEM = { service: 'worca-cc', account: 'vault-key-0123456789abcdef' };
 
-// A controllable fake: `held` is the stored secret; `getImpl` overrides getSecret.
 function fakeModule({ held = null, getImpl, setImpl } = {}) {
   const log = { entries: [], gets: 0, sets: 0 };
   const state = { held };
@@ -63,7 +60,6 @@ test('library errors map to locked or unavailable and keep no library text', asy
     assert.equal(err.code, code, msg);
     for (const s of [err.message, err.stack, JSON.stringify(Object.getOwnPropertyDescriptors(err))]) assert.ok(!s.includes(canary));
   }
-  // A constructor that throws (no Secret Service on Linux) maps too.
   class Throwing { constructor() { throw new Error('no secret service ' + canary); } }
   const err = await keyringOsStore({ keyring: { AsyncEntry: Throwing }, item: ITEM, kind: 'secret-service' }).getKey().catch((e) => e);
   assert.equal(err.code, 'unavailable');
@@ -91,7 +87,6 @@ test('in-flight guard: 3 timed-out getKey calls on a hung store make 1 native ca
   const s = keyringOsStore({ keyring, item: ITEM, kind: 'secret-service' });
   for (let i = 0; i < 3; i++) await assert.rejects(callStore(s, 'getKey', [], { timeoutMs: 50 }), { code: 'store-locked', reason: 'timeout' });
   assert.equal(log.gets, 1);
-  // A setKey waits on the pending read too: no native call while it is pending.
   await assert.rejects(callStore(s, 'setKey', [randomBytes(32)], { timeoutMs: 50 }), { code: 'store-locked' });
   assert.equal(log.gets, 1);
   assert.equal(log.sets, 0);
@@ -132,7 +127,6 @@ test('primed: returned once within 1000 ms; a second getKey, or one after 1000 m
   assert.notEqual(got, late);
   assert.equal(log.gets, 2);
   assert.ok(late.equals(Buffer.alloc(32)), 'a dropped primed key is zeroed');
-  // setKey drops a primed answer: a fresh item is never hidden behind a stale null.
   const fresh = fakeModule();
   const s2 = keyringOsStore({ keyring: fresh.keyring, item: ITEM, kind: 'secret-service', now });
   s2.prime(null);
@@ -143,7 +137,6 @@ test('primed: returned once within 1000 ms; a second getKey, or one after 1000 m
 
 const PROBE_ITEM = { service: 'worca-cc', account: 'vault-probe-0123456789abcdef' };
 
-// A per-account fake keyring for the probe: `items` maps account → bytes; `failGet` makes getSecret reject.
 function accountKeyring({ failGet = false, readBack } = {}) {
   const items = new Map();
   const log = [];

@@ -1,13 +1,9 @@
-// ui/public/chat/home-presets.mjs — the Chat home's "Start from a preset" chips (docs/run-presets.md): the
-// viewer's presets pinned to New run's current target, then Any project ones, at most HOME_PRESETS_MAX; a click
-// opens New run with the preset applied (the app's usePreset, Settings › Presets' Use path).
 import { presetSetupSummary } from '../run-presets-names.mjs';
 import { setRunButton } from '../icons.mjs';
 import { h as make } from '../dom.mjs';
 
 export const HOME_PRESETS_MAX = 6;
 
-/** { shown, more }: this target's pinned presets first, then the global ones, in the server's (name) order. */
 export function homePresets(presets, target, max = HOME_PRESETS_MAX) {
   const list = Array.isArray(presets) ? presets.filter((p) => p && p.id && p.scope) : [];
   const pinned = target ? list.filter((p) => p.scope.kind === target.kind && p.scope.ref === target.ref) : [];

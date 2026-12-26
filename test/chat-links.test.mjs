@@ -1,5 +1,3 @@
-// test/chat-links.test.mjs — chat link roots (issue 1064 §1–§2): resolve, every refusal, open_tab's strict target,
-// and the Files tab's reads of a branch root.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
@@ -75,7 +73,7 @@ test('target: strict errors for open_tab', async () => {
   await code(links.target([dirRoot], { path: 'src', line: 1 }), 'BAD_LINE');
   await code(links.target([dirRoot], { path: 'bin.dat', line: 1 }), 'BAD_LINE');
   await code(links.target([dirRoot], { path: 'nope.js' }), 'NOT_FOUND');
-  await code(links.target([dirRoot], { path: 'app.js' }), 'NOT_FOUND');      // two app.js, none at the top
+  await code(links.target([dirRoot], { path: 'app.js' }), 'NOT_FOUND');
   await code(links.target([dirRoot], { path: '.env' }), 'REFUSED');
   await code(links.target([dirRoot], { path: 'out/secret.txt' }), 'REFUSED');
   await code(links.target([dirRoot], { path: '/etc/hosts' }), 'BAD_PATH');
@@ -92,7 +90,6 @@ test('branch reads for the Files tab: list, read, openRaw, TOO_LARGE', async () 
   try { assert.equal((await fh.readFile('utf8')), 'x\ny\n'); } finally { await fh.close(); cleanup(); }
   const tiny = createChatLinks({ limits: { scanBytes: 1, listMax: 10, listTreeBytes: 1 << 20, cacheMs: 0, blobMax: 2, gitTimeoutMs: 5000 } });
   await code(tiny.openRaw(branchRoot, 'src/only-on-branch.js'), 'TOO_LARGE');
-  // a branch root never serves a refused file (.env and worca's own files are committed on the fixture's branch)
   await code(links.read(branchRoot, '.env'), 'REFUSED');
   await code(links.openRaw(branchRoot, '.claude/rules/worca/x.md'), 'REFUSED');
 });

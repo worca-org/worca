@@ -1,6 +1,3 @@
-// test/ui-flags.test.mjs — feature flags in the real shell (D4-D9, D12): the first paint hides an off
-// flag, a `flags` frame flips it live and fires onFlagChange, data-flag + data-min-level need both,
-// Settings › Labs lists / toggles / locks / resets at every level, and the chip links to the row.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,18 +12,14 @@ import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { FLAGS } from '../src/shared/flags/registry.mjs';
 
 const trackDom = useDomRelease(afterEach);
-// Any experimental flag does; found by its stage, so a flag that graduates never breaks this file.
 const FLAG = FLAGS.find((f) => f.stage === 'experimental' && !f.default);
 const KEY = FLAG.key;
-// The page's own element behind that flag, in the HTML before boot like shipped markup: the chip and the gate CSS need a real key.
 const html = readIndexHtml().replace('</body>', () => `<p id="flagged-note" data-flag="${KEY}" data-flag-chip>Shown while the flag is on.</p></body>`);
 const flagRow = (over = {}) => ({ key: KEY, title: FLAG.title, description: 'D', stage: 'experimental', on: false, source: 'default', locked: false, docs: null, docsUrl: null, requires: [], ...over });
 const css = readStyleCss();
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-// The three level-gate selectors (ui-levels.test.mjs pins them); jsdom never loads style.css.
 const LEVEL_GATES = [...css.matchAll(/:root\[data-level="\w+"\] \[data-min-level="\w+"\]:not\(\[data-level-keep\]\)/g)].map((m) => m[0]);
 
-/** Hidden by a flag gate (#flag-gates) or a level gate, on the element or an ancestor. */
 function gated(el) {
   const doc = el.ownerDocument;
   const flagSel = [...doc.getElementById('flag-gates').sheet.cssRules].map((r) => r.selectorText);
@@ -97,13 +90,11 @@ test('first paint, live flip, events, and flags × levels', async () => {
       assert.equal(c.className, 'flag-chip flag-chip-experimental');
       assert.equal(c.dataset.flag, 'requirements');
       assert.match(c.title, /Requirements is in Labs/);
-      // the stage word as everywhere else (Labs, like the Chat home's Shaper badge): short enough for the rail row
       assert.equal(c.textContent, 'Labs');
       assert.ok(!(b.nextElementSibling && b.nextElementSibling.classList.contains('flag-chip')), 'no chip row under it');
       assert.equal(doc.querySelectorAll('.nav > .flag-chip').length, 0, 'no flagged row of the rail gets a sibling chip');
       decorateFlagChips(doc);
       assert.equal(b.querySelectorAll('.flag-chip').length, 1, 'idempotent');
-      // the label rule (flex:1, ellipsis) must not take the chip: it keeps its own width
       const at = (sel) => css.indexOf(sel);
       assert.match(css, /\.nav button > span\.flag-chip\{[^}]*flex:none/);
       assert.ok(at('.nav button > span.flag-chip{') > at('.nav button > span:not(.nav-count){'), 'after the label rule, so it wins the tie');
@@ -199,7 +190,6 @@ test('Settings › Labs view: rows, toggle PATCH body, locked row, requires conf
   ]);
 });
 
-// The full app: the tab exists at every level, a `flags` frame flips the page, a chip deep-links to the row.
 async function bootApp({ level, flags }) {
   const window = trackDom(new JSDOM(renderIndexHtml(html, 'system', level, flags), { url: 'http://localhost:4320/#settings/experimental' })).window;
   window.Element.prototype.scrollIntoView = function () {};
@@ -255,9 +245,6 @@ test('app: the Labs tab shows at every level; a flags frame flips the page; the 
   ]);
 });
 
-// A repaint queued before a test's DOM was released still asks flagOn (#718's tag chips do on every Runs
-// list and header paint): releaseDom (test/helpers/jsdom-release.mjs) detaches <html> itself, so every
-// flag reads off instead of throwing into the next test.
 test('flagOn on a document without <html> reads off, never throws', () => {
   const { window } = new JSDOM('<!doctype html><html data-flags="runLabels"><body></body></html>');
   const doc = window.document;
@@ -270,7 +257,6 @@ test('flagOn on a document without <html> reads off, never throws', () => {
 test('A4: a tab gets its Beta chip inside the label as plain text; other hosts keep the sibling link; data-flag-chip names an ungated flag', () => {
   const { document: doc } = page();
   const strip = doc.getElementById('settings-tabs');
-  // No Settings tab is behind a flag today: a flagged tab like the old Presets one (a beta flag's tab).
   const tab = doc.createElement('button');
   Object.assign(tab, { type: 'button', className: 'tab', textContent: 'Summaries' });
   Object.assign(tab.dataset, { tab: 'demo', flag: 'commandSummaries', flagChip: '' });

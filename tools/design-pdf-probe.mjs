@@ -11,7 +11,6 @@ import { designChrome, RENDER_TIMEOUTS, runChrome, staticDoc } from '../src/core
 
 const KIT = fileURLToPath(new URL('../assets/deck-kit/deck-stage.js', import.meta.url));
 const SLIDES = 3;
-/** One page object per page; `/Type /Pages` is the page tree (scripts/deck-pdf.py's rule). */
 const PAGE = /\/Type\s*\/Page[^s]/g;
 
 const sections = Array.from({ length: SLIDES }, (_, i) => `<section><h1>Slide ${i + 1}</h1></section>`).join('');

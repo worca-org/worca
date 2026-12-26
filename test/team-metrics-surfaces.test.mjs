@@ -1,4 +1,3 @@
-// test/team-metrics-surfaces.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -17,8 +16,6 @@ test('status variants (§4.11 / board 4)', () => {
   assert.equal(projectTmState({ ...base, pending: 0, lastError: 'old error' }).kind, 'on', 'nothing pending → no Retry');
   assert.equal(projectTmState({ ...base, delegateTo: 'acme/gateway', delegateState: 'ok', runs: 12, recordsLocally: false }).kind, 'delegated');
   assert.equal(projectTmState({ ...base, delegateTo: 'acme/legacy-api', delegateState: 'invalid', recordsLocally: false }).kind, 'delegate-invalid');
-  // Enabled but unresolvable (the branch exists and has never been fetched): runs are skipped,
-  // so the cell must not read plain "On".
   assert.equal(projectTmState({ ...base, blocked: 'CONFIG_UNKNOWN', delegateCode: 'CONFIG_UNKNOWN' }).kind, 'blocked');
   assert.equal(projectTmState(base).kind, 'on');
 });
@@ -27,8 +24,6 @@ test('cell copy, actions and the Include my runs switch', () => {
   const on = renderProjectTmCell(base, { doc });
   assert.equal(on.dataset.kind, 'on', 'the cell names its state for the Getting started guide');
   assert.equal(on.className, 'tm-cell');
-  // Two-row block: the title is the cell's FIRST child (its own grid row), the status line
-  // follows it, and the control sits in its own child, never inside the status line.
   assert.equal(on.firstElementChild.className, 'tm-label');
   assert.equal(on.firstElementChild.textContent, 'Team metrics');
   assert.equal(on.firstElementChild.nextElementSibling.className, 'tm-line');
@@ -36,12 +31,10 @@ test('cell copy, actions and the Include my runs switch', () => {
   assert.equal(on.querySelector('.tm-line .tm-actions'), null);
   assert.equal(on.querySelector(':scope > .tm-actions .tm-record-row .txt').textContent, 'Include my runs');
   assert.match(renderProjectTmCell({ ...base, runs: 1 }, { doc }).textContent, /· 1 run recorded/, 'singular');
-  // A metrics home says which workspaces it carries and that its switch covers them too.
   assert.equal(on.querySelector('.tm-home-for'), null, 'no hint when the project is nobody\'s home');
   const home = renderProjectTmCell({ ...base, homeFor: ['IoT Platform'] }, { doc });
   assert.equal(home.querySelector('.tm-home-for').textContent, 'Metrics home for IoT Platform · "Include my runs" covers its workspace runs too');
   assert.equal(renderProjectTmCell({ ...base, enabled: false, homeFor: ['X'] }, { doc }).querySelector('.tm-home-for'), null, 'an Off project cannot be a live home');
-  // "Include my runs" off: still on for the team, but the row must not read as a green "On".
   const mine = renderProjectTmCell({ ...base, record: false }, { doc });
   assert.ok(mine.querySelector('.tm-dot.grey') && !mine.querySelector('.tm-dot.green'));
   assert.equal(mine.querySelector('.tm-status').textContent, 'On for the team · yours excluded');
@@ -129,8 +122,6 @@ test('workspace card: one projects table (project · metrics branch · status), 
   const ok = renderWsMetricsRow({ home: { state: 'ok', slug: 'acme/gateway', runs: 54 }, members, counts: {} }, { doc });
   assert.equal(ok.querySelector('.ws-tbl-head .badge').textContent, '6');
   assert.deepEqual([...ok.querySelectorAll('.ws-projects-tbl th')].map((t) => t.textContent), ['Project', 'Metrics status', 'Metrics branch', 'Workspace runs']);
-  // Metrics status: which metrics exist for the project — "–", ✓ Project metrics, ✓ Workspace
-  // metrics, or both (workspace first). Routing is told by the branch column, not the status.
   const status = (td) => td.querySelector('.ws-metric') ? [...td.querySelectorAll('.ws-metric')].map((l) => `${l.querySelector('.ws-mark').classList.contains('ok') ? '✓' : '✗'} ${l.textContent}`) : td.textContent;
   const rows = [...ok.querySelectorAll('tbody tr.ws-member')].map((tr) => [
     tr.classList.contains('home'), tr.querySelector('.ws-member-slug').textContent,
@@ -149,11 +140,9 @@ test('workspace card: one projects table (project · metrics branch · status), 
   assert.equal(ok.querySelector('.ws-tbl-actions button.ws-home-change').textContent, 'Change metrics home…');
   assert.ok(!ok.querySelector('.ws-home-hint'), 'a healthy home with "Include my runs" on needs no sentence');
 
-  // Own-branch / no-origin members are skipped by routing, so they alone do not earn the button.
   const unroutable = renderWsMetricsRow({ home: { state: 'ok', slug: 'acme/gateway', runs: 1 }, members: [members[1], members[2], members[3]], counts: {} }, { doc });
   assert.ok(!unroutable.querySelector('button.ws-route'));
 
-  // The home's "Include my runs" off: the one warning worth a sentence.
   const off = renderWsMetricsRow({ home: { state: 'ok', slug: 'acme/gateway', runs: 54, record: false }, members: [members[1]], counts: {} }, { doc });
   assert.match(off.querySelector('.ws-home-hint.warn').textContent, /Your workspace runs are not recorded: "Include my runs" is off on acme\/gateway\./);
   assert.ok(off.querySelector('.ws-home-hint .tm-dot.amber'));

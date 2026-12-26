@@ -1,7 +1,3 @@
-// test/policy-gate.test.mjs
-// The run-entry team-cap gates (src/core/policy/gate.mjs): soft everywhere — an acknowledgement
-// once per window, an override per run, a required reason, warn-on-breach and unattended runs.
-// The policy comes from the discovery CACHE (writeTeamPolicyPrefs), so no git is involved.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -76,7 +72,7 @@ test('total cap: onBreach warn and unattended runs never block; a tighter LOCAL 
   cachePolicy({ 'cost.totalLimitUsd': { kind: 'soft', value: 3 } }, { acks: {} });
   g = await checkTeamTotalGate({ projectDir: proj }, { unattended: true });
   assert.equal(g.blocked, false); assert.equal(g.warned, true);
-  await setTotalCostLimitUsd(1);                   // local 1 < team 3: the binding cap is local → not a team gate
+  await setTotalCostLimitUsd(1);
   g = await checkTeamTotalGate({ projectDir: proj });
   assert.equal(g.blocked, false); assert.equal(g.caps.total.binding, 'local');
   await setTotalCostLimitUsd('');
@@ -97,7 +93,6 @@ test('pipeline cap at resume: blocked, then overridden with the reason persisted
   assert.deepEqual(st.overrides, ['pipeline']); assert.equal(st.reason, 'demo'); assert.equal(st.home, 'acme/gateway'); assert.equal(st.sha, 'abc1234def');
   g = checkTeamPipelineGate(caps, { pipelineId: id, spentSoFar: 1250 });
   assert.equal(g.blocked, false, 'the override persists on the run');
-  // A default-kind team cap is the developer's own cap: never a team gate.
   cachePolicy({ 'cost.pipelineLimitUsd': { kind: 'default', value: 1 } }, { acks: {} });
   const d = await teamCapsForTarget({ projectDir: proj });
   assert.equal(d.pipeline.binding, 'team-default');

@@ -1,7 +1,3 @@
-// test/elevenlabs-core.test.mjs
-// The ElevenLabs plumbing in src/core/elevenlabs.mjs: the promo scripts re-export the very same
-// functions, an account voice becomes a candidate, a caller's AbortSignal reaches the fetch, and
-// an HTTP failure's `detail` is redacted BEFORE it is cut. Offline: every fetch is a stub.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -9,8 +5,6 @@ import * as core from '../src/core/elevenlabs.mjs';
 import * as promo from '../scripts/promo-common.mjs';
 import { rankVoices } from '../scripts/promo-voices.mjs';
 
-// ElevenLabs' older 32-hex key shape: redactKey's `sk_` shape rule never masks it, so only the
-// key argument can.
 const K = '5f1c9e2ab7d04c3e8a6b1d9f0e2acdef';
 
 const SHARED = [
@@ -45,7 +39,6 @@ test('elevenFetch: a caller\'s abort reaches the fetch and rejects as a network 
   const fetchImpl = (url, init) => new Promise((resolve, reject) => {
     seen.push(init);
     if (!init.signal) { reject(new Error('no signal')); return; }
-    // A ref'd bound, so a fetch that never sees the caller's abort fails instead of draining the loop.
     const hung = setTimeout(() => reject(new Error('hung')), 3000);
     init.signal.addEventListener('abort', () => {
       clearTimeout(hung);
@@ -66,13 +59,11 @@ test('elevenFetch: a caller\'s abort reaches the fetch and rejects as a network 
   assert.ok(seen[0].signal instanceof AbortSignal, 'the fetch saw a signal');
   assert.equal(seen[0].signal.aborted, true);
 
-  // With a caller's signal that never aborts, elevenFetch's own timer still ends the call.
   await assert.rejects(
     core.elevenFetch('/v2/voices', { key: K, signal: new AbortController().signal, timeoutMs: 30, fetchImpl, base: 'https://el.test' }),
     (e) => e instanceof core.ElevenError && e.status === 0 && /network error \(AbortError\)$/.test(e.message),
   );
 
-  // timeoutMs: 0 turns off elevenFetch's own timer: the caller's signal alone, or no signal at all.
   const ok = [];
   const okImpl = async (url, init) => { ok.push(init); return new Response('{}', { status: 200 }); };
   const own = new AbortController();
@@ -108,7 +99,6 @@ test('elevenFetch: the detail is redacted before it is cut to 200 characters', a
       return true;
     },
   );
-  // A long detail with no key in it is still cut to 200 characters, in `detail` and in the message.
   await assert.rejects(
     core.elevenFetch('/v1/music', { key: K, method: 'POST', body: { prompt: 'x' }, fetchImpl: answer(400, { detail: 'z'.repeat(300) }), base: 'https://el.test' }),
     (e) => {
@@ -121,7 +111,6 @@ test('elevenFetch: the detail is redacted before it is cut to 200 characters', a
 });
 
 test('fetchPublic: a download stops at maxBytes, and an empty, failed or non-http answer is null', async () => {
-  // 64 chunks of 64 KiB (4 MiB) against a 1 MiB cap: the stream counts what was pulled from it.
   const CHUNK = 64 * 1024;
   let pulls = 0;
   let cancelled = false;
@@ -143,7 +132,6 @@ test('fetchPublic: a download stops at maxBytes, and an empty, failed or non-htt
   assert.equal(await core.fetchPublic('https://cdn.example/p.mp3', { fetchImpl: async () => new Response('gone', { status: 404 }) }), null);
   assert.equal(await core.fetchPublic('ftp://cdn.example/p.mp3', { fetchImpl: async () => { throw new Error('never called'); } }), null);
 
-  // A body that stops sending after its headers: the timeout ends the read too (an injected body is tied to no signal).
   let stalledCancelled = false;
   const stalled = () => new Response(new ReadableStream({
     pull: () => new Promise(() => {}),

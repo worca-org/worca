@@ -43,24 +43,19 @@ function makeEntry(overrides = {}) {
   };
 }
 
-// ── unit: wireRun captures the short id from the orchestrator's state event ──
 test('wireRun: state.id is captured onto entry.pipelineId; null does not clobber', () => {
   const entry = makeEntry({ id: 'uuid-AAAA' });
   runs.set(entry.id, entry);
   try {
     _testing.wireRun(entry);
 
-    // Pre-createPipeline snapshots in the orchestrator have id=null. Must NOT
-    // clobber a missing pipelineId with null/undefined.
     entry.orch.emit('state', { id: null, status: 'running', phase: 'preflight' });
     assert.equal(entry.pipelineId, undefined, 'null id is ignored');
     assert.equal(entry.status, 'running', 'status still mirrored');
 
-    // Post-createPipeline snapshot carries the short id.
     entry.orch.emit('state', { id: 'ab12cd34', status: 'running', phase: 'preflight' });
     assert.equal(entry.pipelineId, 'ab12cd34', 'short id captured');
 
-    // A later snapshot without an id must not erase the captured value.
     entry.orch.emit('state', { status: 'done' });
     assert.equal(entry.pipelineId, 'ab12cd34', 'missing id leaves capture intact');
     assert.equal(entry.status, 'done');
@@ -69,7 +64,6 @@ test('wireRun: state.id is captured onto entry.pipelineId; null does not clobber
   }
 });
 
-// ── unit: 'subagent' is a wired event — buffered + tagged, no status side-effect ──
 test("wireRun: 'subagent' events are buffered/tagged and do NOT mutate status", () => {
   const entry = makeEntry({ id: 'uuid-SUB1', status: 'running' });
   runs.set(entry.id, entry);
@@ -95,20 +89,13 @@ test("wireRun: 'subagent' events are buffered/tagged and do NOT mutate status", 
   }
 });
 
-// ── regression: a payload carrying its OWN runId must NOT override the run UUID ──
-// orchestrator._subAgentTransition USED TO emit { runId: state.id, … } where state.id
-// is the pipeline SHORT id (e.g. 'ab12cd34'), not the run UUID. Before this fix the
-// server's `{ runId: id, ...event }` let the payload runId win, so the broadcast was
-// re-tagged with the short id and the client spawned a phantom "(untitled)" run keyed
-// by it. The server runId (the runs-Map key) must always win — like every run broadcast. We
-// hand-build the payload (not via the orchestrator) so this guard survives Task 1.
 test("wireRun: a payload's own runId never overrides the authoritative run UUID", () => {
   const entry = makeEntry({ id: 'uuid-REAL', status: 'running' });
   runs.set(entry.id, entry);
   try {
     _testing.wireRun(entry);
     entry.orch.emit('subagent', {
-      runId: 'ab12cd34',          // pipeline short id (state.id) — the old bug source
+      runId: 'ab12cd34',
       transition: 'spawn', id: 'tool_1', label: 'research auth',
       nodeId: 's0_0', status: 'running', ts: 123,
     });
@@ -121,7 +108,6 @@ test("wireRun: a payload's own runId never overrides the authoritative run UUID"
   }
 });
 
-// ── integration: /api/runs exposes id=pipelineId, runId=uuid so dedup works ──
 test('/api/runs: live entries expose the pipeline short id when known', async () => {
   const projectDir = await makeProjectDir();
   const entry = makeEntry({
@@ -147,7 +133,6 @@ test('/api/runs: live entries expose the pipeline short id when known', async ()
   }
 });
 
-// ── integration: before createPipeline fires a state-with-id, id falls back to UUID ──
 test('/api/runs: live entries fall back to UUID before any state event with an id', async () => {
   const projectDir = await makeProjectDir();
   const entry = makeEntry({

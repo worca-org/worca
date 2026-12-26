@@ -1,6 +1,3 @@
-// test/route-errors.test.mjs — a route error leaves the server as one scrubbed JSON answer, written by the global
-// error handler (ui/routes/http.mjs errorResponse). A thrown error's status counts only when the error says it is
-// meant for the caller (`expose`), so an upstream 401 carried on an error never becomes the route's own answer.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -14,8 +11,6 @@ useTempHome(after);
 
 let homeDir, srv, base, prevHome;
 
-// The project store's one read (src/core/project-registry.mjs readRows), or the read `armedSql` names, fails while armed;
-// every other statement runs.
 const realAll = StatementSync.prototype.all;
 let armed = null;
 let armedSql = /FROM projects ORDER BY/;
@@ -51,7 +46,6 @@ const get = async (path, err, sql = /FROM projects ORDER BY/) => {
     return { status: r.status, body: await r.json() };
   } finally { armed = null; }
 };
-// mcpjson's project lookup reads the store before its own try, so an error there reaches the global handler.
 const NO_CATCH = '/api/mcp/projects/demo-0123abcd/mcpjson';
 
 test('a store error on a route answers one scrubbed JSON 500, and the server keeps serving', async () => {
@@ -86,23 +80,17 @@ test('a store error on a route answers one scrubbed JSON 500, and the server kee
   ]);
 });
 
-// Every 5xx a route sends by hand must carry the same scrub as the global handler: through sendError, sendMapped or
-// errorResponse, as fixed words, or with the error's own text inside scrubGitText or scrubGitTail. An error's text sent any other way
-// can carry a token from a git URL or a provider message. A status that is computed (a map with a `|| 500`, a ternary)
-// counts, and so does a `{ status: 500, … }` a helper hands to the route.
 test('no route answers a 5xx with an error\'s own text unscrubbed', async () => {
   const { readFileSync, readdirSync } = await import('node:fs');
   const { join } = await import('node:path');
   const root = new URL('..', import.meta.url).pathname;
   const files = ['ui/server.mjs', 'src/core/workspace-map/start.mjs', ...['ui/routes', 'ui/server'].flatMap((dir) => readdirSync(join(root, dir), { recursive: true })
     .filter((f) => f.endsWith('.mjs')).map((f) => join(dir, f)))];
-  // What these send is not a caught error's text, or no 5xx: a line here needs its reason.
   const FINE = new Map([
     ['ui/server/run-files.mjs OFFICE_PDF_STATUS[e.code] || 422', 'an OfficePreviewError holds fixed words'],
     ['ui/server/presets.mjs PRESET_STATUS[err && err.code] || 500', 'its 500 is a fixed sentence'],
     ['ui/routes/scripts/scripts.mjs ctx.agentErrorStatus(code)', 'only the store\'s own coded messages, else fixed words'],
   ]);
-  /** The text between the bracket at `open` and its match, quoted brackets skipped. */
   const inside = (src, open, [o, c] = ['(', ')']) => {
     let depth = 0;
     let quote = null;
@@ -123,7 +111,6 @@ test('no route answers a 5xx with an error\'s own text unscrubbed', async () => 
     return t;
   }, text);
   const flat = (text) => text.replace(/\s+/g, ' ').trim();
-  /** What `name` was last set to before `at` (a status or a body built a line earlier). */
   const setTo = (src, at, name) => [...src.slice(0, at).matchAll(new RegExp(`\\b(?:const|let)\\s+${name}\\s*=\\s*([^;]*);`, 'g'))].at(-1)?.[1];
   const ERROR_TEXT = /errText\(|\.message\b|String\(|\.stderr\b|\.error\b|\berror:\s*(?:message|msg)\b|\w+ErrorBody\(/;
   const offenders = [];

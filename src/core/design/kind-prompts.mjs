@@ -1,12 +1,3 @@
-// src/core/design/kind-prompts.mjs
-// Design P7 (Task 7): the prompt copy a deck (`presentation`, `pitch`) or a video adds to P2's prompts. On these board
-// kinds one section is one slide or one scene on a fixed 1920×1080 canvas (M5, M9), shell slots do not apply (L7.4),
-// and worca wraps the sections in the stage. A document's copy is here too: one section is one part of the document,
-// with no slots, its page in the plan and its look from the kit. A web page adds nothing here: its own copy stays in
-// prompts.mjs.
-// prompts.mjs composes these into the system and user prompts; this module imports nothing from it, so no ESM cycle
-// can read its top-level constants before they exist.
-
 import { MAX_SECTIONS } from './ids.mjs';
 import { isBoardKind, isDeckKind, isDocKind, isFilmKind } from './kinds.mjs';
 
@@ -26,7 +17,6 @@ const DOC_SHAPE = '{"v":1,"kind":"document","title":"…","page":"A4","toc":true
 
 const DECK_SHAPE = '{"v":1,"kind":"pitch","title":"…","canvas":{"w":1920,"h":1080},"notes":"…","sections":[{"id":"title","job":"Title","brief":"…","parts":["html","css"]}]}';
 const FILM_SHAPE = '{"v":1,"kind":"video","title":"…","canvas":{"w":1920,"h":1080,"fps":60},"notes":"…","sections":[{"id":"open","job":"Open","brief":"…","parts":["html","css","js"],"duration":6}]}';
-/** A video's plan shape when the film has sound (SPEC §7): each scene may carry the words its voice speaks. */
 const FILM_SHAPE_SAY = FILM_SHAPE.replace('"brief":"…"', () => '"brief":"…","say":"…"');
 
 const LEAD_LINES = new Map([
@@ -36,50 +26,29 @@ const LEAD_LINES = new Map([
   ['document', Object.freeze(['This design is a document: a report, an analysis, an architecture document or what the brief asks for. It is read on screen and printed.'])],
 ]);
 
-/** Seconds as a prompt prints them: at most two decimals, so `0.1 + 0.2` reads `0.3`. */
 const seconds = (x) => Number(x.toFixed(2));
 const durationOf = (s) => (Number.isFinite(s?.duration) ? s.duration : 0);
 
-/**
- * The board lead's shell rule, in place of P2's slot rule: the three markers, no slots and nothing of the slides or
- * scenes. '' for a web page.
- * @param {string} kind
- * @returns {string}
- */
 export function boardShellRule(kind) {
   if (!isBoardKind(kind)) return '';
   const unit = isFilmKind(kind) ? 'scene' : 'slide';
   return `Shell rules: a \`<head>\` element, then exactly one \`<!--worca:head-->\` inside \`<head>\`, one \`<!--worca:sections-->\` in \`<body>\` and one \`<!--worca:foot-->\` at the end of \`<body>\`. No slots and nothing of the ${unit}s: worca wraps them in the stage. The assembler refuses a shell that breaks these rules (BAD_SHELL) at the end of a paid round.`;
 }
 
-/**
- * The C-2 plan shape a board lead writes, one line. '' for a web page (P2's shape stays in prompts.mjs). A video
- * whose film has sound shows `"say"` after each scene's brief; `sound` changes nothing for a deck.
- * @param {string} kind
- * @param {{ sound?: boolean }} [opts]
- * @returns {string}
- */
 export function boardPlanShape(kind, { sound = false } = {}) {
   if (isDeckKind(kind)) return DECK_SHAPE;
   if (isFilmKind(kind)) return sound === true ? FILM_SHAPE_SAY : FILM_SHAPE;
   return '';
 }
 
-/** A document lead's shell rule, in place of P2's slot rule: the three markers, the title block, no slots. */
 export function docShellRule() {
   return DOC_SHELL_RULE;
 }
 
-/** The C-2 plan shape a document lead writes, one line. */
 export function docPlanShape() {
   return DOC_SHAPE;
 }
 
-/**
- * The lead's section block for a deck, a video or a document, in place of P2's bands and slots. '' for a web page.
- * @param {string} kind
- * @returns {string}
- */
 export function leadKindBlock(kind) {
   if (isDeckKind(kind)) return DECK_LEAD;
   if (isFilmKind(kind)) return FILM_LEAD;
@@ -87,12 +56,6 @@ export function leadKindBlock(kind) {
   return '';
 }
 
-/**
- * What every builder of a deck, a video or a document is told, appended to P2's builder system prompt. '' for a web
- * page.
- * @param {string} kind
- * @returns {string}
- */
 export function builderKindBlock(kind) {
   if (isDeckKind(kind)) return DECK_BUILDER;
   if (isFilmKind(kind)) return FILM_BUILDER;
@@ -100,14 +63,6 @@ export function builderKindBlock(kind) {
   return '';
 }
 
-/**
- * The lead's first-prompt lines for a kind: what a presentation, a pitch, a video or a document is. None for a web
- * page. A video whose film has sound (`sound`, `{ music }`) is told worca adds the voice, and the music when
- * `sound.music`, in place of the "with no sound" line (SPEC §7); `sound` changes nothing for any other kind.
- * @param {string} kind
- * @param {{ sound?: { music?: boolean } | null }} [opts]
- * @returns {string[]}
- */
 export function leadKindLines(kind, { sound = null } = {}) {
   if (isFilmKind(kind) && sound && typeof sound === 'object') {
     return [`This design is a video made of HTML and JavaScript. worca adds a voice${sound.music === true ? ' and music' : ''}. Aim at the length the brief names.`];
@@ -115,15 +70,6 @@ export function leadKindLines(kind, { sound = null } = {}) {
   return [...(LEAD_LINES.get(kind) ?? [])];
 }
 
-/**
- * A builder's user-prompt lines: its slide's place in the deck, its scene's window in the film, or its part's place in
- * the document and the printed page (here, so the builder system prompt stays one prefix per kind). `section` is found
- * in `plan.sections` by id, never by identity (the engine can pass its own section record); an id not in the plan, or
- * a web page, gives none. A video scene with a clip (`clip`, from the checked sound manifest: `at` and `seconds` in
- * scene time, one `{ t, text }` cue per sentence) is also told when its voice speaks and each sentence starts (SPEC §7).
- * @param {{ kind: string, plan: { page?: string, sections?: object[] } | null | undefined, section: { id?: string } | null | undefined, clip?: { at: number, seconds: number, cues: { t: number, text: string }[] } | null }} opts
- * @returns {string[]}
- */
 export function builderKindLines({ kind, plan, section, clip = null } = {}) {
   if (!(isBoardKind(kind) || isDocKind(kind)) || typeof section?.id !== 'string') return [];
   const list = Array.isArray(plan?.sections) ? plan.sections : [];

@@ -1,6 +1,3 @@
-// The plan index (plan 03 C10, README S14): `plans.json` at the top of a run's folder, found by its exact path in the
-// run's file index, read safely, and checked: the plans in build order, the run's members as a sequence takes them
-// (positions from 1), and the plans the run left open (WF23). It never asks which workflow wrote the file (WF27).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { link, mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
@@ -18,7 +15,6 @@ after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: 
 
 const setRow = (id, sql, ...args) => getDb().prepare(`UPDATE pipelines SET ${sql} WHERE id = ?`).run(...args, id);
 
-/** design-spec.md WF25's index, verbatim, with `attachments` on p3t1. */
 const WF25 = () => ({
   task: 'Team accounts: roles, invites, billing.',
   plans: [
@@ -34,10 +30,6 @@ const WF25 = () => ({
   },
 });
 
-/**
- * An ended planning run with the four plan files indexed and `index` written at `rel` (JSON unless a string), indexed
- * as Sweep indexes it (kinds `index` and `result`). `index: null` writes no index.
- */
 async function planningRun({ index = WF25(), rel = PLAN_INDEX_FILE } = {}) {
   const dir = gitDir('plan-index');
   dirs.push(dir);
@@ -64,7 +56,7 @@ test('the page\'s index reads: 4 plans in order, positions [], [1], [1], [3]', a
   assert.equal(PLAN_INDEX_MAX_BYTES, 262144);
   const shuffled = WF25();
   shuffled.plans.reverse();
-  delete shuffled.plans[1].status;          // p2t2: missing status is ready
+  delete shuffled.plans[1].status;
   const run = await planningRun({ index: shuffled });
   const index = await readPlanIndex(run.id);
   assert.equal(index.ok, true, JSON.stringify(index));
@@ -82,7 +74,6 @@ test('the page\'s index reads: 4 plans in order, positions [], [1], [1], [3]', a
   assert.deepEqual(members[0].plan, { artifact: { run: run.id, path: 'p1t1-plan.md' }, files: [] });
   assert.deepEqual(members[3], { title: 'Billing page', plan: { artifact: { run: run.id, path: 'p3t1-plan.md' },
     files: ['team-accounts.fig'] }, dependsOn: [3] });
-  // A sweep note between plans carries plan: null.
   const between = WF25();
   between.sweep.open = [{ plan: null, what: 'Who pays for a seat added mid-month?' }];
   const read = await readPlanIndex((await planningRun({ index: between })).id);

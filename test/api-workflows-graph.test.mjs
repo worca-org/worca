@@ -11,19 +11,16 @@ import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Outer isolation that outlives the per-suite before/after — lifted VERBATIM
-// from test/api-workflows.test.mjs:1-36 (only the mkdtemp prefix differs).
 useTempHome(after);
 
 let homeDir, srv, base, prevHome;
 
 before(async () => {
-  // Redirect the global ~/.worca-cc (workflow store) into a sandbox.
   homeDir = tmpDir('worca-cc-wfgraphapi-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  process.env.WORCA_MOCK = '1'; // keep /api/run offline
-  const { app } = await import('../ui/server.mjs'); // imported => no port bind
+  process.env.WORCA_MOCK = '1';
+  const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -36,10 +33,6 @@ after(async () => {
   await rm(homeDir, { recursive: true, force: true });
 });
 
-// NOTE: the tests in this file are ORDER-DEPENDENT — rows accumulate in the one
-// sandbox home, and the `?archived=1` case expects exactly ['Arch Me'].
-// node:test runs a file's top-level tests sequentially, so that is safe; do not
-// reorder them and do not add a passing save before the 422 case.
 const api = async (method, path, body) => {
   const res = await fetch(`${base}${path}`, {
     method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -66,10 +59,6 @@ test('POST /api/workflows with version 2 saves a graph row', async () => {
 });
 
 test('an invalid graph is 422 with the SHARED validator issues, byte for byte', async () => {
-  // w3 must be a DISTINCT pair into an already-wired input. Repeating w1's
-  // endpoints would make it a duplicate PAIR, and V6 runs BEFORE V7, so
-  // errors[0].code would be 'V6' — the identity assertion would still hold, but
-  // the rule under test would not be the one pinned.
   const bad = { ...GOOD, wires: [...GOOD.wires,
     { id: 'w3', from: { node: 'n_task', port: 'task' }, to: { node: 'n_end', port: 'result' } }] };
   const r = await api('POST', '/api/workflows', bad);
@@ -83,16 +72,11 @@ test('an invalid graph is 422 with the SHARED validator issues, byte for byte', 
 });
 
 test('a malformed nodes/wires entry is 422, never a 500 and never a written row', async () => {
-  // `nodes:[{}], wires:[{}]` used to 500 with "Cannot read properties of
-  // undefined (reading 'node')" — the validator indexed the id-less node under
-  // `undefined`, so the endpoint-less wire resolved through it and threw.
   const bare = await api('POST', '/api/workflows', { version: 2, name: 'Bare', nodes: [{}], wires: [{}] });
   assert.equal(bare.status, 422);
   assert.equal(bare.body.error, 'invalid graph');
   assert.ok(bare.body.errors.some((e) => e.code === 'V2'));
   assert.ok(bare.body.errors.some((e) => e.code === 'V5'));
-  // A `null` node validated CLEAN and was written; Ask's shapeWorkflow then threw
-  // for every thread until the row was deleted.
   const nulled = await api('POST', '/api/workflows', { ...GOOD, name: 'Nulled', nodes: [null, ...GOOD.nodes] });
   assert.equal(nulled.status, 422);
   assert.ok(nulled.body.errors.some((e) => e.code === 'V1' && /nodes\[0\] must be an object \(got null\)/.test(e.message)));
@@ -100,8 +84,6 @@ test('a malformed nodes/wires entry is 422, never a 500 and never a written row'
 });
 
 test('a v2 save validates agent node config against the model catalog', async () => {
-  // Parity with the v1 branch (`ui/server.mjs:3150-3156`): without it a body
-  // carrying `config: { model: 'nope' }` is stored and only fails at the spawn.
   const bad = { ...GOOD, name: 'Bad Model',
     nodes: GOOD.nodes.map((n) => (n.id === 'n_plan' ? { ...n, config: { model: 'nope' } } : n)) };
   const r = await api('POST', '/api/workflows', bad);
@@ -149,7 +131,6 @@ test('PATCH /api/config without a workflowId refuses wire config', async () => {
 });
 
 test('DELETE /api/config/workflow clears nodes AND wires', async () => {
-  // A catalog id: PATCH /api/config -> setNodeModel validates against listModels().
   await api('PATCH', '/api/config',
     { projectDir: homeDir, workflowId: 'wf_g', nodes: { n_plan: { model: 'claude-sonnet-5' } } });
   const res = await fetch(`${base}/api/config/workflow?projectDir=${encodeURIComponent(homeDir)}&workflowId=wf_g`,
@@ -159,11 +140,6 @@ test('DELETE /api/config/workflow clears nodes AND wires', async () => {
   assert.equal(body.config.workflows.wf_g, undefined);
 });
 
-// MAJ-1: the three run-config arms wrote `workflowId` into the normalized tables
-// with no shape check, so '__proto__' poisoned readWorkflowsMap for the whole
-// project. isSafeWorkflowId (workflows.mjs) is now the ONE gate; the recovery
-// route (DELETE /api/config/workflow) deliberately stays ungated so an
-// already-poisoned row can still be cleared.
 test('PATCH /api/config refuses an unsafe workflowId on every arm and still accepts a safe one', async () => {
   await checkRows([
     { name: 'PATCH /api/config refuses an unsafe workflowId on every arm', run: async () => {
@@ -194,10 +170,6 @@ test('PATCH /api/config refuses an unsafe workflowId on every arm and still acce
   ]);
 });
 
-// C-3: a save named "Default" used to answer 201 with an invisible, unreadable,
-// undeletable wf_default row. 422 is the same code the shared validator's
-// refusal uses, and the body carries NO issues array so app.js's gvApi.saveWorkflow
-// hands `error` straight to the save dialog's .sd-msg.
 test('POST /api/workflows refuses a name that slugs onto wf_default with a 422', async () => {
   const before = prepare('SELECT COUNT(*) AS n FROM workflows').get().n;
   for (const name of ['Default', '  dEfAuLt  ', 'default!!']) {
@@ -214,15 +186,11 @@ test('POST /api/workflows refuses a name that slugs onto wf_default with a 422',
   assert.equal(list.body.workflows.find((w) => w.id === 'wf_default').nodes.length, 7);
 });
 
-// MAJ-5: two "Save a copy" clicks both mint wf_full-copy; the second used to
-// answer 201 while silently replacing the first and inheriting its createdAt.
 test('POST /api/workflows answers 409 when the MINTED id is already taken', async () => {
   const first = await api('POST', '/api/workflows', { ...GOOD, name: 'Full copy' });
   assert.equal(first.status, 201);
   assert.equal(first.body.workflow.id, 'wf_full-copy');
 
-  // A DIFFERENT but equally legal graph (task -> planner -> refiner -> end):
-  // exactly one end node, every input wired, so the 422 arm cannot mask the 409.
   const bigger = { ...GOOD, name: 'Full copy',
     nodes: [GOOD.nodes[0], GOOD.nodes[1],
       { id: 'n_ref', kind: 'agent', key: 'refiner', x: 450, y: 0, config: {} }, GOOD.nodes[2]],
@@ -242,17 +210,12 @@ test('POST /api/workflows answers 409 when the MINTED id is already taken', asyn
   assert.equal(still.body.nodes.some((n) => n.id === 'n_ref'), false, 'the clashing graph was NOT written');
   assert.equal(still.body.createdAt, first.body.workflow.createdAt);
 
-  // The in-place re-save (body.id present) must still succeed — this is the
-  // ordinary Save on a loaded row and it may not be broken by the 409.
   const resave = await api('POST', '/api/workflows', { ...bigger, id: 'wf_full-copy' });
   assert.equal(resave.status, 201);
   assert.equal(resave.body.workflow.nodes.length, 4);
   assert.equal(resave.body.workflow.createdAt, first.body.workflow.createdAt, 'createdAt is preserved in place');
 });
 
-// MAJ-2: an oversized POST used to run the O(n^2) loop analysis on the raw body
-// and then answer with an N+3-entry error array (>2x amplification). The 422
-// body is now O(1) whatever the input size.
 test('POST /api/workflows answers ONE V1 issue for an over-limit graph', async () => {
   const nodes = [...GOOD.nodes];
   for (let i = 0; i < 500; i++) nodes.push({ id: `n_x${i}`, kind: 'agent', key: 'planner', x: i, y: 0, config: {} });

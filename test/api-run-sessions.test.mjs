@@ -1,4 +1,3 @@
-// test/api-run-sessions.test.mjs — every session of a run, and its raw trace, over HTTP.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile, appendFile, symlink, link, chmod, truncate } from 'node:fs/promises';
@@ -73,10 +72,8 @@ test('a person who leaves while the trace opens leaves no open file behind', asy
   assert.deepEqual(left, { opened: 1, leftOpen: 0 });
 });
 
-// ── v2: the report's own rules (no server), the flag, and path safety on the raw route ──
-
 async function writeTrace(dir, sid, recs, { tail = '', at = {} } = {}) {
-  let ts = '2026-10-28T10:00:00.000Z';                       // `at[kind]`: that record's time (every host opens in the same ms)
+  let ts = '2026-10-28T10:00:00.000Z';
   const t = createSessionTrace({ pipelineDir: dir, sid, runId: 'r1', now: () => ts });
   for (const [kind, f] of recs) { ts = at[kind] ?? '2026-10-28T10:00:00.000Z'; t.append(kind, f); }
   await t.flush();
@@ -98,27 +95,27 @@ test('v2 — sessionsReport: failed checks (turn and epoch, once each), skipped 
     await writeTrace(dir, 's_aaaaaaaa', [['open', { engine: 'claude', mode: 'separate', label: 'A', members: ['n_c', 'n_d'] }]]);
     await mkdir(join(dir, 'sessions', 'not-a-sid'), { recursive: true });
     await writeFile(join(dir, 'sessions', 'not-a-sid', 'trace.ndjson'), '{}\n');
-    await mkdir(join(dir, 'sessions', 's_cccccccc'), { recursive: true });                 // no trace yet
+    await mkdir(join(dir, 'sessions', 's_cccccccc'), { recursive: true });
     await mkdir(join(dir, 'sessions', 's_dddddddd'), { recursive: true });
     await writeFile(join(dir, 'secret.ndjson'), '{"v":1}\n');
-    await symlink(join(dir, 'secret.ndjson'), join(dir, 'sessions', 's_dddddddd', 'trace.ndjson'));   // a planted link
+    await symlink(join(dir, 'secret.ndjson'), join(dir, 'sessions', 's_dddddddd', 'trace.ndjson'));
     await mkdir(join(dir, 'sessions', 's_eeeeeeee'), { recursive: true });
     await writeFile(join(dir, 'sessions', 's_eeeeeeee', 'trace.ndjson'), 'torn only\n');
     await writeTrace(join(dir, 'elsewhere'), 's_gggggggg', [['open', { engine: 'claude', mode: 'subagents', label: 'G', members: [] }]]);
-    await symlink(join(dir, 'elsewhere', 'sessions', 's_gggggggg'), join(dir, 'sessions', 's_gggggggg'));   // a linked sid folder
+    await symlink(join(dir, 'elsewhere', 'sessions', 's_gggggggg'), join(dir, 'sessions', 's_gggggggg'));
     await writeTrace(dir, 's_hhhhhhhh', [['open', { engine: 'claude', mode: 'subagents', label: 'H', members: [] }]]);
-    await chmod(join(dir, 'sessions', 's_hhhhhhhh', 'trace.ndjson'), 0o000);                                 // exists, cannot be read
+    await chmod(join(dir, 'sessions', 's_hhhhhhhh', 'trace.ndjson'), 0o000);
     await writeTrace(dir, 's_00000000', [['open', { engine: 'claude', mode: 'subagents', label: 'Z', members: ['n_e', 'n_f'] }], ['turn_start', { turnId: 't:s_00000000:1' }]],
-      { at: { turn_start: '2026-10-28T10:05:00.000Z' } });                                                     // opened with the others, ran later
+      { at: { turn_start: '2026-10-28T10:05:00.000Z' } });
     await writeTrace(dir, 's_iiiiiiii', [['open', { engine: 'claude', mode: 'subagents', label: 'I', members: [] }]]);
-    await truncate(join(dir, 'sessions', 's_iiiiiiii', 'trace.ndjson'), TRACE_READ_MAX + 1);                 // a planted giant file (sparse)
+    await truncate(join(dir, 'sessions', 's_iiiiiiii', 'trace.ndjson'), TRACE_READ_MAX + 1);
     await writeTrace(dir, 's_jjjjjjjj', [['open', { engine: 'claude', mode: 'subagents', label: 'J', members: [] }]]);
-    await chmod(join(dir, 'sessions', 's_jjjjjjjj'), 0o000);                                                  // v4: a folder that cannot be read
+    await chmod(join(dir, 'sessions', 's_jjjjjjjj'), 0o000);
     await mkdir(join(dir, 'sessions', 's_kkkkkkkk'), { recursive: true });
-    await link(join(dir, 'secret.ndjson'), join(dir, 'sessions', 's_kkkkkkkk', 'trace.ndjson'));               // v4: a planted hard link
+    await link(join(dir, 'secret.ndjson'), join(dir, 'sessions', 's_kkkkkkkk', 'trace.ndjson'));
 
     const { sessions } = await sessionsReport(dir);
-    const root = process.getuid?.() === 0;                     // root reads a 000 file
+    const root = process.getuid?.() === 0;
     assert.deepEqual(sessions.map((x) => x.sid), root ? ['s_bbbbbbbb', 's_00000000', 's_aaaaaaaa', 's_hhhhhhhh', 's_jjjjjjjj', 's_eeeeeeee', 's_iiiiiiii'] : ['s_bbbbbbbb', 's_00000000', 's_aaaaaaaa', 's_eeeeeeee', 's_hhhhhhhh', 's_iiiiiiii', 's_jjjjjjjj'],
       'the ones that ran by their first turn, then the rest by the open, then by sid; unstarted last; no link (at the name, a folder, or a hard link), no non-sid dir, no empty dir');
     const by = (sid) => sessions.find((x) => x.sid === sid);
@@ -143,23 +140,23 @@ test('v2 — sessionsReport: failed checks (turn and epoch, once each), skipped 
     assert.deepEqual(await sessionsReport(join(dir, 'nope')), { sessions: [] });
     const other = join(dir, 'other-run');
     await mkdir(other);
-    await symlink(join(dir, 'sessions'), join(other, 'sessions'));                                             // a linked sessions folder
+    await symlink(join(dir, 'sessions'), join(other, 'sessions'));
     assert.deepEqual(await sessionsReport(other), { sessions: [] }, 'another run\'s sessions are not this run\'s');
     const looped = join(dir, 'looped-run');
     await mkdir(looped);
-    await symlink('sessions', join(looped, 'sessions'));                                                       // v5: a link loop
+    await symlink('sessions', join(looped, 'sessions'));
     assert.deepEqual(await sessionsReport(looped), { sessions: [] }, 'v5: a sessions link loop is no session, not a failed report');
-    const budget = join(dir, 'budget-run');                    // v5: TRACE_READ_MAX is the whole report's budget
+    const budget = join(dir, 'budget-run');
     await writeTrace(budget, 's_mmmmmmmm', [['open', { engine: 'claude', mode: 'subagents', label: 'M', members: [] }]]);
     for (const sid of ['s_nnnnnnnn', 's_oooooooo']) {
       await writeTrace(budget, sid, [['open', { engine: 'claude', mode: 'subagents', label: sid, members: [] }]]);
-      await truncate(join(budget, 'sessions', sid, 'trace.ndjson'), Math.floor(TRACE_READ_MAX * 0.6));       // each under the cap
+      await truncate(join(budget, 'sessions', sid, 'trace.ndjson'), Math.floor(TRACE_READ_MAX * 0.6));
     }
     const big = (await sessionsReport(budget)).sessions;
     assert.deepEqual(big.filter((x) => x.integrity.unreadable).length, 1, 'v5: two traces at 60% of the cap: the second is listed unreadable, never read');
     assert.equal(big.find((x) => x.sid === 's_mmmmmmmm').integrity.unreadable, undefined, 'v5: a small trace is still read');
     assert.deepEqual(reconcileMismatches([{ kind: 'reconcile', turnId: 't', ok: true, checks: [] }]), []);
-    const resumedClose = reconcileMismatches([                 // closed, crashed, resumed from the closed snapshot, closed again
+    const resumedClose = reconcileMismatches([
       { kind: 'close', hostEpoch: 1, epochChecks: [{ epoch: 1, harnessTotalUsd: 1, bookedUsd: 0.5, tolerance: 0.02, ok: false }] },
       { kind: 'resume', hostEpoch: 1, after: 'crash' },
       { kind: 'close', hostEpoch: 1, epochChecks: [{ epoch: 1, harnessTotalUsd: 0, bookedUsd: 0, tolerance: 0.001, ok: true }] }]);
@@ -173,7 +170,7 @@ test('v2 — sessionsReport: failed checks (turn and epoch, once each), skipped 
     const both = (x) => [x.reconciled, x.reconcile.ok];
     assert.deepEqual(both(rec(false, [])), [false, false], 'a failed record with no failed check: one rule for both fields');
     assert.deepEqual(both(rec(true, [{ method: 'hook', harnessUsd: 0.4, otherUsd: 0.5, tolerance: 0.008, ok: false }])), [false, false], 'and the reverse');
-    const gap = join(dir, 'gap-run');                          // the first turn's start was lost: its later turn still ran
+    const gap = join(dir, 'gap-run');
     await writeTrace(gap, 's_pppppppp', [['open', { engine: 'claude', mode: 'subagents', label: 'P', members: [] }], ['turn_start', { turnId: 't:s_pppppppp:1' }]],
       { at: { turn_start: '2026-10-28T10:05:00.000Z' } });
     await writeTrace(gap, 's_qqqqqqqq', [['open', { engine: 'claude', mode: 'subagents', label: 'Q', members: [] }], ['dispatch', { turnId: 't:s_qqqqqqqq:1', executionId: 'x:n_q:1', nodeId: 'n_q', attempt: 1 }],

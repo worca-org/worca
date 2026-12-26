@@ -1,5 +1,3 @@
-// ui/public/history/publish-dialog.mjs — sending what a run published: the button on the page of a run, and the dialog that picks the
-// files and the place.
 import { actionError, failedTitle } from '../action-errors.mjs';
 import { jsonFetch, jsonResult } from '../http.mjs';
 import { isGitRun } from '../run-kind.mjs';
@@ -16,10 +14,6 @@ const publishTarget = (m) => `${m.remote}/${m.branch}`;
 export function createPublishDialog({ deps }) {
   const { hdCurrentRecord, hdRunOf, paintHdHead } = deps;
 
-  // --- Publish branch: push a finished run's branch without opening a PR ----
-  // GET /api/runs/:id/publish answers each repo's state from refs only: 'none' (no branch here),
-  // 'unpublished', 'published', 'moved' (local commits not on the remote: the action reads Push changes)
-  // or 'diverged' (the remote has commits too: a push would be refused, so no action for it).
   let publishPaintGen = 0;
 
   async function paintHdPublish(screen, record, data) {
@@ -27,11 +21,6 @@ export function createPublishDialog({ deps }) {
     const note = screen.querySelector('.hd-published');
     if (!btn || !note) return;
     const gen = ++publishPaintGen;
-    // What is shown stays while the state is read again (hdSyncPr repaints this seconds after the page paints): the
-    // head's button row is laid out around this button, so hiding it for the read's round trip shifts the other
-    // buttons under the pointer and back. Only an answer, or a gate that needs no read, changes it.
-    // Issue 1692: a single run's answer is the card's (run-head.mjs: the branch row's words, the head's Publish). These
-    // two nodes then show only for a workspace, and for a run whose card has no route (CSS, by data-scope).
     const single = record.target !== 'workspace';
     btn.dataset.scope = note.dataset.scope = single ? 'run' : 'workspace';
     const toCard = (members) => {
@@ -46,14 +35,10 @@ export function createPublishDialog({ deps }) {
     if (!(gitOn() && isGitRun(hdRunOf(record, data)))) return none();
     const status = String((data && data.state && data.state.status) || record.status || '').toLowerCase();
     if (!ENDED_SET.has(status) || !record.id) return none();
-    // Merged back into its source: the run's branch is gone and Push ships the work (paintHdPush).
     if ((record.sameAsSource && record.mergeBack?.merged === true) || data?.state?.branch?.mergeBack?.merged === true) return none();
     const { ok, data: d } = await jsonResult('GET', `/api/runs/${encodeURIComponent(record.id)}/publish?${new URLSearchParams(publishScope(record))}`);
     // Why: Reads overlap: an older answer that lands last would offer a push that is already done.
-    if (gen !== publishPaintGen) return;              // a newer paint decides
-    // A branch with a pull request was pushed when the PR opened: never "Publish branch" for it. Ship it repaints
-    // this block once the PR is recorded (hdSyncPr), and this gate covers the forge deleting the merged branch
-    // and a fetch pruning its tracking ref. Push changes stays for local commits.
+    if (gen !== publishPaintGen) return;
     const ws = record.target === 'workspace';
     const prOf = (m) => (ws ? histWsMembers(record).find((x) => x.memberKey === m.memberKey)?.pr : record.pr);
     const members = ok && Array.isArray(d.members) ? d.members.filter((m) => m && m.branch && m.state && m.state !== 'none'
@@ -71,7 +56,7 @@ export function createPublishDialog({ deps }) {
     if (!moved && !members.some((m) => m.state === 'unpublished')) { btn.hidden = true; return; }
     btn.textContent = moved ? 'Push changes' : 'Publish branch';
     btn.hidden = false;
-    btn.onclick = () => openPublishModal(screen, record, data, members.filter((m) => m.state !== 'diverged'));   // property: repaints re-bind it
+    btn.onclick = () => openPublishModal(screen, record, data, members.filter((m) => m.state !== 'diverged'));
   }
 
   function openPublishModal(screen, record, data, members) {
@@ -94,7 +79,7 @@ export function createPublishDialog({ deps }) {
       pick.type = 'checkbox';
       pick.className = 'publish-pick';
       pick.checked = m.state !== 'published';
-      pick.hidden = !ws;                                    // a project run has one branch: nothing to tick
+      pick.hidden = !ws;
       pick.setAttribute('aria-label', `Publish ${m.branch}`);
       const name = document.createElement('b');
       name.textContent = ws ? (m.name || m.memberKey) : '';
@@ -104,7 +89,7 @@ export function createPublishDialog({ deps }) {
       head.append(pick, ...(ws ? [name] : []), branch);
       const wrap = document.createElement('label');
       wrap.className = 'publish-remote-wrap';
-      wrap.hidden = true;                                   // until the remotes load; else the server's default
+      wrap.hidden = true;
       const label = document.createElement('span');
       label.className = 'publish-remote-label';
       label.textContent = 'Push to';
@@ -141,14 +126,11 @@ export function createPublishDialog({ deps }) {
       okBtn.removeEventListener('click', onOk);
       q('.publish-cancel').removeEventListener('click', onCancel);
     };
-    // A form: a backdrop click never closes it; Escape asks once a pick or a remote changed. Cancel closes at
-    // once (mid-batch it stops before the next branch, and so does Escape).
     let pushing = false;
     const guard = guardModal(modal, { kind: 'form', close: done, stops: () => pushing });
     guard.opened();
     const onCancel = () => guard.cancel();
 
-    // Sequential per repo, like the workspace Ship-it batch: failed rows stay ticked for a retry.
     const onOk = async () => {
       const batch = picked();
       if (!batch.length) return;
@@ -156,7 +138,7 @@ export function createPublishDialog({ deps }) {
       cardAlert(card, null);
       pushing = true;
       let failed = 0;
-      let lost = false;                                     // no answer to one of them: it may be pushed
+      let lost = false;
       for (const r of batch) {
         if (closed) break;
         r.statusEl.hidden = false;
@@ -166,7 +148,7 @@ export function createPublishDialog({ deps }) {
         try {
           const dd = await jsonFetch('POST', `/api/runs/${encodeURIComponent(record.id)}/publish`, body);
           r.done = true;
-          guard.fill(() => { r.pick.checked = false; r.el.dataset.dirtyIgnore = ''; });   // sent: nothing of this row is left to lose
+          guard.fill(() => { r.pick.checked = false; r.el.dataset.dirtyIgnore = ''; });
           r.statusEl.textContent = dd.upToDate ? `Already up to date on ${dd.remote}.` : `Pushed to ${dd.remote}/${dd.branch}.`;
         } catch (e) {
           failed += 1;
@@ -192,8 +174,7 @@ export function createPublishDialog({ deps }) {
       const qs = new URLSearchParams({ id: record.id, ...publishScope(record), ...(r.m.memberKey ? { memberKey: r.m.memberKey } : {}) });
       void jsonResult('GET', `/api/pr/remotes?${qs}`).then(({ ok, data: d }) => {
         const remotes = ok && Array.isArray(d.remotes) ? d.remotes.filter((x) => x && x.name) : [];
-        if (closed || !remotes.length) return;   // without remotes the POST omits pushRemote (server default)
-        // Push changes goes back to the remote the branch is on; a first publish takes the Ship-it default.
+        if (closed || !remotes.length) return;
         const chosen = r.m.remote && remotes.some((x) => x.name === r.m.remote) ? r.m.remote : (d.defaults || {}).pushRemote;
         guard.fill(() => fillRemoteSelect(r.sel, remotes, chosen));
         r.wrap.hidden = false;

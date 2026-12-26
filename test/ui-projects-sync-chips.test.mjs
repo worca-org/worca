@@ -1,8 +1,3 @@
-// test/ui-projects-sync-chips.test.mjs — Projects / Workspaces sync rows and Sync all
-// (#527, plan §6.7 / §6.8; design board 1: one row model — icon, branch, status + hint, one
-// action — on both lists, a rollup sentence per workspace, and one "Checked … ↻" per list).
-// Boot from test/ui-projects-view.test.mjs; the fake socket delivers server frames the way
-// test/ui-history-shipit.test.mjs does.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,7 +8,6 @@ import { useAppTimers } from './helpers/app-timers.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -36,7 +30,6 @@ async function boot({ projects = PROJECTS, workspaces = WORKSPACES, git = 'on', 
   all = () => ({ projects: { k1: blk('dev'), k2: blk('main') } }), post = () => ({ sync: blk('dev') }), gitInit = null } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4321/' }));
   const { window } = dom;
-  // P0's gitOn() reads <html data-git>; the server renders it, so set it before app.js loads.
   if (git === 'off') window.document.documentElement.dataset.git = 'off';
   window.Element.prototype.scrollIntoView = function () {};
   window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
@@ -60,7 +53,7 @@ async function boot({ projects = PROJECTS, workspaces = WORKSPACES, git = 'on', 
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -70,8 +63,6 @@ async function boot({ projects = PROJECTS, workspaces = WORKSPACES, git = 'on', 
   return { window, doc: window.document, calls, recv };
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
-// Every status read waits out SYNC_CHIPS_MS (300). A test boots on real timers, then drives
-// app.js's call-time timers with useAppTimers(t); the helpers below step that mocked clock.
 async function waitFor(timers, pred, ms = 3000) {
   for (let waited = 0; !pred(); waited += 10) {
     if (waited > ms) throw new Error('waitFor timed out');
@@ -80,16 +71,13 @@ async function waitFor(timers, pred, ms = 3000) {
 }
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 const chipGets = (calls) => calls.filter((c) => c.url.includes('/api/sync/projects')).length;
-// jsdom fires hashchange from a timer the mock holds: dispatch it here.
 async function go(window, timers, hash) {
   window.location.hash = hash;
   window.dispatchEvent(new window.Event('hashchange'));
   await timers.settle();
 }
-// A row's status label and tone (Projects sync bar or Workspaces table row).
 const label = (node) => node?.querySelector('.ps-label, .ws-tlabel')?.textContent;
 const tone = (node) => (/tone-(\w+)/.exec(node?.className || '') || [])[1];
-// A Projects bar that has its answer (it reads "Checking…" until the first status read lands).
 const settled = (node) => !!node && !node.hidden && tone(node) !== undefined && label(node) !== 'Checking…';
 
 test('the rows render from /api/sync/projects, and one render makes exactly one GET', async (t) => {
@@ -108,10 +96,8 @@ test('the rows render from /api/sync/projects, and one render makes exactly one 
     assert.equal(tone(ctx.doc.querySelector('.proj-sync[data-key="k2"]')), 'ok');
     assert.equal(ctx.doc.querySelector('.proj-sync[data-key="k2"] button'), null, 'up to date: nothing to do, no button');
     assert.equal(ctx.doc.querySelector('#projects-list .sync-checked-txt').textContent, 'Checked just now');
-    // Sync all sits in the card head, beside the last check time — not in the page's topbar.
     assert.equal(ctx.doc.querySelector('#projects-list .saved-head #projects-sync-all').textContent, 'Sync all (1)');
     assert.equal(ctx.doc.querySelectorAll('#projects-sync-all').length, 1);
-    // The shared filter chip and a quiet Sync all (docs/design-system.md › Filter chip, Button).
     const chips = [...ctx.doc.querySelectorAll('#projects-list .proj-filters button')];
     assert.ok(chips.length >= 2);
     assert.ok(chips.every((c) => c.classList.contains('filter-chip') && !c.classList.contains('proj-fchip')));
@@ -166,7 +152,6 @@ test('project-sync-changed frames refetch once, coalesced', async (t) => {
 });
 
 test('row states: no remote says so (no button) until a frame brings one; diverged offers Review… never Sync; a dirty behind row shows its hint and no Sync', async (t) => {
-  // Each row boots with its own status reads.
   await checkRows([
     { name: 'a project with no remote says so; a later frame with a remote fills the bar', run: async () => {
       let remote = null;
@@ -257,7 +242,6 @@ test('a row Sync that fails raises a toast that leaves with its project: a refus
 });
 
 test('Sync all POSTs /api/sync/all {mode:ff} and Check origin now POSTs {mode:fetch}; both paint from the answer', async (t) => {
-  // Each row boots with its own /api/sync/all answer.
   await checkRows([
     { name: 'Sync all POSTs /api/sync/all and paints from its answer', run: async () => {
       const ctx = await boot();
@@ -293,7 +277,6 @@ test('Sync all POSTs /api/sync/all {mode:ff} and Check origin now POSTs {mode:fe
 });
 
 test('workspace rows: rollup sentence, icon strip, Sync all; the table opens on demand (and by itself for a diverged member), and its Sync does not open the workspace', async (t) => {
-  // Each row boots with its own status reads.
   await checkRows([
     { name: 'workspace rows: rollup sentence, icon strip, Sync all; the table opens on demand and its Sync does not open the workspace', run: async () => {
       const ctx = await boot();
@@ -301,7 +284,6 @@ test('workspace rows: rollup sentence, icon strip, Sync all; the table opens on 
       try {
         await go(ctx.window, timers, 'workspaces');
         const item = () => ctx.doc.querySelector('.ws-item[data-workspace-id="wks-alpha-00000001"]');
-        // The strip paints at once ("Checking…"); the statuses land with /api/sync/projects.
         await waitFor(timers, () => item() && item().querySelector('.ws-rollup-txt').textContent !== 'Checking…');
         assert.equal(item().querySelector('.ws-rollup-txt').textContent, '1 behind · 1 up to date');
         assert.equal(tone(item().querySelector('.ws-rollup')), 'blue');
@@ -374,15 +356,12 @@ test('a workspace row\'s sync parts survive a team-metrics-changed repaint', asy
   }
 });
 
-// A status read never fetches, but it reports the server's standing fetch failure (git-sync's
-// negative cache): the rows follow the server, with no browser-side memory or clock.
 const OLD = '2020-01-01T00:00:00.000Z';
 const offlineBlk = (base) => blk(base, { fetchedAt: OLD, stale: true, fetchError: { kind: 'network' } });
 const offlineReads = () => ({ projects: { k1: offlineBlk('dev'), k2: offlineBlk('main') } });
 const OFFLINE = 'Can’t reach origin';
 
 test('a row Sync or Sync all that could not fetch keeps rows offline with Retry through repaints; a later successful fetch clears it', async (t) => {
-  // Each row boots with its own reads and answers.
   await checkRows([
     { name: 'a row Sync that could not fetch stays offline through the following repaint, with Retry', run: async () => {
       let reads = () => ({ projects: { k1: blk('dev', { state: 'behind', behind: 3 }), k2: blk('main') } });
@@ -421,8 +400,6 @@ test('a row Sync or Sync all that could not fetch keeps rows offline with Retry 
         await waitFor(timers, () => chipGets(ctx.calls) === n + 1);
         await timers.advance(20);
         assert.deepEqual([lab('k1'), lab('k2')], [OFFLINE, OFFLINE]);
-        // The server says a good fetch happened since; an OLD fetchedAt (server clock behind the
-        // browser's) must not keep it offline.
         reads = () => ({ projects: { k1: blk('dev', { fetchedAt: OLD }), k2: offlineBlk('main') } });
         ctx.recv({ type: 'project-sync-changed', action: 'k1' });
         await waitFor(timers, () => chipGets(ctx.calls) === n + 2);
@@ -445,12 +422,12 @@ test('a background refresh that could not fetch turns the row offline with no Sy
     await waitFor(timers, () => lab(ctx.doc, 'k1') === 'Up to date');
     reads = () => ({ projects: { k1: offlineBlk('dev'), k2: blk('main') } });
     const n = chipGets(ctx.calls);
-    ctx.recv({ type: 'project-sync-changed', action: 'k1' });   // the background tick's frame
+    ctx.recv({ type: 'project-sync-changed', action: 'k1' });
     await waitFor(timers, () => chipGets(ctx.calls) === n + 1);
     await waitFor(timers, () => lab(ctx.doc, 'k1') === OFFLINE);
     assert.equal(lab(ctx.doc, 'k2'), 'Up to date');
-    t.mock.timers.reset();                                        // boot on real timers
-    const again = await boot({ chips: () => reads() });           // a reload: no client memory at all
+    t.mock.timers.reset();
+    const again = await boot({ chips: () => reads() });
     const timers2 = useAppTimers(t);
     await go(again.window, timers2, 'projects');
     await waitFor(timers2, () => lab(again.doc, 'k1') === OFFLINE);
@@ -617,13 +594,10 @@ test('Use git: a 400 lands in the dialog, which stays open; Cancel hands focus b
   } finally { t.mock.timers.reset(); }
 });
 
-// P5: a Folder member (annotated vcs 'none') has no branch: it never reads a sync status, and the
-// rollup, Sync all and the auto-open count the Git members only.
 const MIXED = [{ ...WORKSPACES[0], vcs: ['git', 'none'] }];
 
 test('a workspace with a Folder member: the rollup counts Git members only, the Folder row has its chip and no sync controls', async (t) => {
   await checkRows([
-    // The server can answer for a Folder project (a folder inside a repo answers for that repo): never shown.
     { name: 'the Folder member\'s answer is ignored: Git rows set the rollup, Sync all and the auto-open; the Folder row has a chip, no icon, no status', run: async () => {
       const ctx = await boot({ workspaces: MIXED, chips: () => ({ projects: { k1: blk('dev', { state: 'behind', behind: 3 }), k2: blk('main', { state: 'diverged', ahead: 1, behind: 2 }) } }) });
       const timers = useAppTimers(t);
@@ -703,7 +677,7 @@ test('git off: the member strip stays (names + kind chips, no sync icons); only 
     for (const sel of ['.ws-rollup', '.ws-sync-all', '.ws-toggle', '.ws-table']) {
       assert.equal(item().querySelector(sel).hasAttribute('data-needs-git'), true, `${sel} stays gated`);
     }
-    await timers.advance(400);   // past SYNC_CHIPS_MS (300): a read that was queued would have landed
+    await timers.advance(400);
     assert.equal(chipGets(ctx.calls), 0, 'no sync status read while git is off');
   } finally {
     t.mock.timers.reset();

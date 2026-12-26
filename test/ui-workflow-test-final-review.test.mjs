@@ -1,7 +1,3 @@
-// test/ui-workflow-test-final-review.test.mjs — workflow tests 3a, the final review's UI and docs items: the setup hint after
-// a change, the lock line before the plan loads, labels inside sentences, a pick-project example's summary, monospace
-// fields, a command check in code, one start-point helper, "1 try", the setup note without a setup, the footer after a
-// setup stop, and the docs' limits line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -78,7 +74,6 @@ test('M4: the setup input, the command box and the from-run setup input are mono
 });
 
 const A = { tryId: 11, status: 'passed', connectors: 'pretend', text: null, name: null, truncated: false, answeredReads: [], wouldHaveSent: [],
-  // Round 2: the verdict carries the check's kind and command (checkTry); the page never parses the label.
   verdict: { basics: [], checks: [{ id: 'c_1', kind: 'command', cmd: 'npm ci && npm test', label: 'The command npm ci && npm test passes', met: true, value: '213 passed' },
     { id: 'c_2', label: 'The command looks like this passes', met: true, value: 'Met' }] }, project: null };
 const sbs = (over = {}) => ({
@@ -149,7 +144,6 @@ test('the footer "Stop testing keeps the tries that are done" is not shown after
 });
 
 test('M10: the docs name a push or web call with a token read from a file or git\'s settings among the limits', () => {
-  // The feature's own page holds the limits now (the flags row links it); lines are wrapped, so spaces are compared loosely.
   for (const f of ['../docs/workflow-tests.md', '../docs/changelog/unreleased.md']) {
     assert.ok(read(f).replace(/\s+/g, ' ').includes("or a push or web call with a token the agent reads from a file or from git's settings"), f);
   }

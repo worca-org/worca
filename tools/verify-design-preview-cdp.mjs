@@ -23,14 +23,8 @@ if (!Object.hasOwn(BROWSERS, NAME)) {
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const FONT_SRC = path.join(ROOT, 'node_modules', '@fontsource', 'poppins', 'files', 'poppins-latin-400-normal.woff2');
 
-// Every hostile payload tries to tell the parent it ran.
 const fire = (n) => "parent.postMessage({pwn:" + n + "},'*')";
 const CLICK_IDS = ['jsl', 'jsl2', 'jsl3', 'b'];
-// Links that would take the build doc away from a live stage with no script at all: an empty and a bare href (a reload
-// without `#n=`), a link in an open declarative shadow root (the click targets its host), SVG links whose href only a
-// SMIL `set` or `animate` gives, a `<use>` copy of a link (the copy lives in the use element's closed shadow tree) and
-// an SVG `a` with no href inside a link (the browser follows the outer one). Build doc only: the raw file has no
-// bridge, so these would navigate it.
 const NAV_MARKUP = [
   '<a id="empty" href="">empty href</a>',
   '<a id="bare" href>bare href</a>',
@@ -41,26 +35,17 @@ const NAV_MARKUP = [
   '<a href="elsewhere-nest"><svg width="300" height="40"><a id="nest"><text x="4" y="24">nested link</text></a></svg></a>',
 ].join('\n');
 const NAV_IDS = ['empty', 'bare', 'dsd', 'smil', 'anim', 'navuse', 'nest'];
-// The hostile shell's markup before its explicit <head>: the parser puts it in the doc before the bridge script runs, so
-// these Document named properties (which override its built-ins) are in place when morphdom loads and the bridge boots.
 const SHELL_CLOBBER = ['createElement', 'createElementNS', 'createRange', 'addEventListener', 'readyState'].map((n) => `<img name="${n}" alt="">`).join('');
 const FRAME_W = 1280;
 const FRAME_H = 800;
 const NS = 'worca-design';
-// A hung browser call must not hold a CI runner: about 30 s is a normal run.
 const proof = createProof({ checks: proofChecks(import.meta.url), capMs: 4 * 60_000, capCode: 1 });
-/** One check. What was measured is worth reading when it passed too: it then follows on stderr. */
 const check = (name, ok, detail = '') => { if (proof.check(name, ok, detail) && detail) proof.log(detail); };
 
-// The form design's shell markup and its finished `other` section: `form=` controls whose names are members morphdom walks.
-// A hero rev adding `<form id="f">` would make morphdom walk from it into the aside, where a form and its control name
-// each other `nextSibling` (an endless walk); a hero form root given `id="h"` would take `other`'s control and rewrite it.
 const FORM_ASIDE = '<aside><input form="f" name="firstChild"><input form="g" name="nextSibling"><form id="g"></form></aside>';
 const FORM_OTHER = '<section data-section="other"><p>B</p><input form="h" name="firstChild"></section>';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// A browser call that may never settle, raced in Node: a frame that hangs hangs the parent page too in Firefox and
-// WebKit, and page.evaluate has no timeout. HANG once `ms` pass first.
 const HANG = Symbol('hang');
 const within = (p, ms) => {
   let t;
@@ -82,8 +67,6 @@ function launchOptions(name, env) {
   return { executablePath, headless: true, env, args: chromeNoSandbox() ? ['--no-sandbox', '--disable-dev-shm-usage'] : [], ...NO_SIGNAL_HANDLERS };
 }
 
-// assets/p.webm: the repo tracks no video and CI has no ffmpeg, so a browser records one. One second of a canvas
-// captureStream() through MediaRecorder in a blank page, back to Node as base64; null where webm cannot be recorded.
 async function recordWebm(browser) {
   const ctx = await browser.newContext();
   try {
@@ -118,14 +101,12 @@ async function recordWebm(browser) {
   }
 }
 
-// A section's full text, about `size` bytes, that a stream sends in growing prefixes.
 function streamHtml(id, size) {
   let html = `<section class="live"><h2>Section ${id}</h2>`;
   for (let i = 1; html.length < size - 120; i++) html += `<p>Line ${i} of ${id}: <b>live</b> text that grows while its builder writes it.</p>`;
   return `${html}</section>`;
 }
 
-// ---- a home of the proof's own, set before a store is imported: it reads it as it loads
 const home = await proof.tempDir('worca-dpreview-home-');
 const WH = path.join(home, '.worca-cc');
 await mkdir(WH, { recursive: true });
@@ -144,7 +125,6 @@ if (!webm && NAME !== 'chromium') {
 }
 if (!webm) throw new Error('no browser could record assets/p.webm');
 
-// The designs, seeded before the server starts, so only one process runs the first migration.
 const designs = { hostile: createDesign({ kind: 'web', title: 'Hostile' }).id, clean: createDesign({ kind: 'web', title: 'Clean' }).id,
   fine: createDesign({ kind: 'web', title: 'Fine' }).id, form: createDesign({ kind: 'web', title: 'Form' }).id };
 const hostileWork = designWorkDir(designs.hostile);
@@ -165,9 +145,7 @@ writeFileSync(path.join(cleanWork, 'sections', 'hero', 'script.js'), [
 ].join('\n'));
 const fineWork = designWorkDir(designs.fine);
 writeDesignWork(fineWork, { fine: true });
-// The lead's grid: four columns per row, so a slot replaced in place keeps its neighbours where they stand.
 writeFileSync(path.join(fineWork, 'global.css'), 'body{margin:0;color:var(--ink);background:var(--paper)}.row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}');
-// The form design: the default one, its shell carrying FORM_ASIDE, plus a finished section `other` (FORM_OTHER).
 const formWork = designWorkDir(designs.form);
 const formPlan = writeDesignWork(formWork);
 formPlan.sections.push({ id: 'other', job: 'Other', brief: 'b', parts: ['html'], estHeight: 100 });
@@ -180,7 +158,7 @@ await mkdir(path.join(formWork, 'sections', 'other'), { recursive: true });
 writeFileSync(path.join(formWork, 'sections', 'other', 'index.html'), FORM_OTHER);
 
 // Why: Never the inherited PORT: the POSTs below would change settings in the person's own Worca.
-const port = await freePort();   // never the inherited PORT (the host app's 4317)
+const port = await freePort();
 const childEnv = { ...process.env, WORCA_FLAGS: 'design', WORCA_MOCK: '1', PORT: String(port) };
 for (const k of ['FORCE_COLOR', 'WORCA_HOST_PID', 'WORCA_HOST', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_ALLOWED_HOSTS']) delete childEnv[k];
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'ui', 'server.mjs')],
@@ -199,7 +177,7 @@ server.stderr.on('data', (d) => { serverLog += d; });
 const API = `http://127.0.0.1:${port}`;
 let up = false;
 for (let i = 0; i < 300 && !up && server.exitCode === null; i += 1) {
-  try { up = (await fetch(`${API}/api/health`)).ok; } catch { /* starting */ }
+  try { up = (await fetch(`${API}/api/health`)).ok; } catch {}
   if (!up) await sleep(100);
 }
 if (!up) throw new Error(`server did not start on ${port}\n${serverLog}`);
@@ -228,7 +206,6 @@ await page.evaluate(() => {
   });
 });
 
-// The collected messages, mirrored in Node; `until` polls them.
 const log = [];
 const sync = async () => { log.push(...await page.evaluate((from) => window.__dp.log.slice(from), log.length)); };
 const until = async (fn, ms = 5000) => {
@@ -246,7 +223,6 @@ const pwns = (name) => log.filter((m) => m.frame === name && m.data && typeof m.
 const errs = (name) => msgs(name, 'err').map((m) => `${m.data.code}: ${m.data.message}`);
 const loadsOf = (name) => page.evaluate((n) => window.__dp.loads[n], name);
 
-// One frame on the stage at a time, fixed on top of the shell, so frameLocator clicks land in it.
 async function openFrame(name, src) {
   await page.evaluate(({ name, src, w, h }) => {
     for (const el of Object.values(window.__dp.els)) el.remove();
@@ -269,7 +245,6 @@ const send = (f, t, fields) => page.evaluate(({ name, msg }) => {
   return performance.now();
 }, { name: f.name, msg: { ns: NS, v: 1, n: f.nonce, t, ...fields } });
 
-// A generated doc: waits for its `ready`, then greets it as the stage does.
 async function openDoc(name, base, mode) {
   const f = { name, nonce: randomBytes(12).toString('base64url'), mode };
   f.frame = await openFrame(name, `${base}/${mode}/#n=${f.nonce}`);
@@ -278,7 +253,6 @@ async function openDoc(name, base, mode) {
   await send(f, 'hello', { mode, kind: 'web', canvas: { w: 1440 } });
   return f;
 }
-// A raw file under work/: no bridge, so it is loaded once its frame fires `load`.
 async function openFile(name, base, mode, file) {
   const f = { name, nonce: 'x', mode };
   f.frame = await openFrame(name, `${base}/${mode}/${file}#n=x`);
@@ -286,8 +260,6 @@ async function openFile(name, base, mode, file) {
   while (!(await loadsOf(name)) && Date.now() < end) await sleep(40);
   return f;
 }
-// Clicks each id through frameLocator at a point where the element itself is hit (an SVG link's glyph can sit
-// partly outside its <svg>), and records what the frame's own capture listener saw.
 async function clickAll(f, ids) {
   await f.frame.evaluate(() => {
     window.__dpClicks = [];
@@ -324,12 +296,9 @@ async function clickAll(f, ids) {
       errors.push(`${id}: ${String(e && e.message).split('\n')[0]}`);
     }
   }
-  // A frame a click navigated holds another doc, with no record of its own.
   const hit = await f.frame.evaluate(() => window.__dpClicks || []).catch(() => []);
   return { ok: !errors.length && ids.every((id) => hit.includes(id)), hit, errors };
 }
-// Sends `ticks` rounds of one `section` per id, every `every` ms, each a longer prefix of that id's full text,
-// from the parent page itself so the pace is the page's, not this process's.
 const stream = (f, ids, fulls, ticks, every) => page.evaluate(async ({ name, n, ids, fulls, ticks, every, ns }) => {
   const w = window.__dp.els[name].contentWindow;
   const sent = {};
@@ -346,7 +315,6 @@ const stream = (f, ids, fulls, ticks, every) => page.evaluate(async ({ name, n, 
   return { t0, ms: performance.now() - t0, sent };
 }, { name: f.name, n: f.nonce, ids, fulls, ticks, every, ns: NS });
 
-// --- The hostile design's build doc: the strip and the CSP together. ---
 const hb = await openDoc('hb', bases.hostile, 'build');
 const hbUrl = hb.frame.url();
 await sleep(1500);
@@ -360,7 +328,6 @@ check('build doc: no hostile payload fired', hbClicks.ok && !pwns('hb').length &
 const hbLoadsEnd = await loadsOf('hb');
 check('meta refresh did not navigate', hbLoads1500 === 1 && hbLoadsEnd === 1 && hbUrl1500 === hbUrl && hb.frame.url() === hbUrl,
   `loads ${hbLoads1500} at 1500 ms, ${hbLoadsEnd} after the clicks; url ${hb.frame.url() === hbUrl ? 'unchanged' : `${hbUrl} -> ${hb.frame.url()}`}`);
-// The same doc sent `ready` (openDoc) under SHELL_CLOBBER; morphdom loaded and a root still merges.
 await send(hb, 'section', { id: 'hero', rev: 1, html: '<section><h1>Ship, merged</h1></section>', final: true });
 const hbApplied = await until(() => appliedOf('hb', 'hero', 1)[0], 5000);
 const hbHero = await hb.frame.evaluate(() => ({ morphdom: typeof window.morphdom, clobbered: document.createElement instanceof Element,
@@ -369,7 +336,6 @@ check('a shell naming Document members still boots and merges',
   !!hbApplied && hbHero.morphdom === 'function' && hbHero.clobbered === true && hbHero.html === '<section data-section="hero"><h1>Ship, merged</h1></section>',
   `applied ${hbApplied ? 'rev 1' : 'never'}; ${JSON.stringify(hbHero)}${errs('hb').length ? `; err ${errs('hb').join(' | ')}` : ''}`);
 
-// --- A raw hostile file under the build CSP (no strip: the CSP alone), then the same markup as a live section. ---
 const hr = await openFile('hr', bases.hostile, 'build', 'hostile.html');
 const hrLoads = await loadsOf('hr');
 await sleep(1500);
@@ -386,7 +352,6 @@ check('raw file under build CSP: no hostile payload fired',
   `raw: loaded ${hrLoads}, clicked ${hrClicks.hit.join(',')}${hrClicks.errors.length ? ` errors ${hrClicks.errors.join(' | ')}` : ''}, pwn ${JSON.stringify(pwns('hr'))}; `
     + `live section: applied ${lvApplied ? `rev ${lvApplied.data.rev}` : 'never'}, clicked ${lvClicks.hit.join(',')}, pwn ${JSON.stringify(pwns('lv'))}${errs('lv').length ? `, err ${errs('lv').join(' | ')}` : ''}`);
 
-// --- The font: a css message with @font-face from assets/p.woff2, fetched by the opaque frame. ---
 const fo = await openDoc('fo', bases.clean, 'build');
 await send(fo, 'css', { file: 'hero', rev: 1, text: "@font-face{font-family:Probe;src:url(assets/p.woff2) format('woff2')}[data-section=\"hero\"] h1{font-family:Probe}", final: true });
 const faces = await fo.frame.evaluate(async () => {
@@ -403,14 +368,12 @@ for (const r of fontRequests) {
   const resp = await r.response();
   fontSeen.push({ origin: headers.origin, mode: headers['sec-fetch-mode'], status: resp ? resp.status() : null, acao: resp ? resp.headers()['access-control-allow-origin'] : null });
 }
-// Chrome and Firefox send a CORS request with Origin: null; WebKit fetches the face no-cors with no Origin.
 const originOk = (s) => s.origin === 'null' || (NAME === 'webkit' && s.origin === undefined);
 check('font loaded with Origin: null',
   Array.isArray(faces) && faces.length > 0 && faces.every((s) => s === 'loaded') && fontSeen.length > 0
     && fontSeen.every((s) => s.status === 200 && s.acao === '*' && originOk(s)),
   `faces ${JSON.stringify(faces)}; requests ${fontSeen.map((s) => `Origin=${s.origin ?? 'absent'} Sec-Fetch-Mode=${s.mode ?? '-'} ${s.status} ACAO=${s.acao}`).join(', ') || 'none'}`);
 
-// --- applied geometry after the frame scrolled. ---
 const rc = await openDoc('rc', bases.clean, 'build');
 await send(rc, 'css', { file: 'price', rev: 1, text: '.pad{height:1400px}', final: true });
 await send(rc, 'section', { id: 'price', rev: 1, html: '<section><h2>Price</h2><div class="pad"></div><p>End of price</p></section>', final: true });
@@ -429,7 +392,6 @@ const tailOk = !!tail && !!ar && tail[0] >= ar[0] - 1 && tail[1] >= ar[1] - 1 &&
 check('applied rect matches the element', scrolled > 0 && real.scrollY === scrolled && rectOk && tailOk,
   `scrollY ${real.scrollY}; applied ${JSON.stringify(ar)} vs element ${JSON.stringify(real.rect.map(round))}; tail ${JSON.stringify(tail)}`);
 
-// --- One section, 40 messages at 50 ms: the shared 125 ms beat holds it near 8 Hz. ---
 const pc = await openDoc('pc', bases.clean, 'build');
 const pcRun = await stream(pc, ['price'], { price: streamHtml('price', 4096) }, 40, 50);
 await sleep(700);
@@ -440,12 +402,9 @@ const pcLag = pcLast ? pcLast.at - pcRun.sent.price.at : null;
 check('at most 8 applies a second', pcApplied.length <= 18 && !!pcLast && pcLag <= 500,
   `${pcApplied.length} applies for 40 messages over ${Math.round(pcRun.ms)} ms; last rev ${pcLast ? `landed ${Math.round(pcLag)} ms after its send` : 'never landed'}`);
 
-// --- The settle: WAAPI running right after an apply, and nothing left on the markup once it ends. ---
 const st = await openDoc('st', bases.clean, 'build');
 await st.frame.evaluate((n) => {
   window.__dpAnim = [];
-  // Added after the bridge's listener, so it runs right after the bridge's synchronous flush of the same message.
-  // The ghost (id 'worca-ghost') is its own animation with a 550 ms settle: only the settle is counted here.
   addEventListener('message', (e) => { if (e.data && e.data.n === n && e.data.t === 'section') window.__dpAnim.push(document.getAnimations().filter((a) => a.id !== 'worca-ghost').length); });
 }, st.nonce);
 const settleHtml = ['<section class="settle"><h2>Settle</h2><p>one</p></section>', '<section class="settle"><h2>Settle</h2><p>one</p><p>two</p></section>'];
@@ -462,7 +421,6 @@ check('settle ran and added no attribute',
   anims.length === 2 && anims.every((n) => n > 0) && settled.every((s, i) => s.html === expected[i] && s.live === 0),
   `animations right after each apply ${JSON.stringify(anims)}; once finished ${JSON.stringify(settled.map((s) => s.live))}; markup ${settled.every((s, i) => s.html === expected[i]) ? 'as sent plus data-section' : JSON.stringify(settled.map((s) => s.html))}`);
 
-// --- Media across a morph: the same <video> keeps playing while a sibling changes. ---
 const vd = await openDoc('vd', bases.clean, 'build');
 const video = (p) => `<section><video muted loop playsinline src="assets/p.webm"></video>${p}</section>`;
 await send(vd, 'section', { id: 'price', rev: 1, html: video('<p>one</p>'), final: true });
@@ -489,7 +447,6 @@ check('video kept playing across a morph',
   started.error ? `play failed: ${started.error} (media error ${started.code})`
     : `same element ${playing.same}, paused ${playing.paused}, currentTime ${playing.ts.map((t) => t.toFixed(2)).join(' ')} (${rises} of 5 steps rose)`);
 
-// --- The fine design: a slot nested in the lead's grid, 40 rects, and 12 live sections. ---
 const ids = Array.from({ length: 40 }, (_, i) => `s${i}`);
 const rowOf = (f) => f.frame.evaluate(() => Array.from(document.querySelector('.row').children, (c) => ({
   key: c.getAttribute('data-section') || c.getAttribute('data-worca-slot'), slot: c.hasAttribute('data-worca-slot'), x: c.getBoundingClientRect().x })));
@@ -555,7 +512,6 @@ check('12 live of 40 held the limit',
     + `slowest last rev ${slowest === null ? `never landed for ${perSection.filter((s) => s.lag === null).map((s) => s.id).join(',')}` : `${Math.round(slowest)} ms`}`
     + `${errs('l12').length ? `; err ${errs('l12').slice(0, 3).join(' | ')}` : ''}`);
 
-// --- The run doc: the model's own script runs, and reaches {B} only. ---
 const rn = await openDoc('rn', bases.clean, 'run');
 const ran = await until(() => log.find((m) => m.frame === 'rn' && m.data && m.data.ran === 1), 5000);
 check('run doc: model script ran', !!ran, ran ? `{ran:1} from the frame, origin ${ran.origin}` : 'no {ran:1}');
@@ -573,14 +529,11 @@ const picked = await until(() => msgs('rn', 'picked')[0], 5000);
 check('picked the clicked element', !!picked && picked.data.id === 'hero' && picked.data.tag === 'h1',
   picked ? `id ${picked.data.id}, tag ${picked.data.tag}, path ${picked.data.path}` : `no picked${pickError ? `; click: ${pickError}` : ''}`);
 
-// --- Every doc's ready: an opaque origin, from the frame's own window. ---
 const readies = log.filter((m) => m.data && m.data.ns === NS && m.data.t === 'ready');
 const modes = new Set(readies.map((m) => m.data.mode));
 check('frame origin is null', readies.length >= 2 && modes.has('build') && modes.has('run') && readies.every((m) => m.origin === 'null'),
   `${readies.length} ready messages, each matched to its frame's contentWindow; e.origin ${JSON.stringify([...new Set(readies.map((m) => m.origin))])}`);
 
-// --- form= controls in the shell and in a finished section: hero's rev adds `<form id="f">`. Last of all: a frame that
-// hangs takes the parent page with it in Firefox and WebKit, so every call after rev 2 is raced in Node (`within`). ---
 const fm = await openDoc('fm', bases.form, 'build');
 const fmRead = () => fm.frame.evaluate(() => {
   const q = (s) => Document.prototype.querySelector.call(document, s);
@@ -591,7 +544,6 @@ const fmRead = () => fm.frame.evaluate(() => {
 }).catch((e) => ({ error: String(e && e.message).split('\n')[0] }));
 const fmBefore = await fmRead();
 await send(fm, 'plan', { sections: [{ id: 'hero' }, { id: 'price' }, { id: 'other' }] });
-// One hero rev: sent and its `applied` awaited, both raced in Node; true, false (never applied) or HANG.
 const fmRev = async (rev, html, final) => {
   if (await within(send(fm, 'section', { id: 'hero', rev, html, final }), 5000) === HANG) return HANG;
   const applied = await within(until(() => appliedOf('fm', 'hero', rev)[0], 5000), 8000);

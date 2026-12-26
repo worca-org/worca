@@ -1,4 +1,3 @@
-// test/in-base.test.mjs — "Merged · in dev": a run branch whose head is already in its base, local refs only (D6).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -18,7 +17,7 @@ before(async () => {
   start = g('rev-parse', 'HEAD');
   g('checkout', '-q', '-b', 'worca-cc/slice-1');
   await writeFile(join(repo, 'f.txt'), 'a\nb\n'); g('commit', '-qam', 'slice 1');
-  g('checkout', '-q', '-b', 'worca-cc/idle', start);                       // no commits of its own
+  g('checkout', '-q', '-b', 'worca-cc/idle', start);
   g('checkout', '-q', '-b', 'worca-cc/open', start);
   await writeFile(join(repo, 'g.txt'), 'c\n'); g('add', '-A'); g('commit', '-qm', 'open work');
   g('checkout', '-q', 'dev');
@@ -59,7 +58,6 @@ test('a branch whose commit a partial clone does not hold is unknown: git never 
   const gone = p('rev-parse', 'HEAD');
   p('checkout', '-q', 'dev'); p('commit', '-q', '--allow-empty', '-m', 'dev goes on');
   await rm(join(dir, '.git', 'objects', gone.slice(0, 2), gone.slice(2)));
-  // The repository names both the remote to ask for the missing commit and the program that asks.
   const marker = join(dir, 'ran');
   for (const [k, v] of [['core.repositoryformatversion', '1'], ['extensions.partialClone', 'origin'], ['remote.origin.promisor', 'true'],
     ['remote.origin.url', 'ssh://git@example.test/x.git'], ['core.sshCommand', `touch '${marker}'; false`]]) p('config', k, v);

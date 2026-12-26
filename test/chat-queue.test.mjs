@@ -1,5 +1,3 @@
-// test/chat-queue.test.mjs — the messages waiting for a reply to finish, on a ctx of its own: what a queued message keeps, when the next
-// one goes, and what a send that ends late may still touch. The panel's sends and frames around it are pinned by ask-panel-composer.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';
@@ -8,7 +6,6 @@ import { createQueue, QUEUE_MAX } from '../ui/public/chat/queue.mjs';
 const page = usePage({ beforeEach, afterEach });
 const A = 'ask_1'; const B = 'ask_2';
 
-/** The panel as the queue sees it: the composer, the queue's own box, and a send whose answer the test gives. */
 function rig({ ctx = {}, st: over = {} } = {}) {
   page.body('<div id="dock"><div id="q" hidden><span id="note"></span><button id="resume" hidden></button><ol id="list"></ol></div><textarea id="in"></textarea></div>');
   const make = (tag, cls, text) => { const n = page.document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -24,7 +21,7 @@ function rig({ ctx = {}, st: over = {} } = {}) {
   const add = (text, more = {}) => queue.enqueueDraft({ text, quote: null, files: [], ...more });
   return { queue, st, asked, names, sends, said, busy, input, add };
 }
-const cards = () => [...page.document.querySelectorAll('#list > li')].reverse();   // the oldest first
+const cards = () => [...page.document.querySelectorAll('#list > li')].reverse();
 const texts = () => cards().map((li) => li.querySelector('.ask-queue-text').textContent);
 const key = (node, k, init = {}) => node.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }));
 const paused = () => page.$('#resume').hidden === false;

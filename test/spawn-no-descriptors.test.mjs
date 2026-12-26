@@ -1,7 +1,3 @@
-// test/spawn-no-descriptors.test.mjs — out of file handles, a program cannot start and its child has no streams.
-// Every spawn of the server answers that with its own error: a throw on `child.stdout` would also leave the child's
-// 'error' event unheard, which ends the process. The chat worker and the plugin call have their rows in
-// channel-host.test.mjs and plugin-shim.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

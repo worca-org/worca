@@ -1,9 +1,3 @@
-// git-submodules: .gitmodules → consumes pkg 'git:<slug>' per submodule, target = '<slug>'
-// ('github.com/acme/billing'), which resolves through the alias index to the member whose origin
-// has that slug: P1's extract aliases every member's origin as `remoteSlug(origin)` (source
-// 'git-remote'), and this detector normalises with the SAME P1 `remoteSlug`, so both sides agree.
-// Relative submodule URLs ('../billing.git') resolve against this member's origin — git runs only
-// then; without an origin they are unresolved.
 import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { splitLines, fact, onePerKey, cleanUnresolved } from './lib/text.mjs';
@@ -12,9 +6,6 @@ import { remoteSlug } from '../../../shared/workspace-map/keys.mjs';
 import { SYNC_GIT_LIMIT, gitAvailable } from '../../git-available.mjs';
 import { blockedGitFile } from '../../git-pointer.mjs';
 
-/** This checkout's origin URL, or null. git never looks above the member (GIT_CEILING_DIRECTORIES:
- *  a non-repo member inside another repo must not borrow that repo's origin), and an inherited
- *  GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE / GIT_COMMON_DIR never points it at another repo. */
 function originOf(dir) {
   if (!gitAvailable() || blockedGitFile(dir)) return null;
   try {
@@ -40,10 +31,7 @@ function detect({ rel, text }, ctx) {
 }
 
 function finish(ctx) {
-  // P1's extract already aliases every member's origin slug (source 'git-remote'); git runs here
-  // only when a relative submodule URL needs this member's own origin.
   const needsOrigin = (ctx.state.subs || []).some((s) => s.url && /^\.\.?\//.test(s.url));
-  // P5: a Folder member's copy is never asked of git (it has no origin).
   const origin = needsOrigin && ctx.member?.workMode !== 'folder' ? originOf(ctx.member.dir) : null;
   const originNorm = origin ? remoteSlug(origin) : null;
   const aliases = [];

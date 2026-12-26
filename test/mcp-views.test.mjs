@@ -1,5 +1,3 @@
-// test/mcp-views.test.mjs — the read models behind Settings › MCP servers and the project MCP tab
-// (spec §7, §8): list order, warning dot, Used by, member states, Team locks, secrets never out.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -124,7 +122,7 @@ test('member cards: field states, secrets as { set, updatedAt, env? }, OAuth age
   const gj = buildSetView(ctx(), 'general').members.find((m) => m.serverId === 'plugin:acme-tools/jira');
   assert.equal(gj.fields.find((x) => x.key === 'token').state.old, false, 'only an OAuth token ages into amber');
   const c = ctx();
-  c.snapshot.sets.billing.members[0].pending = true;   // an interrupted two-file write (§4.5) runs nothing until rewritten
+  c.snapshot.sets.billing.members[0].pending = true;
   const p = buildSetView(c, 'billing').members.find((m) => m.serverId === 'plugin:acme-tools/sentry');
   assert.deepEqual([p.enabled, p.reason], [false, 'off'], 'a pending member reads as off, as the resolver treats it');
 });
@@ -178,7 +176,7 @@ test('catalog view: source labels, In sets incl. Team sets, last tool count, bad
   c.snapshot.tests['general|manual:playwright'] = { at: daysAgo(5), ok: true, tools: ['a', 'b'], error: null, fingerprint: 'x' };
   c.snapshot.tests['shop|manual:playwright'] = { at: daysAgo(1), ok: true, tools: ['a', 'b', 'c'], error: null, fingerprint: 'x' };
   c.snapshot.tests['billing|manual:playwright'] = { at: daysAgo(0), ok: false, tools: [], error: 'boom', fingerprint: 'x' };
-  c.snapshot.tests['general|plugin:acme-tools/jira'] = { at: daysAgo(2), ok: true, error: null, fingerprint: 'x' };   // a hand edit: no tools
+  c.snapshot.tests['general|plugin:acme-tools/jira'] = { at: daysAgo(2), ok: true, error: null, fingerprint: 'x' };
   const v = buildCatalogView(c);
   const row = (id) => v.servers.find((s) => s.id === id);
   assert.deepEqual(v.servers.map((s) => s.sourceLabel), ['Manual', 'acme-tools', 'acme-tools', 'Team · acme/platform']);

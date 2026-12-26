@@ -1,6 +1,3 @@
-// test/setup-team-file.test.mjs
-// The team setup reader (src/core/setup/team-file.mjs, D12, D16): refusals name the field, non-setup fields drop with
-// a warning, the hash only follows the Setup fields, and a shared draft passes the same reader.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
@@ -59,7 +56,7 @@ test('AC-5.5: a network, provider, key, token or password field is refused with 
     [{ ...FILE, extra: { clientCert: 'x' } }, 'extra.clientCert', /passwords/],
     [{ ...FILE, extra: { https_proxy: 'x' } }, 'extra.https_proxy', /network settings/],
     [{ ...FILE, extra: { proxyLogin: 'x' } }, 'extra.proxyLogin', /network settings/],
-    [{ ...FILE, loginBanner2: 'x' }, 'loginBanner2', /network settings/],   // "login" is a whole word here
+    [{ ...FILE, loginBanner2: 'x' }, 'loginBanner2', /network settings/],
   ];
   for (const [doc, field, re] of cases) {
     const r = checkTeamSetup(doc);
@@ -74,19 +71,17 @@ test('whole-word matching: a key that only contains a forbidden word is not refu
     assert.equal(r.ok, true, k);
     assert.ok(r.warnings.includes(`${k}: a team setup file cannot carry it; dropped`), k);
   }
-  // A registry field key is a known name: "setup.networkWait" is not a network setting.
   const nw = checkTeamSetup({ ...FILE, fields: { ...FILE.fields, 'setup.networkWait': { kind: 'default', value: { enabled: true, maxWaitMin: 60 } } } });
   assert.equal(nw.ok, true); assert.deepEqual(nw.doc.fields['setup.networkWait'].value, { enabled: true, maxWaitMin: 60 });
 });
 
 test('echoed names are cut at 60 characters, and a secret-looking key name is masked', () => {
-  const long = `${'a '.repeat(40)}Token`;   // spaced, so the name is long but not secret-looking (a secret-looking one is masked instead)
+  const long = `${'a '.repeat(40)}Token`;
   const r = checkTeamSetup({ ...FILE, [long]: 'x' });
   assert.equal(r.ok, false); assert.ok(r.field.length <= 61, r.field); assert.ok(r.field.endsWith('…'));
   const s = checkTeamSetup({ ...FILE, extra: { 'sk-ant-abcdefghijklmnopqrst': { token: 'x' } } });
   assert.equal(s.ok, false); assert.doesNotMatch(s.error, /sk-ant-/);
   assert.match(s.field, /\(a name that looks like a key\)/);
-  // A registry warning that quotes an inner key masks a secret-looking one and stays short (security-2-1).
   const w = checkTeamSetup({ ...FILE, fields: { ...FILE.fields, 'setup.sync': { kind: 'default', value: { 'sk-ant-abcdefghijklmnopqrst': true } } } });
   assert.equal(w.ok, true);
   const sw = w.warnings.find((x) => x.startsWith('setup.sync: '));
@@ -143,14 +138,14 @@ test('teamSetupState: homes come from the injected list, pass the same check, an
   assert.equal(a.homes.length, 1); assert.equal(a.homes[0].home, 'acme/gateway');
   assert.deepEqual(a.homes[0].keys, ['work.uiLevel']);
   const b = teamSetupState({ env: {}, homes: () => [policy({ 'setup.uiLevel': { kind: 'default', value: 'advanced' }, 'models.allowed': { kind: 'soft', value: ['y'] } })] });
-  assert.equal(b.homes[0].hash, a.homes[0].hash);                       // a change outside Setup keeps the hash
+  assert.equal(b.homes[0].hash, a.homes[0].hash);
   const c = teamSetupState({ env: {}, homes: () => [policy({ 'setup.uiLevel': { kind: 'default', value: 'expert' } })] });
   assert.notEqual(c.homes[0].hash, a.homes[0].hash);
   assert.deepEqual(teamSetupState({ env: {}, homes: () => [policy({ 'models.allowed': { kind: 'soft', value: ['x'] } })] }).homes, []);
   const lite = teamSetupState({ env: {}, homesOnly: true, homes: () => [policy({ 'setup.uiLevel': { kind: 'default', value: 'advanced' } })] });
   assert.deepEqual(Object.keys(lite).sort(), ['homes']);
   assert.deepEqual(Object.keys(lite.homes[0]).sort(), ['hash', 'home', 'keys']);
-  assert.throws(() => teamSetupState({ env: {} }), /homes/);                 // never a silent default to the DB
+  assert.throws(() => teamSetupState({ env: {} }), /homes/);
 });
 
 test('AC-5.6: a shared draft has no network, provider or secret field and names upstream models', () => {
@@ -163,7 +158,7 @@ test('AC-5.6: a shared draft has no network, provider or secret field and names 
   assert.equal(checkTeamSetup(JSON.parse(text)).ok, true);
   assert.deepEqual(doc.fields['models.roles'].value, { claude: { deep: { model: 'claude-opus-5-5', effort: 'high' } } });
   assert.deepEqual(warnings, ['models.roles.claude.quick: my-local-model is not a model every machine knows; left out']);
-  assert.deepEqual(doc.fields['setup.smartNaming'].value, settings.smartNaming);   // every stored key survives
+  assert.deepEqual(doc.fields['setup.smartNaming'].value, settings.smartNaming);
   assert.ok(Object.keys(doc.fields).every((k) => TEAM_SETUP_KEYS.includes(k)));
   assert.doesNotMatch(text, /networkProxy|providers|githubToken|gho_|p:8080|theme|my-local-model/);
 });

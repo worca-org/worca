@@ -10,12 +10,11 @@ const proof = createProof({ checks: proofChecks(import.meta.url) });
 const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- three one-commit git repos + the app server in process -----------------------------
 const reposRoot = await proof.tempDir('worca-wsmap-repos-');
 const repoPaths = {};
 const { base, load } = await startProofServer({ home: await proof.tempDir('worca-wsmap-home-'),
   // Why: Keep git in here, after HOME has moved: the person's own signing or hooks could stop the proof.
-  async seed() {   // once HOME has moved: git then reads no setting of this machine
+  async seed() {
     for (const name of ['billing-api', 'shared-lib', 'web']) {
       const dir = path.join(reposRoot, name);
       await mkdir(dir, { recursive: true });
@@ -28,7 +27,6 @@ const { base, load } = await startProofServer({ home: await proof.tempDir('worca
       repoPaths[name] = dir;
     }
   } });
-// The Map tab is Advanced (docs/ui-levels.md); pin Expert like the other proofs.
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
   if (!r.ok) throw new Error(`could not pin the interface mode: HTTP ${r.status}`); }
 const api = async (p, opt) => {
@@ -37,8 +35,6 @@ const api = async (p, opt) => {
   try { return { status: r.status, body: JSON.parse(t) }; } catch { return { status: r.status, body: t }; }
 };
 
-// ---- seed: a workspace and a stored map ---------------------------------------------------------
-// saveWorkspaceScanResult renders the description from the map and the stored overrides itself.
 const { createWorkspace, saveWorkspaceScanResult } = await load('src/core/workspaces.mjs');
 const { edgeId } = await load('src/shared/workspace-map/ids.mjs');
 const { changeOrder } = await load('src/shared/workspace-map/order.mjs');
@@ -70,7 +66,6 @@ const SYNTH = { version: 1, overview: 'Proof overview.', roles: {}, coordination
 await saveWorkspaceScanResult(ws.id, { map: MAP, synthesis: SYNTH });
 log(`server ${base} · workspace ${ws.id}`);
 
-// ---- chrome + cdp -----------------------------------------------------------------------------
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1280,900', '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] }));
 const waitEvent = (name, ms = 15000) => new Promise((res, rej) => {
@@ -108,7 +103,6 @@ async function until(expr, tag, tries = 100) {
   }
   throw new Error(`timeout waiting for ${tag}`);
 }
-// until() as a verdict: false instead of a throw, so one check can fail without ending the proof.
 async function holds(expr, tries = 40) {
   try { return await until(expr, 'a check', tries); } catch { return false; }
 }
@@ -121,14 +115,12 @@ async function shot(name) {
 }
 const SEC = `#ws-detail .pd-sec[data-sec="map"]`;
 const J = JSON.stringify;
-// Token colours resolved by the browser, next to what the map painted with them.
 const paints = () => ev(`(()=>{const s=document.querySelector('${SEC}');const probe=document.createElement('div');
   probe.style.color='var(--blue)';probe.style.backgroundColor='var(--surface)';probe.style.borderTopColor='var(--ink-3)';probe.style.borderTopStyle='solid';
   document.body.appendChild(probe);const cs=getComputedStyle(probe);const want={blue:cs.color,surface:cs.backgroundColor,ink3:cs.borderTopColor};probe.remove();
   const line=s.querySelector('.wm-pair.wm-k-http .wm-line');const arrow=s.querySelector('marker#wm-arrow-http path');const rect=s.querySelector('.wm-node rect');
   return {want,stroke:getComputedStyle(line).stroke,arrow:getComputedStyle(arrow).fill,fill:getComputedStyle(rect).fill};})()`);
 
-// ---- (1) the deep link paints the stored map -------------------------------------------
 await go(`workspaces/${ws.id}/map`, { first: true });
 await until(`document.querySelector('${SEC} svg.wm-graph')`, 'map painted');
 const m1 = await ev(`(()=>{const s=document.querySelector('${SEC}');return {
@@ -140,14 +132,12 @@ check('1', 'the deep link opens the Map pill and paints 3 chips, 3 nodes, 3 pair
   m1.tab === 'map' && m1.chips === 3 && m1.nodes === 3 && m1.pairs === 3 && m1.rows === 3 && m1.regen === false
   && /^3 projects · 3 edges/.test(m1.meta) && m1.label === 'Workspace map: 3 projects, 3 connections', m1);
 
-// ---- (2) real geometry: providers left of consumers --------------------------------------
 const g2 = await ev(`(()=>{const s=document.querySelector('${SEC}');const K=${J(K)};
   const box=(k)=>{const r=s.querySelector('.wm-node[data-value="'+k+'"] rect').getBoundingClientRect();return [r.left,r.right];};
   return {lib:box(K['shared-lib']),bill:box(K['billing-api']),web:box(K.web)};})()`);
 check('2', 'laid out in the browser: shared-lib, then billing-api, then web, left to right, no overlap',
   g2.lib[1] <= g2.bill[0] && g2.bill[1] <= g2.web[0], g2);
 
-// ---- (3) theme tokens paint the SVG in light and dark ----------------------------------
 const prevTheme = await ev(`document.documentElement.dataset.theme||''`);
 await ev(`document.documentElement.dataset.theme='light';0`); await settle('light');
 const light = await paints();
@@ -161,12 +151,10 @@ check('3', 'the http pair strokes and its arrow fill with --blue, node boxes fil
   light.stroke === light.want.blue && light.arrow === light.want.blue && light.fill === light.want.surface
   && dark.stroke === dark.want.blue && dark.fill === dark.want.surface && dark.fill !== light.fill, { light, dark });
 
-// ---- (4) a narrow screen scrolls the graph inside its card -------------------------------
 await cdp('Emulation.setDeviceMetricsOverride', { width: 420, height: 900, deviceScaleFactor: 1, mobile: false });
 await settle('narrow');
 const n4 = await ev(`(()=>{const s=document.querySelector('${SEC}');const sc=s.querySelector('.wm-graph-scroll');const card=s.querySelector('.wm-graph-card').getBoundingClientRect();
   return {client:sc.clientWidth,scroll:sc.scrollWidth,svg:Number(sc.querySelector('svg').getAttribute('width')),card:card.right,sec:s.getBoundingClientRect().right};})()`);
-// The shot captures the viewport: bring the graph card into it (at 420 px it sits below the fold).
 if (SHOTS) { await ev(`document.querySelector('${SEC} .wm-graph-card').scrollIntoView({block:'center'});0`); await settle('narrow shot'); }
 await shot('narrow');
 await cdp('Emulation.clearDeviceMetricsOverride');
@@ -174,7 +162,6 @@ await settle('wide');
 check('4', 'at 420 px the scroller is narrower than the drawing and scrolls it; the card stays inside its section',
   n4.client < n4.svg && n4.scroll >= n4.svg && n4.card <= n4.sec + 1, n4);
 
-// ---- (5) Enter on a focused pair filters the table ----------------------------------------
 const pairSel = `${SEC} .wm-pair[data-from="${K.web}"][data-to="${K['billing-api']}"]`;
 const focused = await ev(`(()=>{const p=document.querySelector('${pairSel}');p.focus();return document.activeElement===p;})()`);
 for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
@@ -186,9 +173,6 @@ check('5', 'a pair takes keyboard focus; Enter filters the table to its one edge
 await ev(`document.querySelector('${SEC} .wm-filters button[data-filter="all"]').click();0`);
 await until(`document.querySelectorAll('${SEC} .wm-row').length === 3`, 'filters cleared');
 
-// ---- (6) Reject through the real route; the keyboard stays on the row ------------------------
-// Each press below focuses its button first, as a keyboard user would. Chrome drops the focus of a
-// button that turns disabled (the busy guard), so only the tab's hand-back puts the keyboard back.
 await ev(`(()=>{const b=document.querySelector('${SEC} .wm-row[data-edge="${ID_WEB_LIB}"] .wm-reject');b.focus();b.click();return 1;})()`);
 await until(`document.querySelector('${SEC} .wm-row[data-edge="${ID_WEB_LIB}"] .wm-state').textContent === 'rejected'`, 'rejected row');
 const focus6 = await holds(`document.activeElement === document.querySelector('${SEC} .wm-row[data-edge="${ID_WEB_LIB}"] .wm-clear')`);
@@ -202,7 +186,6 @@ check('6', 'Reject stores a rejected override; the row stays, greyed, the pair l
   && r6.pairs === 2 && r6.grey === true && r6.drawn === false && focus6 === true,
   { override: stored6.overrides && stored6.overrides.edges, ...r6, focus6, active: await activeDesc() });
 
-// ---- (7) Add a manual edge through the real route; the keyboard stays on Add edge -----------
 await ev(`(()=>{const f=document.querySelector('${SEC} .wm-add-form');f.querySelector('[name="wm-from"]').value=${J(K.web)};
   f.querySelector('[name="wm-to"]').value=${J(K['shared-lib'])};f.querySelector('[name="wm-kind"]').value='other';
   f.querySelector('[name="wm-display"]').value='S3 uploads bucket';const b=f.querySelector('.wm-add');b.focus();b.click();return 1;})()`);
@@ -216,7 +199,6 @@ check('7', 'Add edge stores a manual edge, clears the form, draws the pair dashe
   manual.length === 1 && manual[0].display === 'S3 uploads bucket' && manual[0].kind === 'other' && r7.dashed === true && r7.display === '' && focus7 === true,
   { manual, ...r7, focus7, active: await activeDesc() });
 
-// ---- (8) Regenerate after a hand edit -----------------------------------------------------
 const patch = await api(`/api/workspaces/${ws.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: J({ description: '# Workspace: Map proof\nhand edit\n' }) });
 if (patch.status !== 200) throw new Error(`PATCH description -> ${patch.status} ${J(patch.body)}`);
 await go(`workspaces/${ws.id}/map`);

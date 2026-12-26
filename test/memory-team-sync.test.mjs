@@ -1,5 +1,3 @@
-// test/memory-team-sync.test.mjs — team memory (phase 1a) across TWO machines: A is this process (its WORCA_HOME), B a
-// child process with another WORCA_HOME (fixtures/team-memory/machine-child.mjs); both clone ONE bare origin.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -23,7 +21,7 @@ const skip = process.platform === 'win32' ? 'pre-receive hooks / sh not portable
 const CHILD = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/team-memory/machine-child.mjs');
 const root = tmpDir('worca-team-mem-');
 const homeB = tmpDir('worca-home-b-');
-useGitSandbox(before, after);   // FIRST: pins HOME / USERPROFILE / GIT_CONFIG_GLOBAL
+useGitSandbox(before, after);
 useTempHome(after);
 after(() => { rmSync(root, { recursive: true, force: true }); rmSync(homeB, { recursive: true, force: true }); });
 afterEach(() => { _testing.reset(); teamGit.reset(); });
@@ -35,7 +33,7 @@ const spawnSyncOut = (cwd, args, input) => spawnSync('git', args, { cwd, input, 
 function child(args) {
   return new Promise((res, rej) => {
     const c = spawn(process.execPath, [CHILD], { env: { ...process.env, WORCA_HOME: homeB }, stdio: ['pipe', 'pipe', 'inherit'] });
-    c.stdin.end(JSON.stringify(args));   // stdin, not argv: Linux caps one argument at 128 KiB (E2BIG)
+    c.stdin.end(JSON.stringify(args));
     let out = '';
     c.stdout.on('data', (d) => { out += d; });
     c.on('error', rej);
@@ -109,7 +107,7 @@ test('gate: a note with an email is BLOCKED with its reason and never leaves; th
 });
 
 test('same-note edit: last write wins, history keeps both, A\'s unedited copy follows the team; A\'s edited (blocked) copy stays', { skip }, async () => {
-  await writeA('ci-cache', note('Read when CI is slow', 'Cache host is 10.0.3.17.'));   // blocked: A's edit stays local
+  await writeA('ci-cache', note('Read when CI is slow', 'Cache host is 10.0.3.17.'));
   const b1 = await child({ op: 'write', dir: dirB, note: 'deploy-trap', text: note('Read before deploying', 'Run migrations, THEN warm the cache.') });
   const b2 = await child({ op: 'write', dir: dirB, note: 'ci-cache', text: note('Read when CI is slow', 'B\'s take on the cache.') });
   assert.equal(b1.ok && b2.ok, true, JSON.stringify([b1, b2]));
@@ -130,7 +128,6 @@ test('deletions: B forgets its tracked copy ⇒ the team loses it ⇒ A\'s unedi
   const r = await refreshTeamLayer(keyA, { maxAgeMs: 0 });
   assert.deepEqual(r.removed, ['deploy-trap']);
   assert.equal(await localA('deploy-trap'), null);
-  // Not `.at(-1)`: the writes above use a fixed NOW, the follow snapshot the real clock — their ids need not sort.
   assert.ok((await listSnapshots(memoryRoot(), projectScope(keyA))).some((s) => s.id.includes('-team') && s.files.includes('deploy-trap.md')), 'the store history keeps it');
 });
 
@@ -163,7 +160,6 @@ test('a rejected push (branch protection) keeps the queue and the reason; the ne
   rejectAllPushes(bare, 'protected branch hook declined');
   await writeA('release-steps', note('Read before a release', 'Tag from main only.'));
   await writeA('late-leak', note('Read first', 'Clean when it was queued.'));
-  // Edited before the push without a new queue call (another process, say): the push-time gate settles it.
   await writeMemory(memoryRoot(), projectScope(keyA), 'late-leak', note('Read first', 'Then: page ops-lead@acme.io.'), { source: 'user', now: NOW });
   const r = await flushTeamMemory(keyA, noSleep);
   assert.equal(r.code, 'PUSH_REJECTED');
@@ -200,13 +196,13 @@ test('an opted-out project never runs git; switching on uploads nothing that exi
 });
 
 test('switching off drops the queue: nothing queued is pushed later, and no fetch happens', { skip }, async () => {
-  await writeA('draft', note('Draft', 'Not ready.'));   // queued, not pushed
+  await writeA('draft', note('Draft', 'Not ready.'));
   writeProjectSettings({ projectDir: dirA }, { 'memory.team': null });
   await teamMemorySettingChanged(keyA, dirA);
   assert.equal((await flushTeamMemory(keyA, noSleep)).skipped, 'disabled');
   assert.equal(existsSync(join(teamMemoryRoot(), 'projects', keyA)), false);
   assert.equal(await refreshTeamLayer(keyA, { maxAgeMs: 0 }), null);
-  writeProjectSettings({ projectDir: dirA }, { 'memory.team': true });   // back on for the next test
+  writeProjectSettings({ projectDir: dirA }, { 'memory.team': true });
   assert.equal((await flushTeamMemory(keyA, noSleep)).pushed, 0, 'the dropped intent stays dropped');
   assert.ok(!onBranch().includes('draft'));
 });
@@ -218,17 +214,17 @@ test('a flush waiting on the lock when the switch goes off pushes nothing (D1: n
   const r = await flushTeamMemory(keyA, { ...noSleep, hooks: { beforePush: async ({ attempt }) => {
     if (attempt !== 1 || waiting) return;
     await writeA('leak-check', note('Queued before the switch', 'Must never reach the team.'));
-    waiting = flushTeamMemory(keyA, noSleep);   // passes the on-check now, then waits for this flush's lock
+    waiting = flushTeamMemory(keyA, noSleep);
     writeProjectSettings({ projectDir: dirA }, { 'memory.team': null });
     // Why: Never await this here: it needs the lock that the running flush holds, so the test would stall.
-    offDone = teamMemorySettingChanged(keyA, dirA);   // never awaited here: it needs the lock this flush holds
+    offDone = teamMemorySettingChanged(keyA, dirA);
   } } });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(await waiting, { ok: true, skipped: 'disabled', pushed: 0 });
   await offDone;
   assert.ok(onBranch().includes('in-flight'), 'the push already under way lands');
   assert.ok(!onBranch().includes('leak-check'), 'the waiting flush re-checked the switch');
-  writeProjectSettings({ projectDir: dirA }, { 'memory.team': true });   // back on for the next test
+  writeProjectSettings({ projectDir: dirA }, { 'memory.team': true });
 });
 
 test('the branch deleted on origin: tracked copies stay while it is missing; the next share starts it again, and they stay then too (untracked)', { skip }, async () => {
@@ -237,7 +233,6 @@ test('the branch deleted on origin: tracked copies stay while it is missing; the
   assert.equal(r.snapshot.missing, true);
   assert.deepEqual(r.removed, [], 'a missing branch deletes nothing here');
   assert.ok(await localA('release-steps'));
-  // Only a share starts it again (D8): a flush of removals alone has nothing to remove on a missing branch.
   await deleteTeamNote(keyA, 'ghost', { flush: false });
   const d = await flushTeamMemory(keyA, noSleep);
   assert.deepEqual([d.ok, d.pushed], [true, 0], JSON.stringify(d));
@@ -246,7 +241,6 @@ test('the branch deleted on origin: tracked copies stay while it is missing; the
   await writeA('restart', note('Read after a crash', 'Delete the stale lock first.'));
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
   assert.deepEqual(onBranch(), ['restart'], 'a fresh orphan carrying the new note');
-  // No commit on the new branch removed them: nobody deleted them (D3 follows a deletion, never mere absence).
   const kept = await localA('release-steps');
   assert.ok(kept, 'not removed when the branch started again');
   assert.equal(kept.meta.extra[TEAM_MARKER_KEY], undefined, 'untracked: a plain local note again (an edit shares it)');
@@ -301,7 +295,6 @@ test('a team delete never costs the local copy, even when something marked it tr
   await writeA('remarked', note('Read first', 'Shared, then removed from the team.'));
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
   await deleteTeamNote(keyA, 'remarked', { flush: false });
-  // Another process (a follow, an adoption) marks the copy tracked again before the delete is pushed.
   const f = await localA('remarked');
   await setMemoryExtra(memoryRoot(), projectScope(keyA), 'remarked', TEAM_MARKER_KEY, contentHash({ ...f.meta, name: 'remarked' }, f.body));
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
@@ -314,7 +307,7 @@ test('a team delete never costs the local copy, even when something marked it tr
 
 test('offline: a failed fetch is not retried by every caller within the fetch TTL; an explicit refresh retries', { skip }, async () => {
   const snap = await readTeamSnapshot(keyA);
-  _testing.writeSnapshot(keyA, { ...snap, fetchedAt: new Date(Date.now() - 3_600_000).toISOString() });   // a stale snapshot
+  _testing.writeSnapshot(keyA, { ...snap, fetchedAt: new Date(Date.now() - 3_600_000).toISOString() });
   const url = git(dirA, 'remote', 'get-url', 'origin');
   git(dirA, 'remote', 'set-url', 'origin', join(root, 'nowhere.git'));
   try {
@@ -353,7 +346,6 @@ test('a directory hand-pushed at a note\'s path never stalls the flushes behind 
 test('case twins hand-pushed to the branch never stall a flush that stages nothing, and neither spelling is followed (m3)', { skip }, async () => {
   const hand = cloneAs(root, 'machineT', bare, 'shop');
   git(hand, 'checkout', '-q', TEAM_MEMORY_BRANCH);
-  // Both spellings straight into the index: a macOS or Windows checkout could never hold the two files.
   for (const name of ['Twin', 'twin']) {
     const sha = spawnSyncOut(hand, ['hash-object', '-w', '--stdin'], `---\nname: ${name}\ndescription: ${name}\n---\n${name} body\n`);
     git(hand, 'update-index', '--add', '--cacheinfo', `100644,${sha},${TEAM_NOTES_REL}/${name}.md`);
@@ -361,7 +353,7 @@ test('case twins hand-pushed to the branch never stall a flush that stages nothi
   git(hand, 'commit', '-q', '-m', 'twins by hand');
   git(hand, 'push', '-q', 'origin', TEAM_MEMORY_BRANCH);
   try {
-    await deleteTeamNote(keyA, 'never-shared', { flush: false });   // a removal the branch never held: nothing to stage
+    await deleteTeamNote(keyA, 'never-shared', { flush: false });
     const r = await flushTeamMemory(keyA, noSleep);
     assert.equal(r.ok, true, JSON.stringify(r));
     const snap = (await refreshTeamLayer(keyA, { maxAgeMs: 0 })).snapshot;
@@ -374,7 +366,6 @@ test('case twins hand-pushed to the branch never stall a flush that stages nothi
 });
 
 test('a host refusal that names no note: the batch is pushed by halves, the refused note is blocked (rule remote), the rest lands (m4, D5)', { skip }, async () => {
-  // A pre-receive policy that rejects one note's content and names only the commit, never a path.
   writeFileSync(join(bare, 'hooks', 'pre-receive'), '#!/bin/sh\nwhile read old new ref; do\n  if git grep -q FORBIDDEN "$new" -- .worca-memory/notes/ 2>/dev/null; then echo "policy: commit $new rejected" >&2; exit 1; fi\ndone\nexit 0\n', { mode: 0o755 });
   try {
     for (const n of ['bis-a', 'bis-b', 'bis-c', 'bis-d']) await writeA(n, note(`About ${n}`, `${n} is fine.`));
@@ -387,7 +378,6 @@ test('a host refusal that names no note: the batch is pushed by halves, the refu
     assert.equal(row.state, 'blocked');
     assert.deepEqual(row.findings.map((f) => f.rule), ['remote']);
     assert.equal((await flushTeamMemory(keyA, noSleep)).pushed, 0, 'never retried as it is');
-    // A refusal of every push (branch protection) pins no note: the whole batch waits, every note pending.
     rejectAllPushes(bare, 'protected branch hook declined');
     for (const n of ['bis-e', 'bis-f']) await writeA(n, note(`About ${n}`, `${n} is fine.`));
     assert.equal((await flushTeamMemory(keyA, noSleep)).code, 'PUSH_REJECTED');

@@ -1,4 +1,3 @@
-// test/session-trace-e2e.test.mjs — R-TRACE: from a dollar to its turn and sub-agent, from the file alone.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

@@ -1,8 +1,3 @@
-// test/sound-core.test.mjs
-// src/core/sound.mjs against an injected fetch (no network, no live service): the voice list,
-// the SPEC §7 reasons and their statuses (never the key), the speech and music requests, what is
-// not sound, a caller's abort, the deadline, the voice samples, mock mode, the Providers row's
-// state and Test, and when sound is ready.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -17,7 +12,6 @@ import { waitFor } from './helpers/wait.mjs';
 
 delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK; delete process.env.WORCA_PROMO_ELEVENLABS_BASE;
 
-/** ElevenLabs' older 32-hex key shape: only the key argument of redactKey masks it. */
 const KEY = '5f1c9e2ab7d04c3e8a6b1d9f0e2acdef';
 
 async function withSandbox(fn) {
@@ -30,7 +24,6 @@ async function withSandbox(fn) {
   }
 }
 
-/** Run `fn` with `vars` set (undefined deletes), then put the environment back. */
 async function withEnv(vars, fn) {
   const prev = {};
   for (const [k, v] of Object.entries(vars)) {
@@ -42,7 +35,6 @@ async function withEnv(vars, fn) {
   }
 }
 
-/** A fetch that records each call and answers `route(url, init)` (what route throws, it rethrows). */
 function stub(route) {
   const calls = [];
   const f = async (url, init = {}) => {
@@ -54,9 +46,7 @@ function stub(route) {
 }
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const bytes = (status, buf) => new Response(buf, { status, headers: { 'content-type': 'audio/mpeg' } });
-/** About `sec` seconds of MP3 (fakeMp3 takes frames of 1152 samples at 44.1 kHz). */
 const mp3 = (sec) => fakeMp3(Math.round((sec * 44100) / 1152));
-/** `n` account voices; voice 1 has no sample, voice 5 is the narration voice. */
 const voices = (n) => ({
   voices: Array.from({ length: n }, (_, i) => ({
     voice_id: `voice${i}xxxxxxx`,
@@ -66,7 +56,6 @@ const voices = (n) => ({
   })),
   has_more: false,
 });
-/** A fetch that answers nothing until its signal aborts (then rejects with the signal's reason); 3 s ref'd bound. */
 function hangStub() {
   return stub((url, init) => new Promise((resolve, reject) => {
     const signal = init.signal;
@@ -155,7 +144,6 @@ test('2 failures: a SoundError with SPEC §7 words and the right status, never t
     assert.equal(s.calls.length, 0);
   });
 
-  // A typed key with spaces (a card's field): sent trimmed, and an echo of it is still redacted.
   const padded = stub(() => json(400, { detail: { code: 'invalid_parameters', message: 'bad ' + KEY } }));
   await assert.rejects(speak({ text: 'Hi.', voiceId: 'voice0xxxxxxx', key: ` ${KEY} `, fetch: padded, sleep: noSleep }), (e) => {
     assert.ok(e instanceof SoundError && e.status === 400, `${e?.name}: ${e?.message}`);
@@ -211,7 +199,6 @@ test('4 not sound: an HTML page with status 200, more than 40 MiB, a content-len
   await assert.rejects(compose({ prompt: 'Calm.', seconds: 10, key: KEY, fetch: declared }), (e) => e instanceof SoundError && e.message === NOT && e.status === 502);
   assert.equal(read, false, 'the body is never read');
 
-  // Real MP3 frames past the bound: only the size check refuses them (audioInfo would read them).
   const frames = Buffer.alloc(SOUND_LIMITS.audioBytes + 418, fakeMp3(1).subarray(20));
   assert.ok(audioInfo(frames), 'readable MP3, refused only for its size');
   const longMusic = stub(() => bytes(200, frames));
@@ -323,12 +310,11 @@ test('8 a timeout: did not answer in time, 504, after one call (never retried)',
     await assert.rejects(speak({ text: 'Hi.', voiceId: 'voice0xxxxxxx', key: KEY, timeoutMs: 20, fetch: slowBody }), (e) => e instanceof SoundError && e.message === 'ElevenLabs did not answer in time' && e.status === 504, 'the deadline covers the body');
     assert.equal(slowBody.calls.length, 1);
 
-    // A caller's signal (a round always passes one) must not replace the deadline.
     const withSignal = hangStub();
     let settled = null;
     const p = speak({ text: 'Hi.', voiceId: 'voice0xxxxxxx', key: KEY, timeoutMs: 20, fetch: withSignal, signal: new AbortController().signal })
       .then(() => { settled = 'resolved'; }, (e) => { settled = e; });
-    await waitFor(() => settled, { timeout: 2000 });   // under hangStub's own 3 s bound: ended by that is not ended by the deadline
+    await waitFor(() => settled, { timeout: 2000 });
     assert.ok(settled instanceof SoundError && settled.message === 'ElevenLabs did not answer in time' && settled.status === 504, `the deadline ends the call when a signal is passed too (${settled?.message ?? settled})`);
     assert.equal(withSignal.calls.length, 1);
     await p;

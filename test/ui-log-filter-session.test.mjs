@@ -1,4 +1,3 @@
-// test/ui-log-filter-session.test.mjs — one session's lines: the main agent's and its steps'.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileLogFilter, logFacets } from '../ui/public/log-filter.mjs';
@@ -33,7 +32,6 @@ test('the chip markup sits beside the execution chip', () => {
   assert.match(html, /class="log-f log-f-exec[^"]*"[\s\S]{0,600}?class="log-f log-f-session btn btn-sm" hidden title="Showing one session\. Click to clear"/);
 });
 
-// ── v2: the axis's edges, the line's `session` in the browser, the chip on both Logs tabs, the header's drawer ──
 test('v2 — the axis: a main-agent line with no step passes; another session\'s and a non-member\'s do not; an empty sid is "all"', () => {
   const more = [...lines, { source: 'session', level: 'warn', text: 'booking failed', session: SID },
     { source: 'session', text: 'other host', session: 's_bbbbbbbb', nodeId: 'n_x' }];
@@ -120,7 +118,7 @@ test('v2 — the run page: the tray header opens the drawer on the session; a st
   ctx.go('#running/r1/details/workflow');
   await ctx.settle(6);
   const screen = window.document.querySelector('#run-detail');
-  screen.querySelector('.rd-graph .node[data-node-id="n_plan"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));   // the drawer's opener is now the card
+  screen.querySelector('.rd-graph .node[data-node-id="n_plan"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   const head = screen.querySelector('.rd-graph .gv-sess-head');
   head.focus();
   head.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -132,7 +130,7 @@ test('v2 — the run page: the tray header opens the drawer on the session; a st
   assert.equal(drawer.querySelector('.wf-log-sub'), null, 'the "Inside session" line is a step\'s, not the session\'s');
   assert.equal(screen.querySelector('.rd-graph [aria-current="true"]'), null, 'no card is marked: the drawer shows the session');
   const body = drawer.querySelector('.wf-log-body');
-  body.focus();   // the focus leaves the header, or the assert below holds without the opener
+  body.focus();
   body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(drawer.hidden, true);
   assert.equal(window.document.activeElement, head, 'Esc returns the focus to the tray header, not to the card opened before');
@@ -161,7 +159,7 @@ test('v2 — History: the tray header opens the saved log filtered to the sessio
     arms: (url) => (url.split('?')[0].endsWith('/log') ? Promise.resolve({ ok: true, status: 200, text: async () => NDJSON, json: async () => ({}) }) : null),
   });
   const { window } = ctx;
-  window.document.documentElement.dataset.level = 'expert';   // History's drawer follows its Logs tab (Expert)
+  window.document.documentElement.dataset.level = 'expert';
   await openDetail(ctx, 'details/workflow');
   await settleHd(window, 6);
   window.document.querySelector('#hist-detail .gv-sess-head').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -182,7 +180,6 @@ test('v2 — History: the tray header opens the saved log filtered to the sessio
   assert.ok(shown(sec).some((t) => t.includes('plan written')));
 });
 
-// ── v3 (refine review): a rebuilt Logs tab, History's card path, the focus ──
 test('v3 — the Logs tab rebuilt after a frame (a re-activated tab): both chips still clear, a node pick still clears the session', async () => {
   const { ctx, window, np, r } = await liveSessionRun();
   ctx.go('#running/r1/details/logs');
@@ -226,7 +223,7 @@ test('v3 — History: a card\'s Open in Logs is one step, so it clears the sessi
   doc.documentElement.dataset.level = 'expert';
   await openDetail(ctx, 'details/workflow');
   await settleHd(window, 6);
-  doc.querySelector('#hist-detail .hd-graph .node[data-node-id="n_plan"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));   // the drawer's opener is now the card (correction 17)
+  doc.querySelector('#hist-detail .hd-graph .node[data-node-id="n_plan"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await settleHd(window, 4);
   const head = doc.querySelector('#hist-detail .gv-sess-head');
   head.focus();
@@ -236,7 +233,7 @@ test('v3 — History: a card\'s Open in Logs is one step, so it clears the sessi
   assert.equal(drawer.hidden, false);
   assert.equal(drawer.querySelector('.wf-log-title').textContent, T.label);
   const body = drawer.querySelector('.wf-log-body');
-  body.focus();   // the focus leaves the header, or the assert below holds without the opener
+  body.focus();
   body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(drawer.hidden, true);
   assert.equal(doc.activeElement, head, 'a session target has no card: the focus returns to its header, not to the card opened before');
@@ -278,8 +275,6 @@ test('v4 — History: a card\'s Open in Logs after a footer row\'s clears the ex
   assert.equal(drawer.hidden, false, 'the footer row opens the drawer on its execution');
   drawer.querySelector('.wf-log-full').click();
   await settleHd(window, 6);
-  // The address follows Logs (its only pin left with the removed chat run panel's tests, review cycle 3 M2): a reload or a
-  // copied link lands on Logs.
   assert.equal(window.location.hash, `#${detailHash}/details/logs`);
   const sec = doc.querySelector('#hist-detail .hd-sec[data-sec="logs"]');
   assert.equal(sec.querySelector('.log-f-exec').hidden, false, 'a footer row is one execution');

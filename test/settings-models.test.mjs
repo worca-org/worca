@@ -1,7 +1,3 @@
-// test/settings-models.test.mjs
-// Global model catalog in settings.json (configurable-models-design.md §4.1):
-// loud-and-lenient reader, throwing setters, minimal stored shape, unknown-key
-// survival on the shared read-modify-write object.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
@@ -51,7 +47,6 @@ test('add: minimal entry gets id-as-label and the full effort set; stored shape 
   await withSandbox(async () => {
     const added = await addGlobalModel({ id: 'my-fine-tune' });
     assert.deepEqual(added, { id: 'my-fine-tune', label: 'my-fine-tune', efforts: [...EFFORTS] });
-    // Defaults are NOT frozen into the file (a future EFFORTS change must apply).
     assert.deepEqual((await readRawSettings()).models, [{ id: 'my-fine-tune' }]);
   });
 });
@@ -67,7 +62,6 @@ test('add: rejections — missing id, duplicate id (case-insensitive), unknown e
     await assert.rejects(addGlobalModel({ id: 'm2', env: { WORCA_MOCK: '1' } }), /reserved/);
     await assert.rejects(addGlobalModel({ id: 'm2', env: { OK: 42 } }), /must be a non-empty string/);
     await assert.rejects(addGlobalModel({ id: 'm2', env: { OK: '' } }), /must be a non-empty string/);
-    // Nothing from the failed writes leaked into the file.
     assert.deepEqual(listGlobalModels().map((m) => m.id), ['M1']);
   });
 });
@@ -76,18 +70,14 @@ test('update: label/efforts reset semantics and per-key env merge', async () => 
   await withSandbox(async () => {
     await addGlobalModel({ id: 'm1', label: 'One', efforts: ['medium'], env: { A: '1', B: '2' } });
 
-    // Omitted fields kept; env object merges per key, null DELETES a key.
     let m = await updateGlobalModel('m1', { env: { B: null, C: '3' } });
     assert.deepEqual(m, { id: 'm1', label: 'One', efforts: ['medium'], env: { A: '1', C: '3' } });
 
-    // '' label resets to id; [] efforts resets to the full set.
     m = await updateGlobalModel('m1', { label: '', efforts: [] });
     assert.deepEqual(m, { id: 'm1', label: 'm1', efforts: [...EFFORTS], env: { A: '1', C: '3' } });
 
-    // env: null clears the whole map; lookup is case-insensitive.
     m = await updateGlobalModel('M1', { env: null });
     assert.deepEqual(m, { id: 'm1', label: 'm1', efforts: [...EFFORTS] });
-    // Cleared-to-default entry stores minimally again.
     assert.deepEqual((await readRawSettings()).models, [{ id: 'm1' }]);
 
     await assert.rejects(updateGlobalModel('nope', { label: 'x' }), /unknown model id/);
@@ -100,11 +90,11 @@ test('remove: deletes the entry, drops the key when empty, throws on unknown', a
   await withSandbox(async () => {
     await addGlobalModel({ id: 'm1' });
     await addGlobalModel({ id: 'm2' });
-    await removeGlobalModel('M1'); // case-insensitive
+    await removeGlobalModel('M1');
     assert.deepEqual(listGlobalModels().map((m) => m.id), ['m2']);
     await removeGlobalModel('m2');
     assert.deepEqual(listGlobalModels(), []);
-    assert.equal((await readRawSettings()).models, undefined); // key dropped, not []
+    assert.equal((await readRawSettings()).models, undefined);
     await assert.rejects(removeGlobalModel('m1'), /unknown model id/);
   });
 });
@@ -124,8 +114,8 @@ test('reader: hand-edited junk is dropped loudly, salvage is per-entry; a non-ar
           ],
         }, null, 2));
         assert.deepEqual(listGlobalModels(), [
-          { id: 'ok', label: 'ok', efforts: ['high'], env: { GOOD: 'v' } },   // salvaged
-          { id: 'plain', label: 'plain', efforts: [...EFFORTS] },             // dup 'OK' dropped, first wins
+          { id: 'ok', label: 'ok', efforts: ['high'], env: { GOOD: 'v' } },
+          { id: 'plain', label: 'plain', efforts: [...EFFORTS] },
         ]);
       } },
       { name: 'reader: non-array models value -> [] without throwing', run: async () => {
@@ -149,8 +139,6 @@ test('read-modify-write: catalog writes never disturb other/unknown settings key
     assert.deepEqual(raw.futureKey, { a: 1 });
   });
 });
-
-// ── per-model cost override ────────────────────────────────────────────────────
 
 test('cost: {free:true} and {perMtok} round-trip and are stored verbatim', async () => {
   await withSandbox(async () => {
@@ -206,13 +194,10 @@ test('cost: update adds, replaces wholesale, and clears with null', async () => 
     await addGlobalModel({ id: 'm1', label: 'One' });
     let m = await updateGlobalModel('m1', { cost: { free: true } });
     assert.deepEqual(m.cost, { free: true });
-    // Object replaces wholesale (not a per-key merge).
     m = await updateGlobalModel('m1', { cost: { perMtok: { input: 1, output: 2 } } });
     assert.deepEqual(m.cost, { perMtok: { input: 1, output: 2 } });
-    // Untouched when omitted.
     m = await updateGlobalModel('m1', { label: 'Two' });
     assert.deepEqual(m.cost, { perMtok: { input: 1, output: 2 } });
-    // null removes the override; entry stores minimally again.
     m = await updateGlobalModel('m1', { cost: null });
     assert.equal(m.cost, undefined);
     assert.deepEqual((await readRawSettings()).models, [{ id: 'm1', label: 'Two' }]);
@@ -226,7 +211,7 @@ test('cost reader: an invalid cost is dropped loudly, the rest of the entry surv
       models: [{ id: 'bent', cost: { perMtok: { bogus: 1 } } }, { id: 'ok', cost: { free: true } }],
     }));
     assert.deepEqual(listGlobalModels(), [
-      { id: 'bent', label: 'bent', efforts: [...EFFORTS] },              // cost dropped, entry kept
+      { id: 'bent', label: 'bent', efforts: [...EFFORTS] },
       { id: 'ok', label: 'ok', efforts: [...EFFORTS], cost: { free: true } },
     ]);
   });

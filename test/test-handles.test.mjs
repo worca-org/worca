@@ -72,7 +72,6 @@ test('the preload acts in the test file\'s own process only: a forked child and 
   try {
     const handles = join(dir, 'handles');
     mkdirSync(handles);
-    // The child and the worker each arm a ref'd timer and are killed by process.exit while it is pending.
     writeFileSync(join(dir, 'child.mjs'), "setTimeout(() => {}, 60_000); setTimeout(() => process.exit(0), 50);\n");
     writeFileSync(join(dir, 'main.mjs'), [
       "import { fork } from 'node:child_process';",
@@ -99,7 +98,7 @@ test('what a file wrote arrives whole, also when it exits at once and its reader
     let got = 0;
     child.stdout.on('data', (d) => { got += d.length; });
     const closed = new Promise((r) => child.on('close', r));
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);   // busy meanwhile, and a pipe holds less than that text
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
     await closed;
     assert.equal(got, 400_000);
   } finally { rmSync(dir, rmOpts); }

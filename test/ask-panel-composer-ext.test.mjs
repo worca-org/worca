@@ -1,20 +1,14 @@
-// test/ask-panel-composer-ext.test.mjs — the chat composer's extension (ask-panel setComposerExt, docs/design.md "In the
-// chat"): a chat's design uses the chat's own composer. A view's pills open the composer's own menu, its buttons and lead
-// join its row and lead row; a view's own send takes the message, a chat's design that sends none only adds its payload
-// to the chat's own message.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';
 
 const opened = [];
-afterEach(() => { for (const c of opened.splice(0)) { try { c.panel.destroy(); } catch { /* gone */ } c.window.close(); } });
+afterEach(() => { for (const c of opened.splice(0)) { try { c.panel.destroy(); } catch {} c.window.close(); } });
 
 const THREAD = { id: 'ask_0000000a', title: 'A tea shop', designId: 'd_00000000000a', context: { pinned: false }, engine: 'claude' };
 const snapshot = { thread: THREAD, messages: [], attachments: [], runLinks: [], inFlight: null };
 const PROJECTS = { projects: [{ key: 'demo-00000001', name: 'Demo', path: '/Users/me/demo', displayPath: '~/demo', exists: true, vcs: 'git' }] };
 
-/** A panel whose designChat lends `ext` (made per mount from the slot it gets) to the composer; `deps`: more panel deps.
- *  `hold(url)` may answer a promise that fetch waits on. */
 function rig(makeExt, deps = {}, hold = () => undefined) {
   const sent = [];
   const handles = [];
@@ -37,8 +31,6 @@ const type = (ctx, text) => {
   input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
 };
 
-// The fields only a view's own send uses (setComposerExt's generic API: `send`, pills, `sets: false`, `placeholder`,
-// `onScope`), lent by a design chat's mount: the chat's composer stays in its dock.
 test('a view\'s own controls: its pill, buttons and placeholder join the composer; a pick repaints the pill; a scope pick is heard; the send is the view\'s', async () => {
   let kind = 'web';
   const scopes = [];
@@ -121,7 +113,7 @@ test('the end slot: the gear sits after the model; lent titles become tips and c
     gearBtn = Object.assign(doc.createElement('button'), { title: 'Models and Build fast' }); gear.append(gearBtn);
     point = Object.assign(doc.createElement('button'), { className: 'dsc-point', title: 'Point at the page' });
     return { payload: () => ({}), nodes: [point], endNodes: [gear] };
-  }, { createVoice: () => ({ active: () => false, preload() {}, destroy() {} }) });   // a voice control in the row, as in the app
+  }, { createVoice: () => ({ active: () => false, preload() {}, destroy() {} }) });
   await openChat(ctx, THREAD.id);
   const row = ctx.doc.querySelector('.ask-composer-row');
   const end = row.querySelector('[data-ask-composer-ext-end]');
@@ -133,8 +125,6 @@ test('the end slot: the gear sits after the model; lent titles become tips and c
   assert.deepEqual([end.hidden, end.childElementCount, gearBtn.title, point.title, 'tip' in point.dataset], [true, 0, 'Models and Build fast', 'Point at the page', false]);
 });
 
-// Several designs per chat: the slot follows the chat's active design. `switchRig` records every mount and unmount;
-// the thread GET answers the thread set when it was asked (`setThread`), and `hold()` keeps the next GET waiting.
 const A = 'd_00000000000a';
 const B = 'd_00000000000b';
 const TWO = [{ id: A, title: 'Page', kind: 'web' }, { id: B, title: 'Deck', kind: 'presentation' }];
@@ -205,9 +195,9 @@ test('an older refresh answer paints nothing', async () => {
   await openChat(ctx, THREAD.id);
   ctx.setThread({ designId: B, designs: TWO });
   const release = ctx.hold();
-  ctx.panel.setDesign(THREAD.id, B);       // held: answers B when released
+  ctx.panel.setDesign(THREAD.id, B);
   ctx.setThread({ designId: A, designs: TWO });
-  ctx.panel.setDesign(THREAD.id, A);       // newer: answers A (no change)
+  ctx.panel.setDesign(THREAD.id, A);
   await ctx.settle();
   release();
   await ctx.settle();
@@ -220,7 +210,7 @@ test('a refresh for a chat that is no longer on screen paints nothing', async ()
   ctx.setThread({ designId: B, designs: TWO });
   const release = ctx.hold();
   ctx.panel.setDesign(THREAD.id, B);
-  ctx.panel.open({ threadId: 'ask_0000000b' });   // another chat loads meanwhile (its load is newer too)
+  ctx.panel.open({ threadId: 'ask_0000000b' });
   await ctx.settle();
   const before = ctx.mounts.length;
   release();
@@ -234,9 +224,9 @@ test('a refresh asked before a thread reload paints nothing over the reload', as
   await openChat(ctx, THREAD.id);
   ctx.setThread({ designId: B, designs: TWO });
   const release = ctx.hold();
-  ctx.panel.setDesign(THREAD.id, B);        // held, answers B
+  ctx.panel.setDesign(THREAD.id, B);
   ctx.setThread({ designId: A, designs: TWO });
-  ctx.panel.onHello([]);                    // the same chat reloads: its load answers A
+  ctx.panel.onHello([]);
   await ctx.settle();
   release();
   await ctx.settle();
@@ -282,7 +272,6 @@ test('the switch\'s onSwitch PATCHes activeDesignId and follows the answer; a 40
   assert.match(toasts.textContent, /Wait for the reply to finish, then switch designs\./);
 });
 
-// Only the newest design answer paints (I9): a switch's PATCH answer, a refresh's GET and a New chat in between.
 const C = 'd_00000000000c';
 const THREE = [...TWO, { id: C, title: 'Poster', kind: 'image' }];
 const threadOn = (designId) => ({ ok: true, status: 200, json: async () => ({ thread: { ...THREAD, designId, designs: THREE } }) });
@@ -292,10 +281,10 @@ test('two quick picks: the older pick\'s late answer paints nothing over the new
   const b = heldAnswer(B);
   const answers = [b.p, threadOn(C)];
   const ctx = switchRig({ patch: () => answers.shift() });
-  ctx.setThread({ designId: A, designs: THREE });   // C is a design of the chat: focusDesign checks the list
+  ctx.setThread({ designId: A, designs: THREE });
   await openChat(ctx, THREAD.id);
   const pickB = ctx.mounts[0].onSwitch(B);
-  const pickC = ctx.mounts[0].onSwitch(C);   // one focus in flight: C waits for B's answer, then is sent
+  const pickC = ctx.mounts[0].onSwitch(C);
   await ctx.settle();
   b.release();
   await pickB;
@@ -311,7 +300,7 @@ test('a switch\'s late answer paints nothing over a refresh that answered after 
   await openChat(ctx, THREAD.id);
   const pickB = ctx.mounts[0].onSwitch(B);
   ctx.setThread({ designId: C, designs: THREE });
-  ctx.panel.setDesign(THREAD.id, C);         // a design-attached frame: its refresh waits for the focus, then answers C
+  ctx.panel.setDesign(THREAD.id, C);
   await ctx.settle();
   b.release();
   await pickB;
@@ -324,7 +313,7 @@ test('a refresh asked before a switch paints nothing over the switch\'s answer',
   const ctx = switchRig({ patch: () => threadOn(B) });
   await openChat(ctx, THREAD.id);
   const release = ctx.hold();
-  ctx.panel.setDesign(THREAD.id, A);         // held: answers A
+  ctx.panel.setDesign(THREAD.id, A);
   await ctx.mounts[0].onSwitch(B);
   await ctx.settle();
   release();
@@ -337,7 +326,7 @@ test('a New chat in between: a held refresh of the old chat mounts nothing', asy
   await openChat(ctx, THREAD.id);
   ctx.setThread({ designId: B, designs: TWO });
   const release = ctx.hold();
-  ctx.panel.setDesign(THREAD.id, B);         // held: answers B
+  ctx.panel.setDesign(THREAD.id, B);
   ctx.panel.open({ threadId: null });
   await ctx.settle();
   release();
@@ -363,16 +352,14 @@ test('a held refresh paints nothing after the chat\'s last design went', async (
   await openChat(ctx, THREAD.id);
   ctx.setThread({ designId: B, designs: TWO });
   const release = ctx.hold();
-  ctx.panel.setDesign(THREAD.id, B);         // held: answers B
-  ctx.panel.setDesign(THREAD.id, null);      // the delete's frame: the design goes at once
+  ctx.panel.setDesign(THREAD.id, B);
+  ctx.panel.setDesign(THREAD.id, null);
   await ctx.settle();
   release();
   await ctx.settle();
   assert.deepEqual([ctx.mounts.map((m) => m.designId), ctx.unmounts()], [[A], 1], 'the deleted design never comes back');
 });
 
-// The Design tab in front is the active design: focusDesign (the Design tab and the head's switch) makes it so on the
-// server, one PATCH at a time; the last design asked for wins, and a refresh asked meanwhile runs once after.
 test('focusDesign: a second focus while the first PATCH is held is sent after it; two PATCHes in order, one remount on the last', async () => {
   const b = heldAnswer(B);
   const patches = [];
@@ -400,7 +387,7 @@ test('focusDesign: a design-attached frame meanwhile reads the chat once, after 
   const before = ctx.gets();
   const pick = ctx.panel.focusDesign(THREAD.id, B);
   ctx.setThread({ designId: B, designs: THREE });
-  ctx.panel.setDesign(THREAD.id, B);          // the PATCH's own frame
+  ctx.panel.setDesign(THREAD.id, B);
   ctx.panel.setDesign(THREAD.id, B);
   await ctx.settle();
   assert.equal(ctx.gets(), before, 'no read while the focus is in flight');
@@ -438,12 +425,10 @@ test('focusDesign: a chat switch while it is held mounts nothing and answers NOT
   assert.equal(ctx.mounts.some((m) => m.designId === B), false);
 });
 
-// The focus chain belongs to its chat: another chat's refresh and focus never wait on it, and never join it.
 const Y = 'ask_0000000b';
 const YA = 'd_0000000000ya';
 const YB = 'd_0000000000yb';
 const YD = [{ id: YA, title: 'Y page', kind: 'web' }, { id: YB, title: 'Y deck', kind: 'presentation' }];
-/** Chat X (THREAD, designs A B C) with its focus PATCH held, and chat Y (designs YA YB). PATCH answers follow `server`. */
 function twoChatRig() {
   const server = { [THREAD.id]: { designId: A }, [Y]: { designId: YA } };
   const patches = [];
@@ -471,12 +456,12 @@ function twoChatRig() {
 test('focusDesign: a chat switch while X\'s focus is held: Y\'s design-attached refresh is not deferred to X\'s chain', async () => {
   const ctx = twoChatRig();
   await openChat(ctx, THREAD.id);
-  const pick = ctx.panel.focusDesign(THREAD.id, B);       // held
+  const pick = ctx.panel.focusDesign(THREAD.id, B);
   ctx.panel.open({ threadId: Y });
   await ctx.settle();
   assert.deepEqual(ctx.mounts.at(-1) && [ctx.mounts.at(-1).threadId, ctx.mounts.at(-1).designId], [Y, YA], 'precondition: Y shows YA');
-  ctx.server[Y].designId = YB;                            // elsewhere: Y's active design becomes YB
-  ctx.panel.setDesign(Y, YB);                             // its design-attached frame
+  ctx.server[Y].designId = YB;
+  ctx.panel.setDesign(Y, YB);
   await ctx.settle();
   assert.deepEqual([ctx.mounts.at(-1).threadId, ctx.mounts.at(-1).designId], [Y, YB], 'Y follows its frame at once');
   ctx.release();
@@ -488,7 +473,7 @@ test('focusDesign: a chat switch while X\'s focus is held: Y\'s design-attached 
 test('focusDesign: a focus in Y while X\'s focus is held is Y\'s own PATCH, never X\'s chain', async () => {
   const ctx = twoChatRig();
   await openChat(ctx, THREAD.id);
-  const pick = ctx.panel.focusDesign(THREAD.id, B);       // held
+  const pick = ctx.panel.focusDesign(THREAD.id, B);
   ctx.panel.open({ threadId: Y });
   await ctx.settle();
   const pickY = ctx.panel.focusDesign(Y, YB);
@@ -503,12 +488,12 @@ test('focusDesign: a focus in Y while X\'s focus is held is Y\'s own PATCH, neve
 test('focusDesign: X held, a focus in Y, back to X: X\'s chain never sends a design of Y', async () => {
   const ctx = twoChatRig();
   await openChat(ctx, THREAD.id);
-  const pick = ctx.panel.focusDesign(THREAD.id, B);       // held
+  const pick = ctx.panel.focusDesign(THREAD.id, B);
   ctx.panel.open({ threadId: Y });
   await ctx.settle();
-  void ctx.panel.focusDesign(Y, YB);                      // not awaited: a chain of X would hold it
+  void ctx.panel.focusDesign(Y, YB);
   await ctx.settle();
-  ctx.panel.open({ threadId: THREAD.id });                // back to X before X's PATCH answers
+  ctx.panel.open({ threadId: THREAD.id });
   await ctx.settle();
   ctx.release();
   assert.deepEqual(await pick, { ok: true }, 'X\'s chain ends on what X asked for');
@@ -528,12 +513,10 @@ test('the chat\'s last design going closes its Design tabs (syncTabs cleared); w
   assert.deepEqual([off.mounts.length, off.tabSyncs], [0, []]);
 });
 
-// ---- drafts around a design chat's own send ---------------------------------------------------------------------
 const shown = (ctx) => ctx.doc.querySelector('.ask-input').value;
 const savedTexts = (ctx) => Object.fromEntries(Object.entries(JSON.parse(ctx.storage.getItem('worca-cc.ask.drafts') || '{}')).map(([k, v]) => [k, v.text]));
 const idle = async (ctx) => { for (let i = 0; i < 6; i += 1) await ctx.tick(); ctx.flush(); };
 
-// Where the person is when the design chat's own send answers → the composer then, and every saved draft.
 const OTHER = 'ask_0000000b';
 const LATE_SENDS = [
   { when: 'while the next chat loads', held: true, go: [OTHER], shows: 'for the other chat', saved: { [OTHER]: 'for the other chat' } },

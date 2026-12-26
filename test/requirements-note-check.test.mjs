@@ -1,4 +1,3 @@
-// test/requirements-note-check.test.mjs — the best-effort note-vs-spec check, with a fake runner; never a real claude.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -113,7 +112,6 @@ test('a busy feature is skipped without a call', async () => {
   setContext('project', 'shop-1234abcd', { lookAtCode: false });
   let open;
   const gate = new Promise((r) => { open = r; });
-  // The job waits on its model list, then fails at once: it only has to be running while the check is asked.
   startOrientation(f.seq, { by: 'po' }, deps(fakeRunner([]), { listModels: async () => { await gate; throw new Error('stop'); } }));
   assert.equal(isBusy(f.seq), true);
   const r = fakeRunner([{ conflicts: [] }]);

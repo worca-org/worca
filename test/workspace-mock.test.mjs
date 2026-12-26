@@ -1,11 +1,3 @@
-// test/workspace-mock.test.mjs
-// M4 §6.7: the workspace MOCK_ROLE arms in claude-runner's runMock.
-//  - workspace-scan (wsmap P2: the Workspace scan's survey stage): writes a valid survey.json to
-//    MOCK_OUT off the extract.json the survey brief (MOCK_IN) names — every member with needs
-//    `investigated` with a mock role, the rest `skipped` (test/workspace-scan-mock.test.mjs covers
-//    the writers themselves).
-//  - workspace-reviewer: mirrors mockReviewer — blocking count DECREASES with cycle so
-//    the review->implementer loop terminates; writes ONE merged review md + json.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -14,10 +6,6 @@ import { join } from 'node:path';
 import { runOpts, workspaceWriteTargetsFor, mockMarkers, IMPLEMENTER_TOOLS } from '../src/core/phases.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 
-/** The v1 `runImplementer` builder died with the v1 engine, but the mock WRITE
- *  path it exercised is `runOpts(ctx, …) -> runClaude`, which the v2 executor
- *  drives verbatim (graph/executor.mjs). Drive that seam directly: the mock
- *  keys on MOCK_ROLE in the prompt, exactly as the builder's prompt did. */
 async function mockImplementer(ctx, { planPath }) {
   return runClaude(runOpts(ctx, {
     role: 'implementer',
@@ -88,7 +76,6 @@ test('workspace-reviewer mock: blocking count decreases with cycle (loop termina
   const blocking2 = c2.issues.filter((i) => i.severity === 'critical' || i.severity === 'major').length;
   assert.ok(blocking2 < blocking1, 'blocking count strictly decreases');
 
-  // ONE merged review md, union of issues, projectKey-prefixed locations.
   const md = await readFile(md1, 'utf8');
   assert.match(md, /Workspace Implementation Review/);
   assert.match(md, /union/i);
@@ -97,17 +84,7 @@ test('workspace-reviewer mock: blocking count decreases with cycle (loop termina
   }
 });
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Phase 4 (§8.10) — mock write targets: runOpts -> runClaude -> runMock -> mockImplementer
-// ═══════════════════════════════════════════════════════════════════════════════
-// `ctx.workspace` is NOT threaded into the mock; the ONLY channel is the new
-// `workspaceWriteTargets` option (absolute paths, straight off the bus channel). The
-// `ctx.runRoot` gate is load-bearing: without it a LEGACY workspace mock run would
-// start writing into every member worktree instead of only its cwd (the primary's
-// worktree) — a behavior change on the path §10 promises is byte-identical.
-
 const RUN_ROOT = '/mh/runs/pipe-1';
-/** A workspace bus-channel value with two members whose worktrees are real temp dirs. */
 async function twoMemberWorkspace() {
   const runRoot = await makeTmpDir();
   const wtA = join(runRoot, 'repos', 'a-1111');
@@ -130,13 +107,12 @@ async function twoMemberWorkspace() {
 }
 const wroteFeature = (dir) => existsSync(join(dir, 'src', 'feature.mjs')) && existsSync(join(dir, 'test', 'feature.test.mjs'));
 
-// ── the pure runOpts mapping (the ctx.runRoot gate) ──────────────────────────
 test('workspaceWriteTargetsFor: populated ONLY when ctx.runRoot is set', () => {
   const ws = {
     projects: [
       { projectKey: 'a', worktreeDir: '/rr/repos/a' },
       { projectKey: 'b', worktreeDir: '/rr/repos/b' },
-      { projectKey: 'c' },                                   // no worktree yet -> filtered
+      { projectKey: 'c' },
     ],
   };
   assert.deepEqual(workspaceWriteTargetsFor({ runRoot: RUN_ROOT, workspace: ws }),
@@ -148,13 +124,12 @@ test('workspaceWriteTargetsFor: populated ONLY when ctx.runRoot is set', () => {
   assert.deepEqual(workspaceWriteTargetsFor(undefined), [], 'never throws');
 });
 
-// ── end to end through runOpts (the mock write path the v2 executor drives) ──
 test('detached workspace: the mock implementer writes into EVERY member repos/<key>, not the cwd', async () => {
   const { runRoot, wtA, wtB, workspace } = await twoMemberWorkspace();
   const pipelineDir = await makeTmpDir();
   const res = await mockImplementer({
-    projectDir: runRoot,               // cwd = the run root (orchestrator.runCwd)
-    runRoot,                           // the detached gate
+    projectDir: runRoot,
+    runRoot,
     workspace,
     pipelineDir,
     taskPrompt: 'add a feature',
@@ -171,8 +146,8 @@ test('LEGACY workspace: the mock implementer writes ONLY to its cwd (no ctx.runR
   const { wtA, wtB, workspace } = await twoMemberWorkspace();
   const pipelineDir = await makeTmpDir();
   await mockImplementer({
-    projectDir: wtA,                   // legacy cwd = the PRIMARY member's worktree
-    workspace,                         // …with the workspace channel present
+    projectDir: wtA,
+    workspace,
     pipelineDir,
     taskPrompt: 'add a feature',
     node: { key: 'implementer' },

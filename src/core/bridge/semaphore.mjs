@@ -1,8 +1,3 @@
-// src/core/bridge/semaphore.mjs
-// Per-key counting semaphore for the bridge's upstream concurrency cap
-// (model-bridge-design.md §7.4). A request over the cap WAITS in FIFO order;
-// it never fails. The cap is read per acquire so a settings edit applies to
-// the next request without a restart.
 import { abortError } from '../async-util.mjs';
 
 const stopError = () => abortError('aborted while waiting for an upstream slot');
@@ -16,19 +11,9 @@ export class KeyedSemaphore {
     return s;
   }
 
-  /** Number of requests waiting for `key` right now. */
   queued(key) { return this._slot(key).queue.length; }
-  /** Number of requests in flight for `key` right now. */
   active(key) { return this._slot(key).active; }
 
-  /**
-   * Acquire one slot under `key` with `limit` concurrent holders. Resolves to
-   * a release function. `signal` aborts the wait (rejects with AbortError).
-   * @param {string} key
-   * @param {number} limit
-   * @param {{signal?:AbortSignal}} [opts]
-   * @returns {Promise<() => void>}
-   */
   acquire(key, limit, { signal } = {}) {
     const s = this._slot(key);
     const max = Number.isInteger(limit) && limit > 0 ? limit : 1;

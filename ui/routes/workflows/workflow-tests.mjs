@@ -1,6 +1,3 @@
-// ui/routes/workflows/workflow-tests.mjs — feature "workflows": workflow tests (plans/workflow-tests-part2-plan.md).
-// Flag workflowTests. A try is a no-project run started through the run handler (invokeStartRun's workflowTest), hidden
-// from every list (D21); the runner answers its questions itself. The routes live in src/core/workflow-tests/routes.mjs.
 import path from 'node:path';
 import { readMcpStore } from '../../../src/core/mcp/store.mjs';
 import { readMcpFile, normalizeServerName } from '../../../src/core/run-context.mjs';
@@ -12,10 +9,8 @@ import { registerCriteriaRoutes } from '../../../src/core/workflow-tests/criteri
 import { registerWorkflowTestRoutes } from '../../../src/core/workflow-tests/routes.mjs';
 import { NO_PROJECT_NAME } from '../../../src/shared/no-project.mjs';
 
-/** What the workflow tests ask of the server. */
 export const createWorkflowTestDeps = (ctx) => ({
   startRun: (body, opts) => ctx.invokeStartRun(body, null, opts),
-  // pauseReason/pauseDetail (set on 'done', wireRun): the runner tells a drain, a cost cap or a step error apart by them.
   liveRun: (runKey) => {
     const e = ctx.runs.get(runKey);
     return e ? { orch: e.orch, status: String(e.status || ''), launch: e.launch || null, pipelineId: e.pipelineId || null,
@@ -25,17 +20,12 @@ export const createWorkflowTestDeps = (ctx) => ({
   answer: (runKey, id, payload) => {
     const e = ctx.runs.get(runKey);
     if (!e || !e.orch) return false;
-    const ok = e.orch.answer(id, payload, TRY_ANSWERED_BY);   // true only when the run took the answer; the question is cleared only then
+    const ok = e.orch.answer(id, payload, TRY_ANSWERED_BY);
     // Why: Cleared after a refused answer, the question is gone from the page while the run still waits for it.
     if (ok) ctx.resolvePending(e, { id, reason: 'answered' });
     return ok;
   },
   mockMode: (...a) => ctx.serverMockMode(...a),
-  // D35, board 30 (3a: board 34): what a try would load, for the Test a version dialog's notes. A registry copy is
-  // `untested` when a pretend try gives it no stand-in (pretendCopies: a current, passing Test with tools). Without a
-  // project: the registry's no-project scope, and the servers of the projects root's `.mcp.json` (the root layer a run
-  // without a project merges) are the file servers. On one project: that project's scope and the `.mcp.json` of its
-  // folder (read only).
   connectorsPreview: async (scope = null) => {
     const target = scope && scope.key ? { kind: 'project', key: scope.key, name: scope.name || scope.key, rank: 0 }
       : { kind: 'project', key: NO_PROJECT_KEY, name: NO_PROJECT_NAME, rank: 0 };
@@ -52,5 +42,5 @@ export const createWorkflowTestDeps = (ctx) => ({
 
 export function register(app, ctx) {
   const { runner, criteriaJudge } = registerWorkflowTestRoutes(app, { broadcast: ctx.broadcast, deps: createWorkflowTestDeps(ctx) });
-  registerCriteriaRoutes(app, { runner, criteriaJudge, deps: { broadcast: ctx.broadcast } });   // Part 4
+  registerCriteriaRoutes(app, { runner, criteriaJudge, deps: { broadcast: ctx.broadcast } });
 }

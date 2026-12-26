@@ -1,11 +1,3 @@
-// src/shared/workspace-map/schema.mjs
-// The closed vocabularies of the workspace map and the checkers for the three agent-written
-// documents (survey, usage, synthesis) plus the stored overrides. A checker never throws and
-// never gives up on a document: it REMOVES every invalid item, keeps the valid skeleton, and
-// names each removal as "path: message" — so the agent's self-check (check-cli) and the
-// downstream script (which keeps going with what is valid) read the same verdicts. The synthesis
-// it keeps is REDACTED: it is stored with the map (map_json) and shown in the UI.
-
 import { LIMITS, MAP_VERSION } from './limits.mjs';
 import { redactSecrets } from './redact.mjs';
 import { isObj } from '../is.mjs';
@@ -14,7 +6,7 @@ export const KINDS = Object.freeze(['http', 'grpc', 'graphql', 'topic', 'pkg', '
 export const KIND_LABELS = Object.freeze({ http: 'REST API', grpc: 'gRPC', graphql: 'GraphQL',
   topic: 'message/queue', pkg: 'build dep', db: 'shared DB', service: 'service call', other: 'other' });
 export const DIRS = Object.freeze(['provides', 'consumes']);
-export const CONFIDENCE = Object.freeze(['exact', 'verified', 'heuristic', 'inferred']); // strongest first
+export const CONFIDENCE = Object.freeze(['exact', 'verified', 'heuristic', 'inferred']);
 export const NEEDS = Object.freeze(['role', 'aliases', 'provides', 'consumes', 'unresolved']);
 export const EDGE_STATES = Object.freeze(['auto', 'confirmed', 'rejected', 'manual', 'missing', 'stale']);
 
@@ -30,7 +22,6 @@ const NOTE_MAX = 400;
 const NOTES_COUNT_MAX = 20;
 const DISPLAY_MAX = 300;
 
-/** 0 = strongest; unknown → 99 */
 export function confidenceRank(c) {
   const i = CONFIDENCE.indexOf(c);
   return i < 0 ? 99 : i;
@@ -40,7 +31,6 @@ const isStr = (v) => typeof v === 'string';
 const nonEmpty = (v) => isStr(v) && v.trim().length > 0;
 const keySet = (keys) => (keys == null ? null : new Set(keys instanceof Set ? keys : Array.isArray(keys) ? keys : []));
 
-/** @returns {string|null} why `file` is not a member-relative POSIX path */
 function fileError(file) {
   if (!nonEmpty(file)) return 'file must be a non-empty string';
   if (file.includes('\\')) return 'file must use / separators';
@@ -49,7 +39,6 @@ function fileError(file) {
   return null;
 }
 
-/** file + line + match: the evidence triple every agent-written fact carries (D4). */
 function evidenceError(f) {
   const fe = fileError(f.file);
   if (fe) return fe;
@@ -67,7 +56,6 @@ function optStrError(f, field, max) {
   return null;
 }
 
-/** @returns {string|null} error text for one LlmFact ({kind,key,file,line,match,detail?,label?,target?}) or null */
 export function checkLlmFact(f) {
   if (!isObj(f)) return 'fact must be an object';
   if (!KINDS.includes(f.kind)) return `kind must be one of ${KINDS.join(', ')}`;
@@ -85,7 +73,6 @@ function cleanLlmFact(f) {
   return out;
 }
 
-/** Walks one array field: keeps the items `check` accepts, reports the rest. */
 function keepValid(list, path, errors, check, clean) {
   if (list === undefined || list === null) return [];
   if (!Array.isArray(list)) { errors.push(`${path}: must be an array`); return []; }
@@ -106,22 +93,16 @@ function docErrors(doc, errors) {
 
 function membersOf(doc, errors) {
   if (!isObj(doc.members)) { errors.push('members: must be an object keyed by member key'); return []; }
-  // JSON.parse makes '__proto__' an own key; assigning it would re-parent value.members instead.
   return Object.entries(doc.members).filter(([key]) => key !== '__proto__' || !errors.push('members.__proto__: unknown member'));
 }
 
 const result = (errors, value) => ({ ok: errors.length === 0, errors, value });
 
-/** A checker message as the scripts persist it (catalog.rejected, map.errors; D21). The agent-written
- *  value a message echoes after "unknown entry" / "unknown member" is dropped — the path already
- *  names the item — and the rest, whose path may still quote an agent-written member key, is
- *  redacted and clipped to 300 chars. The checker CLI keeps printing the full message to the agent. */
 export function storedCheckError(message) {
   // Why: Redact before the cut: a secret cut in half no longer looks like one and would be stored.
   return redactSecrets(String(message ?? '').replace(/: unknown (entry|member) [\s\S]*$/, ': unknown $1')).slice(0, 300);
 }
 
-/** spec §5.4 */
 export function checkSurvey(doc, { memberKeys } = {}) {
   const errors = [];
   const value = { version: MAP_VERSION, members: {} };
@@ -151,7 +132,6 @@ export function checkSurvey(doc, { memberKeys } = {}) {
   return result(errors, value);
 }
 
-/** spec §5.6; entryIds: Set|string[] */
 export function checkUsage(doc, { memberKeys, entryIds } = {}) {
   const errors = [];
   const value = { version: MAP_VERSION, members: {} };
@@ -191,7 +171,6 @@ export function checkUsage(doc, { memberKeys, entryIds } = {}) {
   return result(errors, value);
 }
 
-/** `s` cut to at most `n` chars, with no trailing whitespace and no lone high surrogate at its end. */
 function cutKept(s, n) {
   let t = s.slice(0, n);
   while (t) {
@@ -202,10 +181,6 @@ function cutKept(s, n) {
   return t;
 }
 
-/** A redaction can GROW a kept value past its limit (`secret: ab` -> `secret: ***`), and the cut can leave text the
- *  redactor reads anew (`token=https://` cut to `token=https:/` -> `token=***`), and one pass redacts one token of a
- *  glued chain (`npm_…npm_…`, at most 50 in 2000 chars): cut, re-redacted and cut again until the CUT is stable — a
- *  re-grown tail (`token=*` -> `token=***` -> `token=*`) is — so a re-check returns the same value. */
 function clipKept(s, n) {
   let t = cutKept(s, n);
   for (let i = 0; i < 256; i += 1) {
@@ -216,12 +191,8 @@ function clipKept(s, n) {
   return t;
 }
 
-/** The kept text of an agent-written string; '' when only lone surrogates and spaces were left, which the caller
- *  rejects as empty (a stored '' fails the re-check render runs). */
 const kept = (s, n) => clipKept(redactSecrets(s.trim()), n);
 
-/** spec §5.8. The kept overview, roles, notes and order notes are redactSecrets'd (D21: the
- *  synthesis is persisted with the map). */
 export function checkSynthesis(doc, { memberKeys } = {}) {
   const errors = [];
   const value = { version: MAP_VERSION, overview: '', roles: {}, coordination: [], orderNotes: '' };
@@ -250,10 +221,6 @@ export function checkSynthesis(doc, { memberKeys } = {}) {
   return result(errors, value);
 }
 
-/** spec §5.9 as amended by the plan index: every edge override carries a snapshot
- *  {from, to, kind, display} so a confirmed edge a re-scan no longer finds can be shown. Edge
- *  override keys are map edge ids (x_…) only: a manual edge (m_…) carries no state — it is
- *  deleted instead. */
 export function checkOverrides(doc) {
   const errors = [];
   const value = { version: MAP_VERSION, edges: {}, manual: [] };

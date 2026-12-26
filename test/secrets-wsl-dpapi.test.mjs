@@ -1,6 +1,3 @@
-// test/secrets-wsl-dpapi.test.mjs — the WSL2 DPAPI backend over a recording runner that stands in for PowerShell
-// (an XOR instead of DPAPI): fixed arguments, the key only on stdin, the create-only 0600 wrapped file, and the
-// refusals that never reach the runner.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -21,7 +18,6 @@ const PS = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
 const POSIX = process.platform !== 'win32';
 
 const xor = (b) => Buffer.from(b.map((x) => x ^ 0xa5));
-// Records every call and round-trips through the XOR stand-in.
 function recordingRunner({ answer } = {}) {
   const calls = [];
   const run = async (file, args, { input }) => {
@@ -105,7 +101,6 @@ test('a non-zero exit or a wrong length is unavailable; runner text reaches neit
     assert.equal(st.state, 'unavailable');
     assert.ok(!JSON.stringify(st).includes(canary));
   }
-  // setKey: a failing protect writes nothing.
   const home = newHome();
   const s = dpapiOsStore({ home, powershell: PS, run: recordingRunner({ answer: () => ({ code: 1, stdout: canary }) }).run });
   const err = await s.setKey(randomBytes(32)).catch((e) => e);

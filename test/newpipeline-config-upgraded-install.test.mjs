@@ -1,6 +1,3 @@
-// test/newpipeline-config-upgraded-install.test.mjs — the New run form's first guardrails choice on an install whose
-// default is Permissive. The form chooses once, when the first list of the app's life arrives, so each default has an app
-// of its own: Normal, a fresh install's, is in newpipeline-config-first-load.test.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';

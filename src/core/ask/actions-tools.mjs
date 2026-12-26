@@ -1,10 +1,3 @@
-// src/core/ask/actions-tools.mjs
-// The chat's Actions tools (docs/actions.md "Chat"): read a project's or a workspace's config, a run's checkout and the
-// running services, and a card that changes the config. Nothing here starts, stops, checks out or discards: that is a
-// person's click. Every string read back is redacted: commands and logs can hold keys.
-// No imports: the readers and the check of a change come in through deps.actions (actions-deps.mjs).
-
-/** The Actions tools: there with deps.actions. */
 export function actionsToolFamily({ deps, SCHEMA, str, AskToolError, pinnedScope, withPin, scopeError, resolveRow, redactDeep }) {
   const defs = [
     { name: 'get_project_actions',
@@ -61,7 +54,7 @@ export function actionsToolFamily({ deps, SCHEMA, str, AskToolError, pinnedScope
       const a = deps.actions;
       const kind = str(input?.kind);
       const err = await scopeError(kind === 'project' && str(input.projectKey) ? { projectKey: str(input.projectKey) }
-        : kind === 'stacks' && str(input.workspaceId) ? { workspaceId: str(input.workspaceId) } : null);   // P4
+        : kind === 'stacks' && str(input.workspaceId) ? { workspaceId: str(input.workspaceId) } : null);
       if (err) return { ok: false, errors: [err] };
       return a.validateChange(withPin('actions', input));
     },

@@ -1,4 +1,3 @@
-// test/marketplace-installed-view.test.mjs — the Installed tab's pure renderers (board 3.1, 4.2 third panel).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -21,7 +20,6 @@ const L = (version, access = []) => ({ version, sha: 'b'.repeat(40), marketplace
 const SECRET = { kind: 'secret', id: 'github.webhookSecret', red: true };
 const SLACK_SETUP = { ok: false, missing: [{ kind: 'chatChannel', id: 'slack', keys: ['botToken'] }], noProfiles: [] };
 const MSG = 'built for plugin API 2; this version of worca requires plugin API 3 for agents and pipeline templates — update or reinstall the plugin (1 agent(s), 1 template(s) ignored)';
-// P1 row notes carry the relative manifest prefix (SM5); noteText strips it for display.
 const NOTE = (i, id) => `plugins/example-models/worca-cc-plugin.json: models[${i}] ("${id}"): env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved — ignored`;
 const chips = (el) => [...el.querySelectorAll('.badge')].map((b) => [b.className, b.textContent]);
 

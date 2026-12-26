@@ -1,5 +1,3 @@
-// test/claude-sign-in.test.mjs — workflow tests 3b, Task 1 (D71): the sign-in kept in the person's own Claude Code settings,
-// and nothing else from them.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -10,7 +8,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-/** A home folder with `.claude/settings.json` holding `body` (an object as JSON, a string as it is; undefined: no file). */
 function home(body) {
   const h = tmpDir('worca-cc-signin-');
   dirs.push(h);
@@ -85,7 +82,6 @@ test('D81: the person\'s own deny rules and sandbox; never their allow or ask ru
   assert.equal(readUserSafety({ env: {}, home: home({ permissions: { deny: many } }) }).deny.length, SAFETY_DENY_MAX);
 });
 
-/** D81a: a try checkout with `.claude/settings.json` (`project`) and `.claude/settings.local.json` (`local`); same body rule as home(). */
 function checkout(project, local) {
   const c = tmpDir('worca-cc-sbx-');
   dirs.push(c);
@@ -128,7 +124,6 @@ test('D81a: an unreadable or invalid project or local file adds nothing; no sand
   assert.deepEqual(noUser, { deny: ['Bash(x)'], sandbox: null }, 'the project and local sandbox load by themselves');
 });
 
-// ── Task 5 (security review C1): a sandbox the CLI would reject never reaches Worca's --settings file ──────────────────────
 const safetyOf = (user, project, local) => readUserSafety({ env: {}, home: home({ sandbox: user }), cwd: checkout(project, local) });
 const NOT_CARRIED = (who, what) => `Worca did not carry ${who} sandbox settings: ${what} is not valid.`;
 
@@ -192,9 +187,7 @@ test('C1: sandboxProblem names the first part the CLI would reject; null when va
   assert.equal(sandboxProblem(JSON.parse('{"ignoreViolations":{"__proto__":["x"]}}')), 'sandbox.ignoreViolations');
 });
 
-// ── Task 5 (security review I1, M10): a `/path` deny rule keeps its meaning in Worca's settings file ───────────────────────
-/** The `//` form Claude Code matches an absolute path by (a Windows drive as /c/…, as the CLI normalizes it). */
-const BS = String.fromCharCode(92);   // a backslash
+const BS = String.fromCharCode(92);
 const posixAbs = (p) => { const f = p.split(BS).join('/'); const m = /^([A-Za-z]):(\/.*)$/.exec(f); return `/${m ? `/${m[1].toLowerCase()}${m[2]}` : f}`; };
 
 test('I1: a rule anchored at the settings folder (`/…`) is rewritten to the person\'s config folder; every other rule is kept', () => {
@@ -238,7 +231,6 @@ test('M10: a relative CLAUDE_CONFIG_DIR is refused: nothing is read (the CLI wou
     { deny: [], sandbox: null });
 });
 
-// ── Task 5 (security review M7): only the sources the spawn loads, and never through a link ─────────────────────────────
 test('M7: the local file\'s sandbox is laid on only when `local` is one of the spawn\'s sources', () => {
   const U = { enabled: true };
   const c = checkout({ sandbox: { excludedCommands: ['p'] } }, { sandbox: { excludedCommands: ['l'] } });
@@ -261,7 +253,6 @@ test('M7: a checkout settings file or .claude folder that is a link is not read'
   if (linked) assert.deepEqual(readUserSafety({ env: {}, home: home({ sandbox: U }), cwd: viaFile }).sandbox, U, 'a settings file link is not followed');
 });
 
-// ── Task 5 (D81b): the project's layers never carry what Claude Code takes only from the user, managed or flag tiers ───────
 const PROJECT_ONLY_NOT = { network: { strictAllowlist: true, tlsTerminate: { caCertPath: '/ca.pem' }, allowManagedDomainsOnly: true, allowedDomains: ['p.example'] },
   filesystem: { disabled: true, allowManagedReadPathsOnly: true, denyWrite: ['/etc'] },
   credentials: { allowPlaintextInject: true, awsPairs: [{ accessKeyIdVar: 'K', secretAccessKeyVar: 'S' }], sigv4: { streaming: 'passthrough' } },
@@ -313,8 +304,6 @@ test('D81b: a relative sandbox path keeps its meaning (the person\'s config fold
 });
 
 test('review m1: with the person\'s strictAllowlist and allowUnsandboxedCommands: false carried, the project\'s excludedCommands stay (a normal run keeps them)', () => {
-  // A flag-tier allowUnsandboxedCommands: false makes the CLI ignore a project-tier excludedCommands (Nt), which a user-tier
-  // false never does in a normal run: laid into Worca's file, the project's excluded commands keep working as they do there.
   const s = safetyOf({ allowUnsandboxedCommands: false, network: { strictAllowlist: true } }, { sandbox: { excludedCommands: ['docker *'] } });
   assert.deepEqual(s.sandbox, { allowUnsandboxedCommands: false, network: { strictAllowlist: true }, excludedCommands: ['docker *'] });
   assert.equal('notes' in s, false, 'nothing left out, nothing said');
@@ -328,7 +317,6 @@ test('review m3: a project\'s allowNestedUserNamespaces: true is not carried; a 
     'the project\'s false holds over the person\'s true, as in a normal run');
 });
 
-// ── Task 5 fix review (concern 1, m2): Worca's own --settings rules switch on the CLI's project filters in a normal run too ──
 test('concern 1: with a Read(…) deny among Worca\'s own rules, the project\'s allowRead and allowWrite are left to the CLI (its filter applies, as in a normal run)', () => {
   const project = { sandbox: { filesystem: { allowRead: ['/home/u/.ssh/id_rsa'], allowWrite: ['out'], denyRead: ['/secret'] } } };
   const s = readUserSafety({ env: {}, home: home({ sandbox: { filesystem: { allowRead: ['/mine'] } } }), cwd: checkout(project),
@@ -348,7 +336,6 @@ test('concern 1: with a WebFetch(domain:…) deny among Worca\'s own rules, the 
   assert.equal(plain.sandbox.network.httpProxyPort, 8080, 'no domain deny: laid in as before');
 });
 
-// ── Task 5 (security review M11): a run that loads no user settings gets no auto-approved sandboxed Bash from the person ──
 test('M11: unless the run loads user settings, the carried sandbox says autoAllowBashIfSandboxed: false (a project layer may still set it)', () => {
   const of = (user, project, userLoaded) => readUserSafety({ env: {}, home: home({ sandbox: user }), cwd: checkout(project), userLoaded }).sandbox;
   assert.deepEqual(of({ enabled: true }, undefined, false), { enabled: true, autoAllowBashIfSandboxed: false });

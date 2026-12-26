@@ -1,8 +1,3 @@
-// test/ui-workspaces.test.mjs — jsdom boot tests for the Workspaces view: the list (one row per
-// workspace, the Projects list's shape), the empty placeholder, the stale badge, and the workspace
-// page (#workspaces/<id>[/team]) where all editing happens: the description editor and PATCH,
-// delete (200 + 409-keep), re-scan, the metrics home block and routing, adding / removing
-// member projects on the page (never from the list), and the list's no-add/remove invariant.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -24,7 +19,6 @@ const TM_SCOPES = {
   projects: [],
   workspaces: [
     { id: 'wks-alpha-00000001', name: 'Alpha WS', projectPaths: WS[0].projectPaths, home: { state: 'ok', slug: 'acme/gateway', runs: 12 },
-      // The route button only renders for a member with no worca-metrics branch (the API always sends members).
       members: [{ path: WS[0].projectPaths[0], slug: 'acme/gateway', state: 'home', reason: null }, { path: WS[0].projectPaths[1], slug: 'acme/console', state: 'not-recording', reason: 'no worca-metrics branch' }],
       counts: { recordsHere: 1, routed: 0, notRecording: 1 } },
     { id: 'wks-beta-00000002', name: 'Beta WS', projectPaths: WS[1].projectPaths, home: { state: 'unset' }, members: [], counts: {} },
@@ -33,7 +27,6 @@ const TM_SCOPES = {
   anyEnabled: true,
 };
 
-// The server of the test that runs: its own handler first, then the lists. The app asks it for all it needs.
 const answer = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 let server = { fetchHandler: null, workspaces: WS };
 const app = useSharedApp({ before, beforeEach, after }, {
@@ -41,14 +34,12 @@ const app = useSharedApp({ before, beforeEach, after }, {
     const r = server.fetchHandler && server.fetchHandler(u, opts);
     if (r) return r;
     if (u.includes('/api/projects')) return answer({ projects: PROJECTS });
-    // A copy, as a real response is: the app replaces entries of its list in place.
     if (u.endsWith('/api/workspaces') || u.includes('/api/workspaces?')) return answer({ workspaces: structuredClone(server.workspaces) });
     return answer({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   },
   setup: (window) => { window.requestAnimationFrame = globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0); },
 });
 
-/** The app on the test's own server: the lists it reads as it loads are read again. */
 async function boot({ fetchHandler = null, workspaces = WS } = {}) {
   const { window } = app;
   for (let i = 0; i < 6 && openDialog(window.document); i += 1) { pressEscape(window); await tick(); }
@@ -61,7 +52,6 @@ async function boot({ fetchHandler = null, workspaces = WS } = {}) {
   const show = (hash = 'workspaces') => app.go(hash);
   return { window, show };
 }
-/** Every frame the page sends from here to the end of test `t`. */
 function sentFrames(t) {
   const { ws } = app.wsBox;
   const sent = [];
@@ -74,7 +64,6 @@ const click = (window, node) => node.dispatchEvent(new window.Event('click', { b
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 const rowOf = (doc, id) => [...doc.querySelectorAll('#ws-list .ws-item')].find((c) => c.dataset.workspaceId === id);
-// Open a page: set the hash and let jsdom deliver the hashchange.
 async function open(window, id, tab = '') {
   window.location.hash = `workspaces/${id}${tab ? `/${tab}` : ''}`;
   await settle();
@@ -102,12 +91,10 @@ test('a row opens the workspace page by click or Enter (hash, header, tabs, focu
       assert.equal(page.querySelector('.pd-tab[data-sec="team"]').dataset.minLevel, 'expert');
       assert.equal(doc.activeElement, page.querySelector('.pd-back'), 'focus lands on Back');
       assert.equal(doc.querySelector('#ws-shell .ws-screen-list').getAttribute('inert'), '', 'the list is inert behind the page');
-      // The description is on the Overview, verbatim without the markdown bundle.
       const view = page.querySelector('.ws-desc-view');
       assert.equal(view.classList.contains('artifact-markdown'), false);
       assert.match(view.textContent, /two svcs/);
       assert.equal(view.querySelector('h1'), null);
-      // The members: one row each, a registered one opens its project page.
       const members = [...page.querySelectorAll('.wd-member')];
       assert.equal(members.length, 2);
       assert.equal(members[0].tagName, 'BUTTON');
@@ -121,7 +108,6 @@ test('a row opens the workspace page by click or Enter (hash, header, tabs, focu
       assert.equal(doc.activeElement, rowOf(doc, 'wks-alpha-00000001').querySelector('.ws-row'), 'focus comes home to the row');
     } },
     { name: 'Enter on a focused row opens the page; a member row opens its project page', run: async () => {
-      // Back on the list (the first row ended there): Enter opens the page again.
       show();
       await settle(3);
       const row = rowOf(doc, 'wks-alpha-00000001').querySelector('.ws-row');
@@ -162,7 +148,6 @@ test('edit → PATCH /api/workspaces/:id { description }; state + DOM update, JS
   assert.equal(patches[0].body.description, next, 'description sent (JSON.stringify) verbatim');
   assert.equal('projectPaths' in patches[0].body, false, 'PATCH never sends projectPaths (immutable set)');
   assert.equal(window.location.hash, '#workspaces/wks-alpha-00000001', 'still on the page');
-  // The page re-rendered with the new text — with no markdown bundle it is bound as text.
   const view = doc.querySelector('#ws-detail .ws-desc-view');
   assert.match(view.textContent, /edited <b>not html<\/b>/, 'new description shown verbatim');
   assert.equal(view.querySelector('b'), null, 'no element parsed from the description');
@@ -244,7 +229,7 @@ test('a double-click on Delete stacks two confirms on the one shell: Escape answ
   const doc = window.document;
   const del = doc.querySelector('#ws-detail .ws-delete');
   click(window, del);
-  click(window, del);                    // live until the confirm: each click awaits the dependents note first
+  click(window, del);
   await settle();
   const modal = doc.getElementById('confirm-modal');
   assert.equal(modal.classList.contains('hidden'), false);
@@ -347,14 +332,10 @@ test('.ws-route POSTs /api/workspaces/:id/metrics-route and renders results; the
   await settle();
   assert.equal(routePosts.length, 1);
   assert.equal([...doc.querySelectorAll('#ws-detail .ws-route-results li')].length, 2, 'route results rendered');
-  // A subsequent team-metrics-changed frame (any action, including flush-failed) repaints the
-  // block in place — the saved result list must survive that repaint.
   app.recv({ type: 'team-metrics-changed', action: 'flush-failed' });
   await settle();
   assert.equal([...doc.querySelectorAll('#ws-detail .ws-route-results li')].length, 2, 'route results survive the repaint');
 });
-
-// ---- member changes on the page: Add projects (registered non-members) and a Remove per member ----
 
 const THIRD = { name: 'svc-api', path: '/a/svc-api', exists: true, key: 'k5' };
 const withThird = (u) => (u.includes('/api/projects') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [...PROJECTS, THIRD] }) }) : null);
@@ -401,7 +382,6 @@ test('Add projects lists registered non-members; Save posts {add} and the page s
   assert.ok(doc.querySelector('#ws-detail .wd-members .wd-rescan.is-running'), 'the re-scan loader shows');
 });
 
-/** Open alpha, add THIRD, and return the page's re-scan loader accessor (the members POST starts run_1). */
 async function addWithRescan(extra = {}) {
   const grown = { ...WS[0], projectPaths: [...WS[0].projectPaths, THIRD.path], projectKeys: ['k1', 'k2', 'k5'], exists: [true, true, true] };
   const booted = await boot({ fetchHandler: (u, opts) => {
@@ -517,7 +497,6 @@ const IMPACT = { level: 'partial', reason: 'svc-api had 1 edge with 1 member (sv
 const threeOf = () => ({ ...WS[0], projectPaths: [...WS[0].projectPaths, THIRD.path], projectKeys: ['k1', 'k2', 'k5'], exists: [true, true, true] });
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
-/** Open alpha with THIRD as a member and click its Remove; the remove-impact lookup answers `impact`. */
 async function bootRemove({ impact, membersBody }) {
   const posts = [];
   const booted = await boot({ workspaces: [threeOf(), WS[1]], fetchHandler: (u, opts) => {
@@ -551,7 +530,6 @@ test('Remove shows worca\'s recommendation and three options (recommended presel
   assert.equal(box.querySelector('.spinner'), null);
   assert.ok(box.querySelector('.wd-rescan-mark svg'), 'the pruned box carries the check icon');
   assert.match(box.querySelector('.status-sub').textContent, /^Its edges and reviews left the map\./, 'no note: the plain pruned text');
-  // A box that follows no run ignores another run's end frame.
   app.recv({ type: 'workspaces-changed', action: 'description', workspaceId: 'wks-alpha-00000001', runId: 'run_other' });
   await settle(8);
   assert.ok(doc.querySelector('#ws-detail .wd-rescan').classList.contains('is-pruned'), 'still pruned: run_other is not this box\'s run');
@@ -591,7 +569,7 @@ test('Remove with no recommendation (the impact call failed) preselects Full and
 test('a partial re-scan follows its run with the partial labels, through to done', async () => {
   const { window, doc } = await bootRemove({ impact: ok({ recommendation: IMPACT }),
     membersBody: { workspace: { ...WS[0] }, clearedHomes: [], rescan: { mode: 'partial', runId: 'run_p' } } });
-  await confirmDialog(window);   // partial is preselected
+  await confirmDialog(window);
   await settle(8);
   const loader = () => doc.querySelector('#ws-detail .wd-rescan');
   assert.ok(loader().classList.contains('is-running'));
@@ -603,8 +581,6 @@ test('a partial re-scan follows its run with the partial labels, through to done
   assert.match(loader().querySelector('.status-label').textContent, /^Partial re-scan done$/);
 });
 
-// #555 D10: a failed metrics-home save reuses one error line instead of appending
-// a new one per click.
 test('#555 D10: two failed metrics-home saves leave exactly one .tm-home-err', async () => {
   const patches = [];
   const { window, show } = await boot({
@@ -637,8 +613,6 @@ test('#555 D10: two failed metrics-home saves leave exactly one .tm-home-err', a
   assert.equal(errs[0].textContent, 'disk full');
 });
 
-// Each of these writes when its button is pressed, and an add starts a paid re-scan too: a question over it would promise
-// a way back that is gone.
 test('Add projects, Metrics home and Policy home wait for their write: no way out asks or closes, a second press sends nothing', async () => {
   const [home, other] = WS[0].projectPaths;
   const policy = { projects: [], homes: [], requirements: [], scopes: { projects: [], workspaces: [] }, workspaces: [{ id: WS[0].id, name: 'Alpha WS',
@@ -699,15 +673,13 @@ test('Add projects, Metrics home and Policy home wait for their write: no way ou
   } })));
 });
 
-// P5: a workspace may hold registered Folder projects (annotated vcs 'none' aligned with projectPaths).
 test('a workspace with a Folder member: kind chips on the Projects card and in Add projects; the Branches card counts Git members only and hides with none', async () => {
   const blk = (base, over = {}) => ({ base, remote: 'origin', state: 'up-to-date', ahead: 0, behind: 0, dirty: false, checkedOutHere: true,
     fetchedAt: new Date().toISOString(), stale: false, settings: { beforeRun: true, onDiverged: 'ask' }, ...over });
   const projs = [{ ...PROJECTS[0], vcs: 'git' }, { ...PROJECTS[1], vcs: 'none' }, { ...THIRD, vcs: 'none' }];
-  // The server may answer for a Folder project (a folder inside a repo answers for that repo): never counted.
   const handler = (u) => (u.includes('/api/sync/projects') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: { k1: blk('dev'), k2: blk('main', { state: 'behind', behind: 2 }) } }) })
     : u.includes('/api/projects') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: projs }) }) : null);
-  const waitSync = () => new Promise((r) => setTimeout(r, 350));   // SYNC_CHIPS_MS (300) + the read
+  const waitSync = () => new Promise((r) => setTimeout(r, 350));
   await checkRows([
     { name: 'the Projects card: each member name carries its kind chip', run: async () => {
       const { window, show } = await boot({ fetchHandler: handler, workspaces: [{ ...WS[0], vcs: ['git', 'none'] }, WS[1]] });

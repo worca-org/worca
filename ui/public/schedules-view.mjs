@@ -1,20 +1,3 @@
-// ui/public/schedules-view.mjs
-// The Schedules page: one page drawn from pageModel (scheduled-runs/schedule-model.mjs). A live headline, the "Any
-// day" month calendar, Needs you, At a time, One after another and Done (what already ran, newest first, 40 rows and
-// a Load more for the next 40). Rows open in place; the hash names the open row (#schedules/t:<ticketId>,
-// #schedules/s:<scheduleId>, scheduled-runs/schedule-links.mjs). app.js owns routing and the WebSocket; this module
-// owns the hosts it is given.
-//
-//   const view = createSchedulesView({ host, headlineEl, dayBtn, msgEl, deps });
-//   view.load()          fetch + paint (view entry, `schedules-changed`)
-//   view.loadFeed()      the notices only (`notification`, `notifications-changed`)
-//   view.show(route)     route = parseScheduleParam(param): go to Done, open one row after the next load()
-//   view.upcoming(ms)    tickets due within `ms` — the Running view's Scheduled group
-//   view.chains()        the server's live after-ticket chains (last load())
-//   view.tickets() / noteTicket(t) / forgetTicket(id)   every ticket; upsert one by id; drop one
-//   view.repaint()       redraw from the loaded data (state.runGroups changed)
-//   view.destroy()       stop the minute timer and the calendar's outside-click listener
-
 import { browserTimeZone } from './schedule-sheet.mjs';
 import { splitMessage } from './feedback.mjs';
 import { actionError } from './action-errors.mjs';
@@ -30,54 +13,34 @@ import { paintCalendar, focusCalendar } from './scheduled-runs/schedule-calendar
 export { plainFeedMessage } from './scheduled-runs/schedule-words.mjs';
 
 const TICK_MS = 30_000;
-/** Done shows this many rows, and Load more adds as many. */
 const DONE_PAGE = 40;
-/** The newest past starts every load reads: Done's first pages. */
 const HISTORY_LIMIT = 200;
-/** The most starts one GET /api/schedules/history answers (src/core/schedule-history.mjs): a longer list is read in pages. */
 const HISTORY_PAGE = 500;
-/** The most past starts the calendar reads for its month (a busy month's oldest days then have no marks). */
 const RANGE_CAP = 10_000;
 const MORE_KEY = 'more:done';
 const DONE_HEAD = '#sx-done .sx-part h2';
 const PARTS = { needs: 'Needs you', timed: 'At a time', chains: 'One after another', done: 'Done' };
 const LIVE_RING = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle class="sx-live-track" cx="8" cy="8" r="6" stroke-width="2.5"></circle><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="14 37.7" transform="rotate(-90 8 8)"></circle></svg>';
-/** The page's drawings: each call gives a new node. */
 const ICON = {
   repeat: () => strokeSvg(document, ['M17 3l3 3-3 3', 'M4 11V9a3 3 0 0 1 3-3h13', 'M7 21l-3-3 3-3', 'M20 13v2a3 3 0 0 1-3 3H4'], { size: 13, stroke: 2.2 }),
   chev: () => strokeSvg(document, 'M6 9l6 6 6-6', { size: 16, cls: 'sx-chev' }),
   plus: () => strokeSvg(document, 'plus', { size: 12, stroke: 2.4 }),
-  // A line's head marks: the ring of a run that works (a grey track, an ink arc; not a drawing of the set, so it is
-  // parsed as XML) and the clock of a start time.
   live: () => document.importNode(new DOMParser().parseFromString(LIVE_RING, 'image/svg+xml').documentElement, true),
   clock: () => strokeSvg(document, 'clock', { size: 16, stroke: 2.2 }),
 };
-/** A line head's mark: its class and its drawing (none for the dots). */
 const MARKS = { live: ['sx-live-dot', ICON.live], time: ['sx-time-mark', ICON.clock], bad: ['sx-bad-dot', null], done: ['sx-done-dot', null], wait: ['sx-wait-dot', null] };
 
-/** The shared builder on this page's document, plus an `icon` prop: a drawing from ICON, put before the kids. */
 const h = (tag, { icon, ...props } = {}, ...kids) => hx(document, tag, props, icon ? icon() : null, ...kids);
 
-/** The link a row key stands for: `s:<id>` (or a day view's `s:<id>@<ms>`) a series, `t:<id>` a ticket. */
 function hrefOfKey(key) {
   const m = /^([ts]):([^@]+)/.exec(String(key || ''));
   if (!m) return scheduleHref({});
   return scheduleHref(m[1] === 's' ? { scheduleId: m[2] } : { ticketId: m[2] });
 }
 
-// What a request without an answer may have done.
 const MAY_RUN = 'The run may have started';
 const NOT_CANCELLED = 'The waiting run may not have been cancelled';
 
-/**
- * @param {object} o
- * @param {HTMLElement} o.host        the page body (#schedules-page): the calendar aside and the timetable go in here
- * @param {HTMLElement} [o.headlineEl] the page's headline (#schedules-headline, an h2: the top bar's h1 names the page)
- * @param {HTMLElement} [o.dayBtn]     the "Any day" button (#schedules-day)
- * @param {HTMLElement} [o.msgEl]      a .form-msg line for load errors
- * @param {object} o.deps  { confirmModal, notify, workflowLabel, onCounts, openRun, personLabel, personShown,
- *   groupHrefOf, gitOn, projectLabel, runGroups, openExample, editSeries, changeTicket }
- */
 export function createSchedulesView({ host, headlineEl = null, dayBtn = null, msgEl = null, deps }) {
   const tz = browserTimeZone();
   const data = {
@@ -87,27 +50,24 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   const ui = { openKey: null, doneLimit: DONE_PAGE, toDone: false, day: null, calOpen: false, pendingOpen: null, details: new Set() };
   const notes = new Map();
   const busy = new Set();
-  let last = null;   // the last pageModel
-  let focusOwed = null;   // a focus spot whose control was disabled (held) when it was rebuilt
+  let last = null;
+  let focusOwed = null;
   let timer = null;
   let destroyed = false;
 
   const win = () => document.defaultView || globalThis;
-  const replaceHash = (hash) => { try { win().history.replaceState(null, '', hash); } catch { /* no history */ } };
+  const replaceHash = (hash) => { try { win().history.replaceState(null, '', hash); } catch {} };
   const shown = () => {
     const section = host && host.closest ? host.closest('section.view') : null;
     return !section || !section.classList.contains('hidden');
   };
 
-  // #555: an action's result is a toast through deps.notify; 'err-inline' (what load()/loadFeed() report) stays on msgEl.
   const say = (text, kind = '') => {
     if (kind && kind !== 'err-inline' && text && deps.notify) { deps.notify({ tone: kind, ...splitMessage(text) }); text = ''; kind = ''; }
     if (kind === 'err-inline') kind = 'err';
     if (msgEl) { msgEl.textContent = text || ''; msgEl.className = `form-msg${kind ? ` ${kind}` : ''}`; }
   };
 
-  /** `what` completes "Could not …" (D8): the failure toast then names the action and the next step, or says with `lost`
-   *  what may have happened when no answer came. Resolves true when `fn` succeeded. The list reloads either way. */
   async function act(fn, okText = '', what = '', lost = undefined) {
     say('');
     let ok = false;
@@ -120,10 +80,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     return ok;
   }
 
-  // #1482: one click, one run or one skip. An action whose request is in flight keeps its item's buttons disabled until
-  // the request and the reload after it finish — across repaints too (the server's schedules-changed event reloads the
-  // list mid-request) — and a click meanwhile is ignored. A local server finishes before a double click's second click
-  // lands, so that click (`detail` 2+, the browser's count of a double click's clicks) is ignored as well.
   async function holdAct(e, key, run) {
     if (e.detail > 1 || busy.has(key)) return;
     busy.add(key);
@@ -132,12 +88,8 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     try { await run(); } finally { busy.delete(key); paint(); }
   }
   const holdKey = (act, id) => `${act}:${id}`;
-  /** Every in-flight action of one item holds all of that item's buttons. */
   const itemBusy = (id) => [...busy].some((k) => k.slice(k.indexOf(':') + 1) === id);
 
-  // ── the actions ───────────────────────────────────────────────────────────────────────────────────────────────
-  /** Run-now (or start-anyway) answered 200 for a run that did NOT start: `failed` at its fire, or `skipped` (a fire-time
-   *  rule refused it, or a resume's run is no longer paused). Either is an error, with the server's reason. */
   const didNotStart = (out) => !!out && (out.status === 'failed' || out.status === 'skipped');
   async function runTicket(t) {
     const out = await api('POST', `/api/schedules/${t.id}/run-now`);
@@ -149,9 +101,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     if (didNotStart(out)) throw new Error(out.failReason || 'The run could not be started.');
   }
 
-  /** Today's Cancel flow (the waiting runs it strands, then a confirm). Resolves true when the person confirmed. The same
-   *  sentence and cap as projects/project-page.mjs's afterDependentsNote (the Archive note). The read is async and no modal is up yet: the
-   *  caller holds the button through holdAct (its item's buttons repaint disabled), or a second click sends a second DELETE. */
   async function confirmCancel(t) {
     let note = '';
     try {
@@ -162,7 +111,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
         note = `\n\n${names}${waiting.length > 4 ? ` and ${waiting.length - 4} more` : ''} ${waiting.length === 1 ? 'waits' : 'wait'} for this run and will be marked missed.`;
       }
     // Why: A failed read here must not stop the cancel: the run would still start.
-    } catch { /* the note is optional */ }
+    } catch {}
     return !!(await deps.confirmModal({ title: 'Cancel scheduled run', message: `Cancel “${t.title || 'this run'}”?\nIt will not start. Nothing has run yet, so there is nothing to clean up.${note}`, confirmLabel: 'Cancel run' }));
   }
   async function cancelTicket(t) {
@@ -170,7 +119,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     return act(() => api('DELETE', `/api/schedules/${t.id}`), 'Schedule cancelled', 'cancel the waiting run', NOT_CANCELLED);
   }
 
-  /** "Cancel the N that wait": a confirm, then the row's bulk cancel. */
   async function confirmCancelWaiting(n) {
     return !!(await deps.confirmModal({
       title: 'Cancel the runs that wait',
@@ -178,14 +126,11 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
       confirmLabel: n === 1 ? 'Cancel 1 run' : `Cancel ${n} runs`,
     }));
   }
-  // A plain chain's request names the count the confirm named: the server refuses (409) when another count waits now.
   const cancelWaitingCall = (ref, n) => (ref.sequenceId
     ? api('POST', `/api/run-sequences/${encodeURIComponent(ref.sequenceId)}/cancel`, {})
     : api('POST', '/api/schedules/chains/cancel-waiting', { chainId: ref.chainId, ...(n > 0 ? { expect: n } : {}) }));
   const countIn = (label) => Number((/\d+/.exec(String(label || '')) || ['0'])[0]);
 
-  /** Resolve each notice on its own; one that fails does not stop the rest. `strict` (Dismiss, whose whole act is the
-   *  resolve) throws the first failure after trying them all. */
   async function resolveNotices(ids, { strict = false } = {}) {
     let failed = null;
     for (const id of ids || []) {
@@ -201,7 +146,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
 
   function setNote(key, text) { notes.set(key, text); }
 
-  /** One open row's action. */
   async function rowAction(row, a) {
     const item = row.item;
     const series = row.kind === 'series';
@@ -233,9 +177,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     }
   }
 
-  /** One Needs you button. Every successful action resolves the card's notices, then the list reloads. The action
-   *  succeeded once `fn` did: a resolve that fails after it never reads as the action failing (a second Run now would
-   *  start a second run). */
   async function needAction(card, b) {
     const ref = card.ref || {};
     const t = ref.item && ref.kind === 'ticket' ? ref.item : (ref.ticketId ? data.tickets.find((x) => x.id === ref.ticketId) : null);
@@ -251,7 +192,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
         if (!(await confirmCancel(t || { id: ref.ticketId, title: card.title }))) return false;
         return done(() => api('DELETE', `/api/schedules/${ref.ticketId}`), 'Schedule cancelled', 'cancel the waiting run', NOT_CANCELLED);
       case 'reschedule':
-        // The sheet's PATCH re-arms the ticket, and the server resolves its missed notice then (updateTicket).
         if (deps.changeTicket) await deps.changeTicket(t || ref.item);
         return true;
       case 'open-run':
@@ -265,7 +205,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
           if (didNotStart(out)) throw new Error(out.failReason || 'The run could not be started.');
         }, '', 'start the run', MAY_RUN);
       case 'cancel-waiting': {
-        // A stopped line with nothing to start or open: the line foot's request, from its card.
         if (!(await confirmCancelWaiting(ref.waiting))) return false;
         return done(() => cancelWaitingCall(ref, ref.waiting), '', 'cancel the runs that wait', 'The waiting runs may not have been cancelled');
       }
@@ -276,12 +215,9 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     }
   }
 
-  // ── painting ──────────────────────────────────────────────────────────────────────────────────────────────────
   function buildModel() {
     const { personShown, personLabel, projectLabel, workflowLabel, gitOn } = deps;
-    // Only what is there: the model has a stand-in for each of them.
     const pass = Object.fromEntries(Object.entries({ personShown, personLabel, projectLabel, workflowLabel, gitOn }).filter(([, fn]) => typeof fn === 'function'));
-    // The model names a group; app.js's groupHrefOf finds the group of a run or ticket (a notice's ids): ask by a member.
     if (typeof deps.groupHrefOf === 'function') {
       pass.groupHrefOf = (g) => {
         const m = ((g && g.members) || []).find((x) => x && (x.pipelineId || x.ticketId));
@@ -457,7 +393,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
       acts);
   }
 
-  /** The Needs you heading, and "Dismiss all" from two cards with a Dismiss: one request for all their notices. */
   function needsHead(m) {
     const head = h('div', { class: 'sx-needs-head' }, h('h2', { class: 'sx-needs', text: PARTS.needs }));
     if (m.dismissAll) {
@@ -478,7 +413,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
         h('span', { class: 'sx-ex-time', text: ex.time }),
         h('span', { class: 'sx-ex-text' }, h('span', { class: 'sx-ex-title', text: ex.title }), h('span', { class: 'sx-ex-sub', text: ex.sub })));
       a.addEventListener('click', (e) => {
-        // A middle-click or a modified click keeps the plain link (a new tab, a new window).
         if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || typeof deps.openExample !== 'function') return;
         e.preventDefault();
         deps.openExample(ex);
@@ -488,7 +422,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     return box;
   }
 
-  /** Done: what already ran, newest first, and Load more while rows wait past the ones shown. */
   function doneNode(m) {
     const head = h('div', { class: 'sx-part sx-done-head' }, h('h2', { tabindex: '-1', text: PARTS.done }));
     if (m.done.unread > 0) {
@@ -510,7 +443,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     return node;
   }
 
-  /** A line's head: the run the others wait for, its mark on the rail, how it stands, and Open run once it ran. */
   function lineHeadNode(head) {
     const [cls, svg] = MARKS[head.mark] || MARKS.wait;
     const node = h('div', { class: `sx-line-head${head.rail ? ' has-rail' : ''}` },
@@ -561,8 +493,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     return h('div', { class: 'sx-dayhead' }, h('h2', { tabindex: '-1', text: dv.title }), h('span', { class: 'sx-dayhead-sub', text: dv.sub }), back);
   }
 
-  /** Where the focus sits, as (row or card key, control act), so a rebuilt control can take it back. Done's head too
-   *  (the old Activity link focuses it). */
   function focusSpot() {
     const a = document.activeElement;
     if (a && host.contains(a) && a.matches && a.matches(DONE_HEAD)) return { head: true };
@@ -570,7 +500,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     const owner = a.closest('[data-key]');
     return { key: owner ? owner.dataset.key : null, act: a.dataset.act, day: a.dataset.day || null };
   }
-  /** Focus the rebuilt control of `spot`; answers that control (null when the focus is elsewhere in the page or it is gone). */
   function restoreFocus(spot) {
     if (!spot || host.contains(document.activeElement)) return null;
     if (spot.head) {
@@ -587,7 +516,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     if (hit && typeof hit.focus === 'function') hit.focus();
     return hit || null;
   }
-  /** The focus is nowhere (on the body): an owed spot may take it back. */
   const focusAtRest = () => { const a = document.activeElement; return !a || a === document.body; };
 
   function paintHeadline(m) {
@@ -635,17 +563,13 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
       if (m.done.rows.length) table.append(doneNode(m));
     }
     host.replaceChildren(aside, table);
-    // A press held its own control (rebuilt disabled, it cannot be focused): keep the spot until a paint enables it.
-    // Only while the focus is nowhere: a person who moved it on keeps it where they put it.
     const want = spot || (focusOwed && focusAtRest() ? focusOwed : null);
     const hit = restoreFocus(want);
     focusOwed = want && hit && hit.disabled ? want : null;
     ensureTimer();
   }
 
-  /** show({ done }): after a load, the old Activity link lands on Done, once (nothing to go to while nothing ran). */
   function goDone() {
-    // Hidden, another page owns the focus; show(route) sets (or drops) it on the next visit.
     if (!ui.toDone || !last || !shown()) return;
     ui.toDone = false;
     const head = host.querySelector(DONE_HEAD);
@@ -654,7 +578,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     head.focus();
   }
 
-  // ── the day filter ────────────────────────────────────────────────────────────────────────────────────────────
   function openCalendar() {
     ui.calOpen = true;
     paint();
@@ -680,14 +603,12 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     if (!ui.calOpen) return;
     const aside = host.querySelector(':scope > aside#schedules-cal');
     if (!aside || aside.contains(e.target) || (dayBtn && dayBtn.contains(e.target))) return;
-    // Only the floating calendar closes on an outside click; at phone width it sits in the page flow.
     if (win().getComputedStyle(aside).position !== 'absolute') return;
     closeCalendar(false);
   };
   if (dayBtn) dayBtn.addEventListener('click', onDayBtn);
   document.addEventListener('click', onDocClick, true);
 
-  // ── the minute timer ──────────────────────────────────────────────────────────────────────────────────────────
   function tick() {
     if (!shown()) { clearInterval(timer); timer = null; return; }
     const now = Date.now();
@@ -696,7 +617,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
       const at = Number(node.dataset.at);
       if (Number.isFinite(at)) node.textContent = inWords(at - now);
     }
-    // A line's head that runs: its running time grows with the clock.
     for (const node of host.querySelectorAll('.sx-line-state[data-since]')) {
       const since = Number(node.dataset.since);
       if (Number.isFinite(since)) node.textContent = runningWords(since, now);
@@ -709,9 +629,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     if (timer && typeof timer.unref === 'function') timer.unref();
   }
 
-  // ── data ──────────────────────────────────────────────────────────────────────────────────────────────────────
-  /** The newest `want` past starts, fewer when no more exist. One end time for every page, so a start that comes due
-   *  between two pages shifts nothing. */
   async function readStarts(want) {
     const to = encodeURIComponent(new Date().toISOString());
     const out = [];
@@ -724,8 +641,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     }
     return out;
   }
-  /** Every past start from `fromMs` to now (the calendar's month): pages of HISTORY_PAGE by `offset`, one `to` (now)
-   *  for every page, until a short page or RANGE_CAP. */
   async function readRange(fromMs) {
     const from = encodeURIComponent(new Date(fromMs).toISOString());
     const to = encodeURIComponent(new Date().toISOString());
@@ -738,13 +653,9 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     }
     return out.slice(0, RANGE_CAP);
   }
-  /** Read the month's past starts into `data.monthStarts`; a read that fails says so and keeps the old list. */
   const loadMonth = () => readRange(calendarRange(Date.now(), tz).fromMs)
     .then((list) => { data.monthStarts = list; }, (err) => { say(err.message, 'err-inline'); });
-  /** How many starts the page needs: HISTORY_LIMIT, or one more than Done shows (the one more says rows wait). */
   const startsWanted = () => Math.max(HISTORY_LIMIT, ui.doneLimit + 1);
-  /** Read the past starts into `data`. Done may grow while a read is out (Load more): a read that asked for fewer than
-   *  the page needs by then, and got them all, reads again instead of cutting the list short. */
   async function loadStarts() {
     for (;;) {
       const want = startsWanted();
@@ -757,8 +668,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     }
   }
 
-  /** Load more: 40 more rows in Done. Rows already read show at once; the rest are read first. A read that fails
-   *  leaves the list as it was. When the last row is in, the focus goes to the first row it added. */
   async function loadMore(e) {
     if (e.detail > 1 || busy.has(MORE_KEY)) return;
     say('');
@@ -777,8 +686,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     if (btn) btn.focus();
   }
 
-  /** The notices. Each request settles on its own: what came is stored, the first failure is said inline, what did not
-   *  come keeps its old value. Whatever loaded is painted; this never rejects (app.js chains on load() with no catch). */
   async function loadFeed() {
     const [all, open] = await Promise.allSettled([
       api('GET', '/api/notifications?scope=schedule'),
@@ -816,10 +723,8 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     if (data.loaded) { openPending(); goDone(); }
   }
 
-  /** show()'s row: after a load, open it, scroll to it and focus its toggle; an unknown one resets the hash. */
   function openPending() {
     const want = ui.pendingOpen;
-    // Hidden, another page owns the hash; show(route) sets (or drops) the pending row on the next visit.
     if (!want || !last || !shown()) return;
     ui.pendingOpen = null;
     const key = `${want.kind === 'series' ? 's' : 't'}:${want.id}`;
@@ -833,7 +738,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
       const node = [...host.querySelectorAll('.sx-row[data-key]')].find((n) => n.dataset.key === key);
       target = node && node.querySelector('.sx-row-btn');
     } else if (want.kind === 'ticket') {
-      // A chain head, or a missed run that waits in Needs you.
       const chain = last.rows.find((g) => g.key === key);
       const need = last.needs.find((c) => c.ref && c.ref.ticketId === want.id);
       const node = chain ? [...host.querySelectorAll('.sx-chain')].find((n) => n.dataset.chain === key)
@@ -848,29 +752,21 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
 
   return {
     load, loadFeed,
-    /** route = parseScheduleParam(param) (schedule-links.mjs): after the next load(), `done` goes to Done and `open`
-     *  opens that row. */
     show(route = {}) {
       ui.toDone = !!(route && route.done);
       if (ui.toDone) ui.day = null;
       if (route && route.open) { ui.pendingOpen = route.open; ui.day = null; } else ui.pendingOpen = null;
       if (data.loaded) paint();
     },
-    /** Repaint from the loaded data (state.runGroups or the viewer arrived after the first paint). */
     repaint() { if (data.loaded) paint(); },
     get defaults() { return data.defaults; },
     get counts() { return data.counts; },
-    /** One-off tickets and series occurrences due within `ms` (in the list's own order), plus missed — plus
-     *  EVERY waiting after-ticket (its runAt is the sentinel): Running › Scheduled shows a chain whole. */
     upcoming(ms) {
       const limit = Date.now() + ms;
       return data.tickets.filter((t) => t.status === 'missed' || (t.after && (t.status === 'scheduled' || t.status === 'firing')) || Date.parse(t.runAt) <= limit);
     },
-    /** Every ticket the server listed (scheduled, firing, missed) — unlike upcoming(), none is dropped for being far out. */
     tickets() { return data.tickets; },
-    /** The live after-ticket chains the server listed with the last load(). */
     chains() { return data.chains; },
-    /** Upsert a ticket by id (an optimistic add before the next load). */
     noteTicket(t) {
       const i = data.tickets.findIndex((x) => x.id === t.id);
       if (i < 0) data.tickets.push(t);

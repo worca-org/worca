@@ -1,15 +1,3 @@
-// src/core/chat/command-router.mjs
-// Inbound chat commands -> worca actions (chat-connectivity-design.md §4.6).
-// Command surface ported from the pre-1.0 commands/{global,project,control}.js
-// re-targeted to 1.0 (live runs Map + pipelines DB), plus the NEW approval
-// surface (/approve, /retry, /abort, /answer) the old code lacked. Fleet and
-// workspace command families are not ported (no 1.0 counterpart).
-//
-// Everything with policy weight happens HERE, host-side: allowlist
-// (deny-by-default), parsing, run resolution, answer-payload mapping. The
-// `actions` capability object is injected by ui/server.mjs over its runs Map;
-// this module never imports Express or the orchestrator.
-
 import { parseCommand, MENTION_TOKEN } from './parser.mjs';
 import { DIRECTIONS_CLOSED, DIRECTION_MAX_CHARS } from '../directions.mjs';
 import { BOOKEND_EXECUTION_IDS } from '../../shared/graph/constants.mjs';
@@ -25,10 +13,8 @@ import { ACTION_DONE } from './receipts.mjs';
 const md = (value) => ({ kind: 'markdown', value });
 const reply = (text, severity = 'info') => ({ title: null, body: [md(text)], severity });
 const notTaken = (ref) => reply(`\`${ref}\`: the answer was not taken: the question is no longer pending or the answer does not fit it. \`/status ${ref}\` shows what it is waiting on.`, 'warning');
-/** A completed action that still reads as a warning (pause, stop): the message's receipt is ✅, not "refused". */
 const doneReply = (text) => ({ ...reply(text, 'warning'), [ACTION_DONE]: true });
 
-/** 1.0 pipeline statuses -> emoji (statusEmoji port, re-keyed). */
 export function statusEmoji(status) {
   switch (String(status || '')) {
     case 'running': case 'starting': return '🟢';
@@ -40,7 +26,6 @@ export function statusEmoji(status) {
   }
 }
 
-/** "30m" | "2h" | "1d" -> ms (parseDuration port). null on anything else. */
 export function parseDuration(str) {
   const m = /^(\d+)([mhd])$/.exec(String(str || '').trim());
   if (!m) return null;
@@ -68,50 +53,16 @@ const HELP_TEXT = [
 
 const LIVE = new Set(['running', 'starting', 'pausing']);
 
-// Mentions BEFORE the command ("@bot /direct …", "<@U0123> /direct …"), and a
-// consumed ref behind any mentions that follow it — built from the parser's own
-// token so the two cannot disagree about what a mention is.
 const LEADING_MENTIONS_RE = new RegExp(`^\\s*(?:${MENTION_TOKEN}\\s+)*`);
 const LEADING_REF_RE = new RegExp(`^((?:${MENTION_TOKEN}\\s+)*)\\*\\S+\\s*`);
 
-// A refused command from a chat worca NOTIFIES is answered, once per window: that
-// chat already receives worca content, so naming its own id leaks nothing, and a
-// silent drop there looked exactly like "the bot never got my /approve".
-// Any other chat stays silent — deny-by-default fails closed.
 const REFUSAL_HINT_EVERY_MS = 10 * 60 * 1000;
 
-// Runs that can still READ a direction — LIVE plus the two SETTLED states resume
-// accepts, which is what the inbox exists for: resume replays directions.ndjson.
-//
-// `interrupted` belongs here for the same reason `paused` does, and leaving it out
-// was the drift this comment claimed to prevent. reconcileStaleRunning stamps
-// every dead-owner run `interrupted` on server restart (runs/run-ownership.mjs), resumeRun
-// explicitly accepts it (ui/server/resume.mjs: `!== 'paused' && !== 'interrupted'`), and
-// postDirection gates on the DENYLIST DIRECTIONS_CLOSED = {done,error,stopped} —
-// so after any restart the UI filed a direction (201, replayed on resume) while
-// /direct answered "No running or paused runs." for the very same row.
-//
-// Still an allowlist, not `!DIRECTIONS_CLOSED.has(s)` — a run whose status is
-// empty or unknown must not become directable by default — but the filter keeps
-// the two surfaces from disagreeing about the states both actually name.
-// How far back /direct will recognise a run id. History is the only place a run
-// from before the last server restart still exists, and the whole table is not
-// worth scanning on a chat command — but the horizon is real, so it is named
-// rather than buried as a literal at the call site.
 const DIRECT_REF_HISTORY = 500;
 
 const DIRECTABLE = new Set([...LIVE, 'paused', 'interrupted'].filter((s) => !DIRECTIONS_CLOSED.has(s)));
 
-/**
- * Resolve which run a command targets (resolveRunId port: wildcard suffix,
- * disambiguation, no-arg single-active default).
- * @returns {{run?:object, row?:object, error?:object}} run = live entry summary,
- *          row = history row (when not live); error = NormalizedMessage reply
- */
 function resolveTarget(arg, live, rows, { wantLive = false, targetable = LIVE, noun = 'live' } = {}) {
-  // wantLive commands (/pause /stop /approve /answer…) must never bind to a
-  // finished entry still parked in the runs Map. `targetable` says which statuses
-  // count: /direct widens it to include `paused`, whose inbox resume replays.
   if (wantLive) live = live.filter((r) => targetable.has(String(r.status || '')));
   const suffix = String(arg || '').replace(/^\*/, '').trim();
   if (!suffix) {
@@ -144,24 +95,12 @@ function runLine(r) {
   return `${statusEmoji(r.status)} \`${runRef(r.runId || r.id)}\` ${r.status}: ${title}`;
 }
 
-/** Final segment of a host-native path, on either separator ("/x/proj",
- *  "C:\\x\\proj", trailing separator tolerated). Exported for tests. */
 export function lastPathSegment(p) {
   return String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
 }
 
-/**
- * @param {{actions:object, chatContext:object, logger?:(l:string,m:string)=>void,
- *          onRefused?:(ev:{plugin:string, channelId:string, platform:string, chatId:string, command:string})=>void,
- *          now?:()=>number}} deps
- * actions: listRuns(), runState(runId), pendingQuestion(runId),
- *          answer(runId, id, payload), stop(runId), pause(runId),
- *          stopPaused(pipelineId) -> {ok:true}|{ok:false, error},
- *          resume(pipelineId), history({limit}), listProjects(),
- *          listScheduled?() -> [{id, title, runAt, status, projectDir, workspaceName?}] (optional)
- */
 export function createCommandRouter({ actions, chatContext, logger = () => {}, onRefused = () => {}, now = Date.now }) {
-  const lastHintAt = new Map();   // "plugin/channelId:chatId" -> ms
+  const lastHintAt = new Map();
 
   function refuse({ plugin, channelId, platform, channelConfig, msg }, command) {
     const chatId = String(msg.chatId);
@@ -184,8 +123,6 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
     const all = actions.listRuns().filter((r) => (r.kind || 'run') === 'run' || r.kind === 'workspace-run');
     const scope = projectOf(chatKey);
     if (!scope) return all;
-    // Last path segment on EITHER separator: projectDir is host-native, so on
-    // Windows it is `C:\\…\\proj` and a "/"-only split never matched the scope.
     return all.filter((r) => lastPathSegment(r.projectDir) === scope
       || (r.projectNames || []).includes(scope));
   };
@@ -221,7 +158,6 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
 
     runs: async ({ chatKey }) => {
       const live = scopedRuns(chatKey);
-      // Scheduled runs (tickets, not pipelines): the next few, scoped like the live list.
       const scope = projectOf(chatKey);
       let soon = [];
       try {
@@ -263,8 +199,6 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
       const lines = [runLine(r)];
       const state = actions.runState(r.runId);
       if (state) {
-        // `x:` is NOT a bookend filter — every v2 executionId starts with it —
-        // so the two BOOKEND rows are named explicitly.
         const ledger = (state.steps || []).filter((s) => !BOOKEND_EXECUTION_IDS.includes(String(s.key || '')));
         const doneSteps = ledger.filter((s) => s.status === 'done').length;
         const nodes = state.stepper?.graph?.nodes || [];
@@ -310,16 +244,10 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         await actions.stop(t.run.runId, actor);
         return doneReply(`⏹ Stopping \`${runRef(t.run.runId)}\` (${proseHead(t.run.title || '', 50)}).`);
       }
-      // Not live: a PAUSED run is stopped through its saved row — by an explicit ref only, so
-      // a bare /stop never reaches past the live runs to discard parked work. An interrupted
-      // run is never stopped: it stays resumable.
       const suffix = String(args[0] || '').replace(/^\*/, '').trim();
-      if (!suffix) return t.error;                     // `/stop` and `/stop *` are both bare
-      // A ref several live runs match is answered with the choice, never with a paused run.
+      if (!suffix) return t.error;
       if (live.some((r) => LIVE.has(String(r.status || ''))
         && (String(r.runId).endsWith(suffix) || String(r.pipelineId || '').endsWith(suffix)))) return t.error;
-      // Candidates by pipeline id: a paused run this server holds (`/runs` lists it by its RUN
-      // ref, so match that too), then the History rows (paused and interrupted).
       const byId = new Map();
       for (const r of live) {
         if (r.status !== 'paused' || !r.pipelineId) continue;
@@ -327,7 +255,6 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
           byId.set(r.pipelineId, { id: r.pipelineId, title: r.title, status: 'paused' });
         }
       }
-      // A History row is in reach only inside the chat's `/use` scope, as the live runs are.
       const scope = projectOf(chatKey);
       const inScope = (r) => !scope || lastPathSegment(r.projectDir) === scope || (r.projectNames || []).includes(scope);
       for (const r of await actions.history({ limit: 50 })) {
@@ -348,15 +275,11 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
     },
 
     resume: async ({ args, actor }) => {
-      // `/resume [*ref] [engine]`: an engine name (either position) continues the run on
-      // that engine instead of its saved one; anything else is the run reference.
       const engineArg = args.find((a) => SWITCH_ENGINES.includes(String(a).toLowerCase()));
       const engine = engineArg ? String(engineArg).toLowerCase() : null;
       const refs = args.filter((a) => a !== engineArg);
       if (refs.length > 1) return reply(`Unknown engine \`${refs[1]}\`; use ${engineList(SWITCH_ENGINES, (e) => e)}.`, 'warning');
       const ref = refs[0];
-      // Resolve against PAUSED/INTERRUPTED history rows (resume works across
-      // restarts); a live match means it's already running.
       const rows = (await actions.history({ limit: 50 })).filter((r) => r.status === 'paused' || r.status === 'interrupted');
       let t = resolveTarget(ref, [], rows);
       if (t.error) {
@@ -365,17 +288,15 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         }
         if (!ref && !rows.length) return reply('Nothing is paused.', 'warning');
         if (ref || rows.length !== 1) return t.error;
-        t = { row: rows[0] };            // exactly one paused row, bare /resume: take it
+        t = { row: rows[0] };
       }
       const out = engine ? await actions.resume(t.row.id, actor, { engine }) : await actions.resume(t.row.id, actor);
       const on = engine ? ` on ${engineLabel(engine)}` : '';
       if (out?.ok) return reply(`▶️ Resuming \`${runRef(t.row.id)}\`${on}: ${proseHead(t.row.title || '', 50)}`);
-      // The engine gate's consent is a UI checkbox, never a chat word: the refusal sends the person there.
       const why = out?.code === 'engine-refused' ? engineRefusalFor(out.error, 'chat') : out?.error;
       return reply(`Could not resume \`${runRef(t.row.id)}\`${on}: ${redactAskText(why || 'unknown error')}`, 'error');
     },
 
-    // G18 (groupRefusal) is checked in handleIncoming before these run.
     approve: async (env) => answerDecision(env, 'approve'),
     retry: async (env) => answerDecision(env, 'retry'),
     abort: async (env) => answerDecision(env, 'abort'),
@@ -396,11 +317,6 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         return reply(`✏️ \`${formRef}\`: asked Auto to revise the workflow: “${proseHead(change, 120)}”`, 'success');
       }
       if (pq.kind === 'form') {
-        // Spec §8: `/answer <ref> field=value | field2=a,b`. The grammar itself —
-        // escapes, type-driven comma splitting, `id:verdict[:note]` for a
-        // review-list, the bare positional — is P1's parseAnswerLine (rulings X7,
-        // X8). What lives here is the ref, the refusal, the usage line and the
-        // gate-3 reply. Gate 3 THROWS INVALID_ANSWER (X2) and leaves the ask open.
         if (pq.surface === 'web') {
           return reply(`\`${formRef}\` is waiting on the \`${pq.form}\` form, which is answered in the worca web UI.`, 'warning');
         }
@@ -424,7 +340,7 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         try {
           taken = await actions.answer(t.run.runId, pq.id, { values: parsed.values }, actor);
         } catch (err) {
-          if (!err || err.code !== 'INVALID_ANSWER') throw err;   // the handler's catch owns everything else
+          if (!err || err.code !== 'INVALID_ANSWER') throw err;
           return reply([`\`${formRef}\`: that answer was rejected:`,
             ...(Array.isArray(err.errors) ? err.errors : []).map((e) => `• ${e.path ? `\`${e.path}\`: ` : ''}${e.message}`),
             '', 'The question is still open.'].join('\n'), 'warning');
@@ -443,10 +359,6 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         `Need ${questions.length} answer${questions.length === 1 ? '' : 's'}: option numbers, or text for free-text questions, separated by \`|\`.\nExample: \`/answer ${ref} ${questions.map((q) => (q.options?.length ? '1' : '<your answer>')).join(' | ')}\``,
         'warning');
       if (!rest) return usage();
-      // Parsing spec:
-      // 1-question: the whole rest IS the answer — never split (pipes are data).
-      // Pure-ordinal back-compat: "1 2 3" iff every question has options and no '|'.
-      // Otherwise: pipe-separated, one part per question, in order.
       let parts;
       if (questions.length === 1) {
         parts = [rest];
@@ -469,7 +381,7 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
           if (n < 1 || n > opts.length) return reply(`Q${i + 1} has options 1–${opts.length}; got ${n}.`, 'warning');
           answers.push({ id: q.id, choice: opts[n - 1] });
         } else if (q.allowFreeText !== false && part) {
-          answers.push({ id: q.id, choice: part });   // free text is a choice string (the clarify renderer's `collect` in app.js)
+          answers.push({ id: q.id, choice: part });
         } else if (!opts.length) {
           return reply(`Q${i + 1} needs a written answer; got nothing.`, 'warning');
         } else {
@@ -480,61 +392,16 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
       return reply(`✅ Answered ${questions.length} question${questions.length === 1 ? '' : 's'} on \`${ref}\`.`, 'success');
     },
 
-    // /direct [*ref] <free text> — a non-blocking direction for a live run. The
-    // text is sliced off msg.text, not rebuilt from args: parseCommand collapses
-    // whitespace and drops @mentions, and a direction must arrive verbatim.
     direct: async (env) => {
       const { chatKey, args, msg, platform } = env;
-      // A ref is only a ref if it NAMES one of this chat's live runs. Shape alone
-      // is not enough to tell one from ordinary prose: `*never*` has a trailing
-      // asterisk, but `*please remove* the roadmap` opens with a bare `*please`
-      // that is perfectly id-shaped, and consuming it dropped the direction with
-      // "No live run matches `*please`". Resolving first costs nothing — the
-      // suffix either matches a live run or the whole line is the direction.
       const scoped = scopedRuns(chatKey);
-      // At least four characters: run ids are hex, so a single-letter emphasis
-      // opener matched one in sixteen by accident — `/direct *a bit shorter`
-      // resolved a ref `*a`, stripped it, and handed the agent "bit shorter".
       const token = args[0] && args[0].startsWith('*') ? args[0].slice(1).trim() : '';
       const suffix = token.length >= 4 ? token : '';
-      // Matched against EVERY run in scope, not just the live ones. Those are two
-      // different answers: a token naming no run at all is prose (`*please
-      // remove* the roadmap`), while a token naming a run that exists but is not
-      // live is a ref the user got wrong — and resolveTarget's `wantLive` says so.
-      // Testing only live runs conflated them, so a stale ref fell through to "no
-      // ref given" and filed the direction against whichever run WAS live, with
-      // the literal `*a1b2c3d4` still sitting in the text the next agent reads.
-      // Recognised against the runs worca can still SEE — the live Map plus a window
-      // of History — not just the ones in scope:
-      // `runs` is scopedRuns(chatKey) — the active project's entries still in the
-      // server's in-memory Map — so a ref naming a real run outside that set read as
-      // prose and the command fell through to the no-ref path, filing against
-      // whichever run happened to be live with the literal `*a1b2c3d4` still in the
-      // text. Reachable with `/use projA` while reffing projB, and for any run from
-      // before the last server restart (the Map is empty after one; History is not).
-      // An id-shaped token matching nothing in that window stays prose, which is the
-      // decision the `*deadbeef99` case above encodes. The window is finite, so a
-      // ref older than it still reads as prose — the residual case, and the reason
-      // the resolver below is what actually refuses: a recognised ref that names no
-      // DIRECTABLE run errors rather than retargeting. Only queried when the first
-      // token is ref-shaped, so an ordinary /direct costs nothing.
-      // History is read only when it can CHANGE the answer: to tell a real ref from
-      // prose, or when nothing in the Map is directable (after a restart, the paused
-      // run the inbox exists for lives only in the DB). An ordinary `/direct <text>`
-      // with a run live — the common form — reads none of it. The previous comment
-      // claimed this while the fetch ran unconditionally, so the guard bought
-      // nothing and every /direct paid a 500-row query first.
       const anyLiveDirectable = scoped.some((r) => DIRECTABLE.has(String(r.status || '')));
       const history = (suffix || !anyLiveDirectable)
         ? await actions.history({ limit: DIRECT_REF_HISTORY })
         : [];
       const known = suffix ? [...actions.listRuns(), ...history] : [];
-      // A paused run that has LEFT the in-memory Map — any server restart — is
-      // still directable: postDirection resolves it from the DB and resume replays
-      // the inbox, which is why the HTTP route accepts it. Widening recognition
-      // alone (last round) only changed the error text; the run has to be in the
-      // TARGET set too, or chat still refuses what the route files. Same status
-      // filter, so a finished row stays refused.
       const scope = projectOf(chatKey);
       const inScope = (r) => !scope || lastPathSegment(r.projectDir) === scope
         || (r.projectNames || []).includes(scope);
@@ -547,43 +414,15 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         || String(x.pipelineId || '').endsWith(suffix));
       const t = resolveTarget(hasRef ? args[0] : '', runs, [], { wantLive: true, targetable: DIRECTABLE, noun: 'running or paused' });
       if (t.error) return t.error;
-      // parseCommand drops @mentions ANYWHERE in the text, so `@bot /direct …`
-      // dispatches here — but anchoring the slice on `/direct` at position 0 left
-      // the mention AND the command literal inside the direction, and that string
-      // is what renderDirectionsBlock puts in the next agent's prompt. Addressing
-      // the bot by name is the normal form in a group channel, which is exactly
-      // where /direct is used. Strip leading mentions first.
-      // Strip mentions that come BEFORE the command ("@bot /direct …", the normal
-      // group-channel addressing form parseCommand already tolerates), and
-      // nothing after it. A mention following the command cannot be told apart
-      // from the direction's own subject, and deleting that is the worse error:
-      // "/direct @alice should sign off on slide 3" must not reach the agent as
-      // "should sign off on slide 3". A leading bot handle left in the text is
-      // noise; a deleted subject changes what the direction says.
       const raw = String(msg.text || '')
         .replace(LEADING_MENTIONS_RE, '')
         .replace(/^\/direct(?:@\S+)?\s*/i, '');
-      // The consumed ref is not always the first token of `raw`: parseCommand
-      // strips mentions ANYWHERE, so `/direct @bot *a1b2c3d4 …` makes `*a1b2c3d4`
-      // args[0] while `raw` still opens with `@bot`. Step over any mentions to
-      // reach the ref and delete only the ref — putting them back with `$1`,
-      // because a mention after the command may be the direction's subject and
-      // deleting that is the worse error.
       const text = (hasRef ? raw.replace(LEADING_REF_RE, '$1') : raw).trim();
       if (!text) return reply('Usage: `/direct [*ref] <what to change>`', 'warning');
-      // appendDirection silently slices at DIRECTION_MAX_CHARS, and the HTTP twin
-      // 400s rather than let that happen quietly. Without this, chat confirmed a
-      // pasted over-long direction as "recorded" while the agent got a sentence cut
-      // off mid-word — the exact divergence DIRECTIONS_CLOSED was extracted to end.
       if (text.length > DIRECTION_MAX_CHARS) {
         return reply(`That direction is ${text.length} characters; the limit is ${DIRECTION_MAX_CHARS}. `
           + 'Shorten it. A truncated direction reaches the agent cut off mid-sentence.', 'warning');
       }
-      // postDirection throws RUN_FINISHED when the run settles between resolving it
-      // and posting — reachable simply by timing, since /direct targets live AND
-      // paused runs — and the actions wrapper throws on a run that has left the Map.
-      // Uncaught, both reached the router's generic wrapper as "Command failed: …",
-      // while the `!rec` path below already answers this shape of problem properly.
       let rec;
       try {
         rec = await actions.direct(t.run.runId, text, platform);
@@ -596,10 +435,6 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         }
         throw err;
       }
-      // No record = the row could not be resolved (a run launched but not yet
-      // seen a `state` event still carries its UUID, not its pipeline id). The
-      // HTTP twin 404s on the same null; reporting success here would tell the
-      // user a direction was filed that no step will ever read.
       if (!rec) {
         return reply(`Could not file that direction for \`${runRef(t.run.runId)}\`; the run is not addressable yet. Try again in a moment.`, 'warning');
       }
@@ -621,11 +456,6 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
     },
   };
 
-  // G18: the commands that steer a live run (/direct, and the answers that decide what it does next) are
-  // refused in a group chat unless the sender is named in allowedUserIds, or the channel opts in
-  // (directInGroups: anyone): being a member of an allowed group is not enough. A chat the worker did not
-  // mark as 1:1 (meta.isGroup !== false) counts as a group. The one rule for all of them, checked in handleIncoming
-  // before the command is accepted (a refused one is never acknowledged).
   const GROUP_GUARDED = new Set(['direct', 'answer', 'approve', 'retry', 'abort', 'cancel']);
   function groupRefusal({ msg, plugin, channelConfig, guard }, command) {
     if (msg?.meta?.isGroup === false || guard?.isListedSender(msg?.userId) || channelConfig?.directInGroups === 'anyone') return null;
@@ -652,13 +482,9 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
       payload = { decision: verb === 'approve' ? 'continue' : 'another' };
       what = payload.decision === 'continue' ? 'approved; continuing' : 'sent back for another cycle';
     } else if (pq.kind === 'recovery') {
-      // /abort and /cancel are the give-up choice; what it does (pause or abort) is
-      // the row's option (failure-policy.mjs) — the option id is the wire decision.
       payload = { decision: givingUp ? giveUpOption(pq.recovery?.options).id : 'retry' };
       what = payload.decision === 'retry' ? 'retrying' : payload.decision === 'abort' ? 'aborting the run' : 'pausing the run';
     } else if (pq.kind === 'workflow') {
-      // An Auto proposal (orchestrator _autoAsk): the web card's own payloads —
-      // sanitizeProposalAnswer fills name/nodes from the proposal on accept.
       if (verb === 'retry') {
         return reply(`To change the proposed workflow, say what to change: \`/answer ${ref} <what to change>\`.`, 'warning');
       }
@@ -672,41 +498,23 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
   }
 
   return {
-    /**
-     * @param {{plugin:string, channelId:string, platform:string,
-     *          channelConfig:object, msg:{chatId:string,userId:string,text:string,meta?:object},
-     *          onAccepted?: () => void}} ev
-     * onAccepted: called once the command is accepted (allowed chat, allowed sender, known command, the G18 group rule),
-     * right before it runs.
-     * @returns {Promise<object|null>} NormalizedMessage reply or null (ignore)
-     */
     async handleIncoming({ plugin, channelId, platform, channelConfig, msg, onAccepted = null }) {
       const guard = createAllowlistGuard(parseIdList(channelConfig?.allowedChatIds), {
         debug: (m) => logger('info', m),
       }, parseIdList(channelConfig?.allowedUserIds));
       const parsed = parseCommand(msg.text);
       if (!guard.isAllowed({ platform, chatId: msg.chatId })) {
-        // Chatter in a watched group is never a refusal; a command is — tell the
-        // observer (Settings shows it) and maybe the chat (refuse()).
         return parsed ? refuse({ plugin, channelId, platform, channelConfig, msg }, parsed.command) : null;
       }
-      // An allowed chat that names its senders (allowedUserIds): anyone else in it is
-      // ignored without a reply. The refusal hint names the CHAT to add, which is
-      // already there, and a reply would tell a stranger the bot listens.
       if (!guard.isSenderAllowed({ platform, chatId: msg.chatId, userId: msg.userId })) return null;
-      if (!parsed) return null; // non-commands are never interpreted
+      if (!parsed) return null;
       const handler = Object.hasOwn(handlers, parsed.command) ? handlers[parsed.command] : null;
       const chatKey = `${platform}:${msg.chatId}`;
       if (!handler) return reply(`Unknown command \`/${parsed.command}\`; \`/help\` lists commands.`, 'warning');
-      // Who sent it, as attribution TEXT ("ada via Slack"): the platform's display name or
-      // user id, never a sign-in identity. Actions that change a run record it.
       const meta = msg.meta && typeof msg.meta === 'object' ? msg.meta : {};
       const actor = chatActor({ platform, userName: meta.username || meta.name || meta.userName || null, userId: msg.userId });
-      // G18 is part of who may send this command: refused here, before the command counts as accepted.
       const inGroup = GROUP_GUARDED.has(parsed.command) ? groupRefusal({ msg, plugin, channelConfig, guard }, parsed.command) : null;
       if (inGroup) return inGroup;
-      // Accepted: the caller may acknowledge the message now (freeform chat reactions). A throwing observer never
-      // stops the command.
       if (typeof onAccepted === 'function') {
         try { onAccepted(); } catch (err) { logger('error', `chat onAccepted observer failed: ${err?.message || err}`); }
       }

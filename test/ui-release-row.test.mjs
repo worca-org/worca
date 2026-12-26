@@ -1,4 +1,3 @@
-// test/ui-release-row.test.mjs — Shaper s4: the release row ("+ Add a release" → "Release v1.12.0 · draft after merge · Edit").
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

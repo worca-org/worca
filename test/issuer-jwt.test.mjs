@@ -1,6 +1,3 @@
-// test/issuer-jwt.test.mjs
-// createIssuerVerifier (W1): ES256 tokens from a configured issuer, checked against its JWKS with
-// the instance host as audience. Mirrors test/cf-access.test.mjs for the Access verifier.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';

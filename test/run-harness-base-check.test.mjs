@@ -1,6 +1,3 @@
-// Base conflicts (#620, D9): the harness checks a finished run's kept branch against its fetched base AFTER
-// teardown (so the record survives the final _persist), records `branch.resolves` for a Resolve-in-a-pipeline
-// run, does the same for a run stopped while paused, and skips a workspace scan. Mock runs, real git.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -35,7 +32,6 @@ after(() => {
 const engine = ENGINES[0];
 const okVerifier = async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' });
 const okProducer = async () => ({ status: 'ok', issues: [], summary: '' });
-/** feat and origin/dev both edit f.txt. */
 function conflictWorld() {
   const w = makeWorld(join(scratch, 'worlds'));
   commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'f.txt', 'upstream\n');

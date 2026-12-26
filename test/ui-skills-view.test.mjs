@@ -1,7 +1,3 @@
-// test/ui-skills-view.test.mjs — Connectors (skills registry spec §6.1–§6.3): the page title "Connectors", the
-// Sets · Servers · Skills segments and #connectors/skills, the Skills catalog (source and origin, badges, In sets,
-// actions per source, the empty state, the read-only SKILL.md drawer), its actions, the set detail's Skills section
-// and Add skill; plus the booted app's deep link.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,7 +9,6 @@ import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { stylePart } from './helpers/style-part.mjs';
 import { UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
@@ -21,7 +16,6 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
 const click = (el) => el.dispatchEvent(new doc.defaultView.Event('click', { bubbles: true }));
 const change = (el) => el.dispatchEvent(new doc.defaultView.Event('change', { bubbles: true }));
-/** A row's ⋯ (Remove and Delete live there): open it, then pick the item by its label. */
 const pickMore = (scope, label) => {
   click(scope.querySelector('.cx-more'));
   const item = [...doc.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === label);
@@ -175,7 +169,6 @@ test('the Skills catalog: source and origin, badges, the counts line, In sets li
   await c2.show('skills');
   assert.equal(empty.querySelector('.mk-empty .mk-empty-title').textContent, 'No skills yet');
   assert.ok(empty.querySelector('.mk-empty [data-act="import-skill"]'));
-  // A newer or damaged library.json reads as empty (P1): the view says why no imported skill is listed.
   for (const [library, text] of [
     [{ newer: false, damaged: true }, 'The skill library file skills/library.json is damaged (fix it or remove it): imported skills are not listed'],
     [{ newer: true, damaged: false }, 'The skill library needs a newer Worca: imported skills are not listed']]) {
@@ -234,8 +227,6 @@ test('the counts line: files only when known, singular and plural', () => {
 test('the sk- CSS is layout on theme tokens: no left-edge accent line, no literal colour (light and dark both hold)', () => {
   const { text: block } = stylePart('skills/connector-skills.css');
   assert.match(block, /\.sk-tree-row,\.sk-delta\{/);
-  // A preview row with several flags wraps instead of squeezing its path to nothing, and long file and skill lists scroll
-  // inside the dialog, so Import, Back, Cancel and Add stay near (real Chrome: 258 files put them 11 000 px down).
   assert.match(block, /\.sk-tree-row,\.sk-delta\{[^}]*flex-wrap:wrap/);
   assert.match(block, /\.sk-tree\{[^}]*max-height:[^;]+;overflow:auto/);
   assert.match(block, /\.sk-pick\{[^}]*max-height:[^;]+;overflow:auto/);
@@ -243,7 +234,6 @@ test('the sk- CSS is layout on theme tokens: no left-edge accent line, no litera
   assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
 });
 
-// ── the booted app ───────────────────────────────────────────────────────────
 const html = readIndexHtml();
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 class WSStub { constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; } send() {} close() {}
@@ -281,7 +271,6 @@ test('the booted app: Settings has no Sets tab, and #connectors/skills lands on 
   assert.equal(window.location.hash, '#connectors/skills');
 });
 
-// ── Task 3: the Import modal in the booted app ───────────────────────────────
 test('the booted app: a preview that lands after the modal\'s own Close opens nothing and drops its stage; a preview on screen is dropped by it too', async () => {
   const dom = trackDom(new JSDOM(html, { url: 'http://localhost:4319/' }));
   const { window } = dom;
@@ -328,7 +317,6 @@ test('the booted app: a preview that lands after the modal\'s own Close opens no
   await settle();
   assert.equal(shown(), false, 'the late answer reopens nothing');
   assert.ok(calls.includes('DELETE /api/skills/import/0123456789abcdef'), 'and its stage is dropped');
-  // A preview on screen: the dialog's own Close is its Cancel (app.js `afterClose`), so the staged copy goes at once.
   const drops = () => calls.filter((c) => c === 'DELETE /api/skills/import/0123456789abcdef').length;
   const dropped = drops();
   d.querySelector('.view[data-view="connectors"] [data-act="import-skill"]').click();
@@ -347,7 +335,6 @@ test('the booted app: a preview that lands after the modal\'s own Close opens no
   assert.equal(drops(), dropped + 1, 'the Close of a preview on screen discards its stage');
 });
 
-// ── Task 4: the Skills view's actions ────────────────────────────────────────
 test('Skills view › Add to set: General and user sets, never a Team set; a set it is in is disabled; a refusal shows in the modal', async () => {
   const id = 'skill:library:db-migrations';
   const m = mount({ over: { [`PUT /api/sets/shop/skills/${encodeURIComponent(id)}`]: { ok: false, status: 409, data: { error: 'a skill named db-migrations is already in this set' } } } });
@@ -407,7 +394,6 @@ test('Check for updates → what changed → Update applies the stage; nothing n
   await action(cancel.modal, 'Cancel')();
   assert.deepEqual(cancel.writes().at(-1), ['DELETE', '/api/skills/import/abcdefabcdefabcd', undefined]);
   assert.equal(cancel.calls.filter(([meth, p]) => meth === 'GET' && p === '/api/skills').length, 2, 'the check set the badge: the catalog is read again');
-  // The dialog's own Close (app.js's `afterClose`) is Cancel: the stage goes and the catalog is read again.
   const shut = mount({ over: { [`POST ${P}/preview`]: { ok: true, status: 200, data: diff } } });
   let afterClose = null;
   shut.modal.afterClose = (fn) => { afterClose = fn; };
@@ -418,7 +404,6 @@ test('Check for updates → what changed → Update applies the stage; nothing n
   await afterClose();
   assert.deepEqual(shut.writes().at(-1), ['DELETE', '/api/skills/import/abcdefabcdefabcd', undefined]);
   assert.equal(shut.calls.filter(([meth, p]) => meth === 'GET' && p === '/api/skills').length, 2, 'the row\'s badge is read again');
-  // Closed while the Update is out: the stage is being moved, so it is not discarded, unless the Update is refused.
   for (const { name, answer, ended } of [
     { name: 'applied', answer: { ok: true, status: 200, data: { ok: true } }, ended: ['POST', P, { stage: 'abcdefabcdefabcd' }] },
     { name: 'refused', answer: { ok: false, status: 500, data: { error: 'the disk is full' } }, ended: ['DELETE', '/api/skills/import/abcdefabcdefabcd', undefined] },
@@ -520,7 +505,6 @@ test('Check for updates: one check per skill at a time, said on the page; leavin
   assert.deepEqual(left.writes().at(-1), ['DELETE', '/api/skills/import/abcdefabcdefabcd', undefined]);
 });
 
-// ── Task 5: the set detail's Skills section ─────────────────────────────────
 const SM = (o) => ({ source: 'library', sourceLabel: 'Imported', description: '', enabled: true, valid: true, problems: [], scripts: [],
   shellBlocks: 0, pluginRootRefs: false, reason: null, problem: null, ...o });
 const SET_VIEWS = {
@@ -536,7 +520,6 @@ const SET_VIEWS = {
       problems: ['SKILL.md has no frontmatter'], reason: 'invalid-skill', problem: 'invalid' }),
     SM({ skillId: 'skill:plugin:office/pdf-tools', name: 'pdf-tools', qualifiedName: 'billing:pdf-tools', source: 'plugin', sourceLabel: 'office',
       pluginRootRefs: true, hooks: true }),
-    // As views.mjs sends a member whose skill left the catalog: valid false, no problems, nothing counted.
     SM({ skillId: 'skill:library:gone', name: 'gone', qualifiedName: 'billing:gone', valid: false, files: 0, reason: 'missing-skill',
       problem: 'the skill is no longer installed' }),
   ] },
@@ -661,7 +644,6 @@ test('a skill switch keeps its focus through its repaint; View SKILL.md opens th
   assert.equal(doc.activeElement, md, 'the page keeps its focus: the sheet gives it back on close');
 });
 
-// ── Task 6: + Add skill ──────────────────────────────────────────────────────
 const CATALOG = [...SKILLS.slice(0, 5), skill({ id: 'skill:plugin:acme/release-notes', source: 'plugin', plugin: 'acme', name: 'release-notes',
   code: '3f9a1c2' }), SKILLS[5]];
 const pickRows = (modal) => [...modal.opened.body.querySelectorAll('.sk-pick-row')].map((r) => [r.querySelector('.mono').textContent,

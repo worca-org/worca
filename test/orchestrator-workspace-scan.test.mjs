@@ -1,11 +1,3 @@
-// test/orchestrator-workspace-scan.test.mjs
-// A wf_workspace_scan run is READ-ONLY (nothing committed, every member's run branch
-// deleted at teardown) and, on done, saves the render stage's description as the workspace.
-// The scan is the hybrid map pipeline (wsmap P2): in mock mode the four scripts run FOR REAL
-// and the three agents write their mock JSON, so extract -> survey -> catalog -> usage -> join
-// -> synth -> render -> finalize runs end to end, in both run-root modes.
-// Sandboxed like orchestrator-workspace.test.mjs: throwaway repos, temp WORCA_HOME,
-// a product-repo leak guard.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile } from 'node:fs/promises';
@@ -39,7 +31,6 @@ after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true 
 const git = recordGit();
 after(() => assert.deepEqual(git.ranIn(process.cwd()), [], 'no git command runs in the product repo, so no branch leaks into it'));
 
-/** A throwaway committed repo; `files` are top-level names -> contents. */
 async function freshRepo(label = 'm', files = { 'seed.txt': 'seed\n' }) {
   const dir = templateRepo(`wsscan-${label}`, { branch: 'main', user: true, files });
   created.push(dir);
@@ -49,7 +40,6 @@ const branches = (dir) => spawnSync('git', ['-C', dir, 'branch', '--format=%(ref
   .stdout.toString().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
 const head = (dir) => spawnSync('git', ['-C', dir, 'rev-parse', 'main']).stdout.toString().trim();
 
-/** The opts the server builds for a scan (D3): the synthetic target keyed by workspaceKey. */
 function scanOpts(dirs, name = 'Scan WS', workflowId = WORKSPACE_SCAN_WORKFLOW_ID) {
   const id = workspaceKey({ name, projectPaths: dirs });
   const projects = dirs
@@ -91,8 +81,6 @@ test('finalize conflict: a name taken meanwhile leaves the run done with a warni
   assert.ok(existsSync(join(orch.getState().pipelineDir, WORKSPACE_SCAN_OUTPUT_FILE)), 'description kept in the run');
 });
 
-// The FIRST `exec` event is the preflight bookend (no checkout, no branch yet) — a stop hooked
-// there proves nothing. Hook the scanner node's own start: every member run branch exists then.
 const onScanStart = (orch, fn) => {
   const onExec = (p) => {
     if (p.nodeId !== 'n_scan' || p.status !== 'start') return;
@@ -131,8 +119,6 @@ test('a paused scan keeps its branches; resume() ends done, saves the workspace,
   assert.equal((await orch.run()).status, 'paused');
   assert.equal(branches(a).length, 2, 'paused: the run branch is kept (it resumes into it)');
   assert.equal(await readWorkspace(opts.workspace.id), null, 'paused: nothing saved');
-  // Rebuild the target exactly like the server's resumeRun does: from workspace_meta, never from
-  // the workspaces table (the workspace does not exist yet).
   const saved = readPipelineForResume(orch.state.id);
   const meta = JSON.parse(saved.row.workspace_meta);
   const orch2 = await createOrchestratorFor({
@@ -171,9 +157,6 @@ const scanNode = (orch) => orch.state.stepper.graph.nodes.find((n) => n.id === '
 
 const manifestNode = (orch, id) => orch.state.stepper.graph.nodes.find((n) => n.id === id);
 
-/** orch.run() that a node:test timeout stops: the scan's cards are children with 30-minute timeouts,
- *  and without a stop a hung one keeps the file alive long past the test. node:test also aborts
- *  `t.signal` after a NORMAL end, so the listener lives only while the run is pending. */
 async function runUntilAbort(t, orch) {
   const stop = () => orch.stop();
   t.signal.addEventListener('abort', stop, { once: true });
@@ -219,14 +202,10 @@ test('a first scan captures the explicit scanModels pick on the created workspac
 test('a settings- or default-resolved snapshot is never baked into an existing pick-less workspace (v57-era workspaces stay pick-less; outcome updated)', async (t) => {
   const a = await freshRepo();
   const b = await freshRepo();
-  // Pre-fix workspace: created WITHOUT a pick → scan_models_json NULL.
   const ws = await createWorkspace({ name: 'Legacy Pick WS', projectPaths: [a, b] });
   assert.equal(ws.scanModels, null, 'legacy shape: no stored pick');
   const opts = scanOpts([a, b], 'Legacy Pick WS');
   assert.equal(opts.workspace.id, ws.id);
-  // A scan that fell through to Settings/sthe default must NOT lock that snapshot in: only a
-  // deliberately chosen model (source 'explicit') persists, and the server now answers
-  // SCAN_MODEL_REQUIRED instead of falling through for a pick-less workspace anyway.
   const orch = createOrchestrator({
     ...opts,
     scanModels: { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium', source: 'default', warning: null },
@@ -260,7 +239,6 @@ test('a stale stored pick runs on the defaults and says so in the run log (Revie
   const warning = 'Workspace scan models (Settings › Runs › Workspaces) no longer fit: unknown model "gone-model"';
   const orch = createOrchestrator({
     ...scanOpts([a, b], 'Stale Pick WS'),
-    // What resolveScanModels hands back for a stored pick that left the catalog.
     scanModels: { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium', source: 'default', warning },
   });
   const logs = [];
@@ -269,11 +247,6 @@ test('a stale stored pick runs on the defaults and says so in the run log (Revie
   assert.ok(logs.some((e) => e.level === 'warn' && e.text === warning), 'the warning is in the run log');
   assert.ok(logs.some((e) => e.text === 'Workspace scan models: scan agent claude-sonnet-5 · medium, project agents Sonnet (everyday tasks) · medium (default)'));
 });
-
-// ── the hybrid map, end to end (wsmap P2) ────────────────────────────────────
-// Two members with a real npm dependency: static extraction finds it (pkg-npm), the catalog lists
-// lib's package, the mock usage confirms the candidate, the join makes it an exact edge and the
-// render lists it under ## Interconnections — then the finalize saves exactly that description.
 
 const LIB_PKG = `${JSON.stringify({ name: '@wsmap/lib', version: '1.0.0' }, null, 2)}\n`;
 const APP_PKG = `${JSON.stringify({ name: '@wsmap/app', version: '1.0.0', dependencies: { '@wsmap/lib': '^1.0.0' } }, null, 2)}\n`;
@@ -287,8 +260,6 @@ async function npmPair() {
   return { lib, app };
 }
 
-/** Every stage's file is in the run folder, every agent document passes P1's checker, the npm
- *  dependency is an exact app -> lib edge and a line under ## Interconnections. */
 async function assertMapped(orch, { lib, app }) {
   const dir = orch.getState().pipelineDir;
   for (const f of V3_FILES) assert.ok(existsSync(join(dir, f)), `${f} written`);
@@ -308,18 +279,15 @@ async function assertMapped(orch, { lib, app }) {
   assert.equal(edge.confidence, 'exact');
   const md = await readFile(join(dir, WORKSPACE_SCAN_OUTPUT_FILE), 'utf8');
   const inter = md.split('\n## Interconnections\n')[1]?.split('\n## ')[0] ?? '';
-  // Case-insensitive: a projectKey lower-cases the dir name the member's display name keeps.
   assert.match(inter, new RegExp(`^- .*${esc(basename(app))}.* -> .*${esc(basename(lib))}`, 'mi'), md);
   return { dir, keys, md };
 }
 
-/** The extract card's audit envelope (script-runner.mjs envelopeAuditPath) — what the program saw. */
 async function extractEnvelope(dir) {
   return JSON.parse(await readFile(join(dir, 'scripts', 'n_extract-c1.envelope.json'), 'utf8'));
 }
 
 test('v3 end to end (detached): read-only scan maps the npm dependency, saves the workspace (outcome created) on template-default models', async (t) => {
-  // One detached default-opts scan serves four former tests (one row each).
   const pair = await npmPair();
   const before = { [pair.app]: head(pair.app), [pair.lib]: head(pair.lib) };
   const opts = scanOpts([pair.app, pair.lib], 'Map WS');
@@ -362,7 +330,6 @@ test('v3 end to end (detached): read-only scan maps the npm dependency, saves th
       assert.equal(env.ctx.workspace.id, opts.workspace.id);
       assert.equal(env.ctx.workspace.name, 'Map WS');
       for (const m of env.ctx.workspace.members) {
-        // endsWith, not equal: on macOS the checkout is realpath'd (/private/var/…) while runRoot is not.
         assert.ok(m.dir.endsWith(join('.worca-cc', 'runs', basename(env.ctx.runRoot), 'repos', m.key)), `detached: the run-root checkout, got ${m.dir}`);
         assert.equal(m.projectDir, resolve(m.key === projectKey(pair.app) ? pair.app : pair.lib), 'the live project');
       }
@@ -400,10 +367,6 @@ test('v3 end to end (legacy run-root): branches deleted, scripts see every membe
   ]);
 });
 
-// The P1 ↔ P2 mock seam: the npm pair above yields NO candidate (P1 never searches a member for an
-// entry it already consumes statically), so its usage.json is always empty. Here `tool` uses lib in
-// code with no manifest dependency: the candidate scan finds the literal, the usage mock confirms it,
-// and the join verifies the cited line into a `verified` edge.
 test('v3 end to end: a literal use the candidate scan finds is confirmed by the usage mock and joined as a verified edge', async (t) => {
   const lib = await freshRepo('lib', { 'package.json': LIB_PKG, 'README.md': '# lib\n\nShared helpers for the app.\n' });
   const tool = await freshRepo('tool', { 'run.js': "const lib = require('@wsmap/lib');\nmodule.exports = lib;\n" });
@@ -426,13 +389,10 @@ test('v3 end to end: a literal use the candidate scan finds is confirmed by the 
   assert.deepEqual(edge.sources, ['candidate', 'usage']);
 });
 
-// Review Focus 1 through the engine: an agent node that "finishes" without its file still publishes
-// its output token, and every awaitAll card downstream runs on the missing input.
 test('v3 end to end: survey, usage and synthesis files that never appear still end the scan done with a description', async (t) => {
   const pair = await npmPair();
   const opts = scanOpts([pair.app, pair.lib], 'Missing Files WS');
   const orch = createOrchestrator(opts);
-  // The agents "finish" but their files are gone by the time the next card reads them.
   const drop = { n_catalog: 'survey.json', n_join: 'usage.json', n_render: 'synthesis.json' };
   const orig = orch._execCtx.bind(orch);
   orch._execCtx = (node, nc, args) => {
@@ -459,12 +419,10 @@ test('a codex scan pins the scan model and no Claude sub-agent alias; an engine-
   const pick = { engine: 'codex', scanModel: 'gpt-5.5', scanEffort: 'high', agentModel: null, agentEffort: null, source: 'explicit', warning: null };
   const mk = (name, scanModels, engine = 'codex') => createOrchestrator({ ...scanOpts([a, b], name), claude: { engine, mock: true }, scanModels });
   assert.deepEqual(mk('Codex Pinned WS', pick)._scanModelPins(), { agentPair: { model: 'gpt-5.5', effort: 'high' }, subagentPin: null });
-  // a legacy (engine-less) pick belongs to Claude: codex ignores it and the job resolver answers (slot, role, Worca's default)
   const legacy = { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'fable', agentEffort: 'max', source: 'explicit', warning: null };
   const ignored = mk('Codex Legacy WS', legacy)._scanModelPins();
   assert.equal(ignored.subagentPin, null);
   assert.notEqual(ignored.agentPair?.model, 'claude-opus-5-5');
-  // a codex pick on a Claude run is skipped the same way
   assert.equal(mk('Claude Codex-Pick WS', pick, 'claude')._scanModelPins(), null);
 });
 

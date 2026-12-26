@@ -1,7 +1,3 @@
-// ui/public/requirements-model.mjs — the "Who interviews" pieces of the Requirements page (9c boards 1, 2, 7, 8), pure DOM:
-// the three selects, the recommendation note, the "Your default" line and the grey fallback line. Shared by the New feature form
-// (and, in Task 12, the feature page). Every function takes the document, so jsdom tests drive them directly. Classes only:
-// colours and spacing live in requirements.css.
 import { effortsOn, runsOn } from '../../src/shared/connections.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
 import { fmtUsd } from '../../src/shared/format.mjs';
@@ -11,7 +7,6 @@ import { lockEngineOptions } from './engine-locks.mjs';
 import { button, h as node, svg } from './dom.mjs';
 import { strokeSvg } from './icons.mjs';
 
-/** The info icon the page's notes lead with (the same drawing as ICONS.info of requirements/parts.mjs). */
 export function infoIcon(doc, size = 14) {
   const s = strokeSvg(doc, [], { size });
   s.append(svg(doc, 'circle', { cx: 12, cy: 12, r: 9 }), svg(doc, 'path', { d: 'M12 8h.01M11 12h1v5h1' }));
@@ -20,12 +15,10 @@ export function infoIcon(doc, size = 14) {
 
 const usd = (n) => fmtUsd(n, { empty: '$0.00', round: 'fixed' });
 
-/** One estimate as a price: "$0.16", "no estimate yet" or "cost unknown" (a model without a price; never $0.00). */
 export function priceWords(est) {
   if (est && typeof est.usd === 'number') return usd(est.usd);
   return est && est.reason === 'no-price' ? 'cost unknown' : 'no estimate yet';
 }
-/** One part of a note: "about $X for a code look" when known, else "no estimate yet for ..." / "cost unknown for ...". */
 const part = (est, what, noun) => (est && typeof est.usd === 'number' ? { ok: true, text: `about ${usd(est.usd)} ${what}` }
   : { ok: false, words: priceWords(est), text: `${priceWords(est)} for ${noun}` });
 const costs = (est, repo) => {
@@ -34,14 +27,12 @@ const costs = (est, repo) => {
   return parts.map((p) => p.text).join(', ');
 };
 
-/** The line under the harness choice (board 2): what the harness can and can't do. */
 export function harnessLine(engine, harness) {
   if (!engine || engine === 'claude') return null;
   const name = engineLabel(engine);
   return harness && harness.repo === false ? `${name} can't read the repo. Files go to it as text.` : `${name} reads the repo read-only. Files go to it as text.`;
 }
 
-/** Option text of one harness (gap 4): the choice label, then what it can't do or why it is greyed. */
 function harnessOption(doc, h) {
   const o = node(doc, 'option');
   o.value = h.engine;
@@ -50,10 +41,6 @@ function harnessOption(doc, h) {
   return o;
 }
 
-/**
- * The Who interviews group (board 1): a fieldset with Harness, Model and Effort. `models` is the catalog, `harnesses` the offered
- * list (Cursor never in it), `defaults` each harness's { model, effort }. Returns { el, value(), set(choice) }.
- */
 export function whoInterviews(doc, { models = [], harnesses = [], choice, defaults = {}, onChange = () => {}, legend = 'Who interviews', repoOnly = false } = {}) {
   const fs = node(doc, 'fieldset', 'req-who');
   fs.append(node(doc, 'legend', null, legend));
@@ -75,11 +62,10 @@ export function whoInterviews(doc, { models = [], harnesses = [], choice, defaul
 
   for (const hn of harnesses) {
     const o = harnessOption(doc, hn);
-    if (repoOnly && hn.repo === false) o.disabled = true;   // a brief reads the code (D18): greyed, the option text says why
+    if (repoOnly && hn.repo === false) o.disabled = true;
     harness.append(o);
   }
   lockEngineOptions(harness);
-  // A broker-greyed engine the lock list does not know of still says why (the lock adds its own suffix when it knows).
   for (const o of harness.options) {
     const hn = of(o.value);
     if (hn && hn.broker && !o.textContent.includes('credential broker')) o.textContent += ` · ${hn.short || 'Off while the credential broker is on'}`;
@@ -87,9 +73,6 @@ export function whoInterviews(doc, { models = [], harnesses = [], choice, defaul
   const entryOf = (id) => models.find((m) => m && m.id === id);
   function fillModel(engine, pick) {
     model.replaceChildren();
-    // B4: a harness that runs only some models (Claude not signed in, models with their own sign-in) offers only those.
-    // A hidden row (a hidden built-in, one Codex's models_cache.json hides) is offered only when it is the pick, as in
-    // every other model picker.
     const only = of(engine) && Array.isArray(of(engine).onlyModels) ? of(engine).onlyModels : null;
     appendModelGroups(model, models.filter((m) => runsOn(m, engine) && (!only || only.includes(m.id)) && (!m.hidden || m.id === pick)), { engine });
     const ids = [...model.options].map((o) => o.value);
@@ -127,7 +110,6 @@ export function whoInterviews(doc, { models = [], harnesses = [], choice, defaul
   return {
     el: fs,
     value,
-    /** Move the three selects to `c` (Use <model>, Use the default); does not call onChange. */
     set(c) {
       if (pickable(c.engine) && of(c.engine).ready !== false) harness.value = c.engine;
       fillModel(harness.value, c.model);
@@ -136,12 +118,7 @@ export function whoInterviews(doc, { models = [], harnesses = [], choice, defaul
   };
 }
 
-/**
- * The recommendation note (board 1, D8). `estimates` is GET /estimates ({ look, round, recommended: { model, look, round } | null });
- * `labels` { harness, picked, recommended } are display names; `repo` false leaves the code look out; `onUse` runs from Use <rec>.
- */
 export function recommendationNote(doc, { picked, recommended, estimates, labels = {}, repo = true, kind = 'step', onUse = () => {} } = {}) {
-  // The note sits in a slot that is the live region (each page keeps one), so the note itself has none.
   const p = node(doc, 'p', 'hint req-new-note');
   p.append(infoIcon(doc));
   const body = node(doc, 'span');
@@ -162,9 +139,7 @@ export function recommendationNote(doc, { picked, recommended, estimates, labels
   return p;
 }
 
-/** One price of a brief: "about $0.42", "no estimate yet" or "cost unknown". */
 const briefCost = (est) => (est && typeof est.usd === 'number' ? `about ${usd(est.usd)}` : priceWords(est));
-/** The brief's note (board 9, D18): the estimates are GET /estimates?step=brief ({ brief, recommended: { model, brief } }). */
 function briefNote(doc, p, body, { picked, recommended, estimates, labels, onUse }) {
   const tail = 'Counts toward your limit.';
   if (!recommended) {
@@ -183,8 +158,6 @@ function briefNote(doc, p, body, { picked, recommended, estimates, labels, onUse
   return p;
 }
 
-/** "Your default: <model> on <Harness>. Use the default", only when the choice differs from the default; else null.
- *  `lead` ("Last made with <model> on <Harness>. ") comes first and keeps the line alive when the default is the pick. */
 export function defaultLine(doc, { choice, defaultChoice, labels = {}, lead = '', onUse = () => {} } = {}) {
   const differs = !!choice && !!defaultChoice && !(choice.engine === defaultChoice.engine && choice.model === defaultChoice.model);
   if (!differs) return lead ? node(doc, 'p', 'hint req-new-default', lead.trim()) : null;
@@ -193,30 +166,23 @@ export function defaultLine(doc, { choice, defaultChoice, labels = {}, lead = ''
   return p;
 }
 
-/** The grey line when the Default engine can't run Requirements (D4); the server's own words. */
 export function fallbackLine(doc, reason) {
   if (!reason) return null;
   return node(doc, 'p', 'hint req-new-fallback', reason);
 }
 
-/** The privacy note on a harness other than Claude (D15): who gets the files and what is skipped. */
 export function otherHarnessPrivacy(modelLabel, harnessName) {
   return `Worca sends each file to ${modelLabel} on ${harnessName} to read it. Text is checked for keys and passwords first. ${harnessName} gets files as text: PDFs and images are skipped.`;
 }
 
-// ── 9c boards 3, 4, 9: the feature's model button, its dialog, the switch confirm, the brief's box and Refresh dialog ──
-
-/** The button after the cost button (board 3): a button that names the model and harness and opens the dialog. */
 export function modelButton(doc, f, onOpen = () => {}) {
   const b = button(doc, null, { size: 'sm', cls: 'req-model-btn', data: { ui: 'model-btn' }, onClick: () => onOpen(b) });
   b.setAttribute('aria-haspopup', 'dialog');
-  b.append(node(doc, 'span', 'req-model-btn-label', f.modelLabel),   // its own box, so a long label ends in … on a narrow page
+  b.append(node(doc, 'span', 'req-model-btn-label', f.modelLabel),
     strokeSvg(doc, 'M6 9l6 6 6-6', { size: 12 }));
   return b;
 }
 
-/** Who gets the text (D11, gap 7): the harness's named company, or "the provider of <model>" for a harness without one
- *  (Goose, OpenCode) and for a model with its own endpoint (the same rule as the server's companyOf). */
 export function sentTo(harness, entry, label) {
   // Why: Keep in step with the server's companyOf, or the page names the wrong company for the text.
   const own = !!entry && (((entry.custom === 'global' || entry.custom === 'plugin') && entry.hasEnv === true)
@@ -226,13 +192,8 @@ export function sentTo(harness, entry, label) {
 }
 
 // Why: Same limit as the server's inline reads, or the confirm misses a file that gets skipped.
-const TEXT_INLINE_BYTES = 24 * 1024;   // a harness other than Claude gets a text file of at most 24 KB (gap 8)
+const TEXT_INLINE_BYTES = 24 * 1024;
 
-/**
- * The switch confirm (board 4, D11, D17) in engineSwitchConfirm's format: { title, message, confirmLabel } for confirmModal, or null
- * when the new pick loses nothing and sends the text to the same company. `from` / `to` are { engine, model }; `models` is the
- * catalog, `harnesses` the GET /models list, `files` the feature's files (default: feature.attachments).
- */
 export function switchConfirm({ from, to, harnesses = [], models = [], files, feature } = {}) {
   if (!from || !to) return null;
   const of = (e) => harnesses.find((x) => x.engine === e) || {};
@@ -262,12 +223,6 @@ export function switchConfirm({ from, to, harnesses = [], models = [], files, fe
   };
 }
 
-/**
- * The choice box the feature dialog, the brief box and the Refresh dialog share: Who interviews / Who makes it, the grey fallback
- * line, the harness hint, any `extra` lines, "Your default" and the recommendation note. The note's slot is the page's live region
- * (aria-live), kept across redraws. `fetchEstimate(choice)` answers GET /estimates (kind 'brief': step=brief).
- * Returns { el, value(), set(c) }.
- */
 export function choiceBox(doc, { catalog, choice, defaultChoice = null, fallbackReason = null, lead = '', kind = 'step', legend, repoOnly = false, hint = true,
   extra = [], fetchEstimate = async () => null, onChange = () => {} } = {}) {
   const el = node(doc, 'div', 'req-who-box');
@@ -322,7 +277,6 @@ const dialogCard = (doc, cls, titleText) => {
   return { card, title };
 };
 
-/** The feature's model dialog (board 3): role=dialog "Model for this feature". Returns { card, first, value(), save }. */
 export function modelDialog(doc, { catalog, choice, defaultChoice = null, fetchEstimate, onSave = () => {}, onCancel = () => {} } = {}) {
   const { card, title } = dialogCard(doc, 'req-model-dialog', 'Model for this feature');
   const box = choiceBox(doc, { catalog, choice, defaultChoice, fetchEstimate, legend: 'Model',
@@ -338,7 +292,6 @@ export function modelDialog(doc, { catalog, choice, defaultChoice = null, fetchE
   return { card, first: box.el.querySelector('select'), value: box.value, save };
 }
 
-/** The brief's Refresh dialog (board 9): the three selects start from what made the brief last, the note is the brief's own. */
 export function briefRefreshDialog(doc, { catalog, choice, defaultChoice = null, madeWith = null, branch = null, workspace = false, fetchEstimate,
   onSave = () => {}, onCancel = () => {} } = {}) {
   const { card, title } = dialogCard(doc, 'req-brief-refresh', 'Refresh the brief');
@@ -360,26 +313,17 @@ export function briefRefreshDialog(doc, { catalog, choice, defaultChoice = null,
   return { card, first: box.el.querySelector('select'), value: box.value, go };
 }
 
-// ── 9c boards 5 and 6: what each step ran on, its notices, and the cost list ──
-
-/** A step's cost in Worca's words: "$0.03" billed, "≈$0.04" estimated, "cost unknown" (never $0.00); with nothing booked, "nothing
- *  spent" when `nothing` (an error that ran no call), else null. */
 export function costWord(kind, amount, nothing = false) {
   if (kind === 'unknown') return 'cost unknown';
   if (!(Number(amount) > 0)) return nothing ? 'nothing spent' : null;
   return `${kind === 'estimated' ? '≈' : ''}${usd(amount)}`;
 }
 
-/** The cost of several steps (a feature, its code looks) in the same words: "cost unknown" when no money is booked and some step's
- *  cost is unknown, "≈$0.04" when any part is estimated, else the money ("$0.00" only when nothing was booked at all). Money beside
- *  unknown steps is said as it is, as the page button does. */
 export function totalCostWord(amount, { unknownSteps = 0, anyEstimated = false } = {}) {
   if (!(Number(amount) > 0) && Number(unknownSteps) > 0) return 'cost unknown';
   return `${anyEstimated && Number(amount) > 0 ? '≈' : ''}${usd(amount)}`;
 }
 
-/** "<model label> on <Harness> · <cost>" for a turn or a Feature chat reply ({ engine, model, modelLabel, costUsd, costKind }); a
- *  model with no harness named ran on Claude (a step from before 9c). null when nothing is known. */
 export function stepMeta(item, { error = false } = {}) {
   if (!item) return null;
   const engine = item.engine || (item.model ? 'claude' : null);
@@ -388,7 +332,6 @@ export function stepMeta(item, { error = false } = {}) {
   return [ranOn, costWord(item.costKind, item.costUsd, error)].filter(Boolean).join(' · ') || null;
 }
 
-/** The notices of a step: a grey list under its head (info icon, hint text, never amber). null with none. */
 export function stepNotices(doc, notices) {
   const list = (Array.isArray(notices) ? notices : []).filter((n) => typeof n === 'string' && n);
   if (!list.length) return null;
@@ -403,7 +346,6 @@ export function stepNotices(doc, notices) {
 }
 
 const stepsWord = (n) => `${n} step${n === 1 ? '' : 's'}`;
-/** The sentence under the cost table (board 6): what was billed and estimated, the steps with no cost, and what the budget counts. */
 export function costSentence(data) {
   const billed = Number(data.billedUsd) || 0;
   const estimated = Number(data.estimatedUsd) || 0;
@@ -420,8 +362,6 @@ export function costSentence(data) {
   return `${first ? `${first}. ` : ''}${budget}`;
 }
 
-/** The feature's cost list (board 6): role=dialog "Cost of this feature", the table (Step / Ran on / Cost), "So far" and the sentence.
- *  Returns { card, first }. */
 export function costDialog(doc, { data, onClose = () => {} } = {}) {
   const { card, title } = dialogCard(doc, 'req-cost-dialog', 'Cost of this feature');
   const table = node(doc, 'table', 'req-cost-table');

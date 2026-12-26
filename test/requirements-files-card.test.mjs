@@ -1,5 +1,3 @@
-// The Files card and the Documents card on their own (ui/public/requirements/files-card.mjs), over a stand-in page: what an upload, an
-// edit, a question and a replace send, what a repaint keeps, and what starts afresh for another feature.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';
@@ -17,7 +15,6 @@ const feature = (attachments = [att('a')], over = {}) => ({ seq: 7, id: 'FEAT-7'
 
 const held = () => { let give; const p = new Promise((r) => { give = r; }); return { route: () => p, give }; };
 
-/** The card over a stand-in page that paints it alone (`state.docs`: the brief page's card). */
 function rig(attachments, over = {}) {
   page.body('<main id="host"></main>');
   const host = page.$('#host');
@@ -41,7 +38,6 @@ function rig(attachments, over = {}) {
     addInput: () => host.querySelector('.req-files-head input[type=file]'), rowInput: (id) => host.querySelector(`[data-file="${id}"] input[type=file]`) };
 }
 const file = (name, text = 'x') => new page.window.File([text], name, { type: 'text/plain' });
-/** A stand-in file of `size` bytes that reads as one letter. */
 const big = (name, size) => ({ name, size, type: 'text/plain', arrayBuffer: async () => new Uint8Array([120]).buffer });
 
 test('uploads go in requests of at most 100 MB', () => {
@@ -54,7 +50,7 @@ test('uploads go in requests of at most 100 MB', () => {
 
 test('Add files sends the accepted picks, names the refused ones, and hands the focus back', async () => {
   const { state, draw, ui, pick, addInput, $ } = rig();
-  page.answers[`POST ${FILES}`] = () => { state.focus = null; return {}; };   // a paint meanwhile took it
+  page.answers[`POST ${FILES}`] = () => { state.focus = null; return {}; };
   pick(addInput(), file('notes.md'), big('film.txt', 26 * MB));
   await page.settle();
   assert.deepEqual(page.sent('POST'), [[FILES, { attachments: [{ name: 'notes.md', dataBase64: 'eA==' }] }]]);
@@ -145,7 +141,7 @@ test('Replace sends the new file once, and its dialog cannot be left while it is
   const hold = held();
   page.answers[`POST ${FILES}/a/replace`] = hold.route;
   const go = ui('replace-go');
-  const again = () => go.dispatchEvent(new page.window.Event('click'));   // reaches a disabled button too
+  const again = () => go.dispatchEvent(new page.window.Event('click'));
   page.click(go);
   again();
   await page.settle();

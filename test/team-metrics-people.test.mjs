@@ -1,5 +1,3 @@
-// test/team-metrics-people.test.mjs — one person, one row (src/shared/team-metrics/people.mjs): a laptop run, a shared
-// instance's run and an older record without a key count together in By person, Cost and the Timeline.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { joinPeople, personOf, personLabelOf } from '../src/shared/team-metrics/people.mjs';

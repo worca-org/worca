@@ -1,21 +1,3 @@
-// src/core/notifications.mjs
-// The generic, append-only notification log (schema v31). Today only scope
-// 'schedule' is written — every scheduled-run event (missed, failed, skipped, late,
-// self-paused, completed) lands here — but the table carries a `scope` column so an
-// app-wide centre can reuse it without a second system.
-//
-// Read state is GLOBAL on a local install (one person per machine). On a shared deployment
-// (a real per-person sign-in, identity.mjs#isSharedIdentity) callers pass `reader`, and
-// "Mark read" is per person (notification_reads, v37): a row is read for a person when it
-// was read globally (an info row, or a resolved problem) or they marked it. `info` rows arrive
-// already read: only `problem` rows count towards the unread badge. A problem
-// RESOLVES itself when the user acts on it (Run now, reschedule, resume), so stale
-// alarms never pile up: a resolved row is never unread and never a "problem" in a filter.
-//
-// Sync (node:sqlite) like every other store module. Listeners registered with
-// onNotification() fire in THIS process only; a row written by another process
-// (a `--wait` CLI) is picked up by the server tick through latestNotificationId().
-
 import { getDb } from './db.mjs';
 import { ENDED } from '../shared/run-status.mjs';
 
@@ -24,7 +6,6 @@ export const NOTIFICATION_RETENTION_DAYS = 90;
 
 const listeners = new Set();
 
-/** Subscribe to rows added in this process. Returns a disposer. */
 export function onNotification(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
@@ -50,10 +31,6 @@ function rowToNotification(r) {
   };
 }
 
-/**
- * Append one notification. `info` rows are stamped read at creation.
- * @returns {object} the stored notification
- */
 export function addNotification({
   scope = 'schedule', kind, severity = 'problem', scheduleId = null, ticketId = null,
   pipelineId = null, projectDir = null, title = null, message, now = new Date(),
@@ -68,15 +45,11 @@ export function addNotification({
   const row = rowToNotification(getDb().prepare('SELECT * FROM notifications WHERE id = ?').get(Number(info.lastInsertRowid)));
   for (const fn of listeners) {
     // Why: A throw from a listener would stop the scheduler before it plans the next occurrence.
-    try { fn(row); } catch { /* a listener must never break the writer */ }
+    try { fn(row); } catch {}
   }
   return row;
 }
 
-/**
- * List notifications, newest first.
- * @param {{scope?:string, unread?:boolean, problems?:boolean, scheduleId?:string, limit?:number}} [o]
- */
 export function listNotifications({ scope = 'schedule', unread = false, problems = false, scheduleId = null, limit = 200, reader = null } = {}) {
   const where = ['n.scope = ?'];
   const args = [scope];
@@ -90,7 +63,6 @@ export function listNotifications({ scope = 'schedule', unread = false, problems
     .all(...(reader ? [reader] : []), ...args).map(rowToNotification);
 }
 
-/** Unread PROBLEM rows in a scope — the sidebar badge (per person when `reader` is given). */
 export function unreadCount(scope = 'schedule', { reader = null } = {}) {
   if (reader) {
     return getDb().prepare(`SELECT COUNT(*) AS n FROM notifications n
@@ -100,12 +72,10 @@ export function unreadCount(scope = 'schedule', { reader = null } = {}) {
   return getDb().prepare("SELECT COUNT(*) AS n FROM notifications WHERE scope = ? AND read_at IS NULL AND severity = 'problem' AND resolved_at IS NULL").get(scope).n;
 }
 
-/** Highest id in the table (0 when empty) — a cheap cross-process change probe. */
 export function latestNotificationId() {
   return getDb().prepare('SELECT COALESCE(MAX(id), 0) AS n FROM notifications').get().n;
 }
 
-/** Mark one row read (or unread with `read:false`). @returns {boolean} whether a row changed */
 export function markRead(id, { read = true, now = new Date(), reader = null } = {}) {
   if (reader) {
     const exists = getDb().prepare('SELECT 1 FROM notifications WHERE id = ?').get(Number(id));
@@ -118,7 +88,6 @@ export function markRead(id, { read = true, now = new Date(), reader = null } = 
   return info.changes > 0;
 }
 
-/** Mark every unread row of a scope read. @returns {number} rows changed */
 export function markAllRead(scope = 'schedule', { now = new Date(), reader = null } = {}) {
   if (reader) {
     return getDb().prepare(`INSERT OR IGNORE INTO notification_reads (notification_id, reader, read_at)
@@ -127,11 +96,6 @@ export function markAllRead(scope = 'schedule', { now = new Date(), reader = nul
   return getDb().prepare('UPDATE notifications SET read_at = ? WHERE scope = ? AND read_at IS NULL').run(now.toISOString(), scope).changes;
 }
 
-/**
- * Resolve (and mark read) the open problems of a ticket and/or schedule — called when
- * the user acts on them. `kinds` narrows it; omitted = every problem kind.
- * @returns {number} rows changed
- */
 export function resolveNotifications({ ticketId = null, scheduleId = null, kinds = null, now = new Date() } = {}) {
   if (!ticketId && !scheduleId) return 0;
   const where = ["severity = 'problem'", 'resolved_at IS NULL'];
@@ -144,22 +108,12 @@ export function resolveNotifications({ ticketId = null, scheduleId = null, kinds
     .run(ts, ts, ...args).changes;
 }
 
-/**
- * Resolve ONE open problem (the Schedules page's Dismiss, and what it sends after acting on a card): resolved now,
- * read now unless it was read before. Info rows and resolved rows are left as they are.
- * @returns {number} rows changed (0 for no such row too)
- */
 export function resolveNotificationById(id, { now = new Date() } = {}) {
   const ts = now.toISOString();
   return getDb().prepare("UPDATE notifications SET resolved_at = ?, read_at = COALESCE(read_at, ?) WHERE id = ? AND severity = 'problem' AND resolved_at IS NULL")
     .run(ts, ts, Number(id)).changes;
 }
 
-/**
- * Resolve the open problems among `ids` (as resolveNotificationById does for one): the Schedules page's Dismiss all. An
- * id that is no open problem, or no row at all, changes nothing and is no error; the same id twice counts once.
- * @returns {number} rows changed
- */
 export function resolveNotificationsByIds(ids, { now = new Date() } = {}) {
   const list = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter(Number.isSafeInteger))];
   if (!list.length) return 0;
@@ -168,11 +122,6 @@ export function resolveNotificationsByIds(ids, { now = new Date() } = {}) {
     WHERE id IN (${list.map(() => '?').join(', ')}) AND severity = 'problem' AND resolved_at IS NULL`).run(ts, ts, ...list).changes;
 }
 
-/**
- * Resolve (and mark read) every open "is paused" problem of a run that has since ended: an ended status outranks a
- * paused notice (#1659). A notice with no run, or whose run is paused, pausing, interrupted or running again, stays.
- * @returns {number} rows changed
- */
 export function resolveEndedPauses({ now = new Date() } = {}) {
   const ts = now.toISOString();
   return getDb().prepare(`UPDATE notifications SET resolved_at = ?, read_at = COALESCE(read_at, ?)
@@ -180,9 +129,8 @@ export function resolveEndedPauses({ now = new Date() } = {}) {
       AND pipeline_id IN (SELECT id FROM pipelines WHERE status IN (${ENDED.map(() => '?').join(', ')}))`).run(ts, ts, ...ENDED).changes;
 }
 
-/** Drop rows older than the retention window. @returns {number} rows removed */
 export function purgeNotifications({ days = NOTIFICATION_RETENTION_DAYS, now = new Date() } = {}) {
   const cutoff = new Date(now.getTime() - days * 86400000).toISOString();
-  try { getDb().prepare('DELETE FROM notification_reads WHERE notification_id IN (SELECT id FROM notifications WHERE created_at < ?)').run(cutoff); } catch { /* a hand-seeded schema without the table */ }
+  try { getDb().prepare('DELETE FROM notification_reads WHERE notification_id IN (SELECT id FROM notifications WHERE created_at < ?)').run(cutoff); } catch {}
   return getDb().prepare('DELETE FROM notifications WHERE created_at < ?').run(cutoff).changes;
 }

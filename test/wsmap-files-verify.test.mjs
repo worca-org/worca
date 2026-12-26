@@ -1,4 +1,3 @@
-// test/wsmap-files-verify.test.mjs — file listing, containment, safe reads, evidence verification (wsmap P1).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -36,7 +35,6 @@ test('SKIP_DIRS and isTestPath', () => {
   for (const p of ['src/api.ts', 'testing.md', 'src/contest.ts', 'latest/x.js', 'shop/contests.py', 'src/Contest/x.ts', 'src/testsuite.py']) {
     assert.equal(isTestPath(p), false, p);
   }
-  // An API contract under spec/ or specs/, or named *.spec.*, is what a member provides — not a test.
   for (const p of ['specs/openapi.yaml', 'api/spec/openapi.yaml', 'spec/swagger.json', 'openapi.spec.json', 'api.spec.yaml',
     'contracts/specs/asyncapi.yaml', 'schema/specs/schema.graphql', 'spec/billing.proto']) assert.equal(isTestPath(p), false, p);
   for (const p of ['spec/models/user_spec.rb', 'src/app.spec.ts', 'specs/helpers.js', 'test/fixtures/openapi.yaml', 'e2e/specs/flow.json']) {
@@ -101,7 +99,6 @@ test('readText: text only — missing, oversized, binary and symlinked files are
     await symlink('/etc', join(web, 'etc-link'));
     assert.equal(await readText(web, 'etc-link/hosts'), null, 'nor is a symlinked directory');
     assert.equal((await verifyFact(web, { file: 'etc-link/hosts', line: 1, match: 'localhost' }, { cache: createFileCache() })).reason, 'unreadable');
-    // The member's real root resolved once (extract, the candidate scan) guards exactly the same way.
     const realRoot = await realpath(web);
     assert.equal(await readText(web, 'etc-link/hosts', { realRoot }), null, 'with a precomputed real root too');
     assert.match(await readText(web, 'src/api.ts', { realRoot }), /fetch\(url\)/);
@@ -174,7 +171,7 @@ test('verifyFact: every failure has its reason', async () => {
 });
 
 test('one shared cache verifies the same file per member: nested members never borrow each other\'s answer', async () => {
-  if (process.platform === 'win32') return; // symlinks need elevation there
+  if (process.platform === 'win32') return;
   const root = tmpDir('worca-cc-wsmap-');
   try {
     const mono = join(root, 'mono');
@@ -207,7 +204,6 @@ test('createFileCache: reads a file once, evicts least recently used', async () 
 });
 
 test('an agent-written file of 200 000 segments never throws: resolveInside and verifyFact stay total (probe D)', async () => {
-  // checkSurvey / checkUsage cap no file length; a RangeError here emptied the whole catalog (its catch-all).
   const file = 'a/'.repeat(200000) + 'x.ts';
   assert.equal(typeof resolveInside(web, file), 'string');
   assert.deepEqual(await verifyFact(web, { file, line: 1, match: 'x' }), { ok: false, reason: 'missing file' });

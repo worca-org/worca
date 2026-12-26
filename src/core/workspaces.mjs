@@ -1,23 +1,3 @@
-// src/core/workspaces.mjs
-// Workspace registry: a small persistent list of named project sets (2+ onboarded
-// git repos sharing one editable interconnection description). Persisted in SQLite
-// (db.mjs) across two tables: workspaces (id, name, description, created/updated)
-// and workspace_projects (the ordered member set). The member's absolute PATH is
-// stored in the workspace_projects.project_key column (ordinal-ordered) — NOT a
-// projectKey: a projectKey is a one-way sha1 hash, so the path could not be
-// reconstructed from it. The real projectKey is recomputed on read via
-// store.projectKey(path) in annotate().
-//
-// A workspace is a thin record plus a derived store namespace at
-// store/workspaces/<workspaceKey>/. The key is derived ONCE at creation from the
-// name slug + a sorted-canonical-roots hash, then frozen: rename never recomputes it
-// (D1). projectKeys / exists[] are derived at read time and never persisted.
-//
-// Reads never throw: a missing row yields []/null. Writes run inside one tx() and
-// keep their validation throws (err(message, code), mirrors pipeline-delete.mjs) so
-// the server can map codes -> HTTP (BAD_REQUEST->400, DUPLICATE_*->409,
-// NOT_FOUND->404).
-
 import { statSync } from 'node:fs';
 import { rename, rm, stat } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -53,23 +33,12 @@ import { mapSummary } from '../shared/workspace-map/summary.mjs';
 import { parseJsonOr } from './json-file.mjs';
 import { andList } from '../shared/text.mjs';
 
-/** Object-shaped error carrying a machine code (mirrors pipeline-delete.mjs). */
 function err(message, code) { return Object.assign(new Error(message), { code }); }
 
-/**
- * Validate a metricsProject candidate against a workspace's member paths.
- * null/'' means "no home" and returns null. Anything else must resolve (by exact
- * match or by canonical git root) to one of `paths`; the member's OWN stored path
- * is returned (workspace_projects convention), not the normalized candidate.
- * @param {string[]} paths
- * @param {string|null|undefined} candidate
- * @returns {string|null}
- * @throws err(code: BAD_REQUEST)
- */
 function memberPathFor(paths, candidate, field = 'metricsProject') {
   if (candidate == null || candidate === '') return null;
   if (typeof candidate !== 'string') throw err(`${field} must be a project path or null`, 'BAD_REQUEST');
-  const want = normalizeProjectPath(candidate);   // null for '   ', on which canonicalProjectRoot would throw: a 500
+  const want = normalizeProjectPath(candidate);
   if (!want) throw err(`${field} must be a project path or null`, 'BAD_REQUEST');
   const hit = paths[indexOfFolder(paths, want, canonicalProjectRoot)];
   if (!hit) throw err(`${field} must be one of the workspace projects`, 'BAD_REQUEST');
@@ -79,14 +48,11 @@ function memberPathFor(paths, candidate, field = 'metricsProject') {
 // Why: A matching id becomes a folder name in the store: one that lets / or .. through would escape it.
 export const WORKSPACE_KEY_RE = /^wks-[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/;
 
-/** Every workspaces column a read needs (readEntry + listWorkspaces share it). */
 const WORKSPACE_COLUMNS =
   'id, name, description, metrics_project, policy_project, map_json, map_overrides_json, description_origin, actions_json, scan_models_json, created_at, updated_at';
 
-/** description_origin values; anything else (NULL = before v40) reads as null. */
 const DESCRIPTION_ORIGINS = new Set(['generated', 'edited']);
 
-/** True when the path exists and is a directory. */
 function isDir(p) {
   try { return statSync(p).isDirectory(); } catch { return false; }
 }
@@ -98,16 +64,8 @@ const known = (hit, marker) => !!hit && hit.marker === marker && !(hit.until <= 
 const IS_GIT_REPO_MAX = 512;
 const IS_GIT_NO_MS = 5_000;
 let _isGitRepoSpawns = 0;
-/** Test seams: forget every cached isGitRepo answer; count the git calls it made. */
 export const _isGitRepoTesting = { reset() { _isGitRepoCache.clear(); _isGitRepoSpawns = 0; }, spawns: () => _isGitRepoSpawns };
 
-/**
- * True when `p` is inside a git work tree (and a directory). Never throws.
- * Exported so the server's run-target loop can reject a member that exists but is
- * no longer a git repo (§2.6 step 3) using the SAME check createWorkspace applies.
- * Asks git (`rev-parse --is-inside-work-tree`) once per path while its .git marker is unchanged, and not at
- * all where no repository sits at or above `p`: on Windows each git call costs ~100 ms of a blocked event loop.
- */
 export function isGitRepo(p) {
   if (!isDir(p) || !gitAvailable()) return false;
   const dir = resolve(p);
@@ -126,7 +84,7 @@ export function isGitRepo(p) {
     } catch (err) {
       held = !!err?.signal;
       // Why: Git that could not start said nothing: kept as a "no", it would hide a repository.
-      if (!held && !gitAnswered(err)) { _isGitRepoCache.delete(dir); return false; }   // it could not start (EAGAIN): not remembered at all
+      if (!held && !gitAnswered(err)) { _isGitRepoCache.delete(dir); return false; }
     }
   }
   if (held) ok = repoFromFiles(marker) !== null;
@@ -135,12 +93,6 @@ export function isGitRepo(p) {
   return ok;
 }
 
-/**
- * Fill isGitRepo's and canonicalProjectRoot's memos for `paths` with async git calls (a few at a time), so the sync
- * checks a read-only route makes next answer without starting a process: one `git rev-parse` per path whose answers
- * are not known yet, none for one already known. Never rejects.
- * @param {string[]} paths
- */
 export async function primeGitRepoFacts(paths, { concurrency = 4 } = {}) {
   const want = [...new Set((Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && p).map((p) => resolve(p)))]
     .filter((dir) => {
@@ -155,7 +107,7 @@ export async function primeGitRepoFacts(paths, { concurrency = 4 } = {}) {
       const dir = want[next++];
       let r = null;
       try { r = await primeGitFacts(dir); } catch { r = null; }
-      if (!r || r.marker !== gitMarker(dir)) continue;   // changed while git ran: the sync check asks again
+      if (!r || r.marker !== gitMarker(dir)) continue;
       _isGitRepoSpawns += 1;
       if (_isGitRepoCache.size >= IS_GIT_REPO_MAX && !_isGitRepoCache.has(dir)) _isGitRepoCache.delete(_isGitRepoCache.keys().next().value);
       _isGitRepoCache.set(dir, { marker: r.marker, ok: r.ok, at: Date.now() });
@@ -164,32 +116,14 @@ export async function primeGitRepoFacts(paths, { concurrency = 4 } = {}) {
   await Promise.all(Array.from({ length: Math.min(concurrency, want.length) }, worker));
 }
 
-/**
- * A member's run mode (P1a's start rule): a registered project → effectiveWorkMode(its stored kind, git); an
- * unregistered path → 'git' while git is installed, else 'folder'. Never throws; no git spawn.
- * @param {string} path
- * @returns {'git'|'folder'}
- */
 export function memberWorkMode(path, { rowOf = getProjectByPath, gitOn = gitAvailable } = {}) {
   return workModeForStart({ projectDir: path }, { getProjectByPath: rowOf, gitAvailable: gitOn });
 }
 
-/**
- * P6 (S75): a member whose team branches can be discovered — a Git member, or one whose team repository is known
- * over HTTPS (a .git/config origin without git, or a typed repo). Without git every member is a Folder (U3); with
- * git this adds only a Folder whose team repo was typed (OS-1). Never throws; no git spawn.
- * @param {string} path
- * @returns {boolean}
- */
 export function memberHasTeamRepo(path) {
   return memberWorkMode(path) === 'git' || (teamOverHttps(path) && ['origin', 'typed'].includes(teamRepoState(path).kind));
 }
 
-/**
- * A member's stored kind: a registered project's `vcs`; an unregistered path reads as 'git' (an orphan Git member).
- * @param {string} path
- * @returns {'git'|'none'}
- */
 export function memberKind(path, { rowOf = getProjectByPath } = {}) {
   return normalizeVcs(rowOf(path)?.vcs);
 }
@@ -207,13 +141,6 @@ export async function scanMemberProblems(projectPaths, { modeOf = memberWorkMode
   return out;
 }
 
-/**
- * Roots-only dedupe hash (D1): sha1 of the sorted canonical roots, joined by "\n",
- * sliced to 8 hex. Name-independent and order-independent, so it identifies a
- * project SET regardless of the workspace's name or the input ordering.
- * @param {string[]} projectPaths
- * @returns {string} 8 hex chars
- */
 export function rootsHash(projectPaths, rootOf = canonicalProjectRoot) {
   const roots = (Array.isArray(projectPaths) ? projectPaths : [])
     .map((p) => rootOf(p))
@@ -221,25 +148,12 @@ export function rootsHash(projectPaths, rootOf = canonicalProjectRoot) {
   return createHash('sha1').update(roots.join('\n')).digest('hex').slice(0, 8);
 }
 
-/**
- * Stable workspace key == id: "wks-" + slugify(name) + "-" + rootsHash(paths).
- * The wks- prefix guarantees no collision with any projectKey in the same store.
- * @param {{name:string, projectPaths:string[]}} ws
- * @returns {string}
- */
 export function workspaceKey(ws) {
   const name = ws && typeof ws.name === 'string' ? ws.name : '';
   const paths = ws && Array.isArray(ws.projectPaths) ? ws.projectPaths : [];
   return `wks-${slugify(name)}-${rootsHash(paths)}`;
 }
 
-/**
- * Annotate a persisted entry with read-time derived fields:
- *   projectKeys (sorted ascending, index-aligned with the returned projectPaths)
- *   exists[]    (per-path on-disk presence)
- * Neither is ever persisted. projectPaths is re-ordered to align with the sorted
- * projectKeys so callers get the canonical member ordering used everywhere.
- */
 function annotate(entry) {
   const pairs = entry.projectPaths.map((p) => ({ path: p, key: projectKey(p) }));
   pairs.sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
@@ -254,7 +168,6 @@ function annotate(entry) {
     metricsProject: entry.metricsProject ?? null,
     policyProject: entry.policyProject ?? null,
     scanModels: entry.scanModels ?? null,
-    // The list carries the map's counts only; the map itself is GET /api/workspaces/:id/map.
     mapSummary: mapSummary(entry.mapDoc ? entry.mapDoc.map : null, entry.overrides || emptyOverrides()),
     descriptionOrigin: entry.descriptionOrigin ?? null,
     createdAt: entry.createdAt,
@@ -262,18 +175,11 @@ function annotate(entry) {
   };
 }
 
-/**
- * True for a workspace-map document (spec §5.7) this module can store and render: an object
- * with members[] and edges[]. Everything else is "no map".
- * @param {unknown} map
- * @returns {boolean}
- */
 export function isWorkspaceMap(map) {
   return !!map && typeof map === 'object' && !Array.isArray(map)
     && Array.isArray(map.members) && Array.isArray(map.edges);
 }
 
-/** map_json -> { map, synthesis } | null. */
 function parseMapDoc(text) {
   const doc = parseJsonOr(text, null);
   if (!doc || typeof doc !== 'object' || !isWorkspaceMap(doc.map)) return null;
@@ -281,27 +187,17 @@ function parseMapDoc(text) {
   return { map: doc.map, synthesis };
 }
 
-/** map_overrides_json -> a valid overrides doc (invalid items dropped; NULL / garbage -> empty). */
 function parseOverrides(text) {
   const doc = parseJsonOr(text, null);
   return doc ? checkOverrides(doc).value : emptyOverrides();
 }
 
-/**
- * The description's last line when the scan merged a cross-project graph (P7): finalize
- * rewrites map.graph.file to the ABSOLUTE path of the copy in the workspace store. A relative
- * or missing file has no line. The command's path is quoted: a home directory may hold spaces
- * (`C:\Users\Jane Doe\…`), and an agent copies the command as written.
- * @param {object|null} map
- * @returns {string|null}
- */
 export function graphLineFor(map) {
   const file = map && map.graph && typeof map.graph.file === 'string' ? map.graph.file : '';
   if (!file || !isAbsolute(file)) return null;
   return `Cross-project graph: ${file} — graphify query "<question>" --graph "${file}"`;
 }
 
-/** Render a stored entry's description from a map doc + overrides (pure; safe inside tx()). */
 function renderFor(entry, mapDoc, overrides) {
   return renderWorkspaceDescription({
     name: entry.name,
@@ -313,7 +209,6 @@ function renderFor(entry, mapDoc, overrides) {
   });
 }
 
-/** Load the ordered member PATHS for a workspace (stored in the project_key column). */
 function memberPaths(id) {
   return prepare(
     'SELECT project_key AS path FROM workspace_projects WHERE workspace_id = ? ORDER BY ordinal'
@@ -327,13 +222,11 @@ export function workspaceSetHash(id) {
   return rootsHash(memberPaths(id));
 }
 
-/** actions_json -> its stacks array (NULL / garbage / no stacks -> []). */
 function parseStacks(text) {
   if (typeof text !== 'string' || !text) return [];
   try { const v = JSON.parse(text); return Array.isArray(v?.stacks) ? v.stacks : []; } catch { return []; }
 }
 
-/** Map a workspaces row (+ its member rows) to the persisted entry shape. */
 function rowToEntry(r) {
   return {
     id: r.id,
@@ -352,29 +245,24 @@ function rowToEntry(r) {
   };
 }
 
-/** Read one workspace entry by id (persisted shape, pre-annotate). null when absent. */
 function readEntry(id) {
   getDb();
   const r = prepare(`SELECT ${WORKSPACE_COLUMNS} FROM workspaces WHERE id = ?`).get(id);
   return r ? rowToEntry(r) : null;
 }
 
-/** A workspace's stored stacks ([] when none or unknown id). Sync — safe in request handlers. */
 export function readWorkspaceStacks(id) {
   getDb();
   return readEntry(id)?.stacks || [];
 }
 
-/** Members as the stack editor and aliases need them: [{projectKey, name, projectDir}], sorted by key. */
 export async function workspaceMembers(id) {
   const ws = await readWorkspace(id);
   if (!ws) return null;
-  // projectKey(dir) (store.mjs), not projectKeys[i]: do not rely on the two arrays sharing an order.
   return ws.projectPaths.map((dir) => ({ projectKey: projectKey(dir), name: basename(dir), projectDir: dir }))
     .sort((a, b) => a.projectKey.localeCompare(b.projectKey));
 }
 
-/** Replace a workspace's stacks; caller validated them with normalizeStacks. */
 export async function updateWorkspaceStacks(id, stacks) {
   getDb();
   if (!readEntry(id)) throw err(`workspace not found: ${id}`, 'NOT_FOUND');
@@ -385,43 +273,24 @@ export async function updateWorkspaceStacks(id, stacks) {
   return readEntry(id).stacks;
 }
 
-/**
- * List saved workspaces, each annotated with derived projectKeys/exists.
- * @returns {Promise<Array<{id,name,description,projectPaths,projectKeys,exists:boolean[],createdAt,updatedAt}>>}
- */
 export async function listWorkspaces() {
   getDb();
   const rows = prepare(`SELECT ${WORKSPACE_COLUMNS} FROM workspaces ORDER BY created_at, name`).all();
   return rows.map(rowToEntry).map(annotate);
 }
 
-/**
- * Number of saved workspaces (matches listWorkspaces().length). Cheap COUNT(*).
- * Uses the bare `prepare` already imported from db.mjs.
- * @returns {number}
- */
 export function countWorkspaces() {
   getDb();
   const row = prepare('SELECT COUNT(*) AS n FROM workspaces').get();
   return row ? Number(row.n) : 0;
 }
 
-/**
- * Read one workspace by id, annotated. Returns null when absent.
- * @param {string} id
- * @returns {Promise<object|null>}
- */
 export async function readWorkspace(id) {
   if (!id || typeof id !== 'string') return null;
   const entry = readEntry(id);
   return entry ? annotate(entry) : null;
 }
 
-/**
- * Normalize + de-dupe member paths by canonical root. Returns the normalized
- * absolute paths in input order, with later paths that resolve to an
- * already-seen canonical root dropped.
- */
 function normalizeMembers(projectPaths, git = LIVE_GIT) {
   const out = [];
   const seenRoots = new Set();
@@ -430,7 +299,7 @@ function normalizeMembers(projectPaths, git = LIVE_GIT) {
     if (!norm) continue;
     // Why: Before rootOf, which runs git in the folder: an agent can write in the work folder of a run.
     if (isNoProjectWorkDir(norm)) throw err(NO_PROJECT_ERRORS.register, 'BAD_REQUEST');
-    const root = git.onDisk(git.rootOf(norm));   // one folder typed in two spellings is one member
+    const root = git.onDisk(git.rootOf(norm));
     if (seenRoots.has(root)) continue;
     seenRoots.add(root);
     out.push(norm);
@@ -438,22 +307,12 @@ function normalizeMembers(projectPaths, git = LIVE_GIT) {
   return out;
 }
 
-/**
- * The probes of a member change (each spawns git or asks the disk), memoized: the change plans once BEFORE its
- * write lock, where every probe runs, then again inside it on the cached answers — so the lock is
- * never held across one (a member that is new to the second pass still probes live).
- */
 export function memoGitProbe() {
   const memo = (fn) => { const m = new Map(); return (p) => { if (!m.has(p)) m.set(p, fn(p)); return m.get(p); }; };
   return { rootOf: memo(canonicalProjectRoot), onDisk: memo(realOnDisk), isRepo: memo(isGitRepo), rowOf: memo(getProjectByPath), gitOn: gitAvailable, nestedOf: memo(enclosingRepoOf) };
 }
 const LIVE_GIT = { rootOf: canonicalProjectRoot, onDisk: realOnDisk, isRepo: isGitRepo, rowOf: getProjectByPath, gitOn: gitAvailable, nestedOf: enclosingRepoOf };
 
-/**
- * Each NEW member must be an existing directory and either a registered project (a Git one must still be a
- * repo while git is installed; a Folder one, or any one while git is missing, is copied — no git spawn) or,
- * with git installed, an unregistered git work tree. A refusal never blames the folder for a missing git.
- */
 function checkNewMembers(paths, git = LIVE_GIT) {
   const nested = (p) => { const enc = git.nestedOf?.(p); if (enc) throw err(`member ${nestedInRepoMessage(p, enc)}`, 'BAD_REQUEST'); };
   for (const p of paths) {
@@ -462,17 +321,16 @@ function checkNewMembers(paths, git = LIVE_GIT) {
     if (row) {
       if (effectiveWorkMode(row.vcs ?? 'git', git.gitOn()) === 'git') {
         if (!git.isRepo(p)) throw err(`member path is not a git repository: ${p}`, 'BAD_REQUEST');
-        nested(p);                                                       // #693
+        nested(p);
       }
       continue;
     }
     if (!git.gitOn()) throw err(`member path is not a registered project: ${p}`, 'BAD_REQUEST');
     if (!git.isRepo(p)) throw err(`member path is not a git repository or a registered project: ${p}`, 'BAD_REQUEST');
-    nested(p);                                                           // #693
+    nested(p);
   }
 }
 
-/** Name + member validation shared by createWorkspace and checkNewWorkspace. */
 function prepareCreate(input) {
   const name = (input && typeof input.name === 'string' ? input.name : '').trim();
   if (!name) throw err('workspace name is required', 'BAD_REQUEST');
@@ -480,7 +338,6 @@ function prepareCreate(input) {
   if (members.length < 2) {
     throw err('a workspace needs at least 2 distinct member projects', 'BAD_REQUEST');
   }
-  // D22: 2–40 members, counted after the canonical-root de-dupe, before any per-member git check.
   if (members.length > WORKSPACE_MAX_PROJECTS) {
     throw err(`a workspace holds at most ${WORKSPACE_MAX_PROJECTS} member projects (${members.length} given)`, 'BAD_REQUEST');
   }
@@ -488,7 +345,6 @@ function prepareCreate(input) {
   return { name, members };
 }
 
-/** Throw DUPLICATE_SET when a workspace other than `selfId` (null: any) already spans exactly `paths`. */
 function assertUniqueSet(paths, selfId, rootOf = canonicalProjectRoot) {
   const hash = rootsHash(paths, rootOf);
   for (const row of prepare('SELECT id FROM workspaces').all()) {
@@ -498,7 +354,6 @@ function assertUniqueSet(paths, selfId, rootOf = canonicalProjectRoot) {
   }
 }
 
-/** A trimmed, non-empty name no OTHER workspace holds (case-insensitive; selfId null: any). */
 function checkName(raw, selfId) {
   const name = (typeof raw === 'string' ? raw : '').trim();
   if (!name) throw err('workspace name is required', 'BAD_REQUEST');
@@ -517,7 +372,6 @@ function assertNoDuplicate(name, members) {
   }
 }
 
-/** The persisted entry, or NOT_FOUND. */
 function entryOrThrow(id) {
   getDb();
   const entry = typeof id === 'string' && id ? readEntry(id) : null;
@@ -525,14 +379,6 @@ function entryOrThrow(id) {
   return entry;
 }
 
-/**
- * Validate a NEW workspace exactly as createWorkspace will, without writing — the Workspace scan
- * launch (POST /api/workspaces/scan) refuses up front what the run's final save would refuse, and
- * Ask's workspace card proposes only what it would accept.
- * @param {{name:string, projectPaths:string[]}} input
- * @returns {{id:string, name:string, projectPaths:string[]}}  id === the key createWorkspace mints
- * @throws err(code: BAD_REQUEST | DUPLICATE_NAME | DUPLICATE_SET)
- */
 export function checkNewWorkspace(input = {}) {
   const { name, members } = prepareCreate(input);
   getDb();
@@ -540,17 +386,6 @@ export function checkNewWorkspace(input = {}) {
   return { id: workspaceKey({ name, projectPaths: members }), name, projectPaths: members };
 }
 
-/**
- * The stored form of a scan-model pick: the four fields only, stripped of the resolution
- * metadata (source/warning) that resolveScanModels adds at launch. null for nothing to store.
- * Shared by createWorkspace, the scan finalize's create branch and its existing-workspace
- * effective snapshot (v58) — one serialization. Behavior-identical to the inline 4-field copy
- * in createWorkspace / the finalize create branch it replaces (object check + `?? null` on
- * scanEffort), so callers keep their own gating (e.g. the create branch persists explicit
- * picks only).
- * @param {object|null} input
- * @returns {object|null}
- */
 export function scanModelsPick(input) {
   const raw = input && typeof input === 'object' ? input : null;
   return raw
@@ -562,19 +397,9 @@ export function scanModelsPick(input) {
     : null;
 }
 
-/**
- * Create a workspace (rules: checkNewWorkspace, re-checked inside the write). Persists the
- * workspaces row + ordered workspace_projects member rows (member PATH stored in the
- * project_key column) in ONE tx(). id is the frozen workspaceKey, computed once. Returns the
- * annotated entry.
- * @param {{name:string, projectPaths:string[], description?:string}} input
- * @throws err(code: BAD_REQUEST | DUPLICATE_NAME | DUPLICATE_SET)
- */
 export async function createWorkspace(input = {}) {
   const { name, members } = prepareCreate(input);
   const description = typeof input.description === 'string' ? input.description : '';
-  // A pick validated by assertWorkspaceScanInput upstream (createWorkspaceWithHomes) — copy the
-  // four fields only; null stays NULL (a workspace without a deliberate pick follows Settings).
   const scanModels = scanModelsPick(input.scanModels);
   const scanModelsJson = scanModels ? JSON.stringify(scanModels) : null;
 
@@ -591,11 +416,9 @@ export async function createWorkspace(input = {}) {
     const insMember = prepare(
       'INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, ?)'
     );
-    // projectPaths persisted in input order (ordinal = index); annotate() re-sorts by key.
     members.forEach((p, i) => insMember.run(id, p, i));
   });
 
-  // Return the annotated entry (derived fields recomputed from the persisted paths).
   return annotate({
     id, name, description, projectPaths: members, metricsProject, policyProject, scanModels, createdAt: now, updatedAt: now,
   });
@@ -606,7 +429,7 @@ export async function updateWorkspace(id, patch = {}) {
   const entry = entryOrThrow(id);
 
   let { name, description } = entry;
-  let descriptionOrigin = null;   // set under the write lock below, from the row as it is then
+  let descriptionOrigin = null;
   let fresh = entry;
   if (patch && typeof patch.name === 'string') {
     const next = patch.name.trim();
@@ -614,7 +437,7 @@ export async function updateWorkspace(id, patch = {}) {
     name = next;
   }
   if (patch && typeof patch.description === 'string') {
-    description = patch.description; // cap-on-freeze, not cap-on-store: persisted whole
+    description = patch.description;
   }
   const metricsProject = Object.prototype.hasOwnProperty.call(patch || {}, 'metricsProject')
     ? memberPathFor(entry.projectPaths, patch.metricsProject)
@@ -625,7 +448,6 @@ export async function updateWorkspace(id, patch = {}) {
   const now = new Date().toISOString();
 
   tx(() => {
-    // Re-check NOCASE name clash against OTHER rows (exclude self).
     checkName(name, id);
     // Why: Read again under the lock: a scan in another process may have saved since the read above.
     fresh = readEntry(id);
@@ -637,7 +459,6 @@ export async function updateWorkspace(id, patch = {}) {
       descriptionOrigin = fresh.descriptionOrigin ?? null;
     }
     if (name !== fresh.name && descriptionOrigin === 'generated' && fresh.mapDoc) {
-      // A rename re-renders a generated description: its first line names the workspace.
       description = renderFor({ ...fresh, name }, fresh.mapDoc, fresh.overrides);
     }
     prepare(
@@ -648,11 +469,6 @@ export async function updateWorkspace(id, patch = {}) {
   return annotate({ ...fresh, name, description, descriptionOrigin, metricsProject, policyProject, updatedAt: now });
 }
 
-/**
- * Validate a rename without writing (Ask's workspace card; updateWorkspace applies it).
- * @returns {{entry, name:string}}
- * @throws err(code: NOT_FOUND | BAD_REQUEST | DUPLICATE_NAME)
- */
 export function planWorkspaceRename(id, name) {
   const entry = entryOrThrow(id);
   const next = checkName(name, id);
@@ -660,13 +476,6 @@ export function planWorkspaceRename(id, name) {
   return { entry, name: next };
 }
 
-/**
- * Validate adding member projects without writing. Same rules as create: each new path must
- * be an existing git repo (de-duped by canonical root, and not already a member), the result
- * stays within WORKSPACE_MAX_PROJECTS, and the set must be unique among the OTHER workspaces.
- * @returns {{entry, added:string[], next:string[]}}
- * @throws err(code: NOT_FOUND | BAD_REQUEST | DUPLICATE_SET)
- */
 export function planMembersAdd(id, projectPaths, git = LIVE_GIT) {
   const entry = entryOrThrow(id);
   const tooMany = (n) => err(`a workspace holds at most ${WORKSPACE_MAX_PROJECTS} member projects (${n} after this change)`, 'BAD_REQUEST');
@@ -685,15 +494,6 @@ export function planMembersAdd(id, projectPaths, git = LIVE_GIT) {
   return { entry, added, next };
 }
 
-/**
- * Validate removing one member without writing. The path must be a member (exact or same
- * canonical root; a member that vanished from disk can still be removed), at least 2 members
- * must remain, and the remaining set must be unique among the OTHER workspaces. A removed
- * metricsProject / policyProject home comes back null: the home is CLEARED, never silently
- * moved to another member (the user picks a new one).
- * @returns {{entry, removed:string, next:string[], metricsProject, policyProject}}
- * @throws err(code: NOT_FOUND | BAD_REQUEST | DUPLICATE_SET)
- */
 export function planMemberRemove(id, projectPath, git = LIVE_GIT) {
   const entry = entryOrThrow(id);
   const want = typeof projectPath === 'string' ? normalizeProjectPath(projectPath) : null;
@@ -710,11 +510,9 @@ export function planMemberRemove(id, projectPath, git = LIVE_GIT) {
   };
 }
 
-const STORED_GRAPH_FILE = 'workspace-graph.json';   // workspace-scan-run.mjs WORKSPACE_GRAPH_FILE (that module imports this one)
+const STORED_GRAPH_FILE = 'workspace-graph.json';
 const NO_GRAPH = Object.freeze({ mode: 'none', file: null, nodes: 0, bridges: 0 });
 
-/** Test seams (never set in production). beforeRemoveTx: awaited between removeWorkspaceMember's
- *  pre-lock graph prune and its transaction — where a concurrent scan's finalize can land. */
 export const _testing = { beforeRemoveTx: null };
 
 // Why: The map can name any path: only Worca's own copy may be rewritten or deleted.
@@ -723,21 +521,8 @@ function storedGraphFile(id, map) {
   return file && file === join(workspaceStorePath(id), STORED_GRAPH_FILE) ? file : null;
 }
 
-/** Which scan wrote this map (a partial re-scan keeps runId/scannedAt and stamps resynthesizedAt):
- *  a graph pruned from one map is adopted only into the same map (review m3). Its fields are pinned
- *  by the race test in test/workspaces-db.test.mjs — change both together. */
 const mapStamp = (map) => (map ? JSON.stringify([map.runId ?? null, map.scannedAt ?? null, map.resynthesizedAt ?? null]) : null);
 
-/**
- * The stored map and its reviews without one member (by project key): its entry, every edge that
- * names it and its synthesized role; every confirm / reject override and manual edge that names
- * it. The change order and its cycles are re-derived from the members and live edges left
- * (changeOrder over liveEdges, as the scan derives them), and the synthesizer's order notes are
- * dropped: they described the order before the member left. Coordination notes are free text
- * and stay until the next scan replaces the synthesis. Pure.
- * graphAfter: undefined → map.graph untouched (no stored graph); {nodes, bridges} → the pruned
- * file's counts; null → the graph is dropped (NO_GRAPH).
- */
 function mapWithoutMember(mapDoc, overrides, key, graphAfter = undefined) {
   const names = (e) => e && (e.from === key || e.to === key);
   const edgeOverrides = {};
@@ -762,13 +547,9 @@ function mapWithoutMember(mapDoc, overrides, key, graphAfter = undefined) {
   return { mapDoc: doc, overrides: nextOverrides };
 }
 
-/** The re-scan a member removal asks for (POST /api/workspaces/:id/members {remove, rescan}). */
 export const RESCAN_CHOICES = Object.freeze(['none', 'partial', 'full']);
-/** memberRemoveImpact's thresholds — why each value: docs/workspace-map.md "Removing a member". */
 export const REMOVE_IMPACT_LIMITS = Object.freeze({ hubEdges: 8, hubPeers: 3, providerFor: 2, staleDays: 30 });
 
-/** Which of `keys` the stored map does not describe (missing), and which map members are not in
- *  `keys` (extra) — both sorted. A map that is not one covers nothing. Pure. */
 export function mapCoverage(map, keys) {
   const have = new Set((isWorkspaceMap(map) ? map.members : []).filter(Boolean).map((m) => m.key));
   const want = new Set(keys);
@@ -778,11 +559,6 @@ export function mapCoverage(map, keys) {
   };
 }
 
-/** Why a partial re-scan (wf_workspace_resynth) cannot run over `map` for the member keys `keys`,
- *  or null when it can: it re-synthesizes the stored map as it is, so the map must describe exactly
- *  those members. Checked BEFORE launch (server afterMembersChanged) and again when the run freezes
- *  the map (run-harness _freezeStoredMap, at start and at resume — a terminal error) — never left to
- *  the seed card, whose throw would pause the run. Pure. */
 export function resynthBlocker(map, keys) {
   if (!isWorkspaceMap(map)) return 'there is no stored map to re-synthesize';
   const { missing, extra } = mapCoverage(map, keys);
@@ -793,27 +569,11 @@ const RESCAN_RANK = { none: 0, partial: 1, full: 2 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 const countOf = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** A whole-word, case-insensitive mention ("api" is not in "rapid"; "svc-x" is one word). */
 const mentions = (text, word) => !!word && typeof text === 'string'
   && new RegExp(`(^|[^\\w-])${escapeRe(word)}($|[^\\w-])`, 'i').test(text);
 
-/**
- * What removing member `key` invalidates in the STORED map (read before the removal is applied),
- * and the re-scan worca recommends — pure: no I/O, no model call. Rules R0–R6 and the thresholds:
- * docs/workspace-map.md "Removing a member".
- * @param {{map:object, synthesis:object|null}|null} mapDoc  the entry's stored map doc
- * @param {object|null} overrides  the stored overrides (reviews + manual edges)
- * @param {string} key  the removed member's projectKey
- * @param {{name?:string, now?:number, pendingRescan?:('full'|'partial'|null), remaining?:Array<{key:string,name?:string}>|null, limits?:object}} [opts]
- *        name: the label when the map does not know the member; now: the clock (tests pin it — the
- *        stale rule reads it); pendingRescan: a live automatic re-scan this change replaces
- *        (supersedeRescans); remaining: the members left (R1b — omitted, the coverage check is skipped)
- * @returns {{level:'none'|'partial'|'full', reason:string, partialAvailable:boolean, signals:object}}
- */
 export function memberRemoveImpact(mapDoc, overrides, key, { name = '', now = Date.now(), pendingRescan = null, remaining = null, limits = REMOVE_IMPACT_LIMITS } = {}) {
   const map = mapDoc && isWorkspaceMap(mapDoc.map) ? mapDoc.map : null;
-  // reason = `${lead}${tail}`: lead is the facts (no final period), tail the recommendation. R0 keeps
-  // the lead and swaps the tail — never re-split a sentence (a member name may contain ". ").
   const raise = (level, lead, tail, partialAvailable, signals) => {
     const pending = RESCAN_RANK[pendingRescan] > RESCAN_RANK[level] ? pendingRescan : null;
     if (!pending) return { level, reason: `${lead}${tail}`, partialAvailable, signals };
@@ -824,7 +584,6 @@ export function memberRemoveImpact(mapDoc, overrides, key, { name = '', now = Da
     return raise('full', `There is no stored map for ${name || key} to be pruned from`, '. A full re-scan is recommended so the map describes the members left.', false, { noMap: true });
   }
   const labelOf = new Map(map.members.filter(Boolean).map((m) => [m.key, String(m.name || m.key)]));
-  // R1b: a partial re-scan re-synthesizes the stored map as it is — it must describe exactly the members left.
   if (Array.isArray(remaining)) {
     const { missing, extra } = mapCoverage(map, remaining.map((r) => r.key));
     const strays = extra.filter((k) => k !== key);
@@ -890,12 +649,6 @@ export function memberRemoveImpact(mapDoc, overrides, key, { name = '', now = Da
   return raise('none', `${lead} and the overview does not mention it`, '. No re-scan is needed: the pruned map is already complete.', true, signals);
 }
 
-/**
- * The recommendation for removing `projectPath` from workspace `id`, from the map as stored NOW —
- * with removeWorkspaceMember's own refusals first (NOT_FOUND, BAD_REQUEST not a member / < 2 left).
- * `git`: one memoGitProbe shared with the removal that follows (the plan probes every workspace's members).
- * @returns {ReturnType<typeof memberRemoveImpact> & {removed:string, key:string}}
- */
 export function removeImpactFor(id, projectPath, { pendingRescan = null, now = Date.now(), git = memoGitProbe() } = {}) {
   const p = planMemberRemove(id, projectPath, git);
   const key = projectKey(p.removed);
@@ -903,20 +656,11 @@ export function removeImpactFor(id, projectPath, { pendingRescan = null, now = D
   return { removed: p.removed, key, ...memberRemoveImpact(p.entry.mapDoc, p.entry.overrides, key, { name: basename(p.removed), now, pendingRescan, remaining }) };
 }
 
-/**
- * Add member projects to an existing workspace (rules: planMembersAdd). New rows are appended
- * after the current ordinals in ONE tx(); the id is NOT recomputed (D1: the store dir, runs,
- * schedules, metrics, policy and the map's reviews all hang off it). The stored map is left as
- * is — the new member has no edges until the next scan (the server re-scans after a change).
- * Runs already started keep the member set frozen in their own pipeline row (workspace_meta).
- * The live-run 409 guard lives in the server route.
- * @throws err(code: NOT_FOUND | BAD_REQUEST | DUPLICATE_SET)
- */
 export async function addWorkspaceMembers(id, projectPaths) {
   const now = new Date().toISOString();
   const git = memoGitProbe();
   // Why: Asks git and the disk before the write lock: under it a slow answer stalls every other writer.
-  planMembersAdd(id, projectPaths, git);   // every git probe (and every refusal) before the write lock
+  planMembersAdd(id, projectPaths, git);
   const { entry, next } = tx(() => {
     const plan = planMembersAdd(id, projectPaths, git);
     const base = prepare('SELECT COALESCE(MAX(ordinal), -1) AS m FROM workspace_projects WHERE workspace_id = ?').get(id).m;
@@ -928,19 +672,8 @@ export async function addWorkspaceMembers(id, projectPaths) {
   return annotate({ ...entry, projectPaths: next, updatedAt: now });
 }
 
-/**
- * Remove one member project from an existing workspace (rules: planMemberRemove — a removed
- * metrics / policy home is cleared). The member leaves the stored map and its reviews too
- * (mapWithoutMember), and a generated description is re-rendered without it; a hand-edited one
- * is left alone (D8). One tx(); the id is NOT recomputed. The stored merged graph loses the member
- * too: rewritten BEFORE the write lock into a sibling temp file, adopted by the transaction only when
- * the map it was pruned from is still the stored one (else dropped), renamed into place after the commit.
- * @param {{git?: ReturnType<typeof memoGitProbe>}} [opts]  one probe shared with the caller's own plan (removeImpactFor)
- * @throws err(code: NOT_FOUND | BAD_REQUEST | DUPLICATE_SET)
- */
 export async function removeWorkspaceMember(id, projectPath, { git = memoGitProbe() } = {}) {
   const now = new Date().toISOString();
-  // projectKey and the plan's probes spawn git: taken before the write lock, like the map writers do.
   const keyOf = new Map(entryOrThrow(id).projectPaths.map((p) => [p, projectKey(p)]));
   const p0 = planMemberRemove(id, projectPath, git);
   const removedKey = keyOf.get(p0.removed) ?? projectKey(p0.removed);
@@ -955,7 +688,7 @@ export async function removeWorkspaceMember(id, projectPath, { git = memoGitProb
   try {
     if (_testing.beforeRemoveTx) await _testing.beforeRemoveTx();
     out = tx(() => {
-      const p = planMemberRemove(id, p0.removed, git);   // as the workspace has it: finding it by another spelling asks the disk
+      const p = planMemberRemove(id, p0.removed, git);
       const key = keyOf.get(p.removed) ?? projectKey(p.removed);
       const map = p.entry.mapDoc && p.entry.mapDoc.map;
       const lockGraph = storedGraphFile(id, map);
@@ -984,15 +717,10 @@ export async function removeWorkspaceMember(id, projectPath, { git = memoGitProb
   } else if (_graphAfter === null) {
     await rm(_graphPath, { force: true }).catch(() => {});
   }
-  if (tmpGraph) await rm(tmpGraph, { force: true }).catch(() => {});   // gone after a rename; force ignores that
+  if (tmpGraph) await rm(tmpGraph, { force: true }).catch(() => {});
   return annotate(entry);
 }
 
-/**
- * The stored map of a workspace. null when the workspace does not exist.
- * @param {string} id
- * @returns {Promise<{map:object|null, synthesis:object|null, overrides:object, descriptionOrigin:('generated'|'edited'|null)}|null>}
- */
 export async function readWorkspaceMap(id) {
   if (!id || typeof id !== 'string') return null;
   const entry = readEntry(id);
@@ -1005,34 +733,14 @@ export async function readWorkspaceMap(id) {
   };
 }
 
-/**
- * Save a finished scan (finalize, D7): the map + synthesis replace the stored ones, the
- * description is replaced and marked 'generated'. Confirm / reject / manual edges survive every
- * re-scan: map_overrides_json changes only to MOVE an override whose edge an agent reworded onto
- * the new edge (rekeyOverrides: a unique match both ways; never a drop). With a map the
- * description is RE-RENDERED here, inside the write transaction, from the map + the overrides
- * stored at that moment (an override saved while the scan ran is never lost); `description` is used
- * as-is only without a map (a scan whose join wrote nothing). The synthesis is stored
- * CHECKED: P1's checkSynthesis over the workspace's project keys drops every invalid item and
- * redacts every string it keeps (D21 — the synthesizer is an LLM that may quote a credential it
- * read in a checkout), so every writer, finalize or a direct caller, stores the same safe shape.
- * @param {string} id
- * @param {{description?:string, map?:object|null, synthesis?:object|null, scanModels?:object|null, replaceScanModels?:object|null}} result
- * (`replaceScanModels`: the stored pick a re-scan passed over because it ran on another engine; `scanModels` replaces it only if it is still stored)
- * @returns {Promise<object>} the annotated workspace
- * @throws err(code: NOT_FOUND)
- */
 export async function saveWorkspaceScanResult(id, { description = '', map = null, synthesis = null, scanModels = null, replaceScanModels = null } = {}) {
   getDb();
-  // Member keys are computed before the write lock is taken (projectKey may spawn git). A member
-  // change blocks while a scan owns the workspace (the server's live-run guard), so they hold for
-  // the write. An unknown id has none; readEntry below answers NOT_FOUND.
   const memberKeys = memberPaths(id).map((p) => projectKey(p));
   // Why: The model may quote a credential it read in a checkout: checkSynthesis redacts it before it is stored.
   const checked = synthesis === null ? null : checkSynthesis(synthesis, { memberKeys }).value;
   const mapDoc = isWorkspaceMap(map) ? { map, synthesis: checked } : null;
   const now = new Date().toISOString();
-  const pick = scanModelsPick(scanModels);   // store the four fields only, never resolution metadata
+  const pick = scanModelsPick(scanModels);
   const entry = tx(() => {
     const cur = readEntry(id);
     if (!cur) throw err(`workspace not found: ${id}`, 'NOT_FOUND');
@@ -1042,12 +750,6 @@ export async function saveWorkspaceScanResult(id, { description = '', map = null
     prepare('UPDATE workspaces SET description = ?, map_json = ?, description_origin = ?, updated_at = ? WHERE id = ?')
       .run(text, mapDoc ? JSON.stringify(mapDoc) : null, 'generated', now, id);
     if (overrides !== cur.overrides) prepare('UPDATE workspaces SET map_overrides_json = ? WHERE id = ?').run(JSON.stringify(overrides), id);
-    // Lazily establish the pick of an EXISTING workspace that has none — finalize feeds this an explicitly-chosen or consented pick
-    // (scan source 'explicit': the create wizard or the pick-a-model
-    // window), never a settings/default resolved snapshot, so a legacy (pre-v57) workspace never
-    // silently locks the deployment default in. A stored pick is never overwritten; the CREATE path
-    // keeps its own write (createWorkspace) — this param is simply not passed there. cur is re-read
-    // inside this write lock, so a pick landing mid-finalize is respected, never clobbered.
     let savedScanModels = cur.scanModels;
     // Why: A pick saved while the scan ran must stay, so compare with the one the scan passed over.
     if (pick && (!cur.scanModels || (replaceScanModels && JSON.stringify(cur.scanModels) === JSON.stringify(scanModelsPick(replaceScanModels))))) {
@@ -1059,20 +761,9 @@ export async function saveWorkspaceScanResult(id, { description = '', map = null
   return annotate(entry);
 }
 
-/**
- * Store (or, on a null/empty input, clear) a workspace's OWN scan-model pick ("Scan model" on the
- * page, the pick-a-model window). The value is already validated by assertWorkspaceScanInput at the
- * route (mirrors how settings.mjs setWorkspaceScanModels works); only the four fields are stored
- * (scanModelsPick), never resolution metadata. Re-reads under the write lock so a pick a scan's
- * finalize saved mid-write is respected, never clobbered. Stamps updated_at.
- * @param {string} id
- * @param {object|null} pick { scanModel, scanEffort, agentModel, agentEffort }
- * @returns {Promise<object>} the annotated workspace
- * @throws err(code: NOT_FOUND)
- */
 export async function setWorkspaceScanPick(id, pick) {
   getDb();
-  const stored = scanModelsPick(pick);   // null clears
+  const stored = scanModelsPick(pick);
   const now = new Date().toISOString();
   const entry = tx(() => {
     const cur = readEntry(id);
@@ -1102,13 +793,6 @@ export async function recordScanConsent(id, { engine, pick } = {}) {
   return { recorded: out.recorded, workspace: annotate(out.entry) };
 }
 
-/**
- * "Regenerate description": re-render from the stored map + overrides, discarding a hand
- * edit; the origin becomes 'generated' again.
- * @param {string} id
- * @returns {Promise<object>} the annotated workspace
- * @throws err(code: NOT_FOUND | BAD_REQUEST — no map yet)
- */
 export async function regenerateWorkspaceDescription(id) {
   getDb();
   const now = new Date().toISOString();
@@ -1124,18 +808,13 @@ export async function regenerateWorkspaceDescription(id) {
   return annotate(entry);
 }
 
-/** Edge ids (src/shared/workspace-map/ids.mjs): x_ = an edge the scan found, m_ = a manual edge. */
 export const AUTO_EDGE_ID_RE = /^x_[0-9a-f]{12}$/;
 export const MANUAL_EDGE_ID_RE = /^m_[0-9a-f]{12}$/;
-/** A manual edge's display is one line of the description. */
 export const MANUAL_DISPLAY_MAX = 200;
 
 // Why: Pass a function to change a part: a document built before the lock undoes another quick change.
 export async function updateWorkspaceOverrides(id, next) {
   getDb();
-  // Member keys are computed before the write lock is taken (projectKey may spawn git) — from the
-  // member rows only, not a second parse of map_json — and re-taken inside it when a member change
-  // landed in between. An unknown id has no member rows; readEntry inside the transaction answers NOT_FOUND.
   const paths = memberPaths(id);
   // Why: Not inside tx(): projectKey may start git, and a slow git would hold the lock other processes need.
   let memberKeys = paths.map((p) => projectKey(p));
@@ -1161,16 +840,6 @@ export async function updateWorkspaceOverrides(id, next) {
   return { workspace: annotate(entry), overrides: entry.overrides, rerendered };
 }
 
-/**
- * Confirm, reject or clear (state null) one scanned edge. The edge must be on the stored map
- * or already carry an override (a confirmed edge a re-scan lost, a rejected one it dropped).
- * @param {string} id
- * @param {string} edgeId  x_<12 hex>
- * @param {'confirmed'|'rejected'|null} state
- * @returns {Promise<{workspace:object, overrides:object, rerendered:boolean, edge:object|null}>}
- *   edge = the effective edge after the change (null when a cleared edge is no longer on the map)
- * @throws err(code: BAD_REQUEST | NOT_FOUND)
- */
 export async function setWorkspaceEdgeState(id, edgeId, state) {
   if (typeof edgeId === 'string' && MANUAL_EDGE_ID_RE.test(edgeId)) {
     throw err('a manual edge cannot be confirmed or rejected: delete it instead', 'BAD_REQUEST');
@@ -1193,24 +862,10 @@ export async function setWorkspaceEdgeState(id, edgeId, state) {
   return { ...res, edge };
 }
 
-/** One line of text: every whitespace run (newlines included) collapsed to a space, trimmed. */
 function oneLine(v) {
   return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
 }
 
-/**
- * Add a manual edge (`from` uses `to`). from / to must be two different member project keys
- * of this workspace; kind one of KINDS; display 1..MANUAL_DISPLAY_MAX chars and detail
- * ≤ LIMITS.DETAIL_MAX chars, each collapsed to ONE line (the description is one line per
- * edge and is injected into every agent). Adding an identical edge (same from, to, kind,
- * display) again returns the existing one (`created: false`) — a double submit adds nothing.
- * A workspace with no stored map refuses (BAD_REQUEST, like Regenerate): the Map tab could
- * neither show nor delete the edge.
- * @param {string} id
- * @param {{from:string, to:string, kind:string, display:string, detail?:string}} input
- * @returns {Promise<{workspace:object, overrides:object, rerendered:boolean, edge:object, created:boolean}>}
- * @throws err(code: BAD_REQUEST | NOT_FOUND)
- */
 export async function addWorkspaceManualEdge(id, input = {}) {
   const from = typeof input.from === 'string' ? input.from : '';
   const to = typeof input.to === 'string' ? input.to : '';
@@ -1239,8 +894,6 @@ export async function addWorkspaceManualEdge(id, input = {}) {
       return current;
     }
     const out = addManualEdge(current, { from, to, kind, display, detail }, new Date().toISOString());
-    // P1 answers bad input with { overrides, edge: null, error } instead of throwing; the checks
-    // above are at least as strict today, but a refusal must stay a 400, never a TypeError (500).
     if (!out.edge) throw err(out.error || 'invalid manual edge', 'BAD_REQUEST');
     edge = effectiveEdges(map, out.overrides).find((e) => e.id === out.edge.id) || out.edge;
     created = true;
@@ -1249,13 +902,6 @@ export async function addWorkspaceManualEdge(id, input = {}) {
   return { ...res, edge, created };
 }
 
-/**
- * Delete a manual edge. A scanned edge (x_) is never deleted — reject it instead.
- * @param {string} id
- * @param {string} edgeId  m_<12 hex>
- * @returns {Promise<{workspace:object, overrides:object, rerendered:boolean}>}
- * @throws err(code: BAD_REQUEST | NOT_FOUND)
- */
 export async function removeWorkspaceManualEdge(id, edgeId) {
   if (typeof edgeId === 'string' && AUTO_EDGE_ID_RE.test(edgeId)) {
     throw err('only manual edges can be deleted: reject a scanned edge instead', 'BAD_REQUEST');
@@ -1267,41 +913,23 @@ export async function removeWorkspaceManualEdge(id, edgeId) {
   });
 }
 
-/** Thin setter: edit only the description. */
 export async function updateWorkspaceDescription(id, text) {
   return updateWorkspace(id, { description: typeof text === 'string' ? text : '' });
 }
 
-/** Thin setter: rename only. Never recomputes the id (D1). */
 export async function renameWorkspace(id, name) {
   return updateWorkspace(id, { name: typeof name === 'string' ? name : '' });
 }
 
-/**
- * Delete a workspace: remove the store/workspaces/<id>/ directory (best-effort) and
- * the registry row. The workspace_projects children are removed by the FK
- * ON DELETE CASCADE (foreign_keys=ON, set on open). The module has no runs map —
- * the live-run 409 guard lives in the server route.
- *
- * Self-guarded: id MUST match the workspace-key shape AND the row MUST exist before
- * anything is removed; a crafted id (e.g. "../..") never reaches the rm — it throws
- * NOT_FOUND. (store_meta cleanup is owned by Phase 3 — see the cross-phase note.)
- * @param {string} id
- * @returns {Promise<{ok:true, warnings:string[]}>}
- * @throws err(code: NOT_FOUND) for a malformed or unknown id
- */
 export async function deleteWorkspace(id) {
   if (!id || typeof id !== 'string' || !WORKSPACE_KEY_RE.test(id)) {
     throw err(`workspace not found: ${id}`, 'NOT_FOUND');
   }
   getDb();
-  // Membership-first: only act on an id actually present.
   if (!prepare('SELECT 1 FROM workspaces WHERE id = ?').get(id)) {
     throw err(`workspace not found: ${id}`, 'NOT_FOUND');
   }
 
-  // Never orphan retained uncommitted work: deleting the store removes the
-  // pipeline dir the discard flow needs for its recovery patch, wedging the run.
   const memberRows = prepare(
     'SELECT * FROM pipelines WHERE workspace_key = ? AND archived_at IS NULL',
   ).all(id);
@@ -1312,8 +940,6 @@ export async function deleteWorkspace(id) {
     if (checkoutRecordsFor(memberRow)) {
       throw err(`workspace has a checked-out run (pipeline ${memberRow.id}); discard its checkout first`, 'RETAINED_WORKTREE');
     }
-    // P5: a Folder member keeps its changes and copy until Apply or Discard; deleting the store strands the copy. Archive is
-    // the way out for changes that were never listed: those can be neither applied nor discarded.
     if (folderApplyRetainFor(memberRow)) {
       throw err(
         `workspace has a run whose Folder changes are not applied yet (pipeline ${memberRow.id}); apply or discard them, or archive that run, first`,
@@ -1332,7 +958,6 @@ export async function deleteWorkspace(id) {
   }
   try {
     tx(() => {
-      // Children cascade via the workspace_projects FK (ON DELETE CASCADE).
       prepare('DELETE FROM workspaces WHERE id = ?').run(id);
     });
   } catch (e) {

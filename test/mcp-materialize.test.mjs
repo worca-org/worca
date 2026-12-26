@@ -1,6 +1,3 @@
-// test/mcp-materialize.test.mjs
-// MCP registry §5.4 + §5.7 rows 6–10: one membership becomes its --mcp-config entry — refs only in
-// the entry, values in env, stdio through the launcher — or a skip reason, first match wins.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { materializeCopy } from '../src/core/mcp/registry.mjs';
@@ -157,15 +154,12 @@ test('a finished string passes §4.3\'s screen again: a user name alone, a secre
   const hdr = mat({ type: 'http', url: 'https://h/mcp', headers: { 'X-Upstream': { field: 'v', prefix: 'https://' } }, fields: [field('v', { required: true })] },
     { values: { v: 'deploy@db.internal' } });
   assert.equal(hdr.server.headers['X-Upstream'], 'https://deploy@db.internal');
-  // no token runs through a secret ref (the placeholder word once completed `xoxr-` + ref, and `eyJ` + ref + `.`)
   assert.equal(env({ field: 's', prefix: 'xoxr-' }), `xoxr-${ref('s')}`);
   assert.equal(env({ field: 's', prefix: 'xox', suffix: 'r-abcdefghij' }), `xox${ref('s')}r-abcdefghij`, 'nor is a ref nothing');
   const jwt = mat(URLDEF(['https://h/p/eyJ', { field: 's' }, '.x'], [field('s', { secret: true, required: true })]), { secrets: { s: sec('s3cret-pw-1') } });
   assert.equal(jwt.server.url, `https://h/p/eyJ${ref('s')}.x`);
-  // a plugin's resolved dir is Worca's install (or linked) path, no typed text
   const dir = '/w/plugins/sk-analytics-toolkit/versions/3f9c21a';
   assert.equal(mat({ type: 'stdio', command: 'node', args: ['./server.mjs'] }, { source: 'plugin', dir }).server.args.at(-1), `${dir}/server.mjs`);
-  // in a url with no secret ref the placeholder word is a value's own text, a host like any other
   const word = mat(URLDEF([{ field: 'b' }, '/mcp'], [field('b', { required: true })]), { values: { b: 'https://mcpsecretref.example' } });
   assert.equal(word.server.url, 'https://mcpsecretref.example/mcp');
 });

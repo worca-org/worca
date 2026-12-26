@@ -1,4 +1,3 @@
-// test/ask-scope-gate.test.mjs — P4 (CONTRACT §4): project-bound acting tools act only on the chat's scope.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';

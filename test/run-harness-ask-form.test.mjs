@@ -1,16 +1,11 @@
-// test/run-harness-ask-form.test.mjs
-// The `kind:'form'` ask on the EXISTING 'question' frame (spec §4: "No new
-// transport, no new slot"), auto mode's D10 answer, and gate 3 in answer().
-// Driven directly against RunHarness's own methods — no run, no spawn, no DB.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { RunHarness, normalizeClarifyAnswer } from '../src/core/run-harness.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-useTempHome(after);   // the constructor touches settings/store readers
+useTempHome(after);
 
-/** A harness with just enough state for _ask: no pipeline, no steps, no clocks. */
 function harness({ auto = false } = {}) {
   const h = Object.create(RunHarness.prototype);
   h.auto = auto;
@@ -38,7 +33,6 @@ const ASK = {
   files: [{ index: 0, rel: 'mockups/a.png', name: 'a.png', mime: 'image/png', bytes: 12, sha256: 'a'.repeat(64) }],
 };
 
-/** A gate-3 validator with formAnswerValidator's RESULT-OBJECT contract. */
 const validator = (payload) => (payload?.values?.verdict === 'approve' || payload?.values?.verdict === 'changes'
   ? { ok: true, payload: { form: ASK.form, version: ASK.version, values: { verdict: payload.values.verdict } } }
   : { ok: false, errors: [{ path: 'verdict', code: 'enum', message: 'verdict must be approve or changes' }] });

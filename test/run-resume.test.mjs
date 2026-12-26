@@ -1,5 +1,3 @@
-// test/run-resume.test.mjs — where a saved run resumes (src/core/run-resume.mjs): the rule the server's Resume and
-// `worca resume` share, so the CLI refuses what the server refuses. In process, no CLI child, no real claude.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -14,7 +12,6 @@ useTempHome(after);
 const NOT_ONBOARDED = 'project for this pipeline is not onboarded on this machine';
 const WS_NOT_ONBOARDED = 'workspace for this pipeline (or one of its members) is not onboarded on this machine';
 
-/** A saved workspace run over `dirs` (its workspace_meta as a run writes it). */
 function wsSaved(id, wsKey, dirs) {
   const projects = dirs.map((d) => ({ projectKey: projectKey(d), projectDir: d, projectName: 'm' }));
   return { row: { id, target: 'workspace', project_key: projectKey(dirs[0]), workspace_key: wsKey,

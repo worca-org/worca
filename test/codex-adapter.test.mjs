@@ -1,6 +1,3 @@
-// test/codex-adapter.test.mjs — the codex engine adapter:
-// argv, the `exec --json` normalizer against real captures (test/fixtures/codex), cost
-// estimation from cumulative usage, error classification, and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, chmodSync, rmSync, mkdirSync } from 'node:fs';
@@ -27,10 +24,7 @@ function replay(name, opts = {}) {
   return { events, final: n.finish() };
 }
 
-// ── argv ─────────────────────────────────────────────────────────────────────
-
 test('fresh run: exec --json, no user config, workspace-write sandbox, the prompt on stdin', () => {
-  // --ignore-user-config: the user's own MCP servers, plugins and default model never ride along.
   assert.deepEqual(buildCodexArgs({}), ['exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--sandbox', 'workspace-write', '-']);
 });
 
@@ -64,8 +58,6 @@ test('session ids are engine-qualified; a foreign (claude) id is not a codex thr
   assert.equal(codexThreadOf(undefined), null);
 });
 
-// ── stream normalizer (real captures) ─────────────────────────────────────────
-
 test('a captured exec run normalizes to session, text, tool + result, stderr notes, result', () => {
   const { events, final } = replay('exec-command.jsonl');
   for (const e of events) assert.ok(EVENT_TYPES.has(e.type), e.type);
@@ -80,7 +72,6 @@ test('a captured exec run normalizes to session, text, tool + result, stderr not
   const result = events.find((e) => e.type === 'result');
   assert.equal(result.text, 'I’ll read the file and return only its contents.\nhello');
   assert.equal(result.isError, false);
-  // Claude-style usage, so worca's per-model cost overrides can price it: cached input is split out.
   assert.deepEqual(result.usage, { input_tokens: 35101 - 28544, cache_read_input_tokens: 28544, cache_creation_input_tokens: 0, output_tokens: 139 });
   assert.equal('costUsd' in result, false, 'no model named, no price');
   assert.deepEqual(final.cumulativeUsage, { input: 35101, cached: 28544, cacheWrite: 0, output: 139, reasoning: 0 });
@@ -124,7 +115,6 @@ test('a stream retry codex recovers from does not fail the turn', () => {
   assert.ok(events.some((e) => e.type === 'stderr' && e.text === 'codex: Reconnecting... 1/5 (stream disconnected before completion: error sending request)'));
   assert.ok(events.some((e) => e.type === 'result'));
   assert.equal(n.finish().error, null);
-  // No turn.completed after it: the last top-level error is the failure.
   const cut = createCodexNormalizer();
   lines.slice(0, 3).forEach((l) => cut.push(l));
   assert.match(cut.finish().error, /^Reconnecting\.\.\. 1\/5/);
@@ -143,21 +133,17 @@ test('collab_tool_call items are flat sub-agent spawn and finish, never tools', 
 });
 
 test('a real fan-out stream (collab-wait.jsonl): the bare wait item still gets a label, the role\'s type and a model', () => {
-  // codex-cli 0.146 streams only the parent's `wait`: no prompt, no receivers, no agent type.
   const { events } = replay('collab-wait.jsonl', { model: 'gpt-5.6-sol', subagent: { type: 'worca_investigator', model: null } });
   const sub = events.filter((e) => e.type === 'subagent');
   assert.deepEqual(sub, [
     { type: 'subagent', event: 'spawn', toolUseId: 'item_0', label: 'Codex sub-agents', description: 'Codex sub-agents', subagentType: 'worca_investigator', model: 'gpt-5.6-sol' },
     { type: 'subagent', event: 'finish', toolUseId: 'item_0' },
   ]);
-  // The role's own model wins over the parent's; no role: the parent's model, no type.
   const own = replay('collab-wait.jsonl', { model: 'gpt-5.6-sol', subagent: { type: 'worca_investigator', model: 'gpt-5.6-luna' } }).events.find((e) => e.type === 'subagent');
   assert.equal(own.model, 'gpt-5.6-luna');
   const bare = replay('collab-wait.jsonl', { model: 'gpt-5.6-sol' }).events.find((e) => e.type === 'subagent');
   assert.equal(bare.subagentType, undefined);
   assert.equal(bare.model, 'gpt-5.6-sol');
-  // Another collab tool names itself (codex-cli 0.163 no longer streams send_message, followup_task,
-  // interrupt_agent or list_agents items; the label does not depend on which tool it is).
   const msg = createCodexNormalizer().push({ type: 'item.started', item: { id: 'c9', type: 'collab_tool_call', tool: 'spawn_agent', prompt: null } });
   assert.equal(msg[0].label, 'Codex sub-agents: spawn agent');
 });
@@ -177,20 +163,15 @@ test('a non-JSON line (banner) is skipped', () => {
   assert.deepEqual(createCodexNormalizer().push('Reading additional input from stdin...'), []);
 });
 
-// ── cost ──────────────────────────────────────────────────────────────────────
-
 test('estimateCodexCostUsd: cached input at a tenth (or the row\'s own rate), reasoning not double-billed, unknown model null', () => {
   const c = estimateCodexCostUsd('gpt-5.5', { input: 1_000_000, cached: 0, output: 0 });
   assert.equal(c, 5);
   assert.equal(estimateCodexCostUsd('gpt-5.5', { input: 1_000_000, cached: 1_000_000, output: 0 }), 0.5);
   assert.equal(estimateCodexCostUsd('gpt-5.5', { input: 0, cached: 0, output: 1_000_000, reasoning: 1_000_000 }), 30);
-  // gpt-6.1-sol's cached input is $0.10, a twentieth of its $2 input.
   assert.equal(estimateCodexCostUsd('gpt-6.1-sol', { input: 1_000_000, cached: 1_000_000, output: 0 }), 0.1);
   assert.equal(estimateCodexCostUsd('mystery', { input: 1, cached: 0, output: 1 }), null);
   assert.equal(estimateCodexCostUsd(undefined, { input: 1, cached: 0, output: 1 }), null);
 });
-
-// ── errors and auth ──────────────────────────────────────────────────────────
 
 test('classifyCodexError maps the codex failure texts', () => {
   assert.equal(classifyCodexError(new Error('401 Unauthorized')), 'auth');
@@ -220,8 +201,6 @@ test('capabilities: the design §10.3 map', () => {
   const off = Object.entries(codexCapabilities).filter(([, v]) => v === false).map(([k]) => k).sort();
   assert.deepEqual(off, ['allowedTools', 'hookTelemetry', 'turnBudget']);
 });
-
-// ── spawn (fake codex) ────────────────────────────────────────────────────────
 
 function fakeCodex(dir, { fixture, code = 0, stderr = '' }) {
   const bin = join(dir, 'codex');
@@ -319,8 +298,6 @@ test('runCodexProcess: a stream retry followed by a completed turn resolves', PO
 });
 
 test('runCodexProcess: a stderr tracing line does not hide the usage limit the turn failed with', POSIX, async () => {
-  // codex logs recoverable tool errors to stderr during a normal turn; the failure
-  // itself is on stdout.
   const dir = tmp();
   const limit = "You've hit your usage limit. Upgrade to Pro or try again in 3 days 1 hour.";
   writeFileSync(join(dir, 'limit.jsonl'), [
@@ -364,7 +341,6 @@ test('codexPreflight: signed in passes; signed out and a missing binary refuse; 
   assert.match((await codexPreflight({ bin: bin('out', 'echo "Not logged in"; exit 1') })).refusal, /is not signed in; run `codex login`/);
   assert.match((await codexPreflight({ bin: join(dir, 'no-such-codex') })).refusal, /cannot run .*no-such-codex \(ENOENT\): install codex, or point WORCA_CODEX_BIN at it/);
   assert.match((await codexPreflight({ bin: bin('mute', 'exit 0') })).warning, /could not tell whether/);
-  // The cause words the refusal short in the pickers (harness-state.mjs).
   assert.equal((await codexPreflight({ bin: bin('out2', 'echo "Not logged in"; exit 1') })).cause, 'signin');
   assert.equal((await codexPreflight({ bin: join(dir, 'no-such-codex') })).cause, 'missing');
 });

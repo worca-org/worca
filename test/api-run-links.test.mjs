@@ -1,5 +1,3 @@
-// test/api-run-links.test.mjs — GET /api/run-links/:runId (runs redesign §5a.1): an old `#running/<runId>` link from
-// chat history names the saved run it became. Booted like test/api-runs-bulk.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';

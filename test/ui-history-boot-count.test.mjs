@@ -1,8 +1,3 @@
-// test/ui-history-boot-count.test.mjs
-// On the first WS `hello`, history is background-loaded (PR states ready) even when
-// boot lands on the default New-pipeline view (Runs never opened). The finished runs
-// never number the Runs menu item: it counts live runs and Needs you only (D11).
-// Boots the REAL app.js under jsdom.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -38,7 +32,7 @@ async function boot({ fetchHandler } = {}) {
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -64,8 +58,8 @@ test('first connect background-loads history (Runs stays hidden, no Needs-you co
   const historyFetches = () => ctx.calls.filter((c) => c.url.endsWith('/api/history')).length;
   const before = historyFetches();
 
-  ctx.hello();                 // server greets the socket -> background history load
-  await ctx.tick();            // let /api/history resolve + paint
+  ctx.hello();
+  await ctx.tick();
 
   await checkRows([
     { name: 'first connect background-loads history without opening Runs or numbering its menu item', run: () => {
@@ -73,8 +67,6 @@ test('first connect background-loads history (Runs stays hidden, no Needs-you co
       const doc = ctx.window.document;
       assert.ok(doc.querySelector('[data-view="runs"]').classList.contains('hidden'),
         'the Runs view stays hidden');
-      // The Runs button's textContent holds both badges (the hidden Needs-you one reads "0"),
-      // so read each: three stopped rows need nobody and are not live.
       assert.equal(doc.querySelector('#nav-needs-count').hidden, true, 'no Needs-you count for finished runs');
       assert.equal(doc.querySelector('#nav-running-count').textContent, '0', 'the live count, not the 3 finished runs');
       assert.equal(doc.querySelector('#nav-running-count').hidden, true, 'and a zero is hidden');
@@ -82,7 +74,6 @@ test('first connect background-loads history (Runs stays hidden, no Needs-you co
     { name: 'the background load also triggers Phase-2 PR enrichment so PR states are ready', run: async () => {
       const post = ctx.calls.find((c) => c.url.endsWith('/api/history/pr') && c.opts.body);
       assert.ok(post, 'enrichment was requested on boot');
-      // settle the watchdog so the test process exits clean
       const token = JSON.parse(post.opts.body).token;
       ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'history-pr', token, done: true, items: [] }) });
       await ctx.tick();
@@ -99,6 +90,6 @@ test('reconnect (second hello) does not re-load when already booted', async () =
     },
   });
   ctx.hello(); await ctx.tick();
-  ctx.hello(); await ctx.tick();               // a reconnect greeting
+  ctx.hello(); await ctx.tick();
   assert.equal(historyFetches, 1, 'history is background-loaded once, not on every reconnect');
 });

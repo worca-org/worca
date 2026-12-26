@@ -1,9 +1,3 @@
-// The Design stage controller (SPEC section 3, C-5, C-6, C-8, M11): it feeds C-5 frames, C-6 messages and the
-// person's actions through the pure model (stage-model.mjs), runs the effects it returns against the frame host, the
-// reveal, the overlay and the socket, and paints the model at most once per animation frame (twice a second under
-// reduced motion) into the stage head, the `.frame-box`, the overlay, the HUD and the Agents popover. Nothing runs at
-// load time: only `createStage` touches `win`, and only through its arguments.
-
 import {
   KIND_STAGE, LIVE_BUILD, initialStage, reduceFrame, reduceBridge, reduceUser, cameraStep, selectLayout, selectCursors,
   placeCursors, selectMarks, pruneGuides, selectHud, selectAgentRows, selectPlanRows, selectKindChrome, selectStandby, crewOf, viewSig,
@@ -21,18 +15,14 @@ import { createDotOrbs } from '../dot-orb.mjs';
 import { h } from '../dom.mjs';
 import { jsonFetch } from '../http.mjs';
 
-// L4.9: the desktop page width before a plan names its canvas. A deck or a video is always 1920×1080 (a video at 60
-// fps), so its first `hello` has a height too.
 const CANVAS_FALLBACK = Object.freeze({ w: 1280 });
 const FILM_FPS = 60;
 const canvasFallback = (kind) => {
   if (!KIND_STAGE[kind]?.board) return CANVAS_FALLBACK;
   return kind === 'video' ? { ...BOARD_CANVAS, fps: FILM_FPS } : { ...BOARD_CANVAS };
 };
-// Under reduced motion the stage paints at 2 Hz, as the mock does.
 const REDUCED_PAINT_MS = 500;
 const REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
-// A cached preview token is not used for a fetch this long before the server's `expiresAt` (as the frame host).
 const TOKEN_MARGIN_MS = 60000;
 const VIEWPORT_BUTTONS = Object.freeze([['desktop', 'Desktop'], ['tablet', 'Tablet'], ['phone', 'Phone']]);
 
@@ -41,16 +31,6 @@ const count = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 const money = (v) => (Number.isFinite(v) ? v : 0);
 const enc = encodeURIComponent;
 
-/**
- * `GET /api/design/:id` (C-8, Contract issue 6) as model input: the store's `build` row becomes a `design-build`
- * (`seq` 0, C-5's 10 `stats` keys, `elapsedMs` from `startedAt` to `endedAt ?? now`, the section counts from the
- * top-level records), and a plan becomes a `design-plan` (`planRev` 1) whose sections carry their record's `status`,
- * `agentId` and `summary`, so `band`, `estHeight` and `duration` come along.
- * @param {{design?: {id?: string}, plan?: {canvas?: object, sections?: object[]}|null, build?: object|null,
- *   sections?: object[]}} detail
- * @param {number} [now] epoch ms, for a round still running
- * @returns {object[]}
- */
 export function detailToFrames(detail, now = Date.now()) {
   const d = isObject(detail) ? detail : {};
   const row = isObject(d.build) && typeof d.build.id === 'string' && d.build.id ? d.build : null;
@@ -94,27 +74,11 @@ export function detailToFrames(detail, now = Date.now()) {
   return frames;
 }
 
-/**
- * The stage of one design, built into `host` (the view's `section.dz-stage`): the head (state word, viewport switch on
- * a web stage, `exportSlot`), and the well holding the frame, the overlay, the empty and lost lines, the dot tip, the
- * Agents popover and the HUD. `fetch` reaches C-8's routes, `sendWs` the socket. `onPicked(pin)` gets each element the
- * person pins, `onPlan(rows)` the Plan list's rows at every paint, `onExport` the HUD's Export (disabled without it),
- * `onFrameLost({mode})` a frame that could not come back. `prompt` is never called: Resume asks nothing (M13).
- * `pictures` is the design's picture log (pictures.mjs): the Agents popover ends with the round's pictures, and a
- * change in the log repaints it.
- * @param {{doc: Document, win: Window, host: HTMLElement, design: {id: string, kind: string, version?: number},
- *   fetch: Function, sendWs: (msg: object) => void, prompt?: Function, onPicked?: (pin: object) => void,
- *   onExport?: () => void, onPlan?: (rows: object) => void, onFrameLost?: (lost: {mode: string}) => void,
- *   pictures?: {tally: (round: number) => {made: number, failed: number, usd: number},
- *     subscribe: (fn: () => void) => () => void} | null}} deps
- */
 export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, onPicked, onExport, onPlan, onFrameLost, pictures = null }) {
   const designId = design.id;
   const kind = design.kind;
-  // Followed live: a stage kept open (a design chat's Design tab) sees the setting change too.
   const reducedMq = win.matchMedia?.(REDUCED_QUERY) || null;
   let reduced = reducedMq?.matches === true;
-  // The reducers read the monotonic clock; a preview token's `expiresAt` is epoch ms, so the token clock is the wall.
   const clock = () => win.performance.now();
   const wallNow = () => (win.performance.timeOrigin || 0) + win.performance.now();
   const base = `/api/design/${enc(designId)}`;
@@ -133,16 +97,14 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
   let preview = null;
   let lastLoad = null;
   let lostMode = null;
-  let built = version > 0;      // the design has a page from an earlier round: the frame always shows it
+  let built = version > 0;
   let chatBusy = false;
   let standbySig = '';
-  // A saved view waiting for the run doc's `ready` (`restoreView`), then for the first measured page height.
   let pendingView = null;
   let reclamp = null;
 
   const make = (tag, cls, text) => h(doc, tag, cls, text);
 
-  // The head: the state word, the viewport switch (web only), and the slot P6's Export menu takes.
   const head = make('div', 'dz-stage-head');
   const stateEl = make('span', 'dz-state');
   const stateWord = doc.createTextNode('');
@@ -168,8 +130,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
   const exportSlot = make('div', 'dz-menu-anchor');
   head.append(exportSlot);
 
-  // The well. The frames get their own first child of `.frame-box`, so every new iframe stays under the overlay. A
-  // video's well raises the HUD, its tip and the Agents popover above the timeline.
   const wrap = make('div', 'dz-wrap');
   if (kind === 'video') wrap.classList.add('is-film');
   const frameBox = make('div', 'frame-box');
@@ -177,8 +137,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
   frameBox.append(frameMount);
   const empty = make('div', 'dz-empty', 'Nothing built yet');
   empty.hidden = true;
-  // What the well says while the frame has nothing to show (selectStandby): the orb, a title, a line, and what the
-  // lead does right now. The frame stays mounted under it, so it loads and measures meanwhile.
   const orbs = createDotOrbs({ doc, win });
   const standby = make('div', 'dz-standby');
   standby.hidden = true;
@@ -198,7 +156,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
 
   const post = (url, body) => jsonFetch('POST', url, body, { fetch: fetchFn });
 
-  // Every frame host mint goes to the route; the answer is kept for the stage's own fetches of draft files.
   async function mint() {
     const token = await post(`${base}/preview-token`, {});
     if (isObject(token) && typeof token.base === 'string' && Number.isFinite(token.expiresAt)) {
@@ -218,7 +175,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     doc, win, mount: frameMount, mint, now: wallNow,
     onMessage: (msg) => onFrameMessage(msg),
     onSwap: () => { lost.hidden = true; lostMode = null; },
-    // A lost frame sends no more `time`: a film's sound would play on.
     onLost: ({ mode }) => {
       lostMode = mode;
       lost.hidden = false;
@@ -237,13 +193,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
 
   const overlay = createOverlay({ doc, win, host: frameBox, reduced: () => reduced, onCursor: (id) => showAgent(id) });
 
-  /**
-   * A finished deck's rail thumbnails (L7.6): a second frame host on the build doc in `mount`, laid out by the rail's
-   * own `board`. None of its messages reach the model; its `ready` gets the build doc's `hello`, then `onReady`.
-   * @param {HTMLElement} mount
-   * @param {{onReady: () => void}} o
-   * @returns {{post: (t: string, fields?: object) => boolean, destroy: () => void}}
-   */
   function openRailFrame(mount, { onReady }) {
     const rail = createFrameHost({
       doc, win, mount, mint, now: wallNow,
@@ -259,9 +208,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     return { post: rail.send, destroy: rail.destroy };
   }
 
-  // A deck or a video (L7.23): the board message the build doc lays its tiles out by, and a finished deck's rail. An
-  // agent's colour is its crew token; one with no record (opened from detail frames) has none, and the CSS falls back.
-  // A video's voice and music (SPEC D12) come from the design's sound route; no answer is no sound.
   const chrome = board ? createKindChrome({
     doc, wrap, kind,
     post: (t, f) => frame.send(t, f),
@@ -306,7 +252,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
 
   reload.addEventListener('click', () => { loadDoc(lostMode ?? frame.mode() ?? 'build', { fresh: true }); });
 
-  /** One input through its reducer, then the camera; the effects run in order, then a paint is due. */
   function dispatch(reducer, input) {
     if (destroyed) return;
     const now = clock();
@@ -315,22 +260,14 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     const c = cameraStep(r.state, now);
     const changed = c.state !== state;
     state = c.state;
-    // A round that ends while the stage is on screen is a new version on the server (a snapshot): the saved view's sig
-    // must say so, or the next fresh read of the design reads as another round. `open` reads the version itself.
     if (!opening && (LIVE_BUILD.includes(before.status) || before.status === 'paused') && state.status === 'done') version += 1;
-    // A new round loads a new build doc: what the reveal sent the old one says nothing of it, so the same text written
-    // again in this round is sent, not skipped as already shown.
     if (state.buildId !== before.buildId) for (const key of Object.keys(before.drafts)) reveal.drop(key);
-    // A person's zoom or scroll, a new round or a live one: a saved view no longer says where the person wants to be.
     if ((pendingView || reclamp) && (state.buildId !== before.buildId || LIVE_BUILD.includes(state.status) || state.status === 'paused')) { pendingView = null; reclamp = null; }
     if (pendingView && !state.camera.on) pendingView = null;
     const effects = [...r.effects, ...c.effects];
     for (const e of effects) runEffect(e);
-    // A Continue that lands after `done` and before the run doc's `ready` leaves the run doc on its way: a live round
-    // shows the build doc.
     if (LIVE_BUILD.includes(state.status) && lastLoad === 'run') loadDoc('build');
     if (changed || effects.length) schedulePaint();
-    // At once, so a live status reaches the chrome before the next input; it compares before it posts or rebuilds.
     chrome?.update(selectKindChrome(state));
   }
 
@@ -352,7 +289,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     }
   }
 
-  // A doc already on its way is not asked for twice; a fresh load (Reload, a server reboot) always goes.
   function loadDoc(mode, { fresh = false } = {}) {
     if (destroyed) return;
     if (!fresh && frame.pendingMode() === mode) return;
@@ -360,8 +296,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     frame.load(mode, { fresh }).catch(() => {});
   }
 
-  /** A draft too big for its frame (C-5): the gate serves the work dir from disk. Its text applies only when it is the
-   *  size the frame said; otherwise the disk has moved on, and a snapshot catches up. */
   async function fetchFile(e) {
     let text = null;
     try {
@@ -388,14 +322,9 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
       const detail = await res.json();
       if (destroyed) return;
       for (const f of detailToFrames(detail, wallNow())) dispatch(reduceFrame, f);
-    } catch {
-      // The next frame or hello catches up.
-    }
+    } catch {}
   }
 
-  // A C-6 message the frame host passed: `zoom` is the person's ctrl or meta wheel over the frame, in its viewport px.
-  // Only the build doc's bridge sends it; one from a run doc is the page's own script, and zooms nothing. The chrome
-  // sees a message after the model reduced it (L7.30): only `ready`'s reducer sets `docMode`, which the chrome reads.
   function onFrameMessage(msg) {
     if (msg.t === 'zoom') {
       if (frame.mode() === 'build') dispatch(reduceUser, { type: 'zoom', dy: msg.dy, stageY: msg.y * selectLayout(state).s });
@@ -406,11 +335,9 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     if (!destroyed) applyPending(msg);
   }
 
-  // The saved camera lands once the run doc is up: its `ready` reset the scroll, so the restore comes after it. Its page
-  // height may be unknown until the first `rects`, which clamps it again. A build doc's `ready` forgets it.
   function applyPending(msg) {
     if (msg.t === 'ready') {
-      if (msg.mode !== 'run') return;   // a build doc's ready only comes with a live round, which already cancelled the restore
+      if (msg.mode !== 'run') return;
       if (!pendingView) return;
       const v = pendingView;
       pendingView = null;
@@ -429,7 +356,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     frameBox.style.height = `${h}px`;
   }
 
-  /** `.frame-box` from `selectLayout` (M11); while a move eases, never shorter than before it (L4.26). */
   function writeBox(layout) {
     if (!(layout.s > 0)) return;
     frameBox.style.width = `${layout.pageW}px`;
@@ -447,9 +373,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     settleId = null;
   }
 
-  // The camera's move: the box eases by `--cam-ms`, the frame scrolls in the bridge's own tween (L4.27). A box growing
-  // takes its height at once; one shrinking keeps the taller height until the ease has ended, which starts
-  // with a later frame than this.
   function applyCamera(e) {
     const ms = Number.isFinite(e.ms) && e.ms > 0 ? e.ms : 0;
     const layout = selectLayout(state);
@@ -469,7 +392,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     frame.send('scroll', { y: e.y, behavior: ms ? 'smooth' : 'auto', ...(ms ? { ms } : {}) });
   }
 
-  /** The Agents popover's model: the round's agent rows, then its pictures. */
   const panelModel = () => ({ ...selectAgentRows(state), pictures: pictures ? pictures.tally(state.round) : null });
   const unsubscribe = pictures ? pictures.subscribe(() => schedulePaint()) : () => {};
 
@@ -479,7 +401,7 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
   }
   function cancelPaint() {
     if (paintId === null) return;
-    win.clearTimeout(paintId);                    // either kind: reduced motion may have changed since it was set
+    win.clearTimeout(paintId);
     win.cancelAnimationFrame(paintId);
     paintId = null;
   }
@@ -522,12 +444,10 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     paintStandby();
   }
 
-  /** The frame shows only once it has something to show; until then the well says what is going on. */
   function paintStandby() {
     if (state.status === 'done') built = true;
     const sb = opened ? selectStandby(state, { built, chatBusy }) : null;
     wrap.classList.toggle('is-blank', Boolean(sb));
-    // The idle line stays `.dz-empty`'s; the standby panel is for work in progress and a round halted before its plan.
     const show = Boolean(sb) && empty.hidden;
     const sig = show ? JSON.stringify(sb) : '';
     if (sig === standbySig) return;
@@ -551,7 +471,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
   if (ro) ro.observe(wrap);
   else win.addEventListener('resize', measure);
 
-  // L4.21: a ctrl or meta wheel over the well zooms about the pointer; a plain one is the page's.
   function onWheel(e) {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
@@ -559,8 +478,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
   }
   wrap.addEventListener('wheel', onWheel, { passive: false });
 
-  // Esc from anywhere in the well closes the Agents popover, also once the person moved the focus out of it (back to a
-  // HUD dot, say). The HUD's Stop question and the popover itself take their Esc first.
   function onWellKey(e) {
     if (e.key !== 'Escape' || !panel.isOpen()) return;
     e.stopPropagation();
@@ -577,14 +494,12 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
   function setViewport(name) { dispatch(reduceUser, { type: 'viewport', name }); }
   function follow() { dispatch(reduceUser, { type: 'follow' }); }
 
-  /** C-8 `continue` with only the fields given; a refusal rejects with the server's `error` and shows in the HUD. */
   async function resume({ sections } = {}) {
     if (!state.buildId) throw new Error('There is no round to resume');
     await post(`${base}/builds/${enc(state.buildId)}/continue`, sections === undefined ? {} : { sections });
   }
 
   return {
-    /** The detail's frames, and nothing else: the model's own effects load the doc and subscribe. */
     async open(detail) {
       if (destroyed) return;
       opened = true;
@@ -597,8 +512,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
       schedulePaint();
     },
     pushFrame(f) { dispatch(reduceFrame, f); },
-    // The socket said hello again: a rebooted server minted new tokens, so the frame reloads fresh; an open build asks
-    // for a snapshot.
     onHello({ rebooted = false } = {}) {
       if (destroyed) return;
       const mode = frame.pendingMode() ?? frame.mode();
@@ -610,7 +523,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
       dispatch(reduceUser, { type: 'pick', on: Boolean(on) });
     },
     loadRunDoc() { built = true; loadDoc('run'); schedulePaint(); },
-    /** The chat is working on a message (or stopped): an empty stage says so instead of `Nothing built yet`. */
     setChatBusy(on) {
       if (destroyed || chatBusy === Boolean(on)) return;
       chatBusy = Boolean(on);
@@ -621,7 +533,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
     setViewport,
     follow,
     showAgent,
-    /** The person's view as it stands, for `restoreView` later: null until the stage opened a design with a page. */
     viewState() {
       if (destroyed || !opened || !(version > 0)) return null;
       const c = chrome?.viewState() ?? { slide: null, filmT: null };
@@ -631,9 +542,6 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
         scale: state.camera.scale, y: Math.max(0, state.scroll.y), hud: hidden, slide: c.slide, filmT: c.filmT,
       };
     },
-    /** Put a saved view back, after `open`. 'dropped': it is not for this design as it is now (another round, canvas or
-     *  slide count), nothing changed. 'partial': a round is live, so only the viewport and the HUD come back and the
-     *  camera follows the crew. 'applied': the camera, slide and film time follow with the run doc's `ready`. */
     restoreView(saved) {
       if (destroyed || !opened || !isObject(saved) || !isObject(saved.sig)) return 'dropped';
       const now = { ...viewSig(state), version };

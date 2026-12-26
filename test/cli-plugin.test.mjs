@@ -1,9 +1,3 @@
-// test/cli-plugin.test.mjs — `worca plugin <verb>` subcommand family.
-// Harness mirrors test/cli-subcommands.test.mjs (spawn the real CLI). Two safety
-// nets on every spawn: WORCA_MOCK=1 (if a regression ever routes `plugin …`
-// into the bare-positional-prompt path, the run degrades to an offline mock run
-// instead of spawning claude) and a throwaway non-git cwd (so such a stray run
-// can never create worktrees/branches inside THIS repo).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -78,8 +72,6 @@ test('plugin init scaffolds a plugin that validates cleanly (strict)', async () 
   assert.deepEqual(flow.nodes.map((n) => n.kind), ['task', 'agent', 'end']);
   assert.equal(flow.nodes[1].key, 'demoPluginHelper');
   assert.equal(flow.wires.length, 2);
-  // Product-name rule: user-facing scaffold prose says "worca", never "worca-cc"
-  // (the worca-cc-plugin.json filename and the worca-cc-api key are identifiers).
   const agentMd = await readFile(join(dir, 'agents', 'demoPluginHelper.md'), 'utf8');
   assert.match(agentMd, /worca plugin\./);
   assert.doesNotMatch(agentMd, /worca-cc/);
@@ -96,7 +88,7 @@ test('validate --strict exits 2 on an injected unknown manifest field; non-stric
   await run(['plugin', 'init', 'strict-plugin', '--dir', dir], { home });
   const mPath = join(dir, 'worca-cc-plugin.json');
   const m = JSON.parse(await readFile(mPath, 'utf8'));
-  m.bogusField = true; // unknown fields are ignored normally, an ERROR under --strict
+  m.bogusField = true;
   await writeFile(mPath, JSON.stringify(m, null, 2));
   const lax = await run(['plugin', 'validate', dir], { home });
   assert.equal(lax.code, 0, lax.stderr);
@@ -116,7 +108,6 @@ test('validate names a broken ask form: exit 0 with a warning, exit 2 under --st
     title: 'Pick one',
     data: { type: 'object', required: ['summary'], properties: { summary: { type: 'string' } } },
     answer: { type: 'object', required: ['verdict'], properties: { verdict: { type: 'string', enum: ['yes', 'no'] } } },
-    // `grid` is not in the widget catalog and carries no `fallback` -> gate 1.
     layout: [{ widget: 'grid', bind: 'data.summary' }, { widget: 'select', field: 'verdict', label: 'Verdict' }],
     example: { summary: 'Something happened.' },
   } } };
@@ -153,14 +144,12 @@ test('exec under WORCA_MOCK prints the canned frame result as JSON on stdout', a
   await run(['plugin', 'link', dir], { home });
   const r = await run(['plugin', 'exec', 'exec-plugin', 'main', 'listTasks'], { home });
   assert.equal(r.code, 0, r.stderr);
-  const result = JSON.parse(r.stdout); // stdout carries ONLY the result JSON (scriptable)
+  const result = JSON.parse(r.stdout);
   assert.ok(Array.isArray(result.tasks), `expected canned {tasks:[...]}, got: ${r.stdout}`);
   assert.ok(result.tasks.length >= 1);
   assert.ok(result.tasks.every((t) => t.id && t.title));
 });
 
-// One repo ships all three: tidy (node, scaffolded with a case), lintAll (shell, scaffolded
-// with a case) and tidyShell (a hand-written shell meta whose receipt line names its command).
 test('install --yes from a local git repo installs end to end; the receipt summarizes shipped scripts and their cases', async () => {
   const home = await freshDir('worca-cc-cli-plugin-');
   const repoDir = await freshDir('worca-cc-plugin-repo-');
@@ -186,7 +175,6 @@ test('install --yes from a local git repo installs end to end; the receipt summa
       assert.equal(r.code, 0, r.stderr + r.stdout);
       assert.match(r.stdout, /will install local-plugin/);
       assert.match(r.stdout, /installed:/);
-      // A shipped script: the receipt names it with its runtime and command.
       assert.match(r.stdout, /^  script: tidyShell \(shell, npm run tidy\)$/m);
       assert.match(list.stdout, /local-plugin/);
       assert.match(list.stdout, /3 scripts\b/);
@@ -216,13 +204,7 @@ test('unknown verb exits 2; bare `worca plugin` prints help at 0', async () => {
 test('plugin list prints the API-3 data-contract line for an outdated plugin', async () => {
   const home = await freshDir('worca-cc-cli-plugin-');
   const dir = join(await freshDir('worca-cc-plugin-init-'), 'stale-plugin');
-  // No `workflows` part: this test is about the SIDECAR contract, and a v2
-  // example flow wired to a downgraded agent would fail the graph rules too.
   await run(['plugin', 'init', 'stale-plugin', '--dir', dir, '--with', 'task-source,agents'], { home });
-  // An honest old plugin: an API-1 range shipping API-1 data. It still LINKS
-  // (warn path — its connector works); worca just ignores the agent it ships.
-  // `plugin link` REFUSES a `>=3 <4` manifest shipping a v1 sidecar (the hard
-  // gate), so an "outdated plugin" fixture must declare an OLD range.
   const mPath = join(dir, 'worca-cc-plugin.json');
   const m = JSON.parse(await readFile(mPath, 'utf8'));
   m.engines['worca-cc-api'] = '>=1 <2';
@@ -253,8 +235,6 @@ test('plugin link surfaces the mid-migration cause at every level, with no deriv
   const dir = join(await freshDir('worca-cc-plugin-init-'), 'midmig-plugin');
   await run(['plugin', 'init', 'midmig-plugin', '--dir', dir,
     '--with', 'task-source,agents,skills,workflows'], { home });
-  // The plugin author ports the HARDER half first: the template is already a v2
-  // graph while the sidecar is still v1.
   const metaPath = join(dir, 'agents', 'midmigPluginHelper.meta.json');
   const meta = JSON.parse(await readFile(metaPath, 'utf8'));
   delete meta.metaVersion; delete meta.inputs; delete meta.outputs;
@@ -268,8 +248,6 @@ test('plugin link surfaces the mid-migration cause at every level, with no deriv
   assert.match(hardOut, /error: workflows\/example-flow\.json: references agent key "midmigPluginHelper" whose sidecar is not a valid meta v2 sidecar/);
   assert.doesNotMatch(hardOut, /V4:|V5:|V20:|V21:/, 'no derived template errors');
 
-  // The SAME tree under an API-1 range links — and the author still reads the
-  // accurate cause, as a warning.
   const mPath = join(dir, 'worca-cc-plugin.json');
   const m = JSON.parse(await readFile(mPath, 'utf8'));
   m.engines['worca-cc-api'] = '>=1 <2';
@@ -282,14 +260,10 @@ test('plugin link surfaces the mid-migration cause at every level, with no deriv
   assert.match(softOut, /linked midmig-plugin ->/);
 });
 
-/** Workflow rows of a spawned CLI's HOME, read in a SEPARATE process so this
- *  test file's own DB handle (a different WORCA_HOME) is never involved. */
 function workflowRows(home) {
   const mod = pathToFileURL(resolve(__dirname, '..', 'src', 'core', 'workflows.mjs')).href;
   const src = `const m = await import(${JSON.stringify(mod)});`
     + 'const ws = await m.listWorkflows();'
-    // wf_presentation (schema V30), wf_architecture_c4 (V55), wf_promo_video (V57), wf_build_plan (V113) and wf_plans (V115) are shipped seeds on
-    // every store; this helper is about plugin-authored rows, so drop them.
     + 'const seeds = ["wf_presentation", "wf_architecture_c4", "wf_promo_video", "wf_build_plan", "wf_plans"];'
     + 'process.stdout.write(JSON.stringify(ws.filter((w) => !seeds.includes(w.id)).map((w) => ({ id: w.id, name: w.name }))));';
   const r = spawnSync(process.execPath,
@@ -315,7 +289,6 @@ test('link imports the scaffolded pipeline template; reimport refreshes a live e
   const list = await run(['plugin', 'list'], { home });
   assert.match(list.stdout, /1 workflow/, 'and `plugin list` still counts it');
 
-  // A linked dir is LIVE-EDITED, so the one-shot import at link time goes stale.
   const flowPath = join(dir, 'workflows', 'example-flow.json');
   const flow = JSON.parse(await readFile(flowPath, 'utf8'));
   flow.name = 'Renamed Flow';
@@ -353,7 +326,6 @@ test('plugin new-script scaffolds a shipped script with one sample case; the plu
   const v = validatePluginDir(dir, { strict: true });
   assert.equal(v.ok, true, JSON.stringify(v.problems));
 
-  // A second scaffold of the same key touches nothing.
   const again = await run(['plugin', 'new-script', 'tidy', '--dir', dir], { home });
   assert.equal(again.code, 1);
   assert.match(again.stderr, /scripts\/tidy\.meta\.json already exists/);
@@ -379,13 +351,11 @@ test('plugin new-script: shell scaffolds the sh + cmd pair (LF); a non-plugin di
   assert.match(badRt.stderr, /--runtime must be one of node, shell, python \(got perl\)/);
   assert.match((await run(['plugin', 'help'], { home })).stdout, /worca plugin new-script <key>/);
 
-  // python scaffolds a .py; the folder validates with or without an interpreter.
   const py = await run(['plugin', 'new-script', 'pyTidy', '--runtime', 'python', '--dir', dir], { home });
   assert.equal(py.code, 0, `${py.stdout}\n${py.stderr}`);
   assert.match(await readFile(join(dir, 'scripts', 'pyTidy.py'), 'utf8'), /^def main\(api\):$/m);
   assert.equal(validatePluginDir(dir, { strict: true }).ok, true);
 
-  // Keys the host would never load are refused BEFORE a file is written.
   for (const [key, why] of [
     ['shell', /taken by the built-in script "shell"/],
     ['Shell', /taken by the built-in script "shell"/],
@@ -411,25 +381,20 @@ test('plugin validate --run-cases runs every shipped case through the bench', as
   assert.match(ok.stdout, /greeter\/sample\tclean\t/);
   assert.match(ok.stdout, /^1 passed, 0 failed, 0 unchecked$/m);
 
-  // An expectation that no longer holds fails the whole validate.
   const casesPath = join(dir, 'scripts', 'greeter.tests.json');
   const cases = JSON.parse(await readFile(casesPath, 'utf8'));
-  // The scaffold declares NO ports (Task 1), so the expectation names a verdict only:
-  // `fired: ['out']` would be a validation error (exit 2), never a failed case (exit 1).
   cases.cases[0].expect = { verdict: 'blocking' };
   await writeFile(casesPath, JSON.stringify(cases, null, 2) + '\n');
   const bad = await run(['plugin', 'validate', dir, '--run-cases'], { home });
   assert.equal(bad.code, 1, bad.stdout);
   assert.match(bad.stdout, /^0 passed, 1 failed, 0 unchecked$/m);
 
-  // Without the flag nothing runs.
   const plain = await run(['plugin', 'validate', dir], { home });
   assert.equal(plain.code, 0, plain.stderr);
   assert.doesNotMatch(plain.stdout, /passed, \d+ failed/);
   assert.match((await run(['plugin', 'help'], { home })).stdout, /--run-cases/);
 });
 
-/** init + new-script, then replace the program and the shipped cases. */
 async function runCasesPlugin(name, key, body, cases) {
   const home = await freshDir(`worca-cc-cli-${name}-`);
   const dir = join(await freshDir(`worca-cc-plugin-${name}-`), name);
@@ -468,7 +433,7 @@ test('plugin validate --run-cases: SIGTERM stops the running case — exit 2, no
         const m = /\[napper\/first\] napper pid (\d+)/.exec(stderr);
         if (m) { clearTimeout(timer); res(Number(m[1])); }
       });
-    }).catch((e) => { child.kill('SIGKILL'); throw e; });   // a RED run must not hold the file open
+    }).catch((e) => { child.kill('SIGKILL'); throw e; });
     try {
       const exited = new Promise((res) => child.on('exit', (code, signal) => res({ code, signal })));
       child.kill('SIGTERM');
@@ -484,8 +449,7 @@ test('plugin validate --run-cases: SIGTERM stops the running case — exit 2, no
       }
       assert.equal(alive, false, `script process ${pid} outlived the CLI`);
     } finally {
-      // A RED run must not leave it behind — but a pid seen dead may be reused, so only a live one.
-      try { process.kill(pid, 0); process.kill(pid); } catch { /* already gone — the point of the test */ }
+      try { process.kill(pid, 0); process.kill(pid); } catch {}
     }
   });
 
@@ -543,8 +507,6 @@ test('the receipt carries "python not found" when a python script ships and the 
   g(['config', 'user.name', 'cli-test']);
   g(['add', '-A']);
   g(['commit', '-qm', 'plugin v1']);
-  // WORCA_PYTHON is the probe's FIRST and only candidate when set (python-probe.mjs),
-  // so a path that does not exist is "no python" on every host, python installed or not.
   const r = await run(['plugin', 'install', 'py-receipt-plugin', '--repo', repoDir, '--yes'],
     { home, extraEnv: { WORCA_PYTHON: join(repoDir, 'no-such-python') } });
   assert.equal(r.code, 0, r.stderr + r.stdout);
@@ -552,7 +514,6 @@ test('the receipt carries "python not found" when a python script ships and the 
   assert.match(r.stdout, /^ {2}python not found$/m);
 });
 
-/** A git repo holding one plugin manifest; `manifest(extra)` rewrites it, `commit(msg)` returns the new sha. */
 async function updRepo() {
   const repoDir = await freshDir('worca-cc-plugin-upd-');
   const g = (args) => spawnSync('git', args, { cwd: repoDir, encoding: 'utf8' });

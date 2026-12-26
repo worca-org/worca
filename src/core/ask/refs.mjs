@@ -1,12 +1,3 @@
-// src/core/ask/refs.mjs — POST /api/ask/refs/resolve (Chat answer chips, ui/public/ask-ref-chips.mjs): one batch of
-// ref keys (src/shared/chip-refs.mjs) → a title and a status per ref. worca's own runs and chats are read fresh on
-// every call (the route passes those lookups in). GitHub and Azure DevOps answers are cached per key — OK_TTL_MS for
-// an answer, MISS_TTL_MS for none — with one lookup in flight per key (however long it takes), at most PROVIDER_CAP
-// provider calls at once across every batch, and a lookup that fails (no credential, 404, offline, a timeout) answers
-// { ok:false }: the chip keeps its plain ref. A batch answers within REFS_DEADLINE_MS: a ref still pending then is
-// { ok:false } for this batch, while its lookup goes on and fills the cache for the next one. Errors never reach the
-// answer, so no provider text (or token) can either.
-// Pure: the providers are injected (server.mjs wires git-info.mjs and pr/azure.mjs); no I/O here.
 import { parseRefKey } from '../../shared/chip-refs.mjs';
 
 export const OK_TTL_MS = 60_000;
@@ -18,13 +9,11 @@ const MISS = Object.freeze({ ok: false });
 const ITEM_STATES = new Set(['open', 'draft', 'merged', 'closed']);
 const str = (s, max) => (typeof s === 'string' ? s.slice(0, max) : '');
 
-/** A provider's item → the wire shape, or MISS. `kinds`: what that provider may answer. */
 function item(x, kinds) {
   if (!x || !kinds.includes(x.kind) || typeof x.title !== 'string' || typeof x.state !== 'string' || !x.state) return MISS;
   if (x.kind !== 'workitem' && !ITEM_STATES.has(x.state)) return MISS;
   return { ok: true, kind: x.kind, title: str(x.title, 300), state: str(x.state, 40), ...(x.kind === 'workitem' ? { type: str(x.type, 40) } : {}) };
 }
-/** A run by its History id, or by its app run id alone while the run has no History row yet. */
 function run(x) {
   const id = x && typeof x.id === 'string' && x.id ? x.id : null;
   const runId = x && typeof x.runId === 'string' && x.runId ? x.runId : null;
@@ -35,19 +24,13 @@ function run(x) {
 const chat = (x) => (x && typeof x.title === 'string' ? { ok: true, kind: 'chat', title: str(x.title, 300) } : MISS);
 const safely = (fn, id) => { try { return typeof fn === 'function' ? fn(id) : null; } catch { return null; } };
 
-/**
- * @param {{ github?: (repo: string, numbers: number[]) => Promise<Map<number, object>>,
- *   azurePr?: (ref: {org: string, project: string, number: number}) => Promise<object|null>,
- *   workItems?: (org: string, ids: number[]) => Promise<Map<number, object>>, now?: () => number }} providers
- */
 export function createRefResolver({ github = null, azurePr = null, workItems = null, now = () => Date.now() } = {}) {
-  const cache = new Map();   // key -> { at, ttl, promise } — insertion order is age (a refresh re-inserts)
-  const queue = [];          // provider calls waiting for one of the PROVIDER_CAP slots, oldest first
+  const cache = new Map();
+  const queue = [];
   let busy = 0;
-  /** Run one provider call in a free slot (at once when one is free), else after the calls queued before it. */
   async function capped(fn) {
     if (busy < PROVIDER_CAP) busy++;
-    else await new Promise((r) => { queue.push(r); });   // a finishing call hands its slot straight on
+    else await new Promise((r) => { queue.push(r); });
     // Why: The slot is handed on as taken: freeing it first lets a new call in and breaks the cap.
     try { return await fn(); } finally { const next = queue.shift(); if (next) next(); else busy--; }
   }
@@ -59,14 +42,13 @@ export function createRefResolver({ github = null, azurePr = null, workItems = n
     return null;
   }
   function remember(key, promise) {
-    const entry = { at: now(), ttl: Infinity, promise };   // in flight: shared until it settles, then timed from then
+    const entry = { at: now(), ttl: Infinity, promise };
     cache.set(key, entry);
     while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
     promise.then((r) => { entry.at = now(); entry.ttl = r && r.ok ? OK_TTL_MS : MISS_TTL_MS; });
     return promise;
   }
 
-  /** One provider call per GitHub repo, per Azure PR, per Azure organization's work items. → key -> Promise<result>. */
   function lookup(refs) {
     const groups = new Map();
     const add = (gk, make, r) => { if (!groups.has(gk)) groups.set(gk, { refs: [], make }); groups.get(gk).refs.push(r); };
@@ -89,12 +71,6 @@ export function createRefResolver({ github = null, azurePr = null, workItems = n
     return out;
   }
 
-  /**
-   * @param {string[]} keys   unparseable keys are dropped from the answer
-   * @param {{ run?: (id: string) => object|null, chat?: (id: string) => object|null, external?: boolean }} local
-   *   the request's own lookups (a chat the caller may not see answers null); external:false = no GitHub / Azure call
-   * @returns {Promise<Record<string, object>>} key -> { ok:true, kind, … } | { ok:false }
-   */
   async function resolve(keys, { run: runOf = null, chat: chatOf = null, external = true } = {}) {
     const out = {};
     const todo = [];

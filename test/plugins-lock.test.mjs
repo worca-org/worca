@@ -1,4 +1,3 @@
-// test/plugins-lock.test.mjs — plugin path helpers + plugins.lock.json IO (spec §5).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, existsSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
@@ -23,7 +22,7 @@ test('readPluginsLock: missing file -> {}; corrupt/non-object -> {}', () => {
   assert.deepEqual(readPluginsLock(), {});
   writeFileSync(pluginsLockFile(), '[1,2]');
   assert.deepEqual(readPluginsLock(), {});
-  rmSync(pluginsLockFile());   // no write goes over it
+  rmSync(pluginsLockFile());
 });
 
 test('round-trip preserves entries INCLUDING unknown keys', () => {
@@ -32,7 +31,7 @@ test('round-trip preserves entries INCLUDING unknown keys', () => {
       repo: 'https://github.com/denislavprinov/maestro-plugins', subdir: 'github-source',
       pinnedSha: 'a'.repeat(40), version: '0.1.0', enabled: true,
       installedAt: '2026-07-12T10:00:00Z',
-      futureField: { keep: 'me' }, // written by a newer worca-cc version — must survive
+      futureField: { keep: 'me' },
     },
   };
   writePluginsLock(lock);
@@ -42,7 +41,7 @@ test('round-trip preserves entries INCLUDING unknown keys', () => {
 test('writePluginsLock is temp+rename atomic: no .tmp litter, valid JSON on disk', () => {
   writePluginsLock({ a: { enabled: false } });
   const files = readdirSync(pluginsRoot());
-  assert.deepEqual(files.filter((f) => f.endsWith('.tmp')), []); // temp file renamed away
+  assert.deepEqual(files.filter((f) => f.endsWith('.tmp')), []);
   assert.ok(files.includes('plugins.lock.json'));
   assert.deepEqual(JSON.parse(readFileSync(pluginsLockFile(), 'utf8')), { a: { enabled: false } });
   assert.equal(existsSync(pluginsLockFile()), true);

@@ -1,8 +1,3 @@
-// test/ask-start-design.test.mjs — start_design, a plain chat's hand-off to Design (docs/design.md "From any chat"): the
-// tool is listed only when the server's tab bridge says so (a plain chat with no design yet), the child forwards it, the
-// prompt names it only then, and the server makes the design through the Design button's own create path, attaches it
-// to the asking chat and starts its first build there: no second chat, no link. One in-process server on the mock
-// engine with the design flag on (test/helpers/design-chat-boot.mjs).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
@@ -41,7 +36,6 @@ test('start_design is listed only when the bridge carries it, with the design ki
   await assert.rejects(tools.call('start_design', { kind: 'web' }), /start_design: brief is required/);
   await assert.rejects(tools.call('start_design', { brief: 'x', kind: 'poster' }), /start_design: kind is one of web/);
   assert.equal(seen.length, 1, 'a refused call never reaches the server');
-  // The decision (a plain object: its string verdict and reason) and a given fromDesignId (trimmed) are forwarded.
   await tools.call('start_design', { brief: BRIEF, kind: 'video', decision: { verdict: 'new', reason: 'a video of the page', x: 1 }, fromDesignId: ' d_0123456789ab ' });
   await tools.call('start_design', { brief: BRIEF, kind: 'web', decision: 'new', fromDesignId: '  ' });
   await tools.call('start_design', { brief: BRIEF, kind: 'web', decision: { verdict: 7, reason: 'r' } });
@@ -89,7 +83,7 @@ test('the server: a chat with a design keeps the hand-off on its bridge, and its
   const was = process.env.WORCA_FLAGS;
   t.after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
   const { createThread, getThread } = await import('../src/core/ask/store.mjs');
-  delete process.env.WORCA_FLAGS;   // the Tool panel flag off: the hand-off alone
+  delete process.env.WORCA_FLAGS;
   const off = bridgeFor(createThread({}).id);
   try { assert.equal(off.design, true); assert.equal(off.tabs, undefined); } finally { off.dispose(); }
   const offRead = bridgeFor(createThread({}).id);
@@ -129,7 +123,6 @@ test('the server: startDesign attaches a design named from the brief to the aski
     assert.deepEqual([detail.design.title, detail.design.threadId, detail.design.originThreadId], ['A monkey illustration', asking, asking]);
     assert.equal(listThreads({ limit: 500, mode: 'any' }).length, threadsBefore, 'no second chat');
     assert.deepEqual([getThread(asking).mode ?? null, getThread(asking).title], [null, 'Asking'], 'still a plain chat, its title kept');
-    // The build's receipt is a row of the asking chat; no turn was started on the brief.
     const cards = listMessages(asking).flatMap((m) => m.blocks || []).filter((x) => x.kind === 'card' && x.card?.type === 'design-round');
     assert.equal(cards.length, 1, 'one design-round receipt in the asking chat');
     assert.equal(cards[0].card.designId, out.designId);
@@ -137,7 +130,6 @@ test('the server: startDesign attaches a design named from the brief to the aski
     const ov = (await call('GET', `/api/ask/threads/${asking}/overview`)).body;
     assert.ok(ov.artifacts.some((x) => x.source === 'design' && x.designId === out.designId));
     assert.equal((await call('GET', `/api/ask/threads/${asking}`)).body.thread.designId, out.designId);
-    // The chat's frame opens its Design tab on this broadcast.
     await waitFor(() => frames.find((f) => f.type === 'design-attached' && f.threadId === asking && f.designId === out.designId));
     await mod._testing.ctx.designBuilds.settled();
   } finally { b.dispose(); ws.close(); }
@@ -162,7 +154,6 @@ test('designPromptBlock reads the image service for the pictures line', async ()
   assert.doesNotMatch(await designPromptBlock({ id: 't' }, { ...io, picturesReady: () => { throw new Error('x'); } }), /^pictures:/m);
 });
 
-// Several designs per chat: a second start_design in a chat with a design makes a second design there.
 const designRounds = async (tid) => {
   const { listMessages } = await import('../src/core/ask/store.mjs');
   return listMessages(tid).flatMap((m) => m.blocks || []).filter((x) => x.kind === 'card' && x.card?.type === 'design-round');
@@ -243,12 +234,8 @@ test('a turn of a two-design chat claims both designs', async () => {
   assert.deepEqual([...new Set(claimed)].sort(), [first.design.id, second.id].sort());
 });
 
-// The "new or change" decision step on start_design (askStartDesign): in a chat with a design the model states its
-// verdict, a different kind is always new, and a "change" verdict of the same kind names change_design. And a new design
-// made from an earlier one (fromDesignId) gets that design's files in work/.from/, with no stored link.
 const NEW = { verdict: 'new', reason: 'a separate page' };
 const CHANGE = { verdict: 'change', reason: 'the same page' };
-/** A plain chat with one web design whose first build has run (so it keeps a version), and the chat's bridge. */
 async function chatWithPage(title) {
   const { createThread } = await import('../src/core/ask/store.mjs');
   const asking = createThread({ title }).id;
@@ -258,7 +245,6 @@ async function chatWithPage(title) {
   await mod._testing.ctx.designBuilds.settled();
   return { asking, b, page: r.body.result.designId };
 }
-/** Every file under `dir`, relative (none when it is missing). */
 const filesUnder = async (dir, pre = '') => {
   const { existsSync, readdirSync } = await import('node:fs');
   const { join } = await import('node:path');
@@ -316,7 +302,7 @@ test('fromDesignId: another chat\'s design or one with nothing built is refused 
     let r = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web', decision: NEW, fromDesignId: elsewhere.page });
     assert.deepEqual([r.status, r.body.code, r.body.error], [409, 'BAD_INPUT', 'start_design: fromDesignId must be a design of this chat']);
     const empty = createDesign({ kind: 'web', title: 'Nothing yet' }, { by: 'local' });
-    attachDesignToThread(empty.id, asking);   // the active design now: nothing built
+    attachDesignToThread(empty.id, asking);
     r = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web', decision: NEW, fromDesignId: empty.id });
     assert.deepEqual([r.status, r.body.code, r.body.error], [409, 'BAD_INPUT', `start_design: fromDesignId ${empty.id} has nothing built yet: start without it`]);
     assert.deepEqual(designIdsForThread(asking).sort(), [page, empty.id].sort(), 'nothing made');

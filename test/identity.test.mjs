@@ -1,6 +1,3 @@
-// test/identity.test.mjs
-// src/core/identity.mjs: who started this. The verified token, then a NAMED trusted
-// header, then the operator's name, then 'local'. Nothing is ever guessed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as identity from '../src/core/identity.mjs';

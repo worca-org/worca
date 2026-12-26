@@ -1,6 +1,3 @@
-// test/pr-forges.test.mjs — which adapter answers for a pull request: git-info's one map of forges (gh for GitHub and
-// every unknown host, a REST adapter for the rest) and the gh adapter itself (src/core/pr/github.mjs) on hand-made
-// runners. Nothing here reaches a host: gh is the scripted runner, the REST adapters get a scripted fetch.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { FORGE_LABEL, REST_PR_FORGES, parseRemoteUrl } from '../src/core/forge.mjs';
@@ -21,7 +18,6 @@ const NO_REST = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, W
 const ENV = { ...NO_REST, WORCA_GH_READ_TOKEN: 'read-token', WORCA_GH_WRITE_TOKEN: 'write-token', GH_TOKEN: undefined, GITHUB_TOKEN: undefined, GH_HOST: undefined,
   WORCA_GH_AS_PERSON: undefined, WORCA_BROKER_URL: undefined, WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
 
-// Every forge Worca has a name for: a remote on it, a pull request on it, and how its REST adapter gets a token.
 const SAMPLES = {
   github: { origin: 'https://github.com/acme/api.git', prUrl: 'https://github.com/acme/api/pull/7' },
   azure: { origin: 'https://dev.azure.com/acme/Shop/_git/api', prUrl: 'https://dev.azure.com/acme/Shop/_git/api/pullrequest/7',
@@ -50,7 +46,6 @@ test('every forge with a name has an adapter; the REST ones are REST_PR_FORGES; 
     for (const other of [null, { host: 'gitlab.com', owner: 'a', repo: 'b' }, { host: 'ghe.corp', owner: 'a', repo: 'b' }]) assert.equal(prProviderFor(other).forge, 'github');
   }));
 
-/** Every public read and write of a pull request, by its URL, by its base remote, or by the project's own remote. */
 const CALLS = {
   'prMergeable by URL': ({ prUrl }) => prMergeable({ projectDir: '/r', prUrl }),
   'prMergeable by base remote': ({ remote }) => prMergeable({ projectDir: '/r', head: 'feat', baseRemote: remote }),
@@ -66,7 +61,6 @@ const CALLS = {
   prWatchComment: ({ prUrl }) => prWatchComment({ projectDir: '/r', prUrl, body: 'done' }),
   createPr: ({ remote }) => createPr({ projectDir: '/r', base: 'main', head: 'feat', title: 'T', baseRemote: remote, pushRemote: remote }),
 };
-// The Bitbucket Server adapter answers these without asking its host.
 const SERVER_LOCAL = ['prWatchJobLog', 'prWatchReply', 'prWatchComment'];
 
 test('a pull request on a REST host goes to that host, and gh is never started for it', () => checkRows(REST.flatMap(([forge, s]) =>
@@ -146,7 +140,6 @@ test('the gh adapter starts nothing itself: reads and writes go through the call
   assert.deepEqual(await seen(() => gh.replyToThread({ projectDir: '/r', prUrl, threadId: 'T1', body: 'done' })), ['write graphql api graphql']);
   assert.deepEqual(await seen(() => gh.prComment({ projectDir: '/r', prUrl, body: 'done' })), ['write graphql pr comment']);
 
-  // A machine set up for a REST host alone has no gh: a read says so and starts nothing.
   const none = make({ ghUsable: async () => false, hasGh: async () => false });
   calls.length = 0;
   assert.deepEqual(await none.available(), { ok: false, reason: 'GitHub CLI (gh) is not available' });

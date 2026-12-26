@@ -1,4 +1,3 @@
-// test/ui-workflows-shell.test.mjs — the Workflows chrome: menus, zoom, "+", drop, selection toolbar.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootShell, fixture, loopFixture } from './helpers/workflows-shell.mjs';
@@ -17,7 +16,7 @@ test('"Workflows ▾": New canvas, Open…, Import…, Export… (live on an uns
   assert.deepEqual(items(s.doc), ['New canvas', 'Open…', 'Import…', 'Export…', 'Pin to Chat home']);
   const exp = [...s.doc.querySelectorAll('.wfv-menu-item')].find((b) => b.textContent.startsWith('Export'));
   assert.equal(exp.disabled, false, 'exportCurrent saves first — the item is never a dead end');
-  click(s.g('wfv-wf-menu'));                                           // the trigger's second click closes it
+  click(s.g('wfv-wf-menu'));
   click(s.g('wfv-wf-menu'));
   click([...s.doc.querySelectorAll('.wfv-menu-item')][0]);
   assert.deepEqual(s.calls.at(-1), ['newCanvas']);
@@ -27,14 +26,12 @@ test('"Workflows ▾": New canvas, Open…, Import…, Export… (live on an uns
 test('Workflows menu: the pin item follows pinState, is disabled on an unsaved canvas, and calls togglePin', async () => {
   let state = null;
   let toggled = 0;
-  // bootShell (test/helpers/workflows-shell.mjs) merges `actions` after its recorded defaults, which do not include
-  // togglePin: the test supplies it.
   const s = await bootShell({ actions: { pinState: () => state, togglePin: () => { toggled += 1; } } });
   click(s.g('wfv-wf-menu'));
   const last = () => [...s.doc.querySelectorAll('.wfv-menu-item')].at(-1);
   assert.equal(last().disabled, true);
   assert.equal(last().getAttribute('aria-disabled'), 'true');
-  click(s.g('wfv-wf-menu'));                    // close
+  click(s.g('wfv-wf-menu'));
   state = { id: 'wf_pay', pinned: true };
   click(s.g('wfv-wf-menu'));
   assert.equal(last().querySelector('.wfv-menu-l').textContent, 'Unpin from Chat home');
@@ -130,7 +127,7 @@ test('wire toolbar: a loop wire gets "Loop wire", from → to, a Max cycles step
 test('an open menu owns the arrows: ArrowRight never nudges the selected node', async () => {
   const s = await bootShell();
   const a = s.c.template().nodes.find((n) => n.kind === 'agent');
-  const x0 = a.x;                                         // `a` is the live node: compare against a copy
+  const x0 = a.x;
   s.c.select({ kind: 'node', id: a.id });
   click(s.g('wfv-zoom'));
   keydown(s.doc.activeElement, 'ArrowRight');
@@ -174,7 +171,6 @@ test('a menu is measured once fixed: "+" shares its anchor\'s left edge, the zoo
   const s = await bootShell();
   const P = s.win.HTMLElement.prototype;
   const ow = Object.getOwnPropertyDescriptor(P, 'offsetWidth');
-  // jsdom has no layout: model a block <div> in <body>, as wide as the viewport until it is position:fixed.
   Object.defineProperty(P, 'offsetWidth', { configurable: true, get() {
     if (!this.classList.contains('wfv-menu')) return ow.get.call(this);
     return this.style.position === 'fixed' ? 180 : s.win.innerWidth;
@@ -200,7 +196,7 @@ test('the More popover keeps to the band between the top bars (60) and the dock 
   const oh = Object.getOwnPropertyDescriptor(P, 'offsetHeight');
   Object.defineProperty(P, 'offsetHeight', { configurable: true, get() {
     if (!this.classList.contains('wfv-pop')) return oh.get.call(this);
-    return Math.min(PH, parseFloat(this.style.maxHeight) || PH);          // CSS max-height clips the content
+    return Math.min(PH, parseFloat(this.style.maxHeight) || PH);
   } });
   try {
     click(s.doc.querySelector('.wfv-tb [data-tb="more"]'));
@@ -211,12 +207,12 @@ test('the More popover keeps to the band between the top bars (60) and the dock 
     const at = (y) => { s.c.view.setTransform({ x: 0, y: y - base, z: 1 }); return parseFloat(tb.style.top); };
     let top = at(300);
     assert.equal(pop.style.top, `${top + 28 + 6}px`, 'room below: 6 px under the toolbar');
-    H = 800; top = at(600);                                  // below 720 − 634 < 400; above 600 − 6 − 60 ≥ 400
+    H = 800; top = at(600);
     assert.equal(pop.style.top, `${top - 6 - 400}px`, 'no room below: above the toolbar');
-    H = 700; PH = 600; top = at(300);                        // below 620 − 334 = 286 > above 300 − 66 = 234
+    H = 700; PH = 600; top = at(300);
     assert.equal(pop.style.maxHeight, '286px', 'neither side fits: the roomier one, shortened');
     assert.equal(pop.style.top, `${top + 34}px`);
-    top = at(500);                                           // above 434 > below 86
+    top = at(500);
     assert.equal(pop.style.maxHeight, '434px');
     assert.equal(pop.style.top, '60px');
   } finally { Object.defineProperty(P, 'offsetHeight', oh); }
@@ -264,8 +260,8 @@ test('a drop places only what the Library offers: a workspace-only or unknown ag
     canvas.dispatchEvent(ev);
   };
   const n0 = s.c.template().nodes.length;
-  drop({ kind: 'agent', key: 'workspaceScanner' });      // scope workspace-only: never in the canvas palette
-  drop({ kind: 'agent', key: 'constructor' });           // not an own key of the palette map
+  drop({ kind: 'agent', key: 'workspaceScanner' });
+  drop({ kind: 'agent', key: 'constructor' });
   drop({ kind: 'script', key: 'noSuchScript' });
   assert.equal(s.c.template().nodes.length, n0, 'nothing placed');
   drop({ kind: 'agent', key: 'planner' });
@@ -276,7 +272,7 @@ test('a drop places only what the Library offers: a workspace-only or unknown ag
 });
 
 test('"Workflows ▾" › Export… stays live with unsaved changes and hands off to exportCurrent', async () => {
-  const s = await bootShell();                                         // fixture() is saved (id 'wf_t')
+  const s = await bootShell();
   const exportItem = () => [...s.doc.querySelectorAll('.wfv-menu-item')].find((b) => b.textContent.startsWith('Export'));
   s.c.spawn({ key: 'planner' });
   click(s.g('wfv-wf-menu'));
@@ -287,7 +283,7 @@ test('"Workflows ▾" › Export… stays live with unsaved changes and hands of
 });
 
 test('a command/code param in the Params popover keeps its own Escape (Tab-out): the popover stays, the next Tab leaves the editor', async () => {
-  const s = await bootShell({ highlight: async (text) => text });     // app.js passes scriptHighlight: the params get the real code editor
+  const s = await bootShell({ highlight: async (text) => text });
   s.c.setScripts({ shell: { key: 'shell', displayName: 'Shell', runtime: 'shell', metaVersion: 2, inputs: [], outputs: [],
     params: [{ id: 'command', type: 'command', label: 'Command', required: true }, { id: 'note', type: 'string', label: 'Note' }] } });
   const node = s.c.spawn({ kind: 'script', key: 'shell' });
@@ -337,8 +333,6 @@ test('a Command\'s large window opens over the Params popover: canvas keys are m
   assert.ok(ta, 'precondition: the field was a code editor');
 });
 
-// Review cycle 2 M1: a menu pick and a toolbar edit removed or rebuilt the element that held the focus, so it fell to
-// <body>, where the canvas owns Delete / Backspace / the arrows (the next Delete deleted the selected card).
 const del = (s) => keydown(s.doc.activeElement, 'Delete');
 
 test('a menu pick hands the focus back to its trigger, never <body>', async () => {
@@ -404,7 +398,7 @@ test('a focused toolbar control with no successor in the rebuilt toolbar hands t
   const a = s.c.template().nodes.find((n) => n.kind === 'agent');
   s.c.select({ kind: 'node', id: a.id });
   const gone = s.doc.querySelector('.wfv-tb [data-tb="effort"]');
-  gone.dataset.tb = 'gone';                             // a control the next toolbar does not draw
+  gone.dataset.tb = 'gone';
   gone.focus();
   click(s.doc.querySelector('.wfv-tb [data-tb="awaitAll"]'));
   assert.equal(gone.isConnected, false);
@@ -414,7 +408,6 @@ test('a focused toolbar control with no successor in the rebuilt toolbar hands t
 test('Fit graph to view shows a graph too wide for the 40% zoom floor (Presentation): the fit goes lower, Zoom out stops there, Zoom in comes back', async () => {
   const { RECT } = await import('./helpers/workflows-shell.mjs');
   const { LABEL_H } = await import('../src/shared/graph/geometry.mjs');
-  // The built-in Presentation workflow's shape: Task, a row of cards 280 px apart, End — wider than 40% of a 1280 px stage.
   const wide = { id: 'wf_wide', name: 'Wide', version: 2, domain: '',
     nodes: [{ id: 'n_task', kind: 'task', x: 40, y: 200, config: {} },
       ...Array.from({ length: 14 }, (_, i) => ({ id: `n_p${i}`, kind: 'agent', key: 'planner', x: 320 + 280 * i, y: 200, config: {} })),
@@ -443,7 +436,6 @@ test('Fit graph to view shows a graph too wide for the 40% zoom floor (Presentat
   assert.ok(Math.abs(z() - fz * 1.2) < 1e-9, 'Zoom in from the fit');
   pick('Zoom out');
   assert.ok(Math.abs(z() - fz) < 1e-9, 'back to the fit');
-  // A graph that fits above the floor keeps the 40% floor for zooming out.
   s.c.loadTemplate(fixture());
   pick('Fit graph to view');
   assert.ok(z() >= 0.4);
@@ -466,7 +458,6 @@ test('a file dragged over the view never reaches the browser (it would open in t
   assert.equal(dt.dropEffect, 'none', 'the cursor says the canvas takes no file');
   assert.equal(canvas.classList.contains('is-drop'), false, 'no Library drop hint for a file');
   assert.equal(fire(canvas, 'drop', dt).defaultPrevented, true);
-  // A target that took the drag (the chat dock) keeps its own drop effect.
   const took = { types: ['Files'], files: [], dropEffect: '' };
   s.g('wfc').addEventListener('dragover', (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; });
   fire(s.g('wfc'), 'dragover', took);

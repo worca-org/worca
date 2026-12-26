@@ -1,8 +1,3 @@
-// test/ask-policy-deps.test.mjs
-// The real policy bundle of the Ask Worca tools (src/core/ask/policy-deps.mjs) against real bare
-// origins: the validator over the real readers, and applyPolicyChange for every kind — enable here,
-// follow, an edit published as one commit (and replayed on top of a teammate's newer publish),
-// the workspace policy home, routing — plus defaultPolicyDeps().policy.read.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -25,7 +20,6 @@ afterEach(() => { teamGit.reset(); policyEvents.removeAllListeners('changed'); }
 
 const policyOn = (bare) => JSON.parse(git(bare, 'show', `${POLICY_BRANCH}:${POLICY_FILE}`));
 const commits = (bare) => Number(git(bare, 'rev-list', '--count', POLICY_BRANCH));
-/** Validate like the parent turn, then apply like the cards route. */
 async function propose(input) {
   const r = await validatePolicyChange(input);
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -48,7 +42,6 @@ test('enable here: the card, then the branch with an empty policy', { skip }, as
   assert.deepEqual(r, { ok: true, action: 'created', detail: 'branch created on origin' });
   const doc = policyOn(gwBare);
   assert.equal(doc.title, 'Gateway team policy'); assert.deepEqual(doc.fields, {});
-  // A second proposal is refused by the real status.
   assert.match((await validatePolicyChange({ kind: 'enable', projectKey: gwKey })).errors[0], /already carries its own team policy/);
 });
 
@@ -76,7 +69,6 @@ test('edit: publishes ONE commit with the change; a no-op edit is refused at pro
 test('edit: a teammate\'s publish between proposal and Apply is kept — the ops replay on the newer policy', { skip }, async () => {
   const card = await propose({ kind: 'edit', projectKey: gwKey, set: [{ key: 'cost.pipelineLimitUsd', value: 12 }] });
   assert.equal(card.ops.set[0].entry.requireReason, true, 'the current entry\'s attributes are kept');
-  // A teammate publishes an unrelated field first (the branch moves under the card).
   const cur = (await resolveProjectPolicy(gw)).doc;
   await publishPolicy(gw, { ...cur, fields: { ...cur.fields, 'guardrails.minimum': { kind: 'soft', value: 'normal' } } });
   const r = await applyPolicyChange(card);

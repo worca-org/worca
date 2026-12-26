@@ -6,16 +6,12 @@ const proof = createProof({ checks: proofChecks(import.meta.url) });
 const { log, check } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- a home of the proof's own + the app server in process. This proof PATCHes flags and settings.json lives under
-// HOME, so the developer's real settings are never rewritten. The server listens with its /ws: the flags frame needs it.
 const { base } = await startProofServer({ home: await proof.tempDir('worca-flags-home-'), env: { WORCA_FLAGS: undefined } });
 log(`server on ${base}`);
 
-// ---- Chrome
 const cdp = await connectCdp(await launchChrome({ args: ['--headless=new', '--disable-gpu', '--use-mock-keychain', '--window-size=1400,1000'] }),
   { timeoutMs: 0 });
 
-/** A new tab on `url`, with its own session: { send, evalJs, pageErrors }. */
 async function openPage(url) {
   const { send, on } = await cdp.newTab(url);
   const pageErrors = [];
@@ -50,14 +46,12 @@ if (!gated) {
 }
 const { flag, pane } = gated;
 log(`flag ${flag}, in Settings pane "${pane}"`);
-// The pane's own link: its tab can be hidden at this interface mode, the link opens it at every one.
 const B = await openPage(`${base}/#settings/${pane}`);
 const EL = `document.querySelector('.settings-pane[data-tab="${pane}"] [data-flag="${flag}"][data-flag-chip]')`;
 const SWITCH = `document.querySelector('[data-flag-switch="${flag}"]')`;
-const gateOpen = (p) => p.evalJs(`getComputedStyle(${EL}).display !== 'none'`);   // the gate alone: tab A shows another pane
+const gateOpen = (p) => p.evalJs(`getComputedStyle(${EL}).display !== 'none'`);
 const onScreen = (p) => p.evalJs(`${EL}.getClientRects().length > 0`);
 
-// Both tabs booted and their sockets said hello (the flags frame only reaches an open socket).
 await booted(B);
 await until(() => A.evalJs(`!!${SWITCH}`));
 await sleep(500);

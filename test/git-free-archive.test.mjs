@@ -1,4 +1,3 @@
-// test/git-free-archive.test.mjs — safe .tar.gz extraction for the git-free transports (P6 Task 1).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, readFileSync, existsSync, statSync, readlinkSync, readdirSync, writeFileSync } from 'node:fs';
@@ -111,7 +110,6 @@ test('a link to a link, and a link through a linked folder, land as git extracts
     { path: `${TOP}/latest/y`, type: '2', linkpath: '../a' },
   ]), under), { code: 'TAR_SYMLINK_ERROR' });
   assert.deepEqual(readdirSync(join(under, 'v2')), []);
-  // archive order decides as tar decides it: a later file or folder at a link's path replaces it, a later link replaces a file
   const order = fresh();
   await extractTarGz(tarGz([
     { path: `${TOP}/f`, type: '2', linkpath: 'g' },
@@ -122,7 +120,6 @@ test('a link to a link, and a link through a linked folder, land as git extracts
     { path: `${TOP}/l`, type: '2', linkpath: 'f' },
   ]), order);
   assert.deepEqual([readFileSync(join(order, 'f'), 'utf8'), statSync(join(order, 'd')).isDirectory(), readlinkSync(join(order, 'l'))], ['file\n', true, 'f']);
-  // a link AT the stripped prefix is the folder itself: never written, as tar never replaces its cwd
   const at = fresh();
   await extractTarGz(tarGz([{ path: `${TOP}/sk`, type: '2', linkpath: 'other' }, { path: `${TOP}/other/SKILL.md`, body: 's' }]), at, { stripPrefix: 'sk' });
   assert.deepEqual(readdirSync(at), []);
@@ -194,16 +191,11 @@ test('a crafted first entry cannot make an absolute or .. path the top folder; a
 });
 
 test('a failed extraction answers only once tar has finished the writes it started: the caller can drop dest', async () => {
-  // tar raised the failure while it was still writing other entries, so a caller removing dest on the error raced
-  // those writes (ENOTEMPTY, or files landing after the removal). Each case: the tree is the same 300 ms later.
   const rec = (k, v) => { const body = ` ${k}=${v}\n`; const n = body.length + String(body.length + 1).length; return `${n}${body}`; };
-  // random bytes: a repeated character compresses past tar's 1000:1 ratio guard, which aborts before anything is written
   const big = (k) => ({ path: `${TOP}/big${k}.bin`, body: randomBytes(4 * 1024 * 1024) });
   const snap = (d) => readdirSync(d).sort().map((f) => `${f}:${statSync(join(d, f)).size}`).join(' ');
   const cases = [
-    // a name the disk refuses (a pax `path` record carries it, as in GitHub's archives), with big files queued behind it
     ['refused name', [{ path: 'pax', type: 'x', body: rec('path', `${TOP}/${'n'.repeat(300)}.md`) }, { path: `${TOP}/long.md`, body: 'n\n' }, big(1), big(2), big(3)], {}, 'ENAMETOOLONG'],
-    // a cap's abort while the files before it are still being written
     ['cap abort', [big(1), big(2), big(3), big(4)], { limits: { ...ARCHIVE_LIMITS, entries: 3 } }, 'TOO_LARGE'],
   ];
   for (const [name, entries, opts, code] of cases) {
@@ -228,20 +220,18 @@ test('a download that fails part-way through a file answers without the settle w
   const atError = readdirSync(dest).sort().map((f) => `${f}:${statSync(join(dest, f)).size}`).join(' ');
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(readdirSync(dest).sort().map((f) => `${f}:${statSync(join(dest, f)).size}`).join(' '), atError, 'nothing is written after the error');
-  rmSync(dest, { recursive: true });   // the cut file is closed: the tree can go
+  rmSync(dest, { recursive: true });
 });
 
 test('an archive that stops before tar\'s end-of-archive marker fails the extraction: never a partial tree', async () => {
   const whole = gunzipSync(tarGz([{ path: `${TOP}/`, type: '5' }, { path: `${TOP}/a.md`, body: 'a' }, { path: `${TOP}/b.md`, body: 'b' }]));
-  // a whole gzip member around a tar cut at an entry boundary: the top folder and a.md (header + one block); b.md never arrives
   await assert.rejects(extractTarGz(gzipSync(whole.subarray(0, 512 * 3)), fresh()), { code: 'TAR_BAD_ARCHIVE', message: 'archive truncated (no end-of-archive marker)' });
-  // every entry and ONE zero block: the marker is two
   await assert.rejects(extractTarGz(gzipSync(whole.subarray(0, 512 * 6)), fresh()), { code: 'TAR_BAD_ARCHIVE' });
 });
 
 test('the end marker is found however the download is cut into chunks, zipped or not; a download that expands too far stops', async () => {
   const whole = gunzipSync(tarGz([{ path: `${TOP}/a.md`, body: 'a' }, { path: `${TOP}/zeros.bin`, body: Buffer.alloc(3000) }, { path: `${TOP}/b.md`, body: 'b' }]));
-  const end = 512 * 11 + 1024;   // three headers, eight body blocks, the two zero blocks
+  const end = 512 * 11 + 1024;
   const cut = (buf, k) => { const parts = []; for (let i = 0; i < buf.length; i += k) parts.push(buf.subarray(i, i + k)); return Readable.from(parts); };
   for (const k of [3, 512, 700, 1 << 20]) {
     for (const zip of [(b) => b, gzipSync]) {

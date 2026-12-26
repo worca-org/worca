@@ -1,8 +1,3 @@
-// test/secrets-migrate.test.mjs — the one-time move of file-stored secrets into the vault (the vault on), in process
-// over the file-backed OS-store fake: the four stores end with references only, a second run is a no-op, every
-// preflight and key read-back failure moves nothing, the skips change nothing, and no output carries a secret, a
-// reference, the probe item or a path. Each case has a fresh HOME, Worca home and fake state file (kept outside the
-// snapshotted tree, so a probe item left by `delete-failed` never carries over).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -38,12 +33,11 @@ const { MIGRATE_LOCK_FILE } = await import('../src/core/secrets/files.mjs');
 
 const POSIX = process.platform !== 'win32';
 let n = 0;
-/** A fresh install: HOME, Worca home, and a fake state file outside the tree; seeded with literals unless `seed` is false. */
 function fresh({ fake = { state: 'available' }, seed = true, big = false } = {}) {
   const dir = mkdtempSync(join(ROOT, `c${++n}-`));
   const tree = join(dir, 'tree');
   const home = join(tree, 'home');
-  const worca = join(home, '.worca-cc');   // worcaHome() is WORCA_HOME/.worca-cc: the HOME's own Worca home
+  const worca = join(home, '.worca-cc');
   mkdirSync(home, { recursive: true });
   mkdirSync(worca, { recursive: true });
   const state = join(dir, 'fake', 'state.json');
@@ -61,7 +55,6 @@ const ops = (state, op) => readFakeCalls(state).filter((c) => c.op === op).lengt
 const vaultFileOf = (worca) => join(worca, 'worca-vault.enc');
 const ZERO = { settings: 0, mcp: 0, plugin: 0, proxy: 0 };
 
-/** No canary, no reference, no probe item name and no temp path in `texts`. */
 function assertNoLeak(texts, c) {
   const all = texts.join('\n');
   for (const s of secretSlots()) assert.ok(!all.includes(s.value), `leaked ${s.id}`);
@@ -82,8 +75,6 @@ test('migrateWaitMs: 5000 without the runner marker whatever the variable says; 
   assert.equal(migrateWaitMs({ NODE_TEST_CONTEXT: '1', WORCA_TEST_MIGRATE_WAIT_MS: 'soon' }), 5000);
 });
 
-// ---- the store exports ----
-
 test('settingsSecretLiterals skips ${VAR}, a readable model env key, references, \'\' and non-strings', () => {
   const ref = newVaultRef();
   const got = settingsSecretLiterals({
@@ -100,7 +91,6 @@ test('settingsSecretLiterals skips ${VAR}, a readable model env key, references,
 test('swaps write only fields still holding the vaulted literal, at 0600; MCP keeps updatedAt, proxy keeps id, savedAt and rejected', async () => {
   const c = fresh();
   const ref = () => newVaultRef();
-  // settings: one unchanged, one edited since the listing, one model moved to another index.
   const lits = settingsSecretLiterals(readSettings());
   const files = secretFiles(c.home, c.worca);
   const raw = JSON.parse(readFileSync(files.settings, 'utf8'));
@@ -121,7 +111,6 @@ test('swaps write only fields still holding the vaulted literal, at 0600; MCP ke
   await none.write;
   assert.equal(before, 1, 'nothing matched writes nothing');
 
-  // plugin
   const plits = pluginSecretLiterals(PLUGIN);
   assert.deepEqual(plits.map((p) => p.field).sort(), [`${PLUGIN}/default/token`, `${PLUGIN}/work/token`]);
   const pr = plits.map((p) => ({ ...p, ref: ref() }));
@@ -130,7 +119,6 @@ test('swaps write only fields still holding the vaulted literal, at 0600; MCP ke
   assert.equal(pdone.adopted.length, 1);
   if (POSIX) assert.equal(statSync(files.plugin).mode & 0o777, 0o600);
 
-  // mcp
   assert.equal(mcpSecretLiteralCount(), 2);
   const mr = await migrateMcpSecretLiterals(async (items) => items.map((it) => (it.field.endsWith('/token') ? null : ref())), { beforeWrite: () => {} });
   assert.deepEqual(mr, { moved: 1, left: 1, names: [{ set: 'General', server: MCP_SERVER, key: 'password' }] });
@@ -139,7 +127,6 @@ test('swaps write only fields still holding the vaulted literal, at 0600; MCP ke
   assert.deepEqual(mcp.region.value, { $env: 'MCP_REGION' });
   assert.equal(mcpSecretLiteralCount(), 1);
 
-  // proxy
   const lit = proxyLoginLiteral({ home: c.worca });
   assert.equal(lit.id, 'a1b2c3d4e5f60718');
   assert.equal(swapProxyLoginLiteral({ home: c.worca, id: lit.id, value: 'other', ref: ref() }, { beforeWrite: () => {} }), false);
@@ -153,8 +140,6 @@ test('swaps write only fields still holding the vaulted literal, at 0600; MCP ke
     assert.deepEqual(proxyLoginLiteral({ home: c.worca }), { insecure: true });
   }
 });
-
-// ---- the orchestrator ----
 
 test('four stores end with references and a second run changes no byte', async () => {
   const c = fresh();
@@ -178,7 +163,6 @@ test('four stores end with references and a second run changes no byte', async (
   }
   const live = await liveEntries(c.vault);
   assert.equal(live.length, secretSlots().length, 'exactly one live entry per secret');
-  // The values a migration leaves alone.
   const st = readSettings();
   assert.equal(st.providers.anthropic.apiKey, '${MY_KEY}');
   assert.equal(st.models[1].env.ANTHROPIC_MODEL, 'claude-x');
@@ -271,7 +255,6 @@ test('the root changed while the settings keys were being moved: no reference is
   const settingsFile = secretFiles(c.home, c.worca).settings;
   const root = join(c.tree, 'moved-root');
   let checks = 0;
-  // The second go/no-go check is the settings store's, before its first put: the server changes the root there.
   const signal = { get aborted() {
     if (++checks === 2) writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(readFileSync(settingsFile, 'utf8')), root }, null, 2));
     return false;
@@ -328,7 +311,6 @@ test('ready, key read-back differs: skipped key-read-back, nothing written', asy
   await (await vaultForHome({ home: c.worca })).put({ store: 'settings', field: 'providers.sound.apiKey', value: 'v' });
   seedLiterals({ home: c.home, worca: c.worca });
   const st = JSON.parse(readFileSync(c.state, 'utf8'));
-  // The primed store holds the key since the put, so the next real getKey is the run's fresh read-back.
   const getKeys = ops(c.state, 'getKey');
   writeFileSync(c.state, JSON.stringify({ ...st, keyReadBack: { differsFromCall: getKeys + 1 } }));
   const snap = c.snap();
@@ -338,8 +320,6 @@ test('ready, key read-back differs: skipped key-read-back, nothing written', asy
 });
 
 test('no-key, the re-primed key read-back differs: failed key-read-back, 0 changed config bytes, every literal in its file', async () => {
-  // getKey calls: 1 the prime, 2 the vault's prime (still no-key), 3 the first put's key check, 4 createKey's own
-  // read-back (it must still match), 5 the fresh read-back after the re-prime.
   const c = fresh({ fake: { state: 'available', keyReadBack: { differsFromCall: 5 } } });
   const files = secretFiles(c.home, c.worca);
   const before = Object.fromEntries(Object.entries(files).map(([k, f]) => [k, readFileSync(f)]));
@@ -401,8 +381,6 @@ test('vault off: the gate returns off', async () => {
   assert.deepEqual(await migrate(), { state: 'off' });
 });
 
-// ---- the notice, round trips, the vault off or the deadline mid-run (D19) and the rename-time check (D20) ----
-
 test('a failure after the settings store records only the settings keys in the notice', async () => {
   const c = fresh();
   const vault = await vaultForHome({ home: c.worca });
@@ -438,7 +416,6 @@ test('round trips: one unrelated edit per store keeps every reference, and each 
   assert.equal((await liveEntries(c.vault)).length, secretSlots().length);
 });
 
-// Run a migration, calling `then` right after the vault's `nth` transaction (settings: 1 put, 2 read-back, 3 unmark).
 async function migrateStoppingAfter(c, nth, then, opts = {}) {
   const vault = await vaultForHome({ home: c.worca });
   const real = vault.transaction;
@@ -509,7 +486,6 @@ test('a store that is present but refuses or hangs: every config file keeps its 
       assert.deepEqual(bytes(), before, name);
       assert.equal(existsSync(vaultFileOf(c.worca)), false, name);
       assert.equal(readNotice({ home: c.worca }), null, name);
-      // Work that lost the race ends on its own (its store calls are time-limited) and releases the lock it ran under.
       await waitFor(() => !existsSync(join(c.worca, MIGRATE_LOCK_FILE)), { timeout: hungBudget(3000) });
       writeFakeState(c.state, { state: 'available' });
       limit(keep);

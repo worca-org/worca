@@ -1,6 +1,3 @@
-// src/shared/away-mode/describe.mjs — the ONE source of Away mode's plain-English text: the Settings
-// card summary, the project card, the run page pill, the New-run hint, Ask Worca and its card.
-// Pure; `now` is passed in. Copy: plans/away-mode-wording.md §3.1 A, §3.2, §3.3, §3.4.
 import { nightState, decideDelayMs, parseWindow, windowStartMs } from './activation.mjs';
 import { kindLabel, pillText } from './labels.mjs';
 import { andList } from '../text.mjs';
@@ -11,7 +8,6 @@ function zoneOk(tz) {
   if (!tz) return false;
   try { new Intl.DateTimeFormat('en-GB', { timeZone: tz }); return true; } catch { return false; }
 }
-/** The zone the hours are read in: the configured one when valid, else the local one. */
 export function zoneOf(config, localZone) {
   return zoneOk(config.timeZone) ? config.timeZone : (localZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
 }
@@ -24,12 +20,10 @@ function hoursOf(config) {
   return w ? config.window.split('-') : null;
 }
 
-// Where the status buttons are, on a surface that does not show them (the project tab, Ask Worca's chat).
 const SETTINGS_PLACE = ' in Settings › Away mode';
 
 function statusLine(config, toggle, now, tz, localZone, surface, hereSince) {
   const where = surface === 'settings' ? '' : SETTINGS_PLACE;
-  // Name the zone when it is not the local one, or when the configured zone was unusable (we fell back).
   const fellBack = !!config.timeZone && !zoneOk(config.timeZone);
   const zoneTag = tz !== localZone || fellBack ? ` ${tz}` : '';
   const hours = hoursOf(config);
@@ -60,12 +54,9 @@ function scheduleLines(config) {
   return lines;
 }
 
-// Which stored fields shape each summary line (wording §3.2: a project marks its overridden lines).
 const LINE_FIELDS = { status: ['window', 'timeZone'], schedule: ['window', 'enabled'], byDay: ['graceMinutes'], kinds: ['neverDecide'], decider: ['deciderModel', 'deciderEffort'] };
 const PROJECT_TAG = ' (this project)';
 
-/** "worca weighs the options with Opus 5.5 at high effort." — only when a model is set and the
- *  method may weigh the options (never with "Always trust the agent's recommendation"). */
 function deciderLine(config, modelLabel) {
   const id = typeof config.deciderModel === 'string' && config.deciderModel ? config.deciderModel : null;
   if (!id || config.strategy === 'weights') return null;
@@ -73,10 +64,6 @@ function deciderLine(config, modelLabel) {
   return `worca weighs the options with ${name}${config.deciderEffort ? ` at ${config.deciderEffort} effort` : ''}.`;
 }
 
-/** The card summary. `surface`: 'settings' (the card with the status buttons), 'project' (the project tab) or
- *  'chat' (Ask Worca); off Settings, a line that asks for a status button says where it is.
- *  `modelLabel(id)` names a model for the "Decided by" line (the catalog label); absent → the id.
- *  @returns {{status:string, lines:string[]}} */
 export function describeAwayMode({ config, toggle = 'auto', now, localZone = null, projectName = null, projectFields = null, surface = 'settings', hereSince = null, modelLabel = null } = {}) {
   try {
     if (!config || typeof config !== 'object' || !Number.isFinite(now)) return { status: 'unknown', lines: ['Away mode settings could not be read.'] };
@@ -88,7 +75,7 @@ export function describeAwayMode({ config, toggle = 'auto', now, localZone = nul
     const sched = scheduleLines(config);
     const lines = [tag(s.text, 'status'), ...sched.map((l, i) => tag(l, i === 0 ? 'schedule' : 'byDay'))];
     const kinds = Array.isArray(config.neverDecide) ? config.neverDecide : [];
-    if (kinds.length) lines.push(tag(`${andList(kinds.map(kindLabel))} always wait for you, even when you are away.`, 'kinds'));   // wording §3.1 A line 4, fixed text
+    if (kinds.length) lines.push(tag(`${andList(kinds.map(kindLabel))} always wait for you, even when you are away.`, 'kinds'));
     const decider = deciderLine(config, modelLabel);
     if (decider) lines.push(tag(decider, 'decider'));
     if (projectName) lines[0] = `For ${projectName}: ${lines[0]}`;
@@ -98,23 +85,21 @@ export function describeAwayMode({ config, toggle = 'auto', now, localZone = nul
   }
 }
 
-/** One run's state for the pill and the tooltip. */
 export function describeRun({ config, toggle = 'auto', now, run = {}, localZone = null, hereSince = null } = {}) {
   try {
     if (run.done) return { state: 'never', pill: pillText('never'), reason: 'The run is over.' };
-    if (!config || typeof config !== 'object') return { state: 'unknown', pill: '', reason: '' };   // settings not loaded yet
+    if (!config || typeof config !== 'object') return { state: 'unknown', pill: '', reason: '' };
     const tz = zoneOf(config, localZone);
     const cfg = { ...config, timeZone: tz };
     const st = nightState({ config: cfg, toggle, optIn: run.optIn === true, override: run.override || 'auto', now, hereSince });
     if (run.override === 'off') return { state: 'never', pill: pillText('never'), reason: 'You set this run to "Never on this run".' };
-    // An open question with no openedAt is one Away never answers: it waits, whatever the hour (spec §3.1).
     if (run.waiting === true && !run.openedAt) return { state: 'wait', pill: pillText('wait'), reason: 'This question waits for you, even while you are away.' };
     if (!st.eligible) return { state: 'wait', pill: pillText('wait'), reason: toggle === 'off' ? 'Away mode is paused.' : 'This run is not marked and your settings allow only marked runs.' };
     if (st.active) return { state: 'now', pill: pillText('now'), reason: run.override === 'on' ? 'You set this run to "Answer for me now".' : toggle === 'on' ? 'You said "I\'m away now".' : 'You are inside your away hours.' };
     const openedAt = run.openedAt ? Date.parse(run.openedAt) : now;
     if (st.graceOn) {
       const delay = decideDelayMs({ state: { ...st, wakeOn: false }, config: cfg, openedAt, now });
-      if (delay != null && delay <= 0) return { state: 'now', pill: pillText('now'), reason: 'The question has waited long enough; worca is answering it.' };   // due: never "answers after 1 min"
+      if (delay != null && delay <= 0) return { state: 'now', pill: pillText('now'), reason: 'The question has waited long enough; worca is answering it.' };
       if (delay != null) return { state: 'after', pill: pillText('after', delay / MIN), minutes: Math.max(1, Math.round(delay / MIN)), reason: hoursOf(config) ? 'A marked run is answered by day once a question has waited long enough.' : 'A marked run is answered once a question has waited long enough.' };
     }
     if (!hoursOf(config)) return { state: 'wait', pill: pillText('wait'), reason: run.optIn === true ? 'Marked runs wait for you too, until you say you are away.' : 'Unmarked runs wait for you until you say you are away.' };
@@ -124,7 +109,6 @@ export function describeRun({ config, toggle = 'auto', now, run = {}, localZone 
   }
 }
 
-/** The New-run toggle's hint (proposal §3.4). */
 export function describeNewRun({ config, toggle = 'auto' } = {}) {
   if (!config) return '';
   if (toggle === 'off') return 'Away mode is paused: even a marked run waits for you until you turn it back on.';
@@ -135,18 +119,13 @@ export function describeNewRun({ config, toggle = 'auto' } = {}) {
   return `While you are away (${when}), worca answers this run's questions.${n != null ? ` ${hours ? 'By day it' : 'It'} also answers once a question has waited ${n} minutes.` : ''}`;
 }
 
-/** Lines 2–3 before and after a stored change (the Ask Worca card). */
 export function describeChange(before, after, { toggle = 'auto', now, localZone = null } = {}) {
   const pick = (c) => describeAwayMode({ config: c, toggle, now, localZone }).lines.slice(1);
   return { before: pick(before), after: pick(after) };
 }
 
-// The account menu's away row: an "Away" switch (on = away). Turning it on while you count as here posts
-// "I'm away now"; turning it off while you count as away (the away hours included) posts "I'm here", which
-// also skips the rest of the current away hours. The hint is the next edge: when the away hours start, when they end.
 const TURN_ON = 'Turn Away on to have worca answer waiting run questions for you now.';
 
-/** @returns {{state:'here'|'away', status:string, hint:string, tip:string, disabled:boolean}} */
 export function describeAwayRow({ config, toggle = 'auto', now, localZone = null, hereSince = null } = {}) {
   const d = describeAwayMode({ config, toggle, now, localZone, hereSince });
   const hours = d.status === 'unknown' ? null : hoursOf(config);

@@ -2,45 +2,29 @@
 .grid-2{display:grid;grid-template-columns:1fr 1fr;}
 .row-2 .with-x{flex:1;}
 
-/* project selector row */
 .project-row{display:flex;gap:11px;align-items:center;}
 .project-row select{flex:1 1 auto;min-width:0;}
 
-/* inline add-project form */
 .add-project{margin-top:10px;display:flex;flex-direction:column;gap:9px;padding:14px;
   border:1.5px solid var(--line-2);border-radius:var(--r-ctrl);background:var(--field);}
 .add-project-actions{display:flex;gap:9px;justify-content:flex-end;}
-/* A card's one Save, with the line that counts unsaved changes (or says Saved.) just left of it. */
 .engine-save-row{align-items:center;}
 .engine-save-row > .hint{margin:0;}
-/* Settings → Chat history: a text-style destructive action so its label sits on
-   the same left edge as the "Chat history" heading and the counts line under it
-   (a pill's inner padding indented the text). Same shape as .hd-cmt-btn. */
-/* path row (input + trailing button) — shared by add-project, project modal, plugin add */
 .path-row{display:flex;gap:9px;align-items:center;}
 .path-row input{flex:1 1 auto;min-width:0;}
 .path-row .btn{flex:0 0 auto;white-space:nowrap;}
 
-/* Settings tab strip: spaced from the first pane's .topbar, which brings its own 22px bottom margin. */
 .settings-tabs{max-width:760px;margin:0 auto 18px;}
-/* Tab icons: the left menu's drawing rules, coloured by the theme's ink (one set for light and dark). */
 .settings-tabs .tab > svg{width:16px;height:16px;flex:0 0 16px;color:var(--ink-3);}
 .settings-tabs .tab:is(:hover,.on) > svg{color:var(--ink);}
 .settings-sub{display:none;}
-/* Narrow screens keep the strip: it stays at the top while the page scrolls, and showSettingsTab brings the open
-   tab into view inside it. */
 @media (max-width:1271px){
-  /* The strip spans the page's padding (--main-pad-y / --main-pad-x, set on .main). */
   [data-view="settings"] > .settings-tabs{position:sticky;top:calc(-1 * var(--main-pad-y));z-index:2;max-width:none;margin:calc(-1 * var(--main-pad-y)) calc(-1 * var(--main-pad-x)) 18px;padding:14px var(--main-pad-x) 0;background:var(--bg);}
-  /* More tabs to the side (data-more, set by markSettingsStrip): that edge fades out under a small arrow.
-     Each hint is a zero-footprint flex item (40px + the 16px gap, taken back by its margins) stuck to its edge
-     (a sticky inset counts from the strip's content box, so it is minus the strip's side padding). */
   [data-view="settings"] > .settings-tabs::before,[data-view="settings"] > .settings-tabs::after{position:sticky;z-index:1;box-sizing:border-box;flex:0 0 40px;align-self:stretch;
     display:flex;align-items:center;color:var(--ink-2);font:500 18px/1 var(--sans);pointer-events:none;opacity:0;transition:opacity .15s;}
   [data-view="settings"] > .settings-tabs::before{content:"\2039";left:calc(-1 * var(--main-pad-x));margin:0 -24px 0 calc(-1 * var(--main-pad-x));padding-left:10px;background:linear-gradient(to right,var(--bg) 55%,transparent);}
   [data-view="settings"] > .settings-tabs::after{content:"\203A";right:calc(-1 * var(--main-pad-x));margin:0 calc(-1 * var(--main-pad-x)) 0 -24px;padding-right:10px;justify-content:flex-end;background:linear-gradient(to left,var(--bg) 55%,transparent);}
   [data-view="settings"] > .settings-tabs[data-more~="left"]::before,[data-view="settings"] > .settings-tabs[data-more~="right"]::after{opacity:1;}
-  /* A card link lands below the strip, not under it. */
   [data-view="settings"] .settings-card{scroll-margin-top:60px;}
 }
 @media (max-width:640px){
@@ -48,11 +32,7 @@
   [data-view="settings"] > .settings-tabs::before{margin-right:-40px;}
   [data-view="settings"] > .settings-tabs::after{margin-left:-40px;}
 }
-/* Wide screens: the strip stands left of the pane as a column (same buttons, the 2px ink line moves to the left
-   edge) and the open tab lists its cards. It starts at 1272px, where the app menu, the column and a full 760px card
-   fit side by side; below that Settings keeps the horizontal strip. */
 @media (min-width:1272px){
-  /* The column keeps one place on every tab: cards stay 760px beside it, the wide panes (Guardrails, Memory) take the rest. */
   [data-view="settings"]:not(.hidden){display:grid;grid-template-columns:184px minmax(0,1fr);column-gap:40px;align-items:start;max-width:1224px;margin-inline:auto;}
   [data-view="settings"] > *{grid-column:2;}
   [data-view="settings"] > .settings-tabs{grid-column:1;grid-row:1 / span 20;position:sticky;top:0;flex-direction:column;align-items:stretch;gap:0;
@@ -61,17 +41,13 @@
   [data-view="settings"] > .settings-tabs .tab:is(.on,.active,[aria-selected="true"])::after{right:auto;top:0;width:2px;height:auto;}
   [data-view="settings"] .settings-card{margin-left:0;margin-right:0;}
   .settings-sub{display:flex;flex-direction:column;flex:none;margin:2px 0 6px;}
-  /* One size in the column (13px, the cards' own label size): tabs are medium, card links regular, the card on screen medium. */
   .settings-sub a{flex:none;height:28px;padding:0 8px 0 38px;color:var(--ink-2);font:400 13px/28px var(--sans);text-decoration:none;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .settings-sub a:is(:hover,[aria-current="true"]){color:var(--ink);}
   .settings-sub a[aria-current="true"]{font-weight:500;}
   .settings-sub a:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;border-radius:var(--r-sm);}
 }
-/* A pane is a plain block — it is deliberately NOT .view (see index.html). */
 .settings-pane{display:block;}
-/* The open pane's head (settings/settings-page.mjs paintSettingsHead): its tab's icon and name. On a wide screen it stays at the top while
-   the pane scrolls, on the page's own background, and a card a link scrolls to lands below it with room for its ring. */
 .settings-pane-head{display:flex;align-items:center;gap:10px;margin:0 0 12px;}
 .settings-pane-head > svg{width:20px;height:20px;flex:none;color:var(--ink-2);}
 .settings-pane-title{margin:0;font:600 var(--fs-subpage)/var(--lh-title) var(--sans);color:var(--ink);}
@@ -81,19 +57,16 @@
   [data-view="settings"] .settings-card{scroll-margin-top:86px;}
 }
 
-/* task-source fieldset (old markup) */
 fieldset.source{border:1.5px solid var(--line);border-radius:var(--r-ctrl);padding:16px;margin:0 0 18px;}
 fieldset.source legend{font-weight:600;font-size:13px;padding:0 6px;color:var(--ink);}
 .radio-row{display:flex;gap:18px;margin-bottom:12px;}
 
-/* file picker */
 .file{display:flex;align-items:center;gap:13px;background:var(--field);border:1.5px dashed var(--line-2);
   border-radius:var(--r-ctrl);padding:13px 15px;}
 .file .pick{white-space:nowrap;}
 .file .state{color:var(--ink-3);font-size:var(--fs-meta);}
 .file-load{display:inline-block;margin-top:8px;}
 
-/* extra-file pills: one removable pill per selected file, under the picker */
 .extras-pills{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px;}
 .extra-pill{display:inline-flex;align-items:center;gap:5px;background:var(--field);border:1px solid var(--line-2);
   color:var(--ink-2);font-weight:600;font-size:12px;padding:4px 6px 4px 12px;border-radius:var(--r-xs);max-width:260px;}
@@ -102,7 +75,6 @@ fieldset.source legend{font-weight:600;font-size:13px;padding:0 6px;color:var(--
   font-size:var(--fs-body);line-height:1;padding:3px 6px;border-radius:var(--r-xs);transition:.15s;}
 .extra-pill-x:hover{color:var(--red-ink);background:var(--red-bg);}
 
-/* @-mention popup: attached-file completions anchored under the prompt caret */
 .mention-popup{position:fixed;z-index:var(--z-tip);min-width:180px;max-width:320px;max-height:210px;overflow-y:auto;
   background:var(--panel);border:1px solid var(--line-2);border-radius:var(--r-card);box-shadow:var(--shadow-pop);padding:5px;}
 .mention-item{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--ink-2);
@@ -111,45 +83,11 @@ fieldset.source legend{font-weight:600;font-size:13px;padding:0 6px;color:var(--
 .mention-item:hover{background:var(--hover);}
 .mention-item.sel{background:var(--field);color:var(--ink);}
 
-/* @-mention highlighting: a textarea cannot colour part of its own text, so a
-   backdrop mirrors the text underneath it and paints the valid mentions. The
-   textarea keeps its glyphs (and its caret, selection, spellcheck and undo
-   stack) but renders them transparent; the backdrop carries the field fill it
-   gave up. .mention-ok sets COLOUR ONLY — any metric-affecting property would
-   advance the backdrop's glyphs differently and drift the two layers apart.
-
-   Two box-model choices, both load-bearing, neither optional:
-
-   1. The wrapper is inline-block, NOT block. A textarea is inline-block by UA
-      default, so the inline margin-top:11px on #prompt/#promptMarkdown does not
-      collapse today; a block wrapper would turn it into a collapsible block
-      margin that escapes through .source-pane and .field (neither has a border
-      or padding to stop it) and merges with the preceding margin-bottom:18px,
-      deleting the gap.
-   2. It deliberately does NOT set vertical-align. An inline-block with no
-      in-flow line boxes takes its baseline from its bottom margin edge
-      (CSS 2.1 s10.8.1), and the only in-flow child here is a display:block
-      textarea — whose internal content is a separate rendering context and
-      contributes no line box to the wrapper. So the wrapper resolves exactly
-      where the bare textarea did (whose UA overflow:auto gave it the same
-      rule). vertical-align:top would instead align it to the line-box top,
-      deleting the strut descent below it and shrinking #prompt-pane and
-      #markdown-pane by ~6px. Making the textarea display:block removes the
-      line box INSIDE the wrapper, which is what keeps the backdrop's height
-      equal to the textarea's. */
 .ta-hl{position:relative;display:inline-block;width:100%;}
 .ta-hl > textarea.textarea,
 .ta-hl > textarea.textarea:focus{display:block;position:relative;z-index:1;
   background:transparent;color:transparent;caret-color:var(--ink);}
 .ta-hl > textarea.textarea::selection{background:var(--selection);}
-/* font-weight/style/variant/stretch are the ONLY text-layout properties the two
-   layers do not already share: Chrome's UA `font: -webkit-small-control`
-   shorthand on <textarea> resets them, while this div would inherit them from
-   body (Poppins ships 400/500/600/700, so this is not hypothetical). Pin them to
-   the textarea's reset values. Do NOT pin letter-spacing/word-spacing/
-   text-indent/text-align/text-transform/tab-size — those are outside the font
-   shorthand, so both layers inherit them, and pinning would CREATE the
-   divergence it means to prevent. */
 .ta-hl-back{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;
   line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word;border-color:transparent;
   font-weight:400;font-style:normal;font-variant:normal;font-stretch:normal;}
@@ -157,15 +95,11 @@ fieldset.source legend{font-weight:600;font-size:13px;padding:0 6px;color:var(--
 /* Why: Colour only: a bold or wider mention moves the text a person sees away from the caret. */
 .mention-ok{color:var(--blue-ink);}
 
-/* High Contrast forces the textarea's transparent text back to CanvasText while
-   its background stays transparent, so both layers' glyphs would paint at once,
-   and it flattens --blue-ink to black anyway. Opt the whole trick out. */
 @media (forced-colors: active){
   .ta-hl-back{display:none;}
   .ta-hl > textarea.textarea,
   .ta-hl > textarea.textarea:focus{color:CanvasText;background:Canvas;}
 }
 
-/* Settings › Runs filter: a card with no match is out of the way until the filter changes. */
 .settings-filter{display:block;margin-top:8px;max-width:320px;}
 .settings-card.settings-filtered-out{display:none;}

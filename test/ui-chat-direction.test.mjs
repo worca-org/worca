@@ -1,6 +1,3 @@
-// test/ui-chat-direction.test.mjs — worca Chat P3 (R10): the composer's "→ <run title>" chip. It shows while the open
-// thread follows a live run, swaps the placeholder when on, and turns the next send into
-// POST /api/ask/threads/:id/directions; an error stays in the chip row and keeps the typed text.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -24,8 +21,6 @@ function fakeStore() {
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     poke(type = 'state') { for (const fn of [...subs]) fn('run-uuid-1', type); } };
 }
-// P1's composer: .ask-composer > .ask-composer-box > div.chat-composer-lead[data-chat-composer-lead] (the lead row);
-// P1 hands add-ons thread.runLinks as an ARRAY of {runId, pipelineId, cardId, status, phase}.
 function mount({ fetchHandler = null, links = [{ runId: 'run-uuid-1', pipelineId: 'abcd1234', cardId: 'card_1', status: 'running', phase: null }] } = {}) {
   const dom = trackDom(new JSDOM('<!doctype html><div class="ask-composer"><div class="ask-composer-box"><div class="chat-composer-lead" data-chat-composer-lead></div></div></div>'));
   const doc = dom.window.document;
@@ -172,7 +167,7 @@ test('direction mode is armed for one chat and one run: another chat or a newer 
   go({ id: 'ask_00000001', runLinks: [link1] });
   m.chip().click();
   m.store.snaps.delete('run-uuid-1');
-  m.store.snaps.set('run-uuid-1b', snap({ runId: 'run-uuid-1b' }));            // a resume: new lineage, same pipeline
+  m.store.snaps.set('run-uuid-1b', snap({ runId: 'run-uuid-1b' }));
   go({ id: 'ask_00000001', runLinks: [{ ...link1, runId: 'run-uuid-1b' }] });
   assert.equal(m.chip().getAttribute('aria-pressed'), 'true', 'the same run, resumed, stays armed');
   go({ id: 'ask_00000001', runLinks: [{ ...link1, runId: 'run-uuid-1b' }, link2] });
@@ -196,7 +191,7 @@ test('a second send while the first is in flight posts nothing and keeps the tex
 
 test('direction mode never follows the user into another chat, even one that follows the same run', async () => {
   const m = mount();
-  const go = (t) => { m.setThread(t); m.ctx.threadId = () => t.id; m.handle.update(t); };   // P1: ctx.threadId() is the open chat
+  const go = (t) => { m.setThread(t); m.ctx.threadId = () => t.id; m.handle.update(t); };
   m.chip().click();
   go({ id: 'ask_00000002', runLinks: [{ runId: 'run-uuid-1', pipelineId: 'abcd1234', cardId: 'card_9', status: 'running', phase: null }] });
   assert.equal(m.chip().querySelector('.chat-dir-title').textContent, 'Fix login', 'the same run');
@@ -208,7 +203,6 @@ test('direction mode never follows the user into another chat, even one that fol
 test('direction mode on a run whose pipeline id is not known yet: armed by its live id, kept as the id arrives and across its resume; a newer such run never inherits it', async () => {
   const idless = (runId, over = {}) => snap({ runId, pipelineId: null, status: 'starting', ...over });
   const link = (runId, pipelineId = null) => ({ runId, pipelineId, cardId: `card_${runId}`, status: 'running', phase: null });
-  // a newer run with no pipeline id yet is another run
   const a = mount({ links: [link('run-uuid-1')] });
   a.store.snaps.set('run-uuid-1', idless('run-uuid-1'));
   a.handle.update({ id: 'ask_00000001', runLinks: [link('run-uuid-1')] });
@@ -217,14 +211,13 @@ test('direction mode on a run whose pipeline id is not known yet: armed by its l
   a.handle.update({ id: 'ask_00000001', runLinks: [link('run-uuid-1'), link('run-uuid-2')] });
   assert.equal(a.chip().querySelector('.chat-dir-title').textContent, 'Other run');
   assert.equal(a.chip().getAttribute('aria-pressed'), 'false', 'a newer run never inherits the switch');
-  // the same run: a frame, then its first `state` (the pipeline id), then a resume (new live id)
   const m = mount({ links: [link('run-uuid-1')] });
   m.store.snaps.set('run-uuid-1', idless('run-uuid-1'));
   m.handle.update({ id: 'ask_00000001', runLinks: [link('run-uuid-1')] });
   m.chip().click();
   m.store.poke();
   assert.equal(m.chip().getAttribute('aria-pressed'), 'true', 'armed by the live id while the pipeline id is unknown');
-  m.store.snaps.set('run-uuid-1', snap());                                     // abcd1234
+  m.store.snaps.set('run-uuid-1', snap());
   m.store.poke();
   assert.equal(m.chip().getAttribute('aria-pressed'), 'true');
   m.store.snaps.delete('run-uuid-1');
@@ -248,6 +241,5 @@ test('direction CSS: the direction placeholder stays on one line in a narrow com
   const p3 = css.slice(start);
   assert.ok(p3.includes('.ask-composer.is-direction textarea.ask-input::placeholder{white-space:nowrap;overflow:hidden;}'));
   assert.doesNotMatch(p3, /::placeholder\{[^}]*text-overflow/);
-  // Chrome, 360 px: "Not sent — network error" squeezed into a 61 px column beside the chip (3 lines); it now drops under it.
   assert.ok(p3.includes('.chat-dir{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;row-gap:4px;min-width:0;}'));
 });

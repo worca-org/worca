@@ -1,6 +1,3 @@
-// test/policy-cache-homes.test.mjs — which cached policy stands for a home (MCP registry spec §11.2, §11.3): a registered
-// project's row before a removed one's, then the newest discovery; removing a project drops its cache; a home whose doc
-// this Worca cannot read is reported apart, never as "no longer required".
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -35,7 +32,6 @@ test('removing a project drops its policy cache: its home is no longer followed 
 
 test('a registered project\'s row stands for its home before a removed project\'s; among registered ones the newest discovery', async () => {
   const old = dirOf('two-old'); const a = dirOf('two-a'); const b = dirOf('two-b');
-  // A row an older Worca left behind for a removed project (never discovered again), however new its date.
   cacheOf(old, 'acme/two', { headSha: 'aaaaaaa', checkedAt: '2026-09-30T00:00:00.000Z', doc: DOC(1) });
   assert.deepEqual(homesOf('acme/two'), [['aaaaaaa', projectKey(old)]], 'alone, it still counts');
   await addProject({ name: 'two-a', path: a });
@@ -87,7 +83,6 @@ test('removing a project a workspace still names keeps its cache: the home its p
   cacheOf(h, 'acme/dl-h', { headSha: '1111111', checkedAt: '2026-09-07T00:00:00.000Z', doc: DOC(7) });
   await removeProject('dl-h');
   assert.deepEqual(homesOf('acme/dl-h'), [['1111111', projectKey(h)]], 'the workspace still follows the home: its Team set stays live');
-  // A repo no workspace names is no longer followed: its cache goes.
   const lone = dirOf('dl-lone');
   await addProject({ name: 'dl-lone', path: lone });
   cacheOf(lone, 'acme/dl-lone', { headSha: '2222222', checkedAt: '2026-09-07T00:00:00.000Z', doc: DOC(8) });
@@ -98,7 +93,6 @@ test('removing a project a workspace still names keeps its cache: the home its p
 test('a follower whose marker names the old Azure short-form slug still gets the home\'s policy (cycle-3 M1)', () => {
   const azHome = dirOf('az-home'); const azFollower = dirOf('az-follower');
   cacheOf(azHome, 'dev.azure.com/acme/shop/shop', { headSha: 'az1', doc: DOC(3) });
-  // The marker was committed before the fold: it names https://dev.azure.com/acme/_git/Shop's old slug.
   cacheOf(azFollower, 'dev.azure.com/acme/web/web', { delegateTo: 'dev.azure.com/acme/shop', doc: { schema: 1, delegateTo: 'dev.azure.com/acme/shop' } });
   const got = cache.cachedPolicyForKey(projectKey(azFollower));
   assert.ok(got, 'the follower is governed, not silently policy-free');
@@ -113,6 +107,5 @@ test('a home cached under both the visualstudio.com and the canonical spelling i
   cacheOf(b, 'dev.azure.com/acme/shop/api', { headSha: 'vs2', checkedAt: '2026-02-01T00:00:00Z', doc: DOC(5) });
   assert.deepEqual(cache.cachedPolicyHomes().map((h) => h.slug).filter((s) => s.includes('shop/api')), ['dev.azure.com/acme/shop/api']);
   assert.deepEqual(homesOf('dev.azure.com/acme/shop/api'), [['vs2', projectKey(b)]], 'the newest discovery stands for the home');
-  // The old-spelling home reports the canonical `home`, like its followers do.
   assert.equal(cache.cachedPolicyForKey(projectKey(a)).home, 'dev.azure.com/acme/shop/api');
 });

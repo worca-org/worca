@@ -1,5 +1,3 @@
-// test/ui-ship-group-dialog.test.mjs — one ship flow, slice 2: the Create PR dialog's Pull requests zone for a
-// Run-after chain or a user group (ui/public/ship-group-dialog.mjs), painted over the real #shipit-modal in index.html.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -99,7 +97,7 @@ test('the radiogroup is described by the check line; one run left reads "1 more"
 test('markCreated after a partly failed stacked ship: N drops, One turns disabled, the labels follow', () => {
   const modal = modalOf();
   const ctl = paintGroupShip(modal, CHAIN3, { setLabel: setLabel(modal) });
-  ctl.markCreated(1);                                      // the server created run 1's PR, then run 2 failed
+  ctl.markCreated(1);
   assert.equal(modal.querySelector('.shipit-prs input[value="one"]').disabled, true);
   assert.equal(modal.querySelector('.shipit-prs-one-why').hidden, false);
   assert.equal(modal.querySelector('.shipit-prs-stacked-label').textContent, '2 stacked');
@@ -193,7 +191,6 @@ test('a check that lands after the dialog was reset for another open is ignored'
   assert.equal(modal.querySelector('.shipit-prs input[value="one"]').disabled, true);
 });
 
-// ── The ship's toast ──
 const notice = (out) => {
   assert.equal(typeof DIALOG.shipNotice, 'function', 'ship-group-dialog.mjs exports shipNotice');
   return DIALOG.shipNotice(out);

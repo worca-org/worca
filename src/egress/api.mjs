@@ -1,17 +1,3 @@
-// src/egress/api.mjs — the egress sidecar's internal API (docs/network-proxy.md, "Worca in a container"). Its own
-// port, never published: Worca's box reaches it on the compose network with the shared secret
-// (Authorization: Bearer <WORCA_EGRESS_SECRET>, compared in constant time, as the broker's /internal API is).
-//
-//   GET  /healthz       no secret; "ok"
-//   GET  /v1/status     the proxy, the login (domain and user, never the hash) and its state
-//   POST /v1/test       {networkProxy?, login?}: CONNECT to the test hosts. `login` {domain, user, password} is a typed
-//                       login held in memory for this one test. The saved login goes only to the proxy it was saved for.
-//   POST /v1/login      {domain?, user, password} or {domain?, user, ntHash}: save the login, bound to the current proxy
-//   POST /v1/logout     delete the saved login
-//   GET  /v1/settings   {networkProxy}
-//   PUT  /v1/settings   {networkProxy: patch}: the settings.json networkProxy rules; a new host or port deletes the login
-// Managed mode (WORCA_EGRESS_LOGIN_FILE): login, logout, settings and a test with anything but the operator's login
-// answer 409 MANAGED. No call ever returns the NT hash or a password.
 import http from 'node:http';
 import { safeEqual } from '../broker/tokens.mjs';
 import { proxyState, readProxyLogin, saveProxyLoginPlain, saveProxyLoginHash, clearProxyLoginPlain, parseAccount, savedLoginRefusal,
@@ -49,16 +35,10 @@ function readJson(req) {
 
 const unknownKey = (body, allowed) => Object.keys(body).find((k) => !allowed.has(k));
 
-/**
- * @param {{secret: string, dataDir: string|null, env: object, managed: boolean,
- *   settings: ReturnType<import('./store.mjs').createSettingsSource>, logins: ReturnType<import('./store.mjs').createLoginSource>,
- *   rebuild: (o?: object) => boolean, live: () => object|null, refused: () => string|null, upstreamError: () => string|null, warnings: () => string[], policy: () => object, check?: Function}} o
- */
 export function createSidecarApi({ secret, dataDir, env, managed, settings, logins, rebuild, live, refused, upstreamError, warnings, policy,
   check = checkUpstream }) {
   let testRunning = false;
-  const changes = createKeyedQueue();   // a login or a Save may wait for the settings file, and a later call must not be undone by it
-  // The login is written through proxy-credentials with this env: never the box's refusal (the sidecar is no box).
+  const changes = createKeyedQueue();
   const writeEnv = { ...process.env, WORCA_EGRESS_API_URL: '' };
   const home = dataDir;
 
@@ -96,7 +76,6 @@ export function createSidecarApi({ secret, dataDir, env, managed, settings, logi
         return [400, { error: err.message, field: `login.${err.field}` }];
       }
     }
-    // Bound to its proxy: the saved login goes to the host:port it was saved for, never to a candidate.
     const saved = logins.current();
     const sameProxy = upstreamLabelOf(env, np) === upstreamLabelOf(env, current);
     const login = typed || (sameProxy && saved && !saved.error ? saved : null);
@@ -111,7 +90,7 @@ export function createSidecarApi({ secret, dataDir, env, managed, settings, logi
         onTrip: ({ upstream, loginId }) => { if (usedSaved) logins.markRejected(loginId, upstream); },
       });
       // Why: Until then the running proxy sends the refused login once more: a step to a locked account.
-      if (usedSaved) rebuild();   // a trip marked the saved login: the running connector stops sending it at once
+      if (usedSaved) rebuild();
       return [200, { ok: r.ok, upstream: r.upstream.upstream, results: r.results, usedSavedLogin: usedSaved }];
     } finally { testRunning = false; }
   }
@@ -123,7 +102,7 @@ export function createSidecarApi({ secret, dataDir, env, managed, settings, logi
     const hasPw = typeof body.password === 'string' && body.password !== '';
     const hasHash = typeof body.ntHash === 'string' && body.ntHash !== '';
     if (hasPw === hasHash) return [400, { error: 'send either the password or the NT hash', field: 'password' }];
-    const np = await settings.toChange();   // which proxy is in use is not known without it, and the login saved for it would be replaced
+    const np = await settings.toChange();
     const refusal = savedLoginRefusal(np.auth);
     if (refusal) return [409, { error: refusal, field: 'auth', code: 'BASIC_NO_SAVED_LOGIN' }];
     const label = upstreamLabelOf(env, np);
@@ -161,7 +140,7 @@ export function createSidecarApi({ secret, dataDir, env, managed, settings, logi
       if (err?.expose) throw err;
       return [500, { error: `the settings could not be saved (${err && err.code ? err.code : 'error'})` }];
     }
-    rebuild();   // a login never follows a change of host or port: one saved for another proxy goes before the new one is in use
+    rebuild();
     return [200, { networkProxy: next, loginDropped: had && readProxyLogin({ home }) === null, status: status() }];
   }
 
@@ -187,7 +166,6 @@ export function createSidecarApi({ secret, dataDir, env, managed, settings, logi
   }
 
   const server = http.createServer({ maxHeaderSize: 16 * 1024, headersTimeout: 30_000, requestTimeout: 60_000 }, (req, res) => {
-    // Only a file that cannot be read has a text for the person (json-store.mjs).
     route(req, res).catch((err) => { try { if (err?.expose) send(res, err.status, { error: err.message, code: err.code }); else send(res, 500, { error: 'internal error' }); } catch { res.destroy(); } });
   });
   server.on('clientError', (_err, socket) => socket.destroy());

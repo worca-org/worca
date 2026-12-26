@@ -1,8 +1,3 @@
-// ui/public/account-menu.mjs
-// The account corner at the foot of the sidebar and the menu it opens (docs/ui-levels.md): the
-// spend card with its free-request row, who is signed in, and the away
-// row. Pure: models, detached DOM and painters that write into the elements they are handed — no
-// fetch, no listeners. app.js fetches, mounts and routes; every figure and name is painted as text.
 import { BUDGET_WARN_AT, DEFAULT_FMT, fmtResetAt, periodWord, windowSaved, signedUsd, SAVED_NOTE } from './stats-view.mjs';
 import { bareReason, lostAnswer } from './action-errors.mjs';
 import { freeDailyRow } from './openrouter-free-view.mjs';
@@ -13,16 +8,12 @@ import { stopAfter } from '../../src/shared/text.mjs';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-/** The avatar's outer ring radius (viewBox 0 0 38 38), its inner ring's (the usage rings' long window) and the
- *  mini ring's (viewBox 0 0 20 20: the spend card, the Usage row and submenu). */
 export const RING_R = 17.5;
 export const INNER_R = 14;
 export const MINI_R = 7.5;
 
 const hasLimit = (b) => !!b && typeof b.totalLimitUsd === 'number' && Number.isFinite(b.totalLimitUsd);
 
-/** Spend against the total limit: null without one, else { ratio 0..1, tone '' | 'warn' | 'over' }.
- *  Blocked is full and red whatever the figures say, with or without a limit: a block is never hidden. */
 export function spendRing(budget) {
   const b = budget || {};
   if (b.blocked) return { ratio: 1, tone: 'over' };
@@ -33,16 +24,12 @@ export function spendRing(budget) {
   return { ratio, tone: ratio >= BUDGET_WARN_AT ? 'warn' : '' };
 }
 
-/** stroke-dasharray for an arc that fills `ratio` (clamped 0..1) of a circle of radius `r`. */
 export function ringDash(ratio, r) {
   const c = 2 * Math.PI * r;
   const f = Math.max(0, Math.min(1, Number(ratio) || 0));
   return `${(f * c).toFixed(2)} ${c.toFixed(2)}`;
 }
 
-/** "in October", "this week", or "this month" when the payload has no bounds. The server's monthly
- *  window is a calendar month in ITS zone, so the window's midpoint names it in any browser zone; with
- *  one bound, the start or the instant before the exclusive end. */
 export function spendPeriod(b) {
   if (periodWord(b) === 'week') return 'this week';
   const start = Number.isFinite(b && b.windowStartMs), end = Number.isFinite(b && b.windowEndMs);
@@ -51,16 +38,11 @@ export function spendPeriod(b) {
   return ms == null ? 'this month' : `in ${MONTHS[new Date(ms).getMonth()]}`;
 }
 
-/** A ring as an SVG: a track and an arc filling `ratio` of it. The one ring builder (usage-view.mjs draws with it). */
 export function ringSvg(doc, cls, size, r, ratio) {
   const circle = (part) => svg(doc, 'circle', { class: part, cx: size / 2, cy: size / 2, r, 'stroke-dasharray': part === 'arc' ? ringDash(ratio, r) : null });
   return svg(doc, 'svg', { class: cls, viewBox: `0 0 ${size} ${size}`, 'aria-hidden': 'true' }, circle('trk'), circle('arc'));
 }
 
-/** The spend card at the top of the account menu (shown at every interface mode). Without a limit:
- *  Spent and Saved; with one: Limit and Spent, and a mini ring. "Details" opens Statistics; blocked,
- *  a solid "Raise limit" opens Settings › Runs at the budget card, with the reset in a note. The
- *  OpenRouter free-request row closes the card when there is one. null when there is nothing yet. */
 export function renderSpendCard(budget, { doc = globalThis.document, fmt = DEFAULT_FMT, free = null, now = Date.now() } = {}) {
   const fr = freeDailyRow(free, { now });
   if (!budget && !fr) return null;
@@ -113,9 +95,6 @@ export function renderSpendCard(budget, { doc = globalThis.document, fmt = DEFAU
   return card;
 }
 
-// ── Who is looking ───────────────────────────────────────────────────────────
-
-/** Up to two initials: an email's local part (or a display name) split on . _ - and spaces. */
 export function personInitials(name) {
   const base = String(name || '').trim().split('@')[0];
   const parts = base.split(/[\s._-]+/).filter(Boolean);
@@ -125,10 +104,6 @@ export function personInitials(name) {
 
 const VIA = Object.freeze({ access: 'via Cloudflare Access', header: 'via your sign-in proxy' });
 
-/** What the corner shows for GET /api/whoami's answer (null when the call failed).
- *  shared (a real per-person sign-in): initials, the name up to "@", and the identity card;
- *  operator (WORCA_IDENTITY_NAME, one person): initials and the name, no card;
- *  local, nobody, a failed call or an older server with no `shared` field: "P" and "Profile". */
 export function describeAccount(who) {
   const raw = who && typeof who.name === 'string' ? who.name.trim() : '';
   const name = raw && raw !== 'local' ? raw : '';
@@ -141,13 +116,10 @@ export function describeAccount(who) {
 const MENU_WHAT = 'spend, away mode, interface mode and settings';
 const MENU_WHAT_USAGE = 'spend, usage, away mode, interface mode and settings';
 
-/** The avatar no longer shows spend (the spend card does), but a block is never hidden: it still names it. */
 function limitPhrase(b) {
   return b && b.blocked ? 'new runs blocked' : '';
 }
 
-/** The corner's accessible name and tooltip: who it is, then away, a block and each drawn usage ring (usage-view.mjs
- *  `ringParts`), then what the menu holds. */
 export function accountLabel(acct, { away = false, budget = null, usageParts = [] } = {}) {
   const usage = (usageParts || []).filter(Boolean).join('; ');
   const extra = [away ? 'away' : '', limitPhrase(budget), usage].filter(Boolean).join(' · ');
@@ -160,24 +132,19 @@ export function accountLabel(acct, { away = false, budget = null, usageParts = [
   };
 }
 
-/** Fill .acct-ava with the person's initials (written only when they differ, so a repaint touches nothing) and
- *  drop anything a hot reload left behind (an image, a data-worca-level). The only writer of .acct-ava. */
 function paintAvatar(ava, acct) {
   ava.removeAttribute('data-worca-level');
   if (ava.firstElementChild) ava.replaceChildren();
   if (ava.textContent !== acct.initials) ava.textContent = acct.initials;
 }
 
-/** Paint the corner button (#side-acct): the initials, the short name, the away badge with its walking person
- *  (data-presence) and the label. The usage rings are usage-view.mjs `paintUsageRings`; their texts come in as
- *  `usageParts`. The native title is the label's title: who it is plus away, a block and the usage parts. */
 export function paintAccountCorner(btn, acct, { budget = null, away = false, usageParts = [] } = {}) {
   if (!btn) return;
   btn.dataset.account = acct.kind;
   btn.removeAttribute('data-spend');
   btn.dataset.presence = away ? 'away' : 'here';
   const dot = btn.querySelector('.acct-dot');
-  if (dot && !dot.firstChild) dot.innerHTML = iconSvg('stepped-out', 8);   // the icon set's own literal, never data
+  if (dot && !dot.firstChild) dot.innerHTML = iconSvg('stepped-out', 8);
   const ava = btn.querySelector('.acct-ava');
   if (ava) paintAvatar(ava, acct);
   const name = btn.querySelector('.acct-name');
@@ -187,7 +154,6 @@ export function paintAccountCorner(btn, acct, { budget = null, away = false, usa
   btn.title = title;
 }
 
-/** The identity card (#acct-id): "Signed in as", the full value and how; a shared identity only. */
 export function paintIdentityCard(card, acct) {
   if (!card) return;
   const shared = acct.kind === 'shared';
@@ -198,15 +164,8 @@ export function paintIdentityCard(card, acct) {
   if (via) via.textContent = shared ? acct.via : '';
 }
 
-// ── The away row ─────────────────────────────────────────────────────────────
-
-/** The away row's icon: a person walking out (a step-out arrow read as Sign out; a moon read as dark
- *  mode, the appearance switcher's own icon), the same person as the corner's away badge. One icon in
- *  both states: the switch at the row's right edge shows whether you are away. */
 const AWAY_ICON_PATHS = Object.freeze([...ICONS['stepped-out'].matchAll(/\bd="([^"]+)"/g)].map((m) => m[1]));
 
-/** Fill the Appearance row's empty `svg.mi-ic` placeholder with ICONS.appearance, as SVG-namespace nodes
- *  (the markup is parsed with an xmlns, so the circle and path render). No-op on null or a filled one. */
 export function paintAppearanceIcon(svg) {
   if (!svg || svg.firstChild) return;
   const doc = svg.ownerDocument;
@@ -214,9 +173,6 @@ export function paintAppearanceIcon(svg) {
   svg.replaceChildren(...[...parsed.documentElement.childNodes].map((node) => doc.importNode(node, true)));
 }
 
-/** Paint the away row (#acct-away, a menuitemcheckbox: checked = away) from describeAwayRow's answer.
- *  The label stays "Away"; aria-checked carries the state. `busy`: a click is in flight; `err`: the last
- *  click's failure, kept in the tip (title and aria-description) until the next one. */
 export function paintAwayRow(btn, row, { busy = false, err = '' } = {}) {
   if (!btn || !row) return;
   btn.dataset.state = row.state;

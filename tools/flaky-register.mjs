@@ -3,14 +3,8 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const FILE_LEVEL = '(file-level failure)';
-const ESC = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');   // FORCE_COLOR=1 logs carry ANSI codes
+const ESC = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
-/**
- * The spec reporter's "✖ failing tests:" section (tools/test-run.mjs composes `spec`) → [{file, test}].
- * `test at FILE:L:C` names the file (absolute paths are cut back to `test/…`); the `✖ TITLE (ms)` after it is the test.
- * A title equal to the file path is a file-level failure (a load error or a failing hook). Throws when the log has no
- * `ℹ fail N` line, or when N > 0 and nothing was parsed, so a changed reporter cannot pass silently.
- */
 export function parseFailures(log) {
   const lines = String(log).replace(ESC, '').split('\n');
   const sum = lines.map((l) => /^ℹ fail (\d+)\s*$/.exec(l)).filter(Boolean).at(-1);
@@ -31,11 +25,9 @@ export function parseFailures(log) {
   return out;
 }
 
-/** The register row that covers one failure: same file, and the title prefix before "…", or `test: "*"` for a file-level failure. */
 export const registerEntryFor = ({ file, test }, register) => register.find((e) => e.file === file
   && (test === FILE_LEVEL ? e.test === '*' : e.test !== '*' && test.startsWith(e.test.split('…')[0].trim())));
 
-/** Failures no register row covers. */
 export function unlistedFailures(log, register) {
   const empty = register.find((e) => e.test !== '*' && !e.test.split('…')[0].trim());
   if (empty) throw new Error(`flaky register: ${empty.file} row has an empty title prefix, which would cover every failure in its file`);

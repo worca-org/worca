@@ -1,8 +1,3 @@
-// test/requirements-removed-workflow.test.mjs — plan 08, Review focus 1 (08-5, C9): a FEAT-n whose last start was on the
-// old Shaper. Nothing in Requirements changes: Ready to build still offers the raw id, the run setup overlay cannot load
-// the workflow and offers no Start, and a start sent anyway gets the gate's 400, which startFeature turns into
-// RequirementsError('BAD_REQUEST') with the same words. Boot = the server-mock-mode recipe (temp home + WORCA_MOCK BEFORE
-// the dynamic import); the jsdom globals the Requirements view needs are set only inside its own row.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

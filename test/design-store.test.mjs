@@ -1,4 +1,3 @@
-// test/design-store.test.mjs — the Design store: designs and their library folders (plan Task 7).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { statSync, readdirSync, existsSync, mkdirSync, writeFileSync, symlinkSync, rmSync, chmodSync } from 'node:fs';
@@ -113,7 +112,6 @@ test('deleteDesign: folder and rows go; the ledger stays, so a delete never lowe
   assert.equal(prepare('SELECT COUNT(*) AS n FROM design_cost_ledger WHERE design_id = ?').get(d.id).n, 1);
   assert.equal(deleteDesign(d.id), false);
   assert.equal(deleteDesign('../d_000000000000'), false, 'a malformed id never reaches the disk');
-  // Each folder a malformed id would name if an anchor of DESIGN_ID_RE went missing: it must survive.
   const canaries = [['../d_0123456789ab', join(designRoot(), '..', 'd_0123456789ab')], ['d_0123456789ab/../../x', join(designRoot(), '..', 'x')],
     ['d_0123456789abc', join(designRoot(), 'd_0123456789abc')]];
   for (const [id, canary] of canaries) {

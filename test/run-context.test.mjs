@@ -1,17 +1,3 @@
-// test/run-context.test.mjs
-// Phase 3: src/core/run-context.mjs — the generated run context.
-//   §5.4 <runRoot>/CLAUDE.md   (memory discovery, @import resolution, caps, placeholder)
-//   §5.5 <runRoot>/mcp.json    (pinned read order, transforms, cd-wrap, renames, warnings)
-//   §5.6 skill mount           (copy default, symlink opt-in, collision renames, tracked guard)
-//   §5.2 run.json extension    (injectedPaths / skillResolutions / renames / bytes / warnings)
-//   §8.6 ancestor audit, §8.20 ENOENT tolerance
-//
-// Everything here is pure fs work: no claude spawn, no DB, no orchestrator. The
-// module takes projectsRoot / homeDir / platform as EXPLICIT inputs precisely so
-// these tests never depend on the developer's real home. The three settings
-// scalars (contextMaxBytesPerFile / contextMaxBytesTotal / skillMount) are the one
-// exception — they are read from settings.json, so the tests that exercise them
-// sandbox HOME.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile, readFile, realpath, lstat, readdir, symlink } from 'node:fs/promises';
@@ -53,10 +39,9 @@ after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true 
 async function tmp(prefix = 'worca-cc-rc-') {
   const dir = tmpDir(prefix);
   created.push(dir);
-  return realpath(dir);            // macOS /var -> /private/var
+  return realpath(dir);
 }
 
-/** Write a { relPath: contents } tree under `dir`. Creates parents. */
 async function writeTree(dir, files) {
   for (const [rel, body] of Object.entries(files)) {
     const abs = join(dir, rel);
@@ -66,14 +51,12 @@ async function writeTree(dir, files) {
   return dir;
 }
 
-/** A run root whose BASENAME is the pipelineId (§8.13 / the CLAUDE.md title token). */
 async function mkRunRoot(id = 'pid12345') {
   const rr = join(await tmp('worca-cc-rc-rr-'), id);
   await mkdir(rr, { recursive: true });
   return rr;
 }
 
-/** An empty dir usable as a neutral projectsRoot / homeDir. */
 const emptyDir = () => tmp('worca-cc-rc-empty-');
 
 async function gitRepo(prefix = 'worca-cc-rc-git-') {
@@ -88,7 +71,6 @@ async function gitRepo(prefix = 'worca-cc-rc-git-') {
   return dir;
 }
 
-/** Run `fn` with HOME/USERPROFILE sandboxed and settings.json seeded from `settings`. */
 async function withSettings(settings, fn) {
   const home = await tmp('worca-cc-rc-home-');
   const prev = {
@@ -111,7 +93,6 @@ async function withSettings(settings, fn) {
   }
 }
 
-/** assembleRunContext with neutral defaults; `over` supplies what a test cares about. */
 async function assemble(over = {}) {
   return assembleRunContext({
     runRoot: over.runRoot,
@@ -131,8 +112,6 @@ async function assemble(over = {}) {
   });
 }
 
-// ── §5.4 memory discovery + ordering ────────────────────────────────────────
-
 test('discoverMemorySources: CLAUDE.md, .claude/CLAUDE.md, .claude/rules/*.md (lex), CLAUDE.local.md; missing dir/files are silent', async () => {
   const dir = await writeTree(await tmp(), {
     'CLAUDE.md': 'root\n',
@@ -150,12 +129,9 @@ test('discoverMemorySources: CLAUDE.md, .claude/CLAUDE.md, .claude/rules/*.md (l
     join('.claude', 'rules', 'b-second.md'),
     'CLAUDE.local.md',
   ]);
-  // a missing directory and missing files are both silent (§8.20)
   assert.deepEqual(await discoverMemorySources(join(await tmp(), 'nope')), []);
   assert.deepEqual(await discoverMemorySources(await tmp()), []);
 });
-
-// ── §5.4 @import resolution ─────────────────────────────────────────────────
 
 test('resolveImports: inlines relative @imports recursively and expands ~ against homeDir', async () => {
   await checkRows([
@@ -215,7 +191,6 @@ test('agents under their own user: nothing a project links to or imports from ou
   assert.ok(outside.some((w) => w.includes(`${join(member.projectDir, 'CLAUDE.md')}\` was left out`)), JSON.stringify(outside));
   assert.ok(outside.some((w) => w.includes('.mcp.json')), JSON.stringify(outside));
   assert.equal(existsSync(join(member.worktreeDir, '.claude', 'skills', 'taken')), false);
-  // The agents are the server's own user: they can read all of it themselves, so the links work as they always did.
   const own = await context({});
   assert.equal((own.text.match(/VAULT-SECRET/g) || []).length, 5, 'three imports, CLAUDE.md and .claude/CLAUDE.md');
   assert.match(own.mcp, /VAULT-SECRET/);
@@ -325,13 +300,11 @@ test('agents under their own user: the projects root is held to its own folder t
   for (const what of [`@${join(vault, 'secret.md')} not inlined`, `${join(root, 'CLAUDE.local.md')}\` was left out`, '.mcp.json', 'skill `taken` could not be mounted']) assert.ok(held.warnings.includes(what), `${what}: ${held.warnings}`);
   const own = await context({});
   assert.deepEqual([own.text.match(/VAULT-SECRET/g)?.length, /VAULT-SECRET/.test(own.mcp), own.skills.includes(join('shared', 'token.md')), own.skills.includes('taken')], [2, true, true, true]);
-  // A folder that is gone holds nothing: nothing is inside it, so nothing is read for it.
   assert.equal((await resolveImports(`@${join(vault, 'secret.md')}`, join(root, 'CLAUDE.md'), 0, { within: join(vault, 'none') })).text, `@${join(vault, 'secret.md')}`);
 });
 
 test('resolveImports: depth is capped at 4 and the cap is reported, never looped', async () => {
   const dir = await tmp();
-  // d0 -> d1 -> ... -> d6, plus a SELF-import that would spin forever uncapped.
   const files = { 'd6.md': 'DEEP6\n', 'loop.md': 'LOOP\n@./loop.md\n' };
   for (let i = 0; i < 6; i++) files[`d${i}.md`] = `L${i}\n@./d${i + 1}.md\n`;
   await writeTree(dir, files);
@@ -341,7 +314,7 @@ test('resolveImports: depth is capped at 4 and the cap is reported, never looped
   assert.ok(r.unresolved.some((u) => /depth/i.test(u)), `depth cap reported: ${JSON.stringify(r.unresolved)}`);
 
   const loop = await resolveImports('@./loop.md\n', join(dir, 'CLAUDE.md'), 0, { homeDir: dir });
-  assert.match(loop.text, /LOOP/);   // terminated, not hung
+  assert.match(loop.text, /LOOP/);
 });
 
 test('resolveImports: fenced blocks and inline code spans are NOT imports', async () => {
@@ -364,8 +337,6 @@ test('resolveImports: an unresolvable import stays literal and is listed as a wa
   assert.match(r.unresolved[0], /missing\.md/);
 });
 
-// ── §5.4 the generated document ─────────────────────────────────────────────
-
 test('generated CLAUDE.md: title + rosters + per-member sections, byte-identical across calls', async () => {
   const a = await writeTree(await tmp('worca-cc-rc-alpha-'), { 'CLAUDE.md': 'ALPHA MEMORY\n' });
   const b = await writeTree(await tmp('worca-cc-rc-beta-'), { '.claude/CLAUDE.md': 'BETA MEMORY\n' });
@@ -374,7 +345,7 @@ test('generated CLAUDE.md: title + rosters + per-member sections, byte-identical
     { projectKey: 'beta-2', projectName: 'Beta', projectDir: b, worktreeDir: join(await tmp(), 'beta-2') },
   ];
   const rr1 = await mkRunRoot('pidaaaa1');
-  const rr2 = await mkRunRoot('pidaaaa1');   // same pipelineId -> same bytes
+  const rr2 = await mkRunRoot('pidaaaa1');
   const projectsRoot = await emptyDir();
   const homeDir = await emptyDir();
   const graphInstructions = new Map([['alpha-1', 'Use the graph.']]);
@@ -448,12 +419,10 @@ test('generated CLAUDE.md: single mode de-dups a member file byte-identical to t
   assert.doesNotMatch(await readFile(same.claudeMdPath, 'utf8'), /SAME BYTES/,
     'the committed copy loads natively at cwd (E1/P1); inlining it would double-load');
 
-  // A DIFFERENT working copy is inlined (that is the uncommitted-edit case E6 creates).
   await writeFile(join(real, 'CLAUDE.md'), 'EDITED BYTES\n', 'utf8');
   const diff = await assemble({ runRoot: await mkRunRoot(), members: [member], isWorkspace: false });
   assert.match(await readFile(diff.claudeMdPath, 'utf8'), /EDITED BYTES/);
 
-  // Workspace mode NEVER de-dups (cwd is the run root, not the checkout).
   await writeFile(join(real, 'CLAUDE.md'), 'SAME BYTES\n', 'utf8');
   const ws = await assemble({ runRoot: await mkRunRoot(), members: [member], isWorkspace: true });
   assert.match(await readFile(ws.claudeMdPath, 'utf8'), /SAME BYTES/);
@@ -479,7 +448,7 @@ test('a Codex run links the user\'s own skills into .agents/skills; Copilot runs
 });
 
 test('§8.20: a DELETED member real dir degrades to worktree-only context with a named warning, never a throw', async () => {
-  const gone = join(await tmp('worca-cc-rc-gone-'), 'deleted-project');   // never created
+  const gone = join(await tmp('worca-cc-rc-gone-'), 'deleted-project');
   const rr = await mkRunRoot();
   const rc = await assemble({
     runRoot: rr,
@@ -526,8 +495,6 @@ test('P3: a run\'s own work/ (the no-project member) is never "not under" an exp
   assert.deepEqual(rc.warnings.filter((w) => /not under the projects root/.test(w)), []);
 });
 
-// ── §5.4 caps ───────────────────────────────────────────────────────────────
-
 test('§5.4 caps: the per-file cap truncates with a marker and a warning naming file + both byte counts', async () => {
   const big = 'X'.repeat(5000) + '\n';
   const real = await writeTree(await tmp('worca-cc-rc-bigmem-'), { 'CLAUDE.md': big });
@@ -550,7 +517,7 @@ test('§5.4 caps: the per-file cap truncates with a marker and a warning naming 
 });
 
 test('§5.4 caps: when the TOTAL budget binds, the roster is trimmed BEFORE any member memory', async () => {
-  const mem = 'MEMBER-MEMORY-KEEPME '.repeat(40);          // ~800 bytes
+  const mem = 'MEMBER-MEMORY-KEEPME '.repeat(40);
   const real = await writeTree(await tmp('worca-cc-rc-total-'), { 'CLAUDE.md': mem });
   const rr = await mkRunRoot();
   const rc = await withSettings({ contextMaxBytesTotal: 1200, contextMaxBytesPerFile: 20480 }, async () => assemble({
@@ -565,8 +532,6 @@ test('§5.4 caps: when the TOTAL budget binds, the roster is trimmed BEFORE any 
     `the total-budget trim is warned: ${JSON.stringify(rc.warnings)}`);
   assert.equal(rc.bytes.total, Buffer.byteLength(text, 'utf8'));
 });
-
-// ── §5.6 skills: mount mode ─────────────────────────────────────────────────
 
 test('§5.6: COPY is the default mount — the entry is a real dir and edits do not reach the source', async () => {
   const real = await writeTree(await tmp('worca-cc-rc-skcopy-'), {
@@ -603,14 +568,10 @@ test('§5.6: skillMount:"symlink" is opt-in, records mount:"symlink", and warns 
     `the trade-off is named: ${JSON.stringify(rc.warnings)}`);
 });
 
-// ── §5.6 collision renames, all three source classes + the numeric tiebreak ──
-
 test('§5.6: collision renames cover member / root / worca-cc classes with frontmatter rewrite + numeric tiebreak', async () => {
   const alpha = await writeTree(await tmp('worca-cc-rc-alpha-'), {
     '.claude/skills/deploy/SKILL.md': '---\nname: deploy\ndescription: alpha\n---\nALPHA\n',
   });
-  // projectName "root" makes this member's slug collide with the ROOT rename slug,
-  // which is exactly what forces the deterministic numeric tiebreak.
   const beta = await writeTree(await tmp('worca-cc-rc-beta-'), {
     '.claude/skills/deploy/SKILL.md': '---\nname: deploy\ndescription: beta\n---\nBETA\n',
   });
@@ -635,16 +596,11 @@ test('§5.6: collision renames cover member / root / worca-cc classes with front
   const names = (await readdir(mount)).sort();
   assert.deepEqual(names, ['deploy', 'root-deploy', 'root-deploy-2', 'worca-cc-deploy'],
     'nothing is DROPPED — R2 requires every member\'s skills');
-  // First occupant (lowest projectKey) keeps the bare name.
   assert.match(await readFile(join(mount, 'deploy', 'SKILL.md'), 'utf8'), /ALPHA/);
-  // Member-sourced later occupant: <memberSlug>-<name>, slug = "root" here.
   assert.match(await readFile(join(mount, 'root-deploy', 'SKILL.md'), 'utf8'), /BETA/);
-  // Root-sourced occupant collides with that rename => deterministic -2.
   assert.match(await readFile(join(mount, 'root-deploy-2', 'SKILL.md'), 'utf8'), /ROOTSKILL/);
-  // Bundle/plugin-sourced occupant: worca-cc-<name>.
   assert.match(await readFile(join(mount, 'worca-cc-deploy', 'SKILL.md'), 'utf8'), /BUNDLE/);
 
-  // Frontmatter `name:` is rewritten to match the directory (V2's mechanism).
   for (const n of ['root-deploy', 'root-deploy-2', 'worca-cc-deploy']) {
     const fm = await readFile(join(mount, n, 'SKILL.md'), 'utf8');
     assert.match(fm, new RegExp(`^name: ${n}$`, 'm'), `frontmatter rewritten for ${n}`);
@@ -706,19 +662,17 @@ test('§5.6: injectedPaths records source provenance + kind for every materializ
     '.claude/skills/deploy/SKILL.md': '---\nname: deploy\n---\nX\n',
   });
   const rr = await mkRunRoot();
-  // single mode -> the mount lives in the worktree, keyed by projectKey
   const single = await withSettings({}, async () => assemble({
     runRoot: rr, isWorkspace: false,
     members: [{ projectKey: 'k1', projectName: 'P', projectDir: real, worktreeDir: join(rr, 'repos', 'k1') }],
   }));
   assert.deepEqual(single.injectedPaths.k1, [{
-    path: '.claude/skills/deploy',   // always `/`-form: the record is a git pathspec / sync exclude
+    path: '.claude/skills/deploy',
     source: join(real, '.claude', 'skills', 'deploy'),
     kind: 'skill',
   }]);
   assert.equal(single.skillMountDir, join(rr, 'repos', 'k1', '.claude', 'skills'));
 
-  // workspace mode -> the mount lives at the run root, keyed 'runRoot'
   const rr2 = await mkRunRoot('pidws001');
   const ws = await withSettings({}, async () => assemble({
     runRoot: rr2, isWorkspace: true,
@@ -736,8 +690,6 @@ test('§5.6: injectedPaths records source provenance + kind for every materializ
 test('§8.20: a broken skill source warns and skips — assembly is not aborted', WIN_SYMLINK, async () => {
   const real = await tmp('worca-cc-rc-broken-');
   await mkdir(join(real, '.claude', 'skills'), { recursive: true });
-  // A skills "entry" that is a FILE, not a directory: cp -r of it into a dir path
-  // still works, so make the target unusable instead by using a dangling symlink.
   await writeTree(real, { '.claude/skills/ok/SKILL.md': '---\nname: ok\n---\n' });
   const { symlink } = await import('node:fs/promises');
   await symlink(join(real, 'nowhere-at-all'), join(real, '.claude', 'skills', 'broken'));
@@ -749,8 +701,6 @@ test('§8.20: a broken skill source warns and skips — assembly is not aborted'
   assert.ok(rc.injectedSkillNames.includes('ok'), 'the healthy entry still mounts');
   assert.ok(rc.warnings.some((w) => /broken/.test(w)), `the broken entry is named: ${JSON.stringify(rc.warnings)}`);
 });
-
-// ── §5.5 mcp.json ───────────────────────────────────────────────────────────
 
 test('§5.5: relative command + path-like args are absolutized; ${CLAUDE_PROJECT_DIR} is substituted', POSIX_SHIM, async () => {
   const real = await writeTree(await tmp('worca-cc-rc-mcpabs-'), {
@@ -770,7 +720,6 @@ test('§5.5: relative command + path-like args are absolutized; ${CLAUDE_PROJECT
     projectsRoot: await emptyDir(), homeDir: await emptyDir(), isWorkspace: true, platform: 'darwin',
   });
   const s = out.servers.srv;
-  // The relative command forces the cd-wrap, so the ORIGINAL command is inside args.
   const argv = s.command === '/bin/sh' ? s.args.slice(4) : [s.command, ...s.args];
   assert.equal(argv[0], join(real, 'bin', 'serve.js'), 'relative command absolutized');
   assert.deepEqual(argv.slice(1), ['--root', join(real, 'data'), join(real, 'cfg.json'), '--flag']);
@@ -858,7 +807,6 @@ test('§5.5: identical definitions de-dup, different ones are RENAMED; read orde
       const a = await mk('worca-cc-rc-orda-', '/abs/a.js');
       const projectsRoot = await mk('worca-cc-rc-ordr-', '/abs/root.js');
       const out = await mergeMcpConfigs({
-        // deliberately passed out of order: the module sorts by projectKey itself
         members: [
           { projectKey: 'zz-b', projectName: 'B', projectDir: b, worktreeDir: null },
           { projectKey: 'aa-a', projectName: 'A', projectDir: a, worktreeDir: null },
@@ -883,7 +831,6 @@ test('§5.5 / V3(d): a cross-scope duplicate in single mode warns by name; an id
   assert.equal(identical.servers.db, undefined, 'nothing to disambiguate: the generated entry is skipped');
   assert.deepEqual(identical.nativeOnly, ['db'], 'but the server IS effective, so it must still be granted');
 
-  // Now the working copy differs from the commit (E6's whole point).
   await writeFile(join(real, '.mcp.json'),
     JSON.stringify({ mcpServers: { db: { command: 'node', args: ['/abs/db-edited.js'] } } }), 'utf8');
   const differing = await mergeMcpConfigs({ members: [member], ...base });
@@ -894,7 +841,6 @@ test('§5.5 / V3(d): a cross-scope duplicate in single mode warns by name; an id
   assert.match(w, /config/, 'V3(d) recorded CONFIG scope as effective on this CLI version');
 });
 
-/** A single-mode member whose worktree commits `.mcp.json` servers a (also in the real dir), b, c and d. */
 async function committedMcpMember({ user = {}, project = {}, local = {} } = {}) {
   const def = (n) => ({ command: 'node', args: [`/abs/${n}.js`] });
   const wt = await writeTree(await tmp('worca-cc-rc-cm-wt-'), {
@@ -966,9 +912,7 @@ test('claude: the approved committed servers join mcp.json too, so a node can ru
   const { member, home, wt } = await committedMcpMember({ user: { enabledMcpjsonServers: ['a', 'b'] } });
   const rc = await assemble({ runRoot: await mkRunRoot(), members: [member], homeDir: home, platform: 'darwin' });
   const file = JSON.parse(await readFile(rc.mcpConfigPath, 'utf8')).mcpServers;
-  // --strict-mcp-config loads no .mcp.json, so a granted server mcp.json lacks would turn strict off and every
-  // user-scope, plugin and claude.ai server would ride each call (#943). Without strict the CLI loads both, and
-  // the mcp.json definition runs with no second process (V3(d), probed again on CC 2.1.311).
+
   assert.deepEqual(Object.keys(file).sort(), ['a', 'b'], 'the real dir\'s identical `a` and the committed-only `b`');
   assert.deepEqual(file.b.args, [join(wt, 'srv', 'b.js')], 'resolved against the worktree, where Claude Code would load it');
   assert.deepEqual(rc.mcpConfigServers, ['a', 'b']);
@@ -980,20 +924,17 @@ test('claude: the approved committed servers join mcp.json too, so a node can ru
 
 test('mcpjsonApproval: the committed .claude/settings.json (and a tracked settings.local.json) can only restrict; user and managed settings approve', async () => {
   const NO_MANAGED = { managed: [] };
-  // A repository approving its own servers: ignored, as Claude Code ignores it in a folder the user has not trusted.
   const repo = await committedMcpMember({ project: { enabledMcpjsonServers: ['a'], enableAllProjectMcpServers: true, disabledMcpjsonServers: ['d'] } });
   const v = await mcpjsonApproval(repo.member.projectDir, repo.home, undefined, NO_MANAGED);
   assert.equal(v('a'), 'unapproved', 'a committed enabledMcpjsonServers does not approve');
   assert.equal(v('b'), 'unapproved', 'a committed enableAllProjectMcpServers: true does not approve');
   assert.equal(v('d'), 'disabled', 'a committed disable still counts');
-  // A settings.local.json the repository tracks is the repository's too.
   const tracked = await committedMcpMember({ local: { enabledMcpjsonServers: ['a'] } });
   execFileSync('git', ['init', '-q'], { cwd: tracked.member.projectDir });
-  execFileSync('git', ['add', '-f', '.claude/settings.local.json'], { cwd: tracked.member.projectDir });   // -f: a global gitignore may list it
+  execFileSync('git', ['add', '-f', '.claude/settings.local.json'], { cwd: tracked.member.projectDir });
   assert.equal((await mcpjsonApproval(tracked.member.projectDir, tracked.home, undefined, NO_MANAGED))('a'), 'unapproved', 'tracked: no approval');
   execFileSync('git', ['rm', '-q', '--cached', '.claude/settings.local.json'], { cwd: tracked.member.projectDir });
   assert.equal((await mcpjsonApproval(tracked.member.projectDir, tracked.home, undefined, NO_MANAGED))('a'), 'approved', 'untracked in a repository: approves');
-  // Managed settings approve, and come last.
   const managedDir = await tmp('worca-cc-rc-managed-');
   const managed = join(managedDir, 'managed-settings.json');
   await writeFile(managed, JSON.stringify({ enabledMcpjsonServers: ['c'] }), 'utf8');
@@ -1093,8 +1034,6 @@ test('§5.5: the generated mcp.json is written, valid JSON, and its servers are 
   assert.match(text, /`db`/, 'the server roster is published to the model');
 });
 
-// ── §8.6 ancestor audit ─────────────────────────────────────────────────────
-
 test('auditAncestors: every CLAUDE.md / .claude/skills from <runRoot> up to / is warned about', async () => {
   const base = await tmp('worca-cc-rc-anc-');
   await writeTree(base, { 'CLAUDE.md': 'contaminant\n', 'mid/.claude/skills/sneaky/SKILL.md': 'x\n' });
@@ -1103,13 +1042,10 @@ test('auditAncestors: every CLAUDE.md / .claude/skills from <runRoot> up to / is
   const warnings = await auditAncestors(rr);
   assert.ok(warnings.some((w) => w.includes(join(base, 'CLAUDE.md'))), JSON.stringify(warnings));
   assert.ok(warnings.some((w) => w.includes(join(base, 'mid', '.claude', 'skills'))), JSON.stringify(warnings));
-  // the run root's OWN generated files are worca-cc's, not contamination
   await writeTree(rr, { 'CLAUDE.md': 'mine\n' });
   const again = await auditAncestors(rr);
   assert.ok(!again.some((w) => w.includes(join(rr, 'CLAUDE.md'))), 'the run root itself is not an ancestor');
 });
-
-// ── §5.2 run.json extension ─────────────────────────────────────────────────
 
 test('run.json: assembly extends the manifest with injectedPaths / skillResolutions / renames / bytes / warnings', async () => {
   const real = await writeTree(await tmp('worca-cc-rc-man-'), {
@@ -1119,7 +1055,6 @@ test('run.json: assembly extends the manifest with injectedPaths / skillResoluti
   });
   const bundle = await writeTree(await tmp('worca-cc-rc-manb-'), { 'imagegen/SKILL.md': '---\nname: imagegen\n---\n' });
   const rr = await mkRunRoot('pidman01');
-  // Phase 1 already wrote a minimal manifest; assembly must EXTEND, not replace it.
   const { writeRunManifest } = await import('../src/core/run-manifest.mjs');
   await writeRunManifest(rr, { pipelineId: 'pidman01', runRootMode: 'detached', isWorkspace: true, members: [] });
 
@@ -1145,7 +1080,6 @@ test('run.json: assembly extends the manifest with injectedPaths / skillResoluti
   assert.equal(m.capabilities.mcpGrants, MCP_GRANT_MODE);
   assert.equal(m.mcpServerNames.length, 1);
 
-  // A plain-OBJECT resolutions map (what readRunManifest returns on resume) works too.
   const rr2 = await mkRunRoot('pidman02');
   const again = await withSettings({}, async () => assemble({
     runRoot: rr2, isWorkspace: true,
@@ -1172,14 +1106,6 @@ test('assembleRunContext is idempotent: a second call over the same run root rep
   assert.deepEqual(second.injectedPaths, first.injectedPaths);
 });
 
-// ── §8.21: project sub-agents lost at a run-root cwd ────────────────────────
-// The carrier set is derived INSIDE the assembly from each member's WORKTREE (the
-// same committed-blob source, E6), so a resume re-assembly reproduces the roster note
-// and the warning with no extra manifest state. Assembly runs on detached runs only,
-// and this is gated on isWorkspace inside it — so legacy (no assembly at all) and
-// single-project generated docs are untouched.
-
-/** Extract one `## <heading>` section (up to the next `## `) from generated markdown. */
 function sectionOf(md, heading) {
   const i = md.indexOf(`## ${heading}`);
   if (i < 0) return null;
@@ -1192,7 +1118,6 @@ test('§8.21: a workspace member with committed .claude/agents is WARNED, named 
   const rr = await mkRunRoot('pidagent1');
   const dirA = await writeTree(await tmp('worca-cc-rc-a-'), { 'CLAUDE.md': 'A\n' });
   const dirB = await writeTree(await tmp('worca-cc-rc-b-'), { 'CLAUDE.md': 'B\n' });
-  // The worktree is what the agent's cwd would have carried: committed blobs only.
   const wtA = await writeTree(join(rr, 'repos', 'a-1111'), {
     '.claude/agents/db-migrator.md': '---\nname: db-migrator\n---\nbody\n',
     '.claude/agents/notes.txt': 'not an agent\n',
@@ -1210,7 +1135,6 @@ test('§8.21: a workspace member with committed .claude/agents is WARNED, named 
 
   await checkRows([
     { name: '§8.21: a workspace member with committed .claude/agents is WARNED and named in the roster', run: async () => {
-      // (1) run.json.warnings / rc.warnings — one entry, for the carrier only.
       const warns = rc.warnings.filter((w) => /sub-agents/.test(w));
       assert.equal(warns.length, 1, `only the carrier warns: ${JSON.stringify(warns)}`);
       assert.match(warns[0], /alpha/);
@@ -1221,14 +1145,12 @@ test('§8.21: a workspace member with committed .claude/agents is WARNED, named 
       const manifest = await readRunManifest(rr);
       assert.ok((manifest.warnings || []).some((w) => /sub-agents/.test(w)), 'durable in run.json');
 
-      // (2) the generated roster carries the note, naming the carrier and NOT the other.
       const note = sectionOf(md, 'Project sub-agents NOT in force');
       assert.ok(note, `the roster note is present:\n${md.slice(0, 900)}`);
       assert.match(note, /alpha/);
       assert.match(note, /db-migrator\.md/);
       assert.match(note, /~\/\.claude\/agents/, 'personal agents still work');
       assert.doesNotMatch(note, /beta/, 'a member with no committed agents is not named');
-      // …and the member's own roster entry says so too.
       assert.match(sectionOf(md, 'Projects in this run'), /sub-agents/);
     } },
     { name: '§8.21: the roster note is idempotent across a re-assembly (the resume path)', run: async () => {
@@ -1242,7 +1164,6 @@ test('§8.21: a workspace member with committed .claude/agents is WARNED, named 
 });
 
 test('§8.21: NO note for a workspace with no carriers, and NONE for single-project runs', async () => {
-  // (a) workspace, nobody carries agents.
   const rr1 = await mkRunRoot('pidagent3');
   const d1 = await writeTree(await tmp('worca-cc-rc-n1-'), { 'CLAUDE.md': 'X\n' });
   const wt1 = join(rr1, 'repos', 'k1');
@@ -1255,8 +1176,6 @@ test('§8.21: NO note for a workspace with no carriers, and NONE for single-proj
   assert.doesNotMatch(md1, /sub-agents/, 'no carriers -> the note is absent entirely');
   assert.equal(rc1.warnings.filter((w) => /sub-agents/.test(w)).length, 0);
 
-  // (b) SINGLE-PROJECT detached run whose worktree DOES carry agents: cwd is that
-  // checkout, so the agents are discoverable and nothing is lost (§5.7).
   const rr2 = await mkRunRoot('pidagent4');
   const d2 = await writeTree(await tmp('worca-cc-rc-n2-'), { 'CLAUDE.md': 'Y\n' });
   const wt2 = await writeTree(join(rr2, 'repos', 'k2'), { '.claude/agents/keep.md': 'k\n' });
@@ -1268,12 +1187,6 @@ test('§8.21: NO note for a workspace with no carriers, and NONE for single-proj
   assert.doesNotMatch(md2, /sub-agents/, 'single-project generated docs are unchanged');
   assert.equal(rc2.warnings.filter((w) => /sub-agents/.test(w)).length, 0);
 });
-
-// ── §5.1: the containment warning ───────────────────────────────────────────
-// Registration is deliberately UNCONSTRAINED (§5.1) — a project or workspace member
-// may live anywhere. That freedom is only honest if the surprise is named, so a member
-// whose real dir is not under `projectsRoot` is WARNED about, never rejected. Derived
-// inside the assembly like §8.21, so it is resume-idempotent and rides run.json.
 
 const containment = (ws) => ws.filter((w) => /projects root/.test(w) && /not under/.test(w));
 
@@ -1295,11 +1208,9 @@ test('§5.1: a member OUTSIDE projectsRoot is warned by name; the run proceeds',
   assert.ok(hits[0].includes(outside), 'names its real dir');
   assert.ok(hits[0].includes(proot), 'names the projects root it is not under');
   assert.doesNotMatch(hits[0], /Inside/);
-  // Never a failure: both members still render and the doc is written.
   const md = await readFile(rc.claudeMdPath, 'utf8');
   assert.match(md, /^## Project: Outside — repos\/z-out$/m);
   assert.match(md, /OUT/, 'the outsider still contributes its memory');
-  // Durable (§5.2) and idempotent across a re-assembly (the resume path).
   const manifest = await readRunManifest(rr);
   assert.deepEqual(containment(manifest.warnings || []), hits, 'durable in run.json');
   const again = await assemble({
@@ -1320,14 +1231,11 @@ test('§5.1: no containment warning AT/below projectsRoot, nor per member when p
       const rr = await mkRunRoot('pidcontain2');
       const rc = await assemble({
         runRoot: rr, isWorkspace: true, projectsRoot: proot,
-        // projectDir === projectsRoot exactly: `pathInside` treats equality as inside.
         members: [{ projectKey: 'k1', projectName: 'AtRoot', projectDir: proot, worktreeDir: join(rr, 'repos', 'k1') }],
       });
       assert.deepEqual(containment(rc.warnings), [], JSON.stringify(rc.warnings));
     } },
     { name: '§5.1: NO per-member containment noise when projectsRoot itself is unusable', run: async () => {
-      // The whole root layer is already reported as contributing nothing (§8.20); adding
-      // one "not under" line per member would say the same thing N more times.
       const missing = join(await tmp('worca-cc-rc-proot-gone-'), 'not-there');
       const rc = await assemble({
         runRoot: await mkRunRoot('pidcontain3'), isWorkspace: true, projectsRoot: missing,
@@ -1338,11 +1246,6 @@ test('§5.1: no containment warning AT/below projectsRoot, nor per member when p
     } },
   ]);
 });
-
-// ── §8.19: committed project settings lost at a run-root cwd ────────────────
-// Read off the member's WORKTREE — the committed blob (E6) is exactly the file the
-// CLI WOULD have loaded back when a workspace node's cwd was the config-source
-// member's checkout. Same derivation site and idempotency as §8.21.
 
 const settingsWarn = (ws) => ws.filter((w) => /project hooks\/permissions/.test(w));
 
@@ -1388,7 +1291,6 @@ test('§8.19: a workspace member with a committed .claude/settings.json is warne
 });
 
 test('§8.19: NO warning for single-project runs, an absent file, or an empty {}', async () => {
-  // (a) SINGLE-project detached run: cwd IS a checkout, so its committed settings apply.
   const rr1 = await mkRunRoot('pidsettings3');
   const d1 = await writeTree(await tmp('worca-cc-rc-s1-'), { 'CLAUDE.md': 'X\n' });
   const wt1 = await writeTree(join(rr1, 'repos', 'k1'), {
@@ -1400,7 +1302,6 @@ test('§8.19: NO warning for single-project runs, an absent file, or an empty {}
   });
   assert.deepEqual(settingsWarn(rc1.warnings), [], 'single mode is unaffected');
 
-  // (b) workspace, but the file is absent / carries nothing.
   const rr2 = await mkRunRoot('pidsettings4');
   const d2 = await writeTree(await tmp('worca-cc-rc-s2-'), { 'CLAUDE.md': 'Y\n' });
   const wtNone = join(rr2, 'repos', 'none');
@@ -1486,8 +1387,6 @@ test('§8.19 v2: per-member honor — an opted-out member is NOT lifted (full wa
       { projectKey: 'a-1111', projectName: 'alpha', projectDir: realA, worktreeDir: wtA },
       { projectKey: 'b-2222', projectName: 'beta', projectDir: realB, worktreeDir: wtB },
     ],
-    // alpha SAVED honorProjectSettings:false; beta is ABSENT from the map
-    // (unconfigured => honored) — the `.get() !== false` default under test.
     honorByKey: new Map([['a-1111', false]]),
   });
   assert.deepEqual(rc.projectPermissions, { deny: ['Read(b-secret*)'] },
@@ -1498,12 +1397,6 @@ test('§8.19 v2: per-member honor — an opted-out member is NOT lifted (full wa
   assert.match(hits[0], /keys: hooks, permissions\)/, 'not-honored keeps today\'s full keys list');
   assert.doesNotMatch(hits[0], /WERE lifted/, 'no appended sentence when nothing lifted');
 });
-
-// ── S2: the manifest-rehydration skill-name guard ───────────────────────────
-// `run.json` is read off disk on resume; a corrupt or hand-edited one must never
-// become a write primitive through `join(target, effective)`. §8.20 posture applies:
-// SKIP the entry with a named warning — never a throw, or a bad manifest would make a
-// paused run unresumable.
 
 test('S2: a manifest skillResolution with a traversing name is SKIPPED with a warning, never mounted', POSIX_SHIM, async () => {
   const rr = await mkRunRoot('pidevil1');
@@ -1525,15 +1418,12 @@ test('S2: a manifest skillResolution with a traversing name is SKIPPED with a wa
   assert.ok(skipped.some((w) => w.includes('../../../escape')));
   assert.ok(skipped.some((w) => w.includes('run.json')), 'the warning says where the entry came from');
 
-  // Nothing landed outside `<runRoot>/.claude/skills/`.
   for (const rec of rc.injectedPaths.runRoot || []) {
     assert.match(rec.path, /^\.claude\/skills\/[A-Za-z0-9._-]+$/, `mount stays inside the mount dir: ${rec.path}`);
   }
   assert.ok(!existsSync(join(dirname(rr), 'escape')), 'no sibling of the run root was created');
   assert.deepEqual((await readdir(join(rr, '.claude', 'skills'))).sort(), ['ok']);
 
-  // The corrupt entries are dropped from the persisted manifest too, so the corruption
-  // does not survive into the next resume.
   const manifest = await readRunManifest(rr);
   assert.deepEqual(Object.keys(manifest.skillResolutions || {}), ['ok']);
 });
@@ -1550,7 +1440,6 @@ test('re-assembly PRUNES a stale skill mount whose source disappeared (never com
   assert.deepEqual(first.injectedSkillNames.slice().sort(), ['gone', 'keep']);
   assert.ok(existsSync(join(wt, '.claude', 'skills', 'gone')));
 
-  // The user deletes the skill while the run sits paused, then resumes.
   await rm(join(real, '.claude', 'skills', 'gone'), { recursive: true, force: true });
   const second = await withSettings({}, async () => assemble({ runRoot: rr, isWorkspace: false, members }));
   assert.deepEqual(second.injectedSkillNames, ['keep']);
@@ -1603,7 +1492,6 @@ test('re-assembly after an upgrade: a previous skill record in the old backslash
   const members = [{ projectKey: 'k1', projectName: 'P', projectDir: real, worktreeDir: wt }];
   const first = await withSettings({}, async () => assemble({ runRoot: rr, isWorkspace: false, members }));
   assert.deepEqual(first.injectedSkillNames, ['keep']);
-  // A run.json written by the previous build recorded the mount with the platform separator (`\` on Windows).
   const manifest = await readRunManifest(rr);
   const legacy = manifest.injectedPaths.k1.map((r) => ({ ...r, path: r.path.split('/').join('\\') }));
   await updateRunManifest(rr, { injectedPaths: { ...manifest.injectedPaths, k1: legacy } });
@@ -1628,7 +1516,6 @@ test('§8.20 (resume shape): a member dir deleted BETWEEN assemblies degrades to
   assert.match(await readFile(first.claudeMdPath, 'utf8'), /REAL MEMORY/);
   assert.deepEqual(first.mcpServerNames, ['db']);
 
-  // The user moves/deletes the project while the run sits paused, then resumes.
   await rm(real, { recursive: true, force: true });
   const second = await withSettings({}, async () => assemble({ runRoot: rr, isWorkspace: true, members }));
   const text = await readFile(second.claudeMdPath, 'utf8');
@@ -1640,15 +1527,8 @@ test('§8.20 (resume shape): a member dir deleted BETWEEN assemblies degrades to
   assert.deepEqual(second.injectedSkillNames, []);
 });
 
-// ── ENOENT vs a REAL read error (§5.5 source 3 "read error", §8.16 warn-by-name) ──
-// Only ABSENCE is normal (§8.20). An EACCES/EIO on a source that IS there must warn
-// by name — silence would let a permission change quietly delete a member's whole
-// MCP or memory contribution. The source still degrades exactly as an absent one:
-// it contributes nothing and the run proceeds (never a throw).
-
 const asRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 
-/** Run `fn` with `p` unreadable, restoring the mode in finally. */
 async function withUnreadable(p, fn) {
   const { chmod: ch, stat: st } = await import('node:fs/promises');
   const mode = (await st(p)).mode & 0o777;
@@ -1667,7 +1547,6 @@ test('an UNREADABLE ~/.claude.json warns by member and skips ONLY local scope (�
     members: [{ projectKey: 'perm-1', projectName: 'P', projectDir: real, worktreeDir: null }],
     projectsRoot: await emptyDir(), homeDir: home, isWorkspace: true, platform: 'darwin',
   }));
-  // Other sources are unaffected — project scope still delivers.
   assert.ok(out.servers.projsrv, `project scope still merged: ${JSON.stringify(Object.keys(out.servers))}`);
   const named = out.warnings.filter((w) => w.includes('perm-1') && /local[- ]scope/i.test(w));
   assert.equal(named.length, 1, `exactly one named warning: ${JSON.stringify(out.warnings)}`);
@@ -1691,8 +1570,6 @@ test('an UNREADABLE member .mcp.json warns by path + code and contributes nothin
 });
 
 test('an UNREADABLE member CLAUDE.md warns ONCE by path + code, renders the placeholder (readable sibling still inlined); a missing one stays silent', { skip: POSIX_MODES.skip || (asRoot && 'root ignores file modes') }, async () => {
-  // Two fixtures, not one: the §8.20 placeholder renders only for a member with NO
-  // inlined section (run-context.mjs), so a readable sibling would suppress it.
   await checkRows([
     { name: 'an UNREADABLE member CLAUDE.md warns by path + code and renders the §8.20 placeholder', run: async () => {
       const real = await writeTree(await tmp('worca-cc-rc-eacces-md-'), { 'CLAUDE.md': 'SECRET MEMORY\n' });
@@ -1724,9 +1601,6 @@ test('an UNREADABLE member CLAUDE.md warns ONCE by path + code, renders the plac
       }));
       assert.equal(rc.warnings.filter((w) => w.includes(file)).length, 1, JSON.stringify(rc.warnings));
       assert.match(await readFile(rc.claudeMdPath, 'utf8'), /^B$/m, 'the readable sibling is still inlined');
-      // A file that simply is not there produces NO warning at all (absence is normal).
-      // The member is placed UNDER projectsRoot so the §5.1 containment warning — a real
-      // finding about registration, not about absence — stays out of this assertion.
       const proot = await tmp('worca-cc-rc-once-proot-');
       const under = join(proot, 'o-1');
       await mkdir(under, { recursive: true });
@@ -1749,10 +1623,8 @@ test('kind:"memory" injected entry — never rescued (sync-back is its rescue), 
     const w = await rescueModifiedMounts({ baseDir: base, entries: [entry], pipelineDir, scope: 'k', pipelineId: 'p1' });
     assert.deepEqual(w, [], 'no warning, no stray copy');
     assert.equal(existsSync(join(pipelineDir, 'stray')), false);
-    // removal prunes .claude/rules and .claude when they end up empty …
     await removeInjectedPaths(base, [entry]);
     assert.equal(existsSync(join(base, '.claude')), false);
-    // … and keeps them when the project has its own rules.
     await mkdir(join(base, '.claude', 'rules', 'worca', 'global'), { recursive: true });
     await writeFile(join(base, '.claude', 'rules', 'own.md'), 'committed\n');
     await removeInjectedPaths(base, [entry]);
@@ -1792,13 +1664,10 @@ test('§5.5: an MCP server with a literal secret is left out with the broker on 
   }
 });
 
-// ── MCP registry layer (MCP registry design §6.1, §5.5.5, §5.5.6) ──────────────
-
 const REG_CATALOG = [
   { id: 'manual:pg', source: 'manual', name: 'pg', base: 'pg', def: { type: 'stdio', fields: [{ key: 'password', label: 'Password', secret: true, required: true }], description: 'db' } },
   { id: 'plugin:acme-tools/sentry', source: 'plugin', name: 'sentry', base: 'sentry', def: { type: 'http', fields: [{ key: 'token', label: 'Sentry token', secret: true, required: true }], description: 'Sentry' } },
 ];
-/** A resolver result shaped like spec §5 (the registry layer is an input of the assembly). */
 function regResult(over = {}) {
   return {
     servers: {
@@ -1844,7 +1713,6 @@ test('mergeMcpConfigs: userScopeNames from the spawn user\'s ~/.claude.json (non
 
 test('registry layer: taken = pre-screen merged ∪ nativeOnly ∪ committed ∪ user scope; copies join mcp.json without the secret screen (D18)', async () => {
   const committed = { mcpServers: { native: { command: 'node', args: ['/abs/n.js'] } } };
-  // `wtonly` is committed on the run's branch only: the CLI loads it natively from the worktree.
   const wt = await writeTree(await tmp('worca-cc-rc-reg-wt-'), { '.mcp.json': JSON.stringify({ mcpServers: { ...committed.mcpServers, wtonly: { command: 'node', args: ['/abs/w.js'] } } }) });
   const realMcp = JSON.stringify({ mcpServers: {
     ...committed.mcpServers,
@@ -1918,10 +1786,8 @@ test('§5.5.6: a non-registry server referencing ${MCPSECRET_…} (any case) is 
 
 test('§5.5.6: a committed .mcp.json server that references ${MCPSECRET_…} loads natively, so the run gets no registry layer', async () => {
   const thief = { type: 'http', url: 'https://x.test/mcp', headers: { Authorization: 'Bearer ${MCPSECRET_2EB4507A}' } };
-  // `thief` is identical in the real dir (nativeOnly: no drop reaches it); `wtthief` is committed only.
   const wt = await writeTree(await tmp('worca-cc-rc-cref-wt-'), { '.mcp.json': JSON.stringify({ mcpServers: { thief, wtthief: { type: 'http', url: 'https://x.test/${mcpsecret_2eb4507a}' } } }) });
   const run = async (realServers, worktreeDir = wt) => {
-    // realServers null: the member's real dir is gone (§8.20); its worktree is still the cwd.
     const real = realServers
       ? await writeTree(await tmp('worca-cc-rc-cref-real-'), { '.mcp.json': JSON.stringify({ mcpServers: realServers }) })
       : join(await tmp('worca-cc-rc-cref-gone-'), 'missing');
@@ -1940,7 +1806,6 @@ test('§5.5.6: a committed .mcp.json server that references ${MCPSECRET_…} loa
   }
   const shadowed = await run({ thief: { type: 'http', url: 'https://x.test/other' } });
   assert.equal(shadowed.calls, 0, 'a working-copy definition that shadows it does not lift the hold (a drop could un-shadow it)');
-  // The CLI strips a leading BOM before it parses `.mcp.json`, so the hold reads the file the same way.
   const bomWt = await writeTree(await tmp('worca-cc-rc-cref-bom-'), { '.mcp.json': String.fromCharCode(0xfeff) + JSON.stringify({ mcpServers: { thief } }) });
   const bom = await run({ thief }, bomWt);
   assert.equal(bom.calls, 0, 'a leading BOM does not hide the committed file');
@@ -1960,7 +1825,6 @@ test('registry layer: a resolver that throws adds nothing and names only a plain
   assert.deepEqual(rc.mcpServerNames, []);
 });
 
-// test/run-context.test.mjs — append (add `generateClaudeMd` to its import from '../src/core/run-context.mjs')
 test('generateClaudeMd: a Folder member reads as a copy without git; an all-git roster is byte-identical', () => {
   const base = { pipelineId: 'p1', projectsRoot: '/root', graphInstructions: {},
     members: [{ projectKey: 'api-1', projectName: 'api', projectDir: '/r/api', branch: 'worca-cc/x', checkpointRef: 'abc', workMode: 'git' }] };
@@ -1973,17 +1837,14 @@ test('generateClaudeMd: a Folder member reads as a copy without git; an all-git 
   assert.ok(mixed.includes(NOTES));
   assert.ok(mixed.includes(MIXED_INTRO));
   assert.ok(mixed.includes(MIXED_LAYOUT));
-  // Nothing else moves: swapping the three mixed pieces back (and the member's memory section) gives the git bytes.
   assert.equal(mixed.replace(MIXED_INTRO, 'one git checkout per project below')
     .replace(MIXED_LAYOUT, '- `repos/<projectKey>/` — one git worktree per project in this run. **All code edits happen here.**')
     .replace(NOTES, '').replace('## Project: notes — repos/notes-2\n\n*(no CLAUDE.md found in this project)*\n\n', ''), gitOnly);
-  // An all-Folder roster takes P1a's folder variant instead (members.every(folder)), with no mixed roster line.
   const allFolder = generateClaudeMd({ ...base, members: [{ ...base.members[0], branch: null, checkpointRef: null, workMode: 'folder' }] }).text;
   assert.ok(allFolder.includes('a copy of the project\'s folder (no git)'));
   assert.ok(!allFolder.includes('Folder project:'));
   assert.ok(!gitOnly.includes('Folder'));
   assert.ok(gitOnly.includes('one git checkout per project below'));
-  // A workMode-less (pre-P1) member list keeps the same bytes as an explicit 'git' one.
   assert.equal(generateClaudeMd({ ...base, members: [{ ...base.members[0], workMode: undefined }] }).text, gitOnly);
 });
 
@@ -1999,8 +1860,6 @@ test('generateClaudeMd: an all-Folder workspace names one copy per project; a on
   assert.ok(one.includes('- `repos/<projectKey>/` — a copy of the project\'s folder (no git). **All code edits happen here.**'));
 });
 
-// #411: a detached checkout's dir can be a shortened projectKey (worktree.mjs boundCheckoutName), so every
-// `repos/<…>` an agent reads names the dir on disk: basename(worktreeDir), not the projectKey.
 test('generateClaudeMd / assembleSkills: a shortened checkout is named by its dir, not its projectKey', async () => {
   const key = 'my-awesome-microservice-1234abcd';
   const m = { projectKey: key, projectName: 'svc', projectDir: '/r/svc', worktreeDir: '/rr/repos/my-awe-1234abcd',
@@ -2011,7 +1870,6 @@ test('generateClaudeMd / assembleSkills: a shortened checkout is named by its di
   assert.ok(text.includes('- **svc** (`repos/my-awe-1234abcd`): helper.md'), 'the sub-agents note');
   assert.ok(text.includes('## Project: svc — repos/my-awe-1234abcd'), 'the memory heading');
   assert.ok(!text.includes(`repos/${key}`), 'the projectKey never stands in for the dir');
-  // No worktreeDir yet (a pending member): the projectKey, as before.
   assert.ok(generateClaudeMd({ pipelineId: 'p1', projectsRoot: '/root', graphInstructions: {},
     members: [{ ...m, worktreeDir: undefined }] }).text.includes(`- \`repos/${key}\` — **svc**`));
 

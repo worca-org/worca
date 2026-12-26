@@ -1,4 +1,3 @@
-// test/requirements-edits.test.mjs — the product owner's edits are ground truth (design D6).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -68,7 +67,7 @@ test('header edits are turns and reach the next round prompt', () => {
   const f = make();
   updateHeader(f.seq, { title: 'T2', scopeType: 'project', scopeKey: 'other' });
   updateHeader(f.seq, { description: 'D2' });
-  updateHeader(f.seq, { title: 'T2' });   // no change: no turn
+  updateHeader(f.seq, { title: 'T2' });
   const turns = listTurns(f.seq).filter((t) => t.kind === 'edit');
   assert.deepEqual(turns.map((t) => t.payload.header), [['title', 'scope'], ['description']]);
   const text = buildRoundPrompt({ feature: getFeature(f.seq), turns: listTurns(f.seq) });
@@ -198,7 +197,6 @@ test('revertToStart: the frozen spec comes back, counters stay, one edit turn; u
   assert.throws(() => revertToStart(f.seq, 1), (e) => e.code === 'CONFLICT');
 });
 
-// ── A7 D11: Add this to the brief ────────────────────────────────────────────────────────────────────────
 const ORDERS = { name: 'Orders', text: 'checkout and history.', status: 'partly', files: ['src/o.js'], added: null, belongsTo: null };
 function briefFor(scopeType, scopeKey, { areas = [ORDERS], edited = {}, sources = null } = {}) {
   const b = beginBrief(scopeType, scopeKey);
@@ -208,9 +206,7 @@ function briefFor(scopeType, scopeKey, { areas = [ORDERS], edited = {}, sources 
   });
 }
 let briefScopes = 0;
-/** What runOrientation stamps on a look: the scope it was made for and the brief it was made against. */
 const stampOf = (f) => ({ scopeType: f.scopeType, scopeKey: f.scopeKey, briefId: getBrief(f.scopeType, f.scopeKey).id });
-/** A feature in a fresh scope with a brief, after a code look whose paths are the temp checkout's, absolute. */
 function closerLooked({ scopeType = 'project', orientation = {}, brief = {} } = {}) {
   briefScopes += 1;
   const scopeKey = `brief-scope-${briefScopes}`;
@@ -275,7 +271,7 @@ test('addToBrief refusals write nothing', async () => {
   const none = createFeature({ scopeType: 'project', scopeKey: 'brief-none', title: 't', description: 'd' });
   updateFeature(none.seq, { status: 'your_turn', orientation: { summary: 'x', files: [], skipped: null } });
   assert.throws(() => addToBrief(none.seq), (e) => e.code === 'CONFLICT' && e.message === 'This project has no product brief.');
-  const making = beginBrief('project', 'brief-making');   // being made for the first time: not usable yet
+  const making = beginBrief('project', 'brief-making');
   assert.equal(making.madeAt, null);
   const mf = createFeature({ scopeType: 'project', scopeKey: 'brief-making', title: 't', description: 'd' });
   updateFeature(mf.seq, { status: 'your_turn', orientation: { summary: 'x', files: [], skipped: null } });
@@ -320,7 +316,6 @@ test('addToBrief again after a new code look updates the feature\'s own area in 
   const once = getBrief('project', scopeKey).sections.areas;
   assert.equal(once.length, 2);
   const firstAt = once[1].added.at;
-  // a new Look closer replaces the orientation: addedToBrief is gone, the summary, files and area are new
   updateFeature(f.seq, { orientation: { ...stampOf(f), summary: 'Orders now need a gift flag.', skipped: null, area: 'Checkout', at: '2026-10-21T10:00:00.000Z',
     files: ['/tmp/auto-look-0000abcd/src/gift-flag.js'] } });
   addToBrief(f.seq, { by: 'po' });
@@ -334,7 +329,6 @@ test('addToBrief again after a new code look updates the feature\'s own area in 
   assert.equal(twice[1].added.feature, f.id);
   assert.equal(twice[1].added.at, getFeature(f.seq).orientation.addedToBrief);
   assert.ok(twice[1].added.at >= firstAt);
-  // another feature's add still appends
   const other = createFeature({ scopeType: 'project', scopeKey, title: 'Wrap an order', description: 'd' });
   updateFeature(other.seq, { status: 'your_turn', orientation: { ...stampOf(other), summary: 'No wrapping.', files: [], skipped: null, area: 'Orders' } });
   addToBrief(other.seq);
@@ -361,25 +355,21 @@ test('addToBrief refuses a code look made for another scope, or before the brief
     assert.equal(getBrief(x.scopeType, x.scopeKey).sections.areas.length, 1);
     assert.equal(getFeature(x.f.seq).orientation.addedToBrief, undefined);
   };
-  // the feature moved to another project (which has a brief too) after its look
   const moved = closerLooked();
   const there = closerLooked();
   updateHeader(moved.f.seq, { scopeType: 'project', scopeKey: there.scopeKey });
   assert.throws(() => addToBrief(moved.f.seq),
     (e) => e.code === 'CONFLICT' && e.message === 'This code look was made for another project or workspace. Look again first.');
   unchanged(there);
-  // a look made before the brief existed carries no brief id
   const early = closerLooked({ orientation: { briefId: null } });
   assert.throws(() => addToBrief(early.f.seq),
     (e) => e.code === 'CONFLICT' && e.message === 'This code look was made before the product brief. Look again first.');
   unchanged(early);
-  // ... and a look without any stamp (made before looks were stamped) is refused the same way
   const legacy = closerLooked();
   const { scopeType: _t, scopeKey: _k, briefId: _b, ...bare } = getFeature(legacy.f.seq).orientation;
   updateFeature(legacy.f.seq, { orientation: bare });
   assert.throws(() => addToBrief(legacy.f.seq), (e) => e.code === 'CONFLICT' && /^This code look was made /.test(e.message));
   unchanged(legacy);
-  // a look made against an earlier brief of the scope (deleted and made again since)
   const old = closerLooked({ orientation: { briefId: -1 } });
   assert.throws(() => addToBrief(old.f.seq),
     (e) => e.code === 'CONFLICT' && e.message === 'This code look was made before the product brief. Look again first.');
@@ -387,7 +377,7 @@ test('addToBrief refuses a code look made for another scope, or before the brief
 });
 
 test("A8 D13: the product owner's edit of a criterion keeps its source", () => {
-  const f = make();   // the file's helper
+  const f = make();
   updateFeature(f.seq, { spec: { ...f.spec, criteria: [{ id: 'R-po-3', text: 'From the tickets', source: 'support-tickets.pdf' }] } });
   editCriterion(f.seq, 'R-po-3', 'From the tickets, reworded');
   assert.deepEqual(getFeature(f.seq).spec.criteria[0], { id: 'R-po-3', text: 'From the tickets, reworded', edited: true, source: 'support-tickets.pdf' });

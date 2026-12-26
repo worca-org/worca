@@ -2,7 +2,6 @@
 import { canAutoRestart, canonicalVersion } from './update-check.mjs';
 import { UPDATE_EXIT_CODE, startCommand } from './ui-update.mjs';
 
-// A server that keeps exiting UPDATE_EXIT_CODE without a valid request would spin this loop.
 const MAX_EMPTY_UPDATE_EXITS = 3;
 
 export async function superviseUi({

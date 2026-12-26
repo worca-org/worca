@@ -1,5 +1,3 @@
-// ui/public/team-metrics/metrics-page.mjs — the Team metrics page: the scope and what is shown of it, the runs timeline with its
-// popover, and the cost report.
 import { failedTitle } from '../action-errors.mjs';
 import { jsonFetch, jsonResult, refusalText } from '../http.mjs';
 import { fmtDuration, fmtUsd, fmtUsd4 } from '../../../src/shared/format.mjs';
@@ -17,24 +15,15 @@ import { renderTimeline, renderTimelinePopover, shiftAnchor, timelineWindow, TL_
 import { $$, estTitle } from '../page-util.mjs';
 
 const TM_EMPTY = () => ({ projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, anyEnabled: false });
-// The last /scopes payload also lives in localStorage (the History skeleton-cache idiom): the
-// Workspaces and Projects surfaces paint their metrics columns from it at once and revalidate.
-// It is small (statuses, no records) and never authoritative — `at: 0` marks it stale.
 const TM_SCOPES_CACHE_KEY = 'worca-cc.tm.scopes.v1';
 
-// ---- Team metrics page ------------------------------------
-/** First paint caps the run table for layout; "Show all" lifts it. Declared BEFORE
- *  tmState: tmState's initialiser reads it, and a const read above its declaration throws. */
 const TM_RUN_PAGE = 50;
 const TM_VIEW_KEY = 'worca.teamMetrics.view';
 const TM_VIEW_CHIPS = ['overview', 'person', 'cost'];
 const TM_COST_STATE_KEY = 'worca-cc.teamMetrics.cost.v1';
 const TM_COST_VIEWS_KEY = 'worca-cc.teamMetrics.costViews.v1';
-// Statistics' delta-chip wording (stats-view.mjs deltaChip) for a Team metrics range.
 const TM_DELTA_RANGE = { 'this-month': 'month', 'last-month': 'lastMonth', quarter: 'custom', year: 'custom', custom: 'custom', all: 'all' };
 
-// The chip while a load is out: hold Refresh and spin, keep the words. Cleared by the next
-// renderSyncChip (which reads refresh.pending for the deferred fetch that may still be running).
 function setTmChipBusy(on) {
   const inner = document.querySelector('#tm-sync .sync-chip-inner');
   if (!inner) return;
@@ -44,23 +33,15 @@ function setTmChipBusy(on) {
   if (btn) { btn.classList.toggle('busy', !!on); btn.disabled = !!on; }
 }
 
-/**
- * Loads take a sequence number and drop their own result once a newer load has started.
- * Without it, delaying scope A's response by 150 ms and switching to
- * B left the select on B while the body — and "Export CSV" — showed A's runs.
- */
-/** POST a team-metrics action; null on success, else what went wrong. */
 export async function tmPost(url, body) {
   const { ok, status, data } = await jsonResult('POST', url, body);
   return ok ? null : refusalText(status, data);
 }
 
-// ---- Team metrics → Timeline (docs/team-metrics.md "Timeline") -----------------------------
 const TL_DAY = 86_400_000;
-const TL_PR_LOOKBACK = 60 * TL_DAY;   // runs this far before the window can still have bars in it
+const TL_PR_LOOKBACK = 60 * TL_DAY;
 const TL_PR_CHUNK = 500;
 
-/** px the calendar can fill: the card's width minus the sticky label column (style.css --tl-lab). */
 function tlFit(host) {
   const lab = window.matchMedia && window.matchMedia('(max-width:720px)').matches ? 176 : 300;
   return Math.max(0, (host.clientWidth || 0) - lab - 2);
@@ -80,15 +61,13 @@ export function mergePrStatus(a, b) {
     bitbucket: b.bitbucket && b.bitbucket !== 'unused' ? b.bitbucket : (a.bitbucket ?? b.bitbucket),
     bitbucketError: b.bitbucketError ?? a.bitbucketError ?? null,
     bitbucketTruncated: [...new Set([...(a.bitbucketTruncated || []), ...(b.bitbucketTruncated || [])])],
-    worcaError: b.worcaError ?? a.worcaError ?? null,   // client-only: the request to Worca itself failed, no git host is to blame
+    worcaError: b.worcaError ?? a.worcaError ?? null,
     actionRepos: [...new Set([...(a.actionRepos || []), ...(b.actionRepos || [])])],
     unsupportedRepos: [...new Set([...(a.unsupportedRepos || []), ...(b.unsupportedRepos || [])])],
   };
 }
 
 export function closeTlPopover() { document.querySelectorAll('.tl-pop').forEach((p) => p.remove()); }
-// The window is UTC (resolveRange), so the label is UTC too: TM_FMT.day prints "Oct 1" from an ISO string, as the
-// rest of Team metrics does. (stats-view.mjs tipDate is private and prints LOCAL weekday dates.)
 const tmDay = (ms) => TM_FMT.day(new Date(ms).toISOString());
 const tmRangeLabel = (facts, range) => (range === 'all' ? 'All time' : `${tmDay(facts.windowStartMs)} – ${tmDay(facts.windowEndMs - 1)}`);
 
@@ -98,20 +77,18 @@ export function createMetricsView({ deps }) {
     bindChartTips,
   } = deps;
 
-  // ---- Team metrics: shared status cache ---------------------------------------------------
   const tmCache = { data: null, at: 0, inflight: null, gen: 0 };
   function readTmScopesCache() {
     try {
       const c = JSON.parse(localStorage.getItem(TM_SCOPES_CACHE_KEY) || 'null');
       if (!c || c.v !== 1 || !c.data || !Array.isArray(c.data.projects) || !Array.isArray(c.data.workspaces)) { localStorage.removeItem(TM_SCOPES_CACHE_KEY); return null; }
       return c.data;
-    } catch { try { localStorage.removeItem(TM_SCOPES_CACHE_KEY); } catch { /* private mode */ } return null; }
+    } catch { try { localStorage.removeItem(TM_SCOPES_CACHE_KEY); } catch {} return null; }
   }
   function writeTmScopesCache(data) {
     // Why: setItem throws when the browser's storage is full, and the page would then never load.
-    try { localStorage.setItem(TM_SCOPES_CACHE_KEY, JSON.stringify({ v: 1, ts: Date.now(), data })); } catch { /* quota / private mode */ }
+    try { localStorage.setItem(TM_SCOPES_CACHE_KEY, JSON.stringify({ v: 1, ts: Date.now(), data })); } catch {}
   }
-  /** What is known right now without a request: this session's payload, else the persisted one (stale). */
   function peekTmScopes() {
     if (tmCache.data) return tmCache.data;
     const c = readTmScopesCache();
@@ -122,12 +99,10 @@ export function createMetricsView({ deps }) {
     if (!force && tmCache.data && Date.now() - tmCache.at < 15_000) return tmCache.data;
     // Why: A forced load that joined an older request would show the state from before the change.
     if (!force && tmCache.inflight) return tmCache.inflight;
-    // A forced load never joins a request that started before the change it is reacting to, and an
-    // older response never overwrites a newer one.
     const gen = ++tmCache.gen;
     const p = jsonResult('GET', '/api/team-metrics/scopes')
       .then(({ status, data: d }) => {
-        if (!status) return tmCache.data || TM_EMPTY();   // no answer: what was read last still stands
+        if (!status) return tmCache.data || TM_EMPTY();
         const v = Array.isArray(d.projects) ? d : TM_EMPTY();
         if (gen === tmCache.gen) { tmCache.data = v; tmCache.at = Date.now(); if (Array.isArray(d.projects)) writeTmScopesCache(v); }
         return v;
@@ -136,35 +111,29 @@ export function createMetricsView({ deps }) {
     tmCache.inflight = p;
     return p;
   }
-  // 'tag' was the By cost tag chip; the Cost and value report replaced it.
   const storedTmView = () => { const v = storedChoice(TM_VIEW_KEY, [...TM_VIEW_CHIPS, 'tag'], 'overview'); return v === 'tag' ? 'cost' : v; };
   const tmState = {
     scopeId: localStorage.getItem('worca.teamMetrics.scope') || '',
     range: 'this-month', from: '', to: '', groupBy: 'workflow',
     filter: {}, sort: {}, data: null, loading: false, loadSeq: 0,
-    tag: '', dims: [],                // run tags: the #tm-tag filter, and the configured dimensions (labels)
-    runLimit: TM_RUN_PAGE,            // raised by "Show all N runs" (every record in range)
-    cache: new Map(),                 // scopeId → last payload this session: switching back paints at once
-    tab: 'overview',                  // 'overview' | 'timeline' — the hash param (#team-metrics/timeline)
-    view: storedTmView(),             // the Overview tab's chip
-    // Timeline: calendar position, grouping (kept per viewer) and the tile filter.
+    tag: '', dims: [],
+    runLimit: TM_RUN_PAGE,
+    cache: new Map(),
+    tab: 'overview',
+    view: storedTmView(),
     tl: {
       zoom: 'month', anchor: Date.now(), filter: null,
       mode: TL_MODES.includes(localStorage.getItem('worca.teamMetrics.tlMode')) ? localStorage.getItem('worca.teamMetrics.tlMode') : 'items',
-      outside: localStorage.getItem('worca.teamMetrics.tlOutside') !== '0',   // PRs with no Worca run behind them
+      outside: localStorage.getItem('worca.teamMetrics.tlOutside') !== '0',
     },
-    // scopeId → { map: runId → PRs|null, asked:Set, status, inflight, loading, gen, events: PR events|null, eventsInflight }
     prs: new Map(),
   };
   async function loadTeamMetricsView({ refresh = false } = {}) {
     const body = document.getElementById('tm-body');
     const chip = document.getElementById('tm-sync');
     const scopeSel = document.getElementById('tm-scope');
-    // All three are guarded together: a partially-rendered shell (or a test that mounts only part
-    // of index.html) must not throw out of the loader the way an unguarded chip.hidden would.
     if (!body || !chip || !scopeSel) return;
     const seq = ++tmState.loadSeq;
-    // Dimension labels for the tag group-by: repaint as soon as the list arrives, not only on the next render.
     loadAllTagDims().then((d) => { tmState.dims = d; if (tmState.data && tmState.tab === 'overview') renderTeamMetrics(); });
     body.classList.add('is-loading');
     body.setAttribute('aria-busy', 'true');
@@ -174,7 +143,7 @@ export function createMetricsView({ deps }) {
     if (custom) custom.hidden = tmState.range !== 'custom';
     const scopesData = await loadTmScopes({ force: true });
     // Why: An older load that goes on here can paint its empty state over the numbers of the newer one.
-    if (seq !== tmState.loadSeq) return;                    // a newer load owns the page now
+    if (seq !== tmState.loadSeq) return;
     const ids = [...scopesData.scopes.projects, ...scopesData.scopes.workspaces].map((x) => x.id);
     if (!ids.includes(tmState.scopeId)) tmState.scopeId = ids[0] || '';
     renderScopeOptions(scopeSel, scopesData.scopes, tmState.scopeId, { doc: document });
@@ -187,9 +156,6 @@ export function createMetricsView({ deps }) {
       applyTmTab();
       return;
     }
-    // Instant paint (docs/team-metrics.md "Loading"): this scope's last payload of the session when
-    // there is one, dimmed as stale; otherwise the page's skeleton — never the old scope's numbers,
-    // and never a bare "Loading…" that makes the layout jump.
     const cached = tmState.cache.get(tmState.scopeId);
     if (!tmState.data && cached) {
       tmState.data = cached;
@@ -200,9 +166,6 @@ export function createMetricsView({ deps }) {
       body.replaceChildren(renderTmSkeleton({ doc: document, scopeKind: tmState.scopeId.startsWith('workspace:') ? 'workspace' : 'project' }));
     }
     applyTmTab();
-    // aggregate=0: this page always re-aggregates the records itself (range/group/filter are local).
-    // defer=1: the worktree answers now; a due fetch runs after the response and its `changed`
-    // event reloads the page — the chip says "Checking origin…" meanwhile.
     const qs = new URLSearchParams({ scope: tmState.scopeId, range: 'all', aggregate: '0', defer: '1' });
     if (refresh) qs.set('refresh', '1');
     let data = null;
@@ -211,8 +174,7 @@ export function createMetricsView({ deps }) {
       if (seq !== tmState.loadSeq) return;
     } catch (err) {
       // Why: An older load that fails late would otherwise wipe the numbers of the newer scope.
-      if (seq !== tmState.loadSeq) return;                  // a stale failure must not blank a newer scope
-      // Never keep the previous scope's records: a later range/group click would repaint scope A under scope B's name.
+      if (seq !== tmState.loadSeq) return;
       tmState.data = null;
       tmState.lastAgg = null;
       tmState.cache.delete(tmState.scopeId);
@@ -227,7 +189,7 @@ export function createMetricsView({ deps }) {
     tmState.cache.set(tmState.scopeId, data);
     chip.hidden = false;
     chip.replaceChildren(renderSyncChip(data, { doc: document, now: Date.now() }));
-    if (refresh) {   // Refresh re-asks for the PRs too, and forgets what the lookups said: a warning outlives no successful Refresh
+    if (refresh) {
       const p = tmPrsFor(tmState.scopeId);
       p.asked.clear(); p.events = null; p.status = null; p.gen++;
     }
@@ -241,11 +203,6 @@ export function createMetricsView({ deps }) {
     return tmState.prs.get(scopeId);
   }
 
-  /**
-   * Every PR the merge-tracking Action recorded for the scope, once per scope per session (Refresh
-   * asks again). The ones no run points at are drawn as work outside Worca. Without the Action
-   * the list is empty and nothing changes.
-   */
   async function ensureTmPrEvents() {
     const scopeId = tmState.scopeId;
     const pr = tmPrsFor(scopeId);
@@ -258,7 +215,6 @@ export function createMetricsView({ deps }) {
     if (pr.events.length && tmState.scopeId === scopeId && tmState.tab === 'timeline' && currentView() === 'team-metrics') { tmState.tlKeepScroll = true; renderTmTimeline(); }
   }
 
-  /** Tabs: Overview keeps the range/filter controls; the Timeline has its own calendar. */
   function applyTmTab() {
     const tl = tmState.tab === 'timeline';
     $$('#tm-tabs [data-tm-tab]').forEach((b) => {
@@ -274,7 +230,6 @@ export function createMetricsView({ deps }) {
     if (chips && tl) chips.hidden = true;
     const tagSel = document.getElementById('tm-tag');
     if (tagSel && tl) tagSel.hidden = true;
-    // No data yet (skeleton, empty state, an error): #tm-body says so on either tab.
     const showTl = tl && !!tmState.data;
     const body = document.getElementById('tm-body');
     const host = document.getElementById('tm-timeline');
@@ -301,11 +256,6 @@ export function createMetricsView({ deps }) {
     void ensureTmPrEvents();
   }
 
-  /**
-   * Asks the server for the pull requests behind the runs the window can show (and a lookback
-   * for work that started earlier), once per run per session. The page paints without them first;
-   * "Checking pull requests…" shows meanwhile, and the answer repaints the timeline.
-   */
   async function ensureTmPrs() {
     const scopeId = tmState.scopeId;
     const pr = tmPrsFor(scopeId);
@@ -321,12 +271,6 @@ export function createMetricsView({ deps }) {
     repaintTmAfterPrs(scopeId);
   }
 
-  /**
-   * One lookup of the pull requests behind `need` (records), used by the Timeline. Asked once per run per session, answer or not: a failing lookup must not loop
-   * (render → ask → fail → render). Refresh clears the set and tries again. `onStart` paints the
-   * "checking" state once the records are marked asked. Callers repaint with repaintTmAfterPrs. A Refresh bumps
-   * `pr.gen`: an answer (or failure) of a lookup that started before it is dropped.
-   */
   async function askTmPrs(scopeId, need, onStart) {
     const pr = tmPrsFor(scopeId);
     const gen = pr.gen;
@@ -348,7 +292,6 @@ export function createMetricsView({ deps }) {
     }
   }
 
-  /** After a lookup: repaint the Timeline when it is on screen for that scope (the repaint asks for whatever is still unasked). */
   function repaintTmAfterPrs(scopeId) {
     if (tmState.scopeId !== scopeId || currentView() !== 'team-metrics') return;
     if (tmState.tab === 'timeline') { tmState.tlKeepScroll = true; renderTmTimeline(); }
@@ -377,7 +320,6 @@ export function createMetricsView({ deps }) {
     sc.scrollLeft = Math.max(0, ((now - win.s) / (win.e - win.s)) * win.W - sc.clientWidth / 2);
   }
 
-  /** Delegated clicks inside #tm-timeline. Returns true when the click was the timeline's. */
   function onTimelineClick(e) {
     const t = e.target;
     if (t.closest('[data-tl-close]')) { closeTlPopover(); return true; }
@@ -391,7 +333,7 @@ export function createMetricsView({ deps }) {
     const d = ctl.dataset;
     if (d.tlFilter) tl.filter = tl.filter === d.tlFilter ? null : d.tlFilter;
     // Why: setItem throws when the browser storage is full or blocked: the click would then change nothing.
-    else if (d.tlMode) { tl.mode = d.tlMode; try { localStorage.setItem('worca.teamMetrics.tlMode', tl.mode); } catch { /* private mode */ } }
+    else if (d.tlMode) { tl.mode = d.tlMode; try { localStorage.setItem('worca.teamMetrics.tlMode', tl.mode); } catch {} }
     else if (d.tlShift) tl.anchor = shiftAnchor(tl.zoom, tl.anchor, Number(d.tlShift));
     else if (d.tlToday) tl.anchor = Date.now();
     else if (d.tlZoom && TL_ZOOMS.includes(d.tlZoom)) tl.zoom = d.tlZoom;
@@ -403,15 +345,15 @@ export function createMetricsView({ deps }) {
     return true;
   }
 
-  let tmCostReport = null;   // one instance, as Statistics keeps: a re-render morphs the same chart
+  let tmCostReport = null;
   function tmCostReportFor() {
     if (tmCostReport) return tmCostReport;
     let reduced = false;
-    try { reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { /* no matchMedia */ }
+    try { reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch {}
     tmCostReport = createCostReport({
       doc: document, fmt: { usd: fmtUsd, usd4: fmtUsd4, duration: fmtDuration, estTitle, hours: DEFAULT_FMT.hours },
       storage: localStorage, reducedMotion: reduced, stateKey: TM_COST_STATE_KEY, viewsKey: TM_COST_VIEWS_KEY,
-      onOpenRuns: null,                                   // teammates' runs: most are not in this machine's Runs list
+      onOpenRuns: null,
       onDownload: (csv, name) => downloadStatsCsv(csv, name),
       csvName: (_st, key) => `team-metrics-${tmState.scopeId.replace(/[^a-z0-9-]+/gi, '-')}-${tmState.range}-cost-${key.replace(/[^a-z0-9._-]+/gi, '-')}.csv`,
       extras: ({ runs, by, byLabel }) => ({
@@ -426,7 +368,6 @@ export function createMetricsView({ deps }) {
     const body = document.getElementById('tm-body');
     const data = tmState.data;
     if (!body || !data) return;
-    // Run tags: the keys and tags on the loaded records; a group-by or tag filter they no longer carry falls back.
     const loadedTags = [...new Set((data.records || []).flatMap(recordTags))];
     const tagKeys = [...new Set(loadedTags.map((t) => t.split(':')[0]))].sort();
     if (tmState.groupBy.startsWith('tag:') && !tagKeys.includes(tmState.groupBy.slice(4))) tmState.groupBy = 'workflow';
@@ -448,8 +389,6 @@ export function createMetricsView({ deps }) {
       homeHint.append('Metrics home ', Object.assign(document.createElement('code'), { className: 'mono', textContent: data.scope.home || '—' }),
         ` · records from ${(data.scope.sources || []).length} member repositor${(data.scope.sources || []).length === 1 ? 'y' : 'ies'}, grouped by workspace name`);
     }
-    // View chips. Cost is the Cost and value report over the team records in the range; the page's
-    // #tm-tag select and #tm-filters chips step aside there (the report has its own filter bar).
     const view = tmState.view;
     let costEl = null;
     if (view === 'cost') {
@@ -465,19 +404,17 @@ export function createMetricsView({ deps }) {
     body.classList.remove('is-loading');
     body.replaceChildren(renderTeamMetricsBody(agg, { doc: document, now: Date.now(), scopeKind: data.scope?.kind || 'project', sort: tmState.sort, filter: tmState.filter, homeHint, runLimit: tmState.runLimit, tagKeys, tagDims: tmState.dims, view, costEl }));
     tmState.lastAgg = agg;
-    // The #tm-tag select, beside the range controls (replaced on every render; hidden with the flag off).
     const tagSel = renderTagFilterSelect(data.records || [], tmState.tag, { doc: document });
     if (tmState.tab === 'timeline' || view === 'cost') tagSel.hidden = true;
     const oldTag = document.getElementById('tm-tag');
     oldTag?.replaceWith(tagSel);
-    void paintPooledBudgetTile(tmState.scopeId, data.records || []);   // team policy: advisory tile, when the scope's policy sets one
+    void paintPooledBudgetTile(tmState.scopeId, data.records || []);
     const chips = document.getElementById('tm-filters');
     const active = Object.entries(tmState.filter).filter(([, v]) => v != null);
     chips.hidden = view === 'cost' || !(active.length || tmState.tag);
     chips.replaceChildren(...active.map(([dim, key]) => {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'chip tm-filter-chip'; b.dataset.dim = dim;
-      // Show the breakdown row's label (e.g. "Bugfix", "#412 Idempotency"), not the raw key (wf_bug, github-issues:#412).
       const row = (agg.breakdowns[dim === 'models' ? 'models' : dim] || []).find((r) => r.key === key);
       b.textContent = `${dim}: ${row ? row.label : key === '__none__' ? 'none' : key} ×`;
       return b;
@@ -490,19 +427,17 @@ export function createMetricsView({ deps }) {
     }
   }
 
-  // Delegated events on the view section.
   const tmSection = document.querySelector('section[data-view="team-metrics"]');
 
-  const life = new window.AbortController();   // ends with destroy()
+  const life = new window.AbortController();
   let tlResizeTimer = null;
 
-  /** The listeners of the page, put on once by app.js. */
   function wire() {
     if (tmSection) {
       tmSection.addEventListener('change', (e) => {
         if (e.target.id === 'tl-outside') {
           tmState.tl.outside = e.target.checked;
-          try { localStorage.setItem('worca.teamMetrics.tlOutside', tmState.tl.outside ? '1' : '0'); } catch { /* private mode */ }
+          try { localStorage.setItem('worca.teamMetrics.tlOutside', tmState.tl.outside ? '1' : '0'); } catch {}
           closeTlPopover();
           tmState.tlKeepScroll = true;
           renderTmTimeline();
@@ -512,10 +447,9 @@ export function createMetricsView({ deps }) {
           tmState.scopeId = e.target.value;
           tmState.filter = {};
           tmState.tag = '';
-          tmState.sort = {};                                  // column sorts belong to the old scope's rows
-          tmState.runLimit = TM_RUN_PAGE;                     // a new scope starts capped again
-          tmState.data = null; tmState.lastAgg = null;        // never render the old scope under the new name
-          // Group by carries over: every choice applies to both scope kinds (spend is never stacked by project).
+          tmState.sort = {};
+          tmState.runLimit = TM_RUN_PAGE;
+          tmState.data = null; tmState.lastAgg = null;
           localStorage.setItem('worca.teamMetrics.scope', tmState.scopeId);
           loadTeamMetricsView();
         }
@@ -581,8 +515,6 @@ export function createMetricsView({ deps }) {
           const res = await withButton(b, async () => { const m = await tmPost('/api/team-metrics/flush', { scope: tmState.scopeId }); return m ? { ok: false, error: m } : { ok: true }; },
             { busy: 'Pushing…', done: 'Pushed' });
           if (res.skipped) return;
-          // loadTeamMetricsView re-renders the section and replaces this button, so reloading at
-          // once would wipe "Pushed" before anyone sees it. Reload after the done state on success.
           if (res.ok) setTimeout(() => loadTeamMetricsView(), BUTTON_DONE_MS);
           else {
             await loadTeamMetricsView();
@@ -609,10 +541,7 @@ export function createMetricsView({ deps }) {
         const t = e.target.closest('tr[data-filter-dim], table.tm-tbl th[data-sort]');
         if (t) { e.preventDefault(); t.click(); }
       });
-      // Chart tooltip: reuse the Stats pattern (pointerover/focusin on .ch-hit → #tm-tip).
       bindChartTips(tmSection, document.getElementById('tm-tip'));
-      // The Timeline's calendar fills the card: repaint it at the new width (debounced). Watching the
-      // host, not the window, also catches the page's scrollbar appearing when the rows grow.
       const tlOnResize = () => {
         clearTimeout(tlResizeTimer);
         tlResizeTimer = setTimeout(() => {
@@ -633,7 +562,6 @@ export function createMetricsView({ deps }) {
     }
   }
 
-  /** Stop what outlives the page: the width watch, its timer, and a load still on its way. */
   function destroy() {
     life.abort();
     clearTimeout(tlResizeTimer);

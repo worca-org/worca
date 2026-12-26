@@ -1,11 +1,4 @@
-// src/core/ask/file-tools.mjs
-// File reading for the chats whose engine brings no file tools of its own: read, grep and glob
-// under the same roots and deny rules a Claude chat's own Read, Grep and Glob get. No Claude chat has them.
-// No imports: the readers come in through deps.files (file-deps.mjs).
-
-/** The file tools: there with deps.files. */
 export function fileToolFamily({ deps, SCHEMA, str, AskToolError, mediaResult, mediaMimeOf, MCP_MEDIA_MAX_BYTES }) {
-  // The readers throw AskFileError (file-deps.mjs): the model sees the message and can correct the path.
   const fileError = (err) => (err && err.name === 'AskFileError' ? new AskToolError(err.message) : err);
 
   const defs = [
@@ -25,8 +18,6 @@ export function fileToolFamily({ deps, SCHEMA, str, AskToolError, mediaResult, m
   const handlers = {
     async read_file(input) {
       try {
-        // An image or PDF in the chat's own files (a worktree's screenshot, a design PDF): sent as media where the engine
-        // forwards it, else refused as binary like any other.
         const mime = mediaMimeOf(input.path);
         if (mime && typeof deps.files?.readMedia === 'function') {
           const m = deps.files.readMedia({ path: str(input.path), maxBytes: MCP_MEDIA_MAX_BYTES });

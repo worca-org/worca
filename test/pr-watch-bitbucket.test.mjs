@@ -1,5 +1,3 @@
-// test/pr-watch-bitbucket.test.mjs — the Bitbucket adapter behind Watch PR (#619 parity). Every REST call goes through
-// pr/bitbucket.mjs's injectable fetch (a fake api.bitbucket.org), so nothing here reaches bitbucket.org.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as bb from '../src/core/pr/bitbucket.mjs';
@@ -40,7 +38,6 @@ const comments = [
   { id: 5, content: { raw: 'gone' }, user: { uuid: REV }, deleted: true, parent: { id: 1 } },
 ];
 function routes({ pr = prBody(), priv = false, conflicts = [], headStatuses, baseStatuses = [], behind = 2 } = {}) {
-  // Pipelines names a status after its build and (in this form) links the legacy result page.
   const hs = headStatuses || [
     { key: '{pipe-41}', name: 'Pipeline #41 for feat/x', state: 'FAILED', url: 'https://bitbucket.org/acme/api/addon/pipelines/home#!/results/41' },
     { key: 'sonar', name: 'Sonar', state: 'SUCCESSFUL', url: 'https://sonar.example.com/x' },
@@ -194,7 +191,6 @@ test('a watch reply hides its marker and renders its list on Bitbucket, and stil
   assert.deepEqual(await bb.prComment({ prUrl: PR, body, env: ENV }), { ok: true });
   const sent = `${bb.BB_WATCH_MARKER}\nWorca pushed da672ae to address this:\n\n- first\n- second`;
   assert.deepEqual(f.calls.map((c) => c.body.content.raw), [sent, sent], 'Bitbucket escapes HTML comments and needs a blank line before a list');
-  // Read back: worca's reply from the PR author's own account in a private repo is MEMBER, so only the marker keeps it out.
   const own = [{ id: 9, content: { raw: sent }, user: { uuid: ME } }];
   bb._testing.setFetch(fakeFetch([{ match: /\/pullrequests\/12\/comments\?/, reply: res(200, { values: own }) }, ...routes({ priv: true })]));
   const snap = await bb.prWatchSnapshot({ prUrl: PR, env: ENV });
@@ -236,7 +232,6 @@ test('git-info dispatch: snapshot, redacted log, reply, comment and the checks l
     ...routes({ headStatuses: [{ key: 'k', name: 'Pipeline #41', state: 'FAILED', url: 'https://bitbucket.org/acme/api/pipelines/results/41' }] }),
     { match: /\/pipelines\/41$/, reply: res(200, { build_number: 41, uuid: '{p}' }) },
     { match: /\/steps\/\?pagelen/, reply: res(200, { values: [{ uuid: '{s}', name: 'Test', state: { result: { name: 'FAILED' } } }] }) },
-    // A broker token at the END: the 12 KB tail keeps it, so only redaction can remove it.
     { match: /\/log$/, reply: res(200, null, { text: `${'y'.repeat(20000)}\ntoken=wbt_${'a'.repeat(30)}` }) },
     { match: /\/comments$/, method: 'POST', reply: res(201, { id: 9 }) },
   ]);

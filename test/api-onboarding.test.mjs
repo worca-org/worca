@@ -1,7 +1,3 @@
-// test/api-onboarding.test.mjs
-// GET/POST /api/onboarding — the derived checklist plus the two stored flags.
-// Server-test shape (api-run-report.test.mjs): useTempHome at module top level,
-// the app imported INSIDE before(), an ephemeral http server and real fetch.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -12,7 +8,7 @@ import { checkRows } from './helpers/rows.mjs';
 
 const home = useTempHome(after);
 const REAL_HOME = process.env.HOME;
-process.env.HOME = home;                     // settings.json lives under HOME, not WORCA_HOME
+process.env.HOME = home;
 
 let srv, base;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -99,13 +95,13 @@ test('POST setupFinished:true stores it and emits onboarding-changed; setupCheck
   const { onboardingPrefs } = await import('../src/core/settings.mjs');
   const { WebSocket } = await import('ws');
   const { server: wsServer } = await import('../ui/server.mjs');
-  await new Promise((r) => wsServer.listen(0, '127.0.0.1', r));   // the ws endpoint rides the exported server
+  await new Promise((r) => wsServer.listen(0, '127.0.0.1', r));
   const wsPort = wsServer.address().port;
   await checkRows([
     { name: 'POST setupFinished:true stores it and emits onboarding-changed', run: async () => {
       const events = [];
       const ws = new WebSocket(`ws://127.0.0.1:${wsPort}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-      ws.on('message', (m) => { try { events.push(JSON.parse(String(m))); } catch { /* not json */ } });
+      ws.on('message', (m) => { try { events.push(JSON.parse(String(m))); } catch {} });
       await new Promise((res, rej) => { ws.once('open', res); ws.once('error', rej); });
       const r = await post({ setupFinished: true });
       assert.equal(r.status, 200);

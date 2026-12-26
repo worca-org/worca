@@ -1,5 +1,3 @@
-// test/db-migrate-v51.test.mjs — v51 = ask_threads.agent_mode (issue #574, Ask agent mode). An INCREMENTAL_COLUMNS
-// entry: a v50 DB without the column gains it on open through the hoisted repairSchemaGaps (no ladder step).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

@@ -1,9 +1,3 @@
-// test/stats-api.test.mjs
-// Both halves of the statistics surface: the src/core/stats.mjs module and the
-// GET /api/stats route that serves it. Seeds a small world of runs (one
-// archived — stats deliberately include archived rows) plus ledger events, then
-// asserts cohort KPIs, ledger money, prev-window deltas and the zero-filled
-// series; the route half mounts `app` on an ephemeral port over the same home.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -18,11 +12,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const { runs } = _testing.ctx;
 
-useTempHome(after); // DB sandbox (WORCA_HOME)
+useTempHome(after);
 
-// settings sandbox: settingsFile() resolves under HOME, not WORCA_HOME.
-// WORCA_HOME (set by useTempHome / npm test) is deliberately left untouched
-// so the DB stays pinned to the temp home for the whole suite.
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
@@ -38,9 +29,6 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-// Route half: mount `app` on an ephemeral port. WORCA_HOME is already pinned by
-// useTempHome (module eval) and HOME by the sandbox `before` above, so the route
-// reads the very same DB and settings the module half seeds.
 let srv, base;
 before(async () => {
   srv = appServer(app);
@@ -52,7 +40,7 @@ after(async () => {
   runs.clear();
 });
 
-const NOW = new Date(2026, 7, 6, 15, 0);          // Thu 2026-08-06 local
+const NOW = new Date(2026, 7, 6, 15, 0);
 const iso = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).toISOString();
 const setStarted = (id, isoTs) =>
   getDb().prepare('UPDATE pipelines SET started_at = ? WHERE id = ?').run(isoTs, id);
@@ -63,24 +51,16 @@ const archive = (id) => getDb().prepare(
   'UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), id);
 
 async function seedWorld() {
-  // Seeds use Date.toISOString() (millisecond precision) — cohort SQL compares
-  // started_at strings against toISOString() bounds, so precision matches.
-  // this week (Mon 2026-08-03 .. ): 3 runs — done+merged-PR (archived), stopped, error
   const { id: a } = await seedPipeline('/tmp/p', { status: 'done', totalCostUsd: 1, totalActiveMs: 60000, humanHours: 12.5 });
   setStarted(a, iso(2026, 8, 3)); setPr(a, 'MERGED'); archive(a);
   const { id: b } = await seedPipeline('/tmp/p', { status: 'stopped' }); setStarted(b, iso(2026, 8, 4));
   const { id: c } = await seedPipeline('/tmp/p', { status: 'error' });   setStarted(c, iso(2026, 8, 5));
-  // previous week: 1 done with open PR
   const { id: d } = await seedPipeline('/tmp/p', { status: 'done', totalCostUsd: 2, humanHours: 4 });
   setStarted(d, iso(2026, 7, 28)); setPr(d, 'OPEN');
-  // paused+interrupted grouping
   const { id: e } = await seedPipeline('/tmp/p', { status: 'interrupted' }); setStarted(e, iso(2026, 8, 3));
-  // ledger: $0.75 this week, $2 last week
   recordCostDelta({ pipelineId: a, amountUsd: 0.5,  tsMs: +new Date(2026, 7, 3, 10) });
   recordCostDelta({ pipelineId: b, amountUsd: 0.25, tsMs: +new Date(2026, 7, 5, 10) });
   recordCostDelta({ pipelineId: d, amountUsd: 2,    tsMs: +new Date(2026, 6, 28, 10) });
-  // ask ledger: this week — thread A twice, thread B once; prev week — thread A
-  // again (a session counts in EVERY window it spent in, D6) + thread C
   recordAskCostDelta({ threadId: 'ask_aaaaaaaa', messageId: 'askm_00000001', amountUsd: 0.10,
     tokens: 1000, model: 'claude-opus-5-5', tsMs: +new Date(2026, 7, 3, 11) });
   recordAskCostDelta({ threadId: 'ask_aaaaaaaa', messageId: 'askm_00000002', amountUsd: 0.05,
@@ -91,9 +71,6 @@ async function seedWorld() {
     tokens: 800, model: 'claude-opus-5-5', tsMs: +new Date(2026, 6, 30, 11) });
   recordAskCostDelta({ threadId: 'ask_cccccccc', messageId: 'askm_00000005', amountUsd: 1,
     tokens: 900, model: 'claude-opus-5-5', tsMs: +new Date(2026, 6, 28, 11) });
-  // one costed pipeline AFTER the stats windowEnd: allTimeTotals() counts it,
-  // cohortTotals(0, windowEnd) does not — pins range=all's fallback-aware
-  // pipelineSpendUsd source (D7) against a cohort-sum regression.
   const { id: f } = await seedPipeline('/tmp/p', { status: 'done', totalCostUsd: 5 });
   setStarted(f, iso(2026, 9, 15));
 }
@@ -103,30 +80,29 @@ test('range=week: cohort totals incl. archived; ledger money; prev window; daily
   const s = getStats({ range: 'week', now: NOW });
   assert.equal(s.bucket, 'day');
   assert.equal(s.windowStartMs, +new Date(2026, 7, 3));
-  assert.equal(s.totals.runs, 4);                     // a (archived!), b, c, e
+  assert.equal(s.totals.runs, 4);
   assert.equal(s.totals.finished, 1);
   assert.equal(s.totals.stopped, 1);
   assert.equal(s.totals.failed, 1);
-  assert.equal(s.totals.paused, 1);                   // interrupted groups into paused
-  assert.equal(s.totals.prsOpened, 1);                // a
+  assert.equal(s.totals.paused, 1);
+  assert.equal(s.totals.prsOpened, 1);
   assert.equal(s.totals.prsMerged, 1);
-  assert.equal(s.totals.spentUsd, 1.15);              // 0.75 pipeline + 0.40 ask
+  assert.equal(s.totals.spentUsd, 1.15);
   assert.equal(s.totals.pipelineSpendUsd, 0.75);
   assert.deepEqual(s.totals.ask, { spendUsd: 0.4, sessions: 2, turns: 3 });
-  assert.equal(s.prev.runs, 1);                       // d
-  assert.equal(s.prev.spentUsd, 3.2);                 // 2 + 1.2
+  assert.equal(s.prev.runs, 1);
+  assert.equal(s.prev.spentUsd, 3.2);
   assert.equal(s.prev.pipelineSpendUsd, 2);
   assert.deepEqual(s.prev.ask, { spendUsd: 1.2, sessions: 2, turns: 2 });
   assert.equal(s.prev.prsOpened, 1);
-  // series: Mon..Thu (through the current bucket), zero-filled
   assert.equal(s.series.length, 4);
   assert.equal(s.series[0].bucketStartMs, +new Date(2026, 7, 3));
-  assert.equal(s.series[0].spentUsd, 0.6);            // Mon: 0.5 pipeline + 0.10 ask
+  assert.equal(s.series[0].spentUsd, 0.6);
   assert.equal(s.series[0].finished, 1);
-  assert.equal(s.series[1].spentUsd, 0.25);           // Tue: ask only
-  assert.equal(s.series[1].finished, 0);              // Tue: stopped only
+  assert.equal(s.series[1].spentUsd, 0.25);
+  assert.equal(s.series[1].finished, 0);
   assert.equal(s.series[1].stopped, 1);
-  assert.equal(s.series[2].spentUsd, 0.3);            // Wed: 0.25 pipeline + 0.05 ask
+  assert.equal(s.series[2].spentUsd, 0.3);
   assert.ok('budget' in s);
 });
 
@@ -134,7 +110,7 @@ test('range=month: daily buckets from the 1st; range=all: monthly buckets + fall
   const m = getStats({ range: 'month', now: NOW });
   assert.equal(m.bucket, 'day');
   assert.equal(m.windowStartMs, +new Date(2026, 7, 1));
-  assert.equal(m.series.length, 6);                   // Aug 1..6
+  assert.equal(m.series.length, 6);
   const all = getStats({ range: 'all', now: NOW });
   assert.equal(all.bucket, 'month');
   assert.equal(all.prev, null);
@@ -144,13 +120,9 @@ test('range=month: daily buckets from the 1st; range=all: monthly buckets + fall
     'fallback-aware pipelines sums (a:1 + d:2 + post-window:5) — NOT the cohort sum (3)');
   assert.equal(all.totals.spentUsd, 9.6);
   for (const k of ['spentUsd', 'pipelineSpendUsd', 'ask']) assert.ok(k in all.totals, `totals.${k}`);
-  assert.ok(all.series.length >= 2);                  // Jul + Aug buckets present
+  assert.ok(all.series.length >= 2);
 });
 
-// Legacy fs->db imports land without a startedAt (src/core/migrate-fs-to-db.mjs),
-// so their started_at is NULL. A bare `started_at >= ?` drops them from every
-// cohort — including range='all' — while their money still lands in the all-time
-// fallback sums, making `runs` and `spentUsd` disagree.
 test('rows with a NULL started_at still count, attributed by updated_at', async () => {
   const beforeAll = getStats({ range: 'all', now: NOW }).totals.runs;
   const beforeWeek = getStats({ range: 'week', now: NOW }).totals.runs;
@@ -227,16 +199,13 @@ test('a reply\'s next-prompt suggestion books its own ledger row on the reply id
   assert.equal(now.spendUsd, Math.round((before.spendUsd + 0.03) * 1e6) / 1e6);
 });
 
-// Requirements spend (plans/requirements-design.md D9) counts toward the limit, so Statistics counts it
-// too: totals, prev, all-time and the series carry it, with a `requirements` breakdown beside `ask`, and
-// the spend card's all-time figure agrees with the all-time tile.
 test('requirements spend shows in totals, prev, all-time, series and the budget all-time figure', () => {
   const week0 = getStats({ requirementsEnabled: true, range: 'week', now: NOW });
   const all0 = getStats({ requirementsEnabled: true, range: 'all', now: NOW });
   const budget0 = budgetStatus(NOW);
-  recordRequirementsCostDelta({ featureSeq: 1, turnId: 1, amountUsd: 0.5, tsMs: +new Date(2026, 7, 4, 9) });   // Tue
-  recordRequirementsCostDelta({ featureSeq: 2, turnId: 2, amountUsd: 0.25, tsMs: +new Date(2026, 7, 4, 10) });  // Tue
-  recordRequirementsCostDelta({ featureSeq: 1, turnId: 3, amountUsd: 1, tsMs: +new Date(2026, 6, 29, 10) });    // prev week
+  recordRequirementsCostDelta({ featureSeq: 1, turnId: 1, amountUsd: 0.5, tsMs: +new Date(2026, 7, 4, 9) });
+  recordRequirementsCostDelta({ featureSeq: 2, turnId: 2, amountUsd: 0.25, tsMs: +new Date(2026, 7, 4, 10) });
+  recordRequirementsCostDelta({ featureSeq: 1, turnId: 3, amountUsd: 1, tsMs: +new Date(2026, 6, 29, 10) });
   const week = getStats({ requirementsEnabled: true, range: 'week', now: NOW });
   assert.deepEqual(week.totals.requirements, { spendUsd: 0.75, features: 2 });
   assert.equal(week.totals.spentUsd, Math.round((week0.totals.spentUsd + 0.75) * 1e4) / 1e4);
@@ -287,7 +256,6 @@ test('GET /api/stats byTag: tagGroups with the configured keys first; a bad tagK
   }
 });
 
-// 08-7b: the Shaper's Statistics card left with the old Shaper; the payload has no `shaping`.
 test('GET /api/stats carries no shaping', async () => {
   assert.equal('shaping' in (await (await fetch(`${base}/api/stats?range=all`)).json()), false);
 });
@@ -312,8 +280,6 @@ test('Smart run naming spend is reported as utility.naming and never joins the s
   assert.deepEqual(getStats({ range: 'month', now: NOW }).utility.naming.count, 2);
 });
 
-// Review quality (#990 slice 6): appended last; seeded in March 2025, a month no other test uses. Only these rows carry
-// review_stats, so the all-time route reads them alone.
 const setReviewStats = (id, text) => getDb().prepare('UPDATE pipelines SET review_stats = ? WHERE id = ?').run(text, id);
 const rqEntry = (over) => ({ target: 'plan', role: 'qa', label: 'QA', reviews: 1, raised: 2, fixed: 1, disputed: 1, open: 0, ...over });
 const rqRoleReviews = { rounds: [{ target: 'plan', roles: [{ key: 'qa', label: 'QA', counts: { raised: 2, fixed: 1, disputed: 1, open: 0 }, findings: [] }] }] };
@@ -327,15 +293,15 @@ async function seedReviewQuality() {
     setStarted(id, iso(2025, month, day));
     return id;
   };
-  await mk('done', 10);                                                   // through writeState's toPipelineRow
+  await mk('done', 10);
   const b = await mk('done', 20);
   setReviewStats(b, JSON.stringify({ v: 1, roles: [rqEntry({ raised: 1, fixed: 0, disputed: 0, open: 1 }),
     rqEntry({ target: 'diff', role: 'security', label: 'Security', raised: 3, fixed: 3, disputed: 0, open: 0 })] }));
-  await mk('running', 12);                                                // not finished: left out
-  await mk('done', 5, 4);                                                 // April: outside the March window
-  setReviewStats(await mk('done', 14), '{"v":1,"roles":[');               // damaged: skipped
-  setReviewStats(await mk('done', 15), JSON.stringify({ v: 2, roles: [rqEntry()] }));   // unknown version: skipped
-  await mk('done', 16, 3, null);                                     // no role reviews: no summary
+  await mk('running', 12);
+  await mk('done', 5, 4);
+  setReviewStats(await mk('done', 14), '{"v":1,"roles":[');
+  setReviewStats(await mk('done', 15), JSON.stringify({ v: 2, roles: [rqEntry()] }));
+  await mk('done', 16, 3, null);
 }
 
 test('reviewQuality skips running, out-of-window, damaged and unknown-version rows', async () => {
@@ -355,7 +321,7 @@ test('GET /api/stats/review-quality sums done runs per (target, role) in the win
   let body = await res.json();
   assert.equal(body.startMs, 0);
   assert.ok(body.endMs > Date.now() - 60000);
-  assert.equal(body.runs, 3);                                             // all time: the April run too
+  assert.equal(body.runs, 3);
   assert.deepEqual(body.roles.map((r) => [r.target, r.role, r.runs, r.raised]), [['plan', 'qa', 3, 5], ['diff', 'security', 1, 3]]);
   res = await fetch(`${base}/api/stats/review-quality?startMs=${MAR(15)}&endMs=${MAR(31)}`);
   assert.equal(res.status, 200);
@@ -402,11 +368,11 @@ test('totals.realRuns follows the shared rule: done, not demo, with a run or ste
   const before = realRuns();
   assert.equal(typeof before, 'number');
   const seed = async (state) => { const { id } = await seedPipeline('/tmp/p', state); setStarted(id, iso(2026, 8, 4)); return id; };
-  await seed({ status: 'done', totalCostUsd: 0.5 });                                                          // real
-  await seed({ status: 'done', totalCostUsd: 0, steps: [{ key: 'plan', status: 'done', costUsd: 0.1 }] });    // real (step cost)
-  await seed({ status: 'done', totalCostUsd: 0 });                                                            // $0
-  await seed({ status: 'error', totalCostUsd: 2 });                                                           // not finished
-  const demo = await seed({ status: 'done', totalCostUsd: 4 });                                               // demo
+  await seed({ status: 'done', totalCostUsd: 0.5 });
+  await seed({ status: 'done', totalCostUsd: 0, steps: [{ key: 'plan', status: 'done', costUsd: 0.1 }] });
+  await seed({ status: 'done', totalCostUsd: 0 });
+  await seed({ status: 'error', totalCostUsd: 2 });
+  const demo = await seed({ status: 'done', totalCostUsd: 4 });
   getDb().prepare('UPDATE pipelines SET run_setup = ? WHERE id = ?').run(JSON.stringify({ mock: true }), demo);
   assert.equal(realRuns(), before + 2);
 });

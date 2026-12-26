@@ -1,6 +1,3 @@
-// test/ask-run-inspect.test.mjs
-// The readers behind get_run_logs, get_step_transcript and get_run_timeline (run-inspect-deps.mjs) and the scan of the
-// saved log under them, over a hand-written live-log.ndjson in a temp home.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
@@ -71,7 +68,7 @@ test('T8 pages join to the full text; an append returns only the new lines; a to
     if (++guard > 100) assert.fail('does not terminate');
   }
   assert.equal(joined, full);
-  appendFileSync(file, '{"ts":"2026-01-01T00:01:00Z","source":"s","level":"info","te');   // torn
+  appendFileSync(file, '{"ts":"2026-01-01T00:01:00Z","source":"s","level":"info","te');
   const same = await page(row, { offset });
   assert.equal(same.text, '');
   appendFileSync(file, 'xt":"fresh"}\n');
@@ -91,7 +88,7 @@ test('T9 a token across a page cut or split by an ANSI code does not survive; a 
   ]);
   let joined = ''; let offset = 0;
   for (let i = 0; i < 100; i++) {
-    const p = await page(row, { offset, maxBytes: 60 });   // cuts land inside the first line's token
+    const p = await page(row, { offset, maxBytes: 60 });
     joined += p.text;
     offset = p.nextOffset;
     if (!p.truncated) break;

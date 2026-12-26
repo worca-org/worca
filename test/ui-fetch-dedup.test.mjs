@@ -1,12 +1,9 @@
-// test/ui-fetch-dedup.test.mjs — ui/public/fetch-dedup.mjs: concurrent GETs of the shared read-only lists share one
-// request; nothing is cached once the answer is in, and a write lets the next read start afresh.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dedupeFetch, dedupKey, installFetchDedup, DEDUP_PATHS } from '../ui/public/fetch-dedup.mjs';
 
 const ORIGIN = 'http://127.0.0.1:4317';
 
-/** A fetch double: each call is recorded and answered when `release()` is called. */
 function gatedFetch() {
   const calls = [];
   const waiting = [];
@@ -62,10 +59,10 @@ test('only the listed paths, plain GETs, are shared', async () => {
   const f = dedupeFetch(g.fn, { origin: ORIGIN });
   const ctl = new AbortController();
   const ps = [
-    f('/api/history'), f('/api/history'),                                   // not a listed path
-    f('/api/guardrails', { signal: ctl.signal }), f('/api/guardrails', { headers: { 'x-a': '1' } }),   // asked for something of their own
+    f('/api/history'), f('/api/history'),
+    f('/api/guardrails', { signal: ctl.signal }), f('/api/guardrails', { headers: { 'x-a': '1' } }),
     f('/api/projects', { cache: 'no-store' }),
-    f('http://elsewhere.example/api/projects'), f('http://elsewhere.example/api/projects'),          // another origin
+    f('http://elsewhere.example/api/projects'), f('http://elsewhere.example/api/projects'),
   ];
   await Promise.resolve(); g.release(); await Promise.all(ps);
   assert.equal(g.calls.length, 7);
@@ -100,7 +97,7 @@ test('a GET asked while a write runs is not joined by a GET asked after the writ
   await Promise.resolve(); await Promise.resolve();
   const during = f('/api/projects');
   await Promise.resolve(); await Promise.resolve();
-  g.release(); await write;                      // the write settles; `during` is answered too
+  g.release(); await write;
   await new Promise((r) => setTimeout(r, 0));
   const later = f('/api/projects');
   await Promise.resolve(); await Promise.resolve(); g.release();

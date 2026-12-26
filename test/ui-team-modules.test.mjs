@@ -1,5 +1,3 @@
-// test/ui-team-modules.test.mjs — what a team shares, each part built on its own over a stand-in host: the Team metrics page, the
-// Team policy page, the policy line of New run with its questions, and the plugins and MCP servers a team asks for.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTypedForm } from './helpers/popups.mjs';
@@ -23,8 +21,6 @@ const change = (node, value) => { if (value !== undefined) node.value = value; n
 
 const scope = (key) => ({ id: `project:${key}`, label: `acme/${key}`, name: key });
 const scopesOf = (...keys) => ({ projects: keys.map((key) => ({ key, name: key, slug: `acme/${key}` })), workspaces: [], scopes: { projects: keys.map(scope), workspaces: [] }, homes: [], requirements: [], anyEnabled: true });
-
-// ── Team metrics ────────────────────────────────────────────────────────────
 
 const METRICS = `<section data-view="team-metrics"><div id="tm-tabs"><button data-tm-tab="overview"></button><button data-tm-tab="timeline"></button></div>
   <select id="tm-scope"></select><div id="tm-range"><button data-range="this-month"></button><button data-range="all"></button><button data-range="custom"></button></div><div id="tm-custom"></div>
@@ -140,7 +136,7 @@ test('team metrics: Push now says what went wrong; a page that was closed paints
   await page.settle(3);
   const calendar = $('#tm-timeline'); const wider = (width) => { Object.defineProperty(calendar, 'clientWidth', { value: width, configurable: true }); page.window.dispatchEvent(new page.window.Event('resize')); };
   metrics.tmState.data = metricsOf('one'); metrics.tmState.tab = 'timeline'; calendar.hidden = false;
-  wider(900);   // its repaint is due when the page closes
+  wider(900);
   $('#tm-body').textContent = 'left'; calendar.textContent = 'left';
   metrics.destroy();
   release(); await late;
@@ -167,8 +163,6 @@ test('team metrics: the calendar follows the width of its card, and two pages ke
   closeTlPopover();
   metrics.destroy();
 });
-
-// ── Team policy ─────────────────────────────────────────────────────────────
 
 const policyOf = (key, over = {}) => ({ scope: { kind: 'project', id: key, name: key }, policy: { home: `acme/${key}`, sha: '3f2a1bc0', doc: { schema: 1, title: `Policy of ${key}`, fields: {} } }, rows: [], requirements: [], blockedPlugins: [], registry: [], canPublish: true, ...over });
 function policyRig(known = {}) {
@@ -304,8 +298,6 @@ test('team policy: the caps of every home beside the person\'s own limits, the t
   assert.deepEqual([other.tpCache.data, other.tpState.data, other.wsPolicyRouteResults.size], [null, null, 0]);
 });
 
-// ── The policy line and its questions ───────────────────────────────────────
-
 function lineRig({ known = {}, state = {} } = {}) {
   page.body(`<div id="line" hidden></div><div id="hint" hidden></div><div id="field" hidden><button id="label"></button><div id="pop"></div></div>
     <select id="guard"><option value="permissive">P</option><option value="normal">N</option></select><div id="tm-body"><div class="tm-kpis"></div></div>`);
@@ -412,8 +404,6 @@ test('the pooled budget: read once per scope for a while, never painted over ano
   await second.paintPooledBudgetTile('project:one', records);
   assert.equal(reads(url), 3, 'a second line asks for itself');
 });
-
-// ── What a team asks each person to have ────────────────────────────────────
 
 const MARKET = { id: 'm1', name: 'acme', url: 'https://example.com/a.git', lastSync: { sha: 'abc' }, plugins: [{ name: 'jira', subdir: 'plugins/jira' }] };
 const MCP = { home: 'acme/one', serverId: 'linear', name: 'Linear', state: 'off', hash: 'h1', setId: 'team-one', type: 'http' };

@@ -1,8 +1,3 @@
-// test/github-as-person.test.mjs
-// "Push as me" on worca's side (src/core/github-credentials.mjs): with WORCA_GH_AS_PERSON
-// a write call (push, pull request) gets the acting person's own GitHub token from the
-// credential broker, for that call only. prefer falls back to worca's own credential;
-// required refuses. A fake broker answers /internal/github-token.
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -32,7 +27,6 @@ let slots = [{ id: 'anthropic', auth: 'x-api-key', upstream: 'https://api.anthro
 const asked = [];
 const SAVED = {};
 const KEYS = ['WORCA_BROKER_URL', 'WORCA_BROKER_SECRET', 'WORCA_GH_AS_PERSON', 'GH_TOKEN'];
-/** Every other credential a developer's own shell may hold, unset: GH_TOKEN is worca's only one in these rows. */
 const ONLY_GH_TOKEN = Object.fromEntries(['GITHUB_TOKEN', 'WORCA_GH_READ_TOKEN', 'WORCA_GH_WRITE_TOKEN', 'WORCA_GH_APP_ID', 'WORCA_GH_APP_KEY_FILE', 'WORCA_GH_APP_KEY_B64',
   'WORCA_ADO_TOKEN', 'WORCA_ADO_READ_TOKEN', 'WORCA_ADO_WRITE_TOKEN', 'AZURE_DEVOPS_EXT_PAT'].map((k) => [k, undefined]));
 
@@ -148,14 +142,11 @@ test('boot: WORCA_GH_AS_PERSON warns only when the broker has no GitHub slot (a 
   const savedHome = process.env.HOME;
   process.env.HOME = home;
   try {
-  // A broker without the github slot (single mode without a client ID, or an older broker): pushes as people can't work.
   slots = [{ id: 'anthropic', auth: 'x-api-key', upstream: 'https://api.anthropic.com' }];
-  // Multi mode: agents under their own user, or worca refuses to start (broker-secret-seal.test.mjs).
   const env = { WORCA_BROKER_URL: url, WORCA_BROKER_SECRET: SECRET, WORCA_GH_AS_PERSON: 'required', HOME: home, WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: join(home, 'agent') };
   const r = await checkBrokerAtBoot({ env, waitMs: 0, log: () => {} });
   assert.deepEqual(r.fatal, []);
   assert.match(r.warnings.join(' '), /WORCA_GH_AS_PERSON=required, but the broker has no GitHub slot.*every push will fail/);
-  // A multi-mode broker has it, with or without a client ID: no warning.
   slots = [...slots, { id: 'github', auth: 'github-user', upstream: 'https://api.github.com' }];
   resetBrokerClient();
   const r2 = await checkBrokerAtBoot({ env, waitMs: 0, log: () => {} });
@@ -170,14 +161,12 @@ test('reads as the person: their clone and fetch reach what their account reache
   for (const mode of ['prefer', 'required']) {
     resetPersonTokenCache();
     asked.length = 0;
-    // No credential of the deployment at all: the person's own GitHub is the only way in.
     const env = { WORCA_BROKER_URL: url, WORCA_GH_AS_PERSON: mode };
     const ada = await withBillTo('ada@acme.dev', () => githubEnv('read', { base: env, repo: 'acme/app', readAsPerson: true }));
     assert.equal(ada.error, null);
     assert.equal(ada.env.GH_TOKEN, 'ghu_adas_own_token');
     assert.equal(ada.env.WORCA_GIT_TOKEN, 'ghu_adas_own_token');
     assert.equal(ada.as, 'ada@acme.dev');
-    // Not connected, expired, or nobody behind the call: worca's own credential (none here), no error, even under required.
     for (const person of ['bob@acme.dev', 'old@acme.dev', null, 'local']) {
       const r = await githubEnv('read', { base: { ...env, GH_TOKEN: 'ghs_worcas_own' }, person, readAsPerson: true });
       assert.equal(r.error, null, `${mode} ${person}`);
@@ -191,7 +180,6 @@ test('reads: opt-in only; asPerson:false (git-free API, metrics), no opt-in (plu
   assert.equal(off.env.GH_TOKEN, 'ghs_worcas_own');
   const own = await githubEnv('read', { base: base({ WORCA_GH_AS_PERSON: 'prefer' }), person: 'ada@acme.dev', asPerson: false, readAsPerson: true });
   assert.equal(own.env.GH_TOKEN, 'ghs_worcas_own');
-  // Opt-in per call site: a read that doesn't ask for it (plugins, skills) stays on worca's credential.
   const shared = await githubEnv('read', { base: base({ WORCA_GH_AS_PERSON: 'prefer' }), person: 'ada@acme.dev' });
   assert.equal(shared.env.GH_TOKEN, 'ghs_worcas_own');
   assert.deepEqual(asked, []);
@@ -212,9 +200,7 @@ test('reads: a person\'s token is kept for a minute, "not connected" for 30 s; w
   assert.deepEqual(asked, ['ada@acme.dev', 'bob@acme.dev', 'ada@acme.dev', 'bob@acme.dev', 'ada@acme.dev']);
 });
 
-// ---- Which calls read as the person ----
 const ok = (stdout = '') => ({ ok: true, stdout, stderr: '', code: 0, timedOut: false });
-/** Runs `fn` as ada, who has GitHub, on a deployment that prefers the person's own token and also has one of its own. */
 const asAda = (fn) => {
   process.env.GH_TOKEN = 'ghs_worcas_own';
   process.env.WORCA_GH_AS_PERSON = 'prefer';

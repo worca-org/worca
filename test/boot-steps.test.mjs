@@ -1,15 +1,7 @@
-// test/boot-steps.test.mjs
-// The server's two boot helpers (src/core/boot-steps.mjs):
-//   - runBootStep keeps one boot sweep's result in the summary and turns its failure into one log line, so the
-//     next sweep still runs. A step that does its work synchronously finishes before the call returns: the
-//     sweeps that must run before bootMaintenance's first await stay before it.
-//   - startQuietly starts one background loop after listen; a throw or a rejection is one line, never a crash.
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runBootStep, startQuietly } from '../src/core/boot-steps.mjs';
 
-// Collects console.error lines for the duration of fn.
 async function errors(fn) {
   const lines = [];
   const real = console.error;

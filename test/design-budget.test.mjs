@@ -1,5 +1,3 @@
-// test/design-budget.test.mjs — Design P2 Task 14: a round pauses at worca's spend limits (M13: Design has none of its
-// own), the per-process spend flag, and bridged models booked from their upstream's figure.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -14,8 +12,6 @@ import { getBuild, listAgents } from '../src/core/design/store.mjs';
 
 const home = useDesignEnv(after);
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg ? `${msg}: ` : ''}${a} vs ${b}`);
-/** `p`'s value, or a rejection `hung` after `ms` (ref'd): a build nothing halts fails its row in seconds instead of
- *  hanging the file to its 300 s timeout. */
 function within(p, ms = 10_000) {
   return new Promise((resolve, reject) => {
     const bound = setTimeout(() => reject(new Error('hung')), ms);
@@ -60,7 +56,6 @@ test("a resumed session's flag adds back that session's own total (L2.2)", async
 });
 
 test('a live estimate at the per-run cap aborts running agents, before any result', async () => {
-  // The lead is pinned to the model its mock init reports, so it is priced as it was before #1450 gave it Worca's Deep default.
   const { build } = newBuild(newDesign({ models: { lead: { model: 'claude-sonnet-5-5' } } }), { brief: 'MOCK_SECTIONS=1 MOCK_HANG_SECTION=hero MOCK_PRICED', deps: { readCaps: async () => ({ perRunCapUsd: 0.005, totalCapUsd: null }) } });
   const end = await within(build.run()).catch(async (err) => { await build.stop(); throw err; });
   assert.deepEqual(end, { status: 'paused', reason: 'total-limit' }, 'priced 0.007 passes 0.005 with nobody stopping it');
@@ -129,7 +124,7 @@ test('a halt that lands while the limits are asked spawns nothing; a limit check
 
 test("a per-run cap the round's spend already reached refuses the very first spawn; the lead's row is there", async () => {
   const { build, calls } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=1', deps: { readCaps: async () => ({ perRunCapUsd: 0.5, totalCapUsd: null }) } });
-  build._costUsd = 0.6; // what a rehydrated round's row seeds (the constructor's `row.costUsd`), with no booking since
+  build._costUsd = 0.6;
   assert.deepEqual(await build.run(), { status: 'paused', reason: 'total-limit' });
   assert.equal(calls.length, 0);
   assert.deepEqual(listAgents(build.id).map((a) => [a.role, a.status]), [['lead', 'stopped']]);
@@ -180,7 +175,6 @@ test('a model booked off list price gets no flag, even under a per-run cap', asy
   assert.ok(calls.every((c) => c.maxBudgetUsd == null));
 });
 
-/** The mock behind a bridge whose upstream reports $0.40 for every builder process, tagged with the agent's id. */
 const bridged = (o) => {
   const a = listAgents(o.runId).find((x) => x.sectionId === (o.cwd.includes('sections') ? o.cwd.split(sep).at(-1) : null));
   if (a.role === 'builder') recordBridgeCost({ tag: a.id, costUsd: 0.4 });

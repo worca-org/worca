@@ -1,6 +1,3 @@
-// test/ask-qwen-gemini.test.mjs — an Ask Worca chat on Qwen Code, Gemini CLI, Goose and OpenCode: the spawn's lockdown options, the
-// MCP child's file tools, the catalog (no effort vocabulary), the prompt, the turn's readiness gate (support check,
-// self-test, preflight), the watchdog, the resume fallback, the title, and the panel's engine rules.
 import { test, after } from 'node:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -65,7 +62,6 @@ for (const E of ENGINES_UNDER_TEST) {
       sandbox: 'read-only', askLockdown: true, mcpConfigPath: '/h/.worca-cc/tmp/ask/mcp-askm_00000001.json',
       envScrub: true, envAllowlist: ['SSH_AUTH_SOCK', 'BRAVE_KEY'], resumeSessionId: E.session,
       spawnEnv: { ASK_COMMAND_TOKEN: 'tok-1' },
-      // Only an engine that names tools by the server's alias keeps that alias per thread (OpenCode).
       ...(E.engine === 'opencode' ? { serverAliasSeed: 'ask_00000001' } : {}),
     });
   });
@@ -89,7 +85,7 @@ const ROWS = [
   { id: 'gemini-3-pro', label: 'Gemini 3 Pro', custom: 'global', hasEnv: false, engine: 'gemini' },
 ];
 const mk = (prefs = { engine: 'claude', slots: {} }, avail = {}) => createAskModels({ listModels: async () => ROWS, pluginModels: () => [],
-  secretStatus: () => [], effortless: () => new Set(), askPrefs: () => prefs, notInstalled: () => null, ...avail });   // every engine installed: CI has none
+  secretStatus: () => [], effortless: () => new Set(), askPrefs: () => prefs, notInstalled: () => null, ...avail });
 
 test('askCatalog: Qwen rows with their engine\'s efforts, defaults, askEngine qwen (Antigravity excluded from Chat)', async () => {
   const cat = await mk({ engine: 'qwen', slots: { qwen: { model: 'qwen3-coder-plus' } } }).askCatalog();
@@ -156,7 +152,6 @@ test('the panel: each engine\'s section and what it refuses before upload', () =
   assert.equal(isEngineSetupNotice({ kind: 'notice' }), false);
 });
 
-// ── the turn ──
 function seed() {
   const thread = createThread();
   const user = appendMessage(thread.id, { role: 'user', text: 'hello' });

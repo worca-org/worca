@@ -1,6 +1,3 @@
-// test/automations-api.test.mjs — Git event automations over HTTP (#711): the flag gate, the rule and Auto-handle
-// routes, the signed GitHub webhook (404 for anything unsigned), and an issue event starting a real mock run whose
-// row carries the issue as its source.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -39,7 +36,6 @@ before(async () => {
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: adoRepo, stdio: 'ignore' });
   execFileSync('git', ['remote', 'add', 'origin', 'https://acme@dev.azure.com/acme/Shop/_git/web'], { cwd: adoRepo, stdio: 'ignore' });
   await addProject({ name: 'aut-ado', path: adoRepo });
-  // The remote is not reachable here: the run starts without its sync-before-run fetch (the project's own setting).
   const { writeSyncPrefs } = await import('../src/core/config.mjs');
   const { projectKey } = await import('../src/core/store.mjs');
   writeSyncPrefs(projectKey(repo), { beforeRun: false });
@@ -65,7 +61,6 @@ beforeEach(() => {
   process.env.WORCA_GH_WEBHOOK_SECRET = SECRET;
   process.env.WORCA_ADO_WEBHOOK_SECRET = 'ado-secret';
   db.getDb().exec('DELETE FROM automation_rules; DELETE FROM automation_events; DELETE FROM automation_cursors; DELETE FROM automation_deliveries');
-  // No real GitHub: every gh call fails (the /user lookup included), every git call runs for real.
   gitInfo.setRunner((cmd, args, o) => (cmd === 'gh' ? Promise.resolve({ ok: false, stdout: '', stderr: 'offline', code: 1 }) : gitInfo.defaultRun(cmd, args, o)));
 });
 
@@ -144,7 +139,6 @@ test('an opened issue from a collaborator starts one run whose source is the iss
   const entry = runs.get(started.runId);
   assert.ok(entry, 'the run is live');
   assert.equal(entry.startedBy, 'github:alice');
-  // The run row carries the issue as its source once the pipeline exists.
   const t0 = Date.now();
   while (!entry.pipelineId && Date.now() - t0 < 20_000) await new Promise((r) => setTimeout(r, 50));
   let row = null;

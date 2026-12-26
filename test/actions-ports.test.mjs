@@ -28,7 +28,7 @@ test('probePort is false for a bound port (loopback or wildcard)', async () => {
   const s = net.createServer(); await new Promise((r) => s.listen(0, '127.0.0.1', r));
   assert.equal(await probePort(s.address().port), false);
   s.close();
-  const w = net.createServer(); await new Promise((r) => w.listen(0, r));      // wildcard, like most dev servers
+  const w = net.createServer(); await new Promise((r) => w.listen(0, r));
   assert.equal(await probePort(w.address().port), false);
   w.close();
 });

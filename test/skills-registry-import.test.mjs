@@ -1,6 +1,3 @@
-// test/skills-registry-import.test.mjs — staging an import (skills registry design §2b-8, §5 import consent, §7):
-// a folder, a pasted SKILL.md, one of ~/.claude/skills; the proposed name; limits checked before copying;
-// discard; stale stages; the ~/.claude/skills listing; stage → commit.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync, readlinkSync, rmSync, utimesSync, chmodSync, lstatSync } from 'node:fs';
@@ -144,7 +141,7 @@ test('a SKILL.md linked to a FIFO or /dev/zero is staged and listed without bein
   execFileSync('mkfifo', [fifo]);
   const from = writeSkill(join(src, 'piped-skill'), { 'notes.md': 'x\n' });
   symlinkSync(fifo, join(from, 'SKILL.md'));
-  const s = await stageImport({ kind: 'dir', path: from }); // the FIFO first: a regression blocks, it never reads /dev/zero
+  const s = await stageImport({ kind: 'dir', path: from });
   assert.deepEqual([s.name, s.inspection.problems], ['piped-skill', ['SKILL.md: symlink pointing outside the skill folder', 'SKILL.md is missing']]);
   const skills = join(process.env.HOME, '.claude', 'skills');
   mkdirSync(join(skills, 'zero'), { recursive: true });
@@ -182,7 +179,6 @@ test('a source holding something that cannot be read is refused before anything 
 });
 
 test("a copy that fails after the checks is a 400 and leaves nothing behind; a folder holding Worca's own stages is refused", { skip: !POSIX || process.getuid?.() === 0 }, async () => {
-  // a file over 1 MB is never read by the checks; either copy order, a read-only folder copied first never pins the stage
   for (const [ro, locked] of [['aa', 'zz.bin'], ['zz', 'aa.bin']]) {
     const from = writeSkill(join(src, `copy-${ro}`), { 'SKILL.md': skillMd(`copy-${ro}`), [`${ro}/x.md`]: 'x\n', [locked]: Buffer.alloc(2 << 20) });
     chmodSync(join(from, ro), 0o555);
@@ -198,7 +194,7 @@ test("a copy that fails after the checks is a 400 and leaves nothing behind; a f
   writeFileSync(join(process.env.WORCA_HOME, 'SKILL.md'), skillMd('home'));
   await rejects(stageImport({ kind: 'dir', path: process.env.WORCA_HOME }), 400, /^folder: it holds Worca's own import folder$/);
   const upper = process.env.WORCA_HOME.toUpperCase();
-  if (upper !== process.env.WORCA_HOME && existsSync(upper)) { // a case-insensitive disk (macOS): one folder, other letters
+  if (upper !== process.env.WORCA_HOME && existsSync(upper)) {
     await rejects(stageImport({ kind: 'dir', path: upper }), 400, /^folder: it holds Worca's own import folder$/);
   }
   assert.deepEqual(stages(), []);
@@ -236,7 +232,7 @@ test('a read-only source folder whose links are written absolute, or through its
 test('a folder that grows while it is copied is never copied past the limits', async () => {
   const from = writeSkill(join(src, 'growing'), { 'SKILL.md': skillMd('growing') });
   const cpSync = fs.cpSync;
-  fs.cpSync = (...args) => { // the checks have passed; now a build writes into the folder
+  fs.cpSync = (...args) => {
     for (let i = 0; i < 400; i++) writeFileSync(join(from, `out-${i}.txt`), 'x\n');
     return cpSync(...args);
   };

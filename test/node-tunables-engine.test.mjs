@@ -1,6 +1,3 @@
-// test/node-tunables-engine.test.mjs — New pipeline's engine heal (cascading-settings-design.md §6,
-// D10): a stored pick of the other engine is skipped at run time, so the row shows what the run
-// uses instead and remembers the pick, which a save of another tunable re-sends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildNodeConfigRows, pruneNodeSelection, buildGraphNodeRows } from '../ui/public/node-tunables.mjs';
@@ -40,7 +37,6 @@ test('a pick of the run engine is untouched; Claude heals a Codex pick the same 
 });
 
 const PINNED = { nodes: { n0: { model: 'gpt-5.5', effort: 'low', engine: 'codex' } } };
-// The registry has no v2 ports: classifyLoops still orders the graph (test/node-tunables.test.mjs:7-9).
 const TPL = { id: 'wf_p', name: 'P', version: 2, nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
   { id: 'n0', kind: 'agent', key: 'planner', x: 300, y: 0, config: { model: 'gpt-5.5', effort: 'low', engine: 'codex' } }],
   wires: [{ id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n0', port: 'task' } }] };

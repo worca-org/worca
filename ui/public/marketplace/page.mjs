@@ -1,6 +1,3 @@
-// ui/public/marketplace/page.mjs — the Marketplace page controller (marketplace P3, CONTRACT §3.5, §4, §5): the tab
-// strip with counts, one coalesced loader, the action registry. Tab specs paint the panels; the page owns the state,
-// the address (SM63) and focus through re-renders (data-focus-key).
 import { buildCatalog } from './catalog.mjs';
 import { chip } from './kinds.mjs';
 import { LAYER_CLOSED } from '../design-system/layers.mjs';
@@ -11,20 +8,15 @@ export const TABS = ['browse', 'installed', 'marketplaces'];
 const LABELS = { browse: 'Browse', installed: 'Installed', marketplaces: 'Marketplaces' };
 const list = (v) => (Array.isArray(v) ? v : []);
 
-/** The tab a `#marketplace/<param>` address names: its first path segment; anything else is Browse. */
 export function tabFromParam(param) {
   const first = String(param ?? '').split('/')[0];
   return TABS.includes(first) ? first : 'browse';
 }
 
-/** A tab's address: Browse is the bare #marketplace. */
 export function tabHash(tab) {
   return TABS.includes(tab) && tab !== 'browse' ? `#marketplace/${tab}` : '#marketplace';
 }
 
-/** A top bar search pick inside #marketplace/<param> (global-search.mjs): `installed/<name>` opens that plugin's manage
- *  sheet, `installed/<name>/settings` at its Settings section, `browse/<marketplace id>/<name>` the install sheet; any
- *  other address names a tab only (null). Segments are URI-encoded; a malformed one names nothing. */
 export function targetFromParam(param) {
   const seg = String(param ?? '').split('/');
   const dec = (s) => { try { return decodeURIComponent(s); } catch { return ''; } };
@@ -40,7 +32,6 @@ export function targetFromParam(param) {
   return null;
 }
 
-/** The Installed tab's blue chip: "1 update" / "{n} updates"; null below one. */
 export function updatesChip(doc, n) {
   if (!(n >= 1)) return null;
   const c = chip(doc, 'upd', n === 1 ? '1 update' : `${n} updates`);
@@ -52,19 +43,6 @@ async function quiet(fn) {
   try { return await fn(); } catch { return null; }
 }
 
-/**
- * The Marketplace page on `host` (CONTRACT §3.5): the tab strip, the state, one coalesced loader, the tab and action registries.
- * deps  = { api(method, url, body) -> Promise<{ ok, status, data }>, notify, confirmModal, promptModal, openMenu, navigate(hash),
- *           setMsg(text, kind?), loadPolicy?() -> Promise<scopes>, invalidateAgentCaches?(), openSetupChecklist?() }
- * Page  = { state, load({ refresh = false, background = false } = {}) -> Promise<void>, setTab(tab), registerTab(key, spec),
- *           provide(action, fn), act(action, ...args) -> provider's return, onChange(fn) -> unsubscribe, setFilters(patch),
- *           render({ background = false } = {}), destroy() }
- * state = { tab, loaded, refreshing, plugins, orphans, marketplaces, channelStatus, policy, catalog,
- *           filters: { q: '', adds: null, from: null, hideInstalled: false } }
- * spec  = { label?, count(state) -> number, chip?(state) -> Node | null, header?(state, el, page), render(state, el, page) }
- * @param {{ doc: Document, win: Window, host: HTMLElement, deps: object }} o
- * @returns {object} the Page
- */
 export function createMarketplacePage({ doc, win, host, deps }) {
   const state = {
     tab: 'browse', loaded: false, refreshing: false, plugins: [], orphans: [], marketplaces: [], channelStatus: [],
@@ -99,15 +77,12 @@ export function createMarketplacePage({ doc, win, host, deps }) {
     panel.setAttribute('aria-busy', 'true');
     panels[tab] = panel;
   }
-  // The page's How it works button ends the head on every tab: a slot outside `actions` (a repaint empties those),
-  // filled by how-it-works.mjs with the 32px button the row's own buttons are.
   const howto = make('span', 'howto-slot');
   howto.dataset.howtoSlot = 'marketplace';
   howto.dataset.howtoSize = 'md';
   head.append(nav, actions, howto);
   host.replaceChildren(head, ...TABS.map((t) => panels[t]));
 
-  // The tab the address names: the first segment after #marketplace/; null while the address names another view.
   function addressTab() {
     const raw = String(win.location?.hash ?? '').replace(/^#/, '');
     const i = raw.indexOf('/');
@@ -115,10 +90,6 @@ export function createMarketplacePage({ doc, win, host, deps }) {
     return tabFromParam(i === -1 ? '' : raw.slice(i + 1));
   }
 
-  // Run a repaint; if it took the focused control away, focus its rebuilt twin (same data-focus-key). With no twin
-  // (the first marketplace replaced the empty state's form, a card left with a reload), focus the header's Add
-  // marketplace, else the selected tab: never <body> (marketplace P7). Focus the paint moved elsewhere stays there.
-  // A control left in a panel the paint hid (a tab switch) is lost too: a browser drops that focus to <body>.
   function keepFocus(paint) {
     const before = doc.activeElement;
     const inside = !!before && host.contains(before);
@@ -128,7 +99,7 @@ export function createMarketplacePage({ doc, win, host, deps }) {
     if (!inside || shown(doc.activeElement)) return;
     if (key !== undefined) {
       for (const n of host.querySelectorAll('[data-focus-key]')) {
-        if (n.dataset.focusKey === key && shown(n)) { n.focus(); if (doc.activeElement === n) return; }   // a disabled twin takes no focus
+        if (n.dataset.focusKey === key && shown(n)) { n.focus(); if (doc.activeElement === n) return; }
       }
     }
     const a = doc.activeElement;
@@ -172,7 +143,6 @@ export function createMarketplacePage({ doc, win, host, deps }) {
       for (const tab of TABS) paintTab(tab);
       paintSelection();
       paintHeader();
-      // Each tab paints on its own: one renderer tripping over third-party data never blanks the others.
       for (const [tab, spec] of specs) {
         try { spec.render(state, panels[tab], page); } catch (e) { deps.setMsg(e.message, 'err-inline'); }
       }
@@ -183,7 +153,6 @@ export function createMarketplacePage({ doc, win, host, deps }) {
     for (const fn of [...listeners]) fn(state);
   }
 
-  // One POST /api/marketplaces/refresh at a time; the header shows it busy meanwhile.
   async function refreshNow() {
     if (state.refreshing) return;
     state.refreshing = true;
@@ -192,11 +161,11 @@ export function createMarketplacePage({ doc, win, host, deps }) {
     try {
       const r = await deps.api('POST', '/api/marketplaces/refresh');
       if (r?.ok && Array.isArray(r.data?.marketplaces)) fresh = r.data.marketplaces;
-    } catch { /* a failed refresh keeps the snapshots we have */ }
+    } catch {}
     state.refreshing = false;
     try {
       if (fresh) {
-        state.marketplaces = [...fresh].sort((a, b) => String(a?.name ?? '').localeCompare(String(b?.name ?? '')));   // GET's name order
+        state.marketplaces = [...fresh].sort((a, b) => String(a?.name ?? '').localeCompare(String(b?.name ?? '')));
         state.catalog = buildCatalog(state.marketplaces, state.plugins);
         changed();
         render({ background: true });
@@ -205,13 +174,13 @@ export function createMarketplacePage({ doc, win, host, deps }) {
     } catch (e) { deps.setMsg(e.message, 'err-inline'); }
   }
 
-  let loadErr = false;   // #plugins-msg shows this loader's own error
+  let loadErr = false;
   async function read({ refresh, background }) {
     try {
       if (!background) { deps.setMsg(''); loadErr = false; }
       const [p, m] = await Promise.all([deps.api('GET', '/api/plugins'), deps.api('GET', '/api/marketplaces')]);
       if (!p?.ok) { deps.setMsg(p?.data?.error || `HTTP ${p?.status}`, 'err-inline'); loadErr = true; return; }
-      if (loadErr) { deps.setMsg(''); loadErr = false; }   // a background read that worked takes the loader's old error away
+      if (loadErr) { deps.setMsg(''); loadErr = false; }
       const chat = await quiet(() => deps.api('GET', '/api/chat/status'));
       const policy = await quiet(() => deps.loadPolicy?.());
       state.plugins = list(p.data?.plugins);
@@ -227,7 +196,6 @@ export function createMarketplacePage({ doc, win, host, deps }) {
     } catch (e) { deps.setMsg(e.message, 'err-inline'); loadErr = true; }
   }
 
-  // Overlapping loads coalesce into one trailing load: refresh if any asked, background only if all did.
   let running = null;
   let next = null;
   function start(opts) {
@@ -261,10 +229,6 @@ export function createMarketplacePage({ doc, win, host, deps }) {
   }
   nav.addEventListener('click', onTabClick);
 
-  // A background render held back under a layer lands once the last .viewer-modal closes: on its LAYER_CLOSED, or,
-  // for a layer that closes without one (#confirm-modal), when focus comes back into the page. Never in the middle of
-  // a press: mousedown focuses the pressed button, and a render then would rebuild it before its click — the release
-  // lands it right after the click instead.
   function flushHeld() {
     if (pending && !dialogOpen(doc)) render();
   }
@@ -276,7 +240,7 @@ export function createMarketplacePage({ doc, win, host, deps }) {
   doc.addEventListener('pointerdown', onPress, true);
   doc.addEventListener('pointerup', onRelease, true);
   doc.addEventListener('pointercancel', onRelease, true);
-  doc.addEventListener('contextmenu', onRelease, true);   // a context menu takes the pointerup
+  doc.addEventListener('contextmenu', onRelease, true);
   host.addEventListener('focusin', onFocusIn);
 
   const page = {

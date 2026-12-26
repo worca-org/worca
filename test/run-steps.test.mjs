@@ -1,6 +1,3 @@
-// test/run-steps.test.mjs — the rules every reader of a run's steps shares: which rows are executions, a step's status,
-// which history lines of a session are shown, and how a clock time is written. The rows below use the inputs the run
-// page, the Runs list, the chat widgets, a run's card and the CLI hand in today.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ledgerRows, statusOf, sessionNeverHosted, sessionHistoryShown, clockAt, TERMINAL_RUN, TERMINAL_ROW } from '../src/shared/run-steps.mjs';
@@ -17,9 +14,9 @@ const row = (nodeId, status, over = {}) => ({ executionId: `x:${nodeId}:1`, node
 test('ledgerRows: the execution rows in arrival order, without the preflight and done bookends', () => {
   const plan = row('n_plan', 'done');
   const build = row('n_impl', 'start');
-  const loose = { executionId: 'x:gone:1', status: 'done' };   // no nodeId: still an execution
+  const loose = { executionId: 'x:gone:1', status: 'done' };
   const steps = [
-    { key: 'preflight', phase: 'preflight', cycle: 0, status: 'done' },   // a framework row: no executionId
+    { key: 'preflight', phase: 'preflight', cycle: 0, status: 'done' },
     row('preflight', 'done'), plan, null, undefined, loose, build, row('done', 'done'),
   ];
   const got = ledgerRows({ steps });
@@ -39,7 +36,7 @@ const RUNNING = { status: 'running', stepper: STEPPER, endReached: false };
 test('a reader that goes by step drops a row that names none itself; the CLI still counts it', () => {
   const active = [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }];
   const run = { ...RUNNING, active, steps: [row('n_plan', 'done')] };
-  const loose = { ...run, steps: [...run.steps, { executionId: 'x:n_impl:1', status: 'done' }] };   // it cannot say which step is over
+  const loose = { ...run, steps: [...run.steps, { executionId: 'x:n_impl:1', status: 'done' }] };
   assert.deepEqual(runProgress(loose), runProgress(run), 'the bar');
   assert.deepEqual(runLine({ run: loose }), runLine({ run }), 'the line');
   assert.equal(executionCount(loose), 2);
@@ -95,7 +92,7 @@ test('the statuses that end a run and a row', () => {
 test('sessionHistoryShown: a session that never had a host hides what a restore wrote and the reason its card gives', async () => {
   const separate = { mode: 'separate', modeReason: 'the flag is off', hostSessionId: null, turns: 0 };
   const hosted = { mode: 'subagents', modeReason: 'ok', hostSessionId: 'H', turns: 3 };
-  const left = { ...separate, hostSessionId: 'H', turns: 2 };   // had a host, then went on as separate sessions
+  const left = { ...separate, hostSessionId: 'H', turns: 2 };
   const h = (kind, reason = null) => ({ kind, reason });
   const shown = (name, s, entry, want) => ({ name, run: () => assert.equal(sessionHistoryShown(s, entry), want) });
   await checkRows([
@@ -122,14 +119,13 @@ test('sessionHistoryShown: a session that never had a host hides what a restore 
 });
 
 test('clockAt: the time today, the weekday before it on another day, the date further off, in the zone asked for', () => {
-  const now = Date.parse('2026-10-19T10:00:00Z');   // a Monday
+  const now = Date.parse('2026-10-19T10:00:00Z');
   const at = (iso, opts) => clockAt(Date.parse(iso), { now, timeZone: 'UTC', ...opts });
   assert.equal(at('2026-10-19T21:00:00Z'), '21:00');
   assert.equal(at('2026-10-20T03:00:00Z'), 'Tue 03:00');
   assert.equal(at('2026-10-19T00:05:00Z'), '00:05', 'midnight reads 00, not 24');
   assert.equal(at('2026-10-19T21:00:00Z', { timeZone: 'Asia/Tokyo' }), 'Tue 06:00', 'the day is the zone\'s own');
   assert.equal(at('2026-10-26T10:00:00Z'), 'Oct 26 10:00', 'a week later: a bare Monday would read as this one');
-  // One moment in the two zones furthest apart: the weekday is the zone's own, whatever zone this machine is in.
   assert.equal(at('2026-10-22T10:30:00Z', { timeZone: 'Pacific/Kiritimati' }), 'Fri 00:30');
   assert.equal(at('2026-10-22T10:30:00Z', { timeZone: 'Etc/GMT+12' }), 'Wed 22:30');
   assert.equal(clockAt(NaN, { now }), '');

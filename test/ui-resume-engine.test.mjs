@@ -1,8 +1,3 @@
-// test/ui-resume-engine.test.mjs — resuming a paused run on the other engine from the UI: the
-// Resume menus of the run page and the saved run ("Resume on <saved>" / "Resume on <other>"
-// with the switch's note), the confirmation, a 409 engine-refused with New pipeline's
-// "Allow unguarded" consent and its re-send, the team-cap re-send keeping the engine, and the
-// run page's usage-limit banner button. The app loads once for this file (test/helpers/shared-app-boot.mjs).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -14,25 +9,22 @@ const NOTE = "Starts the paused step fresh; a model Claude Code cannot run falls
 
 const ok = (body, status = 200) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
 
-// boot() resets the app itself, once per page a test opens, so the reset before each test is off.
 const app = useSharedApp({ before, beforeEach: () => {}, after }, { fetchHandler: (url) => {
   if (url.includes('/api/projects')) return ok({ projects: [{ name: 'proj', path: PROJECT, exists: true }] });
   if (url.includes('/api/schedules')) return ok({ schedules: [], tickets: [], counts: {}, defaults: { ifMissed: 'run', graceMin: 360, maxFailures: 3 } });
   return null;
 } });
 
-// The app keeps which engines are ready for a minute, by Date.now(): each page is opened two minutes after the last.
 const realNow = Date.now;
 let later = 0;
 before(() => { Date.now = () => realNow() + later; });
 after(() => { Date.now = realNow; });
 
-const started = new Set();   // the runs the resumes started: no frame of the test names them
-/** `resumeAnswers`: the /api/resume replies in order (the last one repeats); default 200. */
+const started = new Set();
 async function boot({ level = 'advanced', resumeAnswers = [], fetchHandler } = {}) {
   const { window, document: doc } = app;
   if (!doc.getElementById('confirm-modal').classList.contains('hidden')) doc.getElementById('confirm-cancel').click();
-  for (const runId of started) app.recv({ type: 'state', runId, status: 'paused' });   // named, so the reset drops them
+  for (const runId of started) app.recv({ type: 'state', runId, status: 'paused' });
   const resumes = [];
   await app.fresh({ level, fetchHandler: (url, opts) => {
     const r = fetchHandler?.(url, opts);
@@ -43,15 +35,13 @@ async function boot({ level = 'advanced', resumeAnswers = [], fetchHandler } = {
     if (a.body.runId) started.add(a.body.runId);
     return ok(a.body, a.status);
   } });
-  later += 120_000;                                      // only now: a repaint in the reset must not ask for this page
+  later += 120_000;
   const settle = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
   return { window, doc, recv: app.recv, settle, go: app.go, resumes };
 }
 
-/** A usage limit `engine` hit: the pause that offers the other engines (engine-switch.mjs usageLimitSwitches). */
 const limitOf = (engine) => ({ reason: 'usage_limit', detail: "You've hit your usage limit · try again at 3:47 PM", limitEngine: engine });
 
-/** A paused run on `engine`, open on its run page. */
 async function pausedRun(ctx, { engine = 'codex', done = {}, ...hello } = {}) {
   const { doc, recv, settle, go } = ctx;
   go('running');
@@ -139,7 +129,7 @@ test('a 409 engine-refused shows the reason and New pipeline\'s consent; ticking
   await ctx.settle();
   page.querySelector('.resume-on-other').click();
   await ctx.settle();
-  ctx.doc.getElementById('confirm-ok').click();          // "Resume on OpenAI Codex?"
+  ctx.doc.getElementById('confirm-ok').click();
   await ctx.settle(8);
   const m = modal(ctx.doc);
   assert.equal(m.open, true, 'the refusal is shown');
@@ -182,7 +172,7 @@ test('a team-cap question on the way keeps the engine on the re-send', async () 
   await ctx.settle();
   page.querySelector('.resume-on-other').click();
   await ctx.settle();
-  ctx.doc.getElementById('confirm-ok').click();          // "Resume on Claude Code?"
+  ctx.doc.getElementById('confirm-ok').click();
   await ctx.settle(8);
   assert.equal(modal(ctx.doc).title, 'Continue past the team cap?');
   ctx.doc.getElementById('confirm-ok').click();
@@ -215,12 +205,9 @@ test('run page row: other pauses, and a limit that was not the engine\'s, offer 
     const ctx = await boot();
     const page = await pausedRun(ctx, { done });
     assert.equal(page.querySelector('.rd-ov-switch'), null, JSON.stringify(done));
-    // Any usage limit (a provider's included) offers another model; other pauses do not.
     assert.equal(!!page.querySelector('.rd-ov-model'), done.reason === 'usage_limit', JSON.stringify(done));
   }
 });
-
-// ── History detail ───────────────────────────────────────────────────────────
 
 const histFetch = (runEngine, { limitEngine = runEngine, pauseReason = 'usage_limit', extra = {}, runEngines = null } = {}) => (url) => {
   if (url.endsWith('/api/history')) {
@@ -264,7 +251,7 @@ test('History detail: a refused switch offers the consent and re-sends with it',
   await ctx.settle();
   ctx.doc.querySelector('.hd-resume-menu .resume-on-other').click();
   await ctx.settle();
-  ctx.doc.getElementById('confirm-ok').click();          // "Resume on OpenAI Codex?"
+  ctx.doc.getElementById('confirm-ok').click();
   await ctx.settle(8);
   assert.equal(modal(ctx.doc).checkbox, true);
   ctx.doc.getElementById('confirm-checkbox').checked = true;
@@ -274,8 +261,6 @@ test('History detail: a refused switch offers the consent and re-sends with it',
   assert.deepEqual([ctx.resumes[1].engine, ctx.resumes[1].allowUnguardedEngine], ['codex', true]);
 });
 
-// The bar carries no "Resume on <engine>" buttons of its own: the Resume split's menu holds them, and its caret
-// (Advanced and up) shows at every mode while a usage limit the engine hit offers one.
 test('History detail at simple level: a usage limit the engine hit shows the Resume caret, whose menu resumes on the other engine', async () => {
   const ctx = await boot({ level: 'simple', fetchHandler: histFetch('codex') });
   ctx.go(`history/${KEY}/fcec04e8`);
@@ -330,8 +315,6 @@ test('run page: a paused Codex run lists every other engine; the third clone res
   assert.equal(ctx.resumes.length, 1);
   assert.equal(ctx.resumes[0].engine, 'cursor');
 });
-
-// ── Readiness (GET /api/engines): the banner and the bar offer only ready engines; the menus list them all ──
 
 const enginesAnswer = (ready) => ({ engines: ['claude', 'codex', 'cursor'].map((name) => ({ name, label: name, ready: ready.includes(name), reason: ready.includes(name) ? null : 'not signed in' })) });
 const countingEngines = (ready, inner = null) => {

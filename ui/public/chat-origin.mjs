@@ -1,8 +1,3 @@
-// ui/public/chat-origin.mjs — the mark an Ask chat wears when a chat integration opened it (a Discord, Slack, Telegram
-// or Teams conversation; /api/ask/threads rows carry `origin: { plugin, channelId, platform, label }`, null for an app
-// chat). Brand marks are Simple Icons paths (CC0 1.0: simpleicons.org; Slack and Microsoft Teams from simple-icons
-// 10.x, before their removal), filled with currentColor so they follow the theme; any other platform gets a plug.
-// The markup is built from this module's own literals, never from data.
 import { h, svg } from './dom.mjs';
 import { icon } from './icons.mjs';
 
@@ -17,7 +12,6 @@ const NAMES = Object.freeze({ discord: 'Discord', slack: 'Slack', telegram: 'Tel
 
 const has = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 
-/** "From Discord": the known platform's name, else the plugin's channel name, else the plugin. */
 export function originLabel(origin) {
   if (!origin || typeof origin !== 'object') return '';
   const name = has(NAMES, origin.platform) ? NAMES[origin.platform]
@@ -25,13 +19,10 @@ export function originLabel(origin) {
   return `From ${name}`;
 }
 
-/** A known chat platform's display name ("Microsoft Teams"), or null. */
 export function platformName(platform) {
   return has(NAMES, platform) ? NAMES[platform] : null;
 }
 
-/** The small logo before a chat title: span.chat-origin (role img, label and tooltip "From Discord"), or null for an
- *  app chat. data-platform is the known platform or "other". */
 export function originMark(doc, origin, size = 13) {
   if (!origin || typeof origin !== 'object') return null;
   const known = has(ORIGIN_MARKS, origin.platform);
@@ -48,9 +39,6 @@ export function originMark(doc, origin, size = 13) {
   return span;
 }
 
-/** The mark before a chat's title in the Chat lists: its chat integration's (originMark), else a chat with a design's
- *  (span.chat-origin[data-platform="design"], "Design chat": docs/design.md, "In the chat"), else null. `t` is a thread
- *  row ({ origin, designId }). */
 export function chatMark(doc, t, size = 13) {
   const origin = originMark(doc, t && t.origin, size);
   if (origin || !t || typeof t.designId !== 'string' || !t.designId) return origin;

@@ -1,10 +1,3 @@
-// test/compat-dedicated-access.test.mjs
-// A dedicated deployment behind Cloudflare Access (worca-01 style, docs/deploy-railway.md) keeps
-// working exactly as before the hosted-platform changes (W1–W7, B1–B4): it sets only the
-// variables below, and none of the platform's opt-ins (WORCA_IDENTITY_ISSUER, WORCA_HEARTBEAT_*,
-// WORCA_AWAY_PER_PERSON) switch on by themselves. Resuming the runs a restart's drain paused is a
-// default (runs redesign Known bug 11) that a dedicated deployment also gets; WORCA_AUTO_RESUME=0
-// turns it off. Any other change that alters this deployment's behaviour must fail here.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -18,8 +11,6 @@ import { readRemoteAccessConfig, checkRemoteAccessConfig } from '../src/core/rem
 useTempHome(after);
 
 const PUBLIC = 'worca-01.example.com';
-// The dedicated deployment's remote-access variables: a suffix entry is allowed there (W2 applies
-// only with an issuer).
 const DEDICATED_ENV = {
   WORCA_MOCK: '1',
   WORCA_ALLOWED_HOSTS: `${PUBLIC},.internal.example.com`,
@@ -90,14 +81,14 @@ test('suffix entries in WORCA_ALLOWED_HOSTS keep working', async () => {
 });
 
 test('a WebSocket opened with a short-lived Access token is NOT closed at its expiry (W7 is issuer-only)', async () => {
-  const exp = Date.now() / 1000 + 0.2;   // a token's time may carry a fraction
+  const exp = Date.now() / 1000 + 0.2;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { host: PUBLIC, origin: `https://${PUBLIC}`, ...withToken({ exp }) } });
   await new Promise((resolve, reject) => { ws.on('open', resolve); ws.on('error', reject); });
   let closed = null; let answered = false;
   ws.on('close', (c) => { closed = c; });
   ws.on('pong', () => { answered = true; });
-  await sleep(Math.max(0, exp * 1000 - Date.now()) + 50);   // real time has to pass the expiry: nothing marks it
-  ws.ping();   // a close sent at the expiry would arrive before the answer to this
+  await sleep(Math.max(0, exp * 1000 - Date.now()) + 50);
+  ws.ping();
   await waitFor(() => answered || closed !== null);
   assert.equal(closed, null, 'still open after the token expired');
   ws.close();

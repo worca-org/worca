@@ -1,8 +1,3 @@
-// test/settings-upstream.test.mjs
-// `upstream` on a global catalog entry and the `providers` settings key
-// (model-bridge-design.md §6): every §6.1 rejection, the minimal stored shape,
-// PATCH semantics, the lenient reader, provider defaults/masking/patching, the
-// Copilot sign-in, and the plugin-manifest / team-policy mirrors.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, rm, mkdir, writeFile } from 'node:fs/promises';
@@ -76,14 +71,12 @@ test('catalog: add/update/read an upstream entry; env routing keys are rejected 
     assert.deepEqual(raw.models[0], { id: 'copilot-gpt-5', label: 'GPT-5 (Copilot)', efforts: ['medium', 'high'], cost: { free: true }, upstream: { provider: 'copilot', api: 'openai-chat', model: 'gpt-5' } });
     await assert.rejects(addGlobalModel({ id: 'x', upstream: { provider: 'openai', api: 'openai-chat', model: 'm' }, env: { ANTHROPIC_BASE_URL: 'https://y' } }), /ANTHROPIC_BASE_URL.*cannot be set on a model with an upstream/);
     await assert.rejects(updateGlobalModel('copilot-gpt-5', { env: { ANTHROPIC_AUTH_TOKEN: 'k' } }), /cannot be set on a model with an upstream/);
-    // Other env keys still merge; upstream replaced wholesale; null clears it.
     const upd = await updateGlobalModel('copilot-gpt-5', { env: { CLAUDE_CODE_KNOB: '1' }, upstream: { provider: 'copilot', api: 'anthropic', model: 'claude-sonnet-4.5', capabilities: { vision: true } } });
     assert.deepEqual(upd.env, { CLAUDE_CODE_KNOB: '1' });
     assert.deepEqual(upd.upstream, { provider: 'copilot', api: 'anthropic', model: 'claude-sonnet-4.5', capabilities: { vision: true } });
     const cleared = await updateGlobalModel('copilot-gpt-5', { upstream: null });
     assert.equal(cleared.upstream, undefined);
     assert.equal((await readRaw()).models[0].upstream, undefined);
-    // An unknown-field update keeps the block.
     await updateGlobalModel('copilot-gpt-5', { upstream: { provider: 'openai', api: 'openai-chat', model: 'q' } });
     assert.equal((await updateGlobalModel('copilot-gpt-5', { label: 'renamed' })).upstream.model, 'q');
   });
@@ -153,18 +146,14 @@ test('Copilot: signed in = ready; an old acknowledgement in settings.json loads 
     const prevBroker = process.env.WORCA_BROKER_URL; delete process.env.WORCA_BROKER_URL;
     const warns = []; const orig = console.warn; console.warn = (...a) => warns.push(a.join(' '));
     try {
-      // Not signed in: the only Copilot readiness reason left.
       assert.deepEqual(providerReadiness({ provider: 'copilot' }).reason, 'not_signed_in');
-      // Signed in, never acknowledged anything: ready.
       await updateProvider('copilot', { githubToken: 'gho_abc' });
       assert.deepEqual(providerReadiness({ provider: 'copilot' }), { ok: true });
       assert.equal('acknowledgedTerms' in (await readRaw()).providers.copilot, false);
-      // A settings.json written by an older Worca still loads: the stale keys are ignored, never warned about.
       await mkdir(dirname(settingsFile()), { recursive: true });
       await writeFile(settingsFile(), JSON.stringify({ providers: { copilot: { githubToken: 'gho_old', acknowledgedTerms: '2026-01-01T00:00:00.000Z', termsVersion: 1 } } }));
       assert.deepEqual(providerConfig('copilot'), { maxConcurrent: 4, accountType: 'individual', githubToken: 'gho_old' });
       assert.deepEqual(providerReadiness({ provider: 'copilot' }), { ok: true });
-      // A later provider write keeps the file's other keys as they were (no migration, no rewrite of the old ones).
       await updateProvider('copilot', { maxConcurrent: 2 });
       assert.equal((await readRaw()).providers.copilot.termsVersion, 1);
       assert.deepEqual(warns.filter((w) => /acknowledgedTerms|termsVersion/.test(w)), []);
@@ -196,9 +185,9 @@ test('ghe-com needs a host; a host needs ghe-com; switching to another type drop
     await assert.rejects(updateProvider('copilot', { accountType: 'business', enterpriseHost: 'acme.ghe.com' }), /enterpriseHost applies only to accountType ghe-com/);
     await updateProvider('copilot', { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' });
     await assert.rejects(updateProvider('copilot', { enterpriseHost: null }), /accountType ghe-com needs enterpriseHost/);
-    await updateProvider('copilot', { maxConcurrent: 2 });                              // an unrelated patch keeps the pair
+    await updateProvider('copilot', { maxConcurrent: 2 });
     assert.equal(providerConfig('copilot').enterpriseHost, 'acme.ghe.com');
-    await updateProvider('copilot', { accountType: 'enterprise' });                    // the type alone drops the host
+    await updateProvider('copilot', { accountType: 'enterprise' });
     assert.deepEqual((await readRaw()).providers.copilot, { accountType: 'enterprise', maxConcurrent: 2 });
   });
 });
@@ -206,22 +195,17 @@ test('ghe-com needs a host; a host needs ghe-com; switching to another type drop
 test('changing the GitHub host signs out in the same write; individual↔business↔enterprise keeps the sign-in', async () => {
   await withSandbox(async () => {
     const signed = (extra = {}) => updateProvider('copilot', { githubToken: 'gho_a', login: 'octo', ...extra });
-    // individual → ghe-com
     await signed();
     let c = await updateProvider('copilot', { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' });
     assert.equal(c.githubToken, undefined); assert.equal(c.login, undefined);
-    // tenant A → B
     await signed();
     c = await updateProvider('copilot', { enterpriseHost: 'other.ghe.com' });
     assert.equal(c.githubToken, undefined); assert.equal(c.enterpriseHost, 'other.ghe.com');
-    // same host again keeps the sign-in
     await signed();
     c = await updateProvider('copilot', { enterpriseHost: 'https://other.ghe.com' });
     assert.equal(c.githubToken, 'gho_a');
-    // ghe-com → enterprise
     c = await updateProvider('copilot', { accountType: 'enterprise' });
     assert.equal(c.githubToken, undefined); assert.equal(c.login, undefined); assert.equal(c.enterpriseHost, undefined);
-    // individual ↔ business ↔ enterprise keep it
     await signed();
     for (const t of ['business', 'individual', 'enterprise']) {
       c = await updateProvider('copilot', { accountType: t });
@@ -237,7 +221,7 @@ test('a patch that sets githubToken and enterpriseHost together keeps the new to
     const c = await updateProvider('copilot', { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubToken: 'gho_new', login: 'new' });
     assert.equal(c.githubToken, 'gho_new'); assert.equal(c.login, 'new');
     const d = await updateProvider('copilot', { enterpriseHost: 'b.ghe.com', githubToken: 'gho_b' });
-    assert.equal(d.githubToken, 'gho_b'); assert.equal(d.login, 'new');   // login not in the patch: only the token was replaced
+    assert.equal(d.githubToken, 'gho_b'); assert.equal(d.login, 'new');
   });
 });
 
@@ -257,7 +241,7 @@ test('dryRun applies the same rules and persists nothing', async () => {
     await updateProvider('copilot', { githubToken: 'gho_a', login: 'octo' });
     const before = await readFile(settingsFile(), 'utf8');
     const c = await updateProvider('copilot', { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' }, { dryRun: true });
-    assert.deepEqual(c, { maxConcurrent: 4, accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' });   // signed out in the preview too
+    assert.deepEqual(c, { maxConcurrent: 4, accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' });
     await assert.rejects(updateProvider('copilot', { accountType: 'ghe-com' }, { dryRun: true }), /needs enterpriseHost/);
     assert.equal(await readFile(settingsFile(), 'utf8'), before);
   });
@@ -287,7 +271,7 @@ test('sanitize: hand-edited ghe-com without a valid host stays ghe-com with no h
       await writeFile(settingsFile(), JSON.stringify({ providers: { copilot: { accountType: 'ghe-com', enterpriseHost: 'https://github.com', githubToken: 'gho_t' } } }));
       assert.deepEqual(providerConfig('copilot'), { maxConcurrent: 4, accountType: 'ghe-com', githubToken: 'gho_t' });
       assert.ok(warns.some((w) => /enterpriseHost.*must be a GHE\.com host like acme\.ghe\.com/.test(w)));
-      await clearCopilotSignIn();                                                         // logout is not blocked by the bad host
+      await clearCopilotSignIn();
       assert.equal(providerConfig('copilot').githubToken, undefined);
       await writeFile(settingsFile(), JSON.stringify({ providers: { copilot: { accountType: 'business', enterpriseHost: 'acme.ghe.com' } } }));
       warns.length = 0;

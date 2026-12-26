@@ -17,7 +17,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     else if (f.t === 'data') res.write(Buffer.from(String(f.b64 || ''), 'base64'));
     else if (f.t === 'end') { pending.delete(f.id); if (f.error) res.destroy(); else res.end(); }
   } catch { pending.delete(f.id); res.destroy(); }
-}).on('close', () => process.exit(0));   // worca's channel is gone: nothing can answer any more
+}).on('close', () => process.exit(0));
 
 const server = http.createServer((req, res) => {
   const id = next++;
@@ -25,12 +25,10 @@ const server = http.createServer((req, res) => {
   req.on('data', (c) => { n += c.length; if (n > MAX_BODY) { over = true; chunks.length = 0; } else chunks.push(c); });
   req.on('end', () => {
     pending.set(id, res);
-    // The client hung up before worca finished: tell worca, so it stops forwarding (it reads the upstream on, to book it).
     res.on('close', () => { if (pending.delete(id)) out({ t: 'close', id }); });
     out({ t: 'req', id, method: req.method, path: req.url, headers: req.headers,
       b64: over ? '' : Buffer.concat(chunks).toString('base64'), ...(over ? { over: true } : {}) });
   });
 });
-// A port that cannot be bound ends the relay before `ready`: worca fails the start, never picks another port.
 server.on('error', (err) => { process.stderr.write(`cannot listen on 127.0.0.1:${PORT}: ${err.code || err.message}\n`); process.exit(1); });
 server.listen(PORT, '127.0.0.1', () => out({ t: 'ready', port: server.address().port }));

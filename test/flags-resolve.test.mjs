@@ -1,5 +1,3 @@
-// test/flags-resolve.test.mjs — resolution (D3): env > settings > default, `-key` forces off, an env
-// value locks, retiring is forced, unknown keys are ignored with ONE warning each, requires gates.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';

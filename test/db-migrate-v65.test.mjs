@@ -1,4 +1,3 @@
-// test/db-migrate-v65.test.mjs — v65: run groups (the one new named state, runs redesign §3.3) and pipelines.deleted_at
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

@@ -1,4 +1,3 @@
-// test/parity-timing.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { median, withinBudget, NOISE_FLOOR_MS } from '../tools/parity/timing.mjs';
@@ -11,6 +10,6 @@ test('withinBudget: up to 10% above passes, above 10% and above the floor fails,
   assert.equal(withinBudget(1000, 500, { floorMs: 100 }).pass, true);
 });
 test('a delta under the noise floor passes even above 10%', () => {
-  assert.equal(withinBudget(200, 240, { floorMs: NOISE_FLOOR_MS.page }).pass, true);   // +20%, +40 ms
-  assert.equal(withinBudget(200, 260, { floorMs: NOISE_FLOOR_MS.page }).pass, false);  // +30%, +60 ms
+  assert.equal(withinBudget(200, 240, { floorMs: NOISE_FLOOR_MS.page }).pass, true);
+  assert.equal(withinBudget(200, 260, { floorMs: NOISE_FLOOR_MS.page }).pass, false);
 });

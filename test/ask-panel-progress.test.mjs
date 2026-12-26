@@ -1,7 +1,3 @@
-// test/ask-panel-progress.test.mjs — a run's line inside the panel (chat flow plan C18): the panel's own drawer of a
-// progress block (no builder registered) paints a started proposal or a tracked run from the run store or the server,
-// keeps its element across a rebuild, follows the chat's run links (a resume moves the live id), reads once per chat
-// load, keeps its last words (D24), routes View run, and takes the panel's one-second tick only while shown.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -57,7 +53,6 @@ async function openWith(blocks, { store = null, runLinks = [], fetchHandler = nu
 const STARTED = { kind: 'card', id: CARD_ID, state: 'started', runId: 'run-uuid-1', card: PROJECT_CARD };
 const TRACKED = { kind: 'card', id: 'card_00000002', state: 'tracked', card: { type: 'progress', pipelineId: 'abcd1234', runId: null, projectKey: 'proj-00000001', workspaceId: null, title: 'Fix login', label: 'proj', status: 'done' } };
 
-/** A run this tab has live, as the Chat page's run store holds it: the snapshot over the run's own model. */
 const liveRun = (status = 'running', over = {}) => {
   const ended = ['done', 'stopped', 'error'].includes(status);
   const state = { ...REST_STATE, status, endReached: status === 'done', active: ended ? [] : [{ nodeId: 'n_plan', executionId: 'x:n_plan:1' }],
@@ -91,7 +86,7 @@ test('the panel draws a progress block as the run\'s line: a started card with n
       assert.equal(reads(ctx, '/api/ask/runs/abcd1234'), 1, 'one read on build (the loadThread hook finds it already in flight)');
       assert.equal(lineOf(ctx).dataset.state, 'ready');
       junk = true;
-      ctx.panel.onHello([]);                      // reconnect → resync → loadThread → read again
+      ctx.panel.onHello([]);
       for (let i = 0; i < 6; i++) await ctx.tick();
       ctx.flush();
       assert.equal(reads(ctx, '/api/ask/runs/abcd1234'), 2, 'the reconnect reads the run again');
@@ -151,7 +146,6 @@ test('the started line learns its pipeline id from the thread\'s run links and, 
     fetchHandler: (url) => (url === '/api/ask/runs/abcd1234' ? { ok: true, status: 200, json: async () => ({ state: { ...REST_STATE, status: 'paused' }, live: null }) } : null) });
   assert.equal(reads(ctx, '/api/ask/runs/abcd1234'), 1, 'read by the link\'s pipeline id');
   assert.equal(lineOf(ctx).dataset.state, 'paused');
-  // the run resumes elsewhere: a new runId lands in the live map and on the link
   store.byRun.set('run-uuid-2', liveRun('running', { runId: 'run-uuid-2' }));
   ctx.panel.pushServerFrame({ type: 'ask-run-status', threadId: TID, runId: 'run-uuid-2', pipelineId: 'abcd1234', cardId: CARD_ID, status: 'running', phase: 'plan' });
   ctx.flush();
@@ -185,10 +179,9 @@ test('a read that resolves nothing after the live entry vanished keeps the last 
   const ctx = await openWith([STARTED], { store, fetchHandler: (url) => (url === '/api/ask/runs/abcd1234' ? { ok: true, status: 200, json: async () => ({ config: {} }) } : null) });
   const word = lineOf(ctx).querySelector('.rpc-line-word').textContent;
   assert.equal(lineOf(ctx).dataset.state, 'working');
-  // the acting tab's resume evicts the superseded lineage: nothing live any more, and the server answers junk
   store.byRun.delete('run-uuid-1');
   ctx.panel.close();
-  ctx.panel.open();                                   // openSheet → repaintProgressCards({hydrate:true}) → the read
+  ctx.panel.open();
   for (let i = 0; i < 6; i++) await ctx.tick();
   ctx.flush();
   assert.equal(reads(ctx, '/api/ask/runs/abcd1234'), 1, 'the line did read');
@@ -242,7 +235,7 @@ test('a line drawn by the registered builder takes the panel\'s one-second tick 
   globalThis.setInterval = (fn, ms) => { if (ms === 1000) ticks.push(fn); return own(() => {}, 1 << 30); };
   let t = 1_000_000;
   const ownNow = Date.now;
-  Date.now = () => t;                          // the registered builder reads the real clock, as in the app
+  Date.now = () => t;
   let ctx;
   try {
     ctx = await openWith([TRACKED], { now: () => t, fetchHandler: (url) => (url === '/api/ask/runs/abcd1234'

@@ -1,26 +1,10 @@
-// tools/kit/inspect.mjs — the jig's inspector. While Shift is held and the pointer moves, it outlines the library
-// component under the pointer (the element itself or its nearest ancestor that is one, so a button's label names the
-// button) and says what the library knows about it (component, variant, size, shape, tone, owner file, from
-// describe()), what it measures (text size, weight, family; box height, corner), and which feature rules set a look on
-// it or on the element the pointer is on (from /kit/outside-look.json). It says "set by", never "wins":
-// the list is every outside rule whose selector matches, not the cascade's answer.
-//
-// While armed, window-capture listeners swallow the page's pointer, mouse, click, dblclick, auxclick and contextmenu events,
-// and prevent the default of mousedown, click, dblclick, auxclick and contextmenu: stopping alone would still follow a link, toggle a
-// checkbox or move the focus. Everything that arms also disarms: Shift up, any other key, blur, visibilitychange, a
-// pointer event without Shift, or the pointer over the text field that has the focus. Nothing here can stick.
-// The module has no imports: jig.mjs hands it describe(), the component list and the rule loader.
-
-/** Events swallowed while armed. */
 export const STOPPED = Object.freeze(['pointerdown', 'pointerup', 'pointermove', 'pointerover', 'pointerout', 'pointerenter',
   'pointerleave', 'pointercancel', 'mousedown', 'mouseup', 'mousemove', 'mouseover', 'mouseout', 'mouseenter', 'mouseleave',
   'click', 'dblclick', 'auxclick', 'contextmenu']);
-/** The subset whose default action is also cancelled while armed. */
 export const PREVENTED = Object.freeze(['mousedown', 'click', 'dblclick', 'auxclick', 'contextmenu']);
 const MOVES = new Set(['pointermove', 'mousemove']);
 const TEXT_TYPES = new Set(['', 'text', 'search', 'url', 'tel', 'email', 'password', 'number', 'date', 'datetime-local', 'month', 'week', 'time']);
 
-/** True for an element the user types into: a textarea, a text-like input, or a contenteditable. */
 export function isTextField(el) {
   if (!el || el.nodeType !== 1) return false;
   const tag = el.localName;
@@ -30,22 +14,16 @@ export function isTextField(el) {
   return !!ce && ce.getAttribute('contenteditable') !== 'false';
 }
 
-/** True when `target` is, or is inside, the text field that has the focus. A plain "a field has the focus" test would switch the jig off on Chat. */
 export function overFocusedField(target, doc) {
   const active = doc.activeElement;
   if (!active || active === doc.body || !isTextField(active)) return false;
   return active === target || active.contains(target);
 }
 
-/** The owner file of a registry component, as the checks name it: the library file when it has one. */
 export function ownerFile(component) {
   return `ui/public/${component.css.find((f) => f.startsWith('design-system/')) ?? component.css[0]}`;
 }
 
-/**
- * What the library says about an element: `{ component, variant, size, shape, tone, owner }` (names, `owner` a file
- * path) or null when no registry component's base class is on it.
- */
 export function lookup(el, describe, components) {
   const found = describe([...el.classList], components);
   if (!found) return null;
@@ -53,10 +31,6 @@ export function lookup(el, describe, components) {
   return { ...found, owner: c ? ownerFile(c) : null };
 }
 
-/**
- * The library component the pointer is on: `{ el, info }` for `el` itself or its nearest ancestor that is a registry
- * component (the pointer mostly lands on a button's label or icon, not the button), or null when none is. Stops at <body>.
- */
 export function componentHost(el, describe, components) {
   for (let n = el; n && n.nodeType === 1 && n.localName !== 'body' && n.localName !== 'html'; n = n.parentElement) {
     const info = lookup(n, describe, components);
@@ -65,7 +39,6 @@ export function componentHost(el, describe, components) {
   return null;
 }
 
-/** One quiet line of what the element measures: text size, weight and family; box height and corner. */
 export function measures(el, win) {
   const cs = win.getComputedStyle ? win.getComputedStyle(el) : null;
   if (!cs) return '';
@@ -75,11 +48,6 @@ export function measures(el, win) {
   return `text ${cs.fontSize} · ${cs.fontWeight}${family ? ` · ${family}` : ''}   box ${Math.round(r.height)}px${radius}`;
 }
 
-/**
- * The outside rules that set a look on `el`: `[{ rule, conditions }]`. A rule counts when its selector matches the element
- * (a selector the browser cannot parse, or a pseudo-element, never matches) and every `@media` head of its wrapper is true
- * in `win`; `@container` and `@supports` heads cannot be evaluated here, so they come back as text in `conditions`.
- */
 export function matchingRules(el, rules, win) {
   const out = [];
   for (const rule of rules) {
@@ -113,11 +81,6 @@ const STYLE = `
 
 const LABELS = [['variant', 'variant'], ['size', 'size'], ['shape', 'shape'], ['tone', 'tone']];
 
-/**
- * Installs the inspector on a window and returns `{ host, isArmed, arm, disarm, destroy }`. Listeners are registered
- * before this returns, so they run ahead of the app's. `describe`/`components` are the registry's (tools/kit/describe.mjs,
- * registry.mjs); `loadRules()` resolves the `rules` array of /kit/outside-look.json (called on first arming; a failed call is retried on the next).
- */
 export function createInspector({ win = window, describe, components, loadRules }) {
   const doc = win.document;
   const host = doc.createElement('div');
@@ -133,8 +96,8 @@ export function createInspector({ win = window, describe, components, loadRules 
   let armed = false;
   let target = null;
   let at = { x: 0, y: 0 };
-  let rules = null;          // the loaded rules, or null
-  let rulesError = null;     // why the last load failed; the next arming retries
+  let rules = null;
+  let rulesError = null;
   let loading = null;
 
   const text = (parent, str, tag = 'div', cls = '') => {

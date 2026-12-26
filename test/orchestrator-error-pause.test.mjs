@@ -1,6 +1,3 @@
-// test/orchestrator-error-pause.test.mjs — POLICY: no error ends a run that has a row.
-// Setup-phase, harness-level and post-engine failures pause with a correct resume
-// point, and resume() replays whatever setup the paused run never finished.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
@@ -27,8 +24,6 @@ const runners = () => ({ producer: okProducer, verifier: okVerifier });
 test('setup throw AFTER the worktree exists (graph build) -> paused, pre-engine point, worktree kept; resume completes', async () => {
   const dir = gitDir();
   const orch1 = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true }, runners: runners() });
-  // The mock guard lives INSIDE _buildWorktreeGraph (run-harness.mjs); an instance
-  // override replaces it, so this throw IS reached under claude.mock.
   orch1._buildWorktreeGraph = async () => { throw new Error('graphify exploded'); };
   const r1 = await orch1.run();
   assert.equal(r1.status, 'paused', JSON.stringify(r1));
@@ -78,19 +73,16 @@ test('setup throw BEFORE the worktree exists (run root) -> paused with no checko
 
 test('a run paused before its set-up resumes with what it was told at its start: the source, the branch, the round, each project of a workspace', async () => {
   const git = (dir, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
-  /** A project with a branch dev2 that is one commit ahead. */
   const repo = () => {
     const dir = gitDir();
     git(dir, 'switch', '-q', '-c', 'dev2'); git(dir, 'commit', '-q', '--allow-empty', '-m', 'on dev2'); git(dir, 'switch', '-q', '-');
     return { dir, dev2: git(dir, 'rev-parse', 'dev2') };
   };
-  /** Pause the run in the queue, let the set-up of `failed` resumes fail (`tried`: once the branch it tries is on record), and
-   *  return the branch records of the one that worked. */
   const resumed = async (opts, { failed = 0, at = '_tryGitEnv', tried = false } = {}) => {
     const first = createOrchestrator({ prompt: 'write the docs', auto: true, claude: { mock: true }, runners: runners(), ...opts });
     first._takeRunSlot = async () => { first.pause(); first._checkPause(); };
     assert.equal((await first.run()).status, 'paused');
-    const { branch: told, workspace, ...rest } = opts;   // a resume names neither the branch nor a member's own pair
+    const { branch: told, workspace, ...rest } = opts;
     for (let left = failed; ; left -= 1) {
       const saved = readPipelineForResume(first.state.id);
       const orch = createOrchestrator({ ...rest, ...(workspace ? { workspace: { ...workspace, projects: workspace.projects.map(({ branch, ...p }) => p) } } : {}),
@@ -222,9 +214,6 @@ test('a failure BEFORE createPipeline is still a launch error (nothing to resume
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM pipelines').get().n, rowsBefore, 'no row was created');
 });
 
-// ── the RESUME site: a paused run that cannot be rehydrated ENDS ──────────────
-// Re-parking it would re-persist the same dead point and re-notify the task source
-// on every attempt, forever (failure-policy.mjs: resume/* -> error).
 test('resume: a paused run whose checkout was deleted ENDS as an error — it is never re-parked', async () => {
   const dir = gitDir();
   const orch1 = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true }, runners: runners() });
@@ -233,7 +222,7 @@ test('resume: a paused run whose checkout was deleted ENDS as an error — it is
   assert.equal(r1.status, 'paused', JSON.stringify(r1));
   const wt = orch1.getState().branch.worktreeDir;
   assert.ok(wt && existsSync(wt));
-  rmSync(wt, { recursive: true, force: true });            // the checkout is gone
+  rmSync(wt, { recursive: true, force: true });
   const saved = readPipelineForResume(orch1.state.id);
   assert.equal(saved.row.status, 'paused');
 
@@ -248,9 +237,6 @@ test('resume: a paused run whose checkout was deleted ENDS as an error — it is
 test('setup replay closes the preflight bookend and kicks the title off — a finished run keeps no open preflight row', async () => {
   const dir = gitDir();
   const orch1 = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true }, runners: runners() });
-  // Throw INSIDE the checkpoint step — before run() closes the preflight bookend
-  // and before the title kickoff — so the paused run carries an open preflight
-  // row and its provisional title.
   orch1._ensureGitCheckpoint = async () => { throw new Error('git checkpoint failed: index.lock held'); };
   const r1 = await orch1.run();
   assert.equal(r1.status, 'paused', JSON.stringify(r1));
@@ -261,7 +247,6 @@ test('setup replay closes the preflight bookend and kicks the title off — a fi
   let kicked = 0;
   const realKick = orch2._kickoffTitleGeneration.bind(orch2);
   orch2._kickoffTitleGeneration = () => { kicked++; return realKick(); };
-  // The replayed setup is preflight too: its clock runs until the replay ends.
   let during = null;
   const realRoot = orch2._setupRunRoot.bind(orch2);
   orch2._setupRunRoot = async (...a) => {

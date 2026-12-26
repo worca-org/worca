@@ -1,9 +1,3 @@
-// src/core/ask/catalog.mjs
-// The static catalog the assistant sees (ask-worca-design.md §6.1, D9): projects,
-// workspaces and workflows with their ordered step groups. ONE builder feeds both
-// the system prompt (prompt.mjs renders a subset) and the list_projects /
-// list_workflows tools (tools.mjs returns the objects) — never two readers.
-// Readers are injected so unit tests run without a DB.
 import { listProjects as realListProjects } from '../projects.mjs';
 import { listWorkspaces as realListWorkspaces } from '../workspaces.mjs';
 import { listWorkflows as realListWorkflows, GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW } from '../workflows.mjs';
@@ -17,14 +11,10 @@ import { PLAN_INDEX_FILE } from '../plan-index.mjs';
 import { listModels as realListModels, modelCostConfig } from '../config.mjs';
 import { modelFacts } from '../model-tiers.mjs';
 
-/** A v2 graph -> the v1-shaped step groups the assistant already understands:
- *  one group per rank (loop wires excluded), agent nodes only. */
 function graphSteps(tpl, portsFn) {
   const ranks = rankNodes(tpl, classifyLoops(tpl, portsFn));
   const byRank = new Map();
   for (const node of tpl.nodes) {
-    // buildCatalog maps EVERY template, so one malformed node used to take down
-    // the whole Ask system prompt and list_workflows, not just its own row.
     if (!node || node.kind !== 'agent') continue;
     const r = ranks[node.id] ?? 0;
     if (!byRank.has(r)) byRank.set(r, []);
@@ -35,10 +25,6 @@ function graphSteps(tpl, portsFn) {
 import { loadAgentRegistry as realLoadAgentRegistry } from '../agent-registry.mjs';
 import { agentVocabulary } from '../auto/classify.mjs';
 
-/** The agents a hand-authored shape may place (spec §8.5): the classifier's vocabulary, one compact record each.
- *  selfLoop mirrors the assembler's BAD_SELF_LOOP rule EXACTLY (assembleShape in assemble.mjs): the agent's FIRST
- *  `when:'blocking'` output exists and one of its `loop` inputs accepts that type (equal, or the input is `any`).
- *  Read from the registry's port objects, not the card's summary strings. */
 export function shapeAgents(registry, { all = false } = {}) {
   const loops = (m) => {
     const outs = Array.isArray(m?.outputs) ? m.outputs : [];
@@ -47,7 +33,6 @@ export function shapeAgents(registry, { all = false } = {}) {
     const ins = Array.isArray(m?.inputs) ? m.inputs.filter((p) => p && p.loop) : [];
     return ins.some((i) => i.type === 'any' || i.type === blocking.type);
   };
-  // `all`: every placeable agent, any domain, no cap — the Workflows chat places what the Library offers.
   return agentVocabulary(registry, all ? { limit: Infinity } : { domain: 'coding' })
     .map((c) => ({
       key: c.key, displayName: c.displayName, purpose: c.purpose, inputs: c.inputs, outputs: c.outputs,
@@ -56,18 +41,12 @@ export function shapeAgents(registry, { all = false } = {}) {
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
-/** Chat flow C16: (template) → whether a node of it writes the plan index, read from the nodes' ports in `portsFn`. */
 function leavesPlansOf(portsFn) {
   const outputFilesOf = (node) => portsOf(portsFn, node).outputs
     .map((o) => (o && typeof o.filename === 'string' ? o.filename : '')).filter(Boolean);
   return (tpl) => workflowLeavesPlans(tpl, { outputFilesOf, fileName: PLAN_INDEX_FILE });
 }
 
-/**
- * Chat flow C16: the two workflows "plans first" needs, read from a catalog's marks: the first that writes plans and the
- * first that takes a plan. Null when either is missing. Never keyed on an id or a name.
- * @returns {{ planning: { id: string, name: string }, build: { id: string, name: string } } | null}
- */
 export function planningPair(catalog) {
   const list = catalog && Array.isArray(catalog.workflows) ? catalog.workflows : [];
   const pick = (mark) => list.find((w) => w && typeof w.id === 'string' && w[mark] === true) || null;
@@ -76,11 +55,6 @@ export function planningPair(catalog) {
   return planning && build ? { planning: { id: planning.id, name: planning.name }, build: { id: build.id, name: build.name } } : null;
 }
 
-/**
- * Chat flow C13 / C16: the validators' `planning` dep. `leaves(template)`: the workflow writes the plan index (the
- * agent registry's ports). `possible()`: the catalog holds a workflow that writes plans and one that takes a plan.
- * Neither throws; a registry or catalog that cannot be read answers false.
- */
 export function catalogPlanning({ loadAgentRegistry = realLoadAgentRegistry, buildCatalog: build = null } = {}) {
   return {
     leaves(template) {
@@ -94,12 +68,6 @@ export function catalogPlanning({ loadAgentRegistry = realLoadAgentRegistry, bui
   };
 }
 
-/**
- * Pure: a stored workflow template → the catalog shape. `tpl.steps` is already
- * Array<Array<{id,key}>> (outer = ordered step groups, inner = parallel nodes,
- * `rowToTpl` in workflows.mjs), so this is a straight map against the agent
- * registry for display names; unknown keys fall back to the key itself.
- */
 export function shapeWorkflow(tpl, registry = {}) {
   if (tpl && tpl.version === 2 && Array.isArray(tpl.nodes)) {
     const portsFn = registryPortsFn(registry);
@@ -121,10 +89,7 @@ export function shapeWorkflow(tpl, registry = {}) {
       })),
       feedbacks: (tpl.wires || []).filter((w) => w && loopWireIds.has(w.id))
         .map((w) => ({ id: w.id, from: w.from.node, to: w.to.node })),
-      // Plan 03 C8: the chat finds a workflow that takes a plan by this mark (its Task step seeds the plan store), never
-      // by its id or name. Absent, never false, so a catalog with no such workflow keeps its bytes.
       ...(workflowTakesPlan(tpl) ? { takesPlan: true } : {}),
-      // Chat flow C16: likewise a workflow that writes plans (a step whose port writes the plan index), never by its id.
       ...(leavesPlansOf(portsFn)(tpl) ? { leavesPlans: true } : {}),
     };
   }
@@ -148,9 +113,6 @@ export function shapeWorkflow(tpl, registry = {}) {
   };
 }
 
-/**
- * @param {{listProjects?:Function, listWorkspaces?:Function, listWorkflows?:Function, defaultWorkflow?:object, builtinWorkflows?:object[], loadAgentRegistry?:Function}} [deps]
- */
 export function createCatalog({
   listProjects = realListProjects,
   listWorkspaces = realListWorkspaces,
@@ -158,7 +120,6 @@ export function createCatalog({
   defaultWorkflow = GRAPH_DEFAULT_WORKFLOW,
   builtinWorkflows = [GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW],
   loadAgentRegistry = realLoadAgentRegistry,
-  // The model catalog (project-less, like list_models) and the entries' own cost: the Models section's facts.
   listModels = realListModels,
   costOf = modelCostConfig,
 } = {}) {
@@ -166,14 +127,9 @@ export function createCatalog({
     const [projects, workspaces, workflows] = await Promise.all([listProjects(), listWorkspaces(), listWorkflows()]);
     let registry = {};
     try { registry = loadAgentRegistry() || {}; } catch { registry = {}; }
-    // The model catalog with its picking facts (model-tiers.mjs) — what propose_run `nodes` picks from. A catalog
-    // that cannot be read leaves the Models section out, never the prompt.
     // Why: A model catalog that cannot be read must not take down the whole chat prompt.
     let models = [];
     try { models = modelFacts(await listModels(''), { costOf }); } catch { models = []; }
-    // Same order as GET /api/workflows: the graph default, the other built-ins (Memory
-    // defragment — spec §7.2 wants the assistant to see it), then saved rows. wf_auto
-    // stays out: it has no graph. shapeWorkflow already derives `steps` + `feedbacks`.
     const builtins = [defaultWorkflow, ...builtinWorkflows];
     const builtinIds = new Set(builtins.map((t) => t.id));
     const templates = [
@@ -185,7 +141,6 @@ export function createCatalog({
       workspaces: workspaces.map((w) => ({ id: w.id, name: w.name, projectKeys: [...(w.projectKeys || [])] })),
       workflows: templates.map((t) => shapeWorkflow(t, registry)),
       agents: shapeAgents(registry),
-      // The Workflows chat's placeable set (the Library's: every domain, no cap). Ask keeps `agents`, Auto's vocabulary.
       allAgents: shapeAgents(registry, { all: true }),
       models,
     };
@@ -193,5 +148,4 @@ export function createCatalog({
   return { buildCatalog };
 }
 
-/** Bound to the real readers — what the server and the MCP child use. */
 export const buildCatalog = createCatalog().buildCatalog;

@@ -1,6 +1,3 @@
-/* ===== Chat P2: Action cards ===== */
-/* Receipts (act, then undo), the stop warning and the pull-request offer (ui/public/chat/action-cards.mjs), on the Ask
-   card chrome. Emphasis is a background wash, never an edge line. Text colours keep 4.5:1 in both themes. */
 .ask-rcard .ask-mcard-title,.ask-prcard .ask-mcard-title,.ask-changescard .ask-mcard-title,.ask-awcard .ask-mcard-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
 .ask-rcard :is(.ask-mcard-before,.ask-mcard-target),.ask-awcard .ask-mcard-target{color:var(--ink-2);}
 .ask-rcard-change{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;font-family:var(--mono);font-size:12px;min-width:0;}
@@ -23,8 +20,6 @@
 .ask-prcard-link{color:var(--blue-ink-strong);font-weight:600;}
 .ask-prcard-link:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:var(--r-sm);}
 
-/* Ask for changes (ui/public/chat/ask-changes.mjs) and the Changes card (ui/public/chat/changes-card.mjs). Existing tokens,
-   tight radii, no pills. */
 .ask-changes{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:8px;min-width:0;}
 .ask-changes[hidden]{display:none;}
 .ask-changes-input{flex:1;min-width:0;padding:4px 8px;border:1px solid var(--line);border-radius:var(--r-ctrl);background:var(--field);color:var(--ink);font:inherit;font-size:12px;}
@@ -34,7 +29,7 @@
 blockquote.ask-changescard-quote{margin:0;padding:2px 0 2px 8px;border-left:2px solid var(--line);color:var(--ink);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;}
 .ask-changescard-where,.ask-changescard-first{font-size:12px;color:var(--ink-2);overflow-wrap:anywhere;}
 .ask-changescard-done{font-weight:600;color:var(--green-ink);}
-/* ===== Chat: files card (show_files, docs/show-files.md) ===== */
+
 .ask-filescard .ask-mcard-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ask-filescard-grid,.ask-filescard-list,.ask-filescard-skipped{margin-top:12px}
 .ask-filescard-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
@@ -49,10 +44,7 @@ blockquote.ask-changescard-quote{margin:0;padding:2px 0 2px 8px;border-left:2px 
 .ask-filescard-meta{flex:none;color:var(--ink-3);font-size:12px}
 .ask-filescard-tile{position:relative;display:flex;min-width:0}
 .ask-filescard-tile .ask-filescard-thumb{flex:1 1 auto;min-width:0}
-/* Icon buttons in the run artifacts browser's style (.afb-dl): Show in folder, Download. */
 .ask-filescard-acts{flex:none;margin-left:auto;display:flex;align-items:center;gap:2px}
-/* Icon buttons are .btn.btn-sm.btn-quiet.btn-icon; this hook carries layout only. [hidden] must stay: .btn sets
-   display:inline-flex, which beats the UA [hidden] rule (the reveal button starts hidden until revealInfo answers). */
 .ask-filescard-ib{flex:none}
 .ask-filescard-ib[hidden]{display:none}
 .ask-filescard-ib svg{width:16px;height:16px}

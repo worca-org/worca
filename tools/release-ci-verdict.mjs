@@ -14,11 +14,6 @@ const withoutVersion = (file, text) => {
   return JSON.stringify(doc);
 };
 
-/**
- * Whether the commit changes only the version. `changed` is the list of changed paths; `before` and
- * `after` map each changed file to its text at the parent and at the commit.
- * @returns {{ ok: boolean, reason: string }}
- */
 export function versionOnlyChange(changed, before, after) {
   if (!changed.length) return { ok: false, reason: 'the tagged commit changes nothing (expected a version bump)' };
   const other = changed.filter((f) => !VERSION_FILES.includes(f));
@@ -34,10 +29,6 @@ export function versionOnlyChange(changed, before, after) {
   return { ok: true, reason: 'the tagged commit changes only the version' };
 }
 
-/**
- * The verdict of ci.yml's newest push run on a commit, from GET /actions/runs?head_sha=…&event=push.
- * @returns {'success'|'failure'|'pending'|'missing'}
- */
 export function ciRunVerdict(runs) {
   const mine = (runs || []).filter((r) => r.path === CI_WORKFLOW && r.event === 'push');
   if (!mine.length) return 'missing';
@@ -46,10 +37,6 @@ export function ciRunVerdict(runs) {
   return newest.conclusion === 'success' ? 'success' : 'failure';
 }
 
-/**
- * Polls the parent's ci.yml push run until it settles. A run that has not appeared within
- * `missingMs` is "missing" (the parent never ran dev CI); a pending one is waited for up to `waitMs`.
- */
 export async function awaitCiVerdict({ listRuns, waitMs, missingMs = 3 * 60_000, everyMs = 30_000, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
   const start = now();
   for (;;) {

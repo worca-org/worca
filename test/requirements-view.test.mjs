@@ -1,4 +1,3 @@
-// test/requirements-view.test.mjs — the Requirements page module in jsdom with a fake API (design §6).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -20,7 +19,6 @@ after(() => window.close());
 const { age, createRequirementsView } = await import('../ui/public/requirements-view.mjs');
 
 const Q = [{ id: 'who', question: 'Who may cancel?', options: ['Customers', 'Support'], recommended: 'Customers', why: 'Decides the button' }];
-// The six readiness checks as featureView carries them (A2 D1): three pass, three do not.
 const CHECKS = [
   { key: 'goal', ok: false, label: 'Goal with a success measure', hint: 'add a success measure' },
   { key: 'criteria', ok: true, label: '1 acceptance criterion', hint: '' },
@@ -60,7 +58,6 @@ const make = (deps = {}) => {
   return { host, msgEl, view, routed, opened };
 };
 
-// One list row as GET /api/requirements carries it (A2 §4): the server's state, the Ready count, the latest run.
 const row = (over = {}) => ({ seq: 4, id: 'FEAT-4', scopeType: 'project', scopeKey: 'shop-1', title: 'Cancel order', status: 'your_turn',
   state: 'your_turn', ready: 2, rounds: 1, costUsd: 0.42, busy: false, latestRun: null, ...over });
 const LIST_BASE = { 'GET /api/projects': { projects: [{ key: 'shop-1', name: 'shop' }] }, 'GET /api/workspaces': { workspaces: [{ id: 'ws1', name: 'Storefront' }] } };
@@ -123,7 +120,6 @@ test('list: subtitle and New feature; the filter tabs with their counts; the fil
   tab(host, /^Started/).click(); await tick(); await tick();
   assert.deepEqual(seqs(host), ['4']);
   assert.ok(calls.every((c) => c.url !== '/api/requirements?archived=1'));
-  // leaving the list and coming back keeps the filter too
   await view.show('new');
   await view.show('');
   assert.equal(tab(host, /^Started/).getAttribute('aria-selected'), 'true');
@@ -329,7 +325,6 @@ const BASE = {
 };
 const critInput = (host) => host.querySelector('[aria-label="New acceptance criterion"]');
 const openCrit = async (host) => { host.querySelector('[aria-label="Add a criterion"]').click(); await tick(); await tick(); };
-// A7 D12: the feature page's Project context panel moved to the brief page as Your notes for Worca; ⋯ routes there.
 const openNotes = async (host) => { host.querySelector('[data-ui="menu-more"]').click(); host.querySelector('[data-ui="mi-notes"]').click(); await tick(); };
 const btn = (host, text) => [...host.querySelectorAll('button')].find((b) => b.textContent === text);
 
@@ -434,7 +429,6 @@ test('new feature: back link, heading, field blocks, the For select with its gro
   select.dispatchEvent(new window.Event('change'));
   assert.equal(fields[3].querySelector('.hint').textContent, "Worca does a code look of this workspace's projects once, read-only, to learn what already exists. Change that in Your notes for Worca.");
   assert.equal(fields[3].querySelector('.req-brief-line'), null, 'no brief, no green line');
-  // A6.1: From a ticket… is in the form but hidden until a connection can import (none here); it is the one button skipped
   const fromTicket = form.querySelector('[data-ui="import-open"]');
   assert.deepEqual([fromTicket && fromTicket.textContent, fromTicket && fromTicket.hidden], ['From a ticket…', true]);
   assert.deepEqual([...form.querySelectorAll('.btn, .btn-primary')].filter((b) => b.hidden), [fromTicket], 'the only hidden button is From a ticket…');
@@ -472,7 +466,7 @@ test('new feature: the cost hint shows only when lookCostUsd is a number (from t
   await view.show('new');
   assert.equal(host.querySelector('.req-new-cost'), null);
   assert.ok(host.querySelector('#req-new-title'), 'the form still renders');
-  fakeApi({ ...LIST_BASE });   // the list call fails: no hint, the form still renders
+  fakeApi({ ...LIST_BASE });
   await view.show('new');
   assert.equal(host.querySelector('.req-new-cost'), null);
   assert.ok(host.querySelector('#req-new-title'));
@@ -630,7 +624,6 @@ test('earlier rounds: one card, each answered question with its latest answer an
   for (const r of rounds) {
     assert.deepEqual([...r.querySelectorAll('button, input, textarea')].map((b) => b.textContent), ['Change'], 'read-only but for Change');
   }
-  // the question card comes first, the earlier rounds after it
   const left = [...host.querySelector('.req-left').children];
   assert.ok(left.indexOf(host.querySelector('.qpanel')) < left.indexOf(card));
 });
@@ -677,8 +670,7 @@ test('Change on an earlier round: the prefilled card, Cancel, Submit changes pos
   assert.deepEqual([...b1.querySelectorAll('.qopt')].map((o) => o.getAttribute('aria-pressed')), ['false', 'true'], 'prefilled: Support');
   assert.equal(b2.querySelector('.qfree').value, 'Only for refunds', 'prefilled: the free answer');
   assert.equal(b2.querySelector('.qopt[aria-pressed="true"]'), null);
-  b1.querySelector('.qopt').click();   // Customers
-  // a live update keeps the card and the changed pick
+  b1.querySelector('.qopt').click();
   await view.changed(4);
   assert.deepEqual([...card().querySelector('.qblock').querySelectorAll('.qopt')].map((o) => o.getAttribute('aria-pressed')), ['true', 'false']);
   btn(card(), 'Submit changes').click();
@@ -686,7 +678,6 @@ test('Change on an earlier round: the prefilled card, Cancel, Submit changes pos
   assert.deepEqual(calls.find((c) => c.method === 'POST').body,
     { roundTurnId: 3, answers: [{ id: 'who', option: 'Customers' }, { id: 'reason', text: 'Only for refunds' }] });
   assert.equal(card(), null, 'closed after the submit');
-  // Cancel closes it without a post
   btn(host, 'Change').click();
   await tick(); await tick();
   assert.ok(card());
@@ -695,7 +686,6 @@ test('Change on an earlier round: the prefilled card, Cancel, Submit changes pos
   await tick(); await tick();
   assert.equal(card(), null);
   assert.equal(calls.filter((c) => c.method === 'POST').length, n);
-  // locked: no Change
   fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: { ...done, busy: true, status: 'thinking', state: 'thinking' }, turns } });
   await view.changed(4);
   assert.equal(btn(host, 'Change'), undefined);
@@ -713,7 +703,7 @@ test('header: back link, FEAT code, title, state badge or run pill, chips', asyn
   back.click();
   assert.deepEqual(routed, ['']);
   const head = () => host.querySelector('.req-head');
-  const chips = () => [...head().querySelectorAll('.req-chips > *')].map((c) => c.textContent);   // the chips and the cost button, in row order
+  const chips = () => [...head().querySelectorAll('.req-chips > *')].map((c) => c.textContent);
   assert.equal(head().querySelector('code').textContent, 'FEAT-4');
   assert.equal(head().querySelector('h2').textContent, 'Cancel order');
   assert.equal(head().querySelector('.badge').textContent, 'Your turn');
@@ -822,7 +812,6 @@ test('Ready panel: the six checks, n of 6, Start disabled until Ready, start-any
   assert.equal(start().disabled, true);
   const calls2 = fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ status: 'done', state: 'ready', pending: null, readiness: ALL_OK() }), turns: [] } });
   await view.changed(4);
-  // Ready: the Ready to build card's Start is the one; the panel keeps its checks but no second button
   assert.equal(start(), null);
   assert.equal(host.querySelectorAll('[data-start]').length, 1);
   assert.equal(host.querySelector('.req-build [data-ui="start-go"]').disabled, false);
@@ -900,8 +889,6 @@ test('Code look: what Worca found: folded below the rounds, with how often it lo
   assert.equal(box().querySelector('.req-orient-meta'), null, 'nothing known, nothing said');
 });
 
-// ---- Task 8: Decide, Ready to build, Start, the start-before-Ready dialog, Started ----
-
 const DONE = { status: 'done', pending: null, rounds: 2 };
 const decideFeature = (over = {}) => {
   const f = feature({ ...DONE, state: 'decide', unaskedRejections: ['A-3'], ...over });
@@ -944,7 +931,7 @@ test('Decide card: open first, then the unasked rejections, the rest folded; the
   btn(row('A-1'), 'Confirm').click();
   await tick(); await tick();
   assert.deepEqual(calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.body]), [['/api/requirements/4/assumptions/A-1', { status: 'confirmed' }]]);
-  btn(row('A-3'), 'Reject').click();   // pressing the pressed one reopens it
+  btn(row('A-3'), 'Reject').click();
   await tick(); await tick();
   assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1).body, { status: 'open' });
 });
@@ -1047,7 +1034,6 @@ const startedFeature = (over = {}) => feature({ ...DONE, state: 'started', readi
   starts: [{ version: 1, runId: 'r9', ready: true, failing: [], reason: null, workflowId: 'wf_x', sourceBranch: 'dev',
     run: { status: 'running', phase: 'plan', costUsd: 0.1, href: '#running/r9' } }], ...over });
 
-// What the run setup overlay loads for the workflow wf_x ("Careful"): two agents and one loop.
 const SETUP_AGENTS = [
   { key: 'planner', displayName: 'Plan', inputs: [{ id: 'task', type: 'md', required: true }], outputs: [{ id: 'plan', type: 'md', when: 'always' }] },
   { key: 'implementer', displayName: 'Implement', inputs: [{ id: 'fix', type: 'md', required: false, loop: true }, { id: 'plan', type: 'md', required: true }],
@@ -1075,7 +1061,6 @@ const SETUP = {
 const setupDlg = () => document.querySelector('.req-runsetup');
 const setupGo = () => setupDlg().querySelector('[data-ui="runsetup-go"]');
 const EDITED_OVERLAY = { nodes: { n_plan: { model: 'claude-opus-5-5', effort: 'high' } }, wires: { w5: { maxCycles: 4 } } };
-/** The card's Change opened, wf_x and dev picked: the choices Start in Worca then uses. */
 async function chooseCareful(host) {
   host.querySelector('[data-ui="build-change"]').click();
   await tick(); await tick(); await tick();
@@ -1087,7 +1072,7 @@ const startedReply = (over = {}) => ({ __status: 201, body: { runId: 'r9', versi
 test('a start refused for a step\'s harness on a chosen workflow: Allow unguarded resends the overlay as sent, with the consent', async () => {
   const refusal = { error: 'Plan runs on OpenAI Codex, which cannot enforce the Normal rules.', code: 'engine-refused', overridable: true, engines: ['codex'] };
   const asked = [];
-  let n = 0;   // this rig's routes take no call: the first start is refused, the second (with the consent) starts
+  let n = 0;
   const calls = fakeApi({ ...BASE, ...BUILD, ...SETUP, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }),
     'POST /api/requirements/4/start': () => (n++ ? startedReply() : { __status: 409, body: refusal }) });
   const { host, view, opened } = make({ confirm: async (p) => { asked.push(p.confirmLabel); return true; } });
@@ -1483,7 +1468,7 @@ test('Start before it\'s Ready (Auto): a live frame during the reason\'s save, t
   const inner = globalThis.fetch;
   globalThis.fetch = async (url, opts = {}) => {
     const res = await inner(url, opts);
-    if (opts.method === 'PUT') await view.changed(4);   // the PUT's own live frame lands while the start is still in flight
+    if (opts.method === 'PUT') await view.changed(4);
     return res;
   };
   reasonDlg().querySelector('.btn-primary').click();
@@ -1509,7 +1494,7 @@ test('Start with a workflow: a list that fails while the press waits does not st
   await view.show('feature/4');
   host.querySelector('[data-ui="start-go"]').click();
   await tick();
-  release();   // a null body: the list's own handler throws, which must still count as a failed list
+  release();
   for (let i = 0; i < 8; i++) await tick();
   assert.equal(setupDlg(), null);
   assert.equal(calls.filter((c) => c.method === 'POST').length, 0, 'no Auto run started behind the note');
@@ -1547,7 +1532,7 @@ test('NOT_READY opens the dialog: the failing checks, a required reason, sent wi
   document.body.append(host);
   await view.show('feature/4');
   const go = () => host.querySelector('[data-ui="start-go"]');
-  const begin = async () => {   // Start → the Auto overlay → its Start; the server answers NOT_READY
+  const begin = async () => {
     go().click();
     for (let i = 0; i < 6; i++) await tick();
     setupGo().click();
@@ -1579,13 +1564,11 @@ test('NOT_READY opens the dialog: the failing checks, a required reason, sent wi
   area().dispatchEvent(new window.Event('input'));
   assert.equal(primary().disabled, false);
   assert.equal(dlg().querySelector('.req-dlg-count').textContent, '12 / 500');
-  // Tab stays inside the dialog
   primary().focus();
   dlg().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
   assert.equal(document.activeElement, area());
   area().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
   assert.equal(document.activeElement, primary());
-  // a click on the scrim leaves the focus on <body>: Tab still lands inside, Escape still answers
   document.activeElement.blur();
   document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
   assert.ok(dlg().contains(document.activeElement), 'Tab from <body> goes into the dialog');
@@ -1604,11 +1587,9 @@ test('NOT_READY opens the dialog: the failing checks, a required reason, sent wi
   assert.equal(dlg(), null);
   assert.ok(!host.hasAttribute('inert'), 'the page is live again');
   assert.equal(document.activeElement, go());
-  // again, with Keep deciding
   await begin();
   btn(dlg(), 'Keep deciding').click();
   assert.equal(dlg(), null);
-  // again, now with a reason: sent with the start
   await begin();
   area().value = '  Sprint today ';
   area().dispatchEvent(new window.Event('input'));
@@ -2018,10 +1999,7 @@ test('run pill: a live run waiting for the person says "Waiting for you" (amber)
   assert.equal(meta(2).textContent, 'Started · run running · Idle');
 });
 
-// ---- A7 Task 7: the brief page with no brief yet (board 11), Your notes for Worca, the list's group header ----
-
 const BRIEF_URL = '/api/requirements/brief/project/shop-1';
-// The brief page's body (A7 §5): no brief yet, the target with its default branch, the notes, the estimate.
 const briefBody = (over = {}) => ({ brief: null, target: { name: 'shop', branch: 'main', leftOut: [], slow: [] },
   notes: { scopeType: 'project', scopeKey: 'shop-1', body: 'Shoppers order things.', lookAtCode: true },
   estimate: { costUsd: 1.5, model: { id: 'claude-opus-5-5', label: 'Opus 5.5' } }, usedBy: [], staleness: null, ...over });
@@ -2117,7 +2095,6 @@ test('brief page, none yet: Create posts, then paints the answer; a refused Crea
   assert.equal(calls.filter((c) => c.method === 'POST' && c.url === BRIEF_URL).length, 1);
   assert.equal(createBtn(host).textContent, 'Creating…');
   assert.equal(createBtn(host).disabled, true);
-  // refused: budget
   const r = fakeApi(briefRoutes(briefBody(), { [`POST ${BRIEF_URL}`]: { __status: 409, body: { error: 'The spending limit of $5 is reached for this period. Worca can make the brief when the limit resets or is raised.' } } }));
   const b = make();
   await b.view.show('brief/project/shop-1');
@@ -2156,20 +2133,17 @@ test('brief page, none yet: making, a failed first make, the switch off, no repo
       assert.ok(kids.indexOf(box.querySelector('.req-brief-failed')) < kids.indexOf(go), 'the failure is said above the button');
     }
   }
-  // no branch on a project because git was slow: the server decides (it says so on Create)
   fakeApi(briefRoutes(briefBody({ target: { name: 'shop', branch: null, leftOut: [], slow: ['shop'] } })));
   const s = make();
   await s.view.show('brief/project/shop-1');
   assert.equal(createBtn(s.host).disabled, false);
   assert.equal(text(s.host.querySelector('.req-brief-facts')), 'about $1.50 · 3 to 5 minutes');
-  // a workspace past the checkout cap names the members left out
   const W = '/api/requirements/brief/workspace/ws1';
   fakeApi({ ...BASE, [`GET ${W}`]: briefBody({ target: { name: 'Storefront', branch: null, leftOut: ['cart', 'mail', 'pay'], slow: [] } }) });
   const w = make();
   await w.view.show('brief/workspace/ws1');
   assert.equal(text(w.host.querySelector('.req-brief-left-out')), 'Worca reads at most 8 projects of a workspace: cart, mail and pay are left out.');
   assert.equal(w.host.querySelector('.req-brief-slow'), null);
-  // repositories too slow to read on this load are named, as the ones left out are; Create stays (it probes longer)
   fakeApi({ ...BASE, [`GET ${W}`]: briefBody({ target: { name: 'Storefront', branch: null, repositories: 1, leftOut: [], slow: ['cart', 'mail'] } }) });
   const sw = make();
   await sw.view.show('brief/workspace/ws1');
@@ -2216,7 +2190,6 @@ test('brief page: unsaved notes survive a live repaint; a workspace has the same
   await view.changed(undefined, 'project:shop-1');
   assert.equal(host.querySelector('[data-ui="notes-body"]').value, 'Half typed');
   assert.equal(host.querySelector('[data-ui="notes-look"]').checked, false);
-  // leaving the page drops the draft
   await view.show('');
   await view.show('brief/project/shop-1');
   assert.equal(host.querySelector('[data-ui="notes-body"]').value, 'Shoppers order things.');
@@ -2242,7 +2215,6 @@ test('list: each group header names its brief: none yet with Create, being made,
   assert.deepEqual(links.map((a) => a.getAttribute('href')), ['#requirements/brief/project/shop-1', '#requirements/brief/workspace/ws%3A1', '#requirements/brief/workspace/ws2']);
   links.forEach((a) => a.click());
   assert.deepEqual(routed, ['brief/project/shop-1', 'brief/workspace/ws%3A1', 'brief/workspace/ws2']);
-  // an `empty` row (a failed first make) reads none yet too; a brief made today says so
   fakeApi({ ...LIST_BASE, 'GET /api/requirements': listOf([row()], { briefs: [{ scopeType: 'project', scopeKey: 'shop-1', status: 'empty', madeAt: null }] }) });
   const e = make();
   await e.view.show('');
@@ -2261,12 +2233,10 @@ test('changed: the brief key splits on its first ":"; who repaints on a brief fr
     'GET /api/requirements/4': () => ({ feature: feature(), turns: [] }) });
   const gets = (url) => calls.filter((c) => c.method === 'GET' && c.url === url).length;
   const { view } = make();
-  // the list: any frame
   await view.show('');
   let n = gets('/api/requirements');
   await view.changed(undefined, 'project:other');
   assert.equal(gets('/api/requirements'), n + 1);
-  // the brief page: its own scope (a key with ':' after the first), its features' seq frames, a seq it never saw
   await view.show(`brief/workspace/${encodeURIComponent('ws:1')}`);
   n = gets(W);
   await view.changed(undefined, 'workspace:ws:1');
@@ -2282,7 +2252,6 @@ test('changed: the brief key splits on its first ":"; who repaints on a brief fr
   assert.equal(gets(W), n + 3, 'a feature of another scope');
   await view.changed(77);
   assert.equal(gets(W), n + 4, 'a feature never seen may be of this scope');
-  // the feature page: its seq, or its scope's brief
   await view.show('feature/4');
   n = gets('/api/requirements/4');
   await view.changed(undefined, 'project:shop-1');
@@ -2292,7 +2261,6 @@ test('changed: the brief key splits on its first ":"; who repaints on a brief fr
   assert.equal(gets('/api/requirements/4'), n + 1);
   await view.changed(4);
   assert.equal(gets('/api/requirements/4'), n + 2);
-  // the New feature form: never
   await view.show('new');
   const all = calls.length;
   await view.changed(undefined, 'project:shop-1');
@@ -2305,7 +2273,6 @@ test('style.css: the req-brief rules use tokens only', () => {
   const rules = css.split('\n').filter((l) => /\.req-brief|\.req-group-|\.req-knows/.test(l));
   assert.ok(rules.length > 0, 'the brief page has its rules');
   assert.ok(rules.every((l) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(l)), 'no literal colour');
-  // the notice's branch and commit read inline: no padded box leaves a gap before ";", " since " or "."
   const code = css.split('\n').find((l) => l.startsWith('.req-brief-stale-text code{'));
   assert.ok(code, 'the rule');
   assert.ok(!/padding:(?!0[;}])/.test(code), `no padding: ${code}`);
@@ -2313,9 +2280,6 @@ test('style.css: the req-brief rules use tokens only', () => {
   assert.equal(css.includes('.req-context'), false, 'the removed panel left no rules');
   assert.equal(css.includes('.req-ctx-'), false, 'nor its class names');
 });
-
-// ---- A7 Task 8: the brief page with a made brief (board 12): chips, the code-moved-on notice, the brief card and
-// its editors, the right column, Export and ⋯ ----
 
 const MADE_SECTIONS = {
   product: 'An online shop for home goods. Shoppers browse a catalog and follow their order.',
@@ -2366,7 +2330,6 @@ test('brief page, made: the chips (branch @ sha · age, cost, used by), no head-
   assert.ok(btn(host, 'Export'), 'Export');
   assert.ok(host.querySelector('[data-ui="brief-more"][aria-label="More actions"]'), '⋯');
   assert.ok(!/null|undefined/.test(host.textContent), 'no "null" or "undefined" on the page');
-  // made today, one user
   const t = await openBrief(madeBody({ brief: madeRow({ madeAt: new Date().toISOString() }), usedBy: [{ seq: 2, id: 'FEAT-2' }] }));
   assert.deepEqual(chips(t.host), ['Made from main @ 3f9c2a1 · today', '$1.42', 'Used by 1 feature']);
 });
@@ -2376,12 +2339,10 @@ test('brief page, made: a workspace counts its projects and names the workspace 
   const w = make();
   await w.view.show('brief/workspace/ws1');
   assert.deepEqual(chips(w.host), ['Made from 3 projects · 2 days ago', '$1.42', 'Used by 1 feature', 'Built from the workspace map, scanned 2026-10-18']);
-  // a description written by hand: no map chip
   fakeApi({ ...BASE, [`GET ${W1}`]: wsBody({ brief: madeRow({ scopeType: 'workspace', scopeKey: 'ws1', seed: { kind: 'workspace-description' } }) }) });
   const d = make();
   await d.view.show('brief/workspace/ws1');
   assert.ok(!chips(d.host).some((c) => /workspace map/.test(c)));
-  // refreshing: the running badge, the Refresh controls disabled, the sections still editable
   const r = await openBrief(madeBody({ brief: madeRow({ status: 'making' }) }));
   const badge = r.host.querySelector('.req-brief-chips .badge');
   assert.equal(badge.textContent, 'Refreshing');
@@ -2409,7 +2370,6 @@ test('brief page, made: a failed refresh is said under the chips with Refresh', 
   assert.equal(calls.filter((c) => c.method === 'POST' && c.url === BRIEF_URL).length, 1);
   assert.equal(host.querySelector('.req-brief-refresh-failed'), null, 'gone once it runs again');
   assert.equal(host.querySelector('.req-brief-chips .badge').textContent, 'Refreshing');
-  // no failure line while a refresh runs
   const ok = await openBrief(madeBody({ brief: madeRow({ status: 'making', error: { code: 'X', message: 'old', at: 'x' } }) }));
   assert.equal(ok.host.querySelector('.req-brief-refresh-failed'), null);
 });
@@ -2434,21 +2394,18 @@ test('brief page, made: Export (Copy Markdown, Download .md) and ⋯ (Refresh wi
   const more = host.querySelector('[data-menu="brief-more"] [role="menu"]');
   assert.equal(more.hidden, false);
   assert.deepEqual([...more.querySelectorAll('[role="menuitem"]')].map((x) => x.textContent), ['Refresh the brief · about $1.50', 'Delete the brief']);
-  // Delete: the confirmation names the features using the brief; No keeps it
   let asked = await withConfirm(false, async () => { host.querySelector('[data-ui="mi-brief-delete"]').click(); await tick(); await tick(); });
   assert.deepEqual(asked, ['Delete the brief? FEAT-2 and FEAT-3 use this brief; they go back to doing their own code look when asked.']);
   assert.equal(calls.filter((c) => c.method === 'DELETE').length, 0);
   await withConfirm(true, async () => { host.querySelector('[data-ui="mi-brief-delete"]').click(); await tick(); await tick(); });
   assert.equal(calls.filter((c) => c.method === 'DELETE' && c.url === BRIEF_URL).length, 1);
   assert.ok(host.querySelector('.req-brief-start'), 'painted from the answer: none yet again');
-  // Refresh from ⋯ posts once; without an estimate the entry has no cost
   const r = await openBrief(madeBody({ estimate: { costUsd: null, model: null } }), { [`POST ${BRIEF_URL}`]: { __status: 202, body: madeBody({ brief: madeRow({ status: 'making' }) }) } });
   assert.equal(r.host.querySelector('[data-ui="mi-brief-refresh"]').textContent, 'Refresh the brief');
   r.host.querySelector('[data-ui="mi-brief-refresh"]').click();
   await tick(); await tick();
   assert.equal(r.calls.filter((c) => c.method === 'POST' && c.url === BRIEF_URL).length, 1);
   assert.equal(r.host.querySelector('.req-brief-chips .badge').textContent, 'Refreshing');
-  // one user, no user
   const one = await openBrief(madeBody({ usedBy: [{ seq: 2, id: 'FEAT-2' }] }));
   asked = await withConfirm(false, async () => { one.host.querySelector('[data-ui="mi-brief-delete"]').click(); await tick(); });
   assert.deepEqual(asked, ['Delete the brief? FEAT-2 uses this brief; it goes back to doing its own code look when asked.']);
@@ -2475,15 +2432,12 @@ test('brief page, made: the code-moved-on notice, with the changed areas or none
   go.click();
   await tick(); await tick();
   assert.equal(calls.filter((c) => c.method === 'POST' && c.url === BRIEF_URL).length, 1);
-  // m = 0, one commit; no estimate
   const z = await openBrief(madeBody({ estimate: { costUsd: null, model: null }, staleness: { ...STALE, commits: 1, touching: 0, areas: [] } }));
   assert.equal(text(notice(z.host).querySelector('.req-brief-stale-text')), '1 commit on main since 3f9c2a1; none of them change areas the brief describes. Interviews still use the brief as it is.');
   assert.equal(notice(z.host).querySelector('[data-ui="brief-refresh"]').textContent, 'Refresh');
-  // three areas, an added one by its label; one commit touching
   const three = await openBrief(madeBody({ staleness: { ...STALE, touching: 1, areas: ['Orders', 'Catalog', 'Orders: Gift message on an order'] } }));
   assert.equal(text(notice(three.host).querySelector('.req-brief-stale-text')),
     '38 commits on main since 3f9c2a1; 1 of them changes areas the brief describes: Orders, Catalog and Orders: Gift message on an order. Interviews still use the brief as it is.');
-  // partial: the file scan saw only the newest 2000 commits
   const part = await openBrief(madeBody({ staleness: { ...STALE, commits: 2400, partial: true } }));
   assert.equal(text(notice(part.host).querySelector('.req-brief-stale-text')),
     'More than 2000 commits on main since 3f9c2a1; of the newest 2000, 6 change areas the brief describes: Orders and Payments. Interviews still use the brief as it is.');
@@ -2493,7 +2447,6 @@ test('brief page, made: the code-moved-on notice, with the changed areas or none
   const part0 = await openBrief(madeBody({ staleness: { ...STALE, commits: 2400, partial: true, touching: 0, areas: [] } }));
   assert.equal(text(notice(part0.host).querySelector('.req-brief-stale-text')),
     'More than 2000 commits on main since 3f9c2a1; of the newest 2000, none change areas the brief describes. Interviews still use the brief as it is.');
-  // no notice: 0 commits, the areas section edited (not checked), no staleness
   for (const staleness of [{ ...STALE, commits: 0, touching: 0, areas: [] }, { ...STALE, touching: 0, areas: [], checked: false }, null]) {
     const x = await openBrief(madeBody({ staleness }));
     assert.equal(notice(x.host), null, JSON.stringify(staleness));
@@ -2531,7 +2484,6 @@ test('brief page, made: a workspace notice names the members not checked and tho
   assert.equal(text(n.querySelector('.req-brief-stale-text')), '5 commits in its projects since this brief; 2 of them change areas the brief describes: Orders. Interviews still use the brief as it is.');
   assert.equal(text(n.querySelector('.req-brief-stale-unknown')), 'Not checked: mail.');
   assert.equal(text(n.querySelector('.req-brief-stale-added')), 'cart and pay joined after this brief; refresh to include them.');
-  // nothing moved on: no notice (0 commits), but the members it does not cover are still said, in a small note
   fakeApi({ ...BASE, [`GET ${W1}`]: wsBody({ staleness: { ...st, commits: 0, touching: 0, areas: [], unknown: [] } }) });
   const q = make();
   await q.view.show('brief/workspace/ws1');
@@ -2546,21 +2498,17 @@ test('brief page, made: a workspace notice names the members not checked and tho
   await k.view.show('brief/workspace/ws1');
   assert.equal(text(k.host.querySelector('.req-brief-members .req-brief-stale-unknown')), 'Not checked: mail.');
   assert.equal(k.host.querySelector('.req-brief-members .req-brief-stale-added'), null);
-  // the full notice carries the lines itself: no second, small one
   assert.equal(w.host.querySelector('.req-brief-members'), null);
-  // nothing uncovered: nothing at all
   fakeApi({ ...BASE, [`GET ${W1}`]: wsBody({ staleness: { ...st, commits: 0, touching: 0, areas: [], unknown: [], added: [] } }) });
   const none = make();
   await none.view.show('brief/workspace/ws1');
   assert.equal(none.host.querySelector('.req-brief-members'), null);
-  // every member unknown: the reason, and who was not checked
   fakeApi({ ...BASE, [`GET ${W1}`]: wsBody({ staleness: { known: false, reason: 'missing', unknown: ['cart', 'mail'], added: [], sources: [] } }) });
   const u = make();
   await u.view.show('brief/workspace/ws1');
   assert.equal(text(notice(u.host).querySelector('.req-brief-stale-text')), "Worca cannot tell how far the code moved on: a project's folder is missing.");
   assert.equal(text(notice(u.host).querySelector('.req-brief-stale-unknown')), 'Not checked: cart and mail.');
   assert.equal(notice(u.host).querySelector('.req-brief-stale-added'), null);
-  // every member it was made from has left the workspace
   fakeApi({ ...BASE, [`GET ${W1}`]: wsBody({ staleness: { known: false, reason: 'removed', unknown: [], added: ['pay'], sources: [] } }) });
   const r = make();
   await r.view.show('brief/workspace/ws1');
@@ -2575,7 +2523,7 @@ test('brief page: a brief that finishes or fails while the page is open is annou
   const { msgEl, view } = make();
   await view.show('brief/project/shop-1');
   assert.equal(msgEl.textContent, '');
-  await view.changed(undefined, 'project:shop-1');   // still making: nothing said
+  await view.changed(undefined, 'project:shop-1');
   assert.equal(msgEl.textContent, '');
   body = madeBody({ staleness: null });
   await view.changed(undefined, 'project:shop-1');
@@ -2584,14 +2532,12 @@ test('brief page: a brief that finishes or fails while the page is open is annou
   msgEl.textContent = '';
   await view.changed(undefined, 'project:shop-1');
   assert.equal(msgEl.textContent, '', 'said once, not on every repaint');
-  // a refresh that fails keeps the earlier brief (ready, with the error)
   body = madeBody({ brief: madeRow({ status: 'making' }), staleness: null });
   await view.changed(undefined, 'project:shop-1');
   body = madeBody({ brief: madeRow({ error: { code: 'TIMEOUT', message: 'Worca got no reply within 600 seconds. Try again.', at: 'x' } }), staleness: null });
   await view.changed(undefined, 'project:shop-1');
   assert.equal(msgEl.textContent, 'The product brief could not be made: Worca got no reply within 600 seconds. Try again.');
   assert.ok(msgEl.classList.contains('err'));
-  // a first make that fails
   let first = briefBody({ brief: briefRow({ status: 'making' }) });
   fakeApi(briefRoutes(() => first));
   const f = make();
@@ -2599,7 +2545,6 @@ test('brief page: a brief that finishes or fails while the page is open is annou
   first = briefBody({ brief: briefRow({ status: 'empty', error: { code: 'BAD_REPLY', message: 'Worca ran out of steps before writing the brief.', at: 'x' } }) });
   await f.view.changed(undefined, 'project:shop-1');
   assert.equal(f.msgEl.textContent, 'The product brief could not be made: Worca ran out of steps before writing the brief.');
-  // opened when already made: nothing to announce
   fakeApi(briefRoutes(madeBody({ staleness: null })));
   const o = make();
   await o.view.show('brief/project/shop-1');
@@ -2649,12 +2594,10 @@ test('brief page, made: the brief card, its four sections, the edited mark and t
   assert.ok(areas[0].querySelector('.badge').classList.contains('amber'));
   assert.ok(areas[1].querySelector('.badge').classList.contains('green'));
   assert.equal(areas[2].querySelector('.badge'), null, 'no status, no badge');
-  // Let Worca rewrite this only on the edited section; its name holds its visible text (WCAG label in name)
   assert.deepEqual([...card.querySelectorAll('.req-rewrite')].map((b) => b.closest('[data-section]').getAttribute('data-section')), ['users']);
   const rw = card.querySelector('.req-rewrite');
   assert.equal(rw.textContent, 'Let Worca rewrite this');
   assert.equal(rw.getAttribute('aria-label'), 'Let Worca rewrite this: Who uses it');
-  // empty sections
   const e = await openBrief(madeBody({ brief: madeRow({ sections: { product: '', users: [], terms: [], areas: [] }, edited: {} }) }));
   assert.deepEqual([...e.host.querySelectorAll('section[aria-label="The brief"] .req-sect')].map((s) => text(s.querySelector('.hint'))), ['Not yet.', 'Not yet.', 'Not yet.', 'Not yet.']);
 });
@@ -2687,7 +2630,6 @@ test('brief page, made: a pencil opens the section in its text form; Save puts t
   assert.equal(calls.find((c) => c.method === 'PUT').url, `${S}/users`);
   assert.equal(ed(), null, 'closed after the save');
   assert.equal(text(host.querySelector('[data-section="users"] li')), 'Buyer: buys.', 'painted from the answer');
-  // Let Worca rewrite this
   host.querySelector('.req-rewrite').click();
   await tick(); await tick();
   assert.equal(calls.filter((c) => c.method === 'DELETE' && c.url === `${S}/users/edited`).length, 1);
@@ -2712,7 +2654,6 @@ test('brief page, made: an open editor keeps its text, focus and caret over a li
   await tick(); await tick(); await tick();
   assert.match(msgEl.textContent, /at most 30 terms/);
   assert.equal(ed().value, 'Packed: boxed.\nHalf typ', 'kept after a refusal');
-  // leaving the page drops the editor
   await view.show('');
   await view.show('brief/project/shop-1');
   assert.equal(ed(), null);
@@ -2765,7 +2706,6 @@ test('brief page, made: How Worca uses it, Your notes for Worca with Edit notes,
   assert.equal(read.open, false, 'folded');
   assert.equal(text(read.querySelector('summary')), 'What Worca read 3 files');
   assert.deepEqual([...read.querySelectorAll('li')].map((x) => x.textContent), ['README.md', 'src/orders.mjs', 'src/slip.mjs']);
-  // no users, no notes
   const e = await openBrief(madeBody({ usedBy: [], notes: { body: '', lookAtCode: true }, brief: madeRow({ files: ['README.md'] }) }));
   assert.equal(e.host.querySelector('.req-brief-used'), null);
   assert.equal(text(e.host.querySelector('details.req-brief-notes-read p')), 'No notes yet.');
@@ -2780,7 +2720,6 @@ test('brief page, made: an open notes editor and the folds survive a live repain
   await view.changed(undefined, 'project:shop-1');
   assert.equal(host.querySelector('[data-ui="notes-body"]').value, 'Half typed');
   assert.equal(host.querySelector('details.req-brief-read').open, true);
-  // Cancel goes back to the notes and drops what was typed
   btn(host, 'Cancel').click();
   assert.equal(host.querySelector('[data-ui="notes-body"]'), null);
   assert.equal(text(host.querySelector('details.req-brief-notes-read p')), 'Shoppers order things.');
@@ -2799,11 +2738,9 @@ test('brief page, made: Copy Markdown that fails says so and copies nothing', as
   assert.ok(msgEl.className.includes('err'));
 });
 
-// ---- A7 Task 9: New feature with a brief (board 13); What Worca knows on the feature page (board 14); ⋯ ----
-
 const usableBrief = (over = {}) => ({ scopeType: 'project', scopeKey: 'shop-1', status: 'ready', madeAt: daysAgo(2), lookAtCode: true, ...over });
 const NEW_TARGETS = { 'GET /api/projects': { projects: [{ key: 'shop-1', name: 'shop' }, { key: 'blog', name: 'blog' }] }, 'GET /api/workspaces': { workspaces: [{ id: 'ws1', name: 'Storefront' }] } };
-const forField = (host) => [...host.querySelectorAll('.req-new .field')][3];   // Title, Describe it, Files (A8), For
+const forField = (host) => [...host.querySelectorAll('.req-new .field')][3];
 
 test('new feature: with a brief, the green line names it and links to it; the code-look cost is not shown; it follows the select', async () => {
   fakeApi({ ...NEW_TARGETS, 'GET /api/requirements': listOf([], { lookCostUsd: 0.25,
@@ -2826,14 +2763,12 @@ test('new feature: with a brief, the green line names it and links to it; the co
   assert.equal(link.getAttribute('href'), '#requirements/brief/project/shop-1');
   link.click();
   assert.deepEqual(routed, ['brief/project/shop-1']);
-  // a project being briefed for the first time has no usable brief: A2's hint and the cost
   select.value = 'project:blog';
   select.dispatchEvent(new window.Event('change'));
   assert.equal(line(), null);
   assert.match(text(field.querySelector('.req-new-look')), /does a code look of this project once/);
   assert.equal(cost().hidden, false);
   assert.equal(cost().textContent, 'About $0.25 for the code look, then cents per round.');
-  // the workspace's brief, made today, with the switch off: no "looks closer" sentence
   select.value = 'workspace:ws1';
   select.dispatchEvent(new window.Event('change'));
   assert.equal(text(line()), 'Worca knows Storefront from its product brief (made today), so it starts asking right away.');
@@ -2860,7 +2795,7 @@ test('new feature with a brief (A1.1 merged): only the words after the dot becom
   const cost = () => host.querySelector('.req-new-cost');
   assert.equal(select.value, 'project:shop-1');
   assert.equal(cost().hidden, true, 'board 13: with a brief there is no code look and nothing else to say');
-  select.value = 'project:blog';   // no usable brief: A1.1's line as is
+  select.value = 'project:blog';
   select.dispatchEvent(new window.Event('change'));
   assert.equal(cost().textContent, 'About $0.25 for the code look, then cents per round.');
   assert.equal(cost().hidden, false);
@@ -2918,15 +2853,12 @@ test('What Worca knows, before: one match, no match, no price, made today, a fai
   const today = await openKnows(knowsFeature({ brief: briefOf({ madeAt: new Date().toISOString() }), lookCostUsd: null }));
   assert.equal(text(knows(today.host).querySelector('.req-knows-meta')), 'from the product brief · made today');
   assert.equal(knows(today.host).querySelector('[data-ui="look-closer"]').textContent, 'Look closer', 'no price without an estimate');
-  // a code look that failed: the card stays as before and says so
   const failed = await openKnows(knowsFeature({ orientation: { summary: '', files: [], skipped: 'failed' } }));
   assert.equal(text(knows(failed.host).querySelector('.req-knows-failed')), 'Worca could not do the code look this time.');
   assert.ok(knows(failed.host).querySelector('[data-ui="look-closer"]'));
-  // the switch off: no Look closer, no hint about it
   const off = await openKnows(knowsFeature({ brief: briefOf({ lookAtCode: false }) }));
   assert.equal(knows(off.host).querySelector('[data-ui="look-closer"]'), null);
   assert.equal(knows(off.host).querySelector('.req-knows-foot'), null);
-  // busy and archived: disabled
   for (const over of [{ busy: true, status: 'thinking', state: 'thinking', pending: null }, { status: 'archived', state: 'archived', pending: null }]) {
     const l = await openKnows(knowsFeature(over));
     assert.equal(knows(l.host).querySelector('[data-ui="look-closer"]').disabled, true, over.status);
@@ -2937,7 +2869,6 @@ test('What Worca knows, after a code look: brief + a code look, the summary, Add
   const LOOKED = { summary: 'The packing slip is printed from the order with its prices.', files: ['src/slip.mjs', 'src/order.mjs'], skipped: null, area: 'Orders',
     scopeType: 'project', scopeKey: 'shop-1', briefId: 3 };
   const turns = [{ id: 2, kind: 'orientation', costUsd: 0, payload: SKIPPED }, { id: 7, kind: 'orientation', costUsd: 0.22, payload: { ...LOOKED } }];
-  // a look made for another scope, before any brief, or against an earlier brief: no Add (the server refuses it too)
   for (const stale of [{ scopeKey: 'other-2' }, { scopeType: 'workspace' }, { briefId: null }, { briefId: 2 }, { scopeType: undefined, scopeKey: undefined, briefId: undefined }]) {
     const x = await openKnows(knowsFeature({ orientation: { ...LOOKED, ...stale } }), turns);
     assert.equal(knows(x.host).querySelector('[data-ui="brief-add"]'), null, JSON.stringify(stale));
@@ -2964,13 +2895,11 @@ test('What Worca knows, after a code look: brief + a code look, the summary, Add
   knows(host).querySelector('[data-ui="look-again"]').click();
   await tick(); await tick();
   assert.equal(calls.filter((c) => c.method === 'POST' && c.url === '/api/requirements/4/look').length, 1);
-  // the switch off hides Look again; a look that found nothing offers nothing to add
   set(knowsFeature({ brief: briefOf({ lookAtCode: false }), orientation: { summary: '', files: [], skipped: null } }));
   await view.changed(4);
   assert.equal(knows(host).querySelector('[data-ui="look-again"]'), null);
   assert.equal(knows(host).querySelector('[data-ui="brief-add"]'), null);
   assert.equal(text(knows(host).querySelector('.req-knows-meta')), 'brief + a code look · $0.22', 'no files, no file count');
-  // locked: both disabled
   const l = await openKnows(knowsFeature({ orientation: LOOKED, busy: true, status: 'thinking', state: 'thinking', pending: null }), turns);
   assert.equal(knows(l.host).querySelector('[data-ui="brief-add"]').disabled, true);
   assert.equal(knows(l.host).querySelector('[data-ui="look-again"]').disabled, true);
@@ -3008,10 +2937,8 @@ test('⋯ with a brief: Look closer while the look was skipped for the brief, Lo
   assert.deepEqual(labels(b.host), ['Your notes for Worca', 'Look again', 'Archive']);
   const c = await openKnows(knowsFeature({ brief: briefOf({ lookAtCode: false }) }));
   assert.deepEqual(labels(c.host), ['Your notes for Worca', 'Archive']);
-  // without a brief, a look skipped for a (since deleted) brief is looked at again
   const d = await openKnows(feature({ orientation: SKIPPED }));
   assert.deepEqual(labels(d.host), ['Your notes for Worca', 'Look again', 'Archive']);
-  // with a brief the entry says what the card says: Look closer until a code look has been made
   for (const orientation of [null, { summary: '', files: [], skipped: 'failed' }, { summary: '', files: [], skipped: 'no-repo' }, { summary: '', files: [], skipped: 'off' }]) {
     const e = await openKnows(knowsFeature({ orientation }));
     assert.deepEqual(labels(e.host), ['Your notes for Worca', 'Look closer', 'Archive'], JSON.stringify(orientation));
@@ -3022,8 +2949,6 @@ test('⋯ with a brief: Look closer while the look was skipped for the brief, Lo
   w.host.querySelector('[data-ui="mi-notes"]').click();
   assert.deepEqual(w.routed, ['brief/workspace/ws%3A1']);
 });
-// Upstream's first-paint git gate (ui/public/git-gate.mjs, test/ui-git-hide-set.test.mjs): every control that checks out
-// the code carries data-needs-git, which style.css hides while <html data-git="off">; the rest of the page stays.
 test('git-only controls carry data-needs-git: the brief Create box and Refresh, Look closer and Look again; nothing else', async () => {
   const gated = (el) => !!el && !!el.closest('[data-needs-git]');
   const css = readStyleCss();
@@ -3053,8 +2978,6 @@ test('git-only controls carry data-needs-git: the brief Create box and Refresh, 
   const skipped = await openKnows(feature({ brief: null, orientation: SKIPPED }), [{ id: 2, kind: 'orientation', costUsd: 0, payload: SKIPPED }]);
   assert.ok(gated(skipped.host.querySelector('[data-ui="orient-look-again"]')), "A2's box Look again");
 });
-
-// ---- the final review's fixes: UI levels, git missing, messages and focus ----
 
 const withGit = async (on, fn) => {
   const el = document.documentElement;
@@ -3129,7 +3052,6 @@ test('git missing: New feature says there is no look and costs cents per round; 
     const f = await openKnows(feature({ orientation: { summary: '', files: [], skipped: 'no-git' } }));
     assert.equal(f.host.querySelector('details.req-orient p').textContent, 'Worca did not do a code look: git is not installed on this machine.');
   });
-  // with git, a feature whose look was skipped for git says so too, after git came back
   const back = await openKnows(feature({ orientation: { summary: '', files: [], skipped: 'no-git' } }));
   assert.equal(back.host.querySelector('details.req-orient p').textContent, 'Worca did not do a code look: git is not installed on this machine.');
 });
@@ -3147,7 +3069,6 @@ test('Add this to the brief: says so in the message line and keeps the focus on 
     assert.ok(a.msgEl.classList.contains('ok'));
     assert.equal(document.activeElement.getAttribute('data-ui'), 'look-again');
   } finally { a.host.remove(); }
-  // the switch off: no Look again, so the focus stays on the card
   const OFF = briefOf({ lookAtCode: false });
   const off = await openKnows(knowsFeature({ brief: OFF, orientation: LOOKED }), turns, {
     'POST /api/requirements/4/brief-addition': () => { off.set(knowsFeature({ brief: OFF, orientation: { ...LOOKED, addedToBrief: 'x' } })); return {}; } });
@@ -3208,7 +3129,6 @@ test('git appears or goes missing: New feature says its look line again and keep
     applyGit({ available: true });
     assert.match(text(host.querySelector('.req-new-look')), /^Worca does a code look of this project once/);
     view.destroy();
-    // a scope of its own: views of earlier tests still show other pages
     const URL = '/api/requirements/brief/project/flip-9';
     const calls = fakeApi({ ...BASE, [`GET ${URL}`]: () => madeBody() });
     const b = make();
@@ -3224,8 +3144,6 @@ test('git appears or goes missing: New feature says its look line again and keep
   });
 });
 
-// Upstream's one menu (style.css .menu / .menu-item, test/ui-shared-controls.test.mjs): every Export ▾ and ⋯ list is a
-// .menu box and every row a .menu-item, on the feature page and on the brief page.
 test('one menu: the Export and ⋯ lists are .menu boxes with .menu-item rows', async () => {
   const f = await openKnows(knowsFeature());
   const b = await openBrief(madeBody());
@@ -3261,7 +3179,6 @@ test('Add this to the brief without git: Look again is hidden, so the focus goes
   });
 });
 
-// ---- 9c fix B1: a feature's or a look's cost in the cost words everywhere (never $0.00 when every step is cost unknown) ----
 test('B1: the list row says "cost unknown" when every step is unknown, ≈ when a part is estimated, the billed money otherwise', async () => {
   fakeApi({ ...LIST_BASE, 'GET /api/requirements': listOf([
     row({ seq: 1, id: 'FEAT-1', costUsd: 0, unknownSteps: 3, anyEstimated: false }),

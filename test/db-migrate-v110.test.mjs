@@ -1,5 +1,3 @@
-// test/db-migrate-v110.test.mjs — ask_threads.active_design_id (several designs per chat, docs/design.md): the chat's
-// active design. A comment-only rung: the column comes from INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

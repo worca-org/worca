@@ -1,5 +1,3 @@
-// test/ask-run-card.test.mjs — the run progress card module: snapshot, pill, route, active agents. (Its DOM card left in
-// chat flow plan C18: a progress block draws the run's line, chat/run-line-row.mjs.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -32,7 +30,6 @@ test('snapshotFromState: a REST row becomes a frozen snapshot with decor, progre
   assert.equal(s.projectKey, 'proj-00000001');
   assert.equal(s.terminal, false);
   assert.equal(s.elapsedMs, 65_000);
-  // The card reads the run's elapsed clock when the saved state carries one, the summed time otherwise.
   assert.equal(snapshotFromState(STATE({ elapsedMs: 40_000 }), { now: 0 }).elapsedMs, 40_000);
   assert.equal(snapshotFromState(STATE({ elapsedMs: null }), { now: 0 }).elapsedMs, 65_000);
   assert.equal(snapshotFromState(STATE({ elapsedMs: null, totalActiveMs: undefined }), { now: 0 }).elapsedMs, 0);
@@ -46,7 +43,6 @@ test('snapshotFromState: a REST row becomes a frozen snapshot with decor, progre
   assert.deepEqual(snapshotFromState(STATE({ status: 'paused' }), { now: 0 }).decor.liveWireIds, [], 'a paused row is resolved: no ants');
   assert.equal(snapshotFromState(STATE({ status: 'done' })).terminal, true);
   assert.deepEqual(snapshotFromState(STATE({ labels: ['hotfix'] })).labels, ['hotfix'], 'run labels (slice 1) ride the snapshot');
-  // Runs redesign slice 4 (D9): the raw run the one model reads; a REST state never carries the question.
   const up = snapshotFromState(STATE({ status: 'PAUSED' }), { now: 0 });
   assert.equal(up.run.status, up.status);
   assert.equal(up.run.status, 'paused');

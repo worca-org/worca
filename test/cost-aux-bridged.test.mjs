@@ -1,9 +1,3 @@
-// test/cost-aux-bridged.test.mjs — worca's own AI calls on a BRIDGED model (OpenRouter and friends) book
-// what the upstream said they cost. The CLI prices a catalog id it does not know at $0; the bridge books
-// the upstream's usage.cost under the tag in its URL (/r/<tag>). A pipeline node reads it back by its
-// execution id (run-harness _onAgentEvent); the Away mode review, the run title, the Auto workflow
-// classifier, the Overview, the PR description and the PR comment check must do the same, or their spend
-// is hidden behind a $0.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir } from 'node:fs/promises';
@@ -36,9 +30,7 @@ after(async () => {
 });
 beforeEach(async () => { _resetBridgeTelemetry(); await setNightMode(null); await setNightModeToggle('auto'); });
 
-/** The tag the bridge books under: the `/r/<tag>` segment of the spawn's base URL ('' = untagged). */
 const tagOf = (env) => { const m = /\/r\/([^/]+)/.exec(String(env?.ANTHROPIC_BASE_URL || '')); return m ? decodeURIComponent(m[1]) : ''; };
-/** A bridged spawn: the upstream reports $0.0123 for the call; the CLI prices the unknown id at $0. */
 const bridged = (text, seen = []) => async (o) => {
   seen.push(tagOf(o.modelEnv));
   recordBridgeCost({ tag: tagOf(o.modelEnv), costUsd: 0.0123 });
@@ -86,7 +78,7 @@ test('a bridged review that ends without a result still books what the upstream 
   await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1, deciderModel: 'or-qwen' });
   await setNightModeToggle('on');
   const clock = fakeClock();
-  const run = async (o) => {                                       // the 5-min timeout aborts it before any result
+  const run = async (o) => {
     recordBridgeCost({ tag: tagOf(o.modelEnv), costUsd: 0.0123 });
     throw Object.assign(new Error('aborted'), { name: 'AbortError' });
   };
@@ -127,7 +119,6 @@ test('an Auto workflow round tags its classifier call with the pipeline and the 
   assert.equal(seen.bridgeTag, 'auto-classify:p-bridge:3');
 });
 
-/** A bridged spawn the run's signal cuts before its `result`: the upstream already billed $0.0123. */
 const cutAfterBilling = (ctrl) => (o) => {
   recordBridgeCost({ tag: tagOf(o.modelEnv), costUsd: 0.0123 });
   setImmediate(() => ctrl.abort());
@@ -156,9 +147,7 @@ test('a bridged run title cut by a stop still reports what the upstream billed',
   assert.equal(bridgeCostFor('run-title:p1'), null);
 });
 
-/** The run's sub-agent row of one helper job. */
 const helperRow = (id, type) => listSubAgents(id).find((s) => s.subagentType === type);
-/** A bridged spawn whose upstream billed $0.0123 before the CLI died without a `result`. */
 const billedThenFailed = (tags) => async (o) => {
   tags.push(tagOf(o.modelEnv));
   recordBridgeCost({ tag: tags.at(-1), costUsd: 0.0123 });
@@ -174,7 +163,6 @@ test('the Overview on a bridged model books the upstream cost on its sub-agent r
   assert.equal(helperRow(id, 'overview').costUsd, 0.0123, 'the upstream figure, not the CLI\'s $0');
   assert.equal(bridgeCostFor(tags[0]), null, 'the tag is consumed');
 
-  // A call that fails after its upstream billed books nothing, and leaves no figure for the next call to take.
   await assert.rejects(generateOverview(key, id, { model: 'or-qwen', force: true, runClaudeImpl: billedThenFailed(tags) }), /the CLI died/);
   assert.equal(bridgeCostFor(tags[1]), null);
   assert.notEqual(tags[1], tags[0], 'two calls at once for one run never read each other\'s figure');

@@ -1,5 +1,3 @@
-// test/ask-design-payload.test.mjs — the design chat's pure payload: pins, clarifying questions, the [design chat]
-// prompt block and the hand-off request.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -161,8 +159,6 @@ test('attachmentNote: the upload names line, bounded so a brief at its limit plu
   assert.equal(DESIGN_LIMITS.brief, DESIGN_LIMITS.instruction, 'one limit for both texts: both go to createBuild as its brief');
 });
 
-// 2026-11-10: a card draws what the question needs. `fields` compiles to an ask form (src/shared/forms), so the card is
-// held to the same answer schema, layout and renderer as an agent's form ask.
 test('design_questions fields: each component compiles to a catalog widget; gate 1 has the last word', async () => {
   const { compileDesignFields, DESIGN_FIELD_WIDGETS } = await import('../src/core/design/chat/design-payload.mjs');
   assert.deepEqual([...DESIGN_FIELD_WIDGETS], ['select', 'multiselect', 'text', 'textarea', 'number', 'slider', 'toggle', 'date', 'note']);
@@ -187,7 +183,6 @@ test('design_questions fields: each component compiles to a catalog widget; gate
   assert.deepEqual(layout[1], { widget: 'select', field: 'tone', label: 'Tone', labels: { calm: 'Calm', bold: 'Bold' }, descriptions: { calm: 'quiet' } });
   assert.deepEqual(layout[5].when, { tone: 'bold' });
   assert.deepEqual(layout[6], { widget: 'callout', text: 'You can change all of this later.', title: 'Heads up', tone: 'info' });
-  // refusals the model can correct, by name
   const bad = (f, re) => assert.match(compileDesignFields(f).error, re);
   bad([], /fields: 1 to 12/);
   bad([{ id: 'a', widget: 'rank', label: 'A' }], /a: widget is one of select, multiselect/);
@@ -231,7 +226,6 @@ test('renderDesignBlock: the pictures line says whether the next round can have 
   assert.equal(picturesLine({ pictures: false }, false), picturesLine({ pictures: false }, true), 'a design switched off says so first');
 });
 
-// Several designs per chat: the block lists the chat's other designs, right before the pins.
 test('a block with no other designs is byte-identical to the one-design block', () => {
   const input = { design: D, plan: P, build: { id: 'b_0123456789ab', round: 4, status: 'building' }, pins: [PIN], picturesReady: true };
   const today = [
@@ -292,7 +286,6 @@ test('validateDesignPayload takes any design of this chat', () => {
   assert.equal(validateDesignPayload({ designId: 42, pins: [] }, { designIds: [42] }).error, 'design.designId does not match this chat');
 });
 
-// The "new or change" decision step: the model states a verdict and a reason, and a different kind is always new.
 test('validateDesignDecision: the four refusals in order, then the clean value', () => {
   assert.deepEqual(DESIGN_VERDICTS, ['new', 'change']);
   assert.ok(Object.isFrozen(DESIGN_VERDICTS));

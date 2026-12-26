@@ -1,9 +1,3 @@
-// test/ask-command-secret-paths.test.mjs
-// The chat command check's path matcher (src/core/ask/command-policy.mjs namesSystemSecretPath), one row per bypass
-// class: variable and command substitution, globs on any protected segment and name, cd / pushd chains, symlink-style
-// aliases, env-var indirection, redirections and here-strings, and recursive readers naming a parent of a protected
-// folder. It is a guard on the chat's own commands, not the security boundary: the boundary is file permissions,
-// agent users and the egress sidecar. Ordinary commands keep working, and the work stays bounded.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -71,8 +65,6 @@ test('the work stays bounded: long globs, many braces, many substitutions', () =
   assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0} ms`);
 });
 
-// Round 3 (fail closed): only what is resolved with certainty is tracked; everything else is ANY, and with an unknown
-// prefix a word that could complete a protected path is refused.
 const FAIL_CLOSED = {
   'a cd anywhere in a command is a folder change': ['{ cd /run; cat secrets/a; }', 'if true; then cd /run; fi; cat secrets/a', '! cd /run; cat secrets/a',
     "eval 'cd /run'; cat secrets/a", "sh -c 'cd /run && cat secrets/a'", "bash -lc 'cd /var/run; cat secrets/a'", 'true && cd /worca || cd /x; cat egress/y'],
@@ -99,9 +91,7 @@ test('fail closed still lets ordinary commands through, an unknown folder includ
     .map((c) => ({ name: c, run: () => assert.equal(checkAskCommand(c, CTX), null, c) })));
 });
 
-// Round 4: three places the ANY rule itself failed open.
 const ANY_RULE = {
-  // Each name first holds a harmless value the old code trusted (/tmp/secrets is no secret), then is rewritten unseen.
   'a variable written by anything but a plain resolved NAME=value is ANY': ['X=/tmp; X+=/../run; cat $X/secrets/a',
     'X=/tmp; for X in /run; do cat $X/secrets/a; done', 'X=/tmp; read X; cat $X/secrets/a', 'Y=/tmp; read -r X Y; cat $Y/secrets/a',
     'X=/tmp; mapfile X; cat $X/secrets/a', 'X=/tmp; readarray -t X; cat $X/secrets/a', 'X=/tmp; printf -v X /run; cat $X/secrets/a',
@@ -118,8 +108,6 @@ test('round 4: the ANY rule fails closed in each place the review found', async 
   await checkRows(rows);
 });
 
-// Round 5: blunt rules. Anything unresolved makes the whole command UNSURE; then a protected name anywhere, or a reader
-// without explicit, unprotected paths, is refused. Tool options are not parsed.
 const UNSURE = {
   'option values never pass as path operands under an unknown folder': ["cd $D && find -name '*.json'", 'cd $D && find -maxdepth 3 -type f',
     'cd $D && grep -r -e token', "cd $D && rg -g '*.json' token", 'cd $D && ag -l token', 'cd $D && tar -c -f /tmp/a.tar .'],

@@ -1,9 +1,3 @@
-// ui/public/mcp-view.mjs
-// The Connectors page (docs/mcp-servers.md, docs/skills.md): the Sets view (configure), the Servers and
-// Skills views (read-only catalogs), the member cards and Add server — plus the project Sets tab, the workspace
-// overview card and the Settings › Ask Worca block. The manual definition form is mcp-definition-form.mjs.
-// Every write goes through `api(method, path, body)` and repaints from the server's read models; no
-// secret value is ever fetched. The modal shells (#plugin-modal, confirm) are app.js's, passed in.
 import { button, h } from './dom.mjs';
 import { bareReason, failedTitle } from './action-errors.mjs';
 import { icon } from './icons.mjs';
@@ -26,20 +20,18 @@ import { plural } from '../../src/shared/text.mjs';
 
 const enc = encodeURIComponent;
 
-// ── routes: #connectors (General), #connectors/sets/<id>, #connectors/servers, #connectors/skills ──
-// The Skills view has its own constant: a set may be named "Skills", and mcpRoute('skills') is that set.
 export const MCP_SKILLS_ROUTE = 'connectors/skills';
 export function parseMcpParam(sub = '') {
   if (sub === 'servers') return { view: 'servers', setId: null };
   if (sub.startsWith('servers/') && sub.length > 8) {
     let server = sub.slice(8);
-    try { server = decodeURIComponent(server); } catch { /* a malformed %-escape reads as typed: no row matches it */ }
+    try { server = decodeURIComponent(server); } catch {}
     return { view: 'servers', setId: null, server };
   }
   if (sub === 'skills') return { view: 'skills', setId: null };
   if (sub.startsWith('sets/') && sub.length > 5) {
     let setId = sub.slice(5);
-    try { setId = decodeURIComponent(setId); } catch { /* a malformed %-escape reads as typed: the set GET refuses it (400), show() never throws */ }
+    try { setId = decodeURIComponent(setId); } catch {}
     return { view: 'sets', setId };
   }
   return { view: 'sets', setId: 'general' };
@@ -49,11 +41,9 @@ export function mcpRoute(setId) {
   return setId === 'general' ? 'connectors' : `connectors/sets/${enc(setId)}`;
 }
 
-// The team-requirements strip (docs/team-policy.md) is filled by team-policy code: fn(el) after each render.
 let stripRenderer = null;
 export function setMcpStripRenderer(fn) { stripRenderer = fn; }
 
-/** A member card's state line (spec §7.1). */
 export function memberStateText(m, now = Date.now()) {
   if (m.testing) return { text: 'testing…', tone: '' };
   if (m.problem) return { text: m.reason.startsWith('missing:') ? `${m.problem} · skipped until set` : m.problem, tone: 'err' };
@@ -65,18 +55,12 @@ export function memberStateText(m, now = Date.now()) {
   return { text: `${m.test.tools} tools · tested ${relTime(m.test.at, now)}`, tone: 'ok' };
 }
 
-// ── skills (docs/skills.md) ─────────────────────────────────────────────────────────────────────────
-/** "4 files · 1 script · 2 shell blocks" for a catalog skill or a set's skill card; files only when known (spec §6.2). */
 export function skillCountsText(x) {
   const scripts = Array.isArray(x.scripts) ? x.scripts.length : Number(x.scripts) || 0;
   return [...(typeof x.files === 'number' ? [plural(x.files, 'file')] : []), plural(scripts, 'script'),
     plural(Number(x.shellBlocks) || 0, 'shell block')].join(' · ');
 }
-/** A POSIX shell script in the skill: badged "shell scripts — Windows" (spec §5 Isolation). */
 export const hasShellScripts = (x) => Array.isArray(x.scripts) && x.scripts.some((p) => /\.sh$/i.test(String(p)));
-/** A set's skill card state line (spec §6.2), in the server's reason order (views.mjs skillReason, the order the "Skills
- *  in runs" tables show): no longer installed · plugin disabled · invalid · Team consent · off · plugin-root refs · in runs.
- *  A missing skill is `valid: false` with no problems, so it is checked before `valid`. */
 export function skillStateText(m) {
   if (m.reason === 'missing-skill') return { text: m.problem || 'the skill is no longer installed', tone: 'err' };
   if (m.reason === 'plugin-disabled') return { text: 'plugin disabled', tone: 'warn' };
@@ -88,14 +72,11 @@ export function skillStateText(m) {
   return { text: 'in runs', tone: 'ok' };
 }
 
-// ── the Connectors page controller ──────────────────────────────────────────────────────────────────
-/** `howto`: the page's How it works button (how-it-works.mjs's); every paint puts the same element at the head's end. */
 export function createMcpView({ host, api, navigate, confirm, modal, sheet = null, doc = globalThis.document, now = () => Date.now(), notify = null, howto = null }) {
   const st = { view: 'sets', setId: 'general', sets: null, set: null, servers: null, skills: null, testing: new Set(), msg: '', msgKind: '',
-    md: new Map(),   // SKILL.md: the text (or error) per skill id
-    open: new Map(), loadErr: null,   // a server row's fold (`set|server` → open?); the list that could not be read
+    md: new Map(),
+    open: new Map(), loadErr: null,
     filters: { servers: { q: '', chip: 'all', source: '' }, skills: { q: '', chip: 'all', source: '' }, sets: { q: '' } } };
-  // #555: a result is a toast; 'err-inline' (what load() reports) stays on the page's .form-msg line.
   const say = (text, kind = '') => {
     if (kind && kind !== 'err-inline' && text && notify) { notify({ tone: kind, ...splitMessage(text) }); text = ''; kind = ''; }
     if (kind === 'err-inline') kind = 'err';
@@ -108,14 +89,11 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   const setPath = (id) => `/api/mcp/sets/${enc(id)}`;
   const isTeam = (set) => set.group === 'team';
   const memberPath = (id, serverId) => `${setPath(id)}/members/${enc(serverId)}`;
-  const skillMemberPath = (id, skillId) => `/api/sets/${enc(id)}/skills/${enc(skillId)}`;   // spec §7: skill members live under /api/sets
+  const skillMemberPath = (id, skillId) => `/api/sets/${enc(id)}/skills/${enc(skillId)}`;
 
-  // Only the latest load paints: a slower answer for a set the user already left never lands (the
-  // cards on screen, and so every write they make, always belong to the set they were painted from).
   let loadSeq = 0;
   async function load() {
     const seq = ++loadSeq;
-    // Every view shows all three tab counts: the lists a view does not paint are read once and reused (D11).
     const fresh = (k) => st.view === k || !st[k];
     const [srv, skl, lst, one] = await Promise.all([
       fresh('servers') ? api('GET', '/api/mcp/servers') : null, fresh('skills') ? api('GET', '/api/skills') : null,
@@ -133,12 +111,12 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     }
     if (skl) {
       if (skl.ok && Array.isArray(skl.data.skills)) st.skills = skl.data.skills; else if (st.view === 'skills') st.skills = [];
-      if (skl.ok) st.folderImports = skl.data.folderImports !== false;   // a hosted Worca imports from a git URL or a paste only
+      if (skl.ok) st.folderImports = skl.data.folderImports !== false;
       if (st.view === 'skills') {
         const lib = (skl.ok && skl.data.library) || {};
         if (!skl.ok) { failInline(skl); st.loadErr = { what: 'skills', cause: errOf(skl) }; }
         else if (skl.data.newer) say('MCP registry files need a newer Worca', 'err-inline');
-        else if (lib.newer || lib.damaged) {   // P1 reads no imported skill then: say why none is listed
+        else if (lib.newer || lib.damaged) {
           say(lib.newer ? 'The skill library needs a newer Worca: imported skills are not listed'
             : 'The skill library file skills/library.json is damaged (fix it or remove it): imported skills are not listed', 'err-inline');
         }
@@ -146,7 +124,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     }
     if (lst) st.sets = lst.ok ? lst.data.sets : [];
     if (one) {
-      if (one.ok || one.status === 404 || st.set?.set.id !== st.setId) st.set = one.ok ? one.data : null;   // else the set on the page stays, with what is typed in it
+      if (one.ok || one.status === 404 || st.set?.set.id !== st.setId) st.set = one.ok ? one.data : null;
       if (!one.ok) failInline(one);
       else if (lst && lst.ok && lst.data.newer) say('MCP registry files need a newer Worca', 'err-inline');
     }
@@ -186,7 +164,6 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     return box;
   }
 
-  /** The Servers and Skills tabs: toolbar over one row list (Models Catalogue grammar); filters live in `st.filters`. */
   function catalogBody(kind) {
     const servers = kind === 'servers';
     const all = (servers ? st.servers : st.skills) || [];
@@ -217,7 +194,6 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     return body;
   }
 
-  // ── skills: the read-only SKILL.md sheet (spec §6.2, §6.3) ──
   async function fetchMd(id) {
     const r = await api('GET', `/api/skills/${enc(id)}/skill-md`);
     st.md.set(id, r.ok ? { text: r.data.text } : { error: (r.data && r.data.error) || `HTTP ${r.status}` });
@@ -234,9 +210,9 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       await fetchMd(id);
       if (shown(layer(), box)) fill();
     };
-    box.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-act="retry-md"]')) void read(); });   // the sheet is outside `host`
+    box.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-act="retry-md"]')) void read(); });
     const foot = [['Close', 'btn', () => layer().close()]];
-    if (st.view === 'skills') {   // the catalog's own actions; a set's member row is read-only here
+    if (st.view === 'skills') {
       if (x.source === 'library') foot.unshift(['Remove', 'btn btn-quiet btn-danger', () => { layer().close(); void removeSkillEntry(x); }]);
       if (x.source === 'library' && x.origin) foot.unshift(['Check for updates', 'btn', () => { layer().close(); void checkUpdate(id); }]);
       foot.unshift(['Add to set', 'btn', () => { layer().close(); addSkillTo(id); }]);
@@ -246,13 +222,9 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     if (!st.md.has(id) || st.md.get(id).error) await read();
   }
   const layer = () => sheet || modal;
-  /** Is `node` still in the dialog on screen? An action whose dialog was closed while it was out goes no further. */
   const shown = (l, node) => typeof l.shows !== 'function' || l.shows(node);
-  /** After a write went through: closes the dialog it came from, never one opened since. False: it was closed meanwhile. */
   const closeOwn = (l, node) => { const own = shown(l, node); if (own) l.close(); return own; };
 
-  /** At a click whose answer leads to another page: `go(route)` goes there, unless the person has moved on meanwhile. Then the
-   *  page they are on stays, with what they typed on it, and only its lists are read again. */
   const goFromHere = () => {
     const { location } = doc.defaultView;
     const at = location.hash;
@@ -260,17 +232,13 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   };
 
   // Why: Without this check, text typed in one set lands in the next set's field and is saved there.
-  let painted = null;   // the view and set of the last paint: a kept input never crosses to another set
-  /** The input on the page now for the field that `was` showed in the set `setId`: a repaint makes new ones. */
+  let painted = null;
   const sameField = (was, setId = st.set?.set.id) => (st.set?.set.id === setId ? [...host.querySelectorAll('input[data-field]')].find((i) => keyOf(i) === keyOf(was)) : undefined);
-  function paint(read = false) {   // `read`: right after the set was read
-    // Every save repaints the pane: the control the user is in (a field, a switch, the search box, a chip, a row button)
-    // keeps its text, caret and focus, or the next keystrokes land nowhere and an unsaved value is wiped.
+  function paint(read = false) {
     const a = doc.activeElement;
     const where = `${st.view}|${st.set ? st.set.set.id : ''}`;
-    // A value the server refused, one not sent yet, or one whose save is out, is on the page only: another row's save must not take it along.
     const unsaved = where !== painted ? [] : [...host.querySelectorAll('input[data-field]')].map((i) => [i, !read || saves.has(memberPath(st.set.set.id, i.dataset.server))])
-      .filter(([i, newer]) => newer || i.value.trim() !== i.dataset.saved);   // `newer`: the field knows of a save that `st.set` may not hold yet
+      .filter(([i, newer]) => newer || i.value.trim() !== i.dataset.saved);
     const keep = where === painted && a && a !== doc.body && host.contains(a) ? { key: keyOf(a), value: a.value === a.dataset.saved ? null : a.value, from: a.selectionStart, to: a.selectionEnd } : null;
     const strip = h(doc, 'div', 'mcp-req-strip');
     strip.dataset.mcpStrip = '';
@@ -287,13 +255,10 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     if (again) {
       again.focus();
       if (keep.from != null && again.matches('input[type="text"], input[type="search"]')) { if (keep.value != null) again.value = keep.value; again.setSelectionRange(keep.from, keep.to); }
-    } else if (howto && a === howto) howto.focus();   // the same button, moved to the new head: its focus moves with it
+    } else if (howto && a === howto) howto.focus();
     if (stripRenderer) stripRenderer(strip);
   }
 
-  // ── actions ──
-  /** `msgEl`: a modal's own message line — an error behind the modal's scrim is never seen. Once that modal is closed
-   *  the error is the page's again. */
   async function write(method, path, body, okText = '', msgEl = null) {
     const r = await (method === 'PUT' ? saves.save(path, () => api(method, path, body)) : api(method, path, body));
     if (!r.ok) {
@@ -306,7 +271,6 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     return r;
   }
   const saves = pendingSaves();
-  /** A save of `path` is out, and the page shows what it is about to replace: `list` read anew after it; false once another dialog holds typed text. */
   async function savedSince(path, list = path) {
     const [typed, r] = [typedSince(doc), await saves.read(path, () => api('GET', list))];
     // Why: A late dialog would replace one opened meanwhile, with the text typed in it.
@@ -341,7 +305,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     const renderExtra = () => { if (extra) slot.replaceChildren(extra(sel.value)); };
     sel.addEventListener('change', renderExtra);
     const first = options.find((o) => !o.disabled);
-    if (!first) {   // every choice is already there: an empty value would address no set or server
+    if (!first) {
       body.replaceChildren(h(doc, 'p', 'hint', `${label}: every choice is already there.`));
       modal.open(title, body, [['Close', 'btn btn-sm', () => modal.close()]]);
       return;
@@ -351,11 +315,10 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     modal.open(title, body, [['Cancel', 'btn btn-sm', () => modal.close()], [onPick.label, 'btn btn-primary btn-sm', () => onPick.fn(sel.value, slot, msg)]]);
   }
 
-  /** Add a server to a set: server (or set) picker, then that server's fields; Save and test. */
   async function addMember({ setId = null, serverId = null }) {
-    const inSet = new Set(setId ? (st.set?.members || []).map((m) => m.serverId) : []);   // before the await
+    const inSet = new Set(setId ? (st.set?.members || []).map((m) => m.serverId) : []);
     const typed = typedSince(doc);
-    const cat = ((await api('GET', '/api/mcp/servers')).data?.servers) || [];   // fresh: a plugin may have come or gone since
+    const cat = ((await api('GET', '/api/mcp/servers')).data?.servers) || [];
     if (typed()) return;
     const setName = (id) => (st.sets || []).find((s) => s.id === id)?.name || id;
     const extra = (pickServer) => {
@@ -371,7 +334,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       const { values, secrets } = collectFieldInputs(slot);
       const r = await write('PUT', memberPath(target, server), { enabled: true, values, secrets }, 'Server added', msg);
       if (!r) return;
-      if (!closeOwn(modal, msg)) { await load(); return; }   // closed meanwhile: the page shows it, no jump to the set and no test
+      if (!closeOwn(modal, msg)) { await load(); return; }
       st.setId = target;
       navigate(mcpRoute(target));
       await load();
@@ -406,7 +369,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
 
   async function onClick(e) {
     const tab = e.target.closest && e.target.closest('a[data-mcp-view]');
-    if (tab && host.contains(tab)) {   // a plain click navigates in place; a modified one is the browser's link
+    if (tab && host.contains(tab)) {
       if (!e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         const v = tab.dataset.mcpView;
@@ -420,7 +383,6 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     return onAction(b.dataset, b);
   }
 
-  /** The row's ⋯: each item carries the dataset its old button had, so it runs through onAction unchanged. */
   function openMore(b) {
     let items = [];
     try { items = JSON.parse(b.dataset.more); } catch { return; }
@@ -469,11 +431,10 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       const since = saves.has(setPath(cur.id)) ? await savedSince(setPath(cur.id)) : null;
       const v = since !== false && await promptName('Rename set', (since ? since.set : cur).name);
       if (!v || !await write('PUT', setPath(cur.id), { name: v }, 'Set renamed')) return;
-      if (st.set?.set.id === cur.id) st.set.set.name = v;   // for a Rename pressed before the set is read anew
+      if (st.set?.set.id === cur.id) st.set.set.name = v;
       return load();
     }
     if (d.act === 'duplicate') {
-      // P1 reserves "Team · " names and caps one at 40: a Team set's copy is named after its home.
       const v = await promptName(`Duplicate ${cur.name}`, `${cur.group === 'team' ? cur.name.slice('Team · '.length) : cur.name} copy`.slice(0, 40));
       if (!v) return;
       const go = goFromHere();
@@ -511,10 +472,10 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       const field = () => sameField({ dataset: { server: d.server, field: d.useTeam } }, cur.id);
       const i = field();
       const was = i.value;
-      i.value = d.value;                  // the same as typing it and leaving the field
+      i.value = d.value;
       await onChange({ target: i });
       const now = field();
-      if (now?.value === d.value && now.value.trim() !== now.dataset.saved) now.value = was;   // refused: what it replaced is back
+      if (now?.value === d.value && now.value.trim() !== now.dataset.saved) now.value = was;
       return;
     }
     if (d.addTo) return addMember({ serverId: d.addTo });
@@ -546,14 +507,12 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       if (await write('PUT', memberPath(st.set.set.id, t.dataset.toggle), { enabled: t.checked })) await load();
       else t.checked = !t.checked;
     } else if (t.dataset.field) {
-      // A value paint() restored after a repaint is no "change" to the browser any more: leaving the field (focusout)
-      // saves it too, and the one of change/focusout that comes second finds it saved.
       const v = t.value.trim();
       if (v === t.dataset.saved) return;
       const [prev, setId] = [t.dataset.saved, st.set.set.id];
       t.dataset.saved = v;
       if (await write('PUT', memberPath(setId, t.dataset.server), { values: { [t.dataset.field]: v } })) await load();
-      else for (const x of [t, sameField(t, setId)]) if (x?.dataset.saved === v) x.dataset.saved = prev;   // else a later text is on its way, or stored
+      else for (const x of [t, sameField(t, setId)]) if (x?.dataset.saved === v) x.dataset.saved = prev;
     }
   }
 
@@ -564,7 +523,6 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     inp.setAttribute('aria-label', 'Name');
     body.append(h(doc, 'label', '', 'Name'), inp);
     return new Promise((resolve) => {
-      // The shell's own dismissal (header Close, Escape) answers "no name" too — never a caller waiting forever.
       let unhook = null;
       const settle = (v) => { if (unhook) { unhook(); unhook = null; } modal.close(); resolve(v); };
       if (typeof modal.onClose === 'function') unhook = modal.onClose(() => settle(null));
@@ -591,7 +549,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
 
   async function addProject() {
     // Why: Read before the await: later st.set can be another set, and the project would be given that one.
-    const { id: setId, group, name, usedBy } = st.set.set;   // before the await (see onClick's `cur`)
+    const { id: setId, group, name, usedBy } = st.set.set;
     const typed = typedSince(doc);
     const r = await api('GET', '/api/projects');
     if (typed()) return;
@@ -661,21 +619,18 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     layer().open(edit ? `Edit definition · ${server.base}` : 'Add MCP server', wrap, list, { kind: 'form', width: 'lg' });
   }
 
-  /** Import skill (skill-import.mjs): a finished import is said, and the skills are read again. */
   function importSkill() {
     openSkillImport({ api, modal, doc, folderImports: st.folderImports, onRefused: (text) => say(text, 'err'), onDone: async ({ name }) => {
       say(`Imported ${name}`, 'ok');
-      st.skills = null;   // the person may be on another page by now: it stays, with the new count
+      st.skills = null;
       await load();
     } });
   }
 
-  /** Servers view › Import from other tools (mcp-server-import.mjs): the picked "Into set" takes the new Manual servers; the list is read again. */
   function importServers() {
     const into = (st.sets || []).filter((x) => x.group !== 'team');
     openMcpImport({ api, modal, doc, sets: into.map((x) => ({ id: x.id, name: x.name })), initialSet: st.view === 'sets' ? st.setId : 'general',
       onDone: async ({ detail, names = [], set = null }) => {
-        // The import adds definitions only: the picked set takes each new server (no values yet; a secret shows as Needs setup).
         const put = set ? await Promise.all(names.map((n) => api('PUT', memberPath(set, `manual:${n}`), { enabled: true, values: {}, secrets: {} }))) : [];
         const setName = (into.find((x) => x.id === set) || {}).name;
         const failed = names.filter((_, i) => !put[i] || !put[i].ok);
@@ -690,7 +645,6 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       onChanged: async () => { st.servers = null; await load(); } });
   }
 
-  /** Skills view › Add to set: General and user sets; a set the skill is in already is disabled (spec §6.3). */
   function addSkillTo(skillId) {
     const e = (st.skills || []).find((x) => x.id === skillId);
     if (!e) return;
@@ -702,14 +656,13 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       } });
   }
 
-  /** + Add skill: the catalog as a radio list; a skill the set holds, a name it holds and an invalid skill are greyed (spec §6.2). */
   async function addSkill(set) {
-    const inSet = new Map((st.set?.skills || []).map((m) => [m.skillId, m.name]));   // before the await
+    const inSet = new Map((st.set?.skills || []).map((m) => [m.skillId, m.name]));
     const names = new Set(inSet.values());
     const typed = typedSince(doc);
     const r = await api('GET', '/api/skills');
     if (typed()) return;
-    if (!r.ok) {   // a catalog that could not be read is never "No skills yet"
+    if (!r.ok) {
       modal.open(`Add skill to ${set.name}`, h(doc, 'p', 'hint err', (r.data && r.data.error) || `HTTP ${r.status}`), [['Close', 'btn btn-sm', () => modal.close()]]);
       return;
     }
@@ -746,30 +699,27 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     }]]);
   }
 
-  /** Check for updates → what changed at the origin → Update (spec §5: updates are never automatic). */
   async function checkUpdate(skillId) {
     const e = (st.skills || []).find((x) => x.id === skillId);
-    if (!e || checking.has(skillId)) return;   // one check per skill at a time: each fetches the origin and stages a copy
+    if (!e || checking.has(skillId)) return;
     checking.add(skillId);
     say(`Checking ${e.name} for updates…`);
     const typed = typedSince(doc);
     const r = await api('POST', `/api/skills/${enc(skillId)}/update/preview`, undefined, { asks: true });
     checking.delete(skillId);
     if (st.view === 'skills') say('');
-    if (st.view !== 'skills' || (r.ok && typed())) {   // left meanwhile, or a dialog with typed text is open: open nothing over it, drop the stage
+    if (st.view !== 'skills' || (r.ok && typed())) {
       if (r.ok && r.data && r.data.stage) await api('DELETE', `/api/skills/import/${enc(r.data.stage)}`);
-      if (st.view === 'skills') await load();          // the row's badge says what the check found
+      if (st.view === 'skills') await load();
       return;
     }
-    if (!r.ok && r.status === 409 && r.data?.code === 'GIT_MISSING' && !typed()) {   // its origin is off GitHub and git is missing: say so in the dialog
+    if (!r.ok && r.status === 409 && r.data?.code === 'GIT_MISSING' && !typed()) {
       modal.open(`Update ${e.name}`, h(doc, 'span', 'badge waiting pl-needs-git', 'Needs git'), [['Close', 'btn btn-sm', () => modal.close()]]);
       return;
     }
     if (!r.ok) { fail(r); return; }
     const { stage, added = [], removed = [], changed = [], inspection = null } = r.data;
     const discard = () => api('DELETE', `/api/skills/import/${enc(stage)}`);
-    // The check recorded its answer (the "update available" badge, recordSkillUpdateCheck): the catalog is read again
-    // when the modal shows "up to date" or is cancelled, so the row's badge says what the check found.
     if (!added.length && !removed.length && !changed.length) {
       await discard();
       modal.open(`${e.name} is up to date`, h(doc, 'p', 'hint', 'Its origin holds the files the library has.'), [['Close', 'btn btn-sm', () => modal.close()]]);
@@ -794,27 +744,27 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     msg.setAttribute('aria-live', 'polite');
     body.append(consentNode(doc, inspection || {}), msg);
     let applying = false;
-    const cancel = async () => { if (applying) return; modal.close(); await discard(); await load(); };   // never the stage an Update is moving
+    const cancel = async () => { if (applying) return; modal.close(); await discard(); await load(); };
     modal.open(`Update ${e.name}`, body, [
       ['Cancel', 'btn btn-sm', cancel],
       ['Update', 'btn btn-primary btn-sm', async () => {
         if (problems.length) { msg.textContent = 'This update cannot be applied: see the problems above.'; msg.className = 'form-msg err'; return; }
-        if (applying) return;   // it would post the stage again, after the first one moved it
+        if (applying) return;
         applying = true;
-        msg.textContent = `Updating ${e.name}…`;   // Cancel and a second press wait for the answer
+        msg.textContent = `Updating ${e.name}…`;
         msg.className = 'form-msg';
         const ok = await write('POST', `/api/skills/${enc(skillId)}/update`, { stage }, `Updated ${e.name}`, msg);
         applying = false;
         const own = ok ? closeOwn(modal, msg) : shown(modal, msg);
         if (ok) st.md.delete(skillId);
         else if (own) return;
-        else await discard();   // refused with the dialog gone: nobody is left to try this stage again
+        else await discard();
         await load();
       }],
     ]);
-    if (modal.afterClose) modal.afterClose(cancel);   // the dialog's own Close is Cancel: the stage goes, the badge is read again
+    if (modal.afterClose) modal.afterClose(cancel);
   }
-  const checking = new Set();   // the skill ids whose Check for updates is in flight
+  const checking = new Set();
 
   host.addEventListener('click', (e) => { void onClick(e); });
   host.addEventListener('change', (e) => { void onChange(e); });
@@ -823,7 +773,6 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     if (t.dataset && t.dataset.cxSearch) { st.filters[t.dataset.cxSearch].q = t.value; paint(); }
     else if (t.id === 'cx-set-find') { st.filters.sets.q = t.value; paint(); }
   });
-  // One Tab stop per list; ↑/↓ (Home/End) move between its items, Enter on a server or skill row opens its main action.
   host.addEventListener('keydown', (e) => {
     const list = e.target.closest && e.target.closest('.cx-rail, .cx-list');
     if (!list || !host.contains(list)) return;
@@ -843,30 +792,25 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   host.addEventListener('focusout', (e) => { if (e.target.dataset && e.target.dataset.field) void onChange(e); });
 
   return {
-    /** Route entry: '' | 'sets/<id>' | 'servers' | 'servers/<id>' | 'skills' (the part after #connectors/). */
     show(sub = '') {
       const r = parseMcpParam(sub);
       st.view = r.view;
       if (r.setId) st.setId = r.setId;
       st.msg = '';
       // Why: Kept over a visit, SKILL.md could show the text from before a plugin update.
-      st.md.clear();       // each entry reads SKILL.md again: a plugin update or an Update may have changed it
-      if (r.server) st.filters.servers = { q: '', chip: 'all', source: '' };   // the routed row must be on the page
+      st.md.clear();
+      if (r.server) st.filters.servers = { q: '', chip: 'all', source: '' };
       return load();
     },
   };
 }
 
-// ── resolution tables: the project MCP tab and the workspace overview (spec §8) ───────────────────
 function statusFor(row, sets) {
   if (row.why) return row.reason === 'off' ? 'off' : row.reason === 'needs-consent' ? `off: ${row.why}` : `${row.why} in ${row.setName}`;
   const member = (sets || []).find((s) => s.id === row.setId)?.members.find((m) => m.serverId === row.serverId);
   return { ok: 'ok', stale: 'stale', none: 'not tested', failed: 'test failed' }[member ? member.test : 'none'];
 }
-/** `preview` = POST /api/mcp/preview (a skipped row's reason text is its `why`); `sets` = GET /api/mcp/sets .sets
- *  (for test states). `from(setId)` adds a From cell (the workspace Overview). */
 function serverRows(doc, preview, sets, from = null) {
-  // A missing-server skip has no copy name (copy: null): it reads as its server id.
   const nameOf = (r) => r.copy ?? r.serverId;
   return [...(preview.copies || []), ...(preview.skipped || [])]
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b)) || a.setId.localeCompare(b.setId))
@@ -889,21 +833,18 @@ export function renderResolution(doc, title, preview, sets, what = 'project') {
   card.append(...rows, h(doc, 'small', 'hint', 'A copy whose name is taken in a run is renamed with _w when the run starts.'));
   return card;
 }
-// ── skills in runs (skills registry spec §6.5, §6.6): preview.skills = { mounted, plugins, skipped:[{…, why}], layer, newer } ──
+
 const SKILL_LAYER_WORDS = {
   'sideload-disabled': 'this machine’s managed Claude Code settings turn off --plugin-dir',
   'cli-no-plugin-dir': 'this Claude Code has no --plugin-dir',
   'engine-no-skill-mount': 'this run has no .agents/skills mount for its engine',
 };
-/** `blocked`: no set skill loads (preview.skills.layer.blocked) — a row with no skip reason still never loads. */
 function skillStatus(r, blocked = false) {
   if (!r.reason) return blocked ? 'not loaded' : 'ok';
   if (r.reason === 'off') return 'off';
   if (r.reason === 'needs-consent') return `off: ${r.why || 'turn it on in the team checklist'}`;
   return r.why || r.reason;
 }
-/** Mounted then skipped skills, by the name agents call: P4's preview puts `qualifiedName` (`<plugin name>:<skill>`) on
- *  every mounted AND skipped row; the bare name only if a row ever lacks it. `from(setId)` adds a From cell. */
 function skillRows(doc, preview, from = null) {
   const sk = preview.skills || {};
   const blocked = !!(sk.layer && sk.layer.blocked);
@@ -922,14 +863,12 @@ function skillRows(doc, preview, from = null) {
     });
 }
 function skillLayerNote(doc, preview) {
-  // P4 sends `skills: null` when the skills half of the preview failed: that is not "no skills".
   if (preview.skills === null) return h(doc, 'p', 'hint err', 'Skills from sets could not be resolved: reload the page to try again');
   const sk = preview.skills || {};
   if (sk.newer) return h(doc, 'p', 'hint err', 'Set files need a newer Worca: no skills from sets reach runs');
   const b = sk.layer && sk.layer.blocked;
   return b ? h(doc, 'p', 'hint warn', `skills from sets not loaded: ${sk.layer.text || SKILL_LAYER_WORDS[b] || b}`) : null;
 }
-/** "Skills in runs on X" (spec §6.5): the name agents call · set link · status or skip reason. */
 export function renderSkillResolution(doc, title, preview, what = 'project') {
   const card = h(doc, 'section', 'card mcp-resolution sk-resolution');
   card.appendChild(h(doc, 'h2', '', title));
@@ -943,9 +882,6 @@ export function renderSkillResolution(doc, title, preview, what = 'project') {
   return card;
 }
 
-/** The workspace Overview's read-only "Sets from member projects" (spec §6.6, F7): what a workspace run gets — its
- *  members' sets and the workspace policy's Team set — each row with the member project(s) its set comes from.
- *  `members` = [{ key, name }]; `preview.sets[].routes` names the projects that bring each set. */
 export function renderMemberSets(doc, { name, preview, sets, members }) {
   const card = h(doc, 'section', 'card mcp-resolution sk-members');
   const head = h(doc, 'div', 'card-head');
@@ -996,8 +932,6 @@ export function renderMemberSets(doc, { name, preview, sets, members }) {
   return card;
 }
 
-/** `skillsTitle` adds the skills table beside the servers one (the project Sets tab); `members` ([{ key, name }]) paints
- *  the workspace Overview's "Sets from member projects" instead, `title` being the workspace's name. */
 export async function paintMcpResolution(host, { target, title, skillsTitle = null, members = null, api, doc = globalThis.document }) {
   const [p, s] = await Promise.all([api('POST', '/api/mcp/preview', { target }, { asks: true }), api('GET', '/api/mcp/sets')]);
   if (!p.ok) { host.replaceChildren(h(doc, 'small', 'hint err', p.data?.error || `HTTP ${p.status}`)); return; }
@@ -1008,8 +942,6 @@ export async function paintMcpResolution(host, { target, title, skillsTitle = nu
   host.replaceChildren(...cards);
 }
 
-/** The project page's Sets tab (key mcp): its sets (chips, Add set, Include General in runs, the Team chip) and
- *  the servers and skills its runs get. No configuration here. */
 export async function mountProjectMcp(sec, { key, name, api, doc = globalThis.document }) {
   const r = await api('GET', `/api/mcp/projects/${enc(key)}`);
   if (!r.ok) { sec.replaceChildren(h(doc, 'small', 'hint err', r.data?.error || `HTTP ${r.status}`)); return; }
@@ -1064,8 +996,6 @@ export async function mountProjectMcp(sec, { key, name, api, doc = globalThis.do
   await paintMcpResolution(servers, { target: { projectKey: key }, title: `Servers in runs on ${name}`, skillsTitle: `Skills in runs on ${name}`, api, doc });
 }
 
-// ── the repository's own .mcp.json and .agents/mcp_config.json (src/core/mcpjson-approval.mjs): a run starts only the
-// approved ones, on every engine, so an unapproved one gets an Approve button ──
 const COMMITTED_STATUS = { approved: 'approved', unapproved: 'not approved: runs leave it out', disabled: 'turned off in Claude Code settings' };
 export async function paintCommittedMcp(sec, { key, api, doc = globalThis.document }) {
   const r = await api('GET', `/api/mcp/projects/${enc(key)}/mcpjson`);
@@ -1121,12 +1051,9 @@ export async function paintCommittedMcp(sec, { key, api, doc = globalThis.docume
   sec.replaceChildren(card);
 }
 
-/** Settings › Ask Worca: the General set in one line — its servers and its skills — with a link to edit it (spec §9.5;
- *  skills registry §6.12). */
 export async function paintAskMcpBlock(host, { api, doc = globalThis.document }) {
   const [r, g] = await Promise.all([api('GET', '/api/mcp/sets'), api('GET', '/api/mcp/sets/general')]);
   const general = r.ok && Array.isArray(r.data?.sets) ? r.data.sets.find((s) => s.id === 'general') : null;
-  // What a chat can get: General's skills that are on and have no reason to be skipped (off, invalid, missing, plugin off).
   const skills = g.ok && Array.isArray(g.data?.skills) ? g.data.skills.filter((m) => m.enabled && !m.reason) : [];
   const row = h(doc, 'div', 'mcp-usedby');
   row.appendChild(h(doc, 'span', 'hint', 'General set'));

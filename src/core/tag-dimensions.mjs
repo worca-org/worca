@@ -1,7 +1,3 @@
-// src/core/tag-dimensions.mjs — which tag dimensions apply (D7): the run target's team policy
-// field runs.tagDimensions, else the user's Settings list, else none. Cache-only policy reads
-// (discover:false): a page load never fetches git. Enforcement (runs.enforceTags or Settings ›
-// Tags) and the run-start pre-fill (applyTagRules) live here too.
 import { resolveProjectPolicy, resolveWorkspacePolicy } from './policy/sync.mjs';
 import { fieldsForRun } from './policy/effective.mjs';
 import { userTagDimensions, userEnforceTags } from './settings.mjs';
@@ -14,7 +10,6 @@ import { normaliseDimensions, mergeDimensions, prefillTags, tagsProblemText } fr
 export const POLICY_FIELD = 'runs.tagDimensions';
 export const ENFORCE_FIELD = 'runs.enforceTags';
 
-/** A resolved policy → { dims: [...]|null, enforce: bool|null }, or null when it sets neither field. */
 export function teamTagFields(r, { workspaceRun = false } = {}) {
   if (!r?.ok || !r.doc) return null;
   const f = fieldsForRun(r.doc, { workspaceRun });
@@ -23,10 +18,8 @@ export function teamTagFields(r, { workspaceRun = false } = {}) {
   return dims || enforce != null ? { dims, enforce } : null;
 }
 
-/** Kept for allTagDimensions (unchanged callers): a resolved policy → its dimensions, or null. */
 export function dimensionsFromPolicy(r, opts = {}) { return teamTagFields(r, opts)?.dims ?? null; }
 
-/** One run target → { source: 'policy'|'settings'|null, home, dims, enforce } (D6). Never throws. */
 export async function dimensionsForTarget({ projectDir = null, workspaceId = null } = {}, io = {}) {
   const { resolveProject = resolveProjectPolicy, resolveWorkspace = resolveWorkspacePolicy, user = userTagDimensions, userEnforce = userEnforceTags } = io;
   let r = null;
@@ -43,7 +36,6 @@ export async function dimensionsForTarget({ projectDir = null, workspaceId = nul
   return { source: dims.length ? 'settings' : null, home: team ? r.home : null, dims, enforce };
 }
 
-/** Settings › Tags lock (D8): the first registered project whose team policy sets either field. */
 export async function teamTagPolicy(io = {}) {
   const { projects = listProjects, resolveProject = resolveProjectPolicy } = io;
   for (const p of await projects()) {
@@ -56,7 +48,6 @@ export async function teamTagPolicy(io = {}) {
   return null;
 }
 
-/** Pre-fill sources for one target (D5): a project's default tags and this person's last tags there. */
 export function prefillSources({ projectDir = null, person = null } = {}) {
   const none = { projectDefaults: [], lastUsed: [] };
   if (!projectDir) return none;
@@ -69,10 +60,6 @@ export function prefillSources({ projectDir = null, person = null } = {}) {
   return { projectDefaults, lastUsed };
 }
 
-/**
- * The run-start gate (D9–D11, D14): with enforcement on for this target, pre-fill the tags,
- * then report the problem left, if any. Otherwise the tags pass through untouched (enforced:false).
- */
 export async function applyTagRules({ projectDir = null, workspaceId = null, tags = [], person = null } = {}, io = {}) {
   const { rules = dimensionsForTarget, sources = prefillSources } = io;
   const { dims, enforce } = await rules({ projectDir, workspaceId }, io);
@@ -81,14 +68,13 @@ export async function applyTagRules({ projectDir = null, workspaceId = null, tag
   return { tags: filled, error: tagsProblemText(dims, filled), enforced: true };
 }
 
-/** Machine-wide (Statistics, Runs list, Team metrics): every project policy's list, then Settings. */
 export async function allTagDimensions(io = {}) {
   const { projects = listProjects, resolveProject = resolveProjectPolicy, user = userTagDimensions } = io;
   const lists = [];
   for (const p of await projects()) {
     if (!p.exists) continue;
     // Why: One project whose policy cannot be read would leave every page without tag dimensions.
-    try { const d = dimensionsFromPolicy(await resolveProject(p.path, { discover: false })); if (d) lists.push(d); } catch { /* local settings apply */ }
+    try { const d = dimensionsFromPolicy(await resolveProject(p.path, { discover: false })); if (d) lists.push(d); } catch {}
   }
   let local = [];
   try { local = user(); } catch { local = []; }

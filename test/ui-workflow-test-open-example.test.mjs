@@ -1,7 +1,3 @@
-// test/ui-workflow-test-open-example.test.mjs — pre-merge QA (B1 and the "lost click"): opening an example read its 7
-// independent reads one after another, about 5 s where git is slow, while the address still named the list. A reload in
-// that time came back to the list, and a click looked lost. Now the reads go out together, and the address names the
-// example while it opens.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,7 +11,6 @@ const overview = { workflowId: 'wf_a', name: 'Brief writer', ctx: { liveVersionN
 const example = { id: 1, name: 'Bulk invoice export', request: 'Write the brief.', files: [], answers: [], basics: { minWords: null, maxWords: null },
   checks: [], criteria: [], judge: null, project: null, liked: null };
 
-/** Every read waits until `release()`, so the test sees which reads are out at once. */
 function harness({ exampleStatus = 200 } = {}) {
   const w = new JSDOM('<!doctype html><html data-flags="workflowTests"><body><div id="wfv-tests"></div></body></html>', { url: 'http://localhost/#workflows/wf_a/tests' }).window;
   globalThis.document = w.document;
@@ -56,7 +51,7 @@ test('an example\'s address opens it: the reads go out together, and the address
   await settle();
   h.hold();
   h.calls.length = 0;
-  ctl.route('wf_a', 'tests/1', true);            // a reload or a link on #workflows/wf_a/tests/1
+  ctl.route('wf_a', 'tests/1', true);
   await settle();
   const reads = [`GET ${B}/examples/1`, 'GET /api/workflow-tests/projects', `GET ${B}/plan?b=draft&tries=1`, `GET ${B}/judge-models`,
     `GET ${B}/examples/1/criteria`];

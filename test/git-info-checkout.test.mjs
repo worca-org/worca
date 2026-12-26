@@ -1,7 +1,3 @@
-// git-info additions for Check out (#529): PR lifecycle lookup that reports
-// CLOSED, remote-tracking branch discovery and local branch restore.
-// Every command goes through the stubbed runner; no git or gh is spawned.
-
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {

@@ -1,9 +1,3 @@
-// test/ask-model-tools.test.mjs
-// Ask Worca's model + provider tools (docs/models.md "Chat"): the propose_model_change
-// validator over injected readers (credentials only as ${VAR}, read-only sources, warnings that say
-// what will still stop a model), the edit merge the apply replays, the conditional tool family and
-// its dispatch, the apply over injected setters, and the settings setters' dry run against a
-// sandboxed HOME — which must never write.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
@@ -19,7 +13,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const LLAMA = { provider: 'openai', api: 'openai-chat', model: 'qwen', baseUrl: 'http://127.0.0.1:8080/v1', capabilities: { maxPromptTokens: 65536, maxOutputTokens: 8192 } };
 
-/** A validator over an in-memory catalog; the dry-run setters echo what a write would store. */
 function fixture({ globals = [], plugins = [], policy = [], env = {}, providers = {}, openrouter = {}, legacyKey = false, ready = () => ({ ok: true }), refs = () => ({ steps: [], nodes: [], predefinedShadow: false }), copilot = [] } = {}) {
   const calls = [];
   const cfg = (n) => ({ maxConcurrent: 8, ...(n === 'copilot' ? { accountType: 'individual' } : { baseUrl: n === 'openai' ? 'https://api.openai.com/v1' : 'https://api.anthropic.com' }), ...(providers[n] || {}) });
@@ -39,7 +32,7 @@ function fixture({ globals = [], plugins = [], policy = [], env = {}, providers 
       if (!Object.keys(next.env).length) delete next.env;
       return next;
     },
-    updateProvider: async (n, p, o) => { calls.push(['provider', n, p, o]); const next = { ...cfg(n) }; for (const [k, v] of Object.entries(p)) { if (v === null || v === '') delete next[k]; else next[k] = v; } if (n === 'copilot' && copilotBlockHost(next) !== copilotBlockHost(cfg(n))) delete next.githubToken; return next; },   // as the real setter: a host move signs out
+    updateProvider: async (n, p, o) => { calls.push(['provider', n, p, o]); const next = { ...cfg(n) }; for (const [k, v] of Object.entries(p)) { if (v === null || v === '') delete next[k]; else next[k] = v; } if (n === 'copilot' && copilotBlockHost(next) !== copilotBlockHost(cfg(n))) delete next.githubToken; return next; },
     providerConfig: cfg, providerReadiness: ready, modelRefs: refs, envHas: (k) => k in env,
     copilotModels: async () => copilot,
     openRouterConfig: orCfg,
@@ -142,7 +135,6 @@ test('edit_model: upstream merges into the stored block, the stored key is kept 
   assert.deepEqual(r.card.rows, [{ field: 'Limits', before: 'maxPromptTokens 100000', after: 'maxPromptTokens 128000 · maxOutputTokens 16000' }]);
   assert.ok(!JSON.stringify(r.card).includes('sk-secret-literal-1234'), 'the card never carries the literal key');
   assert.deepEqual(r.card.change, { id: 'oa', patch: { upstream: { capabilities: { maxPromptTokens: 128000, maxOutputTokens: 16000 } } } }, 'the card stores the patch, not the merged block');
-  // A patch that changes nothing is refused.
   assert.match((await validate({ kind: 'edit_model', id: 'oa', model: { label: 'OA' } })).errors[0], /nothing changes/);
   assert.match((await validate({ kind: 'edit_model', id: 'oa', model: {} })).errors[0], /at least one of label/);
 });
@@ -162,7 +154,6 @@ test('mergeEditPatch: null removes a field/limit, upstream:null drops the bridge
       assert.deepEqual(mergeEditPatch(cur, { upstream: { provider: 'openai', model: 'o3' } }).upstream.capabilities, { reasoning: true });
       assert.deepEqual(mergeEditPatch(cur, { upstream: { model: 'gpt-5.4', capabilities: { reasoningEfforts: ['low', 'high'] } } }).upstream.capabilities, { reasoning: true, reasoningEfforts: ['low', 'high'] });
       assert.deepEqual(mergeEditPatch(cur, { upstream: { capabilities: { maxPromptTokens: 1000 } } }).upstream.capabilities, { reasoning: true, reasoningEfforts: ['low', 'medium', 'high'], maxPromptTokens: 1000 });
-      // The same id restated with padding is not a re-point (the store trims it).
       assert.deepEqual(mergeEditPatch(cur, { upstream: { model: ' gpt-5.5 ' } }).upstream.capabilities, { reasoning: true, reasoningEfforts: ['low', 'medium', 'high'] });
       assert.deepEqual(mergeEditPatch({ upstream: { provider: 'copilot', api: 'openai-chat', model: 'm', capabilities: { reasoningEfforts: ['low'] } } }, { upstream: { model: 'n' } }).upstream, { provider: 'copilot', api: 'openai-chat', model: 'n' });
     } },
@@ -219,15 +210,11 @@ test('provider: base URL / key reference / concurrency validate; sign-in fields 
   assert.match(r.errors[0], /openai apiKey must be a \$\{VAR\} reference/);
   r = await validate({ kind: 'provider', provider: 'copilot', set: { githubToken: 'gho_x' } });
   assert.match(r.errors[0], /githubToken is not settable here; the Copilot sign-in happens under Models › Providers/);
-  // No longer special-cased: the real updateProvider refuses it as an unknown provider field; this file's stub
-  // updateProvider (line ~39) accepts any key, so the card shows no visible row and the answer is "nothing changes".
   r = await validate({ kind: 'provider', provider: 'copilot', set: { acknowledgedTerms: new Date().toISOString() } });
   assert.equal(r.ok, false);
   assert.match(r.errors[0], /nothing changes/);
   r = await validate({ kind: 'provider', provider: 'openai', set: { baseUrl: 'https://api.openai.com/v1' } });
   assert.match(r.errors[0], /nothing changes/);
-  // Only what the card shows is applied: an unchanged cap stays out of change.set, so an Apply after a Providers-tab
-  // save of the cap keeps that save (the stored set is written as it is, model-deps.mjs applyModelChange).
   r = await validate({ kind: 'provider', provider: 'openai', set: { maxConcurrent: 8, baseUrl: 'http://127.0.0.1:8080/v1' } });
   assert.deepEqual(r.card.rows.map((x) => x.field), ['Base URL']);
   assert.deepEqual(r.card.change, { provider: 'openai', set: { baseUrl: 'http://127.0.0.1:8080/v1' } });
@@ -286,7 +273,6 @@ test('provider openrouter: its own row, card and errors — the key only as ${VA
       assert.deepEqual(r.errors, ['openrouter needs set: {apiKey?, maxConcurrent?, order?, sort?, allowFallbacks?}']);
       r = await validate({ kind: 'provider', provider: 'openrouter', set: { maxConcurrent: 8 } });
       assert.match(r.errors[0], /nothing changes/);
-      // Only what the card shows is applied: the unchanged cap stays out of change.set.
       r = await validate({ kind: 'provider', provider: 'openrouter', set: { maxConcurrent: 8, sort: 'price' } });
       assert.deepEqual(r.card.rows, [{ field: 'Sort providers by', before: 'OpenRouter default', after: 'price' }]);
       assert.deepEqual(r.card.change, { provider: 'openrouter', set: { sort: 'price' } });
@@ -361,7 +347,6 @@ test('imports: import_copilot only offered ids; import_endpoint quotes the serve
       assert.match((await withEp({ kind: 'import_endpoint', ids: ['nomic:latest'] })).errors[0], /^nomic:latest: an embedding model/);
       assert.match((await withEp({ kind: 'import_endpoint', ids: ['ghost'] })).errors[0], /Ollama at http:\/\/127\.0\.0\.1:11434\/v1 does not serve: ghost/);
       assert.match((await withEp({ kind: 'import_endpoint', ids: [] })).errors[0], /import_endpoint needs ids/);
-      // A card made without a baseUrl applies against the provider's own.
       const dflt = await withEp({ kind: 'import_endpoint', ids: ['qwen3-coder:30b'] });
       assert.deepEqual(dflt.card.change, { ids: ['qwen3-coder:30b'] });
     } },
@@ -412,9 +397,6 @@ test('tools: the family is listed only with a models bundle, last, and dispatche
   assert.match(desc, /never the value: a literal key is refused/);
 });
 
-// The tools and the rules NAME the wire protocols; a name the validator does not know sends the
-// model into a refusal it can only recover from by guessing (upstream.api "anthropic-messages"
-// was exactly that). Pin both to UPSTREAM_APIS.
 test('the api names in the tool descriptions and rule 18 are the ones the validator accepts', async () => {
   const { UPSTREAM_APIS } = await import('../src/core/model-env.mjs');
   const tools = createAskTools({ limits: {}, redact: (s) => s, models: { list: async () => ({}), providers: async () => ({}), test: async () => ({}), copilotModels: async () => [], validateChange: async () => ({}) } });
@@ -435,7 +417,6 @@ test('rule 18 names the Models tabs and the OpenRouter row; no rule names the ol
   assert.doesNotMatch(ASK_SYSTEM_RULES, /on the Models page/);
 });
 
-// ── the setters' dry run, against a sandboxed HOME ───────────────────────────
 const home = tmpDir('worca-cc-askmodel-home-');
 const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 after(() => {
@@ -543,7 +524,7 @@ test('OpenRouter through the real readers: get_providers never shows the key, th
       assert.equal(r.ok, true, JSON.stringify(r.errors));
       assert.deepEqual(r.card.rows, [{ field: 'Sort providers by', before: 'OpenRouter default', after: 'price' }]);
       assert.equal('maxConcurrent' in r.card.change.set, false, 'the unchanged cap is not in the stored set');
-      await updateOpenRouter({ maxConcurrent: 4 });   // Models › Providers › OpenRouter, between the card and its Apply
+      await updateOpenRouter({ maxConcurrent: 4 });
       assert.deepEqual(await applyModelChange(r.card), { ok: true, detail: 'OpenRouter provider saved' });
       const saved = openRouterConfig();
       assert.equal(saved.maxConcurrent, 4, 'the cap saved after the card was proposed stays');
@@ -613,18 +594,14 @@ test('propose provider copilot on a GHE.com tenant: card rows show both fields; 
   ]);
   assert.deepEqual(r.card.warnings, []);
   assert.deepEqual(r.card.change, { provider: 'copilot', set: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' }, agreedSignOut: null });
-  // Signed in: the host change drops the sign-in, and the card says so.
   writeFileSync(file, JSON.stringify({ providers: { copilot: { githubToken: 'gho_x', login: 'octo' } } }));
   r = await propose({ accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' });
   assert.equal(r.ok, true);
   assert.ok(r.card.warnings.includes('changing the GitHub host signs out of GitHub Copilot; the user signs in again under Models › Providers'), JSON.stringify(r.card.warnings));
   assert.deepEqual(r.card.change.agreedSignOut, { host: 'github.com', login: 'octo' });
-  // The token is not settable here, and the file is untouched by the dry runs.
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { providers: { copilot: { githubToken: 'gho_x', login: 'octo' } } });
-  // A same-type change keeps the sign-in: no warning.
   r = await propose({ accountType: 'business' });
   assert.deepEqual(r.card.warnings, []);
-  // A host alone while the type is individual: the settings message, no card.
   r = await propose({ enterpriseHost: 'acme.ghe.com' });
   assert.equal(r.ok, false);
   assert.match(r.errors[0], /enterpriseHost applies only to accountType ghe-com/);

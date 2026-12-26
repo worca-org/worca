@@ -1,4 +1,3 @@
-// test/git-record.test.mjs — recordGit() sees the git of this file and of the programs it starts, per repository, and nobody else's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -35,7 +34,7 @@ test('every checkout of the repository counts, and the record can be asked for f
 test('what another session does in the same checkout is not in the record', () => {
   const shared = gitDir('shared');
   const before = record.ranIn(shared);
-  const { GIT_TRACE2_EVENT, ...theirs } = process.env;   // a session that was not started from here
+  const { GIT_TRACE2_EVENT, ...theirs } = process.env;
   const dir = worktree();
   for (const args of [['worktree', 'add', '-q', '-b', 'theirs', dir], ['worktree', 'remove', dir], ['branch', '-D', 'theirs']]) execFileSync('git', args, { cwd: shared, env: theirs, stdio: 'ignore' });
   assert.deepEqual(record.ranIn(shared), before);

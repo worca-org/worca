@@ -1,5 +1,3 @@
-// ui/public/run-page/away-answers.mjs — what Away mode did for a run: the "Answered for you" list on both run pages and in the group page,
-// and the live page's Away mode pill.
 import { fmtUsd, clockTime } from '../../../src/shared/format.mjs';
 import { askShort, awayAnswerRows, awayAnswerCounts, checksFirst, decidedByText, awayAskCaption } from '../../../src/shared/away-mode/labels.mjs';
 import { runCostBreakdown, floorText } from '../../../src/shared/cost/breakdown.mjs';
@@ -11,7 +9,6 @@ import { fetchAwayMode } from '../settings/away-card.mjs';
 import { RD_TERMINAL } from '../runs/step-model.mjs';
 import { updateAwaySummary } from '../night-mode-form.mjs';
 
-/** Merge decision records into r.nightDecisions, once each (a history fetch and a live frame may carry the same one). */
 export function addNightDecisions(r, list) {
   const key = (d) => `${d.questionId}|${d.guardrail || ''}|${d.choice == null ? '' : d.choice}`;
   const cur = Array.isArray(r.nightDecisions) ? r.nightDecisions : [];
@@ -23,7 +20,6 @@ export function addNightDecisions(r, list) {
 export function createAwayAnswers({ deps }) {
   const { repaintRunNeed, modelById, state, rdOpenRun, paintAwayMenuRow, paintNewRunAwayHint } = deps;
 
-  /** The night decisions already stored for this run (history), merged with the live frames. */
   async function loadNightDecisions(r) {
     if (!r.pipelineId) return;
     try {
@@ -33,25 +29,18 @@ export function createAwayAnswers({ deps }) {
       if (!Array.isArray(data.decisions) || !data.decisions.length) return;
       addNightDecisions(r, data.decisions);
       if (deps.runDetailState && deps.runDetailState.runId === r.runId && deps.runDetailState.screen) paintNightDecisions(deps.runDetailState.screen, r);
-    } catch { /* the list stays live-only */ }
+    } catch {}
   }
 
-  /** Away mode's answers are the row's case 15 (run 07): a stored list that landed repaints the row. */
   function paintNightDecisions(screen, r) {
     repaintRunNeed(screen);
   }
 
-  /** "Answered for you" into `sec` (run page and History run page): one group per ask, captioned with
-   *  what kind of ask it was, when, and — when a review answered it — the model and what that review
-   *  cost; one row per answer; a row with a reason opens it underneath. The heading adds what every
-   *  Away mode review of the run cost, read from the steps (`steps[].auxCosts.away`). */
   function paintAwayAnswers(sec, decisions, steps = [], { criteria = false, at = clockTime } = {}) {
     if (!sec) return;
     const list = Array.isArray(decisions) ? decisions : [];
     sec.hidden = !list.length;
     const spent = awayTotalText(runCostBreakdown(steps), fmtUsd);
-    // The run page repaints on every frame: rebuild only when the answers or the reviews' cost
-    // changed, so an open reason, a hover and the keyboard focus survive.
     const sig = `${JSON.stringify(list)}|${spent}|${criteria}`;
     if (sec.__awaySig === sig) return;
     sec.__awaySig = sig;
@@ -69,13 +58,11 @@ export function createAwayAnswers({ deps }) {
       group.className = 'rd-sgroup rd-na';
       const cap = document.createElement('div');
       cap.className = 'rd-slabel';
-      // One review answers the whole ask, so its model and cost are the group's, never a row's.
       cap.textContent = [askShort(d, { criteria }), at(d.at), ...awayAskCaption(d, {
         fmtUsd, modelLabel: (id) => modelById(id)?.label || id, fmtFloor: (v) => floorText(v, fmtUsd),
       })].filter(Boolean).join(' · ');
       const ul = document.createElement('ul');
       ul.className = 'rd-slist rd-na-list';
-      // The answers to check lead their ask; the key stays the row's own place, so an open row survives.
       const rows = awayAnswerRows(d).map((row, j) => ({ ...row, key: `${d.questionId || i}:${j}` }));
       checksFirst(rows).forEach((row) => {
         const key = row.key;
@@ -97,7 +84,6 @@ export function createAwayAnswers({ deps }) {
         a.textContent = row.a;
         tx.appendChild(a);
         if (row.by !== undefined) {
-          // Only an answer the review gave names its model (awayAnswerRows); the catalog label when known.
           const by = document.createElement('small');
           by.className = 'rd-na-by';
           by.textContent = decidedByText(row.by ? (modelById(row.by)?.label || row.by) : null);
@@ -135,14 +121,10 @@ export function createAwayAnswers({ deps }) {
     }
   }
 
-  // ---- Away mode on the run page and New run --------------------------------
-  // state.awayMode: the user-level GET /api/away-mode body (Settings card, boot, settings-changed).
-  // state.awayModeByDir: one body per run project, since a run's config includes its project's layer.
   state.awayModeByDir = {};
   const _awayLoading = {};
-  const _awayMiss = new Set();   // dirs whose fetch failed: not retried on every 1 s tick; settings-changed clears it
+  const _awayMiss = new Set();
 
-  /** The Away mode body for a run's project (null dir = the user-level body). Never rejects. */
   function awayModeFor(dir) {
     if (!dir) return Promise.resolve(state.awayMode || null);
     if (state.awayModeByDir[dir]) return Promise.resolve(state.awayModeByDir[dir]);
@@ -154,10 +136,8 @@ export function createAwayAnswers({ deps }) {
     }));
   }
 
-  /** The body already in hand for this run, or null. */
   const awayBodyFor = (r) => (r.projectDir ? state.awayModeByDir[r.projectDir] : state.awayMode) || null;
 
-  /** The run page's Away mode pill. Cheap: pure text from describeRun; the fetch happens once per project. */
   function paintRdAwayPill(screen, r) {
     const pill = screen && screen.querySelector('.rd-night-pill');
     if (!pill) return;
@@ -166,10 +146,9 @@ export function createAwayAnswers({ deps }) {
       pill.textContent = '';
       // Why: Paint again only with a body in hand: a failed read would repaint without end and freeze the tab.
       if (r.projectDir) void awayModeFor(r.projectDir).then(() => { if (awayBodyFor(r)) paintRdAwayPill(screen, r); });
-      else if (!_awayLoading['']) _awayLoading[''] = fetchAwayMode().then((d) => { if (d && !state.awayMode) state.awayMode = d; });   // once; the 1 s tick repaints
+      else if (!_awayLoading['']) _awayLoading[''] = fetchAwayMode().then((d) => { if (d && !state.awayMode) state.awayMode = d; });
       return;
     }
-    // Per-person Away mode (B4): a run follows its owner's switch. Someone else's run shows theirs, read-only.
     const owner = d0.perPerson && r.night && r.night.owner;
     const other = owner && owner !== String(d0.perPerson).toLowerCase();
     const toggle = other ? (r.night.ownerToggle ?? d0.instanceToggle ?? d0.toggle) : d0.toggle;
@@ -179,7 +158,6 @@ export function createAwayAnswers({ deps }) {
     pill.textContent = d.pill; pill.title = other ? `Follows ${owner}'s Away mode. ${d.reason}` : d.reason; pill.dataset.state = d.state;
   }
 
-  /** settings-changed: refresh the user-level body and every cached project body, keeping the old ones until the new land. */
   let _awayRefreshSeq = 0;
 
   async function refreshAwayBodies() {
@@ -187,10 +165,9 @@ export function createAwayAnswers({ deps }) {
     const seq = ++_awayRefreshSeq;
     const d = await fetchAwayMode();
     // Why: A late answer to an older refresh would bring the old Away mode state back.
-    if (seq !== _awayRefreshSeq) return;                    // a newer refresh (a later settings-changed) wins
+    if (seq !== _awayRefreshSeq) return;
     if (d) {
       state.awayMode = d;
-      // An open project tab: the status is global, so its summary follows (unsaved edits survive).
       for (const host of document.querySelectorAll('.pd-night-form')) { if (host.querySelector('.away-summary')) updateAwaySummary(host, { toggle: d.toggle, hereSince: d.hereSince ?? null, now: Date.now() }); }
     }
     deps._awayRowRead = true;

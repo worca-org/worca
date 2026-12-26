@@ -1,5 +1,3 @@
-// ui/public/index.html, or its parts on a split tree (#919). Names only this one file, so tools/test-related.mjs
-// links a test that reads the shell markup to index.html and nothing else.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assemble } from './public-assets.mjs';

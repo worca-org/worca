@@ -45,8 +45,6 @@ describe('isolated-home', () => {
   });
 });
 
-// ---- the source scan -------------------------------------------------------------------------------------------
-
 const SETTER = /\bWORCA_HOME\s*(?:=(?!=)|:)/;
 const HOME_SETTER = /(?<![\w.])(?:process\.env\.)?HOME\s*(?:=(?!=)|:)/;
 const isComment = (l) => /^\s*(\/\/|\*)/.test(l);
@@ -55,7 +53,6 @@ const MESSAGE = (p) => `${p}: sets WORCA_HOME without HOME; use applyIsolatedHom
 function toolOffender(path, text) {
   const lines = text.split('\n').filter((l) => !isComment(l));
   if (!lines.some((l) => SETTER.test(l))) return null;
-  // startProofServer (tools/lib/cdp.mjs) applies isolatedHomeEnv for the browser proofs (test/cdp-lib.test.mjs).
   if (lines.some((l) => /\b(?:applyIsolatedHome|isolatedHomeEnv|startProofServer)\b|isolated-home-preload/.test(l)) || lines.some((l) => HOME_SETTER.test(l))) return null;
   return MESSAGE(path);
 }

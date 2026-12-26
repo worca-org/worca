@@ -1,5 +1,3 @@
-// test/db-migrate-v50.test.mjs — v50 = the terminal's tables (issue #573). A DB stamped 49 gains them
-// through the ladder; a DB stamped past 50 by another branch without them is healed by repairSchemaGaps.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

@@ -1,5 +1,3 @@
-// test/checkout-merge-back.test.mjs — fastForwardSource: a merge back whose source branch is checked out in
-// Worca's own idle checkout of another run (a round's feature, tried locally) fast-forwards in that checkout.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, rm, mkdtemp, mkdir } from 'node:fs/promises';
@@ -36,7 +34,6 @@ async function seedDoneRun(repo, feature) {
   return { id, key };
 }
 
-/** A commit on top of `base` that adds next.txt (what the next round committed), made without touching `base`. */
 function nextCommit(repo, base) {
   git(repo, ['checkout', '-q', '-b', `next-${base.replace(/\W/g, '-')}`, base]);
   spawnSync('sh', ['-c', 'echo next > next.txt && git add next.txt && git commit -qm next'], { cwd: repo });
@@ -134,7 +131,6 @@ test("a worktree that is not Worca's, or a folder Worca only linked, is never fa
   assert.deepEqual([r.ok, r.kind, r.holder], [false, 'in-use', undefined]);
   assert.equal(existsSync(join(wt, 'next.txt')), false);
 
-  // useExisting links the person's own folder: it stays theirs.
   const repo2 = freshRepo(); git(repo2, ['branch', 'feat/linked']);
   const { id } = await seedDoneRun(repo2, 'feat/linked');
   const wt2 = await mkdtemp(join(tmpdir(), 'worca-cc-ffs-linked-')); created.push(wt2);

@@ -1,4 +1,3 @@
-// test/pending-saves.test.mjs — an editor that opens an item waits for every save of it that is still out.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pendingSaves } from '../ui/public/pending-saves.mjs';

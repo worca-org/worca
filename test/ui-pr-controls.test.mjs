@@ -1,6 +1,3 @@
-// test/ui-pr-controls.test.mjs — one look for every pull request control (docs/design-system.md, "PR controls"): Create PR
-// and Push are primary, View PR is secondary, every one is a .btn led by an icons.mjs glyph, none is full width, and the
-// run page's button sits in the header's group (run page restyle 10); the group page's in its card's action row.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -13,10 +10,8 @@ import { styleRules } from './helpers/css-rules.mjs';
 
 const html = readIndexHtml();
 const rules = styleRules();
-/** Every declaration block whose selector list names `sel` exactly, joined; `media` keeps one container's blocks only. */
 const decls = (sel, media = null) => rules.filter((r) => (media === null || r.media === media) && r.sel.split(',').map((s) => s.trim()).includes(sel))
   .map((r) => r.body).join(';');
-/** The icons.mjs glyph a control leads with (its first child, an .ic span); '' when none. */
 function glyphOf(el) {
   const svg = el && el.firstElementChild && el.firstElementChild.matches('.ic') ? el.firstElementChild.querySelector('svg') : null;
   return svg ? Object.keys(ICONS).find((k) => ICONS[k] === svg.innerHTML) || '' : '';
@@ -66,7 +61,6 @@ test('the head lays the buttons out after the live row, and under the status in 
   const narrow = '@container rd-head (max-width:420px)';
   assert.match(decls('.rd-sheet-head > .rd-head-acts', narrow), /grid-area:2 \/ 1 \/ 3 \/ -1;justify-self:start;/);
   assert.match(decls('.rd-pr-slot'), /width:fit-content/);
-  // Safety net: no label (a long branch, "Push failed: …") can grow the button past the card and squeeze the status.
   assert.match(decls('.rd-pr-slot'), /max-width:/);
   assert.match(decls('.rd-pr-slot > [data-rd-cta]'), /max-width:100%/);
   const label = decls('.rd-pr-slot > [data-rd-cta] > span:not(.ic)');
@@ -132,7 +126,6 @@ test('PR text links are --blue-ink-strong at weight 600', () => {
     assert.doesNotMatch(d, /font-weight:400|--green-ink/, sel);
   }
   assert.equal(decls('.hd-pr-repo-link.merged'), '', 'a merged repo link is not greyed');
-  // Chat flow C18: the large chat run card is gone (a run in the chat is one line), and its watch and fix lines with it.
   for (const sel of ['.chat-rc-watch-pr', '.chat-rc-watch', '.chat-rc-fix', '.chat-rc-fix-pr', '.chat-rc-changes[hidden]', '.chat-rc-labels']) {
     assert.equal(decls(sel), '', `${sel} has no rule: nothing draws it`);
   }

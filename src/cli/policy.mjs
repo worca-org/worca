@@ -1,5 +1,3 @@
-// src/cli/policy.mjs — `worca policy show|pull|init|setup` (docs/team-policy.md).
-// Lazy imports like metrics.mjs; the effective table is the same fold the Team policy page shows.
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { argsWith } from './shared.mjs';

@@ -1,4 +1,3 @@
-// test/ui-chat-pr-watch-words.test.mjs — Watch PR as chat words: the PR link's watch tooltip, a stopped watch and a fix-run card's outcome.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { prWatchTooltip, watchStoppedText, watchWaitingText, fixOutcomeText, prWatchReasonText } from '../ui/public/chat/pr-watch-words.mjs';
@@ -8,7 +7,7 @@ const V = (over = {}) => ({ watching: true, status: 'watching', reason: null, ac
 test('s5: the PR link tooltip says the PR is watched; no line', () => {
   assert.equal(prWatchTooltip(781, { watching: true, status: 'watching' }), 'PR #781 · watched');
   assert.equal(prWatchTooltip(781, { watching: true, status: 'fixing' }), 'PR #781 · watched');
-  assert.equal(prWatchTooltip(781, V({ watching: false, status: 'fixing', resolving: true })), 'PR #781 · watched');   // Resolve, watch off
+  assert.equal(prWatchTooltip(781, V({ watching: false, status: 'fixing', resolving: true })), 'PR #781 · watched');
   assert.equal(prWatchTooltip(781, { watching: true, status: 'needs-person', reason: 'cap' }), 'PR #781 · watch stopped');
   assert.equal(prWatchTooltip(781, { watching: false, status: 'ended' }), 'PR #781');
   assert.equal(prWatchTooltip(781, null), 'PR #781');

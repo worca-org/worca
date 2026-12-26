@@ -1,15 +1,3 @@
-    <!-- ===== "Stop this run?" confirm modal (Running card + detail) ===== -->
-    <!-- No z-index of its own: it inherits .viewer-modal's z-index:50
-         (design-system/viewer-modal.css) and, following #shipit-modal in the DOM, paints above every
-         other z-index:50 overlay. NOT above #confirm-modal, which carries an
-         explicit z-index:60 (#confirm-modal.viewer-modal) and would win from anywhere in the
-         document — that is fine, because the two never coexist: the Running Escape
-         guard bails while #confirm-modal is open, openStopModal refuses to open
-         twice, and no flow opens both. Do not "fix" this with a z-index of its
-         own. -->
-    <!-- Welcome (docs/getting-started.md): shown once, on the first visit to New
-         pipeline, until a door or Skip marks it seen. Three doors in cognitive-load
-         order; each hands its step id to the matching guide. -->
     <div id="welcome-modal" class="viewer-modal hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
       <div class="card ob-welcome dlg">
         <div class="dlg-head">
@@ -54,10 +42,6 @@
       </div>
     </div>
 
-    <!-- Connect Claude Code: the one checklist step with no control to ring. The
-         tick is derived (the CLI resolves on PATH and is not signed out); "Check
-         again" refetches it with a fresh sign-in check. -->
-    <!-- Connect <engine>: one setup dialog for every chat engine; ui/public/engine-setup.mjs fills the title and the guide. -->
     <div id="engine-setup-modal" class="viewer-modal hidden" role="dialog" aria-modal="true" aria-labelledby="engine-setup-title">
       <div class="card ob-setup dlg">
         <div class="dlg-head">

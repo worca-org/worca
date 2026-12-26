@@ -1,5 +1,3 @@
-// test/extension-capture-overlay.test.mjs — the area capture overlay's mount and its refusals. jsdom cannot make
-// trusted events, so the drag itself is covered by e2e/extension/capture.spec.mjs; here: only trusted input counts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

@@ -15,7 +15,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = { startedAt: new Date().toISOString(), width: WIDTH, cards: [], shots: [], checks: [] };
 const check = (ok, what) => { results.checks.push({ ok: !!ok, what }); proof.check(what, ok); };
 
-// ---- a project and a home of the proof's own, the flags on, no trace of a host this runs on, then the server
 const SHOTS = process.env.SHOTS_DIR || await mkdtemp(path.join(tmpdir(), 'worca-mark-shots-'));
 await mkdir(SHOTS, { recursive: true });
 const home = await proof.tempDir('worca-mark-home-');
@@ -24,7 +23,7 @@ const { mod, base, load } = await startProofServer({ home,
   env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_FLAGS: 'requirements,design',
     WORCA_HOST_PID: undefined, WORCA_HOST: undefined, WORCA_AGENT_USER: undefined, WORCA_AGENT_HOME: undefined, WORCA_ALLOWED_HOSTS: undefined },
   // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
-  async seed() {   // once HOME has moved: git then reads no setting of this machine
+  async seed() {
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
     await writeFile(path.join(proj, 'README.md'), '# option mark proof\n');
     execFileSync('git', ['add', '-A'], { cwd: proj });
@@ -32,7 +31,6 @@ const { mod, base, load } = await startProofServer({ home,
     process.chdir(proj);
   } });
 const { runs, designBuilds } = mod._testing.ctx;
-// Both runs still wait at Clarify at the end: until they have stopped they write into the home that is being removed.
 proof.atEnd(async () => {
   for (const r of runs.values()) r.orch?.stop?.();
   designBuilds.pauseAll();
@@ -49,7 +47,6 @@ await posted(post('/api/onboarding', { welcomeSeen: true, roleDefaultsNoticeSeen
 await addProject({ name: 'Proof', path: proj });
 const key = projectKey(proj);
 
-/** A real mock run, which waits at Clarify. */
 async function clarifyRun(prompt) {
   const r = await posted(post('/api/run', { projectDir: proj, prompt, workflowId: 'wf_default' }), 'start the mock run');
   const end = Date.now() + 60_000;
@@ -60,8 +57,6 @@ async function clarifyRun(prompt) {
   return r;
 }
 
-// 1. The chat question card: a mock run waiting at Clarify, tracked by a chat, and its question as its own card there,
-// the row the server posts when a followed run asks.
 const tracked = await clarifyRun('Add a saved charts list');
 const trackedPipeline = runs.get(tracked.runId).pipelineId;
 const trackedQuestion = runs.get(tracked.runId).pendingQuestion;
@@ -76,10 +71,8 @@ askStore.appendMessage(thread.id, { role: 'assistant', status: 'done', text: '',
     card: { type: 'run-question', run: trackedPipeline, runId: tracked.runId, questionId: String(trackedQuestion.id ?? ''), step: 'Clarify',
       questionKind: 'question', summary: 'Clarify asks' } }] });
 
-// 2. The Runs page's Clarify questions: a real mock run, which waits at Clarify.
 const started = await clarifyRun('Add a saved charts page');
 
-// 3. A Requirements question round: a new feature, whose first mock round asks two questions.
 const req = await posted(post('/api/requirements', { scopeType: 'project', scopeKey: key, title: 'Cancel an order', description: 'Customers cancel before it ships' }), 'start the requirements feature');
 { const end = Date.now() + 60_000;
   while (!(await (await fetch(`${base}/api/requirements/${req.feature.seq}`)).json()).feature?.pending) {
@@ -87,7 +80,6 @@ const req = await posted(post('/api/requirements', { scopeType: 'project', scope
     await sleep(300);
   } }
 
-// 4. The Design sound card, opened by the video design's gear (no model turn).
 const design = await posted(post('/api/design', { kind: 'video', title: 'Kiln' }), 'create the video design');
 const sound = await posted(post(`/api/design/${design.design.id}/sound/ask`, {}), 'open the sound card');
 
@@ -99,7 +91,6 @@ const CARDS = [
 ];
 log(`server ${base} · ${CARDS.length} cards seeded`);
 
-// ---- chrome + cdp
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', `--window-size=${WIDTH},1000`, '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }));
 const errors = [];
@@ -121,7 +112,6 @@ async function shot(name) {
   await writeFile(file, Buffer.from(data, 'base64'));
   results.shots.push(file);
 }
-/** Closes a first-visit dialog that still opens, for up to 1.5 s. */
 async function skipWelcome() {
   const end = Date.now() + 1500;
   while (Date.now() < end) {
@@ -130,7 +120,6 @@ async function skipWelcome() {
     await sleep(250);
   }
 }
-/** The first question's tiles: each row's height and picked state, and its mark as drawn, beside the theme's --ink. */
 const MARKS = (sel) => `(() => {
   const first = [...document.querySelectorAll(${JSON.stringify(sel)})].find((t) => t.offsetParent);
   if (!first) return null;
@@ -176,7 +165,6 @@ for (const theme of THEMES) {
     await shot(`${user}-${theme}-unpicked`);
     const target = before.findIndex((m) => !m.picked);
     await ev(`[...[...document.querySelectorAll(${JSON.stringify(tiles)})].find((t) => t.offsetParent).parentElement.querySelectorAll(':scope > .qopt')][${target}].click();0`);
-    // The pointer is elsewhere (a script click), so the row shows its picked state, not hover; the transition settles.
     await sleep(500);
     const after = await ev(MARKS(tiles));
     check(after.every((m, i) => m.picked === (i === target)), `${at}: exactly the clicked tile is picked (${JSON.stringify(after.map((m) => m.picked))})`);

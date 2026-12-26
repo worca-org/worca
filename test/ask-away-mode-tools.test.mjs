@@ -1,5 +1,3 @@
-// test/ask-away-mode-tools.test.mjs — Ask Worca's Away mode tools: get_away_mode reads it in the
-// user's words (the Settings card's own summary lines), with a run line when asked about a run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
@@ -71,7 +69,6 @@ test('the tool: validates, resolves the run, prefers the live reader, and is una
 
 test('away writers: set_away_now mapping, set_run_away_mode run resolution/refusal, propose_away_mode_change validation + pin', async () => {
   await checkRows([
-    // Task 10: the two live switches. The child validates only; the parent applies.
     { name: 'set_away_now: away | back | pause map to the toggle; anything else is an AskToolError', run: async () => {
       const tools = createAskTools({ limits: ASK_LIMITS });
       assert.deepEqual(await tools.call('set_away_now', { mode: 'away' }), { ok: true, requested: { kind: 'global', toggle: 'on' } });
@@ -94,7 +91,6 @@ test('away writers: set_away_now mapping, set_run_away_mode run resolution/refus
       await assert.rejects(tools.call('set_run_away_mode', { runId: 'eeee0005', mode: 'on' }), /set_run_away_mode: run not found/);
       await assert.rejects(tools.call('set_run_away_mode', { runId: 'aaaa0001', mode: 'maybe' }), /"auto", "on" or "off"/);
     } },
-    // Task 11: the stored-settings card. The child validates; the parent re-validates and mints the card.
     { name: 'propose_away_mode_change: validates through deps, fills the pinned project, unavailable without deps', run: async () => {
       const seen = [];
       const tools = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, pinnedScope: () => ({ projectKey: 'shop-1' }), pins: { away: awayPin },

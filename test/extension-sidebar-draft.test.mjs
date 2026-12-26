@@ -1,4 +1,3 @@
-// test/extension-sidebar-draft.test.mjs — draft append, auto-grow, error line (sidebar-view.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

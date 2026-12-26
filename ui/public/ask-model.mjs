@@ -1,16 +1,3 @@
-// ui/public/ask-model.mjs — DOM-free thread model + ask-* frame reducer for the
-// Ask Worca panel (spec §10.1). One instance per open thread; the panel swaps
-// instances on thread switch. Everything lives in the factory closure — the
-// module is evaluated once per test file even though app.js is re-imported with
-// a cache-buster, so module scope must stay empty of state.
-//
-// Frame classes (spec §6.6 / the P2→P3 contract): job frames carry
-// {threadId, messageId, seq} and are deduped by the per-job monotonic seq;
-// out-of-turn frames (ask-message / ask-title / ask-run-status / ask-worktrees / ask-suggestion /
-// ask-superseded) upsert by their own key. Rows a voice merge replaced carry `supersededBy` and are
-// left out of messages(), so every consumer hides them in one place (docs/speech.md). A seq gap is REPORTED ({gap:true}), never healed here — the panel
-// re-fetches the thread over REST and resubscribes (spec §10.8).
-
 import { ENDED_SET } from '../../src/shared/run-status.mjs';
 
 export function createThreadModel({ threadId }) {
@@ -21,12 +8,11 @@ export function createThreadModel({ threadId }) {
   let live = null;
   let inFlight = null;
   let dirty = newDirty();
-  let worktrees = [];   // P4 §10: the chat's open worktrees (snapshot + ask-worktrees frames); the panel mirrors it
-  let suggestion = null;   // {messageId, text}: the newest finished reply's next-prompt (live-only ask-suggestion)
-  let staleReply = null;   // the reply something happened after (a row, its card acted on): its suggestion is spent
+  let worktrees = [];
+  let suggestion = null;
+  let staleReply = null;
 
   function newDirty() {
-    // runLinks dirt: the panel's progress cards re-resolve their run identity on it (chat/stream.mjs flushExtra).
     return { structure: false, messages: new Set(), blocks: new Map(), answer: new Set(), label: false, meters: false, title: false, runLinks: false, worktrees: false, suggestion: false };
   }
 
@@ -35,9 +21,6 @@ export function createThreadModel({ threadId }) {
     return null;
   }
 
-  // Agent blocks on the LIVE row, unique by id (upsertBlock replaces in place).
-  // Finished turns are already inside thread.totals.agents; ask-done replaces
-  // those totals and nulls `live` in ONE frame, so the two never overlap.
   function liveAgentCount() {
     const row = live ? rowById(live.messageId) : null;
     if (!row || !Array.isArray(row.blocks)) return 0;
@@ -59,18 +42,12 @@ export function createThreadModel({ threadId }) {
   function upsertRow(message) {
     const i = rows.findIndex((r) => r && r.id === message.id);
     if (i >= 0) {
-      // The POST-side ask-message broadcast can beat the local echo (same id):
-      // an in-place replace must not wipe the store seq it delivered.
       if (typeof message.seq !== 'number' && typeof rows[i].seq === 'number') {
         message = { ...message, seq: rows[i].seq };
       }
-      // A replaced row stays hidden for good, even if an older echo of it arrives without the flag.
       if (rows[i].supersededBy && !message.supersededBy) message = { ...message, supersededBy: rows[i].supersededBy };
       rows[i] = message;
     } else {
-      // Sorted insert orders KNOWN seqs only. Seq-less rows are live-created
-      // (echo / streaming assistant) and therefore newest — a numeric row must
-      // never slot above them; a new row otherwise appends.
       const seq = typeof message.seq === 'number' ? message.seq : Infinity;
       const at = rows.findIndex((r) => typeof r.seq === 'number' && r.seq > seq);
       if (at === -1) rows.push(message);
@@ -79,7 +56,6 @@ export function createThreadModel({ threadId }) {
     dirty.structure = true;
   }
 
-  /** Hide rows a merged message replaced (idempotent; unknown ids are ignored). */
   function markSuperseded(ids, by) {
     for (const id of Array.isArray(ids) ? ids : []) {
       const i = rows.findIndex((r) => r && r.id === id);
@@ -90,10 +66,6 @@ export function createThreadModel({ threadId }) {
     }
   }
 
-  // The thread's attachment ledger (attachments() → the run card's @-popover)
-  // is seeded by the snapshot; without this it would never learn of an upload
-  // made in this session. Keyed by the store id, so a row seen through both the
-  // broadcast and the local echo counts once.
   function noteAttachmentBlocks(blocks) {
     for (const b of Array.isArray(blocks) ? blocks : []) {
       if (!b || b.kind !== 'attachment' || typeof b.id !== 'string') continue;
@@ -151,11 +123,6 @@ export function createThreadModel({ threadId }) {
     if (existing && ENDED_SET.has(existing.status)) return { dropped: 'terminal-message' };
     if (live && frame.messageId === live.messageId) {
       if (frame.type === 'ask-start' && live.adopted && frame.seq < live.lastSeq) {
-        // The subscribe replay (seq 1..N) landing AFTER a stray broadcast frame was
-        // adopted at a high seq: rewind to the replayed start so the prefix is
-        // applied instead of dropped as stale (review of PR #376 — the answer
-        // rendered blank and Send never flipped to Stop). Text restarts from '';
-        // the replay re-delivers every delta, and blocks upsert by id.
         live.lastSeq = frame.seq; live.text = ''; live.spoken = ''; live.adopted = false;
         live.userMessageId = frame.userMessageId ?? live.userMessageId;
         live.startedAt = frame.startedAt ?? live.startedAt;
@@ -173,8 +140,6 @@ export function createThreadModel({ threadId }) {
       dirty.label = true;
       clearSuggestion();
     } else if (!live && inFlight && frame.messageId === inFlight.messageId) {
-      // Adoption: the ring buffer may have evicted the prefix — accept the first
-      // frame at whatever seq it carries; ask-done.text heals the missing text.
       ensureStreamingRow(frame.messageId);
       live = { messageId: frame.messageId, userMessageId: null, label: null, startedAt: null, lastSeq: frame.seq, text: '', spoken: '', usage: null, costUsd: null, estimatedCostUsd: null, adopted: true };
     } else {
@@ -196,7 +161,6 @@ export function createThreadModel({ threadId }) {
         dirty.answer.add(frame.messageId);
         break;
       case 'ask-spoken':
-        // Hands-free voice: the short version read aloud. Never shown, so nothing is marked dirty.
         live.spoken += String(frame.text ?? '');
         break;
       case 'ask-block':
@@ -204,13 +168,13 @@ export function createThreadModel({ threadId }) {
         if (frame.block && frame.block.id != null) {
           upsertBlock(row, frame.block);
           markBlockDirty(frame.messageId, frame.block.id);
-          if (frame.type === 'ask-block' && frame.block.kind === 'agent') dirty.meters = true;   // "N agents" moves live
+          if (frame.type === 'ask-block' && frame.block.kind === 'agent') dirty.meters = true;
         }
         break;
       case 'ask-usage':
         live.usage = frame.usage ?? null;
         live.costUsd = frame.costUsd ?? null;
-        live.estimatedCostUsd = Number.isFinite(frame.estimatedCostUsd) ? frame.estimatedCostUsd : null;   // display-only
+        live.estimatedCostUsd = Number.isFinite(frame.estimatedCostUsd) ? frame.estimatedCostUsd : null;
         dirty.meters = true;
         break;
       case 'ask-done':
@@ -218,8 +182,6 @@ export function createThreadModel({ threadId }) {
         break;
       case 'ask-error':
         row.text = live.text;
-        // The terminal blocks ride the frame (as on ask-done): the classified
-        // notice arrives live, so the chat renders it without waiting for a reload.
         if (Array.isArray(frame.blocks)) row.blocks = frame.blocks;
         row.status = 'error';
         row.errorMessage = frame.message || 'unknown error';
@@ -233,7 +195,7 @@ export function createThreadModel({ threadId }) {
         dirty.meters = true;
         break;
       default:
-        break; // unknown ask-* job frame: its seq is consumed, its payload ignored
+        break;
     }
     return { ok: true };
   }
@@ -247,8 +209,6 @@ export function createThreadModel({ threadId }) {
       case 'ask-message': {
         const m = frame.message;
         if (!m || typeof m.id !== 'string') return { dropped: 'no-live' };
-        // A new row after the reply (Run started, a direction, another tab's message) or a change to the reply
-        // itself (its card approved, declined, scheduled) spends its suggestion — also one still being written.
         const reply = newestAssistant();
         if (reply && (m.id === reply.id || !rowById(m.id))) {
           staleReply = reply.id;
@@ -267,7 +227,7 @@ export function createThreadModel({ threadId }) {
           cardId: frame.cardId ?? cur.cardId,
           status: frame.status ?? cur.status,
           phase: frame.phase ?? cur.phase,
-          ...(frame.origin || cur.origin ? { origin: frame.origin ?? cur.origin } : {}),   // plan 06 (C9): where the link came from
+          ...(frame.origin || cur.origin ? { origin: frame.origin ?? cur.origin } : {}),
         });
         dirty.runLinks = true;
         return { ok: true };
@@ -278,8 +238,6 @@ export function createThreadModel({ threadId }) {
         dirty.worktrees = true;
         return { ok: true };
       case 'ask-suggestion': {
-        // Live-only and stale-safe: only a reply that finished cleanly, is still the thread's last row and has had
-        // nothing happen to it since, with no turn running.
         const text = typeof frame.text === 'string' ? frame.text.trim() : '';
         const last = rows[rows.length - 1];
         if (!text || live || inFlight || !last || last.id !== frame.messageId || last.role !== 'assistant'
@@ -289,16 +247,12 @@ export function createThreadModel({ threadId }) {
         return { ok: true };
       }
       case 'ask-superseded':
-        // A voice merge replaced these rows (POST /messages with supersedes): they are hidden, never deleted.
         if (!Array.isArray(frame.messageIds) || typeof frame.by !== 'string') return { dropped: 'no-live' };
         markSuperseded(frame.messageIds, frame.by);
         return { ok: true };
       case 'ask-engine':
-        // #943: the chat moved to another engine (POST /api/ask/threads/:id/engine): its pair and engine follow, and
-        // its provider session is gone. The divider row arrives as its own ask-message.
         if (typeof frame.engine !== 'string' || typeof frame.model !== 'string') return { dropped: 'no-live' };
         thread = { ...thread, engine: frame.engine, model: frame.model, effort: typeof frame.effort === 'string' ? frame.effort : thread.effort, sessionId: null };
-        // The switch cleared the context fill and window (store.mjs switchThreadEngine): the meter starts over.
         if (frame.threadTotals && typeof frame.threadTotals === 'object') { thread.totals = frame.threadTotals; dirty.meters = true; }
         return { ok: true };
       default:
@@ -316,7 +270,7 @@ export function createThreadModel({ threadId }) {
       for (const l of Array.isArray(snapshot.runLinks) ? snapshot.runLinks : []) {
         links.set(l.runId, { pipelineId: l.pipelineId ?? null, cardId: l.cardId ?? null, status: l.status ?? null, phase: l.phase ?? null, ...(l.origin ? { origin: l.origin } : {}) });
       }
-      worktrees = Array.isArray(snapshot.worktrees) ? snapshot.worktrees.slice() : [];   // the fresh-thread load carries no key
+      worktrees = Array.isArray(snapshot.worktrees) ? snapshot.worktrees.slice() : [];
       live = null;
       inFlight = snapshot.inFlight ?? null;
       suggestion = null;
@@ -354,16 +308,12 @@ export function createThreadModel({ threadId }) {
     inFlight() { return inFlight; },
     live() { return live; },
     runLinks() { return links; },
-    /** The link for a History pipeline id, with its runId (the Map key) folded in. The server keeps ONE row per
-     *  (thread, pipeline): POST /api/run inserts once, resumeRun MOVES the row to the new runId, track_run dedupes —
-     *  so "last hit wins" only ever matters for the live frame path, where the newer frame lands later. */
     runLinkByPipeline(pipelineId) {
       if (!pipelineId) return null;
       let hit = null;
       for (const [runId, l] of links) if (l.pipelineId === pipelineId) hit = { runId, ...l };
       return hit;
     },
-    /** The link a run-proposal card launched (ask_run_links.card_id) — stable across a resume. */
     runLinkForCard(cardId) {
       if (!cardId) return null;
       let hit = null;
@@ -372,11 +322,11 @@ export function createThreadModel({ threadId }) {
     },
     worktrees() { return worktrees; },
     suggestion() { return suggestion; },
-    setWorktrees(list) {   // the panel's heal (refreshWorktrees) feeds the same store the frames do
+    setWorktrees(list) {
       worktrees = Array.isArray(list) ? list.slice() : [];
       dirty.worktrees = true;
     },
-    attachments() { return attachments.map((a) => ({ ...a })); },   // the run card's @-popover + pills
+    attachments() { return attachments.map((a) => ({ ...a })); },
     findCard(cardId) {
       for (const r of rows) {
         const b = (r && Array.isArray(r.blocks) ? r.blocks : []).find((x) => x && x.kind === 'card' && x.id === cardId);
@@ -385,11 +335,7 @@ export function createThreadModel({ threadId }) {
       return null;
     },
     noteLocalUserMessage({ id, text, attachments: atts }) {
-      // The POST-side ask-message broadcast can land BEFORE the 202 resolves. That
-      // row is the persisted one (seq, store-minted attachment ids); an echo that
-      // replaced it would turn an image thumbnail back into a name pill until the
-      // next reload. Nothing the echo carries is newer than it, so keep it.
-      clearSuggestion();   // the user sent something: the suggestion for the last reply is spent
+      clearSuggestion();
       if (rowById(id)) { dirty.messages.add(id); return; }
       const blocks = (Array.isArray(atts) ? atts : []).map((a) => ({ kind: 'attachment', id: a.id ?? null, name: a.name, bytes: a.bytes, attKind: a.attKind ?? 'text', mime: a.mime ?? null }));
       upsertRow({

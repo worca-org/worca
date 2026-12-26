@@ -1,5 +1,3 @@
-// test/ui-workspace-source-branches.test.mjs — per-project source-branch dropdowns
-// in the New-pipeline workspace mode (render + HEAD default + submit map).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,7 +8,6 @@ import { held } from './helpers/fake-host.mjs';
 import { settle, waitFor } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -74,10 +71,8 @@ test('per-member dropdowns are keyed by projectKey and default to each HEAD; swi
       const selects = [...doc.querySelectorAll('#ws-source-branches select.ws-src-select')];
       assert.equal(selects[0].dataset.projectKey, 'svc-iam-aaaa1111');
       assert.equal(selects[1].dataset.projectKey, 'svc-ui-bbbb2222');
-      // HEAD pre-selected (svc-iam → develop, svc-ui → main).
       assert.equal(selects[0].value, 'develop');
       assert.equal(selects[1].value, 'main');
-      // The list also offers an explicit "auto" placeholder (empty value) first.
       assert.equal(selects[0].options[0].value, '');
     } },
     { name: 'switching back to project mode restores the single dropdown and clears per-project list', run: async () => {
@@ -98,7 +93,6 @@ test('submit sends sourceBranchByKey keyed by projectKey (empties omitted, no sc
   await checkRows([
     { name: 'submit sends sourceBranchByKey keyed by projectKey; omits empties; no scalar sourceBranch', run: async () => {
       const selects = [...doc.querySelectorAll('#ws-source-branches select.ws-src-select')];
-      // svc-iam: choose an explicit branch; svc-ui: leave on the "auto" placeholder (value '').
       selects[0].value = 'main'; selects[0].dispatchEvent(new window.Event('change', { bubbles: true }));
       selects[1].value = ''; selects[1].dispatchEvent(new window.Event('change', { bubbles: true }));
 
@@ -115,7 +109,6 @@ test('submit sends sourceBranchByKey keyed by projectKey (empties omitted, no sc
     } },
     { name: 'submit with all dropdowns on auto sends no sourceBranchByKey', run: async () => {
       const n = posted.length;
-      // svc-iam defaults to HEAD 'develop', svc-ui to 'main' — reset both to the empty "auto".
       for (const s of doc.querySelectorAll('#ws-source-branches select.ws-src-select')) {
         s.value = ''; s.dispatchEvent(new window.Event('change', { bubbles: true }));
       }

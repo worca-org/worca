@@ -1,5 +1,3 @@
-// test/chat-model-menu.test.mjs — the model a chat runs on, on a ctx of its own: whose pick wins, what is remembered in the browser,
-// and what a late answer may still change. The menu's rows and words are pinned by ask-panel-engine and ask-panel-pickers.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, LOST } from './helpers/fake-host.mjs';
@@ -14,7 +12,6 @@ const CATALOG = { models: [OPUS, SONNET, GPT], default: { model: SONNET.id, effo
   defaults: { claude: { model: SONNET.id, effort: 'medium' }, codex: { model: GPT.id, effort: 'medium' } } };
 const PICK = 'worca-cc.ask.model';
 
-/** The panel as the menu sees it: the button, a menu that opens and closes, a stored pick, and the chat on screen. */
 function rig({ stored = null, st: over = {}, ctx = {} } = {}) {
   page.body('<div id="c"><button id="btn"><span id="e"></span><span id="l"></span><span id="f"></span></button></div>');
   const storage = page.window.localStorage;
@@ -36,7 +33,6 @@ function rig({ stored = null, st: over = {}, ctx = {} } = {}) {
   const row = (sel, text) => { const b = [...(st.popover?.panel.querySelectorAll(sel) ?? [])].find((n) => n.textContent.includes(text)); assert.ok(b, `no ${sel} ${text}`); return b; };
   return { menu, st, asked, names, storage, open, row, press: (sel, text) => page.click(row(sel, text)), saved: () => JSON.parse(storage.getItem(PICK)) };
 }
-/** A chat on Codex: a click on a Claude row asks the server before anything moves. */
 const codexChat = { thread: () => ({ engine: 'codex' }), messages: () => [{ role: 'assistant', model: GPT.id }] };
 const inCodex = (over = {}) => {
   const r = rig({ st: { threadId: 'ask_1', model: codexChat }, ...over });

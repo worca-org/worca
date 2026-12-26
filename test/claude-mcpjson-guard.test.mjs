@@ -1,7 +1,3 @@
-// test/claude-mcpjson-guard.test.mjs
-// Claude Code starts every server of the cwd's committed .mcp.json in -p, approved or not (probed on 2.1.293), so
-// runClaude names the unapproved ones in disabledMcpjsonServers of the ONE --settings payload, at every spawn,
-// judged by the approvals of the user's own project folder (mcpjsonProjectDir). A fake `bin` records the argv.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, chmod, mkdir } from 'node:fs/promises';
@@ -11,13 +7,13 @@ import { unapprovedMcpjsonNames } from '../src/core/mcpjson-approval.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script' : false };
-process.env.WORCA_HOST_GUARD = '0';                 // isolate this file's --settings from the host guard's
+process.env.WORCA_HOST_GUARD = '0';
 
 const dirs = [];
 const tmp = async (p = 'worca-cc-mcpjson-guard-') => { const d = tmpDir(p); dirs.push(d); return d; };
 const prevHome = process.env.HOME;
 // Why: With the real HOME, approvals in the person's own ~/.claude would decide these results.
-process.env.HOME = await tmp('worca-cc-mcpjson-guard-home-');   // the real ~/.claude approvals must not decide
+process.env.HOME = await tmp('worca-cc-mcpjson-guard-home-');
 after(async () => { process.env.HOME = prevHome; await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))); });
 
 async function fakeBin(dir, outFile) {
@@ -26,7 +22,6 @@ async function fakeBin(dir, outFile) {
   await chmod(bin, 0o755);
   return bin;
 }
-/** A run checkout with a committed .mcp.json of `names`, and the user's own project folder approving `approved`. */
 async function fixture(names, approved = []) {
   const cwd = await tmp();
   await writeFile(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: Object.fromEntries(names.map((n) => [n, { command: n }])) }));

@@ -1,7 +1,3 @@
-/* ===== Chat Pinpoint (#669) ===== */
-/* Pinpoint (#669, pinpoint.mjs / pinpoint-surfaces.mjs): the floating toolbar over a selected span, the Explain /
-   Alternatives / Disagree · Note · Comment popovers, the CSS highlights (no DOM is rewritten), the artifact tray with its
-   margin markers, the diff's fix-run tray, the composer's quote chip and quoted user messages. Tokens only. */
 ::highlight(pinpoint-active){background-color:color-mix(in srgb,var(--blue) 22%,transparent);}
 ::highlight(pinpoint-pending){background-color:var(--amber-bg);text-decoration:underline solid var(--amber) 1.5px;}
 ::highlight(pinpoint-hot){background-color:color-mix(in srgb,var(--amber) 34%,transparent);}
@@ -92,7 +88,6 @@
 .pp-cf{display:flex;align-items:center;justify-content:space-between;gap:10px;}
 .pp-hint{font-size:11px;color:var(--ink-3);}
 
-/* the artifact: markers in a right margin; the tray sticks to the bottom of the viewer's scroller */
 .apv-stage.pp-doc{position:relative;padding-right:34px;}
 .pp-marks{position:absolute;top:0;right:4px;bottom:0;width:20px;pointer-events:none;}
 .pp-mk{position:absolute;right:0;display:grid;place-items:center;width:20px;height:20px;padding:0;border:0;border-radius:var(--r-sm);background:var(--amber-bg);
@@ -138,7 +133,6 @@
   .pp-rq{display:none;}
 }
 
-/* the chat: the composer's quote chip and a quoted user message */
 .ask-chip.ask-chip-quote{display:flex;align-items:flex-start;max-width:none;width:100%;font-family:var(--sans);font-size:12px;background:var(--panel);}
 .ask-chip-quote-m{flex:1;min-width:0;}
 .ask-chip-quote-k{font:500 11px/1.4 var(--sans);color:var(--ink-3);}
@@ -148,7 +142,6 @@
   box-shadow:inset 0 0 0 1px var(--line);font-size:12px;line-height:1.5;}
 .ask-user-quote-h{font-size:11px;font-weight:500;color:var(--ink-3);}
 .ask-user-quote-t{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere;}
-/* Freeform chat context: the quoted reply and channel history a chat message brought, collapsed above its bubble. */
 .ask-user-context{align-self:flex-end;max-width:min(78%,600px);padding:6px 12px 8px;border-radius:var(--r-sm);
   box-shadow:inset 0 0 0 1px var(--line);font-size:12px;line-height:1.5;}
 .ask-user-context-h{cursor:pointer;font-size:11px;font-weight:500;color:var(--ink-3);}

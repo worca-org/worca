@@ -1,4 +1,3 @@
-// test/orchestrator-graph.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -20,8 +19,6 @@ import { formatGateHeader } from '../src/cli/render.mjs';
 import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// settings sandbox: settingsFile() resolves under HOME, not WORCA_HOME (the
-// same isolation test/cost-enforcement.test.mjs:18-36 uses).
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
@@ -29,27 +26,21 @@ before(async () => {
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1'; // catalog guard: HOME is sandboxed above
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 });
 after(async () => {
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) {
     if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k];
   }
-  // Retry the rmdir: a just-closed sqlite handle or a late audit write can
-  // ENOTEMPTY/EBUSY the first attempt (the same guard temp-home.mjs uses).
   await rm(sandboxHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-/** Persist the 7 seeds so readWorkflow can serve them (V24 does this for real
- *  in P8). wf_default rides its coexistence alias and is NOT written. */
 async function seedGraphs() {
   for (const t of SEED_TEMPLATES) {
     await writeGraphWorkflow({ id: t.id, name: t.name, domain: t.domain, nodes: t.nodes, wires: t.wires });
   }
 }
 
-// ONE wf_default mock run carries the listeners and spies of three former tests (same options); each
-// former test's asserts are a row below.
 test('the graph default runs end to end: End bound, ledger keyed by executionId, bookend rows round-trip the DB, preflight stays open through setup, no phase events', { timeout: 120000 }, async () => {
   const dir = gitDir();
   const orch = createOrchestrator({
@@ -88,8 +79,6 @@ test('the graph default runs end to end: End bound, ledger keyed by executionId,
       assert.equal(st.endReached, true, 'the End card was bound');
       assert.ok(st.result, 'state.result carries the End payload');
       assert.deepEqual(st.warnings, []);
-      // Every ledger row is keyed by its executionId. `x:` is NOT a bookend filter —
-      // every v2 executionId starts with it — so the bookends are named explicitly.
       const rows = st.steps.filter((x) => String(x.key).startsWith('x:') && !BOOKEND_EXECUTION_IDS.includes(x.key));
       assert.ok(rows.length > 0);
       for (const s of rows) {
@@ -98,7 +87,6 @@ test('the graph default runs end to end: End bound, ledger keyed by executionId,
         assert.equal(s.stepIndex, null);
         assert.ok(['done', 'error', 'paused', 'stopped'].includes(s.status), `${s.key} ended ${s.status}`);
       }
-      // The agent nodes all ran (clarify, planner, refiner, implementer x2, reviewer x2).
       const started = execs.filter((e) => e.status === 'start' && e.agentKey);
       assert.ok(started.length >= 7, `expected >= 7 agent executions, got ${started.length}`);
       assert.equal(orch.getState().status, 'done');
@@ -111,13 +99,7 @@ test('the graph default runs end to end: End bound, ledger keyed by executionId,
       assert.deepEqual([pre.nodeId, pre.kind, pre.ordinal, pre.agentKey], ['preflight', 'cycle', 1, null]);
       assert.deepEqual(pre.trigger, { wireIds: [], freshPorts: [] });
 
-      // The LEDGER keeps the bookend rows, keyed BY the executionId, and each row
-      // carries `executionId` — without it artifacts.mjs persists execution_id NULL,
-      // stepRowToStep never restores it, and every reader (ledgerRows of
-      // src/shared/run-steps.mjs) stops filtering the bookends on a REHYDRATED run.
       const live = orch.getState();
-      // x:sync:1 is a bookend too, but it exists only when a base sync happened (lazy row,
-      // covered in test/run-harness-sync.test.mjs); preflight and done are always written.
       for (const id of ['x:preflight:1', 'x:done:1']) {
         const row = live.steps.find((s) => s.key === id);
         assert.ok(row, `the ledger keeps ${id}`);
@@ -125,8 +107,6 @@ test('the graph default runs end to end: End bound, ledger keyed by executionId,
         assert.equal(row.kind, 'cycle');
         assert.equal(row.agentKey, null);
       }
-      // …and they survive the DB round-trip with execution_id intact (the rehydrated
-      // path the two readers actually run on in History).
       const rehydrated = readPipelineForResume(live.id).steps
         ?? (await import('../src/core/artifacts.mjs')).readPipeline(live.id).steps;
       for (const id of ['x:preflight:1', 'x:done:1']) {
@@ -136,11 +116,6 @@ test('the graph default runs end to end: End bound, ledger keyed by executionId,
       }
     } },
     { name: 'the preflight bookend stays open through the whole setup and names each stage', run: () => {
-      // The run page's clock and status line read the ledger: between run start and the first
-      // node, the only row that can run is the preflight bookend. It must stay open (clock
-      // running) through ALL of the setup — worktree, knowledge graph, context, memory — or the
-      // run shows a frozen clock and "Between steps" for the whole setup (a graphify build of a
-      // big repo alone is a minute).
       assert.deepEqual(seen._setupRunRoot, { status: 'start', ticking: true, stage: 'Creating the worktree' });
       assert.deepEqual(seen._buildWorktreeGraph, { status: 'start', ticking: true, stage: 'Building the knowledge graph' });
       assert.deepEqual(seen._mountMemory, { status: 'start', ticking: true, stage: 'Preparing the agents' });
@@ -159,23 +134,18 @@ test('the ledger is one row per execution, and every loop closes at ordinal 2', 
   const st = orch.getState();
   const keys = st.steps.map((s) => s.key);
   assert.equal(new Set(keys).size, keys.length, 'no duplicate ledger keys');
-  // The mock verifier is blocking at ordinal 1 and clean at ordinal 2, so every
-  // looped node runs at MOST ordinal 3 (wf_full has TWO loops into the implementer:
-  // review->fix and webui->fix, each closing at its own second delivery).
   const byNode = new Map();
   for (const s of st.steps.filter((x) => x.kind === 'cycle' && x.agentKey)) {
     byNode.set(s.nodeId, Math.max(byNode.get(s.nodeId) || 0, s.ordinal));
   }
   assert.ok([...byNode.values()].some((n) => n >= 2), 'at least one node re-fired');
   assert.ok([...byNode.values()].every((n) => n <= 3), `a loop overran: ${JSON.stringify([...byNode])}`);
-  // Composite slices ride their parent's ordinal and carry the task fields.
   const slices = st.steps.filter((x) => x.kind === 'task');
   assert.ok(slices.length >= 2, 'the decomposer fanned the implementer out');
   for (const s of slices) {
     assert.ok(s.parentExecutionId && s.taskId && s.key === `${s.parentExecutionId}:${s.taskId}`);
     assert.ok(Number.isInteger(s.taskIndex) && Number.isInteger(s.taskTotal));
   }
-  // wireDeliveries never exceeds the wire's budget (and under mock never exceeds 1).
   const wires = new Map((st.stepper.graph.wires || []).map((w) => [w.id, w]));
   for (const [wireId, n] of Object.entries(st.wireDeliveries)) {
     const max = wires.get(wireId)?.maxCycles;
@@ -202,7 +172,6 @@ test('progressFacts records the decomposition size and the latest review pass', 
   const st = orch.getState();
   const facts = st.progressFacts;
   assert.ok(facts, 'state.progressFacts exists');
-  // tasks: {[expanding node]: whole decomposition size} — the slices of one parent run all share it.
   const parents = new Map();
   for (const s of st.steps.filter((x) => x.kind === 'task')) {
     parents.set(s.parentExecutionId, (parents.get(s.parentExecutionId) || 0) + 1);
@@ -210,7 +179,6 @@ test('progressFacts records the decomposition size and the latest review pass', 
   const totals = Object.values(facts.tasks);
   assert.ok(totals.length >= 1 && totals.every((n) => Number.isInteger(n) && n >= 2), JSON.stringify(facts.tasks));
   assert.equal(Math.max(...totals), Math.max(...parents.values()), 'the fact is the decomposition size');
-  // reviews: {[reviewing node]: {pass, blocking}} — the mock verifier blocks at pass 1, is clean at pass 2.
   const reviews = Object.values(facts.reviews);
   assert.ok(reviews.length >= 1, JSON.stringify(facts.reviews));
   for (const r of reviews) {
@@ -218,7 +186,6 @@ test('progressFacts records the decomposition size and the latest review pass', 
     assert.ok(Number.isInteger(r.blocking) && r.blocking >= 0);
   }
   assert.ok(reviews.some((r) => r.pass >= 2 && r.blocking === 0), `latest pass is clean: ${JSON.stringify(facts.reviews)}`);
-  // The count is the stored verdict's critical + major issues, not its issue total.
   const stored = readPipelineExtras(orch.pipeline.id).reviews;
   const blockingOf = (v) => (v.issues || []).filter((i) => ['critical', 'major'].includes(String(i.severity).toLowerCase())).length;
   for (const r of reviews) {
@@ -230,7 +197,6 @@ test('progressFacts records the decomposition size and the latest review pass', 
 test('a loop gate asks with the POST /api/answer shape and "another" buys one more cycle', { timeout: 120000 }, async () => {
   await seedGraphs();
   const dir = gitDir('gate');
-  // Budget 1 => allowance 0 => the FIRST blocking delivery is held behind a gate.
   const tpl = SEED_TEMPLATES.find((t) => t.id === 'wf_quick-fix');
   const wires = tpl.wires.map((w) => (w.config?.maxCycles ? { ...w, config: { ...w.config, maxCycles: 1 } } : w));
   await writeGraphWorkflow({ id: 'wf_gate_probe', name: 'Gate probe', domain: tpl.domain, nodes: tpl.nodes, wires });
@@ -239,7 +205,6 @@ test('a loop gate asks with the POST /api/answer shape and "another" buys one mo
   });
   const gates = [];
   orch.on('question', (q) => {
-    // `question` is emitted BEFORE pendingQuestion is installed: answer on the next tick.
     if (q.kind !== 'gate') return setImmediate(() => orch.answer(q.id, { answers: [] }));
     gates.push(q);
     setImmediate(() => orch.answer(q.id, { decision: gates.length === 1 ? 'another' : 'continue' }));
@@ -267,7 +232,6 @@ test('stop mid-run keeps the partial diff and leaves no resume point', { timeout
     projectDir: dir, workflowId: 'wf_default', prompt: 'demo', auto: true, claude: { mock: true },
     runners: {
       producer: async (ctx) => {
-        // Write a real file so the staged partial diff is non-empty, then stop.
         await writeFile(join(ctx.projectDir, 'touched.txt'), 'x');
         queueMicrotask(() => orch.stop());
         return new Promise((_r, rej) => {
@@ -285,9 +249,6 @@ test('stop mid-run keeps the partial diff and leaves no resume point', { timeout
   const saved = readPipelineForResume(orch.getState().id);
   assert.equal(saved.row.status, 'stopped');
   assert.equal(saved.resumePoint, null);
-  // The in-flight row was closed by _execStep with the engine's marker (`stopped`
-  // when the harness's abort signal fired). Keyed by executionId, which the row
-  // carries even before Task 4 persists the exec columns.
   assert.ok(saved.steps.some((s) => String(s.key).startsWith('x:') && (s.status === 'stopped' || s.status === 'error')));
 });
 
@@ -308,7 +269,6 @@ test('the End-bound result is recorded as an artifact', { timeout: 120000 }, asy
   } else {
     assert.equal(st.result.type, 'void', 'a void End binds no path (the graph default ends on reviewer.pass)');
   }
-  // Every agent output was recorded once, with attribution.
   const plans = arts.filter((a) => a.kind === 'plan');
   assert.ok(plans.length >= 2, 'planner + refiner plans');
   assert.ok(plans.every((a) => a.nodeId && a.executionId && a.port));
@@ -332,9 +292,6 @@ test('the pipeline cost cap is enforced at EVERY agent launch, not per step', { 
     const res = await orch.run();
     assert.equal(res.status, 'paused');
     assert.equal(orch.pauseReason, 'cost_pipeline');
-    // clarifier ($0) + planner ($0.04, under the cap) + refiner ($0.04 -> $0.08): the
-    // NEXT launch trips the gate. No more than one extra launch can slip through
-    // (agent nodes on the default graph are sequential under the scheduler).
     assert.ok(launches >= 3 && launches <= 4, `capped after the spend crossed 0.05, saw ${launches} launches`);
     assert.ok(orch.getState().steps.some((s) => s.status === 'paused'), 'the gated execution is a paused row');
   } finally {
@@ -342,11 +299,6 @@ test('the pipeline cost cap is enforced at EVERY agent launch, not per step', { 
   }
 });
 
-// ── MAJ-3: two cards on ONE agent key must not clobber one persisted artifact ──
-// The composer accepts duplicate agent keys (dupPrefix exists for them), so this
-// is a supported graph, not a malformed one. The run-store verdicts were already
-// node-prefixed; the PROJECT store (plans/reviews) was not, so the later writer
-// silently destroyed the earlier reviewer's persisted file.
 const TWO_REVIEWERS = {
   id: 'wf_tworev', name: 'Two reviewers', domain: 'coding',
   nodes: [
@@ -378,7 +330,6 @@ test('two cards on one agent key keep their project-store reviews apart', { time
   orch.on('artifact', (a) => arts.push(a));
   const res = await orch.run();
   assert.equal(res.status, 'done', res.error);
-  // Both reviewers ran in the SAME drain (parallel) off one implementer.
   const stepIds = orch.getState().steps.filter((s) => s.agentKey === 'reviewer').map((s) => s.nodeId).sort();
   assert.deepEqual(stepIds, ['n_rev1', 'n_rev2']);
   const reviewed = arts.filter((a) => a.kind === 'review').map((a) => a.path);
@@ -390,13 +341,6 @@ test('two cards on one agent key keep their project-store reviews apart', { time
   assert.ok(files.some((f) => f.endsWith('-n_rev2-impl-review.md')), JSON.stringify(files));
 });
 
-// ── MAJ-11: one ask id per HOLD, and the delivery number rides the payload ─────
-// resolveGate('continue') advances neither counter, so the next blocking token on
-// the same spent wire held again and minted the SAME `gate-<wireId>-<deliveryNo>`.
-// RunHarness.answer() matches by id alone, so a retried POST /api/answer resolved a
-// hold the user never saw — and it force-cleaned a set of critical issues.
-/** wf_full with w12 (reviewer.review → OR) forced to one cycle: the FIRST blocking
- *  review delivery already holds, and the reviewer keeps blocking after that. */
 async function seedStubbornFull(id) {
   const full = SEED_TEMPLATES.find((t) => t.id === 'wf_full');
   const wires = full.wires.map((w) => (w.id === 'w12' ? { ...w, config: { ...(w.config || {}), maxCycles: 1 } } : w));
@@ -430,8 +374,6 @@ test('every hold on one wire mints its OWN ask id; the delivery number rides the
   assert.deepEqual(w12.map((a) => a.holdNo), [1, 2, 3]);
   assert.deepEqual(w12.map((a) => a.deliveryNo), [1, 1, 1], 'the CYCLE number is the same for all three');
   assert.equal(new Set(w12.map((a) => a.executionId)).size, 3, 'three distinct source executions');
-  // The CLI header is unchanged: it reads deliveryNo off the PAYLOAD, so the `-h2`
-  // suffix cannot masquerade as a cycle count.
   const man = orch.getState().stepper;
   for (const a of w12) {
     assert.equal(formatGateHeader(a, man), '? Loop gate · Review Implementation → OR  1/1 cycles used');
@@ -461,13 +403,10 @@ test('a replayed previous-hold id no longer resolves the CURRENT hold', { timeou
     'a stale id must never resolve a hold the user has not seen');
 });
 
-// ── MAJ-10 (History half): no phantom clean review for a verdict nobody wrote ──
 test('a verdict that was never written leaves NO reviews row', { timeout: 120000 }, async () => {
   const mkRunners = (missing) => ({
     producer: async (ctx) => ({ summary: `${ctx.node.id} ok`, outputs: outsOf(ctx), verdict: null }),
     clarifier: async (ctx) => ({ summary: 'clarified', outputs: outsOf(ctx), questions: [], answers: [] }),
-    // What runAgentExecution returns when readVerdict found no file (`missing`) vs.
-    // when the verifier really approved the work (a genuine zero-issue verdict).
     verifier: async (ctx) => ({
       summary: `${ctx.node.id} looked`,
       outputs: outsOf(ctx),

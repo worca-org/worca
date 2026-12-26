@@ -1,19 +1,11 @@
-
-/* Runs redesign slice 4: the shared status block, member rows and the group page. The kind chip's one rule is in
-   design-system/badges.css. */
 .rd-title-row{display:flex;align-items:center;gap:8px;min-width:0;}
-/* the shared status block */
 .run-status{display:grid;gap:8px;min-width:0;}
-/* The status block's head (design system, Card head): the state word is the card's headline (15px/600, never
-   truncated, the dot centred on it); the detail under it says only what no row below says, 12px --ink-2, at most 2
-   lines (its title holds the whole text). */
 .run-status-head{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;align-items:center;min-width:0;}
 .run-status-head > .status-dot{grid-area:1 / 1;}
 .run-status-word{grid-area:1 / 2;min-width:0;font-size:var(--fs-section);font-weight:600;line-height:var(--lh-title);color:var(--ink);overflow-wrap:anywhere;}
 .run-status-detail{grid-area:2 / 2;min-width:0;margin-top:2px;font-size:var(--fs-meta);line-height:var(--lh-body);color:var(--ink-2);
   overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
-.run-status-detail[hidden]{display:none;}   /* display:-webkit-box beats the UA [hidden] rule */
-/* A12: live role-review rows under the status line, divider rows, no box. */
+.run-status-detail[hidden]{display:none;}
 .run-status-roles{display:flex;flex-direction:column;}
 .run-role-row{display:flex;align-items:center;gap:8px;min-height:24px;font-size:12px;color:var(--ink-2);}
 .run-role-row + .run-role-row{border-top:1px solid var(--line);}
@@ -22,16 +14,12 @@
 .run-role-name{color:var(--ink);font-weight:500;}
 .run-role-refine{min-height:24px;display:flex;align-items:center;font-size:12px;color:var(--ink-2);}
 @media (prefers-reduced-motion: reduce){.run-role-dot.is-live{animation:none;}}
-.rd-actions{display:contents;}   /* the model's made buttons (D4) are bar items, with the bar's own gap */
-/* A member row's PR chip is its own link to the PR; it keeps the chip's tone colour (.runs-pr.is-*) and its icon and word
-   on one line at every width (a cell too narrow cuts the word with an ellipsis). */
+.rd-actions{display:contents;}
 .gruns-pr a.runs-pr{text-decoration:none;}
 .gruns-pr a.runs-pr:hover .runs-pr-word{text-decoration:underline;}
 .gruns-pr .runs-pr{flex-wrap:nowrap;white-space:nowrap;max-width:100%;}
 .gruns-pr .runs-pr > .ic{flex:none;}
 .gruns-pr .runs-pr-word{min-width:0;overflow:hidden;text-overflow:ellipsis;}
-/* The group page (group card plan, Task 7; docs/design-system.md › Group page): one 1040px column — the bar, the title and
-   its status line, the card (group-card.css), the tabs, then the Runs tab's rail of members and the facts footer. */
 .gpage{container:gpage / inline-size;display:flex;flex-direction:column;margin:0 auto;padding:0 48px var(--ask-dock-clearance);box-sizing:border-box;max-width:1040px;}
 .gpage > *{width:100%;box-sizing:border-box;}
 .gpage-bar{display:flex;align-items:center;gap:8px;min-height:64px;padding:12px 0;}
@@ -52,7 +40,6 @@
   .gpage{padding:0 16px var(--ask-dock-clearance);}
   .gpage-head{padding:6px 0 16px;}
 }
-/* The Runs tab: one panel, a rail down the left with a mark per member (a check, a state dot or a hollow dot). */
 .gruns{list-style:none;margin:0;padding:0;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;container:gruns / inline-size;}
 .gruns::before{content:"";position:absolute;left:27.25px;top:30px;bottom:30px;width:1.5px;background:var(--line-2);}
 .gruns-row{position:relative;display:flex;align-items:center;gap:12px;min-height:60px;padding:9px 16px 9px 20px;box-sizing:border-box;}

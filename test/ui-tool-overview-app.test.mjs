@@ -1,6 +1,3 @@
-// test/ui-tool-overview-app.test.mjs — the tool panel's Overview in the real app (issue 1064): app.js + index.html under
-// jsdom (chat-panel-boot). One row per app.js wiring line: the strip's Overview icon, the head meter's route, the overview
-// fetch, and the deps the sections reach (runs, files, out files, Stop, Actions, the setting). Part 2: ui-tool-overview-app-more.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NO_PREVIEW } from '../ui/public/artifacts/stage.mjs';
@@ -76,9 +73,6 @@ test('in the real app: a run row opens the run\'s page; an artifact opens a File
   const files = a.model().tabs.filter((t) => t.kind === 'files' && t.state.att === 'att_00000001');
   assert.equal(files.length, 1, 'an open copy focuses its tab (I8)');
 });
-
-/** Overview › Runs built by the REAL builder: Parent (PR 7) with two watch fix rounds; Other with three; a fix card whose
- *  origin was not started here; a tracked run with a PR; a run a reply named. */
 
 test('in the real app: Overview › Runs nests auto-fix runs under their run (own cost, more than 2 folded) and ends with a collapsed Mentioned group whose PRs come last in Pull requests, marked', async () => {
   const a = await boot({ overview: await runsOverview() });

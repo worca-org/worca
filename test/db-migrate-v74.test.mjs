@@ -1,4 +1,3 @@
-// test/db-migrate-v74.test.mjs — req_briefs and req_cost_ledger.brief_id (plans/requirements-a7-design.md §3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -6,7 +5,6 @@ import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
 import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
 const hasIndex = (db, name) => db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name=?").get(name).n === 1;
-/** Every table, column and index the requirements lanes (v72-v74) and their neighbours own. */
 function assertComplete(db) {
   assert.equal(version(db), SCHEMA_VERSION);
   assert.deepEqual(shape(db), FRESH, 'every table, column and index a fresh DB has');

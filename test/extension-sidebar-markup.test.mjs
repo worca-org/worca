@@ -1,4 +1,3 @@
-// test/extension-sidebar-markup.test.mjs — the sidebar's rows/chip/composer have the Ask panel's exact skeleton.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
@@ -27,9 +26,8 @@ async function loaded() {
   return ctx;
 }
 const skeleton = (el) => ({ t: el.tagName, c: [...el.classList].sort().join(' '), k: [...el.children].map(skeleton) });
-/** The path data an element draws, in order: two controls with the same list show the same glyph. */
 const glyph = (el) => [...el.querySelectorAll('path')].map((p) => p.getAttribute('d'));
-const plainRenderer = { render: () => ({ kind: 'plain' }) };   // the harness disables markdown → ask-answer-plain
+const plainRenderer = { render: () => ({ kind: 'plain' }) };
 const opts = (row) => ({ text: (r) => r.text || '', live: () => false, renderer: plainRenderer, openInWorca: () => {}, row });
 
 test('user row (quote card + bubble + attachment pills) has the Ask panel skeleton', async () => {
@@ -83,8 +81,8 @@ test('the effort that goes with a newly picked model: the one picked, else high,
     [{ efforts: ['medium', 'high'] }, 'max', 'high'],
     [{ efforts: ['low', 'medium'] }, 'max', 'low'],
     [{ efforts: ['medium', 'high'] }, undefined, 'high'],
-    [{}, 'max', 'max'],     // names no efforts: nothing to check the pick against
-    [null, 'max', 'max'],   // a model the catalog does not list
+    [{}, 'max', 'max'],
+    [null, 'max', 'max'],
   ]) assert.equal(coerceEffort(entry, effort), want, JSON.stringify([entry, effort]));
 });
 
@@ -93,12 +91,9 @@ test('the head\'s New chat button draws the Chat head\'s plus (ask-panel.mjs new
   const ref = h.doc.querySelector('.chat-head [data-ask-new-btn]');
   assert.ok(ref, 'the Ask panel rendered its New chat button');
   const mine = buildNewChatButton(h.doc, 'chat-head-btn', () => {});
-  // The panel's title adds its ⌥⌘N hint; the sidebar has no such key, so its name is just "New chat".
   assert.equal(mine.title, 'New chat');
   assert.equal(mine.getAttribute('aria-label'), 'New chat');
   assert.match(ref.title, /^New chat /);
-  // The Chat page's button carries its words (a small primary button, as New run); the narrow sidebar keeps the icon form.
-  // Both draw the same plus.
   assert.equal(ref.textContent.trim(), 'New chat');
   assert.equal(mine.textContent, '');
   assert.equal(mine.type, ref.type);
@@ -111,8 +106,6 @@ test('the composer box keeps the Ask order: lead, chips, input, message, row', a
   const refBox = h.doc.querySelector('.ask-composer-box');
   const mine = buildComposer(h.doc, { placeholder: 'x', onInput() {}, onSend() {}, onStop() {} });
   const top = (box) => [...box.children].map((c) => [...c.classList].sort().join(' '));
-  // Ask worca beside the page: the page chips are the web app's (the page on screen); the extension's page is its own context.
-  // The attached-feature cards belong to the web app's Requirements flag, which the sidebar does not have.
   assert.deepEqual(top(mine.el.querySelector('.ask-composer-box')), top(refBox).filter((c) => c !== 'ask-page-chips' && c !== 'ask-attach-cards ask-chips'));
   for (const cls of ['ask-send', 'ask-stop']) assert.ok(refBox.querySelector(`.${cls}`) && mine.el.querySelector(`.${cls}`), cls);
 });
@@ -131,8 +124,7 @@ test('attach, the model\'s chevron and send draw the Ask composer\'s glyphs, pat
 test('the composer row keeps Ask\'s order and controls, minus voice, Sets and the feature attach button, plus the capture button', async () => {
   const h = await loaded();
   const key = (c) => (c.tagName === 'INPUT' ? `input[${c.type}]` : [...c.classList].filter((k) => k !== 'is-bare').sort().join(' '));
-  const ref = [...h.doc.querySelector('.ask-composer-row').children].filter((c) => !c.matches('.ask-sets-btn, .ask-voice, .ask-composer-ext, .ask-pull-btn')).map(key);   // a view's extension slot (Design's pills) is Ask's only
-  // Ask leads with the scope pill, then "+"; the sidebar keeps "+" first (capture sits after it), so line Ask's pair up the sidebar's way.
+  const ref = [...h.doc.querySelector('.ask-composer-row').children].filter((c) => !c.matches('.ask-sets-btn, .ask-voice, .ask-composer-ext, .ask-pull-btn')).map(key);
   const iScope = ref.findIndex((k) => k.startsWith('ask-scope-btn')), iAttach = ref.indexOf('btn btn-icon btn-quiet');
   if (iScope >= 0 && iAttach === iScope + 1) [ref[iScope], ref[iAttach]] = [ref[iAttach], ref[iScope]];
   const mine = buildComposer(h.doc, { placeholder: 'x', onInput() {}, onSend() {}, onStop() {} });
@@ -141,12 +133,10 @@ test('the composer row keeps Ask\'s order and controls, minus voice, Sets and th
   assert.equal(row.querySelector('[data-wx-capture-btn]').previousElementSibling, row.querySelector('[data-ask-attach-btn]'), 'capture sits right after +');
   assert.equal(mine.file.hasAttribute('accept'), false);
   assert.equal(h.doc.querySelector('.ask-composer-row input[type=file]').hasAttribute('accept'), false);
-  // The ring, the model button and the stop glyph match Ask's markup.
   const attrs = (n) => [...n.attributes].map((a) => `${a.name}=${a.value}`).sort();
   for (const sel of ['.ask-ctx-ring svg', '.ask-ctx-ring-track', '.ask-ctx-ring-arc', '.ask-stop svg', '.ask-stop rect', '.ask-send svg', '.ask-model-btn svg']) {
     assert.deepEqual(attrs(row.querySelector(sel)), attrs(h.doc.querySelector(`.ask-composer-row ${sel}`)), sel);
   }
-  // Projects, any way P4 (SEAMS S44): the app's scope pill is an icon button now (the compact bar); the sidebar keeps its worded pill.
   for (const sel of ['[data-ask-meter]', '[data-ask-ctx-btn]', '[data-ask-attach-btn]']) {
     const ask = skeleton(h.doc.querySelector(`.ask-composer-row ${sel}`));
     assert.deepEqual(skeleton(row.querySelector(sel)), ask, sel);

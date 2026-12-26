@@ -1,5 +1,3 @@
-// test/marketplace-install-sheet.test.mjs — P4: the install sheet controller over P3's createSheet with injected deps.
-// Review → Install (busy, failures in the sheet, git-free), Set up (one PUT per section), Done (chips, test message, links).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -21,7 +19,7 @@ function world({ routes = {}, page = fakePage(), confirm = true } = {}) {
   return { window, doc, page, calls, notes, sheet: createInstallSheet({ doc, win: window, page, deps }) };
 }
 const foot = (doc) => [...doc.querySelectorAll('#mk-sheet .mk-sheet-foot [data-act]')].map((b) => b.textContent);
-const closeBtn = (doc) => doc.querySelector('#mk-sheet .mk-close');   // P3's layer closeButton
+const closeBtn = (doc) => doc.querySelector('#mk-sheet .mk-close');
 const step = (doc) => doc.querySelector('#mk-sheet .mk-step[aria-current="step"] .mk-step-label')?.textContent;
 const act = (doc, a) => doc.querySelector(`#mk-sheet [data-act="${a}"]`);
 const posts = (calls, url) => calls.filter(([m, u]) => m === 'POST' && u === url);
@@ -29,7 +27,6 @@ const INSTALL = { repoUrl: 'https://github.com/worca-org/worca', subdir: 'plugin
 const gate = () => { let release; const p = new Promise((r) => { release = r; }); return { p, release }; };
 const esc = async (doc) => { doc.getElementById('mk-sheet').dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await settle(); };
 const discardAsked = (doc) => !!doc.querySelector('dialog.discard-modal');
-// P6 stand-in: another createSheet controller takes the shared host (SM21/SM55).
 function takeOver(doc, window) {
   const s = createSheet({ doc, win: window });
   s.panel.dataset.mode = 'manage';
@@ -85,7 +82,7 @@ test('open: Review for a not-installed item; installed → openManage; { name, m
       const { doc, sheet } = world();
       doc.querySelector('.mk-tile').focus(); sheet.open(SLACK);
       const fresh = doc.createElement('button'); fresh.type = 'button'; fresh.className = 'mk-tile'; fresh.dataset.key = 'official/slack-chat';
-      doc.querySelector('.mk-tile').replaceWith(fresh);          // the page re-rendered Browse under the sheet
+      doc.querySelector('.mk-tile').replaceWith(fresh);
       act(doc, 'cancel').click(); await settle();
       assert.deepEqual([sheet.isOpen(), doc.activeElement === fresh], [false, true]);
       sheet.open(SLACK); closeBtn(doc).click(); await settle();
@@ -182,7 +179,7 @@ test('Install failures stay inside the sheet', async () => {
       w.sheet.open(SLACK);
       const ins = () => act(w.doc, 'install');
       ins().dispatchEvent(new w.window.MouseEvent('click', { bubbles: true, detail: 1 }));
-      ins().dispatchEvent(new w.window.MouseEvent('click', { bubbles: true, detail: 2 }));   // lands on the repainted, busy Install
+      ins().dispatchEvent(new w.window.MouseEvent('click', { bubbles: true, detail: 2 }));
       await settle();
       assert.equal(posts(w.calls, '/api/plugins/install').length, 1);
     } },
@@ -259,7 +256,7 @@ test('v3: an answer from an earlier opening never lands in the next one, nor in 
       const g = gate();
       const w = world({ routes: { ...routes, 'GET /api/plugins/slack-chat/config': async () => { await g.p; return ok(SLACK_CONFIG); } } });
       w.sheet.open(SLACK); act(w.doc, 'install').click(); await settle();
-      act(w.doc, 'install').removeAttribute('data-fb-state');   // what toIdle does after BUTTON_DONE_MS (2 s)
+      act(w.doc, 'install').removeAttribute('data-fb-state');
       act(w.doc, 'install').click(); await settle();
       assert.deepEqual([posts(w.calls, '/api/plugins/install').length, act(w.doc, 'cancel').disabled], [1, false]);
       g.release(); await settle(30);
@@ -288,7 +285,7 @@ const puts = (calls) => calls.filter(([m]) => m === 'PUT').map(([, , b]) => b);
 
 test('Save: required first, then one PUT per section in order, then Done', async () => {
   const config = { sources: [GH_SOURCE], channels: SLACK_CONFIG.channels,
-    models: { schema: [F('apiKey', 'API key', { secret: true })], values: { apiKey: { set: false } } } };   // the server's shape: optional
+    models: { schema: [F('apiKey', 'API key', { secret: true })], values: { apiKey: { set: false } } } };
   const { doc, calls } = await toSetUp({ config });
   assert.deepEqual([...doc.querySelectorAll('#mk-sheet .mk-setup-h')].map((h) => h.textContent), ['Set up github', 'Set up Slack', 'Model secrets']);
   act(doc, 'save').click(); await settle();
@@ -334,7 +331,6 @@ test('Set up: the other paths', async () => {
     { name: 'switching the profile re-reads its values into that section', run: async () => {
       const roster = [{ id: 'work', label: 'Work' }, { id: 'home', label: 'Home' }];
       const home = AZURE_CONFIG(roster); home.sources[0].profile = 'home'; home.sources[0].values = { organization: 'acme-home', pat: { set: false } };
-      // confirm: false — a browser fires `input` on the select before `change`; that alone must not count as an edit.
       const { doc } = await toSetUp({ item: AZURE, config: AZURE_CONFIG(roster), confirm: false, routes: { 'GET /api/plugins/azure-boards-source/config?profile=home': () => ok(home) } });
       const sel = doc.querySelector('#mk-sheet .mk-profile-sel');
       sel.value = 'home';
@@ -354,7 +350,7 @@ test('Set up: the other paths', async () => {
     { name: 'Skip for now: closes and lands on Installed', run: async () => {
       const { doc, sheet, page } = await toSetUp();
       act(doc, 'skip').click(); await settle();
-      assert.deepEqual([sheet.isOpen(), page.calls.at(-1)], [false, ['setTab', 'installed']]);   // SM63: setTab keeps the address in step
+      assert.deepEqual([sheet.isOpen(), page.calls.at(-1)], [false, ['setTab', 'installed']]);
     } },
     { name: 'Set up is a form: the scrim never closes it', run: async () => {
       const { doc, window, sheet } = await toSetUp();
@@ -388,7 +384,7 @@ test('v3: Save holds the sheet; a profile switch keeps focus and is no edit', as
       const g = gate();
       const { doc } = await toSetUp({ routes: { 'PUT /api/plugins/slack-chat/config': async () => { await g.p; return { ok: false, status: 400, data: { error: 'no' } }; } } });
       type(doc, 'botToken', 'b'); type(doc, 'appToken', 'a');
-      act(doc, 'save').focus(); act(doc, 'save').click(); await settle(); await esc(doc);   // Chromium focuses a clicked button
+      act(doc, 'save').focus(); act(doc, 'save').click(); await settle(); await esc(doc);
       assert.deepEqual([closeBtn(doc).disabled, act(doc, 'skip').disabled, doc.getElementById('mk-sheet-host').classList.contains('hidden'), discardAsked(doc)], [true, true, false, false]);
       g.release(); await settle();
       assert.deepEqual([closeBtn(doc).disabled, act(doc, 'skip').disabled, doc.activeElement === act(doc, 'save')], [false, false, true]);
@@ -484,7 +480,6 @@ test('Done: chips, Send test message inside the sheet, links close the sheet', a
       const { doc, sheet, page, window } = await toDone();
       const ev = new window.MouseEvent('click', { bubbles: true, cancelable: true });
       doc.querySelector('#mk-sheet a[data-link="manage"]').dispatchEvent(ev); await settle();
-      // SM63: the tab switch (and the address) go through page.setTab only; the link's own href is not followed.
       assert.deepEqual([sheet.isOpen(), page.calls.slice(-2), ev.defaultPrevented], [false, [['setTab', 'installed'], ['act', 'openManage', 'slack-chat']], true]);
     } },
     { name: 'Browse more: closes and filters Browse by the plugin\'s kind', run: async () => {

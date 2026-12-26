@@ -1,8 +1,3 @@
-// test/ui-mobile-nav.test.mjs — the three navigation tiers. Desktop (>1080px): the
-// sidebar, or the 60px rail by preference. Tablet (761-1080px): the rail, always,
-// preference untouched. Phone (<=760px): the top bar's hamburger (#mbar-menu) opens the
-// FULL sidebar as a slide-in drawer (counts, live runs, spend, signed-in: parity).
-// jsdom has no matchMedia, so boot() installs a width-driven stub BEFORE app.js loads.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,7 +7,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -24,7 +18,6 @@ const SIDEBAR_KEY = 'worca-cc.sidebar.collapsed';
 const DAY = 24 * 60 * 60 * 1000;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-/** Only max-width / min-width queries can match; colour-scheme and reduced-motion stay false. */
 function mediaStub(width) {
   let w = width;
   const lists = [];
@@ -57,7 +50,7 @@ async function boot({ width = 1280, seed = {} } = {}) {
   const dom = trackDom(new JSDOM(html, { url: 'http://localhost:4317/' }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
-  window.__budgetTickMs = DAY;   // the budget ticker must not repaint a later test's DOM (ui-sidebar-collapse:142-151)
+  window.__budgetTickMs = DAY;
   const media = mediaStub(width);
   window.matchMedia = media.matchMedia;
   let lastWs = null;
@@ -91,7 +84,6 @@ async function boot({ width = 1280, seed = {} } = {}) {
   const $ = (s) => window.document.querySelector(s);
   const click = (s) => (typeof s === 'string' ? $(s) : s)
     .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  // cancelable, as a real keydown is: an open popup consumes Escape with preventDefault.
   const key = (k) => window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
   return { window, $, click, key, recv, resize: media.resize };
 }
@@ -101,9 +93,6 @@ const live = (runId, extra = {}) => ({
   startedAt: '10:00:00', pendingQuestion: null, ...extra,
 });
 
-// ---- the rail per tier ----
-
-// A viewport table: each row boots at its own width.
 test('rail derivation per tier: desktop follows the stored preference (hamburger inert), tablet forces the icon rail without touching it, phone drawer is the full sidebar', async () => {
   await checkRows([
     { name: 'desktop: the preference still drives the rail and the hamburger never opens a drawer', run: async () => {
@@ -137,10 +126,6 @@ test('rail derivation per tier: desktop follows the stored preference (hamburger
   ]);
 });
 
-// ---- the phone drawer ----
-
-// One phone boot, the steps in order: each row starts where the previous one left the page
-// (drawer closed, on New pipeline → Statistics → Runs), and a failing row names its step.
 test('phone drawer: opens; closes by scrim/close/Escape/route/back/resize with focus + inert managed; the account menu does not close it', async () => {
   const { $, click, key, resize, window } = await boot({ width: 390 });
   await checkRows([
@@ -208,7 +193,7 @@ test('phone drawer: opens; closes by scrim/close/Escape/route/back/resize with f
     } },
     { name: 'phone: a hash change (back button) closes an open drawer', run: async () => {
       click('#mbar-menu');
-      window.location.hash = 'history';   // a legacy bare route: it lands on the one Runs page
+      window.location.hash = 'history';
       window.dispatchEvent(new window.HashChangeEvent('hashchange'));
       await tick();
       assert.equal(window.document.body.classList.contains('nav-open'), false);
@@ -235,7 +220,6 @@ test('phone drawer: only a route closes it; a popup trigger and an option inside
   click('#side-acct');
   assert.ok(doc.body.classList.contains('nav-open'), 'the account corner opens its menu inside the drawer');
   assert.equal($('#acct-menu').hidden, false);
-  // Any popup the sidebar grows follows the same rule: no route, no close.
   const trigger = doc.createElement('button');
   trigger.type = 'button';
   trigger.setAttribute('aria-haspopup', 'menu');

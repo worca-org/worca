@@ -1,6 +1,3 @@
-// src/core/artifacts.mjs — every name of the run store, handed on from the modules of src/core/runs/. A module the store
-// itself needs (directly or further down) imports from src/core/runs/ instead: through here it would close an import cycle.
-
 export { slugify } from '../shared/slug.mjs';
 export * from './runs/run-rows.mjs';
 export * from './runs/run-parts.mjs';

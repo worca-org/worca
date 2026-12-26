@@ -1,11 +1,9 @@
-// tools/zip.mjs — a dependency-free, reproducible zip writer (deflate, UTF-8 names, fixed 1980-01-01 timestamps,
-// sorted entries) for the browser-extension packages. node:zlib crc32 needs Node >= 22.2 (engines: >= 22.13).
 import { readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { deflateRawSync, crc32 } from 'node:zlib';
 
 const DOS_TIME = 0;
-const DOS_DATE = (0 << 9) | (1 << 5) | 1;   // 1980-01-01
+const DOS_DATE = (0 << 9) | (1 << 5) | 1;
 
 function files(dir) {
   const out = [];

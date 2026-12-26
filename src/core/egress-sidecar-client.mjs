@@ -1,14 +1,3 @@
-// src/core/egress-sidecar-client.mjs — Worca's side of the egress sidecar's internal API (docs/network-proxy.md,
-// "Worca in a container"). In a container setup the corporate proxy login lives in the sidecar (`worca egress`,
-// src/egress/main.mjs), never in Worca's box: the box only knows where the API is and the shared secret.
-//
-//   WORCA_EGRESS_API_URL        the sidecar's internal API, e.g. http://egress:3129. Unset = no sidecar.
-//   WORCA_EGRESS_SECRET(_FILE)  the shared secret for that API (32+ characters)
-//
-// The secret is handled like the broker's (src/core/broker-client.mjs sealBrokerSecret): read once, then both
-// variables are removed from process.env before anything is spawned, so no agent, script, terminal or MCP server
-// inherits the secret or the file's path. Calls go straight to the API on the compose network (node:http, no
-// proxy), so they never pass through the proxy they configure.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { readSecretVar } from './secret-env.mjs';
@@ -17,15 +6,14 @@ import { recordSecretFile } from './secret-files.mjs';
 export const EGRESS_API_VAR = 'WORCA_EGRESS_API_URL';
 export const EGRESS_SECRET_VAR = 'WORCA_EGRESS_SECRET';
 export const MIN_SECRET = 32;
-const CALL_TIMEOUT_MS = 20_000;   // a test runs two CONNECTs through the corporate proxy
+const CALL_TIMEOUT_MS = 20_000;
 const MAX_REPLY = 256 * 1024;
 
-/** True when this process runs next to an egress sidecar that holds the proxy login (pure). */
 export function sidecarConfigured(env = process.env) {
   return typeof env[EGRESS_API_VAR] === 'string' && env[EGRESS_API_VAR].trim() !== '';
 }
 
-let sealed = null;   // { value, error, file } once sealEgressSecret moved it out of process.env
+let sealed = null;
 
 // Why: Call this before anything is spawned, or the child inherits the secret.
 export function sealEgressSecret({ env = process.env, readFile = readFileSync } = {}) {
@@ -45,13 +33,8 @@ export function egressSecretChildEnv() {
   return sealed.value ? { [EGRESS_SECRET_VAR]: sealed.value } : {};
 }
 
-/** Tests: forget the sealed secret. */
 export function _resetSealedEgressSecret() { sealed = null; }
 
-/**
- * {url, secret, error} for the sidecar API, or null when there is no sidecar. The sealed secret wins; `env`'s own
- * variables are read when nothing was sealed (a test, or a caller that passes its own env).
- */
 export function sidecarApiConfig(env = process.env, readFile = readFileSync) {
   if (!sidecarConfigured(env)) return null;
   let url = String(env[EGRESS_API_VAR]).trim().replace(/\/+$/, '');
@@ -73,11 +56,6 @@ export class SidecarError extends Error {
   constructor(message, { status = 502, code = 'SIDECAR_UNREACHABLE' } = {}) { super(message); this.status = status; this.code = code; }
 }
 
-/**
- * One call to the sidecar API. Resolves {status, body}; rejects with SidecarError when the sidecar cannot be reached
- * or the config is broken. `body` (an object) is sent as JSON and never logged.
- * @param {{url: string, secret: string}} cfg
- */
 export function callSidecar(cfg, method, path, body, { timeoutMs = CALL_TIMEOUT_MS } = {}) {
   return new Promise((resolve, reject) => {
     if (!cfg || cfg.error) { reject(new SidecarError(cfg ? cfg.error : 'no egress sidecar is configured', { code: 'SIDECAR_CONFIG' })); return; }
@@ -102,7 +80,6 @@ export function callSidecar(cfg, method, path, body, { timeoutMs = CALL_TIMEOUT_
   });
 }
 
-/** The client for this process's sidecar (sealed secret). Every method resolves {status, body}. */
 export function sidecarClient(env = process.env) {
   const cfg = () => sidecarApiConfig(env);
   return {

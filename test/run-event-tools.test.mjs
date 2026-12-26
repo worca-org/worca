@@ -1,7 +1,3 @@
-// test/run-event-tools.test.mjs — plan 06 C11 (README S22): what a woken turn may call. The two lists name exactly the
-// chat's tools, checked both ways: every tool in the source and in list() (every bundle on) is in exactly one list, and
-// every name in a list is a tool. Then the check itself: in a `run-event` turn call() refuses every name that is not
-// allowed, a name in neither list too, before any handler runs; any other origin calls as today.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -24,7 +20,6 @@ const ASK_DIR = new URL('../src/core/ask/', import.meta.url).pathname;
 const ALLOWED = new Set(RUN_EVENT_TOOLS_ALLOWED);
 const REFUSED = new Set(RUN_EVENT_TOOLS_REFUSED);
 
-/** Every `{ name: '<x>'` of tools.mjs and of each *-tools.mjs family. */
 function sourceToolNames() {
   const files = ['tools.mjs', ...readdirSync(ASK_DIR).filter((f) => /-tools\.mjs$/.test(f)).sort()];
   const names = [];
@@ -34,7 +29,6 @@ function sourceToolNames() {
 
 const noop = () => {};
 const BASE = { limits: ASK_LIMITS, redact: (s) => s, gitAvailable: () => true };
-/** An Ask chat with every optional bundle on, plus the security, widget and sequence families. */
 const FULL_ASK = () => ({ ...BASE, scopeSwitch: {}, listPresets: () => [], scripts: { enabled: true }, composer: {}, design: {},
   models: {}, proxy: {}, clones: {}, projectChanges: {}, workspaceChanges: {}, actions: {}, mcpServers: {},
   web: { search: true, allowedDomains: ['example.com'] }, files: {}, commands: {}, showFiles: {}, chatActions: {},
@@ -42,14 +36,12 @@ const FULL_ASK = () => ({ ...BASE, scopeSwitch: {}, listPresets: () => [], scrip
   tabs: { open: noop, startDesign: noop }, security: { secrets: noop, secretsEnabled: () => true }, envProposals: {},
   chatWidgets: {}, sequences: { validate: noop },
   toolFamilies: [securityToolFamily, chatWidgetsToolFamily, sequenceToolFamily] });
-/** The composer list unions with the full Ask list: get_canvas and edit_canvas are the Workflows chat's alone. */
 function listedNames() {
   const ask = createAskTools(FULL_ASK()).list().map((d) => d.name);
   const composer = createAskTools({ ...BASE, askMode: 'composer', composer: {} }).list().map((d) => d.name);
   return { ask, composer, all: [...new Set([...ask, ...composer])] };
 }
 
-/** Deps whose every bundle records each call: a handler that ran leaves a hit. */
 function recordingDeps(over = {}) {
   const hits = [];
   const rec = (bundle, extra = {}) => new Proxy(extra, {

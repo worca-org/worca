@@ -1,4 +1,3 @@
-// test/run-telemetry-summary.test.mjs — src/core/telemetry/summary.mjs: telemetry.ndjson → per-step figures.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { summarizeTelemetry, parseTelemetry, downsampleMax, unionMs } from '../src/core/telemetry/summary.mjs';
@@ -45,9 +44,9 @@ test('wall time counts running stretches only: a pause\'s parked time is left ou
     { t: 'step', ts: 1000, step: 'x:p:1', node: 'p', status: 'start' },
     { t: 'step', ts: 3000, step: 'x:p:1', node: 'p', status: 'paused' },
     { t: 'step', ts: 60_000, step: 'x:p:1', node: 'p', status: 'start' },
-    { t: 'step', ts: 60_000, step: 'x:p:1', node: 'p', status: 'start' },   // a repeated start opens nothing new
+    { t: 'step', ts: 60_000, step: 'x:p:1', node: 'p', status: 'start' },
     { t: 'step', ts: 64_000, step: 'x:p:1', node: 'p', status: 'done' },
-    { t: 'step', ts: 0, step: 'x:q:1', node: 'q', status: 'start' },       // still running: no wall time yet
+    { t: 'step', ts: 0, step: 'x:q:1', node: 'q', status: 'start' },
   ]);
   assert.equal(s.steps['x:p:1'].wallMs, 6000);
   assert.equal(s.steps['x:p:1'].status, 'done');
@@ -116,10 +115,10 @@ test('sub-agent wait, test time, cost per session, sub-agent series, harness loa
   const recs = [
     { t: 'step', ts: 0, step: S, node: 'r', status: 'start' },
     call(1000, 10_000, { step: S }),
-    tool(2000, 'Agent', 600),                       // a background launch: no wait
-    tool(3000, 'Agent', 60_000), tool(10_000, 'Agent', 60_000),   // two foreground lanes in parallel: 67 s
+    tool(2000, 'Agent', 600),
+    tool(3000, 'Agent', 60_000), tool(10_000, 'Agent', 60_000),
     tool(4000, 'Bash', 20_000, { kind: 'test' }),
-    { ...tool(5000, 'Bash', 30_000, { kind: 'test' }), sub: 'tu1' },   // a sub-agent's suite, overlapping
+    { ...tool(5000, 'Bash', 30_000, { kind: 'test' }), sub: 'tu1' },
     tool(90_000, 'Bash', 1000, { kind: 'test', bg: true }),
     call(80_000, 12_000, { step: S, sub: 'tu1' }),
     { t: 'result', ts: 100_000, step: S, session: 'S1', costUsd: 0.4, cumulative: true },

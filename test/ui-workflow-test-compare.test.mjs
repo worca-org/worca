@@ -1,5 +1,3 @@
-// test/ui-workflow-test-compare.test.mjs — Compare (board 5: C2, G3, G9, G15) and one example side by side (boards 6, 31:
-// C10, C19, G2; board 29's side-by-side empty states), on board 5's numbers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -61,7 +59,6 @@ test('board 5: the title and meta, In short with Look at it, five tiles', () => 
   assert.equal(root.querySelector('.wft-tile-note'), null, 'every example compared: the tiles count the same tries');
 });
 
-// U-T5 (D5): the tiles and rows say only what is true.
 const sameModel = (aMarks, bMarks, a, b, ex = [{ id: 1, name: 'X' }]) => compareModel({ examples: ex, a: { label: 'v4' }, b: { label: 'v5 draft' },
   tries: [...tries('a', 1, aMarks, a.cost, a.ms), ...tries('b', 1, bMarks, b.cost, b.ms)] });
 
@@ -181,7 +178,7 @@ test('Try 3 more and Test again stay busy across repaints until their action ans
   assert.equal(more().disabled, true, 'the repainted Try 3 more is still busy');
   click(more());
   assert.equal(posts, 1, 'one post per click');
-  pending.shift().j(new Error('boom'));   // a thrown action gives the button back too
+  pending.shift().j(new Error('boom'));
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(more().disabled, false);
   assert.equal(more().dataset.focusKey, 'wft-cmp-more-1');
@@ -232,7 +229,6 @@ test('board 6: the example, Try 1–3, what each version wrote, what was checked
   assert.deepEqual(texts(table, '.wft-crow.is-head > span'), ['What was checked', 'v4 · try 2', 'v5 draft · try 2']);
   assert.deepEqual(texts(table, '.wft-crow-grp'), ['Basics', 'Automatic checks']);
   assert.deepEqual([...table.querySelectorAll('.wft-crow:not(.is-head)')].map((r) => [...r.children].map((c) => c.textContent)), [
-    // Final review UI 7: a value that does not say met or not met gets hidden words (a screen reader reads them).
     ['Finishes without an error', 'Met', 'Met'], ['Costs at most $1.50', '$0.86 · met', '$0.49 · met'],
     ['Length is 400 to 900 words', '742 words · met', '518 words · met'], [SECTIONS, 'Met', 'Missing Risks · not met']]);
   click([...root.querySelectorAll('[role="tab"]')][0]);
@@ -364,7 +360,6 @@ test('board 31: pretend at the top, what each try would have sent, nothing, the 
   assert.deepEqual(texts(real.root, '.wft-sent-real'), ['Connectors: real. This try used your real connectors.', 'Connectors: real. This try used your real connectors.']);
 });
 
-// U-T12 (F23, board 47): what Worca asked, per version, after Would have sent and before the table.
 const ASK1 = { question: 'Which countries should the first release cover?', answer: 'Germany and Austria only.', how: 'example' };
 const LONG_Q = 'Should the brief also cover what happens when one flatmate moves out halfway through the month, and the costs already paid have to be split again between the people who stay?';
 const asking = (a, b, over = {}) => {
@@ -439,7 +434,6 @@ test('a connector by its plain name (one shared helper): no claude.ai prefix, no
     'the server\'s claude.ai names build on it, and keep the raw name when nothing is left');
 });
 
-// Browser check M1: "What v1 wrote" is the board's rendered excerpt, through the app's sandboxed markdown renderer.
 const markdownRenderer = (doc) => createMarkdownRenderer({ doc, hljsLoader: null,
   load: async () => ({ marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default }) });
 async function realMarkdown(doc) {
@@ -469,7 +463,6 @@ test('board 6/31 (M1): what each version wrote is rendered markdown, sanitized; 
   assert.deepEqual([b.querySelector('h2').textContent, b.querySelector('p').textContent], ['Success metric', 'Try 11']);
   const plain = boot(renderSideBySide, side(), { tryIndex: 0 });
   assert.deepEqual(texts(plain.root, '.wft-out'), ['## Success metric\nTry 1', '## Success metric\nTry 11'], 'no renderer: the text as it is');
-  // Read the whole result renders it the same way.
   openWholeResult({ doc, win: window, title: 'What v4 wrote', name: 'brief.md', text: evil, renderMarkdown });
   const whole = doc.querySelector('.wft-whole');
   assert.deepEqual([whole.tagName, whole.classList.contains('ask-md'), whole.querySelector('h2').textContent], ['DIV', true, 'Success metric']);
@@ -503,7 +496,6 @@ test('D24 (2026-11-10): an empty pick says Worca left it empty; an unusable exam
   assert.deepEqual(texts(card, '.wft-q-failed'), ['· your answer could not be used: the try counts as failed']);
 });
 
-// U-T6 (F12, D6): Try 3 more asks first, with the estimate; nothing is posted unless the person confirms.
 const planSide = (use, want, reusable, perTryUsd) => ({ use, want, reusable, perTryUsd });
 const askOf = async ({ run = {}, plan, ok = true } = {}) => {
   const q = []; const asked = [];
@@ -611,7 +603,6 @@ test('Part 4 (I12): a check Worca could not run shows grey words, never a dot', 
   assert.equal(cell.querySelector('.wft-dot'), null);
 });
 
-// ---- The Tests page's controller (tests-app.mjs) on a fake server: what it reads for these two pages, and when again. ----
 const B = '/api/workflows/wf_a/tests';
 const RUN = `${B}/runs/7`;
 const LIST = { workflowId: 'wf_a', name: 'Brief writer', ctx: { liveVersionNo: 4, latestVersionNo: 4 }, columns: [{ use: 4, label: 'v4' }, { use: 'draft', label: 'v5 draft' }],
@@ -620,10 +611,9 @@ const LIST = { workflowId: 'wf_a', name: 'Brief writer', ctx: { liveVersionNo: 4
     counts: { better: 2, worse: 1, same: 3 }, status: 'done', stopReason: null } };
 const CRITERIA = { counts: { total: 1, reliable: 1, unreliable: 0, waiting: 0 }, more: 0, checking: false, stoppable: false, checkUsd: 0.4, rows: [] };
 const settle = async () => { for (let i = 0; i < 40; i += 1) await new Promise((r) => setImmediate(r)); };
-/** Compare of test 7, opened from the Tests list. `routes`: 'METHOD path' -> the body, or a function giving it. */
 async function openCompare(t, routes, markdown = null) {
   const { window: w } = new JSDOM('<!doctype html><html data-flags="workflowTests"><body><div id="wfv-tests"></div></body></html>', { url: 'http://localhost/#workflows' });
-  const before = Object.getOwnPropertyDescriptor(globalThis, 'document');   // the flags are read from the global document
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'document');
   globalThis.document = w.document;
   t.after(() => { if (before) Object.defineProperty(globalThis, 'document', before); else delete globalThis.document; });
   const all = { [`GET ${B}`]: LIST, [`GET ${RUN}/compare`]: compare(), [`GET ${RUN}/criteria`]: CRITERIA, ...routes };
@@ -663,7 +653,7 @@ test('the page hands both the side by side and Read the whole result the markdow
   await p.openExample();
   assert.deepEqual(texts(p.root, '.wft-out'), ['## Success metric\nTry 1', '## Success metric\nTry 11']);
   load();
-  for (let i = 0; i < 100 && !p.root.querySelector('.wft-out h2'); i += 1) await new Promise((r) => setTimeout(r, 10));   // the two libraries load
+  for (let i = 0; i < 100 && !p.root.querySelector('.wft-out h2'); i += 1) await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(texts(p.root, '.wft-out.ask-md h2'), ['Success metric', 'Success metric'], 'the open page is painted again');
   await p.press(p.root.querySelector('.wft-outs button'));
   assert.deepEqual(texts(p.doc, '#mk-dialog .wft-whole.ask-md h2'), ['The whole brief']);

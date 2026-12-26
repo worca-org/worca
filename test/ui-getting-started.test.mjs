@@ -1,6 +1,3 @@
-// test/ui-getting-started.test.mjs
-// ui/public/getting-started.mjs — the tile shelf, the sidebar pill and the
-// welcome bindings, driven in jsdom with no app.js boot (pure DOM module).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -45,10 +42,8 @@ test('the shelf (nine tiles in order, progress, Hide, done tiles re-summon) and 
         assert.ok(t.querySelector('.gs-vig svg'), 'a vignette');
         assert.ok(t.querySelector('.gs-label').textContent.length > 8, 'a label');
       }
-      // A finished vignette is painted still; an unfinished one plays.
       assert.ok(tiles[0].querySelector('.gs-vig svg').classList.contains('static'));
       assert.ok(tiles[2].querySelector('.gs-vig svg').classList.contains('play'));
-      // Done tiles reveal faster than unfinished ones: strictly increasing delays.
       const delays = tiles.map((t) => parseFloat(t.style.getPropertyValue('--tile-delay')));
       for (let i = 1; i < delays.length; i++) assert.ok(delays[i] > delays[i - 1], `tile ${i} arrives after tile ${i - 1}`);
       assert.ok(delays[2] - delays[1] < delays[3] - delays[2], 'a done tile holds the sequence for less than an unfinished one');
@@ -92,7 +87,7 @@ test('the shelf paints nothing when hidden/foreign, replaces never stacks; all n
       renderGettingStarted(host, status([], { hidden: true }));
       assert.equal(host.children.length, 0);
       assert.equal(host.hidden, true);
-      renderGettingStarted(host, { pipelines: 0, projects: 0 });   // the boot tests' generic stub
+      renderGettingStarted(host, { pipelines: 0, projects: 0 });
       assert.equal(host.children.length, 0);
       renderGettingStarted(host, null);
       assert.equal(host.children.length, 0);
@@ -130,9 +125,9 @@ test('welcome bindings: doors hand over their step, Skip / backdrop / Esc skip',
   click(window, modal.querySelector('[data-door="run"]'));
   assert.deepEqual(doors, ['run']);
   click(window, modal.querySelector('.ob-skip'));
-  backdropClick(window, modal);                           // press and release on the backdrop
-  click(window, modal.querySelector('.card'));            // the card is not the backdrop
-  dragOut(window, modal.querySelector('.card'), modal);   // a press inside released on the backdrop is not one
+  backdropClick(window, modal);
+  click(window, modal.querySelector('.card'));
+  dragOut(window, modal.querySelector('.card'), modal);
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
   assert.equal(skips, 3);
   unbind();
@@ -160,8 +155,6 @@ test('welcome bindings: a second bind after an unbind leaves each door with one 
   click(window, modal.querySelector('[data-door="project"]'));
   assert.deepEqual(doors, ['project'], 'unbound doors are silent');
 });
-
-/* ------------------------------------------------- step 0, sections, pill, team visibility */
 
 test('laterSteps: always the three later steps, whatever is done', () => {
   const ids = (st) => laterSteps(st).map((s) => s.id);

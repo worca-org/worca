@@ -1,6 +1,3 @@
-// test/ui-topnav.test.mjs — the top bar's page name (ui/public/topnav.mjs): one pure lookup that
-// app.js paints into #topnav-title on every route. It names every routed page, agrees with the
-// sidebar's own labels, and says "New run" / "Runs" where the sidebar has no row of that name.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -10,7 +7,6 @@ import { readIndexHtml } from '../src/core/read-index-html.mjs';
 test('pageTitle: New run, the three Runs routes, and the pages the sidebar does not list', () => {
   assert.equal(pageTitle('new'), 'New run');
   for (const v of ['runs', 'running', 'history']) assert.equal(pageTitle(v), 'Runs', v);
-  // Run 3 (D17): the group page sits inside Runs now (the feature page left in plan 08, slice 08-7a).
   assert.equal(pageTitle('group'), 'Runs');
   assert.equal(pageTitle('getting-started'), 'Getting started');
   assert.equal(pageTitle('workspace-create'), 'New workspace');

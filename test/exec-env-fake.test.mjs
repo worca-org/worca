@@ -1,5 +1,3 @@
-// test/exec-env-fake.test.mjs
-// The lazy e2b loader and the loopback fake SDK (src/core/exec-env/e2b-sdk.mjs, e2b-fake.mjs).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -147,8 +145,6 @@ test('a background command with stdin: true reads what sendStdin writes', POSIX,
   await plain.wait();
 });
 
-// The e2b SDK's CommandHandle appends every stdout/stderr chunk to `_stdout`/`_stderr` for the command's whole life and
-// calls onStdout/onStderr with the handle as `this` (node_modules/e2b dist, CommandHandle.iterateEvents/handleEvents).
 class SdkLikeHandle {
   constructor(onStdout, onStderr) { this.onStdout = onStdout; this.onStderr = onStderr; this._stdout = ''; this._stderr = ''; }
   get stdout() { return this._stdout; }
@@ -161,7 +157,6 @@ class SdkLikeHandle {
 
 test('a stdin: true handle keeps no stdout/stderr accumulator across many frames (C1)', async () => {
   const handles = [];
-  // One chunk arrives before commands.run resolves (the SDK's event loop starts in the constructor).
   const box = { commands: { run: async (cmd, o) => { const h = new SdkLikeHandle(o.onStdout, o.onStderr); handles.push(h); await h.emit('early\n', 'warn\n'); return h; } } };
   const client = e2bClient({}, { opts: {} }, { mock: true });
   let got = 0; let errs = 0;
@@ -176,7 +171,6 @@ test('a stdin: true handle keeps no stdout/stderr accumulator across many frames
   assert.equal(h._stdout, ''); assert.equal(h._stderr, '');
   assert.equal(got, 'early\n'.length + 500 * frame.length, 'every chunk still reaches onStdout');
   assert.equal(errs, 'warn\n'.length + 10 * 'note\n'.length);
-  // A command without stdin keeps the SDK's accumulator (foreground commands read result.stdout).
   const plain = await client.run(box, 'echo', { background: true, onStdout: () => {} });
   await plain.emit('x\n');
   assert.equal(plain._stdout, 'early\nx\n');
@@ -207,7 +201,6 @@ test('the pinned e2b SDK still keeps its stdout accumulator in CommandHandle._st
   const start = src.indexOf('var CommandHandle = class {');
   assert.ok(start >= 0, `${file}: no CommandHandle class; e2bClient.run's accumulator reset (C1) needs revisiting`);
   const body = src.slice(start, src.indexOf('//#endregion', start));
-  // 2.67+ takes `retainOutput` (no accumulator unless true); e2bClient.run passes false for stdin commands.
   if (/constructor\([^)]*retainOutput = true\)/.test(body)) {
     assert.match(body, /if \(retainOutput\) \{\s*this\._stdout = "";\s*this\._stderr = "";/);
     assert.match(body, /get stdout\(\) \{\s*return this\._stdout;/);
@@ -225,7 +218,6 @@ test('a stdin write after the command closed its stdin does not crash the proces
   const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
   const client = e2bClient(sdk, { opts: {} }, { mock: true });
   const box = await client.create({ environment: 'worca-agent', tags: {}, timeoutMs: 1000 });
-  // The command closed its stdin and is about to exit: a write hits a closed pipe.
   const h = await client.run(box.box, 'exec 0<&-; sleep 0.5', { background: true, stdin: true });
   await new Promise((r) => setTimeout(r, 100));
   for (let i = 0; i < 20; i++) await h.sendStdin('x'.repeat(1 << 16)).catch(() => {});

@@ -1,15 +1,5 @@
-
-/* style.css has NO base .mono rule (only ancestor-scoped ones), so class="mono"
-   alone renders in Poppins. Scope a base rule to the new subtrees only — a
-   global one would touch every other view. */
 .hd .mono,.pd .mono,#shipit-modal .mono{font-family:var(--mono);}
 
-/* Card, not a full-bleed band: same border/radius/shadow language as `.card`, and
-   its own 20px/32px margin box supplies the inset the screen itself cannot —
-   `.hist-screen-detail` keeps `padding:0` so the sticky `.hd-tabs` can still pin
-   flush to the scrollport top. Inner padding drops 32 -> 24 so the title lands a
-   card-like distance from the border instead of 56px from the viewport edge. */
-/* The saved run's header has no box, as .rd-header; the project and workspace pages keep theirs. */
 .hd-header{margin:41px 32px 0;padding:0;}
 .pd-header{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);margin:20px 32px 0;padding:20px 24px 18px;}
 .hd-row1,.pd-row1{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;}
@@ -21,15 +11,6 @@
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .hd-body,.pd-body{padding:0 32px 40px;}
 .hd-graph{margin-top:18px;}
-/* History detail only: a run-graph node is a link into the Logs tab's `source`
-   filter (wireHdGraphLogLinks). `.linked` is added only when the run HAS a Logs
-   tab, so an inert graph never shows a pointer, and the Done bookend carries no
-   data-log-source so it stays unstyled. The live Running card renders the same
-   markup and is deliberately untouched by this rule. The ring is the
-   stylesheet's standard focus treatment (the "focus visibility" block in
-   history/history-detail-pr.css) rather than the node's own --c accent: --c is
-   a pastel set inline on each card (graph/view.mjs) and would
-   sit near 2:1 against the graph's #FBFBF9 field. */
 .hd-graph.linked .run-node[data-log-source]{cursor:pointer;}
 .hd-graph.linked .run-node[data-log-source]:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .hd-error{margin-top:24px;color:var(--red-ink);font-size:var(--fs-body);}

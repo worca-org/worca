@@ -1,5 +1,3 @@
-// test/db-migrate-v114.test.mjs — plan 04 C1 (README S16): run_sequences and run_sequence_members, with the indexes on
-// the member's ticket and pipeline. New tables, IF NOT EXISTS; no existing table changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -28,7 +26,6 @@ test('v114: a database at 113 gains run_sequences and run_sequence_members with 
   assertTables(db);
   assert.deepEqual(rows(db, 'scheduled_runs', 'id'), before, 'no existing table changes');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n, 0);
-  // The defaults of C1.
   db.prepare(`INSERT INTO run_sequences (id, title, project_key, project_dir, source_branch, created_at, updated_at)
     VALUES ('seq_000000000001', 'Team accounts', 'proj-00000001', '/p', 'main', 'x', 'x')`).run();
   db.prepare("INSERT INTO run_sequence_members (sequence_id, position, title, request) VALUES ('seq_000000000001', 1, 'Roles', '{}')").run();
@@ -48,7 +45,6 @@ test('v114: a database stamped 114 without the tables gets them from the schema-
   migrate(db);
   assertTables(db);
   assert.equal(version(db), SCHEMA_VERSION);
-  // Only the members' table missing: it comes back with its indexes.
   db.exec('DROP TABLE run_sequence_members');
   migrate(db);
   assertTables(db);

@@ -1,5 +1,3 @@
-// test/db-migrate-v101.test.mjs — ask_messages.superseded_by (a voice merge hides the turn it replaces, docs/speech.md).
-// A comment-only rung: the column comes from INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps. First written as v89, then v96, v97 and v100 (Requirements 9c took 89; the Requirements run note took 96; the tool panel and design chats took 97–99; Levels took 100).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

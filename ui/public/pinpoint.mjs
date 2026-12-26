@@ -1,44 +1,8 @@
-// pinpoint.mjs — Pinpoint (#669): select text in a chat answer, a run artifact or the Diff tab and act on exactly that
-// span from a floating toolbar (Copy · Explain · Alternatives · Disagree · Note / Comment · Quote / Send to chat).
-//
-// One controller per page (createPinpoint); each surface registers its root with a provider that says what the
-// actions do there (chat/chat-page.mjs wires the chat, run-page/open-artifact.mjs the artifact viewer, history/diff-tab.mjs the diff). The toolbar shows 120ms after the mouse
-// comes up (400ms after keyboard selection settles), centred over the line the selection ended on, kept 8px inside the
-// surface's container, flipped below when it has no room above. Single-letter shortcuts while it is up; Esc closes.
-// Explain and Alternatives ask POST /api/pinpoint (NDJSON). Highlights use the CSS Custom Highlight API, so no surface's
-// DOM is ever rewritten (a streaming answer or a syntax highlighter repaints freely underneath). CSS prefix pp-.
 import {
   PINPOINT_ACTIONS, DISAGREE_REASONS, normText, shortText, clipQuote, contextAround, lineRect, placeBar, placePop,
   normalizeAlternatives, disagreeText, useAltText,
 } from './pinpoint-model.mjs';
 import { escapeHtml as esc } from '../../src/shared/html.mjs';
-
-/**
- * @typedef {object} PinpointSel
- * @property {Range} range
- * @property {string} text        the quote (lines kept)
- * @property {boolean} code       inside code (a diff, a code block)
- * @property {Element} unit       the element the selection lives in (one answer, one document, one diff body)
- * @property {object} p           the provider
- * @property {number} at          the quote's character offset in `unit`
- * @property {string} context     the text around it, for Explain / Alternatives
- * @property {object|null} ext    what the provider's extract() added (a diff line, side, path)
- *
- * @typedef {object} PinpointProvider
- * @property {'chat'|'artifact'|'diff'|'web'} kind
- * @property {(el:Element) => Element|null} [unit]   the selection's unit for a node inside the root; null = not here
- * @property {(range:Range, unit:Element) => object|null} [extract]   {text, ...} — what the selection really quotes
- * @property {(sel:PinpointSel) => string} [source]   e.g. "plan.md", "src/x.ts L12"
- * @property {() => Element} [container]   whose box the toolbar stays inside (default: the root)
- * @property {() => {left:number, top:number, right:number, bottom:number}|null} [bounds]   a tighter box than the
- *   container's (the chat: above the docked composer)
- * @property {() => Element} [layer]   where the toolbar and popovers mount (default: <body>)
- * @property {() => boolean} [pending]   artifact: Disagree / Note / Use this collect in the tray instead
- * @property {(sel:PinpointSel, item:{kind:string, text:string}) => void} [addPending]
- * @property {(sel:PinpointSel, text:string) => Promise<string|null>} [comment]   diff: an error to show, or null
- * @property {(q:object, text?:string) => void} draft   put the quote (and text) in the chat composer, not sent
- * @property {(q:object, text:string) => void} [send]   send it now (chat); default draft
- */
 
 const SVG = {
   copy: 'M11 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1',
@@ -55,19 +19,14 @@ const SVG = {
 };
 const NARROW = 470;
 const icon = (k, size = 15) => `<svg class="pp-i" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"${k === 'more' ? ' style="stroke-width:3"' : ''}><path d="${SVG[k]}"/></svg>`;
-/** Inline code and bold in an answer; everything else escaped. */
 const inlineMd = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 const paras = (t) => String(t).split(/\n{2,}/).filter((p) => p.trim()).map((p) => `<p>${inlineMd(p.trim())}</p>`).join('');
 
-/**
- * Read POST /api/pinpoint's NDJSON. Resolves when the server says done; throws on an error line or a refusal.
- * @param {(url:string, opts:object) => Promise<Response>} fetchFn
- */
 export async function streamPinpoint(fetchFn, body, { onDelta = () => {}, onAlternatives = () => {}, signal } = {}) {
   const res = await fetchFn('/api/pinpoint', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
   if (!res.ok) {
     let m = `request failed (${res.status})`;
-    try { const b = await res.json(); if (b && b.error) m = b.error; } catch { /* keep the fallback */ }
+    try { const b = await res.json(); if (b && b.error) m = b.error; } catch {}
     throw new Error(m);
   }
   const handle = (line) => {
@@ -99,20 +58,9 @@ export async function streamPinpoint(fetchFn, body, { onDelta = () => {}, onAlte
   }
 }
 
-/**
- * @param {{doc?:Document, win?:Window, fetch?:Function, trustedOnly?:boolean|((e:Event) => boolean), shadow?:{host:Element, root:ShadowRoot}|null, auto?:boolean}} [o]
- *   shadow — the browser extension mounts the toolbar/popovers in a shadow root (closed in production). Document-level
- *   events are retargeted to its host and doc.activeElement IS the host, so the real target/focus is read from `root`.
- *   trustedOnly — on a web page, a page script must not be able to press the toolbar's buttons, its shortcuts or a
- *   popover's keys. `true` = e.isTrusted; a function decides per event (the jsdom tests, which cannot make trusted events).
- *   auto — false: a selection opens nothing until openAtSelection() (the browser extension's "Pinpoint on request").
- *   Default true: worca's own pages are unchanged.
- * @returns {{addSurface(root:Element, p:PinpointProvider):() => void, close():void, holding():boolean, destroy():void,
- *   setAuto(on:boolean):void, openAtSelection():boolean}}
- */
 export function createPinpoint({ doc = document, win = doc.defaultView, fetch: fetchFn = (u, o) => win.fetch(u, o), trustedOnly = false, shadow = null, auto = true } = {}) {
   let autoOpen = auto !== false;
-  const surfaces = new Map();       // root → provider
+  const surfaces = new Map();
   const X = { sel: null, bar: null, items: [], over: [], more: null, pop: null, t: 0, kt: 0, lastRect: null };
   const HL = win.CSS && win.CSS.highlights && typeof win.Highlight === 'function' ? win.CSS.highlights : null;
 
@@ -122,9 +70,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
   const $$ = (s, r) => [...r.querySelectorAll(s)];
   const reduced = () => !!(win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const ours = (e) => !!(shadow && e && typeof e.composedPath === 'function' && e.composedPath().includes(shadow.host));
-  /** The element an event really concerns. For an event from inside `shadow`, a document listener sees only the host
-   *  (closed root): a pointer event resolves by position, a key event by the root's focus. A pointer over nothing in
-   *  the root resolves to null (= outside), never to the focused element. */
   function realTarget(e) {
     if (!e) return null;
     if (!ours(e)) return e.target;
@@ -156,7 +101,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     return r.toString().length;
   }
 
-  /** @returns {PinpointSel|null} */
   function readSelection() {
     const s = win.getSelection ? win.getSelection() : null;
     if (!s || !s.rangeCount || s.isCollapsed) return null;
@@ -172,7 +116,7 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     const inCode = (n) => !!nodeEl(n)?.closest('pre, code');
     const backward = s.anchorNode === s.focusNode
       ? s.anchorOffset > s.focusOffset
-      : !!(s.anchorNode.compareDocumentPosition(s.focusNode) & 2);   // DOCUMENT_POSITION_PRECEDING
+      : !!(s.anchorNode.compareDocumentPosition(s.focusNode) & 2);
     const at = offsetOf(a.unit, range.startContainer, range.startOffset);
     const full = a.unit.textContent || '';
     return {
@@ -207,7 +151,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     if (range) HL.set('pinpoint-active', new win.Highlight(range)); else HL.delete('pinpoint-active');
   }
 
-  // ---------------------------------------------------------------- toolbar
   function showBar(sel) {
     closeBar();
     X.sel = sel;
@@ -220,7 +163,7 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     const btn = ([k, label, kbd, lab]) => `<button type="button" class="pp-b${lab ? ' pp-lab' : ''}" data-k="${k}" aria-label="${esc(label)}" aria-keyshortcuts="${kbd}" title="${esc(label)} (${kbd})">${icon(k)}${lab ? `<span>${esc(label)}</span>` : ''}</button>`;
     const bar = el(`<div class="pp-bar" role="toolbar" aria-label="Selection actions">${X.items.map((s) => (s[0] === '|' ? '<i class="pp-sep" aria-hidden="true"></i>' : btn(s))).join('')}${X.over.length ? `<i class="pp-sep" aria-hidden="true"></i><button type="button" class="pp-b" data-k="more" aria-label="More" aria-haspopup="menu" aria-expanded="false" title="More">${icon('more')}</button>` : ''}<i class="pp-arr" aria-hidden="true"></i></div>`);
     // Why: A press on the bar can clear the selection, and the bar then closes before its click arrives.
-    bar.addEventListener('pointerdown', (e) => e.preventDefault());   // keep the selection
+    bar.addEventListener('pointerdown', (e) => e.preventDefault());
     bar.addEventListener('click', (e) => { if (!honoured(e)) return; const b = e.target.closest('[data-k]'); if (b) act(b.dataset.k, b); });
     layerOf(sel).appendChild(bar);
     X.bar = bar;
@@ -252,7 +195,7 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
   function toggleMore(b) {
     if (X.more) { X.more.remove(); X.more = null; b.setAttribute('aria-expanded', 'false'); return; }
     const m = el(`<div class="pp-more" role="menu">${X.over.map(([k, label, kbd]) => `<button type="button" class="menu-item pp-mi" role="menuitem" data-k="${k}">${icon(k, 14)}<span>${esc(label)}</span><kbd>${kbd}</kbd></button>`).join('')}</div>`);
-    X.bar.appendChild(m);                   // its clicks reach the bar's own handler
+    X.bar.appendChild(m);
     X.more = m;
     b.setAttribute('aria-expanded', 'true');
     positionMore();
@@ -269,7 +212,7 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     if (!sel) return;
     switch (k) {
       case 'copy': {
-        try { win.navigator.clipboard?.writeText(sel.text).catch(() => {}); } catch { /* clipboard blocked */ }
+        try { win.navigator.clipboard?.writeText(sel.text).catch(() => {}); } catch {}
         const target = b || X.bar?.querySelector('[data-k="copy"]');
         if (!target) return;
         const lab = target.classList.contains('pp-lab');
@@ -300,7 +243,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     }
   }
 
-  // ---------------------------------------------------------------- popovers
   function openPop(sel, pop) {
     closeBar();
     closePop(false);
@@ -322,7 +264,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     const V = view(p.sel);
     if (!r) { closePop(false); return; }
     const o = placePop(r, { w: p.el.offsetWidth, h: p.el.offsetHeight }, { ...V, top: Math.max(V.top, 0), bottom: Math.min(V.bottom, win.innerHeight) });
-    // Taller than the room on its side: it shrinks, and its list or answer scrolls (.pp-pop is a flex column).
     const room = o.above ? r.top - 10 - V.top - 8 : V.bottom - (r.bottom + 10) - 8;
     p.el.style.maxHeight = `${Math.max(160, Math.floor(room))}px`;
     if (o.above) o.top = Math.max(V.top + 8, r.top - 10 - p.el.offsetHeight);
@@ -332,12 +273,11 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     p.el.querySelector('.pp-parr').style.left = `${o.arrow}px`;
   }
 
-  /** restore = put the selection back and show the toolbar again (the first Esc); a second Esc clears it. */
   function closePop(restore) {
     const p = X.pop;
     if (!p) return;
     X.pop = null;
-    try { p.stop?.(); } catch { /* already done */ }
+    try { p.stop?.(); } catch {}
     p.el.remove();
     setActive(null);
     const r = p.sel.range;
@@ -356,7 +296,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
   const head = (k, title, sel) => `<div class="pp-ph">${icon(k)}<b>${esc(title)}</b><span class="pp-pq${sel && sel.code ? ' mono' : ''}">${sel ? `“${esc(shortText(sel.text, 40))}”` : ''}</span><button type="button" class="pp-x" data-x aria-label="Close">${icon('x', 14)}</button></div>`;
   const request = (sel, action) => ({ action, quote: sel.text, context: sel.context, surface: sel.kind, source: sourceOf(sel) });
 
-  // Explain: a short streamed answer, then "Go deeper in chat".
   function openExplain(sel) {
     const pop = el(`<div class="pp-pop" role="dialog" aria-label="Explain">${head('explain', 'Explain', sel)}<div class="pp-eb" aria-live="polite"></div><div class="pp-pf"></div></div>`);
     const p = openPop(sel, pop);
@@ -393,7 +332,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     setTimeout(() => pop.querySelector('[data-x]')?.focus({ preventScroll: true }), 30);
   }
 
-  // Alternatives: 2–3 option cards; 1–3 picks, Enter uses.
   function openAlts(sel) {
     const pending = pendingMode(sel);
     const pop = el(`<div class="pp-pop pp-wide" role="dialog" aria-label="Alternatives">${head('alts', 'Alternatives', sel)}<div class="pp-alts"><p class="pp-loading"><span class="pp-shimmer">Thinking of alternatives…</span></p></div><div class="pp-pf pp-keys"></div></div>`);
@@ -469,7 +407,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     setTimeout(() => pop.querySelector('[data-x]')?.focus({ preventScroll: true }), 30);
   }
 
-  // Disagree / Note / Comment: an inline box under the span.
   function openCompose(sel, kind) {
     const pending = kind === 'comment' || (kind !== 'comment' && pendingMode(sel));
     const line = sel.ext && sel.ext.line;
@@ -524,7 +461,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     setTimeout(() => ta.focus({ preventScroll: true }), 30);
   }
 
-  // ---------------------------------------------------------------- wiring
   function evaluate() {
     if (X.pop) return;
     const sel = readSelection();
@@ -581,7 +517,7 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
       btns[(i + step + btns.length) % btns.length].focus();
       return;
     }
-    if (i > -1 && (e.key === 'Enter' || e.key === ' ')) return;   // the focused button's own click
+    if (i > -1 && (e.key === 'Enter' || e.key === ' ')) return;
     if (!honoured(e)) return;
     if (e.key.length !== 1) return;
     const hit = [...X.items, ...X.over].find((s) => s[2] === e.key.toUpperCase());
@@ -599,7 +535,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
   win.addEventListener('resize', onScroll);
 
   return {
-    /** Register a surface; returns its removal. */
     addSurface(root, provider) {
       surfaces.set(root, provider);
       return () => {
@@ -610,9 +545,7 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     close: closeAll,
     holding: () => !!(X.bar || X.pop),
     reduced,
-    /** The extension's option "Show Pinpoint when I select text". */
     setAuto(on) { autoOpen = !!on; if (!autoOpen) { clearTimeout(X.t); clearTimeout(X.kt); } },
-    /** Open the bar on the current selection now (the extension's keyboard command). → false when nothing usable is selected. */
     openAtSelection() {
       if (X.pop) return true;
       const sel = readSelection();
@@ -634,10 +567,6 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
   };
 }
 
-/**
- * Paint persistent highlights (the tray's pending changes, the diff's quoted comments) under one CSS highlight name.
- * `ranges` may be empty; a browser without the API paints nothing.
- */
 export function paintHighlight(win, name, ranges) {
   const hl = win.CSS && win.CSS.highlights;
   if (!hl || typeof win.Highlight !== 'function') return;

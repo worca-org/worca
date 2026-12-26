@@ -1,8 +1,3 @@
-// test/git-spawn-caches.test.mjs — the caches that keep git process spawns off the UI server's request paths
-// (Windows: each git call blocks the event loop for ~100 ms). isGitRepo's marker memo and its async priming,
-// canonicalProjectRoot with no repository above, the git-guard listing shared by concurrent calls, the History
-// ref snapshot reused across requests, and cliReady's memo. Each cache is shown to re-ask when what it read changes.
-// And the clean-up of deleted worktrees before a run, a merge back and Update branch, which asks git nothing while none is gone.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
@@ -26,8 +21,6 @@ const commit = (cwd) => git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', '-
 
 const cp = createRequire(import.meta.url)('node:child_process');
 beforeEach(() => { _isGitRepoTesting.reset(); _resetCanonicalRootCache(); });
-
-// ── isGitRepo ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('isGitRepo: a repeat call is answered from the memo; a folder with no repository above asks git not at all', async () => {
   const repo = tmp(); git(repo, 'init', '-q');
@@ -104,11 +97,6 @@ test('canonicalProjectRoot: no repository above answers its fallback without a g
   assert.equal(canonicalProjectRoot(pkg), parent);
 });
 
-// ── git-guard: one listing for concurrent calls ──────────────────────────────────────────────────────────────────
-
-// The memo refuses a listing when a file it read changed in the millisecond the listing started (racy stamps), so a
-// `git init` just before the first call could make it list again. Each guard test gets its own empty global config
-// (the runner's real one is not this test's to watch) and starts only once the setup's writes are in the past.
 async function quietRepo() {
   const repo = tmp(); git(repo, 'init', '-q');
   const globalConfig = join(tmp(), 'gitconfig'); writeFileSync(globalConfig, '');
@@ -148,7 +136,7 @@ test('guardedGitEnv: a config change after the shared listing is listed again (t
 
 test('guardedGitEnv: a listing the memo refuses (racy) is not shared: each waiting call lists on its own', async () => {
   guardTesting.clearMemo();
-  const prev = guardTesting.setRacyMs(60 * 60 * 1000);   // every file "just changed": nothing is memoized
+  const prev = guardTesting.setRacyMs(60 * 60 * 1000);
   try {
     const repo = tmp(); git(repo, 'init', '-q');
     const before = guardTesting.listings();
@@ -156,8 +144,6 @@ test('guardedGitEnv: a listing the memo refuses (racy) is not shared: each waiti
     assert.equal(guardTesting.listings() - before, 3);
   } finally { guardTesting.setRacyMs(prev); guardTesting.clearMemo(); }
 });
-
-// ── History: the ref snapshot across requests ────────────────────────────────────────────────────────────────────
 
 test('refSnapshot: two History requests read a repository\'s refs once; a new branch is seen by the next one', async () => {
   gitInfoTesting.reset();
@@ -171,12 +157,12 @@ test('refSnapshot: two History requests read a repository\'s refs once; a new br
     git(repo, 'branch', 'feat');
     assert.equal(await withRefSnapshot(() => branchExists(repo, 'feat')), true, 'refs/heads changed: read again');
     assert.equal(gitInfoTesting.refReads() - r0, 2);
-    git(repo, 'branch', 'team/x');   // a new sub-folder of refs/heads
+    git(repo, 'branch', 'team/x');
     assert.equal(await withRefSnapshot(() => branchExists(repo, 'team/x')), true);
-    git(repo, 'branch', 'team/y');   // a new ref in an existing sub-folder
+    git(repo, 'branch', 'team/y');
     assert.equal(await withRefSnapshot(() => branchExists(repo, 'team/y')), true);
     git(repo, 'pack-refs', '--all');
-    git(repo, 'branch', '-D', 'feat');   // deleted from packed-refs only
+    git(repo, 'branch', '-D', 'feat');
     assert.equal(await withRefSnapshot(() => branchExists(repo, 'feat')), false, 'packed-refs changed: read again');
     assert.equal(gitInfoTesting.refReads() - r0, 5);
   } finally { gitInfoTesting.setRefRacyMs(prev); gitInfoTesting.reset(); }
@@ -199,7 +185,7 @@ test('refSnapshot: concurrent History requests share one read; the same repo spe
 });
 
 test('refSnapshot: a ref changed within the racy window is never reused', async () => {
-  gitInfoTesting.reset();   // the default 2 s window: the repository was just made
+  gitInfoTesting.reset();
   const repo = tmp(); git(repo, 'init', '-q', '-b', 'main'); commit(repo);
   const r0 = gitInfoTesting.refReads();
   await withRefSnapshot(() => branchExists(repo, 'main'));
@@ -207,8 +193,6 @@ test('refSnapshot: a ref changed within the racy window is never reused', async 
   assert.equal(gitInfoTesting.refReads() - r0, 2);
   gitInfoTesting.reset();
 });
-
-// ── cliReady ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('cliReady memo: a repeat check walks PATH × PATHEXT once; a removed binary and a PATH change are checked again', () => {
   cliTesting.reset();
@@ -240,8 +224,6 @@ test('cliReady memo: off by default with injected seams and off Windows (as befo
   cliReady('claude', undefined, { platform: 'win32', pathEnv: 'C:\\a', exists });
   assert.equal(stats, 2 * n, 'injected seams are never memoized unless the test asks');
 });
-
-// ── Review follow-ups ────────────────────────────────────────────────────────────────────────────────────────────
 
 test('isGitRepo: a linked worktree whose main repository is gone stops saying yes (the .git file did not change)', async () => {
   const main = tmp(); git(main, 'init', '-q', '-b', 'main'); commit(main);
@@ -288,8 +270,6 @@ test('a folder reached through a symlink into a repository subfolder is in that 
   assert.notEqual(gitMarker(link), '');
   assert.equal(noRepoFrom(link), false);
   assert.equal(isGitRepo(link), true);
-  // The root itself is what dev answers too (git's relative --git-common-dir read against the spelled path); this
-  // test pins only that the primed answer is the sync one and needs no git call.
   const root = canonicalProjectRoot(link);
   _isGitRepoTesting.reset(); _resetCanonicalRootCache();
   await primeGitRepoFacts([link]);

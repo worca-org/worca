@@ -1,12 +1,3 @@
-// src/shared/actions-ports.mjs
-// What a port in an Actions setup may be: the server refuses a save with this text, the form shows it while typing.
-
-/**
- * What is wrong with a port value, or null. Unset, '' and 'auto' let Worca pick a free port. A padded ' auto ' is wrong
- * here: a form that forgives it trims first.
- * @param {unknown} v
- * @returns {string|null}
- */
 export function portProblem(v) {
   if (v === 'auto' || v === '' || v == null) return null;
   const s = String(v).trim();

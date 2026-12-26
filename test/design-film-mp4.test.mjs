@@ -1,7 +1,3 @@
-// test/design-film-mp4.test.mjs — Design: a video exports as an MP4 (src/core/design/film-mp4.mjs). The capture page
-// (the standalone film held still, under its own CSP, with the exporter's handle), the sound as one ffmpeg mix by the
-// player's own rule, the render as a child process that reports its frames, and the per-design export jobs: one render
-// at a time, the finished file kept for its round, a stop that leaves nothing behind.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -46,7 +42,6 @@ const SOUND = {
 function put(work, files) {
   for (const [rel, body] of Object.entries(files)) { mkdirSync(dirname(join(work, rel)), { recursive: true }); writeFileSync(join(work, rel), body); }
 }
-/** A video's work folder outside any design: the kit staged, `files` written. */
 async function world(files = FILES) {
   const d = tmpDir('dfilm-mp4-'); dirs.push(d);
   const work = join(d, 'work'); mkdirSync(work);
@@ -54,7 +49,6 @@ async function world(files = FILES) {
   await stageDesignKit({ kind: 'video', workDir: work });
   return work;
 }
-/** A finished video design in the temp home, with (or without) its sound. */
 async function seedFilm({ sound = true, title = 'Clay Day' } = {}) {
   const d = createDesign({ kind: 'video', title }, { by: 'local' });
   const work = designWorkDir(d.id);
@@ -62,8 +56,6 @@ async function seedFilm({ sound = true, title = 'Clay Day' } = {}) {
   await stageDesignKit({ kind: 'video', workDir: work });
   return updateDesign(d.id, { status: 'done' });
 }
-
-/* ---------- the capture page ---------- */
 
 test('the capture page is the standalone film held still: its own CSP first, no sound, embedded, the handle last', async () => {
   const work = await world({ ...FILES, ...SOUND });
@@ -92,12 +84,9 @@ test('the capture page hands the exporter a ready film it can seek; a page with 
   await win.__film.seek(2.5);
   assert.equal(win.F.t, 2.5);
   assert.equal(win.document.querySelector('[data-section="b"]').style.display, 'block');
-  // No scene has a duration: there is no film to capture, and the exporter must not wait a minute to learn it.
   const none = open(filmCaptureDoc({ workDir: await world(), plan: { ...PLAN, sections: [] } }).html);
   assert.equal(JSON.stringify(none.__film), '{"ready":false}');
 });
-
-/* ---------- the sound mix ---------- */
 
 test('the mix follows the player\'s rule: each clip at its start, the music looped under it at its gain with its fades', () => {
   const tracks = {
@@ -126,8 +115,6 @@ test('the mix: nothing to play is no mix; a voice alone, music alone, and a clip
   assert.match(music, /^\[0:a\][^;]*volume=0\.5,[^;]*\[m\];\[m\]amix=inputs=1:/);
 });
 
-/* ---------- one job's folder ---------- */
-
 test('a job folder holds what the render reads: the capture page, the sound\'s files, the mix and the settings', async () => {
   const d = await seedFilm();
   const dir = tmpDir('dfilm-job-'); dirs.push(dir);
@@ -141,7 +128,6 @@ test('a job folder holds what the render reads: the capture page, the sound\'s f
   assert.deepEqual({ ...written, mix: null }, { v: 1, html: join(dir, 'capture.html'), out: join(dir, 'film.mp4'), audio: join(dir, 'mix.wav'), mix: null, workers: filmWorkers(), ...FILM_MP4 });
   assert.equal(written.mix.at(-1), join(dir, 'mix.wav'));
   assert.ok(written.mix.includes(join(dir, 'sound', 'voice-a.wav')));
-  // The same round is the same key; a changed scene, or changed sound, is another.
   const again = tmpDir('dfilm-job-'); dirs.push(again);
   assert.equal((await prepareFilmJob({ design: d, dir: again })).key, job.key);
   writeFileSync(join(designWorkDir(d.id), 'assets/sound/voice-a.wav'), silentWav(1.1));
@@ -169,13 +155,6 @@ test('the render uses as many Chromes as the machine can hold: by its cores, by 
   for (const bad of ['0', '-1', '2.5', 'x', '']) assert.equal(filmWorkers({ cpus: 10, mem: 16 * GiB, env: { WORCA_DESIGN_VIDEO_WORKERS: bad } }), 8, JSON.stringify(bad));
 });
 
-/* ---------- the render: a child process that reports its frames ---------- */
-
-/**
- * A child as `spawn` hands it back: `out(line)` writes to its stdout, `exit(code)` closes it. Like a real child's
- * handle, it keeps the event loop alive until it closes or fails to start: the render's grace and stall timers are
- * unref'd, so without it a test awaiting a stop or a stall ends when the loop empties (stdout is no handle on Linux).
- */
 function fakeChild() {
   const child = new EventEmitter();
   // Why: The render's timers are unref'd: without this one Node ends the test early on Linux.
@@ -205,7 +184,6 @@ test('the render runs the CLI as a child, reads its frames line by line and answ
   assert.match(args[0], /src[\\/]core[\\/]design[\\/]film-mp4-cli\.mjs$/);
   assert.deepEqual(args.slice(1), [join('/job', 'job.json'), '/bin/chrome', '/bin/ffmpeg']);
   assert.deepEqual(opts.stdio, ['pipe', 'pipe', 'pipe']);
-  // A line can arrive in pieces, and two in one piece.
   child.out('{"type":"progress","done":10,"to');
   child.out('tal":300}\n{"type":"progress","done":200,"total":300}\n');
   child.out('{"type":"done","frames":300,"seconds":5,"bytes":1234,"violations":["scene a build failed"]}\n');
@@ -243,7 +221,6 @@ test('a stop closes the child\'s stdin (its own stop), kills its tree if it ling
   assert.deepEqual(killed, [], 'the child gets its grace to close its browsers');
   await assert.rejects(run, { name: 'AbortError' });
   assert.deepEqual(killed, ['SIGKILL']);
-  // A child that ends by itself inside the grace is never killed.
   const second = fakeSpawn(); const ac2 = new AbortController(); const killed2 = [];
   const run2 = renderFilmMp4({ dir: '/job', chrome: 'c', ffmpeg: 'f', signal: ac2.signal, spawnImpl: second.spawnImpl, graceMs: 5000, kill: (c, s) => killed2.push(s) });
   ac2.abort(); second.spawned[0].child.exit(130);
@@ -260,9 +237,6 @@ test('a render that says nothing for too long is killed and fails', async () => 
   assert.deepEqual(killed, ['SIGKILL']);
 });
 
-/* ---------- the export jobs ---------- */
-
-/** A render the test drives: each call waits for `finish()` (which writes the job's film.mp4) or `fail(err)`. */
 function fakeRender() {
   const calls = [];
   const render = ({ dir, chrome, ffmpeg, signal, onProgress }) => new Promise((resolve, reject) => {
@@ -301,7 +275,6 @@ test('a video renders once: progress while it runs, then the file is kept for it
   assert.deepEqual([file.name, file.bytes, readFileSync(file.path, 'utf8')], ['clay-day.mp4', 9, 'MP4 BYTES']);
   assert.equal(exports.file(d, 'f'.repeat(64)), null, 'only by the key of the round it shows');
   assert.equal(exports.file(d, undefined), null);
-  // The same round again, even from another server run: ready at once, nothing rendered.
   const later = films();
   assert.deepEqual(await later.exports.start(d), { state: 'ready', key: started.key, bytes: 9, frames: 300, seconds: 5, problems: { total: 0, shown: [] } });
   assert.equal(later.calls.length, 0);

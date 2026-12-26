@@ -1,5 +1,3 @@
-// test/flags-api.test.mjs — the flag service: createFlags with an injected env and store (D12, part 1),
-// then the real routes, the `flags` frame and POST /api/settings {flags} over HTTP (part 2).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile } from 'node:fs/promises';
@@ -79,9 +77,9 @@ test('createFlags: set validates, cascades requires, stores only non-defaults, e
       assert.throws(() => h.f.check({ baseFlag: false }), (e) => e.code === 'locked', 'check() is the same validation, synchronous');
     } },
     { name: 'an env lock that contradicts settings does not block an unrelated change; {} is a no-op', run: async () => {
-      const h = harness('topFlag');   // topFlag locked on while its prerequisites are off: it resolves off (fail closed)
+      const h = harness('topFlag');
       assert.equal(h.f.enabled('topFlag'), false);
-      await h.f.set({ midFlag: false });   // nothing depends on this body's change that is not already off
+      await h.f.set({ midFlag: false });
       await h.f.set({});
       assert.deepEqual([h.stored(), h.frames.length], [{}, 1]);
       await h.f.set({ midFlag: true });
@@ -112,9 +110,6 @@ test('createFlags: set validates, cascades requires, stores only non-defaults, e
   ]);
 });
 
-// Part 2 — GET/PATCH /api/flags, POST /api/settings {flags}, the `flags` frame, `flags` in hello and
-// GET /api/settings. HOME is sandboxed (settings.json lives under it). The rows use the first experimental flag of the
-// real registry, and the whole-registry maps are built from it, so a flag that comes or goes changes nothing here.
 const KEY = FLAGS.find((f) => f.stage === 'experimental' && !f.default).key;
 const flagMap = (changed = {}) => ({ ...Object.fromEntries(FLAGS.map((f) => [f.key, f.default])), ...changed });
 const onKeys = (map) => FLAGS.map((f) => f.key).filter((k) => map[k]).join(' ');
@@ -124,12 +119,12 @@ before(async () => {
   prev = {};
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_FLAGS', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = join(home, 'worca-home');
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';   // P15: settings.json lives under the sandboxed HOME
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   delete process.env.WORCA_FLAGS;
-  (await import('../src/core/db.mjs'))._resetForTests();   // as test/settings-api.test.mjs does
+  (await import('../src/core/db.mjs'))._resetForTests();
   ({ settingsFile } = await import('../src/core/settings.mjs'));
   const mod = await import('../ui/server.mjs');
-  srv = mod.server;   // the WS-capable server
+  srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
@@ -218,7 +213,6 @@ test('HTTP: GET shape, PATCH true/false/null, 400/409, the flags frame, hello an
         const mixed = await post({ uiLevel: 'advanced', flags: { [KEY]: 'yes' } });
         assert.equal(mixed.status, 400);
         assert.equal(JSON.parse(await readFile(settingsFile(), 'utf8')).uiLevel, undefined, 'pre-asserted: uiLevel was not half-applied');
-        // A key that was a flag once: another field of the same body is saved first, and that save drops the key.
         const text = JSON.parse(await readFile(settingsFile(), 'utf8'));
         await writeFile(settingsFile(), JSON.stringify({ ...text, flags: { flagsDemo: true } }));
         assert.equal((await post({ uiLevel: 'advanced', flags: { flagsDemo: null, [KEY]: true } })).status, 200);

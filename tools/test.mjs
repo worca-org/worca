@@ -10,17 +10,14 @@ import { quarantinedPaths, readQuarantine } from './quarantine.mjs';
 import { changedFiles, relatedTests } from './test-related.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const PER_FILE_S = 0.5; // process spawn + imports per file (measured 2026-10-04: ~0.54 s)
-const SUITE_TIMEOUT_MIN = 60; // the slowest suite seen took 23 min, at load 49 on 12 cores
+const PER_FILE_S = 0.5;
+const SUITE_TIMEOUT_MIN = 60;
 const LOCK_POLL_MS = 2000;
-// A suite is stopped at its time limit, so a lock or a temp folder twice the default limit old belongs to none still
-// running, whatever its pid looks like from here (a pid taken again; a sandbox with its own pid numbers).
 const SUITE_STALE_MS = 2 * SUITE_TIMEOUT_MIN * 60_000;
 
 const readJson = (rel, dflt) => { try { return JSON.parse(readFileSync(join(ROOT, rel), 'utf8')); } catch { return dflt; } };
 const globRe = (g) => new RegExp('^' + g.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*') + '$');
 
-// Quarantine wins over tiers: a quarantined file (test/quarantine.json) leaves fast, slow and all.
 export function selectFiles({ all, tier = 'all', tiers = {}, quarantined = new Set() }) {
   const slow = (tiers.slow || []).map(globRe);
   const keep = new Set(tiers.keepFast || []);
@@ -31,32 +28,23 @@ export function selectFiles({ all, tier = 'all', tiers = {}, quarantined = new S
   return kept;
 }
 
-/**
- * The sorted test/*.mjs files of `root` for `tier`, with its test/tiers.json and test/quarantine.json applied.
- * `left` counts the quarantined test files among them (the same for every tier). A malformed quarantine list throws.
- */
 export function tierFiles(root, tier) {
   const all = readdirSync(join(root, 'test')).filter((f) => f.endsWith('.mjs')).sort().map((f) => `test/${f}`);
   let tiers = {};
-  try { tiers = JSON.parse(readFileSync(join(root, 'test', 'tiers.json'), 'utf8')); } catch { /* no tiers: every file is fast */ }
+  try { tiers = JSON.parse(readFileSync(join(root, 'test', 'tiers.json'), 'utf8')); } catch {}
   const quarantined = quarantinedPaths(readQuarantine(root), 'test');
   return { files: selectFiles({ all, tier, tiers, quarantined }), left: all.filter((f) => quarantined.has(f)).length };
 }
 
-/** The files a run takes: an explicit list (or --related's) as given, quarantined or not; else the tier's files. */
 export function filesToRun(root, o) {
   return o.files.length ? { files: o.files, left: 0 } : tierFiles(root, o.tier);
 }
 
-// A file with no recorded time weighs the MEAN, not the median: most files take ~0 s, so the
-// median (0.2 s) priced a new file far under what new files actually cost (2.3 s on average on
-// 2026-10-22, when 636 untimed files had piled onto one shard and made it the CI long pole).
 export function fallbackWeight(timings) {
   const known = Object.values(timings);
   return known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1;
 }
 
-/** The once-per-tier-run warning for files with no recorded time, or null when every file is timed. */
 export function untimedWarning(files, timings) {
   const n = files.filter((f) => !(f in timings)).length;
   if (!n) return null;
@@ -64,7 +52,6 @@ export function untimedWarning(files, timings) {
     + `(${fallbackWeight(timings).toFixed(2)} s) until the weekly Refresh test timings PR measures it`;
 }
 
-/** In GitHub Actions only a run with no shard or shard 1/n annotates the warning: one annotation per tier and Node leg. */
 export const annotateUntimed = (env, shard) => env.GITHUB_ACTIONS === 'true' && (!shard || shard.startsWith('1/'));
 
 export function planShards(files, timings, n) {
@@ -77,13 +64,11 @@ export function planShards(files, timings, n) {
     let min = shards[0];
     for (const s of shards) if (s.load < min.load) min = s;
     min.load += w(f);
-    min.files.push(f); // longest first inside each shard too: no idle tail
+    min.files.push(f);
   }
   return shards.map((s) => s.files);
 }
 
-// test/timings.json after a run: the newer measurements win, files that no longer exist drop out,
-// keys sorted so the file diffs cleanly.
 export function mergeTimings(base, measured, exists) {
   const merged = Object.assign({}, base, ...measured);
   return Object.fromEntries(Object.keys(merged).filter(exists).sort().map((k) => [k, merged[k]]));
@@ -92,7 +77,6 @@ export function mergeTimings(base, measured, exists) {
 export const writeTimings = (root, timings) =>
   writeFileSync(join(root, 'test', 'timings.json'), JSON.stringify(timings, null, 1) + '\n');
 
-/** One shard's failure record (what tools/ci-gate.mjs reads): files sorted by code unit, each once. */
 export function failureRecord({ tier, shard, node, files }) {
   return { version: 1, tier, shard, node, files: [...new Set(files)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) };
 }
@@ -121,15 +105,11 @@ export function parseArgs(argv, env = process.env) {
   }
   if (!['fast', 'slow', 'all'].includes(o.tier)) throw new Error(`bad --tier "${o.tier}" (want fast|slow|all)`);
   if (o.concurrency !== null && !(Number.isInteger(o.concurrency) && o.concurrency > 0)) throw new Error('--concurrency needs a positive integer');
-  // Worca sets WORCA_TEST_CONCURRENCY in every agent's env (Settings › Runs › Machine load). This is its only
-  // reader: the cap travels to test-run.mjs in files.json, never to the test files. A bad value is ignored.
   const envCap = Number(env.WORCA_TEST_CONCURRENCY);
   if (o.concurrency === null && Number.isInteger(envCap) && envCap > 0) o.concurrency = envCap;
   if (o.base && !o.related) throw new Error('--base needs --related');
   if (o.related && o.files.length) throw new Error('--related picks its own files: drop the file list');
-  // A name filter runs one file's tests through this hermetic runner (tools/test-each-alone.mjs); it never filters a suite.
   if (o.namePattern !== null && !o.files.length) throw new Error('--test-name-pattern needs a file list');
-  // CI's shard env splits the selected suite; it never applies to an explicit file list or --related.
   if (!o.shard && !o.files.length && !o.related) o.shard = env.WORCA_TEST_SHARD || null;
   return o;
 }
@@ -139,43 +119,30 @@ const alive = (pid) => {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 };
 
-/**
- * Take the full-suite lock file, or report who holds it. A holder whose process is gone or that took the lock more
- * than SUITE_STALE_MS ago, or a file nobody could parse for 10 s, is stale and is taken over. A stale lock that cannot
- * be removed (another account's file or folder at the name) is run past: no lock beats waiting for ever.
- * @returns {{ ok: true } | { ok: false, holder: { pid:number, cwd:string, at:number } | null }}
- */
 export function tryFullSuiteLock(file, me = { pid: process.pid, cwd: ROOT, at: Date.now() }) {
   for (let i = 0; i < 2; i++) {
     try { writeFileSync(file, JSON.stringify(me), { flag: 'wx' }); return { ok: true }; } catch (e) { if (e.code !== 'EEXIST') return { ok: true }; }
     let holder = null;
     // Why: Another suite can be writing or removing this file right now: unreadable is not yet stale.
-    try { holder = JSON.parse(readFileSync(file, 'utf8')); } catch { /* mid-write, or junk */ }
+    try { holder = JSON.parse(readFileSync(file, 'utf8')); } catch {}
     // Why: A lock file made a moment ago is still empty: taken over at once, two full suites would run.
     let fresh = false;
-    try { fresh = Date.now() - statSync(file).mtimeMs < 10_000; } catch { continue; }   // gone already: retry
+    try { fresh = Date.now() - statSync(file).mtimeMs < 10_000; } catch { continue; }
     if (holder ? alive(holder.pid) && Date.now() - holder.at < SUITE_STALE_MS : fresh) return { ok: false, holder };
     try { rmSync(file, { force: true }); } catch { return { ok: true }; }
   }
   return { ok: false, holder: null };
 }
 
-/** Release the lock only when it is still ours (a takeover after a stale read must not be undone). */
 export function releaseFullSuiteLock(file, pid = process.pid) {
-  try { if (JSON.parse(readFileSync(file, 'utf8')).pid === pid) rmSync(file, { force: true }); } catch { /* gone */ }
+  try { if (JSON.parse(readFileSync(file, 'utf8')).pid === pid) rmSync(file, { force: true }); } catch {}
 }
 
-/**
- * The machine-wide full-suite lock file (one per user account). Not under tmpdir(): a Worca run sets TMPDIR to its own scratch folder,
- * so a lock there would be one per run and parallel runs' suites would never wait for each other.
- */
 export function fullSuiteLockFile(env = process.env, platform = process.platform, uid = process.getuid?.()) {
   if (env.WORCA_TEST_LOCK_FILE) return env.WORCA_TEST_LOCK_FILE;
-  // Per user: /tmp is shared and sticky, so another account's stale lock could be neither taken over nor removed.
   return platform === 'win32' ? join(tmpdir(), 'worca-cc-full-suite.lock') : `/tmp/worca-cc-full-suite-${uid}.lock`;
 }
 
-/** Whether this run waits for the machine-wide full-suite lock: an unscoped run on a developer machine. */
 export function needsFullSuiteLock(o, env = process.env) {
   return !o.files.length && !o.shard && !env.CI && !/^(1|true|yes)$/i.test(env.WORCA_TEST_NO_LOCK || '');
 }
@@ -194,15 +161,11 @@ async function waitForFullSuiteLock(file) {
   }
 }
 
-/**
- * Run test-run.mjs in its own process group, killed whole (every test file's process too) at the timeout.
- * @returns {Promise<{ code: number, timedOut: boolean, interrupted: boolean }>}
- */
 function runSuite(args, opts, timeoutMs) {
   return new Promise((resolveP) => {
     const group = process.platform !== 'win32';
     const child = spawn(process.execPath, args, { ...opts, stdio: 'inherit', detached: group });
-    const kill = (sig) => { try { if (group) process.kill(-child.pid, sig); else child.kill(sig); } catch { /* gone */ } };
+    const kill = (sig) => { try { if (group) process.kill(-child.pid, sig); else child.kill(sig); } catch {} };
     let timedOut = false, interrupted = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -221,28 +184,16 @@ function runSuite(args, opts, timeoutMs) {
   });
 }
 
-/**
- * The suite's own temp folder: every test file's (and the app code's) tmpdir() lands in it, and the runner removes it at
- * the end, so a test that forgets its mkdtemp leaves nothing behind (macOS keeps $TMPDIR for days). It is made under
- * `tmp`, except when `tmp` lies inside a `.worca-cc` folder (a run's scratch, POSIX only): Ask's deny rules refuse every
- * path there, so it then goes under `outsideRoot`. A killed suite leaves its folder behind: the name carries the runner's
- * pid, and each start removes our own folders whose runner is gone and that are `minAgeMs` old (a live runner in a
- * sandbox with its own pid numbers looks gone from here; none outlives its time limit). A birth time carries a fraction
- * of a millisecond and `now()` does not, so a folder born in the sweep's own millisecond reads as slightly negative in
- * age: that counts as 0, and `minAgeMs: 0` sweeps any age. Windows has no uid (`uid` null): %TEMP% is the user's own
- * there, so every dead runner's folder in it is ours. A root we cannot write to gives null (the suite then stays in
- * tmpdir()). Exported for tests.
- */
 export function suiteTmp(tmp, { platform = process.platform, outsideRoot = '/tmp', pid = process.pid, uid = process.getuid?.() ?? null, minAgeMs = SUITE_STALE_MS, now = Date.now } = {}) {
   const root = platform !== 'win32' && /(^|\/)\.worca-cc\//.test(`${tmp}/`) ? outsideRoot : tmp;
   let names = [];
-  try { names = readdirSync(root); } catch { /* unreadable: nothing to sweep */ }
+  try { names = readdirSync(root); } catch {}
   for (const name of names) {
     const m = /^worca-cc-test-tmp-(\d+)-/.exec(name);
     if (!m || alive(Number(m[1]))) continue;
     const p = join(root, name);
     // Why: A folder a test left read-only cannot be removed: that must not stop every later suite.
-    try { const st = lstatSync(p); if (st.isDirectory() && (uid === null || st.uid === uid) && Math.max(0, now() - st.birthtimeMs) >= minAgeMs) rmSync(p, { recursive: true, force: true }); } catch { /* another user's, or gone */ }
+    try { const st = lstatSync(p); if (st.isDirectory() && (uid === null || st.uid === uid) && Math.max(0, now() - st.birthtimeMs) >= minAgeMs) rmSync(p, { recursive: true, force: true }); } catch {}
   }
   try { return mkdtempSync(join(root, `worca-cc-test-tmp-${pid}-`)); } catch { return null; }
 }
@@ -280,14 +231,10 @@ async function main() {
     await waitForFullSuiteLock(lockFile);
     process.on('exit', () => releaseFullSuiteLock(lockFile));
   }
-  // The suite's temp files go to a folder of its own, removed at the end (suiteTmp): outside Worca's state when the
-  // caller's TMPDIR is a run's scratch folder (src/core/ask/deny-rules.mjs refuses every path there).
   const ownTmp = suiteTmp(tmpdir());
   const tmpBase = ownTmp ?? tmpdir();
   const home = mkdtempSync(join(tmpBase, 'worca-cc-test-home-'));
   const work = mkdtempSync(join(tmpBase, 'worca-cc-test-run-'));
-  // A file subset gets its own WORCA_HOME: the shared .worca-cc-test may belong to a full run
-  // in progress, and wiping it would turn that run red.
   const scoped = o.files.length > 0;
   const testHome = scoped ? join(work, 'worca-home') : join(ROOT, '.worca-cc-test');
   if (!scoped) rmSync(testHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -309,21 +256,20 @@ async function main() {
     ...(o.failuresOut ? { failuresOut: failuresFile } : {}), ...(o.namePattern !== null ? { testNamePatterns: [o.namePattern] } : {}) }));
 
   const env = { ...process.env, WORCA_HOME: scoped ? testHome : '.worca-cc-test', HOME: home, USERPROFILE: home,
-    WORCA_NO_REAL_CLAUDE_LOG: join(testHome, 'real-claude-spawns.log'), // read by the shim and assert-none.mjs
+    WORCA_NO_REAL_CLAUDE_LOG: join(testHome, 'real-claude-spawns.log'),
     NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' ') };
   // Why: Each variable removed below would aim tests at a developer's real settings, git config or tokens.
-  delete env.WORCA_SETTINGS_FILE; // a scratch UI's settings override outranks HOME: the suite uses its own temp HOME's file
-  delete env.WORCA_HOST_PID; // a test run is never a worca-hosted child
-  delete env.WORCA_FLAGS; // feature flags (docs/feature-flags.md): a developer's shell flags never reach the suite
-  delete env.WORCA_KIT; // the dev kit (/kit, ?jig=1): a developer's shell value never reaches the suite
-  delete env.WORCA_TEST_CONCURRENCY; // the worker cap travels in files.json (parseArgs); a test file never sees the runner's value
-  for (const k of ['WORCA_TEST_PROGRESS', 'WORCA_TEST_PROGRESS_DIR', 'WORCA_TEST_NOTIFY']) delete env[k]; // a suite a test starts shows nothing
-  env.WORCA_GIT ??= '1'; // P0 (S1): git forced on (no probe) unless the caller set it; rows that need "missing" use test/helpers/git-off.mjs
-  delete env.CLAUDE_CONFIG_DIR; // skillHostFacts reads it (skills registry §4.1): a test never sees the developer's Claude config
-  delete env.NODE_TEST_CONTEXT; // set inside a node:test file; run() would then skip every file
+  delete env.WORCA_SETTINGS_FILE;
+  delete env.WORCA_HOST_PID;
+  delete env.WORCA_FLAGS;
+  delete env.WORCA_KIT;
+  delete env.WORCA_TEST_CONCURRENCY;
+  for (const k of ['WORCA_TEST_PROGRESS', 'WORCA_TEST_PROGRESS_DIR', 'WORCA_TEST_NOTIFY']) delete env[k];
+  env.WORCA_GIT ??= '1';
+  delete env.CLAUDE_CONFIG_DIR;
+  delete env.NODE_TEST_CONTEXT;
   if (ownTmp) {
     env.TMPDIR = ownTmp;
-    // Windows' tmpdir() reads TEMP/TMP, whose keys keep the caller's case there.
     if (process.platform === 'win32') for (const name of ['TEMP', 'TMP']) env[Object.keys(env).find((k) => k.toUpperCase() === name) || name] = ownTmp;
   }
   // Why: A temp HOME does not hide these: a developer's own git config could send a test to a real remote.
@@ -354,7 +300,7 @@ async function main() {
   if (o.failuresOut && code !== 0) {
     try {
       let failed = [];
-      try { const v = JSON.parse(readFileSync(failuresFile, 'utf8')); if (Array.isArray(v)) failed = v.filter((f) => typeof f === 'string'); } catch { /* none recorded, or cut mid-write */ }
+      try { const v = JSON.parse(readFileSync(failuresFile, 'utf8')); if (Array.isArray(v)) failed = v.filter((f) => typeof f === 'string'); } catch {}
       const out = resolve(o.failuresOut);
       mkdirSync(dirname(out), { recursive: true });
       writeFileSync(`${out}.tmp`, JSON.stringify(failureRecord({ tier: o.tier, shard: o.shard || '1/1', node: process.versions.node, files: failed }), null, 1) + '\n');
@@ -363,13 +309,9 @@ async function main() {
   }
   rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-  // Best effort: a test may leave a folder it made read-only, and the suite's result must not hang on that.
   if (ownTmp) try { rmSync(ownTmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch (e) { console.error(`could not remove the suite's temp folder ${ownTmp}: ${e.message}`); }
   process.exit(code);
 }
 
-// Real paths on both sides: node loads the main module through its realpath (/tmp is
-// /private/tmp on macOS; a symlinked checkout; a Windows junction), so a plain resolve()
-// mismatch would skip main() and exit 0 having run no tests.
 const isMain = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
 if (process.argv[1] && isMain()) await main();

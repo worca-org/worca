@@ -1,6 +1,3 @@
-// test/ui-schedule-sheet-chips.test.mjs
-// The schedule sheet's quick chips (ticket mode, At a time): In 1 hour, 22:00 (today's while it is ahead, else
-// tomorrow's), Tomorrow 02:00, Monday 06:00 — always in chronological order, whatever the hour.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,7 +15,6 @@ async function sheetAt(localHour) {
     try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  // "Now" = today at localHour:30 in this machine's zone (the sheet reads the browser's zone).
   const today = zonedParts(Date.now(), tz);
   const nowMs = zonedToUtc({ y: today.y, m: today.m, d: today.d, hh: localHour, mm: 30 }, tz);
   const realNow = Date.now;

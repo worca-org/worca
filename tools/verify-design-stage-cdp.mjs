@@ -20,12 +20,9 @@ if (!Object.hasOwn(BROWSERS, NAME)) {
   process.exit(2);
 }
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-// A hung browser call must not hold a CI runner: about 90 s is a normal run.
 const proof = createProof({ checks: proofChecks(import.meta.url), capMs: 7 * 60_000, capCode: 1 });
-/** One check. What was measured is worth reading when it passed too: it then follows on stderr. */
 const check = (name, ok, detail = '') => { if (proof.check(name, ok, detail) && detail) proof.log(detail); };
 
-// The stage the numbers below assume: a 1680 x 1000 window whose stage well is 900 px tall (776 = 900 - 96 - 28).
 const VIEW_W = 1680;
 const VIEW_H = 1000;
 const STAGE_H = 900;
@@ -34,10 +31,9 @@ const FLOOR = 0.45;
 const BAND = 96;
 const PAD = 14;
 const SECTION_H = 800;
-// The well painted a colour no page, overlay or blend makes, while the ease is shot.
 const WELL_MARK = [255, 0, 170];
-const TEAL_DARK = 'rgb(134, 211, 202)';   // --teal-ink's dark arm
-// The overlay while scrolling: a 2000 px/s scroll, judged in the parent's frames, "about one frame" = at most 1.5.
+const TEAL_DARK = 'rgb(134, 211, 202)';
+
 const SCROLL_SPEED = 2000;
 const SCROLL_WARMUP = 10;
 const SCROLL_FRAMES = 120;
@@ -70,7 +66,6 @@ function launchOptions(name, env) {
   return { executablePath, headless: true, env, args: chromeNoSandbox() ? ['--no-sandbox', '--disable-dev-shm-usage'] : [], ...NO_SIGNAL_HANDLERS };
 }
 
-// --- PNG: a solid image for the seeds, and a decoder for the screenshots (8-bit RGB or RGBA, as Playwright writes). ---
 function chunk(kind, body) {
   const head = Buffer.alloc(8);
   head.writeUInt32BE(body.length, 0);
@@ -141,7 +136,6 @@ function decodePng(buf) {
 }
 const near = (p, c, tol) => Math.abs(p[0] - c[0]) <= tol && Math.abs(p[1] - c[1]) <= tol && Math.abs(p[2] - c[2]) <= tol;
 
-// --- The designs' work folders (the store's layout: plan.json, shell.html, global.css, sections/<id>/...). ---
 const SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><main><!--worca:sections--></main><!--worca:foot--></body></html>';
 const GLOBAL_CSS = 'body{margin:0;background:#06080C;color:#EEF1F5;font:16px/1.5 system-ui,sans-serif}'
   + 'section{box-sizing:border-box;padding:56px 72px}h2{margin:0 0 16px;font-size:40px;line-height:1.1}p{margin:0 0 12px;color:#8B95A3}img{display:block}';
@@ -162,10 +156,8 @@ function writeWork(work, { title, sections, crew = null, files = {} }) {
     writeFileSync(path.join(work, rel), body);
   }
 }
-// The stage design's own writer: twelve sections, each exactly 800 px tall.
 const stageSection = (s, i) => ({ ...s, shade: SHADES[i], html: `<section data-section="${s.id}" style="height:${SECTION_H}px"><h2>${s.job}</h2><p>Section ${i + 1} of 12, ${SECTION_H} px tall.</p></section>` });
 
-// --- Build frames, shaped as the server sends them (src/core/design/build.mjs, frames.mjs). ---
 let seq = 0;
 let idn = 0;
 const hex = (n, w) => n.toString(16).padStart(w, '0');
@@ -191,7 +183,6 @@ function framesFor(designId) {
   };
 }
 
-// ---- a home of the proof's own, set before a store is imported: it reads it as it loads
 const home = await proof.tempDir('worca-dstage-home-');
 const WH = path.join(home, '.worca-cc');
 await mkdir(WH, { recursive: true });
@@ -200,12 +191,9 @@ const browserEnv = chromeEnv();
 const { createDesign } = await import('../src/core/design/store.mjs');
 const { designWorkDir } = await import('../src/core/design/paths.mjs');
 
-// The designs, seeded before the server starts, so only one process runs the first migration.
 const ids = { stage: createDesign({ kind: 'web', title: 'Stage proof' }).id, change: createDesign({ kind: 'web', title: 'Change round' }).id,
   leave: createDesign({ kind: 'web', title: 'Leaves its preview' }).id };
 writeWork(designWorkDir(ids.stage), { title: 'Stage proof', sections: STAGE_SECS.map(stageSection) });
-// `change`: c0 is a gallery of two unsized 1280 x 500 images, so the run doc grows 1000 px above c3 once they land.
-// c3, the section the change round edits, is 1600 px tall: one builder on it zooms the camera out to 776/1600.
 const CHANGE = [{ id: 'c0', job: 'Gallery', estHeight: 1100 }, ...['Steps', 'Coverage', 'API', 'Quotes', 'Pricing'].map((job, i) => ({ id: `c${i + 1}`, job, estHeight: i === 2 ? 2 * SECTION_H : SECTION_H }))];
 writeWork(designWorkDir(ids.change), {
   title: 'Change round',
@@ -224,7 +212,7 @@ writeWork(leaveWork, {
 });
 
 // Why: Never the inherited PORT: the POSTs below would change settings in the person's own Worca.
-const port = await freePort();   // never the inherited PORT (the host app's 4317)
+const port = await freePort();
 const childEnv = { ...process.env, WORCA_FLAGS: 'design', WORCA_MOCK: '1', PORT: String(port) };
 for (const k of ['FORCE_COLOR', 'WORCA_HOST_PID', 'WORCA_HOST', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_ALLOWED_HOSTS']) delete childEnv[k];
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'ui', 'server.mjs')],
@@ -243,7 +231,7 @@ server.stderr.on('data', (d) => { serverLog += d; });
 const API = `http://127.0.0.1:${port}`;
 let up = false;
 for (let i = 0; i < 300 && !up && server.exitCode === null; i += 1) {
-  try { up = (await fetch(`${API}/api/health`)).ok; } catch { /* starting */ }
+  try { up = (await fetch(`${API}/api/health`)).ok; } catch {}
   if (!up) await sleep(100);
 }
 if (!up) throw new Error(`server did not start on ${port}\n${serverLog}`);
@@ -257,14 +245,9 @@ const ctx = await browser.newContext({ viewport: { width: VIEW_W, height: VIEW_H
 const page = await ctx.newPage();
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(String(e && e.message).split('\n')[0]));
-// A design opens in its chat, the stage in the tool panel's Design tab beside it (docs/design.md, "In the chat"). The
-// numbers here are for a wide stage beside a chat column: the panel at its widest (60% of the window). The old
-// terminal width seeds the panel's first boot only, so this sets the width once and later loads keep it.
-await ctx.addInitScript(() => { try { if (!localStorage.getItem('worca-cc.tools')) localStorage.setItem('worca-cc.terminal.width', '9999'); } catch { /* no storage */ } });
+await ctx.addInitScript(() => { try { if (!localStorage.getItem('worca-cc.tools')) localStorage.setItem('worca-cc.terminal.width', '9999'); } catch {} });
 await page.goto(`http://localhost:${port}/#design/${ids.stage}`, { waitUntil: 'load', timeout: 60000 });
 console.log(`# browser=${NAME} version=${browser.version()} os=${process.platform} page=http://localhost:<port>/#design/<id>`);
-// The page's own listeners: every `ready` it sees, with its origin and whether its source is a stage frame; and, per
-// frame, the order of its `loaded` reports and its `load` events, to say how often a report came first.
 await page.evaluate(() => {
   document.getElementById('welcome-modal')?.remove();
   const vs = { readies: [], order: [] };
@@ -279,14 +262,12 @@ await page.evaluate(() => {
     const frames = Array.from(document.querySelectorAll('iframe.dz-frame'));
     vs.readies.push({ origin: String(e.origin), mode: d.mode, fromFrame: frames.some((f) => f.contentWindow === e.source) });
   });
-  // A `load` never reaches the window (DOM: the document is its last parent), so the document captures it.
   document.addEventListener('load', (e) => {
     const t = e.target;
     if (t instanceof HTMLIFrameElement && t.classList.contains('dz-frame') && t.contentWindow) vs.order.push({ frame: idOf(t.contentWindow), kind: 'load', at: performance.now() });
   }, true);
 });
 
-// --- Page helpers. ---
 const until = async (fn, argv, ms = 10000, every = 50) => {
   const end = Date.now() + ms;
   for (;;) {
@@ -297,7 +278,6 @@ const until = async (fn, argv, ms = 10000, every = 50) => {
 };
 const push = (...frames) => page.evaluate((list) => { for (const f of list) window.__design.pushFrame(f); }, frames);
 const painted = (ms = 0) => page.evaluate((wait) => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, wait)))), ms);
-// What the stage shows now: the model's doc and camera, the box's scale and offsets, the counts.
 const look = () => page.evaluate(() => {
   const st = window.__design.stage();
   const m = st ? st.model() : null;
@@ -321,7 +301,6 @@ const look = () => page.evaluate(() => {
 });
 const fitNow = (L) => L.wrap.width / PAGE_W;
 const expectScale = (L, span) => Math.min(fitNow(L), Math.max(FLOOR, (L.wrap.height - BAND - 2 * PAD) / span));
-// Waits for the stage to show `mode`'s doc, alone and ready, with `rects` for `n` sections.
 const waitDoc = (mode, n, ms = 15000) => until(({ mode, n }) => {
   const m = window.__design.stage()?.model();
   return !!m && m.docMode === mode && m.nextMode == null && document.querySelectorAll('iframe.dz-frame').length === 1
@@ -332,7 +311,6 @@ const curFrame = async () => {
   return h ? h.contentFrame() : null;
 };
 const frameScroll = async () => { const f = await curFrame(); return f ? f.evaluate(() => scrollY).catch(() => NaN) : NaN; };
-// A point in the frame that no cursor, HUD or popover covers, for real wheels and clicks.
 const framePoint = () => page.evaluate(() => {
   const f = document.querySelector('iframe.dz-frame:not(.is-next)');
   const r = f.getBoundingClientRect();
@@ -365,7 +343,6 @@ const leaveDesign = async () => {
   await until(() => window.__design.stage() === null, null, 10000);
 };
 
-// The stage's well must be 900 px tall for the 776 above; the window's height makes it so.
 await openDesign(ids.stage);
 let L = await look();
 let viewH = VIEW_H + (STAGE_H - L.wrap.height);
@@ -378,7 +355,6 @@ console.log(`# stage ${L.wrap.width}x${L.wrap.height} at (${r1(L.wrap.left)}, ${
 
 const S = framesFor(ids.stage);
 const sec = (i) => SECS[i];
-// Starts builders on sections; returns their agent ids by section index.
 const crew = {};
 const start = (b, idxs) => {
   const out = [];
@@ -399,7 +375,6 @@ const end = (b, idxs, status = 'done') => {
 };
 const settleCamera = () => sleep(750);
 
-// ======== Round 1 (first): the camera, cursors, HUD, ghost, the overlay in a scroll and the round's end. ========
 const B1 = newBuildId();
 await push(S.build(B1, 'planning'), S.plan(B1, STAGE_SECS));
 if (!await waitDoc('build', 12)) throw new Error(`round 1: no build doc with 12 rects\n${JSON.stringify(await look())}`);
@@ -408,7 +383,6 @@ await settleCamera();
 L = await look();
 const fit2400 = { s: L.s, expect: expectScale(L, 3 * SECTION_H) };
 
-// HUD radius and height as painted.
 const hudBox = await page.evaluate(() => {
   const h = document.querySelector('.dz-hud');
   const cs = getComputedStyle(h);
@@ -417,7 +391,6 @@ const hudBox = await page.evaluate(() => {
 check('HUD radius is 8px', hudBox.radii.every((r) => r === '8px') && Math.abs(hudBox.height - 44) < 0.01,
   `border radius ${hudBox.radii.join(' ')}, height ${r1(hudBox.height)} px`);
 
-// The crew colours: the second builder holds --teal-ink; in a light page its label paints the dark arm.
 const colours = await page.evaluate(() => {
   const probe = document.createElement('span');
   probe.style.color = 'var(--teal-ink)';
@@ -432,7 +405,6 @@ const colours = await page.evaluate(() => {
 check('crew colours are the dark arm in a light page', colours.label === TEAL_DARK && colours.arrow === TEAL_DARK && colours.pageTeal !== TEAL_DARK,
   `page theme ${colours.theme || colours.scheme}: --teal-ink in the page ${colours.pageTeal}; on the stage, the label ${colours.label}, the arrow ${colours.arrow}`);
 
-// Hide cursors: none drawn, the HUD keeps its text and dots.
 const beforeHide = await look();
 await page.locator('.dz-hud-acts button[aria-label="Hide cursors"]').click();
 await painted();
@@ -444,7 +416,6 @@ check('hide cursors keeps the count', beforeHide.cursors === 3 && hiddenL.allCur
   && hiddenL.dots === beforeHide.dots && shownL.cursors === 3,
   `before: ${beforeHide.cursors} cursors, "${beforeHide.hudText}"; hidden: ${hiddenL.allCursors} cursors, "${hiddenL.hudText}", ${hiddenL.dots} dots; shown again: ${shownL.cursors}`);
 
-// Enter and leave at 0.45: a cursor's first painted place, and where a leaving one is sent.
 await page.evaluate(() => {
   const vs = window.__vs;
   vs.enters = [];
@@ -500,7 +471,6 @@ check('cursors enter and leave at the stage edge',
   `scale ${r3(edge.s)}; page edge ${r1(edge.pageRight)}, stage ${r1(edge.wrapLeft)}..${r1(edge.wrapRight)}; `
     + `enter first painted at x ${enter ? r1(enter.left) : 'never'}; leave sent to x ${r1(leaveX)}, last seen at ${leave ? leave.lefts.map(r1).join(', ') : 'never'}, removed ${leave?.gone === true}`);
 
-// The camera fits the crew: 3 sections spanning 2400 px (the floor), then, the slots at 400 px, 3 spanning 1200.
 await push(S.plan(B1, STAGE_SECS, { planRev: 2, estHeight: SECTION_H / 2 }));
 await until(() => window.__design.stage().model().rects.s4?.[3] === 400, null, 5000);
 await push(...end(B1, [3]), ...start(B1, [6]));
@@ -522,7 +492,6 @@ check('the camera fits the crew',
   `stage ${L.wrap.height} px tall; 2400 px span: --s ${r3(fit2400.s)} (776/2400 = 0.323, floor ${FLOOR}); 1200 px span: --s ${r3(fit1200.s)} (776/1200 = ${r3(776 / 1200)}); `
     + `parked ${JSON.stringify(parked1200.parked ?? parked1200.error)}, ${parked1200.arrows} label arrows`);
 
-// Parked only past 0.45: a crew spanning 4000 px. The far cursor is parked on the HUD band, the near one is not.
 await push(S.plan(B1, STAGE_SECS, { planRev: 3 }));
 await until(() => window.__design.stage().model().rects.s4?.[3] === 800, null, 5000);
 await push(...end(B1, [5, 6]), ...start(B1, [0]));
@@ -537,8 +506,6 @@ const park = await page.evaluate((jobs) => {
 check('parked only past 0.45', Math.abs(park.s - FLOOR) < 0.001 && park.far === true && park.near === false,
   `crew ${sec(0).id} and ${sec(4).id} span 4000 px; --s ${r3(park.s)}; far cursor (${sec(4).job}) arrow ${park.far}, near cursor (${sec(0).job}) arrow ${park.near}`);
 
-// The box covers the stage during the ease: a zoom in from 0.45 to fit (the crew drops to s4), seeked at every
-// 16.7 ms frame of its 400 ms transition, the stage's bottom row shot each time; then once live, every frame.
 const seekEase = (t) => page.evaluate((t) => {
   const box = document.querySelector('.frame-box');
   getComputedStyle(box).transform;
@@ -575,7 +542,6 @@ for (let k = 0; k < EASE_SAMPLES; k += 1) {
   await sleep(500);
 }
 await page.evaluate(() => document.querySelector('.dz-wrap').style.removeProperty('background'));
-// Live: the same zoom in, unpaused; every animation frame the box's bottom against the stage's.
 await push(...end(B1, [0]));
 const live = await page.evaluate(() => new Promise((resolve) => {
   const box = document.querySelector('.frame-box');
@@ -602,7 +568,6 @@ check('the box covers the stage during the ease',
     + `(worst ${ease.worst} px of the row), box short of the stage in ${ease.short}; box height while easing ${[...ease.heights].map(r1).join('/')} px; `
     + `live, ${live.frames} frames: short in ${live.short}, least margin ${r1(live.least)} px`);
 
-// Follow: a real wheel over the frame stops the camera, Follow shows, and clicking it brings the camera back.
 const followBefore = await look();
 const pt = await framePoint();
 await page.mouse.move(pt.x, pt.y);
@@ -619,7 +584,6 @@ check('Follow appears after a scroll and brings the camera back',
   `Follow before the wheel ${followBefore.follow}; camera y ${r1(followBefore.camera.y)}; after page.mouse.wheel(0, 900): Follow ${!!followShown}, frame at ${r1(scrolledTo)}; `
     + `after Follow: camera on ${followAfter.camera.on}, y ${r1(followAfter.camera.y)}, frame at ${r1(backTo)}, Follow shown ${followAfter.follow}`);
 
-// Ctrl wheel over the frame: a zoom out to the floor, and the camera stops.
 const zoomBefore = await look();
 await page.mouse.move(pt.x, pt.y);
 await page.keyboard.down('Control');
@@ -634,7 +598,6 @@ check('ctrl wheel zooms and stops the camera',
 await page.locator('.dz-hud-acts button', { hasText: 'Follow' }).click();
 await settleCamera();
 
-// The ghost: s4's builder writes a paragraph (not final), so the bridge holds it; its end settles it crisp.
 const ghostHtml = `<section style="height:${SECTION_H}px"><h2>${sec(4).job}</h2><p>${GHOST_TEXT}</p></section>`;
 let rev4 = 1;
 await push(S.delta(B1, crew[4], sec(4), rev4, ghostHtml));
@@ -663,7 +626,6 @@ check('ghost held, then crisp',
   `while writing: ${held ? `worca-ghost on the p, ${held.ghost.join('/') || 'none'}` : 'the text never landed'}; ${Date.now() - settledAt} ms after the final: `
     + `${crisp.error ? crisp.error : `${crisp.ghost} ghost animations, p ${crisp.html}`}`);
 
-// 40 scripted frames: after each, the cursors drawn, the HUD's count and its dots agree.
 const script = [];
 const ag = {};
 const on = (i, status) => { ag[i] ??= newAgentId(); script.push(S.agent(B1, ag[i], sec(i), status)); };
@@ -688,8 +650,6 @@ const bad = counts.map((c, i) => [i + 1, ...c]).filter(([, a, b, d]) => a !== b 
 check('cursor count equals the HUD count', script.length === 40 && bad.length === 0,
   `${script.length} frames; cursors per frame ${counts.map((c) => c[0]).join(' ')}${bad.length ? `; mismatches (frame, cursors, HUD, dots) ${JSON.stringify(bad.slice(0, 5))}` : ''}`);
 
-// The overlay in a scroll: the blue box of s4's new writer against its element, over a 2000 px/s scroll of the frame, at
-// scale 1 and 0.45.
 await push(...[0, 1, 2, 3].map((i) => S.agent(B1, ag[i], sec(i), 'done')));
 for (const i of [0, 1, 2, 3]) delete ag[i];
 crew[4] = ag[4];
@@ -768,8 +728,6 @@ const scrollRun = async (s) => {
     text: `scale ${s}: ${lags.length} parent frames, frame ${r1(frameIv)} ms, parent ${r1(ivP)} ms; worst ${r1(worstMs)} ms = ${(worst).toFixed(2)} frames `
       + `(${r1(worstMs * (SCROLL_SPEED / 1000) * s)} px), median ${r1(median(lags))} ms; marks hidden while scrolling in ${hidden}` });
 };
-// Scale 1: a stage exactly as wide as the page (fit 1), zoomed in to it.
-// The Design tab keeps its width when the window grows, so the window and the tab both grow by the shortfall.
 const wide = await look();
 const grow = Math.round(PAGE_W - wide.wrap.width);
 await page.setViewportSize({ width: VIEW_W + grow, height: viewH });
@@ -798,7 +756,6 @@ await page.setViewportSize({ width: VIEW_W, height: viewH });
 await until((h) => document.querySelector('.dz-wrap').clientHeight === h, STAGE_H, 5000);
 await page.locator('.dz-hud-acts button', { hasText: 'Follow' }).click();
 
-// The round ends done: the old build doc stays, visible, until the run doc (held 500 ms) says ready; then fit, top.
 await push(...[ag[4] && S.agent(B1, ag[4], sec(4), 'done')].filter(Boolean), ...start(B1, [6, 7, 8]));
 delete ag[4];
 await settleCamera();
@@ -838,11 +795,9 @@ check('a first round done is fit-width at the top',
   preDone.s < fitNow(preDone) - 0.01 && preDone.camera.y > 0 && Math.abs(doneL.s - fitNow(doneL)) < 0.001 && doneL.camera.scale === null && runScroll === 0 && doneL.docMode === 'run',
   `before: --s ${r3(preDone.s)}, camera y ${r1(preDone.camera.y)}; done: --s ${r3(doneL.s)} (fit ${r3(fitNow(doneL))}), ${doneL.docMode} doc at scrollY ${runScroll}; HUD "${doneL.hudText}"`);
 
-// ======== Round 2: the person's whole-round Stop keeps the zoom and the scroll. ========
 const B2 = newBuildId();
 await push(S.build(B2, 'planning'), S.plan(B2, STAGE_SECS));
 if (!await waitDoc('build', 12)) throw new Error('round 2: no build doc');
-// The new build doc gets s4's text even though the last round's frame already showed exactly that text.
 await push(S.delta(B2, newAgentId(), sec(4), 1, trackHtml));
 const again = await until(() => {
   const f = document.querySelector('iframe.dz-frame');
@@ -880,7 +835,6 @@ check('whole-round Stop keeps the zoom',
   `Stop answered ${stopCalls}x; --s ${r3(preStop.s)} -> ${r3(postStop.s)}; frame scrollY ${r1(preStopY)} -> ${r1(postStopY)}; still the ${postStop.docMode} doc; `
     + `${postStop.allCursors} cursors; HUD "${postStop.hudText}"`);
 
-// ======== Round 3: the HUD at 1280 with 12 agents and at 1680 with 13; dark mode. ========
 const B3 = newBuildId();
 await push(S.build(B3, 'planning', { stats: { sectionsPlanned: 13 } }), S.plan(B3, SECS));
 if (!await waitDoc('build', 13)) throw new Error('round 3: no build doc');
@@ -911,7 +865,6 @@ check('HUD Stop inside the stage at 1280',
   `1280x800, stage ${r1(hud1280.wrap.left)}..${r1(hud1280.wrap.right)}: 12 agents, Stop ${hud1280.stop ? `${r1(hud1280.stop.left)}..${r1(hud1280.stop.right)}` : 'missing'}, `
     + `hide ${hud1280.hide ? `${r1(hud1280.hide.left)}..${r1(hud1280.hide.right)}` : 'missing'}; 1680: "${hud1680.text}" ${hud1680.scrollW}/${hud1680.clientW} px, line ${r1(hud1680.line)} px`);
 
-// Dark mode: the stage keeps its dark HUD and crew colours; the head takes the page's dark tokens.
 const paintOf = () => page.evaluate(() => {
   const probe = document.createElement('div');
   probe.style.cssText = 'position:absolute;color-scheme:dark;background:var(--panel)';
@@ -942,7 +895,6 @@ check('dark mode keeps the stage',
 await push(S.build(B3, 'stopped', { reason: 'user' }));
 for (const k of Object.keys(crew)) delete crew[k];
 
-// ======== Round 4, under reduced motion: a new stage reads it once. ========
 await page.emulateMedia({ reducedMotion: 'reduce' });
 await leaveDesign();
 await openDesign(ids.stage);
@@ -990,8 +942,6 @@ const rm = await page.evaluate(() => {
   return { added: vs.rm.added.map((a) => ({ label: a.label, x0: a.x0, y0: a.y0, x: a.el.style.getPropertyValue('--x'), y: a.el.style.getPropertyValue('--y'), on: a.el.isConnected })),
     trails: vs.rm.trails, leaving: vs.rm.leaving, anims: vs.rm.anims.flat() };
 });
-// A cursor entering with motion starts 4 screen px inside the stage's right edge, past the page (x > its width); under
-// reduced motion it is placed where it stands, inside the page.
 const jumped = rm.added.length === 4 && rm.added.every((a) => parseFloat(a.x0) < PAGE_W);
 check('reduced motion: nothing animates',
   rm.anims.length === 0 && rm.trails === 0 && rm.leaving === 0 && jumped && rmMove1.camMs === '0ms' && rmMove2.camMs === '0ms' && Math.abs(rmMove2.s - expectScale(rmMove2, 7 * SECTION_H)) < 0.001,
@@ -1002,7 +952,6 @@ await push(S.build(B4, 'stopped', { reason: 'user' }));
 await page.emulateMedia({ reducedMotion: 'no-preference' });
 await leaveDesign();
 
-// ======== The change design: a change round ends on its section, over unsized images above it. ========
 await openDesign(ids.change);
 const C = framesFor(ids.change);
 const BC = newBuildId();
@@ -1012,7 +961,6 @@ if (!await waitDoc('build', 6)) throw new Error('change: no build doc');
 const cFrame = await curFrame();
 for (let i = 0; i < 100 && (await cFrame.evaluate(() => document.readyState).catch(() => '')) !== 'complete'; i += 1) await sleep(50);
 await painted(200);
-// One builder edits c3, which zooms the camera out; it finishes (the crew empties, nothing moves), then the round ends.
 const c3 = CHANGE[3];
 const c3Agent = newAgentId();
 await push(C.build(BC, 'building', { round: 2, kind: 'change' }), C.agent(BC, c3Agent, c3, 'writing'), C.section(BC, 'c3', 'writing', { agentId: c3Agent }));
@@ -1047,7 +995,6 @@ check('a change round stays on its section when done',
     + `(c3 at ${r1(runDoc.c3Top)}); images ${delayed} held 800 ms, landing ${imgsAfter} ms after DOMContentLoaded, ${JSON.stringify(runDoc.heights)} px tall`);
 await leaveDesign();
 
-// ======== The leave design: a run doc whose section script navigates away. ========
 await openDesign(ids.leave);
 const LV = framesFor(ids.leave);
 await push(LV.build(newBuildId(), 'done', { stats: { agentsTotal: 1, sectionsDone: 1, sectionsPlanned: 1 } }));
@@ -1064,9 +1011,6 @@ const lvBody = lvFrame ? await lvFrame.evaluate(() => document.querySelector('[d
 check('a frame that navigates away offers Reload', !!lostShown && !!restored && lvBody === 'Hero',
   `.dz-lost ${lostShown ? `shown ("${lostText}")` : 'never shown'}; after Reload: ${restored ? `run doc back, section l0 reads "${lvBody}"` : 'not restored'}`);
 
-// A doc that leaves after `ready`: the section script navigates from a DOMContentLoaded handler, so the doc's bridge
-// (whose listener came first) has said `ready`, its own `load` never comes, and the frame's one `load` is the page it went
-// to.
 writeFileSync(path.join(leaveWork, 'sections', 'l0', 'script.js'), "document.addEventListener('DOMContentLoaded', () => { location.href = 'elsewhere.html'; });");
 const readiesBefore = await page.evaluate(() => window.__vs.readies.length);
 await page.evaluate(() => { window.__design.stage().loadRunDoc(); });
@@ -1084,10 +1028,6 @@ check('a frame that navigates away after its ready offers Reload', !!lostAfterRe
   `${readiedThenLeft} ready messages from the doc and its reload before they left; .dz-lost ${lostAfterReady ? 'shown' : 'never shown'}; `
     + `after Reload: ${restoredAgain ? `run doc back, section l0 reads "${againBody}"` : 'not restored'}`);
 
-// A doc that leaves after its own load: the section script navigates 300 ms after the window `load`, so the
-// doc has said `ready` and `loaded` and its frame's own load came (most often before its `ready`). The page it goes to
-// keeps the nonce in its hash and forges a `rects` every 100 ms; a host that still believed the frame would put that
-// docH in the model, and would post the stage's messages to it.
 const FORGED_DOC_H = 77777;
 writeFileSync(path.join(leaveWork, 'elsewhere.html'), '<!doctype html><html><body><p>elsewhere</p><script>'
   + 'const n = (/#n=([^&#]*)/.exec(location.hash) || [])[1] || "";'
@@ -1121,10 +1061,6 @@ check('a frame that navigates away after its load offers Reload', !!lostAfterLoa
     + `${afterLoad.believed ? 'BELIEVED' : 'none believed'}; .dz-lost ${lostAfterLoad ? 'shown' : 'never shown'}; `
     + `after Reload: ${restoredThird ? `run doc back, section l0 reads "${thirdBody}"` : 'not restored'}`);
 
-// A doc that leaves after a script's own `load` event: 50 ms after the window `load` the section script dispatches
-// a synthetic `load` (as code that re-runs its late initialisers does), tells the page it did, and navigates 300 ms
-// later. A bridge that reported every `load` event would leave a spare credit, and the page it went to would be
-// believed for good.
 writeFileSync(path.join(leaveWork, 'sections', 'l0', 'script.js'), "addEventListener('load', () => setTimeout(() => {"
   + " dispatchEvent(new Event('load')); parent.postMessage({ probe: 'synthetic-load' }, '*');"
   + " setTimeout(() => { location.href = 'elsewhere.html' + location.hash; }, 300); }, 50), { once: true });");
@@ -1157,11 +1093,9 @@ check('a frame that fires its own load event, then navigates away, offers Reload
     + `${afterSynthetic.forged} forged rects from the page they went to, ${afterSynthetic.believed ? 'BELIEVED' : 'none believed'}; `
     + `.dz-lost ${lostAfterSynthetic ? 'shown' : 'never shown'}; `
     + `after Reload: ${restoredFourth ? `run doc back, section l0 reads "${fourthBody}"` : 'not restored'}`);
-// Which came first, a doc's `loaded` report or its frame's `load`: a load before its report holds the frame's
-// messages, both ways, until the report (frame-host.mjs).
 const order = await page.evaluate(() => window.__vs.order);
-const owed = new Map();   // frame -> the times of its loads still waiting for a report
-const credit = new Map(); // frame -> reports not yet matched by a load
+const owed = new Map();
+const credit = new Map();
 let after = 0;
 const gaps = [];
 for (const o of order) {
@@ -1178,7 +1112,6 @@ const never = [...owed.values()].reduce((n, l) => n + l.length, 0);
 console.log(`# order of the reports: ${after + gaps.length + never} frame loads; ${after} after their doc's loaded report, ${gaps.length} before it `
   + `(report ${gaps.length ? `${r1(Math.min(...gaps))} to ${r1(Math.max(...gaps))} ms later` : 'never late'}), ${never} never reported`);
 
-// Every `ready` the page saw: an opaque origin, from a stage frame's own window.
 const readies = await page.evaluate(() => window.__vs.readies);
 const modes = new Set(readies.map((r) => r.mode));
 check('frame origin is null', readies.length >= 4 && modes.has('build') && modes.has('run') && readies.every((r) => r.origin === 'null' && r.fromFrame),

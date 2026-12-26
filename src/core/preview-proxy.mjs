@@ -1,11 +1,3 @@
-// src/core/preview-proxy.mjs — the tool panel's Browser preview proxy (issue 1064). `/preview/<port>/<token>/<path>`
-// forwards to a dev server on THIS machine's loopback (127.0.0.1, then ::1), so a hosted Worca previews the server's
-// localhost, not the person's. The host is never read from a request; the port must be allowed (ui/server.mjs: any
-// loopback port, or only the Actions port range and running instances' ports when Settings › Runs › Actions › Preview
-// ports says so, and always so on a hosted Worca; never Worca's own port), and the token, minted per browser tab by
-// POST /api/preview/sessions, must name that port. Every page it serves is sandboxed (CSP `sandbox` without
-// allow-same-origin): the previewed app runs in an opaque origin, so its scripts cannot call Worca's API with the
-// person's session even when the page is opened in a tab of its own.
 import http from 'node:http';
 import net from 'node:net';
 import { randomBytes } from 'node:crypto';
@@ -13,14 +5,13 @@ import { snippetSource } from '../shared/element-snippet.mjs';
 import { sendBody, KEEP_OPEN } from './egress-proxy.mjs';
 
 export const PREVIEW_LIMITS = Object.freeze({
-  tokenTtlMs: 12 * 60 * 60 * 1000,   // a tab mints a fresh one on every mount and reload
+  tokenTtlMs: 12 * 60 * 60 * 1000,
   maxTokens: 256,
-  maxHtmlBytes: 8 * 1024 * 1024,     // larger pages pass through unrewritten
+  maxHtmlBytes: 8 * 1024 * 1024,
   hostCacheMs: 5000,
   connectTimeoutMs: 1500,
 });
 
-/** What every page the proxy serves runs under: scripts and forms work, the origin is opaque (no allow-same-origin). */
 export const SANDBOX_CSP = 'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads';
 const LOOPBACK_HOSTS = Object.freeze(['127.0.0.1', '::1']);
 const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -28,9 +19,7 @@ const PATH_RE = /^\/preview\/(\d{1,5})\/([A-Za-z0-9_-]{22,64})(\/.*)?$/;
 const NAV_DEST = new Set(['document', 'iframe', 'frame']);
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te', 'trailer',
   'transfer-encoding', 'upgrade']);
-// Worca's own credentials and the identity proxy's never reach a dev server.
 const DROP_REQUEST = new Set(['cookie', 'authorization', 'forwarded', 'x-real-ip']);
-// Identity proxies' token and identity headers (oauth2-proxy, Google IAP, AWS ALB OIDC, Pomerium, Azure App Service).
 const IDENTITY_PREFIX_RE = /^(?:x-auth-request-|x-amzn-oidc-|x-goog-iap-|x-goog-authenticated-|x-pomerium-|x-ms-token-|x-ms-client-principal)/;
 // Why: The browser takes these headers as Worca's own: one Alt-Svc from an
 // app could send all of Worca's traffic elsewhere.
@@ -41,8 +30,6 @@ const DROP_RESPONSE = new Set(['set-cookie', 'clear-site-data', 'strict-transpor
 
 export const previewPrefix = (port, token) => `/preview/${port}/${token}/`;
 
-/** { port, token, rest, bare } of a /preview request URL (`rest` starts with '/' and keeps the query; `bare`: no path
- *  after the token, which redirects to the prefix so relative URLs resolve). null for anything else. */
 export function parsePreviewPath(url) {
   const s = String(url || '');
   const q = s.indexOf('?');
@@ -54,12 +41,6 @@ export function parsePreviewPath(url) {
   return { port, token: m[2], rest: (m[3] || '') + query, bare: !m[3] };
 }
 
-/**
- * Why `port` may not be previewed (a code), or null. `all`: every loopback port (Settings › Runs › Actions › Preview
- * ports, never on a hosted Worca); else `range` {low, high} (the Actions port range) and `held` (ports of running
- * Actions instances, which typed ports can put outside the range). `self`: the port Worca itself listens on — refused
- * in BOTH modes, or a previewed page could call Worca's API from loopback.
- */
 export function portRefusal(port, { all = false, range = null, held = [], self = null } = {}) {
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) return 'BAD_PORT';
   if (self != null && port === self) return 'SELF';
@@ -69,7 +50,6 @@ export function portRefusal(port, { all = false, range = null, held = [], self =
   return 'PORT_NOT_ALLOWED';
 }
 
-/** The per-tab tokens: in memory only (a restart makes every tab mint again), each bound to one port. */
 export function createPreviewTokens({ now = () => Date.now(), ttlMs = PREVIEW_LIMITS.tokenTtlMs, max = PREVIEW_LIMITS.maxTokens,
   mint = () => randomBytes(18).toString('base64url') } = {}) {
   const map = new Map();
@@ -77,21 +57,18 @@ export function createPreviewTokens({ now = () => Date.now(), ttlMs = PREVIEW_LI
   return {
     issue(port) {
       sweep();
-      while (map.size >= max) map.delete(map.keys().next().value);   // the oldest goes; its tab mints again on reload
+      while (map.size >= max) map.delete(map.keys().next().value);
       let token = mint();
       while (map.has(token)) token = mint();
       map.set(token, { port, expires: now() + ttlMs });
       return token;
     },
-    /** null when `token` is live and names `port`; else TOKEN_UNKNOWN, TOKEN_EXPIRED or TOKEN_PORT. */
     check(token, port) {
       const v = map.get(token);
       if (!v) return 'TOKEN_UNKNOWN';
       if (v.expires <= now()) { map.delete(token); return 'TOKEN_EXPIRED'; }
       return v.port === port ? null : 'TOKEN_PORT';
     },
-    /** Drops `token`: a headless capture's token once the capture is done (src/core/tab-tools.mjs), so captures never
-     *  push a live Browser tab's token out of the `max` the map keeps. */
     revoke(token) { map.delete(token); },
     size: () => map.size,
   };
@@ -99,10 +76,6 @@ export function createPreviewTokens({ now = () => Date.now(), ttlMs = PREVIEW_LI
 
 const headerList = (v) => (v == null ? [] : Array.isArray(v) ? v.map(String) : [String(v)]);
 
-/**
- * Why a page refuses to be framed by Worca, or null: X-Frame-Options DENY or SAMEORIGIN (Worca's page is never the
- * app's origin), or a CSP frame-ancestors that allows neither `*` nor one of `pageOrigins` (Worca's own origin).
- */
 export function framingRefused(headers, pageOrigins = []) {
   for (const v of headerList(headers['x-frame-options'])) {
     if (v.split(',').some((x) => /^(deny|sameorigin)$/i.test(x.trim()))) return 'X-Frame-Options';
@@ -118,7 +91,6 @@ export function framingRefused(headers, pageOrigins = []) {
   return null;
 }
 
-/** The app's own address for a proxied URL (`http://localhost:<port>/…`), null for any other URL. */
 export function logicalUrl(href, port, prefix) {
   try {
     const u = new URL(href);
@@ -127,15 +99,11 @@ export function logicalUrl(href, port, prefix) {
   } catch { return null; }
 }
 
-/** A Referer as the app's own address, only when it comes from Worca's origin (`origins`) under this request's prefix
- *  (same port, same token): a preview page's own stylesheet. A browser cannot forge a Referer, but a foreign page can
- *  serve itself at any path, so the path alone proves nothing. null for anything else. */
 function ownReferer(ref, { port, prefix, origins }) {
   try { if (!origins.includes(new URL(ref).origin)) return null; } catch { return null; }
   return logicalUrl(ref, port, prefix);
 }
 
-/** A redirect's target, moved under the prefix when it points at the app itself (root-relative or its own address). */
 export function rewriteLocation(loc, port, prefix) {
   if (typeof loc !== 'string' || !loc) return loc;
   if (loc.startsWith('/') && !loc.startsWith('//') && !loc.startsWith('/\\')) return loc.startsWith(prefix) ? loc : prefix + loc.slice(1);
@@ -144,16 +112,10 @@ export function rewriteLocation(loc, port, prefix) {
     if (u.protocol === 'http:' && LOOPBACK_NAMES.has(u.hostname) && Number(u.port || 80) === port) {
       return prefix + `${u.pathname}${u.search}${u.hash}`.slice(1);
     }
-  } catch { /* not a URL: as sent */ }
+  } catch {}
   return loc;
 }
 
-/** The headers sent to the dev server: no hop-by-hop, no Worca or identity-proxy credential, Host of the app itself
- *  (a dev server's host check accepts localhost), and no compression so HTML and CSS can be rewritten. Origin becomes
- *  the app's own only when it is the preview page's (`null`, the opaque frame) or Worca's (`origins`): any other site's
- *  Origin goes up as sent, so the dev server's own CSRF check still sees a foreign site that holds a leaked token.
- *  A Referer becomes the app's own address only when it comes from Worca's origin under this prefix (a preview page's
- *  own stylesheet); any other Referer is dropped. sec-fetch-* pass unchanged: the proxy never invents a source. */
 export function upstreamRequestHeaders(h, { port, prefix, drop = [], upgrade = false, origins = [] }) {
   const out = {};
   const extra = new Set(drop.filter(Boolean).map((x) => String(x).toLowerCase()));
@@ -171,9 +133,6 @@ export function upstreamRequestHeaders(h, { port, prefix, drop = [], upgrade = f
   return out;
 }
 
-/** The headers a proxied answer goes out with: unsafe ones dropped, redirects kept under the prefix, the sandbox CSP
- *  added beside the app's own, and CORS for the opaque-origin page's module scripts, fetches and fonts. The policy is
- *  same-origin: a proxied sheet's @import and url() tell the dev server where they come from, and nothing goes to another host. */
 export function responseHeaders(h, { port, prefix, opaque = false }) {
   const out = {};
   const listed = new Set(String(h.connection || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean));
@@ -189,12 +148,6 @@ export function responseHeaders(h, { port, prefix, opaque = false }) {
   return out;
 }
 
-/** The script injected first into every proxied HTML page: moves root-relative URLs the page builds in JS (WebSocket,
- *  fetch, XHR, EventSource, script/link/img src (scripts and links under the prefix also get crossorigin="anonymous", a use-credentials one too), setAttribute of a URL attribute, markup (innerHTML, outerHTML, insertAdjacentHTML, a
- *  contextual fragment, setHTMLUnsafe; its scripts and links get the same crossorigin as the served page), a <style>'s text,
- *  history.pushState) under the prefix, and tells the panel where the page is. Without the setAttribute, markup and
- *  style hooks the default Vite and Next templates lose their images, CSS backgrounds and fonts (React and Vue set
- *  `src` through setAttribute; Vite and style-loader put CSS in a <style> as text). */
 export function previewShim(prefix, port) {
   return `(function(){var P=${JSON.stringify(prefix)},T=${Number(port)};`
     + 'function fix(u,ws){try{var x=new URL(String(u),location.href),s=location.protocol==="https:";'
@@ -211,7 +164,6 @@ export function previewShim(prefix, port) {
     + 'function sl(el){return el instanceof HTMLScriptElement||el instanceof HTMLLinkElement}'
     + 'function own(u){try{var x=new URL(String(u),location.href);return x.host===location.host&&x.pathname.indexOf(P)===0}catch(e){return false}}'
     + 'function cred(v){return String(v).toLowerCase()==="use-credentials"}'
-    // The element's current URL is the app's own.
     + 'function uc(el){if(!sl(el))return false;var u=el.getAttribute(el instanceof HTMLScriptElement?"src":"href");return u!==null&&own(u)}'
     + 'function co(el,u){if(!sl(el))return;var c=el.getAttribute("crossorigin");if((c===null||cred(c))&&own(u))SA.call(el,"crossorigin","anonymous")}'
     + '[[window.HTMLScriptElement,"src"],[window.HTMLLinkElement,"href"],[window.HTMLImageElement,"src"]].forEach(function(p){'
@@ -227,8 +179,6 @@ export function previewShim(prefix, port) {
     + 'function css(t){return String(t).replace(/(url\\(\\s*["\']?)\\/(?![\\/\\\\]|preview\\/)/gi,function(m,a){return a+P})}'
     + 'var TC=Object.getOwnPropertyDescriptor(Node.prototype,"textContent");Object.defineProperty(Node.prototype,"textContent",{configurable:true,enumerable:TC.enumerable,get:TC.get,set:function(v){TC.set.call(this,this instanceof HTMLStyleElement&&v!=null?css(v):v)}});'
     + 'var AC=Node.prototype.appendChild;Node.prototype.appendChild=function(c){if(this instanceof HTMLStyleElement&&c&&c.nodeType===3)c.data=css(c.data);return AC.call(this,c)};'
-    // hc is withCrossorigin (below) for markup set in the page: same tags, same URL test, same place, one linear scan.
-    // Like it, it reads tag text inside a <script> of that markup too (a string literal there can change).
     + 'function px(v){v=v.trim();if(v.indexOf(P)===0)return true;'
     + 'return !/^[a-z][a-z0-9+.-]*:/i.test(v)&&!/^(\\/[\\/\\\\]|#)/.test(v)&&v!==""}'
     + `var CR=${CROSSORIGIN_ATTR_SOURCE};`
@@ -241,10 +191,8 @@ export function previewShim(prefix, port) {
     + 'out+=t.slice(from,m.index+c.start)+"crossorigin"+(/^[^\\s\\/]/.test(tag.charAt(c.end))?" ":"");from=m.index+c.end}'
     + 'else{var at=m.index+m[0].length;out+=t.slice(from,at)+" crossorigin";from=at}}'
     + 'return from===0?t:out+t.slice(from)}'
-    // In these elements markup is text, so no attribute is put into it.
     + 'function raw(n){return !!n&&/^(SCRIPT|STYLE|TEXTAREA|TITLE|XMP|IFRAME|NOEMBED|NOFRAMES|NOSCRIPT|PLAINTEXT)$/.test(n.nodeName)}'
     + 'function ht(t,text){var h=css(String(t).replace(/(\\s(?:src|href|action|formaction|poster|data)\\s*=\\s*["\']?)\\/(?![\\/\\\\]|preview\\/)/gi,function(m,a){return a+P}));return text?h:hc(h)}'
-    // Every way markup reaches a live document: setters and methods, each told which element parses it.
     + 'function hs(C,n,ctx){var d=C&&Object.getOwnPropertyDescriptor(C.prototype,n);if(!d||!d.set)return;'
     + 'Object.defineProperty(C.prototype,n,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){d.set.call(this,v==null?v:ht(v,raw(ctx(this))))}})}'
     + 'function hm(C,n,i,ctx){var f=C&&C.prototype[n];if(!f)return;C.prototype[n]=function(){'
@@ -259,11 +207,6 @@ export function previewShim(prefix, port) {
     + 'addEventListener("popstate",function(){tell()});addEventListener("hashchange",function(){tell()});addEventListener("load",function(){tell()})})();';
 }
 
-/** Pick element (issue 1064 slice 3), injected after previewShim: the panel posts {type:'worca-preview:pick', on}.
- *  While on, the element under the pointer gets an outline box. A click picks it (the page never sees that click or
- *  its presses), and Escape cancels. The pick answers {type:'worca-preview:picked', selector, snippet, rect, viewport}
- *  from the extension's own selector and snippet code (src/shared/element-snippet.mjs), so it reads exactly like an
- *  area capture's page-capture.md. Messages come only from the parent (the panel); the page's own posts are ignored. */
 export const PICK_SHIM = `(function(){${snippetSource()}\n`
   + 'var on=false,box=null,cur=null;'
   + 'function post(m){try{parent.postMessage(m,"*")}catch(e){}}'
@@ -287,8 +230,6 @@ const CSS_URL_RE = /(url\(\s*)(["']?)\/(?![/\\])/gi;
 const CSS_IMPORT_RE = /(@import\s+)(["'])\/(?![/\\])/gi;
 const DOCTYPE_RE = /^\s*<!doctype[^>]*>/i;
 
-/** A stylesheet with its root-relative url() and @import moved under the prefix: they resolve against the origin, not
- *  the sheet (next/font's @font-face, a CSS background). Never prefixed twice. */
 export function rewriteCss(css, prefix) {
   const keep = (s, at) => s.startsWith(prefix, at);
   return css.replace(CSS_URL_RE, (m, a, q, off, s) => (keep(s, off + m.length - 1) ? m : `${a}${q}${prefix}`))
@@ -300,10 +241,6 @@ const LINK_HREF_RE = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
 const HAS_CROSSORIGIN_RE = /\scrossorigin(?=[\s=/]|$)/i;
 const SCRIPT_OR_LINK_RE = /<(script|link)(?=[\s>/])/gi;
 
-/** { start, end, value } of the first `crossorigin` attribute of one tag (`<name …`, without its `>`), or null. It
- *  walks the attributes, so the word inside another attribute's value is not one. Null too when a quoted value does not
- *  close inside the slice. Linear. The shim runs this same
- *  source, so it is self-contained and ASCII. */
 function crossoriginAttr(tag) {
   const space = (c) => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f';
   const n = tag.length;
@@ -326,7 +263,6 @@ function crossoriginAttr(tag) {
       if (quote) {
         i += 1;
         to = tag.indexOf(quote, i);
-        // Cut at a `>` inside the value: no edit is safe, dropping the opening quote would free the text as markup.
         if (to < 0) return null;
         value = tag.slice(i, to);
         i = to + 1;
@@ -343,19 +279,12 @@ function crossoriginAttr(tag) {
 }
 const CROSSORIGIN_ATTR_SOURCE = crossoriginAttr.toString();
 
-/** Whether a URL in the rewritten page goes through the proxy: under the prefix, or relative to the page. */
 function proxiedUrl(value, prefix) {
   const v = String(value).trim();
   if (v.startsWith(prefix)) return true;
   return !SCHEME_RE.test(v) && !v.startsWith('//') && !v.startsWith('/\\') && !v.startsWith('#') && v !== '';
 }
 
-/** Every `<script src>` and `<link href>` tag of the app's own gets a bare `crossorigin`, unless the page set one; a
- *  `use-credentials` there becomes the bare word too, since the proxy never allows credentials and the browser would
- *  block the answer. The dev server gets no cookie either way. An
- *  opaque-origin page sends such a request with no Origin and no Referer, which Next >= 15.2 answers with 403; as a CORS
- *  request it sends `Origin: null`, which the proxy already gives the app's own origin. The attribute goes right after
- *  the tag name, so it never lands inside a value. Linear: one index scan, and no `>` after a tag ends the pass. */
 function withCrossorigin(html, prefix) {
   SCRIPT_OR_LINK_RE.lastIndex = 0;
   let out = '';
@@ -363,7 +292,7 @@ function withCrossorigin(html, prefix) {
   for (let m = SCRIPT_OR_LINK_RE.exec(html); m; m = SCRIPT_OR_LINK_RE.exec(html)) {
     const end = html.indexOf('>', m.index);
     // Why: No '>' after this tag means none after a later one: going on would scan the page again for every tag.
-    if (end < 0) break;   // no '>' after this tag: none after a later one either
+    if (end < 0) break;
     SCRIPT_OR_LINK_RE.lastIndex = end;
     const tag = html.slice(m.index, end);
     const a = (m[1].toLowerCase() === 'script' ? SCRIPT_SRC_RE : LINK_HREF_RE).exec(tag);
@@ -371,7 +300,7 @@ function withCrossorigin(html, prefix) {
     if (HAS_CROSSORIGIN_RE.test(tag)) {
       const c = crossoriginAttr(tag);
       if (!c || c.value.toLowerCase() !== 'use-credentials') continue;
-      const gap = /^[^\s/]/.test(tag.charAt(c.end)) ? ' ' : '';   // `"use-credentials"href=…`: keep the two apart
+      const gap = /^[^\s/]/.test(tag.charAt(c.end)) ? ' ' : '';
       out += `${html.slice(from, m.index + c.start)}crossorigin${gap}`;
       from = m.index + c.end;
     } else {
@@ -383,24 +312,13 @@ function withCrossorigin(html, prefix) {
   return from === 0 ? html : out + html.slice(from);
 }
 
-/** Where the first `<name …>` tag ends, or -1. Linear: a regex like `<head(\s[^>]*)?>` rescans to the end of the page at
- *  every `<head ` with no `>` after it, and a dev server's page is not trusted to be well-formed. */
 function afterOpenTag(s, name) {
   const m = new RegExp(`<${name}(?=[\\s>])`, 'i').exec(s);
   if (!m) return -1;
   const end = s.indexOf('>', m.index);
-  return end < 0 ? -1 : end + 1;   // no '>' after the first one: none after a later one either
+  return end < 0 ? -1 : end + 1;
 }
 
-/**
- * A proxied HTML page with its root-relative URLs (src, href, action, formaction, poster, data, srcset, CSS url())
- * moved under the prefix, and the shim plus an import map (module imports of `/…` resolve under the prefix) injected
- * before anything else in <head>. Works on a latin1 string, so every ASCII-compatible charset survives byte for byte.
- * URLs a script builds itself are only caught by the shim (docs/terminal.md "Browser tabs"). `inject: false` (an HTML
- * fragment a script fetched, htmx-style) moves the URLs but adds no shim or import map: the page already has them.
- * The app's own classic scripts and stylesheets become CORS requests (a bare `crossorigin`, `Origin: null`), because an
- * opaque page sends them with no Origin and no Referer, and Next >= 15.2 answers 403 to that shape.
- */
 export function rewriteHtml(html, { prefix, port, inject: withShim = true }) {
   const keep = (s, at) => s.startsWith(prefix, at);
   let out = html.replace(ATTR_RE, (m, a, q, off, s) => (keep(s, off + m.length - 1) ? m : `${a}${q}${prefix}`));
@@ -425,8 +343,6 @@ export function rewriteHtml(html, { prefix, port, inject: withShim = true }) {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** A page the proxy answers itself (refusals, nothing listening, a frame-refusing site). It posts its code to the
- *  panel (tool-browser.mjs shows its own message and Open externally); opened on its own it still reads. */
 export function sendPreviewNote(res, status, code, text) {
   const body = `<!doctype html><meta charset="utf-8"><title>${esc(text)}</title>`
     + `<body style="font:14px system-ui,sans-serif;margin:2em;color:#666">${esc(text)}`
@@ -460,16 +376,6 @@ function canConnect(host, port, ms) {
   });
 }
 
-/**
- * The proxy. `tokens`: createPreviewTokens(); `refuse(port)`: portRefusal with the live preview-port mode, range and instances;
- * `pageOrigins(req)`: Worca's own origins for the frame-ancestors check; `drop`: more request headers to strip
- * (the UI token header, the identity header). `isWorca(host, port)`: whether a Worca answers there (ui/server.mjs
- * passes probeUi); the proxy gives every opaque-origin request the app's own Origin, so that Worca's sandboxed pages
- * would pass its exact-origin guard. The caller has already run the HTTP gates (peer, host, identity, actions on);
- * `handle` and `upgrade` check the path, the token and the port on every request, and refuse a port where a Worca
- * answered when its host was last resolved (every `hostCacheMs`): a token minted for a dev server never reaches a
- * Worca started later on that port.
- */
 export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], drop = () => [], isWorca = async () => false,
   connectTimeoutMs = PREVIEW_LIMITS.connectTimeoutMs, maxHtmlBytes = PREVIEW_LIMITS.maxHtmlBytes,
   hostCacheMs = PREVIEW_LIMITS.hostCacheMs } = {}) {
@@ -478,8 +384,6 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
   const sockets = new Set();
   const track = (s) => { sockets.add(s); s.once('close', () => sockets.delete(s)); };
 
-  /** { host, worca } of the loopback address answering on `port`, or null: cached `hostCacheMs`, one probe at a time
-   *  per port (a page's burst of asset requests shares it). `fresh` skips the cache. */
   function hostFor(port, { fresh = false } = {}) {
     const c = hosts.get(port);
     if (!fresh && c && c.until > Date.now()) return Promise.resolve(c);
@@ -488,8 +392,8 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
       for (const h of LOOPBACK_HOSTS) {
         if (!(await canConnect(h, port, connectTimeoutMs))) continue;
         // Why: A probe that throws must refuse the port, or a previewed page could reach another Worca.
-        let worca = true;   // a probe that throws refuses: the guard fails closed
-        try { worca = (await isWorca(h, port)) === true; } catch { /* stays refused */ }
+        let worca = true;
+        try { worca = (await isWorca(h, port)) === true; } catch {}
         const entry = { host: h, worca, until: Date.now() + hostCacheMs };
         hosts.set(port, entry);
         return entry;
@@ -503,7 +407,6 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
     }
     return run;
   }
-  /** The parsed path, or a refusal code: a request's token and port are checked on every request, not once. */
   function admit(url) {
     const p = parsePreviewPath(url);
     if (!p) return { code: 'NOT_FOUND' };
@@ -524,21 +427,19 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
       return res.end();
     }
     const at = await hostFor(p.port);
-    if (res.destroyed) return undefined;   // the tab went while the port was probed
+    if (res.destroyed) return undefined;
     if (!at) return sendPreviewNote(res, 502, 'NOT_LISTENING', NOTE_TEXT.NOT_LISTENING);
     if (at.worca) return sendPreviewNote(res, 409, 'WORCA_INSTANCE', NOTE_TEXT.WORCA_INSTANCE);
     const up = http.request({ host: at.host, port: p.port, method: req.method, path: p.rest, agent: false,
       headers: { ...upstreamRequestHeaders(req.headers, { port: p.port, prefix, drop: drop(), origins: pageOrigins(req) }), ...KEEP_OPEN } });
     up.on('response', (ur) => respond(req, res, ur, p, prefix, opaque));
     up.on('error', () => { hosts.delete(p.port); if (!res.headersSent) sendPreviewNote(res, 502, 'UPSTREAM', NOTE_TEXT.UPSTREAM); else res.destroy(); });
-    // A 101 to a plain request: Node emits neither 'response' nor 'error', so the page would wait for good.
     up.on('upgrade', (_ur, s) => { s.destroy(); if (!res.headersSent) sendPreviewNote(res, 502, 'UPSTREAM', NOTE_TEXT.UPSTREAM); });
     res.on('close', () => { if (!res.writableFinished) up.destroy(); });
     sendBody(req, up);
   }
 
   function respond(req, res, ur, p, prefix, opaque) {
-    // llhttp parses any three digits; writeHead throws below 100, and a throw in this listener would take Worca down.
     const status = Number.isInteger(ur.statusCode) && ur.statusCode >= 100 && ur.statusCode <= 999 ? ur.statusCode : 502;
     const dest = req.headers['sec-fetch-dest'];
     if (NAV_DEST.has(String(dest || '')) && framingRefused(ur.headers, pageOrigins(req))) {
@@ -552,8 +453,6 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
     const html = textual && /^\s*text\/html\b/i.test(ctype);
     const declared = Number(ur.headers['content-length']);
     if (!(html || css) || declared > maxHtmlBytes) {
-      // A dev server that goes mid-body (a restart under an SSE stream) never ends `ur`: the browser must see the cut,
-      // or its EventSource HMR never reconnects and Worca holds the socket for good.
       ur.once('close', () => { if (!ur.complete) res.destroy(); });
       res.writeHead(status, headers); ur.pipe(res); return;
     }
@@ -578,7 +477,6 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
     ur.on('error', () => { if (!res.headersSent) sendPreviewNote(res, 502, 'UPSTREAM', NOTE_TEXT.UPSTREAM); else res.destroy(); });
   }
 
-  /** A WebSocket upgrade (dev-server HMR): the same checks, then the two sockets are piped. */
   async function upgrade(req, socket, head) {
     // Why: After end() an upgraded socket stays open until the other side ends too: always destroy() it.
     const fail = (status, text) => { socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => socket.destroy()); };
@@ -589,13 +487,12 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
     if (code) return fail(403, 'Forbidden');
     const at = await hostFor(p.port);
     // Why: Its 'close' is past, so abandon() never runs: a dev server that stays silent would hold a socket.
-    if (socket.destroyed) return undefined;   // the tab went while the port was probed
+    if (socket.destroyed) return undefined;
     if (!at) return fail(502, 'Bad Gateway');
     if (at.worca) return fail(409, 'Conflict');
     const prefix = previewPrefix(p.port, p.token);
     const up = http.request({ host: at.host, port: p.port, method: 'GET', path: p.rest, agent: false,
       headers: upstreamRequestHeaders(req.headers, { port: p.port, prefix, drop: drop(), upgrade: true, origins: pageOrigins(req) }) });
-    // The tab went mid-handshake (an http server's socket is half-open: 'end', not 'close'): both sides go.
     const abandon = () => { up.destroy(); socket.destroy(); };
     socket.once('end', abandon);
     socket.once('close', abandon);
@@ -610,7 +507,6 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
       if (head && head.length) upSocket.write(head);
       track(upSocket);
       const end = () => { socket.destroy(); upSocket.destroy(); };
-      // Either side ending ends both: a WebSocket has no use for a half-open pipe, and the http servers allow one.
       for (const s of [socket, upSocket]) { s.on('error', end); s.on('end', end); s.on('close', end); }
       upSocket.pipe(socket);
       socket.pipe(upSocket);
@@ -620,14 +516,10 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
     up.end();
   }
 
-  /** Server shutdown: proxied WebSockets are upgraded sockets that server.close() does not wait for or end. */
   function closeAll() { for (const s of sockets) s.destroy(); sockets.clear(); }
 
-  /** Whether a Worca answers on `port` now (POST /api/preview/sessions: the early, friendly refusal), on the same
-   *  host the proxy would dial. */
   async function worcaAt(port) { return (await hostFor(port, { fresh: true }))?.worca === true; }
 
-  /** Drop `port`'s cached host now: its next request resolves it again (as it would after hostCacheMs). */
   function forget(port) { hosts.delete(port); }
   return { handle, upgrade, closeAll, worcaAt, forget };
 }

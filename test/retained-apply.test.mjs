@@ -1,7 +1,3 @@
-// test/retained-apply.test.mjs — Apply to branch (core): commit the work a failed end-of-run commit left
-// in the retained worktree, then do what teardown does after a good commit — record it, finish the merge
-// back of a run on its source branch (fast-forward only), release the worktree. A commit that fails again
-// keeps everything, with git's new message on the stamp.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, rm, chmod, mkdir } from 'node:fs/promises';
@@ -26,7 +22,6 @@ const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
 const POSIX = { skip: process.platform === 'win32' ? 'hook scripts are POSIX shell' : false };
 const FAILED = { code: 'commit_failed', step: 'commit', message: 'hook failed', at: '2026-10-14T10:00:00Z' };
 
-/** A finished run whose end-of-run commit failed: the worktree holds staged work, the record the stamp. */
 async function retainedRun({ status = 'done', sameAsSource = false, runRootMode = 'legacy', files = {} } = {}) {
   const repo = templateRepo('apply', { branch: 'main', user: true, files: { 'README.md': '# hi\n', ...files } });
   created.push(repo);
@@ -157,7 +152,6 @@ test('a project that tracks .claude/rules/worca keeps those files: Apply commits
 
 test('a project that does not track .claude/rules/worca: a memory mount teardown failed to remove stays out of the commit', async () => {
   const { repo, id, key, wt } = await retainedRun();
-  // Teardown's own staging already took the mount out of the index; only removeInjectedPaths can leave files behind.
   const mount = join(wt.worktreeDir, '.claude', 'rules', 'worca');
   await mkdir(mount, { recursive: true });
   await writeFile(join(mount, 'note.md'), '# memory\n');
@@ -189,7 +183,7 @@ test('a workspace applies member by member: a member whose commit fails again ke
   git(wtA.worktreeDir, ['add', '-A']);
   await writeFile(join(wtB.worktreeDir, 'b.js'), 'export const b = 1;\n');
   git(wtB.worktreeDir, ['add', '-A']);
-  const hook = join(repoB, '.git', 'hooks', 'pre-commit');           // member B only
+  const hook = join(repoB, '.git', 'hooks', 'pre-commit');
   await writeFile(hook, '#!/bin/sh\necho "member B: lint failed" >&2\nexit 1\n');
   await chmod(hook, 0o755);
   const projects = [
@@ -232,7 +226,7 @@ test('a worktree removal that fails after a good commit: the DB stamp and the ru
   await writeRunManifest(runRoot, { retain: { reason: 'commit_failed', at: FAILED.at,
     members: [{ projectKey: key, worktreeDir: wt.worktreeDir, branch: wt.branch, step: 'commit', message: 'hook failed', at: FAILED.at }] } });
   const parent = dirname(wt.worktreeDir);
-  await chmod(parent, 0o555);                                   // the worktree folder cannot be removed
+  await chmod(parent, 0o555);
   let report;
   try {
     report = await applyRetainedWork({ key, id });

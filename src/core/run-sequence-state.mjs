@@ -1,28 +1,14 @@
-// src/core/run-sequence-state.mjs — a run sequence's states (plan 04 C3, README S16). No I/O: the store reads the
-// rows and hands them in. States are derived, never stored.
-
 import { reviewReasonText } from '../shared/reviewer-stop-words.mjs';
 import { LIVE_SET } from '../shared/run-status.mjs';
 
 const SETTLED = new Set(['done', 'skipped']);
-/** A growing sequence's growth states that stop it once its members are settled (chat flow C15). */
 const GROW_STOPS = new Set(['held', 'failed']);
 
-/** Settled for the line: done or skipped, except a done run that delivered nothing (it stops the sequence). */
 const settledOk = (m) => SETTLED.has(m.state) && !(m.state === 'done' && m.nothingChanged);
 const hasResumePoint = (row) => row.resume_point != null || row.resumePoint != null;
 const gateState = (gate) => (gate && typeof gate === 'object' ? gate.state : gate) || null;
 const byPosition = (members) => [...members].sort((a, b) => a.position - b.position);
 
-/**
- * One member's state, first match wins (C3's table). `row` is the member's pipeline row (`{ id, status, resume_point }`),
- * `ticket` its current ticket, `live(id)` the live slice of a run (`asking`), `isLive(id)` true while a run still commits
- * its work (or, for a fired ticket with no row yet, while its run id is live). A ticket that fired and never got a row is
- * working only while its run is live or within `firedLiveMs` of its last change (the scheduler's FIRED_UNKNOWN_LIVE_MS):
- * past that it could not start (M5: the harness threw before createPipeline, or the server went down between the fire
- * and the first state), so the line stops instead of reading working forever. `gate` is used by stopOf only.
- * @returns {'skipped'|'canceled'|'working'|'done'|'failed'|'stopped'|'paused'|'needs-you'|'waiting'}
- */
 export function memberStateOf({ skippedAt = null, canceledAt = null, ticket = null, row = null, live = () => null, isLive = () => false,
   now = Date.now(), firedLiveMs = 3 * 60_000 } = {}) {
   if (skippedAt) return 'skipped';
@@ -37,7 +23,7 @@ export function memberStateOf({ skippedAt = null, canceledAt = null, ticket = nu
       const l = live(row.id);
       return l && l.asking ? 'needs-you' : 'working';
     }
-    return 'working';   // an unknown status: keep the line as it is rather than guess a stop
+    return 'working';
   }
   if (!ticket) return 'failed';
   if (ticket.status === 'scheduled' || ticket.status === 'firing') return 'waiting';
@@ -46,17 +32,9 @@ export function memberStateOf({ skippedAt = null, canceledAt = null, ticket = nu
     // Why: A ticket that fired but never got a run would otherwise read as working forever.
     return isLive(ticket.id) || !Number.isFinite(since) || now - since < firedLiveMs ? 'working' : 'failed';
   }
-  return 'failed';   // failed, missed, skipped, or canceled while the sequence is not: it could not start
+  return 'failed';
 }
 
-/**
- * The stop: the first member that is neither done nor skipped, when it failed, was stopped, or could not start (no run,
- * or waiting behind a run before it that is bad or gone). Members are `{ position, title, state, run, ticketId, gate }`.
- * A growing sequence (chat flow C15, `grow` = its parsed Grow) whose members are all settled stops at member 1, its
- * planning run, while its growth is `held` or `failed`: the reason is the growth's, the ticket member 1's own.
- * @returns {{ position: number, title: string, reason: 'failed'|'stopped'|'not-started'|'no-changes'|'open-plans'|'no-plans'|'too-many'|'refused',
- *   ticketId: string|null, by?: 'reviewer', reviewReason?: string }|null}
- */
 export function stopOf(members, { grow = null } = {}) {
   const sorted = byPosition(members || []);
   const first = sorted.find((m) => !settledOk(m));
@@ -66,7 +44,6 @@ export function stopOf(members, { grow = null } = {}) {
   }
   const at = (reason) => ({ position: first.position, title: first.title, reason, ticketId: first.ticketId || null });
   if (first.state === 'stopped') {
-    // A reviewer's stop also says who and why; `reason` stays 'stopped' (verbs branch on it).
     return reviewReasonText(first.reviewReason)
       ? { ...at('stopped'), by: 'reviewer', reviewReason: first.reviewReason } : at('stopped');
   }
@@ -76,8 +53,6 @@ export function stopOf(members, { grow = null } = {}) {
   return null;
 }
 
-/** The sequence's state (S6 words): canceled, stopped, done, needs-you, working, else waiting. A growing sequence whose
- *  members are settled while its growth is pending reads working, never done (C15). */
 export function sequenceStateOf(members, { canceledAt = null, grow = null } = {}) {
   const ms = members || [];
   if (canceledAt) return 'canceled';
@@ -88,13 +63,11 @@ export function sequenceStateOf(members, { canceledAt = null, grow = null } = {}
   return 'waiting';
 }
 
-/** Every member done or skipped, and nothing left to grow (C15): what "this run sequence is done" means to an answer. */
 export function sequenceSettled(members, grow = null) {
   const ms = members || [];
   return ms.length > 0 && ms.every(settledOk) && (!grow || grow.state === 'done');
 }
 
-/** The positions Skip on `position` also skips: every later member that builds on it, directly or through another. */
 export function skipClosure(members, position) {
   const gone = new Set([position]);
   const out = [];
@@ -105,7 +78,6 @@ export function skipClosure(members, position) {
   return out;
 }
 
-/** The members after `position` that still wait their turn: neither skipped nor canceled. */
 export function waitingAfter(members, position) {
   return byPosition(members || []).filter((m) => m.position > position && m.state !== 'skipped' && m.state !== 'canceled');
 }

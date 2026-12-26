@@ -1,15 +1,3 @@
-// scripts/promo-voices.mjs — the `promoVoices` card: the voices a promo narrator can use, with a
-// preview clip each, for the voice picker (promoVoice).
-//
-// Silent video, or no key in the environment → `{voices: []}` and a "skipped" report: the voice
-// picker then asks nothing and the run goes on silent. Narrated with a key → the account's own
-// voices (`GET /v2/voices`, which includes the premade ones every tier can use) filtered by the
-// setup's voice choice, narration-like use cases first, topped up from the shared library
-// (`GET /v1/shared-voices`) when fewer than six match; each voice's preview mp3 is downloaded to
-// promo/voices/<id>.mp3 WITHOUT the key (preview URLs are public storage). Any ElevenLabs failure
-// (bad key, no network) is `{voices: [], error}` and a clean finish — never a crashed run.
-//
-// Writes the `voices` port file and the agreed copy at promo/voices.json (the same document).
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import {
@@ -23,7 +11,6 @@ export const MAX_VOICES = 6;
 const lc = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 const clip = (v, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 
-/** A shared-library voice (`/v1/shared-voices`) → a candidate. */
 function fromLibrary(v) {
   return {
     id: String(v?.voice_id || ''), name: clip(v?.name, 80) || 'Voice', gender: lc(v?.gender), accent: lc(v?.accent),
@@ -54,7 +41,6 @@ async function listLibrary(call, gender) {
   return (Array.isArray(j?.voices) ? j.voices : []).map(fromLibrary);
 }
 
-/** The voices document for a narrated run with a key. Throws an ElevenError on an account call failure. */
 async function findVoices({ pipelineDir, gender, key, base, fetchImpl, sleep, log }) {
   const call = (path, query) => withRetry(() => elevenFetch(path, { key, query, fetchImpl, base }), { sleep });
   const account = rankVoices(await listAccount(call), gender).filter((v) => v.id && v.previewUrl);
@@ -85,10 +71,6 @@ async function findVoices({ pipelineDir, gender, key, base, fetchImpl, sleep, lo
   return voices;
 }
 
-/**
- * @param {object} api the node harness api
- * @param {{fetchImpl?:Function, env?:object, sleep?:Function}} [deps] injected in tests
- */
 export default async function promoVoices(api, deps = {}) {
   const { inputs = {}, outputs = {}, ctx = {} } = api;
   const log = typeof api.log === 'function' ? api.log : () => {};

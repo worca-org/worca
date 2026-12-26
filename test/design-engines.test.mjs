@@ -1,9 +1,3 @@
-// test/design-engines.test.mjs
-// Design P8 Task 2: the engine gate. One table row per engine, kept honest against what each adapter declares; open,
-// consent and refused engines; consent never lifts the broker, a bridged model that is not ready or a missing
-// OpenCode model; the copy each case shows, and the project note. `env: {}` keeps the OpenCode opt-in out of reach of
-// the shell running the suite.
-
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';

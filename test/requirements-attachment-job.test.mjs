@@ -1,6 +1,3 @@
-// test/requirements-attachment-job.test.mjs — the read job with a fake runner; never a real claude (plans/requirements-a8-design.md
-// D3–D5, D9, D10, D15, D17). This file imports attachment-job.mjs before interview.mjs on purpose: the two import each other, and
-// test/requirements-interview.test.mjs loads them the other way round, so both orders are proven.
 import * as job from '../src/core/requirements/attachment-job.mjs';
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,10 +27,6 @@ const PDF = Buffer.from('%PDF-1.7\nhello\n');
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 const pdfFile = (name = 'tickets.pdf', data = PDF) => binFile(name, data, 'binary', 'application/pdf');
 
-/** A fake runner: replies in order, or per call when `replies` is a function (an Error is thrown), records every call,
- *  $0.10 per call; a `gate` holds every call until it is resolved. Like the real runner, a guarded call (readGuard set)
- *  returns the guard's decisions: none by default, since the fake stream shows no tool call; `stream(opts)` adds frames
- *  before the result and `decisions(opts)` the log. */
 function fakeRunner(replies, { gate = null, onCall = null, stream = null, decisions = () => [], numTurns = undefined } = {}) {
   const calls = [];
   const runClaudeImpl = async (opts) => {
@@ -49,7 +42,6 @@ function fakeRunner(replies, { gate = null, onCall = null, stream = null, decisi
   };
   return { calls, runClaudeImpl };
 }
-/** Replies keyed by the file's name in the prompt ("Name: <name>"), for calls that run side by side. */
 const byName = (map) => (o) => map[/Name: (\S+)/.exec(o.prompt)[1]];
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 const deps = (runner, extra = {}) => ({
@@ -148,7 +140,7 @@ test('a missing stored body: FAILED with a product message, no path and no fs co
   const f = feature();
   const r = fakeRunner([]);
   const rows = job.addAttachments(own(f), [pdfFile('gone.pdf'), textFile('gone.md', `${'g'.repeat(30 * 1024)}`), textFile('small.md', 's')], {}, deps(r));
-  for (const x of rows) rmSync(job.attachmentFile(x));   // before the read starts (it waits a tick)
+  for (const x of rows) rmSync(job.attachmentFile(x));
   await job.readsSettled(own(f));
   assert.equal(r.calls.length, 0);
   for (const x of rows) {
@@ -173,7 +165,7 @@ test('a throwing budget check fails the file instead of leaving it reading', asy
 test('a partial add: the files stored before the failure are read, none is left reading; the failed one leaves no row or body', async () => {
   const f = feature();
   const r = fakeRunner([{ summary: 'First.' }]);
-  const bad = { ...textFile('bad.md', 'bad'), data: null };   // its body cannot be written
+  const bad = { ...textFile('bad.md', 'bad'), data: null };
   const bodies = () => readdirSync(job.attachmentsDir()).length;
   const before = bodies();
   assert.throws(() => job.addAttachments(own(f), [textFile('first.md', 'first'), bad], {}, deps(r)), TypeError);
@@ -182,8 +174,6 @@ test('a partial add: the files stored before the failure are read, none is left 
   assert.deepEqual(rows.map((x) => [x.name, x.status, x.summary]), [['first.md', 'done', 'First.']]);
   assert.equal(bodies(), before + 1, "only the stored file's body is on disk");
 });
-
-// ── D15: a Read-form read counts only when the guard decided every tool call its stream shows ──
 
 test('a Read-form read whose stream shows a tool call the guard never decided is discarded: failed, no summary, the cost booked', async () => {
   const f = feature();
@@ -234,8 +224,6 @@ test('an inline read whose stream shows a tool call is discarded as UNCHECKED, t
   assert.deepEqual([a.status, a.error.code, a.summary, a.costUsd], ['failed', 'UNCHECKED', '', 0.1]);
 });
 
-/** A node fake claude for the real runner: reports a Read of the copy on the stream, running the '*' PreToolUse hook
- *  for it (as Claude Code would: sh -c, the payload on stdin) only when `runHook`. */
 function fakeClaudeBin(runHook) {
   const dir = tmpDir('req-attjob-bin-');
   const bin = join(dir, 'fake-claude.mjs');
@@ -409,11 +397,11 @@ test('sweepReadFolders removes att-read-* folders older than an hour, nothing el
   const out = job.sweepReadFolders(base);
   assert.deepEqual(out.removed, [old]);
   assert.deepEqual([existsSync(old), existsSync(fresh), existsSync(other)], [false, true, true]);
-  for (const d of [fresh, other]) rmSync(d, { recursive: true, force: true });   // later tests count att-read-* folders
+  for (const d of [fresh, other]) rmSync(d, { recursive: true, force: true });
 });
 
 test('readEstimate: the median of the last 10 finished reads of a kind, in cents; null without any', () => {
-  prepare('UPDATE req_attachments SET read_cost_usd = NULL').run();   // the reads of the tests above
+  prepare('UPDATE req_attachments SET read_cost_usd = NULL').run();
   assert.equal(job.readEstimate('image'), null);
   for (const [i, c] of [0.04, 0.1, 0.07].entries()) {
     const a = insertAttachment({ id: mintAttachmentId(), ownerType: 'feature', ownerId: 777, name: `e${i}.png`, kind: 'image', mime: 'image/png', bytes: 1, sha256: `est${i}` });
@@ -422,8 +410,6 @@ test('readEstimate: the median of the last 10 finished reads of a kind, in cents
   assert.equal(job.readEstimate('image'), 0.07);
   assert.equal(listAttachments('feature', 777).length, 3);
 });
-
-// ── D11, D12: ask about a file, read it again, replace it ──
 
 test('ask: a focused read with the question and the summary; the answer under it, apart from the summary; costs booked', async () => {
   const f = feature();
@@ -456,7 +442,7 @@ test('ask: 409 BUDGET at the press; a limit reached before the call records the 
   blocked = false;
   const gate = deferred();
   const late = deps(fakeRunner([{ answer: 'never' }], { gate }), { budget: () => ({ blocked }) });
-  const busy = job.addAttachments(own(f), [textFile('c.md', 'c'), textFile('d.md', 'd')], {}, late);   // fill both slots
+  const busy = job.addAttachments(own(f), [textFile('c.md', 'c'), textFile('d.md', 'd')], {}, late);
   job.askAttachment(own(f), a.id, 'Q?', {}, late);
   blocked = true;
   gate.resolve();
@@ -549,7 +535,7 @@ test('a new body that cannot be put in place: STORE_FAILED, nothing read, no tur
   const oldBody = job.attachmentFile(getAttachment(a.id));
   const target = job.attachmentFile({ id: a.id, kind: 'image', mime: 'image/png' });
   const png = binFile('stuck.png', Buffer.from([...PNG, 9]), 'image', 'image/png');
-  mkdirSync(target);   // a folder where the new body goes: neither the rename nor the copy can put it there
+  mkdirSync(target);
   try {
     const out = job.replaceAttachment(own(f), a.id, png, {}, deps(r));
     assert.deepEqual([out.name, out.status, out.error.code, out.error.message],
@@ -566,7 +552,7 @@ test('a new body that cannot be put in place: STORE_FAILED, nothing read, no tur
       assert.throws(press, (e) => e.code === 'CONFLICT' && e.message === 'Worca could not store the new version. Replace it again.');
     }
   } finally { rmSync(target, { recursive: true, force: true }); }
-  const again = job.replaceAttachment(own(f), a.id, png, {}, deps(r));   // the same bytes: Replace it again
+  const again = job.replaceAttachment(own(f), a.id, png, {}, deps(r));
   assert.equal(again.status, 'reading');
   await job.readsSettled(own(f));
   assert.deepEqual([getAttachment(a.id).status, getAttachment(a.id).summary, existsSync(target)], ['done', 'Mended.', true]);
@@ -753,19 +739,15 @@ test('D14: a staged copy that fails while its row stands as the start chose it s
   const cannot = (name) => `${name} cannot go with the run: Worca could not open the stored file. Replace it, or leave it out of the run.`;
   const changed = (name) => `${name} could not be sent with the run: it changed while the run started. Try again.`;
   const stage = async (id, r) => { let ran = false; const out = await job.withStagedRunFiles(id, [entry(r)], async () => { ran = true; return { status: 201 }; }, { base }); return [out.status, out.body.error, ran, existsSync(join(base, `orchestrator-extras-${id}`))]; };
-  // corrupted at rest: the same size, other bytes; the row is as the start chose it
   writeFileSync(job.attachmentFile(a), 'AAAA');
   assert.deepEqual(await stage('r-rot', a), [409, cannot('a.md'), false, false]);
-  // the body is gone, the row stands: the stored file, not a change
   rmSync(job.attachmentFile(b));
   assert.deepEqual(await stage('r-nobody', b), [409, cannot('b.md'), false, false]);
-  // the row was replaced meanwhile (another sha256): a change during the start
   const was = entry(c);
   updateAttachment(c.id, { sha256: sha(Buffer.from('cccc v2')) });
   writeFileSync(job.attachmentFile(c), 'cccc v2');
   let out = await job.withStagedRunFiles('r-replaced', [was], async () => ({ status: 201 }), { base });
   assert.deepEqual([out.status, out.body.error], [409, changed('c.md')]);
-  // the row was removed meanwhile
   const gone = entry(e);
   job.removeAttachment(fo, e.id);
   out = await job.withStagedRunFiles('r-removed', [gone], async () => ({ status: 201 }), { base });
@@ -793,7 +775,7 @@ test('D14: staged names follow downloadFilename: every reserved device name, at 
   assert.deepEqual(['CON .txt', 'COM¹.md', 'lpt³', 'CONIN$', 'conout$.log', 'AUX.tar.gz', 'console.md'].map(job.stagedName),
     ['_CON .txt', '_COM¹.md', '_lpt³', '_CONIN$', '_conout$.log', '_AUX.tar.gz', 'console.md']);
   const bytes = (s) => Buffer.byteLength(s, 'utf8');
-  const cjk = `${'要'.repeat(100)}.pdf`;   // 100 characters, 300 UTF-8 bytes before the extension
+  const cjk = `${'要'.repeat(100)}.pdf`;
   const one = job.stagedName(cjk);
   assert.ok(bytes(one) <= 255 && one.endsWith('.pdf') && one.startsWith('要'), `${bytes(one)} bytes`);
   const names = [];
@@ -801,12 +783,11 @@ test('D14: staged names follow downloadFilename: every reserved device name, at 
   assert.equal(new Set(names.map((n) => n.toLowerCase())).size, 4, 'four repeats, four names');
   for (const n of names) assert.ok(bytes(n) <= 255 && Array.from(n).length <= 200 && n.endsWith('.pdf'), `${n}: ${bytes(n)} bytes`);
   assert.deepEqual(names.slice(1).map((n) => n.slice(-8)), [' (2).pdf', ' (3).pdf', ' (4).pdf']);
-  const long = `${'a'.repeat(197)}.md`;   // 200 code points (displayName's cap): the suffix shortens the stem
+  const long = `${'a'.repeat(197)}.md`;
   const second = job.uniqueStagedName(job.stagedName(long), [job.stagedName(long)]);
   assert.ok(second.endsWith(' (2).md'), second);
   assert.equal(Array.from(second).length, 200);
   assert.equal(job.uniqueStagedName('Notes.md', ['notes.md', 'NOTES (2).md']), 'Notes (3).md', 'case-insensitive');
-  // the names stage on this file system, with their repeats
   const base = join(worcaHome(), 'tmp', 'stage-test-long');
   mkdirSync(base, { recursive: true });
   const src = join(base, 's.bin');
@@ -827,8 +808,6 @@ test('D14: a copy that fails on the temp side while the stored body is intact an
   const [a] = job.addAttachments(fo, [textFile('a.md', 'aaaa')]);
   await job.readsSettled(fo);
   const entry = { id: a.id, name: 'a.md', path: job.attachmentFile(a), sha256: a.sha256 };
-  // The run folder is fine, but every name the copy could take is held by a folder: copyFile fails (EEXIST on POSIX,
-  // past the retries; a refusal to write onto a folder on Windows), the source is intact.
   const dir = join(base, 'orchestrator-extras-r-dest');
   mkdirSync(dir, { recursive: true });
   for (let k = 1; k <= 25; k += 1) mkdirSync(join(dir, k === 1 ? 'a.md' : `a (${k}).md`));
@@ -876,10 +855,10 @@ test('D14: bodyUsable decides fileView.sendable and unsendableRunFile alike: a m
   await job.readsSettled(fo);
   const view = (id) => job.fileView(getAttachment(id), { href: 'x' });
   assert.deepEqual([a, b, c, e].map((r) => view(r.id).sendable), [true, true, true, true]);
-  rmSync(job.attachmentFile(a));   // a done file whose body went missing
-  updateAttachment(b.id, { status: 'failed', error: { code: 'FAILED', message: 'Worca could not open the stored file. Remove it and attach it again.', at: 'x' } });   // a temp-copy error, the body fine
+  rmSync(job.attachmentFile(a));
+  updateAttachment(b.id, { status: 'failed', error: { code: 'FAILED', message: 'Worca could not open the stored file. Remove it and attach it again.', at: 'x' } });
   updateAttachment(c.id, { status: 'failed', error: { code: 'STORE_FAILED', message: 'Worca could not store the new version. Replace it again.', at: 'x' } });
-  writeFileSync(job.attachmentFile(e), 'ee');   // not the row's size
+  writeFileSync(job.attachmentFile(e), 'ee');
   assert.deepEqual([a, b, c, e].map((r) => [job.bodyUsable(getAttachment(r.id)), view(r.id).sendable]), [[false, false], [true, true], [false, false], [false, false]]);
   for (const r of [a, b, c, e]) updateAttachment(r.id, { sendWithRun: true });
   assert.deepEqual(job.runFiles(f).filter((x) => !job.bodyUsable(x.row)).map((x) => x.name), ['a.md', 'c.md', 'e.md']);

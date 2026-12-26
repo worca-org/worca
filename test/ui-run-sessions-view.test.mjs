@@ -1,4 +1,3 @@
-// test/ui-run-sessions-view.test.mjs — one card per session: who ran, what each step cost, and whether it adds up.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -51,7 +50,6 @@ test('the reconcile badge shows both figures; unknown cost is a dash, never $0.0
   assert.equal([...el2.querySelectorAll('.rs-turns tbody tr')[0].children][6].textContent.trim(), '—');
   assert.doesNotMatch(el2.textContent, /\$0\.00/);
   assert.equal(el2.querySelector('.rs-reconcile').textContent.trim(), 'no cost from this engine · tokens only', 'nothing was compared: the mock\'s words, not "✓ reconciled"');
-  // Task 66 v5: One conversation's turns list no tokens: the card does not say "tokens only".
   assert.equal(renderSessionCard({ ...none, mode: 'shared' }, { doc, labelOf, engineCost: false }).querySelector('.rs-reconcile').textContent.trim(), 'no cost from this engine');
   assert.equal(renderSessionCard({ ...S, reconcile: { ok: true, mismatches: [] } }, { doc, labelOf, engineCost: true, live: false }).querySelector('.rs-reconcile').textContent.trim(), '✓ reconciled');
 });
@@ -61,19 +59,15 @@ test('tab visibility', () => {
   assert.equal(sessionsTabVisible({ steps: [] }), false);
 });
 
-// ── v2: the rest of the card, the steps outside every session, the loader and the run page ──
-
 test('v2 — the card: separate and shared heads, no host yet, the bar only with a cost, history, skipped lines, an epoch check', () => {
   const sep = renderSessionCard({ ...S, mode: 'separate', modeReason: 'the Labs flag sessionGroups is off', hostSessionId: null, costUsd: 2.41 }, { doc, labelOf, engineCost: true });
   assert.equal(sep.querySelector('.rs-meta').textContent, 'Separate sessions · Claude Code', 'no transport, no main agent');
   assert.equal(sep.querySelector('[data-copy]'), null, 'no host session, nothing to copy');
   assert.equal(sep.querySelector('.rs-why').textContent, 'Its steps ran as separate sessions: the One session Labs flag is off.', 'the flag key is not copy (never "group")');
   assert.match(renderSessionCard({ ...S, mode: 'shared' }, { doc, labelOf }).querySelector('.rs-head').textContent, /One conversation · turns · Claude/);
-  // Task 66: a turn of one conversation is all its step's: its cost tooltip names no hand-off (the overhead is a booked 0).
   const one = { ...S, mode: 'shared', hostOverheadUsd: 0, turnRows: S.turnRows.map((r) => ({ ...r, hostOverheadUsd: 0 })) };
   assert.deepEqual([...renderSessionCard(one, { doc, labelOf }).querySelectorAll('.rs-turns tbody tr')].map((tr) => tr.children[6].title), ['step $1.70', 'step $0.65']);
   assert.equal(renderSessionCard(one, { doc, labelOf }).querySelector('.rs-hand'), null, 'no hand-off segment');
-  // v3: no host and no hand-off in its words either: the conversation's id, and what reconciles.
   const oneCard = renderSessionCard({ ...one, hostSessionId: 'b1f0c2d3-0000-4000-8000-00000000abcd', reconcile: { ok: true, mismatches: [] } }, { doc, labelOf, engineCost: true, live: false });
   assert.match(oneCard.querySelector('.rs-meta').textContent, /^One conversation.*conversation b1f0c2d3…abcd/);
   assert.doesNotMatch(oneCard.querySelector('.rs-meta').textContent, /host/);
@@ -180,7 +174,6 @@ test('v2 — the loader: one fetch per run when finished, a refetch when live an
   await paintSessionsTab(sec, { runId: 'live0001', live: true, labelOf, fetchImpl });
   assert.equal(calls.length, 2, 'live: not again within the TTL');
   assert.equal(await paintSessionsTab(sec, { runId: '', fetchImpl }), null);
-  // A state frame with the same rows (a new array, as onState makes) rebuilds nothing; a changed row does.
   const st1 = { stepper: SESSION_STEPPER, status: 'running', steps: [{ executionId: 'x:n_plan:1', nodeId: 'n_plan', status: 'running', activeMs: 0 }] };
   await paintSessionsTab(sec, { runId: 'abcd1234', state: st1, labelOf, fetchImpl });
   const kept = sec.querySelector('.rs-card');
@@ -211,7 +204,7 @@ test('v2 — the loader: a failure is shown and asked again; the run ending duri
   const slow = (url) => { urls.push(url); return urls.length === 1 ? new Promise((r) => { release = () => r({ ok: true, json: async () => ({ sessions: [{ ...S, status: 'busy' }] }) }); }) : Promise.resolve({ ok: true, json: async () => ({ sessions: [{ ...S, status: 'done' }] }) }); };
   const liveCall = paintSessionsTab(sec, { runId: 'end00001', live: true, labelOf, fetchImpl: slow });
   const endCall = paintSessionsTab(sec, { runId: 'end00001', live: false, labelOf, fetchImpl: slow });
-  while (!release) await new Promise((r) => setImmediate(r));   // the fetch starts a tick later
+  while (!release) await new Promise((r) => setImmediate(r));
   release();
   await liveCall; await endCall;
   assert.equal(urls.length, 2, 'the report from before the close is not the last word');
@@ -221,7 +214,7 @@ test('v2 — the loader: a failure is shown and asked again; the run ending duri
   const timers = useAppTimers(t);
   await paintSessionsTab(sec, { runId: 'trail001', live: true, labelOf, fetchImpl: counting });
   await paintSessionsTab(sec, { runId: 'trail001', live: true, labelOf, fetchImpl: counting });
-  await timers.advance(2000);   // LIVE_TTL_MS
+  await timers.advance(2000);
   assert.equal(ticks.length, 1);
   await timers.advance(1);
   assert.equal(ticks.length, 2, 'one trailing fetch after the skipped call');
@@ -231,7 +224,7 @@ test('v2 — the loader: a failure is shown and asked again; the run ending duri
 });
 
 test('v2 — the run page: a Sessions tab before Agents once the manifest has a session, filled from the API', async () => {
-  _resetSessionsCache();   // the module (and its cache) is the one app.js imports
+  _resetSessionsCache();
   const st = groupedRunningState();
   const ctx = await bootApp({ fetchHandler: (url) => (url === '/api/runs/feed5678/sessions'
     ? Promise.resolve({ ok: true, status: 200, json: async () => ({ sessions: [{ ...S, label: 'One session' }] }) }) : null) });
@@ -296,7 +289,6 @@ test('History: a failed load is asked again when the tab is opened again', async
   assert.ok(sec.querySelector('.rs-card'), 'and the report painted');
 });
 
-// ── v3: the review's rows (a live refetch of the same report, the trailing look, the reconcile words, unknown figures) ──
 test('v3 — live: the same report fetched again rebuilds nothing; a sessionHost count drives the refetch', async (t) => {
   _resetSessionsCache();
   const sec = doc.createElement('div');
@@ -305,7 +297,7 @@ test('v3 — live: the same report fetched again rebuilds nothing; a sessionHost
   const timers = useAppTimers(t);
   await paintSessionsTab(sec, { runId: 'live0002', live: true, labelOf, fetchImpl });
   const card = sec.querySelector('.rs-card');
-  await timers.advance(2001);   // past LIVE_TTL_MS (2000)
+  await timers.advance(2001);
   await paintSessionsTab(sec, { runId: 'live0002', live: true, labelOf, fetchImpl });
   assert.equal(calls.length, 2, 'past the TTL a live run asks again');
   assert.equal(sec.querySelector('.rs-card'), card, 'an identical report (a new object) keeps the cards: focus and clicks survive');
@@ -328,8 +320,8 @@ test('v3 — the trailing look paints with the newest call (the run ended meanwh
   const counting = async () => { ticks.push(Date.now()); return { ok: true, json: async () => ({ sessions: [] }) }; };
   const timers = useAppTimers(t);
   await paintSessionsTab(sec, { runId: 'trail002', live: true, labelOf, fetchImpl: counting });
-  await paintSessionsTab(sec, { runId: 'trail002', live: true, labelOf, fetchImpl: counting });   // skipped: arms the trailing look
-  await paintSessionsTab(sec, { runId: 'trail002', live: false, labelOf, fetchImpl: counting });  // the done frame
+  await paintSessionsTab(sec, { runId: 'trail002', live: true, labelOf, fetchImpl: counting });
+  await paintSessionsTab(sec, { runId: 'trail002', live: false, labelOf, fetchImpl: counting });
   assert.equal(ticks.length, 2);
   await timers.advance(2200);
   assert.equal(ticks.length, 2, 'the trailing look sees a finished run: nothing more to ask');
@@ -339,10 +331,10 @@ test('v3 — the trailing look paints with the newest call (the run ended meanwh
   const gates = [];
   const slow = (url) => { urls.push(url); return new Promise((r) => { gates.push(() => r({ ok: true, json: async () => ({ sessions: [S] }) })); }); };
   const a = paintSessionsTab(sec, { runId: 'race0001', live: true, labelOf, fetchImpl: slow });
-  const b = paintSessionsTab(sec, { runId: 'race0001', live: false, labelOf, fetchImpl: slow });   // chained after the live one
+  const b = paintSessionsTab(sec, { runId: 'race0001', live: false, labelOf, fetchImpl: slow });
   while (gates.length < 1) await new Promise((r) => setImmediate(r));
   gates[0]();
-  while (gates.length < 2) await new Promise((r) => setImmediate(r));                             // the chained fetch is out
+  while (gates.length < 2) await new Promise((r) => setImmediate(r));
   const c = paintSessionsTab(sec, { runId: 'race0001', live: false, labelOf, fetchImpl: slow });
   await new Promise((r) => setImmediate(r));
   assert.equal(urls.length, 2, 'the first fetch settling does not free the slot the chained one holds');
@@ -417,7 +409,7 @@ test('v4 — the Running tab asks again only after a sessionHost frame, from the
   const timers = useAppTimers(t);
   try {
     await timers.advance(2100);
-    ctx.dispatch(frame);                                         // a state frame past the TTL, no trace record since
+    ctx.dispatch(frame);
     await timers.settle(6);
     assert.equal(fetches(), 1, 'nothing new in the trace: no fetch');
     ctx.dispatch({ type: 'sessionHost', runId: 'r1', sid: SID, transition: 'turn_end' });
@@ -434,13 +426,13 @@ test('v4 — a sessionHost frame that joins a fetch already out is looked at aga
   const gates = [];
   const slow = (url) => { urls.push(url); return new Promise((r) => { gates.push(() => r({ ok: true, json: async () => ({ sessions: [S] }) })); }); };
   const timers = useAppTimers(t);
-  const a = paintSessionsTab(sec, { runId: 'join0001', live: true, labelOf, seq: 1, fetchImpl: slow });   // the fetch for frame 1
-  const b = paintSessionsTab(sec, { runId: 'join0001', live: true, labelOf, seq: 2, fetchImpl: slow });   // frame 2 arrives while it is out
+  const a = paintSessionsTab(sec, { runId: 'join0001', live: true, labelOf, seq: 1, fetchImpl: slow });
+  const b = paintSessionsTab(sec, { runId: 'join0001', live: true, labelOf, seq: 2, fetchImpl: slow });
   while (gates.length < 1) await new Promise((r) => setImmediate(r));
   gates[0]();
   await Promise.all([a, b]);
   assert.equal(urls.length, 1, 'one fetch out at a time');
-  await timers.advance(2001);   // LIVE_TTL_MS (2000) after that fetch
+  await timers.advance(2001);
   assert.equal(urls.length, 2, 'the record behind frame 2 may postdate that fetch: asked once more');
   gates[1]();
   sec.remove();
@@ -473,9 +465,6 @@ test('v4 — the card\'s cost is the tray\'s (its members\' rows); a session tha
   assert.equal(word({ ...S, status: 'cold', turns: 0, turnRows: [], reconcile: okRec }, { live: true }), 'reconciles after each turn', 'live, before its first turn');
 });
 
-
-// ── v5: the review's rows (cents are no spend; a pause the run was stopped from; the tray's done on a live card; the page's
-// totals add up; an unknown hand-off; a turn being booked) ──
 test('v5 — a hosted session\'s per-card cents are no spend outside the host; a pause the run was stopped from reads Stopped', () => {
   const st = groupedRunningState();
   const r = (nodeId, ord) => ({ key: `x:${nodeId}:${ord}`, executionId: `x:${nodeId}:${ord}`, nodeId, ordinal: ord, cycle: ord, status: 'done', activeMs: 60000, costUsd: 0.126 });
@@ -569,7 +558,6 @@ test('v5 — an unknown hand-off is unknown in the turn\'s title; a turn being b
   assert.doesNotMatch(at({ status: 'busy', costUsd: 0.12 }), /outside/, 'the rows are booked before the turn\'s trace records: the turn is still busy');
   assert.doesNotMatch(at({ status: 'idle', costUsd: 0.62 }), /outside/, 'then the live summary has the turn (the fetched report may not yet)');
   assert.match(at({ status: 'idle', costUsd: 0.32 }), /incl\. \$0\.30 outside the host$/);
-  // Task 66 v3: One conversation has no host: what ran outside it ran outside the conversation.
   const one = doc.createElement('div');
   paintSessions(one, { sessions: [{ ...S, mode: 'shared', costUsd: 0.12 }] }, { labelOf, engine: 'claude',
     state: { ...st, active: [], steps: rows, sessionHosts: { [SID]: { ...st.sessionHosts[SID], mode: 'shared', status: 'idle', costUsd: 0.32 } } }, live: true });

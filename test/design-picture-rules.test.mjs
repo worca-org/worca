@@ -1,7 +1,3 @@
-// test/design-picture-rules.test.mjs — how a Design build treats a picture of the product (src/core/design/prompts.mjs
-// and the kit CONTRACTs). A screenshot is shown whole inside its box with room around it, never zoomed in or cut by its
-// frame; the lead makes each picture one whole thing, looks at it before a brief names it, and gives its pixel size so
-// the builder can shape the box; the lead's last pass sends back a section that cuts or cramps one.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

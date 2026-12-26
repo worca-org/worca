@@ -1,13 +1,6 @@
-// src/core/ask/run-inspect-tools.mjs
-// The tools that look inside a run: how far it is, its log, what one step said and did, and its steps with their times.
-// No imports: the progress comes in through deps.readRunProgress (tool-deps.mjs), the three readers of the run's log
-// through deps.runInspect (run-inspect-deps.mjs).
-
-/** The run inspection tools. Listed in every chat; without deps.runInspect the three log tools say they are unavailable. */
 export function runInspectToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolError, parseJson, resolveRow, baseMovedOf }) {
   const readers = (tool) => { if (!deps.runInspect) throw new AskToolError(`${tool}: run logs are unavailable in this session`); return deps.runInspect; };
   const rowOf = (tool, input) => resolveRow({ ...input, id: str(input.runId) || str(input.id) }, tool);
-  // get_run_logs / get_step_transcript: tail OR offset, a page size inside the Claude Code result limit.
   function logPaging(tool, input) {
     const given = (v) => v !== null && v !== undefined && v !== '';
     if (given(input.tail) && given(input.offset)) throw new AskToolError(`${tool}: give tail OR offset, not both`);
@@ -22,7 +15,6 @@ export function runInspectToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolEr
   const availability = (row, found) => (found ? { available: true } : { available: false, reason: row.archived_at ? 'archived' : 'no-log' });
   const pageOf = (p) => ({ text: p.text, offset: p.offset, nextOffset: p.nextOffset, truncated: p.truncated, totalBytes: p.totalBytes });
 
-  // get_run_progress: the newest directions, text redacted and then cut; the count of those left out.
   const directionsOf = (all) => {
     const list = Array.isArray(all) ? all : [];
     const shown = list.slice(-L.progressDirectionsMax);
@@ -30,7 +22,6 @@ export function runInspectToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolEr
       directions: shown.map((d) => ({
         ...d,
         text: deps.redact(d.text).slice(0, L.directionTextMaxChars),
-        // consumedBy is a line the agent writes itself; id, source and deliveredTo come from the same file
         ...Object.fromEntries(['id', 'source', 'deliveredTo', 'consumedBy']
           .filter((k) => typeof d[k] === 'string')
           .map((k) => [k, deps.redact(d[k]).slice(0, L.directionFieldMaxChars)])),
@@ -66,11 +57,6 @@ export function runInspectToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolEr
       const p = await deps.readRunProgress(row);
       if (!p) throw new AskToolError('get_run_progress: run not found');
       const R = deps.redact;
-      // Ask forms (spec D9, ruling X17): a persisted form round (ruling X3 leaves its
-      // legacy questions/answers arrays EMPTY, so without this the model would see the
-      // round as blank) is reported as `form: { projection, values }` — both redacted,
-      // like every other free-text field — and `form: null` for a legacy round. The
-      // projection is injected (tool-deps.mjs#askProgress); this file imports nothing.
       const askText = typeof deps.askProgress === 'function' ? deps.askProgress : () => null;
       const formOf = (ask) => {
         const fp = askText(ask);

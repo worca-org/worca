@@ -1,6 +1,3 @@
-// test/ui-instance.test.mjs
-// src/core/ui-instance.mjs: the instance file, the /api/health probe's three
-// states (+ the legacy fallback), and stopUi's request path and signal fallback.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -19,7 +16,6 @@ import { readUpdateRecord, updateRecordPath, writeUpdateRecord } from '../src/co
 
 useTempHome(after);
 
-/** An ephemeral http server on 127.0.0.1; `handler(req, res)` answers everything. */
 async function serve(handler) {
   const srv = http.createServer(handler);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -29,7 +25,6 @@ async function serve(handler) {
 }
 const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 
-/** A port nothing listens on (bind 0, read, release). */
 async function freePort() {
   const { port, close } = await serve(() => {});
   await close();
@@ -79,8 +74,6 @@ test('update record: written 0600 + atomic beside the instance file', () => {
   assert.deepEqual(readdirSync(dirname(file)).filter((f) => f.endsWith('.tmp')), [], 'no temp file is left');
 });
 
-// Each row owns its own tiny server and closes it in its own finally; checkRows runs
-// the rows one after another, so a failing row never leaves a server for the next.
 test('probeUi classifies a port: free, worca (with info), busy (other program / 500 / hang), legacy worca via /api/settings', async () => {
   await checkRows([
     { name: 'probeUi: free port -> free', run: async () => {
@@ -111,7 +104,7 @@ test('probeUi classifies a port: free, worca (with info), busy (other program / 
       }
     } },
     { name: 'probeUi: a hang is busy, not free (timeout)', run: async () => {
-      const { port, close, srv } = await serve(() => { /* never answers */ });
+      const { port, close, srv } = await serve(() => {});
       srv.on('connection', (s) => s.setTimeout(0));
       try {
         const r = await probeUi({ port, timeoutMs: 200 });
@@ -190,7 +183,6 @@ test('stopUi: request path — bearer token from the instance file, server close
 
 test('stopUi: signal fallback — stale token refused, SIGTERM on the pid the instance file names', { skip: process.platform === 'win32' && 'signal semantics differ on Windows' }, async () => {
   const port = await freePort();
-  // A child that serves /api/health with ITS pid and refuses /api/shutdown (401).
   const script = `
     const http = require('node:http');
     http.createServer((req, res) => {
@@ -211,21 +203,16 @@ test('stopUi: signal fallback — stale token refused, SIGTERM on the pid the in
     const { signal } = await exited;
     assert.equal(signal, 'SIGTERM');
     assert.deepEqual(await probeUi({ port }), { state: 'free' });
-  } finally { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+  } finally { try { child.kill('SIGKILL'); } catch {} }
 });
 
-/** A process the test owns, standing in for someone else's UI server: it must survive. */
 function spawnBystander() {
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
   let signal = null;
   child.on('exit', (_c, sig) => { signal = sig || 'exited'; });
-  return { pid: child.pid, signalled: () => signal, kill: () => { try { child.kill('SIGKILL'); } catch { /* gone */ } } };
+  return { pid: child.pid, signalled: () => signal, kill: () => { try { child.kill('SIGKILL'); } catch {} } };
 }
 
-// Incident 2026-10-02: a `worca ui stop` from a test's WORCA_HOME fell back to the
-// default port, found the user's real UI there, had no token and SIGTERMed the pid
-// /api/health reported. A Worca UI this worcaHome's instance file does not name
-// (same port AND same pid) must never be signalled — or sent this home's token.
 for (const [label, fileFor] of [
   ['no instance file', () => null],
   ['instance file names another pid', (port, pid) => ({ pid: pid + 100000, port })],

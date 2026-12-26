@@ -1,4 +1,3 @@
-// src/cli/memory.mjs — `worca memory proposals|team` (docs/memory.md).
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { listProjects } from '../core/projects.mjs';
@@ -34,7 +33,6 @@ Share existing notes from the project's Memory tab (Team view) in the web UI.
 Exit codes: 0 ok · 1 failure · 2 usage.
 `;
 
-/** `worca memory proposals [show|approve|reject <id>]` (#943): the same store calls as the web UI's routes. */
 async function cmdMemoryProposals(verb, rest, { out, c }) {
   const { listProposals, approveProposal, rejectProposal } = await import('../core/memory-proposals.mjs');
   const { memoryRoot } = await import('../core/memory-store.mjs');
@@ -95,14 +93,12 @@ export async function cmdMemory(argv, { out, c, fail }) {
     if (verb === 'on') {
       const value = a['team-only'] ? 'only' : true;
       const loads = a['team-only'] ? 'team notes only' : 'local and team notes';
-      // Already on: only what loads changes (team-memory-load-choice.md) — no switch-on, no fetch.
       if (team.isTeamMemoryOn(key)) {
         writeProjectSettings({ projectDir: project.path }, { 'memory.team': value });
         out(`team memory is on for ${project.name}; runs and chats load ${loads}`);
         return 0;
       }
       await team.switchTeamMemoryOn(key, project.path, () => writeProjectSettings({ projectDir: project.path }, { 'memory.team': value }));
-      // On from here: a first fetch that fails is retried by every run start, chat turn and the server's tick.
       const r = await team.teamMemorySettingChanged(key, project.path).catch((err) => ({ error: err }));
       if (r?.error) out(c('yellow', `team memory is on for ${project.name}; the first fetch failed (${r.error.message || r.error}); it is retried on the next run`));
       else out(`team memory is on for ${project.name}${r?.snapshot && !r.snapshot.missing ? `, ${Object.keys(r.snapshot.notes).length} team note(s)` : '; the first note shared starts the worca-memory branch'}`);
@@ -120,11 +116,10 @@ export async function cmdMemory(argv, { out, c, fail }) {
     if (verb === 'rm') {
       const name = a._[0];
       if (!name) { process.stderr.write(MEMORY_HELP); return 2; }
-      await team.deleteTeamNote(key, name, { flush: false });   // flushed just below, in this process
+      await team.deleteTeamNote(key, name, { flush: false });
     }
     const flush = await team.flushTeamMemory(key, { projectDir: project.path });
     const refresh = await team.refreshTeamLayer(key, { projectDir: project.path, maxAgeMs: 0 });
-    // The fetch half fails on its own (offline, nothing queued): say so — `sync` did not do what it says.
     const fetchError = refresh?.error || null;
     if (a.json) out(JSON.stringify({ flush, followed: refresh?.followed || [], removed: refresh?.removed || [], untracked: refresh?.untracked || [], ...(fetchError ? { fetchError } : {}) }, null, 2));
     else {
@@ -133,14 +128,11 @@ export async function cmdMemory(argv, { out, c, fail }) {
     }
     return flush.ok && !(verb === 'sync' && fetchError) ? 0 : 1;
   } catch (err) {
-    // A refused switch names its code (NO_GIT, FOLDER_PROJECT, NO_ORIGIN) after the reason.
     process.stderr.write(`worca memory team ${verb}: ${err?.message || err}${err?.status === 400 && typeof err.code === 'string' ? ` (${err.code})` : ''}${err?.stderr ? `\n${String(err.stderr).trim()}` : ''}${err?.hint ? `\nhint: ${err.hint}` : ''}\n`);
-    return err?.code === 'ENAME' ? 2 : 1;   // `rm 'my note'`: a usage error
+    return err?.code === 'ENAME' ? 2 : 1;
   }
 }
 
-/** `worca memory team resolve <name>`: the Team view's Compare for one note. With no choice it shows both versions;
- *  with one it applies it against the versions it just fetched (a teammate's push meanwhile is STALE, nothing written). */
 async function resolveTeamNote(team, { key, project, name, a }, { out, c }) {
   if (!name || (a['keep-mine'] && a['take-team'])) { process.stderr.write(MEMORY_HELP); return 2; }
   const action = a['keep-mine'] ? 'share' : a['take-team'] ? 'take-team' : null;

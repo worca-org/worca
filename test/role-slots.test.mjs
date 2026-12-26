@@ -1,6 +1,3 @@
-// test/role-slots.test.mjs — the one model-pick module (src/shared/graph/role-slots.mjs): cleaning a pick, keeping it
-// only where the run's engine runs it, the layer order (run > project > template, an effort travels with its model) and
-// per-role resolution. Node picks (workflows.mjs ownedPair) and role picks share pickOnEngine.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanPick, pickOnEngine, pickOrDrop, layerPick, resolveRolePicks, pickDropWarnings, pickEngine, overPick, autoPinWarnings } from '../src/shared/graph/role-slots.mjs';
@@ -14,7 +11,6 @@ useTempHome(after);
 
 const CLAUDE_ONLY = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5']);
 const CODEX_ONLY = new Set(['gpt-5.5']);
-/** Engine membership as the catalog answers it: a Claude model runs on claude, a Codex model on codex, others anywhere. */
 const env = (engine) => ({
   runs: (m) => (engine === 'claude' ? !CODEX_ONLY.has(m) : !CLAUDE_ONLY.has(m)),
   efforts: effortsForEngine(engine),
@@ -102,7 +98,6 @@ test('a node pick resolves to exactly what pickOrDrop answers: the pick, and wha
   ];
   for (const [engine, sel, auto] of rows) {
     const label = `${engine} ${JSON.stringify(sel)}`;
-    // A run started with its own model fills no unset step, so what the node carries is this pick and nothing else.
     const { nodes: { n_plan: node } } = await resolveGraph(null, 'wf_pick', registry, undefined,
       { engine, runModel: 'a-run-model', overlay: { nodes: { n_plan: sel } }, ignoreProjectOverrides: !!auto });
     const { pick, dropped } = pickOrDrop(sel, engine, { ...env(engine), ...(auto || { envOf }) });

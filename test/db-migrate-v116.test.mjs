@@ -1,5 +1,3 @@
-// v116 (plan 08, C7, 08-5): the ladder closes the old Shaper work once, after a backup of the database taken before its
-// transaction. With no old work there is no backup and no notice; a backup that cannot be written stops the upgrade.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,9 +10,8 @@ import { seedOldShaperWork } from './helpers/old-shaper-seed.mjs';
 
 useTempHome(after);
 const homes = [];
-after(() => { _resetForTests(); for (const h of homes) { try { chmodSync(h, 0o755); } catch { /* gone */ } rmSync(h, { recursive: true, force: true }); } });
+after(() => { _resetForTests(); for (const h of homes) { try { chmodSync(h, 0o755); } catch {} rmSync(h, { recursive: true, force: true }); } });
 
-/** A database file stamped 115 in a home of its own, seeded or not, closed. → its path. */
 function v115File({ seed }) {
   const home = mkdtempSync(join(tmpdir(), 'worca-cc-v116-'));
   homes.push(home);
@@ -60,7 +57,7 @@ test('the upgrade stops with the sentence of C7 when the backup cannot be writte
   const file = v115File({ seed: true });
   const dir = join(file, '..');
   const plain = new DatabaseSync(file);
-  plain.exec('PRAGMA journal_mode = DELETE');   // no -wal/-shm to create in a folder that cannot be written
+  plain.exec('PRAGMA journal_mode = DELETE');
   plain.close();
   chmodSync(dir, 0o555);
   const db = new DatabaseSync(file);

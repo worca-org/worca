@@ -1,6 +1,3 @@
-// src/core/run-bulk.mjs — POST /api/runs/bulk (runs redesign §3.2). Pure over injected deps (ui/server.mjs wires them),
-// so the expansion and ordering are unit-tested without a server. Groups with a server id are expanded here by id; a
-// plain Run-after chain has no server id, so it arrives with its member refs inline ({kind:'chain', members}).
 import { planBulk } from '../shared/run-bulk.mjs';
 
 const MAX_MEMBERS = 200;
@@ -13,16 +10,14 @@ export async function runBulk({ action, targets = [], groups = [] }, deps) {
   });
   const plan = planBulk(action, [...grouped.map((g) => ({ id: `group:${g.id}`, title: g.title, members: g.members })), ...resolved]);
   const out = { ok: true, action, done: [], cancelled: [], skipped: plan.skip.map(({ id, title, reason }) => ({ id, title, reason })) };
-  // `lost`: what of its work would go for good (LOST_KINDS). The page asks about it, and then sends the run again.
   const fail = (t, e) => out.skipped.push({ id: t.id, title: t.title, reason: String(e && e.message ? e.message : e), ...(e?.lost ? { lost: e.lost } : {}) });
-  // Waiting members first (D17): a Run-after ticket can never fire off a member stopped a moment earlier.
   for (const t of plan.cancel) {
     try { if (deps.cancel(t)) out.cancelled.push({ id: t.id, title: t.title }); else fail(t, 'could not cancel: it is starting'); } catch (e) { fail(t, e); }
   }
   for (const t of plan.apply) {
     try {
       const r = await deps[action](t);
-      out.done.push({ id: t.id, title: t.title, ...(r?.warnings?.length ? { warnings: r.warnings } : {}) });   // what stayed behind
+      out.done.push({ id: t.id, title: t.title, ...(r?.warnings?.length ? { warnings: r.warnings } : {}) });
     } catch (e) { fail(t, e); }
   }
   return out;

@@ -1,5 +1,3 @@
-// src/core/ask/away-proposal.mjs — propose_away_mode_change: validate a stored-settings change and build its
-// confirm card (wording §3.7). Never writes; away-deps.mjs applyAwayChange does, behind the card's Apply.
 import { validateNightPatch, resolveNightConfig, NIGHT_FIELDS } from '../night/config.mjs';
 import { describeChange } from '../../shared/away-mode/describe.mjs';
 import { FIELD_LABELS, WHICH_RUNS_OPTIONS, METHOD_OPTIONS, CRITERIA_LABELS, DECIDER_WORDS, kindLabel } from '../../shared/away-mode/labels.mjs';
@@ -8,7 +6,6 @@ import { isObj } from '../../shared/is.mjs';
 
 const without = (o, keys) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !keys.includes(k)));
 
-/** One stored value in the user's words (the card's "Changed:" lines). */
 export function fmtAwayValue(field, v) {
   switch (field) {
     case 'enabled': return WHICH_RUNS_OPTIONS.find((o) => o.value === (v === true)).label;
@@ -26,10 +23,6 @@ export function fmtAwayValue(field, v) {
   }
 }
 
-/**
- * @param {{layers:(dir:string|null)=>{project,user,team}, projectOf:(key:string)=>object|null|Promise<object|null>,
- *   toggle:()=>string, now:()=>number}} readers
- */
 export function createAwayChangeValidator({ layers, projectOf, toggle, now }) {
   return async function validateAwayChange(input = {}) {
     const errors = [];
@@ -66,16 +59,12 @@ export function createAwayChangeValidator({ layers, projectOf, toggle, now }) {
   };
 }
 
-/** The chat's project as the target of a project-level change that names none. The tool (away-tools.mjs) and the turn that
- *  mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
 export function pin(input, pinnedScope) {
   const inp = isObj(input) ? input : {};
   const named = typeof inp.projectKey === 'string' && inp.projectKey.trim();
   return inp.level === 'project' && !named && pinnedScope?.projectKey ? { ...inp, projectKey: pinnedScope.projectKey } : inp;
 }
 
-/** `[worca event] …` — the synthetic turn's prompt after the user acted on an Away mode card. */
 export const awayEventPrompt = (answer) => cardEventPrompt('away', answer, { summary: 160, error: 200, detail: 300 });
 
-/** The user-row notice above the event turn. */
 export const awayNoticeText = (answer) => cardNoticeText(answer, { summary: 120 });

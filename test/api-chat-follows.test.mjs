@@ -1,5 +1,3 @@
-// test/api-chat-follows.test.mjs — GET /api/ask/threads/:id/follows (chat flow plan C10): what a chat follows, as the
-// column beside it paints it. Runs and sequences are seeded straight into a temp home's database.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';

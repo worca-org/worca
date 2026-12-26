@@ -1,4 +1,3 @@
-// test/egress-proxy-upstream.test.mjs — the local proxy chained to a fake corporate proxy on real sockets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -10,11 +9,10 @@ import { startFakeUpstream } from './helpers/fake-upstream-proxy.mjs';
 import { sleep, waitFor } from './helpers/wait.mjs';
 
 const OPEN = { mode: 'open', allow: [], deny: [] };
-const CLIENT_AUTHZ = 'Basic Y2xpZW50OnNlY3JldA==';   // a client's own Proxy-Authorization: must never be forwarded
+const CLIENT_AUTHZ = 'Basic Y2xpZW50OnNlY3JldA==';
 const BASIC_TOKEN = Buffer.from('Domain\\User:Password').toString('base64');
 const SECRETS = ['Password', 'a4f49c406510bdcab6824ee7c30fd852', BASIC_TOKEN];
 
-/** Fails when any text a test collected (log lines, response bodies, notices) carries a secret. */
 function assertNoSecrets(texts) {
   const joined = texts.join('\n');
   for (const s of SECRETS) assert.ok(!joined.includes(s), `a secret leaked: ${joined}`);
@@ -27,7 +25,6 @@ function echoOrigin() {
   });
 }
 
-/** An http origin that records the headers of every request it gets. */
 function headerOrigin() {
   return new Promise((resolve) => {
     const seen = [];
@@ -36,7 +33,6 @@ function headerOrigin() {
   });
 }
 
-/** An http server (an origin, or a corporate proxy without a login) that records every request whole, body included. */
 function recordingServer() {
   return new Promise((resolve) => {
     const seen = [];
@@ -50,10 +46,8 @@ function recordingServer() {
   });
 }
 
-/** Poll until `cond()` holds (no fixed sleeps on a loaded runner); throws after `ms`. */
 const untilTrue = (cond, ms = 3000) => waitFor(cond, { timeout: ms });
 
-/** A port nothing listens on: bind port 0, read it, close the server. */
 async function closedPort() {
   const s = net.createServer();
   await new Promise((r) => s.listen(0, '127.0.0.1', r));
@@ -71,9 +65,6 @@ async function chain(fake, { creds = 'Domain%5CUser:Password@', settings = {}, p
   return { connector, logs, port: proxy.address().port, close: () => { proxy.close(); connector.close(); } };
 }
 
-/** CONNECT through the local proxy (with CLIENT_AUTHZ); resolves with everything read. A refusal
- *  ends when the proxy closes the socket (rawReply); a tunnel ends once `send` has come back as
- *  `echo:<send>`. `timeoutMs` bounds the whole exchange (raised for the Windows closed-port case). */
 function connectVia(port, target, { send = 'ping', timeoutMs = 3000 } = {}) {
   return new Promise((resolve) => {
     const s = net.connect(port, '127.0.0.1', () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: ${CLIENT_AUTHZ}\r\n\r\n`));
@@ -87,12 +78,11 @@ function connectVia(port, target, { send = 'ping', timeoutMs = 3000 } = {}) {
     });
     s.on('close', () => resolve(out));
     // Why: A refused socket can end in ECONNRESET (Windows) or EPIPE (Linux): rejecting here makes tests flake.
-    s.on('error', () => resolve(out));   // ECONNRESET on Windows, EPIPE on Linux: the text read so far decides
+    s.on('error', () => resolve(out));
     setTimeout(() => { s.destroy(); resolve(out); }, timeoutMs).unref();
   });
 }
 
-/** A plain absolute-form request through the local proxy; resolves { status, headers, body }. */
 function httpVia(port, url, { method = 'GET', body = '', headers = {}, agent = false } = {}) {
   return new Promise((resolve, reject) => {
     const length = headers['transfer-encoding'] ? {} : { 'content-length': Buffer.byteLength(body) };
@@ -140,7 +130,6 @@ for (const headNoBody407 of [true, false]) {
       seen.push(r.body);
       assert.equal(r.status, 200, 'the paused upstream socket is resumed, so the response arrives');
       assert.equal(r.body, 'upstream relayed GET http://example.test/x');
-      // The pool logs the socket in on the HEAD probe (Type 3 on the second HEAD); the GET carries none.
       assert.deepEqual(fake.stats.heads.map((h) => [h.socket, h.line.split(' ')[0]]), [[1, 'HEAD'], [1, 'HEAD'], [1, 'GET']]);
       assert.equal(fake.stats.type3, 1);
       assert.ok(!fake.stats.authHeaders.includes(CLIENT_AUTHZ), 'plain HTTP drops the client Proxy-Authorization too');
@@ -224,8 +213,6 @@ test('the direct route behind a connector drops Proxy-Authorization and Proxy-Co
   } finally { assertNoSecrets([...c.logs, ...seen]); c.close(); await fake.close(); origin.server.close(); }
 });
 
-// Each way a plain request leaves this proxy: straight to the origin, straight to it past a corporate proxy, through one
-// without a login, and through the Docker sandbox's connector (which dials the proxy its env names).
 const PLAIN_ROUTES = {
   'no connector': async (server) => ({ url: `http://127.0.0.1:${server.port}/one`, proxy: createProxy({ policy: OPEN }), close: () => {} }),
   'direct behind a connector': async (server) => {
@@ -241,7 +228,6 @@ const PLAIN_ROUTES = {
     return { url: 'http://origin.example/one', proxy: createProxy({ policy: OPEN, connector: c }), close: () => c.close() };
   },
 };
-/** Run `fn({ port, url, seen })` with the proxy of `route` (one of PLAIN_ROUTES, or its own maker) in front of `server`. */
 async function onRoute(route, fn, { server: starting = recordingServer() } = {}) {
   const server = await starting;
   const r = await (PLAIN_ROUTES[route] || route)(server);
@@ -290,13 +276,11 @@ for (const route of Object.keys(PLAIN_ROUTES)) {
   }));
 }
 
-// Two servers that answer before they have read the upload: 202 at once and the body stored after, or a refusal that closes.
 const UPLOAD = 1_000_000;
 const EARLY = {
   accepts: (res) => res.writeHead(202).end('later'),
   refuses: (res) => res.writeHead(503, { connection: 'close' }).end('busy'),
 };
-/** Answers a POST with `answer` at once and counts the bytes of its body in `seen`; any other request gets "next". */
 function earlyServer(answer) {
   return new Promise((resolve) => {
     const seen = [];
@@ -309,7 +293,7 @@ function earlyServer(answer) {
       req.on('error', () => {});
       answer(res);
     });
-    s.keepAliveTimeout = 0;   // it never closes an idle connection by itself: who does is what the rows ask
+    s.keepAliveTimeout = 0;
     const open = () => new Promise((done, fail) => { s.getConnections((e, n) => (e ? fail(e) : done(n))); });
     s.listen(0, '127.0.0.1', () => resolve({ port: s.address().port, seen, open, close: () => { s.closeAllConnections(); s.close(); } }));
   });
@@ -323,9 +307,7 @@ const UPLOAD_ROUTES = {
   },
 };
 const HALF = 'x'.repeat(UPLOAD / 2);
-/** A request head for `url`; `extra`: more header lines, each with its line end. */
 const headFor = (url, method, length, extra = '') => `${method} ${url} HTTP/1.1\r\nhost: ${new URL(url).host}\r\ncontent-length: ${length}\r\n${extra}\r\n`;
-/** A client on a raw socket: it sends what it is told to and keeps everything it reads. */
 function rawClient(port) {
   const socket = net.connect(port, '127.0.0.1');
   const client = { got: '', send: (text) => socket.write(text), leave: () => socket.destroy() };
@@ -335,14 +317,13 @@ function rawClient(port) {
   return client;
 }
 for (const [name, route] of Object.entries(UPLOAD_ROUTES)) {
-  // curl sends `Expect: 100-continue` by itself above 1 MB, and Node then writes the request's head when it is made.
   for (const [what, expect] of [['', ''], [', sent the way curl sends a large one,', 'expect: 100-continue\r\n']]) {
     test(`plain HTTP, ${name}: a server that accepts an upload${what} before it was read gets every byte of it`, () => onRoute(route, async ({ port, url, seen }) => {
       const client = rawClient(port);
       try {
         client.send(headFor(url, 'POST', UPLOAD, expect) + HALF);
         await untilTrue(() => client.got.includes('later'));
-        await sleep(50);   // the answer is over: now the rest of the upload
+        await sleep(50);
         client.send(HALF + headFor(url, 'GET', 0));
         await untilTrue(() => client.got.includes('next'));
         assert.deepEqual(client.got.match(/HTTP\/1\.1 \d+/g), [...(expect ? ['HTTP/1.1 100'] : []), 'HTTP/1.1 202', 'HTTP/1.1 200']);
@@ -353,12 +334,11 @@ for (const [name, route] of Object.entries(UPLOAD_ROUTES)) {
   }
 
   test(`plain HTTP, ${name}: a server that refuses an upload before it was read holds no later request of that connection`, () => onRoute(route, async ({ port, url }) => {
-    // Prove the login first: a reset on a login nothing has proven yet shuts it with a 407 (the lockout breaker).
     assert.equal((await httpVia(port, url)).status, 200);
     const client = rawClient(port);
     try {
       client.send(headFor(url, 'POST', UPLOAD) + HALF);
-      await untilTrue(() => /busy|HTTP\/1\.1 502/.test(client.got));   // the server closes with bytes unread: its reset may overtake the 503
+      await untilTrue(() => /busy|HTTP\/1\.1 502/.test(client.got));
       await sleep(50);
       client.send(HALF + headFor(url, 'GET', 0));
       await untilTrue(() => client.got.includes('next'));
@@ -370,14 +350,13 @@ for (const [name, route] of Object.entries(UPLOAD_ROUTES)) {
     const client = rawClient(port);
     client.send(headFor(url, 'POST', UPLOAD) + HALF);
     await untilTrue(() => client.got.includes('later'));
-    await sleep(50);   // the answer is over
+    await sleep(50);
     assert.equal(await open(), 1);
     client.leave();
     await untilTrue(async () => (await open()) === 0);
   }, { server: earlyServer(EARLY.accepts) }));
 }
 
-/** sendBody alone between a client and a server that answers early: `fn` gets the answered upload, the server not reading on. */
 async function answeredUpload(rest, fn) {
   const server = await earlyServer(EARLY.accepts);
   let up = null;
@@ -394,7 +373,7 @@ async function answeredUpload(rest, fn) {
     client.send(headFor('http://origin.example/one', 'POST', UPLOAD) + 'x'.repeat(UPLOAD - rest));
     await untilTrue(() => client.got.includes('later') && server.seen[0].bytes === UPLOAD - rest);
     assert.equal(up.destroyed, false, 'the rest of the upload may still come');
-    up.socket.cork();   // from here nothing leaves for the server, as when it stops reading
+    up.socket.cork();
     client.send('x'.repeat(rest));
     await fn({ client, server, up, req });
   } finally { client.leave(); front.close(); server.close(); }
@@ -402,7 +381,7 @@ async function answeredUpload(rest, fn) {
 test('sendBody: an answered upload the server stops taking ends with the idle limit of its request', () => answeredUpload(UPLOAD / 2, ({ up }) => untilTrue(() => up.destroyed)));
 test('sendBody: a client that sent all of an answered upload may leave, the server still gets the rest', () => answeredUpload(1000, async ({ client, server, up, req }) => {
   let end = null;
-  up.end = () => { end = () => http.ClientRequest.prototype.end.call(up); };   // it lets out what the socket holds: not yet
+  up.end = () => { end = () => http.ClientRequest.prototype.end.call(up); };
   await untilTrue(() => end && req.complete);
   client.leave();
   await untilTrue(() => req.socket.destroyed);
@@ -418,12 +397,12 @@ test('plain HTTP from a Docker sandbox: a client that left while the address was
   await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
   try {
     const client = rawClient(proxy.address().port);
-    client.send(`${headFor('http://origin.example/one', 'POST', 1000)}half`);   // a few bytes: a full buffer would hide that the client left
+    client.send(`${headFor('http://origin.example/one', 'POST', 1000)}half`);
     await untilTrue(() => answer);
     client.leave();
     await untilTrue(() => new Promise((r) => { proxy.getConnections((_e, n) => r(n === 0)); }));
     answer([{ address: '93.184.216.34', family: 4 }]);
-    await sleep(100);   // nothing shows that no connection comes
+    await sleep(100);
     assert.equal(server.seen.length, 0);
     assert.equal(await server.open(), 0);
   } finally { proxy.close(); c.close(); server.close(); }
@@ -439,14 +418,14 @@ test('plain HTTP on a pooled login: uploads answered early arrive whole and leav
   const url = 'http://example.test/up';
   const answers = () => client.got.split('upstream relayed POST').length - 1;
   try {
-    const rounds = 12;   // more than the 10 listeners Node allows on one socket before it warns
+    const rounds = 12;
     for (let i = 1; i <= rounds; i += 1) {
       client.send(headFor(url, 'POST', UPLOAD) + HALF);
       await untilTrue(() => answers() === i);
       client.send(HALF);
       await untilTrue(() => fake.stats.bodyBytes === i * UPLOAD);
     }
-    await sleep(0);   // Node warns on the next turn
+    await sleep(0);
     assert.deepEqual(warnings, []);
     assert.equal(fake.stats.sockets, 1, 'all on the pooled connection');
     client.send(headFor(url, 'POST', UPLOAD) + HALF);
@@ -571,14 +550,12 @@ test('breaker: one rejected Type 3, then fast 407s and no more credentials upstr
     assert.equal(fake.stats.type3, 1);
     const sent = fake.stats.authHeaders.length;
 
-    // The gate itself (no network): 10 refusals in under 100 ms, no upstream socket.
     const t0 = performance.now();
     const gated = await Promise.allSettled(Array.from({ length: 10 }, () => c.connector.tunnel({ host: 'github.com', port: 443 })));
     const gateMs = performance.now() - t0;
     assert.ok(gateMs < 100, `ten gate refusals took ${gateMs} ms`);
     for (const g of gated) assert.ok(g.status === 'rejected' && g.reason.status === 407 && g.reason.needsLogin);
 
-    // Over real loopback sockets: each gets 407 needs-login (1000 ms bound tolerates a loaded runner).
     const t1 = performance.now();
     const rest = await Promise.all(Array.from({ length: 10 }, () => connectVia(c.port, 'github.com:443')));
     assert.ok(performance.now() - t1 < 1000, `ten socket refusals took ${performance.now() - t1} ms`);
@@ -627,7 +604,7 @@ test('unverified: five concurrent CONNECTs with a wrong password cost exactly on
 test('auto never falls back to Basic: a Basic-only upstream gets 0 Basic headers and the client a 502', async () => {
   const o = await echoOrigin();
   const fake = await startFakeUpstream({ scheme: 'basic', originPort: o.port });
-  const c = await chain(fake);   // auth defaults to auto
+  const c = await chain(fake);
   const seen = [];
   try {
     const out = await connectVia(c.port, 'github.com:443');
@@ -677,7 +654,6 @@ test('a 5xx that carries Proxy-Authenticate is ambiguous: 2 of them trip an unve
   } finally { assertNoSecrets([...c.logs, ...seen]); c.close(); await fake.close(); o.server.close(); }
 });
 
-/** Slack over authMs for a timed-out answer to reach the client on a loaded runner. */
 const AUTH_SLACK_MS = 400;
 
 test('timeouts: an upstream that never answers the Type 1 gives 504 within authMs + slack; no credentials spent', async () => {
@@ -722,7 +698,6 @@ test('timeouts: a closed upstream port gives 502 (Windows retries a refused loop
   } finally { assertNoSecrets(c.logs); c.close(); }
 });
 
-/** A plain request through the local proxy that the client abandons after `abortMs`. */
 function abortedHttpVia(port, url, abortMs) {
   return new Promise((resolve) => {
     const req = http.request({ host: '127.0.0.1', port, path: url, agent: false, headers: { host: new URL(url).host } });
@@ -741,7 +716,7 @@ for (const scheme of ['basic', 'ntlm']) {
     try {
       for (let i = 0; i < 5; i += 1) await abortedHttpVia(c.port, `http://example.test/a${i}`, 150);
       const credentials = () => (scheme === 'basic' ? fake.stats.basic : fake.stats.type3);
-      await untilTrue(() => c.connector.status().state === 'tripped').catch(() => {});   // the asserts below say what went wrong
+      await untilTrue(() => c.connector.status().state === 'tripped').catch(() => {});
       assert.equal(credentials(), 1, 'the abandoned request was still judged, so nothing was sent again');
       assert.equal(c.connector.status().state, 'tripped');
       const r = await httpVia(c.port, 'http://example.test/after');
@@ -913,7 +888,6 @@ test('keep-alive pool: a socket idle past idleMs is closed and the next GET logs
   const c = await chain(fake, { settings: { timeouts: { idleMs: 500 } } });
   try {
     assert.equal((await httpVia(c.port, 'http://example.test/a')).status, 200);
-    // Poll, not a fixed sleep: eviction fires at idleMs (500 ms), a loaded runner may be late.
     await untilTrue(() => fake.stats.closed === 1, 5000);
     assert.equal(fake.stats.closed, 1, 'the idle pooled socket was evicted');
     assert.equal((await httpVia(c.port, 'http://example.test/b')).status, 200);
@@ -968,8 +942,7 @@ test('keep-alive pool: a login swap while a pooled 407 is on its way sends no Ty
   const c = await chain(fake);
   try {
     assert.equal((await httpVia(c.port, 'http://example.test/1')).status, 200);
-    const pending = httpVia(c.port, 'http://example.test/2');   // forgotten: its 407 comes after 300 ms
-    // Poll until GET /2 reached the fake (its forgetting 407 is then 300 ms away), not a fixed sleep.
+    const pending = httpVia(c.port, 'http://example.test/2');
     await untilTrue(() => fake.stats.heads.filter((h) => h.line.startsWith('GET ')).length === 2, 3000);
     c.connector.useLogin(new ProxyCredentials({ domain: 'Domain', user: 'User', password: 'Password' }, 'auto'), { id: 'L2' });
     const r = await pending;

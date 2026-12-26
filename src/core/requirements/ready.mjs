@@ -1,15 +1,9 @@
-// src/core/requirements/ready.mjs
-// Readiness, displayed state and changes since a start (A2 D1, D2, D4, D11). Pure: no I/O.
 import { LIST_SECTIONS } from './spec.mjs';
 
 export const OVERRIDABLE = Object.freeze(['goal', 'criteria', 'interview', 'openQuestions', 'assumptions']);
 
 const turnIds = (p) => (p && Array.isArray(p.ids) ? p.ids : (p && p.id != null ? [p.id] : []));
 
-/** Ids of rejected assumptions no round has asked about since their latest rejection (D4). A round after
- *  that rejection asked about it when it is a follow-up round naming it (`payload.followUp`), whatever its
- *  questions: "done" with none means nothing was left to ask; or when it is an ordinary round that asked at
- *  least one question. An ordinary round with no questions (a final round) asked nothing. */
 export function unaskedRejections(spec, turns = []) {
   const list = Array.isArray(turns) ? turns : [];
   const rounds = list.filter((t) => t && t.kind === 'round' && t.payload);
@@ -28,11 +22,6 @@ export function unaskedRejections(spec, turns = []) {
   return out;
 }
 
-/** A8 D8: the files no round has asked about since they were last added or replaced (ids). A round asked about a file
- *  only when its prompt carried the file's text (its payload `files`, recorded by runRound): a round that ran while the
- *  file was still being read listed it by name only. A file still being read counts; one that failed or that the budget
- *  stopped does not (the interview lists it by name only). After a start there are none: a change then counts as a
- *  change since the start. A6.1 D10: a file still being downloaded counts as one being read. */
 export function unaskedFiles(files = [], turns = []) {
   const list = Array.isArray(turns) ? turns : [];
   if (list.some((t) => t && t.kind === 'start')) return [];
@@ -63,10 +52,8 @@ export function readiness(feature, { turns = [], target = { ok: true }, files = 
   const waiting = feature && feature.pending && feature.pending.questions ? feature.pending.questions.length : 0;
   const open = assumptions.filter((a) => a.status === 'open').length;
   const unasked = unaskedRejections(spec, turns);
-  const unaskedF = unaskedFiles(files, turns);   // A8 D8: a file added or replaced after the interview fails "Interview finished"
+  const unaskedF = unaskedFiles(files, turns);
   const nameOf = (id) => ((files || []).find((x) => x && x.id === id) || {}).name || id;
-  // A file to ask about that is still being read: the follow-up waits for the read, and the check says so in the
-  // page's reading words (A8 D2), not "to ask about" yet (A6.1: a ticket file still downloading too).
   const readingF = unaskedF.filter((id) => ['reading', 'downloading'].includes(((files || []).find((x) => x && x.id === id) || {}).status));
 
   let assumptionHint = '';
@@ -105,12 +92,8 @@ export function displayState(feature, { ready, starts = [] } = {}) {
   return ready && ready.ok ? 'ready' : 'decide';
 }
 
-/** The lines a whole list gains and loses (A2 D11's changes since a start; A3 D8's proposal cards). */
 export const diffList = (b, a) => ({ added: a.filter((x) => !b.includes(x)), removed: b.filter((x) => !a.includes(x)) });
 
-/** The changes since a start (A2 D11), and with the files lists (A8 D14) the files the start sent against the ones it
- *  would send now: one line for a file added to the list, one left out of it (its switch off, or removed), one replaced
- *  (another sha256). Without both lists, no file lines. */
 export function changedSince(before, after, { filesBefore = null, filesNow = null } = {}) {
   const b = before || {}, a = after || {};
   const out = [];

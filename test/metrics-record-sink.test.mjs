@@ -1,4 +1,3 @@
-// test/metrics-record-sink.test.mjs
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, readFileSync } from 'node:fs';
@@ -16,7 +15,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32';
 const root = tmpDir('worca-metrics-rec-');
-useGitSandbox(before, after);   // FIRST (§5.12)
+useGitSandbox(before, after);
 useTempHome(after);
 after(() => rmSync(root, { recursive: true, force: true }));
 afterEach(() => { syncTesting.reset(); teamGit.reset(); recordTesting.reset(); });
@@ -32,7 +31,7 @@ before(async () => {
 test('delegating project: record keeps its own target.project, takes the delegate attribution, lands only on the delegate', { skip }, async () => {
   await enableTeamMetrics(gw, { mode: 'here', attribution: 'none' });
   await enableTeamMetrics(co, { mode: 'delegate', delegateTo: 'gateway' });
-  recordTesting.setScheduleFlush(() => null);          // flush explicitly below
+  recordTesting.setScheduleFlush(() => null);
   const r = await recordRunMetrics(fakeHarness({ projectDir: co, runId: 'runD0001' }), { status: 'done' });
   assert.equal(r.recorded, true, JSON.stringify(r));
   const [name] = await listOutbox('gateway');
@@ -78,7 +77,7 @@ test('"Record my runs" off → nothing recorded, ledger says skipped', { skip },
 });
 
 test('the terminal hook never rediscovers a stale cache (no network at run end)', { skip }, async () => {
-  writeTeamMetricsPrefs(projectKey(gw), { checkedAt: '2020-01-01T00:00:00Z' });   // very stale, still enabled
+  writeTeamMetricsPrefs(projectKey(gw), { checkedAt: '2020-01-01T00:00:00Z' });
   let networkCalls = 0;
   teamGit.setGit(async (cwd, args, opts) => {
     if (args.includes('ls-remote') || args.includes('fetch') || args.includes('push')) networkCalls++;

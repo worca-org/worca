@@ -1,5 +1,3 @@
-// test/ui-step-model.test.mjs — what a run's steps, times, costs and states read as (ui/public/runs/step-model.mjs), asked
-// directly: no page and no app.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -18,7 +16,6 @@ const NODES = [
   { id: 'work', kind: 'agent', label: 'Implementer', color: 'blue' },
 ];
 const graph = (nodes = NODES, over = {}) => ({ version: 2, steps: [], graph: { nodes, wires: [{ id: 'w1', from: { node: 'plan' }, to: { node: 'work' } }] }, ...over });
-/** The model of one page, over what that page knows. */
 function modelOf(state = {}, over = {}) {
   return createStepModel({ deps: {
     state: { models: Object.values(MODELS), engine: 'claude', ...state },

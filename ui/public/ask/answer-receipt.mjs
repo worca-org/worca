@@ -1,18 +1,10 @@
-// ui/public/ask/answer-receipt.mjs — the receipt a question card leaves once answered: the decision, named ("Another cycle
-// started", "Retried", "Requirements agreed"), never "Answered". Plain words plus a per-tab note keyed by run id AND
-// question id (engine ids such as `gate-review-1` repeat across runs and resumes), written by runs/question-panel.mjs postAnswer BEFORE
-// its POST (question-resolved can land before the 200). Moved out of ui/public/shape/step-receipt.mjs (plan 08, slice
-// 08-2): that file names the Shaper's own steps through `words` and keeps using this one store.
 import { askKindOf } from './registry.mjs';
 
-/** The receipt of an agreed attached-requirements ask. */
 export const AGREEMENT_RECEIPT = 'Requirements agreed';
 
-const NAMED = new Map();          // `${runId}|${questionId}` → { text, answers }
+const NAMED = new Map();
 const NAMED_MAX = 200;
 
-/** The plain decision words for an answer to `pq`: a gate, a recovery, the agreement on attached requirements; null for
- *  anything else. */
 export function receiptText(pq, payload) {
   if (!pq) return null;
   const d = (payload || {}).decision;
@@ -27,8 +19,6 @@ export function receiptText(pq, payload) {
 
 const keyOf = (runId, id) => `${runId || ''}|${id}`;
 
-/** Remember what this tab is sending for run `runId`'s `pq` (called before the POST). `words(pq, payload)` names the
- *  decision in a caller's own words; without it (or when it gives null) the plain words above. */
 export function noteAnswer(runId, pq, payload, { words } = {}) {
   if (!pq || !pq.id) return;
   const text = words?.(pq, payload) ?? receiptText(pq, payload);

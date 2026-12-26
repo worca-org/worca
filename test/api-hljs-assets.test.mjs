@@ -35,8 +35,6 @@ after(async () => {
 });
 
 test('vendor core and every reviewed or sub-language grammar are exact JavaScript ESM assets', async () => {
-  // The loader's closure needs grammars that are not primaries (mojolicious for
-  // perl); the server allowlist is HLJS_GRAMMAR_IDS, a superset of the primaries.
   assert.ok(SUPPORTED_LANGUAGE_IDS.every((id) => HLJS_GRAMMAR_IDS.includes(id)));
   assert.ok(HLJS_GRAMMAR_IDS.length > SUPPORTED_LANGUAGE_IDS.length);
   const paths = [

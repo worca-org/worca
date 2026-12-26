@@ -1,11 +1,3 @@
-// test/helpers/popups.mjs
-// Drive the shared pop-up rules (ui/public/modal-guard.mjs) the way a person does.
-//   backdropClick(win, modal)   press AND release on the overlay itself — a real outside click
-//   dragOut(win, from, modal)   press inside the card, release on the overlay (a selection dragged out)
-//   pressEscape(win, target?)   Escape (cancelable, like a real key press), at the document by default
-//   discardPrompt(doc)          the open "Discard changes?" dialog, or null
-//   keepEditing(doc) / discardChanges(doc)   answer it
-//   openTypedForm(doc)          a dialog under the shared rules with text typed in it, for what must not open over one
 import { guardModal } from '../../ui/public/modal-guard.mjs';
 
 export function backdropClick(win, modal) {

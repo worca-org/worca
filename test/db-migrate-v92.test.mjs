@@ -1,6 +1,3 @@
-// test/db-migrate-v92.test.mjs — Design (SPEC C-9): designs, design_builds, design_agents, design_cost_ledger.
-// First written as v87, then v89: dev's PR-when-done #1156 took 87 and Requirements A6.1 took 88; then dev's 9c, chat labels
-// and cost cap took 89 to 91, so Design is v92.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

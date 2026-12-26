@@ -1,9 +1,3 @@
-// ui/public/design/chat.mjs — the Design chat (C-10, L5.11), in two halves. The thin client, with no DOM: the chat the
-// design is attached to (designs.thread_id, a plain Ask thread) over the shared surface client (chat/surface-client.mjs) with the
-// design payload, the card routes, the mid-build question state from C-5 frames, and the receipt row's fixed copy. The dock
-// (`createDesignChat`): what a design adds to its chat on the Chat page, in studio.mjs's `.dz-chat-slot`. The chat draws the messages and sends them; the dock
-// draws the design's cards into the chat's hosts (paintCard), shows the plan, the build's questions and its feed under the
-// newest round's card, and lends the chat's composer its pins, Point and gear. Nothing runs when this file loads.
 import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { fmtElapsed } from './stage-model.mjs';
 import { button, h as node } from '../dom.mjs';
@@ -24,41 +18,28 @@ import { renderAskForm } from '../ask/form-renderer.mjs';
 
 const enc = encodeURIComponent;
 const postJson = (fetchFn, url, body) => fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-/** The post of an answer: with no reply it throws the words its card shows. */
 const sendAnswer = async (...a) => {
   try { return await postJson(...a); } catch (err) { throw new Error(`It may not have been sent. ${UNREACHABLE_DETAIL}`, { cause: err }); }
 };
-/** A question card's picks (`Map<qid, value>`, as buildChatQuestion hands them) as C-2 answers. */
 const answersOf = (picks) => [...(picks instanceof Map ? picks : new Map())].map(([id, value]) => ({ id, value }));
-/** What a pin sends (L5.2, Task 3's validator): P4's `label` and box stay in the dock. */
 const trimPins = (pins) => (Array.isArray(pins) ? pins : [])
   .filter((p) => p && typeof p === 'object')
   .map((p) => ({ id: p.id, path: p.path, tag: p.tag, text: p.text, html: p.html }));
 
-/**
- * The design's chat thread. The thread comes from the design row (no storage, no New chat): a thread that is gone
- * (404) or no longer has this design is dropped, and the next send asks the server for the design's thread again.
- * @param {{designId: string, threadId?: string|null, fetch: Function, sendWs?: Function, onChange?: Function}} o
- */
 export function createDesignChatClient({ designId, threadId: initial = null, fetch: fetchFn, sendWs, onChange } = {}) {
   const client = createSurfaceChatClient({
     fetch: fetchFn, sendWs, onChange,
     initialThreadId: typeof initial === 'string' ? initial : null,
-    // A chat can hold several designs: this design's chat is the one that lists it (an older answer names one designId).
     isOwn: (thread) => (Array.isArray(thread.designs) ? thread.designs.some((d) => d && d.id === designId) : thread.designId === designId),
     async createThread(post) {
       const { status, body } = await post('/api/ask/threads', { mode: 'design', designId });
       if (status === 201 && body.thread && typeof body.thread.id === 'string') return { thread: body.thread };
-      // Another tab made it first.
       if (status === 409 && typeof body.threadId === 'string' && body.threadId) return { threadId: body.threadId };
       return { error: body.error || `HTTP ${status}` };
     },
     loadError: 'This chat could not be loaded. Try again.',
-    // Every message says the design, an empty pin list included.
     extraBody: ({ pins = [] }) => ({ context: { view: 'design' }, design: { designId, pins: trimPins(pins) } }),
   });
-  /** A card's answers. A refusal throws the server's words, which the card shows, and one that names fields (422)
-   *  carries them as `err.errors` for the form's own marks. */
   async function postAnswers(cardId, answers) {
     const threadId = client.threadId();
     if (!threadId) throw new Error('Answer not sent');
@@ -69,24 +50,14 @@ export function createDesignChatClient({ designId, threadId: initial = null, fet
   }
   return {
     ...client,
-    /** A clarifying card's picks (`Map<qid, value>`). */
     answerCard: (cardId, picks) => postAnswers(cardId, answersOf(picks)),
-    /** A `fields` card's values (`{fieldId: value}`). */
     answerForm: (cardId, values) => postAnswers(cardId, values),
   };
 }
 
-// C-5 build statuses that end every open question: P2 answers 409 for a question of a paused build (routes.mjs), and
-// Resume asks again through a frame or the snapshot.
 const QUESTION_END = Object.freeze(['paused', 'done', 'stopped', 'error', 'interrupted']);
-/** A C-5 question (`design-question`'s fields, or one of `design-snapshot.questions`) as an open entry of `buildId`. */
 const openQuestion = (q, buildId) => ({ buildId, agentId: q.agentId, askId: q.askId, job: q.job, heading: q.heading, questions: q.questions, state: 'open' });
 
-/**
- * The mid-build questions of one design, from C-5 frames only: `design-question` opens one, `design-snapshot` replaces
- * them all, an agent that moves on closes its open ones, and a build that ends or pauses clears them.
- * Entries are `{...question fields, buildId, state: 'open'|'answered'|'closed', picks?}`.
- */
 export function createQuestionState({ designId } = {}) {
   let items = [];
   return {
@@ -113,19 +84,12 @@ export function createQuestionState({ designId } = {}) {
       }
     },
     list: () => items.map((q) => ({ ...q })),
-    /** The dock's verdict on an answer: `answered` keeps the picks the card shows; `closed` when the agent moved on. */
     mark(askId, state, picks) {
       items = items.map((q) => (q.askId === askId ? { ...q, state, ...(picks instanceof Map ? { picks } : {}) } : q));
     },
   };
 }
 
-/**
- * Answers a mid-build question (C-8 `POST /api/design/:id/builds/:bid/answer`). `closed` when the build no longer
- * waits on it (409); any other refusal throws the server's words for the card, the 409 `credential-missing` included
- * (P8: the person has not added their key yet, and the agent still waits).
- * @returns {Promise<'answered'|'closed'>}
- */
 export async function answerBuildQuestion({ designId, fetch: fetchFn }, q, picks) {
   const r = await sendAnswer(fetchFn, `/api/design/${enc(designId)}/builds/${enc(q.buildId)}/answer`, { askId: q.askId, answers: answersOf(picks) });
   if (r.ok) return 'answered';
@@ -141,7 +105,6 @@ const agentsText = (n) => {
   return `${count} agent${count === 1 ? '' : 's'}`;
 };
 
-/** A round receipt's row text (L5.17): the done line is the HUD's (`Built`/`Changed by N agents in T · $c`). */
 export function roundRowText(card, state) {
   const head = `Round ${card.round}`;
   switch (state) {
@@ -157,50 +120,21 @@ export function roundRowText(card, state) {
 
 const BACK_FROM = Object.freeze(['done', 'stopped', 'failed', 'interrupted']);
 
-/** Whether a round's receipt offers `Back to before this` (M2): a finished round with a version before it, and no
- *  build open on the design. */
 export function canGoBack(block, { buildLive } = {}) {
   return !buildLive && BACK_FROM.includes(block?.state) && block.card?.baseVersion >= 1;
 }
 
-// ── The dock ──────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** At most six pins per message (L5.2): a seventh is refused in the dock and leaves the stage too. */
 const MAX_PINS = 6;
-// M6: the crew Build fast allows, shown off too (board BuildCalm). P8: the server's caps (`GET /api/design/limits`,
-// `limits`) once it has answered, else DESIGN_FAST_LABEL on and `up to 3` off.
 const LIMITS_URL = '/api/design/limits';
 const fastCap = (on, limits) => (limits ? `up to ${on ? limits.fast : limits.calm}` : (on ? DESIGN_FAST_LABEL : 'up to 3'));
-/** The limits answer as `{fast, calm}` when both are whole numbers, else null. */
 const limitsOf = (body) => (body && Number.isInteger(body.fast) && Number.isInteger(body.calm) ? { fast: body.fast, calm: body.calm } : null);
 const answerLabel = (qs) => (qs.length > 1 ? 'Send answers' : 'Send answer');
-/** A chip's words: P4's `pinLabel` (never sent), else the pin's id and tag. */
 const pinText = (p) => (typeof p.label === 'string' && p.label ? p.label : `${p.id} · ${p.tag}`);
 const activityLabel = (label) => { const l = String(label || 'Thinking'); return l.endsWith('…') ? l : `${l}…`; };
-/** How many of a build's milestone lines the thread shows before `Show all`. */
 const LINES_SHOWN = 4;
 const errorOf = (body, fallback) => (body && typeof body.error === 'string' && body.error ? body.error : fallback);
-// The mockup's pin glyph (icons.mjs has none).
 const PIN_PATH = 'M12 17v5M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z';
 
-/**
- * The Design chat's dock (studio.mjs `createChat`): the thread (`.dsc-scroll.ask-transcript > .dsc-thread.ask-transcript-col`)
- * with the Plan list, the mid-build questions and the build's feed, then the build's live line and the note. Every string reaches the DOM through `textContent`.
- * @param {{doc: Document, host: HTMLElement, design: object, fetch: Function, sendWs?: Function,
- *   confirm?: Function|null, setPick?: (on: boolean) => void,
- *   onRestored?: (r: {version: number, restoredFrom: number}) => void, planList?: {el: HTMLElement}|null,
- *   unpin?: (id: string, path: string) => void, initial?: {text: string, files: object[]}|null,
- *   onBusy?: (on: boolean) => void, pictures?: object|null, onCards?: () => void, onComposerChange?: () => void,
- *   restore?: (text: string) => void}} o  `confirm` is app.js's
- *   confirmModal (absent = go ahead, a throw = no). `initial` is the design start's first message (library.mjs takeStart): once the
- *   thread has loaded the dock sends it, files included; a refusal hands its words to `restore` (the chat's composer) and
- *   says why in the note.
- *   `pictures` is the design's picture log (pictures.mjs `createPictureLog`; the studio feeds it): a live round's
- *   pictures sit after the feed's lines, a finished or paused round's under its receipt row. `onCards`: the dock painted,
- *   so the chat paints its design cards again; `onComposerChange`: that first message went out or came back.
- * @returns {{client: object, composer: object, paintCard: Function, dropCard: Function, pushAskFrame: Function,
- *   pushDesignFrame: Function, addPin: Function, onHello: Function, destroy: Function}}
- */
 export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = () => {}, confirm: confirmFn = null,
   setPick = () => {}, onRestored = () => {}, planList = null, unpin = () => {}, initial = null, onBusy = () => {}, pictures = null,
   onCards = () => {}, onComposerChange = () => {}, restore = () => {} }) {
@@ -211,29 +145,26 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   const planEl = planList && planList.el && planList.el.nodeType === 1 ? planList.el : null;
 
   let destroyed = false;
-  let pins = [];                // the next message's pins, as P4 hands them over (label included)
+  let pins = [];
   let pointing = false;
   let fast = row0.fast === true;
-  let limits = null;            // the server's Build fast caps (P8), asked once per dock: null until they answer
-  // A round is open, `paused` included (P4's LIVE_BUILD leaves it out): no going back meanwhile.
+  let limits = null;
   let buildLive = OPEN_BUILD_STATUSES.includes(row0.status);
-  // The build the stage's round belongs to: `design.currentBuild` stays set after a round ends (store.mjs).
   let roundBuild = typeof row0.currentBuild === 'string' && row0.currentBuild ? row0.currentBuild : null;
   let queued = false;
   let wasLive = false;
   let liveId = null;
-  const roundHosts = new Map();   // round card id -> {host, round}, the chat's round cards (placeRoot)
-  let sentOut = [];             // the pins the chat's last message carried (composer.payload)
-  const cardEls = new Map();    // card id -> {sig, el}: a frame never swaps a tile under the pointer
-  const askEls = new Map();     // mid-build askId -> {sig, el}
-  const restoring = new Set();  // round card ids whose restore is out
-  const restoreErr = new Map(); // round card id -> the refusal shown in its row
+  const roundHosts = new Map();
+  let sentOut = [];
+  const cardEls = new Map();
+  const askEls = new Map();
+  const restoring = new Set();
+  const restoreErr = new Map();
   const questions = createQuestionState({ designId });
   const narration = createBuildNarration({ designId, kind: row0.kind });
-  // A frame or a row that changes what the log shows repaints the thread (its tiles), whatever reached the dock.
   const unsubscribe = pictures ? pictures.subscribe(() => schedule()) : () => {};
-  let viewer = null;            // the open picture viewer
-  let allLines = false;         // the build's milestone lines: every one, or the last few
+  let viewer = null;
+  let allLines = false;
   let buildEl = null;
   let buildSig = '';
   let busyTold = null;
@@ -244,10 +175,9 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   const scroller = h('div', 'dsc-scroll ask-transcript');
   const thread = h('div', 'dsc-thread ask-transcript-col');
   thread.setAttribute('role', 'log');
-  // role=log implies polite, and a frame repaints the thread: `sr` says one line per finished reply or question.
   thread.setAttribute('aria-live', 'off');
   thread.setAttribute('aria-label', 'Design chat');
-  thread.tabIndex = -1;         // takes the focus of a part that went away
+  thread.tabIndex = -1;
   scroller.append(thread);
   const sr = h('div', 'sr-only dsc-sr');
   sr.setAttribute('aria-live', 'polite');
@@ -266,21 +196,15 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   const sw = makeSwitch(doc, { label: 'Build fast', checked: fast, rowClass: 'dsc-fast dz-fast', inputClass: 'dsc-fast-input' });
   const capEl = h('span', 'dsc-fast-cap dz-fast-n');
   sw.row.append(capEl);
-  // Pictures under Build fast, read from the design row; the image service's state is asked for when the dock is made
-  // and at each open of the gear. The popup opens upward, so a row that appears while it is open places it again.
   const pics = createPicturesRow({ doc, fetch: fetchFn, checked: typeof row0.pictures === 'boolean' ? row0.pictures : DESIGN_PICTURES_DEFAULT });
   const loadPics = () => pics.load().then((c) => { if (c) settings.reposition(); });
-  // A video's Sound row under Pictures (SPEC U6), asked for at the same times: Change puts the sound card in this chat
-  // and closes the popup, or says in the dock's note why it did not.
   const sound = createSoundRow({ doc, fetch: fetchFn, designId, kind: row0.kind, onResult: ({ close, note }) => {
     if (destroyed) return;
     if (close) settings.close();
     setNote(note);
   } });
   const loadSound = () => sound.load().then((c) => { if (c) settings.reposition(); });
-  // The models and Build fast sit in one popup behind a gear: the chat's composer takes Point and the gear, no more.
   const settings = createComposerSettings({ doc, win, mode: 'up-end', onOpen: () => { void loadPics(); void loadSound(); } });
-  // The lead's and the builders' models, remembered on the design (PATCH): a change applies from the next round.
   const pills = createModelPills({ doc, win, fetch: fetchFn, mode: 'beside', parent: settings.panel, url: () => (designId ? `/api/design/${enc(designId)}/models` : null),
     save: async (role, pick) => {
       setNote('');
@@ -302,14 +226,12 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   root.append(scroller, foot, sr);
   host.replaceChildren(root);
 
-  /** Why something did not happen ('' clears it), said once through the live region. */
   function setNote(text) {
     noteEl.textContent = text || '';
     noteEl.hidden = !text;
     if (text) sr.replaceChildren(h('div', null, text));
   }
 
-  // ── pins (C-6 `picked` plus P4's `label`) ───────────────────────────────────────────────────────────────────
   const pinIcon = () => strokeSvg(doc, PIN_PATH, { size: 13 });
   function paintPins() {
     const at = [...pinRow.querySelectorAll('.dsc-pin-x')].indexOf(doc.activeElement);
@@ -327,7 +249,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       (xs[Math.min(at, xs.length - 1)] || thread).focus({ preventScroll: true });
     }
   }
-  /** A chip's × also takes its box off the stage. */
   function removePin(p) {
     pins = pins.filter((x) => x !== p);
     unpin(p.id, p.path);
@@ -342,8 +263,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     paintPoint();
     setPick(pointing);
   });
-  /** One click, one pin: a landed pick turns Point off. A seventh, refused, leaves the stage too; a pin already
-   *  chipped (same id and path) is not added twice. */
   function addPin(p) {
     if (destroyed || !p || typeof p !== 'object' || typeof p.id !== 'string' || typeof p.path !== 'string') return;
     pointing = false;
@@ -358,7 +277,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     pins = [...pins, p];
     paintPins();
   }
-  /** P4's stage starts a fresh round on a new build (stage-model.mjs freshRound: no pins, no pick): so does the dock. */
   function onBuildFrame(f) {
     if (typeof f.buildId !== 'string' || !f.buildId || typeof f.status !== 'string') return;
     buildLive = OPEN_BUILD_STATUSES.includes(f.status);
@@ -367,28 +285,19 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     if (pins.length) { pins = []; paintPins(); }
     if (pointing) { pointing = false; paintPoint(); }
   }
-  /** A late joiner's (or a reconnect's) `design-snapshot` says the build's status (C-5 `build.status`): the receipt
-   *  rows' Back follows it. Only the dock's own round: the stage takes only its own build's snapshot. */
   function onSnapshotFrame(f) {
     if (typeof f.buildId === 'string' && f.buildId === roundBuild && f.build && typeof f.build.status === 'string') {
       buildLive = OPEN_BUILD_STATUSES.includes(f.build.status);
     }
   }
-  /** What a design frame can change on screen: the mid-build questions (their cards, the `sr` line), the build's feed and
-   *  whether a build is open (each receipt row's Back). A new round's chips and Point repaint in onBuildFrame. */
   const frameShown = () => JSON.stringify([buildLive, questions.list().map((q) => [q.askId, q.state, q.buildId, q.heading, q.questions]), feedShown()]);
-  /** The live round's tiles (a quiet one per picture in the making, else the last made one of its name). */
   const livePics = (v) => (v.live && pictures && Number.isSafeInteger(v.round) ? pictures.shown(v.round, { live: true }) : []);
-  /** The build's milestone lines and live tiles the thread shows now: none while no build runs, or it has neither. */
   function feedShown(v = narration.view()) {
     const pics = livePics(v);
     return v.live && (v.lines.length || pics.length) ? [v.lines, pics.map((p) => [p.name, p.state, p.id])] : null;
   }
-  /** A round that is not live now: its pictures sit under its receipt row (a live one's are in the feed, a paused one is
-   *  not live). */
   const settled = (r) => { const v = narration.view(); return !(v.live && v.round === r); };
 
-  // ── Build fast (L5.10): remembered on the design ─────────────────────────────────────────────────────────────
   function paintFast() {
     sw.input.checked = fast;
     capEl.textContent = fastCap(fast, limits);
@@ -415,8 +324,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     }
   });
 
-  // ── Pictures (SPEC D7): remembered on the design, as Build fast. A round already running takes off at its next ask
-  // (the build asks the switch before each one) and on from the next round (its picture desk opens as a round starts).
   pics.input.addEventListener('change', async () => {
     const want = pics.input.checked;
     setNote('');
@@ -436,8 +343,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     }
   });
 
-  // ── the first message (the chat's own send carries every other: `composer.payload`) ───────────────────────────
-  /** The design start's message, with the pins on screen. Pins clear only once it is in; a refusal says why in the note. */
   async function sendNow(text, files) {
     if (destroyed || client.busy()) return { ok: false, error: 'A message is already on its way.' };
     setNote('');
@@ -448,7 +353,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     if (destroyed) return r;
     if (r && r.ok) {
       if (out.length) {
-        // P4 keeps a pin's box until unpin or the next round, and a reply may start no round.
         pins = pins.filter((p) => !out.includes(p));
         for (const p of out) unpin(p.id, p.path);
         paintPins();
@@ -460,12 +364,9 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     return r;
   }
 
-  // ── round receipts: `Back to before this` (M2, L5.7) ────────────────────────────────────────────────────────
   async function goBack(b) {
     const c = b.card;
     if (restoring.has(b.id) || !canGoBack(b, { buildLive })) return;
-    // Marked before the question: a second press while it is open asks nothing and posts nothing, and the row's
-    // Back waits disabled.
     restoring.add(b.id);
     schedule();
     let yes = true;
@@ -476,7 +377,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       } catch { yes = false; }
     }
     if (destroyed) return;
-    // A build that started while the question was open: no going back during a build.
     if (!yes || !canGoBack(b, { buildLive })) {
       restoring.delete(b.id);
       schedule();
@@ -516,10 +416,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     return el;
   }
 
-  // ── question cards: only buildChatQuestion and buildChatReceipt ──────────────────────────────────────────────
-  /** A `fields` card (design_questions' second shape): the ask-forms renderer inside the ask-card grammar: the heading
-   *  with its `?` disc, one white panel holding the components, the pill footer. Answered, it stays with what was
-   *  given, read-only; closed unanswered, one line. */
   function formCard(b) {
     const c = b.card;
     if (b.state !== 'asking' && b.state !== 'answered') return buildChatReceipt(doc, 'Not answered');
@@ -557,13 +453,13 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       go.addEventListener('click', async () => {
         if (busy) return;
         const out = form.collect();
-        form.setErrors(out.errors);            // the marks always show the last verdict
+        form.setErrors(out.errors);
         if (out.errors.length) return;
         busy = true;
         err.hidden = true;
         paintCount();
         try {
-          await client.answerForm(b.id, out.values);   // the card stays busy: it waits for its answered state
+          await client.answerForm(b.id, out.values);
         } catch (e) {
           busy = false;
           if (Array.isArray(e && e.errors)) form.setErrors(e.errors);
@@ -594,7 +490,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     }
     return buildChatReceipt(doc, 'Not answered');
   }
-  /** A `design-sound` card (sound-card.mjs): answered through the card route, a voice's sample from the sound route. */
   function soundCard(b) {
     return buildSoundCard(doc, { block: b, onSubmit: (v) => client.answerForm(b.id, v), sampleUrl: (id) => `/api/sound/voices/${enc(id)}/sample` });
   }
@@ -608,8 +503,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       schedule();
     } }).el;
   }
-  /** A card's element, reused while its signature holds (chat-dock.mjs): a frame never swaps a tile under the pointer.
-   *  An element it replaces is disposed (a sound card's sample stops). */
   function cached(map, key, sig, make, seen) {
     seen.add(key);
     const hit = map.get(key);
@@ -627,21 +520,13 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       map.delete(k);
     }
   }
-  // buildLive in the signature: a `building` frame must not reuse a row whose Back is still enabled.
   const roundSig = (b) => JSON.stringify([b.state, b.card, buildLive, restoring.has(b.id), restoreErr.get(b.id) || '']);
-  /** A design card of the Chat page's transcript (`host` is the card's own element there), drawn once and kept while
-   *  nothing it shows changed: a question, a sound card, or a round's receipt with its Back and, once the round ended, its
-   *  pictures. */
   function paintCard(host, b) {
     if (destroyed || !host || !b || typeof b.id !== 'string' || !b.card || typeof b.card !== 'object') return;
-    // Another design's card (several designs per chat): never this design's pictures or a Back that restores this
-    // design. Declined, its receipt line is drawn instead (chat-cards.mjs). A card naming no design is drawn as before.
     if (typeof b.card.designId === 'string' && b.card.designId !== designId) return false;
     const t = b.card.type;
     const r = b.card.round;
     const tiles = t === 'design-round' && pictures && Number.isSafeInteger(r) && settled(r) ? pictures.shown(r, { live: false }) : [];
-    // A sound card by its state and step only: a saved key's refusal flips `keyNeeded` before its 422 lands, and a new
-    // element would lose the pick, the error line and the focus.
     const sig = t === 'design-round' ? JSON.stringify([roundSig(b), tiles.length ? pictures.sig(r) : ''])
       : t === 'design-sound' ? `${b.state}|${b.card.step}` : JSON.stringify([b.state, b.card]);
     const make = () => {
@@ -658,22 +543,14 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     if (t === 'design-round') roundHosts.set(b.id, { host, round: Number.isSafeInteger(r) ? r : 0 });
     placeRoot();
   }
-  /** The plan, the build's questions and its feed belong to the newest round, so they sit under that round's
-   *  card in the chat (later messages follow them); with no round card on screen yet, in the dock's own slot. */
   function placeRoot() {
     if (destroyed) return;
     let best = null;
-    // A card's host is built before the chat puts it in place: not on screen yet still counts. The chat drops a card
-    // it took away (dropCard), which leaves this list.
     for (const e of roundHosts.values()) if (!best || e.round >= best.round) best = e;
     const target = best ? best.host : host;
     if (root.parentNode !== target || target.lastChild !== root) target.append(root);
   }
 
-  // ── render ─────────────────────────────────────────────────────────────────────────────────────────────────
-  /** The running build in sentences (narration.mjs): its milestones so far, the last few unless asked for all, then
-   *  the round's pictures so far (boards BuildMaking, DeckDone). What it does right now is the live line under it.
-   *  Null when no build runs, or it has neither a line nor a picture to show. */
   function buildFeed() {
     const v = narration.view();
     const shown = feedShown(v);
@@ -695,8 +572,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     buildSig = sig;
     return el;
   }
-  /** A made picture's viewer (one at a time). Its close hands the focus back to the tile, or to the tile painted in
-   *  its place (found by its round and name, never by a selector built from the name), else to the thread. */
   function openViewer(p, tile) {
     if (viewer) viewer.close({ restore: false });
     const key = `${p.round}|${p.name}`;
@@ -708,8 +583,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     };
     viewer = openPictureViewer({ doc, designId, picture: p, opener: tile, refocus });
   }
-  /** The live line and its orb: the running build in one sentence (`3 agents are working on Hero, Pricing and Footer · 2 of
-   *  12 done…`), else nothing. The chat's own turn is the chat's to show. */
   function paintPhase() {
     const { phase } = narration.view();
     const text = phase ? activityLabel(phase) : '';
@@ -717,12 +590,11 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     liveEl.hidden = !phase;
     orbs.set(orb, phase ? 'tool' : 'rest');
   }
-  /** Tells the stage whether the chat is at work, so an empty stage can say so. */
   function tellBusy() {
     const busy = client.busy();
-    if (busy !== busyTold) { busyTold = busy; try { onBusy(busy); } catch { /* the stage's line is cosmetic */ } }
+    if (busy !== busyTold) { busyTold = busy; try { onBusy(busy); } catch {} }
   }
-  const announced = new Set();   // mid-build askIds already said
+  const announced = new Set();
   function announce(msgs, finishedId) {
     const lines = [];
     const done = finishedId ? msgs.find((x) => x && x.id === finishedId) : null;
@@ -734,8 +606,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     }
     if (lines.length) sr.replaceChildren(...lines.map((line) => h('div', null, line)));
   }
-  /** The thread's parts in order, moving only what is out of place: a reused part is never taken out and put back, so a
-   *  selection or the focus inside it survives the repaint. */
   function placeKids(kids) {
     const keep = new Set(kids);
     for (const n of [...thread.childNodes]) if (!keep.has(n)) n.remove();
@@ -745,8 +615,6 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       thread.insertBefore(k, at);
     }
   }
-  /** The thread again: the Plan list (plan-list.mjs paints it), the build's questions and its feed, each reused while
-   *  it shows the same; then the live line, and the chat's own design cards (`onCards`). */
   function render() {
     if (destroyed) return;
     const m = client.model();
@@ -769,9 +637,8 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     if (focused && focused.isConnected) { if (doc.activeElement !== focused) focused.focus({ preventScroll: true }); }
     else if (focused) thread.focus({ preventScroll: true });
     announce(m ? m.messages() : [], finishedId);
-    try { onCards(); } catch { /* the Chat page's own trouble */ }   // a Back's state, a build going live
+    try { onCards(); } catch {}
   }
-  /** One repaint for everything that changed in this tick. */
   function schedule() {
     if (destroyed || queued) return;
     queued = true;
@@ -806,13 +673,10 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   }).catch(() => {});
   return {
     client,
-    /** What the chat's composer shows and calls (ask-panel setComposerExt): the pin chips in its lead row, Point and the
-     *  gear in its row, and this design with its pins on the chat's own message. */
     composer: {
       lead: pinRow,
       nodes: [pointBtn],
       endNodes: [settings.el],
-      // The pins on screen ride the message; they clear once it is in.
       payload: () => { sentOut = pins.slice(); return { design: { designId, pins: trimPins(sentOut) } }; },
       sent: () => {
         const out = sentOut;
@@ -824,17 +688,14 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       },
     },
     paintCard,
-    /** The Chat page dropped a design card: its element goes (a sound card's sample stops). */
     dropCard(id) {
-      if (roundHosts.delete(id)) Promise.resolve().then(placeRoot);   // a rebuilt card paints its new host first
+      if (roundHosts.delete(id)) Promise.resolve().then(placeRoot);
       const hit = cardEls.get(id);
       if (!hit) return;
       if (hit.el && typeof hit.el.__dispose === 'function') hit.el.__dispose();
       cardEls.delete(id);
     },
     pushAskFrame(f) { if (!destroyed) client.pushFrame(f); },
-    /** C-5 frames of this design: questions, the open build and a new round. Text-only `design-delta` frames change
-     *  nothing here; the rest repaint only when they changed what the thread shows (M5). */
     pushDesignFrame(f) {
       if (destroyed || !f || typeof f !== 'object' || f.designId !== designId || f.type === 'design-delta') return;
       const was = frameShown();
@@ -843,9 +704,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       narration.push(f);
       if (f.type === 'design-build') onBuildFrame(f);
       else if (f.type === 'design-snapshot') onSnapshotFrame(f);
-      // Most of a build's frames (design-agent, -file, -section, -plan, a design-build's stats) change nothing drawn here.
       if (frameShown() !== was) schedule();
-      // What the build does right now changes with most agent frames: only the live line, never the thread.
       else if (narration.view().phase !== phaseWas) paintPhase();
     },
     addPin,
@@ -853,9 +712,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      // No focus goes into a dock being taken down.
       if (viewer) viewer.close({ restore: false });
-      // A sound card's sample never outlives its card.
       for (const { el } of cardEls.values()) if (el && typeof el.__dispose === 'function') el.__dispose();
       unsubscribe();
       orbs.destroy();

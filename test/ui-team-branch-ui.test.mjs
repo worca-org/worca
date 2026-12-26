@@ -1,5 +1,3 @@
-// test/ui-team-branch-ui.test.mjs — the parts Team policy and Team metrics share (ui/public/team-branch-ui.mjs): what each
-// builder draws, and that the two pages' dialogs and empty states are drawn with them (jsdom, no app).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -10,7 +8,6 @@ import { renderTmEmptyState } from '../ui/public/team-metrics-view.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 
-/** The markup `node` holds, a fragment included. */
 const html = (node) => { const box = doc.createElement('div'); box.append(node); return box.innerHTML; };
 
 test('dot, code and ref: the tone is a class, the name and the branch are text', () => {

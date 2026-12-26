@@ -1,11 +1,3 @@
-// ui/public/design/export-dialog.mjs — Design P6 (L6.4, L6.5, BRIEF C4): the stage head's Export menu and the dialogs
-// behind it. The menu is the mockup's (board 6a): Standalone HTML, Zip of the folder, PDF (decks and documents only,
-// and no row at all on a video), then Copy into a project. A download opens a dialog only when it has something to say: still running
-// after `showAfterMs`, a refusal, or what was left out of the file (the X-Worca-Export-Problems header). Copy into a
-// project is a dialog of its own, with the collision choice inside it. Every server string reaches the page as text.
-// A video also has Video (MP4): the server renders it as a job (film-mp4.mjs), so its dialog opens at once, asks the
-// job how far it is every `pollMs` (a bar from 0 to 100 %), and saves the file when it is ready. Stop, or closing the dialog, stops the render.
-
 import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { createFlyout } from '../side-flyout.mjs';
 import { layoutDialog } from '../dialog-layout.mjs';
@@ -15,7 +7,6 @@ import { icon } from '../icons.mjs';
 import { PDF_KINDS, exportStem } from '../../../src/shared/design-names.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
 
-// The mockup's own icons, drawn at 16px with its 1.75 stroke.
 const MENU_ICONS = {
   html: [['path', { d: 'M12 4v11M7 11l5 5 5-5M5 20h14' }]],
   zip: [['rect', { x: '4', y: '3.5', width: '16', height: '17', rx: '2' }], ['path', { d: 'M12 3.5v3M12 8.5v2M12 12.5v2' }]],
@@ -38,28 +29,15 @@ const BUSY = 'Making the file…';
 const DROPPED = 'Could not finish the file';
 const NO_PROJECTS = 'No projects yet';
 
-let seq = 0;   // ids for the menus and dialog titles on one page
+let seq = 0;
 
 const errorOf = (body, fallback) => (isObj(body) && typeof body.error === 'string' && body.error ? body.error : fallback);
 
-/**
- * How far a video's render is, as the dialog's bar shows it: whole per cent of its frames, rounded down (100 only
- * when every frame is shot), never under 0 or over 100. Anything that is not a count is 0.
- * @param {number} done frames shot
- * @param {number} total frames in the video
- * @returns {number} 0 to 100
- */
 export function filmPercent(done, total) {
   if (typeof done !== 'number' || typeof total !== 'number' || !(done > 0) || !(total > 0)) return 0;
   return Math.min(100, Math.floor((done / total) * 100));
 }
 
-/**
- * The menu's rows for a design kind: PDF is a row on every kind but video, enabled only for a deck or a document
- * (`PDF_KINDS`, the list the server's PDF dispatcher reads). A video has Video (MP4) in its place.
- * @param {string} kind
- * @returns {Array<{id: string, label: string, disabled?: boolean, note?: string} | {sep: true}>}
- */
 export function exportMenuItems(kind) {
   const items = [{ id: 'html', label: LABELS.html }, { id: 'zip', label: LABELS.zip }];
   if (kind === 'video') {
@@ -71,12 +49,6 @@ export function exportMenuItems(kind) {
   return items;
 }
 
-/**
- * The X-Worca-Export-Problems header: `{total, shown: [{ref, why}]}` as percent-encoded JSON. Anything else, or no
- * header, is nothing left out. `total` counts every problem, so it is never below the entries shown.
- * @param {string | null | undefined} header
- * @returns {{total: number, shown: Array<{ref: string, why: string}>}}
- */
 export function decodeProblems(header) {
   if (typeof header !== 'string' || !header) return readProblems(null);
   let v;
@@ -84,8 +56,6 @@ export function decodeProblems(header) {
   return readProblems(v);
 }
 
-/** `{total, shown: [{ref, why}]}` as the server sends it (the header's JSON, a video job's `problems`); anything else
- *  is nothing left out. */
 function readProblems(v) {
   if (!isObj(v) || !Number.isInteger(v.total) || v.total < 0 || !Array.isArray(v.shown)) return { total: 0, shown: [] };
   const shown = v.shown.filter((p) => isObj(p) && typeof p.ref === 'string')
@@ -93,13 +63,6 @@ function readProblems(v) {
   return { total: Math.max(v.total, shown.length), shown };
 }
 
-/**
- * The file name a Content-Disposition carries: the exact UTF-8 `filename*` first, then the ASCII `filename`, else
- * `fallback`. Only the last path segment counts.
- * @param {string | null | undefined} header
- * @param {string} fallback
- * @returns {string}
- */
 export function dispositionName(header, fallback) {
   const h = typeof header === 'string' ? header : '';
   let name = '';
@@ -114,13 +77,6 @@ export function dispositionName(header, fallback) {
   return name.split(/[\\/]/).pop().trim() || fallback;
 }
 
-/**
- * Hand `blob` to the browser as a download named `name`: a hidden `a[download]`, clicked, its object URL let go of a
- * second later (Firefox drops a download whose URL is revoked at once, as app.js's patch download notes).
- * @param {string} name
- * @param {Blob} blob
- * @param {Document} [doc]
- */
 export function saveBlob(name, blob, doc = globalThis.document) {
   const win = doc.defaultView;
   const href = win.URL.createObjectURL(blob);
@@ -134,16 +90,6 @@ export function saveBlob(name, blob, doc = globalThis.document) {
   win.setTimeout(() => win.URL.revokeObjectURL(href), 1000);
 }
 
-/**
- * The stage head's Export: its trigger in `anchor` (hidden until `setReady(true)`, as only a finished round exports,
- * L6.3), the menu under it, and the dialogs. `getDesign()` is read at each use (`{id, kind, title, projectKey}`).
- * `toggle()` is also the HUD's end-state Export; a click inside `.dz-hud` counts as inside the menu.
- * @param {{doc: Document, win: Window, fetch: Function, getDesign: () => object, anchor: HTMLElement,
- *   showAfterMs?: number, pollMs?: number, save?: (name: string, blob: Blob, doc?: Document) => void}} deps
- *   `pollMs` is how often a video's dialog asks its render how far it is
- * @returns {{toggle: () => void, setReady: (on: boolean) => void, run: (format: string) => Promise<void>,
- *   openProject: () => Promise<void>, destroy: () => void}}
- */
 export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor, showAfterMs = 300, pollMs = 1000, save = saveBlob }) {
   const Abort = win?.AbortController ?? globalThis.AbortController;
   const make = (tag, cls, text) => el(doc, tag, cls, text);
@@ -157,13 +103,12 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
 
   let ready = false;
   let destroyed = false;
-  let job = null;   // the download in flight: { format, ctl, timer }
-  let film = null;  // a video's MP4 in flight: { ctl, timer, base }, from its start until its file is saved
-  let dlg = null;   // the open dialog: { type, modal, h, body, status, actions, guard, opener, ... }
+  let job = null;
+  let film = null;
+  let dlg = null;
 
   const menuIcon = (id) => svg(doc, 'svg', SVG_ATTRS, MENU_ICONS[id].map(([tag, map]) => svg(doc, tag, map)));
 
-  // The head's trigger and its menu, as the mockup builds them.
   const trigger = make('button', 'btn');
   trigger.type = 'button';
   trigger.setAttribute('aria-haspopup', 'menu');
@@ -192,18 +137,15 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     }
     b.addEventListener('click', (e) => {
       if (item.disabled) return;
-      // The flyout closes by itself only for [data-nav] items.
       fly.close(e.detail === 0 ? {} : { blur: true });
       if (item.id === 'project') void openProject();
-      else void run(item.id);   // `mp4` goes on to runFilm
+      else void run(item.id);
     });
     menu.append(b);
   }
   anchor.append(trigger, menu);
   const fly = createFlyout({ doc, win, trigger, menu, mode: 'down', inside: (t) => !!t.closest?.('.dz-hud') });
 
-  /** A `.viewer-modal > .card` dialog: the title on top, the status line and the buttons at the foot. `busy()` (the
-   *  guard's rule) holds Escape and the dialog's own Cancel while a request that writes is out. */
   function openDialog(type, heading, { kind, close, busy }) {
     shut({ refocus: false });
     const card = make('div', 'card dsx-card');
@@ -227,7 +169,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     return d;
   }
 
-  /** The open dialog goes; focus goes back where it was when the dialog opened, if that is still on the page. */
   function shut({ refocus = true } = {}) {
     if (!dlg) return;
     const d = dlg;
@@ -242,13 +183,11 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     d.status.textContent = text;
     d.status.classList.toggle('is-err', err && !!text);
   };
-  /** Focus the dialog's primary, else its first button, unless focus is already inside it. */
   const focusIn = (d) => {
     if (d.modal.contains(doc.activeElement)) return;
     (d.actions.querySelector('.btn-primary:not([disabled])') || d.actions.querySelector('button:not([disabled])'))?.focus();
   };
 
-  // A download's dialog: one at a time, reused by Try again, and closing it is a Cancel.
   const downloadDialog = (format) => (dlg?.type === 'download' ? dlg : openDialog('download', LABELS[format], { kind: 'decision', close: cancel }));
 
   function paintBusy(d, format) {
@@ -266,8 +205,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       onClick: () => shut() }), button(doc, 'Try again', { variant: 'primary', onClick: () => { void run(format); } }));
     focusIn(d);
   }
-  /** The bar of a video's render at `pct` of 100. It is made once per dialog and kept from answer to answer, so its
-   *  fill glides. The bar tells a screen reader its value; the number beside it is for the eye. */
   function filmBar(d, pct) {
     let bar = d.body.querySelector('.dsx-bar');
     if (!bar) {
@@ -287,7 +224,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     bar.firstElementChild.style.width = `${pct}%`;
     bar.nextElementSibling.textContent = `${pct}%`;
   }
-  /** A video's render, as its job says it stands: `null` before the job has answered. */
   function paintFilm(d, status) {
     d.h.textContent = LABELS.mp4;
     filmBar(d, status ? filmPercent(status.done, status.total) : 0);
@@ -313,8 +249,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     focusIn(d);
   }
 
-  /** Cancel: the request is aborted and its dialog goes at once; its late answer paints nothing. Its dialog is on
-   *  screen, so its timer has already fired. A video's render is stopped on the server too. */
   function cancel() {
     const j = job;
     job = null;
@@ -323,8 +257,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     shut();
   }
 
-  /** A video's MP4 in flight is let go of: no more asking, its requests aborted. With `stop`, the server's render
-   *  too: the dialog's Stop. Without (the page goes), the render finishes and its file waits for the next export. */
   function dropFilm({ stop = false } = {}) {
     const f = film;
     if (!f) return;
@@ -333,11 +265,10 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     f.ctl.abort();
     if (!stop) return;
     try {
-      Promise.resolve(fetchFn(`${f.base}/mp4`, { method: 'DELETE' })).catch(() => { /* the render ends by itself */ });
-    } catch { /* the same */ }
+      Promise.resolve(fetchFn(`${f.base}/mp4`, { method: 'DELETE' })).catch(() => {});
+    } catch {}
   }
 
-  /** Video (MP4): start the render (or join the one that runs), follow it, save its file. */
   async function runFilm() {
     const mine = { ctl: new Abort(), timer: 0, base: `/api/design/${encodeURIComponent(design().id)}/export` };
     film = mine;
@@ -348,7 +279,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       paintRefusal(downloadDialog('mp4'), 'mp4', text);
     };
     const bodyOf = async (res) => { try { return await res.json(); } catch { return null; } };
-    /** One answer of the job: go on asking, fetch the file, or say what went wrong. */
     async function onStatus(res) {
       const body = await bodyOf(res);
       if (!live()) return;
@@ -379,7 +309,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       if (problems.total > 0) paintProblems(downloadDialog('mp4'), problems);
       else if (dlg?.type === 'download') shut();
     }
-    // A render always takes a while, so its dialog is there from the start.
     paintFilm(downloadDialog('mp4'), null);
     try {
       await onStatus(await post({ format: 'mp4' }, mine.ctl.signal));
@@ -398,7 +327,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       win.clearTimeout(mine.timer);
       if (job === mine) job = null;
     };
-    // Try again repaints the open dialog at once; a first try shows one only if it is still going after showAfterMs.
     if (dlg?.type === 'download') paintBusy(dlg, format);
     else mine.timer = win.setTimeout(() => { paintBusy(downloadDialog(format), format); }, showAfterMs);
     try {
@@ -421,7 +349,7 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       if (problems.total > 0) paintProblems(downloadDialog(format), problems);
       else if (dlg?.type === 'download') shut();
     } catch {
-      if (job !== mine) return;   // cancelled or destroyed: nothing to paint
+      if (job !== mine) return;
       settle();
       paintRefusal(downloadDialog(format), format, DROPPED);
     }
@@ -429,9 +357,7 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
 
   async function openProject() {
     if (destroyed) return;
-    let state = 'idle';    // idle | busy | exists | done
-    // The copy writes into the person's project whatever happens to the page: its answer must be shown, so nothing
-    // closes the dialog while it is out (modal-guard's busy rule).
+    let state = 'idle';
     const d = openDialog('project', LABELS.project, { kind: 'form', close: () => shut(), busy: () => state === 'busy' });
     const projectId = `dsx-project-${++seq}`;
     const folderId = `dsx-folder-${seq}`;
@@ -463,8 +389,8 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     replaceRow.append(box, make('span', null, 'Replace these files'));
     d.body.append(projectField, folderField, list, replaceRow);
 
-    let projects = null;   // the projects that exist, once loaded
-    let asked = null;      // the {projectKey, subdir} the shown collisions were found for, and their list's key
+    let projects = null;
+    let asked = null;
     const cancelBtn = button(doc, 'Cancel', { cls: 'btn', onClick: () => d.guard.cancel() });
     const go = button(doc, 'Copy', { variant: 'primary', onClick: () => {
       if (state === 'done') shut();
@@ -477,7 +403,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       go.disabled = !done && (state === 'busy' || !projects?.length || (state === 'exists' && !box.checked));
       cancelBtn.hidden = done;
       cancelBtn.disabled = state === 'busy';
-      // The target is fixed while its copy is asked: an answer is only ever about the folder on screen.
       folder.disabled = state === 'busy';
       sel.disabled = state === 'busy' || !projects?.length;
     };
@@ -490,8 +415,6 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       box.checked = false;
       asked = null;
     };
-    // Editing the target drops a collision answer, since it was about the old folder. The select and the input only:
-    // a listener on the card would hear the checkbox too.
     const edited = () => {
       if (state === 'busy') return;
       state = 'idle';
@@ -503,13 +426,11 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     folder.addEventListener('input', edited);
     box.addEventListener('change', paintGo);
     paintGo();
-    d.guard.markClean();   // the form was built after the dialog opened
+    d.guard.markClean();
 
     async function copy() {
       if (state === 'busy' || !sel.value) return;
       const body = { format: 'project', ...target() };
-      // Replace only the files listed, in the folder they were found in: the key names that list and that real folder,
-      // and a list or a folder that changed since comes back as a new 409 with nothing written.
       if (state === 'exists' && box.checked && sameTarget(asked)) {
         body.overwrite = true;
         body.collisionsKey = asked.key;
@@ -529,12 +450,10 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       clearCollisions();
       if (res?.ok && isObj(answer) && answer.ok === true) {
         state = 'done';
-        d.guard.markClean();   // copied: nothing is left to lose
+        d.guard.markClean();
         const n = Number(answer.files) || 0;
         setStatus(d, `Copied ${n} ${n === 1 ? 'file' : 'files'} to ${String(answer.target ?? body.subdir)}`);
       } else if (res?.status === 409 && isObj(answer) && answer.code === 'exists' && !sameTarget(body)) {
-        // The target changed while it was asked (the fields are fixed meanwhile, so only a script can): the answer is
-        // about a folder no longer on screen.
         state = 'idle';
         setStatus(d, '');
       } else if (res?.status === 409 && isObj(answer) && answer.code === 'exists') {

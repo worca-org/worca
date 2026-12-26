@@ -1,4 +1,3 @@
-// test/terminal-line.test.mjs — the pipes-mode line editor (#573, D10).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createLineEditor, cellWidth } from '../ui/public/terminal-line.mjs';

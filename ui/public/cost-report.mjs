@@ -1,7 +1,3 @@
-// ui/public/cost-report.mjs — Statistics › Cost: the Cost and value report (labels-cost-tags s3). KPIs, filter bar,
-// Allocate by → then by, the stacked area chart, one expandable table, saved views, Download CSV. The math is
-// src/shared/cost/allocation.mjs; this module paints and keeps the person's choices (per browser). app.js keeps ONE
-// instance, so a refetch repaints the same chart and its areas morph.
 import {
   allocate, allocationSeries, matchesFilters, dimensionOptions, valueOptions, valueLabel, formatShare, reportCsv,
 } from '../../src/shared/cost/allocation.mjs';
@@ -15,7 +11,6 @@ export const COST_STATE_KEY = 'worca-cc.stats.cost.v1';
 export const COST_VIEWS_KEY = 'worca-cc.stats.costViews.v1';
 const MAX_VIEWS = 20;
 const MAX_FILTERS = 10;
-/** The table's columns after the row name: the head, and each cell's label when the rows stack on phones. */
 const VALUE_HEADS = ['Share', 'AI spend', 'Human hours', 'Saved', '$ per hour', 'Runs'];
 
 function readJson(storage, key, fallback) {
@@ -23,7 +18,7 @@ function readJson(storage, key, fallback) {
 }
 // Why: setItem throws when browser storage is full or blocked, and then the report stops repainting.
 function writeJson(storage, key, value) {
-  try { storage?.setItem(key, JSON.stringify(value)); } catch { /* private mode */ }
+  try { storage?.setItem(key, JSON.stringify(value)); } catch {}
 }
 const cleanFilters = (a) => (Array.isArray(a) ? a : [])
   .filter((f) => f && typeof f.dim === 'string' && (typeof f.value === 'string' || f.value === null))
@@ -35,14 +30,12 @@ export const cleanState = (v) => ({
   filters: cleanFilters(v?.filters),
 });
 
-/** Saved views (per browser, clarified): [{ name, by, thenBy, metric, filters }], oldest first, at most 20. */
 export function loadViews(storage, key = COST_VIEWS_KEY) {
   const list = readJson(storage, key, []);
   return (Array.isArray(list) ? list : [])
     .filter((v) => v && typeof v.name === 'string' && v.name.trim())
     .map((v) => ({ name: v.name.trim().slice(0, 60), ...cleanState(v) })).slice(-MAX_VIEWS);
 }
-/** Save (a name used before, in any case, is replaced) → the new list. */
 export function saveView(storage, name, state, key = COST_VIEWS_KEY) {
   const n = String(name || '').trim().slice(0, 60);
   if (!n) return loadViews(storage, key);
@@ -57,18 +50,10 @@ export function deleteView(storage, name, key = COST_VIEWS_KEY) {
   return list;
 }
 
-/** The first policy dimension, else the cost tag key with the most spend, else Person. */
 export function defaultBy(options) {
   return (options.find((o) => o.group === 'policy') || options.find((o) => o.group === 'other') || { id: 'person' }).id;
 }
 
-/**
- * @param {{ doc?, fmt?, storage?, reducedMotion?, onOpenRuns?: ((ids: string[]) => void)|null,
- *   onDownload(csv: string, name: string): void, stateKey?, viewsKey?, csvName?(state, key): string,
- *   extras?(ctx: { runs, model, by, byLabel }): { lead?: Node|null, tail?: Node[] } }} deps
- *   onOpenRuns null: the runs are not this machine's (Team metrics), so no run links and no "select unallocated".
- * @returns {{ el: HTMLElement, update({ data, dims, rangeLabel, range }): void, state: object }}
- */
 export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT, storage = null, reducedMotion = false,
   onOpenRuns = () => {}, onDownload = () => {}, stateKey = COST_STATE_KEY, viewsKey = COST_VIEWS_KEY,
   csvName = (s, key) => `statistics-${s.range}-cost-${key}.csv`, extras = null } = {}) {
@@ -95,20 +80,15 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
   const rowsByPath = new Map();
   const persist = () => writeJson(storage, stateKey, cleanState(st));
   const dimLabel = (dim) => options.find((o) => o.id === dim)?.label || (dim.startsWith('tag:') ? dim.slice(4) : dim);
-  // A person's value can be a key (`HASH@shared`): the loaded runs carry the name shown for it.
   const filterLabel = (f) => (f.dim === 'person' && f.value !== null
     && [...(st.data?.report?.runs || []), ...(st.data?.report?.prevRuns || [])].find((r) => r.person === f.value && r.personLabel)?.personLabel) || valueLabel(f.dim, f.value);
   const askOn = () => !st.filters.length && !!st.data?.report?.ask;
-  // Requirements spend: like Chat's. With its flag off the server sends it only for money already spent, which
-  // stays in Spent, so the row stays too and the report agrees with Statistics.
   const reqOn = () => !st.filters.length && !!st.data?.report?.requirements;
-  // Design spend (the Design page): the same rule as Requirements, also after its flag is turned off.
   const designOn = () => !st.filters.length && !!st.data?.report?.design;
 
   function paintKpis(prev) {
     const t = model.total;
     const none = model.rows.find((r) => r.kind === 'none');
-    // The red lives on `.stat-tile .stat-value.is-neg` (style.css), as renderKpiRow's Saved tile sets it.
     const savedTile = statTile(doc, { iconD: STAT_ICONS.saved, label: 'Saved',
       valueNodes: [doc.createTextNode(signedUsd(fmt, t.savedUsd))], title: SAVED_NOTE });
     savedTile.querySelector('.stat-value').classList.toggle('is-neg', t.savedUsd < 0);
@@ -170,7 +150,7 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
 
   function shareCell(row) {
     const td = h(doc, 'td', 'cr-share-cell');
-    const inner = h(doc, 'span', 'cr-share-in');      // flex lives on the inner span: a flex td stops being a table cell
+    const inner = h(doc, 'span', 'cr-share-in');
     const barEl = h(doc, 'span', 'cr-share-bar');
     const fill = h(doc, 'span', 'cr-share-fill');
     fill.style.width = `${model.total.units > 0 ? Math.min(100, (row.units / model.total.units) * 100) : 0}%`;
@@ -183,15 +163,13 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
   function rowEl(row, depth, parentPath) {
     const path = parentPath ? `${parentPath}/${row.key}` : row.key;
     rowsByPath.set(path, row);
-    // `cr-kind-…`, never `cr-${kind}`: a value row classed `cr-value` would match the click handler's
-    // closest('.cr-value') from ANY cell, so "N runs" would add a filter instead of opening the runs.
     const tr = h(doc, 'tr', `cr-row cr-kind-${row.kind}${depth ? ' cr-row-child' : ''}`);
     tr.dataset.path = path;
     tr.dataset.top = parentPath ? parentPath.split('/')[0] : row.key;
-    tr.dataset.depth = String(depth);                  // read back by toggle(); the CSS variable only indents
+    tr.dataset.depth = String(depth);
     tr.style.setProperty('--cr-depth', String(depth));
     const nameTd = h(doc, 'td', 'cr-name');
-    const name = h(doc, 'div', 'cr-name-in');         // flex wrapper, so the td stays a table cell
+    const name = h(doc, 'div', 'cr-name-in');
     nameTd.append(name);
     const kids = row.kind === 'other' ? row.members : row.children;
     if (kids.length) {
@@ -218,13 +196,11 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
       savedTd,
       h(doc, 'td', 'num', row.usdPerHour == null ? '—' : `${fmt.usd(row.usdPerHour)}/h`),
       runsTd);
-    // Stacked on phones the thead is clipped: the name leads the row, every other cell names its column.
     nameTd.classList.add('table-main');
     VALUE_HEADS.forEach((t, i) => { tr.cells[i + 1].dataset.label = t; });
     return tr;
   }
 
-  /** The row and, when expanded, its descendants (depth-first). */
   function rowTree(row, depth, parentPath) {
     const tr = rowEl(row, depth, parentPath);
     const out = [tr];
@@ -251,7 +227,7 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
   }
 
   function toggle(path) {
-    const tr = [...tableCard.querySelectorAll('tr[data-path]')].find((x) => x.dataset.path === path);   // no selector escaping
+    const tr = [...tableCard.querySelectorAll('tr[data-path]')].find((x) => x.dataset.path === path);
     const row = rowsByPath.get(path);
     if (!tr || !row) return;
     const depth = Number(tr.dataset.depth) || 0;
@@ -340,7 +316,6 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     if (t.closest('.cr-add-filter')) {
       const anchor = () => bar.querySelector('.cr-add-filter');
       openDimensionPicker({ doc, anchor, options: pickerOptions(), title: 'Add filter', onPick: (id) => {
-        // Values come from the runs the OTHER filters leave: a chip on this dimension is about to be replaced.
         const vals = valueOptions(st.data.report.runs.filter((r) => matchesFilters(r, st.filters.filter((f) => f.dim !== id))), id);
         openDimensionPicker({ doc, anchor, title: `${dimLabel(id)} is`, placeholder: 'Search values', empty: 'No matching values.',
           options: vals.map((v) => ({ id: v.value === null ? '\u0000none' : v.value, label: v.label, hint: fmt.usd(v.spentUsd) })),
@@ -368,7 +343,7 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     if (t.closest('.cr-save-view')) { openSaveForm(); return; }
     if (t.closest('.cr-delete-view')) {
       deleteView(storage, st.view, viewsKey); st.view = ''; paintControls();
-      controls.querySelector('.cr-views')?.focus();   // the button is gone after the repaint: focus the select
+      controls.querySelector('.cr-views')?.focus();
       return;
     }
   });

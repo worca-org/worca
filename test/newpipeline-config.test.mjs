@@ -1,6 +1,3 @@
-// test/newpipeline-config.test.mjs — the New run form's workflow panel (rows, loops, saves) and its guardrails picker,
-// in the real app, booted once. What the form takes from the first answer of the app's life (the agent list, the install's
-// default guardrails) is in newpipeline-config-first-load.test.mjs and newpipeline-config-upgraded-install.test.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -8,7 +5,7 @@ import { checkRows } from './helpers/rows.mjs';
 
 const PROJECT = '/tmp/proj';
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
-let server = null;   // the test's own answers first
+let server = null;
 const app = useSharedApp({ before, beforeEach, after }, {
   resetHash: 'new',
   fetchHandler: (url, opts) => {
@@ -19,12 +16,9 @@ const app = useSharedApp({ before, beforeEach, after }, {
     if (url.includes('/api/agents')) return ok({ agents: AGENTS });
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   },
-  // the rows' change handler names these two without `window.`
   setup: (window) => { for (const k of ['HTMLInputElement', 'HTMLSelectElement']) globalThis[k] = window[k]; },
 });
 
-/** New run as a fresh page shows it with the test's answers: the last test's project, workflow and rows dropped, then the
- *  project list read again, whose only project is picked. */
 async function boot({ fetchHandler = null } = {}) {
   const { window, document: doc } = app;
   server = (url) => (url.includes('/api/config') ? ok({ config: { steps: {}, customModels: [], activeWorkflowId: 'wf_default' }, models: [], efforts: [] }) : null);
@@ -35,13 +29,12 @@ async function boot({ fetchHandler = null } = {}) {
   await app.settle(6);
   assert.equal(doc.getElementById('workflowSelect').value, 'wf_default');
   server = fetchHandler;
-  app.go('new');   // a new visit reads the workflows again
+  app.go('new');
   app.recv({ type: 'projects-changed' });
   await app.settle(6);
   return { window };
 }
 
-// A two-step workflow with one parallel member and one feedback loop.
 const WF = {
   id: 'wf_x', name: 'Demo',
   steps: [
@@ -66,10 +59,8 @@ test('buildNodeConfigRows (v1 steps): order, labels/colors, run-config overlay, 
       assert.deepEqual(rows.map((r) => r.nodeId), ['s0_0', 's1_0', 's1_1', 's2_0']);
       assert.deepEqual(rows.map((r) => r.key), ['planner', 'implementer', 'manualTestsChecklist', 'reviewer']);
       assert.deepEqual(rows.map((r) => r.label), ['Plan', 'Implement', 'Manual Tests Checklist', 'Review']);
-      assert.deepEqual(rows.map((r) => r.color), ['violet', 'peach', 'blue', 'blue']); // C5: manualTestsChecklist is blue (two blue pills: checklist + reviewer)
-      // step indices preserved (used for the "Step N · parallel" hint)
+      assert.deepEqual(rows.map((r) => r.color), ['violet', 'peach', 'blue', 'blue']);
       assert.deepEqual(rows.map((r) => r.stepIndex), [0, 1, 1, 2]);
-      // no run-config => empty model/effort
       assert.deepEqual(rows.map((r) => r.model), ['', '', '', '']);
       assert.deepEqual(rows.map((r) => r.effort), ['', '', '', '']);
     } },
@@ -80,8 +71,8 @@ test('buildNodeConfigRows (v1 steps): order, labels/colors, run-config overlay, 
       assert.equal(byId.s1_0.model, 'claude-opus-4-8');
       assert.equal(byId.s1_0.effort, 'high');
       assert.equal(byId.s2_0.model, 'claude-sonnet-4-6');
-      assert.equal(byId.s2_0.effort, '');      // absent in run-config -> ''
-      assert.equal(byId.s0_0.model, '');        // untouched node
+      assert.equal(byId.s2_0.effort, '');
+      assert.equal(byId.s0_0.model, '');
     } },
     { name: 'buildNodeConfigRows tolerates a key missing from the registry (falls back to the key as label, no color)', run: () => {
       const wf = { id: 'w', steps: [[{ id: 'n0', key: 'ghost' }]], feedbacks: [] };
@@ -113,11 +104,9 @@ test('buildNodeConfigRows (v1 steps): order, labels/colors, run-config overlay, 
         manualTestsChecklist: { key: 'manualTestsChecklist', displayName: 'MTC', color: 'blue', order: 5 },
         reviewer: { key: 'reviewer', displayName: 'Review', color: 'blue', order: 4 },
       };
-      // No run-config => sidecar defaults (planner true, others false/absent).
       let rows = window.__np.buildNodeConfigRows(WF, reg, { nodes: {}, feedbacks: {} });
       assert.equal(rows.find((r) => r.nodeId === 's0_0').fanOut, true);
       assert.equal(rows.find((r) => r.nodeId === 's1_0').fanOut, false);
-      // Saved override beats sidecar default both directions.
       rows = window.__np.buildNodeConfigRows(WF, reg, { nodes: { s0_0: { fanOut: false }, s1_0: { fanOut: true } }, feedbacks: {} });
       assert.equal(rows.find((r) => r.nodeId === 's0_0').fanOut, false);
       assert.equal(rows.find((r) => r.nodeId === 's1_0').fanOut, true);
@@ -138,8 +127,6 @@ test('renderEffortSelect lists the model\'s efforts on the row\'s harness', asyn
   assert.deepEqual([...effortSel.options].map((o) => o.value), ['', 'minimal', 'low', 'medium', 'high']);
   window.__np.renderEffortSelect(effortSel, { model: '', effort: '' });
   assert.deepEqual([effortSel.options[0].textContent, effortSel.disabled], ['(pick a model first)', true]);
-  // A model the catalog lost: its stored effort is the one option, so a save of another tunable sends it back; with
-  // none stored the select reads as it does with no model.
   window.__np.renderEffortSelect(effortSel, { model: 'gone-9', effort: 'high' });
   assert.deepEqual([[...effortSel.options].map((o) => [o.value, o.textContent]), effortSel.value, effortSel.disabled],
     [[['high', 'high']], 'high', true]);
@@ -148,7 +135,6 @@ test('renderEffortSelect lists the model\'s efforts on the row\'s harness', asyn
     [[['', '(pick a model first)']], '', true]);
 });
 
-// A saved workflow served by the mocked API for the selector tests below.
 const SAVED_WF = {
   id: 'wf_x', name: 'Demo',
   steps: [
@@ -158,7 +144,6 @@ const SAVED_WF = {
   ],
   feedbacks: [{ id: 'fb_0', from: 's2_0', to: 's1_0' }],
 };
-// The app reads the agent list once and keeps it, so every test of the file has the same one.
 const AGENTS = [
   { key: 'planner', displayName: 'Plan', color: 'violet', order: 1,
     inputs: [{ id: 'task', type: 'md', required: true }],
@@ -212,8 +197,6 @@ test('selecting Default again renders the five built-in stages through the SAME 
   pickWorkflow(window, 'wf_default');
   await new Promise((r) => setTimeout(r, 0));
   const doc = window.document;
-  // The Default workflow is no longer static markup — it is rows like any other,
-  // but its controls still carry the legacy per-ROLE key that saveStep writes.
   const names = [...doc.querySelectorAll('#agents-rows .agent-name')].map((n) => n.textContent);
   assert.deepEqual(names, ['Clarify', 'Plan', 'Refine', 'Implement', 'Review']);
   assert.ok(doc.querySelector('.step-model[data-role="planner"]').matches('button.mdl-pick'));
@@ -230,17 +213,13 @@ test('saved run-config preselects a node\'s model+effort and marks the row modif
   assert.equal(doc.querySelector('#agents-rows .step-model[data-node-id="s1_0"]').value, 'claude-opus-4-8');
   assert.equal(doc.querySelector('#agents-rows .step-effort[data-node-id="s1_0"]').value, 'high');
   assert.equal(doc.querySelector('#wf-feedback-config input[data-fb-id="fb_0"]').value, '7');
-  // the collapsed row states the effective config, so nothing has to be opened
   assert.match(doc.querySelector('.agent-sum[data-node-id="s1_0"]').textContent, /Opus 4\.8 · high/);
-  // ...and is flagged as deviating from the workflow default
   const row = doc.querySelector('.agent-row[data-node-id="s1_0"]');
   assert.ok(row.querySelector('.agent-mod'), 'modified row must carry the dot');
   assert.ok(!doc.querySelector('.agent-row[data-node-id="s0_0"] .agent-mod'), 'untouched row must not');
   assert.equal(doc.querySelector('#agentsSummary').textContent, '1 modified');
 });
 
-// Capture PATCH /api/config bodies (CONV-2) while still serving the
-// workflow/agents/config GETs. Returns { window, posts } (posts = PATCH bodies).
 async function bootCapturing(extraConfig = {}) {
   const posts = [];
   const base = workflowFetch(extraConfig);
@@ -271,7 +250,7 @@ test('changing a node model PATCHes { ..., nodes: { [nodeId]: { model, effort } 
   assert.equal(body.projectDir, PROJECT);
   assert.equal(body.workflowId, 'wf_x');
   assert.equal(body.nodes.s1_0.model, 'claude-opus-4-8');
-  assert.equal(body.nodes.s1_0.effort, ''); // new model resets effort
+  assert.equal(body.nodes.s1_0.effort, '');
 });
 
 test('changing a feedback cycle count PATCHes { ..., feedbacks: { [fbId]: { maxCycles } } }', async () => {
@@ -317,7 +296,6 @@ test('submitting posts the selected workflowId (default first, then a picked sav
   await new Promise((r) => setTimeout(r, 0));
   await checkRows([
     { name: 'submitting the run posts the selected workflowId (default by default)', run: async () => {
-      // default selected
       window.document.querySelector('#prompt').value = 'do a thing';
       window.document.querySelector('#run-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 0));
@@ -346,11 +324,11 @@ test('buildFeedbackRows (v1): "<to> ← <from>", self-loop, (step N) disambiguat
       assert.equal(rows.length, 1);
       const r = rows[0];
       assert.equal(r.fbId, 'fb_0');
-      assert.equal(r.fromLabel, 'Review');     // s2_0 -> reviewer  -> "Review"
-      assert.equal(r.toLabel, 'Implement');    // s1_0 -> implementer -> "Implement"
+      assert.equal(r.fromLabel, 'Review');
+      assert.equal(r.toLabel, 'Implement');
       assert.equal(r.selfLoop, false);
       assert.equal(r.label, 'Implement ← Review');
-      assert.equal(r.maxCycles, 3);            // unset -> default 3 (unchanged)
+      assert.equal(r.maxCycles, 3);
     } },
     { name: 'buildFeedbackRows renders a self-loop (from === to) as "<name> ↺ (self loop)"', run: () => {
       const wf = {
@@ -364,7 +342,6 @@ test('buildFeedbackRows (v1): "<to> ← <from>", self-loop, (step N) disambiguat
       assert.equal(rows[0].label, 'Refine Plan ↺ (self loop)');
     } },
     { name: 'buildFeedbackRows appends "(step N)" when an endpoint agent appears more than once', run: () => {
-      // Two implementer nodes (steps 3 & 4); loop from the later one back to the earlier one.
       const wf = {
         id: 'w',
         steps: [
@@ -381,13 +358,11 @@ test('buildFeedbackRows (v1): "<to> ← <from>", self-loop, (step N) disambiguat
       assert.equal(rows[0].label, 'Implement (step 3) ← Implement (step 4)');
     } },
     { name: 'buildFeedbackRows composes the "(step N)" suffix with the self-loop wrapper', run: () => {
-      // A duplicated agent that also feeds back to itself: suffix is computed on the
-      // endpoint, THEN the self-loop wrapper is applied — both rules compose.
       const wf = {
         id: 'w',
         steps: [
           [{ id: 's0_0', key: 'reviewer' }],
-          [{ id: 's1_0', key: 'reviewer' }],   // "Review" now appears twice -> ambiguous
+          [{ id: 's1_0', key: 'reviewer' }],
         ],
         feedbacks: [{ id: 'fb_self', from: 's1_0', to: 's1_0' }],
       };
@@ -400,11 +375,11 @@ test('buildFeedbackRows (v1): "<to> ← <from>", self-loop, (step N) disambiguat
       const wf = {
         id: 'w',
         steps: [[{ id: 's0_0', key: 'planner' }]],
-        feedbacks: [{ id: 'fb_0', from: 's9_9', to: 's0_0' }],   // s9_9 absent from steps
+        feedbacks: [{ id: 'fb_0', from: 's9_9', to: 's0_0' }],
       };
       const rows = window.__np.buildFeedbackRows(wf, REGISTRY, { feedbacks: {} });
-      assert.equal(rows[0].fromLabel, 's9_9');   // unknown id -> raw id, never blank
-      assert.equal(rows[0].toLabel, 'Plan');     // s0_0 -> planner -> "Plan"
+      assert.equal(rows[0].fromLabel, 's9_9');
+      assert.equal(rows[0].toLabel, 'Plan');
       assert.equal(rows[0].label, 'Plan ← s9_9');
     } },
   ]);
@@ -444,7 +419,7 @@ test('toggling a default-row fan-out checkbox POSTs the step fanOut', async () =
     }
     return null;
   } });
-  selectProjectAnd(window); // saveStep needs a selected project (selectedProjectPath)
+  selectProjectAnd(window);
   await new Promise((r) => setTimeout(r, 0));
   const cb = window.document.querySelector('.step-fanout[data-role="planner"]');
   cb.checked = true;
@@ -479,9 +454,6 @@ test('a default row pinned to a harness keeps its harness in the step POST when 
   assert.deepEqual([posts[0].step, posts[0].model, posts[0].effort, posts[0].engine, posts[0].fanOut], ['planner', 'gpt-5.5', 'low', 'codex', true]);
 });
 
-// A transient /api/workflows failure must not silently rebuild the dropdown to
-// Default-only — that would reroute the next run submit to wf_default while the
-// user believes their saved workflow is active.
 test('a failing GET /api/workflows keeps the dropdown entries and the active selection', async () => {
   let failList = false;
   const base = workflowFetch();
@@ -496,7 +468,7 @@ test('a failing GET /api/workflows keeps the dropdown entries and the active sel
   pickWorkflow(window, 'wf_x');
   await new Promise((r) => setTimeout(r, 0));
   failList = true;
-  selectProjectAnd(window); // re-entry -> loadConfig -> loadWorkflowsInto hits the failing list
+  selectProjectAnd(window);
   await new Promise((r) => setTimeout(r, 0));
   await new Promise((r) => setTimeout(r, 0));
   const sel = window.document.querySelector('#workflowSelect');
@@ -505,8 +477,6 @@ test('a failing GET /api/workflows keeps the dropdown entries and the active sel
   assert.equal(sel.value, 'wf_x', 'active selection preserved');
   assert.ok(window.document.querySelectorAll('#agents-rows .agent-row').length > 0, 'node rows still rendered');
 });
-
-// ── guardrails picker (per-run model) ────────────────────────────────────────
 
 const GR_EMPTY = { honorProjectSettings: true, envScrub: false, envAllowlist: [], protectedPaths: [], deny: [] };
 const GR_SETS = [
@@ -594,7 +564,7 @@ test('a failing guardrails list keeps the dropdown options and selection (never 
   await new Promise((r) => setTimeout(r, 0));
   pickGuardrails(window, 'secure');
   fail = true;
-  selectProjectAnd(window); // project change re-runs loadConfig -> loadGuardrailsInto, which now fails
+  selectProjectAnd(window);
   await new Promise((r) => setTimeout(r, 0));
   const opts = [...window.document.querySelectorAll('#guardrailsSelect option')].map((o) => o.value);
   assert.ok(opts.includes('secure'), 'options kept on failure');
@@ -607,7 +577,6 @@ test('a VANISHED selection falls back to the default set with a VISIBLE form mes
   selectProjectAnd(window);
   await new Promise((r) => setTimeout(r, 0));
   pickGuardrails(window, 'gr_org');
-  // The set is deleted server-side; the next repopulation no longer lists it.
   list = GR_SETS.filter((g) => g.id !== 'gr_org');
   selectProjectAnd(window);
   await new Promise((r) => setTimeout(r, 0));
@@ -615,9 +584,6 @@ test('a VANISHED selection falls back to the default set with a VISIBLE form mes
   assert.match(window.document.querySelector('#form-msg').textContent, /no longer exists/, 'said out loud');
 });
 
-// Review of PR #376: populateBranchSelect had three un-guarded callers (project
-// change, target change, prefill) and whichever /api/branches response resolved
-// LAST rebuilt the options — wiping the source branch the prefill had just set.
 test('branch select: a slower, older /api/branches response cannot overwrite a newer one', async () => {
   let releaseA = null;
   const branches = (list, current) => ({ ok: true, status: 200, json: async () => ({ branches: list, current }) });
@@ -640,14 +606,10 @@ test('branch select: a slower, older /api/branches response cannot overwrite a n
   sel.value = '/tmp/projB'; sel.dispatchEvent(new window.Event('change', { bubbles: true }));
   for (let i = 0; i < 5; i++) await tick();
   assert.ok(values().includes('b-only'), `B's branches landed: ${values()}`);
-  releaseA();                                            // the stale response for A
+  releaseA();
   for (let i = 0; i < 5; i++) await tick();
   assert.ok(values().includes('b-only') && !values().includes('a-only'), `the stale A response lost: ${values()}`);
 });
-
-// ── v2 graph workflows in the New-Pipeline panel ─────────────────────────────
-// Every stored template is a version-2 graph now (P8 retired v1), so the panel's
-// fetch wrapper, its node rows and its cycle inputs must all speak `nodes`/`wires`.
 
 const graphOf = (id, name) => ({
   id, name, version: 2, domain: 'coding',
@@ -692,9 +654,6 @@ function v2Fetch(extraConfig = {}, seen = []) {
   };
 }
 
-// The bug: getWorkflowApi kept the v1 shape guard (`Array.isArray(data.steps)`),
-// so every saved graph — which carries nodes/wires and no steps — resolved to
-// null and painted "Could not load this workflow."
 test('selecting a saved v2 graph renders one row per agent node, not the could-not-load hint', async () => {
   const seen = [];
   const { window } = await boot({ fetchHandler: v2Fetch({}, seen) });
@@ -706,14 +665,10 @@ test('selecting a saved v2 graph renders one row per agent node, not the could-n
   assert.doesNotMatch(host.textContent, /Could not load this workflow/, 'no hint');
   const ids = [...host.querySelectorAll('.agent-row')].map((r) => r.dataset.nodeId);
   assert.deepEqual(ids, ['n_plan', 'n_impl', 'n_review'], 'agent nodes only, in launch order');
-  // I3: New run reads what the run will use (the version in use), never the Composer's draft.
   const reads = seen.filter((u) => u.includes('/api/workflows/wf_g'));
   assert.ok(reads.length && reads.every((u) => new URL(u, 'http://x').searchParams.get('use') === 'live'), reads.join(', '));
 });
 
-// The cycle inputs are driven by classifyLoops, which needs the agents' PORTS.
-// The panel must source them itself: the Composer's registry is only populated
-// when that view has been opened.
 test('a v2 loop wire gets its cycle input without the Composer ever loading', async () => {
   const { window } = await boot({ fetchHandler: v2Fetch() });
   selectProjectAnd(window);
@@ -726,9 +681,6 @@ test('a v2 loop wire gets its cycle input without the Composer ever loading', as
   assert.equal(fb.dataset.graph, '1', 'stamped as a graph row set (writes go to wires:{})');
 });
 
-// wf_default is a v2 graph too, and resolveGraph still layers the legacy
-// per-ROLE config under the per-node one. The rows must read the same layers,
-// or the panel shows "inherit" for a model the run actually uses.
 test('the built-in Default paints its real graph nodes and layers the legacy per-role config', async () => {
   const { window } = await boot({ fetchHandler: v2Fetch({ steps: { planner: { model: 'claude-opus-4-8', effort: 'high' } } }) });
   selectProjectAnd(window);
@@ -743,10 +695,6 @@ test('the built-in Default paints its real graph nodes and layers the legacy per
   assert.equal(plan.effort, 'high');
 });
 
-// A loop wire is one whose SOURCE output is `when: 'blocking'` (classifyLoops), so a loop that STARTS at a
-// script card — a test gate sending its failures back to the implementer — needs the script registry as
-// well as the agents' (spec §8.4: the panel fetches /api/agents and /api/scripts together). Cold page: the
-// Composer, whose index would otherwise be the fallback, never loaded.
 const GATE_SCRIPT = {
   key: 'runTests', displayName: 'Run tests', runtime: 'node', color: 'violet', verdict: { filename: 'tests-cycle{cycle}.json' },
   inputs: [{ id: 'done', type: 'void', required: false }],
@@ -793,7 +741,6 @@ test('a loop wire that starts at a SCRIPT card gets its cycle input on a cold pa
   assert.match(fb.textContent, /Implement ← Run tests/, 'the script end is named by its registry name, not its key');
   const ids = [...window.document.querySelectorAll('#agents-rows .agent-row')].map((r) => r.dataset.nodeId);
   assert.deepEqual(ids, ['n_plan', 'n_impl'], 'a script card has no per-project tunables: agent rows only');
-  // The pure builder takes the scripts explicitly (a list or a key -> meta index); without them the wire is not a loop.
   const reg = Object.fromEntries(AGENTS.map((a) => [a.key, a]));
   assert.deepEqual(window.__np.buildFeedbackRows(GATE_V2, reg, {}, [GATE_SCRIPT]).map((r) => [r.fbId, r.label, r.maxCycles]), [['w4', 'Implement ← Run tests', 5]]);
   assert.deepEqual(window.__np.buildFeedbackRows(GATE_V2, reg, { wires: { w4: { maxCycles: 2 } } }, { runTests: GATE_SCRIPT }).map((r) => r.maxCycles), [2]);
@@ -810,8 +757,6 @@ test('a failed /api/scripts fetch degrades to agent-only loop rows instead of br
   assert.doesNotMatch(window.document.querySelector('#agents-rows').textContent, /Could not load this workflow/);
 });
 
-// Settings › Memory: a pinned row (node-tunables.mjs `pinned`) shows the pair and locks model +
-// effort — through setAgentRowsEnabled(true) too, which re-enables every other control.
 test('a pinned agent row keeps its model and effort locked through a re-enable; the other tunables stay live', async () => {
   const { window } = await boot();
   window.__np._setModels([{ id: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: ['medium', 'high'] }]);

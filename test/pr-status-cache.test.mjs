@@ -1,6 +1,3 @@
-// test/pr-status-cache.test.mjs
-// The PR-status store every Worca process on the machine shares (src/core/pr-status-cache.mjs). The store lives in a
-// temp dir (useDir) and the clock is faked (setNow); nothing here talks to a host.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -22,7 +19,6 @@ afterEach(() => {
   store.reset();
   while (dirs.length) rmSync(dirs.pop(), { recursive: true, force: true });
 });
-/** A store in a fresh dir with the clock at NOW. */
 const use = () => { const d = tmp(); store.useDir(d); store.setNow(() => NOW); return d; };
 
 const OPEN = { state: 'OPEN', url: 'https://github.com/o/r/pull/3', number: 3, isDraft: false, mergeable: 'MERGEABLE' };

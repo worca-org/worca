@@ -1,6 +1,3 @@
-// test/damaged-json-stores.test.mjs — a JSON file Worca keeps and a person can open: one typing error in it must not cost
-// what it holds. Every store that reads its file, changes it and writes it back refuses while the file cannot be read,
-// leaves its bytes alone, and works again once the file is corrected. The rule itself: test/json-file.test.mjs.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -54,14 +51,12 @@ const pair = async (origin, act) => {
   return p.resolve(p.request({ origin, name: 'X', browser: 'chrome' }).requestId, 'approve');
 };
 const EXT = (c) => `chrome-extension://${c.repeat(32)}`;
-/** setFlags, which a test has to be allowed (HOME is this file's own). */
 const flag = async (patch) => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try { return await setFlags(patch); } finally { delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; }
 };
 const used = (file, note) => recordMemoryUsage([{ file, note, signal: 'read' }]);
 
-/** [the store, its file, what fills it, what changes it: [what a person does, the call]] */
 const STORES = [
   ['the settings', settingsFile, () => setTheme('dark'), [
     ['a setting', () => setTheme('light')],
@@ -125,7 +120,6 @@ const STORES = [
   ]],
 ];
 
-/** What a person's edit can leave: half the file, a comma too many, an object where Worca wrote text or the other way. */
 const halves = (text) => [text.slice(0, text.length >> 1), text.replace(/\}\s*$/, ',}\n'), '[]\n', 'null\n'];
 
 for (const [store, fileOf, fill, changes] of STORES) {
@@ -154,7 +148,7 @@ test('a file that cannot be opened for a moment stops the change: read as empty,
     const real = fs[name];
     t.mock.method(fs, name, (path, ...args) => {
       if (path !== locked) return real(path, ...args);
-      locked = null;   // only the first time: a virus scanner or a backup had it
+      locked = null;
       throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
     });
   }

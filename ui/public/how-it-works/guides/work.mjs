@@ -1,8 +1,3 @@
-// "How it works" copy for the work areas: Chat, Design, Runs, New run, Schedules, Statistics and
-// Team metrics. Static data only: no imports, no state, no DOM. area-guides.mjs freezes and serves it.
-// Every `controls` row names a label the copy mentions and the source file that draws it, so the
-// copy test can keep the words in step with the page.
-
 export const WORK_GUIDES = {
   chat: {
     title: 'How Chat works',

@@ -1,10 +1,3 @@
-// ui/public/speech-browser.mjs
-// The main-thread handle on one in-browser speech engine (speech-worker.mjs):
-// a lazily started module worker plus request/response bookkeeping. The worker
-// (and its loaded model) lives until release(), so a second voice session soon
-// after the first starts warm.
-
-/** createBrowserSpeech(win, 'stt' | 'tts') → { load(onProgress), transcribe(audio, language, signal), speak(text, opts, signal), release() } */
 export function createBrowserSpeech(win, kind) {
   let worker = null;
   let seq = 0;
@@ -21,9 +14,9 @@ export function createBrowserSpeech(win, kind) {
     worker = new win.Worker(`/speech-worker.mjs?kind=${kind}`, { type: 'module' });
     worker.onmessage = (ev) => {
       const m = ev.data || {};
-      if (m.op === 'progress') { if (onProgress) try { onProgress(m.loaded, m.total); } catch { /* paint only */ } return; }
+      if (m.op === 'progress') { if (onProgress) try { onProgress(m.loaded, m.total); } catch {} return; }
       const p = pending.get(m.id);
-      if (!p) return;                               // aborted: the answer is dropped
+      if (!p) return;
       pending.delete(m.id);
       if (m.ok) p.resolve(m); else p.reject(new Error(m.error || 'speech engine failed'));
     };
@@ -53,14 +46,13 @@ export function createBrowserSpeech(win, kind) {
     },
     async transcribe(audio, language, signal) {
       // Why: A transferred buffer is emptied: without the copy the caller's audio would be gone.
-      const copy = new Float32Array(audio);           // the VAD may reuse its buffer; ours is transferred
+      const copy = new Float32Array(audio);
       return (await call({ op: 'transcribe', audio: copy, language }, { transfer: [copy.buffer], signal })).text;
     },
     async speak(text, { voice, speed } = {}, signal) {
       const r = await call({ op: 'speak', text, voice, speed }, { signal });
       return { audio: r.audio, rate: r.rate };
     },
-    /** Free the model's memory (GPU and RAM); the next call starts a fresh worker. */
     release() {
       if (!worker) return;
       rejectAll(new DOMException('released', 'AbortError'));

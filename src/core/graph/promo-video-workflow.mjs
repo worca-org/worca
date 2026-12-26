@@ -1,17 +1,3 @@
-// src/core/graph/promo-video-workflow.mjs
-// The shipped Promo video workflow. Seeded by schema V60 as a v2 row (INSERT OR IGNORE), so a user
-// who edits or deletes it keeps their choice; refreshed on later bumps only while the stored shape is
-// one worca shipped (PROMO_VIDEO_SHIPPED_FINGERPRINTS), exactly like the Presentation seed.
-//
-//   Task ─▶ setup (form) ─▶ explore ─▶ write (approval form) ─▶ narrate ─▶ scenes ─▶ review ─pass─▶ render ─▶ End
-//   setup ─▶ voices ─▶ voice (form) ─▶ narrate          explore + write ─▶ capture ─▶ scenes
-//   setup + explore + write + narrate ─▶ mascot ─▶ scenes
-//   review.findings (≤2 cycles) / render.findings (≤1) ─▶ or ─▶ scenes.fixes
-//
-// The optional steps (voices, voice, mascot) skip themselves with a clean report when the setup
-// answers turn them off (a silent video, mascots off), so the graph never branches. The awaitAll
-// barriers make every multi-input step wait for all of its inputs on its first run, which is also
-// what makes the gates hold: nothing past the setup form starts until it is answered.
 import { deepFreeze } from './builtin-workflows.mjs';
 
 export const PROMO_VIDEO_WORKFLOW_ID = 'wf_promo_video';
@@ -25,26 +11,17 @@ export const GRAPH_PROMO_VIDEO_WORKFLOW = deepFreeze({
   updatedAt: '2026-10-16T00:00:00.000Z',
   nodes: [
     { id: 'n_task', kind: 'task', x: 40, y: 200, config: {} },
-    // Gate 1: tone, length, pace, mascots, audio (+ the ElevenLabs key, held as a secret env).
     { id: 'n_setup', kind: 'agent', key: 'promoSetup', x: 320, y: 200, config: { askQuestions: true } },
     { id: 'n_explore', kind: 'agent', key: 'promoExplorer', x: 600, y: 200, config: {} },
-    // Gate 3: the narration script + storyboard (approve, or apply my changes).
     { id: 'n_write', kind: 'agent', key: 'promoWriter', x: 880, y: 200, config: { askQuestions: true, awaitAll: true } },
-    // awaitAll: the script AND the voice pick (an empty pick on a silent run).
     { id: 'n_narrate', kind: 'script', key: 'promoNarrate', x: 1160, y: 200, config: { awaitAll: true } },
     { id: 'n_capture', kind: 'agent', key: 'promoCapture', x: 1440, y: 200, config: { awaitAll: true } },
-    // awaitAll: the first run waits for the timeline, the plates, the mascot and the storyboard; a fix
-    // cycle re-fires on the `fixes` loop token alone.
     { id: 'n_scenes', kind: 'agent', key: 'promoScenes', x: 1720, y: 200, config: { awaitAll: true, fanOut: true } },
     { id: 'n_review', kind: 'agent', key: 'promoReview', x: 2000, y: 200, config: {} },
     { id: 'n_render', kind: 'script', key: 'promoRender', x: 2280, y: 200, config: {} },
     { id: 'n_end', kind: 'end', x: 2560, y: 200, config: {} },
-    // The OPTIONAL cards, on a second row like Presentation's n_outputs: each skips itself (a clean
-    // "skipped" report) when its setup answer turns it off.
     { id: 'n_voices', kind: 'script', key: 'promoVoices', x: 600, y: 430, config: {} },
-    // Gate 2: listen to the matching voices and pick one (no question on a silent run).
     { id: 'n_voice', kind: 'agent', key: 'promoVoice', x: 880, y: 430, config: { askQuestions: true } },
-    // awaitAll: also waits for the timeline — the film dir is initialised by the narrate step.
     { id: 'n_mascot', kind: 'agent', key: 'promoMascot', x: 1440, y: 430, config: { awaitAll: true } },
     { id: 'n_or', kind: 'or', x: 2140, y: 430, config: { arity: 2 } },
   ],
@@ -73,9 +50,6 @@ export const GRAPH_PROMO_VIDEO_WORKFLOW = deepFreeze({
     { id: 'w22', from: { node: 'n_scenes', port: 'film' }, to: { node: 'n_review', port: 'film' } },
     { id: 'w25', from: { node: 'n_review', port: 'findings' }, to: { node: 'n_or', port: 'in1' }, config: { maxCycles: 2 } },
     { id: 'w26', from: { node: 'n_or', port: 'out' }, to: { node: 'n_scenes', port: 'fixes' } },
-    // The render runs ONCE per clean review: gated on `await`, it also takes `film` straight from the
-    // scenes step inside the fix loop — the Presentation bundle's shape, which cannot re-fire on a fresh
-    // payload alone (test/graph-scheduler.test.mjs pins it).
     { id: 'w27', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_render', port: 'await' } },
     { id: 'w28', from: { node: 'n_scenes', port: 'film' }, to: { node: 'n_render', port: 'film' } },
     { id: 'w30', from: { node: 'n_render', port: 'findings' }, to: { node: 'n_or', port: 'in2' }, config: { maxCycles: 1 } },
@@ -83,7 +57,4 @@ export const GRAPH_PROMO_VIDEO_WORKFLOW = deepFreeze({
   ],
 });
 
-/** Every shape this workflow has been SHIPPED as before the current one, newest last. Empty: the
- *  first shape is the constant above. When the shape changes, append the OUTGOING fingerprint here
- *  and bump SCHEMA_VERSION (the procedure is the one presentation-workflow.mjs documents). */
 export const PROMO_VIDEO_SHIPPED_FINGERPRINTS = Object.freeze([]);

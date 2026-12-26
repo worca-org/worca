@@ -1,6 +1,3 @@
-// test/flags-registry.test.mjs — the flag registry (docs/feature-flags.md, D1/D10): every entry is
-// well formed, inside its review window and not past it, and `requires` is acyclic. The fixture rows
-// pin each rule of registryProblems, so the real-registry row passing means something.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';

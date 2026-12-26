@@ -1,12 +1,3 @@
-// test/db-migrate-v105.test.mjs — workflow tests, Part 4 (plans/workflow-tests-part4-plan.md Task 1): your criteria, checked by
-// Worca. Five tables (judgements, answers, Check the checker rounds, the result you liked, the judge ledger) and the example's
-// criteria and checking model. This rung was v99 on feat/workflow-tests-part4 until dev took 96–100 (req_starts.note /
-// note_overrides, tool_tabs, designs.origin_thread_id, the design chats reset, pipelines.finished_at / credit_key:
-// test/db-migrate-v96.test.mjs to test/db-migrate-v100.test.mjs) and Parts 1 to 3 moved to 101 to 103, then v104 until dev
-// took 101 (ask_messages.superseded_by, test/db-migrate-v101.test.mjs) and Parts 1 to 3 moved to 102 to 104. A DB that branch
-// stamped 99 has every workflow-tests table but none of dev's 96–101 and skips dev's v99 reset's old gate (`current < 99`). A
-// DB it stamped 104 has every workflow-tests table and dev's 96–100 but not dev's 101. A DB stamped by any earlier state
-// reaches the current version complete.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,12 +10,7 @@ const NO_105 = `${NEW_TABLES.map((t) => `DROP TABLE ${t};`).join(' ')}
 const NO_WORKFLOW_TESTS = 'DROP TABLE wf_test_example_projects; DROP TABLE wf_test_run_tries; DROP TABLE wf_test_tries; DROP TABLE wf_test_runs; '
   + 'DROP TABLE wf_test_example_files; DROP TABLE wf_test_examples; ALTER TABLE pipelines DROP COLUMN is_test; '
   + 'DROP TABLE workflow_revisions; ALTER TABLE workflows DROP COLUMN live_version_no;';
-// dev's rung 101 (ask_messages.superseded_by, a voice merge) that a DB at dev's 100 or below, and every DB these branches
-// stamped, never ran.
 const DEV101 = 'ALTER TABLE ask_messages DROP COLUMN superseded_by;';
-// dev's rungs 96–101 (req_starts.note / note_overrides, tool_tabs, designs.origin_thread_id, pipelines.finished_at / credit_key,
-// with the run clock pipelines.elapsed_ms / elapsed_since, which have no rung of their own; v99 is a data step; and
-// ask_messages.superseded_by) that a DB at dev's 95 or below, and every DB these branches stamped below 100, never ran.
 const DEV96_101 = 'ALTER TABLE req_starts DROP COLUMN note; ALTER TABLE req_starts DROP COLUMN note_overrides; DROP TABLE tool_tabs; '
   + 'ALTER TABLE designs DROP COLUMN origin_thread_id; ALTER TABLE pipelines DROP COLUMN finished_at; '
   + `ALTER TABLE pipelines DROP COLUMN credit_key; ALTER TABLE pipelines DROP COLUMN elapsed_ms; ALTER TABLE pipelines DROP COLUMN elapsed_since; ${DEV101}`;
@@ -151,7 +137,7 @@ test('a DB already stamped 105 but missing a v105 table and a column (a divergen
   migrate(db);
   db.exec('DROP TABLE wf_test_judge_ledger; ALTER TABLE wf_test_examples DROP COLUMN criteria');
   assert.equal(version(db), SCHEMA_VERSION);
-  migrate(db);   // db.mjs migrate(): user_version >= SCHEMA_VERSION → reconcileSchema only
+  migrate(db);
   assert.deepEqual(shape(db), FRESH);
 });
 
@@ -162,7 +148,7 @@ test('fix round 3: a DB stamped current before wf_test_judgements.test_run_id ga
     INSERT INTO wf_test_judgements (workflow_id, example_id, criterion_fp, model, purpose, try_id, error, created_at)
     VALUES ('wf_a', 1, 'fp', 'm', 'try', 7, 'cap', '2026-11-20T00:00:00Z')`);
   assert.equal(version(db), SCHEMA_VERSION);
-  migrate(db);   // reconcileSchema adds the INCREMENTAL_COLUMNS gap whatever the stamp
+  migrate(db);
   assert.deepEqual(shape(db), FRESH);
   assert.deepEqual({ ...db.prepare('SELECT try_id, error, test_run_id FROM wf_test_judgements').get() }, { try_id: 7, error: 'cap', test_run_id: null });
 });

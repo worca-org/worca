@@ -1,4 +1,3 @@
-// test/ui-workflow-example-editor.test.mjs — Edit an example (canvas boards 2 and 24; C3, C5, C12, C20, G1, G5, G11, G17, G19).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -43,7 +42,6 @@ test('the board-2 layout (M1 numbering): title, actions, cards 1, 2, 3 on the le
     'Nobody watches while a test runs. If Worca asks one of these questions, it gets your answer.',
     'AI can answer differently each time. More tries give a surer result, and cost more.',
   ]);
-  // M1: the note comes first in card 4, then "A try passes only when everything below is met." covers only what is checked.
   assert.deepEqual([...root.querySelector('.wft-c3').children].slice(0, 4).map((c) => c.tagName + (c.classList.contains('field') ? '.field' : c.classList.contains('hint') ? '.hint' : '')),
     ['H2', 'DIV.field', 'P.hint', 'P']);
   assert.equal(root.querySelector('.wft-c3 > .hint').textContent, 'A try passes only when everything below is met.');
@@ -204,7 +202,7 @@ test('save, try once, the error line, files', async () => {
   click(byText(root, '.wft-acts button', 'Try your draft once now'));
   await tick();
   assert.equal(calls[1][0], 'tryOnce');
-  assertRunIcon(byText(root, '.wft-acts button', 'Try your draft once now'), 'Try your draft once now');   // after the try settled
+  assertRunIcon(byText(root, '.wft-acts button', 'Try your draft once now'), 'Try your draft once now');
   const x = root.querySelector('.wft-file-x');
   assert.deepEqual([x.getAttribute('aria-label'), x.textContent, !!x.querySelector('svg')], ['Remove interviews-q3.md', '', true], 'an icon, not a glyph');
   click(x);
@@ -267,7 +265,6 @@ test('while an editor action runs, Save, Try it once now and the file controls w
   click(byText(root, '.wft-acts button', 'Save example'));
   await tick();
   assert.equal(calls.filter((c) => c[0] === 'save').length, 0, 'a disabled Save posts nothing');
-  // a.md went up, b.md was refused: the files that did go up are shown with the error
   done({ ok: false, error: 'B.md is larger than 5 MB.', example: { id: 4, files: [{ name: 'interviews-q3.md', size: 10, sha256: 'x' }, { name: 'a.md', size: 1, sha256: 'y' }] } });
   await tick();
   assert.deepEqual(state(), [false, false, false, false, false]);
@@ -293,7 +290,6 @@ test('a script check whose script left the Library says so, on its line and in i
   assert.equal(unknown.root.querySelector('.wft-sect .wft-gone'), null, 'the Library did not load: no claim either way');
 });
 
-// Browser check M5: at 390px the Basics rows wrapped badly. Boards 2 and 24 keep the box beside an unticked switch.
 test('a limit Basic: the box and "times" go together, beside the switch, and stay shown while it is off (M5, boards 2, 24)', () => {
   const { root, ed } = boot();
   const val = (id) => root.querySelector(id).closest('.wft-basic-val');
@@ -347,7 +343,6 @@ test('U-T10 (F18): a saved check on a script with no verdict still opens, marked
   assert.equal(doc.querySelector('.mk-dialog .wft-gone').hidden, true, 'it is still in the Library');
 });
 
-// ── U-T9 (M1, D8, F16 F17 F24 F38 F39 F41, F23's hint) ──
 const input = (el, value) => { el.value = value; el.dispatchEvent(new el.ownerDocument.defaultView.Event('input', { bubbles: true })); };
 
 test('M1: the note field sits first in card 4 with its label, mark and hint; it round-trips and is empty in New example', () => {
@@ -438,7 +433,6 @@ test('F17: no question when only the name, the note or the tries changed, or not
   assert.equal(idle.calls.length, 1);
 });
 
-// Fix round 1 (review Important 1): a file added or removed changes what a try gets, so it asks too.
 const pick = (root, files) => {
   const picker = root.querySelector('#wft-ex-file');
   Object.defineProperty(picker, 'files', { configurable: true, value: files });
@@ -556,7 +550,7 @@ test('Part 4 (Task 18): Your criteria and Checked with after the automatic check
     judge: { model: 'claude-haiku-4-5' } };
   const { root, doc, ed } = boot(ex, { ctx: { judgeModels, criteriaTrust: { k_1: { state: 'collecting', n: 4, agree: 4, decides: true } } } });
   const grps = [...root.querySelectorAll('.wft-c3 .wft-grp')].map((g) => g.textContent);
-  assert.deepEqual(grps, ['Basics', 'Automatic checks', 'Your criteria', 'A result you liked · optional']);   // Task 24 (board 2)
+  assert.deepEqual(grps, ['Basics', 'Automatic checks', 'Your criteria', 'A result you liked · optional']);
   assert.match(root.querySelectorAll('.wft-crit')[0].textContent, /Worca has 4 of the 10 answers it needs/);
   assert.equal(doc.getElementById('wft-judge').value, 'claude-haiku-4-5');
   assert.deepEqual([ed.value().criteria, ed.value().judge], [ex.criteria, { model: 'claude-haiku-4-5' }]);
@@ -594,7 +588,6 @@ test('Part 4 (P4-M2): a new example says "Not checked yet"; Add an exact check o
   assert.equal(ed.value().criteria.length, 1, 'the criteria stay');
 });
 
-// Task 22 fix round 1 (a): Confirm 4 results / Fix it save the editor's changes first, so the round runs on the words shown.
 const withCrit = () => ({ ...example(), criteria: [{ id: 'k_1', text: 'Names a success metric' }, { id: 'k_2', text: 'Says who may export' }], judge: { model: 'm' } });
 const TRUST = { k_1: { state: 'confirm', n: 0, agree: 0, decides: true }, k_2: { state: 'unreliable', n: 10, agree: 6, decides: false } };
 function bootCrit({ saveQuiet = async (v) => ({ ok: true, example: { ...withCrit(), criteria: v.criteria } }), ctx = {}, testRunning = false } = {}) {

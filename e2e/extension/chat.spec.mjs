@@ -14,10 +14,10 @@ test('a message carries page context; the answer STREAMS; worca stored the attac
   await send(sidebar).click();
   await expect(sidebar.locator('.ask-user-bubble').last()).toHaveText(`${SLOW} Summarise the limits on this page`);
   await expect(stop(sidebar)).toBeVisible();
-  await expect(sidebar.locator('.ask-msg-assistant .ask-answer').last()).toContainText('[mock]');   // live().text, mid-turn
-  await expect(stop(sidebar)).toBeVisible();                                                         // …while still live
-  await expect(send(sidebar)).toBeVisible({ timeout: 30_000 });                                       // ask-done
-  await expect(sidebar.locator('.wx-page-chip')).toHaveAttribute('aria-pressed', 'false');           // per message
+  await expect(sidebar.locator('.ask-msg-assistant .ask-answer').last()).toContainText('[mock]');
+  await expect(stop(sidebar)).toBeVisible();
+  await expect(send(sidebar)).toBeVisible({ timeout: 30_000 });
+  await expect(sidebar.locator('.wx-page-chip')).toHaveAttribute('aria-pressed', 'false');
   const snap = await snapshotOf(worca, sidebar);
   expect(snap.attachments.map((a) => a.name).sort()).toEqual(['page-context.md', 'page-text.md']);
   const ctxAtt = snap.attachments.find((a) => a.name === 'page-context.md');
@@ -30,13 +30,11 @@ test('stop ends a live answer as stopped/user (review M6b)', async ({ context, s
   const { sidebar } = await pairedSidebar({ context, sw, extensionId, worca, site });
   await sidebar.locator('textarea.ask-input').fill(`${SLOW} a long answer please`);
   await send(sidebar).click();
-  // Click Stop as soon as the server has the turn: no wait for answer text. At 900 ms per frame the turn lasts ~6 s,
-  // so the snapshot call and the click fit with seconds to spare (review m1).
   await expect(stop(sidebar)).toBeVisible();
-  await expect.poll(async () => (await snapshotOf(worca, sidebar)).inFlight ?? null).not.toBeNull();         // live server-side
+  await expect.poll(async () => (await snapshotOf(worca, sidebar)).inFlight ?? null).not.toBeNull();
   await stop(sidebar).click();
   await expect(send(sidebar)).toBeVisible({ timeout: 15_000 });
-  await expect.poll(async () => lastAssistant(await snapshotOf(worca, sidebar)).status).toBe('stopped');      // turn.mjs:1313
+  await expect.poll(async () => lastAssistant(await snapshotOf(worca, sidebar)).status).toBe('stopped');
   const snap = await snapshotOf(worca, sidebar);
   expect(lastAssistant(snap).reason).toBe('user');
   expect(snap.inFlight ?? null).toBeNull();
@@ -49,11 +47,10 @@ test('a turn that ends while the socket is down still settles: hello re-syncs (r
   await expect(stop(sidebar)).toBeVisible();
   // Why: Wait for the live turn first, or Stop vanishes when the POST returns and this test flakes.
   await expect(sidebar.locator('.ask-msg-assistant .ask-answer').last()).toContainText('[mock]');
-  // Close the socket and keep it closed (test-build hook, review m2): no reconnect, so no replay from askJobs.
   await sidebar.evaluate(() => globalThis.__worcaSidebarTest.holdSocket());
-  await expect.poll(async () => (await snapshotOf(worca, sidebar)).inFlight ?? null, { timeout: 30_000 }).toBeNull();   // the turn ended meanwhile
-  await expect(stop(sidebar)).toBeVisible();                    // the sidebar missed ask-done: still "live"
-  await sidebar.evaluate(() => globalThis.__worcaSidebarTest.releaseSocket());   // probe → socket → hello → openThread(snapshot)
+  await expect.poll(async () => (await snapshotOf(worca, sidebar)).inFlight ?? null, { timeout: 30_000 }).toBeNull();
+  await expect(stop(sidebar)).toBeVisible();
+  await sidebar.evaluate(() => globalThis.__worcaSidebarTest.releaseSocket());
   await expect(send(sidebar)).toBeVisible({ timeout: 15_000 });
   await expect(stop(sidebar)).toBeHidden();
   await expect(sidebar.locator('.ask-msg-assistant .ask-answer').last()).toContainText('[mock]');
@@ -63,32 +60,31 @@ test('threads: the first send lists and selects the new chat, its title arrives,
   const { sidebar } = await pairedSidebar({ context, sw, extensionId, worca, site });
   const select = sidebar.getByRole('combobox', { name: 'Chat' });
   const openId = () => sidebar.evaluate(() => globalThis.__worcaSidebarTest.threadId());
-  await expect(select).toHaveValue('');                                                      // "New chat"
-  const before = await select.locator('option').count();     // the worker's server keeps earlier tests' threads
+  await expect(select).toHaveValue('');
+  const before = await select.locator('option').count();
   await sidebar.locator('textarea.ask-input').fill('What is the refill rate?');
   await send(sidebar).click();
   await expect(send(sidebar)).toBeVisible({ timeout: 30_000 });
   const firstId = await openId();
   expect(firstId).toBeTruthy();
-  await expect(select).toHaveValue(firstId);                                                 // listed and selected
+  await expect(select).toHaveValue(firstId);
   await expect(select.locator('option')).toHaveCount(before + 1);
-  // The title: ask-title (generated, or the deterministic fallback, turn.mjs:1380-1394) repaints the option's label.
   const titleOf = async () => (await (await fetch(`${worca.url}/api/ask/threads/${firstId}`)).json()).thread.title;
   await expect.poll(titleOf, { timeout: 30_000 }).not.toBeNull();
   await expect(select.locator('option:checked')).toHaveText(await titleOf());
   await sidebar.locator('textarea.ask-input').fill('a draft that stays');
-  await sidebar.locator('.chat-head').getByRole('button', { name: 'New chat' }).click();      // worca's Chat head button
-  await expect(sidebar.locator('.ask-msg')).toHaveCount(0);                                  // transcript cleared
+  await sidebar.locator('.chat-head').getByRole('button', { name: 'New chat' }).click();
+  await expect(sidebar.locator('.ask-msg')).toHaveCount(0);
   await expect(select).toHaveValue('');
-  await expect(sidebar.locator('textarea.ask-input')).toHaveValue('a draft that stays');      // the draft stays
+  await expect(sidebar.locator('textarea.ask-input')).toHaveValue('a draft that stays');
   await sidebar.locator('textarea.ask-input').fill('And the burst size?');
   await send(sidebar).click();
   await expect(send(sidebar)).toBeVisible({ timeout: 30_000 });
   const secondId = await openId();
   expect(secondId).not.toBe(firstId);
   await expect(select).toHaveValue(secondId);
-  await expect(select.locator('option')).toHaveCount(before + 2);                            // both new threads listed
-  await select.selectOption(firstId);                                                        // switch back
+  await expect(select.locator('option')).toHaveCount(before + 2);
+  await select.selectOption(firstId);
   await expect(sidebar.locator('.ask-user-bubble').first()).toHaveText('What is the refill rate?');
 });
 
@@ -119,10 +115,10 @@ test('the draft survives a chip toggle, an arriving quote, a page reload and a s
   await sw.evaluate(async (u) => { const [tab] = await chrome.tabs.query({ url: u }); globalThis.__worcaTest.contextMenuClick({ menuItemId: 'worca-ask-selection', selectionText: 'token bucket' }, tab); }, page.url());
   await expect(sidebar.locator('.ask-chip-quote')).toBeVisible();
   await expect(input).toHaveValue('half-typed question about');
-  await page.reload();                                           // onUpdated → re-inject → a fresh `tab` message
+  await page.reload();
   await expect(sidebar.locator('.wx-page-chip')).toContainText('Rate limits');
   await expect(input).toHaveValue('half-typed question about');
   await expect.poll(() => sw.evaluate(async () => Object.values(await chrome.storage.session.get(null)))).toContain('half-typed question about');
-  await sidebar.reload();                                        // a real remount: the draft comes back from storage.session (D23)
+  await sidebar.reload();
   await expect(sidebar.locator('textarea.ask-input')).toHaveValue('half-typed question about');
 });

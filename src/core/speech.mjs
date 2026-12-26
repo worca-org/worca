@@ -1,15 +1,10 @@
-// src/core/speech.mjs
-// Ask Worca voice mode (docs/speech.md): the server half. Calls the user's
-// OpenAI-compatible speech servers — STT POST {baseUrl}/audio/transcriptions
-// (multipart), TTS POST {baseUrl}/audio/speech (JSON) — so keys stay on the
-// server and the browser never meets CORS. fetch is injectable for tests.
 import { maskStoredSecret, speechConfig, resolveProviderSecret } from './settings.mjs';
 import { modelEnvRef, isUpstreamBaseUrl } from './model-env.mjs';
 import { encodeWav } from '../shared/speech.mjs';
 import { isMaskedEcho } from '../shared/is.mjs';
 
 export const SPEECH_KINDS = Object.freeze(['stt', 'tts']);
-export const MAX_TTS_CHARS = 4096;          // OpenAI's /audio/speech input cap
+export const MAX_TTS_CHARS = 4096;
 const CALL_TIMEOUT_MS = 60_000;
 const TEST_TIMEOUT_MS = 15_000;
 
@@ -17,7 +12,6 @@ export class SpeechError extends Error {
   constructor(message, status = 502) { super(message); this.name = 'SpeechError'; this.status = status; }
 }
 
-/** GET /api/speech and the Speech row (Models › Providers): never a key, only where it comes from. */
 export function speechState() {
   const c = speechConfig();
   const side = (kind) => {
@@ -36,7 +30,6 @@ export function speechState() {
   return { stt: side('stt'), tts: side('tts') };
 }
 
-/** Stored config for `kind`, with what the user TYPED on the card (unsaved) laid over it. */
 const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
 
 function endpoint(kind, typed) {
@@ -49,9 +42,6 @@ function endpoint(kind, typed) {
   if (kind === 'tts' && t.speed !== undefined && t.speed !== '' && Number.isFinite(Number(t.speed))) c.speed = Number(t.speed);
   const typedKey = typeof t.apiKey === 'string' && t.apiKey.trim() && !isMaskedEcho(t.apiKey);
   if (typedKey) c.apiKey = t.apiKey.trim();
-  // The STORED key only ever goes to the stored server's origin. A Test aimed at a
-  // different typed URL without a typed key is sent keyless, so a stored key can never
-  // be sent to an arbitrary URL typed on the card (stricter than testProviderConnection).
   else if (c.apiKey && originOf(c.baseUrl) !== storedOrigin) c.apiKey = '';
   const key = resolveProviderSecret(c.apiKey, process.env, typedKey ? null : `providers.speech.${kind}.apiKey`);
   return { ...c, key, unresolved: !!c.apiKey && !key };
@@ -81,7 +71,6 @@ async function callUpstream(f, url, init, key, ms) {
   return r;
 }
 
-/** WAV bytes → { text }. */
 export async function transcribe({ audio, mime = 'audio/wav', fetch: f = globalThis.fetch, signal, typed, timeoutMs = CALL_TIMEOUT_MS } = {}) {
   const c = endpoint('stt', typed);
   assertUsable('stt', c);
@@ -97,7 +86,6 @@ export async function transcribe({ audio, mime = 'audio/wav', fetch: f = globalT
   return { text: j.text.trim() };
 }
 
-/** Text → the upstream Response (the caller streams its body). */
 export async function synthesize({ text, fetch: f = globalThis.fetch, signal, typed, timeoutMs = CALL_TIMEOUT_MS } = {}) {
   const c = endpoint('tts', typed);
   assertUsable('tts', c);
@@ -108,7 +96,6 @@ export async function synthesize({ text, fetch: f = globalThis.fetch, signal, ty
   return callUpstream(f, `${c.baseUrl}/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal }, c.key, timeoutMs);
 }
 
-/** The card's Test button: what is ON SCREEN (typed) over what is stored. Never throws. */
 export async function testSpeech(kind, typed = {}, f = globalThis.fetch) {
   if (!SPEECH_KINDS.includes(kind)) return { ok: false, message: `unknown speech service ${kind}` };
   try {

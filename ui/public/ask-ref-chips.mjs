@@ -1,24 +1,14 @@
-// ui/public/ask-ref-chips.mjs — inline chips for what an assistant answer names: a GitHub or Azure DevOps pull
-// request, a GitHub issue, an Azure DevOps work item, a worca run or a chat (src/shared/chip-refs.mjs decides which).
-// The Chat page's answer pass only (chat/transcript.mjs renderAnswerPiece); the markdown renderer and its other surfaces
-// stay as they are. It reads the SANITIZED fragment (links, and text outside code/pre) and builds every chip with DOM
-// APIs and textContent, never from markup. One controller per panel: a cache keyed by ref, one batched
-// POST /api/ask/refs/resolve per render pass (none while the answer streams), and run chips that follow the run store
-// like the run lines (chat/run-source.mjs: store events, plus a REST re-read of an unfinished run every 30 s).
 import { refFromHref, refsInText, REFS_MAX } from '../../src/shared/chip-refs.mjs';
 import { runPill, TERMINAL_RUN_STATUS } from './ask-run-card.mjs';
 import { textNodes } from './ask-file-links.mjs';
 import { h as make } from './dom.mjs';
 import { strokeSvg } from './icons.mjs';
 
-/** A resolved ref is asked again after this long (on the next render; the server's own cache answers it). */
 export const CHIP_TTL_MS = 60_000;
-/** An unfinished run this tab gets no frames for is re-read this often while its chip is on screen. */
 export const CHIP_REHYDRATE_MS = 30_000;
 
-const SKIP = new Set(['A', 'CODE', 'PRE']);             // never chip-ify code, or a link's own words
+const SKIP = new Set(['A', 'CODE', 'PRE']);
 const RING = 'a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0';
-/** 24-grid stroked glyphs (module literals only — never data). */
 const GLYPHS = {
   pr: [`M3.5 6${RING}`, `M3.5 18${RING}`, `M15.5 18${RING}`, 'M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-4', 'M13 5l-2 2 2 2'],
   merged: [`M3.5 6${RING}`, `M15.5 18${RING}`, 'M6 8.5V21M6 9a9 9 0 0 0 9 9h.5'],
@@ -29,17 +19,10 @@ const GLYPHS = {
   chat: ['M5 5.5h14A1.5 1.5 0 0 1 20.5 7v8a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z'],
 };
 const PROVIDER = { gh: 'GitHub', adopr: 'Azure DevOps', adowi: 'Azure DevOps' };
-/** The short ref a chip shows: `owner/repo#7`, `api!7`, `AB#123`, `#<run id>`; a chat shows its title only. */
 const labelOf = (ref) => ref.label || (ref.kind === 'run' ? `#${ref.id.slice(0, 8)}` : '');
-/** A PR's state → [pill tone, pill text] (the chips; the tool panel Overview's Pull requests). */
 export const ITEM_PILL = Object.freeze({ open: ['green', 'Open'], draft: ['slate', 'Draft'], merged: ['slate', 'Merged'], closed: ['red', 'Closed'] });
 const RESULT_KINDS = { gh: ['pr', 'issue'], adopr: ['pr'], adowi: ['workitem'], run: ['run'], chat: ['chat'] };
 
-/**
- * The chip lookup for a list of ref keys outside a transcript (the tool panel Overview): the same
- * POST /api/ask/refs/resolve body createRefChips sends, at most REFS_MAX keys per call (the server caches the answers).
- * → { [key]: { state, title } } for the keys it resolved; a failed call adds nothing.
- */
 export async function resolveRefKeys({ fetch, keys }) {
   const list = [...new Set((Array.isArray(keys) ? keys : []).filter((k) => typeof k === 'string' && k))];
   const out = {};
@@ -53,12 +36,11 @@ export async function resolveRefKeys({ fetch, keys }) {
         const r = Object.prototype.hasOwnProperty.call(refs, k) ? refs[k] : null;
         if (r && r.ok === true) out[k] = { state: typeof r.state === 'string' ? r.state : null, title: typeof r.title === 'string' ? r.title : null };
       }
-    } catch { /* offline: the stored states stay */ }
+    } catch {}
   }
   return out;
 }
 
-/** A work item's state (any process: Agile, Scrum, Basic, CMMI, custom) → a pill tone; unknown states stay neutral. */
 export function workItemTone(state) {
   const s = String(state || '').trim().toLowerCase();
   if (['closed', 'done', 'completed'].includes(s)) return 'green';
@@ -68,36 +50,25 @@ export function workItemTone(state) {
   return 'slate';
 }
 
-/**
- * @param {{doc: Document, fetch: Function, runStore?: object|null, now?: () => number, root?: () => Element|null,
- *   ttlMs?: number, rehydrateMs?: number, visible?: () => boolean}} opts  `root` holds every answer (the transcript);
- *   rehydrateMs 0 = no interval (tests call tick() by hand); `visible` false = the Chat page is hidden: run store
- *   events scan nothing until show().
- */
 export function createRefChips({ doc, fetch, runStore = null, now = () => Date.now(), root = () => null, ttlMs = CHIP_TTL_MS, rehydrateMs = CHIP_REHYDRATE_MS, visible = () => true } = {}) {
-  const cache = new Map();        // ref key -> { at, result } (result null: no answer — the chip keeps its plain ref)
-  const inflight = new Set();     // keys a request is out for
-  const want = new Set();         // keys the next send() asks for
-  const info = new WeakMap();     // chip or candidate element -> { ref, fallback, parts }
+  const cache = new Map();
+  const inflight = new Set();
+  const want = new Set();
+  const info = new WeakMap();
   let sendQueued = false, repaintQueued = false, missed = false, timer = null, unsub = null, dead = false;
 
   const h = (tag, cls, text) => make(doc, tag, cls, text);
-  // Write a property only when it changes: the run store repaints on every frame of any run, and a rewritten
-  // textContent swaps the text node, which collapses a selection the reader holds inside a chip.
   const put = (n, k, v) => { if (n[k] !== v) n[k] = v; };
-  /** The browser has an answer (or a miss) for `key` younger than the TTL. */
   const fresh = (key) => { const hit = cache.get(key); return !!hit && now() - hit.at < ttlMs; };
   const resultOf = (ref) => {
     const hit = cache.get(ref.key);
     const r = hit && hit.result;
     return r && r.ok === true && (RESULT_KINDS[ref.kind] || []).includes(r.kind) ? r : null;
   };
-  // router.mjs hides a whole page with the .hidden class (showView), a part of one with [hidden]: the run cards' rule.
   const shown = (el) => !!el && el.isConnected && !(el.closest && el.closest('.hidden, [hidden]'));
 
   const glyph = (name) => strokeSvg(doc, GLYPHS[name] || GLYPHS.ref, { size: 14, stroke: 1.9, cls: 'ask-ref-ic' });
 
-  /** The run's snapshot: the live lineage from the store (as the run cards read it), else the resolve answer. */
   function runSnap(ref, r) {
     let snap = null;
     if (runStore) {
@@ -111,7 +82,6 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     return { source: 'rest', title: r.title || '', status, pauseReason: r.pauseReason || null, pendingQuestion: null, active: [], terminal: TERMINAL_RUN_STATUS.has(status) };
   }
 
-  /** Paint one chip from the cache (and, for a run, the store): glyph, title, pill and the tooltip. */
   function fill(el) {
     const meta = info.get(el);
     if (!meta) return;
@@ -137,7 +107,7 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     put(parts.title, 'textContent', title);
     put(parts.title, 'hidden', !title);
     put(parts.sep, 'hidden', !title || parts.label.hidden);
-    put(parts.sep, 'textContent', parts.sep.hidden ? '' : ' · ');   // hidden text still reaches textContent (a copy, a quote)
+    put(parts.sep, 'textContent', parts.sep.hidden ? '' : ' · ');
     put(parts.pill, 'textContent', text);
     put(parts.pill, 'className', `ask-ref-pill tone-${tone || 'slate'}`);
     put(parts.pill, 'hidden', !text);
@@ -157,35 +127,25 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     const sep = h('span', 'ask-ref-sep');
     const title = h('span', 'ask-ref-title');
     const pill = h('span', 'ask-ref-pill');
-    // The spaces are real text (a copy or a Pinpoint quote reads "o/r#7 · Title Open"); a flex container renders
-    // neither the white-space-only node nor the separator's outer spaces.
     a.append(glyph('ref'), label, sep, title, doc.createTextNode(' '), pill);
     info.set(a, { ref, fallback, parts: { icon: 'ref', label, sep, title, pill } });
     fill(a);
     return a;
   }
 
-  /** Where a confirmed candidate links, or null: not confirmed (yet), or a run with no page to open (no app run id and
-   *  no History home), which stays text rather than becoming a link that goes nowhere. */
   const confirmedUrl = (ref) => { const r = resultOf(ref); return r ? (ref.kind === 'chat' ? ref.url : routeOf(r)) : null; };
 
-  /** A bare 8-hex id or ask_ id in text: plain text until the server confirms it (then chip()), never a guess. */
   function candidate(ref, text) {
     const url = confirmedUrl(ref);
     if (url) return chip({ ...ref, url });
-    if (fresh(ref.key)) return doc.createTextNode(text);   // answered lately: not a run, or not this viewer's chat
+    if (fresh(ref.key)) return doc.createTextNode(text);
     const span = h('span', 'ask-ref-cand', text);
     info.set(span, { ref, fallback: '', parts: null });
     return span;
   }
-  /** A confirmed run's page, as the run cards route it (ask-run-card.mjs progressRoute): a run this server still runs
-   *  opens Running, any other its History page. */
   const routeOf = (r) => (r.runId && !TERMINAL_RUN_STATUS.has(String(r.status || '').toLowerCase()) ? `#running/${r.runId}`
     : r.home && r.id ? `#history/${r.home}/${r.id}` : r.runId ? `#running/${r.runId}` : null);
 
-  /** The link's own words when they say more than its URL or the ref (`[the login fix](…/pull/7)`): the chip's title
-   *  until the lookup answers, and after it when the lookup fails. `[#7](…/pull/7)` says nothing more, and neither
-   *  does an autolink's raw text: marked percent-encodes the href (`Caf%C3%A9`) but keeps the text (`Café`). */
   function customText(a, ref) {
     const t = (a.textContent || '').trim();
     const label = labelOf(ref);
@@ -198,8 +158,6 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     want.add(ref.key);
   }
 
-  /** Turn one rendered answer piece's refs into chips. `live`: the answer is still streaming — chips paint from the
-   *  cache, but nothing is asked until the finished answer renders. */
   function decorate(container, { live = false } = {}) {
     if (dead || !container) return;
     let runs = false;
@@ -236,7 +194,6 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     if (dead) return;
     const keys = [...want].filter((k) => !inflight.has(k));
     want.clear();
-    // worca's own runs and chats never wait behind a slow forge: two requests, each at most REFS_MAX keys.
     const local = keys.filter((k) => k.startsWith('run:') || k.startsWith('chat:'));
     const remote = keys.filter((k) => !local.includes(k));
     for (const group of [local, remote]) for (let i = 0; i < group.length; i += REFS_MAX) post(group.slice(i, i + REFS_MAX));
@@ -251,17 +208,16 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
         const body = await res.json();
         if (body && body.refs && typeof body.refs === 'object') refs = body.refs;
       }
-    } catch { /* offline: the chips keep their plain refs */ }
+    } catch {}
     const t = now();
     for (const k of keys) {
       inflight.delete(k);
       const r = refs && Object.prototype.hasOwnProperty.call(refs, k) ? refs[k] : null;
-      cache.set(k, { at: t, result: r && typeof r === 'object' ? r : null });   // no answer is cached too: asked again after the TTL, never in a loop
+      cache.set(k, { at: t, result: r && typeof r === 'object' ? r : null });
     }
     if (!dead) repaint((ref) => keys.includes(ref.key));
   }
 
-  /** Repaint the chips (and promote the candidates) whose ref matches `pick`, wherever the transcript holds them now. */
   function repaint(pick) {
     const host = root();
     if (!host) return;
@@ -271,13 +227,10 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
       if (meta.parts) { fill(el); continue; }
       const url = confirmedUrl(meta.ref);
       if (url) el.replaceWith(chip({ ...meta.ref, url }));
-      // Text only on a FRESH miss: an expired one is being asked again (want / in flight), and a run store event that
-      // lands before that answer must leave the candidate for it to promote (candidate()'s own rule).
       else if (fresh(meta.ref.key)) el.replaceWith(doc.createTextNode(el.textContent));
     }
   }
 
-  /** The 30 s cadence: an unfinished run the store does not hold (a run going on elsewhere) is asked again. */
   function tick() {
     if (dead) return;
     const host = root();
@@ -286,7 +239,7 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     for (const el of host.querySelectorAll('.ask-ref-chip-run')) {
       const meta = info.get(el);
       if (!meta || !shown(el) || inflight.has(meta.ref.key)) continue;
-      if (cache.has(meta.ref.key) && !resultOf(meta.ref)) continue;   // the server knew no such run: the next render asks again
+      if (cache.has(meta.ref.key) && !resultOf(meta.ref)) continue;
       const snap = runSnap(meta.ref, resultOf(meta.ref));
       if (snap && (snap.source === 'live' || snap.terminal)) continue;
       want.add(meta.ref.key);
@@ -304,7 +257,7 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     if (!unsub && runStore && typeof runStore.subscribe === 'function') {
       unsub = runStore.subscribe((runId, type) => {
         if (dead || type === 'log' || repaintQueued) return;
-        if (!visible()) { missed = true; return; }   // the progress cards' st.open rule: show() catches up
+        if (!visible()) { missed = true; return; }
         queueRunRepaint();
       });
     }
@@ -317,7 +270,6 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
   return {
     decorate,
     tick,
-    /** The Chat page shows again: one run chip repaint for the run store events it skipped while hidden. */
     show() {
       if (dead || !missed || !visible()) return;
       missed = false;
@@ -326,7 +278,7 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     destroy() {
       dead = true;
       if (timer) { clearInterval(timer); timer = null; }
-      if (unsub) { try { unsub(); } catch { /* ignore */ } unsub = null; }
+      if (unsub) { try { unsub(); } catch {} unsub = null; }
       cache.clear(); want.clear();
     },
   };

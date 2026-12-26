@@ -1,7 +1,3 @@
-// src/core/requirements/store.mjs
-// Requirements storage (plans/requirements-design.md §3): FEAT-<seq> features, their append-only
-// interview thread, and the shared context per project or workspace (D10). The only module that
-// touches the req_* tables, except the spend ledger (cost-budget.mjs).
 import { randomBytes } from 'node:crypto';
 import { getDb, prepare, tx } from '../db.mjs';
 import { parseJsonOr as json } from '../json-file.mjs';
@@ -38,10 +34,9 @@ function toFeature(r) {
   };
 }
 
-/** A1 §3; 9c: `model` ({ engine, model, effort }, null = before 9c) is the feature's harness choice. A6.1 D7: `criteria` ([{ text, source }]) start the spec as the product owner's own R-po-1… (edited, with their source). */
 export function createFeature({ scopeType, scopeKey, title, description, criteria = [], model = null } = {}, { by = null } = {}) {
   checkScope(scopeType, scopeKey);
-  const t = requiredText(title, 'title', LIMITS.title, { oneLine: true });   // one line: the Markdown heading cannot break
+  const t = requiredText(title, 'title', LIMITS.title, { oneLine: true });
   const d = requiredText(description, 'description', LIMITS.description);
   const spec = emptySpec();
   const seen = new Set();
@@ -72,7 +67,6 @@ export function requireFeature(seq) {
   return f;
 }
 
-/** Newest first; archived features only with `archived: true`. */
 export function listFeatures({ scopeType = null, scopeKey = null, archived = false } = {}) {
   getDb();
   return prepare('SELECT * FROM req_features ORDER BY seq DESC').all().map(toFeature)
@@ -110,8 +104,6 @@ export function addFeatureCost(seq, usd) {
   prepare('UPDATE req_features SET cost_usd = cost_usd + ? WHERE seq = ?').run(usd, Number(seq));
 }
 
-/** Keep (or clear, with null) the reason given for starting a feature before it is Ready. A draft note, not a spec
- *  change, so updated_at/updated_by stay (as addFeatureCost leaves them). */
 export function setEarlyStartReason(seq, reason) {
   getDb();
   prepare('UPDATE req_features SET early_start_reason = ? WHERE seq = ?').run(reason == null ? null : String(reason), Number(seq));
@@ -157,8 +149,6 @@ export function setContext(scopeType, scopeKey, { body, lookAtCode } = {}, { by 
   return getContext(scopeType, scopeKey);
 }
 
-// ---- starts (plans/requirements-a2-design.md §3, D8) ----
-
 function toStart(r) {
   if (!r) return null;
   return {
@@ -198,13 +188,11 @@ export function startByRunId(runId) {
   return toStart(prepare('SELECT * FROM req_starts WHERE run_id = ?').get(String(runId)));
 }
 
-/** The start a pipeline belongs to: a resumed run gets a new run UUID but keeps its pipeline id. */
 export function startByPipelineId(pipelineId) {
   getDb();
   return toStart(prepare('SELECT * FROM req_starts WHERE pipeline_id = ?').get(String(pipelineId)));
 }
 
-/** Fill the pipeline id once; true only when this call filled a NULL. */
 export function linkPipeline(runId, pipelineId) {
   getDb();
   const r = prepare('UPDATE req_starts SET pipeline_id = ? WHERE run_id = ? AND pipeline_id IS NULL')
@@ -212,8 +200,6 @@ export function linkPipeline(runId, pipelineId) {
   return Number(r.changes) > 0;
 }
 
-/** Costs of the newest orientation (code look) turns that cost something, newest first.
- *  With `model`, only the looks made on that model. */
 export function recentLookCosts(limit = 10, { model = null } = {}) {
   getDb();
   const sql = `SELECT cost_usd FROM req_turns WHERE kind = 'orientation' AND cost_usd > 0${model ? ' AND model = ?' : ''}
@@ -222,8 +208,6 @@ export function recentLookCosts(limit = 10, { model = null } = {}) {
   return prepare(sql).all(...args).map((r) => Number(r.cost_usd));
 }
 
-/** 9c: the costs of the newest runs of one step on one model, newest first, only those that cost something. `step` is 'look'
- *  (orientation turns), 'round' (round turns) or 'brief' (ledger rows with a brief id, a document's read left out). */
 export function recentStepCosts(step, { model = null, limit = 10 } = {}) {
   getDb();
   if (step === 'look' || step === 'round') {
@@ -238,14 +222,12 @@ export function recentStepCosts(step, { model = null, limit = 10 } = {}) {
   throw new Error(`recentStepCosts: unknown step "${step}"`);
 }
 
-/** 9c: the token counts of the newest calls of one step (ledger rows with both counts set), newest first. */
 export function recentStepTokens(step, limit = 10) {
   getDb();
   return prepare('SELECT input_tokens, output_tokens FROM req_cost_ledger WHERE step = ? AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL ORDER BY id DESC LIMIT ?')
     .all(String(step), Number(limit)).map((r) => ({ input: Number(r.input_tokens), output: Number(r.output_tokens) }));
 }
 
-/** 9c: a feature's ledger rows, oldest first, each with its turn's kind and payload, its file's name and its helper message id. */
 export function featureCostRows(seq) {
   getDb();
   return prepare(`SELECT l.*, t.kind AS turn_kind, t.payload_json AS turn_payload, a.name AS attachment_name
@@ -260,8 +242,6 @@ export function featureCostRows(seq) {
   }));
 }
 
-/** 9c: how many of a feature's ledger rows have no known cost (cost_kind 'unknown') and how many are estimated: the list row's
- *  cost words, counted as featureCostRows would. */
 export function featureCostKindCounts(seq) {
   getDb();
   const r = prepare(`SELECT SUM(CASE WHEN cost_kind = 'unknown' THEN 1 ELSE 0 END) AS unknown,
@@ -269,13 +249,10 @@ export function featureCostKindCounts(seq) {
   return { unknown: Number(r && r.unknown) || 0, estimated: Number(r && r.estimated) || 0 };
 }
 
-/** 9c: how many Requirements calls since `fromMs` had no cost to book (cost_kind 'unknown'). */
 export function unknownCostCount(fromMs = 0) {
   getDb();
   return Number(prepare("SELECT count(*) AS n FROM req_cost_ledger WHERE cost_kind = 'unknown' AND ts >= ?").get(Number(fromMs)).n);
 }
-
-// ---- product briefs (plans/requirements-a7-design.md §3) ----
 
 const emptySections = () => ({ product: '', users: [], terms: [], areas: [] });
 
@@ -286,7 +263,6 @@ function toBrief(r) {
     sections: { ...emptySections(), ...json(r.sections_json, {}) }, edited: json(r.edited_json, {}),
     sources: json(r.sources_json, []), files: json(r.files_json, []), seed: json(r.seed_json, null),
     model: r.model || null, engine: r.engine || null, costUsd: Math.round((Number(r.cost_usd) || 0) * 1e4) / 1e4,
-    // 9c: the cost of the last make alone and its kind (null: not booked); costUsd stays what the brief cost in all (A7)
     madeCostUsd: r.made_cost_usd == null ? null : Math.round(Number(r.made_cost_usd) * 1e4) / 1e4, madeCostKind: r.made_cost_kind || null,
     error: json(r.error_json, null), madeBy: r.made_by || null, madeAt: r.made_at || null,
     createdBy: r.created_by || null, createdAt: r.created_at, updatedBy: r.updated_by || null, updatedAt: r.updated_at,
@@ -301,7 +277,6 @@ export function getBrief(scopeType, scopeKey) {
   return toBrief(prepare('SELECT * FROM req_briefs WHERE scope_type = ? AND scope_key = ?').get(scopeType, scopeKey.trim()));
 }
 
-/** The brief once it has been made (also while it is being refreshed), else null. */
 export function usableBrief(scopeType, scopeKey) {
   const b = getBrief(scopeType, scopeKey);
   return b && b.madeAt ? b : null;
@@ -318,7 +293,6 @@ export function listMakingBriefs() {
   return prepare("SELECT * FROM req_briefs WHERE status = 'making' ORDER BY id").all().map(toBrief);
 }
 
-/** Upsert into `making`; BUSY when the brief is already being made (checked and set in one UPDATE). */
 export function beginBrief(scopeType, scopeKey, { by = null } = {}) {
   checkScope(scopeType, scopeKey);
   getDb();
@@ -350,7 +324,6 @@ export function failBrief(id, { code, message } = {}) {
   return briefById(id);
 }
 
-/** The owner's edits; never touches status or sources. */
 export function setBriefSections(id, { sections, edited } = {}, { by = null } = {}) {
   getDb();
   prepare('UPDATE req_briefs SET sections_json = ?, edited_json = ?, updated_by = ?, updated_at = ? WHERE id = ?')
@@ -358,7 +331,6 @@ export function setBriefSections(id, { sections, edited } = {}, { by = null } = 
   return briefById(id);
 }
 
-/** 9c: the cost of the make just saved and its kind ('billed' | 'estimated' | 'unknown'), replacing the previous make's. */
 export function setBriefMadeCost(id, { costUsd, costKind } = {}) {
   getDb();
   prepare('UPDATE req_briefs SET made_cost_usd = ?, made_cost_kind = ? WHERE id = ?')
@@ -376,14 +348,12 @@ export function deleteBrief(scopeType, scopeKey) {
   getDb();
   const b = getBrief(scopeType, scopeKey);
   if (!b) return false;
-  // A8 D9: its documents' rows go in the same transaction; the caller removes their bodies (rows first, then bodies).
   return tx(() => {
     prepare("DELETE FROM req_attachments WHERE owner_type = 'brief' AND owner_id = ?").run(b.id);
     return Number(prepare('DELETE FROM req_briefs WHERE id = ?').run(b.id).changes) > 0;
   });
 }
 
-/** Features of the scope (not archived) with a round that names the scope's current brief id. */
 export function briefUsers(scopeType, scopeKey) {
   const b = getBrief(scopeType, scopeKey);
   if (!b) return [];
@@ -393,20 +363,15 @@ export function briefUsers(scopeType, scopeKey) {
     .all(scopeType, b.scopeKey, b.id).map((r) => ({ seq: Number(r.seq), id: featureId(r.seq) }));
 }
 
-/** Costs of the newest brief looks (ledger rows with a brief_id), newest first. */
 export function recentBriefCosts(limit = 10) {
   getDb();
-  // a document's read is not a look (A8 D5)
   return prepare('SELECT amount_usd FROM req_cost_ledger WHERE brief_id IS NOT NULL AND attachment_id IS NULL AND amount_usd > 0 ORDER BY id DESC LIMIT ?')
     .all(Number(limit)).map((r) => Number(r.amount_usd));
 }
 
-// ---- attachments (plans/requirements-a8-design.md §3, D9): a feature's files and a made brief's documents ----
-
 const OWNER_TYPES = Object.freeze(['feature', 'brief']);
 const ATT_STATUSES = Object.freeze(['downloading', 'reading', 'done', 'failed', 'unread-budget']);
 
-/** The id a body and its row are named by: the only part of a body's path that is not the store's own. */
 export const mintAttachmentId = () => `ratt_${randomBytes(6).toString('hex')}`;
 
 function toAttachment(r) {
@@ -438,7 +403,6 @@ export function getAttachment(id) {
   return toAttachment(prepare('SELECT * FROM req_attachments WHERE id = ?').get(String(id)));
 }
 
-/** An owner's files in upload order. */
 export function listAttachments(ownerType, ownerId) {
   getDb();
   return prepare('SELECT * FROM req_attachments WHERE owner_type = ? AND owner_id = ? ORDER BY rowid').all(ownerType, Number(ownerId)).map(toAttachment);
@@ -480,7 +444,6 @@ export function deleteAttachmentRow(id) {
   return Number(prepare('DELETE FROM req_attachments WHERE id = ?').run(String(id)).changes) > 0;
 }
 
-/** Deletes an owner's rows and returns them (the caller removes their bodies: row first, then body, D9). */
 export function deleteOwnerAttachments(ownerType, ownerId) {
   const rows = listAttachments(ownerType, ownerId);
   prepare('DELETE FROM req_attachments WHERE owner_type = ? AND owner_id = ?').run(ownerType, Number(ownerId));
@@ -492,13 +455,11 @@ export function listReadingAttachments() {
   return prepare("SELECT * FROM req_attachments WHERE status = 'reading' ORDER BY rowid").all().map(toAttachment);
 }
 
-/** A6.1 D10: the rows still waiting for their tracker download (a restart turns them failed, recoverDownloads). */
 export function listDownloadingAttachments() {
   getDb();
   return prepare("SELECT * FROM req_attachments WHERE status = 'downloading' ORDER BY rowid").all().map(toAttachment);
 }
 
-/** The last reads' costs of one kind, newest finished first (the estimates, D5 / §5). */
 export function recentReadCosts(kind, limit = 10) {
   getDb();
   return prepare('SELECT read_cost_usd FROM req_attachments WHERE kind = ? AND read_cost_usd IS NOT NULL ORDER BY read_at DESC LIMIT ?')
@@ -509,8 +470,6 @@ export function getBriefById(id) {
   getDb();
   return briefById(id);
 }
-
-// ---- the helper chat (plans/requirements-a3-design.md §3, D14): one Feature chat per feature ----
 
 const HELPER_ROLES = Object.freeze(['po', 'worca']);
 
@@ -543,13 +502,11 @@ export function getHelperMessage(id) {
   return toHelperMessage(prepare('SELECT * FROM req_helper_messages WHERE id = ?').get(Number(id)));
 }
 
-/** A feature's chat, oldest first. */
 export function listHelperMessages(seq) {
   getDb();
   return prepare('SELECT * FROM req_helper_messages WHERE feature_seq = ? ORDER BY id').all(Number(seq)).map(toHelperMessage);
 }
 
-/** How many messages a feature's chat holds (the feature view's `helper.messages`), without reading the rows. */
 export function countHelperMessages(seq) {
   getDb();
   return Number(prepare('SELECT count(*) AS n FROM req_helper_messages WHERE feature_seq = ?').get(Number(seq)).n);
@@ -574,21 +531,16 @@ export function updateHelperMessage(id, patch = {}, { by = null } = {}) {
   return getHelperMessage(id);
 }
 
-/** Clear chat (D14): the feature's rows go; the ledger keeps what the chat cost, and accepted changes stay in the spec. */
 export function deleteHelperMessages(seq) {
   getDb();
   return Number(prepare('DELETE FROM req_helper_messages WHERE feature_seq = ?').run(Number(seq)).changes);
 }
 
-/** The amounts of the newest helper calls (ledger rows with a helper_message_id), newest first: the composer's estimate (D13). */
 export function recentHelperCosts(limit = 10) {
   getDb();
   return prepare('SELECT amount_usd FROM req_cost_ledger WHERE helper_message_id IS NOT NULL AND amount_usd > 0 ORDER BY id DESC LIMIT ?')
     .all(Number(limit)).map((r) => Number(r.amount_usd));
 }
-
-// ---- export to a tracker (plans/requirements-a6-design.md §3, D2, D7–D10, D12): the setup per project or workspace (a
-// connection and the ticket's defaults, never a config value) and the current ticket per feature ----
 
 function toSetup(r) {
   if (!r) return null;
@@ -626,7 +578,6 @@ export function upsertExportSetup({ scopeType, scopeKey, plugin, sourceId, profi
   return getExportSetup(scopeType, scopeKey);
 }
 
-/** exportOptions' doneStatus, refreshed on every options call for the setup's own connection (D15). */
 export function setExportSetupDoneStatus(scopeType, scopeKey, doneStatus) {
   checkScope(scopeType, scopeKey);
   getDb();
@@ -648,8 +599,6 @@ export function getExportLink(seq) {
   return toLink(prepare('SELECT * FROM req_export_links WHERE feature_seq = ?').get(Number(seq)));
 }
 
-/** D10: recorded before a create or new-ticket call. A first export makes a row without a key (its connection and project);
- *  a feature with a ticket keeps its link and only gets the marker. */
 export function setPendingExport(seq, { plugin, sourceId, profile = null, trackerProject, marker } = {}, { by = null } = {}) {
   getDb();
   const ts = iso();
@@ -661,9 +610,6 @@ export function setPendingExport(seq, { plugin, sourceId, profile = null, tracke
   return getExportLink(seq);
 }
 
-/** The feature's current ticket, whole (D7, D8, D9): written after a create, an update, a comment, a new ticket or a
- *  ticket found again; the pending marker goes. `origin` (A6.1 D11): 'import' for a link an import made; a save that passes
- *  the link on ({ ...link }) keeps it; anything else is 'export'. Keys this table has no column for are ignored. */
 export function saveExportLink(seq, { plugin, sourceId, profile = null, trackerProject, key, url = null, createdAt = null, exportedAt = null, spec = null,
   fields = null, fingerprint = null, origin = 'export' } = {}, { by = null } = {}) {
   getDb();
@@ -681,20 +627,17 @@ export function saveExportLink(seq, { plugin, sourceId, profile = null, trackerP
   return getExportLink(seq);
 }
 
-/** D10: a definite answer (a refusal, or no match found): a first export's row goes, a ticket's link loses only the marker. */
 export function clearPendingExport(seq) {
   getDb();
   prepare('DELETE FROM req_export_links WHERE feature_seq = ? AND ticket_key IS NULL').run(Number(seq));
   prepare('UPDATE req_export_links SET pending_marker = NULL, pending_at = NULL WHERE feature_seq = ?').run(Number(seq));
 }
 
-/** Forget the link (D12): key, URL, the spec copy, the fingerprint and any pending marker. */
 export function deleteExportLink(seq) {
   getDb();
   return Number(prepare('DELETE FROM req_export_links WHERE feature_seq = ?').run(Number(seq)).changes);
 }
 
-/** A6.1 D12: the feature (archived ones too) already linked to this ticket on this connection, else null. */
 export function linkByTicket({ plugin, sourceId, profile = null, key } = {}) {
   getDb();
   const r = prepare(`SELECT l.feature_seq, f.title FROM req_export_links l JOIN req_features f ON f.seq = l.feature_seq

@@ -1,4 +1,3 @@
-// test/reconcile-liveness.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -10,11 +9,10 @@ import { checkRows } from './helpers/rows.mjs';
 useTempHome(after);
 const NOW = Date.parse('2026-06-09T12:00:00.000Z');
 const iso = (ms) => new Date(ms).toISOString();
-const FRESH = iso(NOW - 10 * 1000);            // 10s ago
-const HB_STALE = iso(NOW - 5 * 60 * 1000);     // 5m ago (> 90s heartbeat window)
+const FRESH = iso(NOW - 10 * 1000);
+const HB_STALE = iso(NOW - 5 * 60 * 1000);
 const statusOf = (id) => getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id)?.status;
 const HOST = 'thisbox';
-// Stubbed pidAlive: pid 9999 is always dead; any other pid is "alive" (could be reused).
 const pidAlive = (pid) => pid !== 9999;
 
 test('dead pid on THIS host is reaped immediately even with a fresh row (Arm 1)', () => {
@@ -63,7 +61,6 @@ test('reaped row has its owner columns NULLed; the last heartbeat stays as the r
   const r = getDb().prepare('SELECT owner_pid, owner_host, heartbeat_at FROM pipelines WHERE id = ?').get('live0005');
   assert.equal(r.owner_pid, null);
   assert.equal(r.owner_host, null);
-  // resume() measures an interrupted run's parked time from here (the last time it was seen alive).
   assert.equal(r.heartbeat_at, HB_STALE);
 });
 

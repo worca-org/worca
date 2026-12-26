@@ -1,5 +1,3 @@
-// test/ask-proposal-presets.test.mjs — propose_run with presetId (#712 slice 3, D9–D12): the card carries the preset's
-// picks, fields the model passes win, a Permissive preset is refused as is, and list_presets shows the scope's presets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProposalValidator } from '../src/core/ask/proposal.mjs';
@@ -95,7 +93,6 @@ test('presetProposalInput fills the target from a pinned preset when the call na
 test('list_presets: the viewer\'s presets for the pinned scope, plus any-project ones', async () => {
   const { createAskTools } = await import('../src/core/ask/tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
-  // createAskTools reads deps.limits while building its tool list, so `limits` is required.
   const TOOL_DEPS = { limits: ASK_LIMITS, redact: (s) => s };
   const t = createAskTools({ ...TOOL_DEPS, pinnedScope: () => ({ projectKey: PK }), defaultGuardrailsId: () => 'normal',
     listPresets: () => [QUICK, OPEN, { id: 'rp_dddddddddddd', name: 'Elsewhere', scope: { kind: 'project', ref: 'other-1' }, setup: {} }] });

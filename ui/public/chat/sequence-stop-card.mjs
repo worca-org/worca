@@ -1,12 +1,3 @@
-// ui/public/chat/sequence-stop-card.mjs — a stopped run sequence's one message in the chat (plan 04 C9, README S17, S26).
-// The raised chat card (.rpc-card): the stop's mark (stateMark, painted with the widget cards' dots), its head and line
-// (src/shared/run-sequence-words.mjs), what Skip also leaves out, then "Cancel the rest" (quiet, at the left), "Skip" and
-// "Retry" (the primary, last). A press posts the card's ids to the sequence's verb route; the route flips the card, and
-// its frame redraws it as one line: "Retried · {title}". Built from the block and the card ctx alone (CONTRACT §2).
-// A growing sequence (chat flow C15): a growth stop's card (`grow`) says its one sentence (`text`) and answers as the
-// group page's head does: Cancel the rest, Plan again, and Build anyway for open plans; a stop of its planning run
-// (`planning`) offers no Skip. Neither says how many runs wait: none does yet. A card told while the build workflow could
-// not take the plans (`noRetry`) offers only Cancel the rest: a new planning run would stop the same way.
 import { failureText } from '../action-errors.mjs';
 import { isGrowStop, sequenceStopAlso, sequenceStopHead, sequenceStopLine, sequenceVerbWord, SEQUENCE_VERB_DONE } from '../../../src/shared/run-sequence-words.mjs';
 import { reviewReasonText } from '../../../src/shared/reviewer-stop-words.mjs';
@@ -16,24 +7,20 @@ import { MARK_DOTS } from './widget-card.mjs';
 import { h as make } from '../dom.mjs';
 
 export const SEQUENCE_STOP_TYPE = 'sequence-stop';
-/** Left to right (D11): the quiet one alone at the left, Retry the primary at the right. */
 const VERBS = Object.freeze([['cancel', 'Cancel the rest', 'btn btn-sm btn-quiet'], ['skip', 'Skip', 'btn btn-sm'], ['retry', 'Retry', 'btn btn-sm btn-primary']]);
 const PLANNING_VERBS = Object.freeze([VERBS[0], VERBS[2]]);
-/** A growth stop's answers; Build anyway (the primary) only for open plans. */
 const growVerbs = (reason) => (reason === 'open-plans'
   ? [VERBS[0], ['retry', 'Plan again', 'btn btn-sm'], ['build', 'Build anyway', 'btn btn-sm btn-primary']]
   : [VERBS[0], ['retry', 'Plan again', 'btn btn-sm btn-primary']]);
 
-/** The server's refusal words, else the error's own. */
 async function refusalOf(res) {
   try {
     const body = await res.json();
     if (body && typeof body.error === 'string' && body.error) return body.error;
-  } catch { /* no body */ }
+  } catch {}
   return `The request failed (${res.status}).`;
 }
 
-/** The answered card: one line, the answer's word and the member's title. */
 function answeredLine(doc, block, card) {
   const verb = card.result && Object.hasOwn(SEQUENCE_VERB_DONE, card.result.verb) ? card.result.verb : 'none';
   const root = make(doc, 'div', 'ask-card-stub ask-seqstop-stub');
@@ -42,11 +29,6 @@ function answeredLine(doc, block, card) {
   return root;
 }
 
-/**
- * @param {{ id: string, state: string, card: { sequenceId: string, title: string, reason: string, waiting: number, alsoSkips: string[], reviewReason?: string, result?: { verb: string } } }} block
- * @param {{ doc: Document, fetch: Function, threadId: () => string|null }} ctx
- * @returns {{ el: HTMLElement }}
- */
 export function buildSequenceStopCard(block, ctx) {
   const doc = ctx.doc;
   const card = block.card || {};
@@ -58,7 +40,6 @@ export function buildSequenceStopCard(block, ctx) {
   root.dataset.chatSeqStop = state;
   const head = make(doc, 'div', 'ask-seqstop-head');
   const dot = doc.createElement('span');
-  // C9: the mark is stateMark's — failed for a failure or a run that never started, stopped for a stop; the words are C8's.
   const { mark } = stateMark(card.reason === 'stopped' || card.reason === 'no-changes' ? 'stopped' : 'failed');
   paintStatusDot(dot, MARK_DOTS[mark]);
   const grown = !!card.grow && isGrowStop(card);
@@ -100,7 +81,6 @@ export function buildSequenceStopCard(block, ctx) {
     } catch (e) {
       refusal = failureText(e);
     }
-    // A success needs no repaint: the route flips the card and its ask-message frame redraws it.
     if (refusal) { err.textContent = refusal; lock(false); }
   };
   for (const b of buttons) b.addEventListener('click', () => { void press(b.dataset.seqVerb); });

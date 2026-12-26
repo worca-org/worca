@@ -1,7 +1,3 @@
-// test/exec-env-e2b-proxy.test.mjs — the e2b SDK and the corporate proxy. The SDK sends every request through its
-// own undici Agent, never fetch's global dispatcher (env-proxy.mjs), so e2bConnection() hands it the env proxy
-// itself; NO_PROXY or loopback for the API or sandbox host keeps a self-hosted E2B direct. The real-SDK case runs
-// Sandbox.list with the connection's options against a fake CONNECT proxy that records each target.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -10,7 +6,7 @@ import { e2bConnection, e2bProxy } from '../src/core/exec-env/e2b-config.mjs';
 const PROXY = 'http://127.0.0.1:3128';
 const CLOUD = { E2B_API_KEY: 'e2b_1234567890abcdef', HTTPS_PROXY: PROXY };
 let sdk = null;
-try { sdk = await import('e2b'); } catch { /* optional dependency */ }
+try { sdk = await import('e2b'); } catch {}
 
 test('e2bProxy: the env proxy for E2B Cloud, as worca\'s own fetch() picks it', () => {
   assert.equal(e2bProxy({}), null);
@@ -34,7 +30,7 @@ test('e2bProxy: NO_PROXY or loopback for the API or the sandbox host goes direct
 });
 
 test('e2bProxy: NO_PROXY means what it means for worca\'s own calls: a bare name covers subdomains, both variables count, a port limits its entry', () => {
-  const self = { ...CLOUD, E2B_DOMAIN: 'example.com' };   // the API is api.example.com
+  const self = { ...CLOUD, E2B_DOMAIN: 'example.com' };
   assert.equal(e2bProxy({ ...self, NO_PROXY: 'example.com' }), null);
   assert.equal(e2bProxy({ ...self, no_proxy: 'other.org', NO_PROXY: 'example.com' }), null);
   assert.equal(e2bProxy({ ...self, no_proxy: 'example.com', NO_PROXY: 'other.org' }), null);

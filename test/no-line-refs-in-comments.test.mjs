@@ -1,7 +1,3 @@
-// test/no-line-refs-in-comments.test.mjs — a comment in product code never points at a line of a file.
-// Line numbers move with every edit, so a `name.mjs:123` reference is wrong soon after it is written and sends the
-// reader (or an agent) to the wrong code. Name the function, selector, route or file instead. The files come from
-// `git ls-files`, so the check follows the tree. Strings are not comments; a bare `:123` is outside this check.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -21,7 +17,6 @@ const PARSE = {
   allowAwaitOutsideFunction: true, allowImportExportEverywhere: true,
 };
 
-// Each comment of a JS source as { text, start }; a module first, then a classic script.
 function jsComments(src, base = 0) {
   let error;
   for (const sourceType of ['module', 'script']) {
@@ -38,7 +33,6 @@ function cssComments(src, base = 0) {
   return [...src.matchAll(/\/\*[\s\S]*?\*\//g)].map((m) => ({ text: m[0], start: base + m.index }));
 }
 
-// An inline script is JS when it has no type, or a module or JavaScript one; any other type holds data.
 const JS_SCRIPT = /\btype\s*=\s*["']?(?!module\b|text\/javascript\b)[\w/+-]/i;
 
 function htmlComments(src) {
@@ -53,7 +47,6 @@ function htmlComments(src) {
 const commentsOf = (src, ext) => (ext === '.css' ? cssComments(src) : ext === '.html' ? htmlComments(src) : jsComments(src));
 const lineAt = (src, index) => src.slice(0, index).split('\n').length;
 
-// `line: reference` for each line reference inside a comment of src.
 function lineRefs(src, ext) {
   if (!HAS_REF.test(src)) return [];
   const hits = [];
@@ -86,7 +79,7 @@ test('no comment in src, ui, tools, plugins or extension points at a line of a f
   for (const file of files) {
     let src;
     try { src = readFileSync(join(ROOT, file), 'utf8'); } catch (e) {
-      if (e.code === 'ENOENT') continue; // deleted in the working tree, not yet in the index
+      if (e.code === 'ENOENT') continue;
       throw e;
     }
     try {

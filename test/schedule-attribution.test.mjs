@@ -1,6 +1,3 @@
-// test/schedule-attribution.test.mjs — step 4: who made / last changed a schedule or scheduled run
-// (schedules/scheduled_runs created_by + updated_by, v39), its v39 backfill, the notification suffix,
-// Ask's schedule shapes and the CLI's "by" column.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

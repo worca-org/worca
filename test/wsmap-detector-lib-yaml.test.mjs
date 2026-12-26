@@ -33,7 +33,7 @@ test('yaml: an alias bomb is bounded', () => {
 });
 
 test('yaml: alias resolution is indexed — linear, not a whole-document walk per alias', () => {
-  const text = '- &a x\n- *a\n'.repeat(20000); // 240 KB, 20 000 aliases (Alias.resolve: ~30 s)
+  const text = '- &a x\n- *a\n'.repeat(20000);
   const t0 = performance.now();
   const y = loadYaml(text);
   const ms = performance.now() - t0;
@@ -96,7 +96,6 @@ test('urls: classifyValue table', () => {
     assert.deepEqual(shells.map((x) => x.kind), ['service'], `no http shell keyed by a webhook's secret path: ${hook}`);
     assert.equal(shells[0].needle, hook.slice(0, hook.indexOf('/', 8)), `the service fact cites the URL up to its path: ${hook}`);
   }
-  // A password holding '/' and a char URL_RE stops at (, ; ' ) |) is cut before its '@': no host, and its tail is never a key.
   for (const v of ['postgres://app:ab/Zq9c1,x@db/shop', 'http://svc:ab/Zq9c2;x@billing-api:8080/v1/items', "postgres://app:ab/Zq9c3'x@db/shop", 'https://svc:ab/Zq9c4|x@billing-api/v1/items']) {
     assert.deepEqual(classifyValue(v, 'BILLING_URL'), [], `a userinfo cut before its '@' gives no shell: ${v}`);
   }
@@ -125,23 +124,19 @@ test('urls: classifyValue table', () => {
 
 test('urls: a password whose head reads like a port, a cut after it, an unresolved value, a Kubernetes $(VAR), a templated port and a short key on a public host', () => {
   const k = (v, key = 'X') => classifyValue(v, key).map((s) => `${s.kind}|${s.key}|${s.target ?? ''}`);
-  // A password `8080/…` or `/…` (base64 passwords hold '/'; SQLAlchemy accepts it unencoded) never becomes a key.
   assert.deepEqual(k('postgres://app:8080/Zq9f1a@db:5432/shop'), [], 'no database path holds an @');
   assert.deepEqual(k('postgres://app:/Zq9f1b@db:5432/shop'), ['db|db:shop|db:5432'], "an empty port is a password's leading '/'");
   assert.deepEqual(k('http://svc:/Zq9f1c@billing:8080/v1/items'), ['service|billing|billing:8080', 'http|/v1/items|billing:8080']);
   assert.deepEqual(k('http://svc:/Zq9f1d/@billing:8080/v1/items'), [], 'a host with an empty port is never read');
   assert.deepEqual(splitAuthority('billing-api:/v1/items/@x'), { host: 'billing-api:', path: '/v1/items/@x' }, 'an @ opening a segment is no userinfo end');
   assert.deepEqual(k('http://billing:8080/v1/users/bob@acme.com'), ['service|billing|billing:8080', 'http|/v1/users/bob@acme.com|billing:8080'], 'a digit port keeps its path');
-  // Cut at `, ; ' ) |` inside such a password: the text runs on to an '@' — no shell.
   for (const v of ['postgres://app:8080/Zq9f2a,x@db/shop', 'http://svc:8080/Zq9f2b;x@billing:8080/v1/items', "http://svc:8080/Zq9f2c'x@billing/v1", 'http://svc:1/Zq9f2d)x@billing/v1']) {
     assert.deepEqual(k(v), [], `a userinfo cut after a port-shaped head gives no shell: ${v}`);
   }
   assert.deepEqual(k('amqp://guest:guest@rabbit:5672/,amqp://guest:guest@rabbit2:5672/').map((x) => x.split('|')[1]), ['rabbit', 'rabbit2'], 'a list of URLs is no cut userinfo');
-  // An unresolved item quotes a URL from its last '@' on (P1's redaction misses a userinfo holding '/').
   assert.equal(unresolvedValue('mongodb://app:${DB_PASS:-pa/Zq9f3a}@m1:27017,m2:27017/shop'), 'mongodb://m1:27017,m2:27017/shop');
   assert.equal(unresolvedValue('postgres://app:pa/Zq9f3b@${DB_HOST}:5432/${DB_NAME}'), 'postgres://${DB_HOST}:5432/${DB_NAME}');
   assert.equal(unresolvedValue('${BILLING_URL}'), '${BILLING_URL}');
-  // Kubernetes `$(VAR)` and every templated port leave a literal host (key and target).
   assert.deepEqual(k('http://billing:$(BILLING_PORT)/api'), ['service|billing|billing', 'http|/api|billing']);
   assert.deepEqual(k('postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/app'), ['db|db:app|postgres:5432']);
   assert.deepEqual(k('redis://:$(REDIS_PASSWORD)@redis:6379/0'), ['service|redis|redis:6379']);
@@ -151,7 +146,6 @@ test('urls: a password whose head reads like a port, a cut after it, an unresolv
     assert.deepEqual(k(v), ['service|billing|billing', 'http|/x|billing'], `a templated port: ${v}`);
   }
   assert.deepEqual(k('http://billing-api:$PORT/webhooks/stripe').map((x) => x.split('|')[0]), ['service', 'http'], 'an internal host with a templated port keeps its webhook route');
-  // A key of 16+ chars with any digit on a public host (a 22-char base64url push key has < 4 digits half the time); a slug is none.
   for (const hook of ['https://api.acme-alerts.io/v1/push/Zq9abcdefghijklmnopq1R', 'https://api.acme-alerts.io/v1/push/aB3dE5gH7jK9mN1pQ']) {
     assert.deepEqual(classifyValue(hook, 'HOOK_URL').map((s) => s.kind), ['service'], hook);
   }

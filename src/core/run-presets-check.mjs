@@ -1,17 +1,7 @@
-// src/core/run-presets-check.mjs — what stops a preset's setup from starting, named per item (#712 point 6),
-// and the full-picks snapshot a preset stores. Never falls back: a gone guardrail set is an item, not Permissive, and a
-// setup that names none is checked as what a start runs on, the install default (defaultGuardrailSetId).
 import { checkRunOverlay } from './run-overlay.mjs';
 import { nodeLabel } from '../shared/run-presets.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../shared/workflow-capabilities.mjs';
 
-/**
- * @param {object} setup  PRESET_SETUP_KEYS of the body being started (or of the stored preset on pick)
- * @param {{ scope?: {kind:string, ref:string|null}, scopeExists?: (scope)=>Promise<boolean>|boolean,
- *   assertWorkflow: (id:string)=>Promise<object>, guardrailExists: (id:string)=>Promise<boolean>,
- *   models: object[], engine?: string, engineRefusal?: ()=>Promise<string|null>, defaultGuardrailsId: ()=>string }} ctx
- * @returns {Promise<{item:string, ref:string|null, message:string, reset:boolean}[]>}
- */
 export async function presetRefusals(setup, ctx) {
   const out = [];
   const add = (item, ref, message, reset = true) => out.push({ item, ref, message, reset });
@@ -49,7 +39,6 @@ export async function presetRefusals(setup, ctx) {
   return out;
 }
 
-/** Full picks (#712 Q&A): every agent node's effective values and every loop's budget, from the resolved graph. */
 export function completeSnapshot(setup, resolved) {
   if (!resolved || capabilitiesOf(setup.workflowId).decidesTopology) return setup;
   const nodes = {};
@@ -58,7 +47,6 @@ export function completeSnapshot(setup, resolved) {
     const pick = { ...(setup.overlay?.nodes?.[id] || {}) };
     if (pick.model === undefined && typeof n.model === 'string' && n.model) {
       pick.model = n.model; pick.effort = n.effort || '';
-      // A pinned winning pick keeps its harness, the run's own default included (a later start on another default keeps it).
       if (n.pinned && typeof n.engine === 'string' && n.engine) pick.engine = n.engine;
     }
     for (const k of ['fanOut', 'askQuestions']) if (pick[k] === undefined && typeof n[k] === 'boolean') pick[k] = n[k];

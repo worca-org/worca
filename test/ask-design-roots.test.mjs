@@ -1,7 +1,3 @@
-// test/ask-design-roots.test.mjs — a locked-down chat with a design reads the design (Design P8 Task 3, L8.10, P5 Contract
-// issue 10). Its file tools are worca's read_file / grep / glob, which reach only their roots: the design's work/ folder
-// and its project go first (so grep and glob default to work/), shape-checked like the skill root, carried to the MCP
-// child as WORCA_ASK_DESIGN_ROOTS (or to the relay), and the "outside" message stops counting roots.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -17,7 +13,6 @@ import { buildSystemPrompt, DESIGN_CHAT_RULES, DESIGN_LOCKED_FILES } from '../sr
 import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json lives under $HOME/.worca-cc (the Ask slot, the Ask caps): HOME is a scratch dir too.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 const scratchHome = tmpDir('worca-design-roots-home-');
 process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -31,7 +26,6 @@ after(() => {
 const POSIX = process.platform !== 'win32';
 const T = 'ask_0000abcd';
 const ID = 'd_0123456789ab';
-// Synthetic roots that do not exist, built with resolve(): on win32 a bare '/h/…' is not normalized and would be dropped.
 const h = resolve('/h/.worca-cc');
 const WORK = join(h, 'design', ID, 'work');
 const P = resolve('/p/app');
@@ -50,29 +44,28 @@ test('askFileRoots: design roots come first, work/ then the project, before the 
 
 test('askFileRoots: only exactly a design\'s work folder, and a project outside the home or in its projects folder', () => {
   for (const bad of [
-    join(h, 'design', ID),                              // the design folder itself (versions/, dist/)
-    join(h, 'design', 'd_x', 'work'),                   // not a design id
-    `${WORK}/../work`,                                  // not normalized
+    join(h, 'design', ID),
+    join(h, 'design', 'd_x', 'work'),
+    `${WORK}/../work`,
     join(h, 'store'),
     resolve('/etc'),
     join('relative', 'work'),
     '',
     5,
-    join(resolve('/other/.worca-cc'), 'design', ID, 'work'),   // another home's design
-    join(WORK, 'sub'),                                  // below work/
+    join(resolve('/other/.worca-cc'), 'design', ID, 'work'),
+    join(WORK, 'sub'),
   ]) assert.deepEqual(roots({ workDir: bad, projectDir: P }), baseRoots, `workDir ${String(bad)}: the whole design is dropped`);
   for (const bad of [
     h,
     join(h, 'store'),
-    join(h, 'projects'),                                // the projects folder itself, every project in it
-    join(h, 'projects', 'app', 'src'),                  // below a project there: not a project
-    WORK,                                               // inside the home
-    dirname(h),                                         // holds the home
+    join(h, 'projects'),
+    join(h, 'projects', 'app', 'src'),
+    WORK,
+    dirname(h),
     'rel',
     '/p/../etc',
     5,
   ]) assert.deepEqual(roots({ workDir: WORK, projectDir: bad }), [WORK, ...baseRoots], `projectDir ${String(bad)}`);
-  // worca's default projects folder (settings.mjs worcaProjectsFolder) is inside the home: its direct children are kept.
   assert.deepEqual(roots({ workDir: WORK, projectDir: join(h, 'projects', 'app') }), [WORK, join(h, 'projects', 'app'), ...baseRoots]);
   for (const bad of [null, [], { workDir: 5 }, 'x', 7, [WORK]]) assert.deepEqual(roots(bad), baseRoots, `design ${JSON.stringify(bad)}`);
 });
@@ -90,7 +83,6 @@ test('defaultFileDeps: the MCP child reads WORCA_ASK_DESIGN_ROOTS; bad JSON or a
   assert.throws(() => files(JSON.stringify({ workDir: dirname(work) })).readFile({ path: plan }), DEFAULT_OUTSIDE);
   assert.throws(() => files(JSON.stringify([work])).readFile({ path: plan }), DEFAULT_OUTSIDE);
   assert.throws(() => files(undefined).readFile({ path: plan }), DEFAULT_OUTSIDE);
-  // The words follow the roots askFileRoots KEPT, never an env var being set: another chat's skill root adds no "skills".
   const foreignSkill = join(worcaHome(), 'ask', 'ask_0000beef', 'skills', 'askm_0000beef');
   const foreign = defaultFileDeps({ threadId: T, env: { WORCA_ASK_ENGINE: 'codex', WORCA_ASK_SKILL_ROOT: foreignSkill } }).files;
   assert.throws(() => foreign.readFile({ path: plan }), DEFAULT_OUTSIDE);
@@ -119,12 +111,9 @@ test('a real read: work/ and the project open, .env stays protected, versions/ a
   assert.throws(() => reader.readFile({ path: join(proj, '.env') }), /protected/);
   assert.throws(() => reader.readFile({ path: join(versions, 'v1.json') }), /outside this chat's files$/);
   assert.throws(() => reader.readFile({ path: stray }), /outside this chat's files$/);
-  // The grep worker builds its own reader from workerData: the same words reach the model.
   await assert.rejects(reader.grep({ pattern: 'x', path: stray }), (e) => e.name === 'AskFileError' && /outside this chat's files$/.test(e.message));
-  // work/ is the first root, so a grep with no path searches it (never versions/).
   assert.deepEqual((await reader.grep({ pattern: 'ShipRadar' })).matches.map((m) => m.path), [realpathSync(join(work, 'plan.json'))]);
   if (POSIX) {
-    // A project that is a link to the folder holding the home reads as outside on its text and inside on its real path.
     const link = join(scratch, 'holds-home');
     symlinkSync(dirname(home), link);
     assert.deepEqual(askFileRoots({ home, threadId: T, design: { workDir: work, projectDir: link } }), [work, ...askFileRoots({ home, threadId: T })]);
@@ -168,13 +157,11 @@ test('C5: a root swapped for a link after the turn started is dropped: another d
   const env = { WORCA_ASK_ENGINE: 'codex', WORCA_ASK_DESIGN_ROOTS: JSON.stringify({ workDir: work, projectDir: proj }) };
   const reader = defaultFileDeps({ threadId: T, env }).files;
   assert.match(reader.readFile({ path: join(proj, 'a.md') }).text, /project notes/, 'the project reads before the swap');
-  // An agent renames the project and plants a link to another person's design in its place.
   renameSync(proj, `${proj}-moved`);
   symlinkSync(otherWork, proj, 'dir');
   assert.throws(() => reader.readFile({ path: join(proj, 'plan.json') }), /outside this chat's files$/);
   await assert.rejects(reader.grep({ pattern: 'BOB-DESIGN-SECRET', path: proj }), /outside this chat's files$/);
   assert.deepEqual((await reader.grep({ pattern: 'title' })).matches.map((m) => m.path), [realpathSync(join(work, 'plan.json'))], 'work/ still reads');
-  // A design root missing when the turn starts is not a root: a folder appearing under its name later never counts.
   const late = join(scratch, 'late');
   const lateReader = defaultFileDeps({ threadId: T, env: { ...env, WORCA_ASK_DESIGN_ROOTS: JSON.stringify({ workDir: work, projectDir: late }) } }).files;
   symlinkSync(otherWork, late, 'dir');
@@ -182,7 +169,6 @@ test('C5: a root swapped for a link after the turn started is dropped: another d
 });
 
 test('M-2: the root a grep or glob without a path searches (root 0) swapped for a link is dropped: no other folder is listed or read', { skip: !POSIX }, async (t) => {
-  // A plain locked-down chat: root 0 is ask/<thread>/wt, a folder in the person's own group that the relay reads as worca.
   const home = worcaHome();
   const wt = join(home, 'ask', T, 'wt');
   const scratch = tmpDir('worca-design-roots-wt-');
@@ -211,7 +197,6 @@ test('buildMcpConfig: WORCA_ASK_DESIGN_ROOTS rides a locked-down chat\'s config 
   assert.equal('WORCA_ASK_DESIGN_ROOTS' in env({ engine: 'claude', designRoots: { workDir: WORK } }), false, 'a Claude chat reads with its own Read, Grep and Glob');
 });
 
-// ---- the turn ----------------------------------------------------------------------------------------------------
 function seed() {
   const thread = createThread();
   const user = appendMessage(thread.id, { role: 'user', text: 'hello' });
@@ -244,13 +229,11 @@ test('the wiring: a Codex turn keeps designRoots and hands them to its MCP confi
   assert.deepEqual(turn.designRoots, { workDir: WORK, projectDir: P }, 'createAskTurn takes the option');
   assert.equal((await turn.run()).status, 'done');
   assert.deepEqual(JSON.parse(seen[0].WORCA_ASK_DESIGN_ROOTS), { workDir: WORK, projectDir: P });
-  // Without design roots the config is what it was.
   const plain = [];
   const without = codexTurn(seed(), {}, { runClaudeImpl: async (o) => { plain.push(mcpEnv(o)); return reply(o); } });
   assert.equal(without.designRoots, null);
   await without.run();
   assert.equal('WORCA_ASK_DESIGN_ROOTS' in plain[0], false);
-  // Relay mode: the tools run in the server, so the relay gets the roots and the child only forwards.
   let relayArgs = null;
   const relayed = [];
   await codexTurn(seed(), { designRoots: { workDir: WORK } }, {

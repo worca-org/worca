@@ -1,4 +1,3 @@
-// test/helpers/workflows-shell.mjs — the Workflows chrome over a REAL composer engine in jsdom, without app.js.
 import { JSDOM } from 'jsdom';
 import { fixture, loopFixture, portsFn, AGENTS } from './graph-view-fixture.mjs';
 
@@ -15,7 +14,7 @@ const html = `<!doctype html><body><div id="wfv"><div id="wfv-stage">
 export async function bootShell({ template = fixture(), actions = {}, highlight = null, flags = '', sessionVerified = null, config = null } = {}) {
   const dom = new JSDOM(html, { url: 'http://localhost:4317/' });
   const doc = dom.window.document;
-  if (flags) doc.documentElement.dataset.flags = flags;   // what flagOn reads (<html data-flags>)
+  if (flags) doc.documentElement.dataset.flags = flags;
   const g = (id) => doc.getElementById(id);
   const { createComposer } = await import(new URL('../../ui/public/graph/composer.mjs', import.meta.url).href);
   const { createWorkflowsShell } = await import(new URL('../../ui/public/workflows/shell.mjs', import.meta.url).href);
@@ -41,7 +40,7 @@ export async function bootShell({ template = fixture(), actions = {}, highlight 
     actions: { back: rec('back'), newCanvas: rec('newCanvas'), openLibrary: rec('openLibrary'), toggleLibrary: rec('toggleLibrary'),
       importFile: rec('importFile'), exportCurrent: rec('exportCurrent'), newAgent: rec('newAgent'), newScript: rec('newScript'), ...actions },
   });
-  await new Promise((r) => setTimeout(r, 0));             // api.config() lands
+  await new Promise((r) => setTimeout(r, 0));
   return { dom, win: dom.window, doc, g, c, shell, calls, flush: () => { const l = q.splice(0); for (const fn of l) fn(); } };
 }
 export { fixture, loopFixture, AGENTS };

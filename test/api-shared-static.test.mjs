@@ -1,8 +1,3 @@
-// test/api-shared-static.test.mjs
-// The /src/shared mount: every file of the shared graph core is served to the
-// browser at exactly its repo-relative path, as a module, with nosniff — and a
-// typo'd path 404s as text/plain instead of falling through to the SPA shell
-// (which the browser reports as an opaque MIME error).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -63,7 +58,6 @@ test('a missing shared path 404s as text/plain, never the SPA shell', async () =
 });
 
 test('the mount cannot serve outside src/shared (raw, un-normalized paths)', async () => {
-  // fetch() normalizes '..' away client-side, so ask the socket directly.
   const raw = (p) => new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: srv.address().port, path: p, method: 'GET' }, (res) => {
       let body = '';
@@ -76,7 +70,7 @@ test('the mount cannot serve outside src/shared (raw, un-normalized paths)', asy
   });
   for (const p of ['/src/shared/../core/db.mjs', '/src/shared/%2e%2e/core/db.mjs',
     '/src/shared/graph/../../core/db.mjs',
-    '/src/shared/core/db.mjs' /* no dot-segments: what a WIDENED ROOT would serve */]) {
+    '/src/shared/core/db.mjs']) {
     const res = await raw(p);
     assert.equal(res.status, 404, p);
     assert.doesNotMatch(res.body, /node:sqlite/, `${p} must never serve a src/core module`);

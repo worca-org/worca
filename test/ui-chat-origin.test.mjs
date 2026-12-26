@@ -1,5 +1,3 @@
-// test/ui-chat-origin.test.mjs — a chat a chat integration opened wears its platform's mark before its title, in every
-// chat list (Chats column, side column Recent chats); an app chat wears none.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

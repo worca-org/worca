@@ -1,9 +1,3 @@
-// src/cli/schedule.mjs
-// The CLI side of scheduled runs: `worca … --at/--every/--cron` writes a launch ticket
-// (or a recurring schedule) straight into the shared database — no running server is
-// needed to SCHEDULE, only to START — plus the `worca schedule` management verbs and the
-// `--wait` foreground mode, where this terminal owns its ticket and starts it itself.
-
 import { randomUUID, randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join, basename } from 'node:path';
@@ -38,7 +32,6 @@ import {
   formatCountdown, localDate, isValidTimeZone, OVERLAP_POLICIES, MISSED_POLICIES,
 } from '../shared/schedule/recurrence.mjs';
 
-/** The value flags the run command gains (parseArgs registers them). */
 export const SCHEDULE_VALUE_FLAGS = {
   '--at': 'at', '--every': 'every', '--cron': 'cron', '--until': 'until', '--count': 'count',
   '--overlap': 'overlap', '--max-failures': 'maxFailures', '--if-missed': 'ifMissed', '--grace': 'grace', '--tz': 'tz',
@@ -93,7 +86,6 @@ Commands:
 
 const systemTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
-/** "6h" / "90m" / "1d" / bare minutes -> minutes, or null. */
 export function parseGrace(text) {
   const r = /^(\d+)\s*(m|min|h|hr|d)?$/i.exec(String(text || '').trim());
   if (!r) return null;
@@ -102,19 +94,13 @@ export function parseGrace(text) {
   return Number.isSafeInteger(min) && min >= 0 && min <= 10080 ? min : null;
 }
 
-/** True when the flags ask for a schedule rather than an immediate run. */
 export function wantsSchedule(flags) {
-  // `after !== undefined`, not truthiness: `--after ""` (an unset shell variable) must refuse, not start a run now.
   return !!(flags.at || flags.every || flags.cron) || flags.after !== undefined;
 }
 
-/** `--after <prefix>` -> the one ticket or pipeline whose id starts with it. */
 export function resolveAfterId(prefix, fail) {
   const q = String(prefix || '').trim();
   if (!q) fail('--after needs a run id (see: worca schedule list, or the History view)');
-  // A series id (what `worca schedule list` prints under Repeating) is refused with the pinned sentence
-  // here; an OCCURRENCE's ticket id is found below (every scheduled_runs row, occurrences included) so
-  // resolveAfterRef can refuse it with the same sentence — hidden, it would read "no run matches".
   if (q.startsWith('sch_')) fail('a repeating schedule is not supported; give the id of one of its runs');
   // Why: listTickets is cut by run time: on a busy home it loses the runs that wait for another run.
   const like = `${q.replace(/[\\%_]/g, '\\$&')}%`;
@@ -122,26 +108,17 @@ export function resolveAfterId(prefix, fail) {
   const seen = new Set(tickets.map((h) => h.id));
   const hits = [
     ...tickets,
-    // A ticket's UUID is the RUN id of the run it becomes (ui/server/run-start.mjs: `runId = internal.ticket.id`);
-    // the pipeline row's id is a different, shorter 8-hex id (runs/run-create.mjs shortId). The two spaces
-    // never overlap today; the Set is a belt so one run can never be offered twice.
     ...getDb().prepare("SELECT id FROM pipelines WHERE id LIKE ? ESCAPE '\\' ORDER BY started_at DESC LIMIT 21")
       .all(like).filter((p) => !seen.has(p.id)).map((p) => ({ kind: 'pipeline', id: p.id })),
   ];
   if (!hits.length) fail(`no run or scheduled run matches "${q}"`);
-  if (hits.length > 1) fail(`"${q}" matches ${hits.length > 20 ? 'more than 20' : hits.length} runs; use a longer id`);   // both queries are capped at 21: the count is exact below 21
+  if (hits.length > 1) fail(`"${q}" matches ${hits.length > 20 ? 'more than 20' : hits.length} runs; use a longer id`);
   return hits[0];
 }
 
-/**
- * Validate the schedule flags. Returns { runAtMs | rule, overlap, maxFailures, ifMissed,
- * graceMin, tz }; calls `fail` (which exits) on the first problem.
- */
 export function readScheduleFlags(flags, { fail, now = Date.now(), projectDir = null }) {
   const tz = flags.tz || systemTz();
   if (!isValidTimeZone(tz)) fail(`--tz: "${tz}" is not a known timezone`);
-  // Checked now, as a run that starts now checks them: stored unchecked, a typo would fail only when the run fires, and
-  // again on every fire of a repeating schedule.
   if (flags.engine) { try { selectRunEngine(flags.engine); } catch (e) { fail(`--engine: ${e.message}`); } }
   if (flags.execEnv) { try { selectExecEnv(flags.execEnv); } catch (e) { fail(`--exec-env: ${e.message}`); } }
   const given = ['at', 'every', 'cron', 'after'].filter((k) => flags[k]);
@@ -206,12 +183,10 @@ export function readScheduleFlags(flags, { fail, now = Date.now(), projectDir = 
   return out;
 }
 
-/** The one refusal line for an attached file that cannot be copied or read. */
 export function attachedFileRefusal(src, err) {
   return `Could not copy the attached file "${src}" (${err && (err.code || err.message)}).`;
 }
 
-/** Refuse (through `fail`) the first `--extras` path that is missing, is not a file or cannot be opened for reading. */
 export function assertExtrasReadable(extras, fail) {
   for (const src of extras) {
     let fd;
@@ -227,8 +202,6 @@ export function assertExtrasReadable(extras, fail) {
   }
 }
 
-/** Copy `--extras` files into the durable staging dir under distinct names (same-name files from two folders each keep
- *  their own copy); returns the staged paths. A copy that fails removes the stage folder and refuses with `fail`. */
 async function stageExtras(stageId, extras, fail) {
   if (!extras.length) return [];
   const dir = join(scheduleStageDir(stageId), 'extras');
@@ -248,11 +221,6 @@ async function stageExtras(stageId, extras, fail) {
   return out;
 }
 
-/**
- * The stored request (POST /api/run body shape + `internal`) for the CLI's flags. A plan (--plan / --plan-run) is read
- * and copied once, here, with planForTicket: the same form a ticket the server makes has (plan 03 C7, C12). A plan is
- * built once, so a repeating schedule refuses it; a refusal calls `fail` after removing what was staged.
- */
 async function requestFromFlags(flags, { projectDir, extras, promptText, stageId, repeat = false, fail, planKey = null }) {
   const planIn = planFromFlags(flags, { projectDir, cwd: process.cwd() });
   if (planIn.error) fail(planIn.error);
@@ -269,14 +237,14 @@ async function requestFromFlags(flags, { projectDir, extras, promptText, stageId
     ...(flags.memoryScope ? { memoryScope: flags.memoryScope } : {}),
     ...(flags.noMemory ? { noMemory: true } : {}),
     ...(flags.humanInLoop === false ? { humanInLoop: false } : {}),
-    ...(flags.nightMode ? { nightMode: true } : {}),   // --night: POST /api/run's own opt-in field
+    ...(flags.nightMode ? { nightMode: true } : {}),
+
     ...(flags.tags?.length ? { tags: flags.tags } : {}),
     // Why: Without these a run scheduled for a sandbox starts on this machine, with its full rights.
     ...(flags.engine ? { engine: flags.engine } : {}),
     ...(flags.allowUnguardedEngine ? { allowUnguardedEngine: true } : {}),
     ...(flags.execEnv ? { execEnv: flags.execEnv } : {}),
   };
-  // Text the user authored is frozen on the ticket — including a --file's content.
   if (flags.file) request.promptMarkdown = promptText;
   else request.prompt = flags.prompt;
   request.internal = {
@@ -296,7 +264,6 @@ async function requestFromFlags(flags, { projectDir, extras, promptText, stageId
   return staged.request;
 }
 
-/** The title a run with a plan keeps (D9): the plan's, read from the ticket's own copy. null with no plan. */
 async function planTitleOf(request) {
   const internal = request && request.internal;
   if (!internal || typeof internal.planPath !== 'string') return null;
@@ -315,15 +282,8 @@ async function serverIsUp() {
   try { return (await probeUi({ host: inst.host, port: inst.port })).state === 'worca'; } catch { return false; }
 }
 
-/**
- * `worca … --at/--every/--cron`: write the ticket or the schedule. Returns
- * { ticket, schedule, spec } — the caller decides whether to --wait.
- */
-// Schedule attribution (identity.mjs): the CLI is the machine itself, so it records 'local'.
 const CLI_ACTOR = 'local';
-/** A stored actor worth naming: a person, never 'local' or empty. */
 const person = (v) => (typeof v === 'string' && v && v !== 'local' ? v : null);
-/** The list's "by" column: only for rows a person created or changed. */
 function byCol(x) {
   const who = person(x.updatedBy) || person(x.createdBy);
   return who ? `  ·  by ${who}` : '';
@@ -365,16 +325,8 @@ export async function createFromFlags(flags, { projectDir, extras, promptText, s
   return { ticket, schedule };
 }
 
-/**
- * `--wait`: this terminal owns the ticket. Poll the row (so Run now / Change time /
- * Cancel from the UI still work), then start the run HERE through `drive`.
- * @param {object} o
- * @param {(onPipelineId:(id:string)=>void) => Promise<{code:number, status:string}>} o.drive
- * @returns {Promise<number>} exit code
- */
 export async function waitAndRun({
   ticketId, tz, out, c, drive, pollMs = 5000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  // Enforced tags (D14): re-checked after the claim, like a server firing. getTicket(id) omits `request`.
   checkTags = (t) => {
     const full = getTicket(t.id, { withRequest: true });
     return applyTagRules({ projectDir: t.projectDir, tags: Array.isArray(full?.request?.tags) ? full.request.tags : [], person: null });
@@ -385,7 +337,7 @@ export async function waitAndRun({
   const onSigint = () => {
     if (released) return;
     released = true;
-    try { releaseTicket(ticketId); } catch { /* best effort */ }
+    try { releaseTicket(ticketId); } catch {}
     process.stdout.write('\n');
     out(c('yellow', 'Stopped waiting. The run stays scheduled; the Worca server will start it (worca ui).'));
     out(c('gray', `  To cancel it instead: worca schedule cancel ${ticketId.slice(0, 8)}`));
@@ -418,7 +370,7 @@ export async function waitAndRun({
   } finally {
     process.removeListener('SIGINT', onSigint);
   }
-  released = true; // from here the run's own Ctrl+C ladder (pause/stop) is in charge
+  released = true;
   const t = getTicket(ticketId);
   const tagGate = await checkTags(t);
   if (tagGate.error) { skipTicket(t, tagGate.error); out(c('red', `worca: ${tagGate.error}`)); return 2; }
@@ -431,7 +383,7 @@ export async function waitAndRun({
   out(c('cyan', `Starting the scheduled run: ${t.title || ticketId.slice(0, 8)}`));
   let res;
   try {
-    res = await drive((pipelineId) => { try { setTicketPipeline(ticketId, pipelineId); } catch { /* decoration */ } });
+    res = await drive((pipelineId) => { try { setTicketPipeline(ticketId, pipelineId); } catch {} });
   } catch (err) {
     recordOutcome(ticketId, { status: 'error', detail: err && err.message ? err.message : String(err) });
     throw err;
@@ -440,17 +392,11 @@ export async function waitAndRun({
   return res.code;
 }
 
-// ── worca schedule <verb> ────────────────────────────────────────────────────
-
 function resolveItem(ref, fail) {
   const q = String(ref || '').trim();
   if (!q) fail('an id is required (see: worca schedule list)');
   const hits = [
     ...listSchedules().filter((s) => s.id.startsWith(q) || s.id.slice(4).startsWith(q)).map((s) => ({ kind: 'recurring', item: s })),
-    // Tickets by prefix straight from the DB, the resolveAfterId idiom: listTickets() is ORDER BY run_at
-    // (2000 rows at most) and an after-ticket sits at the 9999 sentinel — on a busy home it is the first
-    // row dropped, and `show` / `move` / `cancel` would answer "no scheduled run … matches" for a ticket
-    // that `--after` still finds. LIKE metacharacters in the prefix are literal.
     ...getDb().prepare("SELECT id FROM scheduled_runs WHERE id LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 21")
       .all(`${q.replace(/[\\%_]/g, '\\$&')}%`).map((r) => ({ kind: 'once', item: getTicket(r.id) })),
   ];
@@ -461,7 +407,6 @@ function resolveItem(ref, fail) {
 
 const where = (x) => (x.workspaceId ? `workspace ${x.workspaceId}` : (x.projectDir ? basename(x.projectDir) : '—'));
 
-// `list` drops the status: a regex strip of ` (…)` would also eat a title's own parentheses.
 const afterLabel = (t, { withStatus = true } = {}) => { const r = afterRefOf(t.after.id); return `‘${(r && r.title) || t.after.id.slice(0, 8)}’${withStatus && r ? ` (${r.status})` : ''}`; };
 
 export async function cmdSchedule(argv, { out, c, fail }) {
@@ -470,10 +415,9 @@ export async function cmdSchedule(argv, { out, c, fail }) {
   const tz = systemTz();
   const when = (isoStr) => (isoStr ? formatInstant(Date.parse(isoStr), tz, { withYear: true }) : '—');
   if (!verb || verb === 'help' || verb === '--help' || verb === '-h') { process.stdout.write(SCHEDULE_HELP); return 0; }
-  // `worca stop` can end a paused run with no server up: close its "is paused" problem before it is listed (#1659).
   if (verb === 'list' || verb === 'log') {
     // Why: This writes: while another process holds the database lock it throws, and list and log would crash.
-    try { resolveEndedPauses(); } catch { /* best effort: a locked database never fails a read command */ }
+    try { resolveEndedPauses(); } catch {}
   }
 
   if (verb === 'list') {
@@ -506,7 +450,6 @@ export async function cmdSchedule(argv, { out, c, fail }) {
     if (!rows.length) { out('Nothing to report.'); return 0; }
     for (const n of rows) {
       const mark = n.unread ? c('yellow', '●') : ' ';
-      // The stored message names the pause by its code, with blanks for the underscores.
       const said = String(n.message ?? '').replace(/^paused \(([^)]+)\)/, (_, code) => `paused (${pauseReasonWords(code.replace(/ /g, '_'))})`);
       out(`${mark} ${when(n.createdAt)}  ${(n.kind || '').padEnd(10)} ${n.title || 'Scheduled run'} ${said}`);
     }
@@ -516,8 +459,6 @@ export async function cmdSchedule(argv, { out, c, fail }) {
 
   const known = new Set(['show', 'run-now', 'move', 'cancel', 'skip', 'pause', 'resume']);
   if (!known.has(verb)) fail(`unknown schedule command "${verb}"; see: worca schedule help`);
-  // The item is the first bare argument that is not a value flag's VALUE: `move --after <id> <ticket>`
-  // must move <ticket>, not resolve <id> as the item and then refuse it as "this run".
   const VALUE_FLAGS = new Set(['--at', '--after']);
   const found = resolveItem(rest.find((a, i) => !a.startsWith('-') && !(i > 0 && VALUE_FLAGS.has(rest[i - 1]))), fail);
   const { kind, item } = found;
@@ -549,7 +490,6 @@ export async function cmdSchedule(argv, { out, c, fail }) {
     return 0;
   }
 
-  // A run sequence's member ticket is changed only from its sequence (plan 04 C5).
   if (kind === 'once' && ['run-now', 'cancel', 'move'].includes(verb) && sequenceOfTicket(item.id)) fail(SEQUENCE_TICKET_REFUSAL);
   if (verb === 'run-now') {
     if (kind === 'once' && item.after && item.sourceFromPrevious) {

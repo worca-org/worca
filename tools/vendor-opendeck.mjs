@@ -9,10 +9,6 @@ import { homedir } from 'node:os';
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const KIT = join(REPO_ROOT, 'assets', 'deck-kit');
 export const VENDORED = ['deck-stage.js', 'deck-enhance.js', 'deck-export.js', 'build-standalone.mjs'];
-// A SECOND asset set, staged only for runs that ask for narration (the audio step
-// declares `requiresAssets: ['deck-narration']`). Kept out of deck-kit/ on
-// purpose: everything in deck-kit/ is copied flat into every deck and inlined into
-// every export, and the Audio Studio is 68 KB nobody who declined audio wants.
 export const NARRATION_KIT = join(REPO_ROOT, 'assets', 'deck-narration');
 export const VENDORED_NARRATION = ['deck-narration.js', 'narration-script.js'];
 const UPSTREAM_PATH = 'skills/opendeck/assets';

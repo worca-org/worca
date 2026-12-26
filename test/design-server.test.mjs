@@ -1,9 +1,3 @@
-// test/design-server.test.mjs
-// Design builds wired into ui/server.mjs (P2 Task 19, SPEC C-5): frames on the existing socket, `hello.design`,
-// `{type:'subscribe', designBuildId}` answered with `design-snapshot`, the owner filter, keep awake and the boot sweep.
-// One in-process server for the file, on the mock engine. Every test ends its builds (stop or finish), because the
-// boot row counts what is still open.
-
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -16,7 +10,6 @@ import { createBuild, createDesign, getBuild } from '../src/core/design/store.mj
 import { readServerSource } from '../src/core/read-server-source.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// `tools/test.mjs` deletes WORCA_FLAGS, so the flag is set here, before the import.
 const ENV = { WORCA_MOCK: '1', WORCA_FLAGS: 'design', WORCA_MOCK_DESIGN_MS: '2', WORCA_CHROME: 'none' };
 const SAVED_KEYS = [...Object.keys(ENV), 'WORCA_HOME', 'WORCA_DESIGN_MAX_BUILDERS', 'WORCA_DESIGN_MAX_AGENTS'];
 const saved = {};
@@ -61,7 +54,7 @@ function waitFor(pred, timeoutMs = 4000) {
 function connect({ headers = {} } = {}) {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1', ...headers } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const c = { ws, msgs };
   clients.push(c);
   return c;
@@ -69,7 +62,6 @@ function connect({ headers = {} } = {}) {
 const mk = () => createDesign({ kind: 'web', title: 'T', engine: 'claude' }, { by: 'local' });
 const applyDelta = (text, s) => text.slice(0, s.at) + s.text + text.slice(s.at + s.del);
 const quiet = (ms) => new Promise((r) => setTimeout(r, ms));
-/** Ends a build that hangs on the mock: a drain-style pause, then Stop on the paused row (L2.34). */
 async function endHung(buildId) {
   mod._testing.ctx.designBuilds.pauseAll(); await mod._testing.ctx.designBuilds.settled();
   await mod._testing.ctx.designBuilds.stopBuild(buildId); await mod._testing.ctx.designBuilds.settled();
@@ -85,11 +77,9 @@ test('hello lists open builds; an idle server says []', async () => {
     assert.deepEqual(h2.design.map((x) => x.buildId), [buildId]);
     assert.deepEqual(Object.keys(h2.design[0]).sort(), ['buildId', 'designId', 'status', 'title', 'waiting']);
   } finally {
-    // In a finally: a hung build left in memory would make every later settled() wait forever.
     // Why: End the hung build even when a check fails: left in memory, every later settled() waits for ever.
     await endHung(buildId);
   }
-  // The next test reads every design- frame its socket gets: this build's terminal frame must be out first.
 });
 
 test('frames reach a socket with common fields and rising seq', async () => {
@@ -97,7 +87,6 @@ test('frames reach a socket with common fields and rising seq', async () => {
   const d = mk();
   await mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=2', by: 'local' });
   await mod._testing.ctx.designBuilds.settled();
-  // The last frame is sent in the turn that settles; the socket reads it in a later one.
   await waitFor(() => a.msgs.some((m) => m.type === 'design-build' && m.designId === d.id && m.status === 'done'));
   const f = a.msgs.filter((m) => m.type?.startsWith('design-'));
   for (const t of ['design-build', 'design-plan', 'design-agent', 'design-section', 'design-delta', 'design-file']) assert.ok(f.some((m) => m.type === t), t);
@@ -111,11 +100,8 @@ test('a client that loses a delta re-subscribes and converges', async () => {
   const c = connect(); await waitFor(() => c.msgs.find((m) => m.type === 'hello'));
   const d = mk();
   const P = 'sections/hero/index.html';
-  // MOCK_REWORK: hero's rework Edit always sends two deltas (the deleting splice, then the insert), so dropping the
-  // first is a real gap at any pace. A first build's Write lands inside one 120 ms batch at pace 2: one delta, no gap.
   const { buildId } = await mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1 MOCK_REWORK=hero', by: 'local' });
   const docs = new Map(); let dropped = false; let resubscribed = 0; let sawSnapshot = false;
-  // A small client, the C-5 contract: rev gap means re-subscribe; a snapshot resets text and rev.
   const pump = () => {
     for (const m of c.msgs.splice(0)) {
       if (m.type === 'design-snapshot') { sawSnapshot = true; for (const x of m.drafts) docs.set(x.path, { rev: x.rev, text: x.text }); continue; }
@@ -146,14 +132,12 @@ test('subscribe to a finished build answers from rows; to an unknown one, nothin
   assert.equal(snap.build.status, 'done');
   assert.deepEqual(snap.drafts, []);
 
-  // An unknown id, and ids that are not strings: no frame at all, and the socket stays open.
   a.msgs.splice(0);
   for (const designBuildId of ['b_nope', 'not an id', 42, null, { x: 1 }]) a.ws.send(JSON.stringify({ type: 'subscribe', designBuildId }));
   await quiet(100);
   assert.deepEqual(a.msgs.map((m) => m.type), []);
   assert.equal(a.ws.readyState, WebSocket.OPEN);
 
-  // A build whose lead failed has no plan: the row snapshot carries canvas null, and the server keeps answering.
   const d2 = mk();
   const { buildId: failed } = await mod._testing.ctx.designBuilds.start({ designId: d2.id, brief: 'MOCK_FAIL_LEAD', by: 'local' });
   await mod._testing.ctx.designBuilds.settled();
@@ -168,7 +152,7 @@ test('subscribe to a finished build answers from rows; to an unknown one, nothin
 test('hello and subscribe follow the viewer', async () => {
   const prev = { header: process.env.WORCA_IDENTITY_HEADER, proxies: process.env.WORCA_IDENTITY_TRUSTED_PROXIES };
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   let buildId = null;
   try {
     const d = createDesign({ kind: 'web', title: 'Alice', engine: 'claude' }, { by: 'a@x.io' });
@@ -223,20 +207,16 @@ test('keep awake counts live build agents; the call-site options stay wired', ()
   for (const re of [/onLiveChange: \(\) => syncKeepAwake\(\)/, /caps: designCaps\(\{ deployment: DEPLOYMENT \}\)/,
     /personOf: \(by\) => \(by && by !== 'local' && \(identityCheck \|\| process\.env\.WORCA_IDENTITY_HEADER\) \? by : null\)/,
     /isLive: \(id\) => !!ctx\.designBuilds\.get\(id\)/]) assert.match(src, re);
-  // P6 review M5: a thumbnail whose turn comes during a restore or a hand-off draws nothing.
   assert.match(src, /createThumbs\(\{ notify: broadcast, held: \(id\) => designBuilds\.restoring\(id\) \|\| designBuilds\.starting\(id\) \}\)/);
 });
 
 test('a registry that throws never reaches the socket handlers', async () => {
-  // server.mjs has no uncaughtException handler: without the try/catch around hello and subscribe, these end the
-  // test process. The registry is a class instance, so an own property shadows the method until it is deleted.
   const asked = [];
   mod._testing.ctx.designBuilds.live = () => { throw new Error('live boom'); };
   mod._testing.ctx.designBuilds.snapshotFor = (id) => { asked.push(id); throw new Error('snapshot boom'); };
   try {
     const a = connect(); const hello = await waitFor(() => a.msgs.find((m) => m.type === 'hello'));
     assert.deepEqual(hello.design, []);
-    // Only a string id reaches the registry; anything else a client sends is ignored before it.
     for (const designBuildId of [42, { x: 1 }, ['b_any'], true, 'b_any']) a.ws.send(JSON.stringify({ type: 'subscribe', designBuildId }));
     await waitFor(() => asked.length > 0);
     await quiet(100);
@@ -253,11 +233,9 @@ test('a registry that throws never reaches the socket handlers', async () => {
 test('boot marks a build a dead server left live', async () => {
   const d = mk();
   const b = createBuild({ designId: d.id, kind: 'first', brief: 'x' }, { by: 'local' });
-  // A build this server runs now is live, not dead: isLive keeps the sweep off it.
   const d2 = mk();
   const { buildId: running } = await mod._testing.ctx.designBuilds.start({ designId: d2.id, brief: 'MOCK_SECTIONS=1 MOCK_HANG_LEAD', by: 'local' });
   try {
-    // A sweep that throws is logged; boot goes on (isLive runs outside recoverDesignBuilds' per-row try).
     mod._testing.ctx.designBuilds.get = () => { throw new Error('get boom'); };
     try {
       const s0 = await (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();

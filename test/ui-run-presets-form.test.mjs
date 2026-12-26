@@ -1,7 +1,3 @@
-// test/ui-run-presets-form.test.mjs — run presets on the New run form (the real app, booted once, #712): the hand-made
-// body the extract pins, a pick → prompt → start body with the run-only lane and 0 project-config writes, the
-// source-branch switch, Start disabled on a broken item until Reset, the Simple-mode note, the late run-defaults race, the
-// Save dialog's duplicate name. What a page load alone shows of the presets is in ui-run-presets-form-first-load.test.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -11,7 +7,6 @@ import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs'
 const tick = () => settle(null, 1);
 const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const PROJECTS = [{ name: 'web', key: 'web-11111111', path: '/a/web', exists: true }, { name: 'api', key: 'api-22222222', path: '/a/api', exists: true }];
-// No members: the per-member branch pickers (and their branch fetches) stay out of these tests.
 const WORKSPACES = [{ id: 'ws_1', name: 'Both', description: '', projectPaths: [], projectKeys: [], exists: [], createdAt: 'x', updatedAt: 'x' }];
 const MODELS = [{ id: 'claude-opus-5-5', efforts: ['medium', 'high'], harnesses: ['claude'] }, { id: 'claude-haiku-4-5', efforts: ['medium', 'high'], harnesses: ['claude'] }];
 const NODES4 = { n_plan: { model: 'claude-haiku-4-5', effort: 'medium' }, n_refine: { model: 'claude-opus-5-5', effort: 'high' },
@@ -19,12 +14,11 @@ const NODES4 = { n_plan: { model: 'claude-haiku-4-5', effort: 'medium' }, n_refi
 const preset = (over = {}) => ({ id: 'rp_aaaaaaaaaaaa', name: 'Quick fix', scope: { kind: 'global', ref: null }, updatedAt: '2026-10-16T00:00:00Z',
   setup: { workflowId: 'wf_default', guardrailsId: 'normal', humanInLoop: false, overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5', effort: 'medium' } } } }, ...over });
 
-/** One made-up server, and what it was asked. */
 function makeServer({ presets = [], check = () => ({ broken: [] }), runDefaults = null, wsConfigDelayMs = 0, activeWorkflowId = 'wf_default', models = MODELS } = {}) {
   const calls = [];
   const posted = [];
   let checks = 0;
-  let list = [...presets];   // a PUT or DELETE is seen by the next GET
+  let list = [...presets];
   const handle = (u, opts) => {
     const method = opts.method || 'GET';
     calls.push({ url: u, method, body: opts.body ? JSON.parse(opts.body) : null });
@@ -34,7 +28,6 @@ function makeServer({ presets = [], check = () => ({ broken: [] }), runDefaults 
     }
     if (u.includes('/api/projects')) return Promise.resolve(ok({ projects: PROJECTS }));
     if (u.includes('/api/workspaces')) return Promise.resolve(ok({ workspaces: WORKSPACES }));
-    // The real Default graph (its node ids are what a preset's overlay names); its stage metas come from the offline fallback.
     if (u.includes('/api/workflows/wf_default')) return Promise.resolve(ok(GRAPH_DEFAULT_WORKFLOW));
     if (u.endsWith('/api/workflows')) return Promise.resolve(ok({ workflows: [{ id: 'wf_default', name: 'Default', version: 2 }] }));
     if (u.includes('/api/workflows') || u.includes('/api/agents')) return Promise.resolve(ok({ error: 'offline' }, 404));
@@ -55,7 +48,6 @@ function makeServer({ presets = [], check = () => ({ broken: [] }), runDefaults 
     }
     if (u.includes('/api/config')) {
       const body = ok({ config: { steps: {}, customModels: [], activeWorkflowId }, models, efforts: ['medium', 'high'] });
-      // wsConfigDelayMs: the workspace target's config load (no projectDir) answers late, after the preset's own pickers.
       const delay = method === 'GET' && !u.includes('projectDir') ? wsConfigDelayMs : 0;
       return delay ? new Promise((r) => setTimeout(() => r(body), delay)) : Promise.resolve(body);
     }
@@ -69,7 +61,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   resetHash: 'new',
   local: { 'worca-cc.runTarget': 'project', 'worca-cc.lastProject': 'web' },
   fetchHandler: (u, opts) => server.handle(u, opts),
-  // the rows' change handler names these two without `window.`
   setup: (window) => { for (const k of ['HTMLInputElement', 'HTMLSelectElement']) globalThis[k] = window[k]; },
 });
 
@@ -78,8 +69,6 @@ const choose = (doc, id, value) => {
   s.value = value;
   s.dispatchEvent(new app.window.Event('change', { bubbles: true }));
 };
-/** Read the presets again (Settings › Presets does), then back to New run. One hashchange each: app.go routes twice, and
- *  painting New run is most of what this file's tests cost. */
 async function readPresets() {
   const n = server.calls.length;
   app.window.location.hash = '#settings/presets';
@@ -88,8 +77,6 @@ async function readPresets() {
   await settle(null, 6);
 }
 const PLAIN = preset({ id: 'rp_000000000000', name: 'Plain', setup: { workflowId: 'wf_default' } });
-/** New run on a server of the test's own, project web picked and no preset. What the last test left on the form goes
- *  first: a preset with nothing in it puts every choice back, and ✕ takes it off. */
 async function boot(opts = {}) {
   const { window, document: doc } = app;
   server = makeServer({ presets: [PLAIN] });
@@ -108,7 +95,6 @@ async function boot(opts = {}) {
   return { window, doc, calls: server.calls, posted: server.posted, checks: server.checks };
 }
 const configWrites = (calls) => calls.filter((c) => c.url.includes('/api/config') && (c.method === 'POST' || c.method === 'PATCH'));
-// Applied and unmodified: the Preset button names the preset, the summary says it is for this run, no "Modified" chip.
 const applied = (doc) => doc.getElementById('preset-btn').classList.contains('is-on') && doc.getElementById('preset-chip').hidden
   && /applies to this run only$/.test(doc.getElementById('preset-summary').textContent);
 async function pick(ctx, id) {
@@ -159,7 +145,6 @@ test('pick → prompt → start sends the run-only lane and writes no project co
   assert.equal(body.humanInLoop, false);
   assert.equal(body.overlay.nodes.n_plan.model, 'claude-opus-5-5');
   assert.equal(body.overlay.nodes.n_plan.engine, 'claude');
-  // The overlay refuses a null toggle (fanOut/askQuestions must be true or false): an inherit is sent as the default.
   for (const pick of Object.values(body.overlay.nodes)) for (const v of Object.values(pick)) assert.notEqual(v, null);
   assert.equal(typeof body.overlay.nodes.n_plan.fanOut, 'boolean');
   assert.equal(body.guardrailsId, 'normal');
@@ -195,7 +180,6 @@ test('a preset saved with Run on the source branch turns it on, and on again aft
 
 test('a broken item disables Start and names it; Reset clears it once the check passes', async () => {
   const item = { item: 'model', ref: 'n_plan', message: 'Planner: model my-gateway-opus is no longer in the catalog', reset: true };
-  // Broken until Reset, not "on the first check": a previous boot's debounced check can reach this boot's stub first.
   let reset = false;
   const ctx = await boot({ presets: [preset({ setup: { workflowId: 'wf_default', overlay: { nodes: { n_plan: { model: 'my-gateway-opus' } } } } })],
     check: () => ({ broken: reset ? [] : [item] }) });
@@ -213,7 +197,6 @@ test('a broken item disables Start and names it; Reset clears it once the check 
 });
 
 test('Simple mode: the hidden-settings note names the preset\'s picks and Away mark, not agent overrides', async () => {
-  // n_clarify holds only its toggles (the stored full picks name every agent node): it is not an agent pick.
   const nodes = { ...NODES4, n_clarify: { fanOut: false, askQuestions: true } };
   const ctx = await boot({ presets: [preset({ setup: { workflowId: 'wf_default', nightMode: true, overlay: { nodes } } })] });
   ctx.doc.documentElement.dataset.level = 'simple';
@@ -230,7 +213,7 @@ test('a pinned preset survives the late run-defaults answer: its engine and tags
   const ctx = await boot({ presets: [pinned], runDefaults: { delayMs: 60, body: { engine: { value: 'codex', source: 'project' }, steps: { codex: {} }, tags: ['team:web'], projectKey: 'web-11111111' } } });
   await pick(ctx, 'rp_aaaaaaaaaaaa');
   assert.equal(ctx.doc.querySelector('#projectSelect').value, '/a/api', 'the pin switched the project');
-  await new Promise((r) => setTimeout(r, 120));   // the late /api/run-defaults lands
+  await new Promise((r) => setTimeout(r, 120));
   const body = await submit(ctx);
   assert.equal(body.engine, 'claude');
   assert.deepEqual(body.tags, ['team:api']);
@@ -241,7 +224,7 @@ test('a workspace-pinned preset keeps its workflow, guardrails and Human in the 
   const pinned = preset({ scope: { kind: 'workspace', ref: 'ws_1' }, setup: { workflowId: 'wf_auto', guardrailsId: 'normal', humanInLoop: false } });
   const ctx = await boot({ presets: [pinned], wsConfigDelayMs: 80 });
   await pick(ctx, 'rp_aaaaaaaaaaaa');
-  await new Promise((r) => setTimeout(r, 150));   // past the late workspace config load
+  await new Promise((r) => setTimeout(r, 150));
   assert.equal(ctx.doc.querySelector('#workflowSelect').value, 'wf_auto');
   assert.equal(ctx.doc.querySelector('#guardrailsSelect').value, 'normal');
   assert.equal(ctx.doc.querySelector('#humanInLoop').checked, false, 'the switch shows what the body sends');
@@ -339,7 +322,7 @@ test('Preset ▾: one quiet button with No preset; its menu lists the presets, S
   assert.ok(ctx.doc.querySelector('.wfv-menu[role="menu"]').classList.contains('menu'), 'openMenu wears the shared .menu box');
   assert.ok(!menuLabels(ctx.doc).includes('Manage presets…'), 'Simple has no Manage presets…');
   assert.ok(menuLabels(ctx.doc).includes('Quick fix') && menuLabels(ctx.doc).at(-1) === 'Save as preset');
-  openPresetMenu(ctx.doc);   // toggles it closed
+  openPresetMenu(ctx.doc);
   ctx.doc.documentElement.dataset.level = 'advanced';
   openPresetMenu(ctx.doc);
   assert.equal(menuLabels(ctx.doc).at(-1), 'Manage presets…');
@@ -411,7 +394,7 @@ test('Simple: no "Manage presets…", the broken scope hint names ⋯; switching
   assert.ok(!opts().includes('__manage__'));
   await waitFor(() => /from the Preset menu/.test(ctx.doc.getElementById('preset-broken').textContent));
   ctx.doc.documentElement.dataset.level = 'advanced';
-  ctx.doc.dispatchEvent(new ctx.window.CustomEvent('worca:level', { detail: { level: 'advanced', previous: 'simple' } }));   // as ui-level.mjs dispatches it
+  ctx.doc.dispatchEvent(new ctx.window.CustomEvent('worca:level', { detail: { level: 'advanced', previous: 'simple' } }));
   assert.ok(opts().includes('__manage__'));
   assert.match(ctx.doc.getElementById('preset-broken').textContent, /Edit the preset's scope in Settings › Presets/);
 });

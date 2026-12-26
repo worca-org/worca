@@ -1,6 +1,3 @@
-// The Design stage controller (ui/public/design/stage.mjs): createStage over the model, the frame host, the reveal, the
-// overlay, the HUD and the Agents popover, driven through test/helpers/design-stage-rig.mjs with frames shaped as P2
-// sends them (test/helpers/design-stage-frames.mjs) and C-6 messages as P3 sends them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detailToFrames } from '../ui/public/design/stage.mjs';
@@ -59,7 +56,7 @@ test('deltas go through the reveal to `section` messages; css goes straight; des
 test('a too-big design-file is fetched through the preview route and then applied', async () => {
   const { stage, readyFrame, gets, clock, tick, sent } = await rig(LIVE, { files: { '/design-preview/TOK/build/sections/hero/index.html': '<section>big</section>' } });
   readyFrame('build');
-  stage.pushFrame(build()); stage.pushFrame(plan(['hero'])); stage.pushFrame({ ...file('sections/hero/index.html', 1, ''), text: undefined, bytes: 22 }); // bytes = the served text's UTF-8 length
+  stage.pushFrame(build()); stage.pushFrame(plan(['hero'])); stage.pushFrame({ ...file('sections/hero/index.html', 1, ''), text: undefined, bytes: 22 });
   await tick(); clock.tick(3000);
   assert.ok(gets.includes('/design-preview/TOK/build/sections/hero/index.html'));
   assert.equal(sent().filter((m) => m.t === 'section').at(-1).html, '<section>big</section>');
@@ -260,7 +257,6 @@ test('destroy leaves no timer, no listener and no frame', async () => {
   assert.equal(ws.length, n, 'a destroyed stage takes no frames');
 });
 
-// Beyond the plan's list: Step 3 rules the cases above do not reach.
 test('beyond the plan: detailToFrames maps the store row and merges the plan with its section records', () => {
   const detail = {
     ...LIVE,
@@ -494,7 +490,7 @@ test('a fetched draft that lands after a new round began is dropped as the old r
   readyFrame('build');
   stage.pushFrame(build()); stage.pushFrame(plan(['hero']));
   stage.pushFrame({ ...file('sections/hero/index.html', 1, ''), text: undefined, bytes: 22 });
-  stage.pushFrame(build('building', { buildId: B2 }));   // before the fetch answers
+  stage.pushFrame(build('building', { buildId: B2 }));
   await tick(); await tick(); clock.tick(3000);
   assert.ok(gets.includes('/design-preview/TOK/build/sections/hero/index.html'));
   assert.equal(stage.model().buildId, B2);
@@ -508,8 +504,6 @@ test('a zoom from a run doc is its page\'s own script, and zooms nothing (review
   assert.equal(q('.frame-box').style.getPropertyValue('--s'), before);
 });
 
-// 2026-11-10: a design with nothing built showed its empty (black) page for the whole planning phase. The frame now
-// waits out of sight until it has something to show, and the well says what is going on.
 test('standby: the frame is out of sight until a plan lands; the well says who is at work; a built design never blanks', async () => {
   const EMPTY = { ...LIVE, build: null, design: { ...LIVE.design, version: 0 } };
   const e = await rig(EMPTY);
@@ -543,10 +537,10 @@ test('the Agents popover ends with the round\'s pictures as they land', async ()
   const made = (id) => ({ type: 'design-picture', designId: DID, buildId: BID, round: 1, id, name: `p${id}`, shape: 'wide', state: 'made', prompt: 'p',
     file: `assets/made/p${id}.png`, w: 384, h: 256, model: 'gpt-image-2.6-flare', costUsd: 0.04, ms: 3 });
   pictures.push(made(1));
-  stage.showAgent(A1);   // no paint(): showAgent's own panel model carries the row
+  stage.showAgent(A1);
   assert.deepEqual([q('.dz-arow-pics .dz-aact').textContent, q('.dz-arow-pics .dz-acost').textContent], ['1 made', '$0.04']);
   pictures.push(made(2));
-  paint();   // runs the frame the log's subscriber queued (without the subscription none is queued: '1 made')
+  paint();
   assert.deepEqual([q('.dz-arow-pics .dz-aact').textContent, q('.dz-arow-pics .dz-acost').textContent], ['2 made', '$0.08']);
 });
 test('a new round\'s Agents popover counts that round\'s pictures only', async () => {
@@ -565,7 +559,6 @@ test('a new round\'s Agents popover counts that round\'s pictures only', async (
   assert.deepEqual([q('.dz-arow-pics .dz-aact').textContent, q('.dz-arow-pics .dz-acost').textContent], ['1 made', '$0.04']);
 });
 
-// A design chat's Design tab built again: the person's view comes back (stage.mjs viewState / restoreView).
 const PLAN3 = { canvas: { w: 1280 }, sections: [{ id: 'a', job: 'A', estHeight: 600 }, { id: 'b', job: 'B', estHeight: 600 }, { id: 'c', job: 'C', estHeight: 600 }] };
 const FIN = { ...DONE, design: { ...DONE.design, version: 2 }, plan: PLAN3, sections: [] };
 const RECT = (y, docH = 6000) => ({ scrollX: 0, scrollY: y, vw: 1440, vh: 900, docH, sections: [] });
@@ -627,7 +620,7 @@ test('restoreView partial: a live round gets the viewport only and its camera ke
 
 test('a pending restore is cancelled by the person\'s zoom or a new round before the run doc is ready', async () => {
   const a = await leftAt();
-  const saved = { ...a.stage.viewState(), viewport: 'desktop' };   // a phone page is too narrow to zoom
+  const saved = { ...a.stage.viewState(), viewport: 'desktop' };
   const s = await rig(FIN);
   assert.equal(s.stage.restoreView(saved), 'applied');
   s.q('.dz-wrap').dispatchEvent(new s.win.WheelEvent('wheel', { ctrlKey: true, deltaY: 120, clientY: 300, bubbles: true, cancelable: true }));

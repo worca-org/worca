@@ -1,15 +1,3 @@
-// src/cli/logs.mjs
-// `worca logs` — read a run's live log from the terminal (issue #531).
-//
-// The third leg of the terminal run workflow (#487 runs, #513 stop|pause):
-// inspect what a run is doing live. Every run already persists a durable NDJSON
-// log next to its artifacts (run-log.mjs, `live-log.ndjson`, buffered, ~1s
-// flush) — the same records the web UI's log pane renders over its event
-// stream. This module reads the FILE directly: reads work with no `worca ui`
-// up, for runs owned by any process. Follow is a poll-and-append tail (~1s,
-// matched to the writer's flush cadence; no fs.watch) — Ctrl-C detaches and
-// the run keeps going; the loop also ends on its own when the run settles.
-
 import { constants as fsc } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -21,7 +9,6 @@ import { readRegularText } from '../core/regular-file.mjs';
 import { RUN_LOG_FILE } from '../core/run-log.mjs';
 import { resolveRunRef } from './runs.mjs';
 
-/** The log of a run's folder, which an agent can write in: never through a link planted there, never waiting on a pipe. */
 const READ_LOG = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 
 export const LOGS_HELP = `worca logs: read a run's live log
@@ -39,22 +26,10 @@ Usage:
 Reads come straight from the run's log file; no Worca server needs to be up.
 `;
 
-/** The severity ladder (index = rank): a record at or above the --level
- *  threshold passes. This is NOT the UI's exact-match filter — the UI has
- *  multi-select checkboxes, a single CLI flag cannot, and the terminal use
- *  case is "what went wrong". */
 const LEVELS = ['debug', 'info', 'warn', 'error'];
-/** The same level palette the foreground run uses (shared.mjs LEVEL_COLOR). */
 const LEVEL_COLOR = { info: 'reset', debug: 'gray', warn: 'yellow', error: 'red' };
-/** Statuses after which a run writes nothing more, so following can end
- *  (run-report.mjs TERMINAL_STATUSES; 'paused' is parked, not settled). */
 const SETTLED = ['done', 'error', 'stopped', 'interrupted'];
 
-/**
- * Parse the logs verb's options. `--x v` and `--x=v` both land; unknown
- * options and valueless value-flags fail here, never silently pass (the
- * runs.mjs posture).
- */
 function parseOptions(rest, fail) {
   const opts = { tail: 50, follow: false, json: false, sources: [], level: null };
   const refs = [];
@@ -81,7 +56,7 @@ function parseOptions(rest, fail) {
     } else if (a === '--level' || a.startsWith('--level=')) {
       const v = take('level', a.startsWith('--level=') ? a.slice(8) : undefined);
       if (!LEVELS.includes(String(v).toLowerCase())) fail(`--level must be one of ${LEVELS.join(', ')}, got: ${v}`);
-      opts.level = String(v).toLowerCase(); // a threshold, not a category: last one wins
+      opts.level = String(v).toLowerCase();
     } else if (a.startsWith('-')) {
       fail(`unknown option: ${a}; see: worca logs help`);
     } else {
@@ -94,13 +69,6 @@ function parseOptions(rest, fail) {
   return opts;
 }
 
-/** Does one NDJSON line pass the --component filter and the --level threshold?
- *  Threshold, not exact: `--level warn` shows warn AND error. A record with no
- *  level counts as 'info' (the UI log filter's rule, log-filter.mjs); a level
- *  outside the ladder (e.g. the 'artifact' provenance records the writer
- *  emits) ranks below debug, so it only ever appears in unfiltered views.
- *  Unparseable lines pass only when no filter was given (they still render,
- *  raw). */
 function passes(line, opts) {
   if (!opts.sources.length && opts.level == null) return true;
   let evt = null;
@@ -111,17 +79,6 @@ function passes(line, opts) {
   return true;
 }
 
-/** One compact line per record, in the conventional log-layout order:
- *  timestamp, LEVEL (fixed width, right-aligned the way Rust's tracing
- *  formats levels — the level's last column lines up against the source),
- *  [source], text. Color is unified to ONE accent per line: the level token
- *  carries the severity color (warn yellow, error red, debug gray, info
- *  plain); the clock and [source] stay gray and the message stays plain, so
- *  long lines remain readable and the color always points at the severity.
- *  EVERY line carries its level (this is an explicit log command, not the
- *  foreground run's live stream, and a visible level is what makes the
- *  --level filter verifiable). Unparseable lines print raw, gray: the file
- *  is honest about itself. */
 function renderLine(line, { out, c }) {
   let evt = null;
   try { evt = JSON.parse(line); } catch { evt = null; }
@@ -138,7 +95,6 @@ function renderLine(line, { out, c }) {
   out(`  ${c('gray', clock)}${c(color, level.padStart(5))} ${c('gray', `[${evt.source ?? '?'}] `)}${text}`);
 }
 
-/** Emit the lines of `text` (whole-file read) that pass the filters. */
 function emitTail(text, opts, ctx) {
   const lines = text.split('\n').filter(Boolean);
   const hits = lines.filter((l) => passes(l, opts));
@@ -149,18 +105,8 @@ function emitTail(text, opts, ctx) {
   return hits.length;
 }
 
-/**
- * The follow loop: poll-and-append at the writer's own cadence. Each tick
- * re-establishes the truth (stat the size, read the delta past the offset), a
- * size SHRINK resets the offset to 0 (restart wipe / cleanup delete — the only
- * truncations the writer produces; the loop re-checks every tick), and the
- * run's status is re-read so following ENDS on its own once the run settles.
- * Poll interval: 1s by default (matched to the writer's flushMs),
- * WORCA_LOGS_FOLLOW_MS to tune, clamped to [100, 5000].
- */
 async function follow(row, path, opts, startOffset, { out, c }) {
   const ms = Math.min(5000, Math.max(100, Number(process.env.WORCA_LOGS_FOLLOW_MS) || 1000));
-  // The same filters the initial tail applied hold for every appended line.
   const print = (line) => {
     if (!passes(line, opts)) return;
     if (opts.json) out(line);
@@ -169,9 +115,8 @@ async function follow(row, path, opts, startOffset, { out, c }) {
   const status = () => {
     try { return (getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(row.id) || {}).status; }
     // Why: A store that another process keeps locked must not end the follow.
-    catch { return null; } // a locked store mid-write must not kill the follow
+    catch { return null; }
   };
-  // Ctrl-C detaches: exit 0, print where to look later — never touch the run.
   const onInt = () => {
     out('');
     out(c('gray', `detached; the run keeps going (check: worca runs ${row.id})`));
@@ -179,25 +124,19 @@ async function follow(row, path, opts, startOffset, { out, c }) {
   };
   process.on('SIGINT', onInt);
   try {
-    // Start exactly where the initial tail's read ended (0 when there was no
-    // file yet), so nothing written in between is skipped.
     let offset = startOffset;
-    // A trailing line without its newline yet (read mid-append) waits here
-    // until the rest of it lands, so one record never prints as two.
     let pending = '';
     // Why: A read can end inside a character: decoding each read alone garbles it.
     let decoder = new StringDecoder('utf8');
     const drain = async () => {
       let fh = null;
       try { fh = await open(path, READ_LOG); } catch {
-        // Not there (yet / any more). A run that has not started has no named
-        // run dir yet, so re-resolve it: the dir appears under its final name.
-        try { path = join(await runDirForRow(row), RUN_LOG_FILE); } catch { /* next tick */ }
+        try { path = join(await runDirForRow(row), RUN_LOG_FILE); } catch {}
         return;
       }
       try {
         const s = await fh.stat();
-        if (!s.isFile()) return;                               // a pipe planted in the run's folder is no log
+        if (!s.isFile()) return;
         if (s.size < offset) { offset = 0; pending = ''; decoder = new StringDecoder('utf8'); }
         if (s.size <= offset) return;
         const buf = Buffer.alloc(s.size - offset);
@@ -226,19 +165,14 @@ async function follow(row, path, opts, startOffset, { out, c }) {
   }
 }
 
-/**
- * `worca logs <id> [-f]` — tail (and optionally follow) a run's live log.
- * @returns {Promise<number>} exit code
- */
 export async function cmdLogs(rest, { out, c, fail }) {
   const verb = rest[0];
   if (verb === 'help' || verb === '--help' || verb === '-h') { process.stdout.write(LOGS_HELP); return 0; }
 
   const opts = parseOptions(rest, fail);
   const id = resolveRunRef(opts.ref, fail);
-  // The columns runDirForRow routes on (project vs workspace store namespace).
   const row = getDb().prepare('SELECT id, status, target, project_key, workspace_key FROM pipelines WHERE id = ?').get(id);
-  if (!row) fail(`no run matches "${opts.ref}" (see: worca runs list)`); // resolveRunRef already guarantees the row
+  if (!row) fail(`no run matches "${opts.ref}" (see: worca runs list)`);
 
   const dir = await runDirForRow(row);
   const path = join(dir, RUN_LOG_FILE);
@@ -250,8 +184,6 @@ export async function cmdLogs(rest, { out, c, fail }) {
       out(c('gray', `No log yet for run ${id}; waiting for the first lines (Ctrl-C detaches).`));
       return follow(row, path, opts, 0, { out, c });
     }
-    // Tail only the complete lines; a last line still mid-append is left for
-    // the follow loop to read whole.
     const complete = text.slice(0, text.lastIndexOf('\n') + 1);
     emitTail(complete, opts, { out, c });
     return follow(row, path, opts, Buffer.byteLength(complete, 'utf8'), { out, c });

@@ -1,7 +1,3 @@
-// test/api-terminal-remote.test.mjs — the terminal's hosted gate (issue #573). A separate file because
-// REMOTE_MODE is fixed when ui/server.mjs is imported. Same remote setup as api-actions-remote.test.mjs:
-// WORCA_ALLOWED_HOSTS + Cloudflare Access with a local JWKS. fetch() drops a caller-set Host, so remote
-// requests go through http.request; an in-container request is a loopback peer with Host 127.0.0.1.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -23,7 +19,6 @@ const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
 let homeDir, repo, wt, srv, port, key, chatId;
 
-/** A request through the public Host with a valid Access token (a signed-in person). */
 function remote(method, path, body) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((res, rej) => {
@@ -40,7 +35,6 @@ function remote(method, path, body) {
     r.end();
   });
 }
-/** An in-container request: loopback peer and Host 127.0.0.1 (no identity). */
 async function local(method, path, body) {
   const r = await realFetch(`http://127.0.0.1:${port}${path}`, { method,
     headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });

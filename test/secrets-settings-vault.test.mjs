@@ -1,7 +1,3 @@
-// test/secrets-settings-vault.test.mjs — provider and model keys saved to and read from the vault (the vault on), in
-// process over the file-backed OS-store fake: every setter stores references, the bridged request carries the value,
-// the primed store makes no more store calls, references are bound to their field, the plain fallback before any
-// vaulting, and the typed-reference and readiness rules.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -18,7 +14,7 @@ writeFakeState(STATE, { state: 'available' });
 const HOME = join(ROOT, 'home');
 mkdirSync(HOME, { recursive: true });
 Object.assign(process.env, {
-  HOME, USERPROFILE: HOME, WORCA_HOME: HOME, WORCA_TEST_ALLOW_HOME_FALLBACK: '1',   // the home that owns settings.json
+  HOME, USERPROFILE: HOME, WORCA_HOME: HOME, WORCA_TEST_ALLOW_HOME_FALLBACK: '1',
   WORCA_TEST_OS_STORE: STATE, MY_KEY: 'sk-from-env',
 });
 delete process.env.WORCA_FLAGS;
@@ -67,7 +63,6 @@ after(async () => {
 
 const settingsText = () => readFileSync(join(HOME, '.worca-cc', 'settings.json'), 'utf8');
 const calls = (op) => readFakeCalls(STATE).filter((c) => c.pid === process.pid && (!op || c.op === op)).length;
-// The live entries: a lockless release marks a dropped entry (droppedAt) and removes it after a grace period.
 const vaultEntries = async () => (await createVault({ home: worcaHome(), store: fileFakeOsStore(STATE, { item: osItemName(worcaHome()) }) }).list()).filter((e) => !e.droppedAt).length;
 const OPENAI = 'providers.openai.apiKey';
 const UP = 'models.upstream.apiKey';
@@ -227,7 +222,7 @@ test('a typed vault reference with a foreign baseUrl on the test and import rout
   seen.length = 0;
   const t = await testProviderConnection('openai', { baseUrl: base, apiKey: ref });
   assert.equal(t.ok, false);
-  try { await endpointModelsForImport({ baseUrl: base, apiKey: ref }); } catch { /* a refusal is fine too */ }
+  try { await endpointModelsForImport({ baseUrl: base, apiKey: ref }); } catch {}
   assert.equal(seen.filter((s) => s.headers.authorization && s.headers.authorization !== 'Bearer').length, 0, JSON.stringify(seen));
   assert.ok(!JSON.stringify(seen).includes('sk-rotated-value'));
   const imgRef = readSettings().providers.images.apiKey;
@@ -256,7 +251,7 @@ const entriesFor = async (pred) => (await createVault({ home: worcaHome(), store
 test('deletes release (mark dropped) their entries: a cleared key, a deleted model, a removed env key and a key replaced by ${VAR}', async () => {
   const { removeGlobalModel } = settings;
   const field = (f) => (e) => e.field === f;
-  const liveFor = (pred) => entriesFor((e) => !e.droppedAt && pred(e));   // a released entry is marked dropped
+  const liveFor = (pred) => entriesFor((e) => !e.droppedAt && pred(e));
   assert.equal((await liveFor(field('providers.images.apiKey'))).length, 1);
   const copilot = (await liveFor(field('providers.copilot.githubToken'))).length;
   assert.equal(copilot, 1);
@@ -278,7 +273,6 @@ test('deletes release (mark dropped) their entries: a cleared key, a deleted mod
   await updateProvider('openai', { apiKey: '${OPENAI_KEY}' });
   assert.equal(readSettings().providers.openai.apiKey, '${OPENAI_KEY}');
   assert.equal((await liveFor(field(OPENAI))).length, 0, 'a key replaced by ${VAR}');
-  // Past the grace, the next release of any settings field removes those marked entries too (every owner deleted for good).
   const gone = [...(await entriesFor((e) => e.field === OPENAI || e.field === 'providers.images.apiKey')).map((e) => e.ref), upRef, envRef];
   const { LOCKLESS_GRACE_MS } = await import('../src/core/secrets/store-vault.mjs');
   const realNow = Date.now;
@@ -332,7 +326,6 @@ test('ownsSettingsHome: true for the settings home not yet created, spelled thro
   }
 });
 
-// Last: priming another home installs that home's reader for the whole process.
 test('readBackSettingsVaultKey: one fresh, uncached getKey on the real store, compared with the primed key', async () => {
   for (const [keyReadBack, same] of [[null, true], [{ differsFromCall: 2 }, false]]) {
     const dir = mkdtempSync(join(ROOT, 'read-back-'));
@@ -381,7 +374,6 @@ test('a primed key does not outlive an item another process deleted: the next se
   await primed.put({ store: 'settings', field: OPENAI, value: 'sk-before-export' });
   const k = peekKey(state, osItemName(home));
   assert.ok(k, 'the put created the item');
-  // Another process (its own, unprimed store on the same item) exports: the vault file and the OS item go.
   const other = fileFakeOsStore(state, { item: osItemName(home) });
   const { entries } = readVaultEntriesSync(vaultFile(home), k);
   const snapshot = new Map(Object.entries(entries).map(([id, e]) => [id, entryDigest(e)]));

@@ -1,4 +1,3 @@
-// test/api-workspace-folders.test.mjs — the "machine without git" workspace flows end to end (in-process server, mock).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -36,8 +35,6 @@ async function register(...dirs) {
   for (const [i, d] of dirs.entries()) assert.equal((await post('/api/projects', { name: `Fold ${created.length}-${i}`, path: d })).status, 200);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** Start a mock workspace run and drive it to its end: wf_default parks at a clarify gate (humanInLoop:false too), so each
- *  question is answered as auto mode would; entry.settled = the harness's finally (teardown, retain) has run. */
 async function runDone(workspaceId) {
   const r = await post('/api/run', { workspaceId, prompt: 'x', mock: true });
   assert.equal(r.status, 200, await r.clone().text());
@@ -64,7 +61,7 @@ async function runDone(workspaceId) {
 }
 
 test('per-member Changes, Apply and Discard on a workspace run; the run root goes with the last member; History rolls it up', async (t) => {
-  await withNoGit(t);                              // every test in this file runs on a machine without git
+  await withNoGit(t);
   const f1 = folder('ap1'); const f2 = folder('ap2');
   await register(f1, f2);
   const { workspace } = await (await post('/api/workspaces', { name: 'Apply WS', projectPaths: [f1, f2] })).json();

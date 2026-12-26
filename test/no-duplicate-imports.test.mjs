@@ -1,5 +1,3 @@
-// What a file imports, it uses, and it takes it in one import statement per module: a second one hides what a file takes, and the
-// next edit adds a third; a name nobody reads makes the file look tied to a module it does not need, and loads it for nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
@@ -8,12 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { scanFiles, scanImports } from './helpers/import-scan.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-// Not our code, or files that are the data of a test.
-const LEFT_OUT = /\.min\.js$|\/(vendor|fixtures|node_modules)\/|^assets\/deck-kit\/build-standalone\.mjs$/;   // the last one is copied in by tools/vendor-opendeck.mjs
+const LEFT_OUT = /\.min\.js$|\/(vendor|fixtures|node_modules)\/|^assets\/deck-kit\/build-standalone\.mjs$/;
 const files = ['src', 'ui', 'tools', 'plugins', 'extension', 'scripts', 'e2e', 'assets', 'docs', 'docs-site', 'docker', '.claude/skills', 'test'].flatMap((dir) => readdirSync(join(ROOT, dir), { recursive: true })
   .map((name) => `${dir}/${String(name).split('\\').join('/')}`).filter((rel) => /\.(js|mjs)$/.test(rel) && !LEFT_OUT.test(rel)));
 let scan;
-/** Every file is parsed once, for both checks. */
 const found = async (kind) => {
   scan ||= scanFiles(files.map((rel) => join(ROOT, rel)));
   return (await scan)[kind].map((text) => text.slice(ROOT.length).split('\\').join('/'));

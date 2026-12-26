@@ -1,4 +1,3 @@
-// test/gemini-quota.test.mjs — Antigravity (AGY) plan quota polling via `agy usage --json`.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { noteGeminiModel, quotaReading, fetchGeminiQuota, createGeminiQuotaPoller, _resetGeminiQuotaForTests } from '../src/core/gemini-quota.mjs';
@@ -43,14 +42,11 @@ test('quotaReading parses 5h session and weekly buckets, avoids drifting fallbac
     ],
   });
 
-  // Untouched group without reset_time must not synthesize moving now+window resetsAt (which would rewrite disk every 60s);
-  // it falls back to groups with real reset_time rather than returning drifting timestamps.
   noteGeminiModel('claude-opus-5-5-high');
   const t1 = quotaReading(SAMPLE, { now: T0 });
   const t2 = quotaReading(SAMPLE, { now: T0 + 60_000 });
   assert.deepEqual(t1.windows, t2.windows);
 
-  // When 3P group is exhausted (100%) with a real reset_time while Gemini is low, 100% is never hidden.
   noteGeminiModel('gemini-4-neon-high');
   const mixed = structuredClone(SAMPLE);
   mixed.command.data.groups[1].buckets = [
@@ -76,11 +72,9 @@ test('fetchGeminiQuota invokes agy usage --json and classifies binary / auth / b
   const bad = await fetchGeminiQuota({ runCli: (cb) => cb(null, 'not-json') });
   assert.deepEqual(bad, { ok: false, why: 'bad-response' });
 
-  // agy 1.5.30 signed out: `Error: Please sign in to view account usage.` on its output, exit 1.
   const signedOut = await fetchGeminiQuota({ runCli: (cb) => cb(Object.assign(new Error('Command failed: agy usage --json'), { code: 1 }), 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n') });
   assert.deepEqual(signedOut, { ok: false, why: 'no-sign-in' });
 
-  // A WORCA_GEMINI_BIN left on the retired Gemini CLI is never run (it would read `usage` as a prompt).
   assert.deepEqual(await fetchGeminiQuota({ env: { WORCA_GEMINI_BIN: '/usr/local/bin/gemini' } }), { ok: false, why: 'retired-binary' });
 });
 
@@ -113,7 +107,6 @@ test('createGeminiQuotaPoller records readings under gemini and keeps missing-bi
   poller.stop();
 });
 
-// Review of PR 1933, finding 4: the Codex rollout read is the same poller, under its own engine and label.
 test('createUsagePoller: records under its own engine, logs with its own label, and a null run does nothing', async () => {
   let t = T0;
   let tickFn = null;

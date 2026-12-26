@@ -1,5 +1,3 @@
-// The Requirements page's shared builders on their own (ui/public/requirements/parts.mjs): the page's menus over a stand-in for
-// its open state, and the small rules the page and its dialogs read the same way.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';
@@ -7,7 +5,6 @@ import { createMenus, failingChecks, h, linkOf, menuItem, readRange, scopeId, we
 
 const page = usePage({ beforeEach, afterEach });
 
-/** Two menus on a page whose open one lives outside the module, as the Requirements page keeps it. */
 function menus(open = null) {
   const host = page.body('<main id="host"></main>').querySelector('#host');
   const state = { open };

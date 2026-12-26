@@ -1,4 +1,3 @@
-// test/commit-message.test.mjs — the run commit message (#1143): builder, parsers, readers.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm, symlink } from 'node:fs/promises';
@@ -278,7 +277,7 @@ test('readCommitSummary: the cached overview, then the latest impl review, else 
 
   const b = await seededRun('review');
   await writeFile(join(b.dir, 'task.md'), 'PROMPT-CANARY');
-  await writeReview(b.id, 'plan', 3, { issues: [], summary: 'Plan review text.' });   // a later cycle of another kind
+  await writeReview(b.id, 'plan', 3, { issues: [], summary: 'Plan review text.' });
   await writeReview(b.id, 'impl', 1, { issues: [], summary: 'First pass.' });
   await writeReview(b.id, 'impl', 2, { issues: [], summary: 'Second pass: the fix is in place.' });
   assert.equal(await readCommitSummary({ pipelineId: b.id, pipelineDir: b.dir, storeRoot: b.root }), 'Second pass: the fix is in place.');

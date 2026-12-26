@@ -1,7 +1,3 @@
-// test/ask-api-worktrees.test.mjs
-// P4/T7: worktrees over the HTTP surface — snapshot field, manual delete
-// endpoint, thread-delete cascade leaving git clean. Boot recipe from
-// ask-api-threads.test.mjs (temp home BEFORE the dynamic import).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -34,7 +30,6 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
   const { addProject } = await import('../src/core/projects.mjs');
-  // addProject returns the whole project ARRAY, not the row — pick the entry.
   projectKey = (await addProject({ name: 'askwt', path: repoDir })).find((x) => x.name === 'askwt').key;
 });
 
@@ -52,7 +47,7 @@ after(async () => {
 function openWs() {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -80,7 +75,6 @@ test('snapshot carries worktrees; list rows carry the count', async () => {
   assert.equal(snap.worktrees.length, 1);
   assert.equal(snap.worktrees[0].worktreeId, wt.worktreeId);
   assert.equal(snap.worktrees[0].ref, 'main');
-  // narrow envelope (same as list_worktrees) — NOT the full row (no threadId/projectDir/updatedAt):
   assert.deepEqual(Object.keys(snap.worktrees[0]).sort(), ['commit', 'createdAt', 'path', 'projectKey', 'ref', 'worktreeId']);
   const list = await (await fetch(`${base}/api/ask/threads`)).json();
   assert.equal(list.threads.find((t) => t.id === threadId).worktrees, 1);
@@ -91,9 +85,6 @@ test('DELETE worktree endpoint: 400 shape, 404 unknown, 200 removes disk + row a
   await opened;
   assert.equal((await fetch(`${base}/api/ask/threads/${threadId}/worktrees/bogus!`, { method: 'DELETE' })).status, 400);
   assert.equal((await fetch(`${base}/api/ask/threads/${threadId}/worktrees/wt_ffffffff`, { method: 'DELETE' })).status, 404);
-  // Unknown THREAD → 404, and the BODY must say so: without asserting it, this case
-  // is satisfied by the worktree-not-found branch too. Pins that the thread is
-  // checked FIRST.
   const unknownThread = await fetch(`${base}/api/ask/threads/ask_ffffffff/worktrees/${wt.worktreeId}`, { method: 'DELETE' });
   assert.equal(unknownThread.status, 404);
   assert.equal((await unknownThread.json()).error, 'thread not found');
@@ -104,7 +95,6 @@ test('DELETE worktree endpoint: 400 shape, 404 unknown, 200 removes disk + row a
   assert.ok(!existsSync(wt.path));
   const snap = await (await fetch(`${base}/api/ask/threads/${threadId}`)).json();
   assert.deepEqual(snap.worktrees, []);
-  // Live count: the route broadcasts the thread's (now empty) envelope out-of-turn — seq-less, threadId-tagged.
   const frame = await waitFor(() => wtFrames(msgs, threadId)[0]);
   assert.deepEqual(frame, { type: 'ask-worktrees', threadId, worktrees: [] });
   assert.equal(wtFrames(msgs, threadId).length, 1, 'exactly one frame for one delete');
@@ -133,7 +123,7 @@ test('emitAskWorktrees: the 6-key envelope for a live thread (same builder as th
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(msgs.filter((m) => m.type === 'ask-worktrees').length, 1);
   ws.close();
-  assert.equal((await fetch(`${base}/api/ask/threads/${thread.id}`, { method: 'DELETE' })).status, 200);   // git stays clean for the next test
+  assert.equal((await fetch(`${base}/api/ask/threads/${thread.id}`, { method: 'DELETE' })).status, 200);
 });
 
 test('thread DELETE and bulk DELETE remove remaining worktrees git-properly (and the bulk route counts them)', async () => {
@@ -175,9 +165,6 @@ test('thread DELETE and bulk DELETE remove remaining worktrees git-properly (and
   ]);
 });
 
-// Review of PR #376: DELETE captured the job BEFORE `await askRemoveThreadWorktrees`
-// (real git spawns) and never re-checked, and POST /messages had no "deleting"
-// guard — a turn started in that window survived the delete as a live job.
 test('a message POST racing DELETE never starts a turn; nothing survives the delete', async () => {
   const http = await import('node:http');
   const JSONH = { 'Content-Type': 'application/json' };
@@ -190,10 +177,10 @@ test('a message POST racing DELETE never starts a turn; nothing survives the del
   });
   const { thread } = await (await fetch(`${base}/api/ask/threads`, { method: 'POST', headers: JSONH, body: '{}' })).json();
   const { openAskWorktree } = await import('../src/core/ask/worktrees.mjs');
-  await openAskWorktree({ threadId: thread.id, projectKey, ref: 'main' });   // gives DELETE a real await (git worktree remove)
+  await openAskWorktree({ threadId: thread.id, projectKey, ref: 'main' });
   const mod = await import('../ui/server.mjs');
   const del = raw('DELETE', `/api/ask/threads/${thread.id}`);
-  await new Promise((r) => setTimeout(r, 5));                                 // DELETE is now inside its git await
+  await new Promise((r) => setTimeout(r, 5));
   const msg = await raw('POST', `/api/ask/threads/${thread.id}/messages`, { text: 'hi', model: 'claude-opus-5-5', effort: 'high' });
   assert.ok(msg.status === 409 || msg.status === 404, `POST during delete must be refused, got ${msg.status} ${msg.text}`);
   assert.equal((await del).status, 200);

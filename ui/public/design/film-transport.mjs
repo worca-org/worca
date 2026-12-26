@@ -1,21 +1,10 @@
-// A video's timeline and transport (M9, L5, L7.7, L7.18, L7.21): the mockup's timeline in the bottom 128 px of the
-// well. The parent draws one block per scene from the plan's durations, with its status and, while building, its
-// agent's crew colour; it cannot read the frames, so no block holds a picture (L7.7). Only over the run doc with
-// nothing live (`run`) does the bar gain the transport, a playhead, pointer scrub and slider keys, and its film time
-// comes only from the frame's `time` messages: nothing here moves by itself. kind-chrome.mjs decides the mode.
-
 import { icon } from '../icons.mjs';
 import { h, setText, setAttr } from '../dom.mjs';
 
-// The mockup's `_blockRect`: the lane's margin on either side of the bar.
 const MARGIN = 16;
-// A tick every `step` seconds, the smallest step that keeps a film under 16 ticks: the mockup's 4 s at 52 s, and the
-// longest film (40 scenes of 600 s) still fits.
 const TICK_STEPS = Object.freeze([1, 2, 4, 8, 15, 30, 60, 120, 300, 600, 1800]);
 const TICKS_MAX = 16;
-// Positions are percentages kept to 4 decimals (`0.3 * 100` is `30.000000000000004`).
 const PCT_STEPS = 1e4;
-// Shift and an arrow move one frame of the 60 fps film; an arrow alone one second.
 const FRAME_S = 1 / 60;
 const STEP_S = 1;
 const ICON_PX = 14;
@@ -24,20 +13,11 @@ const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100 * PCT_
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const lengthOf = (s) => (Number.isFinite(s?.duration) && s.duration > 0 ? s.duration : 0);
 
-/** `m:ss` of the whole seconds in `s`; anything not above 0 reads `0:00`. */
 export function fmtClock(s) {
   const whole = Number.isFinite(s) && s > 0 ? Math.floor(s) : 0;
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
-/**
- * The timeline of a film from its plan: each scene's window in seconds (running sums of the durations, in plan order)
- * and its place in the lane in percent, and the ticks along the top, every other one labelled. A scene with no length
- * gets an empty window; a film with none has no ticks and every place 0.
- * @param {{id: string, job: string, status: string, agentId?: string|null, duration?: number|null}[]} sections
- * @returns {{dur: number, blocks: {id: string, job: string, status: string, agentId: string|null, start: number,
- *   end: number, left: number, width: number}[], ticks: {t: number, left: number, label: string|null}[]}}
- */
 export function filmTimeline(sections) {
   const list = Array.isArray(sections) ? sections : [];
   const dur = list.reduce((sum, s) => sum + lengthOf(s), 0);
@@ -62,31 +42,17 @@ export function filmTimeline(sections) {
   return { dur, blocks, ticks };
 }
 
-/** The film time under `x` px of a bar `width` px wide: the lane runs between the 16 px margins, clamped to its ends. */
 export function seekFromX({ x, width, dur }) {
   const room = width - 2 * MARGIN;
   if (!(room > 0) || !(dur > 0) || !Number.isFinite(x)) return 0;
   return clamp((x - MARGIN) / room, 0, 1) * dur;
 }
 
-/** The block whose window holds `t`, else the last one; null with none. */
 export function sceneAt(blocks, t) {
   if (!Array.isArray(blocks) || blocks.length === 0) return null;
   return blocks.find((b) => b.start <= t && t < b.end) ?? blocks[blocks.length - 1];
 }
 
-/**
- * The bar, built into `host` (the stage's `.dz-wrap`). It starts in `build`: the blocks only. `run` adds the transport
- * (play or pause, the scene's job, `0:07 / 0:20`), the playhead, and the bar as a slider a press or a key seeks.
- * `onSeek(t)`, `onPlay()` and `onPause()` go to the frame; the bar shows only what the frame's `time` said back. A film
- * with sound (`setSound`) adds a `Mute` / `Unmute` button after play (SPEC U5); a press asks `onMute(muted)` and the
- * button shows only what `setSound` says back.
- * @param {{doc: Document, host: HTMLElement, onSeek: (t: number) => void, onPlay: () => void, onPause: () => void,
- *   onMute?: (muted: boolean) => void, colorOf?: (agentId: string) => string|null}} deps
- * @returns {{setSections: (sections: object[]) => void, setMode: (mode: 'build'|'run') => void,
- *   setTime: (o: {t: number, playing: boolean, dur?: number}) => void, setVisible: (id: string|null) => void,
- *   setSound: (o: {on: boolean, muted: boolean}) => void, destroy: () => void}}
- */
 export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colorOf }) {
   const make = (tag, cls) => h(doc, tag, cls);
 
@@ -100,24 +66,19 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
   let destroyed = false;
   let sectionsKey = null;
   let model = filmTimeline([]);
-  // One `{el, block}` per scene, in plan order.
   let blocks = [];
-  // What the frame last said: its film time, whether it plays, and its length (the plan's until a `time` says it).
   let t = 0;
   let playing = false;
   let heardDur = null;
   let visibleId = null;
-  // A press on the bar: held until it lets go, and whether the film played when it began.
   let held = false;
   let wasPlaying = false;
   let pointerId = null;
   let head = null;
   let transport = null;
-  // Whether the film has sound and whether it is muted: kept here, since build mode throws the transport away.
   let sound = { on: false, muted: false };
 
   const dur = () => heardDur ?? model.dur;
-  // The scene in view: the one the frame named, else the one under the playhead.
   const current = () => model.blocks.find((b) => b.id === visibleId) ?? sceneAt(model.blocks, t);
 
   function rebuild() {
@@ -147,8 +108,6 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
     }));
   }
 
-  // The status classes: planned and writing are the build's, done and failed hold in both. A planned scene carries the
-  // mockup's plus, drawn as a CSS cross.
   function paintStatus() {
     const building = mode === 'build';
     for (const { el, block } of blocks) {
@@ -163,7 +122,6 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
     }
   }
 
-  // The crew colour, while building only: the finished film draws no crew (the mockup's `_renderTimeline`).
   function paintCrew() {
     for (const { el, block } of blocks) {
       const crew = mode === 'build' && block.agentId !== null && typeof colorOf === 'function' ? colorOf(block.agentId) : null;
@@ -195,7 +153,6 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
     onMute?.(!sound.muted);
   }
 
-  // The sound button sits right after play, and only while the film has sound.
   function paintMute() {
     if (!transport) return;
     if (!sound.on) {
@@ -221,7 +178,6 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
     transport.mute.replaceChildren(icon(doc, sound.muted ? 'volume-off' : 'volume', ICON_PX));
   }
 
-  // Over the run doc: the playhead, the transport and the slider's values, each written only when it changed.
   function paintRun() {
     paintSelected();
     if (mode !== 'run') return;
@@ -249,7 +205,6 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
     setAttr(bar, 'aria-valuetext', `${fmtClock(t)} of ${fmtClock(d)}`);
   }
 
-  // The button and the keys exist only in `run`.
   function toggle() {
     if (playing) onPause();
     else onPlay();
@@ -260,8 +215,6 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
     return seekFromX({ x: e.clientX - r.left, width: r.width, dur: dur() });
   };
 
-  // A press seeks and pauses the film while it is held; letting go resumes it if it played. The press is the bar's
-  // until it lets go, wherever the pointer goes.
   function onDown(e) {
     held = true;
     wasPlaying = playing;
@@ -270,9 +223,7 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
     onSeek(timeAt(e));
     try {
       bar.setPointerCapture?.(e.pointerId);
-    } catch {
-      // A synthetic or already ended pointer has nothing to capture; the press still scrubs.
-    }
+    } catch {}
   }
 
   function onMove(e) {
@@ -297,8 +248,6 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
     if (resume) onPlay();
   }
 
-  // The slider's keys, counted from the last time the frame said: arrows a second, Shift and an arrow a frame, Home
-  // and End the ends, Space plays or pauses. A key with Alt, Ctrl or Meta stays the browser's.
   function onKey(e) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const d = dur();
@@ -341,7 +290,6 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
   }
 
   return {
-    /** The plan's scenes (removed ones left out); the blocks and ticks are rebuilt only when a scene's facts changed. */
     setSections(list) {
       if (destroyed) return;
       const next = Array.isArray(list) ? list : [];
@@ -356,7 +304,6 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
       }
       paintCrew();
     },
-    /** `run` only over the run doc with nothing live; `build` takes the transport, the playhead and every input away. */
     setMode(next) {
       if (destroyed) return;
       const m = next === 'run' ? 'run' : 'build';
@@ -368,10 +315,6 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
       paintCrew();
       paintRun();
     },
-    /**
-     * What the frame's `time` said, film time clamped to the film. A `dur` that is not above 0 leaves the plan's
-     * length: a new run doc starts at 0, paused, before it said anything.
-     */
     setTime({ t: at, playing: on, dur: d } = {}) {
       if (destroyed) return;
       heardDur = Number.isFinite(d) && d > 0 ? d : null;
@@ -379,13 +322,11 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
       t = clamp(Number.isFinite(at) ? at : 0, 0, dur());
       paintRun();
     },
-    /** The scene the frame shows (its `visible`); null forgets it, and the scene under the playhead stands in. */
     setVisible(id) {
       if (destroyed) return;
       visibleId = typeof id === 'string' ? id : null;
       paintRun();
     },
-    /** Whether the film on screen has sound, and whether it is muted: the button follows only this. */
     setSound({ on, muted } = {}) {
       if (destroyed) return;
       sound = { on: on === true, muted: muted === true };

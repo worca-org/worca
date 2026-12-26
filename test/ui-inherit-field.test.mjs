@@ -1,5 +1,3 @@
-// test/ui-inherit-field.test.mjs — the one inherit/override field (plans/cascading-settings-design.md §6, §8 test 11):
-// an empty field says what it inherits and from where; an override shows a Project badge and a clear control.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -113,7 +111,6 @@ test('roleEmptyLabel: signed out, an empty role has no model and says so; a save
   assert.deepEqual(at('claude', { claudeAuth: 'signed-out' }),
     { label: 'None: its jobs stop until you sign in or pick one', dflt: null, refuses: true, decide: true });
   assert.equal(at('claude', { roleDefaults: null }).label, "each job's own default", 'the defaults are not read yet');
-  // On Copilot an empty role already means "the tool decides", so the choice is offered only where it is what is saved.
   assert.equal(at('copilot', {}).decide, false);
   assert.equal(at('copilot', { own: { cliDecides: true } }).decide, true);
 });

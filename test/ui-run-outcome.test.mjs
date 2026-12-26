@@ -1,4 +1,3 @@
-// test/ui-run-outcome.test.mjs — the caveat a done run carries (E2 open issues, 2.3 End not reached).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { outcomeNote, openIssueCount } from '../ui/public/run-outcome.mjs';

@@ -1,5 +1,3 @@
-// test/goose-adapter.test.mjs — the Goose CLI adapter: argv, the stream-json normalizer against real goose 1.54
-// captures (test/fixtures/goose), MCP wrappers, error classes, preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
@@ -99,7 +97,7 @@ test('normalizer: a provider failure (exit 0) is the run\'s error, classed from 
   assert.match(auth.final.error, /^Ran into this error: .*API key not valid/);
   assert.equal(classifyGooseError(auth.final.error), 'auth');
   assert.equal(auth.final.costUsd, null);
-  const auth155 = replay('provider-error-auth-1.55.jsonl');   // goose 1.55: an `error` content item and event, exit 1
+  const auth155 = replay('provider-error-auth-1.55.jsonl');
   assert.match(auth155.final.error, /^Ran into this error: .*API key not valid/);
   assert.equal(classifyGooseError(auth155.final.error), 'auth');
   const model = replay('provider-error-model.jsonl');
@@ -220,7 +218,6 @@ test('spawn on Windows: no wrapper folder; the server\'s command goes to --with-
 test('spawn: a gone session\'s line is flagged as a gone session', POSIX, async () => {
   const dir = tmp();
   const gone = fakeGoose(dir, null, { lines: [], exit: 1, stderr: "Error: No session found with name 'worca-1-abc'" });
-  // The retry must succeed: swap in a binary that answers once the first call has failed.
   const second = fakeGoose(tmp(), 'fresh');
   writeFileSync(gone.bin, `#!/bin/sh\nif [ -f ${JSON.stringify(join(dir, 'once'))} ]; then exec ${JSON.stringify(second.bin)} "$@"; fi\ntouch ${JSON.stringify(join(dir, 'once'))}\necho "Error: No session found with name 'worca-1-abc'" >&2\nexit 1\n`);
   const events = [];
@@ -239,7 +236,6 @@ test('spawn: resume passes --resume --name; a gone session retries fresh once, s
 
   const dir = tmp();
   const gone = fakeGoose(dir, null, { lines: [], exit: 1, stderr: "Error: No session found with name 'worca-1-abc'" });
-  // The retry must succeed: swap in a binary that answers once the first call has failed.
   const second = fakeGoose(tmp(), 'fresh');
   writeFileSync(gone.bin, `#!/bin/sh\nif [ -f ${JSON.stringify(join(dir, 'once'))} ]; then exec ${JSON.stringify(second.bin)} "$@"; fi\ntouch ${JSON.stringify(join(dir, 'once'))}\necho "Error: No session found with name 'worca-1-abc'" >&2\nexit 1\n`);
   const events = [];

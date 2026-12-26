@@ -1,6 +1,3 @@
-// test/node-pick.test.mjs: one agent step's model, effort and harness, picked from its layers. The first table asks
-// resolveGraph, the way a run does; the rows below it ask resolveNodePick itself (src/core/node-pick.mjs) for the rules a
-// graph fixture cannot show: which lookups run, and what a dropped factory default says.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -28,14 +25,11 @@ const SONNET = 'claude-sonnet-5';
 const HAIKU = 'claude-haiku-4-5';
 const GPT = 'gpt-5.5';
 
-/** The planner between Task and End, with `config` as the template's own pick. */
 const graph = (id, config) => ({ id, name: id, domain: 'coding',
   nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} }, { id: 'n_plan', kind: 'agent', key: 'planner', x: 300, y: 0, config }, { id: 'n_end', kind: 'end', x: 600, y: 0, config: {} }],
   wires: [{ id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_plan', port: 'task' } }, { id: 'w2', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_end', port: 'result' } }] });
 
 let n = 0;
-/** The planner's answer with the layers a row names: `run` (this run's pick), `project` (the step's saved pick), `legacy`
- *  (the Default workflow's pick per agent), `slot` (your step model), `tpl` (the workflow's own), `role` (your role). */
 async function askGraph({ engine = 'claude', run, project, legacy, slot, tpl = {}, role, auth, ...opts }) {
   const dir = tmpDir('worca-node-pick-proj-');
   writeUser({ ...(slot ? { stepModels: { [engine]: { planner: slot } } } : {}), ...(role ? { modelRoles: { [engine]: { deep: role } } } : {}) });
@@ -48,7 +42,6 @@ async function askGraph({ engine = 'claude', run, project, legacy, slot, tpl = {
   return { model: nc.model, effort: nc.effort, engine: nc.engine, source: nc.modelSource, ...(nc.pinned ? { pinned: true } : {}), ...(nc.wanted ? { wanted: nc.wanted } : {}) };
 }
 
-// [what the row shows, the layers, the answer]. `engine` is the answer's harness: 'claude' where a row leaves it out.
 const TABLE = [
   ['nothing named: the default of the role the step belongs to', {}, { model: OPUS, effort: undefined, source: 'worca-default' }],
   ['the workflow\'s own pick', { tpl: { model: SONNET, effort: 'high' } }, { model: SONNET, effort: 'high', source: 'template' }],
@@ -84,11 +77,8 @@ for (const [what, layers, want] of TABLE) {
   test(`a step's pick: ${what}`, async () => { assert.deepEqual(await askGraph(layers), { engine: 'claude', ...want }); });
 }
 
-// ── resolveNodePick itself ───────────────────────────────────────────────────────────────────────────────────────────
 const NO_ROLE = { pick: {}, dropped: null };
 const roleHit = (pick) => ({ pick, dropped: null, raw: pick, kind: 'role' });
-/** Asks the function with the lookups written down: `asked` holds every role read ('role' with, 'role-only' without
- *  Worca's default behind it) and every sign-in question, in order. */
 async function pickOf({ signedOut = false, role = NO_ROLE, roleOnly = NO_ROLE, ...layers }) {
   const { resolveNodePick } = await import('../src/core/node-pick.mjs');
   const { pickOrDrop } = await import('../src/shared/graph/role-slots.mjs');

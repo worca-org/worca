@@ -1,5 +1,3 @@
-// One escaper for text that goes into markup: the five characters, and nothing at all for no value. The rows below the
-// first are the surfaces that used to leave the apostrophe alone, or that printed the word "null".
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { escapeHtml } from '../src/shared/html.mjs';

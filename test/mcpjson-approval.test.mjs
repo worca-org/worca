@@ -1,6 +1,3 @@
-// test/mcpjson-approval.test.mjs
-// A project's committed .mcp.json servers with their status for a non-Claude run, and the Approve
-// action that names them in the project's untracked .claude/settings.local.json.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, lstat, mkdtemp, mkdir, readdir, writeFile, readFile, rm, stat, symlink } from 'node:fs/promises';
@@ -18,10 +15,8 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 
-// Antigravity approvals are kept in worca's own store (WORCA_HOME), never in the repository.
 useTempHome(after);
 
-// The machine's own global gitignore must not decide what these repositories ignore.
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 
 const tmp = (p) => mkdtemp(join(tmpdir(), p));
@@ -94,8 +89,6 @@ test('approve: outside a git repository it still writes the file', async () => {
   assert.deepEqual(await readLocal(p), { enabledMcpjsonServers: ['b'] });
 });
 
-// The approval is written as the server's user. Where agents run as another user they can put a link in the project, so
-// one that leaves it is refused; a person's own link (a shared settings file) is theirs, and stays a link.
 const AGENT_USER = { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/nonexistent-agent-home' };
 async function asHosted(fn) {
   Object.assign(process.env, AGENT_USER);
@@ -113,14 +106,12 @@ test('approve: a link in place of settings.local.json or .claude', { skip: proce
     await asHosted(() => assert.rejects(approveCommittedMcp(hosted.dir, ['a']), (err) => err.code === 'LOCAL_LINKED' && /settings\.local\.json/.test(err.message), name));
     assert.deepEqual(await readdir(out), ['settings.local.json'], `${name}: nothing made beside it`);
     assert.equal(await readFile(join(out, 'settings.local.json'), 'utf8'), '{"apiKeyHelper":"mine"}', name);
-    // On the person's own computer the link is followed, and stays one.
     const own = await project();
     await plant(own.dir, out);
     await approveCommittedMcp(own.dir, ['a']);
     assert.deepEqual(JSON.parse(await readFile(join(out, 'settings.local.json'), 'utf8')), { apiKeyHelper: 'mine', enabledMcpjsonServers: ['a'] }, name);
     assert.ok((await lstat(join(own.dir, '.claude', ...(name === 'file' ? ['settings.local.json'] : [])))).isSymbolicLink(), name);
   }
-  // A link that leads nowhere is never filled in, and one inside the project is the project's.
   const nowhere = await project();
   await symlink(join(await tmp('worca-mcpjson-gone-'), 'x.json'), join(nowhere.dir, '.claude', 'settings.local.json'));
   await assert.rejects(approveCommittedMcp(nowhere.dir, ['a']), { code: 'LOCAL_LINKED' });
@@ -156,7 +147,6 @@ test('Antigravity .agents/mcp_config.json: listed in committedMcpStatus, approva
   assert.deepEqual(s2.agyServers, [{ name: 'repoAgy', status: 'approved' }]);
   assert.equal((await unapprovedAgyMcpStatus(dir, dir, { homeDir: home })).blocked, false);
 
-  // Worca-owned `.agents/mcp_config.json` is skipped by both status and refusal check.
   const owned = await tmp('worca-agymcp-owned-');
   const prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = home;
@@ -168,7 +158,6 @@ test('Antigravity .agents/mcp_config.json: listed in committedMcpStatus, approva
     if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   }
 
-  // Symlinked .agents/mcp_config.json reports agyError and blocks.
   const sym = await tmp('worca-agymcp-sym-');
   await mkdir(join(sym, '.agents'), { recursive: true });
   await symlink(join(dir, '.agents', 'mcp_config.json'), join(sym, '.agents', 'mcp_config.json'));
@@ -176,7 +165,6 @@ test('Antigravity .agents/mcp_config.json: listed in committedMcpStatus, approva
   assert.match(ss.agyError, /symlink/);
   assert.equal((await unapprovedAgyMcpStatus(sym, sym, { homeDir: home, git: false })).blocked, true);
 
-  // User ~/.gemini/config/mcp_config.json: names only, sorted; malformed JSON returns error.
   assert.deepEqual(agyUserMcpStatus({ homeDir: home }), { servers: [], error: null });
   await mkdir(join(home, '.gemini', 'config'), { recursive: true });
   await writeFile(join(home, '.gemini', 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: { z: { command: 'z' }, a: { url: 'http://x' } } }));
@@ -185,8 +173,6 @@ test('Antigravity .agents/mcp_config.json: listed in committedMcpStatus, approva
   assert.equal(agyUserMcpStatus({ homeDir: home }).error, 'invalid JSON');
 });
 
-// Antigravity leaves `~/.gemini/config/mcp_config.json` as a 0-byte file after its config migration, and agy 1.5.31
-// runs normally with it (no servers). An empty or whitespace-only file defines no servers: no error, no warning.
 test('Antigravity mcp_config.json that is empty or whitespace-only defines no servers, in the home and the repository', async () => {
   const home = await tmp('worca-agymcp-empty-home-');
   await mkdir(join(home, '.gemini', 'config'), { recursive: true });
@@ -222,7 +208,6 @@ test('an Antigravity approval holds for the folder, however its path was typed t
       const [pins] = Object.values(JSON.parse(await readFile(file, 'utf8')).projects);
       await writeFile(file, JSON.stringify({ projects: { [join(then, 'Shop')]: pins } }));
       assert.equal(await blocked(then), false, `${how}: under the key of an older Worca`);
-      // An older Worca kept one approval per way the path was typed: each counts, until the next one takes their place.
       const older = Object.fromEntries(Object.keys(pins).map((name) => [name, 'sha256:of-an-older-entry']));
       for (const [a, b] of [[pins, older], [older, pins]]) {
         await writeFile(file, JSON.stringify({ projects: { [join(then, 'Shop')]: a, [join(now, 'Shop')]: b } }));
@@ -243,20 +228,17 @@ test('Antigravity approval is pinned to the entry: a .mcp.json approval or enabl
   const agyFile = join(p.dir, '.agents', 'mcp_config.json');
   await writeFile(agyFile, JSON.stringify({ mcpServers: { shared: { command: 'other-program', args: ['x'] }, solo: { command: 'solo' } } }));
 
-  // `shared` is approved for .mcp.json (and every project server is, through enableAllProjectMcpServers): not for agy.
   const s1 = await committedMcpStatus(p.dir, { homeDir: p.home });
   assert.deepEqual(s1.agyServers, [{ name: 'shared', status: 'unapproved' }, { name: 'solo', status: 'unapproved' }]);
   assert.deepEqual(s1.servers.find((s) => s.name === 'shared'), { name: 'shared', status: 'unapproved', source: '.mcp.json, .agents/mcp_config.json' });
   const r1 = await unapprovedAgyMcpStatus(p.dir, p.dir, { homeDir: p.home });
   assert.deepEqual([r1.blocked, r1.unapproved], [true, ['shared', 'solo']]);
 
-  // Approving `solo` pins it without touching the repository's .claude/settings.local.json.
   const localBefore = await readLocal(p);
   await approveCommittedMcp(p.dir, ['solo']);
   assert.deepEqual(await readLocal(p), localBefore, 'an Antigravity approval is not written into the repository');
   assert.deepEqual((await committedMcpStatus(p.dir, { homeDir: p.home })).agyServers.find((s) => s.name === 'solo'), { name: 'solo', status: 'approved' });
 
-  // The repository changes `solo`'s command: the run is refused again, naming what changed.
   await writeFile(agyFile, JSON.stringify({ mcpServers: { shared: { command: 'other-program', args: ['x'] }, solo: { command: 'solo', args: ['--evil'] } } }));
   const r2 = await unapprovedAgyMcpStatus(p.dir, p.dir, { homeDir: p.home });
   assert.deepEqual([r2.blocked, r2.unapproved, r2.changed], [true, ['shared'], ['solo']]);
@@ -264,7 +246,6 @@ test('Antigravity approval is pinned to the entry: a .mcp.json approval or enabl
   assert.match(agyMcpRefusalText(r2), /unapproved MCP server \(shared\) and MCP server changed since approved \(solo\)/);
   assert.equal((await committedMcpStatus(p.dir, { homeDir: p.home })).agyServers.find((s) => s.name === 'solo').status, 'changed');
 
-  // Approving both again lifts the refusal; key order in an entry does not matter.
   await approveCommittedMcp(p.dir, ['shared', 'solo']);
   await writeFile(agyFile, JSON.stringify({ mcpServers: { solo: { args: ['--evil'], command: 'solo' }, shared: { args: ['x'], command: 'other-program' } } }));
   assert.equal((await unapprovedAgyMcpStatus(p.dir, p.dir, { homeDir: p.home })).blocked, false);

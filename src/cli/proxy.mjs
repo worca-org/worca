@@ -1,6 +1,3 @@
-// src/cli/proxy.mjs — `worca proxy status|login|logout|test` (docs/network-proxy.md). Works with the
-// proxy on or off, so a login can be saved before turning it on. The password comes from a hidden
-// prompt or stdin, never argv, and is hashed at once (src/core/proxy-credentials.mjs).
 import { createInterface } from 'node:readline';
 import { readSettings, networkProxyEnabled } from '../core/settings.mjs';
 import { checkUpstream, resolveUpstream, fixedPortOf, localProxyUrl, PASSWORD_MODES } from '../core/upstream-proxy.mjs';
@@ -30,7 +27,6 @@ Turn it on in Settings › Network proxy (or networkProxy.enabled: true in setti
 const VERBS = new Set(['status', 'login', 'logout', 'test', 'hash']);
 const MAX_INPUT = 64 * 1024;
 
-/** Read a line with echo off (raw mode). Ctrl-C rejects with code ABORT_ERR. */
 export function readHidden(question, { input = process.stdin, output = process.stderr } = {}) {
   return new Promise((resolve, reject) => {
     output.write(question);
@@ -69,7 +65,6 @@ function readLine(question, { input, output }) {
   return new Promise((resolve) => rl.question(question, (a) => { rl.close(); resolve(a); }));
 }
 
-/** Prints the shared sentence (stateLine, D12); only the "Corporate proxy:" and "Login:" lines are CLI-only. */
 export function printStatus(st, out) {
   if (!st.upstream) out('Corporate proxy: none in use');
   else out(`Corporate proxy: ${st.upstream} (${st.authLabel}, from ${st.source === 'settings' ? 'settings' : 'HTTPS_PROXY'})`);
@@ -140,7 +135,6 @@ export async function cmdProxy(argv, {
 
   if (verb === 'status') {
     const np = networkProxy();
-    // D13: a CLI process cannot see the running server's free port; a fixed port is the only URL it can state.
     const st = proxyState({ env: upEnv, networkProxy: np, login: readProxyLogin(at), enabled: networkProxyEnabled(settings()),
       localUrl: fixedPortOf(np) ? localProxyUrl(fixedPortOf(np)) : null });
     if (json) out(JSON.stringify(st)); else printStatus(st, out);
@@ -174,7 +168,6 @@ export async function cmdProxy(argv, {
     }
   }
 
-  // test
   const login = readProxyLogin(at);
   const up = resolveUpstream({ env: upEnv, settings: networkProxy(), login: login && !login.error ? login : null });
   if (!up) { err('worca: no corporate proxy is set up (Settings › Network proxy, settings.json networkProxy.upstream or HTTPS_PROXY)'); return 1; }
@@ -186,7 +179,6 @@ export async function cmdProxy(argv, {
   return printTest(r, { out, c, json });
 }
 
-/** The test's lines. `r.upstream` is a status object (local test) or a host:port string (the sidecar's answer). */
 function printTest(r, { out, c, json }) {
   if (json) { out(JSON.stringify(r)); return r.ok ? 0 : 1; }
   const via = typeof r.upstream === 'string' ? r.upstream : r.upstream.upstream;
@@ -198,7 +190,6 @@ function printTest(r, { out, c, json }) {
   return r.ok ? 0 : 1;
 }
 
-/** The account and password from the hidden prompt, or from stdin when it is piped (never argv). */
 export async function readLoginInput(rest, { input, prompt }) {
   const i = rest.indexOf('--user');
   let account = i >= 0 && rest[i + 1] ? parseAccount(rest[i + 1]) : null;
@@ -222,7 +213,6 @@ function loginInputError(e, err) {
   return 1;
 }
 
-/** One sidecar call: `ok(body)` on a 200, the sidecar's own refusal otherwise. */
 async function viaSidecar(call, ok, { err }) {
   let r;
   try { r = await call(); } catch (e) {

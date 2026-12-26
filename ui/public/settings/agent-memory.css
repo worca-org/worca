@@ -1,9 +1,5 @@
-
-/* Settings → Memory and the project page's Memory tab (agent-memory-design.md §10).
-   The namespace is `mem-*`: `mv-*` is the Models page. */
 .mem-host{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2fr);gap:18px;align-items:start;}
 .mem-host > .mem-health{grid-column:1 / -1;}
-/* #943: notes waiting for approval, full width above the file list. */
 .mem-host > .mem-proposals{grid-column:1 / -1;min-width:0;}
 .mem-prop{padding:10px 0;border-bottom:1px solid var(--line);}
 .mem-prop:last-child{border-bottom:0;}
@@ -17,18 +13,14 @@
 .mem-reasons li{margin:4px 0;}
 .mem-actions{margin-top:12px;align-items:center;gap:10px;}
 .mem-health-head .mem-defrag-split{margin-left:auto;}
-/* Defragment │ ▾: the menu drops under the split (.btn-split.mini). Doubled class: `.wfv-menu{position:fixed}` loads
-   later at one class less and would pin the menu to the viewport. */
 /* Why: With one class, .wfv-menu's position:fixed wins and the menu opens below the window. */
 .mem-defrag-menu.btn-split-menu{position:absolute;}
-/* Settings → Memory: the line pointing at the Defragment model: its helper job on Claude and Codex (#models/jobs/helpers/<harness>), else the harness's Quick jobs role (#models/jobs/roles/<harness>). */
 .mem-model-link{margin:0 0 16px;}
 .mem-defrag svg{display:block;flex:none;}
 .mem-host-hint{display:block;margin-top:8px;}
 .mem-list,.mem-history{min-width:0;}
 .mem-list-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}
 .mem-list-title{font:600 12px var(--sans);color:var(--ink-2);}
-/* History has no button in its head: its title takes the Files head's 28px row, so the two titles share a line. */
 .mem-history > .mem-list-title{display:block;line-height:28px;margin-bottom:8px;}
 .mem-row{display:flex;flex-direction:column;gap:2px;padding:10px 8px;border-bottom:1px solid var(--line);border-radius:0;}
 .mem-row:hover{background:var(--hover);}
@@ -44,7 +36,6 @@
 .mem-snap-count{color:var(--ink-3);flex:1;}
 .mem-host .mono{font-family:var(--mono);}
 @media (max-width:900px){.mem-host{grid-template-columns:1fr;}}
-/* Memory › Team view (team memory 1b). Text on a tinted box uses the *-ink-strong tokens: 12–14px *-ink is under 4.5:1 there. */
 .pd-sec-memory .mem-views{margin:0 0 10px;}
 .mem-team-host{display:grid;gap:12px;}
 .mem-team-host .mono,.mem-seed .mono{font-family:var(--mono);}
@@ -57,7 +48,6 @@
 .mem-team-warn{padding:6px 10px;border-radius:var(--r-ctrl);background:var(--amber-bg);color:var(--amber-ink-strong);}
 .mem-team-hint{margin-top:4px;}
 .mem-team-offer{padding:8px 10px;border-radius:var(--r-ctrl);background:var(--blue-bg);color:var(--blue-ink-strong);}
-/* Team memory E10: the project Overview's offer line sits over the stat grid. */
 .mem-team-available{margin-bottom:18px;}
 .mem-team-list{padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);}
 .mem-team-row{display:flex;gap:12px;align-items:flex-start;padding:8px 4px;border-top:1px solid var(--line-2);}

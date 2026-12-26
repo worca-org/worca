@@ -1,4 +1,3 @@
-        <!-- ===== VIEW: WORKFLOWS (full screen: canvas + Library + composer chat) ===== -->
         <!-- Why: A panel without data-canvas-keys="off": Delete on its button removes the selected step. -->
         <section class="view hidden" data-view="workflows">
           <div class="wfv" id="wfv">
@@ -123,7 +122,6 @@
                     </template>
                   </div>
                   <div class="wfv-pane" data-pane="agent-new" hidden>
-                    <!-- Step 1: brief -->
                     <div class="wiz-step" id="agw-step-1">
                       <div class="field"><label for="agw-name">Agent name</label>
                         <input id="agw-name" class="input" type="text" placeholder="e.g. Docs Writer" spellcheck="false" /></div>
@@ -154,7 +152,6 @@
                       </div>
                     </div>
 
-                    <!-- Step 2: live generation -->
                     <div class="wiz-step hidden" id="agw-step-2">
                       <div class="ws-loader" role="status" aria-live="polite">
                         <div class="spinner" aria-hidden="true"></div>
@@ -165,7 +162,6 @@
                       </div>
                     </div>
 
-                    <!-- Step 3: review/edit draft (shared agent-f-* form classes) -->
                     <div class="wiz-step hidden" id="agw-step-3">
                       <div class="agent-form"></div>
                       <p id="agw-msg" class="form-msg" aria-live="polite"></p>
@@ -188,5 +184,3 @@
             <div id="wfv-dialog-host"></div>
           </div>
         </section>
-        <!-- /view workflows -->
-

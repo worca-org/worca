@@ -1,5 +1,3 @@
-// test/marketplace-install-view.test.mjs — P4: the install sheet's pure renderers (boards 1.2–1.4): steps, head, Review
-// facts from the snapshot inventory, Set up wash, Done rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -183,7 +181,7 @@ test('renderDone: ready line, live chips, Now in worca, Next (board 1.4)', () =>
   assert.ok(b.querySelector('.mk-done-hero > .mk-ok-tile .ic svg'));
   assert.equal(b.querySelector('.mk-done-hero > h3.subpage-title').textContent, 'slack-chat is ready');
   assert.deepEqual([...b.querySelectorAll('.mk-chips .pl-channel')].map((c) => [c.dataset.channelKey, c.textContent, c.className]),
-    [['slack-chat/main', 'Slack · connected', 'badge mk-chip mk-chip-ok pl-channel']]);   // SM37: P5 later rewrites this className
+    [['slack-chat/main', 'Slack · connected', 'badge mk-chip mk-chip-ok pl-channel']]);
   const [now, next] = b.querySelectorAll('section.mk-sec');
   assert.deepEqual([now.querySelector('h3.subsection-title').textContent, next.querySelector('h3.subsection-title').textContent], ['Now in worca', 'Next']);
   const row = now.querySelector('ul.mk-list > li.mk-list-row');
@@ -212,13 +210,11 @@ test('Set up and Done details: the error wash order, blank ids dropped, no empty
 });
 
 const css = readStyleCss();
-// Classes that are only JS / test hooks and need no rule of their own.
 const HOOKS = new Set(['mk-step-label', 'mk-setup', 'mk-disc-body', 'mk-replace', 'mk-profile-sel', 'mk-profile-id', 'mk-src-sha', 'mk-src-sep']);
 test('every mk- class the install renderers emit has a rule in style.css; the P4 block is tokens only', () => {
   const trees = [renderSheetHead(doc, SLACK, { step: 1 }), renderReview(doc, SLACK, { error: 'x', needsGit: true }),
     renderSetupStep(doc, SLACK, setupSections(SLACK_CONFIG)), renderDone(doc, ATLASSIAN, {}),
     renderDone(doc, SLACK, { channels: [{ plugin: 'slack-chat', channelId: 'main', displayName: 'Slack', state: 'connected' }] })];
-  // The live chip is channelBadge's (plugins-view); P5 restyles it with its own classes and rules (SM37).
   const used = new Set(trees.flatMap((t) => [...(t.nodeType === 1 ? [t] : []), ...t.querySelectorAll('*')]).filter((n) => !n.closest('.pl-channel'))
     .flatMap((n) => [...n.classList]).filter((c) => c.startsWith('mk-')));
   const missing = [...used].filter((c) => !HOOKS.has(c) && !new RegExp(`\\.${c}(?![\\w-])`).test(css));

@@ -1,5 +1,3 @@
-// test/ui-runs-modules.test.mjs — the parts of the Runs page on a host of their own: what each does with what it is handed, and
-// that two of them on one page of code keep apart. The page they make together is pinned by the tests that boot the app.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, CUT_OFF, LOST } from './helpers/fake-host.mjs';
@@ -142,7 +140,6 @@ test('the question panel: an answer is sent once; a refusal and a lost answer sa
   let why = '';
   await panel.postAnswer({ ...run, _answering: false, _finished: true }, {}, { onFail: (r) => { why = r; } });
   assert.equal(why, 'this run is over');
-  // A card of its own words both: a reason it was refused, or one it got no reply for.
   const step = (answer) => { run._answering = false; page.answers['POST /api/answer'] = answer; return panel.stepPost(run, { a: 1 }); };
   assert.deepEqual(await step(LOST), { lost: 'the server could not be reached' });
   assert.equal(await step({ status: 409, body: { error: 'too late' } }), 'too late');
@@ -258,7 +255,7 @@ test('Archive and Delete send what the person saw: a run that was skipped stays 
   const run = (pipelineId, title, more = {}) => ({ id: pipelineId, pipelineId, title, state: 'ready', status: 'done', ...more });
   const historyAll = [{ id: 'kept', status: 'done', unappliedCopy: true }];
   const d = page.deps({ state: {}, runsUi: { ...uiOf(), sel: new Map() }, histDetailState: null, historyCache: { historyAll }, latestPipelineRun: () => null,
-    confirmModal: async () => { historyAll.push({ id: 'going', status: 'done', unappliedCopy: true }); return true; } });   // it ends while the question is up
+    confirmModal: async () => { historyAll.push({ id: 'going', status: 'done', unappliedCopy: true }); return true; } });
   const { runBulkAction } = createRunsBulk({ host: {}, deps: d.deps });
   page.answers['POST /api/runs/bulk'] = { done: [{ id: 'kept', title: 'Kept', warnings: ['kept worca-cc/x: it has moved since the run was archived'] }], cancelled: [], skipped: [{ id: 'late', title: 'Late', reason: 'it holds changes that were not applied' }] };
   await runBulkAction('delete', [run('kept', 'Kept'), run('late', 'Late'), run('going', 'Still going', { state: 'working', status: 'running' })]);
@@ -267,7 +264,6 @@ test('Archive and Delete send what the person saw: a run that was skipped stays 
   assert.equal(page.$('#toasts .td').textContent, 'Skipped 2: Still going (still running; stop it first), Late (it holds changes that were not applied). Kept: kept worca-cc/x: it has moved since the run was archived.');
 });
 
-/** The bulk actions of a page whose person answers each question with `says`; `asked` keeps the questions, `bodies()` what was sent. */
 const bulkPage = (says) => {
   page.body('<div id="toasts"></div>');
   const asked = [];
@@ -279,7 +275,6 @@ const bulkPage = (says) => {
 };
 const ended = (n, more = {}) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, pipelineId: `p${i}`, title: `Run ${i}`, state: 'ready', status: 'done', ...more }));
 const HELD = { reason: 'it has uncommitted changes in /r/x', lost: ['uncommitted'] };
-/** The server's part: every run goes, but one in `held` only once it was asked about. */
 const archives = (held = []) => ({ body }) => {
   const ids = body.targets.map((t) => t.pipelineId);
   const stays = (id) => held.includes(id) && !body.uncommitted?.includes(id);
@@ -394,7 +389,7 @@ test('Undo of a long archive that fails half way says how many stay archived, an
 
 test('Stop of a group and of a run in it, with more rows than one request takes: the run counts once, and as stopped when either took it', async () => {
   const runs = ended(600, { state: 'working', status: 'running' });
-  for (const [name, reason] of [['p0', 'already stopped'], ['p1', 'it is starting. Try again in a moment'], ['p0', null]]) {   // p0 goes with its group, p1 on its own; both parts say done
+  for (const [name, reason] of [['p0', 'already stopped'], ['p1', 'it is starting. Try again in a moment'], ['p0', null]]) {
     const all = bulkPage(true);
     page.calls.length = 0;
     let part = 0;

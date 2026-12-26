@@ -1,11 +1,3 @@
-// test/ui-server-question-replay.test.mjs — a (re)connect must NOT replay a
-// buffered `question` event once it has been answered. The ring buffer keeps the
-// original question event forever; on refresh the server replays the whole buffer.
-// If a resolved question is replayed, the client resurrects its clarify/gate card,
-// which (a) shows a false "paused" state over an already-running pipeline and
-// (b) makes any answer hit a no-longer-pending id ("answer() ignored"). The
-// authoritative entry.pendingQuestion is the single source of truth: replay a
-// `question` event ONLY while it is still the active pending question.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -43,9 +35,6 @@ function waitFor(pred, timeoutMs = 4000) {
   });
 }
 
-// A run that asked clarify-1, then advanced. `pending` decides whether the
-// question is still the active one (genuine reload mid-pause) or already
-// answered (entry.pendingQuestion cleared, pipeline moved to plan).
 function fakeRunWithBufferedQuestion(id, { pending }) {
   const orch = new EventEmitter();
   orch.state = { id, stepper: STEPPER, subAgents: [], status: 'running', steps: [] };
@@ -70,7 +59,7 @@ function fakeRunWithBufferedQuestion(id, { pending }) {
 function connectAndCollect(id) {
   const ws = new WebSocket(`${wsBase}?runId=${id}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   return { ws, msgs };
 }
 
@@ -79,8 +68,6 @@ test('reconnect does NOT replay a question that was already answered', async () 
   runs.set(entry.id, entry);
   const { ws, msgs } = connectAndCollect('p_answered');
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
-  // The state snapshot is sent AFTER the buffered-event replay, so its arrival
-  // proves replay finished and nothing more is coming.
   await waitFor(() => msgs.some((m) => m.type === 'state' && m.runId === 'p_answered'));
   const questions = msgs.filter((m) => m.type === 'question');
   assert.equal(questions.length, 0, 'a resolved question must not be replayed on reconnect');
@@ -101,8 +88,6 @@ test('reconnect DOES replay a question that is still pending', async () => {
   runs.delete('p_pending');
 });
 
-// A run whose orchestrator can accept an answer. The orch.answer stub records
-// the call (a real orchestrator would resolve the awaiting clarify/gate promise).
 function fakeRunAnswerable(id) {
   const qEvent = {
     type: 'question', runId: id, id: 'clarify-1', kind: 'clarify',
@@ -123,7 +108,6 @@ const open = (ws) => new Promise((res, rej) => { ws.on('open', res); ws.on('erro
 test('POST /api/answer broadcasts question-resolved to EVERY connected client', async () => {
   const entry = fakeRunAnswerable('p_multi');
   runs.set(entry.id, entry);
-  // Two tabs watching the same run; only one will POST the answer.
   const a = connectAndCollect('p_multi');
   const b = connectAndCollect('p_multi');
   await Promise.all([open(a.ws), open(b.ws)]);
@@ -154,7 +138,6 @@ test('answering twice is idempotent: the second answer broadcasts no second reso
   await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   await waitFor(() => a.msgs.some((m) => m.type === 'question-resolved'));
   await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  // Give any erroneous second broadcast a chance to arrive.
   await new Promise((r) => setTimeout(r, 60));
   const resolutions = a.msgs.filter((m) => m.type === 'question-resolved');
   assert.equal(resolutions.length, 1, 'exactly one resolution for one pending question');
@@ -162,7 +145,6 @@ test('answering twice is idempotent: the second answer broadcasts no second reso
   runs.delete('p_twice');
 });
 
-// ── ask forms (spec §4): the replayed frame IS the envelope ───────────────────
 test('a pending FORM question replays with its whole envelope', async () => {
   const id = 'p_form_replay';
   const entry = fakeRunWithBufferedQuestion(id, { pending: true });

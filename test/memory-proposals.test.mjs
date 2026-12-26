@@ -1,6 +1,3 @@
-// test/memory-proposals.test.mjs — #943: an ordinary run's memory is FROZEN at its start (memory-loaded), and what its
-// agents write into the writable copy becomes PROPOSALS a person approves or rejects; nothing reaches the store on its
-// own. Pure over temp dirs: the store root, the frozen set, the writable copy and the rules copy are all injected.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, rename, rm, readFile, writeFile, mkdir, symlink, unlink, readdir } from 'node:fs/promises';
@@ -36,8 +33,6 @@ async function tmp(prefix) {
   return d;
 }
 
-/** A store with global/testing + project/lesson, frozen at "run start" exactly as the harness does it: mountMemory
- *  into memory-loaded, then the writable + rules copies from readFrozenSet. */
 async function fixture() {
   const base = await tmp('worca-prop-');
   const root = join(base, 'store');
@@ -54,8 +49,6 @@ async function fixture() {
   return { root, loaded, mount, rules, entries, baseline, frozenText, capture };
 }
 
-// ── captureProposals ──────────────────────────────────────────────────────────
-
 test('captureProposals: a new note and an edit become write proposals; the store is untouched; the writable copy goes back to the frozen set', async () => {
   const { root, mount, frozenText, capture } = await fixture();
   await writeFile(join(mount, 'project', 'ci-trap.md'), 'Pin TZ=UTC in CI.\n');
@@ -63,13 +56,10 @@ test('captureProposals: a new note and an edit become write proposals; the store
   const r = await capture();
   assert.deepEqual(refs(r.proposed), ['global/testing:write', 'project/ci-trap:write']);
   assert.deepEqual(r.rejected, []);
-  // The store never sees them.
   assert.equal(await readMemory(root, projectScope(PK), 'ci-trap'), null);
   assert.equal((await readMemory(root, GLOBAL_SCOPE, 'testing')).text, frozenText('global/testing.md'));
-  // Back to the frozen set.
   assert.equal(existsSync(join(mount, 'project', 'ci-trap.md')), false, 'a new file goes');
   assert.equal(await readFile(join(mount, 'global', 'testing.md'), 'utf8'), frozenText('global/testing.md'), 'an edit gets its frozen text back');
-  // The pending proposals.
   assert.ok(existsSync(join(proposalsDir(root), `${RUN}.json`)));
   const items = await listProposals(root, { runId: RUN });
   assert.equal(items.length, 2);
@@ -204,7 +194,6 @@ test('captureProposals: a later step\'s change to the same note REPLACES the ear
   assert.equal(items[0].id, first.id, 'the same id: run + scope + name');
   assert.equal(items[0].text, 'v2\n');
   assert.equal(items[0].executionId, 'x:implementer:2');
-  // An edit that later turns into an emptying replaces it as a deletion of a NEW note → ignored as a new empty file.
   await writeFile(join(mount, 'project', 'ci-trap.md'), '');
   const r = await capture({ executionId: 'x:implementer:3' });
   assert.deepEqual(r.proposed, [], 'a new note emptied again is a new empty file, not a deletion');
@@ -221,8 +210,6 @@ test('listProposals: every run without runId, one run with it, oldest first', as
   assert.deepEqual((await listProposals(root, { runId: 'run-0002' })).map((i) => i.name), ['b']);
   assert.deepEqual(await listProposals(root, { runId: 'run-none' }), []);
 });
-
-// ── approve / reject ─────────────────────────────────────────────────────────
 
 test('approveProposal: writes the store with source run:<runId>, drops the proposal (the file goes with the last one)', async () => {
   const { root, mount, capture } = await fixture();
@@ -287,12 +274,9 @@ test('stale: true once the store copy changed since the run started (an edit, a 
   assert.equal(by.testing.stale, true); assert.match(by.testing.current, /Changed in Chat mid-run\./);
   assert.equal(by['ci-trap'].stale, true);
   assert.equal(by.lesson.stale, true); assert.equal(by.lesson.current, null);
-  // Approving a stale one still applies it: the person decided.
   await approveProposal(root, by.testing.id, { now: NOW });
   assert.match((await readMemory(root, GLOBAL_SCOPE, 'testing')).body, /The run's version\./);
 });
-
-// ── the frozen set ───────────────────────────────────────────────────────────
 
 async function frozenDir() {
   const dir = join(await tmp('worca-frozen-'), 'memory-loaded');
@@ -411,7 +395,6 @@ test('writeFrozenCopies: the writable copy holds the local notes (role notes inc
   assert.deepEqual(await readdir(join(rules, 'global')), ['a.md'], 'the role note stays out of the rules copy');
   assert.deepEqual(await readdir(join(rules, 'project')), ['p.md']);
   assert.deepEqual(await readdir(join(rules, 'team')), ['t.md']);
-  // A scope with no note still exists in both copies, empty (as mountMemory makes them).
   const only = await writeFrozenCopies({ entries: entries.filter((e) => e.rel !== 'project'), mount, rules, dirs: DIRS });
   assert.deepEqual(await readdir(join(mount, 'project')), []);
   assert.deepEqual(await readdir(join(rules, 'project')), []);
@@ -437,7 +420,6 @@ test('writeFrozenCopies with mount: null (a resume that keeps its writable copy)
   assert.deepEqual(await readdir(join(rules, 'project')), ['p.md']);
   assert.deepEqual(await readdir(join(rules, 'team')), ['t.md']);
   assert.equal(await readFile(join(rules, 'global', 'a.md'), 'utf8'), entries.find((e) => e.name === 'a').text);
-  // A scope with no note still exists, empty.
   assert.deepEqual(await writeFrozenCopies({ entries: entries.filter((e) => e.rel !== 'project'), mount: null, rules, dirs: DIRS }), {});
   assert.deepEqual(await readdir(join(rules, 'project')), []);
 });

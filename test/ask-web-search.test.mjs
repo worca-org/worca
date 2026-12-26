@@ -1,5 +1,3 @@
-// test/ask-web-search.test.mjs
-// web_search against a user-configured GET JSON endpoint (docs/guardrails.md "Web access").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWebSearcher, normalizeSearchResults } from '../src/core/ask/web-fetch.mjs';

@@ -1,16 +1,7 @@
-/* ---------- Scheduled runs: the Schedules view, the schedule sheet, the split Start button ----------
-   Tokens only (no hex): a waiting run is NEUTRAL — grey with a clock — so it never competes
-   with the amber items that need a decision. Missed is amber; a schedule that paused itself too. */
-
-/* Resume split (run page, History detail): ONE control like #start-split, medium secondary halves.
-   Each caret is Advanced-only, so Simple closes the Resume back up. The [hidden] guards outrank the author
-   display rules (same footgun as .btn-resume). */
 .rd-resume-split:has(> .rd-pause[hidden]){display:none;}
 .btn-split.rd-resume-split > .rd-resume-more[hidden]{display:none;}
 .hd-resume-split[hidden],.hd-resume-split > .hd-resume-more[hidden]{display:none;}
 
-
-/* the schedule sheet */
 .sched-modal .card.sched-card{width:min(600px,100%);animation:wr-rise .28s cubic-bezier(.2,.7,.3,1) both;}
 .sched-run-title{margin:-10px 0 16px;color:var(--ink-2);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .sched-quick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;}
@@ -18,8 +9,6 @@
 .sched-kind{display:flex;margin-bottom:14px;}
 .sched-kind button{flex:1 1 0;}
 .sched-after{display:grid;gap:10px;}
-/* paint() hides the After block by the `hidden` PROPERTY. `.sched-after` (display:grid) is an AUTHOR
-   display rule and outranks the UA [hidden]{display:none} — the .sched-quick[hidden] footgun above. Restate it. */
 .sched-after[hidden]{display:none;}
 .sched-card .field-grid-2[hidden],.sched-card .field[hidden]{display:none;}
 .sched-sentence{margin:4px 0 8px;padding:13px 15px;border-radius:var(--r-ctrl);background:var(--blue-wash);
@@ -34,18 +23,15 @@
 .sched-err{margin-top:10px;}
 .sched-err[hidden]{display:none;}
 
-/* Ask run card: the scheduled state line */
 .ask-card-sched{display:flex;flex-wrap:wrap;align-items:center;gap:9px;font-size:12px;color:var(--ink-2);}
 .ask-card-sched .badge{}
 .ask-card-sched-text{color:var(--ink);font-weight:500;}
 .ask-card-sched-link{font:600 12px var(--sans);color:var(--blue-ink-strong);}
 .ask-card-sched .ask-card-err{flex-basis:100%;}
-/* New pipeline: the time picked before the task, left of the Start / Schedule button */
 .new-sched{margin-right:auto;padding:9px 12px;border-radius:var(--r-sm);background:var(--canvas-2);border:1px solid var(--line);}
 .new-sched[hidden]{display:none;}
 .reuse-task{margin:8px 0 0;}
 #start-btn-clock[hidden],#start-btn-play[hidden]{display:none;}
 
-/* History detail: the scheduled-run provenance link in the header meta */
 .hd-sched{color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px;}
 .hd-sched:hover{color:var(--ink);}

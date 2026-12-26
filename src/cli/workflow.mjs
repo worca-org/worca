@@ -1,4 +1,3 @@
-// src/cli/workflow.mjs — `worca workflow list|export|import` (docs/workflows.md).
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { argsWith } from './shared.mjs';
@@ -46,8 +45,6 @@ Export always prints the plan first, then applies (unless --dry-run). A re-expor
 of an unchanged workflow is an all-no-op. Exit codes: 0 ok, 1 failure, 2 usage/validation errors.
 `;
 
-/** `worca workflow export --marketplace`: the file rows (repo-relative), the index change, then the
- *  PR — or why there is none. Dry run prints the PR title + body instead of a link. */
 function printMarketplaceExport(r, { out, c }) {
   for (const p of r.files.created) out(`${c('green', 'create')}\t${p}`);
   for (const p of r.files.updated) out(`${c('cyan', 'update')}\t${p}`);
@@ -82,8 +79,6 @@ export async function cmdWorkflow(argv, { out, c, fail }) {
   try {
     switch (verb) {
       case 'list': {
-        // The built-ins (Default, Lean, Memory defragment) are not in the user store, so
-        // prepend them — mirrors the server/UI, which always show them first.
         const items = [wf.GRAPH_DEFAULT_WORKFLOW, wf.GRAPH_LEAN_WORKFLOW, wf.GRAPH_MEMORY_DEFRAG_WORKFLOW, ...(await wf.listWorkflows())];
         for (const w of items) out(`${w.id}\t${w.name}\t${(w.domain || 'general')}`);
         return 0;
@@ -102,14 +97,12 @@ export async function cmdWorkflow(argv, { out, c, fail }) {
         let obj;
         try { obj = JSON.parse(text); } catch (e) { process.stderr.write(`worca workflow import: ${file} is not valid JSON (${e.message})\n`); return 2; }
         try {
-          // D18: a shared workflow may carry commands that run with worca's privileges — show them once.
           const dry = await share.importGraphWorkflow(obj, { name: a.name, dryRun: true });
           if (dry.scriptNodes.length && !a['accept-scripts']) {
             process.stderr.write(share.formatScriptNodes(dry.scriptNodes));
             process.stderr.write('worca workflow import: re-run with --accept-scripts to import a workflow that runs these commands\n');
             return 2;
           }
-          // Reaching here means: no script commands, or the user passed the flag after seeing them above.
           const r = await share.importGraphWorkflow(obj, { name: a.name, acceptScripts: a['accept-scripts'] === true });
           out(`imported\t${r.workflow.id}\t${r.workflow.name}`);
           if (r.renamed) out(c('yellow', `renamed: "${r.requestedName}" was already taken; saved as "${r.workflow.name}"`));
@@ -153,7 +146,7 @@ export async function cmdWorkflow(argv, { out, c, fail }) {
             if (a.global) fail('--global does not apply to --format plugin');
             if (a['keep-version']) fail('--keep-version does not apply to --marketplace (a changed export always bumps the patch version)');
             const mkt = await import('../core/marketplaces.mjs');
-            try { mkt.seedBuiltinMarketplace(); } catch { /* registry unwritable: go on without the builtin */ }
+            try { mkt.seedBuiltinMarketplace(); } catch {}
             const mp = await import('../core/marketplace-publish.mjs');
             const r = await mp.exportWorkflowToMarketplace({
               workflowId: id, marketplaceId: a.marketplace, pluginName: a.name,
@@ -194,9 +187,6 @@ export async function cmdWorkflow(argv, { out, c, fail }) {
         const projectDir = a.global ? undefined : (a.target || process.cwd());
         const common = { workflowId: id, destination, projectDir, slug: a.slug };
 
-        // Always show the classification first. A dry-run stops at planExport (writes nothing);
-        // an apply reuses the buckets applyExport already computes, so the full resolve+classify
-        // pipeline runs ONCE, not twice.
         const printPlan = (p) => {
           for (const path of p.created) out(`${c('green', 'create')}\t${path}`);
           for (const path of p.updated) out(`${c('cyan', 'update')}\t${path}`);

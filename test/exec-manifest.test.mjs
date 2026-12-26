@@ -1,5 +1,3 @@
-// The exec manifest's scope classification (E9): this project's store is expected, another run's folder is cross,
-// and the runs folder follows WORCA_HOME.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
@@ -11,7 +9,7 @@ import { createScopeWatch } from '../src/core/graph/exec-manifest.mjs';
 
 const home = useTempHome(after, 'worca-exec-manifest-');
 const base = tmpDir('worca-exec-manifest-scope-');
-const runRoot = join(base, 'elsewhere', 'abc12345');            // not under a `runs` folder
+const runRoot = join(base, 'elsewhere', 'abc12345');
 const store = join(base, 'store', 'proj-1');
 const pipe = join(store, 'pipelines', '06-11-26-quieter-8c0801a5');
 const ctx = { projectDir: join(runRoot, 'repos', 'proj-1'), runRoot, pipelineDir: pipe, pipelineId: '06-11-26-quieter-8c0801a5', nodeId: 'n_impl', executionId: 'x:n_impl:1' };

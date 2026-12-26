@@ -1,9 +1,3 @@
-// test/db-migrate-dev-v112.test.mjs — v111/v112 had two meanings. The branch's ladder (ask_run_links.origin,
-// ask_threads.widgets, then 113–116) is the one kept. Dev's #1829 rungs (v111: two expression indexes over
-// scheduled_runs.request for the old Shaper's feature tickets; v112: every Shaper id's node rows moved into wf_shape)
-// were never released and are not in the merged ladder. A database a dev build stamped 112 runs 113–116: the hoisted
-// repairSchemaGaps adds origin, widgets and run_sequences, and v116 drops the two indexes. Its moved wf_shape node
-// rows stay, unread. A database the branch stamped 116 only gains dev's incremental columns and table.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,11 +11,9 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 after(() => _resetForTests());
 
-// Dev's v111 DDL at ab80944a6 (src/core/db.mjs SLICE_FEATURE_INDEX_DDL / VERIFY_FEATURE_INDEX_DDL), literal.
 const DEV_V111_INDEXES = `CREATE INDEX IF NOT EXISTS idx_scheduled_runs_slice_feature ON scheduled_runs (json_extract(CASE WHEN json_valid(request) THEN request END, '$.shape.slice.feature'));
   CREATE INDEX IF NOT EXISTS idx_scheduled_runs_verify_feature ON scheduled_runs (json_extract(CASE WHEN json_valid(request) THEN request END, '$.shape.verify.featureId'));`;
 const OLD_INDEXES = ['idx_scheduled_runs_slice_feature', 'idx_scheduled_runs_verify_feature'];
-// What a dev build stamped 112 never had: the branch's v111–v116 objects and its two seed rows.
 const NOT_ON_DEV = `ALTER TABLE ask_run_links DROP COLUMN origin; ALTER TABLE ask_threads DROP COLUMN widgets;
   DROP TABLE run_sequence_members; DROP TABLE run_sequences;
   DELETE FROM workflows WHERE id IN ('wf_build_plan', 'wf_plans');`;
@@ -42,7 +34,6 @@ test('fresh: neither old-Shaper run-group index', () => {
   assert.ok(cols(db, 'automation_rules').includes('options'));
   for (const c of ['due_at', 'activity_at', 'follow_up', 'comment_attempts', 'comment_retry_at', 'comment_stopped']) assert.ok(cols(db, 'automation_events').includes(c), c);
   assert.ok(cols(db, 'automation_posted_comments').length > 0, 'automation_posted_comments');
-  // A second migrate runs no v116 rung: only the reconcile could make them, and it never does.
   migrate(db);
   for (const name of OLD_INDEXES) assert.ok(!indexNames(db).includes(name), `after a second migrate: ${name}`);
 });

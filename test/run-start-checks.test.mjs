@@ -1,5 +1,3 @@
-// test/run-start-checks.test.mjs — the four checks a run start and a resume ask before anything is created, as data
-// (src/core/run-start-checks.mjs). The rows are what the server and the CLI hand in; each caller words its own refusal.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -41,10 +39,9 @@ const savedAck = () => readTotalAck(projectKey(proj), 'acme/gateway', costWindow
 
 before(async () => {
   const home = tmpDir('worca-start-checks-home-');
-  // The settings are read only when a test names a home of its own.
   const env = { HOME: home, USERPROFILE: home, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' };
   for (const [k, v] of Object.entries(env)) { saved[k] = process.env[k]; process.env[k] = v; }
-  const restoreGit = withNoGit();   // two plain folders are enough for a workspace then
+  const restoreGit = withNoGit();
   proj = tmpDir('worca-start-checks-a-'); other = tmpDir('worca-start-checks-b-');
   await addProject({ name: 'gateway', path: proj });
   await addProject({ name: 'billing', path: other });
@@ -64,11 +61,11 @@ after(() => {
 });
 
 test('the budget: a start and a resume stop at the limit, a schedule only hears that it is reached', async () => {
-  const rows = [   // [limit, spent, what the caller hands in, atLimit, blocked]
+  const rows = [
     ['', 9, [{}], false, false],
     [5, 4.99, [{}], false, false],
     [5, 5, [{}], true, true],
-    [5, 5, [], true, true],                          // a resume hands in nothing
+    [5, 5, [], true, true],
     [5, 5, [{ scheduling: true }], true, false],
     [5, 1, [{ scheduling: true }], false, false],
   ];
@@ -79,7 +76,6 @@ test('the budget: a start and a resume stop at the limit, a schedule only hears 
     const at = `limit ${limit || 'none'}, ${spent} spent, ${JSON.stringify(args)}`;
     assert.deepEqual(Object.keys(got).sort(), ['atLimit', 'blocked', 'budget'], at);
     assert.deepEqual([got.atLimit, got.blocked], [atLimit, blocked], at);
-    // The callers print the numbers, a resume reads the run's own limit from the same object.
     assert.deepEqual([got.budget.totalLimitUsd, got.budget.windowSpendUsd, got.budget.blocked], [limit || null, spent, atLimit], at);
     assert.ok('pipelineLimitUsd' in got.budget && got.budget.windowEndMs > Date.now(), at);
   }
@@ -90,10 +86,10 @@ test('the team total: each refusal carries its status, its code and what the dia
   spend(3.5);
   const sorry = 'the team policy on acme/gateway requires a reason to continue past its total cap';
   const over = (cap) => `team total cap reached ($3.50 >= $${cap}.00 this month, acme/gateway)`;
-  const rows = [   // [target, what the caller hands in, status, code, error, needsPolicyAck, cap]
+  const rows = [
     [{ projectDir: proj }, { pastTeamCap: false, reason: null, by: 'ana@acme.test', discover: 'if-missing' }, 403, 'team_total', over(2), true, 2],
     [{ workspaceId: ws }, { pastTeamCap: false, reason: null, by: 'ana@acme.test' }, 403, 'team_total', over(3), true, 3],
-    [{ projectDir: proj }, { unattended: false, discover: false }, 403, 'team_total', over(2), true, 2],   // the CLI names nobody
+    [{ projectDir: proj }, { unattended: false, discover: false }, 403, 'team_total', over(2), true, 2],
     [{ projectDir: proj }, undefined, 403, 'team_total', over(2), true, 2],
     [{ projectDir: proj }, { pastTeamCap: true, reason: null }, 400, 'reason_required', sorry, false, 2],
     [{ projectDir: proj }, { pastTeamCap: true, reason: '  ' }, 400, 'reason_required', sorry, false, 2],
@@ -117,7 +113,7 @@ test('the team total: what lets a run through, and what is written down', async 
   assert.equal(got.blocked, false);
 
   spend(3.5);
-  got = await checkTeamTotal({ projectDir: proj }, { unattended: true, discover: false });   // worca --yes: nobody to ask
+  got = await checkTeamTotal({ projectDir: proj }, { unattended: true, discover: false });
   assert.deepEqual([got.blocked, got.warned, 'ack' in got, savedAck()], [false, true, false, null]);
 
   got = await checkTeamTotal({ projectDir: proj }, { pastTeamCap: true, reason: ' hotfix ', by: 'ana@acme.test' });
@@ -131,7 +127,7 @@ test('the team total: what lets a run through, and what is written down', async 
   got = await checkTeamTotal({ projectDir: proj }, {});
   assert.deepEqual([got.blocked, got.warned], [false, true]);
 
-  got = await checkTeamTotal({ projectDir: tmpDir('worca-start-checks-none-') }, { discover: false });   // no policy at all
+  got = await checkTeamTotal({ projectDir: tmpDir('worca-start-checks-none-') }, { discover: false });
   assert.deepEqual([got.blocked, got.caps.policy], [false, null]);
 });
 
@@ -179,21 +175,20 @@ test('the tags: refused, filled in or left alone, for every kind of start', asyn
   await setUserEnforceTags(true);
 
   const run = { kind: 'pipeline', id: mine };
-  const rows = [   // [what the caller hands in, error, inherits, tags to store]
+  const rows = [
     [{ projectDir: proj, tags: ['cc:1', 'team:api'], person: 'ana@acme.test' }, null, false, ['cc:1', 'team:api']],
-    [{ projectDir: proj, tags: undefined, person: 'ana@acme.test' }, null, false, ['cc:4410', 'team:web']],   // what this person used last
+    [{ projectDir: proj, tags: undefined, person: 'ana@acme.test' }, null, false, ['cc:4410', 'team:web']],
     [{ projectDir: proj, tags: null, person: 'ana@acme.test' }, null, false, ['cc:4410', 'team:web']],
-    [{ projectDir: proj, tags: 'cc:1', person: 'ana@acme.test' }, null, false, ['cc:4410', 'team:web']],     // not a list
-    [{ projectDir: proj, tags: ['cc:1'], person: null }, null, false, ['cc:1', 'team:web']],                 // the CLI: only the project's defaults
+    [{ projectDir: proj, tags: 'cc:1', person: 'ana@acme.test' }, null, false, ['cc:4410', 'team:web']],
+    [{ projectDir: proj, tags: ['cc:1'], person: null }, null, false, ['cc:1', 'team:web']],
     [{ projectDir: proj, tags: undefined }, 'Add Cost centre to start', false, null],
-    [{ projectDir: null, tags: ['cc:1'] }, 'Add Team to start', false, null],                                // a run without a project
+    [{ projectDir: null, tags: ['cc:1'] }, 'Add Team to start', false, null],
     [{ workspaceId: ws, tags: ['cc:1', 'team:api'], person: 'ana@acme.test' }, null, false, ['cc:1', 'team:api']],
     [{ workspaceId: ws, tags: undefined, person: 'ana@acme.test' }, 'Add Cost centre and Team to start', false, null],
-    // A run after another one that names no tags takes that run's when it starts: checked now, never stored.
     [{ projectDir: proj, tags: undefined, after: run }, null, true, null],
     [{ projectDir: proj, tags: undefined, after: { kind: 'ticket', id: waiting } }, null, true, null],
     [{ projectDir: proj, tags: undefined, after: { kind: 'pipeline', id: bare } }, 'Add Cost centre to start', true, null],
-    [{ projectDir: proj, tags: [], after: run }, 'Add Cost centre to start', false, null],                    // an empty list opts out of that
+    [{ projectDir: proj, tags: [], after: run }, 'Add Cost centre to start', false, null],
     [{ projectDir: proj, tags: ['cc:9'], after: run }, null, false, ['cc:9', 'team:web']],
   ];
   for (const [args, error, inherits, tags] of rows) {

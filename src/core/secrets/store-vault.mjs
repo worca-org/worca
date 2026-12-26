@@ -1,10 +1,3 @@
-// src/core/secrets/store-vault.mjs — the MCP, plugin and proxy stores' glue to the Worca vault: the seal that turns a
-// store's secret values into fresh vault references before its write, and the release that removes the entries a
-// write dropped, after that write landed. Loaded only through dynamic import() from vault-in-use paths, so a vault-off
-// process never loads it, settings-vault.mjs, vault.mjs or the OS store.
-//
-// Lock order: a store lock first, the vault lock second (vault.mjs). The MCP store seals and releases inside its own
-// lock; the lockless stores (plugin, proxy, settings) seal before their sync read-modify-write and release after it.
 import { existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { worcaHome } from '../projects.mjs';
@@ -15,7 +8,6 @@ import { vaultFile } from './vault.mjs';
 
 export { refsDropped } from './settings-resolver.mjs';
 
-/** The only refusal codes the three stores fall back to the config file on, and only while nothing is vaulted. */
 const FALLBACK_CODES = Object.freeze(['store-unavailable', 'store-locked', 'item-missing']);
 const NO_RECHECK = () => {};
 
@@ -23,17 +15,6 @@ const NO_RECHECK = () => {};
 // put a dropped reference back, so its entry must stay a while.
 export const LOCKLESS_GRACE_MS = 10 * 60 * 1000;
 
-/**
- * Seal a store's secret values, each into a FRESH entry. `store` ∈ mcp | plugin | proxy; `items` =
- * `[{ field, value, current }]` (`current` the field's raw stored value). Non-strings (`{ $env }`), `''`, null and an
- * unchanged value are returned as is with no store call; a trimmed reference that is not the field's current value
- * throws VAULT_REF_REFUSED before any write. `nothingVaulted()` says whether the store's own file holds no reference;
- * with no vault file either, a store-availability refusal falls back to the config file, and `recheck()` (run inside the
- * caller's sync section, before its write) throws VAULT_UNREACHABLE when a vault file or a reference appeared since.
- * Any other failure is a SettingsVaultError (a non-vault error is `io`, with the fixed default text). A successful seal
- * then retries the home's pending prime settle (settleDroppedOnPrime), which never changes its result.
- * @returns {Promise<{ values: any[], recheck: () => void }>}
- */
 export async function sealStoreSecrets(store, items, { home, env, nothingVaulted = () => true, subject = 'The secret' } = {}) {
   const h = home ?? worcaHome();
   const none = () => !existsSync(vaultFile(h)) && nothingVaulted();
@@ -51,12 +32,6 @@ export async function sealStoreSecrets(store, items, { home, env, nothingVaulted
   return { values: r.values, recheck: () => { if (!none()) throw new SettingsVaultError(r.reason, { subject }); } };
 }
 
-/**
- * Copy vaulted secrets into fresh entries of the same owners, in ONE vault transaction (a duplicated MCP set). `items`
- * = `[{ ref, field }]`; the result holds the new reference per item, or null for one that does not resolve
- * (unknown-ref, cross-owner). An unusable vault throws SettingsVaultError VAULT_UNREACHABLE and copies nothing.
- * @returns {Promise<(string|null)[]>}
- */
 export async function copyStoreRefs(store, items, { home, env, subject = 'The secret' } = {}) {
   try {
     const vault = await vaultForHome({ home, env });
@@ -139,14 +114,14 @@ async function releaseAfterGrace(store, dropped, { home, env, stillReferenced, g
         if (rows.has(ref)) continue;
         try { await tx.resolve(ref, { store, field }); } catch (err) {
           if (err instanceof VaultError && err.code === 'cross-owner') { out.kept++; continue; }
-          if (!(err instanceof VaultError) || err.code !== 'unknown-ref') throw err;   // unknown-ref: already gone
+          if (!(err instanceof VaultError) || err.code !== 'unknown-ref') throw err;
         }
       }
       const isDropped = new Set(dropped.map((d) => d.ref));
       for (const e of rows.values()) {
         const owner = { store, field: e.field };
         const marked = e.droppedAt !== undefined;
-        if (!isDropped.has(e.ref) && !marked) continue;   // a live entry of the field: not ours to settle
+        if (!isDropped.has(e.ref) && !marked) continue;
         if (stillReferenced(e.ref)) {
           out.kept++;
           if (marked) await tx.mark(e.ref, owner, null);
@@ -164,16 +139,8 @@ async function releaseAfterGrace(store, dropped, { home, env, stillReferenced, g
   }
 }
 
-/** The stores whose dropped entries are marked first (no cross-process lock), and so settled by settleDroppedRefs. */
 const LOCKLESS_STORES = Object.freeze(['settings', 'plugin', 'proxy']);
 
-/**
- * Settle every marked entry of a lockless store in ONE vault transaction, whatever field it is on (the vault prime
- * at server and CLI start: an owner deleted for good has no later release of its own). `held(store)` returns the Set
- * of references that store's files hold now, or null when they cannot be read (that store is left alone). A held
- * entry is unmarked; one marked `graceMs` ago or more is removed. Never rejects (as releaseStoreRefs).
- * @returns {Promise<{ removed: number, kept: number, error?: string }>}
- */
 export async function settleDroppedRefs(held, { home, env, graceMs = LOCKLESS_GRACE_MS, now = Date.now,
   log = (line) => console.warn(line) } = {}) {
   try {
@@ -187,7 +154,7 @@ export async function settleDroppedRefs(held, { home, env, graceMs = LOCKLESS_GR
         if (e.droppedAt === undefined || !LOCKLESS_STORES.includes(e.store)) continue;
         if (!refs.has(e.store)) {
           let own = null;
-          try { own = held(e.store); } catch { /* unreadable: leave the store alone */ }
+          try { own = held(e.store); } catch {}
           refs.set(e.store, own);
         }
         const own = refs.get(e.store);
@@ -203,16 +170,8 @@ export async function settleDroppedRefs(held, { home, env, graceMs = LOCKLESS_GR
   }
 }
 
-// Per home (resolved): 'done' (settled), 'running', or { pending: env } (the last attempt failed; its env).
 const primeSettle = new Map();
 
-/**
- * At the vault prime (server and CLI start), once per home and process once it succeeded: settleDroppedRefs over
- * the references settings.json, the proxy login file and every installed plugin's secrets.json hold now. A failed
- * attempt is retried by the next seal or release for that home, or the next prime. Done, running or no vault file:
- * null with no call. Never rejects.
- * @returns {Promise<{ removed: number, kept: number, error?: string }|null>}
- */
 export async function settleDroppedOnPrime({ home, env, now } = {}) {
   const h = home ?? worcaHome();
   const key = resolve(h);
@@ -237,7 +196,7 @@ async function settleOnce(h, env, now) {
         return new Set(settingsSecretRefs(settingsToChange()).map((r) => r.ref));
       }
       if (store === 'proxy') {
-        readJsonToChange(proxyLoginFile(h));   // storedRef answers null for a file it cannot read
+        readJsonToChange(proxyLoginFile(h));
         return new Set([storedRef(h)].filter(Boolean));
       }
       const names = readOr(() => readdirSync(pluginsRoot(), { withFileTypes: true }), []).filter((d) => d.isDirectory());
@@ -249,7 +208,6 @@ async function settleOnce(h, env, now) {
   }
 }
 
-// Retry `home`'s prime settle when its last attempt failed; nothing (no store call) otherwise. Never rejects.
 async function retryPendingSettle(home, env) {
   const st = primeSettle.get(resolve(home));
   if (!st?.pending) return;

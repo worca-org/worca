@@ -1,6 +1,3 @@
-// The Build a plan seed (wf_build_plan, plan 03 C8, README S15): an ordinary seeded row. INSERT OR IGNORE once, at
-// v113; the refresh on every later bump touches only a shape worca itself shipped. A person's edit, a deletion and a
-// person's own row holding the id all stand.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,8 +9,6 @@ import { presentationGraphFingerprint } from '../src/core/graph/presentation-wor
 const rowFor = (db) => db.prepare('SELECT * FROM workflows WHERE id = ?').get(ID);
 const graphOf = (db) => JSON.parse(rowFor(db).graph);
 const freshMigrated = () => { const db = new DatabaseSync(':memory:'); migrate(db); return db; };
-// Every stamp a later bump can find an install at: the seed's own rung's predecessor (the bump that seeds) and every
-// version from the seed's own rung up to the one before the current (the bumps that only refresh).
 const LATER_STAMPS = Array.from({ length: SCHEMA_VERSION - 112 }, (_, i) => 112 + i);
 
 test('a fresh DB has wf_build_plan named Build a plan', () => {
@@ -31,8 +26,6 @@ test('a fresh DB has wf_build_plan named Build a plan', () => {
   } finally { db.close(); }
 });
 
-// The first shape worca shipped (plan 03 C8): task → implementer ⇄ reviewer → End, with no decompose step. Written out
-// here, not imported: the refresh must recognise the stored graph by what an older install really holds.
 const FIRST_SHAPE = {
   nodes: [
     { id: 'n_task', kind: 'task', x: 40, y: 200, config: { planStoreSeed: true } },
@@ -63,7 +56,6 @@ test('an unedited first-shape seed is refreshed to the shape with a decompose st
         const g = graphOf(db);
         assert.deepEqual({ nodes: g.nodes, wires: g.wires }, plain({ nodes: CUR.nodes, wires: CUR.wires }));
         assert.ok(g.nodes.some((n) => n.id === 'n_decompose' && n.key === 'decomposer'));
-        // The project's budget is stored by wire id, and w4 is still the review loop back into the implementer.
         assert.deepEqual(db.prepare('SELECT wire_id, max_cycles FROM config_workflow_wires WHERE workflow_id = ?').all(ID).map((r) => ({ ...r })),
           [{ wire_id: 'w4', max_cycles: 5 }]);
         const w4 = g.wires.find((w) => w.id === 'w4');
@@ -125,14 +117,11 @@ test('a person\'s edit is kept on the next bump', async () => {
 });
 
 test('a deleted row is not seeded again', async () => {
-  // Stamped at the seed's own rung or later, a bump must not re-run the INSERT (deleteWorkflow really DELETEs).
   await checkRows(Array.from({ length: SCHEMA_VERSION - 112 }, (_, i) => 113 + i).map((stamped) => ({
     name: `stamped ${stamped}: the deletion stands`, run: () => {
       const db = freshMigrated();
       try {
         db.prepare('DELETE FROM workflows WHERE id = ?').run(ID);
-        // This ladder's 113 has no pipelines.started_by_source (v118). Dev's 113 has it and no row: that one is seeded
-        // (db-migrate-v113.test.mjs).
         if (stamped === 113) db.exec('ALTER TABLE pipelines DROP COLUMN started_by_source');
         db.exec(`PRAGMA user_version = ${stamped}`);
         migrate(db);

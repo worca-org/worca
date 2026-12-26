@@ -1,5 +1,3 @@
-// test/requirements-view-helper.test.mjs — Feature chat on the feature page in jsdom with a fake API (plans/requirements-a3-design.md §6,
-// D1, D2, D6–D13, D16, D18, D20; design round 4, boards 22–25).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -17,7 +15,6 @@ const settle = async () => { for (let i = 0; i < 8; i += 1) await tick(); };
 after(() => window.close());
 const { createRequirementsView } = await import('../ui/public/requirements-view.mjs');
 
-/** routes: 'METHOD url' → a body, a function of the request body, or { __status, body }; anything else answers 404. */
 function fakeApi(routes) {
   const calls = [];
   globalThis.fetch = async (url, opts = {}) => {
@@ -62,7 +59,6 @@ const chat = (messages = [], over = {}) => ({ messages, answering: false, estima
 const po = (id, t, focus = null) => ({ id, role: 'po', text: t, focus, roundTurnId: null, drafts: [], proposals: [], error: null, costUsd: null, model: null });
 const worca = (id, t, over = {}) => ({ id, role: 'worca', text: t, focus: null, roundTurnId: 11, drafts: [], proposals: [], error: null, costUsd: 0.02, model: 'claude-opus-5-5', modelLabel: 'Opus 5.5', ...over });
 
-/** `s.f` and `s.helper` are what the server answers now: a test changes them to change the server. */
 async function openFeature(s = {}, extra = {}) {
   s.f = s.f || feature();
   s.helper = s.helper || chat();
@@ -73,8 +69,6 @@ async function openFeature(s = {}, extra = {}) {
 }
 const toggle = (host) => host.querySelector('[data-ui="helper-toggle"]');
 async function openPanel(m) { toggle(m.host).click(); await settle(); return m.host.querySelector('.req-help'); }
-
-// ── board 22: the toggle, the right column, the head, the first open ─────────────────
 
 test('board 22: Feature chat sits before Export, closed by default; pressed it takes the right column and the cards move under the current card', async () => {
   const m = await openFeature();
@@ -160,8 +154,6 @@ test('D13: one cost when the last calls agree; "$0.05" before any; no model name
   await openPanel(m);
   assert.equal(text(m.host.querySelector('.req-help-costline')), 'about $0.05 a message · Enter sends, Shift+Enter new line');
 });
-
-// ── messages, card 8 and the lines of §6 ─────────────────
 
 test("board 22: the product owner's message on the right with its cap; Worca's reply in plain text with its cost", async () => {
   const m = await openFeature({ f: feature({ helper: { answering: false, messages: 4 } }), helper: chat([
@@ -472,7 +464,6 @@ test('style.css: the panel rules sit inside the Requirements block, tokens only;
   assert.match(sheet, /\.req-help-back\{display:inline-grid\}/);
   assert.match(sheet, /\.req-help-close,\.req-help-wide\{display:none\}/);
   assert.match(sheet, /\.req-help \.req-ico\{min-width:44px;min-height:44px\}/);
-  // a 44px .btn is off the control scale (test/ui-design-language.test.mjs): a 28px button's hit area grows instead (board 20's pattern)
   assert.match(sheet, /\.req-help \.btn-sm::after\{content:"";position:absolute;inset:-9px 0\}/);
   assert.match(sheet, /\.req-help-toggle,\.req-help \.menu-item\{min-height:44px\}/, 'D18: the header toggle and Clear chat too');
 });
@@ -484,7 +475,6 @@ test('a Stop press while the follow-up refetch of an earlier chat POST is still 
   let release = null;
   const s = { f: feature({ helper: { answering: false, messages: 2 } }), helper: chat([po(1, 'A'), worca(2, '', { error: failed, costUsd: null })]) };
   const m = await openFeature(s, {
-    // the first feature fetch after Try again hangs until released (a slow refetch)
     'GET /api/requirements/7': () => {
       if (!holdNext) return { feature: s.f, turns: TURNS };
       holdNext = false;
@@ -498,7 +488,7 @@ test('a Stop press while the follow-up refetch of an earlier chat POST is still 
   m.host.querySelector('[data-ui="helper-retry"]').click();
   await settle();
   assert.equal(typeof release, 'function', 'the refetch after Try again is still pending');
-  await m.view.changed(7);   // a live frame paints the answering chat meanwhile
+  await m.view.changed(7);
   await settle();
   m.host.querySelector('[data-ui="helper-stop"]').click();
   await settle();
@@ -507,8 +497,6 @@ test('a Stop press while the follow-up refetch of an earlier chat POST is still 
   await settle();
   assert.equal(text(m.host.querySelector('.req-help-stopped')), 'You stopped this reply. Try again');
 });
-
-// ── Help me answer and drafts (D1, D2, D6) ─────────────────
 
 const draftChat = (drafts, over = {}) => chat([po(1, 'Until when?', { roundTurnId: 11, questionId: 'when', n: 1 }),
   worca(2, 'I picked Until the parcel is picked up in question 1.', { drafts, ...over })]);
@@ -571,7 +559,6 @@ test('D6 board 22: a draft fills the question card, marked drafted by Worca with
   assert.deepEqual(pressed(b1), ['false', 'true'], 'the draft replaces the recommended pick');
   const chip = b1.querySelector('.req-help-drafted-row');
   assert.equal(chip.hidden, false);
-  // the board's × is the remove icon (a glyph as an icon fails test/ui-design-language.test.mjs)
   assert.equal(text(chip.querySelector('.req-help-drafted')), 'drafted by Worca');
   assert.equal(chip.querySelector('.req-help-drafted-x svg').getAttribute('aria-hidden'), 'true');
   assert.equal(chip.querySelector('.req-help-drafted-x').getAttribute('aria-label'), "Clear Worca's draft for question 1");
@@ -642,14 +629,10 @@ test('style.css: the draft chip is dashed blue (blue means active); Help me answ
   assert.match(block, /\.req-help-drafted-row\[hidden\]\{display:none\}/);
   const phone = block.slice(block.indexOf('@media (max-width:900px){', block.indexOf('.req-help-drafted{')));
   assert.match(phone, /\.req-help-ask\{[^}]*min-height:44px/);
-  // the × keeps its size inside the chip; its hit area grows to 44 x 44 (the ::after pattern of .req-fpick and .req-help .btn-sm)
   assert.match(phone, /\.req-help-drafted-x\{position:relative\}/);
   assert.match(phone, /\.req-help-drafted-x::after\{content:"";position:absolute;[^}]*width:44px;height:44px/);
 });
 
-// ── Fix round 1: late replies, typed answers, button names ─────────────────
-
-/** Two features: 7 (the one a send is started on) and 8; the POST for 7 is held until `release()`. */
 async function twoFeatures() {
   const s7 = { f: feature(), helper: chat() };
   const s8 = { f: feature({ seq: 8, id: 'FEAT-8', title: 'Other feature' }), helper: chat([po(1, 'B asked')]) };
@@ -707,7 +690,7 @@ test('Fix 1b: after switching while A is in flight, B can send, and a double pre
   type(p.querySelector('[data-ui="helper-in"]'), 'About B');
   p.querySelector('[data-ui="helper-send"]').click();
   await settle();
-  m.release();   // A's late reply lands while B's send is still in flight: its finally must not free B's guard
+  m.release();
   await settle();
   type(m.host.querySelector('[data-ui="helper-in"]'), 'About B');
   m.host.querySelector('[data-ui="helper-send"]').click();
@@ -781,8 +764,6 @@ test('Fix 5: a Try again (reload) of the chat that ends after a switch does not 
   await settle();
   assert.deepEqual(m.posts.filter((x) => x[0] === '8'), [['8', 'About B']]);
 });
-
-// ── proposal cards (board 24, D7–D11, D16, D18) ─────────────────
 
 const prop = (n, over) => ({ n, id: null, value: null, before: null, reason: 'r', state: 'proposed', stale: false, askedAgain: false, ...over });
 const cardsChat = (over = {}) => chat([po(1, 'What would you change?'), worca(2, 'I suggest these.', { proposals: [
@@ -916,7 +897,6 @@ test('style.css: the cards use tokens only; Accepted is green ink, never a fill;
   assert.match(block, /\.req-help-state\.ok\{color:var\(--green-ink-strong\)\}/);
   assert.match(block, /\.req-help-stale\{[^}]*background:var\(--amber-bg\);color:var\(--amber-ink-strong\)/);
   const phone = block.slice(block.indexOf('@media (max-width:900px){', block.indexOf('.req-help-card{')));
-  // a 44px .btn is off the control scale (ui-design-language): the card's .btn-sm buttons take the panel's ::after hit area
   assert.match(phone, /\.req-help-btns \.btn\{flex:1\}/);
   const tap = block.indexOf('.req-help .btn-sm::after{content:"";position:absolute;inset:-9px 0}');
   const media = block.lastIndexOf('@media (max-width:900px){', tap);
@@ -1029,7 +1009,7 @@ test('D18: Accept, Reject and a card going stale replace only that card; the row
   r = await step(() => m.host.querySelector('[data-ui="prop-reject-2-2"]').click());
   assert.deepEqual(r.changed, ['2-2'], 'Reject: only its card is new');
   s.helper = structuredClone(s.helper);
-  s.helper.messages[2].proposals[1].stale = true;   // a hand edit made 3-2 out of date
+  s.helper.messages[2].proposals[1].stale = true;
   r = await step(async () => { await m.view.changed(7); });
   assert.deepEqual(r.changed, ['3-2'], 'a card going stale: only its card is new');
   assert.equal(r.now['3-2'].querySelector('.req-help-stale').getAttribute('role'), 'alert');
@@ -1104,8 +1084,6 @@ test("D18: after Accept or Reject the focus moves to the card's new status line;
   assert.equal(ui(), 'prop-accept-3-2', 'a refusal leaves the focus on Accept');
 });
 
-// ── board 25: the phone sheet fits the screen and keeps the focus ─────────────────────
-
 test('style.css: the phone sheet stretches between its insets (align-self:stretch inside the 900 px query), so the composer stays on screen', () => {
   const { text: block } = stylePart('requirements/requirements.css');
   const baseAt = block.indexOf('.req-help{position:sticky;');
@@ -1117,7 +1095,6 @@ test('style.css: the phone sheet stretches between its insets (align-self:stretc
   assert.ok(block.slice(sheetAt, block.indexOf('}', sheetAt)).includes('align-self:stretch'), 'align-self:stretch is in the sheet rule');
 });
 
-/** A phone: window.matchMedia answers (max-width:900px) with `phone.on`; the view reads it when it paints. */
 function withPhone(on = true) {
   const phone = { on, listeners: new Set() };
   const before = window.matchMedia;
@@ -1136,7 +1113,7 @@ test('board 25 a11y: while the phone sheet is open the page behind it is inert; 
     const calls = fakeApi({ ...BASE, 'GET /api/requirements/7': () => ({ feature: s.f = s.f || feature(), turns: TURNS }), 'GET /api/requirements/7/helper': () => chat(), 'GET /api/requirements': { features: [] } });
     assert.ok(calls);
     const m = make();
-    const nav = document.createElement('button'); nav.className = 'mbar-menu'; document.body.append(nav);   // the app chrome outside the view
+    const nav = document.createElement('button'); nav.className = 'mbar-menu'; document.body.append(nav);
     await m.view.show('feature/7');
     assert.deepEqual(inertIn(), [], 'closed: nothing is inert');
     let p = await openPanel(m);
@@ -1158,7 +1135,7 @@ test('board 25 a11y: while the phone sheet is open the page behind it is inert; 
     assert.equal(document.activeElement, toggle(m.host));
     await openPanel(m);
     assert.ok(nav.inert);
-    await m.view.show('');   // the list: the sheet is gone, the page is back
+    await m.view.show('');
     await settle();
     assert.deepEqual(inertIn(), [], 'leaving the feature restores the page');
     m.view.destroy();
@@ -1187,16 +1164,16 @@ test('board 25 a11y: leaving the page with the sheet open leaves nothing inert; 
     fakeApi({ ...BASE, 'GET /api/requirements/7': () => ({ feature: s.f = s.f || feature(), turns: TURNS }), 'GET /api/requirements/7/helper': () => chat() });
     const m = make();
     const section = document.createElement('section'); section.className = 'view';
-    const other = document.createElement('section'); other.className = 'view hidden';   // another view of the app
+    const other = document.createElement('section'); other.className = 'view hidden';
     document.body.prepend(section, other);
     section.append(m.host);
     await m.view.show('feature/7');
     await openPanel(m);
     assert.ok(other.inert, 'the sheet is open: the other views are inert');
-    section.classList.add('hidden'); other.classList.remove('hidden');   // the app shows another view ...
-    m.view.leave();                                                       // ... and tells this one
+    section.classList.add('hidden'); other.classList.remove('hidden');
+    m.view.leave();
     assert.deepEqual(inertIn(), [], 'leaving releases the page');
-    phone.set(false); phone.set(true);                                    // a resize while away
+    phone.set(false); phone.set(true);
     assert.deepEqual(inertIn(), [], 'a resize while hidden re-applies nothing');
     section.classList.remove('hidden'); other.classList.add('hidden');
     await m.view.show('feature/7');
@@ -1217,12 +1194,12 @@ test('board 25 a11y: a dialog opened over the sheet stays operable, and the live
   const phone = withPhone(true);
   try {
     const m = await openFeature();
-    m.host.before(m.msgEl);   // the message line beside the host, as in the app
+    m.host.before(m.msgEl);
     await openPanel(m);
     assert.ok(!m.msgEl.closest('[inert]'), 'the message line keeps announcing');
     assert.ok(!m.msgEl.inert);
     const wrap = document.createElement('div'); wrap.className = 'viewer-modal req-dlg-wrap'; document.body.append(wrap);
-    phone.set(false); phone.set(true);   // a re-sync with the dialog mounted at <body>
+    phone.set(false); phone.set(true);
     assert.ok(!wrap.inert && !wrap.closest('[inert]'), 'a dialog on <body> is not inert');
     const inner = document.createElement('div'); inner.className = 'req-dlg-wrap'; m.host.append(inner);
     phone.set(false); phone.set(true);
@@ -1234,7 +1211,6 @@ test('board 25 a11y: the intro row keeps its subtitle announcing under the phone
   const phone = withPhone(true);
   try {
     fakeApi({ ...BASE, 'GET /api/requirements/7': () => ({ feature: feature(), turns: TURNS }), 'GET /api/requirements/7/helper': () => chat() });
-    // The page as requirements.html builds it: the intro row holds the subtitle and the page's How it works button.
     const section = document.createElement('section'); section.className = 'view';
     section.innerHTML = '<div class="topbar"><div><div class="sub"></div></div><span class="howto-slot"><button type="button" class="page-howto"></button></span></div>'
       + '<p class="form-msg"></p><div class="req-host"></div>';

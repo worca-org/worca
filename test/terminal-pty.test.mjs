@@ -1,4 +1,3 @@
-// test/terminal-pty.test.mjs — one handle over node-pty or plain pipes (#573).
 import { test, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -50,7 +49,6 @@ test('spawnHelperStatus finds the platform helper and reports its exec bit; doct
   assert.deepEqual(good, [{ path: helper, executable: true }]);
   assert.equal(spawnHelperDoctorLine(good), `node-pty spawn-helper: ok (${helper})`);
 
-  // No helper shipped for this platform (Linux without a build, Windows): nothing to check.
   assert.deepEqual(spawnHelperStatus(join(scratch, 'none'), { platform: 'linux', arch: 'x64' }), []);
   assert.equal(spawnHelperDoctorLine([]), 'node-pty spawn-helper: none for this platform (nothing to check)');
 });
@@ -124,7 +122,6 @@ test('pty: the real thing, when node-pty is installed here', { skip: !loadPty({}
   assert.equal(r.exitCode, 0);
 });
 
-// Over pipes Git for Windows' bin\bash.exe (10) has TWO children: conhost.exe and usr\bin\bash.exe (11, the real shell).
 const LAUNCH = [[10, 1, 100, 'bash.exe'], [12, 10, 110, 'conhost.exe'], [11, 10, 111, 'bash.exe']];
 
 test('parseWinRows / parseWmicRows read the CIM and wmic listings', () => {
@@ -158,7 +155,6 @@ test('winShellPid (async) gives the same answer through an async runner', async 
   assert.equal(await winShellPid(10, async () => ({ status: 0, stdout: '10 1 100 bash.exe\n11 10 111 bash.exe\n' })), 11);
 });
 
-// `ps -a` of Git for Windows (a status letter may lead a row), captured on Windows 11 with `sleep 21 | cat` running.
 const MSYS_PS = [
   '      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND',
   '     1452       1    1452      19752  ?        1867213 12:17:51 /usr/bin/bash',
@@ -217,7 +213,7 @@ test('killWinCommands ends the shell\'s commands, never the shell; endWinTermina
 
 test('winReapable (boot reap): only the recorded shell, started before the pid file was last written', () => {
   const sinceMs = Date.UTC(2026, 9, 30, 12, 0, 0);
-  const ft = (ms) => (ms + 11644473600000) * 10000;              // a FILETIME, as the CIM line prints it
+  const ft = (ms) => (ms + 11644473600000) * 10000;
   const cim = (createdMs, name = 'bash.exe') => (file, args) => {
     assert.equal(file, 'powershell.exe');
     assert.match(args.at(-1), /ProcessId=10 OR ParentProcessId=10/);
@@ -238,7 +234,6 @@ test('Windows: SIGINT and the POSIX killers stay no-ops on win32', () => {
   assert.equal(killDescendants(10, 'win32', () => { throw new Error('never'); }), 0);
 });
 
-// ── terminalReapOptions: the boot-reap wiring, with ps.exe only from a shell worca itself would pick ──
 const TRUSTED = 'C:\\Program Files\\Git\\bin\\bash.exe';
 const reapHarness = (rows, over = {}) => {
   const sinceMs = Date.UTC(2026, 9, 30, 12, 0, 0);

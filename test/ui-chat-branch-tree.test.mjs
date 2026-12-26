@@ -1,6 +1,3 @@
-// test/ui-chat-branch-tree.test.mjs — the source branch picker of a chat run card (ui/public/chat/branch-tree.mjs): one
-// popover with two trees, Local and Remote, each with its branches under it; a field that filters both; a pick answers
-// which tree and which branch. The remote list may come later than the popover (it needs a fetch).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

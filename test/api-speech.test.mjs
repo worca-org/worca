@@ -1,7 +1,3 @@
-// test/api-speech.test.mjs
-// Voice-mode routes (docs/speech.md) against a stubbed upstream speech server:
-// masked state, PATCH semantics, per-service test, the STT raw-WAV → multipart
-// proxy, the TTS audio passthrough, error mapping, and the vendor VAD assets.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
@@ -48,7 +44,7 @@ test('GET /api/speech and /api/providers carry masked speech state', async () =>
   assert.equal(s.body.stt.baseUrl, 'http://127.0.0.1:8080/v1');
   assert.equal(s.body.stt.engine, 'browser');
   assert.equal(s.body.tts.engine, 'browser');
-  assert.equal(s.body.tts.configured, true);                // the built-in engine needs no server
+  assert.equal(s.body.tts.configured, true);
   assert.equal((await jfetch('/api/providers')).body.speech.stt.model, 'whisper-1');
 });
 
@@ -61,7 +57,7 @@ test('PATCH /api/providers/speech: validation 400, masked echo keeps, never leak
   const keep = await patch('/api/providers/speech', { stt: { apiKey: '••••••5678', language: 'bg' } });
   assert.equal(keep.body.speech.stt.keySet, true);
   assert.equal(keep.body.speech.stt.language, 'bg');
-  assert.equal((await patch('/api/providers/nope', {})).status, 400);   // the generic route still answers the rest
+  assert.equal((await patch('/api/providers/nope', {})).status, 400);
 });
 
 test('POST /api/providers/speech/test answers per service with the typed values', async () => {
@@ -107,11 +103,11 @@ test('vendor VAD assets are served from node_modules, nothing else under their p
     await r.arrayBuffer();
   }
   assert.equal((await realFetch(`${base}/vendor/ort/ort-wasm-simd-threaded.jsep.wasm`)).status, 404);
-  assert.equal((await realFetch(`${base}/vendor/ort/ort.wasm.min.js`)).status, 404);   // the vad bundle carries its own ORT JS
+  assert.equal((await realFetch(`${base}/vendor/ort/ort.wasm.min.js`)).status, 404);
   assert.equal((await realFetch(`${base}/vendor/vad/package.json`)).status, 404);
   const wasm = await realFetch(`${base}/vendor/ort/ort-wasm-simd-threaded.wasm`);
   assert.equal(wasm.headers.get('content-type'), 'application/wasm');
-  await wasm.arrayBuffer();   // drain it, or the open keep-alive socket holds srv.close() for 30 s
+  await wasm.arrayBuffer();
 });
 
 test('built-in engine files: pinned model served no-store, counted on the card, removed by DELETE /api/speech/cache', async () => {
@@ -119,7 +115,7 @@ test('built-in engine files: pinned model served no-store, counted on the card, 
   upstream = async (u) => { hf.push(u); return new Response('{"model_type":"whisper"}', { status: 200, headers: { 'content-length': '24' } }); };
   const first = await realFetch(`${base}/vendor/speech/hf/onnx-community/whisper-base/resolve/main/config.json`);
   assert.equal(first.status, 200);
-  assert.equal(first.headers.get('cache-control'), 'no-store');     // one copy on disk: worca's, not the browser's
+  assert.equal(first.headers.get('cache-control'), 'no-store');
   assert.equal(await first.text(), '{"model_type":"whisper"}');
   assert.match(hf[0], /^https:\/\/huggingface\.co\/onnx-community\/whisper-base\/resolve\/[0-9a-f]{40}\/config\.json$/);
   const again = await realFetch(`${base}/vendor/speech/hf/onnx-community/whisper-base/resolve/main/config.json`);
@@ -136,7 +132,7 @@ test('built-in engine files: pinned model served no-store, counted on the card, 
 test('a person who leaves while a model downloads: the rest is not kept in memory for nobody, and the file still lands', async (t) => {
   let more = null;
   upstream = async () => new Response(new ReadableStream({ start(c) { more = c; c.enqueue(new Uint8Array(1000)); } }));
-  const answers = new Set();   // the stream each answer is read from
+  const answers = new Set();
   const { write } = PassThrough.prototype;
   t.mock.method(PassThrough.prototype, 'write', function (...a) { answers.add(this); return write.apply(this, a); });
   const url = `${base}/vendor/speech/hf/onnx-community/whisper-base/resolve/main/onnx/left.onnx`;

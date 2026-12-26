@@ -1,6 +1,3 @@
-// test/ask-api-refs.test.mjs — POST /api/ask/refs/resolve (Chat answer chips) through the real server: worca runs and
-// chats from the DB and the runs Map, GitHub through a stubbed gh runner, Azure DevOps through the stubbed fetch, the
-// server-side cache, and the guards (a bad body, a composer thread, a caller that may be an agent).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -26,7 +23,6 @@ const resolve = async (refs) => {
   return { status: r.status, body: await r.json() };
 };
 const GH_ENV = { GH_TOKEN: undefined, GITHUB_TOKEN: undefined, WORCA_GH_READ_TOKEN: undefined, WORCA_GH_WRITE_TOKEN: undefined, WORCA_GH_APP_ID: undefined };
-/** gh --version answers; `gh api graphql` answers `data`, and every call is recorded. */
 function stubGh(data) {
   const calls = [];
   gitInfo.setRunner(async (cmd, args) => {
@@ -129,7 +125,7 @@ test('POST /api/ask/refs/resolve: a caller that may be an agent gets no GitHub o
   const calls = stubGh({ data: { r: { p1: null, i1: { title: 'Private', state: 'OPEN' } } } });
   await withEnv({ ...GH_ENV, WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: join(tmpdir(), 'agent-home') }, async () => {
     const { status, body } = await resolve(['gh:o/private#1', 'chat:ask_00000000']);
-    assert.deepEqual([status, body.code], [403, 'AGENT_CALLER_BLOCKED']);   // G1: no API at all without the token
+    assert.deepEqual([status, body.code], [403, 'AGENT_CALLER_BLOCKED']);
   });
   assert.equal(calls.length, 0, 'gh never ran');
 });

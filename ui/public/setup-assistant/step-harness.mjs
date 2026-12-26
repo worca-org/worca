@@ -1,9 +1,3 @@
-// ui/public/setup-assistant/step-harness.mjs — the setup guide's third step, Harness.
-// One card per installed harness. Its top says what it is (mark, name, models) and picks it; the tinted strip under it
-// says the state on this machine: Ready or Not ready, and "Runs start here", "Start runs here", "Not used" or "How to
-// fix". Under the cards, how to fix the ones that are not ready, and one closed row for the ones not on this machine.
-// Which harness is ready, not ready or missing, and every line and command, come from harnessCards (answers.mjs); the
-// picks change the answers through ctx.edit. Pure DOM over the guide's context (guide.mjs GuideCtx).
 import { markTile } from '../models/brand-marks.mjs';
 import { icon } from '../icons.mjs';
 import { ROLE_HARNESSES } from '../../../src/shared/model-roles.mjs';
@@ -16,25 +10,18 @@ const MISSING_LINE = 'Install it, then check again. It will show up as a harness
 const FIX_ID = 'sg-fix-panel';
 const MISSING_ID = 'sg-missing-panel';
 
-/** The line under a card's name: its built-in count, a signed-out Claude Code, or a harness with none. */
 function modelsLine(c) {
   if (c.name === 'claude' && c.signedIn === false) return 'No models yet. Sign-in is optional.';
   if (c.builtIn > 0) return c.builtIn === 1 ? '1 model built in' : `${c.builtIn} models built in`;
   return 'Picks its own models';
 }
 
-/** The picked set in ROLE_HARNESSES order (any other name after them), so "the first picked" is stable. */
 const ordered = (set) => ROLE_HARNESSES.filter((h) => set.includes(h)).concat(set.filter((h) => !ROLE_HARNESSES.includes(h)));
 
-/**
- * Runs start on `h`. A pick that equals what the saved value already means (unset = Claude Code) writes the saved value
- * back, so an untouched or put-back choice sends nothing; null (nothing picked) is the saved value.
- */
 function setRun(a, h, savedRun) {
   a.work.runEngine = h == null || h === (savedRun || 'claude') ? savedRun : h;
 }
 
-/** Paint Harness's body. Returns the step's nodes as one fragment, so each section sits in the body's own gap. */
 export function paintHarness(ctx) {
   const { doc, S } = ctx;
   const el = (tag, cls, text) => make(doc, tag, cls, text);
@@ -44,7 +31,6 @@ export function paintHarness(ctx) {
   const savedRun = S.saved?.settings?.runEngine ?? null;
   const run = runHarness(S.answers);
   const cards = harnessCards(S.detect, { catalog: S.saved?.catalog || [], picked });
-  // A saved run harness that is not ready keeps its card among the ready ones; it needs the same fix.
   const broken = [...cards.ready.filter((c) => c.notReady), ...cards.notReady];
   const fixing = !!S.harnessFix && broken.length > 0;
 
@@ -95,7 +81,6 @@ export function paintHarness(ctx) {
   grid.append(...cards.ready.map((c) => card(c, true)), ...cards.notReady.map((c) => card(c, false)));
   if (grid.children.length) out.append(grid);
 
-  // Check again: the machine check once more (the shell's recheck replaces S.detect and repaints); a failure says why.
   const strip = (line, value) => {
     const s = el('div', 'sg-strip');
     const b = btn(S.claudeChecking ? 'Checking…' : 'Check again', 'btn btn-sm sg-look-act', () => { void checkAgain(ctx, b, 'harnessCheckLine'); });
@@ -113,7 +98,6 @@ export function paintHarness(ctx) {
     return r;
   };
 
-  // ── How to fix: every harness that is installed but not ready ──
   if (fixing) {
     const list = el('div', 'sg-list sg-fix-panel'); list.id = FIX_ID;
     for (const c of broken) list.append(row(c, c.line, c.command ? commandBox(doc, c.command) : null));
@@ -121,7 +105,6 @@ export function paintHarness(ctx) {
     out.append(list);
   }
 
-  // ── Not on this machine: one closed row; open, a row per harness with how to add it ──
   if (cards.missing.length) {
     const open = !!S.harnessMissing;
     const list = el('div', 'sg-list sg-missing-panel');
@@ -150,7 +133,6 @@ export function paintHarness(ctx) {
   return out;
 }
 
-/** The run harness as Roles' title shows it: its mark and name, with Change while another harness is picked. */
 export function runHarnessTag(ctx) {
   const { doc, S } = ctx;
   const run = runHarness(S.answers);

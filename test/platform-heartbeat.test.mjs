@@ -1,8 +1,3 @@
-// test/platform-heartbeat.test.mjs
-// W3 / B1 / B5: the heartbeat a hosting control plane receives. The body (counts by state from the
-// live-run list and the DB, health, suspendable, next scheduled run, today's counts), that it holds
-// no strings besides health and version, and that nothing is sent unless both env vars are set —
-// the case of a self-hosted deployment such as worca-01.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -19,7 +14,6 @@ useTempHome(after);
 const V = '1.9.0';
 const zero = { running: 0, waiting: 0, done: 0, failed: 0, stopped: 0 };
 
-/** Every leaf that isn't a number, a boolean or null, with its path. */
 function nonNumericLeaves(obj, path = '') {
   const out = [];
   for (const [k, v] of Object.entries(obj)) {
@@ -67,7 +61,6 @@ test('suspendable: false for an active run, a bench, an Ask turn, a terminal, an
     assert.equal(buildHeartbeatBody({ version: V, busy: { [k]: 1 } }).suspendable, false, k);
     assert.equal(buildHeartbeatBody({ version: V, busy: { [k]: 0 } }).suspendable, true, k);
   }
-  // A paused run holds no process: the container may stop.
   assert.equal(buildHeartbeatBody({ liveRuns: [{ status: 'paused', pauseReason: 'cost_total' }], version: V }).suspendable, true);
 });
 
@@ -142,7 +135,6 @@ test('start: POSTs the collected body with the bearer token; a failure is logged
     status = 200;
     assert.equal(await hb.beat(), true);
     assert.ok(logs.some((l) => /delivered again/.test(l)));
-    // A throwing fetch or collect never escapes.
     const hb2 = startPlatformHeartbeat({
       env: { WORCA_HEARTBEAT_URL: 'https://app.example.com/h', WORCA_HEARTBEAT_TOKEN: 't' },
       collect: () => { throw new Error('boom'); }, fetchImpl, log: () => {}, firstDelayMs: 60_000,
@@ -174,8 +166,8 @@ test('DB: nextScheduledAt skips the "after another run" placeholder; counts and 
   p.run('p4', 'stopped', now, now, null);
   p.run('p5', 'interrupted', old, old, null);
   p.run('p6', 'paused', old, old, null);
-  p.run('p7', 'running', now, now, null);   // held live: excluded below
-  p.run('p8', 'done', now, now, old);       // archived: never counted
+  p.run('p7', 'running', now, now, null);
+  p.run('p8', 'done', now, now, old);
   assert.deepEqual(dbPipelineCounts({ excludeIds: ['p7'] }), { running: 0, waiting: 0, done: 2, failed: 1, stopped: 3 });
   assert.deepEqual(todayCounts(), { done: 2, failed: 1, stopped: 1 });
   assert.equal(dbWritable(db), true);

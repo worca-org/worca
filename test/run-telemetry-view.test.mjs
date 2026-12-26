@@ -1,5 +1,3 @@
-// test/run-telemetry-view.test.mjs — ui/public/run-telemetry-view.mjs: the Agents tab's telemetry line,
-// chart and harness line, gated by the runTelemetry flag on <html data-flags>.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -62,8 +60,8 @@ test('paintTelemetry keeps the 20 most recently painted runs', async () => {
   const urls = [];
   const fetchImpl = async (url) => { urls.push(url); return { ok: true, json: async () => ({ steps: {}, harness: { windows: 0 } }) }; };
   for (let i = 0; i < 20; i++) await paintTelemetry(sec, `r${i}`, { fetchImpl });
-  await paintTelemetry(sec, 'r0', { fetchImpl });            // a cached hit makes r0 the newest
-  await paintTelemetry(sec, 'r20', { fetchImpl });           // the 21st run drops the oldest, r1
+  await paintTelemetry(sec, 'r0', { fetchImpl });
+  await paintTelemetry(sec, 'r20', { fetchImpl });
   assert.equal(urls.length, 21);
   await paintTelemetry(sec, 'r0', { fetchImpl });
   assert.equal(urls.length, 21, 'r0 stayed cached');
@@ -96,8 +94,6 @@ test('paintTelemetry fetches once, fills the slots and the harness line; flag of
   await paintTelemetry(sec, 'run1', { fetchImpl });
   assert.equal(urls.length, 1, 'a finished run is cached');
 
-  // A run that recorded nothing (404): live repaints ask again only after the TTL; the finished run's
-  // first paint asks once more, then never.
   const miss = async (url) => { urls.push(url); return { ok: false, json: async () => null }; };
   await paintTelemetry(sec, 'run3', { fetchImpl: miss, live: true });
   await paintTelemetry(sec, 'run3', { fetchImpl: miss, live: true });
@@ -105,7 +101,6 @@ test('paintTelemetry fetches once, fills the slots and the harness line; flag of
   await paintTelemetry(sec, 'run3', { fetchImpl: miss });
   assert.equal(urls.filter((u) => u.includes('run3')).length, 2);
 
-  // A copy fetched while the run was live is refetched once when History paints the finished run.
   await paintTelemetry(sec, 'run4', { fetchImpl, live: true });
   await paintTelemetry(sec, 'run4', { fetchImpl });
   await paintTelemetry(sec, 'run4', { fetchImpl });

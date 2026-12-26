@@ -1,12 +1,7 @@
-// ui/public/runs-line.mjs — the line of runs (group card plan, Task 4): one dot per run, its number under the line, and
-// the current run's name in a bubble above its dot. Pure DOM and idempotent: a repaint with the same line writes nothing
-// new. The words come from src/shared/run-group-words.mjs (runsLineOf, stageLineOf, runsLineLabels). Classes `rl-runs-*`
-// only, so no rule can reach the chat's `.rl` line (ui/public/run-line.mjs).
 import { runsLineLabels } from '../../src/shared/run-group-words.mjs';
 import { h as el, setText, setAttr, setHidden } from './dom.mjs';
 
 const DONE_TONES = new Set(['done', 'review', 'merged']);
-// A custom property is set with setProperty: `style['--at'] = v` sets nothing.
 const setStyle = (e, k, v) => {
   if (k.startsWith('--')) { if (e.style.getPropertyValue(k) !== v) e.style.setProperty(k, v); } else if (e.style[k] !== v) e.style[k] = v;
 };
@@ -34,10 +29,6 @@ function build(doc, total, flags) {
   return root;
 }
 
-/**
- * Paint `line` (a RunsLine, or stageLineOf's result for `mini`) into `host`. `width` overrides host.clientWidth for the
- * thinning of the numbers (jsdom has no layout; a width of 0 reads as unknown and shows every number).
- */
 export function paintRunsLine(host, line, { size = 'card', numbers = size === 'card', bubble = size === 'card', width } = {}) {
   if (!host) return;
   host.__rlLast = { line, opts: { size, numbers, bubble, width } };
@@ -104,7 +95,6 @@ export function paintRunsLine(host, line, { size = 'card', numbers = size === 'c
   }
 }
 
-/** Repaint on resize (the thinning and the bubble clamp). Returns the disconnect; a no-op without ResizeObserver. */
 export function watchRunsLine(host) {
   const RO = host && host.ownerDocument.defaultView && host.ownerDocument.defaultView.ResizeObserver;
   if (!RO) return () => {};

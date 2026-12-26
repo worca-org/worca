@@ -144,7 +144,6 @@ describe('writeReadinessSnapshot', () => {
     const runRoot = runRootWith({});
     const projectDir = gitProject();
     try {
-      // resolve() throws on a non-string dir; an undeclared engine yields no row to record.
       assert.equal(await writeReadinessSnapshot({ runRoot, projectDir: 42, projectKey: 'snap-f', engine: 'claude' }), null);
       assert.equal(await writeReadinessSnapshot({ runRoot, projectDir, projectKey: 'snap-f', engine: 'no-such-engine' }), null);
       assert.ok(!(await readRunManifest(runRoot)).readiness);
@@ -160,7 +159,6 @@ describe('writeReadinessSnapshot', () => {
     const projectDir = gitProject();
     writeFileSync(join(projectDir, 'CLAUDE.md'), '# c');
     execSync('git add -A && git commit -m x -q', { cwd: projectDir, stdio: 'ignore' });
-    /** The run.json a run has when its first step would start. */
     const atFirstStep = async (engine) => {
       let manifest = null;
       const orch = createOrchestrator({ projectDir, prompt: 'demo', auto: true, guardrailsId: 'permissive', claude: { mock: true, engine } });
@@ -179,8 +177,7 @@ describe('writeReadinessSnapshot', () => {
       }
       assert.equal(readinessSummary(projectKey(projectDir)), null, 'the Projects chip keeps what it had: nothing');
 
-      if (process.platform === 'win32') return;   // the git shim is a POSIX shell script
-      // Only the snapshot lists the tracked files this way: git answers everything else as usual.
+      if (process.platform === 'win32') return;
       const shim = tmpDir('snap-slowgit-');
       const git = execSync('command -v git', { encoding: 'utf8' }).trim();
       writeFileSync(join(shim, 'git'), `#!/bin/sh\ncase "$*" in *"ls-files -z") echo asked >> "${shim}/asked"; exec sleep 15;; esac\nexec "${git}" "$@"\n`, { mode: 0o755 });

@@ -1,6 +1,3 @@
-// test/pr-azure.test.mjs
-// src/core/pr/azure.mjs: Azure DevOps pull requests over REST 7.1 through an injectable fetch —
-// create (with 409 recovery and fork refusal), view, find-by-branch, and the metrics listing.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as az from '../src/core/pr/azure.mjs';

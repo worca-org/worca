@@ -1,9 +1,3 @@
-// test/ask-api-run-question.test.mjs — a run's question as its own card in the chat that follows it (plan 06, C4 to
-// C7; README S21; chat flow D16) over WORCA_MOCK: a followed run asks (any origin) → one `run-question` card and no
-// waiting notice; a run that already asks when a chat starts to follow it gets its card once; a quiet follower posts
-// none; only a card's or a sequence's run wakes the chat. The answer flips the card (by you, with the line "You
-// answered", or elsewhere); a pause, stop or failure closes it; a boot sweep closes what is left. A fake EventEmitter
-// orchestrator drives the follower; a runs-Map entry takes the answer.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -37,7 +31,6 @@ before(async () => {
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
 });
 
-/** Every chat turn the wakes started has ended. */
 const idle = async () => {
   for (let i = 0; i < 1000 && [...mod._testing.askJobs.values()].some((j) => j.status === 'running'); i++) await new Promise((r) => setTimeout(r, 10));
 };
@@ -46,7 +39,7 @@ after(async () => {
   // Why: Clear the runs, then wait: a turn built after WORCA_MOCK is gone starts the real claude.
   mod._testing.ctx.runs.clear();
   await idle();
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -78,7 +71,6 @@ const PQ = (id = 'q1', over = {}) => ({ type: 'question', id, kind: 'clarify', n
 const ANSWER = { answers: [{ id: 'q', question: 'Write these four plans?', choice: 'Yes, all four' }] };
 let n = 0;
 
-/** A fake orchestrator of pipeline `pid` that records its answers. */
 function fakeOrch(pid) {
   const orch = new EventEmitter();
   orch.state = { id: pid, title: 'Plan team accounts', status: 'running', stepper: STEPPER };
@@ -88,8 +80,6 @@ function fakeOrch(pid) {
   return orch;
 }
 
-/** A chat whose run proposal card started run `runId` (pipeline `pid`), linked with `origin`; a live runs-Map entry for
- *  the run and a follower (`quiet`: a pull request's fix run's) on its fake orchestrator. */
 function setup({ origin = 'card', card = { title: 'Plan team accounts', brief: 'Plan it', workflowId: 'wf_default' }, createdBy = null, quiet = false } = {}) {
   n += 1;
   const pid = `3f9a1c${String(n).padStart(2, '0')}`;
@@ -112,8 +102,6 @@ function setup({ origin = 'card', card = { title: 'Plan team accounts', brief: '
   return { thread, pid, runId, cardId, orch, entry, ask, answered };
 }
 
-/** A live run (pipeline row and runs-Map entry) that already asks `PQ()`: its question event went out before any chat
- *  followed it. No chat link yet. */
 function askingRun() {
   n += 1;
   const pid = `3f9a1c${String(n).padStart(2, '0')}`;
@@ -138,7 +126,7 @@ test('a run started from a card asks: one run-question card, no waiting notice',
   const s = setup();
   const ws = new WebSocket(`${wsBase}?threadId=${s.thread.id}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const frames = [];
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   try {
     s.ask(PQ());
@@ -159,7 +147,6 @@ test('a run started from a card asks: one run-question card, no waiting notice',
 });
 
 test('a tracked run\'s question posts its card and no waiting notice; the answer flips it', () => {
-  // D16: every followed run, not only a card's or a sequence's (a feature's run is followed the same way).
   for (const origin of ['track', 'feature']) {
     const s = setup({ origin });
     s.ask(PQ());
@@ -178,25 +165,18 @@ test('a run that already asks when the chat starts to track it gets its card, on
   assert.equal(out.ok, true, JSON.stringify(out));
   assert.deepEqual(qCards(thread.id).map((b) => [b.state, b.card]), [['proposed', QCARD(r)]]);
   assert.deepEqual(waitingNotices(thread.id), []);
-  // Another place attaches a follower to the same run in the same chat (a feature's run, a resume): the chat already
-  // holds an open card for the question, so no second one.
   mod._testing.attachAskFollower(r.orch, { threadId: thread.id, runId: r.runId, cardId: null });
   assert.equal(qCards(thread.id).length, 1);
-  // A second chat that tracks the run gets its own card.
   const other = createThread({});
   assert.equal(mod._testing.askTrackRun(other.id, { id: r.runId }, null).ok, true);
   assert.equal(qCards(other.id).length, 1);
   assert.equal(qCards(thread.id).length, 1);
-  // The answer flips both.
   mod._testing.ctx.answerRun(r.runId, 'q1', ANSWER, 'local');
   assert.deepEqual(r.orch.answered.map((a) => a.id), ['q1']);
   for (const t of [thread, other]) assert.deepEqual(qCards(t.id).map((b) => [b.state, b.card.by]), [['answered', 'you']]);
-  // Only an OPEN card counts: the same question open again (a resumed run asks it anew) and a follower attached after
-  // its event gets a new card beside the answered one.
   r.entry.pendingQuestion = PQ();
   mod._testing.attachAskFollower(r.orch, { threadId: thread.id, runId: r.runId, cardId: null });
   assert.deepEqual(qCards(thread.id).map((b) => b.state), ['answered', 'proposed']);
-  // A run whose pipeline is not known yet: no card, which could never be found again (each attach would post one).
   {
     const t = createThread({});
     const orch = fakeOrch(undefined);
@@ -207,7 +187,6 @@ test('a run that already asks when the chat starts to track it gets its card, on
     for (let i = 0; i < 2; i += 1) mod._testing.attachAskFollower(orch, { threadId: t.id, runId, cardId: null });
     assert.deepEqual(qCards(t.id), []);
   }
-  // A run with no open question gets no card when it is tracked.
   const quietRun = askingRun();
   quietRun.entry.pendingQuestion = null;
   const third = createThread({});
@@ -232,15 +211,12 @@ test('a tracked run\'s question does not wake the chat; a card\'s does', async (
 });
 
 test('a quiet follower posts no question card', () => {
-  // A pull request's fix run follows quietly (resumeRun's askLinkIsPrFix): the run asks, and nothing lands in its chat.
   const s = setup({ origin: 'track', quiet: true });
   s.ask(PQ());
   assert.deepEqual(qCards(s.thread.id), []);
   assert.deepEqual(waitingNotices(s.thread.id), []);
-  // Attached again while the question is open (a resume of that fix run): still none.
   mod._testing.attachAskFollower(s.orch, { threadId: s.thread.id, runId: s.runId, cardId: s.cardId, quiet: true });
   assert.deepEqual(qCards(s.thread.id), []);
-  // A follower that is not quiet, attached now, posts the open question's card.
   mod._testing.attachAskFollower(s.orch, { threadId: s.thread.id, runId: s.runId, cardId: s.cardId });
   assert.deepEqual(qCards(s.thread.id).map((b) => [b.state, b.card]), [['proposed', QCARD(s)]]);
 });
@@ -266,7 +242,6 @@ test('answered by the chat\'s owner: the card is answered by you and one line fo
   assert.equal(lines.length, 1);
   assert.equal(lines[0].text, 'You answered: Write these four plans? Yes, all four');
   assert.deepEqual(lines[0].blocks, [{ kind: 'notice', lead: 'You answered', text: 'Write these four plans? Yes, all four' }]);
-  // Resolved once: a second resolution finds nothing open and adds nothing.
   assert.equal(mod._testing.ctx.resolvePending(s.entry, { reason: 'answered' }), false);
   assert.equal(youAnswered(s.thread.id).length, 1);
 });
@@ -280,7 +255,6 @@ test('on a shared deployment another person\'s answer reads Answered elsewhere, 
     const [ba] = qCards(a.thread.id);
     assert.deepEqual([ba.state, ba.card.by], ['answered', 'elsewhere']);
     assert.deepEqual(youAnswered(a.thread.id), []);
-    // The owner answering on the same deployment is "you".
     const b = setup({ createdBy: 'ada' });
     b.ask(PQ());
     mod._testing.ctx.answerRun(b.runId, 'q1', ANSWER, 'ada');
@@ -323,8 +297,6 @@ test('a pause, a stop and a failure close the card with their words; a restart\'
     assert.deepEqual([b.state, b.card.reason], ['closed', 'restart']);
   }
   assert.equal(sweepRunQuestionCards(), 0, 'nothing left open');
-  // The server's boot runs the sweep in bootMaintenance's synchronous head (review cycle 1, issue 4): a card open before
-  // the boot is closed before its first await; a run that asks while the boot's later sweeps await keeps its card open.
   const stale = setup();
   stale.ask(PQ('q3'));
   const boot = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();
@@ -341,7 +313,6 @@ test('a resumed run that asks the same question again gets a new card; the close
   const s = setup();
   s.ask(PQ());
   mod._testing.ctx.resolvePending(s.entry, { reason: 'paused' });
-  // The resume builds a new orchestrator and a fresh follower on the same link.
   const orch2 = new EventEmitter();
   orch2.state = { ...s.orch.state };
   orch2.getState = () => ({ ...orch2.state });

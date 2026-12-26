@@ -1,12 +1,9 @@
-// test/ui-chat-page-app-runs-boot.test.mjs — worca Chat in an app that booted on the Runs page: nothing is fetched from
-// /api/ask until Chat shows, and a first visit to Chat that raises the welcome leaves the focus in it. The rest of the
-// page is in ui-chat-page-app.test.mjs, on an app that booted on Chat.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
-let onboarding = null;   // the welcome's status (getting started); null: a server that has none
+let onboarding = null;
 let urlsAtBoot = null;
 const app = useSharedApp({ before, beforeEach, after }, {
   url: 'http://localhost:4317/#runs',
@@ -35,7 +32,7 @@ test('Chat shown under the welcome (a first visit from another page) leaves focu
   const STEPS = ['claude', 'project', 'run', 'ask', 'realRun', 'workflows', 'workspace', 'teamMetrics', 'teamPolicy'];
   onboarding = { steps: Object.fromEntries(STEPS.map((id) => [id, id === 'claude'])), done: 1, total: 9, claude: { bin: 'claude', hint: null }, hidden: false, welcomeSeen: false };
   const { document: doc } = app;
-  app.go('getting-started');   // this page asks for the status while the app has none
+  app.go('getting-started');
   await app.settle(6);
   app.go('runs');
   await app.settle(6);

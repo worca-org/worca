@@ -1,10 +1,3 @@
-// ui/public/scheduled-runs/schedule-calendar.mjs
-// The Schedules page's "Any day" month calendar, as DOM: the view (schedules-view.mjs) owns when it opens and closes
-// and what a pick does; this module draws one month from `pageModel(...).calendar` and moves the focus inside it.
-//
-//   paintCalendar(aside, month, { onPick(dayKey), onClose() })
-//     month = { title, days: [{ key, n, label, today, other, picked, done, bad, will }] }   (35 or 42 cells, Monday first)
-//   focusCalendar(aside)   focus the roving cell (the picked day, else today, else the month's first day)
 import { h } from '../dom.mjs';
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
@@ -14,12 +7,10 @@ const el = (tag, cls, text) => h(document, tag, cls, text);
 
 const cells = (aside) => [...aside.querySelectorAll('.sx-cal-day')];
 
-/** Make `cell` the one cell in the grid's tab order. */
 function rove(aside, cell) {
   for (const c of cells(aside)) c.tabIndex = c === cell ? 0 : -1;
 }
 
-/** The cell that holds the grid's tab stop. */
 function rovingCell(aside) {
   const all = cells(aside);
   return all.find((c) => c.tabIndex === 0) || all[0] || null;
@@ -76,7 +67,6 @@ export function paintCalendar(aside, month, { onPick = () => {}, onClose = () =>
   const all = cells(aside);
   rove(aside, all[start >= 0 ? start : today >= 0 ? today : Math.max(0, first)] || null);
 
-  // One keydown listener per aside, however often it is painted: it reads the live cells.
   aside.__sxCal = { onClose };
   if (!aside.__sxCalKeys) {
     aside.__sxCalKeys = true;

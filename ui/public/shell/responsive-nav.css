@@ -1,18 +1,3 @@
-/* ---------- Responsive nav tiers ---------- */
-/* Three tiers, one sidebar. Above 1080px nothing here applies. 761-1080px
-   (tablets) app.js#railCollapsed forces the 60px rail above, so the only rule
-   left is hiding the toggle that could not change anything. At 760px and below
-   the top bar's hamburger (#mbar-menu) takes the toggle's place, New run keeps
-   only its icon, and the aside turns into an off-canvas drawer:
-   fixed, translated out, visibility:hidden so nothing in it is focusable until
-   body.nav-open slides it in. visibility waits for the slide out (0s delay .22s)
-   and flips at once on the way in. Layers: the Ask dock at z 40, .nav-scrim 41, the
-   drawer 42, the guide scrim 44-47 (a tour lifts .sidebar to 45), .viewer-modal
-   50 so the interface-mode dialog opens over the drawer. These overrides of
-   .sidebar and the top bar must stay BELOW their base rules: ruleBody() in the
-   CSS tests reads the first occurrence of a selector, media blocks included.
-   HOUSE RULE, as in the rail block: no comment inside a rule body and no closing
-   brace in a comment. */
 .mbar-menu,.nav-scrim,.side-close{display:none;}
 @media (max-width:1080px){
   .side-toggle{display:none;}

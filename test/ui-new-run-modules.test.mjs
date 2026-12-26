@@ -1,6 +1,3 @@
-// test/ui-new-run-modules.test.mjs — two parts of the New run form (ui/public/new-run/), each built alone over a little markup and
-// a stand-in form: what they do with an answer that comes late or not at all, and that they read the other parts' state when they
-// need it. The whole form in the real app: test/ui-new-run-*.test.mjs, test/ui-newpipeline-*.test.mjs.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, LOST } from './helpers/fake-host.mjs';
@@ -10,7 +7,6 @@ import { createRunTags } from '../ui/public/new-run/run-tags.mjs';
 const page = usePage({ beforeEach, afterEach });
 const $ = (sel) => page.$(sel);
 const values = (select) => [...select.options].map((o) => o.value);
-/** An answer that waits until it is let go. */
 const held = (answer) => { let go; const gate = new Promise((r) => { go = r; }); return { say: async () => { await gate; return answer; }, go: () => go() }; };
 
 function branchRig(form = {}) {

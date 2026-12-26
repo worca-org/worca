@@ -1,5 +1,3 @@
-// test/cursor-adapter.test.mjs — the Cursor CLI adapter: argv, the stream-json normalizer against the
-// hand-written fixtures (test/fixtures/cursor), the rule plan, error classes, preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, statSync, symlinkSync, readdirSync, chmodSync, lstatSync, readlinkSync } from 'node:fs';
@@ -91,8 +89,6 @@ test('rule plan: single-word commands and path rules are partial, the rest unenf
   assert.deepEqual(p.unenforced, ['Bash(git push:*)', 'WebFetch', 'mcp__github__delete_repo']);
 });
 
-// Cursor 2026.11.11 (index.js `fe`): a deny glob is an anchored regex, `*` any characters, every other character literal,
-// tested against the path.resolve()d absolute path with its native separators.
 const cursorMatches = (glob, path) => new RegExp(`^${glob.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '.*')}$`).test(path);
 const globOf = (token) => /^\w+\((.*)\)$/.exec(token)[1];
 
@@ -106,9 +102,7 @@ test('rule plan: on Windows, // and ~/ path rules are written with backslashes, 
   assert.ok(!cursorMatches(env, String.raw`C:\repo\environment.md`));
   assert.ok(cursorMatches(secrets, String.raw`C:\w\plugins\p\data\secrets.json`));
   assert.ok(cursorMatches(etc, String.raw`C:\etc\hosts`) && !cursorMatches(etc, String.raw`C:\w\etc\hosts`));
-  // Cursor expands a leading `~` before `/` or `\` to the home.
   assert.ok(cursorMatches(ssh.replace(/^~/, String.raw`C:\Users\zed`), String.raw`C:\Users\zed\.ssh\id_ed25519`));
-  // The POSIX form never matches a Windows path, which is why win32 gets its own.
   assert.ok(!cursorMatches(globOf(cursorRulePlan({ deny: ['Read(//**/.env*)'] }, { platform: 'linux' }).deny[0]), String.raw`C:\repo\.env`));
 });
 
@@ -127,7 +121,6 @@ test('rule plan: /rel, ./rel and bare rules match the resolved path inside the c
   assert.ok(cursorMatches(secret, '/w/checkout/src/secret.txt') && !cursorMatches(secret, '/w/checkout/src/secret.txt.md'));
   assert.ok(cursorMatches(env, '/w/checkout/.env') && !cursorMatches(env, '/w/checkout/.envrc'));
   assert.ok(cursorMatches(pem, '/w/checkout/certs/a.pem') && cursorMatches(key, '/w/checkout/.ssh/id_rsa'));
-  // The glob as Claude writes it never matches Cursor's absolute path: why it is rewritten.
   assert.ok(!cursorMatches('./.env', '/w/checkout/.env') && !cursorMatches('src/secret.txt', '/w/checkout/src/secret.txt'));
   const win = cursorRulePlan({ deny: rules }, { platform: 'win32' });
   assert.deepEqual(win.deny, [String.raw`Read(**\src\secret.txt)`, String.raw`Read(**\.env)`, String.raw`Write(**\*.pem)`, String.raw`Read(**\id_rsa)`]);
@@ -146,7 +139,6 @@ test('rule plan: a ? (one character) is written as *, since Cursor reads ? as a 
     assert.ok(deny.every((g) => !g.includes('?')), `${platform}: ${deny.join(' ')}`);
     paths.forEach((v, i) => { if (v) assert.ok(cursorMatches(deny[i].replace(/^~/, String.raw`C:\Users\zed`), v), `${platform}: ${rules[i]} must deny ${v}`); });
   }
-  // Written as is, the ? never matched: why it is rewritten.
   assert.ok(!cursorMatches('/etc/ssh/ssh_host_?sa_key', '/etc/ssh/ssh_host_rsa_key'));
 });
 
@@ -159,7 +151,7 @@ test('preflight: missing binary refuses; signed out refuses; CURSOR_API_KEY acce
 });
 
 test('spawn: rules and MCP land in <cwd>/.cursor, hidden by info/exclude; reply text and session come back', POSIX, async () => {
-  const cwd = tmp();   // on macOS tmpdir() is under /var → /private/var: the exclude line must not depend on realpaths
+  const cwd = tmp();
   execFileSync('git', ['init', '-q'], { cwd });
   const fake = fakeCursor(tmp(), 'done');
   const mcp = join(tmp(), 'mcp.json');
@@ -233,7 +225,6 @@ test('a cursor: session resumes that chat', POSIX, async () => {
 test('a chat Cursor no longer knows starts fresh once, and its line is flagged as a gone session', POSIX, async () => {
   const dir = tmp();
   const fake = fakeCursor(dir, 'fresh');
-  // The first run (with --resume) fails with "chat not found"; a wrapper answers so only when --resume is passed.
   const wrapper = join(dir, 'cursor-wrap');
   writeFileSync(wrapper, `#!/bin/sh\ncase " $* " in *" --resume "*) printf 'Error: chat not found\\n' >&2; exit 1;; esac\nexec ${JSON.stringify(fake.bin)} "$@"\n`, { mode: 0o755 });
   const events = [];
@@ -289,7 +280,7 @@ test('spawn: a .cursor file an earlier spawn needed and this one does not is rem
 });
 
 test('ownership: a .cursor file worca did not write is never removed, outside git too (the cwd may be $HOME)', POSIX, async () => {
-  const cwd = tmp();                                   // not a git tree
+  const cwd = tmp();
   mkdirSync(join(cwd, '.cursor'));
   writeFileSync(join(cwd, '.cursor', 'mcp.json'), '{"mcpServers":{"mine":{"command":"x"}}}');
   const fake = fakeCursor(tmp(), 'ok');
@@ -304,7 +295,7 @@ test('ownership: a spawn that needs a path holding someone else\'s file refuses,
   const cwd = tmp();
   execFileSync('git', ['init', '-q'], { cwd });
   mkdirSync(join(cwd, '.cursor'));
-  writeFileSync(join(cwd, '.cursor', 'cli.json'), '{"permissions":{"deny":["Shell(rm)"]}}');   // untracked, the user's
+  writeFileSync(join(cwd, '.cursor', 'cli.json'), '{"permissions":{"deny":["Shell(rm)"]}}');
   const fake = fakeCursor(tmp(), 'x');
   await assert.rejects(runCursorProcess({ cwd, bin: fake.bin, prompt: 'go', permissionRules: { deny: ['Bash(curl)'] } }), /worca did not write it/);
   assert.equal(fake.record(), null, 'nothing spawned');

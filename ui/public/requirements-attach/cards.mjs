@@ -1,4 +1,3 @@
-// Attached-feature cards under the composer. Pure DOM: one .ask-chip per feature, replaced on every call.
 import { icon } from '../icons.mjs';
 import { h as make } from '../dom.mjs';
 
@@ -11,7 +10,6 @@ const STATUS_LINES = Object.freeze({
   not_ready: 'Not Ready yet',
 });
 
-/** The composer button label: the call to action, or how many features are attached. */
 export const pullLabel = (n) => (n === 0 ? 'Pull from Requirements' : `${n} feature${n === 1 ? '' : 's'}`);
 
 const statusLine = (item, flagOn) => (flagOn() ? STATUS_LINES[item.status] ?? '' : UNAVAILABLE);
@@ -36,7 +34,6 @@ function buildCard(doc, item, { onRemove, flagOn }) {
   return chip;
 }
 
-/** Render `items` into `container`, replacing its children. `items` is never mutated. */
 export function renderAttachedCards(container, items, { onRemove, flagOn }) {
   const doc = container.ownerDocument;
   container.replaceChildren(...(items ?? []).map((it) => buildCard(doc, it, { onRemove, flagOn })));

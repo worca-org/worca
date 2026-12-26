@@ -9,15 +9,13 @@ import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } 
 
 const proof = createProof({ checks: proofChecks(import.meta.url) });
 const { log } = proof;
-const FOOT_H = 26, EXEC_ROW_H = 22;   // geometry.mjs — re-asserted against the page's own import
+const FOOT_H = 26, EXEC_ROW_H = 22;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- a one-commit git project + the app server in process: the run monitor is fed by the WebSocket the app opens on
-// the server's own port.
 const proj = await proof.tempDir('worca-rm-proj-');
 const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-rm-home-'),
   // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
-  async seed() {   // once HOME has moved: git then reads no setting of this machine
+  async seed() {
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
     }
@@ -25,8 +23,6 @@ const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofSer
     execFileSync('git', ['add', '-A'], { cwd: proj });
     execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
   } });
-// These proofs measure the full UI, so pin the interface mode to Expert (docs/ui-levels.md) —
-// a fresh WORCA_HOME would otherwise serve Simple and hide what they measure.
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
   if (!r.ok) throw new Error(`could not pin the interface mode: HTTP ${r.status}`); }
 log(`server ${base} · project ${proj}`);
@@ -36,7 +32,6 @@ const api = async (p, opt) => {
   try { return { status: r.status, body: JSON.parse(t) }; } catch { return { status: r.status, body: t }; }
 };
 
-// ---- chrome + cdp
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1280,900', '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--disable-background-timer-throttling',
   '--disable-renderer-backgrounding'] }));
@@ -73,42 +68,19 @@ function pumped(promise) {
 const press = (x, y) => pumped(cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }));
 const mup = (x, y) => pumped(cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 }));
 const mmove = (x, y) => pumped(cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0, clickCount: 0 }));
-// A move WITH the left button down: `mmove` reports buttons:0, which Chrome
-// delivers as a hover, not as part of a drag. (Same shape as the composer
-// script's own `mmove(x, y, buttons = 1, button = 'left')`.)
 const mdrag = (x, y) => pumped(cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1, clickCount: 0 }));
 const click = async (x, y) => { await press(x, y); await mup(x, y); };
 const wheelRaw = (x, y, dx, dy, modifiers = 0) => pumped(cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy, modifiers, button: 'none' }));
 
-// Wheel delivery, PROBED once (the composer script's idiom, extended). Measured
-// 2026-08-28 on Chrome / macOS --headless=new: a CDP `mouseWheel` IS delivered,
-// but as a NON-CANCELABLE event — preventDefault() is a no-op on it, so the
-// browser scrolls the page underneath, `defaultPrevented` always reads false and
-// every later client coordinate is off by the scroll. A synthetic WheelEvent on
-// the stage is cancelable, triggers no default scroll, and runs the very same
-// `createNav` listener over the very same layout — so it is the measurement path
-// whenever the trusted event is not cancelable. `defaultPrevented` is what "the
-// page scrolls / the canvas takes the wheel" reduces to, and only the synthetic
-// path can report it.
-// Two probe wheels, not one: Chrome latches a wheel SEQUENCE — when the first
-// wheel of a sequence is not cancelled, every later wheel in it is dispatched
-// non-cancelable (preventDefault() becomes a no-op and `defaultPrevented` never
-// reads true), and a sequence outlives the settle() between two of our
-// dispatches. Linux CI Chrome 152 reports the FIRST wheel cancelable, so a
-// one-wheel probe picked the trusted path and then watched every real wheel
-// arrive non-cancelable (the pull_request/push runs of one commit split on it).
-// Only a runner whose SECOND consecutive wheel is still cancelable can measure
-// `defaultPrevented` through trusted events; everything else runs the same
-// listener over the same layout through the synthetic path.
-let wheelMode = null;                   // 'trusted' | 'synthetic'
+let wheelMode = null;
 async function probeWheel(stageSel, x, y) {
   await ev(`window.__wheels=[];window.addEventListener('wheel',(e)=>{window.__wheels.push(
     {dx:e.deltaX,dy:e.deltaY,ctrl:e.ctrlKey,meta:e.metaKey,cancelable:e.cancelable,prevented:e.defaultPrevented});},false);0`);
   await mmove(x, y);
-  await wheelRaw(x, y, 0, 0, 0);        // ZERO delta: the probe must not move anything
+  await wheelRaw(x, y, 0, 0, 0);
   await settle('wheel-probe');
   // Why: Chrome on Linux can make every wheel after the first uncancelable, so one probe proves nothing.
-  await wheelRaw(x, y, 0, 0, 0);        // the second wheel of the sequence is the one that tells
+  await wheelRaw(x, y, 0, 0, 0);
   await settle('wheel-probe');
   const seen = await ev('window.__wheels');
   // Why: Chrome on Linux makes a second uncancelled wheel non-cancelable: one probe picks the wrong path.
@@ -116,8 +88,6 @@ async function probeWheel(stageSel, x, y) {
   log(`wheel delivery: ${wheelMode} (CDP wheels seen: ${seen.length}, cancelable: ${seen.map((w) => w.cancelable).join(',') || 'n/a'})`);
   await ev('window.__wheels=[];0');
 }
-/** One wheel over `stageSel` at client (x,y). Returns the event's
- *  `defaultPrevented` (both paths report it through the window listener). */
 async function wheel(stageSel, x, y, dx, dy, ctrl = false) {
   if (wheelMode === null) await probeWheel(stageSel, x, y);
   await ev('window.__wheels=[];0');
@@ -133,9 +103,7 @@ async function wheel(stageSel, x, y, dx, dy, ctrl = false) {
 }
 const check = (n, what, ok, detail) => proof.check(`${n}. ${what}`, ok, detail);
 
-// ---- page helpers ----------------------------------------------------------
 const R_FN = `const R=(e)=>{if(!e)return null;const b=e.getBoundingClientRect();return {l:+b.left.toFixed(2),t:+b.top.toFixed(2),r:+b.right.toFixed(2),b:+b.bottom.toFixed(2),w:+b.width.toFixed(2),h:+b.height.toFixed(2)};};`;
-/** The stage box vs the wrap's PADDING box (border-box rect + clientLeft/Top, clientWidth/Height). */
 const HOSTGEO = (wrapSel) => `(()=>{${R_FN}
   const wrap=document.querySelector(${JSON.stringify(wrapSel)});
   const host=wrap&&wrap.querySelector(':scope > .run-flow');
@@ -156,9 +124,6 @@ async function centreOf(sel) {
   if (!p) throw new Error(`no element for ${sel}`);
   return p;
 }
-/** Click an element's centre once its box has stopped moving. A footer expand
- *  runs paint -> refit -> a ResizeObserver pass on the wrap, which lands over
- *  several forced frames; clicking a point measured mid-flight misses. */
 async function clickCentre(sel, tag = sel) {
   let last = null;
   for (let i = 0; i < 12; i += 1) {
@@ -176,7 +141,6 @@ async function go(hash, { first = false } = {}) {
   for (let i = 0; i < 80; i += 1) { if (await ev('!!(window.__np && window.__np.getRun)')) break; await sleep(100); }
   await settle(`load ${hash}`);
 }
-/** Wait until `expr` is truthy, forcing frames (the app paints from rAF). */
 async function until(expr, tag, tries = 100) {
   for (let i = 0; i < tries; i += 1) {
     if (await ev(`(()=>{try{return !!(${expr});}catch(e){return false;}})()`)) return true;
@@ -186,7 +150,6 @@ async function until(expr, tag, tries = 100) {
   throw new Error(`timeout waiting for ${tag} (seen ${JSON.stringify(seen)})`);
 }
 
-// ---- drive a REAL v2 mock pipeline; hold it at the clarify question --------
 const started = await api('/api/run', { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ projectDir: proj, prompt: 'add a flag', workflowId: 'wf_default', mock: true }) });
 if (started.status !== 200) throw new Error(`POST /api/run -> ${started.status} ${JSON.stringify(started.body)}`);
@@ -196,20 +159,14 @@ for (let i = 0; i < 400 && !entry.pendingQuestion; i += 1) await sleep(100);
 if (!entry.pendingQuestion) throw new Error('the mock run never reached the clarify question');
 log(`run ${runId} holding at ${entry.pendingQuestion.id} (status ${entry.status})`);
 
-// ================ PHASE 1 — the LIVE run (the Runs page) ==================
-// The waiting run's row in the Needs you section (each run is listed once).
 const CARD_ROOT = `#runs-list .runs-sec[data-section="needs"] .runs-row[data-run-id=${JSON.stringify(runId)}]`;
 await go('runs', { first: true });
-await ev(`localStorage.removeItem('worca-cc.runs.last');0`);   // the bare list: nothing remembered reopens
-// The Runs list at its 280px floor (runs-resize.mjs LIST_W_KEY): the run page's stage then has the width these
-// geometry checks were measured at. The 340px default (bundle QA 2) leaves the 7-card graph wider than the stage
-// even at the 0.3 zoom floor at 1280px, so check (6)'s fit could not hold for a reason that is not the canvas nav's.
+await ev(`localStorage.removeItem('worca-cc.runs.last');0`);
 await ev(`localStorage.setItem('worca-cc.runs.listWidth','280');0`);
 await go('runs');
 await until(`document.querySelector(${JSON.stringify(CARD_ROOT)})`, 'the waiting run in Needs you');
 await settle('card');
 
-// (1a) the row is compact: the status dot, a title and its line — no graph, log, banner or inline panel
 const shape = await ev(`(()=>{const c=document.querySelector(${JSON.stringify(CARD_ROOT)});
   return {graph:!!c.querySelector('.run-flow-wrap,.run-flow'),log:!!c.querySelector('.log,.log-filters'),
     panel:!!c.querySelector('.qpanel'),banner:!!c.querySelector('.cost-banner'),density:!!document.querySelector('.run-density'),
@@ -220,23 +177,18 @@ check('1a', 'Runs list row: no graph, log, banner or inline panel; the waiting r
 await clickCentre(CARD_ROOT, 'the Needs-you row');
 await until(`location.hash === '#running/${runId}' && document.querySelector('#run-detail .rd-questions:not([hidden])')`, 'the run page with its question');
 
-// ---- the Running DETAIL (a monitor host) ---------------------------------
 const RD = '#run-detail .rd-graph .run-flow-wrap';
-// The waiting question sits above the tabs on every tab, so it can push the graph under the 900px window
-// (clicks and elementFromPoint then miss it): bring the tab bar to the top.
 const tabsToTop = async () => { await ev(`document.querySelector('#run-detail .rd-tabs').scrollIntoView({block:'start'});0`); await settle('graph in view'); };
-await go(`running/${runId}/details/workflow`);   // the graph lives in Details › Workflow
+await go(`running/${runId}/details/workflow`);
 await until(`document.querySelector('${RD} .gv-stage .gv-world .node')`, 'the detail graph');
 await ev('window.scrollTo(0,0);0'); await settle('detail');
 
-// (1b) the monitor host reset
 const g2 = await ev(HOSTGEO(RD));
 check('1b', 'Running detail: .gv-stage === the .run-flow-wrap padding box',
   !g2.missing && Math.abs(g2.stage.t - g2.pad.t) < 0.6 && Math.abs(g2.stage.h - g2.pad.h) < 0.6
   && Math.abs(g2.stage.l - g2.pad.l) < 0.6 && Math.abs(g2.stage.w - g2.pad.w) < 0.6
   && g2.hostPos === 'absolute' && g2.hostPad === '0px' && g2.hostDisplay === 'block', g2);
 
-// (1d) one level: #running/<id> opens Details on its Overview tab, and the run card is that tab's body.
 await go(`running/${runId}`);
 await until(`document.querySelector('#run-detail .rd-details .rd-glance .rd-sheet')`, 'the run card in Overview');
 const one = await ev(`(()=>{const rd=document.querySelector('#run-detail .rd');const tab=rd.querySelector('.rd-tabs [aria-selected="true"]');
@@ -244,8 +196,6 @@ const one = await ev(`(()=>{const rd=document.querySelector('#run-detail .rd');c
     strayGlance:!!rd.querySelector(':scope > .rd-glance:not([hidden])')};})()`);
 check('1d', '1d one level: the run page is Details on its Overview tab, the run card inside it',
   one.mode === 'details' && one.details && /overview/i.test(one.tab || '') && !one.strayGlance, one);
-// (1f) an 800px run pane at Expert: the header has no box and sits on the tabs' edges, the tab row is clipped nowhere
-// (the tabs the line does not hold are under "More"), and the state line and the run controls show on every tab.
 await ev(`localStorage.setItem(${JSON.stringify(LIST_W_KEY)},'280');0`);
 await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 await settle('1280 again');
@@ -286,7 +236,6 @@ for (const key of ['overview', 'task', 'qa', 'logs', 'workflow']) {
     return {key:${JSON.stringify(key)},line:shown('.rd-header .run-state-line'),said:(document.querySelector('#run-detail .rd-header .run-state-line')||{}).textContent,
       stop:shown('.rd-bar-end .rd-stop'),tab:shown('.rd-tab.active'),fits:more.right<=bar.getBoundingClientRect().right+0.5};})()`));
   if (process.env.WORCA_SHOT_DIR && (key === 'overview' || key === 'workflow')) {
-    // The Overview from the top; the open menu with the tab row in view.
     await ev(key === 'overview' ? `document.querySelector('#run-detail .rd-details').scrollTop=0;document.querySelector('#run-detail').scrollTop=0;0`
       : `document.querySelector('#run-detail .rd-tabs').scrollIntoView({block:'start'});0`);
     if (key === 'workflow') await ev(`document.querySelector('#run-detail .tab-more').click();0`);
@@ -298,10 +247,8 @@ for (const key of ['overview', 'task', 'qa', 'logs', 'workflow']) {
 }
 check('1f', '1f the state line and Stop show on Overview, Task, Q&A, Logs and Workflow, and the row still fits',
   onTabs.every((t) => t.line && t.stop && t.tab && t.fits && /^Needs you/.test(t.said || '')), onTabs);
-// Back to the width and window the run started with: the checks below were measured there.
 await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 
-// (9a) the node axis is live on the Logs tab bar, with MANIFEST labels
 await go(`running/${runId}/details/logs`);
 await until(`document.querySelector('#run-detail .rd-sec-logs .log-filters .log-f-step')`, 'the Logs tab bar');
 const axis = await ev(`(()=>{const sel=document.querySelector('#run-detail .rd-sec-logs .log-filters .log-f-step');
@@ -311,14 +258,8 @@ check('9a', 'the Logs tab bar re-purposes .log-f-step as the node select (data-a
   && axis.opts[0] === 'all nodes' && axis.opts.includes('Clarify'), axis);
 await go(`running/${runId}/details/workflow`);
 await until(`document.querySelector('${RD} .gv-stage .gv-world .node')`, 'the detail graph again');
-// BEFORE any measurement below (createNav re-reads its rect at the start of every gesture).
 await tabsToTop();
 
-// (4a) ants: the in-flight execution's trigger wire marches. The animation lives
-// ON THE PATH (the :root clock is retired — it forced a whole-document style
-// recalc per frame); phase parity comes from setWireLive's negative
-// animation-delay stamp, so the path's own animationName is the dash keyframe
-// and :root animates nothing.
 const antsAt = () => ev(`(()=>{const p=document.querySelector('${RD} .gv-wires path.wire-live');
   if(!p)return {none:true};const cs=getComputedStyle(p);
   return {wireId:p.dataset.wireId,animationName:cs.animationName,
@@ -332,11 +273,6 @@ check('4a', 'a live run marches its trigger wire per path (animationName "wireDa
   !ants.none && !ants2.none && ants.animationName === 'wireDash' && ants.clock === 'none'
   && ants.strokeDashoffset !== ants2.strokeDashoffset && ants.settled === false, { ants, ants2 });
 
-// (6) the canvas gestures. FIRST on this screen, while nothing has
-// scrolled or clicked: `createNav` zooms about `view`'s ONE cached rect, which
-// is re-read on a fit, on the wrap's ResizeObserver and at the start of every
-// gesture — never on a scroll — so a measurement taken after a scrollIntoView
-// would read a stale origin as drift.
 const S = () => ev(`(()=>{const b=document.querySelector('${RD} .gv-stage').getBoundingClientRect();
   const m=new DOMMatrixReadOnly(getComputedStyle(document.querySelector('${RD} .gv-world')).transform);
   return {l:+b.left.toFixed(2),t:+b.top.toFixed(2),w:+b.width.toFixed(2),h:+b.height.toFixed(2),
@@ -354,9 +290,6 @@ const sZoom = await S();
 const w1 = await worldAt(wx, wy);
 const prevented0 = await wheel(`${RD} .gv-stage`, wx, wy, 0, 120, false);
 const sIdle = await S();
-// The cluster is a sibling of the HOST, so it is not in `.gv-stage`'s subtree and
-// no `.node` box covers it: a bare empty-point scan can hand back a nav button,
-// whose click would zoom or fit and break the stability assertion below.
 const emptyPt = await ev(`(()=>{const st=document.querySelector('${RD} .gv-stage');const s=st.getBoundingClientRect();
   const boxes=[...st.querySelectorAll('.gv-world .node')].map((e)=>e.getBoundingClientRect());
   const nav=document.querySelector('${RD} > .gv-nav');
@@ -368,16 +301,6 @@ if (!emptyPt) throw new Error('no empty point inside the monitor stage');
 await click(emptyPt.x, emptyPt.y); await settle('press');
 const prevented1 = await wheel(`${RD} .gv-stage`, wx, wy, 40, -25, false);
 const sAfterClick = await S();
-// A card point that is REALLY under the pointer: the stage is overflow:hidden and
-// the graph is panned/zoomed, so the first .node's rect can sit outside it entirely
-// (it did — the press landed on the sidebar). Intersect the card with the stage,
-// leave room for the +90/+45 drag, and confirm with elementFromPoint.
-// The drag's END point is excluded from the CLUSTER's box as well: the nav is a
-// sibling of the host, so the `.gv-stage.panning *` grabbing blanket never reaches
-// it and `.gv-nav-btn` keeps `cursor:pointer` — an endpoint landing there would
-// fail the cursor assertion on any layout whose first qualifying card is clipped
-// into that corner. This view is ctrl+wheel-zoomed, not fitted, so NAV_INSET does
-// not protect it, and the macOS and CI layouts are known to diverge.
 const cardPt = await ev(`(()=>{const wrap=document.querySelector('${RD}');
   const st=wrap.querySelector('.gv-stage').getBoundingClientRect();
   const nav=wrap.querySelector(':scope > .gv-nav');
@@ -402,8 +325,6 @@ const sUnder = await S();
 await mdrag(cardPt.x + 60, cardPt.y + 30);
 await mdrag(cardPt.x + 90, cardPt.y + 45);
 await settle('drag');
-// No `||stage` fallback on the hit probe: the stage itself reads `grabbing`, so
-// falling back to it would let a null elementFromPoint satisfy the assertion.
 const cursor = await ev(`(()=>{const st=document.querySelector('${RD} .gv-stage');
   const card=document.querySelector('${RD} .gv-world .node');
   const hit=document.elementFromPoint(${cardPt.x} + 90, ${cardPt.y} + 45);
@@ -450,19 +371,13 @@ check(6, `canvas nav: a plain wheel stays the page's (before and after a press),
   && nav0.btns.length === 3 && nav0.nav.r <= nav0.wrap.r - 0.6 && nav0.nav.b <= nav0.wrap.b - 0.6
   && nav0.nav.t > nav0.wrap.t && nav0.hint.r <= nav0.nav.l
   && nav0.btns.every((b) => b.w >= 24 && b.h >= 24)
-  && nav2.hits === 0                      // NAV_INSET keeps the FIT clear of the cluster
-                                          // (nav0/nav1 are a user-panned view: anything may sit anywhere)
+  && nav2.hits === 0
   && Math.abs(nav1.z - Math.min(1.6, nav0.z * 1.2)) < 1e-4
   && nav2.z <= 1 + 1e-9 && fitted.n > 1 && fitted.inside,
   { stage: [s0, sZoom, sIdle, sAfterClick, sBefore, sUnder, sDrag], world: [w0, w1], cursor,
     prevented: [preventedZ, prevented0, prevented1], nav: [nav0, nav1, nav2], fitted });
 
-// (9b) a footer-row click opens that ONE execution's log in the drawer under the graph: the
-// page stays on Workflow and the Logs tab's filter is untouched. The drawer's Open in Logs then
-// narrows the Logs tab bar to it.
-// Reload first: check (6) left the view panned and zoomed, and the Escape leg
-// re-lays the shell out — a fresh screen puts every card back under its fit.
-await go(`running/${runId}/details/workflow`);   // the graph lives in Details › Workflow
+await go(`running/${runId}/details/workflow`);
 await until(`document.querySelector('${RD} .gv-stage .gv-world .node[data-node-id="n_clarify"] .xtoggle')`, 'the clarify strip');
 await tabsToTop();
 await clickCentre(`${RD} .gv-world .node[data-node-id="n_clarify"] .xtoggle`, 'clarify strip');
@@ -511,9 +426,6 @@ if (entry.status !== 'done') throw new Error(`the mock run ended ${entry.status}
 await until(`document.querySelector('#run-detail .rd-graph').classList.contains('settled')`, '.rd-graph.settled');
 await settle('settled');
 
-// (4b) the settled override kills the ants. A terminal bag marks NO wire live
-// (decor.liveWireIds is empty once resolved), so tag one the way
-// view.setWireLive would and read what the cascade gives it.
 const settledAnts = await ev(`(()=>{const g=document.querySelector('#run-detail .rd-graph');
   const liveBefore=g.querySelectorAll('.gv-wires path.wire-live').length;
   const p=g.querySelector('.gv-wires path[data-wire-id]');
@@ -537,23 +449,18 @@ for (let i = 0; i < 50; i += 1) {
 }
 if (!rec) throw new Error(`pipeline ${entry.pipelineId} is not in /api/history`);
 const HD = '#hist-detail .hd-graph .run-flow-wrap';
-await go(`history/${rec.projectKey}/${rec.id}/details/workflow`);   // the graph lives in Details › Workflow
+await go(`history/${rec.projectKey}/${rec.id}/details/workflow`);
 await until(`document.querySelector('${HD} .gv-stage .gv-world .node')`, 'the History graph');
 await ev('window.scrollTo(0,0);0'); await settle('history');
 await ev(`(async()=>{const r=await fetch('/api/history/${rec.projectKey}/${rec.id}');
   window.__histState=(await r.json()).state;return 1;})()`);
 
-// (1c) the History host reset
 const g3 = await ev(HOSTGEO(HD));
 check('1c', 'History detail: .gv-stage === the .run-flow-wrap padding box',
   !g3.missing && Math.abs(g3.stage.t - g3.pad.t) < 0.6 && Math.abs(g3.stage.h - g3.pad.h) < 0.6
   && Math.abs(g3.stage.l - g3.pad.l) < 0.6 && Math.abs(g3.stage.w - g3.pad.w) < 0.6
   && g3.hostPos === 'absolute' && g3.hostPad === '0px' && g3.hostDisplay === 'block', g3);
 
-// (3) footer bands + the SHARED nodeSize, before and after expanding a strip.
-// The expected height is recomputed IN THE PAGE from the served
-// src/shared/graph modules — the same nodeSize()/portsOf() the renderer calls,
-// not a copy of the closed form.
 const SIZES = `(async()=>{
   const geo=await import('/src/shared/graph/geometry.mjs');
   const man=await import('/src/shared/graph/manifest.mjs');
@@ -578,18 +485,12 @@ const s2 = await ev(SIZES);
 const bands = [...s1.cards, ...s2.cards].flatMap((c) => c.bandH);
 const strips = bands.filter((b) => /(^|\s)(xtoggle|fan|xresult)(\s|$)/.test(b.cls));
 const rows = bands.filter((b) => /(^|\s)xrow(\s|$)/.test(b.cls));
-// style.css bills the footer the way nodeSize does (since f332d12c): the FIRST
-// band is the tall --gv-foot-h line, every later .fan/.xtoggle/.xresult is one
-// --gv-exec-row-h line, and a wrapped fan (.f2) adds one more exec line.
 const stripWant = (b) => (b.first ? FOOT_H : EXEC_ROW_H) + (/(^|\s)f2(\s|$)/.test(b.cls) ? EXEC_ROW_H : 0);
 check(3, `footer bands: the first .xtoggle/.fan/.xresult is ${FOOT_H}px, later strips and .xrow ${EXEC_ROW_H}px; every card's offsetHeight === nodeSize() before AND after expanding a strip`,
   s1.FOOT_H === FOOT_H && s1.EXEC_ROW_H === EXEC_ROW_H
   && bands.some((b) => /(^|\s)fan(\s|$)/.test(b.cls)) && bands.some((b) => /xtoggle/.test(b.cls))
   && strips.every((b) => Math.abs(b.h - stripWant(b)) < 0.01)
   && rows.length >= 2 && rows.every((b) => Math.abs(b.h - EXEC_ROW_H) < 0.01)
-  // `offsetHeight` is an INTEGER, and nodeSize() lands on a .5 (PAD_T 8.5 +
-  // 2×BORDER 1.5) — so the exact equality is on the height the renderer WRITES
-  // (`el.style.height`), and offsetHeight is checked as its rounding.
   && s1.cards.every((c) => c.styleHeight === `${c.want}px` && Math.abs(c.offsetHeight - c.want) <= 0.5)
   && s2.cards.every((c) => c.styleHeight === `${c.want}px` && Math.abs(c.offsetHeight - c.want) <= 0.5)
   && s2.cards.some((c) => c.bands > s1.cards.find((x) => x.id === c.id).bands),
@@ -597,7 +498,6 @@ check(3, `footer bands: the first .xtoggle/.fan/.xresult is ${FOOT_H}px, later s
     before: s1.cards.map((c) => [c.id, c.bands, c.offsetHeight, c.styleHeight, c.want]),
     after: s2.cards.map((c) => [c.id, c.bands, c.offsetHeight, c.styleHeight, c.want]) });
 
-// (5) the loop badge shows its `≤N` budget pill and, once the loop delivered, the `N×` count beside it
 const badges = await ev(`(()=>[...document.querySelectorAll('${HD} .gv-world .wbadge')].map((b)=>{
   const f=b.querySelector('.wfired');const mx=b.querySelector('.wmax');const cb=getComputedStyle(b);
   return {wireId:b.dataset.wireId,badgeText:b.textContent,badgeFontSize:cb.fontSize,badgeDisplay:cb.display,
@@ -610,10 +510,6 @@ check(5, 'the loop badge shows the ≤N budget pill AND, once delivered, the N×
   && badges.every((b) => b.badgeDisplay !== 'none' && b.maxVisible && /^≤\d+$/.test(b.max || ''))
   && fired.every((b) => /^\d+×$/.test(b.fired) && b.firedVisible && parseFloat(b.firedFontSize) > 0), badges);
 
-// (7) header ornaments never cover a card title. The `.nrun` duration·cost
-// pills are the run's own; this workflow holds no wire gate, so the `.ngate`
-// pip is painted through the app's OWN decor path (paintGraphFor + a `gate` on
-// the bag) onto the real History host — real CSS, real layout.
 await ev(`(async()=>{const rd=await import('/graph/run-decor.mjs');
   const st=window.__histState;
   const host=document.querySelector('${HD} .run-flow');
@@ -654,7 +550,6 @@ check(7, `no chrome overlap: .nrun / .ngate clear the title's em box on every ca
   && chrome7.every((o) => o.emBoxOverlapPx === 0),
   chrome7.filter((o) => o.emBoxOverlapPx > 0).length ? chrome7.filter((o) => o.emBoxOverlapPx > 0) : chrome7.slice(0, 4));
 
-// (8) History header End chip
 const head = await ev(`(()=>{const m=document.querySelector('#hist-detail .hd-meta .hd-result');
   return {text:m?m.textContent:null,endReached:window.__histState.endReached,
     result:window.__histState.result,
@@ -663,11 +558,6 @@ const head = await ev(`(()=>{const m=document.querySelector('#hist-detail .hd-me
 check(8, 'History header meta carries the End chip (completed) for a run that reached End, and no quiescence warning in its row',
   head.endReached === true && head.text === 'completed' && head.endCardResult === 'completed'
   && head.warn === false, head);
-// The seeded run REACHES End, so its row says no quiescence warning. Prove the
-// words where they live instead (run page restyle run 07: the row that needs you,
-// case 16): paint the arbiter's need for a quiescent run into the REAL saved row
-// through the app's own module instances (the same URLs app.js imports), read it
-// back, then paint null.
 const quiet = await ev(`(async()=>{const { runNeed } = await import('/run-needs.mjs');
   const { paintRovNeed } = await import('/run-overview.mjs');
   const host=document.querySelector('#hist-detail .rov-lead > .rov-need');
@@ -679,10 +569,6 @@ check('8b', 'n/a: this run reached End — the quiescence warning is proven by p
   head.endReached === true && quiet.need === 'warnings' && quiet.hidden === false && quiet.display !== 'none'
   && quiet.text === 'finished at quiescence — End not reached' && quiet.afterHidden === true, quiet);
 
-// (10) A long row on a 320px saved run page (a run opened from a chat opens here too). A paused run whose cost pause
-// is the row, with a cost and a time for both numerals:
-// no shown element inside the screen reaches past its edge, and its buttons are the one component (the runs list
-// proof's audit, serialized into the page).
 const { getDb } = await load('src/core/db.mjs');
 const { projectKey } = await load('src/core/store.mjs');
 const { writeStoreMeta } = await load('src/core/runs/run-rows.mjs');

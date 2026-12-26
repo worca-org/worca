@@ -1,6 +1,3 @@
-// The Shaper (wf_plans) run end to end on the mock, offline: Split writes the list and the briefs, Plan runs once per
-// brief in waves, Sweep writes the index. The workflow is not seeded yet, so each test writes the row into its own
-// temporary home.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, access, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -18,7 +15,6 @@ import { GRAPH_SHAPER_WORKFLOW, SHAPER_WORKFLOW_ID } from '../src/core/graph/sha
 
 useTempHome(after);
 
-// settings/agent lookups resolve under HOME, not WORCA_HOME (test/orchestrator-recovery-release.test.mjs).
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
@@ -40,7 +36,6 @@ const shaper = (tag, opts = {}) => createOrchestrator({
   claude: { mock: true }, auto: true, ...opts,
 });
 
-/** A `producer` runner that acts only for `nodeId` (Δ3); every other producer node runs as the mock does. */
 const onlyFor = (nodeId, act) => async (ctx) => {
   if (ctx.node?.id !== nodeId) return runAgentExecution(ctx);
   return act(ctx);
@@ -96,8 +91,6 @@ test('planners never ask, Split and Sweep each ask once', { timeout: 120000 }, a
   const asked = [];
   orch.on('question', (q) => {
     asked.push(q);
-    // `question` is emitted BEFORE pendingQuestion is installed: answer next tick, with an option (an empty answer
-    // asks again).
     setImmediate(() => orch.answer(q.id, { answers: [{ id: 'q1', choice: 'Option A' }] }));
   });
   const res = await orch.run();
@@ -142,7 +135,6 @@ test('a list of one runs one planner', { timeout: 120000 }, async () => {
 test('the index Sweep writes is the one plan 03 reads', { timeout: 120000 }, async () => {
   const orch = shaper('shaper-index', {
     runners: {
-      // Sweep writes plans.json itself, never through the mock (which would overwrite it).
       producer: onlyFor('n_sweep', async (ctx) => {
         const out = ctx.outputs.index.path;
         const split = JSON.parse(await readFile(join(dirname(out), 'plan-split.json'), 'utf8'));

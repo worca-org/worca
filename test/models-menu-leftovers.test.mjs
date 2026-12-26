@@ -1,7 +1,3 @@
-// test/models-menu-leftovers.test.mjs — nothing of the old Models page cards and the old Providers page is left
-// (models-menu P7). The scan reads every file of the stages in STAGES: no GONE word (an old function, id, class, card or
-// page name) outside the tables that turn an old address into a new one; every class a Models stylesheet names is still
-// emitted by some ui/public module; every link into docs/models.md lands on one of its headings.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -17,45 +13,34 @@ const STAGES = ['code', 'docs', 'ask'];
 const GONE = ['renderModelsList', 'renderProvidersCard', 'openImportDialog', 'model-import-modal', 'model-import-btn', 'model-share-btn', 'model-roles-card',
   'engine-settings-card', 'modelRolesSave', 'engineSettingsSave', 'mv-sec-toggle', 'mv-hide-builtin-row', 'mv-providers-hint', 'mv-pv-preset',
   'data-view="providers"', "showView('providers'", 'data-nav="providers"',
-  'effortsSummary', 'envSummary', 'bridgedBadge', 'needsSignInPill', 'degradationLine', 'applyImportSelectAll',      // deleted here
+  'effortsSummary', 'envSummary', 'bridgedBadge', 'needsSignInPill', 'degradationLine', 'applyImportSelectAll',
   'Providers page', 'Providers card', 'Engines card', 'Roles card', 'Everyday coding', 'everyday coding',
   'Models › Engines', 'Models › Model roles', 'Models › Step models', 'Models › Helper jobs', 'Models › Roles', 'Models page › Engines',
   'Models page (Engines)', "Models page's Claude tab", 'on the Claude tab', 'See the Claude tab',
   'Import models…', 'Share as plugin…', 'Preset: OpenRouter'];
 
-/** Every file under `dir` (repo-relative, '/'-separated) whose path matches `re`, walked as parity-crawl.test.mjs walks
- *  ui/public; skips ui/public/stillhet/ (untracked in the main checkout) and minified bundles. */
 function files(dir, re) {
   return readdirSync(join(ROOT, dir), { recursive: true }).map((f) => `${dir}/${String(f).split(sep).join('/')}`)
     .filter((f) => re.test(f) && !f.includes('/stillhet/') && !f.endsWith('.min.js') && statSync(join(ROOT, f)).isFile());
 }
 
 const STAGE_FILES = Object.freeze({
-  // the product: browser modules, routes, server, tools and core, Ask worca's own folder aside (the slash keeps
-  // src/core/ask-files.mjs here)
   code: () => [...files('ui/public', /\.(mjs|js|html|css)$/), ...files('ui/routes', /\.mjs$/), 'ui/server.mjs',
     ...files('ui/server', /\.mjs$/), ...files('tools', /\.mjs$/), ...files('src', /\.mjs$/).filter((f) => !f.startsWith('src/core/ask/'))],
-  // the docs a user reads today; released changelogs and docs/plans/ are history
   docs: () => [...readdirSync(join(ROOT, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`), 'docs/changelog/unreleased.md'],
   ask: () => files('src/core/ask', /\.(mjs|js|md)$/),
 });
 
-/** The files of the stages in STAGES, each once. */
 function SCOPE() {
   return [...new Set(STAGES.flatMap((s) => STAGE_FILES[s]()))];
 }
 
-/** The parts that turn an old address into a new one, so must keep naming it: app.js's MOVED_ROUTES and JOBS_PART_OF,
- *  each from `const NAME = Object.freeze({` to its `});` (as ui-addons-pages.test.mjs cuts MOVED_ROUTES), and
- *  page-tabs.mjs's JOBS_CARDS. Nothing else is exempt. */
 const OLD_ADDRESSES = Object.freeze({
   'ui/public/app.js': [['const MOVED_ROUTES = Object.freeze({', '});'], ['const JOBS_PART_OF = Object.freeze({', '});']],
   'ui/public/models/page-tabs.mjs': [['const JOBS_CARDS = new Set([', ']);']],
 });
 const MAX_EXEMPT_LINES = 20;
 
-/** `text` with `file`'s old-address parts blanked (their newlines kept, so file:line stays true). A missing anchor, or
- *  a part longer than MAX_EXEMPT_LINES (its end marker gone), throws: the exemption must not outlive what it exempts. */
 function stripOldAddresses(file, text) {
   for (const [from, to] of OLD_ADDRESSES[file] || []) {
     const start = text.indexOf(from);
@@ -103,7 +88,6 @@ test('every class a Models stylesheet names is still emitted', () => {
   const sheets = [...readdirSync(join(ROOT, 'ui/public/models')).filter((f) => f.endsWith('.css')).map((f) => `ui/public/models/${f}`),
     'ui/public/settings/settings-cards.css'];
   assert.ok(sheets.includes('ui/public/models/model-bridge.css') && sheets.includes('ui/public/models/models-view.css'));
-  // a whole token: mv-section-head does not keep mv-section alive
   const tokens = new Set(files('ui/public', /\.(mjs|js|html)$/).flatMap((f) => read(f).match(/[A-Za-z0-9_-]+/g) || []));
   assert.ok(tokens.has('mdl-toolbar') && tokens.has('mv-filters'), 'the emitted tokens are whole class names');
   const orphans = [];
@@ -114,9 +98,6 @@ test('every class a Models stylesheet names is still emitted', () => {
   assert.deepEqual(orphans, []);
 });
 
-/** docs/models.md's headings as GitHub slugs, in document order: inline markup unwrapped, lowercased, every character
- *  but letters, digits, `_`, `-` and space dropped, a space becomes `-`, a repeat gets `-1`, `-2`, …; fenced code is no
- *  heading. */
 function modelsHeadingSlugs() {
   const slugs = [];
   const counts = new Map();
@@ -154,8 +135,6 @@ test('every link into docs/models.md lands on its heading', () => {
       if (f === 'docs/models.md') for (const m of line.matchAll(/\]\(#([^)\s]*)\)/g)) links.push([`${f}:${i + 1}`, m[1]]);
     });
   }
-  // shared/engine-setup.mjs names each engine's setup section as a bare `docsAnchor` (the setup dialog's link and the
-  // chat descriptors' notReady.docsUrl): no literal to grep
   for (const [e, { docsAnchor }] of Object.entries(ENGINE_SETUP)) links.push([`engine-setup.mjs ${e}`, docsAnchor]);
   const engines = listEngines().filter((a) => a.chat);
   assert.ok(engines.length >= 6, 'the engines with a chat descriptor');
@@ -166,6 +145,5 @@ test('every link into docs/models.md lands on its heading', () => {
   }
   assert.ok(links.length > 40, `${links.length} links found`);
   assert.deepEqual(links.filter(([, slug]) => !have.has(slug)).map(([src, slug]) => `#${slug} <- ${src}`), []);
-  // the sections other pages name by their bare slug keep it
   for (const t of ['providers', 'openrouter', 'chat', 'engines']) assert.ok(have.has(t), `a heading owns #${t}`);
 });

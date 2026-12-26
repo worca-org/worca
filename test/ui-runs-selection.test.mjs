@@ -1,4 +1,3 @@
-// test/ui-runs-selection.test.mjs — Runs list selection (runs redesign §3.2, §5a.4): keys, the selection set, the bar, the bulk body
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRunsSelection, runsKeyAction, barModel, bulkBody, bulkParts, heldBody, planBody, rangeKeys, rowTarget, labelTargets } from '../ui/public/runs-selection.mjs';
@@ -95,9 +94,7 @@ test('a run sequence\'s waiting member is never counted for Stop or Delete: the 
   assert.equal(bar.stop.count, 1, 'the running member is stopped; the waiting one is left to the sequence');
   assert.equal(bar.delete.count, 0);
   assert.equal(bar.delete.title, 'Skipped 1 still running; stop it first: Roles. Skipped 1 part of a run sequence: Invites.');
-  // The same member alone (its row's ⋯ menu) is skipped too.
   assert.equal(barModel([rowTarget({ kind: 'sched', key: 'sched:t2', ticketId: 't2', title: 'Invites', model: waiting, run: { ticket: { sequence: true } } })]).delete.count, 0);
-  // A plain chain's waiting member is still cancelled.
   assert.equal(barModel([{ ...seq, groupKind: 'chain', members: seq.members.map(({ sequence, ...m }) => m) }]).delete.count, 1);
 });
 

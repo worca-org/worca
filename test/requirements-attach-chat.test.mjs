@@ -1,6 +1,3 @@
-// test/requirements-attach-chat.test.mjs — POST /api/ask/threads/:id/messages accepts `requirements:[{seq}]` and stores one frozen
-// `feature` block per attached feature (FEAT-21 P4-T1); the turn prompt carries the specs, the clipped header does not.
-// The real server in mock mode over a temp home.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -20,7 +17,7 @@ const JSONH = { 'Content-Type': 'application/json' };
 const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
 const SCOPE = 'chat-shop-0a1b2c3d';
 let mod; let srv; let base; let n = 0;
-let readyKey; let readyDir;   // a registered project: only there can a feature be Ready now (SCOPE is never registered)
+let readyKey; let readyDir;
 
 before(async () => {
   const { addProject } = await import('../src/core/projects.mjs');
@@ -32,7 +29,7 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -164,7 +161,6 @@ test('an empty list is the unchanged send', async () => {
   await settle(t.id);
 });
 
-// ---- prompt ---------------------------------------------------------------------------------------------------------------
 const featureBlock = (over = {}) => ({ kind: 'feature', seq: 7, id: 'FEAT-7', title: 'Checkout', version: 2, criteriaCount: 2, ready: true,
   markdown: '# FEAT-7 v2: Checkout\n\n## Goal\nShip it', ...over });
 
@@ -199,7 +195,6 @@ test('an engine-switch handoff keeps one reference line per feature, never the s
   assert.ok(!prompt.includes('Ship it'));
 });
 
-// ---- the frozen snapshot, and the route's prompt wiring ----------------------------------------------------------------------
 test('a stored feature block never changes: a newer start and a rename after the send leave markdown and version as sent (invariant 6)', async () => {
   const f = feat('Frozen', { spec: specWith('as sent') });
   const t = await newThread();
@@ -220,7 +215,7 @@ test('the chat route hands the frozen spec to the turn prompt (the renderer is w
   const t = await newThread();
   assert.equal((await send(t.id, { requirements: [{ seq: f.seq }] })).status, 202);
   const block = userBlocks(await settle(t.id)).find((x) => x.kind === 'feature');
-  const { prompt } = mod._testing.askJobs.get(t.id).turn;   // a finished turn is kept for a while
+  const { prompt } = mod._testing.askJobs.get(t.id).turn;
   assert.match(block.markdown, /alpha criterion/);
   assert.ok(prompt.includes(renderAttachedRequirementsPrompt([block])), prompt);
   assert.match(prompt, /please look/);

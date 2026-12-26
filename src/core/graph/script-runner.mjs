@@ -1,12 +1,3 @@
-// src/core/graph/script-runner.mjs
-// The script executor (spec §4–§6): spawn the program as a child process, hand it
-// the bound input paths and the allocated output paths in ONE JSON envelope, read
-// ONE JSON frame back, materialize outputs, write the verdict. Two runtimes:
-//   node  — process.execPath script-child.mjs <file>, envelope on stdin (§5.1)
-//   shell — /bin/sh -c | cmd.exe /d /s /c, envelope as WORCA_* env, output captured (§5.2)
-// Cost is $0; the result is repeatable; every error thrown here carries
-// errorClass:null (D9) so the node site's '*' row applies — pause, resumable —
-// and a 10-minute test suite is never "retried as network".
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
@@ -14,7 +5,7 @@ import { basename, delimiter, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mockEnabled, buildSpawnEnv } from '../claude-runner.mjs';
 import { pathInside } from '../fs-scope.mjs';
-import { scrubbedEnv } from '../plugin-shim.mjs';            // PATH/HOME, the proxy and CA variables + the Windows start-up baseline (P11); no cycle: plugin-shim imports no graph module
+import { scrubbedEnv } from '../plugin-shim.mjs';
 import { normalizeReview } from '../protocol.mjs';
 import { writeFileAtomic } from '../fs-atomic.mjs';
 import { abortError } from '../async-util.mjs';
@@ -35,45 +26,30 @@ import { withTryGuardEnv } from '../workflow-tests/try-guard-env.mjs';
 import { redactHead, redactLastLines } from '../ask/redact.mjs';
 
 const CHILD_PATH = fileURLToPath(new URL('./script-child.mjs', import.meta.url));
-/** The `python` harness (workbench spec §7), spawned as `<python> -u worca_script.py <program.py>`. */
 const PY_HARNESS_PATH = fileURLToPath(new URL('./worca_script.py', import.meta.url));
 // Why: A Windows console defaults to cp1252, which corrupts the result frame.
 const PY_ENV = Object.freeze({ PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' });
 const AWAIT_ID = AWAIT_PORT.id;
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-// npm packages the built-in scripts' closure imports (src/core/workspace-map/detectors/lib/yaml.mjs, lib/toml.mjs;
-// gsap: assets/promo-kit/tools/init-film.mjs, loaded by scripts/promo-narrate.mjs).
-// test/exec-env-script-roots.test.mjs proves this list complete.
 export const BUILTIN_SCRIPT_PACKAGES = Object.freeze(['yaml', 'smol-toml', 'gsap']);
-/** The installed package's own directory (…/node_modules/<name>), wherever npm put it. */
 function packageDir(name) {
   const p = fileURLToPath(import.meta.resolve(name));
   const marker = `${sep}node_modules${sep}${name}${sep}`;
   return p.slice(0, p.lastIndexOf(marker) + marker.length - 1);
 }
-/** Host dirs a script program may import from, mirrored into an E2B sandbox before it runs (e2b mode). */
 export function scriptUploadRoots(file) {
   const builtin = join(REPO_ROOT, 'scripts');
   if (pathInside(builtin, file, { strict: true })) {
     return [builtin, join(REPO_ROOT, 'src'), join(REPO_ROOT, 'ui', 'public', 'c4'), join(REPO_ROOT, 'ui', 'public', 'fonts'),
       join(REPO_ROOT, 'assets', 'promo-kit'), ...BUILTIN_SCRIPT_PACKAGES.map(packageDir)];
   }
-  const i = file.lastIndexOf(`${sep}current${sep}scripts${sep}`);       // <plugin>/current/scripts/… (script-registry.mjs)
+  const i = file.lastIndexOf(`${sep}current${sep}scripts${sep}`);
   if (i >= 0) return [file.slice(0, i + `${sep}current`.length)];
-  return [dirname(file)];                                                  // <worcaHome>/scripts or anywhere else
+  return [dirname(file)];
 }
-/** The three server-side variables a script must not inherit (D11). */
 const STRIPPED_ENV = new Set(['WORCA_HOME', 'WORCA_RUN_ROOT', 'WORCA_HOST_PID']);
 export const CAPTURE_HEAD = 256 * 1024;
 export const CAPTURE_TAIL = 768 * 1024;
-/** v4 T1 — three bounds on what ONE child can push into the host. MEASURED before they existed: 600 MiB of
- *  newline-free output kept the host's event loop at 100 % CPU for the whole 120 s timeout (the partial-line
- *  buffer was re-scanned from its start on every chunk — quadratic), and every streamed line is persisted by
- *  the run's log writer with no ceiling at all.
- *  MAX_LINE: a newline-free run is cut into lines of this many characters, so the buffer never holds more.
- *  STREAM_MAX: the live-log budget of one execution; past it ONE marker line is emitted and streaming stops
- *    (the capture — head + tail, the report — is unaffected).
- *  FRAME_MAX: the node runtime's stdout is the result frame and nothing else. */
 export const MAX_LINE = 64 * 1024;
 export const STREAM_MAX = 4 * 1024 * 1024;
 export const FRAME_MAX = 8 * 1024 * 1024;
@@ -81,7 +57,6 @@ const SUMMARY_MAX = 2048;
 const VALUE_INLINE_MAX = 64 * 1024;
 const TAIL_LINES = 20;
 
-/** Every error the runner throws: never classified recoverable (D9). */
 function scriptError(message, extra = {}) {
   return Object.assign(new Error(message), { errorClass: null, ...extra });
 }
@@ -89,35 +64,24 @@ const lastLines = (text, n) => redactLastLines(String(text || '').trimEnd(), n).
 const secs = (ms) => (Math.round((ms || 0) / 100) / 10).toFixed(1);
 const upperSnake = (id) => String(id).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
 
-// ── pure ───────────────────────────────────────────────────────────────────────
-
 // Why: Execution ids hold colons, which a Windows file name cannot, so the name is built from the parts.
 export function envelopeAuditPath(ctx) {
   const slice = ctx.slice?.id ? `-${ctx.slice.id}` : '';
   return join(ctx.pipelineDir, 'scripts', `${ctx.node.id}-c${ctx.ordinal ?? 1}${slice}.envelope.json`);
 }
 
-/** The envelope's `ctx.workspace` (wsmap P2, additive — apiVersion stays 1): the workspace the
- *  run spans, built from the run harness's workspace channel on EVERY workspace run, detached and
- *  legacy run-root modes alike (`ctx.repos` stays detached-only). `dir` = the member's checkout for
- *  this run, `projectDir` = the live project; members sorted by key, a keyless entry dropped, a
- *  missing field null. `overrides` (wsmap M15) = the workspace's edge overrides a scan froze at run
- *  start — present only when the channel carries them (a re-scan). null when the run spans no
- *  workspace (a single-project run, a bench run). */
 export function workspaceEnvelope(ws) {
   if (!ws || typeof ws !== 'object' || !Array.isArray(ws.projects)) return null;
   const str = (v) => (typeof v === 'string' && v ? v : null);
   const members = ws.projects
     .filter((p) => p && str(p.projectKey))
     .map((p) => ({ key: p.projectKey, name: str(p.projectName) || p.projectKey, dir: str(p.worktreeDir), projectDir: str(p.projectDir),
-      ...(p.workMode === 'folder' ? { workMode: 'folder' } : {}) }))   // P5: a Folder member only (absent = git)
+      ...(p.workMode === 'folder' ? { workMode: 'folder' } : {}) }))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const overrides = ws.overrides && typeof ws.overrides === 'object' ? ws.overrides : null;
   return { id: str(ws.workspaceId), name: str(ws.workspaceName), members, ...(overrides ? { overrides } : {}) };
 }
 
-/** The envelope (§4.1): BOUND inputs only (never the synthesized await), every
- *  declared output with its allocated path, the params, the run context. */
 export function buildEnvelope(ctx) {
   const { node, ordinal = 1 } = ctx;
   const ports = ctx.ports || {};
@@ -128,7 +92,7 @@ export function buildEnvelope(ctx) {
   const inputs = {};
   for (const p of ports.inputs || []) {
     if (!p || p.id === AWAIT_ID || p.synthetic) continue;
-    if (script.paramsPort && p.id === PARAMS_PORT.id) continue;   // the engine's, not the program's: its json is already IN `params`
+    if (script.paramsPort && p.id === PARAMS_PORT.id) continue;
     const token = bindings[p.id];
     if (!token) continue;
     inputs[p.id] = { type: p.type, path: p.type === 'void' ? null : (token.path ?? null), fresh: fresh.has(p.id) };
@@ -140,9 +104,7 @@ export function buildEnvelope(ctx) {
   }
   const detached = Boolean(ctx.runRoot) && Boolean(ctx.workspace);
   const repos = detached && Array.isArray(ctx.repos) && ctx.repos.length
-    // A member's own diff base rides its entry (additive): the scalar ctx.checkpointRef is the PRIMARY's only.
     ? ctx.repos.map((r) => ({ key: r.projectKey, dir: r.dir, ...(r.checkpointRef ? { checkpointRef: r.checkpointRef } : {}),
-      // P5: a Folder member's copy has no git — its changes file instead (additive, a Folder member only).
       ...(r.workMode === 'folder' ? { workMode: 'folder', changesPatch: r.changesPatch ?? null } : {}) }))
     : null;
   return {
@@ -153,37 +115,29 @@ export function buildEnvelope(ctx) {
     outputs: outs,
     verdictPath: ctx.verdict?.path ?? null,
     params: script.params || {},
-    wiredParams: Array.isArray(ctx.wiredParams) ? ctx.wiredParams : [],   // ids a wire set (additive — apiVersion stays 1)
+    wiredParams: Array.isArray(ctx.wiredParams) ? ctx.wiredParams : [],
     ctx: {
-      cwd: ctx.projectDir,                                   // the run's work dir (D12)
+      cwd: ctx.projectDir,
       pipelineDir: ctx.pipelineDir,
       projectDir: ctx.runCtx?.projectDir ?? ctx.projectDir,
       runRoot: ctx.runRoot ?? null,
       repos,
-      workspace: workspaceEnvelope(ctx.workspace),       // wsmap P2: BOTH run-root modes (repos: detached only)
+      workspace: workspaceEnvelope(ctx.workspace),
       checkpointRef: ctx.checkpointRef ?? null,
-      ...(ctx.workMode && ctx.workMode !== 'git' ? { workMode: ctx.workMode } : {}),   // P1/P3: absent on git runs (additive)
+      ...(ctx.workMode && ctx.workMode !== 'git' ? { workMode: ctx.workMode } : {}),
       baseName: ctx.runCtx?.baseName ?? null,
       runId: ctx.pipelineId ?? null,
-      // Where the program runs: a remote execution environment (e2b mode) is a Linux sandbox, whatever the host is.
       platform: ctx.execEnv?.remote ? 'linux' : process.platform,
       execEnv: ctx.execEnv?.remote ? ctx.execEnv.kind : null,
       mock: Boolean(mockEnabled(ctx.claudeOpts)),
-      // W12: true only on a test-bench execution, so a side-effect script ("post
-      // a comment") can stay quiet under test. Additive — apiVersion stays 1.
       bench: Boolean(ctx.bench),
-      // Workflow tests (D35): set on a test try's script step only (additive — apiVersion stays 1).
       ...(ctx.testConnectors === 'pretend' || ctx.testConnectors === 'real'
         ? { test: { connectors: ctx.testConnectors, ...(ctx.tryGuard ? { guard: ctx.tryGuard } : {}) } }
-        // Final review I1: a try's Library check on the bench has the guard and no connectors (it is no step of a try).
         : ctx.bench && ctx.tryGuard ? { test: { guard: ctx.tryGuard } } : {}),
     },
   };
 }
 
-/** The child's environment (D11 + §4.3): the server's env minus WORCA_HOME /
- *  WORCA_RUN_ROOT / WORCA_HOST_PID, plus the envelope as WORCA_* variables. Both
- *  runtimes get it; the shell reads it, the node child gets the envelope on stdin too. */
 export function envForShell(envelope, baseEnv = process.env) {
   const env = {};
   for (const [k, v] of Object.entries(baseEnv || {})) if (!STRIPPED_ENV.has(k) && v !== undefined) env[k] = v;
@@ -208,10 +162,7 @@ export function envForShell(envelope, baseEnv = process.env) {
   env.WORCA_GIT = gitAvailable() ? '1' : '0';
   // Why: Without this ceiling, a script's git walks up and acts on the user's repository around the Worca home.
   if (c.workMode === 'none' && c.cwd) env.GIT_CEILING_DIRECTORIES = [dirname(c.cwd), env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter);
-  // W12: set on a bench run, ABSENT on a pipeline run (a shell's `${WORCA_BENCH+set}`
-  // must not see it) — and never inherited from a worca that is itself under test.
   if (c.bench) env.WORCA_BENCH = '1'; else delete env.WORCA_BENCH;
-  // D35: a test try's script step knows it is one (and whether connectors are pretend); never inherited from a worca under test.
   if (c.test && (c.test.connectors === 'pretend' || c.test.connectors === 'real')) {
     env.WORCA_TEST = '1';
     env.WORCA_TEST_CONNECTORS = c.test.connectors;
@@ -223,8 +174,6 @@ export function envForShell(envelope, baseEnv = process.env) {
 // Why: Without the plugin base variables, a scrubbed script child on Windows has no SYSTEMROOT and cannot start.
 export function scriptBaseEnv(claudeOpts, platform = process.platform) {
   const scrubbed = buildSpawnEnv(claudeOpts?.envScrub, claudeOpts?.envAllowlist);
-  // Never a GitHub or Azure DevOps credential, nor a proxy URL with a login, like the agents
-  // (src/core/host-credentials.mjs, env-proxy.mjs withoutProxyLogin).
   return withNoGitPath(withoutProxyLogin(stripHostCredentials(scrubbed ? { ...scrubbedEnv(platform), ...scrubbed } : process.env)), { platform });
 }
 
@@ -237,7 +186,6 @@ export function parseFrame(text) {
   return { ok: true, frame };
 }
 
-/** The md every unwritten md output of a shell script receives (§5.2). */
 export function shellReport({ displayName, ordinal, command, exitCode, signal = null, timedOut = false, durationMs, platform, capture }) {
   const status = timedOut ? 'timed out' : signal ? `killed by ${signal}` : `Exit code: ${exitCode}`;
   const body = String(capture || '').replace(/\r\n/g, '\n');
@@ -245,7 +193,6 @@ export function shellReport({ displayName, ordinal, command, exitCode, signal = 
   return `# ${displayName}: cycle ${ordinal}\n\nCommand: \`${command}\`\n${status} · ${secs(durationMs)} s · ${platform}\n\n\`\`\`text\n${fenced}\`\`\`\n`;
 }
 
-/** Head + tail capture with an omitted-bytes marker (§5.2: 1 MiB cap). Character counts. */
 export function createCapture() {
   let head = '';
   let tail = '';
@@ -271,9 +218,6 @@ export function createCapture() {
   };
 }
 
-// ── fs / process ──────────────────────────────────────────────────────────────
-
-/** Rule §4.2.2: a file on disk stands; else the frame's `value` is written; else an error. */
 export async function materializeOutputs(ports, outputs, frame, key) {
   const tokens = {};
   for (const port of ports?.outputs || []) {
@@ -281,7 +225,7 @@ export async function materializeOutputs(ports, outputs, frame, key) {
     if (port.type === 'void') { tokens[port.id] = {}; continue; }
     const path = outputs[port.id]?.path;
     if (!path) { tokens[port.id] = {}; continue; }
-    if (!existsSync(path)) {   // a link that leads nowhere is not there either: the write below replaces it
+    if (!existsSync(path)) {
       const given = frame?.outputs?.[port.id];
       if (!given || given.value === undefined) throw scriptError(`script "${key}": output "${port.id}" was not written`);
       let text;
@@ -294,7 +238,7 @@ export async function materializeOutputs(ports, outputs, frame, key) {
     }
     const token = { path };
     if (port.type === 'json' && statSync(path).size <= VALUE_INLINE_MAX) {
-      try { token.value = JSON.parse(await readRegularText(path)); } catch { /* not JSON on disk: path only */ }
+      try { token.value = JSON.parse(await readRegularText(path)); } catch {}
     }
     tokens[port.id] = token;
   }
@@ -307,48 +251,31 @@ export function killTree(child, platform = process.platform) {
   if (platform === 'win32') {
     // Why: After the root has exited Windows may reuse its pid: taskkill would hit another process.
     if (child.exitCode === null && child.signalCode === null) {
-      try { spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch { /* best effort */ }
-      try { child.kill('SIGKILL'); } catch { /* gone */ }
+      try { spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch {}
+      try { child.kill('SIGKILL'); } catch {}
     }
     return;
   }
-  // A script under the agent's uid (agent-user.mjs): the server can signal sudo but not the script, so the
-  // group goes down through sudo too. Only while sudo still runs: after it exits the pid may be reused.
   const agent = agentOf.get(child);
   const alive = child.exitCode === null && child.signalCode === null;
-  try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+  try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} }
   // Why: Our SIGKILL cannot reach the agent user's processes; after sudo exits its pid may be reused.
   if (agent && alive) killAgentGroupSync(child.pid, agent);
 }
 
-/** Children spawned under the agent's uid -> that identity (for killTree). */
 const agentOf = new WeakMap();
 
-/** How long a killed spawn may keep its pipes before we stop waiting for `'close'`. */
 const KILL_GRACE_MS = 2000;
 
-/** v4 T4 — children still running, reaped when the HOST exits. POSIX script children lead their own process
- *  group (that is what makes the tree kill work), so a terminal's Ctrl+C never reaches them, and neither the
- *  server's shutdown nor the CLI's hard exit aborts the run first. MEASURED: a quiet child survived its host.
- *  An 'exit' listener must be synchronous — killTree is (process.kill; spawnSync taskkill on Windows). A host
- *  that is SIGKILLed cannot run it; nothing can. */
-const live = new Map();   // ChildProcess -> platform
+const live = new Map();
 process.on('exit', () => { for (const [child, platform] of live) killTree(child, platform); });
 
-/**
- * Spawn one child with a timeout, an abort signal, line streaming and the capped
- * capture. `stdoutMode: 'frame'` (node) keeps stdout whole for the frame and
- * streams stderr only; `'capture'` (shell) interleaves both into the capture.
- * Resolves `{ exitCode, signal, timedOut, aborted, stdout, frameOverflow, capture, durationMs }`;
- * rejects only on a spawn failure. `execEnv` (e2b mode, src/core/exec-env/): the child runs in the run's
- * sandbox through a child-like handle — no host pid, no agent uid, stdin as a file.
- */
 export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, signal, onLine, stdoutMode, platform = process.platform, execEnv = null }) {
   const remote = execEnv?.remote ? execEnv : null;
   return new Promise((resolve, reject) => {
     const started = Date.now();
     // Why: Scripts run code the agents wrote: as the server's own user it could read Worca's secrets.
-    const agent = platform !== 'win32' && !remote ? agentIdentityFor(currentOwner()) : null;   // the owner's pool user (agent-pool.mjs)
+    const agent = platform !== 'win32' && !remote ? agentIdentityFor(currentOwner()) : null;
     let spawnFile = file;
     let spawnArgs = args;
     let spawnEnv = env;
@@ -394,8 +321,6 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
         return;
       }
       capture.push(chunk);
-      // ONE pass per chunk: `partial` is always shorter than MAX_LINE, so this concat is O(chunk) and the scan
-      // never revisits a character. (v3 searched the whole accumulated buffer on every chunk.)
       const text = partial[which] + chunk;
       let start = 0;
       let i;
@@ -411,10 +336,9 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
     // Why: A process that escaped the kill can hold the pipes open: 'close' never fires and the run hangs.
     let grace = null;
     const killAndRelease = () => {
-      // killTree needs a numeric pid; a remote child kills its sandbox command (SIGKILL there anyway).
       if (remote) child.kill('SIGKILL'); else killTree(child, platform);
       if (grace) return;
-      grace = setTimeout(() => { try { child.stdout?.destroy(); child.stderr?.destroy(); } catch { /* already closed */ } }, KILL_GRACE_MS);
+      grace = setTimeout(() => { try { child.stdout?.destroy(); child.stderr?.destroy(); } catch {} }, KILL_GRACE_MS);
       grace.unref?.();
     };
     const timer = setTimeout(() => { timedOut = true; killAndRelease(); }, timeoutMs);
@@ -436,7 +360,7 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
       flush();
       done(resolve, { exitCode: code, signal: sig, timedOut, aborted, stdout: frameOut, frameOverflow, capture: capture.text(), durationMs: Date.now() - started });
     });
-    if (stdin != null && child.stdin) {   // a remote child takes stdin as a file
+    if (stdin != null && child.stdin) {
       // Why: A child that dies before it reads makes this write fail: with no listener the whole server crashes.
       child.stdin.on('error', () => {});
       child.stdin.end(stdin);
@@ -444,9 +368,6 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
   });
 }
 
-// ── the executor ──────────────────────────────────────────────────────────────
-
-/** Mock (§6.6): write the declared outputs and verdict, spawn nothing. */
 async function runMock({ key, meta, ports, outputs, verdict, mock }) {
   const declared = new Map((ports.outputs || []).filter(Boolean).map((p) => [p.id, p]));
   for (const [id, spec] of Object.entries(mock.outputs || {})) {
@@ -476,22 +397,14 @@ async function runMock({ key, meta, ports, outputs, verdict, mock }) {
   };
 }
 
-/** The effective shell command: the command-typed param, else `sh <file>`, else the sidecar's. */
 function shellCommand(script, meta, platform) {
   const cmdParam = (meta.params || []).find((p) => p.type === 'command');
   const fromParam = cmdParam ? script.params?.[cmdParam.id] : undefined;
   if (typeof fromParam === 'string' && fromParam.trim()) return fromParam;
-  // The registry stamps `file` as an absolute path inside its layer dir; quote it for the shell that will read it.
-  // POSIX: single quotes, with an embedded ' closed-escaped-reopened — nothing else is special inside them.
   if (script.file) return platform === 'win32' ? `"${script.file}"` : `sh '${String(script.file).replace(/'/g, `'\\''`)}'`;
   return script.command || null;
 }
 
-/** The card's params with the engine `params` wire overlaid (D6–D8). No port: the card's own params.
- *  The token's inline `value` (a script producer's small JSON) wins; an agent's file is read from
- *  `path` — BOM stripped, capped like every inline value. Nothing bound (a loop wire is excused from
- *  the first-run barrier) is an EMPTY overlay, so a required param V22 deferred to the wire is still
- *  enforced. Every problem throws. */
 export async function resolveWiredParams(ctx) {
   const script = ctx.script || {};
   const base = script.params || {};
@@ -516,11 +429,6 @@ export async function resolveWiredParams(ctx) {
   return { params: r.params, wired: r.wired };
 }
 
-/**
- * Run one script execution (spec §6.1). `ctx` is the orchestrator's execution
- * context with `ctx.script = { meta, runtime, file, command, params, paramsPort, timeoutMs, mock }`.
- * @returns {Promise<{summary:string, outputs:object, verdict:object|null, warnings:string[], sessionId:null, runtime:string, exitCode:number|null, durationMs:number, envelopePath:string|null}>}
- */
 export async function runScriptExecution(ctx) {
   const { node, ordinal = 1 } = ctx;
   let script = ctx.script || {};
@@ -535,10 +443,6 @@ export async function runScriptExecution(ctx) {
   const started = Date.now();
   const resultEvent = (extra) => emit({ type: 'result', costUsd: 0, raw: { type: 'result', script: true, ...extra } });
 
-  // D22 / v2 R6: every (re-)run of an execution starts from scratch. A resumed execution keeps its executionId, its
-  // ordinal and therefore its PATHS, and rule §4.2.2 lets a file on disk stand — so the failed attempt's shell report
-  // (written before the exit mapping throws) or a stale self-written verdict would otherwise be published as THIS
-  // attempt's result. Only this execution's ALLOCATED paths are touched: never an input, never another cycle's file.
   const allocated = new Set(Object.values(outputs).map((o) => o?.path).filter(Boolean));
   if (verdict?.path) allocated.add(verdict.path);
   for (const path of allocated) await rm(path, { force: true });
@@ -551,9 +455,6 @@ export async function runScriptExecution(ctx) {
   }
 
   if (!SCRIPT_RUNTIMES.includes(meta.runtime)) throw scriptError(`script "${key}": unknown runtime ${JSON.stringify(meta.runtime)}`);
-  // After the mock return (a mocked card spawns nothing), before the envelope: the program, the shell env and the
-  // audit copy all see ONE set of params. A card with no mock of its own runs for REAL on a mock run, fed by a mock
-  // agent's arbitrary JSON — there a refused payload is a warning and the card's own params stand.
   let wiredParams;
   try {
     wiredParams = await resolveWiredParams(ctx);
@@ -566,23 +467,15 @@ export async function runScriptExecution(ctx) {
   ctx = { ...ctx, script, wiredParams: wiredParams.wired };
   const envelope = buildEnvelope(ctx);
   const envelopePath = envelopeAuditPath(ctx);
-  // The agent can write in the pipeline dir: a link it planted at `scripts` stops the step, never carries the write away.
   await inRealFolder(ctx.pipelineDir, dirname(envelopePath), (dir) => writeFileAtomic(dir.at(basename(envelopePath)), JSON.stringify(envelope, null, 2) + '\n'));
   for (const p of Object.values(outputs)) if (p?.path) await mkdir(dirname(p.path), { recursive: true });
   if (verdict?.path) await mkdir(dirname(verdict.path), { recursive: true });
   // Why: The envelope is saved to disk, so a typed secret goes only into the child's environment.
   const env = { ...envForShell(envelope, scriptBaseEnv(ctx.claudeOpts, platform)), ...(ctx.runCtx?.secretEnv || {}), WORCA_ENVELOPE: envelopePath };
-  // e2b mode (src/core/exec-env/): the program runs in the run's sandbox at its mirrored path. Built-in scripts
-  // import ../src/**, ../ui/public/** (scripts/c4-*.mjs, scripts/workspace-map-*.mjs) and, lazily,
-  // ../assets/promo-kit/** (scripts/promo-*.mjs); user and plugin scripts
-  // get their own directory tree. Uploaded once per sandbox. No model credential and no model route (scripts call no
-  // model); declared secrets ride `keep`.
   const remote = ctx.execEnv?.remote ? ctx.execEnv : null;
   if (remote && script.file) await remote.uploadTrees(scriptUploadRoots(script.file));
   // Why: Chrome's own sandbox needs kernel support the E2B user may lack: without this it does not start.
   const runEnv = remote ? { ...remote.envFor(env, { keep: Object.keys(ctx.runCtx?.secretEnv || {}) }), CHROME_NO_SANDBOX: '1' } : env;
-  // Clamped as well as validated (v4 T3): the bench and the CLI build a ctx without going through V22, and a delay
-  // past 2^31-1 ms makes the timer fire after one millisecond.
   const timeoutMs = Number.isInteger(script.timeoutMs) && script.timeoutMs >= MIN_TIMEOUT_MS ? Math.min(script.timeoutMs, MAX_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS;
   const onLine = (line) => emit({ type: 'text', text: line });
   const tail = (run) => (run.capture ? `\n${lastLines(run.capture, TAIL_LINES)}` : '');
@@ -594,9 +487,6 @@ export async function runScriptExecution(ctx) {
     try { return await spawnScript(o); } catch (err) { throw scriptError(`script "${key}": spawn failed: ${err?.message || err}`); }
   };
 
-  // The two HARNESSED runtimes differ only in what is spawned: same envelope on
-  // stdin, same 'frame' stdout mode, so the same kill / timeout / abort rules and
-  // the same reader apply to both.
   const programFile = () => {
     const file = script.file;
     if (!file || !existsSync(file)) throw scriptError(`script "${key}": program file not found: ${file || '(none)'}`);
@@ -618,16 +508,9 @@ export async function runScriptExecution(ctx) {
     afterRun(run);
     frame = readFrame(run, 'console.* or log()');
   } else if (meta.runtime === 'python') {
-    // The probe is 60 s-cached, so this costs nothing per execution. A failed
-    // probe is an EXECUTION error, which the bench reports as status 'error' with
-    // this exact sentence (spec §4.1); a run never reaches here because its
-    // preflight refuses first. Windows: probe.command is ['py','-3'] | ['python']
-    // | ['python3'] — real executables, never a .cmd shim, so no `shell: true`,
-    // and windowsVerbatimArguments stays off (spawnScript sets it for
-    // stdoutMode 'capture' only), which is what quotes a path with a space.
     const file = programFile();
     let spawnPy;
-    if (remote) spawnPy = { file: 'python3', args: ['-u', PY_HARNESS_PATH, file], env: { ...runEnv, ...PY_ENV } };   // the template has python3
+    if (remote) spawnPy = { file: 'python3', args: ['-u', PY_HARNESS_PATH, file], env: { ...runEnv, ...PY_ENV } };
     else {
       const probe = await probePython();
       if (!probe.ok) throw scriptError(pythonMissingSentence(key));
@@ -646,8 +529,6 @@ export async function runScriptExecution(ctx) {
       ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${command}"`]]
       : ['/bin/sh', ['-c', command]];
     run = await spawnOrThrow({ file: shell, args, cwd: envelope.ctx.cwd, env: runEnv, stdin: null, timeoutMs, signal: ctx.signal, onLine, stdoutMode: 'capture', platform, execEnv: remote });
-    // Every md output the command did not write receives the report — written
-    // before the exit mapping so a failed run still leaves its log behind.
     const displayName = meta.displayName || key;
     const report = shellReport({ displayName, ordinal, command, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, durationMs: run.durationMs, platform, capture: run.capture });
     const seen = new Set();
@@ -678,7 +559,7 @@ export async function runScriptExecution(ctx) {
       review = normalizeReview(frame.verdict);
       await writeFileAtomic(verdict.path, JSON.stringify(review, null, 2) + '\n');
     } else {
-      review = await readVerdict(verdict.path);                                // garbage throws (agent parity)
+      review = await readVerdict(verdict.path);
       if (review.missing) warnings.push(missingVerdictWarning(ctx, verdict.path));
     }
   } else if (frame.verdict !== undefined) {
@@ -687,7 +568,6 @@ export async function runScriptExecution(ctx) {
   const summary = typeof frame.summary === 'string' && frame.summary.trim()
     ? redactHead(frame.summary.trim(), SUMMARY_MAX)
     : `${meta.displayName || key} completed.`;
-  // Both harnesses now stream api.log() on stderr and send `logs: []`; a frame that still carries lines is replayed here.
   for (const l of Array.isArray(frame.logs) ? frame.logs : []) emit({ type: 'text', text: `[${l?.level || 'info'}] ${String(l?.msg ?? '')}` });
   resultEvent({ exitCode: run.exitCode, durationMs: run.durationMs });
   return {

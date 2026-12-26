@@ -1,7 +1,3 @@
-// pinpoint-surfaces.mjs — Pinpoint (#669) on the run artifact viewer and the Diff tab: the providers pinpoint.mjs calls,
-// the artifact's pending-changes tray (Disagree / Note / Use this, numbered, highlighted, with margin markers) and the
-// diff's quoted-comment highlights and fix-run tray. The caller (run-page/open-artifact.mjs, history/diff-tab.mjs)
-// hands in what only it knows (the run, the routes, the chat).
 import { iconSvg } from './icons.mjs';
 import { paintHighlight } from './pinpoint.mjs';
 import {
@@ -11,15 +7,13 @@ import {
 import { escapeHtml as esc } from '../../src/shared/html.mjs';
 import { plural } from '../../src/shared/text.mjs';
 
-/** The text nodes under `root`, in order. */
 function textNodes(doc, root) {
   const out = [];
-  const w = doc.createTreeWalker(root, 4 /* SHOW_TEXT */);
+  const w = doc.createTreeWalker(root, 4);
   while (w.nextNode()) out.push(w.currentNode);
   return out;
 }
 
-/** A Range over characters [start, end) of `root`'s text, or null. */
 export function rangeAt(doc, root, start, end) {
   let pos = 0;
   let started = false;
@@ -33,31 +27,11 @@ export function rangeAt(doc, root, start, end) {
   return null;
 }
 
-/** A Range over `quote` in `root` (nearest character offset `at`), or null when the text no longer has it. */
 export function quoteRange(doc, root, quote, at = 0) {
   const { index, length } = findQuote(root.textContent || '', quote, at);
   return index < 0 ? null : rangeAt(doc, root, index, index + length);
 }
 
-// =================================================================== the artifact viewer
-
-/**
- * Pinpoint on one markdown artifact in the viewer. Returns the undo the viewer calls when the file changes or closes.
- * @param {object} o
- * @param {ReturnType<import('./pinpoint.mjs').createPinpoint>} o.pinpoint
- * @param {Document} o.doc
- * @param {Window} o.win
- * @param {HTMLElement} o.stage   the viewer's stage (holds .artifact-markdown)
- * @param {HTMLElement} o.body    the viewer's scroller
- * @param {HTMLElement} o.root    the viewer's overlay (popovers mount here, inside its focus trap)
- * @param {string} o.file         the artifact's file name
- * @param {string} o.key          the tray's storage key (trayKey)
- * @param {Storage|null} o.storage
- * @param {() => boolean} o.live  the run still takes directions (else the tray only goes to chat)
- * @param {boolean} o.plan        a plan: "Send back to planner"
- * @param {(text:string) => Promise<string|null>} o.sendBack   post a direction; an error to show, or null
- * @param {(q:object|null, text:string) => void} o.draft       the chat composer, not sent
- */
 export function decorateArtifact({ pinpoint, doc, win, stage, body, root, file, key, storage, live, plan, sendBack, draft }) {
   const md = stage.querySelector('.artifact-markdown');
   if (!md) return null;
@@ -72,13 +46,13 @@ export function decorateArtifact({ pinpoint, doc, win, stage, body, root, file, 
   const load = () => { try { return readTray(storage ? storage.getItem(key) : null); } catch { return readTray(null); } };
   const save = (t) => {
     // Why: A full or blocked localStorage throws: uncaught, the change just added never shows in the tray.
-    try { if (storage) { if (t.items.length) storage.setItem(key, JSON.stringify(t)); else storage.removeItem(key); } } catch { /* private mode */ }
+    try { if (storage) { if (t.items.length) storage.setItem(key, JSON.stringify(t)); else storage.removeItem(key); } } catch {}
   };
   let tray = load();
   let folded = false;
   let note = '';
   let sending = false;
-  let ranges = new Map();   // n → Range
+  let ranges = new Map();
 
   function paintMarks() {
     ranges = new Map();
@@ -96,7 +70,7 @@ export function decorateArtifact({ pinpoint, doc, win, stage, body, root, file, 
     const rows = [...ranges.entries()].map(([n, r]) => [n, r.getClientRects()[0]]).filter(([, rc]) => rc).sort((a, b) => a[1].top - b[1].top);
     marks.innerHTML = rows.map(([n, rc]) => {
       let top = rc.top - base + (rc.height - 20) / 2;
-      if (top < last + 23) top = last + 23;   // markers stack in the margin
+      if (top < last + 23) top = last + 23;
       last = top;
       return `<button type="button" class="pp-mk" data-n="${n}" style="top:${Math.round(top)}px" aria-label="Pending change ${n}">${n}</button>`;
     }).join('');
@@ -213,12 +187,6 @@ export function decorateArtifact({ pinpoint, doc, win, stage, body, root, file, 
   };
 }
 
-// =================================================================== the Diff tab
-
-/**
- * What a diff selection quotes: the source text of each row it touches (never the line numbers or the +/− signs),
- * anchored on its first numbered row. null when it touches no diff row.
- */
 export function diffExtract(range, unit) {
   const rows = [...unit.querySelectorAll('.hd-dl-row')].filter((r) => { try { return range.intersectsNode(r); } catch { return false; } });
   if (!rows.length) return null;
@@ -229,7 +197,6 @@ export function diffExtract(range, unit) {
     if (!src) continue;
     const r = unit.ownerDocument.createRange();
     r.selectNodeContents(src);
-    // Clip the line to the selection: START_TO_START (0) and END_TO_END (2) compare the selection's ends to the line's.
     if (range.compareBoundaryPoints(0, r) > 0) r.setStart(range.startContainer, range.startOffset);
     if (range.compareBoundaryPoints(2, r) < 0) r.setEnd(range.endContainer, range.endOffset);
     const t = r.toString();
@@ -250,21 +217,6 @@ export function diffExtract(range, unit) {
   };
 }
 
-/**
- * Pinpoint on one Diff tab. `ctx` is the diff's comment layer (create / canCreate / guarded). Returns
- * { paint(comments), off() }: paint highlights the code each Pinpoint comment quotes and repaints the fix-run tray.
- * @param {object} o
- * @param {ReturnType<import('./pinpoint.mjs').createPinpoint>} o.pinpoint
- * @param {Document} o.doc
- * @param {Window} o.win
- * @param {HTMLElement} o.pane    the diff pane (one file's body at a time)
- * @param {HTMLElement} o.trayHost where the tray goes (under the diff)
- * @param {object} o.ctx
- * @param {string} o.runId
- * @param {boolean} o.finished
- * @param {(q:object|null, text:string) => void} o.draft
- * @param {(text:string) => void} o.send   to the chat, sent
- */
 export function decorateDiff({ pinpoint, doc, win, pane, trayHost, ctx, runId, finished, draft, send }) {
   let comments = [];
   const trayEl = doc.createElement('div');
@@ -330,7 +282,6 @@ export function decorateDiff({ pinpoint, doc, win, pane, trayHost, ctx, runId, f
     draft(null, open.map((c) => `[diff comment ${c.id} — ${c.path}:${c.line} (${c.side})${runId ? `, run ${runId}` : ''}] ${shortText(c.body, 160)}`).join('\n'));
   });
 
-  // The syntax highlighter and a window repaint replace a row's text nodes: the highlights follow them.
   let raf = 0;
   const mo = typeof win.MutationObserver === 'function' ? new win.MutationObserver(() => {
     if (raf) return;

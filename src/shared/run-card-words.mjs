@@ -1,5 +1,3 @@
-// src/shared/run-card-words.mjs — the short words of a run proposal card (plan 05, C13): the schedule in a few words,
-// the workflow's working steps, a feature branch split so it loses its middle (C9b). Pure.
 import { formatInstant, describeRule } from './schedule/recurrence.mjs';
 import { rankNodes } from './graph/layout.mjs';
 import { clip } from './text.mjs';
@@ -7,14 +5,12 @@ import { clip } from './text.mjs';
 const WEEKDAYS = 'mo,tu,we,th,fr';
 const DAY_PLURAL = Object.freeze({ mo: 'Mondays', tu: 'Tuesdays', we: 'Wednesdays', th: 'Thursdays', fr: 'Fridays', sa: 'Saturdays', su: 'Sundays' });
 
-/** The one time of a rule that runs once a day, else null. */
 function oneTime(rule) {
   if (rule.step) return null;
   if (Array.isArray(rule.times)) return rule.times.length === 1 ? rule.times[0] : null;
   return typeof rule.time === 'string' && rule.time ? rule.time : null;
 }
 
-/** "Weekdays 02:00", "Fri Dec 4, 04:00", "After ‘Bump dependencies and f…’": a stored proposal schedule in a few words. */
 export function scheduleShortText(schedule, tz) {
   const s = schedule && typeof schedule === 'object' ? schedule : {};
   if (s.kind === 'once') return formatInstant(Date.parse(s.runAt), tz);
@@ -32,19 +28,15 @@ export function scheduleShortText(schedule, tz) {
   return describeRule(rule);
 }
 
-/** A node key in words, first letter upper case: `implementer` → "Implementer", `codeReviewer` → "Code reviewer". */
 function keyWords(key) {
   const words = String(key || '').replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim().toLowerCase();
   return words ? words[0].toUpperCase() + words.slice(1) : '';
 }
 
-/** The working steps of a workflow: its agent and script nodes in graph order (the ranks along its wires, loop wires
- *  left out; ties keep the list's order), each the words of its key. */
 export function workflowStepNames(template) {
   const nodes = (template && Array.isArray(template.nodes) ? template.nodes : [])
     .filter((n) => n && typeof n === 'object' && typeof n.id === 'string' && (n.kind === 'agent' || n.kind === 'script') && n.key);
   if (!nodes.length) return [];
-  // A loop wire carries a cycle budget (or comes back to its own card): it never sets the order.
   const loopWireIds = new Set((Array.isArray(template.wires) ? template.wires : [])
     .filter((w) => w && (w.config?.maxCycles !== undefined || (w.from && w.to && w.from.node === w.to.node)))
     .map((w) => w.id));
@@ -54,8 +46,6 @@ export function workflowStepNames(template) {
     .map(({ n }) => keyWords(n.key));
 }
 
-/** C9b: a feature branch loses its middle. Under 12 characters no split; else the tail starts at the first `-`, `/`,
- *  `_` or `.` from 16 to 6 characters before the end, else at the last 10 characters. */
 export function splitBranchTail(name) {
   const s = String(name ?? '');
   if (s.length < 12) return [s, ''];

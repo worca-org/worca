@@ -1,32 +1,3 @@
-// test/seed-traces.test.mjs
-// The golden EXECUTION TRACE of every shipped graph — the v2 replacement for the
-// dual-engine parity suite P8 deleted (test/saved-pipeline-parity.test.mjs, commit
-// 11c7b7ee). It is also the only per-seed run left: "it finished done, bound End and
-// wrote no error row" is asserted in trace() below, so a scheduler/executor/registry-ports
-// change that drops one seed's refiner, reorders two launches, re-fires a node an
-// extra time inside its budget, renames an allocated artifact or raises the loop
-// gate on the wrong wire goes red here.
-//
-// Per graph, under the offline mock and answering interactively:
-//   launches   the agent-start sequence, composite PARENTS excluded (a fan-out's
-//              shell start is not a launch; its slices are)
-//   perKey     how many times each agent key ran
-//   artifacts  sorted `${kind}:${relPath}` of everything the run recorded
-//   gates      `${wireId}#${deliveryNo}` per loop gate raised, in order
-//   wireDeliveries  the per-wire delivery counts the loop budgets are spent from
-// plus the outcome triple (status / endReached / warnings).
-//
-// `budget1` re-runs the same graph with EVERY loop wire's maxCycles forced to 1.
-// Measured: with the shipped budgets no seed ever raises a gate under the mock
-// (the mock verifiers turn clean at ordinal 2), so `gates` is [] for all eight and
-// the gate half of the trace would be vacuous. Budget 1 = allowance 0, so the FIRST
-// blocking delivery is held and the gate lineage is pinned for real. Recorded on
-// purpose: in that leg `wireDeliveries` stays 0 on every loop wire although the run
-// continued — A4's `continue` DISCARDS the held token and force-fires the clean
-// outputs, so the loop wire never delivers.
-//
-// Regenerating (after a DELIBERATE engine change — always review the diff):
-//   UPDATE_SEED_TRACES=1 WORCA_HOME=$(mktemp -d) node --test test/seed-traces.test.mjs
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -44,26 +15,18 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// settings/agent lookups resolve under HOME, not WORCA_HOME (the isolation
-// test/orchestrator-graph.test.mjs:22-36 uses).
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  // The goldens record a launch ORDER, which the scheduler bounds by
-  // WORCA_MAX_PARALLEL (src/core/graph/dataflow.mjs#defaultMaxParallel, default
-  // 4). Pin it so an inherited value cannot reorder a trace.
   prevEnv.WORCA_MAX_PARALLEL = process.env.WORCA_MAX_PARALLEL;
   process.env.WORCA_MAX_PARALLEL = '4';
   sandboxHome = tmpDir('worca-seedtrace-home-');
   for (const k of ['HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
-  // V24 does this for real; readWorkflow must be able to serve the seven seeds.
   for (const t of SEED_TEMPLATES) {
     await writeGraphWorkflow({ id: t.id, name: t.name, domain: t.domain, nodes: t.nodes, wires: t.wires });
   }
-  // …and one budget-1 copy of each, including the graph default (which ships as a
-  // built-in behind the `wf_default` alias, not as a row).
   for (const t of [...SEED_TEMPLATES, GRAPH_DEFAULT_WORKFLOW]) {
     await writeGraphWorkflow({
       id: budget1Id(t.id), name: `${t.name} (budget 1)`, domain: t.domain, nodes: t.nodes,
@@ -78,24 +41,14 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-/** Every runnable graph id: the 7 saved seeds + the graph default's alias. */
 const GRAPH_IDS = [...SEED_TEMPLATES.map((t) => t.id), 'wf_default'];
 const budget1Id = (id) => `${id.replace(/^wf_/, 'wf_b1')}`;
 const TRACE_DIR = fileURLToPath(new URL('./fixtures/seed-traces/', import.meta.url));
 const PROMPT = 'seed trace probe';
 
-/**
- * The gate key, keyed off the ASK PAYLOAD: `wireId` is on it (graph/dataflow.mjs)
- * and `deliveryNo` rides the ask payload since MAJ-11 (Task 16); the id-parse
- * below is a loud fallback for a payload from an older resume point and must
- * never be the primary key.
- */
 function gateKey(q) {
   const wireId = q.wireId ?? /^gate-(.+)-\d+$/.exec(String(q.id))?.[1];
   if (q.deliveryNo != null) return `${wireId}#${q.deliveryNo}`;
-  // No payload field: the id must still be exactly `gate-<wireId>-<deliveryNo>`.
-  // A blind trailing-number parse would silently key on a per-hold nonce — Task 16
-  // already appends `-h<holdNo>` to a re-held ask — so this fails loudly instead.
   const m = new RegExp(`^gate-${String(wireId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-(\\d+)$`)
     .exec(String(q.id));
   assert.ok(m, `gate ask "${q.id}" carries no deliveryNo and its id is no longer `
@@ -103,15 +56,10 @@ function gateKey(q) {
   return `${wireId}#${m[1]}`;
 }
 
-/** Names carry the run's date prefix (DD-MM-YY) — the only volatile part of a
- *  relPath. Nothing else in a trace is machine- or clock-dependent: the prompt,
- *  the graphs and the mock are all fixed. */
 const undate = (s) => String(s).replace(/\b\d{2}-\d{2}-\d{2}\b/g, '<DATE>');
 
 const counts = (seq) => seq.reduce((m, k) => ({ ...m, [k]: (m[k] || 0) + 1 }), {});
 
-/** Drive one graph to completion, gates answered `continue` and clarify answered
- *  empty — dev's `drive()` from the deleted parity suite, v2 leg only. */
 async function trace(workflowId, tag) {
   const orch = createOrchestrator({
     projectDir: gitDir(tag), workflowId, prompt: PROMPT, claude: { mock: true }, auto: false,
@@ -125,13 +73,10 @@ async function trace(workflowId, tag) {
   });
   orch.on('question', (q) => {
     if (q.kind === 'gate') gates.push(gateKey(q));
-    // `question` is emitted BEFORE pendingQuestion is installed: answer next tick.
     setImmediate(() => orch.answer(q.id, q.kind === 'gate' ? { decision: 'continue' } : { answers: [] }));
   });
   const res = await orch.run();
   const st = orch.getState();
-  // Two outcome facts the golden does not carry: no ledger row ended in error, and a run
-  // that reached End bound its result.
   assert.ok(st.steps.length > 0 && st.steps.every((s) => s.status !== 'error'), `${workflowId}: no error rows`);
   if (st.endReached) assert.ok(st.result, `${workflowId}: End bound a result`);
   const launches = starts.filter((s) => !parents.has(s.executionId)).map((s) => s.key);

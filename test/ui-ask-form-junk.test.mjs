@@ -1,11 +1,3 @@
-// test/ui-ask-form-junk.test.mjs — the renderer is TOTAL over what the gates admit.
-// Gate 1 admits `"constructor"` as a row key name and `[null]` shapes in places the
-// dialect does not pin; gate 2 admits opaque rows. For every such shape the
-// renderer must neither throw (a throw inside renderQpanel leaves the panel hidden
-// and the run parked with no way to answer) nor leak `undefined`, `[object Object]`
-// or `function Object() { [native code] }` into the DOM. The sweep mutates the CDP
-// fixture — every layout key, every answer keyword, every data location — and
-// exercises every control of every admitted result.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM, VirtualConsole } from 'jsdom';
@@ -21,8 +13,6 @@ vc.on('jsdomError', (e) => listenerErrors.push(String((e && e.detail && e.detail
 const win = new JSDOM('<!doctype html><body></body>', { virtualConsole: vc }).window;
 const doc = win.document;
 
-// The CDP fixture as the DEF it came from (data schema + example), so gate 1 and
-// gate 2 can rule on every mutation exactly as P2 would.
 const DEF = {
   version: 1, title: 'Review mockups', surface: 'any',
   data: { type: 'object', properties: {
@@ -47,7 +37,6 @@ function askOf(def, data) {
     fileRefs: refs.map(({ path, rel }) => ({ path, rel })), files };
 }
 
-/** Mount, read, poke every control, collect, dispose. Throws on any leak. */
 function exercise(ask) {
   const f = renderAskForm(ask, { doc, fileUrl: (i) => `/f/${i}`, loadText: () => Promise.resolve('a,b\n1,2'),
     markdown: () => ({ kind: 'plain' }), onChange: () => {} });
@@ -63,7 +52,6 @@ function exercise(ask) {
     n.dispatchEvent(new win.Event('change', { bubbles: true }));
   }
   for (const tab of f.el.querySelectorAll('[role="tab"]')) tab.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-  // jsdom swallows listener exceptions: read them back from the virtual console.
   if (listenerErrors.length > before) throw new Error(`a listener threw: ${listenerErrors.slice(before).join(' | ')}`);
   leak(f.el.textContent);
   f.snapshot(); f.paintMarkdown(); f.collect(); f.dispose(); f.setValue('verdict', 'x');
@@ -75,10 +63,6 @@ function* locations(obj, path = []) {
 }
 const at = (root, path) => path.reduce((o, k) => o[k], root);
 
-/** Render only what BOTH gates admit; report every admitted shape that misbehaves.
- *  Yields every 50 mounts: jsdom queues a toggle task per `<details open>` (the json
- *  widget) and a synchronous loop never drains it, so every detached tree would be
- *  retained until the test ends. */
 async function sweep(mutations) {
   const bad = [];
   let admitted = 0;
@@ -127,7 +111,6 @@ test('every data location set to junk: admitted data never throws or leaks', asy
 });
 
 test('inherited names as field, row key and column key: own values only, no prototype writes', () => {
-  // `constructor` is a legal property name for gate 1; `__proto__` is refused there.
   const def = JSON.parse(`{"version":1,"title":"inh","data":{"type":"object","properties":{"constructor":{"type":"string"},
     "rows":{"type":"array","items":{"type":"object","required":["id"],"properties":{"id":{"type":"string"},"constructor":{"type":"string"},"title":{"type":"string"}}}}}},
     "layout":[{"widget":"text","field":"constructor","label":"c"},{"widget":"text","field":"hasOwnProperty","label":"p","when":{"constructor":"go"}},

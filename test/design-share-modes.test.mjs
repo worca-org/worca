@@ -1,13 +1,3 @@
-// test/design-share-modes.test.mjs
-// Design P8 Task 5 (L8.13, L8.28): what a design's files look like to its owner's agent. Under a share umask (007)
-// the copied uploads, the versions and a restore all stay readable and writable by the agent's group; the copy's mode
-// change follows no link and waits on no FIFO planted at its name; snapshot and restore refuse a work/ that is a link
-// (a restore empties work/, which through a link is another folder). And a Design chat turn claims its design for the
-// turn's person (a turn with none: the design's maker), a refused claim ending the turn with a reason that names no
-// path. Its own server (bootDesignChat): the chat row needs startAskTurn, and the mode rows share its home. Mode rows
-// are POSIX. The fix cycle (review C3, C4): a copy never writes through a link planted at its name or a swapped
-// `assets/att`; `dist/` and `versions/` are worca's alone (a claim closes them, and a rebuilt dist/ is made so), and a
-// restore copies only from the version folder it checked.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -31,13 +21,11 @@ const scratch = [];
 after(() => { for (const p of scratch) rmSync(p, { recursive: true, force: true }); });
 const tmp = (prefix) => { const p = tmpDir(prefix); scratch.push(p); return p; };
 
-/** Runs `fn` under the share umask: what worca makes is group read-write, as on the hosted volume. */
 async function underShareUmask(fn) {
   const prev = process.umask(0o007);
   try { return await fn(); } finally { process.umask(prev); }
 }
 
-/** A design whose chat holds uploads (`brief.md` by default), each made private (0600) as an upload folder can be. */
 function designWithUpload(names = ['brief.md']) {
   const d = createDesign({ kind: 'web', title: 'Share' }, { by: 'local' });
   const t = createThread({ title: d.title });
@@ -49,10 +37,8 @@ function designWithUpload(names = ['brief.md']) {
   }
   return { d, t };
 }
-/** No group or other bits on `p`. */
 const worcaOnly = (p) => (lstatSync(p).mode & 0o077).toString(8);
 
-/** `root` and every entry under it that is not a link, as `[path, stats]`. */
 function plainTree(root) {
   const out = [[root, lstatSync(root)]];
   const walk = (dir) => {
@@ -86,8 +72,6 @@ test('files stay usable by the agent\'s group', { skip: POSIX }, async () => {
   for (const [p, st] of tree) {
     if (p === versionsDir(d.id)) continue;
     const mode = (st.mode & 0o777).toString(8);
-    // P8 review cycle 4 (major 1): every copy gets a fixed mode, never its source's: 0600 in versions/ (worca's alone),
-    // 0660 when a restore puts it back in work/.
     if (st.isFile() && !relative(versionsDir(d.id), p).startsWith('..')) {
       assert.equal(mode, '600', `${relative(home, p)} is worca's alone (${mode})`);
       continue;
@@ -129,7 +113,6 @@ test('C3: assets/att swapped for a link after a copy: no later upload lands in i
   const io = {
     mkdir, rm, open,
     copyFile: async (from, to, mode) => { await copyFile(from, to, mode); copies += 1; },
-    // The swap lands once the first upload is copied and made group usable, at the next look at the folder chain.
     lstat: async (p, ...rest) => {
       if (copies === 1 && !swapped && (p === join(work, 'assets') || p.startsWith(`${att}/`))) {
         swapped = true;
@@ -149,12 +132,10 @@ test('C4: a claim closes dist/ and versions/ to worca, and a rebuilt dist/ is ma
   const d = await underShareUmask(async () => createDesign({ kind: 'web', title: 'Closed' }, { by: 'local' }));
   assert.equal(worcaOnly(designDir(d.id)), '0', 'a new design folder is worca\'s alone until it is claimed');
   for (const p of [distDir(d.id), versionsDir(d.id)]) assert.equal(worcaOnly(p), '0', `${relative(designDir(d.id), p)} is made worca's alone`);
-  // A snapshot that has to make versions/ again makes it so too.
   rmSync(versionsDir(d.id), { recursive: true });
   writeFileSync(join(designWorkDir(d.id), 'index.html'), '<p>v1</p>');
   assert.equal(await underShareUmask(() => snapshotVersion({ designId: d.id })), 1);
   assert.equal(worcaOnly(versionsDir(d.id)), '0', 'versions/ made by a snapshot');
-  // A design made before: both group read-write, as the share umask left them.
   for (const p of [distDir(d.id), versionsDir(d.id)]) chmodSync(p, 0o2770);
   const own = mod._testing.ctx.designBuilds._claimDir;
   mod._testing.ctx.designBuilds._claimDir = () => {};
@@ -210,7 +191,7 @@ test('a FIFO planted at the copy\'s destination is refused, never waited on', { 
   let timer;
   const first = await Promise.race([outcome, new Promise((res) => { timer = setTimeout(() => res('hung'), 2000); })]);
   clearTimeout(timer);
-  if (first === 'hung') closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));   // let the blocked open end
+  if (first === 'hung') closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
   assert.deepEqual([first, await outcome], ['refused', 'refused']);
 });
 
@@ -224,7 +205,6 @@ test('snapshot and restore refuse a work/ that is a link, and leave its target u
   writeFileSync(join(other, 'keep.txt'), 'worca');
   renameSync(work, `${work}-real`);
   symlinkSync(other, work, 'dir');
-  // Refused for being a link (ENOTDIR), not by a later step failing on the way.
   await assert.rejects(snapshotVersion({ designId: d.id }), { code: 'ENOTDIR' });
   await assert.rejects(restoreVersion({ designId: d.id, n: 1 }), { code: 'ENOTDIR' });
   assert.deepEqual(readdirSync(other), ['keep.txt'], 'nothing removed from or copied into the target');
@@ -232,14 +212,12 @@ test('snapshot and restore refuse a work/ that is a link, and leave its target u
   assert.equal(getDesign(d.id).version, 1);
   assert.deepEqual(readdirSync(versionsDir(d.id)), ['1']);
 
-  // With no work/ at all, a restore makes it again, as before.
   unlinkSync(work);
   assert.deepEqual(await restoreVersion({ designId: d.id, n: 1 }), { version: 2, restoredFrom: 1 });
   assert.equal(readFileSync(join(work, 'index.html'), 'utf8'), '<p>v1</p>');
 });
 
 test('a Design chat turn claims its design for the turn\'s person; a refused claim ends it safely', async () => {
-  // Made by Ada; on a local install the chat's turns are local's, so the two owners differ.
   const design = createDesign({ kind: 'web', title: 'Claimed' }, { by: 'ada@example.com' });
   const id = design.id;
   const threadId = createDesignThread({ design, by: 'ada@example.com' }).id;
@@ -265,7 +243,6 @@ test('a Design chat turn claims its design for the turn\'s person; a refused cla
     assert.deepEqual([refused.status, refused.body?.error], [500, "Could not prepare this design's folder (ELOOP)"]);
     assert.equal(mod._testing.askJobs.get(threadId), undefined, 'the slot is free again');
 
-    // A turn with no person in its context (an event turn): the design's maker.
     fail = null;
     seen.length = 0;
     const thread = getThread(threadId);

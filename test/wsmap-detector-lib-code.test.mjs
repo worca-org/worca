@@ -77,11 +77,9 @@ test('code: urlOf — literal URL, literal path, template/f-string/concat/printf
   assert.equal(urlOf({ kind: 'literal', value: '/odata/$metadata' }, undefined, 'js').path, '/odata/$metadata', 'a $ in a JS path is literal text');
   assert.equal(urlOf({ kind: 'literal', value: '#{BASE}/a/#{id}' }).path, '/a/{id}');
   assert.equal(urlOf({ kind: 'literal', value: '/orders/{$id}' }, undefined, 'php').path, '/orders/{id}', 'PHP complex interpolation');
-  // concatenation: literal pieces kept, every other piece → {} (a leading non-literal names the base)
   assert.deepEqual(urlOf(argAt("f('/orders/' + id)", 2, 'js')), { path: '/orders/{}', target: null, confidence: 'exact', needle: "'/orders/' + id" });
   assert.equal(urlOf({ kind: 'expr', text: "API + '/users/' + id + '/orders'" }).path, '/users/{}/orders');
   assert.deepEqual(urlOf(argAt("f('http://orders:8080/orders/' + id)", 2, 'js')), { path: '/orders/{}', target: 'orders:8080', confidence: 'exact', needle: "'http://orders:8080/orders/' + id" }, 'an absolute URL built by concatenation');
-  // a templated host keeps its literal path (no target); a ${…} glued to the last segment is a query suffix
   assert.deepEqual(urlOf({ kind: 'literal', value: 'http://127.0.0.1:${PORT}/json/list', template: true }, undefined, 'js'), { path: '/json/list', target: null, confidence: 'exact', needle: 'http://127.0.0.1:${PORT}/json/list', tplHost: true });
   assert.deepEqual(urlOf({ kind: 'literal', value: 'http://${host}', template: true }), { dynamic: true, raw: 'http://${host}' });
   assert.equal(urlOf({ kind: 'literal', value: '/api/config${qs}', template: true }, undefined, 'js').path, '/api/config');
@@ -147,7 +145,6 @@ test('annotations: Micronaut uri / uris, C# template:, constant arrays and conca
 });
 
 test('code: one route/client rule for both HTTP detectors; JS-family minified files; per-file fact and unresolved hygiene', () => {
-  // `api` names both Express routers and axios instances: a payload argument is a client call unless the file sets up a server
   assert.equal(isRouteCall('api', ', credentials)', false), false);
   assert.equal(isRouteCall('api', ', async (req, res) => {})', false), true);
   assert.equal(isRouteCall('api', ', listUsers)', true), true);
@@ -160,15 +157,12 @@ test('code: one route/client rule for both HTTP detectors; JS-family minified fi
   assert.deepEqual([...routerInstances('export const booksApi = Router();\nconst app = new Hono();\nexport default async function (api: FastifyInstance) {}\n')].sort(), ['api', 'app', 'booksApi']);
   assert.equal(isServerFile("import express from 'express';\n"), true);
   assert.equal(isServerFile("import axios from 'axios';\n"), false);
-  // minified: only JS-family files, only a > 1 000-char line inside the first 4 KiB
   assert.equal(isMinified('web/app.js', `var a=${'x'.repeat(1200)};\n`), true);
   assert.equal(isMinified('web/app.ts', `${'// ok\n'.repeat(800)}${'x'.repeat(5000)}`), false, 'past the first 4 KiB');
   for (const rel of ['a.py', 'A.java', 'a.sql', 'a.go', 'A.cs', 'a.rb', 'a.php', 'A.kt']) assert.equal(isMinified(rel, 'x'.repeat(5000)), false, rel);
-  // one fact per (dir, key) per file
   assert.deepEqual(firstPerKey([{ dir: 'consumes', key: 'k', line: 1 }, { dir: 'consumes', key: 'k', line: 2 }, { dir: 'provides', key: 'k', line: 3 }]).map((f) => f.line), [1, 3]);
   const peer = (target, line) => ({ file: 'a.js', dir: 'consumes', key: 'GET /health', target, line });
   assert.deepEqual(firstPerKey([peer('billing:8080', 1), peer('ledger:8082', 2), peer('billing', 3)]).map((f) => f.line), [1, 2], 'the target host is part of the identity; its port is not');
-  // unresolved: none from test paths, one per raw text per file, ≤ 50 per detector per member
   assert.deepEqual(fileUnresolved({}, 'test/a.test.js', [{ raw: 'fetch(u)' }]), []);
   assert.equal(fileUnresolved({}, 'src/a.js', [{ raw: 'fetch(u)' }, { raw: 'fetch(u)' }]).length, 1);
   const st = {};

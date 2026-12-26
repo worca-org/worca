@@ -1,6 +1,3 @@
-// What the web server loads must travel with it: npm and the Docker image hold only the paths of package.json `files`,
-// and CI runs its slow tier only for the paths of the `engine` filter. A server module outside either list is found here,
-// not when an installed Worca does not start. Nor may one of them import the server back: it starts with the server.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -9,7 +6,6 @@ import { importClosure } from '../tools/import-graph.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, root), 'utf8');
-/** Is `path` one of `entries`: the file itself, a folder ending in /, or a folder ending in /**? */
 const covered = (path, entries) => entries.some((e) => e === path || (e.endsWith('/**') && path.startsWith(e.slice(0, -2))) || (e.endsWith('/') && path.startsWith(e)));
 
 test('every module the web server loads is in the published package', () => {

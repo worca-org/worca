@@ -1,4 +1,3 @@
-// test/ask-api-codex-turn.test.mjs — a Codex chat end to end under the mock (cascading-settings-design.md §8 tests 14, 18).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -7,9 +6,6 @@ import { CODEX_ASK_LOCKDOWN } from '../src/core/engines/codex.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// Task 0 (a) was NOT CONFIRMED on codex-cli 0.146 (plans/ask-on-codex-spike.md): CODEX_ASK_LOCKDOWN is null, the catalog
-// offers no Codex model, and the server refuses one before any write. The two end-to-end tests below need a lockable
-// codex; they run as soon as CODEX_ASK_LOCKDOWN is set.
 const LOCKABLE = Array.isArray(CODEX_ASK_LOCKDOWN);
 const needsLockdown = LOCKABLE ? {} : { skip: 'CODEX_ASK_LOCKDOWN is null on this codex (plans/ask-on-codex-spike.md (a))' };
 let sandboxHome, srv, base, store, mockSpawnLog;
@@ -51,7 +47,7 @@ test('a Codex chat: every spawn of the turn and its title is codex read-only; th
   assert.equal(r.status, 202, JSON.stringify(r.body));
   const m = await settled(t.id);
   assert.equal(m.model, 'gpt-5.5');
-  await new Promise((res) => setTimeout(res, 100));   // the title call
+  await new Promise((res) => setTimeout(res, 100));
   const spawns = mockSpawnLog.slice(from);
   assert.ok(spawns.length >= 1);
   assert.ok(spawns.every((sp) => sp.engine === 'codex' && sp.sandbox === 'read-only'), JSON.stringify(spawns));

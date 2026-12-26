@@ -1,9 +1,3 @@
-// src/core/mcp/views.mjs
-// Read models for the Connectors page (spec §7), the project MCP tab (§8) and Test (§7.3). Pure
-// builders over { snapshot, catalog, teams, host facts, … } — every per-member state comes from the
-// resolver itself, run on one set as a spawn would (resolveSet) — plus thin async shells that gather
-// those inputs. Nothing here writes, and no secret value ever leaves: secrets read as { set, updatedAt, env? }.
-// Sets also hold skills (skills registry §6, §7): `skillCatalog` and `hostFacts` join the context.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -22,16 +16,13 @@ import { pluginNamesFor } from '../skills-registry/resolve.mjs';
 import { SKILL_PROBLEM_REASONS, skillSkipReasonText } from '../skills-registry/texts.mjs';
 import { loadSkillCatalog } from '../skills-registry/catalog.mjs';
 
-const SYN = 'mcp-view-00000000';   // the synthetic project a one-set resolution targets
+const SYN = 'mcp-view-00000000';
 const DAY_MS = 86400000;
 
 const keyOf = (setId, serverId) => `${setId}|${serverId}`;
 const own = (o, k) => !!o && Object.hasOwn(o, k);
 const byName = (a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1);
 
-/** Team sets: every cached home with ≥1 `mcp.required` entry (a home with no record is provisional,
- *  §4.4), plus persisted Team state whose home governs nothing here any more (greyed, §11.2).
- *  `teams` = cachedTeams(). */
 export function teamSetsOf(snapshot, teams) {
   const taken = [...Object.values(snapshot.sets), ...Object.values(snapshot.teams)].map((s) => s.slug).filter(Boolean);
   const fresh = teamRecordsFor(snapshot.teams, teams.map((t) => t.home), taken);
@@ -46,8 +37,6 @@ export function teamSetsOf(snapshot, teams) {
   return out.sort(byName);
 }
 
-/** The resolver run on one set as a spawn of a project holding only that set would run it (no cap,
- *  opt-out or collision steps). The host facts come with the context (viewContext: P3 hostContext()). */
 export function resolveSet({ snapshot, catalog, setId, team = null, env, platform, execPath, worcaRoot, resolveCommand }) {
   const project = team ? { sets: [], includeGeneral: false }
     : setId === 'general' ? { sets: [], includeGeneral: true } : { sets: [setId], includeGeneral: false };
@@ -71,7 +60,6 @@ function membersOf(snapshot, catalog, set) {
     .map((m) => ({ serverId: m.serverId, enabled: m.state.enabled === true && !m.state.pending, values: m.state.values || {}, consent: m.state.consent ?? null }));
 }
 
-/** A set that is not greyed, with its members' own state (Test, Duplicate): `{ set, members }`, or null. */
 export function setMembers(ctx, setId) {
   const set = setRows(ctx).find((s) => s.id === setId && !s.greyed);
   return set ? { set, members: membersOf(ctx.snapshot, ctx.catalog, set) } : null;
@@ -87,22 +75,19 @@ function sourceLabel(e) {
   return `Team · ${e.home}`;
 }
 
-/** Full member cards of one set (spec §7.1). */
 function memberViews(ctx, set) {
   const { snapshot, catalog } = ctx;
   const cat = new Map(catalog.map((e) => [e.id, e]));
   const res = resolveSet({ ...ctx, setId: set.id, team: set.group === 'team' ? set : null });
   const policyValues = new Map();
   for (const r of set.required || []) {
-    if (typeof r?.plugin === 'string' ? typeof r.server !== 'string' : typeof r?.name !== 'string') continue;   // not an entry (P3 teamMembers skips it too)
+    if (typeof r?.plugin === 'string' ? typeof r.server !== 'string' : typeof r?.name !== 'string') continue;
     const id = typeof r.plugin === 'string' ? `plugin:${r.plugin}/${r.server}` : `policy:${set.home}/${r.name}`;
     policyValues.set(id, r.values && typeof r.values === 'object' ? r.values : {});
   }
   return membersOf(snapshot, catalog, set).map((m) => {
     const e = cat.get(m.serverId) || null;
     const skip = res.skipped.find((s) => s.serverId === m.serverId) || null;
-    // As the set list and Test name it (§4.4): the resolver run on this one set computes a provisional Team
-    // record over this home alone, teamSetsOf over every cached home.
     const copy = e ? copyName(e.base, set.slug ?? null) : m.serverId;
     const bag = snapshot.secrets[set.id]?.[m.serverId] || {};
     const fields = (e ? e.def.fields : []).map((f) => {
@@ -135,7 +120,6 @@ function memberViews(ctx, set) {
     };
     if (set.group === 'team') {
       const pv = policyValues.get(m.serverId) || {};
-      // Only the server's non-secret fields (§11.1): a plugin reference's values meet its fields only here, as in Turn on.
       const nonSecret = new Set((e ? e.def.fields : []).filter((f) => !f.secret).map((f) => f.key));
       view.team = {
         consented: m.consent !== null,
@@ -147,11 +131,6 @@ function memberViews(ctx, set) {
   });
 }
 
-// ── Skills in sets (skills registry §6.2, §7) ─────────────────────────────────
-
-/** A set's skills with their own state: the user set's (or General's) list, or the Team set's skills derived from its
- *  policy over the skill catalog (a greyed Team set requires none). A `pending` entry reads as off; the consent is
- *  teamSkillMembers' (the entry's consent hash, or null). */
 function skillMembersOf(ctx, set) {
   const { snapshot } = ctx;
   if (set.group !== 'team') {
@@ -163,19 +142,13 @@ function skillMembersOf(ctx, set) {
     skillId, enabled: st.enabled === true && !st.pending, consent: st.consent, team: true }));
 }
 
-// The first skills-registry §4.2 skip reason a one-set view can see (no opt-out, chat or cap here), or null when it loads.
 const skillReason = (e, m) => (!e ? 'missing-skill' : e.pluginEnabled === false ? 'plugin-disabled' : e.valid === false ? 'invalid-skill'
   : m.team && m.consent === null ? 'needs-consent' : !m.enabled ? 'off' : null);
 const skillSourceLabel = (x) => (x?.source === 'plugin' ? x.plugin : x?.source === 'library' ? 'Imported' : '');
 const takenPluginNames = (ctx) => ctx.hostFacts?.installedPluginNames ?? [];
-// The name a set's skills load under by the resolver's own rule over every set on this host (skills registry §4.1,
-// P3 pluginNamesFor), so Settings shows the prefix pipelines and Ask use: a renamed set never takes another set's slug.
 const setPluginName = (ctx, set) => pluginNamesFor(setRows(ctx), ctx.snapshot, takenPluginNames(ctx)).get(set.id)
   ?? pluginNameFor(set, takenPluginNames(ctx));
 
-/** Skill cards of one set (skills registry §6.2; §7 SkillMemberView, plus `files` for the "4 files · 1 script" hint and `hooks` for the "declares hooks" badge):
- *  the name agents see (`<plugin name>:<skill>`), the catalog's facts and the member's state — a reason and, for a
- *  problem, its text. */
 export function skillMemberViews(ctx, set) {
   const cat = new Map((ctx.skillCatalog ?? []).map((e) => [e.id, e]));
   const { pluginName } = setPluginName(ctx, set);
@@ -197,7 +170,6 @@ export function skillMemberViews(ctx, set) {
   });
 }
 
-/** The sets in list order (§7.1): General, user sets by name, then Team sets. */
 function setRows(ctx) {
   const { snapshot } = ctx;
   const user = Object.entries(snapshot.sets).filter(([id]) => id !== 'general')
@@ -219,7 +191,6 @@ function usedBy(ctx, set) {
 
 const testWord = (m) => (!m.test ? 'none' : !m.test.ok ? 'failed' : m.test.stale ? 'stale' : 'ok');
 
-/** GET /api/mcp/sets */
 export function buildSetsView(ctx) {
   return {
     newer: ctx.snapshot.newer,
@@ -236,8 +207,6 @@ export function buildSetsView(ctx) {
   };
 }
 
-/** GET /api/mcp/sets/:id — null when no such set. `set.pluginName` is the prefix its skills load under (skills registry
- *  §4.1); `renamedPlugin` when an installed Claude Code plugin holds the slug. */
 export function buildSetView(ctx, id) {
   const s = setRows(ctx).find((x) => x.id === id);
   if (!s) return null;
@@ -251,17 +220,11 @@ export function buildSetView(ctx, id) {
   };
 }
 
-// The last "Check for updates" result per library skill since this server started (skills registry §6.3 badge): the
-// update-preview route records it; Update and Remove clear it. Kept in memory: a restart forgets it until the next check.
 const updateChecks = new Set();
-/** Record one "Check for updates" result: `available` = the skill's origin differs from its library copy. */
 export function recordSkillUpdateCheck(skillId, available) {
   if (available === true) updateChecks.add(skillId); else updateChecks.delete(skillId);
 }
 
-/** GET /api/skills (skills registry §7): every catalog entry (§3.3) with the sets it is in; `updateAvailable` for an id in
- *  `ctx.updatesAvailable`, else in the recorded Check for updates results; `installedPluginClash` when a Claude Code
- *  plugin of the skill's plugin name is installed on this host, so pipeline agents also see that plugin's own copy (F4). */
 export function buildSkillCatalogView(ctx) {
   const rows = setRows(ctx).map((s) => ({ s, ids: new Set(skillMembersOf(ctx, s).map((m) => m.skillId)) }));
   const installed = new Set(takenPluginNames(ctx));
@@ -272,16 +235,14 @@ export function buildSkillCatalogView(ctx) {
       ...e,
       inSets: rows.filter((r) => r.ids.has(e.id)).map((r) => ({ id: r.s.id, name: r.s.name })),
       updateAvailable: updates.has(e.id),
-      installedPluginClash: installed.has(e.plugin),   // a library skill's plugin is null
+      installedPluginClash: installed.has(e.plugin),
     })),
   };
 }
 
-/** GET /api/mcp/servers (§7.2). `claudeNames` = top-level mcpServers keys of ~/.claude.json. */
 export function buildCatalogView(ctx) {
   const { snapshot, catalog, claudeNames } = ctx;
   const rows = setRows(ctx);
-  // The set list's warning-dot predicate (buildSetsView), per server: it feeds the Servers tab's "Needs setup" filter.
   const trouble = new Map(rows.map((s) => [s.id, new Set(memberViews(ctx, s)
     .filter((m) => m.problem || (m.test && !m.test.ok)).map((m) => m.serverId))]));
   return {
@@ -306,7 +267,6 @@ export function buildCatalogView(ctx) {
   };
 }
 
-/** GET /api/mcp/projects/:key (§8). `team` = cachedTeamFor({ projectKey }). */
 export function buildProjectAssignment(ctx, projectKey, team) {
   const { snapshot } = ctx;
   const a = own(snapshot.projects, projectKey) ? snapshot.projects[projectKey] : { sets: [], includeGeneral: true };
@@ -322,22 +282,17 @@ export function buildProjectAssignment(ctx, projectKey, team) {
   };
 }
 
-/** Every switched-on membership, user and Team, whose server id passes `match` (background re-tests: off starts nothing). */
 export function membershipKeys(ctx, match) {
   const out = [];
   for (const s of setRows(ctx)) for (const m of membersOf(ctx.snapshot, ctx.catalog, s)) if (m.enabled && match(m.serverId)) out.push(keyOf(s.id, m.serverId));
   return out;
 }
 
-/** duplicateSet's `team` option for a Team set id (P1 cannot derive the members): `{ home, members, skills }`, or null. */
 export function teamDuplicateSource(ctx, setId) {
   const s = setMembers(ctx, setId);
   return s && { home: s.set.home, members: s.members.map((m) => m.serverId), skills: skillMembersOf(ctx, s.set).map((m) => m.skillId) };
 }
 
-/** The §11.2 locks on a Team set's members PUT: `{ home }` when allowed, else `{ status, error }`.
- *  Members are derived from policy: update only, and a never-consented member turns on only through
- *  the team checklist. */
 export function teamMemberRefusal(ctx, setId, serverId, patch) {
   const set = teamSetsOf(ctx.snapshot, ctx.teams).find((t) => t.id === setId);
   if (!set) return { status: 404, error: 'set not found' };
@@ -347,7 +302,6 @@ export function teamMemberRefusal(ctx, setId, serverId, patch) {
   return { home: set.home };
 }
 
-/** The same Team locks on a Team set's skills PUT (skills registry §5): `{ home }`, or `{ status, error }`. */
 export function teamSkillMemberRefusal(ctx, setId, skillId, patch) {
   const set = teamSetsOf(ctx.snapshot, ctx.teams).find((t) => t.id === setId);
   if (!set) return { status: 404, error: 'set not found' };
@@ -357,8 +311,6 @@ export function teamSkillMemberRefusal(ctx, setId, skillId, patch) {
   return { home: set.home };
 }
 
-// ── IO shells ────────────────────────────────────────────────────────────────
-
 function claudeConfigNames() {
   try {
     const j = JSON.parse(readFileSync(join(homedir(), '.claude.json'), 'utf8'));
@@ -366,15 +318,11 @@ function claudeConfigNames() {
   } catch { return []; }
 }
 
-/** What addManualServer refuses (store.mjs): a manual name in use, a base another id holds (a removed manual server
- *  keeps its own base, so its name can be added again) or a catalog server's declared name. One rule for the
- *  Settings form's live check and the chat's MCP card. */
 export function manualNameTaken({ snapshot, catalog }, name) {
   const held = Object.entries(snapshot.bases).some(([sid, b]) => b === name && sid !== `manual:${name}`);
   return Object.hasOwn(snapshot.manual, name) || held || catalog.some((e) => e.name === name);
 }
 
-/** Everything the builders read, from disk and the policy cache. */
 export async function viewContext() {
   await primeSettingsVaultIfEnabled();
   const snapshot = await readMcpStore();

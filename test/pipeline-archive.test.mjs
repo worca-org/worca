@@ -21,8 +21,6 @@ const listAllVisibleIds = async () => (await listAllPipelines()).map((e) => e.id
 test('archive keeps the row + step children, stamps archived_at, reports archived:true', async () => {
   const { id } = await seedPipeline('/tmp/proj-a', {
     status: 'done', totalCostUsd: 1.5,
-    // Seed real step children: the old `n >= 0` assertion below held even when a
-    // cascade wiped every one of them.
     steps: [
       { key: 'plan', costUsd: 1, activeMs: 1000 },
       { key: 'code', costUsd: 0.5, activeMs: 2000 },
@@ -73,7 +71,7 @@ test('two archives of one run at the same time: one removes it, the other finds 
 test('POSIX: an archive that fails half way leaves the run in the list, to archive again', async () => {
   if (process.platform === 'win32' || process.getuid?.() === 0) return;
   const { id, dir } = await seedPipeline('/tmp/proj-b', { status: 'paused', resumePoint: { version: 2 } });
-  await chmod(dirname(dir), 0o555);   // the run's folder cannot leave it
+  await chmod(dirname(dir), 0o555);
   try { await assert.rejects(archivePipeline({ projectDir: '/tmp/proj-b', id }), (e) => e.code === 'EACCES'); } finally { await chmod(dirname(dir), 0o755); }
   assert.equal(getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get(id).archived_at, null);
   assert.equal((await archivePipeline({ projectDir: '/tmp/proj-b', id })).archived, true);
@@ -124,7 +122,7 @@ test('unknown id returns null (404 mapping preserved)', async () => {
 });
 
 test('archive refuses manifest-only retention (DB stamp lost)', async () => {
-  const { id } = await seedPipeline('/tmp/proj-a', { status: 'done' }); // NO commitFailed in DB
+  const { id } = await seedPipeline('/tmp/proj-a', { status: 'done' });
   const runRoot = join(worcaHome(), 'runs', id);
   const retainedDir = join(runRoot, 'repos', 'proj-a');
   try {
@@ -142,11 +140,8 @@ test('archive refuses manifest-only retention (DB stamp lost)', async () => {
 
 test('archive refuses a workspace row whose workspace_meta is unreadable while its run root survives (fail closed)', async () => {
   const { id } = await seedPipeline('/tmp/proj-a', { status: 'done' });
-  // workspace_key MUST be set: a workspace-target row without it makes
-  // readPipelineByKey -> runDirForRow die on workspaceStorePath(null) before
-  // any guard runs (verified).
   getDb().prepare("UPDATE pipelines SET target = 'workspace', workspace_key = 'wks-arch-0000abcd', workspace_meta = '{broken' WHERE id = ?").run(id);
-  await mkdir(join(worcaHome(), 'runs', id), { recursive: true }); // something archive would rm -rf
+  await mkdir(join(worcaHome(), 'runs', id), { recursive: true });
   await assert.rejects(() => archivePipeline({ projectDir: '/tmp/proj-a', id }),
     (e) => e.code === 'RETAINED_WORKTREE');
 });
@@ -172,7 +167,7 @@ test('archive clears itself once a manifest-retained checkout is gone (self-clea
   await mkdir(runRoot, { recursive: true });
   await writeRunManifest(runRoot, { pipelineId: id, runRootMode: 'detached', isWorkspace: false, members: [] });
   await updateRunManifest(runRoot, {
-    retain: { reason: 'commit_failed', members: [{ worktreeDir: join(tmpdir(), `worca-gone-${id}`) }] }, // never created
+    retain: { reason: 'commit_failed', members: [{ worktreeDir: join(tmpdir(), `worca-gone-${id}`) }] },
   });
   const report = await archivePipeline({ projectDir: '/tmp/proj-a', id });
   assert.equal(report.archived, true, 'a retain record whose checkout is gone must not block archive');

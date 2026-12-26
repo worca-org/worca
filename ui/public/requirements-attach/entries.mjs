@@ -1,6 +1,3 @@
-// ui/public/requirements-attach/entries.mjs — the two places a person attaches Requirements features: the New run button and the
-// Chat composer button. Each shows its button by the flag, follows flag flips without a reload, labels itself from the attach
-// store, opens the multi-select picker and revalidates the restored store once on mount. Button placement is the host's job.
 import { flagOn as pageFlagOn, onFlagChange as pageOnFlagChange } from '../flags.mjs';
 import { jsonFetch } from '../http.mjs';
 import { pullLabel } from './cards.mjs';
@@ -10,11 +7,10 @@ import { revalidate } from './revalidate.mjs';
 const FLAG = 'requirements';
 const SEARCH_URL = '/api/requirements/search';
 
-/** `fetchJson(url, { method, body, signal })` over a fetch function: the parsed JSON body, or an Error with `status` and `data`. */
 export function jsonFetcher(fetchFn = (...a) => globalThis.fetch(...a)) {
   return async (url, { method = 'GET', body, signal } = {}) => {
     try { return await jsonFetch(method, url, body, { signal, fetch: fetchFn }); } catch (err) {
-      if (err.status) err.message = `HTTP ${err.status}`;   // for the console only: no caller shows it to a person
+      if (err.status) err.message = `HTTP ${err.status}`;
       throw err;
     }
   };
@@ -22,7 +18,6 @@ export function jsonFetcher(fetchFn = (...a) => globalThis.fetch(...a)) {
 
 const firstOf = (list) => (Array.isArray(list) && typeof list[0] === 'string' && list[0] ? list[0] : null);
 
-/** New Run's target, as the page reads it, → the picker's scope and the project directory a start reads its config from. */
 export function newRunScope(target) {
   const t = target || {};
   if (t.runTarget === 'project' && t.projectKey) return { scope: { scopeType: 'project', scopeKey: t.projectKey }, projectDir: t.projectPath || null };
@@ -30,7 +25,6 @@ export function newRunScope(target) {
   return { scope: null, projectDir: null };
 }
 
-/** A Chat scope (`{pinned, projectKey, workspaceId}` or an already-shaped `{scopeType, scopeKey}`) → the picker's scope, or null. */
 function chatScope(s) {
   if (!s) return null;
   if (s.scopeType && s.scopeKey) return { scopeType: s.scopeType, scopeKey: s.scopeKey };
@@ -47,16 +41,11 @@ function searchFnFor(fetchJson) {
   };
 }
 
-/** revalidate() hands its body over as a JSON string; the page's fetchJson takes the object and stringifies it itself. */
 const objectBody = (fetchJson) => (url, opts = {}) => {
   const { headers: _headers, body, ...rest } = opts;
   return fetchJson(url, { ...rest, ...(typeof body === 'string' ? { body: JSON.parse(body) } : body === undefined ? {} : { body }) });
 };
 
-/**
- * The shared mount: button visibility by flag (live), store-driven label, click → picker, revalidate once on mount and when
- * the flag comes back on. `getScope()` is the picker's scope source; `onProject(key)` applies a chosen project to the host.
- */
 function mountEntry({ button, store, getScope, getProjects, onProject, doc, flagOn, onFlagChange, fetchJson, paint = null }) {
   if (!button) return () => {};
   const searchFn = searchFnFor(fetchJson);
@@ -93,10 +82,6 @@ function mountEntry({ button, store, getScope, getProjects, onProject, doc, flag
   };
 }
 
-/**
- * The New run button. `getTarget()` reads the page's run target (`{ runTarget, projectKey, workspaceId, ... }`); a project picked
- * in the dialog goes through `setRunTarget('project')` and the form's project `<select>` (value + a bubbling `change`).
- */
 export function mountNewRunAttach({
   button, store, getTarget, setRunTarget, projectSelect = null, doc = globalThis.document,
   flagOn = () => pageFlagOn(FLAG), onFlagChange = (fn) => pageOnFlagChange(FLAG, fn), fetchJson = jsonFetcher(),
@@ -113,11 +98,6 @@ export function mountNewRunAttach({
   return mountEntry({ button, store, getScope, getProjects, onProject, doc, flagOn, onFlagChange, fetchJson });
 }
 
-/**
- * The Chat composer button. `getScope()` is the thread's `{pinned, projectKey, workspaceId}`; a picked project pins the chat.
- * `paint(button, n)`, when given, draws the button in place of the words; it runs on mount and on every store commit, so it
- * must be idempotent.
- */
 export function mountChatAttach({
   button, store, getScope, setScope, doc = globalThis.document,
   flagOn = () => pageFlagOn(FLAG), onFlagChange = (fn) => pageOnFlagChange(FLAG, fn), fetchJson = jsonFetcher(), paint = null,

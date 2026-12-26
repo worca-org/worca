@@ -1,5 +1,3 @@
-// The pure human-hours estimator (money-saved design §4). Table-driven over evidence
-// fixtures; every rule and every constant has one row here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -56,7 +54,7 @@ test('write: largest md output only, capped at 6000 words', () => {
     { type: 'md', words: 28000, revision: false },
     { type: 'md', words: 900, revision: false },
   ] }));
-  assert.equal(r.signals.write, roundHours(0.25 + 6000 / 500));   // 12.25, not 12.25 + 2.05
+  assert.equal(r.signals.write, roundHours(0.25 + 6000 / 500));
   assert.equal(r.signals.revise, 0);
 });
 

@@ -1,8 +1,3 @@
-// test/api-guardrails.test.mjs
-// /api/guardrails CRUD (mirrors test/api-workflows.test.mjs): app imported (no
-// port bind), ephemeral http server, real fetch, WORCA_MOCK=1, temp WORCA_HOME.
-// The server and this test share one in-process DB singleton, so tests may seed
-// pipelines rows directly (the resume-pin 409 fixture).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -24,14 +19,13 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  const { app } = await import('../ui/server.mjs'); // imported => no port bind
+  const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 
 after(async () => {
-  // The /api/run tests leave mock runs whose teardown still writes into homeDir after `done`.
   const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   await stopAndSettle(runs);
   if (srv) await new Promise((r) => srv.close(r));
@@ -89,7 +83,7 @@ test('POST /api/guardrails: missing name -> 400; oversized name -> 400; invalid 
 test('POST /api/guardrails is CREATE, not upsert: a same-slug name -> 409, the existing set untouched', async () => {
   const dup = await fetch(`${base}/api/guardrails`, {
     method: 'POST', headers: JSONH,
-    body: JSON.stringify({ name: 'ORG-policy', settings: { envScrub: false } }), // slugs to gr_org-policy too
+    body: JSON.stringify({ name: 'ORG-policy', settings: { envScrub: false } }),
   });
   assert.equal(dup.status, 409);
   assert.match((await dup.json()).error, /already exists/);
@@ -146,8 +140,6 @@ test('DELETE /api/guardrails/:id: built-in 400, unknown 404, pinned by a paused 
       assert.equal((await fetch(`${base}/api/guardrails/gr_missing`, { method: 'DELETE' })).status, 404);
     } },
     { name: 'DELETE /api/guardrails/:id: pinned by a paused run -> 409 {error, references}; unpinned -> 200 {ok}', run: async () => {
-      // Seed the pin directly: the server and this test share the process-wide DB
-      // singleton (same WORCA_HOME), so a raw pipelines row is visible to the route.
       const { getDb } = await import('../src/core/db.mjs');
       getDb().prepare(
         "INSERT INTO pipelines (id, project_key, status, resume_point) VALUES ('gr-pin-1', 'k1', 'paused', ?)"
@@ -157,7 +149,6 @@ test('DELETE /api/guardrails/:id: built-in 400, unknown 404, pinned by a paused 
       const body = await blocked.json();
       assert.match(body.error, /still referenced/);
       assert.deepEqual(body.references, [{ id: 'gr_org-policy', referencedBy: ['pipeline gr-pin-1'] }]);
-      // The pinned run finishes (resume point nulled): the delete goes through.
       getDb().prepare("UPDATE pipelines SET resume_point = NULL, status = 'done' WHERE id = 'gr-pin-1'").run();
       const ok = await fetch(`${base}/api/guardrails/gr_org-policy`, { method: 'DELETE' });
       assert.equal(ok.status, 200);

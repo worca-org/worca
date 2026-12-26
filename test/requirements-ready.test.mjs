@@ -1,4 +1,3 @@
-// test/requirements-ready.test.mjs — readiness, displayed state, changes since a start (A2 D1, D2, D4, D11).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readiness, unaskedFiles, unaskedRejections, displayState, changedSince, OVERRIDABLE } from '../src/core/requirements/ready.mjs';
@@ -163,8 +162,6 @@ test('asked about: a follow-up round for its own ids (even with no questions); a
   const s = good(); s.assumptions = [{ id: 'A-4', text: 'x', status: 'rejected' }, { id: 'A-5', text: 'y', status: 'rejected' }];
   const rej = { id: 6, kind: 'assumption', payload: { ids: ['A-4', 'A-5'], status: 'rejected' } };
   const Q1 = [{ id: 'q', question: 'Q?', options: ['a', 'b'] }];
-  // a follow-up round that came back done with no questions asked about its ids (nothing was left to ask),
-  // never about the others
   const empty = [rej, { id: 7, kind: 'followup', payload: { assumptions: ['A-4'] } },
     { id: 8, kind: 'round', payload: { done: true, questions: [], followUp: ['A-4'] } }];
   assert.deepEqual(unaskedRejections(s, empty), ['A-5']);
@@ -172,17 +169,13 @@ test('asked about: a follow-up round for its own ids (even with no questions); a
   const both = [rej, { id: 8, kind: 'round', payload: { done: true, questions: [], followUp: ['A-4', 'A-5'] } }];
   assert.deepEqual(unaskedRejections(s, both), []);
   assert.equal(byKey(readiness(feat(s), { turns: both }), 'assumptions').ok, true);
-  // a follow-up round with questions counts for the ids it was about, not for the others
   const one = [rej, { id: 8, kind: 'round', payload: { done: false, questions: Q1, followUp: ['A-4'] } }];
   assert.deepEqual(unaskedRejections(s, one), ['A-5']);
-  // an ordinary round counts only when it asked something
   assert.deepEqual(unaskedRejections(s, [rej, { id: 8, kind: 'round', payload: { done: true, questions: [] } }]), ['A-4', 'A-5']);
   assert.deepEqual(unaskedRejections(s, [rej, { id: 8, kind: 'round', payload: { done: false, questions: Q1 } }]), []);
 });
 
-// ── A8 D8: files added or replaced after the interview ─────────────────
 const fileTurn = (id, action, fileId) => ({ id, kind: 'file', payload: { action, id: fileId, name: `${fileId}.pdf` } });
-/** A round; `files`: the files whose text its prompt carried (runRound records them). */
 const roundTurn = (id, done = true, files = []) => ({ id, kind: 'round', payload: { questions: [], done, ...(files.length ? { files } : {}) } });
 const file = (id, status = 'done') => ({ id, name: `${id}.pdf`, status });
 
@@ -225,7 +218,7 @@ test('readiness: while a file to ask about is still being read, the interview ch
 
 test('A6.1 D10 (plan review M4): a ticket file still downloading counts as one still being read: to ask about, and the reading hint', () => {
   const f = { spec: { goal: { text: 'g', measure: 'm' }, criteria: [{ id: 'R-po-1', text: 'c' }], assumptions: [], openQuestions: [] } };
-  const turns = [fileTurn(1, 'added', 'a'), roundTurn(2)];   // round 1 ran after its wait, without the file in payload.files
+  const turns = [fileTurn(1, 'added', 'a'), roundTurn(2)];
   assert.deepEqual(unaskedFiles([file('a', 'downloading')], turns), ['a']);
   const c = readiness(f, { turns, files: [file('a', 'downloading')] }).checks.find((x) => x.key === 'interview');
   assert.deepEqual([c.ok, c.hint], [false, 'Reading 1 file…']);

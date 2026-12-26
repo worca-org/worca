@@ -1,6 +1,3 @@
-// test/git-guard-call-sites.test.mjs — G2 at call sites whose guard the PR #854 review could revert with every test
-// still green: the Cursor adapter's git calls in a run checkout (core.fsmonitor runs on any index refresh), and the
-// retained-run snapshot diff, which must never run an external diff driver (GIT_EXTERNAL_DIFF in worca's env too).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, existsSync, rmSync, readFileSync, realpathSync } from 'node:fs';

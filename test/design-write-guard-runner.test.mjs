@@ -1,7 +1,3 @@
-// test/design-write-guard-runner.test.mjs — the Design write guard through the Claude runner (plan Task 4): the
-// `writeGuard` option rides the one --settings payload (inline and staged), a caller's extraSettings cannot switch it
-// off, runClaude refuses it on every other engine before the mock short-circuit, and (POSIX fake claude) a real spawn
-// carries it to a hook that decides.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync, realpathSync } from 'node:fs';
@@ -47,7 +43,6 @@ test('runClaude refuses it on an engine that cannot carry it', async () => {
   for (const bad of [false, 0, '']) await assert.rejects(runClaude({ cwd: tmpdir(), prompt: 'p', engine: 'codex', mock: true, writeGuard: bad }), /writeGuard/, `${JSON.stringify(bad)} is a value, never "no guard"`);
 });
 
-/** A fake claude (POSIX) that reports the two env switches that turn every settings hook off, as its result text. */
 async function hookSwitchesSeen(opts) {
   const dir = realpathSync.native(tmpDir('dwgr-'));
   const bin = join(dir, 'fake-claude.mjs');

@@ -1,8 +1,3 @@
-// test/cli-ui-egress-secret.test.mjs
-// `worca ui` seals the egress sidecar's shared secret out of its own environment (main()), then starts
-// ui/server.mjs. Found in a real hardened box on Docker Desktop: the server never got the secret, so every call it
-// makes to the sidecar (Settings › Network proxy, the move of an old in-box login) failed with "WORCA_EGRESS_SECRET
-// (or WORCA_EGRESS_SECRET_FILE) is required". The CLI must hand the sealed secret to the server, and only to it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -42,7 +37,6 @@ test('the server `worca ui` starts can use the egress sidecar secret', { skip: p
   const home = tmpDir('worca-cc-uiegress-');
   await writeFile(join(home, '.keep'), '');
   const port = await freePort();
-  // An API URL nothing answers: the server's error then says "cannot be reached", never "is required".
   const child = spawn(process.execPath, [CLI, 'ui', '--port', String(port), '--mock'], {
     env: { ...process.env, HOME: home, USERPROFILE: home, WORCA_HOME: home, WORCA_EGRESS_API_URL: 'http://127.0.0.1:1', WORCA_EGRESS_SECRET: SECRET },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -53,7 +47,7 @@ test('the server `worca ui` starts can use the egress sidecar secret', { skip: p
   try {
     let body = null;
     for (let i = 0; i < 100 && !body; i++) {
-      try { const r = await fetch(`http://127.0.0.1:${port}/api/proxy/status`); if (r.status === 200) body = await r.json(); } catch { /* not up yet */ }
+      try { const r = await fetch(`http://127.0.0.1:${port}/api/proxy/status`); if (r.status === 200) body = await r.json(); } catch {}
       if (!body) await new Promise((r) => setTimeout(r, 200));
     }
     assert.ok(body, `the UI never answered:\n${log}`);
@@ -63,7 +57,7 @@ test('the server `worca ui` starts can use the egress sidecar secret', { skip: p
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = new Promise((r) => child.once('exit', r));
-      child.kill('SIGTERM');   // forwarded to the server (cli-ui-signal.test.mjs), so it does not outlive the test
+      child.kill('SIGTERM');
       const t = setTimeout(() => child.kill('SIGKILL'), 15000);
       await exited; clearTimeout(t);
     }

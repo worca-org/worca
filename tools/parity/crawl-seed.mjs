@@ -1,5 +1,3 @@
-// tools/parity/crawl-seed.mjs — the crawl's seeded template (D2): one per worker, built with target A at that worker's fixed
-// paths, so every A, control and B server starts on a byte-identical copy (same ids, paths and sandbox commits).
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -11,7 +9,6 @@ import { seed } from './seed.mjs';
 const TOOL_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const GIT_ENV = { GIT_AUTHOR_NAME: 'parity', GIT_AUTHOR_EMAIL: 'parity@example.invalid', GIT_COMMITTER_NAME: 'parity',
   GIT_COMMITTER_EMAIL: 'parity@example.invalid', GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' };
-/** Every route param the catalogue fills; one left unset makes its routes "unfillable" (D6). */
 export const PARAM_KEYS = ['projectKey', 'pipelineId', 'threadId', 'runId', 'groupId', 'workspaceId', 'workflowId',
   'agentKey', 'scriptKey', 'requirementN', 'memoryName', 'mcpServerId', 'skillSetId', 'modelId', 'marketplaceId', 'pluginName'];
 
@@ -20,7 +17,6 @@ async function api(t, path, body, method = body === undefined ? 'GET' : 'POST') 
   if (!r.ok) throw new Error(`crawl seed: ${method} ${path} -> ${r.status}`);
   return r.json();
 }
-/** The first array in a list response (`{ workflows: […] }`, `[…]`, …). */
 const listOf = (j) => (Array.isArray(j) ? j : Object.values(j ?? {}).find(Array.isArray) ?? []);
 
 function gitRepo(dir) {
@@ -31,7 +27,6 @@ function gitRepo(dir) {
   execFileSync('git', [...safe, '-C', dir, 'commit', '-q', '--allow-empty', '-m', 'init'], { env });
 }
 
-/** Every entity a route param needs beyond seed(): through the public API, so it works for tree and package alike. */
 export async function extraSeed(t, ids, log = () => {}) {
   const out = {};
   const step = async (key, fn) => { try { const v = await fn(); if (v != null) out[key] = String(v); else log(`crawl seed: ${key}: none`); } catch (e) { log(`crawl seed: ${key}: ${e.message}`); } };
@@ -53,7 +48,7 @@ export async function extraSeed(t, ids, log = () => {}) {
   });
   await step('memoryName', async () => {
     await api(t, `/api/memory/projects/${encodeURIComponent(ids.projectKey)}/files/parity-note`, { text: '# parity note\n\nA memory for the crawl.\n' }, 'PUT');
-    return 'parity-note';   // a memory name has no extension (memory-store.mjs assertName)
+    return 'parity-note';
   });
   await step('mcpServerId', async () => (await api(t, '/api/mcp/servers', { name: 'parity', type: 'http', url: 'http://127.0.0.1:9/mcp' })).id);
   await step('skillSetId', async () => listOf(await api(t, '/api/mcp/sets')).map((s) => s.id).sort()[0]);
@@ -68,11 +63,6 @@ export async function extraSeed(t, ids, log = () => {}) {
   return out;
 }
 
-/**
- * Build one template: start `spec` on `fixed` (offline), seed it, stop it (SIGTERM checkpoints the WAL),
- * then copy home (without server.log) and sandbox to dir. Writes dir/ids.json and dir/clock.json ({ now }: the epoch ms
- * the browser clock is fixed to, the seed end + 1 h).
- */
 export async function buildTemplate(spec, fixed, dir, log = () => {}, { port } = {}) {
   const t = await startTarget(spec, { fixed, offline: true, ...(port ? { port } : {}) });
   let ids;

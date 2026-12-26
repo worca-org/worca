@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// src/cli/worca-cc.mjs
-//
-// CLI entry point. Checks the Node version and the installed packages, answers -v/-V/--version (also the bare word
-// `version`), gets the process ready for the command (the settings, the secret vault, the outbound proxy, git) and runs
-// it. commands.mjs lists the commands and what each one needs. The small ones and `worca ui` (--ui is an alias of
-// `ui start`; see cmdUi) are here, the others have a file each; a line with no subcommand is a run (bare-run.mjs).
-//
-// ESM, no external dependencies.
 
 import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
@@ -43,32 +35,18 @@ import { superviseUi } from '../core/ui-supervisor.mjs';
 import { SUPERVISOR_ENV, DRY_RUN_ENV, runNpmInstall, readUpdateRecord, writeUpdateRecord } from '../core/ui-update.mjs';
 import { envOptIn } from '../core/model-env.mjs';
 
-// ── node:sqlite runtime guard + warning filter ──────────────────────────────────
-// Drop ONLY the one-time ExperimentalWarning emitted by node:sqlite (the module is
-// stable enough for our use but still flagged experimental). Everything else (deprec-
-// ations, etc.) is re-printed unchanged. Belt-and-suspenders with the npm scripts'
-// --disable-warning=ExperimentalWarning (the primary suppressor): this filter is the
-// direct-bin fallback. We removeAllListeners('warning') FIRST so Node's default
-// printer no longer fires (a bare listener would NOT suppress the warning and would
-// double-print every OTHER warning), then attach our single filtering listener.
 process.removeAllListeners('warning');
 process.on('warning', (w) => {
   if (w && w.name === 'ExperimentalWarning' && /SQLite/i.test(w.message)) return;
   process.stderr.write(`${w?.stack || w?.message || w}\n`);
 });
-// ── --version ──────────────────────────────────────────────────────────────────
-// Answered BEFORE the Node preflight and before any flag validation: "which worca is
-// this?" is the first question asked when something else is broken, so it must work
-// on an unsupported Node and alongside an otherwise-bad command line. The bare word
-// `version` is only honoured in the subcommand slot (like `help`); the flags anywhere.
-// Output is the GNU/gh/go form, `<prog> <semver>`, on stdout, exit 0.
+
 const PKG_VERSION = createRequire(import.meta.url)('../../package.json').version;
 const VERSION_FLAGS = new Set(['-v', '-V', '--version']);
 if (process.argv[2] === 'version' || process.argv.slice(2).some((a) => VERSION_FLAGS.has(a))) {
   process.stdout.write(`worca ${PKG_VERSION}\n`);
   process.exit(0);
 }
-// Fail fast on an unsupported Node / missing node:sqlite BEFORE any DB is opened.
 preflightNode();
 // Why: Checked before any command: `ui restart` would stop a working UI and then fail to start it.
 if (process.argv[2] !== 'help' && !process.argv.slice(2).some((a) => a === '-h' || a === '--help')) {
@@ -83,8 +61,6 @@ function fail(msg) {
   process.stderr.write(`worca: ${msg}\n`);
   process.exit(2);
 }
-
-// ── terminal rendering ───────────────────────────────────────────────────────────
 
 const COLORS = {
   reset: '\x1b[0m',
@@ -107,15 +83,6 @@ function out(s) {
   process.stdout.write(s + '\n');
 }
 
-// ── subcommands ──────────────────────────────────────────────────────────────────
-
-// ── web UI lifecycle ─────────────────────────────────────────────────────────────
-//
-// The UI is a singleton over the machine-wide store, so `worca ui` never blindly
-// binds: it probes the port first (src/core/ui-instance.mjs). A Worca UI already
-// answering there is the EXPECTED state — print where it is and how to restart
-// it, exit 0. Only a port held by some other program is an error (exit 1).
-
 const UI_HELP = `worca ui: the web UI server
 
 Usage:
@@ -135,7 +102,6 @@ Options:
 \`worca --ui\` is an alias of \`worca ui start\`.
 `;
 
-/** Bind/probe port for a `worca ui` verb: --port > (instance file) > PORT env > default. */
 function resolveUiPort(a, { preferInstanceFile = false } = {}) {
   if (a.port !== undefined) {
     const n = Number(a.port);
@@ -151,7 +117,6 @@ function resolveUiPort(a, { preferInstanceFile = false } = {}) {
   return { port, host: process.env.WORCA_HOST || DEFAULT_UI_HOST };
 }
 
-/** Best-effort `open`/`start`/`xdg-open`; never throws, never keeps the CLI alive. */
 function openBrowser(url) {
   const [cmd, args] = process.platform === 'darwin' ? ['open', [url]]
     : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
@@ -161,10 +126,9 @@ function openBrowser(url) {
     // Why: With no opener installed (a server without xdg-open) the spawn error would crash `worca ui`.
     p.on('error', () => {});
     p.unref();
-  } catch { /* no browser opener on this box — the URL is printed anyway */ }
+  } catch {}
 }
 
-/** Spawn ui/server.mjs on `port` and inherit its stdio; on an update exit, install and start it again (superviseUi). Resolves with its exit code. */
 async function uiStart(a) {
   const { port, host } = resolveUiPort(a);
   const url = uiUrl({ host, port });
@@ -183,7 +147,6 @@ async function uiStart(a) {
       + `  Pick a free port:  worca ui --port ${port + 1}   (or set PORT)\n`);
     return 1;
   }
-  // A UI started earlier on some OTHER port is worth a note, not a refusal.
   const inst = readUiInstance();
   if (inst && inst.port !== port) {
     const other = await probeUi({ host: inst.host, port: inst.port });
@@ -193,20 +156,13 @@ async function uiStart(a) {
   const server = join(REPO_ROOT, 'ui', 'server.mjs');
   out(c('cyan', `Starting Worca UI on ${url}`));
   if (effectiveDebugSpawn().enabled) out(c('gray', `  node ${server}`));
-  const env = { ...process.env, PORT: String(port), [SUPERVISOR_ENV]: String(process.pid) };   // the server checks it against its ppid
-  // main() sealed the egress sidecar's secret out of process.env; the server needs it for the sidecar API and seals it again.
+  const env = { ...process.env, PORT: String(port), [SUPERVISOR_ENV]: String(process.pid) };
   Object.assign(env, egressSecretChildEnv());
   if (a.mock) env.WORCA_MOCK = '1';
   let child = null;
   const ac = new AbortController();
-  // Hand a stop to the server and wait for it (B2). In a container this process is what tini
-  // signals (tini -> entrypoint -> `worca ui`), and without a handler Node exited at once on
-  // SIGTERM: the server never saw the stop, so it neither paused its runs nor shut down cleanly.
-  // Forwarding is safe twice over: a terminal's Ctrl+C already reaches the server too, and the
-  // server's shutdown runs once. During an install there is no child: the signal aborts npm
-  // instead, and the loop ends.
   // Why: During an update there is no server to signal: only this abort ends the npm install and the loop.
-  const forward = (sig) => () => { ac.abort(); if (child) { try { child.kill(sig); } catch { /* already gone */ } } };
+  const forward = (sig) => () => { ac.abort(); if (child) { try { child.kill(sig); } catch {} } };
   const handlers = { SIGTERM: forward('SIGTERM'), SIGINT: forward('SIGINT'), SIGHUP: forward('SIGHUP') };
   for (const [sig, fn] of Object.entries(handlers)) process.on(sig, fn);
   const unhook = () => { for (const [sig, fn] of Object.entries(handlers)) process.off(sig, fn); };
@@ -237,7 +193,6 @@ async function uiStart(a) {
   } finally { unhook(); }
 }
 
-/** Stop the UI on the resolved port. Idempotent: "not running" exits 0. */
 async function uiStop(a, { quiet = false } = {}) {
   const { port, host } = resolveUiPort(a, { preferInstanceFile: true });
   const r = await stopUi({ host, port });
@@ -277,7 +232,6 @@ async function uiStatus(a) {
   return 1;
 }
 
-/** `worca ui [start|stop|restart|status|help] [--port <n>] [--open] [--mock]` */
 async function cmdUi(argv) {
   const verbs = new Set(['start', 'stop', 'restart', 'status']);
   let verb = 'start';
@@ -296,7 +250,6 @@ async function cmdUi(argv) {
   if (verb === 'stop') return uiStop(a);
   if (verb === 'status') return uiStatus(a);
   if (verb === 'restart') {
-    // Pin the port stop resolved (possibly from the instance file) so start reuses it.
     const { port } = resolveUiPort(a, { preferInstanceFile: true });
     a.port = String(port);
     const code = await uiStop(a, { quiet: true });
@@ -306,10 +259,6 @@ async function cmdUi(argv) {
   return uiStart(a);
 }
 
-// ── project registry subcommands ──────────────────────────────────────────────
-
-/** Parse a tiny argv slice for the `add` subcommand. Supports --path/--path=<dir> and
- *  --clone <url> [--branch <b>] [--name <folder>]. */
 function parseAddArgs(argv) {
   const positionals = [];
   let pathArg = null;
@@ -341,18 +290,15 @@ function parseAddArgs(argv) {
   return { name: positionals[0], path: pathArg, clone: clone.url ? clone : null };
 }
 
-/** After `worca add`: one line when origin already has a worca-memory branch (team memory E10). It only says so —
- *  the switch stays off — and never fails the add (detectTeamMemory never throws; bounded at 10 s). */
 async function teamMemoryHint(dir) {
   try {
     const { detectTeamMemory } = await import('../core/memory-team.mjs');
     if (await detectTeamMemory(dir) !== true) return;
     const here = resolve(process.cwd()) === resolve(dir);
     out(`team memory is available for this repo: \`worca memory team on${here ? '' : ` --project ${JSON.stringify(dir)}`}\``);
-  } catch { /* a hint never blocks `worca add` */ }
+  } catch {}
 }
 
-/** `worca add --clone`: the same path as the UI's Clone from URL (src/core/clone-project.mjs). */
 async function cmdAddClone(clone, positionalName) {
   const { cloneProject } = await import('../core/clone-project.mjs');
   const { getProjectsRoot } = await import('../core/settings.mjs');
@@ -361,7 +307,7 @@ async function cmdAddClone(clone, positionalName) {
     const { project } = await cloneProject({ url: clone.url, branch: clone.branch, name: clone.name || positionalName || null },
       { projectsRoot: getProjectsRoot(), listProjects, addProject });
     out(`Added project "${project.name}" -> ${project.path}`);
-    const { projectAddedWork } = await import('../core/project-added.mjs');   // the app's post-add work; it never throws
+    const { projectAddedWork } = await import('../core/project-added.mjs');
     await projectAddedWork(project.path, { vcs: getProjectByPath(project.path)?.vcs });
     await teamMemoryHint(project.path);
     return 0;
@@ -374,24 +320,17 @@ async function cmdAddClone(clone, positionalName) {
 async function cmdAdd(argv) {
   const { name: rawName, path: rawPath, clone } = parseAddArgs(argv);
   if (clone) return cmdAddClone(clone, rawName);
-  // Always route through normalizeProjectPath so display, storage, and
-  // basename() all see exactly the same string addProject will persist.
   const target = normalizeProjectPath(rawPath) || resolve(process.cwd());
   const typedName = rawName && rawName.trim();
   const name = typedName || basename(target);
   try {
     await addProject({ name, path: target });
     out(`Added project "${name}" -> ${target}`);
-    // What the app runs after an add (team metrics and policy discovery for a Git project, its readiness), awaited:
-    // CLI-only machines have no hourly loop, and a teammate's team branches must be seen without the UI server.
-    // It never throws, so nothing here blocks `worca add`.
     const { projectAddedWork } = await import('../core/project-added.mjs');
     await projectAddedWork(target, { vcs: getProjectByPath(target)?.vcs });
     await teamMemoryHint(target);
     return 0;
   } catch (err) {
-    // Another project has the folder's own name: whoever typed no name is told how to give one. Not when this path is
-    // registered (its key is; the same folder typed in another spelling can be added): no name helps there.
     const nameTaken = !typedName && /already exists$/.test(err?.message || '')
       && !(await listProjects()).some((p) => p.key === projectKey(target));
     const again = nameTaken ? `; pick another name: \`worca add <name>${rawPath ? ` --path ${JSON.stringify(target)}` : ''}\`` : '';
@@ -400,12 +339,6 @@ async function cmdAdd(argv) {
   }
 }
 
-/**
- * `worca readiness` — evaluate how ready a repo is for agent runs on the tools it uses (the run engine, run
- * history, tool files, the project's readiness.tools; or each --engine given). Prints what was judged, the result
- * and one line per failing check with its fix (or the final report with --json). Exit 0 ready/partial,
- * 2 not-ready (or any failing blocker), 1 error or unknown. WORCA_READINESS=0 turns the feature off unless --force.
- */
 async function cmdReadiness(argv) {
   const err = (msg) => { process.stderr.write(`worca readiness: ${msg}\n`); return 1; };
   const noValue = (flag) => `${flag} needs a value`;
@@ -436,7 +369,6 @@ async function cmdReadiness(argv) {
     : null;
   if (found) ({ path: dir, name, key, vcs } = found);
   else {
-    // A path (or the cwd) of a registered project is that project, so a Folder project keeps folder mode.
     dir = resolve(opts.project || process.cwd());
     const byPath = getProjectByPath(dir);
     if (byPath) ({ path: dir, name, key, vcs } = byPath);
@@ -447,7 +379,6 @@ async function cmdReadiness(argv) {
 
   let base;
   try {
-    // A registered Folder project runs on a copy of the folder: no git runs in it (an unregistered folder keeps git mode).
     const { effectiveWorkMode } = await import('../core/project-kind.mjs');
     const { gitState } = await import('../core/git-available.mjs');
     const folder = vcs !== null && effectiveWorkMode(vcs, (await gitState()).available) === 'folder';
@@ -507,9 +438,6 @@ async function cmdList() {
 async function cmdRemove(argv) {
   const name = (argv[0] || '').trim();
   if (!name) fail('Usage: worca remove <name>');
-  // The app's rule (src/core/project-remove.mjs): refused while a run of the project is going or parked (a paused run
-  // whose project is gone can never be resumed), and its schedules go with it. A folder Worca made is removed in the
-  // app, whose confirm names the folder it deletes.
   const { removeProjectChecked } = await import('../core/project-remove.mjs');
   let removed;
   try {
@@ -532,18 +460,6 @@ async function cmdRemove(argv) {
   return 0;
 }
 
-/**
- * `worca doctor` — reconcile crashed runs, then sweep `<worcaHome>/runs/*`
- * (§8.12), then sweep the LEGACY `<projectDir>/.worca-cc/worktrees/*` base of every
- * registered project (§6 Phase 7). This is what keeps a CLI-only user (who never
- * boots ui/server.mjs) from accumulating crashed-run roots — and leftovers from the
- * flip to detached run roots — forever. Prints keep/remove/quarantine dispositions
- * and always exits 0 — it is a report, not a gate.
- *
- * Ordering is PINNED (same as the server's bootMaintenance): reconcile FIRST so every
- * stale `running` row is already `interrupted` (a status BOTH sweeps' keep-set
- * protects), then the run-root sweep, then the legacy one.
- */
 async function cmdDoctor() {
   const { reconcileStaleRunning } = await import('../core/runs/run-ownership.mjs');
   const { runRootSweepLookups, legacySweepLookups } = await import('../core/runs/run-lookup.mjs');
@@ -551,7 +467,7 @@ async function cmdDoctor() {
   const { worcaHome } = await import('../core/projects.mjs');
   const { runRootMode } = await import('../core/settings.mjs');
   try {
-    const { reconciled } = reconcileStaleRunning({ liveIds: [] }); // CLI owns no live runs
+    const { reconciled } = reconcileStaleRunning({ liveIds: [] });
     out(`reconciled ${reconciled} stale running record(s) -> interrupted`);
   } catch (err) {
     process.stderr.write(`worca doctor: reconcile failed: ${err?.message || err}\n`);
@@ -564,9 +480,6 @@ async function cmdDoctor() {
     process.stderr.write(`worca doctor: v1-run sweep failed: ${err?.message || err}\n`);
   }
   try {
-    // Plan 08, C7: the ladder's step, run here too (a database stamped past 116 by another checkout never ran it), then
-    // the staged files of the features it closed. One transaction: a failure leaves nothing half closed. The folders go
-    // only after the COMMIT: a rolled-back step must not lose them.
     const { getDb } = await import('../core/db.mjs');
     const { closeOldShaperWork, removeClosedFeatureFiles, oldShaperClosedText } = await import('../core/migrations/old-shaper.mjs');
     const db = getDb();
@@ -576,7 +489,7 @@ async function cmdDoctor() {
       rec = closeOldShaperWork(db);
       db.exec('COMMIT');
     } catch (err) {
-      try { db.exec('ROLLBACK'); } catch { /* the throw below is the report */ }
+      try { db.exec('ROLLBACK'); } catch {}
       throw err;
     }
     // Why: Only after the COMMIT: a rollback brings the rows back, but not the deleted folders.
@@ -588,10 +501,6 @@ async function cmdDoctor() {
     process.stderr.write(`worca doctor: old Shaper check failed: ${err?.message || err}\n`);
   }
   try {
-    // The injected callbacks THROW on a DB failure instead of reporting "no row"
-    // (runs/run-lookup.mjs#runRootSweepLookups); the sweep records each throw in `failed`
-    // and leaves that run root untouched, so a broken sqlite file can never be read
-    // as "every run was deleted, reclaim them all".
     const res = await sweepRunRoots({
       worcaHome: worcaHome(),
       ...runRootSweepLookups(),
@@ -606,9 +515,6 @@ async function cmdDoctor() {
   } catch (err) {
     process.stderr.write(`worca doctor: run-root sweep failed: ${err?.message || err}\n`);
   }
-  // P4: BEFORE the legacy return 0 — that block short-circuits the whole function
-  // whenever the effective mode is not `detached` (the default), so an ask-worktree
-  // sweep appended after it would never run for most users.
   try {
     const { sweepAskWorktrees } = await import('../core/ask/worktrees.mjs');
     const res = await sweepAskWorktrees({ log: (level, msg) => out(level === 'warn' ? c('yellow', msg) : msg) });
@@ -616,14 +522,10 @@ async function cmdDoctor() {
   } catch (err) {
     process.stderr.write(`worca doctor: ask-worktree sweep failed: ${err?.message || err}\n`);
   }
-  // node-pty powers only the web UI's terminal pane (and Ask Worca's commands in it).
-  // Report-only: the server fixes the exec bit itself on the first terminal open
-  // (pty.mjs#ensureSpawnHelper); doctor never chmods, it prints the exact fix.
-  // BEFORE the legacy block for the same reason as the ask-worktree sweep above.
   try {
     const { spawnHelperStatus, spawnHelperDoctorLine } = await import('../core/terminal/pty.mjs');
     let ptyDir = null;
-    try { ptyDir = dirname(createRequire(import.meta.url).resolve('node-pty/package.json')); } catch { /* optional dependency not installed */ }
+    try { ptyDir = dirname(createRequire(import.meta.url).resolve('node-pty/package.json')); } catch {}
     if (!ptyDir) out('node-pty: not installed (the web UI terminal uses plain pipes; docs/terminal.md)');
     else {
       const line = spawnHelperDoctorLine(spawnHelperStatus(ptyDir));
@@ -639,8 +541,6 @@ async function cmdDoctor() {
   } catch (err) {
     process.stderr.write(`worca doctor: terminal shell check failed: ${err?.message || err}\n`);
   }
-  // The secret vault's OS key store: no vault or store module while the vault is not in use (the setting off and no
-  // vault file left). Read-only, and a warning never changes the exit code.
   try {
     const { secretVaultEnabled, vaultInUse } = await import('../core/secrets/flag.mjs');
     const { vaultUnavailableHere, DOCTOR_CONTAINER_LINE } = await import('../core/secrets/place.mjs');
@@ -657,19 +557,12 @@ async function cmdDoctor() {
     process.stderr.write('worca doctor: secrets check failed\n');
   }
   try {
-    // A TOTAL no-op while the effective mode is `legacy`: those paths hold every live
-    // and every paused run, so sweeping them would make the documented §10 rollback
-    // self-destroying. The mode is read ONCE here, so the legacy default costs not
-    // even a DB read.
     const mode = runRootMode();
     if (mode !== 'detached') {
       out(`legacy worktrees: skipped (run-root mode is "${mode}"; that base holds every live and paused run)`);
       return 0;
     }
     const projects = await listProjects();
-    // legacySweepLookups THROWS on a DB failure instead of reporting "no row", so a
-    // broken sqlite file skips the whole sweep (caught below) rather than reading
-    // every worktree of every project as row-less.
     const res = await sweepLegacyWorktreesAll(projects.map((p) => p.path), {
       mode,
       ...legacySweepLookups(),
@@ -688,9 +581,6 @@ async function cmdDoctor() {
   return 0;
 }
 
-/** `worca flags` — list / turn on / turn off / reset the feature flags (docs/feature-flags.md).
- *  Thin over src/core/flags.mjs (the same setter as PATCH /api/flags; open tabs pick the change up on
- *  their next load or reconnect). Exit codes: 0 ok, 2 usage, unknown key or WORCA_FLAGS-locked (fail()). */
 async function cmdFlags(argv) {
   const { listFlags, setFlags } = await import('../core/flags.mjs');
   const [verb = 'list', key, ...extra] = argv;
@@ -709,10 +599,7 @@ async function cmdFlags(argv) {
   return 0;
 }
 
-/** `worca resume <pipelineId>` — continue a paused pipeline from its resume point. */
 async function cmdResume(argv) {
-  // An unknown flag is ignored, and so is a switch with a value (`--ignore-cost-cap=false` must not lift the cap). A flag
-  // given without its value keeps its key, so the two model checks below can refuse it.
   const a = flagArgs(argv, {
     value: ['--reason', '--engine', '--model', '--effort', '--confirm-model'],
     bool: ['--mock', '--yes', '--non-interactive', '--ignore-cost-cap', '--past-team-cap', '--allow-unguarded-engine'],
@@ -729,27 +616,25 @@ async function cmdResume(argv) {
   const policyReason = a.reason ?? null;
   const engine = a.engine ?? null;
   const allowUnguardedEngine = !!a['allow-unguarded-engine'];
-  // --model: every remaining step runs on it (a usage limit spent on the provider the steps were on).
+
   const model = (a.model ?? '').trim();
   const effort = (a.effort ?? '').trim();
   if ('model' in a && !model) { process.stderr.write('worca resume: --model needs a model id\n'); return 1; }
-  // #1450 --confirm-model: "Continue on <model>" for a run paused waiting to confirm a premium model (POST /api/resume confirmModel).
   const confirmModel = (a['confirm-model'] ?? '').trim();
   if ('confirm-model' in a && !confirmModel) { process.stderr.write('worca resume: --confirm-model needs a model id\n'); return 1; }
   if (mock) process.env.WORCA_MOCK = '1';
 
   const { readPipelineForResume, reconcileStaleRunning } = await import('../core/runs/run-ownership.mjs');
   try {
-    const { reconciled } = reconcileStaleRunning({ liveIds: [] }); // CLI owns no live runs
+    const { reconciled } = reconcileStaleRunning({ liveIds: [] });
     if (reconciled) process.stdout.write(`reaped ${reconciled} interrupted pipeline(s)\n`);
-  } catch { /* best-effort: resume still works if the sweep fails */ }
+  } catch {}
   const saved = readPipelineForResume(id);
   if (!saved) {
     process.stderr.write(`pipeline ${id} not found\n`);
     return 1;
   }
   if (workModeOfRow(saved.row) === 'git' && !(await gitState()).available) { process.stderr.write(`worca: ${GIT_MISSING.message}\n`); return 1; }
-  // Workflow tests 3a (final review round 2): as the server, never resume a try (its key names the person's project).
   if (saved.row.is_test) {
     process.stderr.write(`pipeline ${id}: a test try cannot be resumed: finish the rest from its test\n`);
     return 1;
@@ -767,14 +652,11 @@ async function cmdResume(argv) {
     process.stderr.write(`worca resume: ${V1_RUN_RETIRED}\n`);
     return 2;
   }
-  // The v1 sweep runs AFTER this run's own guards: sweeping FIRST would NULL the
-  // point under test, so the caller would read "has no resume point" instead of
-  // the honest retirement message above.
   try {
     const { sweepV1Runs } = await import('../core/db.mjs');
     const swept = sweepV1Runs();
     if (swept.length) out(`retired ${swept.length} run(s) paused on the v1 engine`);
-  } catch { /* best-effort: resume still works if the sweep fails */ }
+  } catch {}
   if (saved.row.archived_at) {
     process.stderr.write('worca resume: pipeline is archived\n');
     return 1;
@@ -801,8 +683,7 @@ async function cmdResume(argv) {
       + 'Raise it: worca config set totalCostLimitUsd <usd>\n');
     return 1;
   }
-  // --ignore-cost-cap lifts this check; the override itself is written below, once every
-  // refusal has passed and just before the run starts.
+
   const spentSoFar = Number(saved.row.total_cost_usd || 0);
   if (budget.pipelineLimitUsd != null && spentSoFar >= budget.pipelineLimitUsd
       && !ignoreCap && !readCostCapOverride(id)) {
@@ -811,9 +692,6 @@ async function cmdResume(argv) {
     return 1;
   }
 
-  // Where the run resumes: the server's rule (src/core/run-resume.mjs), so what the app refuses (a workspace run whose
-  // workspace or a member is gone) is refused here too. The cwd fallback is the CLI's own: the default run flow needs
-  // no registration, so the `worca resume <id>` hint it prints must work for bare-cwd runs too.
   const { ResumeError, resumeTargetDirs } = await import('../core/run-resume.mjs');
   let projectDir; let workspace;
   try {
@@ -824,8 +702,6 @@ async function cmdResume(argv) {
     return 1;
   }
 
-  // Team policy gates (design §7, §12): soft. --past-team-cap records the choice (once per
-  // window for the total cap, per run for the pipeline cap); under --yes the harness warns instead.
   {
     const { checkTeamPipelineGate } = await import('../core/policy/gate.mjs');
     const { teamRunDiscover } = await import('../core/git-free/team-repo.mjs');
@@ -851,8 +727,6 @@ async function cmdResume(argv) {
     resume: saved,
     ...(confirmModel ? { confirmModel } : {}),
   });
-  // Cheap refusals the server also answers before it commits a resume: the run stays paused
-  // and nothing is armed. (resume() checks them all again.)
   const branch = saved.row.branch ? JSON.parse(saved.row.branch) : null;
   if (branch?.worktreeDir && !existsSync(branch.worktreeDir)) {
     process.stderr.write(`worca resume: worktree missing: ${branch.worktreeDir}\n`);
@@ -872,7 +746,6 @@ async function cmdResume(argv) {
     code = await attachAndDrive(orch, { auto }, () => orch.resume(), { out, c, fail });
   } catch (err) {
     if (err?.code !== 'RESUME_CLAIM_LOST') throw err;
-    // Another resume or a stop took the row first: nothing ran, so refuse in one plain line.
     process.stderr.write(err.rowStatus === 'running'
       ? `worca resume: ${id} is already being resumed (it is running)\n`
       : `worca resume: ${id} is no longer resumable (it is ${err.rowStatus})\n`);
@@ -882,14 +755,11 @@ async function cmdResume(argv) {
   return code;
 }
 
-// ── main ──────────────────────────────────────────────────────────────────────────
-
-/** The commands that live in this file; every other one is loaded by its row in commands.mjs. */
 const HERE = { add: cmdAdd, list: cmdList, remove: cmdRemove, resume: cmdResume, doctor: cmdDoctor, flags: cmdFlags, ui: cmdUi, readiness: cmdReadiness };
 
 async function main() {
   const argv = process.argv.slice(2);
-  const name = COMMANDS.has(argv[0]) ? argv[0] : '';   // '' is the bare run
+  const name = COMMANDS.has(argv[0]) ? argv[0] : '';
   const rest = name ? argv.slice(1) : argv;
   const command = COMMANDS.get(name);
   const run = async () => (HERE[name] || await command.load())(rest, { out, c, fail });
@@ -897,21 +767,17 @@ async function main() {
   if (command.standalone) return run();
   // Why: Before anything is spawned: every child, an agent too, would inherit the sidecar's secret.
   sealEgressSecret();
-  tightenSettingsFileMode();   // settings.json holds provider keys: owner-only (0600) on POSIX, never fatal
+  tightenSettingsFileMode();
   warnSettingsProblem();
-  // The graduated flags become settings, once, before anything reads them (the proxy, the secret migration).
   await migrateCorporateProxyFlag();
   await migrateSecretVaultFlag();
   const startsVault = command.primesVault;
   if (startsVault) {
-    // The vault key's load and the one-time move of file-stored secrets (local install only), under one deadline;
-    // never rejects.
     const { startSecretVault, vaultFilePresent } = await import('../core/secrets/flag.mjs');
     const { detectDeployment } = await import('../core/deployment.mjs');
     const { isRemoteMode, readRemoteAccessConfig } = await import('../core/remote-access.mjs');
     const started = await startSecretVault({ reason: 'cli', deployment: detectDeployment(process.env, { remoteMode: isRemoteMode(readRemoteAccessConfig(process.env)) }) });
     if (started.state !== 'off' || vaultFilePresent()) {
-      // D12: the pending message about moved secrets, on stderr only (scripts reading stdout see no change), until acknowledged.
       const { readNotice } = await import('../core/secrets/notice.mjs');
       const notice = readNotice();
       if (notice) {
@@ -920,33 +786,23 @@ async function main() {
       }
     }
   }
-  // A hosting platform's outbound network policy (src/core/egress-policy.mjs). A command (a pipeline
-  // started by hand in the container) runs its own policy proxy, or reuses the one a parent worca put
-  // in the environment. commands.mjs says which commands go without, and why.
-  // The settings watcher keeps a long run live: a saved networkProxy change swaps its upstream (AC-2.6).
   let fetchProxy = null;
   if (command.egress) {
     try {
       const egress = await startLiveEgress({ unref: true, vaultSettled: startsVault, log: (l) => process.stderr.write(`worca: egress: ${l}\n`),
-        // D8: a proxy turned on at runtime: this process's own fetch follows the new HTTPS_PROXY.
         onEnvChange: () => { fetchProxy = reinstallEnvProxy(fetchProxy); } });
       const egressLine = egressNotice(egress.current());
-      // Printed once per process, and only by commands that start the proxy (not `ui`, not `proxy`).
       if (egressLine && (egressLine.level === 'warn' || egressLine.text.startsWith('Corporate proxy:'))) process.stderr.write(`worca: ${egressLine.text}\n`);
     } catch (err) {
       process.stderr.write(`worca: outbound network policy: the policy proxy could not start (${err && err.message ? err.message : err})\n`);
       return 78;
     }
   }
-  // Outbound calls (pipelines, `worca broker`) honor HTTP(S)_PROXY / NO_PROXY (src/core/env-proxy.mjs).
-  // Only problems are printed: stdout belongs to the subcommand (some emit JSON).
   fetchProxy = useEnvProxy();
   const proxyLine = proxyNotice(fetchProxy);
   if (proxyLine?.level === 'warn') process.stderr.write(`worca: ${proxyLine.text}\n`);
   const uiFlag = argv.includes('--ui');
   if (command.git && !uiFlag) await gitState();
-  // `worca --ui [...]` is the historical spelling of `worca ui start [...]`; hand the
-  // remaining tokens to the ui parser so --port/--open/--mock work with either.
   if (!name && uiFlag) return cmdUi(argv.filter((t) => t !== '--ui'));
   return command.flush ? flushed(run()) : run();
 }

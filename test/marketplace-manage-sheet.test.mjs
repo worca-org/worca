@@ -1,4 +1,3 @@
-// test/marketplace-manage-sheet.test.mjs — the installed plugin sheet (board 3.3, F8) over P3's sheet.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -367,7 +366,7 @@ test('a pending answer polls every 5 s until it settles; past 5 minutes it stops
 test('closing the sheet stops a running test', async () => {
   let n = 0;
   const gate = deferred();
-  const m = mount({ plugins: [DUAL_ROW], wait: () => gate.p.then(() => new Promise((r) => setTimeout(r, 0))),   // a loop that ignores close yields, so it reds instead of hanging
+  const m = mount({ plugins: [DUAL_ROW], wait: () => gate.p.then(() => new Promise((r) => setTimeout(r, 0))),
     routes: dual(() => { n += 1; return ok({ ok: true, result: { ok: false, pending: true } }); }) });
   await m.manage.open('dual');
   m.$('[data-group="source:alpha"] .mk-test').click();
@@ -673,7 +672,7 @@ test('a re-run keeps "Run again" on the held button; the Enabled switch is held 
   assert.deepEqual([m.$('.mk-health-run').textContent.trim(), m.$('.mk-health-run').disabled, m.$('[data-sec="health"] .mk-chip').textContent.trim()],
     ['Run again', true, 'Running checks…']);
   d.resolve(ok({ ok: true, checks: CHECKS })); await settle();
-  const P = m.window.HTMLInputElement.prototype;      // a browser drops focus from a control that turns disabled
+  const P = m.window.HTMLInputElement.prototype;
   const d0 = Object.getOwnPropertyDescriptor(P, 'disabled');
   Object.defineProperty(P, 'disabled', { configurable: true, get() { return d0.get.call(this); },
     set(v) { if (v && this.ownerDocument.activeElement === this) this.blur(); d0.set.call(this, v); } });
@@ -707,7 +706,7 @@ test('a value typed while a successful Save is out keeps the sheet open with it;
   pick(m, 'source:alpha', 'token', 'a2');
   m.$('[data-act="save"]').click();
   await settle();
-  pick(m, 'source:beta', 'token', 'b2');   // typed while alpha's PUT is out
+  pick(m, 'source:beta', 'token', 'b2');
   gate.resolve(ok({ ok: true }));
   await settle();
   assert.deepEqual([m.manage.isOpen(), m.$('[data-group="source:beta"] [data-key="token"]').value, m.notified.length], [true, 'b2', 1],
@@ -743,9 +742,9 @@ test('a Save still out from a sheet SM70 closed holds nothing in the next openin
     [['openUpdateReview', 'openRemove'], 1, ['#new']], 'the new opening\'s hand-offs, Test connection and landing link work');
   await m.manage.open('github-source');
   pick(m, 'source:github', 'closeOnDone', 'yes');
-  m.$('[data-act="save"]').click();   // this opening's own Save (its PUT is the third)
+  m.$('[data-act="save"]').click();
   await settle();
-  g1.resolve(ok({ ok: true }));   // the first opening's Save answers
+  g1.resolve(ok({ ok: true }));
   await settle();
   m.$('.mk-remove').click();
   assert.deepEqual(m.page.acts.map((a) => a[0]), ['openUpdateReview', 'openRemove'], 'this opening\'s Save is still out: Remove… waits');
@@ -761,7 +760,7 @@ test('a refresh landing while the Enabled switch\'s request is out leaves the sw
   sw.checked = false;
   sw.dispatchEvent(new m.window.Event('change', { bubbles: true }));
   await settle();
-  m.page.emit({ plugins: [ROW] });   // read before the POST landed (e.g. a marketplace refresh): still enabled
+  m.page.emit({ plugins: [ROW] });
   assert.deepEqual([sw.disabled, sw.checked], [true, false]);
   gate.resolve(ok({ ok: true, enabled: false }));
   await settle();
@@ -785,7 +784,6 @@ test('reopening while Doctor still runs shows that run and starts no second one'
     [1, ['Running checks…', true], '8 of 8 checks passed']);
 });
 
-// A browser drops focus from a control that turns disabled (jsdom keeps it): blur first, as Chrome does.
 function blurOnDisable(win, Ctor) {
   const P = win[Ctor].prototype;
   const d0 = Object.getOwnPropertyDescriptor(P, 'disabled');
@@ -832,7 +830,7 @@ test('the Enabled switch takes focus back after its request only when nothing el
   sw.focus(); sw.checked = false; sw.dispatchEvent(new m.window.Event('change', { bubbles: true }));
   await settle(2);
   const next = m.$('.mk-review-update');
-  next.focus();                                        // Tab onward while the request is out
+  next.focus();
   e.resolve(ok({ ok: true, enabled: false }));
   await settle();
   assert.equal(m.doc.activeElement, next);
@@ -855,9 +853,9 @@ test('a refresh that rebuilds the head\'s update row gives its focus to the fres
   const m = mount();
   await m.manage.open('github-source');
   m.$('.mk-review-update').focus();
-  m.page.emit({ plugins: [ROW] });   // e.g. the entry's marketplace refresh landing (seconds after the page opened)
+  m.page.emit({ plugins: [ROW] });
   assert.equal(m.doc.activeElement, m.$('.mk-review-update'), 'the rebuilt button, never <body>');
-  m.page.emit({ plugins: [{ ...ROW, latest: null }] });   // the update landed from another tab
+  m.page.emit({ plugins: [{ ...ROW, latest: null }] });
   assert.equal(m.doc.activeElement, m.$('input.mk-manage-enable'));
 });
 
@@ -915,7 +913,7 @@ test('a profile re-read that fails after "Discard and switch" gives focus back t
     'GET /api/plugins/jira-source': ok({ ...DETAIL, plugin: JIRA, inventory: { taskSources: [{ id: 'jira', displayName: 'Jira' }] } }),
     'GET /api/plugins/jira-source/config': ok(src('work')),
     'GET /api/plugins/jira-source/config?profile=home': fail(500, { error: 'config load failed: EACCES' }) } });
-  m.deps.confirmModal = async () => { m.doc.activeElement?.blur(); return true; };   // the app's confirm leaves focus on <body>
+  m.deps.confirmModal = async () => { m.doc.activeElement?.blur(); return true; };
   await m.manage.open('jira-source');
   pick(m, 'source:jira', 'baseUrl', 'https://typed');
   const sel = m.$('select.mk-profile-sel');

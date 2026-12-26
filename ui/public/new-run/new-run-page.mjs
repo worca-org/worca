@@ -1,28 +1,3 @@
-// ui/public/new-run/new-run-page.mjs — the New run form: its parts, entering and leaving it, and the order it is wired in.
-// Each part has its own file and its own state:
-//   workflow-picker.mjs        the New run form's workflow
-//   guardrail-picker.mjs       the New run form's guardrail set
-//   agent-rows.mjs             the New run form's Agents block
-//   step-config.mjs            the project's stored setup behind the New run form
-//   run-engine.mjs             what a run of the New run form runs on
-//   run-tags.mjs               the New run form's tags
-//   mock-switch.mjs            the New run form's Mock switch
-//   task-source.mjs            where the task of the New run form comes from
-//   task-files.mjs             the files of the New run form
-//   attached-requirements.mjs  the Requirements features attached to a New run
-//   task.mjs                   the task typed in the New run form as one thing
-//   run-target.mjs             what a New run runs over
-//   project-picker.mjs         the New run form's project select
-//   branches.mjs               the New run form's branches
-//   branch-outcomes.mjs        what a New run would start from
-//   workspace-branches.mjs     a workspace in the New run form
-//   start-run.mjs              Start on the New run form
-//   form-schedule.mjs          a New run that starts later
-//   prefill.mjs                the New run form opened filled in
-// The setup below them (`state` in app.js) is shared with the presets, the policy line and the chat, which read the same form.
-// `form` is what the parts and app.js read of each other: every part puts its functions on it, and what it lets others read of its state.
-// While it starts, app.js calls wireSetup, wireTask, wireProject, wireRunTarget, wireStart, mountAttachedRequirements and
-// mountSmartNaming in this order: listeners fire in the order they are added, and app.js adds others in between.
 import { describeNewRun } from '../../../src/shared/away-mode/describe.mjs';
 import { fetchAwayMode } from '../settings/away-card.mjs';
 import { createAgentRows } from './agent-rows.mjs';
@@ -48,7 +23,6 @@ import { createWorkspaceBranches } from './workspace-branches.mjs';
 export function createNewRunPage({ host: el, deps }) {
   const { state, clearRerun, schedulePolicyLine, refreshMentionHighlights } = deps;
   const form = {};
-  /** A getter stays one: a part's state is read when it is needed, never copied. */
   const add = (part) => Object.defineProperties(form, Object.getOwnPropertyDescriptors(part));
   add(createWorkflowPicker({ host: el, deps, form }));
   add(createGuardrailPicker({ host: el, deps, form }));
@@ -62,7 +36,7 @@ export function createNewRunPage({ host: el, deps }) {
   add(createAttachedRequirements({ host: el, deps, form }));
   add(createTask({ host: el, deps, form }));
   add(createRunTarget({ host: el, deps, form }));
-  add(createProjectPicker({ host: el, deps, form }));   // reads the attached requirements while it is made: after them
+  add(createProjectPicker({ host: el, deps, form }));
   add(createBranches({ host: el, deps, form }));
   add(createBranchOutcomes({ host: el, deps, form }));
   add(createWorkspaceBranches({ host: el, deps, form }));
@@ -70,7 +44,6 @@ export function createNewRunPage({ host: el, deps }) {
   add(createFormSchedule({ host: el, deps, form }));
   add(createPrefill({ host: el, deps, form }));
 
-  /** The New-run "Mark this run" hint, from the user-level settings (the project is not fixed until submit). */
   function paintNewRunAwayHint() {
     const h = document.getElementById('nightModeHint');
     if (h) h.textContent = describeNewRun(state.awayMode || {});
@@ -82,31 +55,23 @@ export function createNewRunPage({ host: el, deps }) {
     form.restoreNewRunAttach();
     paintNewRunAwayHint();
     if (!state.awayMode) void fetchAwayMode().then((d) => { if (d) { state.awayMode = d; paintNewRunAwayHint(); } });
-    schedulePolicyLine();                    // team policy notes for the current target (board 8)
-    // Drop the per-id workflow memo on every (re-)entry so a workflow re-saved
-    // in the Workflows view repaints with its new topology rather than the cached one.
+    schedulePolicyLine();
     state.workflowCache = {};
-    // #new/schedule (Schedules › New schedule): the New schedule dialog over New run. The hash is then plain #new,
-    // so Back and a reload never re-open it.
     if (param === 'schedule') {
-      try { window.history.replaceState(null, '', '#new'); } catch { /* ignore */ }
-      document.querySelector('.view[data-view="new"]')?.classList.add('sched-first');   // no empty form behind the dialog
-      // A Schedules page example card: its task and its time seed the dialog; the New run form is left alone.
+      try { window.history.replaceState(null, '', '#new'); } catch {}
+      document.querySelector('.view[data-view="new"]')?.classList.add('sched-first');
       const ex = form.takeScheduleExample();
       setTimeout(() => { void form.openNewScheduleDialog(ex); }, 0);
     }
     if (param.startsWith('after/')) {
       const ref = param.slice('after/'.length);
-      try { window.history.replaceState(null, '', '#new'); } catch { /* ignore */ }
+      try { window.history.replaceState(null, '', '#new'); } catch {}
       setTimeout(() => { void form.openAfterForNew(ref); }, 0);
     }
     if (form.newPipelinePrefill) {
       // Why: Both at once race: the refresh can land last and put back the guardrail set the card replaced.
       form.applyAskPrefill();
     } else if (prevView && prevView !== 'new') {
-      // Coming BACK to the form (not boot — loadConfig owns the first fill): a
-      // workflow saved in Composer or a guardrail set created in Guardrails must
-      // show up in the pickers without a page reload.
       form.refreshNewPipelinePickers();
     }
   }

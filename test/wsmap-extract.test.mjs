@@ -1,4 +1,3 @@
-// test/wsmap-extract.test.mjs — stage 1: facts, coverage, needs, graph probe, survey brief (wsmap P1).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, symlink } from 'node:fs/promises';
@@ -7,7 +6,6 @@ import { join } from 'node:path';
 import { extractWorkspace, failedExtract, surveyBrief } from '../src/core/workspace-map/extract.mjs';
 import identity from '../src/core/workspace-map/detectors/identity.mjs';
 import npm from '../src/core/workspace-map/detectors/pkg-npm.mjs';
-// P3/P4 append detectors to DETECTORS; these tests pin P1's own two so later plans cannot move them.
 const P1_DETECTORS = Object.freeze([identity, npm]);
 import { LIMITS } from '../src/shared/workspace-map/limits.mjs';
 import { makeRepos, git, writeFiles } from './helpers/wsmap-p1-repos.mjs';
@@ -89,7 +87,6 @@ test('extract redacts detector errors and aliases (before lower-casing); an over
 test('a static fact that cites a line inside a PEM block keeps no key material (match / detail → ***)', async () => {
   const w = await makeRepos({ app: { 'config/tls.yaml': 'cert: |\n  -----BEGIN PRIVATE KEY-----\n  MIIEvQIBADANBgkqhkiG9w0BAQEF\n  -----END PRIVATE KEY-----\nurl: http://billing:8080\n' } });
   try {
-    // A stand-in for a careless detector (a future config reader): it cites the PEM body line itself.
     const pem = { id: 'pem', claims: (rel) => rel === 'config/tls.yaml', detect: (file) => ({
       facts: [{ kind: 'other', dir: 'consumes', key: 'tls key', file: file.rel, line: 3, match: 'MIIEvQIBADANBgkqhkiG9w0BAQEF', detail: 'MIIEvQIBADANBgkqhkiG9w0BAQEF' },
         { kind: 'service', dir: 'consumes', key: 'billing:8080', file: file.rel, line: 5, match: 'http://billing:8080' }],
@@ -149,7 +146,7 @@ test('graph probe: a graph over 16 MiB is not parsed; freshness comes from its t
 });
 
 test('graph probe: a symlinked graph.json is never followed out of the member (C10)', async () => {
-  if (process.platform === 'win32') return; // symlinks need elevation there
+  if (process.platform === 'win32') return;
   const w = await makeRepos({ app: { 'package.json': pkg('app') } });
   try {
     await writeFiles(w.root, { 'elsewhere.json': JSON.stringify({ nodes: [{ id: 'a' }], links: [], built_at_commit: 'x' }) });
@@ -157,7 +154,6 @@ test('graph probe: a symlinked graph.json is never followed out of the member (C
     await symlink(join(w.root, 'elsewhere.json'), join(w.members[0].dir, 'graphify-out', 'graph.json'));
     const doc = await extractWorkspace({ name: 'S', members: w.members, detectors: P1_DETECTORS, now: NOW });
     assert.equal(doc.members.app.graph, null);
-    // …nor is a graphify-out/ DIRECTORY symlinked out of the member (lstat checks the last component only).
     await rm(join(w.members[0].dir, 'graphify-out'), { recursive: true, force: true, maxRetries: 3 });
     await writeFiles(w.root, { 'outside/graph.json': JSON.stringify({ nodes: [{ id: 'a' }, { id: 'b' }], links: [], built_at_commit: 'x' }) });
     await symlink(join(w.root, 'outside'), join(w.members[0].dir, 'graphify-out'));
@@ -172,7 +168,7 @@ test('a detector that returns a promise is recorded as an error; its rejection n
   const doc = await extractWorkspace({ name: 'Shop', members: ws.members, detectors: [...P1_DETECTORS, later], now: NOW });
   assert.match(doc.members.web.coverage.detectors.async.error, /detector returned a promise/);
   assert.equal(doc.members.web.coverage.detectors['pkg-npm'].facts, 3);
-  await new Promise((done) => setImmediate(done)); // an unhandled rejection would fail this file here
+  await new Promise((done) => setImmediate(done));
 });
 
 test('failedExtract and a crashing extract: every member none with the error (D2)', async () => {

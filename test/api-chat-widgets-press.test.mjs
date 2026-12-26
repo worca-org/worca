@@ -1,7 +1,3 @@
-// test/api-chat-widgets-press.test.mjs — a widget button's press (plan 01 C10, README S11, S12): it checks the button's
-// proposal with checkThreadProposal (turn: null) on a real project and thread, posts "You pressed" and the card, holds
-// the button and starts no turn. No flag gates it: `WORCA_FLAGS` is emptied before the server is imported. A widget whose
-// button the set-time check would refuse is written straight through the store.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -72,7 +68,6 @@ const canon = (...ws) => {
   assert.equal(r.ok, true, JSON.stringify(r.errors));
   return r.widgets;
 };
-/** A chat pinned to the project, its widget written straight through the store. */
 const chatWith = (widget = P(), key = projectKey) => {
   const id = store.createThread({ title: 'chat' }).id;
   store.updateThread(id, { context: { pinned: true, projectKey: key } });
@@ -123,7 +118,6 @@ test('a second press shows the open card', async () => {
 });
 
 test('a stale hold is cleared and the press goes on as a fresh one (Δ3)', async () => {
-  // The held card is missing.
   const id = chatWith();
   widgets.holdButton(id, 'plans', 'build', 'card_00000000');
   const r = await press(id);
@@ -131,14 +125,12 @@ test('a stale hold is cleared and the press goes on as a fresh one (Δ3)', async
   assert.notEqual(r.body.cardId, 'card_00000000');
   assert.equal(r.body.open, undefined);
   assert.deepEqual(holdOf(id), { card: r.body.cardId, state: 'waiting' });
-  // The held card's state no longer holds (released with no hook, e.g. by an older server).
   store.updateCardBlock(id, r.body.cardId, { state: 'dismissed' });
   const r2 = await press(id);
   assert.equal(r2.status, 200);
   assert.notEqual(r2.body.cardId, r.body.cardId);
   assert.deepEqual(holdOf(id), { card: r2.body.cardId, state: 'waiting' });
   assert.equal(cardRows(id).length, 2);
-  // A stale hold is cleared even when the fresh check then refuses: the button reads ready, not waiting.
   const refused = chatWith(P(), 'gone-00000009');
   widgets.holdButton(refused, 'plans', 'build', 'card_00000000');
   assert.equal((await press(refused)).status, 409);
@@ -146,7 +138,6 @@ test('a stale hold is cleared and the press goes on as a fresh one (Δ3)', async
 });
 
 test('two presses at once post one card', async () => {
-  // Four windows at once, so the presses overlap the first one's check.
   const id = chatWith();
   const answers = await Promise.all([press(id), press(id), press(id), press(id)]);
   const posted = answers.filter((x) => x.status === 200 && !x.body.open);
@@ -224,7 +215,6 @@ test('after a decline a press supersedes the old card', async () => {
   assert.equal(old.supersededBy, b);
   assert.equal(store.findCard(id, b).block.state, 'proposed');
   assert.deepEqual(holdOf(id), { card: b, state: 'waiting' });
-  // A card of the button that started and failed is no proposal any more: a newer press leaves it as it is.
   mod._testing.flipCard(id, b, { state: 'started' });
   mod._testing.flipCard(id, b, { state: 'failed', error: 'no run' });
   assert.equal(holdOf(id), undefined, 'failed: ready');
@@ -260,7 +250,6 @@ test("the follower learns the run's pipeline id: the button becomes a live row o
   const { cardId } = (await press(id)).body;
   mod._testing.flipCard(id, cardId, { state: 'started', runId: 'uuid-WIDGET' });
   store.linkRun(id, { runId: 'uuid-WIDGET', cardId, origin: 'card' });
-  // A sequence member's link has no card id (S16): it never swaps a button.
   store.linkRun(id, { runId: 'uuid-MEMBER', origin: 'sequence' });
   const member = mkOrch();
   mod._testing.attachAskFollower(member, { threadId: id, runId: 'uuid-MEMBER', cardId: null });
@@ -290,8 +279,6 @@ test("a turn keeps the widget by id while its run's pipeline id lands: the run's
   mod._testing.flipCard(id, cardId, { state: 'started', runId: 'uuid-KEEP' });
   assert.deepEqual(holdOf(id), { card: cardId, state: 'starting' });
   const tools = defaultWidgetDeps({ threadId: id, env: { WORCA_ASK_WIDGETS: '1' } }).chatWidgets;
-  // set_widgets reads the column and resolves { id: 'plans' } before its first await; the swap lands inside that await
-  // (in classic mode the tool child is another process, so it can land at any time).
   const pending = tools.set({ widgets: [{ id: 'plans' }, { id: 'notes', title: 'Notes', rows: [{ label: 'One' }, { label: 'Two' }] }] },
     { turnOrigin: 'person' });
   widgets.swapButton(id, cardId, { run: '3f9a1c2e' });
@@ -307,14 +294,12 @@ test("a turn keeps the widget by id while its run's pipeline id lands: the run's
   assert.equal(cardRows(id).length, 1, 'no second card, no second run');
 });
 
-/** A chat whose widget the person's own turn wrote: a press of its button starts the card (chat flow C5). */
 const personChat = () => {
   const id = store.createThread({ title: 'chat' }).id;
   store.updateThread(id, { context: { pinned: true, projectKey } });
   widgets.writeWidgetList(id, canon(P()), { origin: 'person', whole: ['plans'], tierOf: () => 3 });
   return id;
 };
-/** Worca's starts, counted and never run. */
 const countStarts = () => {
   const start = mod._testing.ctx.autoStarter.start;
   const seen = [];
@@ -335,9 +320,7 @@ test("D20: a turn sends the widget whole with the button it read before the run'
     const tools = defaultWidgetDeps({ threadId: id, env: { WORCA_ASK_WIDGETS: '1' } }).chatWidgets;
     const read = (await tools.get()).widgets.find((w) => w.id === 'plans');
     assert.deepEqual(read.buttons.map((b) => b.state), ['starting']);
-    // The run's first state: the button becomes the run's row and its hold ends.
     widgets.swapButton(id, cardId, { run: '3f9a1c2e' });
-    // The turn marks the rows done and sends the widget whole, as the tool says to change one widget, with the button it read.
     const resend = { id: 'plans', title: read.title, rows: read.rows.map((r) => ({ label: r.label, state: 'done' })),
       buttons: read.buttons.map((b) => ({ id: b.id, label: b.label, propose: b.propose })) };
     const set = await tools.set({ widgets: [resend] }, { turnOrigin: 'person' });
@@ -348,11 +331,9 @@ test("D20: a turn sends the widget whole with the button it read before the run'
     assert.deepEqual(await press(id), { status: 200, body: { cardId, open: true } });
     assert.deepEqual(starts.seen, [cardId], 'no second start');
     assert.equal(cardRows(id).length, 1, 'no second card');
-    // The card is shown before the proposal is checked again: a scope that no longer holds still opens it.
     store.updateThread(id, { context: { pinned: true, projectKey: 'gone-00000009' } });
     assert.deepEqual(await press(id), { status: 200, body: { cardId, open: true } });
     store.updateThread(id, { context: { pinned: true, projectKey } });
-    // A new proposal on that button is a new offer: its press posts its card and starts it; the started card stays.
     widgets.writeWidgetList(id, canon(P(button({ title: 'Build it', brief: 'Build the plans again' }))), { origin: 'person', whole: ['plans'], tierOf: () => 3 });
     const fresh = await press(id);
     assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
@@ -364,10 +345,9 @@ test("D20: a turn sends the widget whole with the button it read before the run'
 });
 
 test('D20: a card of the button that starts while a new press is checked: the press opens it and posts nothing', async () => {
-  const id = chatWith();   // a woken turn's button: the press posts its card and starts nothing
+  const id = chatWith();
   const a = (await press(id)).body.cardId;
-  widgets.setHoldState(id, a, null);   // the hold is gone (a rewrite in another spelling drops it)
-  // The route reads askInFlight twice: before the check and right after it. The card starts in that window.
+  widgets.setHoldState(id, a, null);
   const jobs = mod._testing.askJobs;
   let reads = 0;
   const get = jobs.get;
@@ -383,7 +363,6 @@ test('D20: a card of the button that starts while a new press is checked: the pr
 });
 
 test('a button that changed or went while its proposal was checked: 409 changed, 404 no such button; nothing posted', async () => {
-  // The route reads askInFlight twice: before the check and right after it. The second read is the window.
   const jobs = mod._testing.askJobs;
   const during = async (id, change) => {
     let reads = 0;
@@ -424,8 +403,6 @@ test("a button's comment ids are parked on its card, as a turn's proposal does",
 });
 
 test("a press while the same button's press is being checked: 409 pressing, one card", async () => {
-  // Deterministic overlap: the route handler itself is called for the second press from inside the first press's
-  // first askInFlight read, which comes after the first press took the button and before its proposal check.
   const PATH = '/api/ask/threads/:id/widgets/:widgetId/buttons/:buttonId/press';
   const layer = mod.app.router.stack.find((l) => l.route && l.route.path === PATH);
   assert.ok(layer, 'the press route is registered');
@@ -445,6 +422,5 @@ test("a press while the same button's press is being checked: 409 pressing, one 
   assert.equal(first.status, 200);
   assert.deepEqual([second.code, second.body], [409, { error: 'pressing' }]);
   assert.equal(cardRows(id).length, 1);
-  // The key is released once the press is answered: the next press shows the open card.
   assert.deepEqual((await press(id)).body, { cardId: first.body.cardId, open: true });
 });

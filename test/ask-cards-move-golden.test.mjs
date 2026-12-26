@@ -1,15 +1,3 @@
-// test/ask-cards-move-golden.test.mjs — plan 08 (C4, point 1): the move golden of slice 08-2. The plain question cards,
-// the check fold, the role fold and the review checklists left ui/public/shape/ for neutral homes (ui/public/ask/,
-// ui/public/requirements-attach/, ui/public/runs/) and draw exactly what they drew before the move. Nine cases, each
-// the panel's `outerHTML` in jsdom with TZ=UTC; each renderer comes from its new path when that file exists, else from
-// its old one, so this file runs unchanged on the tree before the move.
-//
-// The fixture was made ONCE, from a `git archive` of the commit before 08-2, never from this tree:
-//   D=$(mktemp -d "$TMPDIR/golden.XXXXXX"); git archive b811a8f65 | tar -x -C "$D"
-//   node -e "require('fs').symlinkSync('$PWD/node_modules', '$D/node_modules')"; cp test/ask-cards-move-golden.test.mjs "$D/test/"
-//   (cd "$D" && UPDATE_ASK_CARDS_GOLDEN=1 node tools/test.mjs test/ask-cards-move-golden.test.mjs)
-//   cp "$D/test/fixtures/ask-cards-move-golden.json" test/fixtures/
-// Do NOT regenerate it on a later tree: it is the proof that the move changed nothing.
 process.env.TZ = 'UTC';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +10,6 @@ const CAPTURED_AT = 'b811a8f65';
 const UPDATE = process.env.UPDATE_ASK_CARDS_GOLDEN === '1';
 const golden = UPDATE ? { capturedAt: CAPTURED_AT, cases: {} } : JSON.parse(readFileSync(FIXTURE, 'utf8'));
 after(() => { if (UPDATE) writeFileSync(FIXTURE, `${JSON.stringify(golden, null, 2)}\n`); });
-/** The markup as nodes: the order an element's attributes were set in is not part of a drawing, all the rest is. */
 const parse = (html) => { const box = doc.createElement('div'); box.innerHTML = html; return box; };
 const check = (name, value) => {
   if (UPDATE) { golden.cases[name] = value; return; }
@@ -30,7 +17,6 @@ const check = (name, value) => {
   if (!parse(value).isEqualNode(parse(golden.cases[name]))) assert.equal(value, golden.cases[name], name);
 };
 
-/** The module at `now` (the new home) when it exists, else at `was` (the old one); `name` must be one of its exports. */
 async function from(now, was, name) {
   const at = existsSync(new URL(`../${now}`, import.meta.url)) ? now : was;
   const mod = await import(`../${at}`);
@@ -51,7 +37,6 @@ const ROLE_REVIEWS = { rounds: [{ node: 'n_review', pass: 1, roles: [
   { key: 'correctness', label: 'Correctness', findings: [{ id: 'correctness-1-1', status: 'open', severity: 'major' }] },
   { key: 'security', label: 'Security', findings: [] }] }] };
 
-// The nine cases run in this one order: the checklist view numbers its ids by call (`shape-cl-${++seq}`).
 test('gate-issues: the gate card with two open issues', async () => {
   const renderGateCard = await from('ui/public/ask/gate-card.mjs', 'ui/public/shape/step-card.mjs', 'renderGateCard');
   const panel = panelOf();
@@ -87,7 +72,6 @@ test('recovery-network-abort: the network note and Abort', async () => {
   const panel = panelOf();
   renderRecoveryCard(panel, { kind: 'recovery', id: 'q3', recovery: { cls: 'network', network: { host: 'api.example.com', until },
     options: [{ id: 'retry' }, { id: 'abort' }] } }, { doc, title: 'A step failed', chip: 'Recovery', submit });
-  // The one word that changed since: the retry's end is on the reader's own clock.
   const said = `(until ${dueTime(until)})`;
   assert.ok(panel.textContent.includes(said), said);
   check('recovery-network-abort', panel.outerHTML.replace(said, '(until 12:00)'));

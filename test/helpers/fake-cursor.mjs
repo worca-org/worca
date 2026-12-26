@@ -1,12 +1,7 @@
-// test/helpers/fake-cursor.mjs — a POSIX stand-in for the cursor-agent binary: it records its argv, env, cwd and
-// the cwd's `.cursor/cli.json` / `.cursor/mcp.json` at spawn time, then prints a canned stream-json run.
-// `status` prints `statusText` and exits `statusExit` (the sign-in check), without touching the records. `sh` is shell
-// run in the cwd after the record and before the stream: an agent's own edits during the spawn.
 import { writeFileSync, chmodSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { shq } from '../../src/core/exec-env/shell.mjs';
 
-/** The stream-json lines of one successful Cursor run whose reply is `text`. */
 export function cursorReplyLines(text, chatId = '00000000-0000-4000-8000-0000000000ca') {
   return [
     { type: 'system', subtype: 'init', session_id: chatId, model: 'Auto' },
@@ -15,11 +10,6 @@ export function cursorReplyLines(text, chatId = '00000000-0000-4000-8000-0000000
   ];
 }
 
-/**
- * @param {string} dir
- * @param {string|null} reply
- * @param {{fail?:string|null, exit?:number, lines?:object[]|null, statusText?:string, statusExit?:number, sh?:string}} [o]
- */
 export function fakeCursor(dir, reply, { fail = null, exit = 0, lines: given = null, statusText = 'Logged in as dev@example.com', statusExit = 0, sh = '' } = {}) {
   const bin = join(dir, 'cursor-agent');
   const rec = join(dir, 'cursor-record.json');

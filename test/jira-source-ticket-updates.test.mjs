@@ -1,6 +1,3 @@
-// test/jira-source-ticket-updates.test.mjs — jira-source's Ticket updates (plans/ticket-updates-design.md D1, D4, D10, D11, §7)
-// against a fake Jira over real HTTP, Cloud and Data Center: the capability, project names, the old setting, a project's
-// statuses with their categories, and (Task 10) reportResult with a move.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import createTaskSource, { isCancelledName, categoryOf } from '../plugins/jira-source/connector/index.mjs';
@@ -54,11 +51,9 @@ test('listStatuses: every status of the project once, in Jira\'s order, its cate
       { value: '10012', label: 'Resolved', category: 'done' }, { value: '10011', label: 'Won’t Fix', category: 'cancelled' },
       { value: '10013', label: 'Duplicate', category: 'cancelled' }, { value: '10014', label: 'Not planned', category: 'cancelled' }], deployment);
     assert.ok(jira.requests.some((r) => r.path === '/rest/api/2/project/SHOP/statuses'));
-    // S3: a refusal carries Jira's own words (exportOp), never jira-api's status and REST path, which reachReason would hide
     await assert.rejects(src.listStatuses({ project: 'NOPE' }), (e) => e.kind === 'plugin'
       && e.message === "Jira refused the request: No project could be found with key 'NOPE'." && !/rest\/api/.test(e.message));
     await assert.rejects(src.listStatuses({}), (e) => e.kind === 'plugin' && e.message === 'a project is required');
-    // S9: a project key is never a path: no request leaves for "..", ".", a slash or an over-long key
     const before = jira.requests.length;
     for (const project of ['..', '.', 'A/B', 'A\\B', 'X'.repeat(101)]) {
       await assert.rejects(src.listStatuses({ project }), (e) => e.kind === 'plugin' && e.message === 'a project key cannot be a path', project);
@@ -79,12 +74,10 @@ test('D1: the negative endings, case-insensitive, either apostrophe; Jira\'s thr
   assert.equal(categoryOf(st('9', 'Odd', 'undefined')), 'todo', 'no category: to do');
 });
 
-// ---- reportResult with a move (§7, D10, D11) ----
 const tr = (id, name, to, fields) => ({ id, name, to, ...(fields ? { fields } : {}) });
 const RES = (...names) => ({ resolution: { required: true, name: 'Resolution', allowedValues: names.map((n, i) => ({ id: String(i + 1), name: n })) } });
 const RESULT = { status: 'completed', summary: 'done', links: [{ title: 'Pull request', url: 'https://github.com/acme/shop/pull/5' }], inputs: { writeBack: 'yes' } };
 const LINK = '* [Pull request|https://github.com/acme/shop/pull/5]';
-/** One report against a fresh fake Jira holding SHOP-12 in `from` with `transitions`. */
 async function report(move, { from = S.prog, transitions = [], deployment = 'cloud', ...more } = {}) {
   const { jira, src, logs } = await site({ deployment, projectStatuses: STATUSES, transitionSeed: [{ key: 'SHOP-12', project: 'SHOP', status: from, transitions }], ...more });
   const out = await src.reportResult('SHOP-12', { ...RESULT, move });
@@ -150,7 +143,6 @@ test('a status move: by id, a typed name, already there, gone from the project, 
   assert.equal(typed.out.note, 'Moved to Resolved.', 'typed: by transition name, case-insensitive');
   const toName = await report({ status: 'resolved' }, { transitions: [tr('51', 'Wrap up', S.resolved)] });
   assert.equal(toName.out.note, 'Moved to Resolved.', "typed: by the target status's name");
-  // S2: as legacy, a transition's name wins over another transition's target name (plugins/jira-source/connector/index.mjs:274)
   const order = await report({ status: 'Done' }, { transitions: [tr('61', 'Close', S.done), tr('62', 'Done', S.closed)] });
   assert.deepEqual([order.posts[0].body, order.out.note], [{ transition: { id: '62' } }, 'Moved to Closed.'],
     'typed "Done": the transition named Done, not the one leading to Done');
@@ -218,7 +210,6 @@ test("a 4xx refusal of the transition still comments with Jira's reason (D10, De
   const { jira, src } = await site({ projectStatuses: STATUSES, transitionSeed: [{ key: 'SHOP-12', project: 'SHOP', status: S.prog, transitions: [] }], refuseToken: true });
   await assert.rejects(src.reportResult('SHOP-12', { ...RESULT, move: { category: 'done' } }), (e) => e.kind === 'auth');
   assert.deepEqual(jira.issues.get('SHOP-12').comments, [], 'no comment after a refused token');
-  // S4: the boundary is the transition POST itself: these throw there, so the write-back fails and Report result retries
   for (const [refusal, kind] of [[{ status: 429, body: {} }, 'rate-limit'], [{ status: 401, body: {} }, 'auth'],
     [{ status: 500, body: { errorMessages: ['Internal server error'] } }, 'plugin']]) {
     const site2 = await site({ projectStatuses: STATUSES, refuseTransition: refusal,

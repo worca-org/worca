@@ -1,4 +1,3 @@
-// test/git-free-team-metrics.test.mjs — Team metrics on a GitHub team repository without git (P6 Task 9).
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -28,7 +27,7 @@ const gh = await fakeGithub();
 ghTesting.setFetch(gh.fetch);
 after(() => { ghTesting.reset(); gh.close(); });
 afterEach(() => { teamGit.reset(); syncTesting.reset(); readTesting.reset(); });
-const root = tmpDir('worca-gf-tm-');   // every fixture folder of this file, removed at the end
+const root = tmpDir('worca-gf-tm-');
 after(() => rmSync(root, { recursive: true, force: true }));
 function folder(files = {}) {
   const d = mkdtempSync(join(root, 'f-'));
@@ -218,7 +217,7 @@ test('a host slug cannot flush without git: GIT_MISSING, the outbox kept', async
 
 test('a team branch no git session ever read: without git the read answers GIT_MISSING (409), inline, forced or deferred, and asks GitHub nothing', async (t) => {
   const gl = folder(ORIGIN('https://gitlab.com/acme/unread.git'));
-  const stale = folder({ '.git/config': '[core]\n\tbare = false\n' });   // a host slug in its prefs, no origin left
+  const stale = folder({ '.git/config': '[core]\n\tbare = false\n' });
   await addProject({ name: 'unread', path: gl });
   await addProject({ name: 'unread-stale', path: stale });
   const { writeTeamMetricsPrefs } = await import('../src/core/config.mjs');
@@ -239,7 +238,7 @@ test('a team branch no git session ever read: without git the read answers GIT_M
 
 test('a GitHub repository the metrics slug misnames (acme/.github → acme/github, tools- → tools) needs git: nothing reaches the slug\'s repository', async (t) => {
   gh.repo('acme/.github', { files: { 'profile/README.md': 'org\n' } });
-  gh.repo('acme/github', { files: { a: '1' } });   // another repository: the one the slug names
+  gh.repo('acme/github', { files: { a: '1' } });
   gh.commit('acme/github', { branch: 'worca-metrics', orphan: true, files: { '.worca-metrics/config.json': '{"schema":1}',
     [`${RUNS}/2026/09/20260915T143012Z-other.jsonl`]: `${JSON.stringify({ ...rec('other'), target: { kind: 'project', project: 'acme/github' } })}\n` } });
   const dot = folder(ORIGIN('https://github.com/acme/.github.git'));
@@ -253,7 +252,6 @@ test('a GitHub repository the metrics slug misnames (acme/.github → acme/githu
   assert.deepEqual([prefs.enabled, prefs.slug, prefs.lastDiscoveryError], [undefined, 'acme/github', 'git is not installed on this machine']);
   const byKey = new Map((await listScopes()).projects.map((s) => [s.key, s]));
   assert.deepEqual([dot, dash].map((d) => [byKey.get(projectKey(d)).hasOrigin, byKey.get(projectKey(d)).needsGit]), [[true, true], [true, true]]);
-  // Enabled while git was installed: the flush and the read fail as for a host slug, without a request.
   const { writeTeamMetricsPrefs } = await import('../src/core/config.mjs');
   writeTeamMetricsPrefs(projectKey(dot), { enabled: true, configKnown: true, hasOrigin: true, slug: 'acme/github', config: { schema: 1 }, checkedAt: new Date().toISOString() });
   await writeOutbox('acme/github', { ...rec('run-dot'), target: { kind: 'project', project: 'acme/github' } });
@@ -264,7 +262,6 @@ test('a GitHub repository the metrics slug misnames (acme/.github → acme/githu
   await assert.rejects(readScope({ kind: 'project', id: projectKey(dot) }, { defer: true }), { code: 'GIT_MISSING' });
   await readTesting.settleDeferred();
   assert.deepEqual([gh.calls.length - n, existsSync(snapshotPath('acme/github')), gh.git('acme/github', 'rev-list', '--count', 'worca-metrics')], [0, false, '1']);
-  // A copy already there (another project with this slug made it): a refresh, inline or deferred, asks nothing either.
   mkdirSync(snapshotPath('acme/github'), { recursive: true });
   readTesting.reset();
   const read = await readScope({ kind: 'project', id: projectKey(dot) }, { refresh: true });
@@ -320,7 +317,7 @@ test('a failed HTTPS discovery is not asked again by an unforced trigger for DIS
   await discoverProject(real);
   assert.deepEqual(calls, ['ls-remote', 'ls-remote']);
   teamGit.reset();
-  const priv = folder(ORIGIN('https://github.com/acme/private-one.git'));   // not on the fake: what an anonymous caller sees of a private repo
+  const priv = folder(ORIGIN('https://github.com/acme/private-one.git'));
   await addProject({ name: 'private-one', path: priv });
   withNoGit(t);
   let n = gh.calls.length;
@@ -361,12 +358,12 @@ test('Timeline PR events are read from the snapshot without git: a sink carries 
   const sinks = [{ slug: 'acme/billing', projectDir: billing }];
   assert.deepEqual((await listPrEvents({ sinks })).prs.map((p) => [p.repo, p.number, p.via]), [['acme/billing', 7, 'action']]);
   assert.deepEqual((await resolveRunPrs({ runs: [], sinks, useGh: false, useAzure: false })).status.actionRepos, ['acme/billing']);
-  assert.deepEqual((await listPrEvents({ sinks: ['acme/billing'] })).prs, []);   // a bare slug is the git worktree, as before
+  assert.deepEqual((await listPrEvents({ sinks: ['acme/billing'] })).prs, []);
 });
 
 test('a flush past TEAM_FLUSH_BATCH commits one batch at a time: a failed second batch keeps only its own records', async (t) => {
   withNoGit(t);
-  await flushSlug('acme/billing');   // what earlier tests left behind
+  await flushSlug('acme/billing');
   assert.deepEqual(await listOutbox('acme/billing'), []);
   const base = Date.parse('2026-08-01T00:00:00Z');
   for (let i = 0; i < 250; i++) await writeOutbox('acme/billing', rec(`b-${i}`, new Date(base + i * 60_000).toISOString().replace('.000', '')));
@@ -389,7 +386,6 @@ const projectRec = (id, project, at = '2026-10-05T09:00:00Z') => ({ ...rec(id, a
 const hangOn = (re) => (url, init) => (re.test(new URL(url).pathname)
   ? new Promise((_, reject) => { const t = setTimeout(() => reject(new Error('hung')), 3_000); init.signal.addEventListener('abort', () => { clearTimeout(t); reject(init.signal.reason); }); })
   : gh.fetch(url, init));
-/** Metrics git on a fake GitHub repository: its github.com URL rewritten to the fake's bare (offline); `calls` collects the args. */
 const gitOnFake = (bare, calls = []) => (cwd, args, o) => { calls.push(args); return teamGit.defaultGit(cwd, ['-c', `url.${dirname(dirname(bare))}/.insteadOf=https://github.com/`, ...args], o); };
 
 test('a Folder run without git records to a GitHub team repository no discovery has read yet', async (t) => {
@@ -402,7 +398,7 @@ test('a Folder run without git records to a GitHub team repository no discovery 
   t.after(() => recordTesting.reset());
   const r = await recordRunMetrics({ ...fakeHarness({ projectDir: dir, runId: 'runND0001' }), workMode: 'folder' }, { status: 'done' });
   assert.deepEqual([r.recorded, (await listOutbox('acme/rec-nd')).length], [true, 1], JSON.stringify(r));
-  const plain = folder({ 'a.txt': 'a' });   // no .git, no typed repository: nothing to ask GitHub
+  const plain = folder({ 'a.txt': 'a' });
   await addProject({ name: 'rec-plain', path: plain });
   const n = gh.calls.length;
   assert.equal((await recordRunMetrics({ ...fakeHarness({ projectDir: plain, runId: 'runND0002' }), workMode: 'folder' }, { status: 'done' })).recorded, false);
@@ -412,7 +408,7 @@ test('a Folder run without git records to a GitHub team repository no discovery 
 test('a no-project run never discovers: its work folder\'s GitHub origin names no team repository for every no-project run', async (t) => {
   gh.repo('acme/rec-np', { files: { a: '1' } });
   gh.commit('acme/rec-np', { branch: 'worca-metrics', orphan: true, files: { '.worca-metrics/config.json': '{"schema":1}' } });
-  const work = folder(ORIGIN('https://github.com/acme/rec-np.git'));   // the run's work folder: no project of its own
+  const work = folder(ORIGIN('https://github.com/acme/rec-np.git'));
   withNoGit(t);
   recordTesting.setScheduleFlush(() => null);
   t.after(() => recordTesting.reset());
@@ -482,7 +478,7 @@ test('a flush over HTTPS onto the commit the snapshot holds moves the snapshot t
   assert.deepEqual(await ids(), ['keep']);
   await writeOutbox('acme/own', projectRec('mine', 'acme/own'));
   assert.equal((await flushSlug('acme/own')).ok, true);
-  gh.commit('acme/own', { branch: 'worca-metrics', files: { [`${RUNS}/2026/10/20261005T090000Z-mine.jsonl`]: null } });   // a teammate removes it
+  gh.commit('acme/own', { branch: 'worca-metrics', files: { [`${RUNS}/2026/10/20261005T090000Z-mine.jsonl`]: null } });
   readTesting.reset();
   assert.deepEqual(await ids({ refresh: true }), ['keep']);
   await writeOutbox('acme/own', projectRec('mine-2', 'acme/own', '2026-10-06T09:00:00Z'));
@@ -490,7 +486,7 @@ test('a flush over HTTPS onto the commit the snapshot holds moves the snapshot t
   readTesting.reset();
   const n = gh.calls.length;
   assert.deepEqual(await ids({ refresh: true }), ['keep', 'mine-2']);
-  assert.deepEqual(gh.calls.slice(n).filter((c) => /\/(compare|contents|tarball)\//.test(c.path)).map((c) => c.path), []);   // the head is the snapshot's commit
+  assert.deepEqual(gh.calls.slice(n).filter((c) => /\/(compare|contents|tarball)\//.test(c.path)).map((c) => c.path), []);
 });
 
 test('git installed right after an HTTPS read: the next read of that project builds its git worktree at once', async (t) => {
@@ -528,15 +524,15 @@ for (const defer of [true, false]) {
     teamGit.setGit(gitOnFake(bare));
     withNoGit(t);
     const id = projectKey(dir);
-    await readScope({ kind: 'project', id });   // the snapshot, over HTTPS
-    readTesting.reset();                         // its fetch TTL elapsed
+    await readScope({ kind: 'project', id });
+    readTesting.reset();
     let reached; let release;
     const atRef = new Promise((r) => { reached = r; });
     const gate = new Promise((r) => { release = r; });
     ghTesting.setFetch(async (url, init) => { if (/\/git\/ref\/heads\/worca-metrics$/.test(new URL(url).pathname)) { reached(); await gate; } return gh.fetch(url, init); });
     t.after(() => ghTesting.setFetch(gh.fetch));
     const first = readScope({ kind: 'project', id }, { defer });
-    await atRef;                                 // the refresh asked GitHub for the head
+    await atRef;
     gitArrives();
     release();
     await first;
@@ -553,7 +549,7 @@ test('git gone after a git session on a team branch off GitHub: the worktree it 
   execFileSync('git', ['init', '-q', dir]);
   execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', bare]);
   await addProject({ name: 'offgh', path: dir });
-  const { slug } = await enableTeamMetrics(dir, { mode: 'here', attribution: 'none' });   // with git: pushed to the bare
+  const { slug } = await enableTeamMetrics(dir, { mode: 'here', attribution: 'none' });
   await writeOutbox(slug, projectRec('offgh-run', slug));
   assert.deepEqual([(await flushSlug(slug)).ok, existsSync(worktreePath(slug))], [true, true]);
   withNoGit(t);
@@ -563,13 +559,13 @@ test('git gone after a git session on a team branch off GitHub: the worktree it 
   const read = (o) => readScope({ kind: 'project', id }, o);
   const inline = await read();
   assert.deepEqual([inline.records.map((r) => r.id), inline.fetchError], [['offgh-run'], 'git is not installed on this machine']);
-  const throttled = await read();   // within the failed-fetch TTL: not tried again, the error still said
+  const throttled = await read();
   assert.deepEqual([throttled.records.map((r) => r.id), throttled.refresh.fetched, throttled.fetchError], [['offgh-run'], false, 'git is not installed on this machine']);
   readTesting.reset();
   const deferred = await read({ defer: true });
   assert.deepEqual([deferred.records.map((r) => r.id), deferred.refresh.pending], [['offgh-run'], true]);
   await readTesting.settleDeferred();
-  const again = await read({ defer: true });   // the failed snapshot build is not retried within the failed-fetch TTL
+  const again = await read({ defer: true });
   assert.deepEqual([again.records.map((r) => r.id), again.refresh.pending, again.fetchError], [['offgh-run'], false, 'git is not installed on this machine']);
   assert.equal((await listScopes()).projects.find((x) => x.key === id).runs, 1);
   assert.deepEqual([gh.calls.length - n, existsSync(snapshotPath(slug))], [0, false]);
@@ -588,7 +584,7 @@ test('git gone after a git session on GitHub: the worktree it left is read (reco
   teamGit.setGit(gitOnFake(bare));
   assert.equal((await discoverProject(dir, { force: true })).enabled, true);
   await writeOutbox(slug, projectRec('left-git', slug));
-  assert.deepEqual([(await flushSlug(slug)).ok, existsSync(worktreePath(slug))], [true, true]);   // git push, from the worktree
+  assert.deepEqual([(await flushSlug(slug)).ok, existsSync(worktreePath(slug))], [true, true]);
   teamGit.reset();
   withNoGit(t);
   readTesting.reset();
@@ -611,16 +607,16 @@ test('git gone after a git session on GitHub: the worktree it left is read (reco
   gh.offline(false);
   gh.commit(slug, { branch: 'worca-metrics', files: { [`${RUNS}/2026/10/20261006T000000Z-left-mate.jsonl`]: `${JSON.stringify(projectRec('left-mate', slug, '2026-10-06T00:00:00Z'))}\n` } });
   const t0 = Date.now();
-  readTesting.setNow(() => t0 + FETCH_FAIL_TTL_MS + 1_000);   // the failed build may be retried; its error is still remembered
+  readTesting.setNow(() => t0 + FETCH_FAIL_TTL_MS + 1_000);
   const online = await read();
   assert.deepEqual([ids(online), online.fetchError, existsSync(snapshotPath(slug))], [['left-git', 'left-mate', 'left-old'], null, true]);
-  const fresh = await read({ defer: true });   // the snapshot was just fetched: nothing due, the old error gone
+  const fresh = await read({ defer: true });
   assert.deepEqual([ids(fresh), fresh.refresh.pending, fresh.fetchError], [['left-git', 'left-mate', 'left-old'], false, null]);
-  assert.equal(await runs(), 3);   // the snapshot's count, no longer the worktree's 2
+  assert.equal(await runs(), 3);
 });
 
 test('setup over HTTPS: an error is said once (its stderr is the same line)', async (t) => {
-  const priv = folder(ORIGIN('https://github.com/acme/private-setup.git'));   // not on the fake: a private repository without a token
+  const priv = folder(ORIGIN('https://github.com/acme/private-setup.git'));
   await addProject({ name: 'private-setup', path: priv });
   gh.repo('acme/no-write', { files: { a: '1' } });
   const nw = folder(ORIGIN('https://github.com/acme/no-write.git'));
@@ -673,7 +669,6 @@ test('with git installed a typed Folder keeps HTTPS for its flush, reads, counts
   assert.deepEqual(mine(), []);
 });
 
-/** With git installed: a Folder whose team repository was typed (registered first) and a git clone of that repository. */
 async function typedAndClone(slug, files = {}, { registerClone = true } = {}) {
   const { bare } = gh.repo(slug, { files: { a: '1' } });
   gh.commit(slug, { branch: 'worca-metrics', orphan: true, files: { '.worca-metrics/config.json': '{"schema":1}', ...files } });
@@ -699,13 +694,12 @@ test('with git installed, a typed Folder and a git clone of the same GitHub repo
   assert.deepEqual([f.ok, f.pushed, calls.some((a) => a[0] === 'push'), gh.calls.slice(n).filter((c) => c.method !== 'GET').length], [true, 1, true, 0]);
   assert.equal(gh.git('acme/twin', 'ls-tree', '-r', '--name-only', 'worca-metrics', `${RUNS}/2026/10`), `${RUNS}/2026/10/20261005T090000Z-twin-run.jsonl`);
   const byKey = new Map((await listScopes()).projects.map((s) => [s.key, s]));
-  // The clone's worktree for both: the typed Folder reads it as a cache until its own snapshot exists (one branch).
   assert.deepEqual([byKey.get(projectKey(typed)).runs, byKey.get(projectKey(clone)).runs], [2, 2]);
 });
 
 test('with git installed, a typed Folder whose repository a workspace member clones: that clone flushes with git push', async () => {
   const { bare, typed, clone } = await typedAndClone('acme/twin-ws', {}, { registerClone: false });
-  await createWorkspace({ name: 'twin-ws', projectPaths: [typed, clone], metricsProject: typed });   // the clone is no project
+  await createWorkspace({ name: 'twin-ws', projectPaths: [typed, clone], metricsProject: typed });
   const calls = [];
   teamGit.setGit(gitOnFake(bare, calls));
   await writeOutbox('acme/twin-ws', projectRec('twin-ws-run', 'acme/twin-ws'));

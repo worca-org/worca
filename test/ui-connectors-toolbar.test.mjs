@@ -1,5 +1,3 @@
-// test/ui-connectors-toolbar.test.mjs — the Connectors page: tab counts, the Servers / Skills toolbars (search, chips,
-// Source), Clear filters, filters surviving repaints, keyboard moves, a stale load and the deep link clearing filters.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

@@ -9,7 +9,7 @@ import {
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-useTempHome(after);   // Step 3 hoists sync/ledger imports into record.mjs; ledger resolves worcaHome()
+useTempHome(after);
 
 test('single-project done → exact RunRecord v1', () => {
   const rec = buildRunRecord(projectDone, { attribution: 'git-user', now: new Date(NOW) });
@@ -89,7 +89,6 @@ test('failure.message never carries a credential, not even one the 200-character
 });
 
 test('failure.message never carries a local path (§4.12, decision 34); URLs survive', () => {
-  // Real text from run-harness.mjs:~1333 — verified leaking "/Users/<name>/…" in a scratch resume-error run.
   const err = "worktree missing: /Users/me/.worca-cc/runs/ab/repos/x — cannot resume; ENOENT open 'C:\\Users\\me\\p.md'; see https://github.com/a/b/issues/1";
   const rec = buildRunRecord({ ...failedBudget, lastPause: null, error: err }, { now: new Date(NOW) });
   assert.equal(rec.failure.message, "worktree missing: <path> — cannot resume; ENOENT open '<path>'; see https://github.com/a/b/issues/1");
@@ -109,7 +108,6 @@ test('result + failure.kind: budget / error / preflight / stopped (null) / stopp
       const p = buildRunRecord(preflightFailed, { now: new Date(NOW) });
       assert.equal(p.failure.kind, 'preflight');
       assert.equal(p.steps, 0);
-      // A cost cap can trip on the classifier's preflight cost before any agent step: budget wins.
       const pb = buildRunRecord({ ...preflightFailed, lastPause: { reason: 'cost_total', detail: 'total cost cap reached' } }, { now: new Date(NOW) });
       assert.equal(pb.failure.kind, 'budget');
     } },
@@ -132,12 +130,9 @@ test('workspace target: projects = member set, touched = changed subset (touched
   assert.deepEqual(t.target, { kind: 'workspace', workspace: 'IoT Platform', workspaceId: null, projects: ['acme/device-registry', 'acme/gateway'], touched: ['acme/gateway'], touchedFiles: {} });
   const u = buildRunRecord(workspaceUntouched, { now: new Date(NOW) });
   assert.deepEqual(u.target.touched, []);
-  // Per-member file counts (additive): kept when they are non-negative integers keyed by slug, anything else dropped.
   const counted = buildRunRecord({ ...workspaceTouched, target: { ...workspaceTouched.target, touchedFiles: { 'acme/gateway': 7, 'acme/device-registry': -1, 'acme/x': 'many', '': 3 } } }, { now: new Date(NOW) });
   assert.deepEqual(counted.target.touchedFiles, { 'acme/gateway': 7 });
   assert.deepEqual(buildRunRecord({ ...workspaceTouched, target: { ...workspaceTouched.target, touchedFiles: ['nope'] } }, { now: new Date(NOW) }).target.touchedFiles, {});
-  // The stable identity travels when the harness knows it (additive v1 field; the reader
-  // matches on it first and falls back to the name for older records).
   const withId = buildRunRecord({ ...workspaceTouched, target: { ...workspaceTouched.target, workspaceId: 'wks-iot-0123abcd' } }, { now: new Date(NOW) });
   assert.equal(withId.target.workspaceId, 'wks-iot-0123abcd');
   assert.equal(withId.target.workspace, 'IoT Platform', 'the display name stays alongside the id');

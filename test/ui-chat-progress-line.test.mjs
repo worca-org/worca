@@ -1,7 +1,3 @@
-// test/ui-chat-progress-line.test.mjs — a run in the chat is one line (chat flow plan C18): every drawer of a progress
-// block (a started proposal, a track_run card) draws chat/run-line-row.mjs, the panel's built-in one (no builder
-// registered: makePanel) and the registered one (the real app); the line's Stop reaches the app's run controls; and
-// no page holds the old large run card any more. The real-app rows boot app.js once each (one booting test, rows).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -17,7 +13,6 @@ const PID2 = 'beef0001';
 const PROJECT_CARD = { target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj', workspaceId: null,
   workspaceName: null, members: null, workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal', brief: 'Fix the login bug',
   title: 'Fix login', sourceBranch: '', featureBranch: 'worca/fix-login', sourceBranchByKey: null, note: '', attachments: [] };
-/** A run proposal the person started, and a run the chat tracks (track_run). */
 const STARTED = { kind: 'card', id: 'card_00000001', state: 'started', runId: 'r1', card: PROJECT_CARD };
 const TRACKED = { kind: 'card', id: 'card_00000002', state: 'tracked',
   card: { type: PROGRESS_CARD_TYPE, pipelineId: PID2, runId: 'r2', projectKey: 'proj-00000001', title: 'Tidy the docs', label: 'proj' } };
@@ -29,7 +24,6 @@ const threadSnap = (blocks, runLinks = []) => ({
     { id: MID, threadId: TID, seq: 2, role: 'assistant', text: 'ok', blocks, status: 'done', createdAt: 't' }],
   attachments: [], runLinks, worktrees: [], inFlight: null });
 
-/** A run store holding one run this tab has live. */
 function liveStore(snap) {
   const subs = new Set();
   return { get: (id) => (id === snap.runId ? snap : null), byPipeline: (pid) => (pid === snap.pipelineId ? snap : null),
@@ -77,7 +71,6 @@ test('in the real app: the registered builder draws the line; a run this tab sta
     }
     return null;
   };
-  /** The app booted on the open chat, both runs live in this tab. */
   async function openChat() {
     const ctx = await bootChat({ arms: threadArm });
     hello(ctx, [liveRun({ runId: 'r1', pipelineId: PID, title: 'Fix login' }), liveRun({ runId: 'r2', pipelineId: PID2, title: 'Tidy the docs' })]);

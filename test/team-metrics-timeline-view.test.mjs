@@ -1,7 +1,3 @@
-// test/team-metrics-timeline-view.test.mjs
-// Timeline renderers (ui/public/team-metrics-timeline.mjs): calendar windows in local time, the
-// summary tiles (merge data vs. the "Completed" fallback), rows grouped by project or person,
-// bars/marks per status, the data-source notice, and the item popover.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clockTime } from '../src/shared/format.mjs';
@@ -68,7 +64,6 @@ test('without merge data: Completed tile, no lead time, and the notice says why'
   assert.match(note.textContent, /GitHub CLI \(gh\) is not installed/);
   assert.match(note.textContent, /worca metrics pr-workflow/);
   assert.match(note.textContent, /Completed counts finished runs/);
-  // The Action answers → no gh nag.
   assert.equal(prNotice(doc, { status: { gh: 'missing', actionRepos: ['acme/api'], unsupportedRepos: [] } }), null);
   assert.match(prNotice(doc, { status: { gh: 'unauthenticated', actionRepos: [] } }).textContent, /not signed in/);
   assert.match(prNotice(doc, { status: { gh: 'ok', actionRepos: [], unsupportedRepos: ['gitlab.com/g/api'] } }).textContent, /gitlab\.com\/g\/api shows without merge data/);

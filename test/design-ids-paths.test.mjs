@@ -1,4 +1,3 @@
-// test/design-ids-paths.test.mjs — Design ids, section-id rules and the C-1 library layout (P1 Task 2).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, statSync, writeFileSync } from 'node:fs';
@@ -39,7 +38,6 @@ test('paths: C-1 layout under <home>/design, and a bad id never reaches the disk
   assert.equal(crewFile(ID), join(designWorkDir(ID), '.crew.json'));
   assert.equal(versionDir(ID, 3), join(designDir(ID), 'versions', '3'));
   assert.deepEqual([distDir(ID), versionsDir(ID)], [join(designDir(ID), 'dist'), join(designDir(ID), 'versions')]);
-  // Both anchors: a URL id reaches deleteDesign's rmSync(recursive) only through designDir.
   for (const bad of ['../x', 'd_0123', 'D_0123456789AB', '', null, `../${ID}`, `${ID}/../../x`, `${ID}c`, `x${ID}`, `${ID}\n`]) {
     assert.throws(() => designDir(bad), (e) => e instanceof DesignError && e.code === 'BAD_REQUEST', String(bad));
   }

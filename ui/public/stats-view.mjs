@@ -1,22 +1,9 @@
-// ui/public/stats-view.mjs
-// Pure DOM renderers for the Statistics view and the Settings budget readout, and
-// the cost-pause words (the account menu's spend card is account-menu.mjs). Every function
-// takes the target `document` via opts (defaults to the browser global) and
-// returns DETACHED elements — no fetch, no listeners outside the returned
-// tree. app.js owns endpoint calls and mounting; node:test drives these via
-// jsdom. Interactive elements carry data-* + routing classes (ch-hit,
-// data-nav) so app.js wires delegated listeners.
-// Formatters are injected via opts.fmt = { usd, usd4, duration, hours, estTitle };
-// DEFAULT_FMT keeps pure tests standalone.
-
 import { flagOn } from './flags.mjs';
 import { teamCapPauseWords, POLICY_PAUSE_REASONS } from './team-policy-view.mjs';
 import { rowsToCsv } from '../../src/shared/csv.mjs';
 import { fmtUsd, fmtUsd4, fmtDuration, clockTime } from '../../src/shared/format.mjs';
 import { h, svg as s } from './dom.mjs';
 
-
-/** Spend meter turns amber at 80% of the total limit (display-only). */
 export const BUDGET_WARN_AT = 0.8;
 
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -33,7 +20,6 @@ export const DEFAULT_FMT = {
   estTitle: (n) => `Estimated cost ${fmtUsd4(n || 0)}. Claude Code client-side estimate (total_cost_usd), not authoritative billing`,
 };
 
-/** 16px stroke icon matching the app's nav glyph style. */
 const icon = (doc, d) => s(doc, 'svg', { class: 'stat-ico', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
   'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s(doc, 'path', { d }));
 
@@ -43,14 +29,11 @@ const ICONS = {
   ask: 'M12 19.6l-3.2-2.8H6.4A3.4 3.4 0 0 1 3 13.4V7.8a3.4 3.4 0 0 1 3.4-3.4h11.2A3.4 3.4 0 0 1 21 7.8v5.6a3.4 3.4 0 0 1-3.4 3.4h-2.4L12 19.6Z',
   time: 'M12 8v4l3 2M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16Z',
   finished: 'M20 7 9 18l-5-5',
-  // Money bag resting on an open hand (not a board glyph): bag tie, knot, body; thumb, fingers, cuff.
   saved: 'M9.6 4.6h3.8 M9.9 4.6c.3-1.5 2.9-1.5 3.2 0 M9.6 4.6C7.8 6.2 6.8 7.8 6.8 9.4c0 1.6.6 2.9 1.4 3.8h6.6c.8-.9 1.4-2.2 1.4-3.8 0-1.6-1-3.2-2.8-4.8 M8.2 13.2c-.5 0-1 .2-1.3.6L3 17.6 M7 21l1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91L14.8 13.2 M2 16.6l6 6',
-  // The Requirements nav entry's glyph (index.html), the three paths joined.
   requirements: 'M8 4h8l3 3v13H5V4h3M9 11h6M9 15h4M9 4v2h6V4',
   prs: 'M6 8.6v6.8M18 15.4V11a4 4 0 0 0-4-4h-2M6 3.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2ZM6 15.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2ZM18 15.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2Z',
 };
 
-/** When a budget's week or month ends: "Sun Nov 1, 00:00", on the reader's clock. */
 export function fmtResetAt(ms) {
   const d = new Date(ms);
   return `${WD[d.getDay()]} ${MO[d.getMonth()]} ${d.getDate()}, ${clockTime(ms)}`;
@@ -64,7 +47,6 @@ function fmtIn(ms) {
 
 export const periodWord = (b) => (b && b.resetPeriod === 'weekly' ? 'week' : 'month');
 
-/** Neutral delta chip "↑ 23%" vs the previous window; null when not meaningful. */
 function deltaChip(doc, cur, prevVal, range) {
   if (range === 'all' || prevVal == null || !(prevVal > 0)) return null;
   const pct = Math.round(((cur - prevVal) / prevVal) * 100);
@@ -74,9 +56,6 @@ function deltaChip(doc, cur, prevVal, range) {
   return chip;
 }
 
-/** "9.0× spend" pill: Saved ÷ spent over the same window. Null unless both are positive — a
- *  loss or a free window has no multiplier worth printing. One decimal below 10×, a whole
- *  number from 10× up (rounded to the decimal band first, so 9.96 prints "10×", never "10.0×"). */
 export function savedMultChip(doc, saved, spent) {
   if (!(saved > 0) || !(spent > 0)) return null;
   const ratio = saved / spent;
@@ -87,9 +66,6 @@ export function savedMultChip(doc, saved, spent) {
   return chip;
 }
 
-// Numeric tokens in tile sub-lines ($50.00, 3d 4h, bare counts) get <b> so the
-// figures read at a glance; surrounding prose stays plain. Unit groups like
-// "3d 4h" bold as one token.
 const SUB_NUM_RE = /\$[\d,.]+|\d+[a-z]+(?: \d+[a-z]+)*|\d+/g;
 function subEl(doc, str) {
   const el = h(doc, 'small', 'stat-sub');
@@ -131,18 +107,11 @@ function meterEl(doc, cls, pct) {
   return m;
 }
 
-/** KPI row: Spent · Pipeline spend · Ask Worca · Time worked · Pipelines finished · PRs merged (D4). */
 export function renderKpiRow(model, { doc = globalThis.document, fmt = DEFAULT_FMT, requirementsEnabled } = {}) {
   const reqOn = requirementsEnabled ?? flagOn('requirements', doc);
   const { totals, prev, budget, range } = model;
   const row = h(doc, 'div', 'stat-row');
 
-  // Spent. `totals.spentUsd` follows the SELECTED RANGE, while totalLimitUsd and
-  // msUntilReset are scoped to the budget RESET WINDOW — so metering one against the
-  // other, and printing "resets in…" beside it, is truthful only while the range IS
-  // that window. Under a mismatch ('All time', or Month with a weekly reset) the bar
-  // pins at 100% and the copy is nonsense, so the tile drops the meter and states the
-  // window's own spend explicitly instead.
   const limit = budget ? budget.totalLimitUsd : null;
   const windowRange = budget && budget.resetPeriod === 'weekly' ? 'week' : 'month';
   const limitInRange = limit != null && range === windowRange && !model.filtered;
@@ -167,9 +136,6 @@ export function renderKpiRow(model, { doc = globalThis.document, fmt = DEFAULT_F
     title: fmt.estTitle(totals.spentUsd),
   }));
 
-  // Saved (money-saved design §10): hours × rate − spent. Negative is a real outcome. No
-  // delta pill here: the "× spend" multiplier is the tile's one pill (a week-over-week swing in
-  // a derived figure read as noise next to it — dropped 2026-09-22).
   const fmtHours = fmt.hours || DEFAULT_FMT.hours;
   const saved = Number(totals.savedUsd || 0);
   const savedTile = tile(doc, {
@@ -180,13 +146,10 @@ export function renderKpiRow(model, { doc = globalThis.document, fmt = DEFAULT_F
   });
   savedTile.querySelector('.stat-value').classList.toggle('is-neg', saved < 0);
   savedTile.querySelector('.stat-value').classList.toggle('is-pos', saved > 0);
-  // Far right of the label row: how many times over the spend paid for itself.
   const mult = savedMultChip(doc, saved, totals.spentUsd);
   if (mult) savedTile.querySelector('.stat-label').appendChild(mult);
   row.appendChild(savedTile);
 
-  // Pipeline spend (D7): pipeline-only money; sub = share of the combined
-  // total. Falls back to spentUsd when the payload predates the ask split.
   const pipeSpend = totals.pipelineSpendUsd ?? totals.spentUsd;
   row.appendChild(tile(doc, {
     iconD: ICONS.pipeline, label: 'Pipeline spend',
@@ -198,8 +161,6 @@ export function renderKpiRow(model, { doc = globalThis.document, fmt = DEFAULT_F
     title: fmt.estTitle(pipeSpend),
   }));
 
-  // Ask Worca (D5/D6): chat spend; a session = a thread with a costed turn in
-  // the range, so cost/session is window spend over that count.
   const ask = totals.ask || { spendUsd: 0, sessions: 0, turns: 0 };
   const chatTile = tile(doc, {
     iconD: ICONS.ask, label: 'Chat',
@@ -210,7 +171,6 @@ export function renderKpiRow(model, { doc = globalThis.document, fmt = DEFAULT_F
       : 'no sessions in this period',
     title: fmt.estTitle(ask.spendUsd),
   });
-  // Smart run naming (Labs): spend with no run behind it, its own line and never part of the spend above.
   const naming = model.utility?.naming;
   if (naming && naming.usd > 0) {
     const cents = naming.usd < 0.01 ? naming.usd.toFixed(4) : naming.usd.toFixed(2);
@@ -218,7 +178,6 @@ export function renderKpiRow(model, { doc = globalThis.document, fmt = DEFAULT_F
   }
   row.appendChild(chatTile);
 
-  // Requirements (A2): interview/orientation spend, already inside Spent. Flag-gated; absent data = no tile.
   if (reqOn && totals.requirements) {
     const rq = totals.requirements;
     row.appendChild(tile(doc, {
@@ -230,7 +189,6 @@ export function renderKpiRow(model, { doc = globalThis.document, fmt = DEFAULT_F
     }));
   }
 
-  // Time worked
   row.appendChild(tile(doc, {
     iconD: ICONS.time, label: 'Time worked',
     chip: prev ? deltaChip(doc, totals.workedMs, prev.workedMs, range) : null,
@@ -238,7 +196,6 @@ export function renderKpiRow(model, { doc = globalThis.document, fmt = DEFAULT_F
     sub: `across ${totals.runs} run${totals.runs === 1 ? '' : 's'}`,
   }));
 
-  // Pipelines finished
   const finVal = [doc.createTextNode(`${totals.finished} `), h(doc, 'span', 'stat-frac', `/ ${totals.runs}`)];
   const bits = [];
   if (totals.stopped) bits.push(`${totals.stopped} stopped`);
@@ -252,7 +209,6 @@ export function renderKpiRow(model, { doc = globalThis.document, fmt = DEFAULT_F
     sub: bits.length ? bits.join(' · ') : 'no stopped or failed runs',
   }));
 
-  // PRs merged
   row.appendChild(tile(doc, {
     iconD: ICONS.prs, label: 'PRs merged',
     chip: prev ? deltaChip(doc, totals.prsMerged, prev.prsMerged, range) : null,
@@ -263,21 +219,15 @@ export function renderKpiRow(model, { doc = globalThis.document, fmt = DEFAULT_F
   return row;
 }
 
-/** The payload's "Saved this <period>" figure, or null when it has none: /api/budget
- *  degrades it to null when the savings read fails, and a server that predates the
- *  field sends nothing — either way the spend card shows Spent alone rather than "$0". */
 export function windowSaved(b) {
   return typeof b.windowSavedUsd === 'number' && Number.isFinite(b.windowSavedUsd)
     ? b.windowSavedUsd : null;
 }
 
-/** Signed money in the Statistics Saved tile's own shape: "−$12.50", never "$-12.50". */
 export const signedUsd = (fmt, n) => `${n < 0 ? '−' : ''}${fmt.usd(Math.abs(n))}`;
 
-/** Where "Saved" comes from, appended to the spend card's title when the figure shows. */
 export const SAVED_NOTE = 'Saved = estimated human hours × your rate − spent';
 
-/** Settings budget readout: meter + one summary line. */
 export function renderBudgetReadout(budget, { doc = globalThis.document, fmt = DEFAULT_FMT } = {}) {
   const b = budget || {};
   const wrap = h(doc, 'div', 'budget-readout');
@@ -298,9 +248,6 @@ export function renderBudgetReadout(budget, { doc = globalThis.document, fmt = D
   return wrap;
 }
 
-/** A cost pause in words, for all four `cost_` reasons (run page restyle plan 2, the row that needs you): `title` the
- *  pause's headline, `text` its sentence as plain text, figures formatted with `fmt`. The team reasons are
- *  teamCapPauseWords'. Reads the record's pause reason and cost and the budget's limits and window. Pure. */
 export function costPauseWords(rec, { budget = null, fmt = DEFAULT_FMT } = {}) {
   const r = rec || {};
   if (POLICY_PAUSE_REASONS.includes(r.pauseReason)) return teamCapPauseWords(r, { budget });
@@ -315,21 +262,12 @@ export function costPauseWords(rec, { budget = null, fmt = DEFAULT_FMT } = {}) {
       + 'Raise or clear the limit in Settings, or continue without a cap.' };
 }
 
-// ---------------------------------------------------------------------------
-// Charts. Hand-rolled inline SVG: fixed logical viewBox 0 0 560 240 scaled by
-// CSS; marks are thin columns with 4px rounded data-ends; grid is hairline
-// solid var(--line); all chart text wears text tokens, never series colors.
-
 const CW = 560, CH = 240, L = 44, R = 12, T = 18, B = 26;
 const PW = CW - L - R, PH = CH - T - B;
 
-/** Nice axis max + tick step for a data max (1/2/2.5/5 × 10^n ladder).
- *  integer=true (runs chart) keeps ticks on whole numbers — a sub-1 or ×2.5
- *  step on tiny count maxima would render duplicate rounded labels ("0, 1, 1"
- *  for a 1-run day) or off-grid labels ("3" at the 2.5 line). */
 export function niceScale(maxVal, integer = false) {
   const m = maxVal > 0 ? maxVal : 1;
-  const raw = m / 3;                                   // aim for ~3-4 ticks
+  const raw = m / 3;
   const pow = 10 ** Math.floor(Math.log10(raw));
   const ladder = integer ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10];
   let step = ladder.map((k) => k * pow).find((k) => k >= raw) || pow * 10;
@@ -337,7 +275,6 @@ export function niceScale(maxVal, integer = false) {
   return { step, top: Math.ceil(m / step) * step };
 }
 
-/** Column path with a rounded TOP only (square baseline). r clamps to h/2. */
 export function roundedTopBar(x, y, w, hgt, r = 4) {
   const rr = Math.max(0, Math.min(r, hgt / 2, w / 2));
   return `M${x},${y + hgt} L${x},${y + rr} Q${x},${y} ${x + rr},${y} L${x + w - rr},${y} ` +
@@ -367,17 +304,14 @@ function compactUsd(fmt, v) {
   return fmt.usd(v);
 }
 
-// The Cost report (cost-report.mjs, cost-area-chart.mjs) reuses these private helpers.
 export { tile as statTile, deltaChip as statDeltaChip, ICONS as STAT_ICONS, bucketLabel, tipDate, compactUsd };
 
-/** Shared chart scaffolding: svg + grid + x labels + hit rects + sr table. */
 function chartScaffold(doc, spec, { yMax, yFmt, ariaLabel, srHead, srRow, tip, drawBucket, integerScale = false }) {
   const { series, bucket } = spec;
   const fig = h(doc, 'figure', 'chart-fig');
   const svg = s(doc, 'svg', { class: 'chart-svg', viewBox: `0 0 ${CW} ${CH}`, 'aria-label': ariaLabel });
   const { step, top } = niceScale(yMax, integerScale);
   const yOf = (v) => T + PH - (v / top) * PH;
-  // gridlines + y ticks
   for (let v = 0; v <= top + 1e-9; v += step) {
     const y = yOf(v);
     svg.appendChild(s(doc, 'line', { x1: L, y1: y, x2: CW - R, y2: y,
@@ -399,14 +333,12 @@ function chartScaffold(doc, spec, { yMax, yFmt, ariaLabel, srHead, srRow, tip, d
       t.textContent = bucketLabel(pt.bucketStartMs, bucket);
       svg.appendChild(t);
     }
-    // full-height invisible hit target (tooltip + keyboard focus)
     const hit = s(doc, 'rect', { class: 'ch-hit', x: bx, y: T, width: bandW, height: PH,
       tabindex: 0, role: 'img', 'aria-label': tip(pt).replace(/\n/g, ', ') });
     hit.dataset.tip = `${tipDate(pt.bucketStartMs, bucket)}\n${tip(pt)}`;
     svg.appendChild(hit);
   });
   fig.appendChild(svg);
-  // screen-reader table twin
   const table = h(doc, 'table', 'sr-only');
   const cap = h(doc, 'caption', null, `${ariaLabel}`);
   table.appendChild(cap);
@@ -437,7 +369,6 @@ function chartCard(doc, title, rangeLabel) {
 
 const unitWord = (bucket) => (bucket === 'month' ? 'month' : bucket === 'hour' ? 'hour' : 'day');
 
-/** Spend column chart: uniform blue columns; per-bucket values live in the tooltip + sr table. */
 export function renderSpendChart(spec, { doc = globalThis.document, fmt = DEFAULT_FMT } = {}) {
   const card = chartCard(doc, `Spend per ${unitWord(spec.bucket)}`, spec.rangeLabel);
   const total = spec.series.reduce((a, p) => a + (p.spentUsd || 0), 0);
@@ -458,7 +389,6 @@ export function renderSpendChart(spec, { doc = globalThis.document, fmt = DEFAUL
         fill: 'var(--blue)' }));
     },
   });
-  // One-item legend (docs/design-system.md › Charts): the series and its total, like the Runs chart.
   const legend = h(doc, 'div', 'chart-legend');
   const item = h(doc, 'span', 'lg-item');
   const sw = h(doc, 'span', 'lg-swatch');
@@ -476,7 +406,6 @@ const OUTCOMES = [
   { key: 'failed', label: 'Failed', color: 'var(--red-ink)' },
 ];
 
-/** Runs stacked column chart by outcome; legend carries the counts. */
 export function renderRunsChart(spec, { doc = globalThis.document, fmt = DEFAULT_FMT } = {}) {
   const card = chartCard(doc, `Runs per ${unitWord(spec.bucket)}`, spec.rangeLabel);
   const sums = Object.fromEntries(OUTCOMES.map((o) => [o.key,
@@ -512,12 +441,10 @@ export function renderRunsChart(spec, { doc = globalThis.document, fmt = DEFAULT
       const w = Math.min(24, bandW - 4);
       const x = bx + (bandW - w) / 2;
       let yCursor = T + PH;
-      // heights from the shared y scale: yOf(v) maps value->y, so a segment of
-      // value v has pixel height (T + PH - yOf(v)).
       stack.forEach((segSpec, idx) => {
         const hPx = T + PH - yOf(segSpec.v);
         const isTop = idx === stack.length - 1;
-        const gap = isTop ? 0 : 2;                     // 2px surface gap between segments
+        const gap = isTop ? 0 : 2;
         const y = yCursor - hPx;
         if (isTop) {
           const p = s(doc, 'path', { class: 'ch-seg',
@@ -535,18 +462,11 @@ export function renderRunsChart(spec, { doc = globalThis.document, fmt = DEFAULT
   return card;
 }
 
-/** Full Statistics body: KPI row + the two chart cards (or empty notes). */
 const SLOT_NAMES = { anthropic: 'Anthropic', openai: 'OpenAI', openrouter: 'OpenRouter', copilot: 'Copilot', local: 'Local' };
-/** Stacked on phones the thead is clipped: the first cell leads the row, every other cell names its column. */
 const labelCells = (tr, heads) => { tr.cells[0].classList.add('table-main'); for (let i = 1; i < tr.cells.length; i++) tr.cells[i].dataset.label = heads[i]; };
 
 const compactCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
 
-/**
- * "By person" (credential broker, docs/credential-broker.md): model spend per person in the
- * stats window, as the broker metered it — every call is charged to whoever caused it.
- * @param {{people?:object[], error?:string}} byPerson
- */
 export function renderPeopleCard(byPerson, rangeLabel, { doc = globalThis.document, fmt = DEFAULT_FMT } = {}) {
   const card = chartCard(doc, 'By person', rangeLabel);
   card.classList.add('people-card');
@@ -592,7 +512,6 @@ export function renderPeopleCard(byPerson, rangeLabel, { doc = globalThis.docume
   return card;
 }
 
-/** The /api/stats query string for the page's state. */
 export function statsQuery({ range, from = '', to = '', tags = [], person = '', groupBy = '', byTag = false, tagKeys = [], report = false }) {
   const q = new URLSearchParams({ range });
   if (range === 'custom') { q.set('from', from); q.set('to', to); }
@@ -606,24 +525,19 @@ export function statsQuery({ range, from = '', to = '', tags = [], person = '', 
 
 const GROUP_CSV_COLS = ['spendUsd', 'runs', 'finished', 'stopped', 'failed', 'running', 'paused', 'prsOpened', 'prsMerged'];
 
-/** The grouped rows as CSV (BOM, RFC 4180). The first column is named after the group (client / person). */
 export function groupsToCsv(groups) {
   return rowsToCsv([groups.label, ...GROUP_CSV_COLS], groups.rows.map((r) => [
     r.label, r.spentUsd, r.runs, r.finished, r.stopped, r.failed, r.running, r.paused, r.prsOpened, r.prsMerged,
   ]));
 }
 
-/**
- * "By <client|person>": spend, share and outcomes per group in the stats window. Rows reconcile
- * to the Spent tile. The Export CSV button is wired by app.js (renderers attach no listeners).
- */
 export function renderGroupsCard(groups, rangeLabel, { doc = globalThis.document, fmt = DEFAULT_FMT, totalUsd = 0, totalRuns = 0 } = {}) {
   const card = chartCard(doc, `By ${groups.label}`, rangeLabel);
   card.classList.add('groups-card');
   const exp = h(doc, 'button', 'btn btn-sm stats-export', 'Export CSV');
   exp.type = 'button';
   exp.disabled = !groups.rows.length;
-  card.querySelector('.card-head').appendChild(exp);     // chartCard builds section.card > div.card-head > h2
+  card.querySelector('.card-head').appendChild(exp);
   if (!groups.rows.length) {
     card.appendChild(h(doc, 'p', 'chart-empty hint', 'Nothing spent and no runs in this period.'));
     return card;
@@ -637,7 +551,6 @@ export function renderGroupsCard(groups, rangeLabel, { doc = globalThis.document
   const thead = h(doc, 'thead', null); thead.appendChild(head); table.appendChild(thead);
   const tbody = h(doc, 'tbody', null);
   for (const r of groups.rows) {
-    // Chat, Requirements and Design spend rows carry no runs (their spend is not per run)
     const noRuns = r.kind === 'ask' || r.kind === 'requirements' || r.kind === 'design';
     const tr = h(doc, 'tr', r.kind === 'none' ? 'groups-row-none' : noRuns ? `groups-row-${r.kind}` : null);
     tr.appendChild(h(doc, 'td', 'people-name', r.label));
@@ -663,7 +576,7 @@ export function renderGroupsCard(groups, rangeLabel, { doc = globalThis.document
   ft.appendChild(h(doc, 'td', 'people-usd', fmt.usd(totalUsd))).dataset.label = heads[1];
   ft.appendChild(h(doc, 'td', 'num', ''));
   ft.appendChild(h(doc, 'td', 'num', String(totalRuns))).dataset.label = heads[3];
-  for (let i = 0; i < 4; i++) ft.appendChild(h(doc, 'td', 'num', ''));   // finished … PRs merged: 8 cells, like the head
+  for (let i = 0; i < 4; i++) ft.appendChild(h(doc, 'td', 'num', ''));
   tfoot.appendChild(ft); table.appendChild(tfoot);
   const wrap = h(doc, 'div', 'table-wrap');
   wrap.appendChild(table);
@@ -672,7 +585,6 @@ export function renderGroupsCard(groups, rangeLabel, { doc = globalThis.document
   return card;
 }
 
-/** The card hint for a stats model's window: "Aug 1 – Aug 31", one day for today, "last 12 months" for all. */
 export function statsRangeLabel(model) {
   return model.range === 'all'
     ? 'last 12 months'
@@ -681,7 +593,6 @@ export function statsRangeLabel(model) {
       : `${tipDate(model.windowStartMs, 'day')} – ${tipDate(model.windowEndMs - 1, 'day')}`;
 }
 
-/** The By person chip (#718 slice 4): that table alone, without the KPI row and charts. The Cost chip is cost-report.mjs. */
 export function renderStatsView(model, view, opts = {}) {
   const { doc = globalThis.document } = opts;
   const rangeLabel = statsRangeLabel(model);

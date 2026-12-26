@@ -1,42 +1,29 @@
-// ui/public/artifacts/common.mjs — pure helpers the artifact browser and the popup viewer share (Chat P5): what a row
-// is called, how big it is, which preview it gets, and a small CSV reader. No DOM, nothing runs at import.
 import { viewerKindFor } from './render.mjs';
 import { langForPath } from '../syntax-highlight.mjs';
 
-/** Text previews are fetched whole (GET …/artifact?rel=, decoded JSON); past this a file opens on the info view. */
 export const TEXT_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
-/** A CSV/TSV is a table only when it is this small; otherwise it reads as text. */
 export const CSV_MAX_BYTES = 256 * 1024;
 export const CSV_MAX_ROWS = 500;
 export const CSV_MAX_COLS = 50;
-/** Preview kinds whose bytes the viewer frames from the raw route (probed with HEAD first). */
 export const RAW_PREVIEW_KINDS = Object.freeze(new Set(['image', 'pdf', 'html', 'audio', 'video']));
-/** Byte formats no kind table names (viewerKindFor reads an unknown extension as text): media the raw route does not
- *  serve, archives, executables, databases. They open on the info view, never as a page of decoded bytes. */
 export const NO_PREVIEW_EXT = /\.(mov|m4v|mkv|avi|ogv|oga|opus|flac|aac|wma|gz|tgz|bz2|xz|7z|rar|jar|exe|dll|so|dylib|wasm|class|sqlite|db)$/i;
 
-/** The path an artifact row names: server rows carry a run-relative `relPath`, live WS events an absolute `path`. */
 export function relOf(a) {
   return String((a && (a.relPath || a.path)) || '');
 }
 
-/** POSIX root, a Windows drive, or a UNC share. */
 export function isAbsolutePath(p) {
   return /^(\/|\\\\|[A-Za-z]:[\\/])/.test(String(p || ''));
 }
 
-/** The last path segment, either separator (a Windows live path uses `\`). */
 export function baseName(p) {
   return String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
 }
 
-/** What a tooltip or the info view may show: a run-relative path as it is, an absolute one as its file name — never
- *  the user's home directory. */
 export function displayPath(p) {
   return isAbsolutePath(p) ? baseName(p) : String(p || '');
 }
 
-/** Compact byte size: "0 B", "1.5 KB", "26.0 MB". */
 export function formatBytes(n) {
   const b = Number(n) || 0;
   if (b < 1024) return `${b} B`;
@@ -44,10 +31,9 @@ export function formatBytes(n) {
   return `${(b / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** A long file name cut in the middle, its extension kept: "a-very-long-na…ing-name.md". */
 export function midTruncate(name, max = 44) {
   const s = String(name ?? '');
-  const cs = Array.from(s);                      // by code point: a cut never splits a surrogate pair
+  const cs = Array.from(s);
   if (cs.length <= max) return s;
   const dot = s.lastIndexOf('.');
   const ext = dot > 0 && s.length - dot <= 10 ? s.slice(dot) : '';
@@ -58,13 +44,6 @@ export function midTruncate(name, max = 44) {
   return `${cs.slice(0, head).join('')}…${cs.slice(cs.length - extLen - tail).join('')}`;
 }
 
-/**
- * Which preview the viewer gives a file: viewerKindFor's answer (render.mjs: the extension first, a plan/review/result
- * the extension says nothing about by its kind), widened with `code` (a text file hljs knows), `csv` (.csv/.tsv) and
- * `none` (opaque documents, archives, fonts — no preview). An extension that names a table, a language or a byte format
- * wins over the kind: a `result` that is `data.csv` is a table, not a diff.
- * @returns {'markdown'|'json'|'diff'|'text'|'code'|'csv'|'image'|'pdf'|'html'|'c4'|'audio'|'video'|'office'|'none'}
- */
 export function previewKindFor(kind, relPath = '') {
   const rel = String(relPath);
   if (viewerKindFor(null, rel) === 'text') {
@@ -79,13 +58,9 @@ export function previewKindFor(kind, relPath = '') {
   return langForPath(rel) ? 'code' : 'text';
 }
 
-/**
- * CSV/TSV with RFC 4180 quoting ("a, b", "say ""hi""", CRLF or LF) → rows of cells. null when it is not a small,
- * well-formed table: an unclosed quote, more than `maxRows` rows or more than `maxCols` columns.
- */
 export function parseDelimited(text, sep = ',', { maxRows = CSV_MAX_ROWS, maxCols = CSV_MAX_COLS } = {}) {
   const raw = String(text ?? '');
-  const s = raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw;   // a byte-order mark (Excel's "CSV UTF-8") is not text
+  const s = raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw;
   const rows = [];
   let row = [];
   let cell = '';

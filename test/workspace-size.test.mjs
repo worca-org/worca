@@ -1,7 +1,3 @@
-// test/workspace-size.test.mjs
-// Workspace size (D21–D23): the shared limits module, the 40-member create cap shared by
-// createWorkspace and the scan launch, and the scan description budget that grows with the
-// member count (300 -> 500 -> 800 lines).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -16,7 +12,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// 41 throwaway repos: `git init` is all isGitRepo / canonicalProjectRoot need (no commit).
 let root;
 let repos = [];
 before(async () => {

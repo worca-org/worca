@@ -1,7 +1,3 @@
-// Boot preamble = test/run-workflow-gate.test.mjs (WORCA_MOCK=1 keeps /api/run offline;
-// the mock classifier answers from recipes.mjs). Every test uses a FRESH project dir and
-// awaits its run's terminal state before the next POST, so "the newest pipelines row"
-// is always this test's run.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -56,7 +52,6 @@ async function waitForRow(pred, notId = null) {
   }
   throw new Error('timed out waiting for the pipelines row');
 }
-/** The id of the newest row right now (null on an empty table), for waitForRow's `notId`. */
 const newestId = () => newestRow()?.id ?? null;
 
 test('wf_auto with humanInLoop:false decides and runs to done; the manifest records the decision', async () => {
@@ -82,13 +77,6 @@ test('humanInLoop falls back to the project switch, and a question can be answer
   const prevOn = newestId();
   const r2 = await api('POST', '/api/run', { projectDir: on, prompt: 'demo task', workflowId: 'wf_auto', mock: true });
   assert.equal(r2.status, 200);
-  // The proposal question parks the run and its id is deterministic (auto-1).
-  // POST /api/answer answers 409 until the question is open (the answer is not taken;
-  // up to a few hundred "answer() ignored" lines land in the run log while we poll;
-  // harmless), then 200, so keep cancelling until the row reads stopped.
-  // 1800 iterations (~3 min), not 600: under the FULL suite this file competes with
-  // ~14 sibling processes for git/worktree work, and a 60 s budget for the SECOND
-  // pipeline of this test measured flaky (1 failure in 3 full-suite runs).
   let row = null;
   let seen = null;
   // Why: Not fewer tries: while the whole suite runs, a 60 s limit failed now and then.
@@ -110,16 +98,12 @@ test('wf_auto reaches the workspace lookup (an unknown id is 404); a saved workf
   const prev = newestId();
   const r = await api('POST', '/api/run', { projectDir: await runDir(), prompt: 'demo task', workflowId: 'wf_default', humanInLoop: false, mock: true });
   assert.equal(r.status, 200, 'a saved workflow accepts the field and ignores it');
-  // Wait for THIS run's row (not the previous test's), then for it to be running.
   const row = await waitForRow((x) => x.status === 'running', prev);
   assert.equal(JSON.parse(row.stepper).auto, undefined, 'a saved workflow carries no auto block');
-  // HITL is ignored on a saved workflow, so this run parks on its clarify question:
-  // stop it explicitly, so nothing is alive when the after-hooks reap the home.
   assert.equal((await api('POST', '/api/stop', { runId: r.body.runId })).status, 200);
   await waitForRow((x) => x.status === 'stopped', prev);
 });
 
-/** A two-member workspace over fresh git repos (the server rejects non-git members). */
 async function seedWorkspace() {
   const [a, b] = [await runDir(), await runDir()];
   for (const dir of [a, b]) gitInit(dir);

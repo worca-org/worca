@@ -1,9 +1,3 @@
-// test/helpers/folder-flipper.mjs — M3 (hosted isolation): a process the agent left behind swaps a FOLDER above a changed
-// file for a link in a loop (atomically: Linux `renameat2(RENAME_EXCHANGE)`). `withFlipper` plays an ideal one: `folder`
-// is a link to `target` exactly while an lstat, an open or a readlink of one of `paths` (exact strings) runs, and the real
-// folder at every other moment, so every realpath check sees the real folder. Linux checks each open descriptor's real
-// path through /proc/self/fd; elsewhere a stand-in resolver answers what /proc would: the realpath of what each open
-// resolved, taken as the open returns. With no `paths`, only the stand-in is on. Resolves { result, flips }.
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { realpathSync, renameSync, symlinkSync, rmSync } from 'node:fs';
 import { _testing } from '../../src/core/folder-copy.mjs';
@@ -39,12 +33,9 @@ export async function withFlipper({ folder = null, target = null, paths = [] }, 
   }
 }
 
-/** The same swap, for every open below `folder` and nothing else: any check of the path before the open or after it sees the
- *  real folder, only the open goes through the link. Resolves { result, flips }. */
 export async function swappedWhileOpened({ folder, target }, fn) {
   const { open } = fspCjs; const { openSync } = fsCjs;
   let flips = 0;
-  // On Linux worca opens through a handle (`/proc/self/fd/<n>/name`): what counts is the folder that handle holds.
   const real = (p) => { const [fd] = /^\/proc\/self\/fd\/\d+/.exec(p) ?? []; if (!fd) return p; try { return realpathSync(fd) + p.slice(fd.length); } catch { return p; } };
   const tops = [folder, realpathSync(folder)];
   const below = (p) => tops.some((top) => real(String(p)) === top || real(String(p)).startsWith(`${top}/`));

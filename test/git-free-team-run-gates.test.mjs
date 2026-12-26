@@ -1,5 +1,3 @@
-// test/git-free-team-run-gates.test.mjs — the run / resume entries' team caps without git (P6 Task 10): a Folder run on a
-// GitHub team repository whose policy no discovery has read yet discovers it at its own gate (server and CLI) and is refused.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -19,10 +17,10 @@ import { normalizePolicyDoc, serializePolicyDoc } from '../src/core/policy/regis
 import { _testing as ghTesting } from '../src/core/git-free/github.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);   // the spawned CLI inherits WORCA_HOME: it reads this file's projects, runs and cost ledger
+useTempHome(after);
 const gh = await fakeGithub();
 ghTesting.setFetch(gh.fetch);
-const root = tmpDir('worca-gf-gates-');   // every fixture folder lives here; the CLI's cwd too
+const root = tmpDir('worca-gf-gates-');
 let srv, base, mod;
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 before(async () => {
@@ -32,7 +30,7 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  if (mod) await stopAndSettle(mod._testing.ctx.runs);   // a run a broken gate let through: settled before its folder goes
+  if (mod) await stopAndSettle(mod._testing.ctx.runs);
   ghTesting.reset(); gh.close();
   if (srv) await new Promise((r) => srv.close(r));
   rmSync(root, { recursive: true, force: true });
@@ -40,7 +38,6 @@ after(async () => {
 const PF = '.worca-policy/policy.json';
 const soft = (value) => ({ kind: 'soft', value });
 const policyOf = (fields) => ({ 'worca-policy': { [PF]: serializePolicyDoc(normalizePolicyDoc({ schema: 1, fields }).doc) } });
-/** A Folder project on github.com/acme/<name> (.git/config written by hand, no git); nothing here discovers its policy. */
 async function project(name) {
   const d = mkdtempSync(join(root, `${name}-`));
   mkdirSync(join(d, '.git'));
@@ -80,7 +77,6 @@ test('POST /api/resume without git: a paused Folder run whose project policy was
 
 const CLI = fileURLToPath(new URL('../src/cli/worca-cc.mjs', import.meta.url));
 const PRELOAD = new URL('./helpers/fake-github-preload.mjs', import.meta.url).href;
-// WORCA_GIT=0 in the child; its GitHub is the preload's own fake. stdin closed: a run past a broken gate stops at its first prompt.
 const cli = (args, repos) => spawnSync(process.execPath, ['--import', PRELOAD, CLI, ...args], { cwd: root, encoding: 'utf8', timeout: 60_000,
   stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WORCA_GIT: '0', WORCA_TEST_FAKE_GH: JSON.stringify(repos) } });
 

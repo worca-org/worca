@@ -1,4 +1,3 @@
-// test/pause-reason-model.test.mjs — the {reason, detail} pause model + pure helpers.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -23,7 +22,7 @@ test('scrubErrorRows: an error row and the fail-fast\'s skipped collateral becom
     { executionId: 'x:a:1', status: 'done' },
     { executionId: 'x:b:1', status: 'error', error: 'boom' },
     { executionId: 'x:c:1', status: 'start' },
-    { executionId: 'x:d:1', status: 'skipped' },   // aborted mid-flight by failExecution's controller.abort()
+    { executionId: 'x:d:1', status: 'skipped' },
   ] };
   const out = scrubErrorRows(snap);
   assert.deepEqual(out.execs.map((e) => e.status), ['done', 'paused', 'start', 'paused']);
@@ -49,7 +48,7 @@ test('_setPauseReason: first writer wins, state mirrors it, _clearPauseReason re
 
 test('the resume point carries pauseDetail next to pauseReason', () => {
   const orch = createOrchestrator({ projectDir: process.cwd(), prompt: 'x', claude: { mock: true } });
-  orch.pipeline = { id: 'p1', dir: '/tmp/p1', promptText: 'x' };   // _buildResumePoint reads pipeline.dir
+  orch.pipeline = { id: 'p1', dir: '/tmp/p1', promptText: 'x' };
   orch._setPauseReason('error', 'disk full');
   const rp = orch._buildResumePoint(null);
   assert.equal(rp.pauseReason, 'error');

@@ -1,4 +1,3 @@
-// test/attach-files.test.mjs — the browser's attachment rules, shared by the Ask panel and the Workflows chat dock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

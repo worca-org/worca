@@ -1,8 +1,3 @@
-// test/secrets-other-setups.test.mjs — the secret vault next to the other setups (docs/secrets.md, "With the other
-// setups"): it works only where Worca runs natively. In any container (a plain container with the egress sidecar, the
-// Hardened box, a Shared instance, the sidecar itself) it is "not available here": nothing is sealed or migrated, the
-// proxy login stays the sidecar's, and status, doctor and the CLI say so and point to the credential broker. The vault's
-// files and locks are owner-only, so the secret-file boot check never flags them.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
@@ -24,7 +19,6 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { vaultOn, vaultOf } = fakeVault(dir);
 const LOGIN = { domain: 'ACME', user: 'jdoe', password: 'S3cret!' };
 
-/** Run fn with these env vars set on the process (the gates read process.env), restored after. */
 async function withEnv(vars, fn) {
   const keep = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
   Object.assign(process.env, vars);
@@ -82,7 +76,6 @@ test('proxy login in a container: setting on, the login is saved plain and no va
     const hash = JSON.parse(readFileSync(join(home, PROXY_LOGIN_FILE), 'utf8')).ntHash;
     assert.match(hash, /^[0-9a-f]{32}$/, 'a plain NT hash, never a reference');
     assert.equal(existsSync(join(home, VAULT_FILE)), false, 'no vault file in the box');
-    // The same save natively goes into the vault.
     const native = mkdtempSync(join(dir, 'native-'));
     await saveProxyLogin(LOGIN, { home: native, env: {} });
     assert.ok(isVaultRef(JSON.parse(readFileSync(join(native, PROXY_LOGIN_FILE), 'utf8')).ntHash));
@@ -115,7 +108,6 @@ test('secret-file boot check: the vault, its key and both locks are owner-only a
       assert.equal(secretFileProblem(name, rec(join(home, name)), uid), null, name);
     } finally { await release(); }
   }
-  // An open file is flagged by the same check: the rule is real.
   const loose = join(home, 'loose');
   writeFileSync(loose, 'x', { mode: 0o644 });
   assert.match(secretFileProblem('loose', rec(loose), uid), /readable by its group or by others/);

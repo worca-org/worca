@@ -1,16 +1,3 @@
-// pkg-python: pyproject.toml ([project] PEP 621, [tool.poetry], PEP 735
-// [dependency-groups], [tool.uv.sources]) and requirement files (requirements*.txt, *-requirements.txt,
-// requirements*.in, requirements/*.txt|in).
-//   provides  pypi:<name> ([project].name or [tool.poetry].name); alias = name when `aliasable`
-//             (never a test-path manifest; a nested one only with a multi-word name)
-//   consumes  every requirement name. Local paths (`-e ../x`, `../x`, `name @ file:../x`,
-//             poetry `{ path = "../x" }`, uv sources `{ path = … }`) set target = the member
-//             owning that directory; a path inside this member is no consume; a nameless local
-//             requirement is keyed by the directory basename (confidence heuristic). pip resolves
-//             requirement-file paths from the working directory, taken to be the member root;
-//             pyproject paths resolve from the pyproject's directory.
-// Names are emitted as written; normKey applies PEP 503 (lower-case, runs of -_. → -). A test-path
-// manifest sets no stack and no role.
 import { basename } from 'node:path';
 import { splitLines, fact, memberForPath, aliasable, onePerKey, cleanUnresolved, isSampleManifest } from './lib/text.mjs';
 import { loadToml, tomlSections, keyLine } from './lib/toml.mjs';
@@ -29,14 +16,9 @@ const targetOf = (ctx, rel, path) => {
   const m = memberForPath(ctx, rel, fileToPath(path));
   return m && m.key !== ctx.member.key ? m.key : undefined;
 };
-/** A local path that stays inside this member (a sibling package): not a consume. */
 const intra = (ctx, rel, path) => memberForPath(ctx, rel, fileToPath(path))?.key === ctx.member.key;
-// A quoted requirement's leading name (`"requests>=2"`, `'Acme.Money[fast] ~= 1.0'`): the index key.
 const SPEC_NAME_RE = /["']([A-Za-z0-9][A-Za-z0-9._-]{0,200})/g;
 const pep503 = (name) => name.toLowerCase().replace(/[-_.]+/g, '-');
-/** pep503 name → ascending 1-based lines holding a quoted string that starts with it: one pass
- *  over the file, so 50 000 dependencies cost one scan — never a section rescan per dependency
- *  (a TOML escape or a multi-line string hides a spec's text from a plain search). */
 function specIndex(lines) {
   const idx = new Map();
   lines.forEach((l, i) => {
@@ -52,13 +34,13 @@ function specIndex(lines) {
 
 function fromRequirements({ rel, text }, ctx) {
   const lines = splitLines(text);
-  const cwd = 'requirements.txt'; // pip's working directory = the member root
+  const cwd = 'requirements.txt';
   const facts = [];
   lines.forEach((raw, i) => {
     const line = raw.replace(/(^|\s)#[^]*$/, '').trim();
     if (!line) return;
     if (/^-(r|c|-requirement|-constraint|-index-url|i|-extra-index-url|f|-find-links|-trusted-host|-hash)\b/.test(line)) return;
-    const editable = /^(-e|--editable)\s([^]+)$/.exec(line); // [^]: a lone \r ends `.` but not the line
+    const editable = /^(-e|--editable)\s([^]+)$/.exec(line);
     const spec = editable ? editable[2].trim() : line;
     const direct = DIRECT_REF_RE.exec(spec);
     if (direct) {
@@ -91,7 +73,6 @@ function fromPyproject({ rel, text }, ctx) {
   const lines = splitLines(text);
   const { data, error } = loadToml(text);
   if (!data) {
-    // Partial result: the [project]/[tool.poetry] name still counts as a provide.
     const facts = [];
     let section = '';
     lines.forEach((l, i) => {
@@ -106,8 +87,6 @@ function fromPyproject({ rel, text }, ctx) {
   const facts = [];
   const aliases = [];
   const uvSources = table(data.tool?.uv?.sources);
-  // Each dependency's line comes from one index of the file (specIndex), walked forward per
-  // (section, name) inside the section or its parent (inline tables); a miss cites the key line.
   const specAt = specIndex(lines);
   const rangeMemo = new Map();
   const rangesOf = (section) => {
@@ -138,7 +117,6 @@ function fromPyproject({ rel, text }, ctx) {
   };
   provide(data.project?.name, ['project']);
   provide(data.tool?.poetry?.name, ['tool', 'poetry']);
-  // PEP 508 strings: [project].dependencies, [project.optional-dependencies].*, [dependency-groups].*
   const pep508 = (spec, section, detail) => {
     if (typeof spec !== 'string') return;
     const direct = DIRECT_REF_RE.exec(spec);
@@ -153,7 +131,6 @@ function fromPyproject({ rel, text }, ctx) {
   for (const d of list(data.project?.dependencies)) pep508(d, ['project'], undefined);
   for (const [extra, deps] of Object.entries(table(data.project?.['optional-dependencies']))) for (const d of list(deps)) pep508(d, ['project', 'optional-dependencies'], `extra ${extra}`);
   for (const [group, deps] of Object.entries(table(data['dependency-groups']))) for (const d of list(deps)) pep508(d, ['dependency-groups'], `group ${group}`);
-  // Poetry tables: name = "^1.0" | { version, path, develop, extras } | [ … ]
   const poetry = table(data.tool?.poetry);
   const tables = [[['tool', 'poetry', 'dependencies'], poetry.dependencies, undefined], [['tool', 'poetry', 'dev-dependencies'], poetry['dev-dependencies'], 'dev']];
   for (const [g, grp] of Object.entries(table(poetry.group))) tables.push([['tool', 'poetry', 'group', g, 'dependencies'], grp?.dependencies, `group ${g}`]);
@@ -167,14 +144,12 @@ function fromPyproject({ rel, text }, ctx) {
     }
   }
   const desc = data.project?.description || poetry.description;
-  const test = isTestPath(rel); // a fixture pyproject says nothing about the member's stack or role
+  const test = isTestPath(rel);
   return { facts: onePerKey(facts), aliases, stack: test ? [] : ['python'], role: !test && typeof desc === 'string' && desc.trim() ? { text: desc.trim().slice(0, LIMITS.ROLE_MAX), source: 'manifest' } : undefined };
 }
 
 export default Object.freeze({
   id: 'pkg-python',
-  // pyproject.toml; requirements.txt, requirements-dev.txt, dev-requirements.txt, requirements.in (pip-tools),
-  // requirements/*.txt|in — never a sample folder's (docs/requirements.txt is the docs build's)
   claims: (rel) => (/(^|\/)pyproject\.toml$/.test(rel) || /(^|\/)([\w.-]*[-_.])?requirements([-_.][\w.-]*)?\.(txt|in)$/i.test(rel)
     || /(^|\/)requirements\/[^/]+\.(txt|in)$/i.test(rel)) && !isSampleManifest(rel),
   detect: (file, ctx) => (file.rel.endsWith('.toml') ? fromPyproject(file, ctx) : fromRequirements(file, ctx)),

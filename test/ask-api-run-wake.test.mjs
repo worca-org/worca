@@ -1,7 +1,3 @@
-// test/ask-api-run-wake.test.mjs — the chat replies by itself when a run it started asks or ends (plan 06 C12, S22;
-// the plan of record's 06-3 Δ2-Δ5, Δ11, Δ12) over WORCA_MOCK with no flag set. A fake EventEmitter
-// orchestrator drives the follower; a runs-Map entry holds the run's open question. HOME and USERPROFILE are temp dirs
-// set BEFORE the server import: chat.replyToRuns and Away mode are written to settings.json under HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -36,7 +32,6 @@ before(async () => {
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
-  // General: one manual MCP server every chat turn gets (test/ask-api-mcp.test.mjs): a woken turn must not.
   const { addManualServer, putMember } = await import('../src/core/mcp/store.mjs');
   const def = await addManualServer('docs', { type: 'http', url: 'https://docs.example.com/mcp', fields: [], description: 'Team docs' });
   await putMember('general', 'manual:docs', { enabled: true, values: {} }, { def });
@@ -44,7 +39,7 @@ before(async () => {
 
 after(async () => {
   await idle();
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   mod._testing.ctx.runs.clear();
   if (srv) {
     await Promise.race([
@@ -77,8 +72,6 @@ const PQ = (id = 'q1', over = {}) => ({ type: 'question', id, kind: 'clarify', n
 const CARD = { title: 'Plan team accounts', brief: 'Plan it', workflowId: 'wf_default' };
 let n = 0;
 
-/** A chat whose proposal card started run `runId` (pipeline `pid`), linked with `origin`; a live runs-Map entry and a
- *  follower on its fake orchestrator. `context` is the chat's stored context. */
 function setup({ origin = 'card', card = CARD, context = null, follow = true, thread: shared = null, pid: givenPid = null } = {}) {
   n += 1;
   const pid = givenPid || `7e5a1c${String(n).padStart(2, '0')}`;
@@ -103,7 +96,6 @@ function setup({ origin = 'card', card = CARD, context = null, follow = true, th
 const rowsOf = (threadId) => listMessages(threadId);
 const wakes = (threadId) => rowsOf(threadId).filter((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.event === 'run'));
 const couldNot = (threadId) => rowsOf(threadId).filter((m) => m.role === 'system' && /^Chat could not reply to an event: /.test(m.text));
-/** Hold the chat busy (askInFlight) while `fn` runs: a wake then waits in askDeferred. */
 const busy = (threadId) => { const j = { status: 'running', events: [], seq: 0 }; mod._testing.askJobs.set(threadId, j); return () => { if (mod._testing.askJobs.get(threadId) === j) mod._testing.askJobs.delete(threadId); }; };
 const fakeOk = () => async () => ({ ok: true, assistantMessageId: null, job: null });
 
@@ -118,7 +110,6 @@ test('a run asks: one turn, its row quiet with event run, turnOrigin run-event, 
   assert.equal(turn.turnOrigin, 'run-event');
   assert.deepEqual(turn.limitsCap, RUN_EVENT_LIMITS);
   assert.equal(turn.timeZone, 'Europe/Sofia');
-  // Δ2: no MCP server and no 500 from the prompt input: the spawn holds only the worca grant.
   assert.equal(turn.mcp, null);
   assert.deepEqual(buildAskSpawnOptions({ thread: { id: s.thread.id }, turn: { prompt: '', systemPrompt: '' }, mcpConfigPath: '/x/mcp.json',
     scratchDir: '/x', registry: turn.mcp }).mcpServerGrants, ['mcp__worca']);
@@ -137,7 +128,6 @@ test('a run started from a card wakes its chat with no flag set; the gate never 
   await waitFor(() => wakes(s.thread.id).length === 1);
   await idle();
   assert.deepEqual(couldNot(s.thread.id), []);
-  // With the switch off the gate's first answer is the setting: no flag is read before it.
   await settings.setChatPrefs({ replyToRuns: false });
   try {
     const t = setup();
@@ -165,14 +155,10 @@ test('a woken turn in a chat with an MCP server gets no grant for it, and the ch
 test('nothing starts with the switch off, for a tracked run, in an archived chat, in a chat bound to a channel, past the cost limit, for a recovery question, when Away mode will answer', async () => {
   await idle();
   const none = async (s, why) => { await tick(); await tick(); await idle(); assert.deepEqual(wakes(s.thread.id), [], why); assert.deepEqual(couldNot(s.thread.id), [], why); };
-  // The switch off.
   await settings.setChatPrefs({ replyToRuns: false });
   try { const s = setup(); s.ask(PQ()); await none(s, 'switch off'); } finally { await settings.setChatPrefs({ replyToRuns: true }); }
-  // A tracked run (and a feature's run): its question card only (chat flow D16), no wake.
   for (const origin of ['track', 'feature']) { const s = setup({ origin }); s.ask(PQ()); s.orch.emit('done', { status: 'done' }); await none(s, origin); }
-  // An archived chat.
   { const s = setup(); setArchived(s.thread.id, true); s.ask(PQ()); await none(s, 'archived'); }
-  // A chat bound to a chat channel.
   {
     const s = setup();
     const { createConversation } = await import('../src/core/chat/conversations.mjs');
@@ -181,7 +167,6 @@ test('nothing starts with the switch off, for a tracked run, in an archived chat
     s.ask(PQ());
     await none(s, 'channel');
   }
-  // Past the cost limit.
   {
     const { recordAskCostDelta } = await import('../src/core/cost-budget.mjs');
     const s = setup();
@@ -192,16 +177,13 @@ test('nothing starts with the switch off, for a tracked run, in an archived chat
       await none(s, 'budget');
     } finally { await settings.setTotalCostLimitUsd(null); }
   }
-  // A recovery question.
   { const s = setup(); s.ask(PQ('r1', { kind: 'recovery' })); await none(s, 'recovery'); }
-  // Away mode will answer it ("I'm away now").
   {
     const s = setup();
     s.orch.state.night = { optIn: false, override: 'auto', openedAt: new Date().toISOString() };
     await settings.setNightModeToggle('on');
     try { s.ask(PQ()); await none(s, 'away'); } finally { await settings.setNightModeToggle('auto'); }
   }
-  // Each gate's reason, straight from the starter.
   const s = setup({ follow: false });
   const ev = { kind: 'ended', pipelineId: s.pid, runId: s.runId, title: 'Plan team accounts', status: 'done', by: 'worca' };
   assert.deepEqual(await wake.startRunEventTurn(s.thread.id, ev, { origin: 'track' }), { skipped: 'origin' });
@@ -356,7 +338,7 @@ test('a reply with text sends one ask-message with unread true; a reply with no 
   const s = setup();
   const ws = new WebSocket(`${wsBase}?threadId=${s.thread.id}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const frames = [];
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   try {
     s.orch.emit('done', { status: 'done' });
@@ -366,11 +348,10 @@ test('a reply with text sends one ask-message with unread true; a reply with no 
     assert.ok(reply.text.trim(), 'the mock replied with text');
     const unread = await waitFor(() => { const f = frames.filter((x) => x.type === 'ask-message' && x.unread === true && x.message?.id === turn.assistantMessageId); return f.length ? f : null; });
     assert.equal(unread.length, 1);
-    // No text: the start answers ok with a turn that ends on an empty reply.
     const q = setup();
     const ws2 = new WebSocket(`${wsBase}?threadId=${q.thread.id}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
     const frames2 = [];
-    ws2.on('message', (d) => { try { frames2.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+    ws2.on('message', (d) => { try { frames2.push(JSON.parse(String(d))); } catch {} });
     await new Promise((res, rej) => { ws2.on('open', res); ws2.on('error', rej); });
     const silent = new EventEmitter();
     let msg = null;
@@ -394,15 +375,13 @@ test('Δ3: Away mode armed right after the question event (the harness\'s order)
   try {
     const s = setup();
     const q = PQ();
-    s.orch.emit('question', q);                 // run-harness emits first …
-    s.entry.pendingQuestion = q;                // … then sets the pending question and arms Away mode
+    s.orch.emit('question', q);
+    s.entry.pendingQuestion = q;
     s.orch.state.night = { optIn: false, override: 'auto', openedAt: new Date().toISOString() };
     await tick(); await tick();
     await idle();
     assert.deepEqual(wakes(s.thread.id), []);
   } finally { await settings.setNightModeToggle('auto'); }
-  // The same order with Away off still wakes: the starter reads the pending question one macrotask after the event,
-  // so it finds the question the harness set right after emitting it.
   await idle();
   const s = setup();
   const q = PQ();
@@ -427,15 +406,12 @@ test('Δ11: a wake whose start throws posts the notice and never rejects', async
     assert.deepEqual(couldNot(s.thread.id).map((m) => m.text), ['Chat could not reply to an event: boom']);
     const r = await wake.startRunEventTurn(s.thread.id, { kind: 'ended', pipelineId: s.pid, runId: s.runId, title: 'T', status: 'done', by: 'worca' }, { origin: 'card' });
     assert.deepEqual(r, { skipped: true }, 'it resolves');
-    // A throw before the starter (here a gate reading a malformed event) resolves too, with the same notice.
     assert.deepEqual(await wake.startRunEventTurn(s.thread.id, null, { origin: 'card' }), { skipped: true }, 'a throwing gate resolves');
     const said = couldNot(s.thread.id).map((m) => m.text);
     assert.equal(said.length, 3, 'the asked wake, the ended call and the throwing gate each say so once');
     assert.match(said[2], /^Chat could not reply to an event: /);
     await tick();
     assert.equal(rejections, 0);
-    // A wake parked on a full slot list that throws once a slot frees: the drain says so too (runStarter's own catch;
-    // the drain loop's catch would swallow it with no notice).
     let calls = 0;
     wake._testing.start = async () => { calls += 1; if (calls === 1) return { ok: false, status: 429, error: 'full' }; throw new Error('boom late'); };
     const p = setup();
@@ -479,7 +455,6 @@ test('M1: two runs of one chat end in the same tick: two turns, one after the ot
 
 test('M1: the starter checks again after its awaits: a turn started meanwhile defers it, an archive or an answer drops it', async () => {
   await idle();
-  // Another turn of the chat starts while the starter awaits (its model pick): the wake waits for it, then starts.
   const s = setup({ follow: false });
   const p = wake.startRunEventTurn(s.thread.id, endedEv(s), { origin: 'card' });
   const release = busy(s.thread.id);
@@ -493,17 +468,14 @@ test('M1: the starter checks again after its awaits: a turn started meanwhile de
   await idle();
   assert.equal(wakes(s.thread.id).length, 1);
   assert.deepEqual(couldNot(s.thread.id), []);
-  // The chat archived while the starter awaits.
   const g = setup({ follow: false });
   const pg = wake.startRunEventTurn(g.thread.id, endedEv(g), { origin: 'card' });
   setArchived(g.thread.id, true);
   assert.deepEqual(await pg, { skipped: true });
-  // The switch turned off while the starter awaits.
   const o = setup({ follow: false });
   const po = wake.startRunEventTurn(o.thread.id, endedEv(o), { origin: 'card' });
   const off = settings.setChatPrefs({ replyToRuns: false });
   try { await off; assert.deepEqual(await po, { skipped: true }); } finally { await settings.setChatPrefs({ replyToRuns: true }); }
-  // The question answered while the starter awaits.
   const q = setup({ follow: false });
   q.entry.pendingQuestion = { id: 'q1' };
   const pq = wake.startRunEventTurn(q.thread.id, { kind: 'asked', pipelineId: q.pid, runId: q.runId, title: 'T',
@@ -543,7 +515,7 @@ test('M2: a wake parked on a full slot list starts when a real turn ends (settle
     s.orch.emit('done', { status: 'done' });
     await tick(); await tick();
     assert.deepEqual(wakes(s.thread.id), [], 'three turns run: the wake waits');
-    await waitFor(() => wakes(s.thread.id).length === 1, 15000);   // no runEventsSlotFreed() by hand
+    await waitFor(() => wakes(s.thread.id).length === 1, 15000);
     assert.deepEqual(couldNot(s.thread.id), []);
   } finally { for (const r of others) r(); }
   await idle();
@@ -608,14 +580,13 @@ test('chat flow C17: an ended run\'s woken text names its pull request and its c
     s.orch.emit('done', { status: 'done' });
     const [w] = await waitFor(() => { const x = wakes(s.thread.id); return x.length ? x : null; });
     assert.deepEqual(w.text.split('\n').slice(0, -1), [
-      `[worca event] run ${p.id} "Plan team accounts" ended: done.`,   // the title of setup()'s run
+      `[worca event] run ${p.id} "Plan team accounts" ended: done.`,
       'Result file: report.md.',
       'Pull request: https://github.com/acme/web/pull/42 (open).',
       'Changed: +822 −120 in 14 files.',
       'Files: notes.md (md)',
     ]);
     await idle();
-    // A run with neither a stored pull request nor a results.json: neither line.
     const q = await createPipeline(dir, { prompt: 'Team accounts 2', title: 'Team accounts 2' });
     getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run('done', q.id);
     const t = setup({ pid: q.id });
@@ -626,7 +597,6 @@ test('chat flow C17: an ended run\'s woken text names its pull request and its c
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-/** A real pipelines row of this source (and starter) in a git dir; → its id. */
 async function outsideRow(dir, source, startedBy = null) {
   const p = await createPipeline(dir, { prompt: 'Fix #7: the issue text', title: 'Fix #7' });
   getDb().prepare('UPDATE pipelines SET source_type = ?, started_by = ? WHERE id = ?').run(source, startedBy, p.id);
@@ -674,7 +644,6 @@ test('chat flow C2: a wake the gate refuses marks nothing, also when the gate sh
       assert.deepEqual(wakes(s.thread.id), []);
       assert.equal(getThread(s.thread.id).readOutside, null, 'refused by the follower');
     } finally { await settings.setChatPrefs({ replyToRuns: true }); }
-    // The wake waits for the busy chat; the switch turns off meanwhile: the starter's own gate drops it, unmarked.
     const s = setup({ pid: await outsideRow(dir, 'plugin') });
     const release = busy(s.thread.id);
     try {
@@ -707,7 +676,6 @@ test('M2: a deferred wake whose switch turned off while it waited posts nothing 
 test('M2 (noMcp): a woken turn mounts no skill from the sets, where a person\'s turn in the same chat does', async () => {
   await idle();
   const keep = { m: process.env.WORCA_CLAUDE_MANAGED_SETTINGS, c: process.env.CLAUDE_CONFIG_DIR };
-  // Hermetic host facts (test/ask-api-skills.test.mjs): never this machine's Claude Code settings.
   process.env.WORCA_CLAUDE_MANAGED_SETTINGS = join(homeDir, 'no-managed-settings.json');
   process.env.CLAUDE_CONFIG_DIR = join(homeDir, 'claude-config');
   const { stageImport } = await import('../src/core/skills-registry/import.mjs');
@@ -724,7 +692,6 @@ test('M2 (noMcp): a woken turn mounts no skill from the sets, where a person\'s 
     const turn = await waitFor(() => mod._testing.askJobs.get(s.thread.id)?.turn);
     assert.equal(turn.skills, null, 'no skill in a woken turn');
     await idle();
-    // The control: a person's message in the same chat mounts it.
     const sent = await fetch(`http://127.0.0.1:${srv.address().port}/api/ask/threads/${s.thread.id}/messages`, { method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: 'hello', model: 'claude-opus-5-5', effort: 'high', context: { view: 'chat', pinned: false } }) });
@@ -751,7 +718,6 @@ test('M1: a starter that finds the chat busy after its awaits does not call star
     await mod._testing.drainAskDeferred(s.thread.id);
     assert.equal(calls, 1);
   } finally { wake._testing.start = null; }
-  // While the first starter awaits, the run's newer event arrives and waits for the busy chat: one turn, with it.
   await idle();
   const q = setup({ follow: false });
   const first = wake.startRunEventTurn(q.thread.id, endedEv(q), { origin: 'card' });

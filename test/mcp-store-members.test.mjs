@@ -1,6 +1,3 @@
-// test/mcp-store-members.test.mjs — MCP memberships (design §4.2–§4.5): values and secrets write semantics,
-// the $env MCP_* rule, URL-safe secrets, the `pending` marker order, Team state, deleteMember, recordTest,
-// testFingerprint.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -86,14 +83,14 @@ test('deleteMember: sets, then secrets, then tests', async () => {
   assert.deepEqual(writes[1].json.sets, {});
   assert.deepEqual(writes[2].json.tests, {});
   await assert.rejects(deleteMember('billing', S), status(404));
-  await assert.rejects(deleteMember('nope', S), status(404)); // a stale Settings tab: 404, never a TypeError
+  await assert.rejects(deleteMember('nope', S), status(404));
 });
 
 test('recordTest writes only its own entry, re-read under the lock: a Test finishing after an edit keeps the edit', async () => {
   await createSet('Billing');
   await putMember('billing', S, { values: { org: 'before' } }, { def });
   const result = { at: '2026-09-29T10:00:00.000Z', ok: true, tools: ['search_issues'], error: null, fingerprint: 'abc' };
-  await putMember('billing', S, { values: { org: 'after' } }, { def }); // the edit lands while the Test runs
+  await putMember('billing', S, { values: { org: 'after' } }, { def });
   const writes = await recordWrites(async () => assert.equal(await recordTest('billing', S, result), true));
   assert.deepEqual(writes.map((w) => w.file), ['tests']);
   assert.equal(disk('sets').sets.billing.members[0].values.org, 'after');
@@ -120,7 +117,6 @@ test('a member marked pending by an interrupted write stays pending until its ne
   assert.deepEqual(disk('sets').sets.billing.members[0], { server: S, enabled: true, values: { org: 'a' } });
 });
 
-// ── vault on (file-backed OS-store fake): secrets are vault references, bound to SERVERID/FIELDKEY ──────────
 test('vault on: a secret is stored as a vault reference, $env verbatim, the echo keeps the reference, a re-save leaves one entry', () => vaultOn(async () => {
   await createSet('Billing');
   await putMember('billing', S, { values: { org: 'acme' }, secrets: { token: 'tok-vault-0001', key: { $env: 'MCP_SENTRY_KEY' } } }, { def });

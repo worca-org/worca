@@ -1,15 +1,11 @@
-// ui/public/run-presets-picker.mjs — New run's Preset picker (docs/run-presets.md). app.js owns state and
-// fetches; this module renders and computes. Names are set with textContent only (a name is user input).
 import { PRESET_LIMITS, checkPresetName } from '../../src/shared/run-presets.mjs';
 import { presetEngineName, UNKNOWN_ENGINE_LABEL } from './run-presets-names.mjs';
 import { overPick } from '../../src/shared/graph/role-slots.mjs';
 import { DEFAULT_WORKFLOW_ID } from '../../src/shared/workflow-capabilities.mjs';
 
 export const BROKEN_SCOPE_HINT = 'Edit the preset\'s scope in Settings › Presets';
-// Below Advanced the Presets tab is hidden (docs/ui-levels.md): point at New run's ⋯ menu instead.
 export const BROKEN_SCOPE_HINT_SIMPLE = 'Delete the preset from the Preset menu, or switch to Advanced to edit its scope';
 
-/** Group presets for the menu: "Any project" first, then one group per pinned target (label from `names`). */
 export function presetMenuGroups(presets, names = {}) {
   const groups = new Map([['global', { label: 'Any project', items: [] }]]);
   for (const p of presets) {
@@ -20,12 +16,6 @@ export function presetMenuGroups(presets, names = {}) {
   return [...groups.values()].filter((g) => g.items.length);
 }
 
-/**
- * One Agents-row edit as a preset pick: pruneNodeSelection's "inherit" values ('' model, null toggle) become the row's
- * default, since the overlay takes only real values (a null toggle is refused) and a preset holds full picks. A
- * pick's harness (`engine`) travels with the model it is written beside: the patch's when the patch names the model,
- * else the default's.
- */
 export function presetNodePick(patch, def = {}) {
   const pick = {};
   const model = patch.model || def.model || '';
@@ -44,10 +34,8 @@ export function presetNodePick(patch, def = {}) {
   return pick;
 }
 
-/** The Simple-mode note items a preset adds (#712: settings a preset applies but Simple mode hides). */
 export function presetHiddenItems(setup) {
   const items = [];
-  // A stored setup names every agent node (full picks), some with only their toggles: an agent pick is a model pick.
   const n = Object.values(setup?.overlay?.nodes || {}).filter((p) => p && typeof p.model === 'string' && p.model).length;
   if (n) items.push(n === 1 ? '1 agent pick' : `${n} agent picks`);
   const w = Object.keys(setup?.overlay?.wires || {}).length;
@@ -55,7 +43,6 @@ export function presetHiddenItems(setup) {
   if (setup?.nightMode) items.push('Away mark');
   const o = (setup?.mcpOptOut || []).length;
   if (o) items.push(o === 1 ? '1 Sets opt-out' : `${o} Sets opt-outs`);
-  // An engine outside the catalog is "Unknown engine", not "Unknown engine engine".
   if (setup?.engine && setup.engine !== 'claude') {
     const label = presetEngineName(setup.engine);
     items.push(label === UNKNOWN_ENGINE_LABEL ? label : `${label} engine`);
@@ -64,7 +51,6 @@ export function presetHiddenItems(setup) {
   return items;
 }
 
-/** The broken card: one row per item with the server's exact message; Reset only where the item allows it. */
 export function renderBrokenCard(doc, broken, { onReset, canEditScope = true, title = 'This preset needs attention', scopeHint = '' } = {}) {
   const card = doc.createElement('div');
   card.className = 'card card-warn preset-broken';
@@ -95,7 +81,6 @@ export function renderBrokenCard(doc, broken, { onReset, canEditScope = true, ti
   return card;
 }
 
-/** Apply a Reset to a setup (returns a new setup): drop the pick so the project default applies. */
 export function resetItem(setup, item, { projectWorkflowId = DEFAULT_WORKFLOW_ID, defaultEngine = 'claude' } = {}) {
   const next = structuredClone(setup);
   if (item.item === 'guardrails') delete next.guardrailsId;
@@ -106,8 +91,6 @@ export function resetItem(setup, item, { projectWorkflowId = DEFAULT_WORKFLOW_ID
   return next;
 }
 
-/** The run config the Agents rows render in preset mode: the project's config with the preset's picks merged over it per node and per wire. Never mutates `config`.
- *  A node's model, effort and engine come from overPick (a preset model without an engine leaves none of the stored one). */
 export function configWithPreset(config, workflowId, setup) {
   const out = structuredClone(config || {});
   const wf = workflowId || DEFAULT_WORKFLOW_ID;
@@ -130,7 +113,6 @@ export function configWithPreset(config, workflowId, setup) {
   return out;
 }
 
-/** Validate the Save dialog: '' or the message to show under the Name field. */
 export function saveDialogError(name, existingNames) {
   const bad = checkPresetName(name);
   if (bad) return bad;

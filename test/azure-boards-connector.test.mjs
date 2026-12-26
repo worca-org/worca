@@ -1,17 +1,13 @@
-// test/azure-boards-connector.test.mjs — Azure Boards connector, pure unit tests with an injected fake fetch
-// (no network, no shim child). The connector is plain ESM so it imports directly from plugins/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import createTaskSource, { wrapWiql, parseWorkItemRef } from '../plugins/azure-boards-source/connector/index.mjs';
 import { htmlToMarkdown, markdownToHtml } from '../plugins/azure-boards-source/connector/html-md.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// ── harness ────────────────────────────────────────────────────────────────────
 function res(status, body, headers = {}) {
   const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
   return { status, ok: status >= 200 && status < 300, headers: { get: (k) => h[k.toLowerCase()] ?? null }, json: async () => body };
 }
-/** Route table fake fetch: [{ match: /re/, method?, reply: res|fn(url,init) }]. Records calls. */
 function fakeFetch(routes) {
   const calls = [];
   const fn = async (url, init = {}) => {
@@ -30,7 +26,6 @@ const wi = (id, fields = {}) => ({ id, fields: { 'System.Id': id, 'System.Title'
   'System.ChangedDate': '2026-09-01T00:00:00Z', 'System.WorkItemType': 'Bug', 'System.TeamProject': 'Shop', ...fields } });
 const DEFAULT_QUERY = "[System.AssignedTo] = @Me AND [System.State] <> 'Closed'";
 
-// ── validateConfig / listProjects ─────────────────────────────────────────────
 test('validateConfig and listProjects', async () => {
   await checkRows([
     { name: 'connectionData → identity; Basic auth with an empty user; no api-version on connectionData', run: async () => {
@@ -71,7 +66,6 @@ test('validateConfig and listProjects', async () => {
   ]);
 });
 
-// ── WIQL + listTasks ──────────────────────────────────────────────────────────
 test('wrapWiql scopes to the project, wraps the filter, quotes the search', () => {
   assert.equal(wrapWiql("[System.State] = 'Active'", "it's"),
     "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ([System.State] = 'Active') AND [System.Title] CONTAINS 'it''s' ORDER BY [System.ChangedDate] DESC");
@@ -123,7 +117,6 @@ test('listTasks: WIQL ids, one workitemsbatch POST per 50-id page, cursor paging
   ]);
 });
 
-// ── getTask ───────────────────────────────────────────────────────────────────
 test('getTask: description and comments as markdown; meta', async () => {
   const fetch = fakeFetch([
     { match: /\/workItems\/12\/comments/, reply: res(200, { comments: [{ createdBy: { displayName: 'Bo' }, createdDate: '2026-09-02T00:00:00Z', text: '<p>ok</p>' }] }) },
@@ -137,7 +130,6 @@ test('getTask: description and comments as markdown; meta', async () => {
   await assert.rejects(createTaskSource(makeCtx(), { fetch }).getTask('bad'), (e) => e.kind === 'plugin');
 });
 
-// ── reportResult ──────────────────────────────────────────────────────────────
 test('reportResult: comment always; Completed-category state only when completed and closeOnComplete', async () => {
   const STATES = { value: [{ name: 'New', category: 'Proposed' }, { name: 'Active', category: 'InProgress' },
     { name: 'Resolved', category: 'Resolved' }, { name: 'Closed', category: 'Completed' }] };
@@ -208,7 +200,6 @@ test('listTasks: workitemsbatch sends errorPolicy Omit and drops the null slot o
   assert.deepEqual(out.tasks.map((t) => t.id), ['acme/Shop#1', 'acme/Shop#3']);
 });
 
-// ── error kinds, helpers ──────────────────────────────────────────────────────
 test('error kinds: auth, rate-limit, network, plugin', async () => {
   const kind = async (fetch) => { try { await createTaskSource(makeCtx(), { fetch }).listProjects(); return 'ok'; } catch (e) { return e.kind; } };
   assert.equal(await kind(fakeFetch([{ match: /./, reply: res(401, null) }])), 'auth');
@@ -228,9 +219,7 @@ test('htmlToMarkdown, markdownToHtml, parseWorkItemRef, capabilities', () => {
   assert.equal(htmlToMarkdown(''), '');
   assert.equal(htmlToMarkdown('<img src="x.png"> see <i>this</i>'), 'see _this_');
   assert.equal(htmlToMarkdown('<blockquote>q <b>bold</b></blockquote>'), 'q **bold**');
-  // s1: hex and decimal entities, astral code points; unknown entities stay as written
   assert.equal(htmlToMarkdown('it&#x27;s &#39;q&#39; &#128512; &#x1F600; &bogus; &#0;'), "it's 'q' 😀 😀 &bogus; &#0;");
-  // s2: only http(s) links survive as links, in both directions; ordered lists render as <ol>
   assert.equal(htmlToMarkdown('<a href="javascript:alert(1)">click</a> <a href="https://ok">ok</a>'), 'click [ok](https://ok)');
   assert.equal(markdownToHtml('1. one\n2. two\n- a\n- b'), '<ol><li>one</li><li>two</li></ol><ul><li>a</li><li>b</li></ul>');
   assert.equal(markdownToHtml('### T\n\n1) x\n\ntext'), '<h3>T</h3><ol><li>x</li></ol><p>text</p>');

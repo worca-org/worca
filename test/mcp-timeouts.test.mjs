@@ -1,5 +1,3 @@
-// test/mcp-timeouts.test.mjs — how long a registry server may take to start, per surface
-// (docs/mcp-servers.md "Limits and costs"): long enough for a first `npx -y` download of a large package.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MCP_STARTUP_MS, mcpStartupMs } from '../src/core/mcp/timeouts.mjs';

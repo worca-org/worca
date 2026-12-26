@@ -9,7 +9,6 @@ import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } 
 const THEMES = ['light', 'dark'];
 const WIDTHS = [320, 460, 700, 760, 960, 1280];
 const SIDEBAR_W = 224, LIST_W = 340;
-/** The host: where the run screen sits and the run-screen widths it is read at. */
 const HOSTS = [
   { name: 'page', widths: WIDTHS },
 ];
@@ -19,13 +18,12 @@ const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const check = (id, what, ok, detail) => proof.check(`(${id}) ${what}`, ok, detail);
 
-// ---- a project of the proof's own, then the server on a home of its own.
 const home = await proof.tempDir('worca-runpage-home-');
 const proj = realpathSync(await proof.tempDir('worca-runpage-proj-'));
 const { mod, base, load: fromRoot } = await startProofServer({ home,
   env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
   // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
-  async seed() {   // once HOME has moved: git then reads no setting of this machine
+  async seed() {
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
     await writeFile(path.join(proj, 'README.md'), '# run page proof\n');
     execFileSync('git', ['add', '-A'], { cwd: proj });
@@ -38,13 +36,10 @@ const api = async (p, body, method = body ? 'POST' : 'GET') => {
   const t = await r.text();
   try { return { status: r.status, body: JSON.parse(t) }; } catch { return { status: r.status, body: t }; }
 };
-// Expert once, before any page loads (a later POST /api/settings resets data-theme through loadSettings); no Welcome.
 for (const [p, b] of [['/api/settings', { uiLevel: 'expert' }], ['/api/onboarding', { welcomeSeen: true }]]) {
   const r = await api(p, b);
   if (r.status !== 200) throw new Error(`POST ${p} -> ${r.status} ${JSON.stringify(r.body)}`);
 }
-// The project is registered (POST /api/run registers nothing): the sync chips then know it has no remote, so the
-// finished header reads Link remote, never Create PR.
 {
   const r = await api('/api/projects', { name: 'proof', path: proj });
   if (r.status !== 200) throw new Error(`POST /api/projects -> ${r.status} ${JSON.stringify(r.body)}`);
@@ -56,7 +51,6 @@ const sync = await api('/api/sync/projects');
 const block = sync.body && sync.body.projects ? sync.body.projects[pkey] : null;
 check('setup', 'GET /api/sync/projects lists the project, with no remote', !!block && !block.remote, { status: sync.status, block });
 
-// ---- one mock run of wf_default, held on its first question.
 const started = await api('/api/run', { projectDir: proj, prompt: 'add a flag', workflowId: 'wf_default', mock: true });
 if (started.status !== 200) throw new Error(`POST /api/run -> ${started.status} ${JSON.stringify(started.body)}`);
 const runId = started.body.runId;
@@ -66,12 +60,10 @@ if (!entry.pendingQuestion) throw new Error('the mock run never reached its firs
 const pid = entry.pipelineId;
 log(`run ${runId} · pipeline ${pid} · holding at ${entry.pendingQuestion.id}`);
 
-// ---- chrome + cdp
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1280,1000', '--hide-scrollbars', '--no-first-run',
   '--no-default-browser-check', '--use-mock-keychain', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] }));
 const errors = []; let loads = 0;
 on('Page.loadEventFired', () => { loads += 1; });
-// Log.entryAdded is left out: it would count the 404s of an unknown id.
 on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => errors.push(d.exception?.description || d.text));
 on('Runtime.consoleAPICalled', ({ type, args = [] }) => { if (type === 'error') errors.push(args.map((a) => a.value || a.description).join(' ')); });
 const ev = async (expr) => {
@@ -95,8 +87,6 @@ const until = async (expr, what, tries = 120) => {
   throw new Error(`timeout waiting for ${what} (hash ${await ev('location.hash').catch(() => '?')})`);
 };
 const win = (w, h = 1000) => cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
-// One media call for the theme and the motion (it replaces the whole list), then data-theme: set again after every
-// load, as the boot's paintTheme resets it (verify-theme-cdp.mjs).
 const setTheme = async (theme) => {
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
   await ev(`document.documentElement.dataset.theme=${JSON.stringify(theme)};0`);
@@ -109,11 +99,9 @@ const shot = async (name) => {
   await writeFile(path.join(SHOT_DIR, name), Buffer.from(data, 'base64'));
 };
 
-// ---- the page side: one probe, installed after every load (window.__rp).
 function probe() {
   const shown = (n) => !!n && n.isConnected && n.getClientRects().length > 0 && getComputedStyle(n).display !== 'none' && getComputedStyle(n).visibility !== 'hidden';
   const box = (n) => { const r = n.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
-  // The order of the bar's children (live / saved twins share a place).
   const BAR = [['rd-night-wrap'], ['tool-icons'], ['hd-save-preset'], ['rd-after', 'hd-after'], ['rd-actions'],
     ['rd-resume-split', 'hd-resume-split'], ['hd-pause'], ['rd-stop', 'hd-stop'], ['rd-bar-result'], ['rd-bar-more', 'hd-bar-more'],
     ['run-menu-carriers']];
@@ -148,10 +136,8 @@ function probe() {
       const glance = root.querySelector('.rd-glance');
       const scroller = document.scrollingElement;
       const host = root.parentElement;
-      // The header's controls (the bar is its row on the full page) and the Overview's cards.
       const crossing = [...root.querySelectorAll(':is(.rd-header,.hd-header,.rd-bar,.hd-bar) :is(button,a,select,.btn)'), ...glance.querySelectorAll('.rov-card, .rov-strip')]
         .filter(shown).map((n) => ({ cls: String(n.className).slice(0, 60), r: box(n).r })).filter((x) => x.r > rr.r + 0.5);
-      // What draws past the edge with no clipping box between it and the screen (named in a failure).
       const clips = (n) => { for (let p = n.parentElement; p && p !== root && p !== scroller; p = p.parentElement) if (getComputedStyle(p).overflowX !== "visible") return true; return false; };
       const past = [...root.querySelectorAll("*")].filter((n) => shown(n) && box(n).r > rr.r + 0.5 && !clips(n))
         .map((n) => `${n.tagName.toLowerCase()}.${String(n.className).trim().split(/\s+/).join(".")} ${Math.round(box(n).r - rr.r)}px`).slice(0, 8);
@@ -179,15 +165,12 @@ function probe() {
 }
 const PROBE = `(${probe.toString()})();0`;
 
-/** The screen root each state shows. */
 const rootOf = (host, state) => (state === 'live' ? '#run-detail .rd' : '#hist-detail .hd');
 const hashOf = (host, state) => (state === 'live' ? `running/${runId}` : `history/${pkey}/${pid}`);
-/** The first window for run-screen width w, and how fast the screen grows with the window. */
 const firstWindow = (host, w) => (w >= 960 ? [w + SIDEBAR_W + LIST_W, 1] : [w, 1]);
 const fits = (w, target) => (target === 760 ? w >= 760 && w <= 761 : Math.abs(w - target) <= 1);
 
 let n = 0;
-/** Load the host's route. */
 async function load(host, state, target) {
   if (!(await ev('location.origin').catch(() => '')).startsWith(base)) {
     await cdp('Page.navigate', { url: `${base}/?boot=1#runs` });
@@ -206,9 +189,7 @@ async function load(host, state, target) {
   const sel = rootOf(host, state);
   await until(`window.__rp.root(${JSON.stringify(sel)}) && window.__rp.root(${JSON.stringify(sel)}).querySelector('.rov-lead > .rov-line > .rl')`, `${host} ${state}: the screen and its line`);
   if (state === 'live') await until(`window.__rp.root(${JSON.stringify(sel)}).querySelector('.rd-questions .btn-primary')`, `${host} live: the question`);
-  // A finished header is read once Link remote is drawn (the sync chips said there is no remote).
   else await until(`[...window.__rp.root(${JSON.stringify(sel)}).querySelectorAll('.rd-head-acts .btn')].some((b)=>/Link remote/.test(b.textContent))`, `${host} finished: Link remote`);
-  // Correct the window until the run screen is the width asked for (3 times at most).
   let curWin = w0; let k = slope;
   let w = await ev(`window.__rp.width(${JSON.stringify(sel)})`);
   for (let i = 0; i < 3 && !fits(w, target); i += 1) {
@@ -223,7 +204,6 @@ async function load(host, state, target) {
 }
 
 let states = 0;
-/** The six checks of one state. */
 async function read(host, state, target, theme, at) {
   const tag = `${host} ${state} ${target} ${theme}`;
   const errs = errors.length;
@@ -231,7 +211,6 @@ async function read(host, state, target, theme, at) {
   await ev(`(()=>{const r=window.__rp.root(${JSON.stringify(at.sel)});for(const n of [document.scrollingElement,r.parentElement,r.querySelector('.rd-details, .hd-details')])if(n)n.scrollTop=0;return 0;})()`);
   const m = await ev(`window.__rp.measure(${JSON.stringify(at.sel)})`);
   states += 1;
-  // 1 the header's order, the tool group, the state line's parts on the Overview, then on the Task tab.
   const ordered = m.bar.every((b, i) => b.at >= 0 && (i === 0 || b.at > m.bar[i - 1].at));
   const ov = await ev(`window.__rp.stateLine(${JSON.stringify(at.sel)})`);
   const tabSel = state === 'live' ? '.rd-tab' : '.hd-tab';
@@ -244,7 +223,6 @@ async function read(host, state, target, theme, at) {
     ordered && m.tools.shown && m.tools.icons === 3
       && ov.mark && ov.word && ov.facts && !ov.step && (state !== 'live' || (task.step && !!task.stepText)),
     { bar: m.bar, tools: m.tools, overview: ov, task });
-  // 2 the buttons per state, one primary per view.
   if (state === 'live') {
     check(2, `${tag}: Stop, no Pause, no Answer in the bar; the question card holds the primary`,
       m.stop && !m.pause && m.answer === 0 && m.barPrimaries.length === 0 && m.askPrimaries.length === 1,
@@ -256,18 +234,14 @@ async function read(host, state, target, theme, at) {
         && m.barPrimaries.length === 0 && !!link && link.primary,
       { result: m.result, barWords: m.barWords, barPrimaries: m.barPrimaries, headActs: m.headActs });
   }
-  // 3 the tabs.
   check(3, `${tag}: the tabs on one line, More only with a folded tab, no Memory tab${state === 'live' ? ', the Q&A count in amber' : ''}`,
     m.tabs.scroll <= m.tabs.client && m.tabs.more === (m.tabs.folded > 0) && !m.tabs.memory && (state !== 'live' || m.tabs.qaAttn), m.tabs);
-  // 4 the Overview's order.
   const glanceOk = m.glance[0] === 'rd-sheet' && m.glance.slice(1).every((c) => c === 'hd-ov-below');
   check(4, `${tag}: Progress (with the line), the pair, the strip, the nav; nothing after them`,
     JSON.stringify(m.sheet) === JSON.stringify(['rov-lead', 'rov-pair', 'rov-strip', 'rd-sheet-nav']) && m.line && glanceOk,
     { sheet: m.sheet, line: m.line, glance: m.glance });
-  // 5 no overflow.
   check(5, `${tag}: no sideways scroll, nothing past the screen's right edge`,
     m.overflow.scroller && m.overflow.scroll <= m.overflow.client && (!m.overflow.host || m.overflow.host.scroll <= m.overflow.host.client) && m.overflow.crossing.length === 0, m.overflow);
-  // 6 no errors.
   check(6, `${tag}: no page error and no console error`, errors.length === errs, errors.slice(errs, errs + 5));
   if (SHOT_DIR) {
     await shot(`run-page-${host}-${state}-${target}-${theme}-top.png`);
@@ -290,10 +264,8 @@ async function sweep(state) {
   }
 }
 
-// ---- live: every host and width, both themes.
 await sweep('live');
 
-// ---- finished: answer the question, wait for done and the History row.
 const q = entry.pendingQuestion;
 await api('/api/answer', { runId, id: q.id, payload: { answers: (q.questions || []).map((x) => ({ id: x.id, text: 'yes' })) } });
 for (let i = 0; i < 900 && !['done', 'error', 'stopped', 'aborted', 'failed', 'paused'].includes(entry.status); i += 1) await sleep(200);

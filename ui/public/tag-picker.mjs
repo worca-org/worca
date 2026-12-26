@@ -1,7 +1,3 @@
-// ui/public/tag-picker.mjs — the one tag picker (a run page's tag line) and the Runs list's tag filter. Both group by key:
-// a head per key (chevron, dot, key), the values under it, then the free tags below a divider. The picker applies each
-// change at once (one value per key, so its rows are radios) and puts a refused one back; the filter ticks.
-// Pure DOM; `doc` is injected for jsdom. The rules are src/shared/tag-groups.mjs; the chrome is label-picker.mjs.
 import { icon } from './icons.mjs';
 import { labelRow, openPickerShell } from './label-picker.mjs';
 import { keyHue, chooseValue, parseTagQuery } from '../../src/shared/tag-groups.mjs';
@@ -32,20 +28,15 @@ function note(doc, text) {
   return p;
 }
 
-/**
- * Open the picker for one run. groups: tagGroups(); labels: { known, chosen } or null (flag off).
- * onSetKey(change) / onToggleLabel(label, on) return a promise that rejects when refused: the row goes back.
- * → { el, close }.
- */
 export function openTagPicker({ doc, anchor, groups, labels = null, focusKey = null, onSetKey, onToggleLabel, onClose = () => {} }) {
   const shell = openPickerShell({ doc, anchor, mode: 'down', title: 'Tags', className: 'tag-picker', toggle: true, focusBackOnOutside: true, onClose });
   const root = shell.el;
-  const cur = new Map(groups.map((g) => [g.key, g.bare ? '' : g.current]));   // key → value | '' (bare) | null
+  const cur = new Map(groups.map((g) => [g.key, g.bare ? '' : g.current]));
   const chosen = new Set(labels?.chosen || []);
   const known = [...(labels?.known || [])];
   const opened = new Set(groups.filter((g) => g.open).map((g) => g.key));
   if (focusKey) opened.add(focusKey);
-  const userOpen = new Map();   // key → boolean once the person toggled it
+  const userOpen = new Map();
   let chain = Promise.resolve();
   let focusAfter = null;
   let enterTarget = null;
@@ -65,8 +56,6 @@ export function openTagPicker({ doc, anchor, groups, labels = null, focusKey = n
   });
   const isOpen = (g, forced) => forced || (userOpen.has(g.key) ? userOpen.get(g.key) : opened.has(g.key));
 
-  // What the server last confirmed per key, and a generation per key that a refusal bumps: a change queued before
-  // the refusal was computed from a state that never happened, so it is dropped, not sent.
   const confirmed = new Map(cur);
   const gen = new Map();
   const choose = (g, value) => {
@@ -228,10 +217,6 @@ export function openTagPicker({ doc, anchor, groups, labels = null, focusKey = n
   return { el: root, close: shell.close };
 }
 
-/**
- * Open the Runs list's tag filter. chosen: ['client', 'client:acme', …] (a bare key = any value). labels: { known, chosen } or null.
- * onChange({ tags, labels }) fires after every tick (localStorage only, so it cannot fail). → { el, close }.
- */
 export function openTagFilter({ doc, anchor, groups, labels = null, chosen = [], onChange }) {
   const shell = openPickerShell({ doc, anchor, mode: 'down', title: 'Filter by tags', className: 'tag-picker tag-filter', toggle: true, focusBackOnOutside: true });
   const root = shell.el;

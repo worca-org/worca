@@ -1,5 +1,3 @@
-// test/setup-slot-checks.test.mjs — the catalog checks setup apply runs on an asserted modelRoles / askModels patch
-// (src/core/setup/slot-checks.mjs): ids are rewritten to the catalog's spelling, a pending import keeps its own.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

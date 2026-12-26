@@ -354,7 +354,6 @@ test('loading is shared and cached; each language gets one isolated binding that
             loader.forLanguage('javascript'), loader.forLanguage('xml'),
           ]);
           assert.equal(coreCalls, 1);
-          // css/graphql/javascript/xml are each fetched ONCE even though both closures need them.
           assert.deepEqual(grammarCalls.sort(), ['css', 'graphql', 'javascript', 'xml']);
           assert.notEqual(js, xml);
           const instances = log.filter(([kind]) => kind === 'instance').map(([, instance]) => instance);

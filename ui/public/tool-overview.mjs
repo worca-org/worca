@@ -1,8 +1,3 @@
-// ui/public/tool-overview.mjs — the tool panel's Overview (issue 1064): what the panel shows for a run, chat or project
-// with no tab selected. It is a view of the panel, not a tab or a kind. A quiet list: small section labels, rows of
-// icon + one line + right-aligned meta, collapsible sections with a count, empty sections hidden, one quiet line when
-// nothing has anything. The sections come from `source(view)` (tool-overview-sources.mjs); each settles on its own,
-// so a slow one never holds up the others, and a mount generation drops answers that arrive after the view changed.
 import { icon } from './icons.mjs';
 import { paintStatusDot } from './status-dot.mjs';
 import { viewKey as keyOfView } from './tool-tabs.mjs';
@@ -12,16 +7,11 @@ import { h } from './dom.mjs';
 const FOCUSABLE = '.tov-head, .tov-row, .tov-stop, .tov-more';
 let idSeq = 0;
 
-/**
- * `source(view)` → Section[] | null (null: this view has no Overview). Section, Row: plan §3.2. A section with
- * `quiet: true` is drawn muted; a row with `child: true` is indented under the row before it with a ↳.
- * Collapsed and "Show all" choices are kept per section id in memory for the controller's lifetime (D11).
- */
 export function createOverview({ doc, win, source }) {
-  const collapsed = new Map();   // section id → boolean (absent: the section's default)
-  const showAll = new Set();     // section ids whose "Show all N" was pressed
+  const collapsed = new Map();
+  const showAll = new Set();
   const uid = ++idSeq;
-  let m = null;                  // the mount: { gen, ac, host, key, root, empty, slots, unsubs, timers }
+  let m = null;
   let gen = 0;
 
   const make = (tag, cls, text) => h(doc, tag, cls, text);
@@ -32,8 +22,8 @@ export function createOverview({ doc, win, source }) {
     const cur = m;
     m = null;
     if (!cur) return;
-    try { cur.ac.abort(); } catch { /* already */ }
-    for (const u of cur.unsubs) { try { u(); } catch { /* a source's own trouble */ } }
+    try { cur.ac.abort(); } catch {}
+    for (const u of cur.unsubs) { try { u(); } catch {} }
     for (const t of cur.timers) win.clearInterval(t);
     cur.root.remove();
   }
@@ -63,14 +53,13 @@ export function createOverview({ doc, win, source }) {
     for (const slot of cur.slots) {
       load(cur, slot);
       if (typeof slot.sec.subscribe === 'function') {
-        try { const u = slot.sec.subscribe(() => { if (m === cur) load(cur, slot); }); if (typeof u === 'function') cur.unsubs.push(u); } catch { /* no live data */ }
+        try { const u = slot.sec.subscribe(() => { if (m === cur) load(cur, slot); }); if (typeof u === 'function') cur.unsubs.push(u); } catch {}
       }
-      if (Number.isFinite(slot.sec.tick) && slot.sec.tick > 0) cur.timers.push(win.setInterval(() => retick(cur, slot), slot.sec.tick));   // unmount clears it
+      if (Number.isFinite(slot.sec.tick) && slot.sec.tick > 0) cur.timers.push(win.setInterval(() => retick(cur, slot), slot.sec.tick));
     }
     syncEmpty(cur);
   }
 
-  // ── one section ──────────────────────────────────────────────────────────────────────────────────
   function buildSlot(sec) {
     const el = make('section', sec.quiet === true ? 'tov-sec is-quiet' : 'tov-sec');
     el.dataset.tovSection = sec.id;
@@ -127,7 +116,7 @@ export function createOverview({ doc, win, source }) {
   }
   function failed(cur, slot) {
     slot.settled = true;
-    if (!slot.drawn) { slot.visible = false; slot.el.hidden = true; }   // a failed redraw keeps what it drew
+    if (!slot.drawn) { slot.visible = false; slot.el.hidden = true; }
     syncEmpty(cur);
   }
   function drawSummary(cur, slot) {
@@ -152,7 +141,7 @@ export function createOverview({ doc, win, source }) {
     if (!host) { host = make('div', 'tov-body'); slot.box.append(host); }
     const had = host.contains(doc.activeElement);
     host.replaceChildren();
-    try { slot.sec.body(host, cur.ac.signal); } catch { /* the body's own trouble: the summary stays */ }
+    try { slot.sec.body(host, cur.ac.signal); } catch {}
     if (had && !host.contains(doc.activeElement)) slot.head.focus();
   }
 
@@ -164,7 +153,6 @@ export function createOverview({ doc, win, source }) {
     slot.visible = all.length > 0;
     slot.el.hidden = !slot.visible;
     slot.count.textContent = String(all.length);
-    // Keep the focus on the row it was on (a live redraw replaces the nodes).
     const focused = slot.box.contains(doc.activeElement) ? doc.activeElement : null;
     const fKey = focused?.closest('.tov-item')?.dataset.tovKey;
     const fCls = focused ? [...focused.classList].find((c) => c.startsWith('tov-')) : null;
@@ -199,7 +187,7 @@ export function createOverview({ doc, win, source }) {
     const li = make('li', ['tov-item', r.child === true ? 'is-child' : '', r.quiet === true ? 'is-quiet' : ''].filter(Boolean).join(' '));
     li.dataset.tovKey = String(r.key);
     let row;
-    if (typeof r.href === 'string' && /^https?:\/\//i.test(r.href)) {   // a link only to the web: never javascript: or data:
+    if (typeof r.href === 'string' && /^https?:\/\//i.test(r.href)) {
       row = make('a', 'row-btn tov-row');
       row.setAttribute('href', r.href);
       row.setAttribute('target', '_blank');
@@ -207,7 +195,7 @@ export function createOverview({ doc, win, source }) {
     } else if (typeof r.open === 'function') {
       row = make('button', 'row-btn tov-row');
       row.type = 'button';
-      row.addEventListener('click', () => { try { r.open(); } catch { /* the opener's own trouble */ } });
+      row.addEventListener('click', () => { try { r.open(); } catch {} });
     } else {
       row = make('span', 'tov-row is-static');
     }
@@ -228,14 +216,13 @@ export function createOverview({ doc, win, source }) {
         e.stopPropagation();
         if (stop.disabled) return;
         stop.disabled = true;
-        try { await r.stop.run(); } catch { /* the row stays; a live redraw drops it once stopped */ }
+        try { await r.stop.run(); } catch {}
         stop.disabled = false;
       });
       li.append(stop);
     }
     return li;
   }
-  /** A tick: meta texts re-read in place, nothing else moves (the focus stays where it is). */
   function retick(cur, slot) {
     if (!slot.drawn || typeof slot.sec.rows !== 'function') return;
     let out;
@@ -258,7 +245,6 @@ export function createOverview({ doc, win, source }) {
     cur.empty.hidden = !(cur.slots.every((s) => s.settled) && !cur.slots.some((s) => s.visible));
   }
 
-  // ── keyboard and focus ───────────────────────────────────────────────────────────────────────────
   const walk = () => (m ? [...m.root.querySelectorAll(FOCUSABLE)].filter((n) => n.tagName !== 'SPAN' && !n.disabled && !n.closest('[hidden]')) : []);
   function onKey(e) {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;

@@ -1,12 +1,8 @@
-// test/helpers/sidebar-harness.mjs — boots the REAL extension/src/sidebar/sidebar.mjs in jsdom: a fake WebExtension
-// API, a routed fetch, a fake WebSocket and node:test mock timers (the offline retry, the pairing poll). Each
-// bootSidebar() evaluates a fresh copy of the module (a query string) against a fresh document.
 import { mock } from 'node:test';
 import { JSDOM } from 'jsdom';
 
 let seq = 0;
 const live = { h: null };
-// ext-api.mjs binds `api` ONCE per process, so this one object stays; each harness swaps what it delegates to.
 globalThis.chrome = {
   runtime: { id: 'wx-test', getURL: (p = '') => `chrome-extension://wx-test/${p}`, connect: () => live.h.connect() },
   windows: { getCurrent: async () => ({ id: 1 }) },
@@ -26,11 +22,6 @@ globalThis.chrome = {
 export const ok = (body, status = 200) => ({ status, body });
 export const OFFLINE = 'offline';
 
-/**
- * @param {{storage?:object, route?:(path:string, opts:object, method:string)=>({status?:number, body:any}|'offline'|null), commands?:object[]}} o
- *   commands: what chrome.commands.getAll() answers (the bound shortcuts).
- *   route: null or 'offline' → the fetch throws (nothing answers).
- */
 export async function bootSidebar({ storage = {}, route = () => null, commands = [] } = {}) {
   mock.timers.reset();
   mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
@@ -48,7 +39,6 @@ export async function bootSidebar({ storage = {}, route = () => null, commands =
       h.bgListeners = listeners;
       return { postMessage: (m) => h.posted.push(m), onMessage: { addListener(fn) { listeners.push(fn); } }, onDisconnect: { addListener() {} } };
     },
-    /** Deliver a service-worker message to the sidebar (tab / quote / capture / capture-failed / notice). */
     async fromBackground(m) { for (const fn of h.bgListeners) fn(m); await h.flush(); },
     async flush() { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); },
     async tick(ms) { mock.timers.tick(ms); await h.flush(); },
@@ -93,7 +83,6 @@ export const SNAP = (id, context = null) => ({
   attachments: [], runLinks: [], inFlight: null, worktrees: [],
 });
 
-/** Routes for a paired sidebar: hello, status, models, threads, plus `extra` (checked first). */
 export function pairedRoutes(extra = null, { projects = [], workspaces = [], threads = [] } = {}) {
   return (path, opts, method) => {
     const r = extra ? extra(path, opts, method) : null;

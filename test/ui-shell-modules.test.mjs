@@ -1,5 +1,3 @@
-// test/ui-shell-modules.test.mjs — the parts every page leans on, each built on its own over a stand-in host: the router, the confirm
-// and prompt dialog, the small page helpers, Export, the @ mentions, and Getting started.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { held, usePage, LOST } from './helpers/fake-host.mjs';
@@ -20,9 +18,6 @@ const shown = (sel) => { const n = $(sel); return !!n && !n.hidden && !n.classLi
 const key = (target, name) => target.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
 const typed = (node, value) => { node.value = value; node.dispatchEvent(new page.window.Event('input', { bubbles: true })); };
 
-// ── The router ──────────────────────────────────────────────────────────────
-
-/** A router over three pages whose table and shell write down, in order, what they were asked. */
 function routerRig({ hash = '', known = {} } = {}) {
   page.window.location.hash = hash;
   page.body('<nav><button data-nav="runs"></button><button data-nav="settings"></button><button data-nav="projects"></button></nav>'
@@ -126,8 +121,6 @@ test('router: a nav row on the address already shown routes once more; two route
   assert.equal(new Set(VIEW_NAMES).size, VIEW_NAMES.length);
 });
 
-// ── The confirm and prompt dialog ───────────────────────────────────────────
-
 const CONFIRM = `<div id="confirm-modal" class="viewer-modal hidden"><div class="card"><h2 id="confirm-title"></h2><p id="confirm-message"></p>
   <div id="confirm-fields"></div><label id="confirm-check-wrap" class="hidden"><input type="checkbox" id="confirm-check"><span id="confirm-check-label"></span></label>
   <button id="confirm-cancel"></button><button id="confirm-ok"></button></div></div>`;
@@ -190,8 +183,6 @@ test('prompt: a required field holds OK until it is filled; Enter answers with t
   assert.equal(host.confirmOk.disabled, false, 'the next plain question can be answered');
 });
 
-// ── Small helpers ───────────────────────────────────────────────────────────
-
 test('page helpers: a lost write is never called "not saved"; one write at a time; a view gets the reason, never "HTTP 0"', async () => {
   assert.deepEqual([failedTitle(500), failedTitle(0), failedTitle(409, 'Not sent', 'It may be sent'), failedTitle(0, 'Not sent', 'It may be sent')],
     ['Not saved', 'It may not have been saved', 'Not sent', 'It may be sent']);
@@ -219,8 +210,6 @@ test('page helpers: a lost write is never called "not saved"; one write at a tim
   assert.deepEqual([line.textContent, line.className], ['', 'hint']);
   assert.match(toasts().join(), /Installed/);
 });
-
-// ── Export ──────────────────────────────────────────────────────────────────
 
 const EXPORT = `<div id="export-modal" class="viewer-modal hidden"><div class="card"><p id="export-subtitle"></p>
   <div id="export-form"><div id="export-format"><button class="seg-btn on" data-format="json"></button><button class="seg-btn" data-format="skill"></button><button class="seg-btn" data-format="plugin"></button></div>
@@ -339,8 +328,6 @@ test('export: Browse takes the picked folder, stays quiet on a cancel, and falls
   assert.equal(asked.find((a) => a[0] === 'openFolderBrowser')[1], '/work/plugin');
 });
 
-// ── @ mentions ──────────────────────────────────────────────────────────────
-
 function mentionsRig(names) {
   page.body('<div><textarea id="prompt"></textarea></div><div><textarea id="md"></textarea></div>');
   const host = { prompt: $('#prompt'), promptMarkdown: $('#md') };
@@ -400,8 +387,6 @@ test('mentions: two pages keep their own popup and their own files', () => {
   write(prompt, '@');
   assert.deepEqual(texts('.mention-item'), ['one.md', 'two.md']);
 });
-
-// ── Getting started ─────────────────────────────────────────────────────────
 
 const GUIDES = `<nav class="nav"></nav><div id="getting-started-host"></div><p id="gsSettingsMsg"></p><button id="gsShowAgain"></button>
   <button id="acct-team-setup" hidden><span class="mi-lbl"></span></button>
@@ -493,7 +478,7 @@ test('getting started: a guide rings the first control that is still to do and l
   const { poll } = guides.gs; const stop = t.mock.method(globalThis, 'clearInterval');
   assert.ok(poll, 'it watches the page while it runs');
   guides.gs.guide.hop = null;
-  await guides.startGuide('claude');   // the one step with no control to ring
+  await guides.startGuide('claude');
   await page.settle();
   assert.deepEqual([guides.gs.guide, guides.gs.spot, guides.gs.poll, watching(), $('.guide-ring')], [null, null, 0, 0, null]);
   assert.ok(stop.mock.calls.some((c) => c.arguments[0] === poll));

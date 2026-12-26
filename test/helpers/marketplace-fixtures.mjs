@@ -1,4 +1,3 @@
-// test/helpers/marketplace-fixtures.mjs — marketplace P3 fixtures (board 1.1 data, trimmed): two marketplaces, one stale.
 import { JSDOM } from 'jsdom';
 import { createMarketplacePage } from '../../ui/public/marketplace/page.mjs';
 
@@ -21,7 +20,6 @@ export const ROWS = [{ name: 'github-source', version: '0.2.0', marketplace: 'of
   contributions: { taskSources: 1, chatChannels: 0, models: 0, mcpServers: 0, agents: 0, scripts: 0, skills: 0, workflows: 0 },
   ignored: [], mcpSets: ['General'], skillSets: [], latest: { version: '0.3.0', sha: OFF.lastSync.sha, marketplace: 'off', access: [] } }];
 
-/** deps for createMarketplacePage / mountMarketplace: api answers by "METHOD url" (a function returns the whole result). */
 export function fakeDeps(routes = {}) {
   const calls = []; const msgs = []; const navs = [];
   const answers = { 'GET /api/plugins': { plugins: ROWS, orphans: [] }, 'GET /api/marketplaces': { marketplaces: [OFF, EXAMPLE] },
@@ -36,8 +34,6 @@ export function fakeDeps(routes = {}) {
   return { deps, calls, msgs, navs };
 }
 
-/** A page on a bare document (#plugins-msg + #mk-root) at `url`; `mount` = mountMarketplace to test the registration
- *  lines. `navigate` records the hash and really moves the address, as app.js's does. */
 export function pageHarness({ trackDom, routes = {}, mount = null, url = 'http://localhost:4319/#marketplace' } = {}) {
   const { window } = trackDom(new JSDOM('<!doctype html><body><p id="plugins-msg"></p><div id="mk-root"></div></body>', { url }));
   const doc = window.document; const f = fakeDeps(routes);

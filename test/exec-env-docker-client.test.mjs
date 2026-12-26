@@ -1,6 +1,3 @@
-// test/exec-env-docker-client.test.mjs — the Local sandbox (Docker) client (src/core/exec-env/backends/docker.mjs)
-// against a stubbed docker runner (every call, the error classes, the size cap), and against the fake docker
-// (backends/docker-fake.mjs, real processes) for the kill rule, file writes and the watchdog. No Docker daemon needed.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -26,7 +23,6 @@ const POSIX = { skip: process.platform === 'win32' ? 'the sandbox scripts are PO
 const scratch = []; after(() => scratch.forEach((d) => rmSync(d, { recursive: true, force: true })));
 const tmp = (p = 'worca-docker-client-') => { const d = tmpDir(p); scratch.push(d); return d; };
 
-/** A runner whose every call answers `reply(args, { env, input })` -> { code, stdout, stderr } (default: exit 0). */
 function stubRunner(reply = () => ({ code: 0 })) {
   const calls = [];
   return {
@@ -81,7 +77,6 @@ test('hardening: no mount, no socket, no privilege; only CHOWN and DAC_OVERRIDE 
   assert.ok(flags.includes('--init'));
   assert.equal(flags.filter((a) => a === '--cap-add').length, 2);
   assert.ok(!hardeningArgs().includes('--runtime'), 'no runtime unless one is set');
-  // Anything that crosses into the host is refused, whatever adds it.
   for (const extra of [['-v', '/:/host'], ['--volume', '/x:/y'], ['--mount', 'type=bind,src=/,dst=/h'], ['--privileged'],
     ['--device', '/dev/kvm'], ['--pid', 'host'], ['--userns', 'host'], ['--volumes-from', 'x'], ['-p', '80:80'], ['--add-host', 'h:1.2.3.4'],
     ['--cap-add', 'SYS_ADMIN'], ['--cap-add', 'NET_ADMIN'], ['--security-opt', 'seccomp=unconfined'], ['--security-opt', 'apparmor=unconfined'],
@@ -137,7 +132,6 @@ test('create builds the default image on first use from the shipped files, with 
   assert.ok(lines.some((l) => /^image build 2\/9: RUN apt-get update/.test(l)));
   assert.ok(lines.some((l) => /^sandbox image .* built/.test(l)));
   await client.remove(a.id); await client.remove(b.id);
-  // A project image that is not on this machine is a setting to fix, not something to pull from a registry.
   await assert.rejects(client.create({ environment: 'worca-local-sandbox-acme-12345678', tags: {}, timeoutMs: 60_000 }), (e) => e.errorClass === 'config' && /Rebuild it on the project page/.test(e.message));
   await assert.rejects(client.create({ environment: '--privileged', tags: {}, timeoutMs: 60_000 }), /not a Docker image reference/);
 });
@@ -150,7 +144,6 @@ test('create reports the first-use image build as a phase (the run page shows it
   const made = await Promise.all(['r1', 'r2'].map((id) => client.create({ environment: image, tags: { worca: '1', worcaRunId: id }, timeoutMs: 60_000,
     onPhase: (p) => phases[id].push(p) })));
   assert.deepEqual(phases, { r1: ['image-build', null], r2: ['image-build', null] });
-  // The image is there now: a later run reports no phase.
   const later = [];
   const c = await client.create({ environment: image, tags: { worca: '1', worcaRunId: 'r3' }, timeoutMs: 60_000, onPhase: (p) => later.push(p) });
   assert.deepEqual(later, []);
@@ -191,9 +184,9 @@ test('errors: a gone container is "gone", an unreachable daemon "unreachable", a
   });
   const client = dockerClient(r);
   await assert.rejects(client.run(box, 'true'), (e) => client.classifyError(e) === 'gone');
-  running = 'no';   // stopped (its watchdog ended it): as good as gone
+  running = 'no';
   await assert.rejects(client.run(box, 'true'), (e) => client.classifyError(e) === 'gone');
-  running = 'yes';  // the command itself printed it
+  running = 'yes';
   await assert.rejects(client.run(box, 'true'), (e) => client.classifyError(e) === null && e.exitCode === 1);
   const down = stubRunner(() => ({ code: 1, stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n' }));
   const c2 = dockerClient(down);
@@ -265,12 +258,10 @@ test('kill() ends the command and its children INSIDE the container; stopping on
   const client = dockerClient(fake.runner, { resources: {} });
   const h = await client.create({ environment: 'acme/tools:1', tags: { worca: '1' }, timeoutMs: 60_000 });
   const pids = join(h.pathPrefix, 'tmp');
-  // A command with a child, a grandchild in its own process group, and a foreground sleep.
   const cmd = (tag) => `echo $$ > ${pids}/${tag}-g; sleep 300 & echo $! > ${pids}/${tag}-a; (set -m; sleep 301 & echo $! > ${pids}/${tag}-b; wait) & sleep 302`;
   const read = (f) => Number(readFileSync(join(pids, f), 'utf8'));
   const started = (tag) => until(() => existsSync(join(pids, `${tag}-a`)) && existsSync(join(pids, `${tag}-b`)));
 
-  // The control: killing the host-side `docker exec` (what a naive kill does) leaves the command running.
   const naive = await client.run(h.box, cmd('n'), { background: true });
   assert.ok(await started('n'));
   const execs = [...fake.containers.get(h.id).children];
@@ -288,10 +279,8 @@ test('kill() ends the command and its children INSIDE the container; stopping on
   await assert.rejects(handle.wait(), (e) => e.exitCode === 137);
   const k = fake.calls.find((c) => c.includes('worca-kill'));
   assert.ok(k.includes(SANDBOX_USER), 'the kill runs as the command\'s own user');
-  // Its wrapper was already gone, so only the token in the environment finds what it left (Linux's /proc: a real
-  // container always has it; the fake on macOS does not).
   if (existsSync('/proc/self')) assert.ok(await until(() => !alive(read('n-a')) && !alive(read('n-b'))), 'the naive one is gone after its own kill()');
-  for (const p of [-read('n-g'), read('n-b')]) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } }
+  for (const p of [-read('n-g'), read('n-b')]) { try { process.kill(p, 'SIGKILL'); } catch {} }
   await client.remove(h.id);
 });
 
@@ -326,13 +315,11 @@ test('the watchdog ends at its deadline, and a new deadline keeps it alive', POS
   let exited = false; wd.on('exit', () => { exited = true; });
   await new Promise((r) => setTimeout(r, 300));
   assert.ok(existsSync(f));
-  // The heartbeat: push the deadline out twice; the watchdog must still be up after the first one would have hit.
   execFileSync('sh', ['-c', DEADLINE_SCRIPT, 'worca-deadline', f, '6']);
-  await new Promise((r) => setTimeout(r, 3000));   // real time: a real sh counts it, and nothing marks a deadline it lets pass
+  await new Promise((r) => setTimeout(r, 3000));
   assert.equal(exited, false, 'extended');
   execFileSync('sh', ['-c', DEADLINE_SCRIPT, 'worca-deadline', f, '1']);
   assert.ok(await until(() => exited, 5000), 'ended at the deadline');
-  // A deadline file that is missing or garbled ends it at once (nothing to extend).
   const wd2 = spawn('sh', ['-c', WATCHDOG_SCRIPT, 'worca-watchdog', f, '100', '0.2'], { stdio: 'ignore' });
   let e2 = false; wd2.on('exit', () => { e2 = true; });
   await new Promise((r) => setTimeout(r, 300));
@@ -357,7 +344,6 @@ test('preflight: docker present and reachable, the model credential on the serve
   assert.match(dockerPreflight({ isWorkspace: true, env, probe: probe('up') }).errors.join(' '), /single-project runs only/);
   assert.match(dockerPreflight({ platform: 'win32', env, probe: probe('up') }).errors.join(' '), /macOS or Linux/);
   assert.deepEqual(dockerPreflight({ mock: true, env: {}, probe: () => { throw new Error('not called'); } }).errors, []);
-  // The probe: a missing CLI, a daemon that does not answer, one that does; cached.
   _resetDockerProbeForTests();
   let n = 0;
   const sp = (answer) => () => { n++; return answer; };
@@ -396,7 +382,6 @@ test('network: in a box the operator\'s list arrives as WORCA_SANDBOX_EGRESS_ALL
   assert.deepEqual(allow({ WORCA_SANDBOX_EGRESS_ALLOW: 'git.acme.example,b.acme.example', WORCA_EGRESS_ALLOW: 'pypi.org', WORCA_EGRESS_DENY: 'b.acme.example,.invalid' }),
     { allowOut: ['git.acme.example'], denyOut: ['b.acme.example'] });
   assert.deepEqual(allow({ WORCA_SANDBOX_EGRESS_ALLOW: '', WORCA_EGRESS_ALLOW: 'pypi.org' }).allowOut, allow({}).allowOut, 'set empty means the default list');
-  // Its own subtraction: names and addresses stay together, and a denied subdomain stays reachable only through its wildcard.
   assert.deepEqual(allow({ WORCA_SANDBOX_EGRESS_ALLOW: '.acme.example,a.acme.example,10.0.0.5', WORCA_EGRESS_DENY: '.acme.example,10.0.0.0/8' }),
     { allowOut: ['10.0.0.5'], denyOut: ['.acme.example', '10.0.0.0/8'] });
 });
@@ -414,7 +399,6 @@ test('settings: dockerSandbox memory, cpus, pids and runtime are checked; build 
 test('buildEnvironment builds the project image with `docker build -` and records its id', async () => {
   const fake = createFakeDocker({ root: tmp() });
   const client = dockerClient(fake.runner);
-  // A stored spec: the shared renderer (spec-dockerfile.mjs) refuses one whose hash does not match its content.
   const spec = normalizeEnvSpec({ tools: [{ name: 'node', version: '24.21.0' }], apt: ['libpq-dev'] });
   await assert.rejects(client.buildEnvironment({ ...spec, hash: `sha256:${'0'.repeat(64)}` }, { name: 'x' }), /not in its stored form/);
   const lines = [];

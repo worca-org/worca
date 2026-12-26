@@ -1,5 +1,3 @@
-// test/marketplace-ticket-updates.test.mjs — Ticket updates in the manage sheet (plans/ticket-updates-design.md boards 1, 3, 4,
-// 5 A–E; D2, D4, D12; §10, §11): the section on its own, then (Task 16) inside the manage sheet.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -21,7 +19,6 @@ async function section(routes = tuRoutes()) {
   const $$ = (s) => [...tu.el.querySelectorAll(s)];
   const rows = () => $$('.mk-tu-rule');
   const rowFor = (key) => rows().find((r) => r.dataset.project === key);
-  // the popover's rows are the options (role="option", aria-selected; the tick is decorative), so a click on the row toggles it
   const pick = (value) => h.doc.querySelector(`.mk-tu-prow[data-value="${value}"]`).click();
   return { ...h, tu, info, $, $$, rows, rowFor, pick };
 }
@@ -154,7 +151,6 @@ test('board 1: each project rule has its remove button, All projects none; then 
     [null, 'Remove the SHOP rule', 'Remove the CRM rule']);
   assert.equal(m.$('.mk-tu-add-rule').textContent, 'Add a project rule');
   assert.ok(m.$('.mk-tu-add-rule').compareDocumentPosition(m.$('.mk-tu-hint')) & 4, 'the hint comes last');
-  // approved board 1: a trash can on each remove button; a 12 px + before Add projects… and Add a project rule
   const glyph = (el) => [el.className, el.getAttribute('aria-hidden'), el.querySelector('svg').getAttribute('width'), el.querySelector('svg').innerHTML];
   assert.deepEqual(m.$$('.mk-tu-remove').map((b) => glyph(b.firstElementChild)), [['ic', 'true', '16', ICONS.trash], ['ic', 'true', '16', ICONS.trash]]);
   assert.deepEqual(['.mk-tu-add-projects', '.mk-tu-add-rule'].map((q) => glyph(m.$(q).firstChild)), [['ic', 'true', '12', ICONS.plus], ['ic', 'true', '12', ICONS.plus]],
@@ -217,7 +213,6 @@ test('removing a rule: the row goes, focus to Add a project rule', async () => {
 });
 
 test('S11: removing a rule while Add a project rule stays disabled moves the focus to the row above, never to <body>', async () => {
-  // OPS is no longer a project you work on, but its rule stays (D2); SHOP, the only pick, has a rule, so Add stays disabled
   const m = await section(tuRoutes(tuGet({ saved: true, projects: [{ value: 'SHOP', label: 'Shop' }],
     rules: [ALL_DONE, SHOP_RULE, { project: 'OPS', label: 'Operations', moment: 'finished', target: { kind: 'none' } }] })));
   assert.equal(m.$('.mk-tu-add-rule').disabled, true);
@@ -305,7 +300,7 @@ test("WCAG 3.2.2: a press on the new row's remove button after a typed pick remo
   sel.value = 'OPS';
   sel.dispatchEvent(new m.window.Event('change', { bubbles: true }));
   const rm = row.querySelector('.mk-tu-remove');
-  rm.focus();   // the mousedown's focus; the click follows after the blur's timer
+  rm.focus();
   await settle();
   assert.ok(rm.isConnected, 'not committed yet');
   rm.click();
@@ -322,7 +317,6 @@ test('S11: removing the new row when Add a project rule has just become disabled
   m.doc.querySelector('.mk-tu-done').click();
   m.$('.mk-tu-add-rule').click();
   await settle();
-  // OPS leaves the projects you work on: SHOP and CRM have rules, but the pending row keeps Add enabled
   m.$('.mk-tu-chip[data-value="OPS"] .mk-tu-x').click();
   assert.equal(m.$('.mk-tu-add-rule').disabled, false);
   m.rows().at(-1).querySelector('.mk-tu-remove').click();
@@ -369,7 +363,6 @@ test('board 5 E: four projects at a time; a project that cannot be read marks no
   assert.deepEqual(keys.map((k) => !!m.rowFor(k).querySelector('.mk-tu-gone')), [true, true, true, true, true, false]);
 });
 
-// ---- inside the manage sheet (D12) ----
 const JROW = { ...ROW, name: 'jira-source', subdir: 'plugins/jira-source', latest: null };
 const JDETAIL = { ...DETAIL, plugin: JROW, inventory: { ...INVENTORY, taskSources: [{ id: 'jira', displayName: 'Jira', secrets: ['token'] }] } };
 const JSCHEMA = [
@@ -523,7 +516,7 @@ test('14b review: a section change no DOM change event reports (a keyboard pick 
   const sel = m.$('.mk-tu-newrow select.mk-tu-project');
   const key = (k) => sel.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
   key('ArrowDown');
-  sel.value = 'CRM';   // no change or input event: the pick commits on Enter alone
+  sel.value = 'CRM';
   key('Enter');
   assert.ok(m.$('.mk-tu-rule[data-project="CRM"]'), 'committed');
   m.doc.getElementById('mk-sheet').dispatchEvent(new m.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

@@ -1,5 +1,3 @@
-// test/ui-run-presets-save.test.mjs — Save setup as preset on a run's page (ui/public/run-presets-save.mjs + app.js):
-// the scope options, the request body, and the button shown only with a stored setup.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPresetScopeOptions, runPresetRequest, runPresetErrorText } from '../ui/public/run-presets-save.mjs';
@@ -29,12 +27,9 @@ test('error text: duplicate and no-setup have their own words; anything else is 
   assert.equal(runPresetErrorText(500, null), 'HTTP 500');
 });
 
-// The app-level part boots the app on a history run page: the button's visibility depends on setupHdActions and a
-// fetch together.
 const ok = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
 const DETAIL = (id) => ({ state: { id, title: 'Fix login', status: 'done', projectKey: 'k1', projectDir: '/tmp/p', startedAt: '2026-10-10T10:00:00.000Z', steps: [], subAgents: [], tags: [] }, artifacts: [] });
 
-// Each run its own id: the app keeps what it fetched for a run across the tests of the one shared app.
 let runs = 0;
 async function openRun({ setup }) {
   const id = `aaaa${String(++runs).padStart(4, '0')}`;
@@ -61,7 +56,7 @@ test('the button shows for a run with a stored setup and saves with the run\'s p
   assert.equal(doc.getElementById('confirm-f-scope').value, 'project', 'the run\'s own project is the default scope');
   const name = doc.getElementById('confirm-f-name');
   name.value = 'From run';
-  name.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));   // `required` keeps OK disabled until input
+  name.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
   doc.getElementById('confirm-ok').click();
   await ctx.settle(4);
   assert.deepEqual(posted, [{ name: 'From run', scope: { kind: 'project' } }]);

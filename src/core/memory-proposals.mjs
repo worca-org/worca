@@ -1,11 +1,3 @@
-// Proposed memory notes (#943): what a pipeline agent of a run in a sandbox (Docker, E2B) writes into the run's
-// writable memory copy does not reach the store. After each execution worca collects the changes against the run's
-// frozen set as PROPOSALS, puts the writable copy back as it was, and a person approves or rejects each proposal
-// (Settings › Memory, `worca memory proposals`). A local run and a Memory defragment run write the store themselves
-// (memory-sync.mjs syncBack); the proposals here are a sandbox run's and the ones earlier runs left behind.
-//
-// Layout: `<store>/.proposals/<runId>.json` = { runId, items: [Proposal] }. One item per note per run: a later step's
-// change to the same note replaces the earlier one. Pure over injected paths (the store root and the run's dirs).
 import { mkdir, readdir, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -27,7 +19,6 @@ async function readRun(root, runId) {
   const j = await readJsonFile(runFile(root, runId), null);
   return j && Array.isArray(j.items) ? j : { runId, items: [] };
 }
-/** readRun for a writer: a file that is there and cannot be read throws, so what waits in it is not lost. */
 function runToChange(root, runId) {
   const j = readJsonToChange(runFile(root, runId), { holds: (v) => Array.isArray(v.items ?? []) });
   return { ...j, runId, items: j.items ?? [] };
@@ -39,17 +30,6 @@ async function writeRun(root, doc) {
   await writeFileAtomic(file, `${JSON.stringify(doc, null, 2)}\n`);
 }
 
-/**
- * Collect what one execution changed in the writable copy `mount` against `baseline` (writeFrozenCopies), store it as
- * proposals of run `runId`, and put the copy back from the frozen `entries` (a changed note gets its frozen text, a new
- * file goes, an emptied or deleted note comes back). An EMPTIED or deleted note is a deletion proposal (the memory tool
- * set has no unlink, so emptying is how an agent removes one), and so is one swapped for a link; a new empty file is
- * ignored. A note that is there and cannot be read is not proposed and not put back: the next capture that can read it
- * takes it. `dirs`: the run's mount dirs ({ scope, rel }). An agent can swap any folder or note of the copy for a link: each folder is reached without following
- * one (a missing one is skipped, as syncBack does: nothing in it counts as deleted). Never throws for one file's sake;
- * the run's own proposal file, when it cannot be read, throws before the copy is touched, so the next sync finds it all.
- * @returns {Promise<{ proposed: Array<{scope:string, name:string, kind:'write'|'delete'}>, rejected: Array<{scope:string, name:string, reason:string}> }>}
- */
 export async function captureProposals({ root, runId, mount, dirs, baseline, entries, executionId = null, agentKey = null, now = new Date().toISOString(), onWarn }) {
   const frozen = new Map((entries || []).map((e) => [baselineKey(e.rel, e.name), e]));
   const proposed = [], rejected = [], found = [];
@@ -94,9 +74,8 @@ export async function captureProposals({ root, runId, mount, dirs, baseline, ent
       const text = await readRegularText(at).catch(() => null);
       if (text === null) continue;
       const was = frozen.get(key);
-      if (!text.trim() && !was) { await unlink(at).catch(() => {}); continue; }   // a new empty file
+      if (!text.trim() && !was) { await unlink(at).catch(() => {}); continue; }
       found.push({ d, name: e.name, kind: text.trim() ? 'write' : 'delete', text: text.trim() ? text : null, baseHash: was ? syncHash(was.text) : null });
-      // Back to the frozen set: the next execution of this run sees the notes it started with.
       if (was) await writeFileAtomic(at, was.text);
       else await unlink(at).catch(() => {});
     }
@@ -109,7 +88,6 @@ export async function captureProposals({ root, runId, mount, dirs, baseline, ent
   }
 }
 
-/** Every pending proposal, oldest first, with `stale` (the store copy changed since the run started). */
 export async function listProposals(root, { runId = null } = {}) {
   const files = runId ? [`${runId}.json`] : (await readdir(proposalsDir(root)).catch(() => [])).filter((f) => f.endsWith('.json'));
   const out = [];
@@ -124,7 +102,6 @@ export async function listProposals(root, { runId = null } = {}) {
   return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
 }
 
-/** 'global' | 'projects/<key>' (scopeKey) back to a scope object. */
 function scopeOf(key) {
   return key === 'global' ? GLOBAL_SCOPE : projectScope(String(key).slice('projects/'.length));
 }
@@ -141,12 +118,6 @@ async function takeProposal(root, id) {
   return null;
 }
 
-/**
- * Approve one proposal: its text is written to the store (a deletion removes the note), with a snapshot first as every
- * store write, and the proposal is dropped. A note that changed in the store since the run started is overwritten all the
- * same — the person decided; the earlier text stays in the scope's history.
- * @returns {Promise<null|{ item:object, scope:object, applied:boolean }>} null when there is no such proposal
- */
 export async function approveProposal(root, id, { caps, now = new Date().toISOString(), prepare = null } = {}) {
   return withStoreLock(root, async () => {
     const hit = await takeProposal(root, id);
@@ -164,7 +135,6 @@ export async function approveProposal(root, id, { caps, now = new Date().toISOSt
   });
 }
 
-/** Reject (drop) one proposal. @returns {Promise<object|null>} the dropped item, or null */
 export async function rejectProposal(root, id) {
   return withStoreLock(root, async () => {
     const hit = await takeProposal(root, id);

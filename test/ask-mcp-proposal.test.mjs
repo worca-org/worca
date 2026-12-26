@@ -6,8 +6,6 @@ import { markTag, redactTagged } from '../src/core/ask/mark-tags.mjs';
 import { looksLikeSecret } from '../src/core/policy/registry.mjs';
 import { validateMcpDefinition, defDigest } from '../src/core/mcp/definitions.mjs';
 
-// Stored definitions are the registry's normalised ones (validateMcpDefinition adds `oauth: false` to each field),
-// so the fixtures go through it too; a raw fixture would make the no-change edit look like a change.
 const norm = (raw, name) => validateMcpDefinition(raw, { name, source: 'manual' }).def;
 
 const GH = norm({ type: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'],
@@ -63,7 +61,6 @@ test('no error or warning text contains TOKEN', async () => {
   assert.equal(JSON.stringify(f).includes(TOKEN), false);
   const k = await validate({ kind: 'add', name: 'x', type: 'stdio', command: 'x', env: { [TOKEN]: 'x' } });
   assert.equal(JSON.stringify(k).includes(TOKEN), false);
-  // shown: a quoted model word is one line and at most 60 characters (fail() also scrubs, so the mask is layered).
   const wordy = 'not a server '.repeat(8);
   const long = await validate({ kind: 'remove', name: wordy });
   assert.equal(long.errors[0], `no MCP server "${wordy.trim().slice(0, 60)}" — list_mcp_servers shows them`);
@@ -172,7 +169,6 @@ test('fieldKeyFor matches the Settings form', () => {
   assert.equal(fieldKeyFor('GITHUB_TOKEN', ['github_token']), 'GITHUB_TOKEN_2');
 });
 
-// A value hidden whole, as the chat reads it.
 const hid = (v) => `${MASK}#${markTag(v)}`;
 
 test('describeForChat masks a secret-looking literal of a plugin definition', () => {
@@ -205,7 +201,6 @@ test('event and notice text', () => {
   }
 });
 
-// A stored literal the chat masks (an `=` inside keeps the store's literal screen quiet; secretish flags it).
 const V = 'Kq7Zr2Lm9Xw4Tb8Nc3Vd=Hs6Jp1Gf5Ry0Ue2Wa7Mo';
 const HID = norm({ type: 'stdio', command: 'srv', args: ['--seed', V], env: { CFG: V, MODE: 'a' }, fields: [], description: '' }, 'hid');
 const validateHid = createMcpChangeValidator({
@@ -254,7 +249,6 @@ test('a mask is refused where there is no hidden stored literal to keep', async 
   assert.equal(keepMasked({ type: 'stdio', command: 'srv', args: [MASK], env: {} }, HID), null);
 });
 
-// A login the store accepts in a URL is not masked whole like V: the chat reads the slot with only the login hidden.
 const BUS = 'nats://Sup3rSecretTok@nats.example.test:4222';
 const BUS_SHOWN = redactTagged(BUS);
 const NATS = norm({ type: 'stdio', command: 'bus-mcp', args: ['--bus', BUS], env: { REPLICA: BUS, MODE: 'a' }, fields: [], description: `Reads ${BUS}` }, 'bus');
@@ -304,7 +298,6 @@ test('a redacted value that is not the one shown at that place is refused', asyn
   assert.equal(keepMasked({ type: 'stdio', command: 'bus-mcp', args: ['--other', 'x', `${BUS_SHOWN}/x`], env: {} }, NATS), null);
 });
 
-// A field reference carries text of its own around the set's value: a login there is hidden from the chat like one in a literal.
 const DB = 'postgres://app:pw1Sup3r@';
 const DB_SHOWN = redactTagged(DB);
 const HOST_FIELD = [{ key: 'HOST', label: 'HOST', secret: false, required: true }];
@@ -333,11 +326,9 @@ test('a login inside a field reference is kept when the reference comes back as 
     assert.equal(JSON.stringify(r).includes('pw1Sup3r'), false, `${what}: the card goes back to the chat`);
     assert.deepEqual(refOf(keepMasked(r.card.change.def, def)), dbRef, what);
     assert.deepEqual(await edit({ kind: 'edit', name: 'bus', ...shown }), { ok: false, errors: [MCP_ERRORS.noChange] }, what);
-    // Changed around the mark, or put in the other half of the reference: nothing stored reads like that.
     for (const [ref, at] of [[{ ...refOf(shown), prefix: `x${DB_SHOWN}` }, 'prefix'], [{ field: 'HOST', suffix: DB_SHOWN }, 'suffix']]) {
       assert.deepEqual(await edit({ kind: 'edit', name: 'bus', ...shown, ...withRef(shown, ref) }), { ok: false, errors: [MCP_ERRORS.redacted(`${where} (${at})`)] }, `${what} ${at}`);
     }
-    // The person's own new text for the half that holds the login is a plain change.
     const next = await edit({ kind: 'edit', name: 'bus', ...shown, ...withRef(shown, { ...refOf(shown), prefix: 'postgres://' }) });
     assert.equal(next.ok, true, JSON.stringify(next));
     assert.deepEqual(refOf(keepMasked(next.card.change.def, def)), { field: 'HOST', prefix: 'postgres://', suffix: '/app' }, what);
@@ -373,14 +364,12 @@ test('arguments and URL parts that hold a login keep their own wherever the chat
     assert.doesNotMatch(JSON.stringify(r), /R3adTok|Wr1teTok/, what);
     assert.deepEqual(keepMasked(r.card.change.def, def).args, want, what);
   }
-  // A version bumped before two hidden logins: the card shows that one change, without tags.
   const npx = norm({ ...def, command: 'npx', args: ['pkg@1.0', READ, WRITE] }, 'bus');
   const seen = describeForChat(npx);
   const bump = await editorOf(npx)({ kind: 'edit', name: 'bus', ...seen, args: ['pkg@1.1', ...seen.args.slice(1)] });
   assert.deepEqual(bump.card.changes, [{ op: 'change', label: 'Argument 1', before: 'pkg@1.0', after: 'pkg@1.1' }]);
   assert.deepEqual(keepMasked(bump.card.change.def, npx).args, ['pkg@1.1', READ, WRITE]);
   assert.doesNotMatch(bump.card.effects.join(), /#[0-9a-f]{8}/);
-  // Two logins swapped read the same without their tags, so the card then shows them: the person sees what changes.
   const swap = await editorOf(npx)({ kind: 'edit', name: 'bus', ...seen, args: ['pkg@1.0', seen.args[2], seen.args[1]] });
   assert.deepEqual(swap.card.changes.map((c) => [c.label, c.before, c.after]), [['Argument 2', seen.args[1], seen.args[2]], ['Argument 3', seen.args[2], seen.args[1]]]);
   const url = { type: 'http', url: ['https://a:Pw0ne@h.example.test/', 'x/', { field: 'P', prefix: 'https://a:Pw0ne@h.example.test/' }, { field: 'P', prefix: 'https://a:PwTw0@h.example.test/' }], headers: {}, fields: [{ key: 'P', label: 'P' }], description: '' };

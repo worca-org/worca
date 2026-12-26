@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// tools/firefox-smoke.mjs — load the built Firefox extension into a headless Firefox as a temporary add-on (web-ext run)
-// and exit. web-ext rejects if the manifest or the install fails. Skips (exit 0) when no Firefox is installed locally;
-// in CI (CI=true) a missing Firefox is a failure.
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, resolve, dirname } from 'node:path';
@@ -16,7 +13,6 @@ if (!bin) {
   console.log('firefox-smoke: SKIP — no Firefox found (set FIREFOX_BIN)');
   process.exit(process.env.CI ? 1 : 0);
 }
-// A stalled Firefox, or web-ext handles left open after exit(), must not hang CI.
 const kill = setTimeout(() => { console.error('firefox-smoke: timed out after 120 s'); process.exit(1); }, 120_000);
 // Why: web-ext gives Firefox 30 s to open its port, with no option; a cold start in CI can need more.
 const { connectWithMaxRetries } = await import(new URL('./lib/firefox/remote.js', import.meta.resolve('web-ext')));

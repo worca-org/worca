@@ -1,4 +1,3 @@
-// ui/public/workspace-map/rescan.mjs — changing a workspace: reading it again, its members, and its description.
 import { icon } from '../icons.mjs';
 import { jsonFetch, jsonResult, refusalText } from '../http.mjs';
 import { dotState } from '../run-glance.mjs';
@@ -12,9 +11,6 @@ export const WS_RESCAN_ENDS = {
   description: 'done', 'rescan-failed': 'failed', 'rescan-stopped': 'stopped', 'rescan-paused': 'paused',
 };
 
-// Remove: ask worca what the removal invalidates (GET …/members/remove-impact), confirm with its
-// recommended re-scan preselected among none / partial / full (naming a home it clears), then post the
-// choice; an error lands on the page header. A failed lookup still offers the three, full preselected.
 const WS_RESCAN_OPTIONS = [
   { value: 'none', title: 'No re-scan', hint: 'Keep the pruned map. Instant, no agent runs; the overview and notes stay as the last scan wrote them.' },
   { value: 'partial', title: 'Partial re-scan', hint: 'One agent rewrites the overview and coordination notes from the pruned map. A few minutes; no member is scanned again.' },
@@ -31,7 +27,6 @@ export function closeWsEdit(screen) {
   const pane = screen && screen.querySelector('.ws-desc-edit');
   if (pane) pane.hidden = true;
 }
-// The page's own error line, on the header (the project page's .pd-error idiom).
 export function setWdError(screen, text) {
   const e = screen && screen.querySelector('.pd-error');
   if (!e) return;
@@ -46,23 +41,13 @@ export function createWorkspaceRescan({ host: el, deps }) {
     bindMarkdown, bindMarkdownReady, refreshWdMap, beginScanRun,
   } = deps;
 
-  // ---- member changes: POST /api/workspaces/:id/members {add:[paths]} | {remove:path} ----
-  // The id never changes; runs already started keep their own members. 409 while a run or scan
-  // of the workspace is live. After a change the page says what to check next.
-  // The automatic re-scan after a member change (server afterMembersChanged): a Workspace scan run
-  // of the new set — graphs, the map and a new description — followed on the Projects card with the
-  // wizard's loader look (spinner, status, a stage track) and a link to the run.
-  // id -> { runId, state: running|done|failed|stopped|paused|skipped|pruned, reason, cleared, partial, note, seen }
-  // An ended entry the page has shown (seen) is dropped when the page is next opened.
   const wsRescans = new Map();
 
   function subscribeRescan(runId) {
     const ws = state.ws;
-    if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ type: 'subscribe', runId })); } catch { /* ignore */ } }
+    if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ type: 'subscribe', runId })); } catch {} }
   }
 
-  /** Start (or keep) following a workspace's re-scan: {runId, paused?, partial?|mode, note?}, {skipped: reason}
-   *  or {mode: 'none'} (a removal that kept the pruned map). A run already followed keeps its own state. */
   function trackWsRescan(id, rescan, cleared = null) {
     const cur = wsRescans.get(id);
     if (rescan.runId && cur && cur.runId === rescan.runId) { if (cleared) cur.cleared = cleared; return; }
@@ -76,12 +61,10 @@ export function createWorkspaceRescan({ host: el, deps }) {
     if (rescan.runId && !rescan.paused) subscribeRescan(rescan.runId);
   }
 
-  /** A run frame landed: repaint the loader following that run (after the frame is applied). */
   function pokeWsRescanRun(runId) {
     for (const [id, r] of wsRescans) if (r.runId === runId && r.state === 'running') setTimeout(() => paintWsRescan(id), 0);
   }
 
-  /** The paused re-scan this page follows was resumed (a new entry, a new runId). */
   function resumeWsRescan(id, runId) {
     const r = wsRescans.get(id);
     if (!r || r.state !== 'paused') return;
@@ -93,15 +76,12 @@ export function createWorkspaceRescan({ host: el, deps }) {
   function endWsRescan(id, how, runId = null) {
     const r = wsRescans.get(id);
     if (!r || (runId && r.runId && r.runId !== runId)) return;
-    if (!r.runId && runId) return;   // a box that follows no run (pruned / skipped) is not ended by some other run's frame
+    if (!r.runId && runId) return;
     r.state = how;
-    r.seen = false;   // an end the page has not shown yet
+    r.seen = false;
     paintWsRescan(id);
   }
 
-  /** The scan run's stages from its own stepper, each with done / active from its ledger rows ('start'
-   *  while one runs: dotState). Bookends are left out: the preflight and done steps, and the graph's
-   *  Task and End nodes. */
   function wsRescanStages(runId) {
     const run = runId ? deps.runs.get(runId) : null;
     const steps = run && run.stepper && Array.isArray(run.stepper.steps) ? run.stepper.steps : [];
@@ -193,7 +173,6 @@ export function createWorkspaceRescan({ host: el, deps }) {
     return box;
   }
 
-  /** Repaint just the loader (the rest of the page, and an open description editor, are left alone). */
   function paintWsRescan(id) {
     if (!deps.wsDetail || deps.wsDetail.id !== id || !deps.wsDetail.screen) return;
     const card = deps.wsDetail.screen.querySelector('.wd-members');
@@ -204,9 +183,6 @@ export function createWorkspaceRescan({ host: el, deps }) {
     if (cur) cur.replaceWith(next); else card.appendChild(next);
   }
 
-  /** The re-scan a member change starts, for trackWsRescan: tagged autoRescan, so a next member change supersedes it
-   *  exactly like a server-started one. `refusal`: the server already tried and the engine refused; null when the person
-   *  leaves it at that. */
   async function postAutoRescan(id, body, engine, refusal = null) {
     const out = await postWithAsks({
       post: (b) => postJson(`/api/workspaces/${encodeURIComponent(id)}/scan`, b),
@@ -224,9 +200,6 @@ export function createWorkspaceRescan({ host: el, deps }) {
     if (i >= 0 && data.workspace) state.workspaces[i] = data.workspace;
     const cleared = Array.isArray(data.clearedHomes) ? data.clearedHomes : [];
     if (data.rescan && data.rescan.needsModel) {
-      // The auto re-scan needs a model this workspace has not saved (or the saved one left the
-      // catalog — the reported 403 loop). Ask, persist, then start the re-scan with the pick.
-      // A dismiss skips the re-scan with the reason on its card.
       const pick = await scanModelPrompt({
         title: 'Choose a scan model', okLabel: 'Re-scan',
         message: 'Members changed, but no scan model is saved for this workspace (or the saved one is no longer available). Pick the model to re-scan with; it is saved and reused.',
@@ -239,8 +212,6 @@ export function createWorkspaceRescan({ host: el, deps }) {
         trackWsRescan(id, { skipped: 'choose a scan model to re-scan the workspace' }, cleared);
       }
     } else if (data.rescan && data.rescan.engineRefused && data.rescan.engineRefused.overridable === true) {
-      // The engine's guardrail refusal of the automatic re-scan: the same consent the wizard offers. Ticked, the
-      // re-scan is posted again with it (the server keeps it on the stored pick); declined, the skip line reads as before.
       const { engines } = data.rescan.engineRefused;
       const refusal = { status: 409, data: { code: 'engine-refused', overridable: true, error: data.rescan.skipped, engines } };
       trackWsRescan(id, (await postAutoRescan(id, {}, engines && engines[0], refusal)) || data.rescan, cleared);
@@ -252,7 +223,6 @@ export function createWorkspaceRescan({ host: el, deps }) {
     return { ok: true };
   }
 
-  // Add: the registered projects that are not members yet, as checkboxes.
   function openWsAddMembers(id) {
     const w = workspaceById(id);
     if (!w) return;
@@ -271,12 +241,10 @@ export function createWorkspaceRescan({ host: el, deps }) {
       box.type = 'checkbox'; box.value = p.path;
       const name = document.createElement('span'); name.className = 'wd-member-name'; name.textContent = p.name || basenameOf(p.path);
       const path = document.createElement('span'); path.className = 'proj-path'; path.textContent = p.path;
-      const kc = kindChip(document, projectKind(p));   // a Folder project can be a member
+      const kc = kindChip(document, projectKind(p));
       row.append(...(kc ? [box, name, kc, path] : [box, name, path]));
       body.appendChild(row);
     }
-    // Cancel (or the header's Close) is the way out; the one action adds the picks, or — with nothing to pick —
-    // leads to the Projects page and opens its Add project dialog (New, a folder or a clone).
     const { busy, run } = oneWrite();
     const actions = candidates.length ? [['Cancel', 'btn btn-sm', cancelPluginModal], ['Add', 'btn btn-primary btn-sm', run(async () => {
       if (!chosen.size) return;
@@ -305,8 +273,6 @@ export function createWorkspaceRescan({ host: el, deps }) {
     const proj = state.projects.find((p) => p.path === path);
     const name = (proj && proj.name) || basenameOf(path);
     const homes = [w.metricsProject === path ? 'metrics' : '', w.policyProject === path ? 'policy' : ''].filter(Boolean);
-    // The advice waits for a change of this workspace that is still under way: no second Remove meanwhile, its question would
-    // take the place of this one. Leaving the page drops the question.
     const page = deps.wsDetail;
     if (page?.id !== id) return;
     const live = [...page.screen.querySelectorAll('.wd-member-remove:not(:disabled)')];
@@ -339,16 +305,11 @@ export function createWorkspaceRescan({ host: el, deps }) {
     const pane = screen.querySelector('.ws-desc-edit');
     const input = screen.querySelector('.ws-desc-input');
     if (input) input.value = w.description || '';
-    // What the draft started from: refreshWdOverview compares it when the list refreshes underneath.
     if (deps.wsDetail) deps.wsDetail.editBase = w.description || '';
     if (pane) { pane.hidden = false; setMdEditMode(pane, false); }
     if (input) input.focus();
   }
 
-  // Text / Preview for a markdown editor (`host` holds the tabs, a textarea and a
-  // .md-preview). Preview renders the CURRENT draft through the same sanitized pipeline
-  // as the saved body; the textarea keeps the raw markdown, so Text loses nothing. The
-  // comment composer (buildHdComposer) is the same idiom, with its own classes.
   function setMdEditMode(host, preview) {
     if (!host) return;
     const ta = host.querySelector('textarea');
@@ -356,16 +317,14 @@ export function createWorkspaceRescan({ host: el, deps }) {
     for (const b of host.querySelectorAll('.md-tab')) b.setAttribute('aria-selected', String((b.dataset.mode === 'preview') === preview));
     if (ta) ta.hidden = preview;
     if (pv) pv.hidden = !preview;
-    if (!preview) { if (ta) { try { ta.focus(); } catch { /* detached */ } } return; }
+    if (!preview) { if (ta) { try { ta.focus(); } catch {} } return; }
     if (pv) {
       const text = ta ? ta.value.trim() : '';
-      bindMarkdown(pv, text);            // '' leaves it :empty → the CSS "Nothing to preview yet" hint
+      bindMarkdown(pv, text);
       void bindMarkdownReady().then((ok) => { if (ok && !pv.hidden && !pv.classList.contains('artifact-markdown') && text) bindMarkdown(pv, text); });
     }
   }
 
-  // Save an edited description: PATCH /api/workspaces/:id { description }. JSON-safe
-  // (JSON.stringify); the textarea value is read via .value, written via .textContent.
   async function saveWsDescription(screen, w) {
     if (!screen || !w) return;
     const input = screen.querySelector('.ws-desc-input');
@@ -380,7 +339,7 @@ export function createWorkspaceRescan({ host: el, deps }) {
       setWdError(screen, '');
       closeWsEdit(screen);
       refreshWdOverview();
-      void refreshWdMap();              // the description is 'edited' now: the Map tab offers Regenerate
+      void refreshWdMap();
     } catch (err) {
       setWdError(screen, err.message);
     } finally {
@@ -388,18 +347,12 @@ export function createWorkspaceRescan({ host: el, deps }) {
     }
   }
 
-  // Re-scan: start the Workspace scan run over the saved workspace and follow it on Running; the
-  // run replaces the description when it finishes. 409 (a live run) stays on the page. A 428
-  // SCAN_MODEL_REQUIRED (no saved scan model, or the saved one left the catalog) opens the
-  // choose-a-scan-model window; the picked model is saved and the scan runs with it. Dismissing
-  // keeps the page and says why the scan did not run.
   async function rescanWorkspace(w) {
     if (!w || !deps.wsDetail) return;
     const screen = deps.wsDetail.screen;
     const btn = screen.querySelector('.ws-rescan');
     if (btn) btn.disabled = true;
-    // Re-scan also refreshes member discovery — the home is changed from the page.
-    await jsonResult('POST', '/api/workspaces/metrics-scan', { projectPaths: w.projectPaths || [] });   // whatever it says, the scan goes on
+    await jsonResult('POST', '/api/workspaces/metrics-scan', { projectPaths: w.projectPaths || [] });
     const modelAsk = {
       when: (data) => data.code === 'SCAN_MODEL_REQUIRED',
       ask: async (data) => {
@@ -411,7 +364,7 @@ export function createWorkspaceRescan({ host: el, deps }) {
         if (!pick) return { stop: 'Scan cancelled. Choose a scan model to run the scan.' };
         const saved = await putWorkspaceScanModels(w.id, pick);
         if (saved.error) return { stop: saved.error };
-        return { patch: { models: pick, allowUnguardedEngine: undefined } };   // a consent was given for the engine before this pick
+        return { patch: { models: pick, allowUnguardedEngine: undefined } };
       },
     };
     try {

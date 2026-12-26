@@ -1,7 +1,3 @@
-// test/ask-api-overview.test.mjs — GET /api/ask/threads/:id/overview on the in-process server (issue 1064): the shape,
-// the id and thread guards, the started runs (a card link, a schedule-fired run; never a tracked run or another chat's),
-// and the files (a show_files copy and an output-folder file; never an upload). The guards, the visibility middleware and
-// the DB join exist only in the real server, hence the in-process app. Every response body is read.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile, realpath } from 'node:fs/promises';
@@ -28,8 +24,6 @@ before(async () => {
   const seed = (id, over = {}) => seedPipelineRow({ id, projectKey: 'app-0000aaaa', title: `Run ${id}`, status: 'done', phase: 'done',
     startedAt: `2026-10-0${id.at(-1)}T00:00:00.000Z`, totalCostUsd: 0.5, branch: { source: 'dev', feature: `feat/${id}` }, ...over });
   for (const id of [P1, P2, P3, P4, PB]) seed(id);
-  // Thread C (Overview › Runs): a started parent with a watch fix round (never linked), a legacy fix card naming an origin
-  // that was not started here, a tracked run with a PR, and a run a reply named.
   const round = (origin, n) => ({ source: 'dev', feature: `feat/${origin}`, roundOf: { pipelineId: origin, round: n, by: 'watch', kinds: ['ci'] } });
   seed('cccc0001', { totalCostUsd: 2 });
   seed('cccc0002', { branch: round('cccc0001', 2), totalCostUsd: 0.25 });
@@ -44,7 +38,7 @@ before(async () => {
   store.linkRun(C, { runId: 'r-c5', pipelineId: 'cccc0005', cardId: null, status: 'done' });
   store.appendMessage(C, { role: 'assistant', text: 'Also see cccc0006.', status: 'done' });
   store.linkRun(A, { runId: 'r-1', pipelineId: P1, cardId: 'card_00000001', status: 'done' });
-  store.linkRun(A, { runId: 'r-2', pipelineId: P2, cardId: null, status: 'done' });            // track_run: followed only
+  store.linkRun(A, { runId: 'r-2', pipelineId: P2, cardId: null, status: 'done' });
   store.linkRun(B, { runId: 'r-b', pipelineId: PB, cardId: 'card_0000000b', status: 'done' });
   const now = new Date().toISOString();
   db.getDb().prepare(`INSERT INTO schedules (id, title, request, rule, ask_thread_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
@@ -58,12 +52,10 @@ before(async () => {
   const out = store.askOutDir(A);
   await mkdir(out, { recursive: true });
   await writeFile(join(out, 'report.md'), '# r');
-  // A PDF saved in the out folder AND shown (show_files stores the copy with the file's realpath as its source).
   const pdf = Buffer.from('%PDF-1.4\n%%EOF\n');
   await writeFile(join(out, 'report.pdf'), pdf);
   OUT_REAL = await realpath(out);
   store.addAttachment(A, null, { name: 'report.pdf', kind: 'binary', mime: 'application/pdf', data: pdf, sourcePath: join(OUT_REAL, 'report.pdf') });
-  // A design chat (its design's own folder is its tools' folder when it has no project).
   const { createDesignThread } = await import('../src/core/design/chat-thread.mjs');
   const designs = await import('../src/core/design/store.mjs');
   DZ = createDesignThread({ design: { title: 'Launch deck' } }).id;
@@ -88,7 +80,7 @@ test('200 shape: started runs only (a card link and a schedule-fired run), their
   assert.deepEqual(r.body.runs[1], { runId: 'r-1', pipelineId: P1, title: `Run ${P1}`, status: 'done', phase: 'done', costUsd: 0.5, runEngine: 'claude',
     startedAt: '2026-10-01T00:00:00.000Z', href: `#history/app-0000aaaa/${P1}`, branch: `feat/${P1}`, fixes: [] });
   assert.deepEqual(r.body.prs, [{ url: 'https://github.com/o/r/pull/4', label: 'o/r#4', refKey: 'gh:o/r#4', title: `Run ${P1}`, state: 'open', runId: 'r-1', source: 'run' }]);
-  const f = r.body.environment.followedRun;   // followedRunOf: the newest link (a tie in time goes by run id)
+  const f = r.body.environment.followedRun;
   assert.ok([P1, P2].includes(f.pipelineId), JSON.stringify(f));
   assert.deepEqual(f, { pipelineId: f.pipelineId, title: `Run ${f.pipelineId}`, branch: `feat/${f.pipelineId}` });
 });

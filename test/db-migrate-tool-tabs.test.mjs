@@ -1,5 +1,3 @@
-// test/db-migrate-tool-tabs.test.mjs — v87 (#1064 slice 3; first written as v84): the tool panel's tab mirror. A DB one rung back gains
-// tool_tabs and keeps its rows; a DB stamped current without it (another branch's ladder) gains it on the fast path.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

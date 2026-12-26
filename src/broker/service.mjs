@@ -1,8 +1,3 @@
-// src/broker/service.mjs
-// The broker's core (plans/credential-broker-design.html §6.4): credential
-// resolution, the /p/<slot>/… proxy, key verification, and the /internal API the
-// worca server calls. Both HTTP listeners (main.mjs) hand requests here; the key
-// page (ui-server.mjs) uses the credential methods.
 import { seal, open, suffixOf, keyId } from './vault.mjs';
 import { isAllowedPath, pathIssue, validatePluginSlots, PLUGIN_SLOT_PREFIX } from './slots.mjs';
 import { resolveToken, tokenFromHeaders, parseMintRequest, mintToken, safeEqual, normalizeBillTo } from './tokens.mjs';
@@ -16,15 +11,12 @@ import { MAX_REQUEST_BYTES, UPSTREAM_IDLE_MS, CLIENT_DRAIN_MS, OAUTH_BETA, merge
 
 // Why: The container has 256 MB (docker/compose.broker.yml): a larger budget gets the broker OOM-killed.
 export const INFLIGHT_BODY_BYTES = 64 << 20;
-// A 2xx answer to a GET (model lists, OpenRouter's key info) is read whole and scrubbed.
 const MAX_SCRUBBED_BODY = 8 << 20;
 const MAX_ERROR_BODY = 64 << 10;
 const CRED_CACHE_MS = 30_000;
-// A request body must keep arriving (idle) and be all there in time (total): see readBody.
 export const BODY_IDLE_MS = 15_000;
 export const BODY_TOTAL_MS = 120_000;
 
-/** The error body a client of `protocol` understands, with a `worca-broker:` message. */
 export function brokerError(protocol, status, type, message) {
   const msg = `worca-broker: ${message}`;
   const body = protocol === 'openai'
@@ -40,14 +32,6 @@ function sendJson(res, status, body, extra = {}) {
   res.end(s);
 }
 
-/**
- * The request body, at most `limit` bytes (else E_TOO_LARGE). `take(n)`, when given, is asked
- * for each chunk's bytes, and a refusal ends the read with E_BUSY. A refused read leaves the
- * request paused, so the caller can still answer; answer with `connection: close` and drop it.
- */
-/** The body of `req`, at most `limit` bytes. `take(n)` holds each chunk in the shared budget. A body that stalls
- *  for `idleMs` or is not all there after `totalMs` is refused (E_TIMEOUT): a declared length holds its share
- *  of the budget until then, and with no deadline a client that never sends it holds it for good (V6). */
 function readBody(req, limit, take = null, { idleMs = 0, totalMs = 0 } = {}) {
   return new Promise((resolveP, rejectP) => {
     const parts = []; let n = 0; let stopped = false;
@@ -73,32 +57,22 @@ function readBody(req, limit, take = null, { idleMs = 0, totalMs = 0 } = {}) {
   });
 }
 
-/** A human name for a slot in messages: "Anthropic API key". */
 const slotName = (slot) => slot.label || slot.id;
 const hostOf = (origin) => { try { return new URL(origin).host; } catch { return String(origin); } };
 
-/** 'subscription' (sk-ant-oat…, from `claude setup-token`), 'github', or 'api-key'. Pure. */
 export function credentialKind(slot, secret) {
   if (slot && slot.auth === 'github-user') return 'github';
   if (slot && slot.protocol === 'anthropic' && /^sk-ant-oat\d*-/.test(String(secret || ''))) return 'subscription';
   return 'api-key';
 }
 
-/**
- * @param {{config:object, slots:object[], store:object, log?:(line:string)=>void, now?:()=>number,
- *          requestImpl?:(url:URL, opts:object)=>import('node:http').ClientRequest}} o
- *   requestImpl defaults to fetchUpstream: fetch, so HTTP(S)_PROXY applies on every Node (env-proxy.mjs).
- */
 export function createBrokerService({ config, slots: baseSlots, store, log = () => {}, now = Date.now, requestImpl, fetchImpl = globalThis.fetch }) {
-  // The built-in and operator slots, then the plugin slots worca registers
-  // (PUT /internal/plugin-slots), which survive a broker restart in the store.
   let slots = baseSlots;
   let slotById = new Map();
   const useSlots = (pluginSlots) => {
     slots = Object.freeze([...baseSlots, ...pluginSlots]);
     slotById = new Map(slots.map((s) => [s.id, s]));
   };
-  // One log line per model the price tables lack, so the operator sees what the fallback rate books.
   const unpricedSeen = new Set();
   const noteUnpriced = (model, slotId) => {
     const key = `${slotId}|${model || ''}`;
@@ -114,10 +88,8 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
   const limits = createLimits({ store, config, now });
   const credCache = new Map();
 
-  // The bytes of request bodies (and scrubbed responses) held by calls in flight.
   const bodyBudget = config.inflightBodyBytes || INFLIGHT_BODY_BYTES;
   let bodyBytes = 0;
-  /** One call's share of the budget: take(n) holds n more bytes if they fit, release() frees them all. */
   function bodyHold() {
     let held = 0;
     return {
@@ -128,7 +100,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
   }
   const doRequest = requestImpl || fetchUpstream;
   const exchanges = new Map();
-  /** The Copilot token exchange for a slot (one per slot: its fallback host and exchange URL). */
   const copilotFor = (slot) => {
     if (!exchanges.has(slot.id)) {
       exchanges.set(slot.id, createCopilotExchange({
@@ -140,7 +111,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     return exchanges.get(slot.id);
   };
 
-  /** Where a request for `slot` goes and the credential headers it carries. May throw (Copilot exchange). */
   async function upstreamAuth(slot, secret, { force = false, incoming = {} } = {}) {
     if (slot.auth === 'copilot') {
       const t = await copilotFor(slot).token(secret, { force });
@@ -153,7 +123,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     ? `add one at ${config.publicUrl}`
     : `set WORCA_BROKER_KEY_${slot.id.toUpperCase().replace(/-/g, '_')} on the broker`);
 
-  /** Replace the plugin slots (validated, stored). Returns them; throws on a bad list. */
   function setPluginSlots(list) {
     const next = validatePluginSlots(list, baseSlots.map((s) => s.id));
     store.replacePluginSlots(next, now());
@@ -163,9 +132,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     return next;
   }
 
-  // ── credentials ─────────────────────────────────────────────────────────────
-
-  /** Why a saved key may not go to the slot's current upstream, or null. */
   function movedUpstream(slot, row) {
     if (!row || !row.upstream || slot.auth === 'copilot') return null;
     const origin = new URL(slot.upstream).origin;
@@ -173,9 +139,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     return `this key was saved for ${hostOf(row.upstream)}, and ${slotName(slot)} now points at ${hostOf(origin)}: enter it again`;
   }
 
-  /** Why the operator's key may not go to a plugin slot's current upstream, or null. worca registers
-   *  plugin slots over /internal (so can anyone holding the shared secret): the upstream is not the
-   *  operator's word, and the key goes only to the origin WORCA_BROKER_KEY_<SLOT>_ORIGIN names. */
   function unapprovedOrigin(slot) {
     if (!slot.id.startsWith(PLUGIN_SLOT_PREFIX)) return null;
     const origin = new URL(slot.upstream).origin;
@@ -185,7 +148,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     return `${approved ? `${v} is approved for ${hostOf(approved)}, and ${slotName(slot)} now points at ${hostOf(origin)}: ` : ''}set ${v}_ORIGIN=${origin} on the broker to send it there`;
   }
 
-  /** {secret} (null secret for a keyless slot), or {missing:true}, or {error}. */
   function resolveCredential(billTo, slot) {
     if (slot.credential === 'none' || slot.auth === 'none') return { secret: null, row: null };
     const ck = `${billTo}|${slot.id}`;
@@ -214,8 +176,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
 
   function authHeaders(slot, secret, incoming = {}) {
     if (!secret || slot.auth === 'none') return {};
-    // A Claude subscription token goes as a Bearer with the OAuth beta the API requires
-    // for it (merged with the betas the CLI asked for), never as x-api-key.
     if (credentialKind(slot, secret) === 'subscription') {
       return { authorization: `Bearer ${secret}`, 'anthropic-beta': mergeBetas(incoming['anthropic-beta'], OAUTH_BETA) };
     }
@@ -224,17 +184,11 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     return { authorization: `Bearer ${secret}` };
   }
 
-  /**
-   * One request to a slot's verify path with `secret`. {ok} or {ok:false, error}.
-   * `phase` ('stored' | 'sign-in' | 'token') only words a Copilot refusal; see createCopilotExchange.
-   */
   function verifyCredential(slot, secret, { phase = 'stored' } = {}) {
     if (!slot.verify) return Promise.resolve({ ok: true });
     if (slot.auth === 'copilot') {
       return copilotFor(slot).token(secret, { force: true, phase }).then(() => ({ ok: true }), (err) => ({ ok: false, status: err.status, error: scrubText(err.message, [secret]) }));
     }
-    // What to ask: the slot's verify request; a Claude subscription can't list models, so it
-    // gets the smallest possible message (one output token of the smallest model); GitHub: /user.
     const sub = credentialKind(slot, secret) === 'subscription';
     const spec = sub
       ? { method: 'POST', path: '/v1/messages', body: JSON.stringify({ model: 'claude-haiku-4-5', max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }) }
@@ -254,10 +208,9 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
         r.on('data', (c) => { if (n < MAX_ERROR_BODY) { parts.push(c); n += c.length; } });
         r.on('end', () => {
           if (r.statusCode >= 200 && r.statusCode < 300) { resolveP({ ok: true }); return; }
-          // A plugin's gateway may have no model list: only a refusal says the key is wrong.
           if (!sub && spec.lenient && (r.statusCode === 404 || r.statusCode === 405)) { resolveP({ ok: true }); return; }
           let detail = Buffer.concat(parts).toString('utf8');
-          try { const j = JSON.parse(detail); detail = j?.error?.message || j?.message || detail; } catch { /* text */ }
+          try { const j = JSON.parse(detail); detail = j?.error?.message || j?.message || detail; } catch {}
           resolveP({ ok: false, status: r.statusCode, error: scrubText(`${r.statusCode}: ${String(detail).slice(0, 300)}`, [secret, parseGithubSecret(secret).token]) });
         });
         r.on('error', (err) => resolveP({ ok: false, error: err.message }));
@@ -266,7 +219,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     });
   }
 
-  /** Verify, then seal and store a person's credential. `via` 'device' = a GitHub sign-in just finished; else a pasted token. */
   async function saveCredential(billTo, slotId, secret, { via = 'token' } = {}) {
     const slot = slotById.get(slotId);
     if (!slot || slot.credential !== 'per-person') return { ok: false, status: 404, error: 'unknown slot' };
@@ -301,7 +253,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     return n > 0;
   }
 
-  /** Status of every slot for one person. Never includes a secret. */
   function slotStatus(billTo) {
     const rows = config.mode === 'multi' ? new Map(store.listCredentials(billTo).map((r) => [r.slot, r])) : new Map();
     return slots.map((slot) => {
@@ -332,7 +283,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     });
   }
 
-  /** Re-encrypt rows sealed with WORCA_BROKER_VAULT_KEY_OLD. Returns counts. */
   function rotateVault() {
     if (!config.vaultKey) return { rotated: 0, unreadable: 0 };
     const cur = keyId(config.vaultKey);
@@ -346,14 +296,12 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
           rotated++;
           continue;
         // Why: One row that cannot be opened must not throw here: the broker would not start for anybody.
-        } catch { /* fall through */ }
+        } catch {}
       }
       unreadable++;
     }
     return { rotated, unreadable };
   }
-
-  // ── proxy ───────────────────────────────────────────────────────────────────
 
   async function handleProxy(req, res) {
     const started = now();
@@ -367,10 +315,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     if (!slot) { const e = brokerError('anthropic', 404, 'not_found_error', 'unknown credential slot'); sendJson(res, e.status, e.body); return; }
     const rest = m[2] || '/';
     const fail = (status, type, message, extra) => { const e = brokerError(slot.protocol, status, type, message); sendJson(res, e.status, e.body, extra); };
-    // Every credential refusal is a 403, never a 401: the Claude Code CLI retries a 401 up
-    // to ten times with growing backoff (minutes of a hung spawn for a key that isn't
-    // there), and stops at once on a 403, printing our message. The body still says
-    // authentication_error, and recoverable-error.mjs reads `worca-broker:` as `auth`.
     const refuseAuth = (message) => fail(403, 'authentication_error', message);
 
     // Why: Without a 200 here the claude CLI's connection probe fails; it sends no token.
@@ -390,9 +334,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     const cred = resolveCredential(tok.bill_to, slot);
     if (cred.missing) { refuseAuth(`no ${slotName(slot)} for ${tok.bill_to}. ${capital(whereToAdd(slot))}`); return; }
     if (cred.error) { refuseAuth(`${slotName(slot)} for ${tok.bill_to}: ${cred.error}`); return; }
-    // A Claude subscription belongs to one person. On a shared instance it is only used by a
-    // spawn under that person's own agent user; any other spawn could hand it to someone
-    // else, which for a subscription is account sharing, not just a wrong bill.
     const subscription = credentialKind(slot, cred.secret) === 'subscription';
     if (subscription && config.mode === 'multi' && !tok.isolated) {
       refuseAuth(`${tok.bill_to}'s Claude subscription is only used by agents that run under their own user, and this spawn doesn't. ` +
@@ -400,8 +341,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
       return;
     }
 
-    // A body refused before or while it arrives: answer, then drop the connection, so the
-    // rest of the body is never read.
     const refuseBody = (code) => {
       res.on('finish', () => req.destroy());
       if (code === 'E_TOO_LARGE') fail(413, 'request_too_large', 'request body is too large', { connection: 'close' });
@@ -419,8 +358,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
       return;
     }
 
-    // A declared length is held up front, so a call that can't fit is refused before any of
-    // its body is read; a chunked body is held as it arrives.
     const hold = bodyHold();
     const sized = Number.isFinite(declared);
     if (sized && !hold.take(declared)) { admit.release(); refuseBody('E_BUSY'); return; }
@@ -439,11 +376,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     // Why: Copilot's slot also serves Messages: read as OpenAI, a reply loses its model and input tokens.
     const tapProtocol = /\/v1\/messages$/.test(rest) ? 'anthropic' : slot.protocol;
 
-    // Calls with no per-call price record tokens and book no dollars: a Claude subscription,
-    // Copilot (billed per seat and premium request, not per token) and a keyless slot (local
-    // models). Everything else is priced, an unlisted model at the fallback rate.
     const plan = subscription ? 'subscription' : (slot.auth === 'copilot' ? 'copilot' : null);
-    // A slot that sends no key (auth or credential 'none') is keyless, as resolveCredential treats it (V12).
     const priced = !plan && slot.credential !== 'none' && slot.auth !== 'none';
     let settled = false;
     const finish = (status, usage) => {
@@ -466,19 +399,12 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     };
 
     let up = null;
-    // Once a streamed answer has started, every way it ends books what the tap read (V7), never $0.
     let tap = null; let tapStatus = 0;
     // Why: A Copilot token has no known key shape: only this list scrubs it from an echoed error.
-    let authSecrets = [];   // derived credentials (a Copilot token) to scrub along with the stored one
-    // A client that hangs up does not end the upstream call: the response is read to its end
-    // and booked in full. Cutting it short would book only the output counted at
-    // message_start, so an agent could abort every stream and spend unbooked. The provider
-    // then finishes the response, so a dropped call costs what a finished one would; the
-    // upstream idle timeout still ends a stalled one.
+    let authSecrets = [];
     let clientGone = false;
     res.on('close', () => { if (!res.writableFinished) clientGone = true; });
 
-    /** One attempt. Copilot gets exactly one retry with a fresh exchange on a 401 (its token expired early). */
     const send = async (attempt) => {
       let auth;
       try { auth = await upstreamAuth(slot, cred.secret, { force: attempt > 0, incoming: req.headers }); }
@@ -533,7 +459,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
             credCache.delete(`${tok.bill_to}|${slot.id}`);
             let detail = text;
             // Why: An error page may be HTML: a throw in this event handler ends the whole broker.
-            try { const j = JSON.parse(text); detail = j?.error?.message || detail; } catch { /* text */ }
+            try { const j = JSON.parse(text); detail = j?.error?.message || detail; } catch {}
             refuseAuth(`your ${slotName(slot)} was rejected by the provider (${String(detail).slice(0, 200)}). Replace it: ${whereToAdd(slot)}`);
             return;
           }
@@ -571,11 +497,9 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
       }
       tap = createUsageTap(tapProtocol, ur.headers['content-type']); tapStatus = status;
       res.writeHead(status, agentResponseHeaders(ur.headers));
-      // A client that stops reading (never hangs up) would pause the upstream until its idle timeout, which
-      // books nothing: after CLIENT_DRAIN_MS it counts as gone, and the rest is read and booked as for a hang-up.
       let drainTimer = null;
       const resume = () => { clearTimeout(drainTimer); ur.resume(); };
-      res.on('close', resume);   // a pause waiting for 'drain' would never end once the client is gone
+      res.on('close', resume);
       ur.on('data', (c) => {
         tap.write(c);
         if (clientGone) return;
@@ -590,8 +514,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     };
     await send(0);
   }
-
-  // ── internal API (worca server → broker) ───────────────────────────────────
 
   async function handleInternal(req, res) {
     const auth = String(req.headers.authorization || '');
@@ -611,8 +533,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     if (req.method === 'GET' && p === '/internal/info') {
       sendJson(res, 200, {
         version: config.version || null, mode: config.mode, publicUrl: config.publicUrl,
-        // upstream: the pinned origin, so worca can map a bridged model's base URL to its slot
-        // (routing only; it never learns a key). auth: 'copilot' marks the Copilot slot.
         slots: slots.map((s) => ({
           id: s.id, label: s.label, protocol: s.protocol, credential: s.credential, upstream: new URL(s.upstream).origin, auth: s.auth,
           ...(s.plugin ? { plugin: s.plugin } : {}),
@@ -620,8 +540,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
       });
       return;
     }
-    // The slots worca derives from enabled plugins' models (src/core/plugin-broker-slots.mjs):
-    // the whole set each time, so a disabled plugin's slots go away.
     if (req.method === 'PUT' && p === '/internal/plugin-slots') {
       let next;
       try { next = setPluginSlots(body?.slots ?? []); }
@@ -652,8 +570,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
       sendJson(res, 200, { person: who, keyPage: config.publicUrl, slots: slotStatus(who) });
       return;
     }
-    // "Push as me": the acting person's GitHub user token, for ONE git or gh call worca makes
-    // itself (never an agent). A GitHub App user token close to expiry is renewed first.
     if (req.method === 'POST' && p === '/internal/github-token') {
       const slot = [...slotById.values()].find((s) => s.auth === 'github-user');
       if (!slot) { sendJson(res, 404, { error: '"push as me" is not set up on the broker (it needs multi mode, or WORCA_BROKER_GITHUB_CLIENT_ID in single mode)', code: 'not_configured' }); return; }
@@ -665,8 +581,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
       let g = parseGithubSecret(c.secret);
       if (g.refreshToken && g.expiresAt && g.expiresAt - now() < 5 * 60_000) {
         try {
-          // A pasted token has no refresh token; a sign-in's does, and renewing it needs the
-          // client ID it was issued to. Without one (the operator removed it) it has expired.
           if (!slot.clientId) throw new Error('the GitHub sign-in expired and the broker has no GitHub client ID to renew it: paste a token on the key page');
           const next = await refreshGithubToken({ refreshToken: g.refreshToken, clientId: slot.clientId, clientSecret: config.github?.clientSecret, fetchImpl, ...(slot.deviceBaseUrl ? { baseUrl: slot.deviceBaseUrl } : {}), now: now() });
           g = parseGithubSecret(next);
@@ -708,7 +622,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     limits, fetchImpl,
     resolveCredential, verifyCredential, saveCredential, testCredential, deleteCredential, slotStatus, rotateVault, setPluginSlots,
     handleProxy, handleInternal,
-    /** Router for the private port: /internal/*, /healthz, /p/*. */
     handlePrivate(req, res) {
       const u = String(req.url || '');
       if (!u.startsWith('/')) { sendJson(res, 400, { error: 'absolute-form requests are refused' }); return; }

@@ -1,57 +1,20 @@
-// src/core/pipeline-commands.mjs
-//
-// The run-control mailbox (#513): a client — the CLI today, chat / the UI for
-// runs they do not own later — writes a command row, and the run's OWNING
-// process claims and executes it through its own orchestrator. The scheduled_runs
-// transport pattern for a second kind of intent (see PIPELINE_COMMANDS_DDL in
-// db.mjs for why it is a separate table): transient rows that want to die once
-// consumed, unlike a ticket, which lives on as the run's provenance.
-//
-// NO timers live here and NO run is stopped here (the scheduler's rule): the
-// harness owns the ~1s check interval and passes nothing — it calls claim when
-// its timer fires. The claim is ONE guarded UPDATE, scheduler.mjs#claimTicket's
-// shape: only the process that changes the row proceeds, so two racing clients
-// can never double-execute a command. `consumed_at` is both the claim marker and
-// the issuing client's "executed vs enqueued" signal — one column, one write.
-
 import { hostname } from 'node:os';
 
 import { getDb } from './db.mjs';
 
-/** The actions a command may carry today. `answer` joins here when question
- *  publication (its own issue) gives it something to carry in `payload`. */
 export const PIPELINE_COMMAND_ACTIONS = ['stop', 'pause'];
 
-/** How often an OWNING harness polls its control slot. Deliberately NOT the
- *  ownership heartbeat's cadence — HEARTBEAT_INTERVAL_MS is 30s, right for
- *  liveness, far too slow for a stop button — and deliberately small: one indexed
- *  SELECT per live run per second is noise next to what the harness already does.
- *  Run-chain dependents already skip the 30s tick for the same reason. */
 export const CONTROL_CHECK_INTERVAL_MS = 1000;
 
-/** The control-slot poll period; WORCA_CONTROL_CHECK_MS (10 .. 60000) overrides it (tests use 25). */
 export function controlCheckIntervalMs(env = process.env) {
   const n = Number(env.WORCA_CONTROL_CHECK_MS);
   return Number.isFinite(n) && n >= 10 && n <= 60_000 ? n : CONTROL_CHECK_INTERVAL_MS;
 }
 
-/** The statuses under which a pipeline no longer has a live orchestrator, so any
- *  command row targeting it is garbage — reaped, never claimed. Mirrors the
- *  SETTLED_RUN notion (ui/server/live-runs.mjs) minus 'error', which is not a pipelines
- *  status; the store vocabulary is created|running|paused|stopped|interrupted|done. */
 const SETTLED_PIPELINE = ['done', 'stopped', 'paused', 'interrupted'];
 
 const iso = (t) => new Date(t).toISOString();
 
-/**
- * Write one command for a LIVE pipeline. The caller resolves the id/prefix and
- * checks liveness first (the CLI reads owner_pid/heartbeat_at before writing) —
- * this is the write, not the policy.
- * @param {string} pipelineId
- * @param {'stop'|'pause'} action
- * @param {{ payload?:object|null, by?:string, now?:number }} [opts]
- * @returns {{ id:number, createdAt:string }}
- */
 export function enqueuePipelineCommand(pipelineId, action, { payload = null, by = 'local', now = Date.now() } = {}) {
   if (!PIPELINE_COMMAND_ACTIONS.includes(action)) throw new Error(`unknown command action: ${action}`);
   if (!pipelineId || typeof pipelineId !== 'string') throw new Error('pipelineId is required');
@@ -62,15 +25,6 @@ export function enqueuePipelineCommand(pipelineId, action, { payload = null, by 
   return { id: Number(res.lastInsertRowid), createdAt };
 }
 
-/**
- * Claim the OLDEST pending command for a pipeline — the owner's pickup, one row
- * at a time. A guarded UPDATE decides ownership (changes === 1); the losing side
- * of a race gets null and simply checks again on its next tick, the way
- * claimTicket's loser waits for the next due-query.
- * @param {string} pipelineId
- * @param {{ now?:number, by?:string }} [opts]  `by` defaults to this pid@host stamp
- * @returns {{ id:number, action:string, payload:object|null, by:string, createdAt:string }|null}
- */
 export function claimPipelineCommand(pipelineId, { now = Date.now(), by } = {}) {
   if (!pipelineId || typeof pipelineId !== 'string') return null;
   const claimedBy = by || `${process.pid}@${hostname()}`;
@@ -85,19 +39,10 @@ export function claimPipelineCommand(pipelineId, { now = Date.now(), by } = {}) 
   ).run(iso(now), claimedBy, next.id, pipelineId).changes;
   if (changed !== 1) return null;
   let payload = null;
-  try { payload = next.payload ? JSON.parse(next.payload) : null; } catch { /* corrupt blob: no payload */ }
+  try { payload = next.payload ? JSON.parse(next.payload) : null; } catch {}
   return { id: next.id, action: next.action, payload, by: next.by, createdAt: next.created_at };
 }
 
-/**
- * Drop every UNCLAIMED command for one pipeline — called by the harness the
- * moment it takes ownership (start or resume). Anything pending then was written
- * for an earlier incarnation of the run: an unconfirmed `worca stop` whose run
- * was paused or interrupted another way must not stop the run once resumed.
- * Claimed rows stay (they are the audit trail of what was executed).
- * @param {string} pipelineId
- * @returns {number} rows removed
- */
 export function discardPendingPipelineCommands(pipelineId) {
   if (!pipelineId || typeof pipelineId !== 'string') return 0;
   return getDb().prepare(
@@ -105,16 +50,6 @@ export function discardPendingPipelineCommands(pipelineId) {
   ).run(pipelineId).changes;
 }
 
-/**
- * Drop command rows whose target pipeline is settled — the mailbox's reaper. A
- * command for a done/stopped/paused/interrupted run can never be executed (no
- * live orchestrator), so consuming it would be a lie; deleting is the honest
- * end, and the issuing CLI reports it through the run's status instead. Called
- * best-effort by the control CLI before each enqueue; never load-bearing — the
- * harness discards a resumed run's leftovers itself (discardPendingPipelineCommands).
- * @param {{ now?:number }} [opts]
- * @returns {number} rows removed
- */
 export function reapPipelineCommands({ now = Date.now() } = {}) {
   const marks = SETTLED_PIPELINE.map(() => '?').join(', ');
   return getDb().prepare(`

@@ -1,7 +1,3 @@
-// test/promo-kit-tools.test.mjs
-// The promo kit's render + review tools: cue thinning, captions, the audio mix (voice-level gate), the
-// MP4 export, cue dumps, fluency checks and Chrome-rendered contact sheets. Cases that need Chrome or ffmpeg
-// skip with a reason when the host has neither (they run on a dev Mac and on CI with ffmpeg-static).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
@@ -31,8 +27,6 @@ const noBoth = noChrome || noFfmpeg;
 const tmp = (p) => tmpDir(p);
 const ff = (args) => { const r = spawnSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { encoding: 'utf8' }); if (r.status) throw new Error(r.stderr); };
 
-/* ---------- pure ---------- */
-
 test('every kit Chrome launch keeps off the macOS keychain: mock keychain flags + the real HOME for Chrome', async () => {
   const { chromeArgs, chromeEnv, CHROME_SAFE_ARGS } = await import('../assets/promo-kit/tools/cdp.mjs');
   const { userInfo } = await import('node:os');
@@ -46,7 +40,6 @@ test('every kit Chrome launch keeps off the macOS keychain: mock keychain flags 
   if (process.platform !== 'win32') assert.equal(env.HOME, userInfo().homedir, 'Chrome gets the real home, not the sandboxed one');
   assert.equal(env.PATH, '/usr/bin');
   assert.equal(fake.HOME, join(tmpdir(), 'promo-temp-home'), 'the caller env is not mutated');
-  // source guard: Chrome is only ever started by cdp.mjs launch() or capture/lib.mjs open(), both with the fix
   const kit = fileURLToPath(new URL('../assets/promo-kit/', import.meta.url));
   const files = ['capture/lib.mjs', ...readdirSync(join(kit, 'tools')).filter((f) => f.endsWith('.mjs')).map((f) => `tools/${f}`)];
   for (const f of files) {
@@ -78,7 +71,6 @@ test('browser proxy: flag on -> proxy.server is the local proxy URL; flag off ->
   assert.ok(argv.includes(`--proxy-server=${r.url}`));
   assert.ok(argv.includes('--proxy-bypass-list=intranet.acme.example'));
 
-  // Flag off, even with the user's own loopback proxy in HTTPS_PROXY: launches stay exactly as today.
   const off = { HTTPS_PROXY: 'http://127.0.0.1:3128' };
   await startEgressPolicy({ env: off, proxyOn: () => false });
   assert.equal('proxy' in launchOptions('/x/chrome', off), false);
@@ -126,7 +118,6 @@ test('thinCues merges 5 step cues inside 120 ms into one quiet cue, keeps others
   assert.deepEqual(out.find((c) => c.name === 'chime'), { t: 2, name: 'chime', gain: 0.7, pan: 0, dur: null, rate: 1 });
   assert.deepEqual(out.map((c) => c.t), [...out.map((c) => c.t)].sort((a, b) => a - b));
   assert.ok(out.every((c) => !('n' in c) && !('ducked' in c)));
-  // a later step outside the window is a new cue; input untouched
   assert.equal(thinCues([...steps, { t: 1.2, name: 'step', gain: 1 }]).filter((c) => c.name === 'step').length, 2);
   assert.equal(steps[0].gain, 1);
 });
@@ -174,8 +165,6 @@ test('mixAudio on a silent timeline passes the voice check and writes nothing', 
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
-/* ---------- ffmpeg ---------- */
-
 test('mixAudio levels the voice and gates on it: a loud SFX over the line fails, a quiet one passes', { skip: noFfmpeg }, async () => {
   const promo = tmp('promo-mix-');
   try {
@@ -200,7 +189,6 @@ test('mixAudio levels the voice and gates on it: a loud SFX over the line fails,
     assert.ok(Math.abs(quiet.duration - 4) < 1e-6);
     assert.ok(Math.abs(quiet.lufs - -14) <= 0.6, `integrated ${quiet.lufs} LUFS`);
     assert.ok(quiet.tp <= -0.9, `true peak ${quiet.tp}`);
-    // a narrated timeline whose line audio is missing is an error, not a silent mix
     rmSync(join(promo, 'audio', 'vo', 'v01.mp3'));
     writeFileSync(join(promo, 'timeline.json'), JSON.stringify({ version: 1, duration: 4, fps: 60, narrated: true,
       vo: { v01: { text: 'a', start: 0.5, dur: 1, words: [] }, v02: { text: 'b', start: 2, dur: 1, words: [] } }, scenes: [{ id: 'a', start: 0, end: 4 }] }));
@@ -215,7 +203,6 @@ test('mixAudio skips an undecodable SFX file (warns, counts it missing) instead 
     mkdirSync(join(promo, 'audio', 'vo'), { recursive: true });
     mkdirSync(join(promo, 'audio', 'sfx'), { recursive: true });
     ff(['-f', 'lavfi', '-i', 'sine=frequency=330:duration=2:sample_rate=44100', '-af', 'volume=-20dB', '-c:a', 'libmp3lame', '-b:a', '128k', join(promo, 'audio', 'vo', 'v01.mp3')]);
-    // the real failure: an ID3 header and one frame header, nothing decodable (a clip trimmed to nothing)
     writeFileSync(join(promo, 'audio', 'sfx', 'pop-high.mp3'), Buffer.concat([Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x22', 'latin1'), Buffer.alloc(30), Buffer.from([0xff, 0xfb, 0x90, 0xc0]), Buffer.alloc(420)]));
     ff(['-f', 'lavfi', '-i', 'sine=frequency=900:duration=0.2:sample_rate=44100', '-c:a', 'libmp3lame', '-b:a', '128k', join(promo, 'audio', 'sfx', 'pop.mp3')]);
     writeFileSync(join(promo, 'timeline.json'), JSON.stringify({ version: 1, duration: 4, fps: 60, narrated: true, music: false,
@@ -228,9 +215,6 @@ test('mixAudio skips an undecodable SFX file (warns, counts it missing) instead 
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
-/* ---------- Chrome (+ ffmpeg) ---------- */
-
-/** A tiny real film: kit + one scene (a box that slides, a pop cue), `dur` seconds. */
 function fixtureFilm(dur, sceneJs) {
   const promo = tmp('promo-film-');
   initFilm({ filmDir: join(promo, 'film') });
@@ -280,7 +264,6 @@ test('exportFilm renders every frame to an H.264 MP4 at 60 fps and muxes the aud
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
-// The audio mux must never cut the copied video where a short AAC track ends (CI saw "55 of its 60 frames").
 test('exportFilm keeps every frame when the audio ends early', { skip: noBoth }, async () => {
   const promo = fixtureFilm(1, SLIDE);
   try {
@@ -339,7 +322,6 @@ test('contactSheet renders labelled thumbnails into one JPEG with headless Chrom
     assert.equal(await contactSheet({ images, out, cols: 3, thumb: 160, chrome: CHROME }), out);
     const buf = readFileSync(out);
     assert.equal(buf[0], 0xff); assert.equal(buf[1], 0xd8);
-    // SOFn → height, width
     let o = 2, size = null;
     while (o < buf.length) {
       if (buf[o] !== 0xff) { o++; continue; }

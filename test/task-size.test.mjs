@@ -1,5 +1,3 @@
-// The size of a task the chat counts (chat flow C13, D6): four counts, a pure rule that says small, medium or large,
-// and the words the gates name it with.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TASK_SIZE_LIMITS, parseTaskSize, taskSize, taskSizeWords } from '../src/shared/task-size.mjs';
@@ -24,7 +22,6 @@ test('taskSize: the first rule that matches decides', () => {
     [S(20, 12, 'many', 'high'), 'large'],
   ];
   for (const [size, want] of rows) assert.equal(taskSize(size), want, JSON.stringify(size));
-  // The person's own word is read by the gates, never by the rule.
   assert.equal(taskSize(S(1, 1, 'none', 'low', { person: 'plan' })), 'small');
 });
 

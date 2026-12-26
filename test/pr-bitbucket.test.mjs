@@ -1,7 +1,3 @@
-// test/pr-bitbucket.test.mjs
-// src/core/pr/bitbucket.mjs: Bitbucket Cloud pull requests over REST 2.0 through an injectable fetch (a fake
-// api.bitbucket.org) — create (existing-PR recovery, fork refusal, auth kinds), view, find-by-branch, the metrics
-// listing, and the rule that the token never leaves api.bitbucket.org.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as bb from '../src/core/pr/bitbucket.mjs';
@@ -26,7 +22,6 @@ function fakeFetch(routes) {
   return fn;
 }
 const src = (name, full = 'acme/api') => ({ branch: { name }, repository: { full_name: full } });
-// The PR object's commits are abbreviated (12 hex digits), as Bitbucket answers them.
 const SRC = 'a1b2c3d4e5f6'; const DST = '0f9e8d7c6b5a';
 const prJson = (extra = {}) => ({ id: 12, state: 'OPEN', draft: false, title: 'T', source: { ...src('feat/x'), commit: { hash: SRC } },
   destination: { branch: { name: 'main' }, commit: { hash: DST } }, ...extra });

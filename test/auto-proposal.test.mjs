@@ -114,8 +114,8 @@ test('sanitizeProposalAnswer keeps only legal edits', () => {
   assert.equal(acc.name, 'Renamed twice', 'the name is cleaned like every model/user text');
   assert.deepEqual(acc.nodes, {
     n_planner: { model: 'claude-sonnet-5', effort: 'high', fanOut: false, askQuestions: true },
-    n_reviewer: { askQuestions: true },        // unknown model + its effort dropped; askQuestions allowed (reviewer asks, not locked)
-    n_implementer: { model: '', effort: '' },  // '' clears the model AND the effort (a row's authored effort must not survive alone)
+    n_reviewer: { askQuestions: true },
+    n_implementer: { model: '', effort: '' },
   });
   assert.equal(sanitizeProposalAnswer({ decision: 'accept' }, ctx).name, 'Quick and careful');
   assert.deepEqual(sanitizeProposalAnswer({ decision: 'accept', nodes: { n_planner: { model: 'claude-hidden-9', effort: 'medium' } } }, ctx).nodes,
@@ -134,7 +134,6 @@ test('askQuestions on a questionsLocked agent and fanOut on an agent that cannot
 
 test('B1: a tunable model WITHOUT an effort paints effort "" (what resolveGraph runs) in the table AND the manifest, never the row\'s authored effort', () => {
   const built = assembleShape({ name: 'Twin', taskKind: 'prompt', stages: [S('planner'), S('implementer'), S('reviewer')] }, { registry: REG });
-  // a composer-authored twin: the planner node carries model + effort in its config
   const twin = { ...built.template, id: 'wf_twin', name: 'Twin', nodes: built.template.nodes.map((n) => (n.id === 'n_planner' ? { ...n, config: { model: 'claude-opus-5-5', effort: 'high' } } : n)) };
   const p = (tunables) => {
     const b = buildProposal({ round: 1, shape: built.shape, template: twin, match: { id: 'wf_twin', name: 'Twin' }, tunables, registry: REG, models: MODELS });

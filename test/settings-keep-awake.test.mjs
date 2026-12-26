@@ -1,4 +1,3 @@
-// test/settings-keep-awake.test.mjs — the keepAwake setting (docs/keep-awake.md), graduated from the keepAwake flag.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

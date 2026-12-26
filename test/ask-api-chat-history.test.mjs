@@ -1,6 +1,3 @@
-// test/ask-api-chat-history.test.mjs — worca Chat P1: GET /api/ask/threads flags `waiting` (the History column's amber
-// dot) from the follower map: an undetached follower on a live, unsettled run with a pending question.
-// Boot = test/ask-api-threads.test.mjs (temp home BEFORE the dynamic import).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

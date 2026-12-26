@@ -1,6 +1,3 @@
-// test/ui-models-add-app.test.mjs — Add model wired into the booted app (models-menu P5, Task 6): one modal holds step 1
-// ("Where it runs"), step 2's list (the import inside it) and the model form; the guard, the late answers and the
-// provider rows' Import. Stubs route by METHOD and path. One app per file (test/helpers/shared-app-boot.mjs).
 import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -9,7 +6,6 @@ import { pressEscape, discardPrompt, discardChanges, keepEditing } from './helpe
 import { checkRows } from './helpers/rows.mjs';
 import { data } from './helpers/models-catalogue-fixture.mjs';
 
-// A throw in an app.js listener reaches the window's `error` event, never the test: every test ends with none.
 const pageErrors = [];
 afterEach(() => { assert.deepEqual(pageErrors.splice(0), []); });
 
@@ -18,7 +14,6 @@ const ENGINE_NAMES = ['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose',
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
 
-/** GET /api/models as the server sends it: the fixture's rows without the page's own facts. */
 function modelsBody(extra = {}) {
   const { legacy, projectName, providers, engines, runEngine, engineLocks, justImported, ...rows } = data();
   return { ...rows, efforts: ['low', 'medium', 'high'], providers: ['copilot', 'openai', 'anthropic'], uses: {}, ...extra };
@@ -26,9 +21,6 @@ function modelsBody(extra = {}) {
 
 const ok = (body) => ({ status: 200, body });
 
-/** The server. `arms`: [method, path, body | (postBody) => ({ status, body }) | a Promise of one], tried in order before
- *  the defaults (a path matches by prefix, so the more specific arms come first). `calls` gets every "<METHOD> <url>",
- *  `heads` every request's headers, `bodies` every parsed POST and PATCH body. */
 function server({ arms = [], calls = [], bodies = [], heads = [] } = {}) {
   const all = [
     ...arms,
@@ -59,14 +51,12 @@ const app = useSharedApp({ before, beforeEach, after }, {
   setup: (window) => { window.addEventListener('error', (e) => pageErrors.push(String(e.error?.stack || e.message))); },
 });
 
-/** Leave no dialog up: the model dialog (its Close never asks) and the setup assistant a test left open. */
 function closeDialogs() {
   const { document: doc } = app;
   if (shown(doc)) screen(doc, '.mdl-close, .mv-cancel').click();
   doc.querySelector('#setup-modal .sg-foot .btn')?.click();
 }
 
-/** The shared app as a test wants it, opened on `hash` with ONE route. `arms`: see server(). */
 async function boot({ hash = '', arms = [] } = {}) {
   closeDialogs();
   const calls = [];
@@ -88,7 +78,6 @@ const clearToasts = (doc) => doc.getElementById('toasts').replaceChildren();
 const held = () => { let release; const promise = new Promise((r) => { release = r; }); return { promise, release }; };
 const COPILOT_LIST = { models: [{ id: 'gpt-5', name: 'GPT-5', vendor: 'OpenAI' }, { id: 'claude-x', name: 'Claude X', vendor: 'Anthropic' }] };
 
-/** Add model › A provider (`provider`, Copilot when not given) › Next. */
 async function toProviderList(window, doc, provider = '') {
   press(window, doc.getElementById('model-create-btn'));
   await settle(2);
@@ -98,7 +87,6 @@ async function toProviderList(window, doc, provider = '') {
   await settle();
 }
 
-/** Add model › Next (a sign-in, Claude Code): the form. */
 async function toSignInForm(window, doc) {
   press(window, doc.getElementById('model-create-btn'));
   await settle(2);
@@ -119,7 +107,6 @@ test('1. a sign-in: step 1, Next, the form; Add model posts, closes, and opens t
   assert.equal(step1(doc).querySelector('.mdl-opt[aria-checked="true"]').dataset.where, 'signin');
   assert.equal(doc.getElementById('mv-editor-heading')?.textContent, 'Add model', 'the screen names the modal');
   assert.equal(step1(doc).querySelector('.mdl-hx-t[data-engine="claude"] .mdl-hx-state').textContent, 'Ready', 'the tiles know each harness\'s state');
-  // The sign-in's harness is step 1's pick; Back keeps it.
   press(window, step1(doc).querySelector('.mdl-hx-t[data-engine="codex"]'));
   press(window, step1(doc).querySelector('.mdl-next'));
   await settle(2);
@@ -156,7 +143,6 @@ test('2. a provider: its list, a tick, "Add 1 model"; the import lands on the Ca
     ['POST', '/api/providers/copilot/import-models', ok({ created: ['copilot-gpt-5'], updated: [], skipped: [] })],
     ['GET', '/api/providers', ok({ copilot: { connected: true } })],
   ] });
-  // Fold Claude Code's group, then narrow the catalogue: a search and a Source.
   const claudeToggle = () => doc.querySelector('#models-list .mdl-grp[data-engine="claude"] .mdl-grp-toggle');
   press(window, claudeToggle());
   await settle(2);
@@ -172,7 +158,6 @@ test('2. a provider: its list, a tick, "Add 1 model"; the import lands on the Ca
   const cbs = doc.querySelectorAll('#mimp-body .mvi-cb');
   assert.ok(cbs.length >= 2, 'the provider\'s list');
   assert.equal(doc.querySelector('#mimp-body .mv-editor-title'), null, 'the sheet\'s own title went');
-  // Back, another provider on step 1, Next: that provider's own step 2, nothing of Copilot's list.
   press(window, step2(doc).querySelector('.mv-back'));
   await settle(2);
   edit(window, step1(doc).querySelector('select.mdl-add-provider'), 'openai');
@@ -185,7 +170,6 @@ test('2. a provider: its list, a tick, "Add 1 model"; the import lands on the Ca
   edit(window, step1(doc).querySelector('select.mdl-add-provider'), 'copilot');
   press(window, step1(doc).querySelector('.mdl-next'));
   await settle();
-  // Select-all ticks what the filter shows, nothing it hides.
   const filter = step2(doc).querySelector('.mimp-filter');
   const countLine = () => step2(doc).querySelector('.mdl-add-shown');
   assert.deepEqual([countLine().hidden, countLine().textContent], [false, '2 of 2 shown'], 'ADD-3: the list says how much shows');
@@ -270,7 +254,6 @@ test('3. moving between the screens: Enter an id and Back keep the ticks; a prov
   filter().value = 'claude';
   filter().dispatchEvent(new window.Event('input', { bubbles: true }));
   assert.equal(doc.querySelector('#mimp-body tr[data-id="gpt-5"]').classList.contains('is-filtered'), true, 'the filter narrows');
-  // A Copilot list held back, then the provider changes under it: its answer draws nothing.
   hold = held();
   edit(window, step2(doc).querySelector('select.mdl-add-provider'), 'openrouter');
   await settle(2);
@@ -466,7 +449,6 @@ test('12. an OpenAI-compatible endpoint lists on Enter with its key in a header,
   base.value = 'http://box:8080/v1';
   step2(doc).querySelector('.mimp-key').value = '${BOX_KEY}';
   base.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  // A second Enter (or a preset) while the list is out asks nothing more.
   base.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   press(window, step2(doc).querySelector('.mimp-preset[data-preset="gemini"]'));
   assert.equal(base.value, 'http://box:8080/v1', 'the preset waits for the list out');
@@ -474,8 +456,6 @@ test('12. an OpenAI-compatible endpoint lists on Enter with its key in a header,
   assert.deepEqual(listed(), ['GET /api/providers/openai/models?baseUrl=http%3A%2F%2Fbox%3A8080%2Fv1']);
   assert.equal(heads.find((h) => h.url.startsWith('/api/providers/openai/models')).headers['X-Worca-Endpoint-Key'], '${BOX_KEY}', 'the key rides a header');
   edit(window, doc.querySelector('#mimp-body .mvi-cb[value="m1"]'), true);
-  // Another address and another key that refuse: the list shown stays, and so does its tick's "Add 1 model" — with the
-  // address and key IT was listed with.
   base.value = 'http://down';
   step2(doc).querySelector('.mimp-key').value = 'sk-other';
   base.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
@@ -533,9 +513,7 @@ test('11. a provider row\'s Import opens step 2 on that provider and lists it', 
   assert.equal(doc.getElementById('models-tab-catalogue').hidden, false, 'over the Catalogue');
 });
 
-// ── Copies keep their connection (Task 6, slice 2): Duplicate, Edit a copy, "Change where it runs" ──────────────────
 const catRow = (doc, id) => [...doc.querySelectorAll('#models-list .mdl-row[data-id]')].find((n) => n.dataset.id === id) || null;
-/** A Catalogue row's side panel, then one of its actions (`edit`, `duplicate`, `copy` = Edit a copy). */
 async function openAct(window, doc, id, act) {
   press(window, catRow(doc, id));
   await settle(2);
@@ -544,7 +522,6 @@ async function openAct(window, doc, id, act) {
 }
 const envRows = (f) => [...f.querySelectorAll('.mv-env-row')].map((r) => [r.querySelector('.mv-env-key').value, r.querySelector('.mv-env-val').value]);
 const modelPost = (bodies) => bodies.find((b) => b.method === 'POST' && b.url === '/api/models');
-// gw-claude as GET /api/models lists it: every literal env value masked (maskModelEnvValue, model-env.mjs).
 const MASKED_GW = { ANTHROPIC_BASE_URL: '••••••mple', ANTHROPIC_AUTH_TOKEN: '••••••9999' };
 const RAW_GW = { ANTHROPIC_BASE_URL: 'https://gw.example', ANTHROPIC_AUTH_TOKEN: 'tok-secret-9999' };
 const maskedGwModels = () => modelsBody({ models: data().models.map((m) => (m.id === 'gw-claude' ? { ...m, env: MASKED_GW } : m)) });
@@ -612,7 +589,6 @@ test('5. Duplicate keeps harness and connection and shows no secret: a copy form
       assert.deepEqual(cardAlertOf(f), { title: 'Not added', detail: '"ANTHROPIC_AUTH_TOKEN" has no value to copy' });
       assert.deepEqual(envRows(f), Object.entries(MASKED_GW), 'the rows as they were');
       assert.equal(f.querySelector('.mv-save').disabled, false);
-      // Refused again while the id was cleared meanwhile: Save follows the form, not withButton's idle state.
       const gate = held();
       answer = gate.promise.then(() => ({ status: 400, body: { error: 'nope' } }));
       press(window, f.querySelector('.mv-save'));
@@ -780,7 +756,7 @@ test('12. "Change where it runs": step 1 on the model\'s harness, Continue bring
       await settle(2);
       assert.equal(discardPrompt(doc), null, 'nothing changed: no question');
       assert.equal(shown(doc), false);
-      press(window, doc.querySelector('#model-panel-host .mdl-act[data-act="edit"]'));   // the side panel is still open
+      press(window, doc.querySelector('#model-panel-host .mdl-act[data-act="edit"]'));
       await settle();
       edit(window, form(doc).querySelector('.mv-label'), 'Renamed');
       press(window, form(doc).querySelector('.mv-rewhere'));
@@ -856,7 +832,7 @@ test('12. "Change where it runs": step 1 on the model\'s harness, Continue bring
     } },
     { name: 'a Codex model: its own endpoint is not offered', run: async () => {
       const { window, doc } = await boot({ hash: 'models', arms: [['GET', '/api/models', () => ok(withCodex())]] });
-      press(window, doc.querySelector('#models-list .mdl-grp[data-engine="codex"] .mdl-grp-toggle'));   // a harness other than Claude Code's starts folded
+      press(window, doc.querySelector('#models-list .mdl-grp[data-engine="codex"] .mdl-grp-toggle'));
       await settle(2);
       await openAct(window, doc, 'my-codex', 'edit');
       assert.equal(form(doc)?.dataset.engine, 'codex');
@@ -905,10 +881,8 @@ test('13b. Values shown, and hidden again, are no change: Escape closes; a value
   }
 });
 
-// ── Share as plugin from the page head's More menu, in the modal (Task 6, slice 3) ───────────────────────────────────
 const menuItem = (doc, label) => [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === label);
 
-/** The page head's More › Share as plugin. */
 async function openShare(window, doc) {
   press(window, doc.getElementById('models-more-btn'));
   await settle(2);
@@ -916,7 +890,6 @@ async function openShare(window, doc) {
   await settle(2);
 }
 
-/** Tick `id`, fill the name and the folder: Export scaffold can go. */
 function fillShare(window, doc, id = 'gw-claude') {
   const w = screen(doc, '.mvx');
   edit(window, [...w.querySelectorAll('.mvx-model-cb')].find((cb) => cb.value === id), true);
@@ -1021,7 +994,6 @@ test('8. Share as plugin opens from More, in the modal: Export closes it with a 
   ]);
 });
 
-// ── Review fixes (cycle 2): what the flow reads at answer time belongs to the open, card and list that asked ──────────
 const enter = (window, node) => node.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
 test('14. an import sends the address and key its list was asked with, never ones typed after it; Enter lists nothing while it is out', async () => {
@@ -1039,7 +1011,6 @@ test('14. an import sends the address and key its list was asked with, never one
   press(window, step2(doc).querySelector('.mimp-list'));
   await settle();
   edit(window, doc.querySelector('#mimp-body .mvi-cb[value="m1"]'), true);
-  // Another address and key typed, then Enter an id instead and Back: the screen draws them again, the list stays the box's.
   step2(doc).querySelector('.mimp-base').value = 'http://other:1/v1';
   step2(doc).querySelector('.mimp-key').value = 'sk-other';
   press(window, step2(doc).querySelector('.mdl-manual'));
@@ -1212,7 +1183,6 @@ test('18. an answer that lands after another screen opened (the page\'s Add mode
         ['POST', '/api/providers/copilot/import-models', () => (gate ? gate.promise.then(() => answer) : answer)],
         ['GET', '/api/providers', ok({ copilot: { connected: true } })],
       ] });
-      // A success: the new open stays.
       await toProviderList(window, doc);
       edit(window, doc.querySelector('#mimp-body .mvi-cb[value="gpt-5"]'), true);
       gate = held();
@@ -1226,7 +1196,6 @@ test('18. an answer that lands after another screen opened (the page\'s Add mode
       assert.ok(step1(doc), 'step 1 stays');
       assert.equal(lastToast(doc)?.title, 'Imported from Copilot');
       press(window, step1(doc).querySelector('.mv-cancel'));
-      // A refusal: the new open's list keeps its own ticks.
       answer = { status: 502, body: { error: 'Copilot did not answer' } };
       await toProviderList(window, doc);
       edit(window, doc.querySelector('#mimp-body .mvi-cb[value="gpt-5"]'), true);
@@ -1319,8 +1288,6 @@ test('19. Back from the form, then Next or "Enter an id instead": the same form,
 
 test('20. the broker on: step 1 greys out a locked harness, and a click on it leaves the sign-in on Claude Code', async (t) => {
   const row = (name) => ({ name, label: name, ready: name === 'claude', ...(name === 'claude' ? {} : { broker: true, reason: 'the credential broker is on' }) });
-  // The page keeps the locks for the session. The Jobs tab reads them on every visit, so a visit there brings this test's
-  // locks, and another one takes them back.
   t.after(() => boot({ hash: 'models/jobs' }));
   const { window, doc } = await boot({ hash: 'models/jobs', arms: [['GET', '/api/engines', ok({ engines: ENGINE_NAMES.map(row) })]] });
   window.location.hash = 'models';
@@ -1409,7 +1376,6 @@ test('23. a sign-in on OpenCode: step 1\'s tile leads to ITS list, a tick import
   edit(window, cb, true);
   await settle();
   assert.equal(step2(doc).querySelector('.mimp-go').textContent, 'Add 1 model');
-  // "Enter an id instead" from the OpenCode list keeps the harness: a sign-in's form, not a provider's.
   press(window, step2(doc).querySelector('.mv-back'));
   await settle(2);
   press(window, step1(doc).querySelector('.mdl-next'));
@@ -1429,8 +1395,6 @@ test('23. a sign-in on OpenCode: step 1\'s tile leads to ITS list, a tick import
     'the imported model sits in the OpenCode group');
 });
 
-// Add model opened from Chat's model picker (More harnesses › a harness with no model yet, app.js addModelOn) goes back
-// to the chat: after an import, with the model imported as the chat's pick, and when it is left without one.
 const CHAT_CATALOG = { models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high'], custom: false }],
   efforts: ['medium', 'high'], default: { model: 'claude-opus-5-5', effort: 'high' }, defaults: { claude: { model: 'claude-opus-5-5', effort: 'high' } }, askEngine: 'claude' };
 const OC_ADDED = { id: 'openrouter/z-ai/glm-5.3-prime', label: 'glm-5.3-prime (OpenCode)', efforts: ['medium'], custom: 'global', engine: 'opencode' };
@@ -1492,7 +1456,6 @@ test('25. Add model from Chat\'s More harnesses left without a model (Close, Bac
   assert.equal(window.location.hash, '#chat', 'Back: back to the chat');
   assert.equal(chatModelBtn(doc).dataset.engine, 'claude', 'nothing picked');
   assert.equal(calls.filter((c) => c.startsWith('POST /api/providers/opencode/import-models')).length, 0, 'nothing imported');
-  // Add model opened in Models itself: Close stays there (the chat's way back was used up).
   window.location.hash = '#models';
   await settle(8);
   press(window, doc.getElementById('model-create-btn'));

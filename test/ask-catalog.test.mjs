@@ -1,6 +1,3 @@
-// test/ask-catalog.test.mjs
-// P1/T9: the static catalog behind the system prompt and list_projects /
-// list_workflows (ask-worca-design.md §6.1 catalog.mjs, D9).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -58,7 +55,6 @@ test('buildCatalog/shapeWorkflow: contract shape, wf_default first once, names f
       assert.equal(cat.workflows[1].id, 'wf_lean_build');
       assert.equal(cat.workflows[2].id, 'wf_memory_defrag');
     } },
-    // 07-4 reach (p8): the chat's list of workflows, from the seeded rows, holds exactly one "Shaper": the new one.
     { name: 'buildCatalog (real readers): exactly one workflow named Shaper, id wf_plans; no old Shaper id', run: async () => {
       const cat = await buildCatalog();
       assert.deepEqual(cat.workflows.filter((w) => w.name === 'Shaper').map((w) => w.id), ['wf_plans']);
@@ -96,15 +92,9 @@ test('placeable agents: sorted, flags, selfLoop rule; non-placeable/port-less sk
         assert.equal(typeof a.inputs, 'string'); assert.equal(typeof a.outputs, 'string');
       }
       assert.ok(cat.agents.some((a) => a.verifier), 'a verdict-bearing agent is flagged');
-      // Measured at af39f7bd over the real registry: the refiner (revise:md loop input, revise:md/blocking output) is the ONLY
-      // self-looper. The planner has a revise:md loop input too, but its plan:md output is when:always — the assembler
-      // (BAD_SELF_LOOP) refuses a planner self-loop, so the prompt must not advertise one (PD27, v4).
       assert.deepEqual(cat.agents.filter((a) => a.selfLoop).map((a) => a.key), ['refiner'], 'selfLoop = a when:blocking output whose type a loop input accepts');
     } },
     { name: 'shapeAgents: selfLoop needs a BLOCKING output whose type a loop input accepts (any matches everything); non-placeable / port-less entries are skipped', run: async () => {
-      // v5: every entry carries `domain: 'coding'` — shapeAgents asks agentVocabulary for the coding domain, and its
-      // domainOk filter (classify.mjs:64) drops entries whose domain is not coding/shared/general. Measured: without the
-      // field the whole fixture is filtered out and shapeAgents(reg) is [] (v4's fixture was red).
       const reg = {
         a: { key: 'a', displayName: 'A', description: 'd', domain: 'coding', inputs: [{ id: 'in', type: 'md', required: true }, { id: 'again', type: 'md', loop: true }], outputs: [{ id: 'out', type: 'md', when: 'always' }] },
         b: { key: 'b', displayName: 'B', description: 'd', domain: 'coding', inputs: [{ id: 'again', type: 'md', loop: true }], outputs: [{ id: 'fix', type: 'md', when: 'blocking' }, { id: 'ok', type: 'void', when: 'clean' }], verdict: {} },
@@ -141,7 +131,6 @@ test('buildCatalog carries allAgents beside agents: the Workflows chat\'s placea
   assert.equal(cat.agents.some((a) => a.key === 'deckBuilder'), false, 'agents stays Auto\'s coding vocabulary');
 });
 
-// Moved from test/ask-catalog-shape.test.mjs (deleted with the old Shaper): the only pin of catalog.mjs's takesPlan.
 test('takesPlan rides only a workflow whose Task step seeds the plan store', async () => {
   const graph = (seed) => ({
     id: seed ? 'wf_takes' : 'wf_plain', name: seed ? 'Takes' : 'Plain', version: 2, domain: 'coding',
@@ -153,11 +142,9 @@ test('takesPlan rides only a workflow whose Task step seeds the plan store', asy
   });
   assert.equal(shapeWorkflow(graph(true)).takesPlan, true);
   assert.equal('takesPlan' in shapeWorkflow(graph(false)), false, 'absent, never false, when it does not take a plan');
-  // planStoreSeed on a non-task node, or a string flag, does not count (workflowTakesPlan reads the graph only).
   const off = graph(false);
   assert.equal('takesPlan' in shapeWorkflow({ ...off, nodes: [...off.nodes, { id: 'n_x', kind: 'end', x: 0, y: 0, config: { planStoreSeed: true } }] }), false);
   assert.equal('takesPlan' in shapeWorkflow({ ...off, nodes: [{ ...off.nodes[0], config: { planStoreSeed: 'true' } }, off.nodes[1]] }), false);
-  // A v1 row (steps, no graph) never carries it.
   assert.equal('takesPlan' in shapeWorkflow({ id: 'wf_v1', name: 'Old', steps: [], feedbacks: [] }), false);
 
   const cat = await createCatalog({ listProjects: async () => [], listWorkspaces: async () => [],
@@ -169,8 +156,6 @@ test('takesPlan rides only a workflow whose Task step seeds the plan store', asy
   }
 });
 
-// Chat flow C16: the chat finds a workflow that writes plans by its mark (a node whose port writes the plan index), never
-// by its id or name; and "plans first" needs one that writes plans and one that takes a plan.
 const SWEEPER = { key: 'sweeper', displayName: 'Sweeper', description: '', inputs: [{ id: 'task', type: 'md' }],
   outputs: [{ id: 'index', type: 'json', filename: 'plans.json' }] };
 const WRITER = { key: 'writer', displayName: 'Writer', description: '', inputs: [{ id: 'task', type: 'md' }],
@@ -191,7 +176,6 @@ test('leavesPlans rides only a workflow with a step that writes the plan index (
   assert.equal('leavesPlans' in shapeWorkflow(planGraph('wf_write', 'writer'), registry), false, 'another file name');
   assert.equal('leavesPlans' in shapeWorkflow(planGraph('wf_sweep', 'sweeper'), {}), false, 'an agent the registry does not know');
   assert.equal('leavesPlans' in shapeWorkflow({ id: 'wf_v1', name: 'Old', steps: [], feedbacks: [] }, registry), false, 'a v1 row');
-  // The real registry: the shipped planning workflow carries the mark, the build workflow takes a plan instead.
   const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
   const { GRAPH_SHAPER_WORKFLOW } = await import('../src/core/graph/shaper-workflow.mjs');
   const { GRAPH_BUILD_PLAN_WORKFLOW } = await import('../src/core/graph/build-plan-workflow.mjs');
@@ -224,6 +208,5 @@ test('catalogPlanning: leaves reads the registry\'s ports; possible asks the cat
   assert.equal(none.leaves(planGraph('wf_sweep', 'sweeper')), false, 'a registry that cannot be read leaves nothing');
   assert.equal(await none.possible(), false);
   assert.equal(await catalogPlanning({ buildCatalog: async () => { throw new Error('db gone'); } }).possible(), false, 'never throws');
-  // On a temp home the seeded workflows hold both: plans first is possible.
   assert.equal(await catalogPlanning().possible(), true);
 });

@@ -1,6 +1,3 @@
-// test/workspace-folder-apply.test.mjs — the workspace arms of folderMemberTarget, writeChangesRecord, releaseFolderMember,
-// rollupChanges, History, folderApplyRetainFor, archive and terminalTargets, over seeded workspace rows and a hand-built
-// run root (no harness).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -48,8 +45,6 @@ const folder = (tag) => { const d = tmpDir(`worca-wsfa-${tag}-`); writeFileSync(
 const row = (id) => getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id);
 const meta = (id) => JSON.parse(row(id).workspace_meta);
 
-/** A finished workspace run as Task 2's harness leaves it: per Folder member a copy with 2 added files, its manifest /
- *  changes under <pipelineDir>/members/<key>/, the records in workspace_meta.branches, run.json retaining the copies. */
 async function seedRun({ folders, gitMember = null, status = 'done', commitFailedWt = null }) {
   const projects = [...folders.map((d) => ({ projectDir: d, projectKey: projectKey(d), projectName: d.split('/').pop(), workMode: 'folder' })),
     ...(gitMember ? [{ projectDir: gitMember, projectKey: projectKey(gitMember), projectName: gitMember.split('/').pop() }] : [])]
@@ -129,7 +124,7 @@ test('folderMemberTarget / writeChangesRecord / rollupChanges / folderFacts / re
       const br = JSON.parse(row(mixed.id).branch);
       if (primaryKey === kf) assert.equal(br.changes.state, 'applied'); else assert.equal(br.changes, undefined);
       writeChangesRecord(mixed.id, { state: 'pending' }, { memberKey: kf });
-      writeChangesRecord(mixed.id, { state: 'x' }, { memberKey: 'nope-00000000' });   // unknown: no write, no throw
+      writeChangesRecord(mixed.id, { state: 'x' }, { memberKey: 'nope-00000000' });
       assert.deepEqual(meta(mixed.id).branches[kg], before.branches[kg]);
       assert.equal(meta(mixed.id).branches[kf].changes.state, 'pending');
       assert.deepEqual(Object.keys(meta(mixed.id).branches).sort(), Object.keys(before.branches).sort());
@@ -227,7 +222,6 @@ test('releaseFolderMember keeps the root for a commit-failed Git member; refuses
 
 test('releaseFolderMember never removes through a link planted at repos/ or runs/<id> (unit + the Discard route)', async () => {
   const linkDir = (target, at) => symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir');
-  /** A victim folder holding `<sub>/<key>/sentinel.txt` (the predictable store-dir shape), outside the run root. */
   const victim = (key, sub = '') => {
     const v = tmpDir('worca-wsfa-victim-'); created.push(v);
     mkdirSync(join(v, sub, key), { recursive: true }); writeFileSync(join(v, sub, key, 'sentinel.txt'), 'keep\n');
@@ -283,7 +277,7 @@ test('releaseFolderMember: the run root stays while the DB lists another pending
       assert.deepEqual(r, { removed: true, runRootRemoved: true });
     } },
     { name: 'unit: the copy cannot be removed — the member still leaves retain, the other keeps the root', run: async () => {
-      if (process.platform === 'win32' || process.getuid?.() === 0) return;   // a 0555 folder blocks removal only for a non-root POSIX user
+      if (process.platform === 'win32' || process.getuid?.() === 0) return;
       const f1 = folder('d4'); const f2 = folder('d5');
       const run = await seedRun({ folders: [f1, f2] }); const [ka, kb] = run.keys;
       const repos = join(run.runRoot, 'repos');
@@ -334,7 +328,6 @@ test('Archive of a mixed workspace run closes the run\'s terminals first while a
   }
 });
 
-/** A real repository for a mixed run's Git member (its seeded record names the branch worca-cc/x). */
 const gitRepo = (tag) => { const d = templateRepo(`wsfa-${tag}`, { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' } }); created.push(d); return d; };
 
 test('Discard the checkout of a mixed run\'s Git member keeps the run root while its Folder member\'s Changes wait', async () => {
@@ -387,7 +380,7 @@ test('Discard the checkout of a mixed run\'s Git member keeps the run root while
   const kf = projectKey(f1), kg = projectKey(g);
   const copy = join(run.runRoot, 'repos', kf);
   getDb().prepare('UPDATE pipelines SET workspace_meta = json_remove(workspace_meta, ?) WHERE id = ?').run(`$.branches."${kf}".changes`, run.id);
-  await updateRunManifest(run.runRoot, { retain: null });   // the run ended before any teardown
+  await updateRunManifest(run.runRoot, { retain: null });
   assert.deepEqual((await checkoutRun({ id: run.id, members: [kg] })).members.map((m) => m.state), ['checked-out']);
   assert.deepEqual((await discardCheckout({ id: run.id, members: [kg] })).removed, [kg]);
   assert.ok(existsSync(join(copy, 'src', 'feature.mjs')), 'the copy is the only place that holds the work');
@@ -490,13 +483,13 @@ test('A refused Archive of a mixed run (its Git member checked out, or its commi
       const add = spawnSync('git', ['worktree', 'add', '-q', '-b', 'worca-cc/x', wt], { cwd: g, encoding: 'utf8' });
       assert.equal(add.status, 0, add.stderr);
       const run = await seedRun({ folders: [f1], gitMember: g, commitFailedWt: wt });
-      const kept = join(run.runRoot, 'repos', projectKey(g));     // where the run's own checkout is
+      const kept = join(run.runRoot, 'repos', projectKey(g));
       assert.equal(spawnSync('git', ['worktree', 'move', wt, kept], { cwd: g }).status, 0);
       const manifest = await readRunManifest(run.runRoot);
       for (const m of manifest.retain.members) if (m.worktreeDir) m.worktreeDir = kept;
       await writeRunManifest(run.runRoot, manifest);
       const wm = meta(run.id);
-      wm.branches[projectKey(g)] = { source: 'main', feature: 'worca-cc/x' };     // teardown's last-chance DB stamp never landed
+      wm.branches[projectKey(g)] = { source: 'main', feature: 'worca-cc/x' };
       getDb().prepare('UPDATE pipelines SET workspace_meta = ?, branch = ? WHERE id = ?').run(JSON.stringify(wm), JSON.stringify(wm.branches[run.keys[0]]), run.id);
       assert.deepEqual(await archive(run),
         [409, 'cannot archive while retained uncommitted work exists; recover it or discard the worktree first', []]);

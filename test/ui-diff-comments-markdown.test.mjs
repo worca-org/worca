@@ -1,11 +1,8 @@
-// test/ui-diff-comments-markdown.test.mjs — diff comments rendered as markdown: app.js picks its renderer when it loads,
-// so this file boots it with the real one. Every other comment case is in ui-diff-comments.test.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { detailOn, openDetail, settle, click, ok, PATCH, diffDetail, diffResults } from './helpers/history-detail-boot.mjs';
 
-// The pinned marked and DOMPurify, from node_modules (the page loads the same two from its vendor routes).
 const askMarkdown = async () => ({ marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default });
 const app = useSharedApp({ before, beforeEach, after }, { hooks: { askMarkdown } });
 const { detail: savedPage } = detailOn(app);
@@ -27,7 +24,7 @@ test('bodies render as sanitized markdown once the renderer is ready; Preview sh
   const { window } = ctx;
   await openDetail(ctx);
   const doc = window.document;
-  await settle(window, 20);   // the patch, the comments, then ensure() resolves the two imports, then repaintCards
+  await settle(window, 20);
   const body = doc.querySelector('[data-comment-id="dc_00000001"] .hd-cmt-body');
   assert.ok(body.classList.contains('ask-md'), 'rendered, not plain');
   assert.equal(body.querySelector('code').textContent, 'added()');
@@ -42,9 +39,6 @@ test('bodies render as sanitized markdown once the renderer is ready; Preview sh
   assert.deepEqual(tabs.map((t) => [t.textContent, t.getAttribute('aria-selected')]), [['Text', 'true'], ['Preview', 'false']]);
   click(window, tabs[1]);
   assert.equal(ta.hidden, true);
-  // Preview hides the focused textarea. Focus has to land back INSIDE the card or
-  // `.hd-cmt-composer:focus-within` drops the ring and the Cmd+Enter listener on
-  // `wrap` stops hearing anything — browsers do not all focus a clicked button.
   assert.ok(composer.contains(doc.activeElement), 'focus stayed inside the composer card');
   assert.equal(doc.activeElement, tabs[1], 'on the Preview tab itself, not the textarea it just hid');
   assert.equal(composer.querySelector('.hd-cmt-preview').hidden, false);

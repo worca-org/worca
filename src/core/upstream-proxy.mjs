@@ -1,13 +1,3 @@
-// src/core/upstream-proxy.mjs — the corporate (upstream) proxy the local proxy chains to.
-//
-// On while settings networkProxy.enabled is true (checked in egress-policy.mjs). createProxy in egress-proxy.mjs
-// receives the connector built here and calls route()/tunnel()/forward() for hosts that go to the
-// upstream; egress-proxy.mjs itself keeps importing node: modules only (the Docker sidecar runs
-// it as one file). NTLM authenticates a CONNECTION: Type 1 -> 407/Type 2 -> Type 3 run on one
-// socket, the 407 body drained, never closed in between.
-//
-// Lockout breaker: the first 407 to a Type 3 (or a Basic header) stops all credential sending;
-// clients get 407 "proxy needs login" without any upstream contact until reset() or a restart.
 import net from 'node:net';
 import http from 'node:http';
 import { inspect } from 'node:util';
@@ -17,17 +7,13 @@ import { noProxyCovers } from './env-proxy.mjs';
 import { ntHash, type1Message, parseType2, type3Message, NtlmError } from './ntlm.mjs';
 import { parseChallenges, pickDigest, digestHa1, digestAuthorization, isStaleDigest, DigestError } from './http-digest.mjs';
 
-// The defaults live in src/shared so the setup assistant shows the same numbers.
 import { UPSTREAM_TIMEOUTS } from '../shared/proxy-timeouts.mjs';
 export { UPSTREAM_TIMEOUTS };
 export const AUTH_MODES = Object.freeze(['auto', 'none', 'basic', 'ntlm', 'digest']);
 export const AUTH_LABELS = Object.freeze({ auto: 'NTLMv2', none: 'no login', basic: 'Basic, cleartext', ntlm: 'NTLMv2', digest: 'Digest' });
-/** Modes that need the password itself; a saved login keeps only the NT hash, so they never use one (D8). */
 export const PASSWORD_MODES = Object.freeze(['basic', 'digest']);
 // Why: After a password change every login in flight is one more wrong attempt: a higher number can lock the account.
 export const MAX_PARALLEL_HANDSHAKES = 2;
-/** Strikes that trip an unverified gate: a 5xx WITH a Proxy-Authenticate challenge after credentials
- *  weighs 1, a close/reset/timeout/malformed head 2. A plain 5xx is never a strike (D11). */
 export const MAX_UNCONFIRMED = 2;
 const MS_MIN = 500;
 const MS_MAX = 60 * 60_000;
@@ -43,27 +29,18 @@ export class ProxyError extends Error {
   }
 }
 
-/** The login, kept for the life of the process. Exactly one secret is kept: the NT hash for
- *  auto/ntlm, the Basic token only for an explicit auth 'basic' (a reversible copy of the
- *  password, so never built otherwise), the password only for an explicit auth 'digest' (never
- *  handed out). Otherwise the password string goes out of scope after construction. Never printable. */
 export class ProxyCredentials {
   #ntHash; #basic; #digest;
-  /** `ntHash` (a 16-byte Buffer) is a saved login (src/core/proxy-credentials.mjs): NTLMv2 only. */
   constructor({ domain = '', user, password, raw, ntHash: hash = null }, auth) {
     this.domain = String(domain);
     this.user = String(user);
     this.saved = hash !== null;
     this.#ntHash = PASSWORD_MODES.includes(auth) ? null : (hash ? Buffer.from(hash) : ntHash(password));
     this.#basic = auth === 'basic' && !hash ? Buffer.from(`${raw ?? user}:${password}`, 'utf8').toString('base64') : null;
-    // Digest needs the password per challenge (HA1 = H(user:realm:password)); kept only in this explicit mode,
-    // and never handed out: callers get the user name and HA1 only (D8a).
     // Why: Only this mode needs the password itself: the NTLM modes keep a hash that cannot be read back.
     this.#digest = auth === 'digest' && !hash ? Object.freeze({ user: String(raw ?? user), password: String(password) }) : null;
   }
-  /** The Digest user name as the URL gave it (DOMAIN\user), or null outside auth digest. */
   get digestUser() { return this.#digest ? this.#digest.user : null; }
-  /** The base HA1 for `realm` (D8a); throws outside auth digest. */
   digestHa1(realm, algorithm) {
     if (!this.#digest) throw new Error('no Digest login');
     return digestHa1({ username: this.#digest.user, realm, password: this.#digest.password, algorithm });
@@ -76,13 +53,10 @@ export class ProxyCredentials {
   [inspect.custom]() { return this.toString(); }
 }
 
-/** "host:port", bracketing an IPv6 host. */
 export const upstreamLabel = (h, p) => `${h.includes(':') ? `[${h}]` : h}:${p}`;
-/** What a test proves and a swap needs (D9): the host:port the login would go to, and how. */
 export const upstreamKey = (up) => (up && !up.error ? `${upstreamLabel(up.host, up.port)}|${up.auth}` : '');
 const hostPort = upstreamLabel;
 
-/** "http://DOMAIN%5Cuser:pass@host:port" -> { host, port, credentials } or { error } (never quoting the value). */
 export function parseUpstreamUrl(raw) {
   const s = String(raw ?? '').trim();
   let u;
@@ -102,8 +76,6 @@ export function parseUpstreamUrl(raw) {
   return { host, port: u.port ? Number(u.port) : 80, credentials };
 }
 
-/** NO_PROXY-style list -> { all, list } ("*.x" == ".x"; "*" == everything). An entry's port is dropped: the local
- *  proxy reads NO_PROXY with no port, as goesDirect does. */
 export function parseNoProxy(value) {
   const parts = (Array.isArray(value) ? value : String(value ?? '').split(',')).map((e) => String(e).trim()).filter(Boolean);
   const all = parts.includes('*');
@@ -114,24 +86,11 @@ export function parseNoProxy(value) {
 export function goesDirect(host, noProxy) {
   const h = normalizeHost(host);
   if (LOOPBACK.has(h)) return true;
-  // The meaning worca's own fetch gives NO_PROXY (env-proxy.mjs), so a child's traffic and worca's go the same way.
   return !!noProxy && (noProxy.all || noProxyCovers(h, undefined, noProxy.list));
 }
 
 const clampMs = (v, d) => (Number.isFinite(v) ? Math.min(Math.max(Math.round(v), MS_MIN), MS_MAX) : d);
 
-/**
- * The upstream from settings.json `networkProxy` (first) or the env's proxy URL, or null.
- * @returns {null | {error: string, source: string} | {source: 'settings'|'env', host: string, port: number,
- *   auth: string, credentials: ProxyCredentials|null, noProxy: {all: boolean, list: string[]},
- *   timeouts: {connectMs: number, authMs: number, idleMs: number}, warnings: string[]}}
- *   `login` is a readProxyLogin() record (or null): a saved login wins over the URL's user name
- *   (D6), and `urlCredentials` keeps the URL login as the fallback a logout returns to.
- *   `requestedAuth` is the auth mode the user set, or null (D23).
- *   `anyScheme`: the proxy was started only because HTTPS_PROXY carries a login (egress-policy.mjs
- *   autoStart), so with auth unset that URL login may also go as Digest or Basic when the proxy offers
- *   no NTLM, as the clients reading HTTPS_PROXY sent it before (`passwordFallback`).
- */
 export function resolveUpstream({ env = process.env, settings, login = null, anyScheme = false } = {}) {
   const s = settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
   const configured = typeof s.upstream === 'string' ? s.upstream.trim() : '';
@@ -148,7 +107,6 @@ export function resolveUpstream({ env = process.env, settings, login = null, any
   }
   const saved = login && !login.error && login.ntHash ? login : null;
   let usedLogin = null;
-  // D23: what the user chose, or null. An explicit 'none' turns the saved login off.
   const requestedAuth = AUTH_MODES.includes(s.auth) ? s.auth : null;
   if (saved && requestedAuth === 'none') {
     warnings.push('networkProxy.auth is none, so the saved login (worca proxy login) is not used');
@@ -160,7 +118,6 @@ export function resolveUpstream({ env = process.env, settings, login = null, any
     warnings.push(`networkProxy.auth is ${s.auth}, but the saved login keeps only an NT hash, which ${s.auth === 'digest' ? 'Digest' : 'Basic'} cannot use; put the login in the HTTP(S)_PROXY URL or set auth to auto`);
   }
   if (login && login.error) warnings.push(`the saved login cannot be used (${login.error})`);
-  // The URL login stays the fallback a logout returns to (D6); Basic and Digest never swap logins.
   const urlCreds = !configured && p.credentials ? p.credentials : null;
   let auth = requestedAuth || (creds ? 'auto' : 'none');
   if (auth !== 'none' && !creds) {
@@ -169,7 +126,6 @@ export function resolveUpstream({ env = process.env, settings, login = null, any
   }
   const t = s.timeouts && typeof s.timeouts === 'object' ? s.timeouts : {};
   const timeouts = Object.fromEntries(Object.entries(UPSTREAM_TIMEOUTS).map(([k, d]) => [k, clampMs(t[k], d)]));
-  // Both variables count, as they do for worca's own fetch; a settings list replaces them.
   const noProxy = parseNoProxy(s.noProxy !== undefined ? s.noProxy : [env.no_proxy, env.NO_PROXY].filter(Boolean).join(','));
   return { source, host: p.host, port: p.port, auth, requestedAuth, credentials: creds ? new ProxyCredentials(creds, auth) : null,
     urlCredentials: urlCreds && !PASSWORD_MODES.includes(auth) ? new ProxyCredentials(urlCreds, 'auto') : null,
@@ -178,15 +134,7 @@ export function resolveUpstream({ env = process.env, settings, login = null, any
     login: usedLogin, noProxy, timeouts, warnings };
 }
 
-/**
- * The lockout breaker. acquire() resolves with an idempotent release(); it rejects with a 407
- * ProxyError once tripped. Unverified: 1 handshake at a time. Verified: up to maxParallel.
- * After credentials were written: accepted() on proof, rejected() on a 407, unconfirmed() on
- * an ambiguous outcome (weight 2 for close/reset/timeout/malformed, 1 for a 5xx that carries a
- * Proxy-Authenticate challenge; a plain 5xx is accepted() by the caller).
- */
 export function createAuthGate({ maxParallel = MAX_PARALLEL_HANDSHAKES, tripped = '' } = {}) {
-  // `tripped`: start shut, with this reason (a login the corporate proxy already rejected).
   let state = tripped ? 'tripped' : 'unverified';
   let reason = tripped || '';
   let active = 0;
@@ -219,11 +167,7 @@ export function createAuthGate({ maxParallel = MAX_PARALLEL_HANDSHAKES, tripped 
       return new Promise((resolve, reject) => { waiting.push({ resolve, reject }); });
     },
     accepted() { if (state === 'tripped') return; state = 'verified'; strikes = 0; pump(); },
-    /** @returns {boolean} true when this call tripped it */
     rejected,
-    /** An outcome that neither proves nor refutes the login. Verified: drop back to one login
-     *  at a time. Unverified: add `weight` strikes and trip at MAX_UNCONFIRMED.
-     *  @returns {boolean} true when this call tripped it */
     unconfirmed(why, weight = 1) {
       if (state === 'tripped') return false;
       if (state === 'verified') { state = 'unverified'; strikes = 0; return false; }
@@ -234,7 +178,6 @@ export function createAuthGate({ maxParallel = MAX_PARALLEL_HANDSHAKES, tripped 
   };
 }
 
-/** "HTTP/1.1 407 ...\r\nK: v..." (no trailing blank line) -> { status, headers: Map<lower, string[]>, persistent } or null. */
 export function parseResponseHead(text) {
   const lines = String(text).split('\r\n');
   const m = /^HTTP\/1\.([01]) (\d{3})(?: .*)?$/.exec(lines[0] || '');
@@ -251,12 +194,10 @@ export function parseResponseHead(text) {
   return { status: Number(m[2]), headers, persistent };
 }
 
-/** The schemes a 407 offers: [{ scheme, token, params }] (http-digest.mjs parser). */
 export function authChallenges(head) {
   return parseChallenges(head.headers.get('proxy-authenticate') || []);
 }
 
-/** Read one response head from `socket`; resolves { status, headers, persistent, rest } and leaves the socket paused. */
 function readResponseHead(socket, timeoutMs) {
   return new Promise((resolve, reject) => {
     let buf = Buffer.alloc(0);
@@ -286,7 +227,6 @@ function readResponseHead(socket, timeoutMs) {
   });
 }
 
-/** Index just past a complete chunked body in `buf`, -1 while incomplete, -2 when malformed. */
 function chunkedEnd(buf) {
   let i = 0;
   for (;;) {
@@ -308,12 +248,6 @@ function chunkedEnd(buf) {
   }
 }
 
-/**
- * Consume the body of `head` (a 407) so the next head can go on the same socket. `noBody`: the
- * 407 answered a HEAD, which has no body whatever Content-Length says (RFC 9110 §9.3.2), so
- * nothing is awaited; bytes a non-compliant proxy already sent with the head are discarded,
- * since nothing legitimate can follow before the Type 3 is written.
- */
 function drainBody(socket, head, timeoutMs, { noBody = false } = {}) {
   if (noBody) { socket.pause(); return Promise.resolve(Buffer.alloc(0)); }
   const chunked = (head.headers.get('transfer-encoding') || []).join(',').toLowerCase().includes('chunked');
@@ -351,7 +285,7 @@ function connectTcp(host, port, timeoutMs) {
   return new Promise((resolve, reject) => {
     const s = net.connect({ host, port });
     // Why: Between two readers nobody else listens: a socket error then would end the process.
-    s.on('error', () => {});   // the owner adds its own handlers; never an unhandled 'error'
+    s.on('error', () => {});
     const fail = (err) => { s.destroy(); reject(err); };
     const onTimeout = () => fail(new ProxyError(504, `the corporate proxy ${hostPort(host, port)} did not accept a connection in time`));
     const onError = (e) => fail(new ProxyError(502, `the corporate proxy ${hostPort(host, port)} is unreachable (${e && e.code ? e.code : 'error'})`));
@@ -363,10 +297,6 @@ function connectTcp(host, port, timeoutMs) {
 
 const NO_REUSE = Symbol('worca.noReuse');
 
-/**
- * The keep-alive pool of ONE login generation (D1-D3). Node reuses free sockets; a new one is logged in
- * here, with a HEAD probe whose Type 3 answer is judged by sendCredentials before the socket is handed over.
- */
 class AuthPool extends http.Agent {
   #handshake; #retired = false;
   constructor(handshake, idleMs) {
@@ -380,53 +310,37 @@ class AuthPool extends http.Agent {
     if (this.#retired || socket[NO_REUSE]) return false;
     return super.keepSocketAlive(socket);
   }
-  /** No new reuse; free sockets closed now, busy ones when their response ends. */
   retire() {
     this.#retired = true;
     for (const list of Object.values(this.freeSockets)) for (const s of [...list]) s.destroy();
   }
 }
 
-/**
- * @param {ReturnType<typeof resolveUpstream>} upstream  a resolved upstream without `error`
- * @param {{log?: (line: string) => void, now?: () => number, startTripped?: boolean,
- *   onTrip?: (t: {upstream: string, loginId: string|null}) => void, loginId?: string|null}} [opts]
- *   startTripped: the saved login is already marked rejected, so the gate starts shut. onTrip: called
- *   once when a handshake of the CURRENT login trips the gate, with that login's id (D7).
- */
 export function createUpstreamConnector(upstream, { log = () => {}, now = Date.now, startTripped = false, onTrip = () => {},
   loginId = upstream.login ? upstream.login.id : null } = {}) {
   const T = upstream.timeouts;
   const urlCreds = upstream.urlCredentials || null;
-  /** The login in use. A new object per swap; `gen` grows by one each time (D7). */
-  // `fallback`: the URL login as Digest/Basic (resolveUpstream passwordFallback), only while that login is the one in use.
   const urlFallback = upstream.passwordFallback || null;
   // Why: With a saved login in use, the URL's password must never go out as Basic in its place.
   let cur = { gen: 0, creds: upstream.credentials, auth: upstream.auth, loginId, fallback: upstream.login ? null : urlFallback };
   const label = hostPort(upstream.host, upstream.port);
   const directAgent = new http.Agent({ keepAlive: false });
   // Why: A logger that throws in a socket event would end the process and leave a login slot taken.
-  const say = (l) => { try { log(l); } catch { /* a logger must not take the proxy down */ } };
+  const say = (l) => { try { log(l); } catch {} };
   const needsLogin = `proxy needs login: the corporate proxy ${label} did not accept the credentials, so Worca stopped sending them to keep the account from being locked. Run \`worca proxy login\` (or Log in under Settings › Network proxy) with the right password; a login in HTTPS_PROXY needs a corrected URL, then restart Worca.`;
   const gate = createAuthGate({ tripped: startTripped ? needsLogin : '' });
-  /** A handshake's outcome counts only for the login it started with. */
   const live = (ctx) => ctx.gen === cur.gen;
   const asProxyError = (err) => (err instanceof ProxyError ? err
     : new ProxyError(502, `the corporate proxy ${label} failed (${err && err.code ? err.code : 'error'})`));
   const loginError = () => new ProxyError(407, needsLogin, { needsLogin: true });
-  /** D3: the login was swapped while a request was on its way; never answer for the old one. */
   const loginChanged = () => new ProxyError(502, `the corporate proxy login changed while this request was on its way; send the request again`);
-  /** The scheme that carries NTLM tokens on this upstream: 'NTLM' until a proxy offers only Negotiate (D7). */
   let ntlmScheme = 'NTLM';
-  /** False once an authenticated answer came with Connection: close (D5): plain HTTP then logs in per request. */
   let pooling = true;
-  /** The pool of a LIVE generation (D3): a retired ctx never gets a new pool, so it never logs in again. */
   function poolOf(ctx) {
     if (!live(ctx)) throw loginChanged();
     return (ctx.pool ||= new AuthPool((options) => handshakeSocket(ctx, options), T.idleMs));
   }
   const retirePool = (ctx) => { ctx.pool?.retire(); ctx.pool = null; };
-  /** D4/D5: the upstream does not keep connection logins; plain HTTP goes back to the slice-1 path. */
   function stopPooling(why) {
     if (!pooling) return;
     pooling = false;
@@ -434,28 +348,17 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     say(`${label} ${why}, so plain HTTP logs in per request from now on.`);
   }
 
-  /** The one log line that names the user, written once, when this call tripped the gate. */
   function tripped(ctx, scheme) {
     const kerberos = scheme === 'Negotiate' ? ' If the corporate proxy accepts only Kerberos, Worca cannot log in to it (Kerberos is not supported).' : '';
     say(`${label} did not accept the ${scheme} login for ${ctx.creds.label}; no credentials are sent until a new login is saved (proxy needs login).${kerberos}`);
     // Why: Marking the saved login can fail on a full disk: a throw here would end the process.
-    try { onTrip({ upstream: label, loginId: ctx.loginId }); } catch { /* marking the file must not take the proxy down */ }
+    try { onTrip({ upstream: label, loginId: ctx.loginId }); } catch {}
     retirePool(ctx);
     return loginError();
   }
   // Why: Only for the login in use: an older login's failure would block the new login that was just saved.
-  /** A 407 to credentials: trip at once (D11). */
   const trip = (ctx, scheme) => (live(ctx) && gate.rejected(needsLogin) ? tripped(ctx, scheme) : loginError());
-  /** A close, reset, timeout or malformed answer after credentials went out (D11, weight 2). */
   const strike = (ctx, scheme, err) => (live(ctx) && gate.unconfirmed(needsLogin, 2) ? tripped(ctx, scheme) : asProxyError(err));
-  /**
-   * Judge the status that answered credentials; returns the refusal to send, or null to go on
-   * (the caller relays the answer, a 5xx included). A 5xx proves the login: the proxy went on to
-   * the origin, so dead hosts never trip the breaker. Only a 5xx that ALSO carries a
-   * Proxy-Authenticate challenge is ambiguous, a weight-1 strike (D11). `challenges`: the
-   * Proxy-Authenticate values of the answer. A Digest 407 that says stale=true says nothing about the
-   * password (RFC 7616 §3.3): a weight-1 strike, never a trip from a fresh or verified gate (D10).
-   */
   function judge(ctx, status, scheme, challenges) {
     const challenged = challenges !== undefined && [].concat(challenges).length > 0;
     if (status === 407 && scheme === 'Digest' && isStaleDigest(challenges)) {
@@ -473,7 +376,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     return readResponseHead(socket, deadline - now());
   }
 
-  /** The round trip that carries credentials: every outcome is judged before the gate is released. */
   async function sendCredentials(ctx, socket, lines, deadline, scheme) {
     let h;
     try { h = await roundTrip(socket, lines, deadline); } catch (err) { throw strike(ctx, scheme, err); }
@@ -488,15 +390,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     return { socket, head: await sendCredentials(ctx, socket, buildHead(authz), deadline, 'Basic') };
   }
 
-  /**
-   * Log in on ONE socket. `buildHead(authz|null)` returns the request head lines. With
-   * finalByCaller (plain HTTP, whose probe is a HEAD) it stops before the last step and returns
-   * the Proxy-Authorization the caller sends with the real request; otherwise it returns the
-   * final response head. auto and ntlm both mean NTLMv2 only: never a Basic or Digest fallback
-   * (D8). NTLM tokens go inside Negotiate when the proxy offers only that (D7). `headProbe`: the
-   * probe is a HEAD, so a 407 to it has no body. `final`: { method, uri } of the request the
-   * credentials are for (Digest hashes them).
-   */
   async function authenticate(ctx, socket, buildHead, deadline, { finalByCaller, headProbe = finalByCaller, final }) {
     if (ctx.auth === 'none') return { socket, head: await roundTrip(socket, buildHead(null), deadline) };
     if (ctx.auth === 'basic') return basicStep(ctx, socket, buildHead, deadline, finalByCaller);
@@ -509,7 +402,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     let tok = offered.find((c) => c.scheme === scheme.toLowerCase() && c.token);
     const alt = scheme === 'NTLM' ? 'Negotiate' : 'NTLM';
     if (!tok && offered.some((c) => c.scheme === alt.toLowerCase())) {
-      // Only the other wrapper is offered: the same Type 1 again under it, on the same socket.
       if (!h1.persistent) throw new ProxyError(502, `the corporate proxy ${label} closed the connection during NTLM authentication`);
       const left0 = await drainBody(socket, h1, deadline - now(), { noBody: headProbe });
       if (left0.length) socket.unshift(left0);
@@ -535,7 +427,7 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     const left = await drainBody(socket, h1, deadline - now(), { noBody: headProbe });
     if (left.length) socket.unshift(left);
     // Why: After a login swap the old password would still go out, one more wrong attempt toward the account's lockout.
-    if (!live(ctx)) throw loginChanged();   // D3: swapped during the Type 1 round trip; never send the old login's Type 3
+    if (!live(ctx)) throw loginChanged();
     let t3;
     try {
       t3 = type3Message({ ntHash: ctx.creds.ntHash, user: ctx.creds.user, domain: ctx.creds.domain, type2: parseType2(tok.token), now: now() });
@@ -548,10 +440,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     return { socket, head: await sendCredentials(ctx, socket, buildHead(authz), deadline, scheme) };
   }
 
-  /**
-   * The proxy offers no NTLM, and the login is the URL's from an HTTPS_PROXY Worca started the proxy for
-   * (`ctx.fallback`): this login goes as Digest, else Basic, from now on, on a fresh round trip.
-   */
   async function passwordFallback(ctx, mode, socket, h1, buildHead, deadline, opts) {
     if (!live(ctx)) throw loginChanged();
     ctx.auth = mode;
@@ -569,7 +457,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     return mode === 'digest' ? digestStep(ctx, s, buildHead, deadline, opts) : basicStep(ctx, s, buildHead, deadline, opts.finalByCaller);
   }
 
-  /** Digest (D8/D9): challenge on the probe, answer computed for the request the credentials go with. */
   async function digestStep(ctx, socket, buildHead, deadline, { finalByCaller, headProbe, final }) {
     let s = socket;
     const h1 = await roundTrip(s, buildHead(null), deadline);
@@ -586,7 +473,7 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
       s = await connectTcp(upstream.host, upstream.port, T.connectMs);
     }
     // Why: A login swapped meanwhile must not be sent once more: wrong tries can lock the account.
-    if (!live(ctx)) throw loginChanged();   // D3, as in authenticate()
+    if (!live(ctx)) throw loginChanged();
     const creds = ctx.creds;
     let authz;
     try {
@@ -600,14 +487,12 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     return { socket: s, head: await sendCredentials(ctx, s, buildHead(authz), deadline, 'Digest') };
   }
 
-  /** Capture the login for one request (D7); the gate is skipped for auth none. */
   async function acquire() {
     const ctx = cur;
     const release = ctx.auth === 'none' ? () => {} : await gate.acquire();
     return { ctx, release };
   }
 
-  /** CONNECT host:port through the upstream; resolves { socket, rest } once the upstream said 2xx. */
   async function tunnel({ host, port }) {
     const { ctx, release } = await acquire();
     let socket = null;
@@ -626,28 +511,21 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
       socket?.destroy();
       throw asProxyError(err);
     } finally {
-      release();   // after every judge()/strike(): a waiter never runs on a stale gate state
+      release();
     }
   }
 
-  /**
-   * A socket logged in as `ctx` for the pool: HEAD probe, Type 3 on the second HEAD, judged here (D1).
-   * Node passes the request options through to createConnection (but sets `path` to null, it means a
-   * socket path there), so `probeUrl` is the URL of the request that made the pool open a socket. The
-   * probe is a real HEAD to that URL (as in slice 1), and the socket may then carry a different queued
-   * request of the same pool.
-   */
   async function handshakeSocket(ctx, { probeUrl }) {
-    const release = await gate.acquire();   // rejects 407 "proxy needs login" once tripped
+    const release = await gate.acquire();
     let socket = null;
     try {
-      if (!live(ctx)) throw loginChanged();   // D3: the login was swapped while this waited for the gate
+      if (!live(ctx)) throw loginChanged();
       socket = await connectTcp(upstream.host, upstream.port, T.connectMs);
       const target = new URL(probeUrl);
       const buildHead = (authz) => [`HEAD ${target.href} HTTP/1.1`, `Host: ${target.host}`, 'Proxy-Connection: Keep-Alive',
         ...(authz ? [`Proxy-Authorization: ${authz}`] : [])];
       const r = await authenticate(ctx, socket, buildHead, now() + T.authMs, { finalByCaller: false, headProbe: true,
-        final: { method: 'HEAD', uri: target.href } });   // what a Digest fallback (passwordFallback) hashes
+        final: { method: 'HEAD', uri: target.href } });
       socket = r.socket;
       const h = r.head;
       if (h.status === 407) throw new ProxyError(407, `proxy needs login: the corporate proxy ${label} asks for a login and none is configured.`, { needsLogin: true });
@@ -656,7 +534,7 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
         throw new ProxyError(502, `the corporate proxy ${label} does not keep logged-in connections open; Worca logs in per request from now on. Send the request again.`);
       }
       // Why: A login swapped during the handshake: this request would go out under the account just replaced.
-      if (!live(ctx)) throw loginChanged();   // D3: swapped during the handshake; never hand this socket over
+      if (!live(ctx)) throw loginChanged();
       // Why: A later request on this socket could read the stray bytes as its own answer.
       if (h.rest.length || (h.status >= 500 && h.headers.has('proxy-authenticate'))) socket[NO_REUSE] = true;
       return socket;
@@ -676,18 +554,10 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
       ...(e.needsLogin ? { 'x-worca-proxy': 'needs-login' } : {}) }).end(body);
   }
 
-  /**
-   * Send `up` (a request that may carry credentials as `scheme`) and relay its answer to `res`.
-   * Once the head with the credentials went out, the outcome is judged even when the client
-   * leaves: a 407 nobody waits for still trips the gate, or the next waiter would send the same
-   * credentials again (D11). Every way `up` can end (response, upgrade, error, close) settles.
-   * `onReauth` (pooled requests): a 407 is a forgotten connection login, handed to it instead of
-   * judged; it returns true when it answered the client itself. `body`: pipe the client body.
-   */
   function relay(req, res, up, { ctx, scheme, release, onReauth = null, body = true }) {
     let settled = false;
     let clientGone = false;
-    let credentialsOut = false;   // the head carrying `scheme` was written before the client left
+    let credentialsOut = false;
     // Why: Release before the verdict and the next waiting request sends the same wrong password again.
     const settle = (fn) => { if (settled) return; settled = true; fn?.(); release(); };
     const reply = (err) => { if (!clientGone) replyError(res, err); };
@@ -700,7 +570,7 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     up.on('response', (ur) => {
       if (onReauth && ur.statusCode === 407) {
         ur.resume();
-        up.destroy();   // the forgotten socket never goes back to the pool
+        up.destroy();
         settle();
         if (clientGone) return;
         if (!onReauth()) replyError(res, reauthAgain());
@@ -715,8 +585,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
       try { res.writeHead(ur.statusCode, endToEndHeaders(ur.headers)); } catch { res.destroy(); up.destroy(); return; }
       ur.pipe(res);
     });
-    // The upgrade headers are never forwarded, so a 101 is a proxy fault. It still answered the
-    // credentials with something other than a 407, which proves them.
     up.on('upgrade', (ur, socket) => {
       socket.destroy();
       settle(() => { if (scheme) judge(ctx, ur.statusCode, scheme); });
@@ -732,7 +600,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
       if (res.writableFinished) return;
       clientGone = true;
       if (settled || !scheme || !up.headersSent) { up.destroy(); return; }
-      // Credentials are out: stop the body, wait (bounded) for the verdict, then drop `up`.
       credentialsOut = true;
       req.unpipe(up);
       up.setTimeout(T.authMs);
@@ -744,24 +611,17 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
 
   const reauthAgain = () => new ProxyError(502, `the corporate proxy ${label} asked for a login again on a kept-alive connection; send the request again`);
 
-  /**
-   * A plain request on the pool (NTLM/Negotiate). No credentials ride it, so its answer is never judged.
-   * `retry`: a bodiless request may be sent once more after a forgotten login. `retried`: this IS that retry.
-   */
   function sendPooled(req, res, { url, headers, ctx, retry, retried = false }) {
     let pool;
     try { pool = poolOf(ctx); } catch (err) { replyError(res, err); return; }
     const up = http.request({ host: upstream.host, port: upstream.port, method: req.method, path: url.href,
       probeUrl: url.href, timeout: T.connectMs, agent: pool, headers: { ...headers, 'proxy-connection': 'keep-alive' } });
-    up.once('socket', (s) => s.resume());   // a logged-in socket comes back paused (readResponseHead)
+    up.once('socket', (s) => s.resume());
     relay(req, res, up, { ctx, scheme: null, release: () => {}, body: !bodiless(req),
       onReauth: () => {
-        // D4: the upstream forgot this connection's login. Nothing was refused, so no strike.
         if (ctx.pool === pool) retirePool(ctx);
-        if (!live(ctx)) { replyError(res, loginChanged()); return true; }   // D3: never retry as the old login
-        // The handshake fell back to Digest/Basic (passwordFallback), which log in a request, not a connection.
+        if (!live(ctx)) { replyError(res, loginChanged()); return true; }
         if (PASSWORD_MODES.includes(ctx.auth)) { if (!retry) return false; forwardOnce(req, res, { url, headers }); return true; }
-        // D4 cap: the retry's socket was logged in a moment ago and was forgotten at once.
         if (retried) { stopPooling('asks for a login again on every kept-alive connection'); return false; }
         if (!retry) return false;
         sendPooled(req, res, { url, headers, ctx, retry: false, retried: true });
@@ -769,7 +629,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
       } });
   }
 
-  /** A plain (absolute-form) HTTP request through the upstream (D1, D6). */
   function forward(req, res, { url }) {
     const headers = endToEndHeaders(req.headers);
     const ctx = cur;
@@ -778,7 +637,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     sendPooled(req, res, { url, headers, ctx, retry: bodiless(req) });
   }
 
-  /** A plain request with its own login (the slice-1 path): Basic, Digest, auth none, or pooling off. */
   function forwardOnce(req, res, { url, headers }) {
     const path = url.href;
     const base = { host: upstream.host, port: upstream.port, method: req.method, path, timeout: T.connectMs };
@@ -793,8 +651,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
           relay(req, res, http.request({ ...base, agent: directAgent, headers: { ...headers, ...KEEP_OPEN } }), { ctx, scheme: null, release });
           return;
         }
-        // Connect before any credentials exist on the wire: an unreachable proxy is a 502/504,
-        // never a strike against the login.
         socket = await connectTcp(upstream.host, upstream.port, T.connectMs);
         let r;
         if (ctx.auth === 'basic') {
@@ -807,19 +663,12 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
           if (r.unchallenged) { socket.destroy(); socket = null; }
         }
         // Why: The client left during the login: its missing body would time out and count as a refused login.
-        if (res.destroyed) { socket?.destroy(); release(); return; }   // the client left during the handshake
+        if (res.destroyed) { socket?.destroy(); release(); return; }
         const own = socket;
-        // Never add `agent` (or agent: false) next to createConnection: Node then ignores
-        // createConnection and the request leaves on a new, unauthenticated socket. No agent takes the
-        // authenticated socket back either: it ends with this request, answer and body both over.
         const opts = own ? { createConnection: () => own } : { agent: directAgent };
         const authz = r.proxyAuthorization ? { 'proxy-authorization': r.proxyAuthorization } : {};
         const up = http.request({ ...base, ...opts, headers: { ...headers, ...authz, ...KEEP_OPEN } });
-        // Without an agent Node forgets KEEP_OPEN for a request with `Expect` (curl sends it for a large upload): it reads
-        // the headers first and then sets this back.
         if (own) { up.shouldKeepAlive = true; up.once('close', () => own.destroy()); }
-        // readResponseHead/drainBody left `own` paused; a paused socket handed to http.request
-        // never delivers the response. 'socket' fires after Node's parser is attached.
         if (own) up.once('socket', (s) => s.resume());
         relay(req, res, up, { ctx, scheme: r.scheme || null, release });
       } catch (err) {
@@ -838,19 +687,11 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     status: () => ({ upstream: label, auth: cur.auth, source: upstream.source, login: cur.creds ? cur.creds.label : null,
       loginId: cur.loginId, state: cur.auth === 'none' ? 'none' : gate.state() }),
     reset: () => gate.reset(),
-    /**
-     * Swap in a saved login (D8). `next` null = logged out: fall back to the URL login, else send
-     * nothing. `rejected`: that login is already marked rejected, so the gate stays shut. Basic
-     * keeps the URL's password and never swaps. @returns {boolean} true when the login changed
-     */
     useLogin(next, { id = null, rejected = false } = {}) {
-      // Basic and Digest keep the URL's password; an explicit `auth: none` sends nothing, ever (D23).
       if (PASSWORD_MODES.includes(upstream.auth) || PASSWORD_MODES.includes(upstream.requestedAuth) || upstream.requestedAuth === 'none') return false;
       const creds = next || urlCreds;
-      // The mode to restore: what the user set (ntlm stays ntlm), else auto. Never the boot's
-      // derived 'none' (that only meant "no login yet").
       const auth = creds ? (upstream.requestedAuth || 'auto') : 'none';
-      retirePool(cur);   // D3: no request rides a socket logged in as the previous login
+      retirePool(cur);
       cur = { gen: cur.gen + 1, creds, auth, loginId: next ? id : null, fallback: next ? null : urlFallback };
       gate.reset();
       if (creds && rejected) gate.rejected(needsLogin);
@@ -860,22 +701,14 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
   };
 }
 
-/** networkProxy.fixedPort when valid (1024-65535), else 0 (a free port). */
 export function fixedPortOf(networkProxy) {
   const p = networkProxy && typeof networkProxy === 'object' ? networkProxy.fixedPort : undefined;
   return Number.isInteger(p) && p >= 1024 && p <= 65535 ? p : 0;
 }
 export const localProxyUrl = (port) => `http://127.0.0.1:${port}`;
 
-/** The hosts the Test button and `worca proxy test` CONNECT to. */
 export const TEST_HOSTS = Object.freeze(['github.com', 'api.anthropic.com']);
 
-/**
- * CONNECT host:443 through the upstream for each host, one after another on ONE connector, so a
- * wrong login costs one Type 3 (the next host gets the local 407). A noProxy host is reported
- * as direct and not contacted.
- * @returns {Promise<{ok: boolean, upstream: object, results: Array<{host: string, ok: boolean, via: 'upstream'|'direct', ms: number, status?: number, needsLogin?: boolean, error?: string}>}>}
- */
 export async function checkUpstream(upstream, { hosts = TEST_HOSTS, port = 443, log = () => {}, now = Date.now,
   startTripped = false, onTrip = () => {} } = {}) {
   const connector = createUpstreamConnector(upstream, { log, now, startTripped, onTrip });

@@ -63,7 +63,6 @@ for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection
   process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
 }
 
-// ---- the sandbox (env BEFORE the server import) --------------------------------------------
 async function portFree(port) {
   return new Promise((res) => {
     const s = net.createServer();
@@ -76,7 +75,6 @@ if (!(await portFree(CDP_PORT))) { console.error(`CDP port ${CDP_PORT} is in use
 
 // Why: On macOS a Chrome with a fresh HOME never answers Page.navigate, so it gets the real one.
 const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-// /tmp on macOS and Linux: run checkouts show their folder, and /tmp/… reads cleaner than /var/folders/….
 const SANDBOX_PARENT = process.platform !== 'win32' && existsSync('/tmp') ? '/tmp' : os.tmpdir();
 sandbox = await mkdtemp(path.join(SANDBOX_PARENT, 'worca-shots-'));
 const CODE = path.join(sandbox, 'code');
@@ -98,10 +96,8 @@ if (process.platform !== 'win32') {
   await writeFile(path.join(bin, 'gh'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "gh version 2.62.0 (2024-11-14)"; exit 0; fi\nexit 1\n', { mode: 0o755 });
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 }
-// The fallback identity for any commit the app makes itself (run branches, checkpoints).
 await writeFile(path.join(sandbox, '.gitconfig'), '[user]\n\tname = Maya Chen\n\temail = maya@nimbus.dev\n[init]\n\tdefaultBranch = main\n');
 
-// ---- demo repos: small, believable, a few commits each --------------------------------------
 const PEOPLE = {
   maya: ['Maya Chen', 'maya@nimbus.dev'],
   diego: ['Diego Alvarez', 'diego@nimbus.dev'],
@@ -119,7 +115,6 @@ async function writeFiles(dir, files) {
     await writeFile(f, body);
   }
 }
-// commits: [{ who, daysAgo, msg, files }] — authored and committed by `who`, back-dated.
 async function makeRepo(name, commits) {
   const dir = path.join(CODE, name);
   await mkdir(dir, { recursive: true });
@@ -288,7 +283,6 @@ export async function scoreLeads(ids) {
 `,
 };
 
-// Each repo gets a bare `origin` under the sandbox (Team metrics reads its worca-metrics branch).
 async function withOrigin(dir) {
   const bare = path.join(sandbox, 'remotes', `${path.basename(dir)}.git`);
   await mkdir(bare, { recursive: true });
@@ -308,7 +302,6 @@ const REPOS = {
   'nimbus-jobs': await withOrigin(await makeRepo('nimbus-jobs', [{ who: 'diego', daysAgo: 36, msg: 'Lead scoring worker on the crm-events queue', files: JOBS_FILES }])),
 };
 
-// ---- the server, in-process on SERVER_PORT (the exported `server`: the UI's WebSocket rides it) ----
 const { server, _testing: { terminals, ctx: { runs } } } = await import(new URL('../ui/server.mjs', import.meta.url).href);
 srv = server; terms = terminals;
 await new Promise((r, j) => { srv.once('error', j); srv.listen(SERVER_PORT, '127.0.0.1', r); });
@@ -323,7 +316,7 @@ const api = async (p, body, method = body === undefined ? 'GET' : 'POST') => {
 log(`sandbox server ${base}`);
 const { getDb } = await import(new URL('../src/core/db.mjs', import.meta.url).href);
 const db = getDb();
-{ // Built-in model ids and labels are public: a custom catalog entry reusing one is not a leak.
+{
   const { PREDEFINED_MODELS } = await import(new URL('../src/core/config.mjs', import.meta.url).href);
   const pub = new Set(PREDEFINED_MODELS.flatMap((m) => [m.id, m.label].map((s) => s.toLowerCase())));
   for (let i = DENY.length - 1; i >= 0; i -= 1) if (pub.has(DENY[i].toLowerCase())) DENY.splice(i, 1);
@@ -334,7 +327,6 @@ await api('/api/onboarding', { welcomeSeen: true, hidden: true });
 for (const [name, dir] of Object.entries(REPOS)) await api('/api/projects', { name, path: dir });
 const PROJECTS = Object.fromEntries((await api('/api/projects')).projects.map((p) => [p.name, p]));
 
-// ---- workspace + a stored interconnection map (the P5 store, like verify-workspace-map-cdp) ----
 const { createWorkspace, saveWorkspaceScanResult } = await import(new URL('../src/core/workspaces.mjs', import.meta.url).href);
 const { edgeId } = await import(new URL('../src/shared/workspace-map/ids.mjs', import.meta.url).href);
 const { changeOrder } = await import(new URL('../src/shared/workspace-map/order.mjs', import.meta.url).href);
@@ -377,7 +369,6 @@ const ws = await createWorkspace({ name: 'Nimbus', projectPaths: WS_MEMBERS.map(
   await saveWorkspaceScanResult(ws.id, { map: MAP, synthesis: SYNTH });
 }
 
-// ---- runs: per-run `mock: true` (offline, free), then the mock blemishes fixed --------------
 const until = async (fn, tag, ms = 120_000) => {
   const t0 = Date.now();
   for (;;) {
@@ -388,7 +379,6 @@ const until = async (fn, tag, ms = 120_000) => {
   }
 };
 const startRun = async (proj, title, prompt) => (await api('/api/run', { projectDir: REPOS[proj], prompt, title, workflowId: 'wf_default', mock: true })).runId;
-// Mock wf_default parks at its clarify question until it is answered (or stopped).
 const heldQuestion = (runId) => until(() => runs.get(runId)?.pendingQuestion, `clarify question of ${runId}`);
 async function finishRun(runId, { stop = false } = {}) {
   const q = await heldQuestion(runId);
@@ -403,7 +393,6 @@ async function inBatches(items, n, fn) {
   return out;
 }
 
-// [project, title, prompt, days ago, USD, active minutes, human hours, stopped?]
 const FINISHED = [
   ['nimbus-crm', 'CSV export for contacts', 'Add a CSV export for the filtered contact list: GET /contacts/export.csv streams name, email, company, owner and created date, honouring the same q and owner filters as GET /contacts.', 0.12, 4.82, 21, 5],
   ['nimbus-crm', 'Paginate the search endpoint', 'GET /contacts returns every row. Add cursor pagination (limit + cursor), keep the old response behind ?all=1 and document both in the README.', 0.9, 3.65, 17, 4],
@@ -436,11 +425,9 @@ const { updatePipelineTitle } = await import(new URL('../src/core/runs/run-recor
 const { diffNameStatus, diffNumstat, diffPatch } = await import(new URL('../src/core/git-info.mjs', import.meta.url).href);
 const { assembleResults, persistResults, persistDiffPatch } = await import(new URL('../src/core/results.mjs', import.meta.url).href);
 
-// Mock runs record $0.00, a second of work and a "[mock] …" title. Spread them over the past
-// weeks with plausible cost, time and human-hours credit, per step and in the cost ledger.
 const stepWeight = (node) => (/impl/.test(node) ? 5 : /plan/.test(node) ? 3 : /review|test/.test(node) ? 2 : 1);
 function restage(pipelineId, { title, startedMs, usd, activeMin, humanHours }) {
-  const activeMs = Math.round(activeMin * 60_000) + (Math.round(usd * 1000) % 57) * 1000;   // not a round minute
+  const activeMs = Math.round(activeMin * 60_000) + (Math.round(usd * 1000) % 57) * 1000;
   const endMs = startedMs + activeMs + 4 * 60_000;
   const steps = db.prepare('SELECT key, node_id FROM pipeline_steps WHERE pipeline_id = ? ORDER BY step_index, cycle, key').all(pipelineId);
   const w = steps.map((s) => stepWeight(s.node_id || s.key));
@@ -461,8 +448,6 @@ function restage(pipelineId, { title, startedMs, usd, activeMin, humanHours }) {
   });
 }
 
-// A mock implementer writes a generic src/feature.mjs. For the run whose Diff tab is shot, the
-// run branch gets a real, believable change instead, and results.json + the patch follow it.
 const CSV_CHANGE = {
   'src/csv.js': `// RFC 4180 CSV for contact rows.
 const COLUMNS = ['name', 'email', 'company', 'owner', 'createdAt'];
@@ -502,7 +487,6 @@ test('an empty list still has the header row', () => {
 `,
   'README.md': `${CRM_FILES['README.md']}\n## Export\n\n\`GET /contacts/export.csv\` downloads the contacts as CSV. It takes the same \`q\` and \`owner\` filters as \`GET /contacts\`.\n`,
 };
-// The Ask Worca card and the Runs summary show this run's files: a real cursor pagination, not src/feature.mjs.
 const PAGE_CHANGE = {
   'src/db.js': `${CRM_FILES['src/db.js']}
 // One page of list(), ordered by id: rows after \`cursor\`, at most \`limit\` of them.
@@ -553,7 +537,7 @@ async function replaceRunChange(entry, title, files) {
 }
 
 log(`seeding ${FINISHED.length} finished mock runs`);
-const DONE = {};   // title -> { runId, pipelineId, projectKey, projectDir }
+const DONE = {};
 await inBatches(FINISHED, 4, async ([proj, title, prompt, daysAgo, usd, activeMin, humanHours, stopped]) => {
   const runId = await startRun(proj, title, prompt);
   const entry = await finishRun(runId, { stop: !!stopped });
@@ -562,11 +546,9 @@ await inBatches(FINISHED, 4, async ([proj, title, prompt, daysAgo, usd, activeMi
   if (title === 'Paginate the search endpoint') await replaceRunChange(entry, title, PAGE_CHANGE);
   restage(entry.pipelineId, { title, startedMs: Date.now() - daysAgo * DAY, usd, activeMin, humanHours });
   DONE[title] = { runId, pipelineId: entry.pipelineId, projectKey: PROJECTS[proj].key, projectDir: REPOS[proj] };
-  // History reads the DB; a finished entry left in the live map would keep its mock title there.
   runs.delete(runId);
 });
 
-// ---- Actions: the CRM's Run/Test actions, the CSV run checked out and its Test run once -----
 const csvRun = DONE['CSV export for contacts'];
 await api(`/api/projects/${PROJECTS['nimbus-crm'].key}/actions`, {
   actions: [
@@ -583,11 +565,9 @@ await until(async () => {
   return JSON.stringify(a).includes('"exitCode":0');
 }, 'the Test action to finish', 60_000);
 
-// ---- Ask Worca: a stored conversation built with the real proposal validator ---------------
 const askStore = await import(new URL('../src/core/ask/store.mjs', import.meta.url).href);
 const { validateProposal } = await import(new URL('../src/core/ask/proposal.mjs', import.meta.url).href);
 const askThread = askStore.createThread({ title: 'Contacts search is slow' });
-// One Ask turn's spend in the ledger, `hoursAgo` back.
 const turn = (threadId, usd, hoursAgo) => db.prepare('INSERT INTO ask_cost_ledger (thread_id, message_id, amount_usd, tokens, model, ts) VALUES (?, ?, ?, ?, ?, ?)')
   .run(threadId, null, usd, Math.round(usd * 210_000), 'claude-sonnet-5-5', Date.now() - hoursAgo * 3_600_000);
 {
@@ -601,12 +581,10 @@ const turn = (threadId, usd, hoursAgo) => db.prepare('INSERT INTO ask_cost_ledge
   askStore.appendMessage(askThread.id, { role: 'assistant', status: 'done',
     text: '`GET /contacts` filters the whole table in memory on every request, so the time grows with the table. A cursor (`limit` + `cursor`) keeps each page cheap; the old shape can stay behind `?all=1` for scripts that rely on it.\n\nHere is a run for it:',
     blocks: [{ kind: 'card', id: cardId, state: 'started', runId: pageRun.pipelineId, card: started.card }] });
-  // A card's Start links its run with origin 'card' and posts no 'Run started' row (the card becomes its one line).
   askStore.linkRun(askThread.id, { runId: pageRun.pipelineId, cardId, pipelineId: pageRun.pipelineId, status: 'done', origin: 'card' });
   askStore.appendMessage(askThread.id, { role: 'user', text: 'Does the docs site need a change too?' });
   askStore.appendMessage(askThread.id, { role: 'assistant', status: 'done',
     text: 'Yes. `docs/api.md` in lumen-docs still documents `GET /contacts` as returning every row. It needs the `limit` and `cursor` parameters, the `nextCursor` field and `?all=1`. Want me to propose a docs run for it?' });
-  // Ask spend this week (Statistics' Ask Worca tile): this chat and three shorter ones.
   turn(askThread.id, 0.18, 0.5); turn(askThread.id, 0.07, 0.4);
   askStore.addThreadTotals(askThread.id, { costUsd: 0.25, usage: { input: 41_200, output: 2_900 } });
   for (const [title, q, a, usd, hoursAgo] of [
@@ -637,10 +615,8 @@ if (!ONLY.length || ONLY.includes('ask-terminal')) {
     s = await terminals.open({ cwd: REPOS['nimbus-crm'], scope: 'project', label: 'Ask · Run the CRM tests · nimbus-crm · main',
       projectKey: PROJECTS['nimbus-crm'].key, branch: 'main', by: `ask:${thread.id}`, agent: true, baseEnv: askCommandEnv(process.env), cols: 90, rows: 30 });
   } finally { if (shell === undefined) delete process.env.SHELL; else process.env.SHELL = shell; }
-  // The prompt line as drawn: the replay's last line without escape sequences (the shell's OSC 133 marks included).
   const promptLine = () => (terminals.replay(s.id)?.data || '')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\r/g, '').split('\n').at(-1).trim();
-  // Type only once the prompt is drawn: a line sent while bash still starts is echoed twice.
   const drawn = await until(() => terminals.sessions.get(s.id)?.atPrompt && promptLine(), 'the terminal prompt', 30_000).catch(() => '');
   await sleep(300);
   if (!drawn || !BARE_BASH_PROMPT.test(promptLine())) {
@@ -662,9 +638,7 @@ if (!ONLY.length || ONLY.includes('ask-terminal')) {
   }
 }
 
-// ---- Schedules: repeating series and a one-off ticket (the scheduler never ticks in-process) ----
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-// `mock: true` as for the runs above: the sandbox HOME has no Claude login, and a real Claude run refuses to start signed out.
 const schedule = (proj, title, prompt, extra) => api('/api/run', { projectDir: REPOS[proj], prompt, title, workflowId: 'wf_default', mock: true, ...extra });
 await schedule('nimbus-crm', 'Nightly dependency audit', 'Run npm audit, upgrade every dependency with a fix that stays inside its semver range, and keep the tests green.',
   { repeat: { rule: { freq: 'weekly', weekdays: ['mo', 'tu', 'we', 'th', 'fr'], time: '02:00', tz: TZ } } });
@@ -677,7 +651,6 @@ await schedule('nimbus-web', 'Monthly flaky-test sweep', 'Run the test suite ten
   await schedule('nimbus-jobs', 'Upgrade BullMQ to v6', 'Upgrade bullmq to v6, follow its migration guide for workers and queues, and keep the job names unchanged.', { scheduledFor: sat.toISOString() });
 }
 
-// ---- Team metrics: the CRM's worca-metrics branch on its origin, written through the real sync ----
 const { buildRunRecord, personKey } = await import(new URL('../src/core/metrics/record.mjs', import.meta.url).href);
 const metricsSync = await import(new URL('../src/core/metrics/sync.mjs', import.meta.url).href);
 await api(`/api/projects/${PROJECTS['nimbus-crm'].key}/team-metrics/enable`, { mode: 'here', attribution: 'git-user' });
@@ -723,10 +696,6 @@ await api(`/api/projects/${PROJECTS['nimbus-crm'].key}/team-metrics/enable`, { m
   log(`team metrics: ${n} records on ${slug}'s worca-metrics branch`);
 }
 
-// ---- live runs: held at clarify; their questions rewritten in place to read as real decisions ----
-// [project, title, prompt, [{ question, options, confidence }]] — the question ids stay the mock's,
-// and the objects are edited IN PLACE: the run's buffered question event shares them, so the
-// replay a subscribing tab gets carries the new text too.
 const LIVE = [
   ['nimbus-crm', 'Webhooks for deal stage changes', 'Let integrators register webhook URLs and send each of them a signed JSON payload whenever a deal changes stage.', [
     { question: 'How should webhook payloads be signed?', options: ['HMAC-SHA256 header with a per-endpoint secret', 'Ed25519 signature with a published public key', 'No signature, HTTPS only'], confidence: [72, 22, 6] },
@@ -758,8 +727,6 @@ async function startLiveRuns() {
       x.confidence = s.confidence;
       x.recommended = s.options[0];
     });
-    // Mock steps take milliseconds and cost nothing: give Task and Clarify plausible figures,
-    // then emit a fresh state frame (the last one is what a subscribing tab replays).
     const clarifyMs = 38_000 + ids.length * 9_000;
     const clarifyUsd = 0.12 + ids.length * 0.03;
     for (const st of e.orch.state.steps) {
@@ -774,7 +741,6 @@ async function startLiveRuns() {
   return ids;
 }
 
-// ---- chrome + cdp ---------------------------------------------------------------------------
 profile = await mkdtemp(path.join(os.tmpdir(), 'worca-shots-profile-'));
 chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profile}`,
   '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--force-color-profile=srgb',
@@ -826,7 +792,6 @@ listeners.push((m) => {
 });
 await cdp('Page.enable'); await cdp('Runtime.enable');
 await cdp('Emulation.setDeviceMetricsOverride', VIEWPORT);
-// This Mac's headless Chrome defaults to dark; the stored theme is light, and so is the emulation.
 await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
 async function ev(expr, ms = 30000) {
   const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, ms);
@@ -896,11 +861,8 @@ async function capture(name) {
   log(`${name}.png ${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`);
 }
 
-// ---- the shot list (the lowest interface mode that shows each view; docs/ui-levels.md) -------
 const LIVE_ENGINE_PROMPT = 'Add an Idempotency-Key header to POST /contacts: a repeated key within 24 h returns the first response instead of creating a duplicate contact.';
 const SHIP_IT_DESCRIPTION = '## What\n\n`GET /contacts/export.csv` downloads the filtered contact list as CSV (name, email, company, owner, created date). It takes the same `q` and `owner` filters as `GET /contacts`.\n\n## How to test\n\n- `npm test` runs two new cases in `test/csv.test.js`\n- `curl "localhost:3000/contacts/export.csv?owner=maya"`';
-// A checked-out run's summary leads with a worktree notice and its folder; the Actions shot needs the checkout, the
-// shots after it do not.
 let checkoutHeld = true;
 const releaseCheckout = async () => { if (checkoutHeld) { checkoutHeld = false; await api(`/api/runs/${csvRun.pipelineId}/checkout${runQ}`, {}, 'DELETE'); } };
 const statsRange = () => { const d = new Date(); const wd = (d.getDay() + 6) % 7; return wd >= 2 ? 'week' : d.getDate() >= 8 ? 'month' : 'all'; };
@@ -911,7 +873,6 @@ const SHOTS = [
   { name: 'run-detail', level: 'advanced', hash: () => `history/${csvRun.projectKey}/${csvRun.pipelineId}/details/diff`,
     prep: async () => {
       await until2("document.querySelector('.hd-diff-pane .hd-diff-body:not(.hint)')", 'diff body');
-      // The modified route reads better than a new file: context lines around the change.
       await ev("(()=>{const r=[...document.querySelectorAll('.hd-diff-rows *')].filter((e)=>/contacts\\.js$/.test(e.textContent.trim())&&!e.querySelector('*'));const t=r[0]&&(r[0].closest('[role=button],button,[tabindex]')||r[0]);if(t)t.click();return 1;})()");
       await until2("(document.querySelector('.hd-diff-pane .hd-diff-path')||{}).textContent?.endsWith('contacts.js') && document.querySelector('.hd-diff-pane .hd-diff-body:not(.hint)')", 'contacts.js diff');
     } },
@@ -933,7 +894,6 @@ const SHOTS = [
   { name: 'composer', level: 'advanced', hash: () => 'workflows',
     prep: async () => { await until2('document.querySelector(\'#wfv-library #wfl-tab-workflows\')', 'the Library selector'); await click('#wfv-library #wfl-tab-workflows');
       await until2('document.querySelector(\'#wfv-library .wfl-folder[data-folder^="workflows/"], #wfv-library .wfl-wf[data-id="wf_default"]\')', 'the Workflows section');
-      // Default sits in Workflows › Built-in (in its domain's folder when the built-ins span several): open every folder on its path.
       await ev("(()=>{const L=window.__wfv.library();L.openFolder(L.folderOf('workflow','wf_default'));return 1;})()");
       await until2('document.querySelector(\'#wfv-library .wfl-wf[data-id="wf_default"] .wfl-main\')', 'workflow list'); await click('#wfv-library .wfl-wf[data-id="wf_default"] .wfl-main');
       await until2("document.querySelectorAll('#wfv-canvas .gv-world .node').length >= 4", 'agent nodes'); } },
@@ -948,14 +908,11 @@ const SHOTS = [
     prep: () => until2("document.querySelector('#ws-detail .pd-sec[data-sec=\"map\"] svg.wm-graph')", 'map graph') },
   { name: 'scripts', level: 'expert', hash: () => 'workflows/scripts',
     prep: async () => { await until2("document.querySelector('#wfv-library .wfl-folder[data-folder=\"scripts/general\"]')", 'script folders');
-      // Built-in scripts sit in one folder per domain (coding, presentation, architecture, video, general): open them all.
-      // A click repaints the list, so each pass re-queries and opens the first folder still closed.
       for (let i = 0; i < 10; i += 1) {
         if (!await ev("(()=>{const e=[...document.querySelectorAll('#wfv-library .wfl-folder[data-folder^=\"scripts/\"]')].find((f)=>f.getAttribute('aria-expanded')!=='true');if(!e)return 0;e.click();return 1;})()")) break;
         await sleep(150);
       }
       await until2("document.querySelectorAll('#wfv-library .wfl-fold[data-fold^=\"scripts/\"] .wfl-item[data-item^=\"script:\"]').length >= 10", 'script rows'); } },
-  // New pipeline with Engine set to Codex (beta): a native select shows only its value, so it is chosen, not opened.
   { name: 'engine-picker', level: 'advanced', hash: () => 'new', before: "localStorage.setItem('worca-cc.lastProject','nimbus-crm')",
     prep: async () => {
       await until2("document.getElementById('projectSelect')?.selectedOptions[0]?.dataset.name === 'nimbus-crm'", 'project selected');
@@ -964,24 +921,20 @@ const SHOTS = [
       await until2("!document.getElementById('engine-hint').hidden", 'engine hint');
       await sleep(600);
     } },
-  // worca Chat: the chat is a page; its address opens the seeded chat, its started run one line (chat flow C18).
   { name: 'ask-worca', level: 'simple', hash: () => `chat/${askThread.id}`,
     prep: async () => { await until2('document.querySelector(\'[data-chat-page] .rpc-line[data-line="started"]\')', 'the run\'s line'); await sleep(800); } },
-  // Agent mode: the chat's command card with its output open, beside the terminal pane showing that shell.
   { name: 'ask-terminal', level: 'simple', hash: () => `chat/${termThread.id}`,
     before: "localStorage.setItem('worca-cc.terminal.width','640')",
     cleanup: () => ev("localStorage.removeItem('worca-cc.terminal.open');localStorage.removeItem('worca-cc.terminal.width');0"),
     prep: async () => {
-      // The chat draws a command as one row (a success shows its duration, no "exit 0"); opening the row shows its output.
       await until2("[...document.querySelectorAll('[data-chat-page] .ask-cmd')].some((c)=>!c.classList.contains('is-live')&&c.querySelector('.ask-cmd-out')?.textContent)", 'command finished');
       if (!(await ev("!!document.querySelector('[data-chat-page] .ask-cmd.is-open')"))) await click('[data-chat-page] .ask-cmd .ask-cmd-row-btn');
       await until2("document.querySelector('[data-chat-page] .ask-cmd.is-open .ask-cmd-outbox:not([hidden])')", 'command output');
-      await ev("document.querySelector('[data-chat-page] .ask-cmd .ask-cmd-out').scrollTop=0;0");   // it opens at its end, mid-line
-      await click('[data-chat-page] .ask-cmd .ask-cmd-show');   // Show in terminal: that shell's tab in the terminal pane
+      await ev("document.querySelector('[data-chat-page] .ask-cmd .ask-cmd-out').scrollTop=0;0");
+      await click('[data-chat-page] .ask-cmd .ask-cmd-show');
       await until2("document.querySelector('.term-pane:not([hidden]) .xterm-rows')?.textContent.includes('pass 1')", 'terminal output');
       await ev('document.activeElement?.blur?.();0'); await sleep(600);
     } },
-  // The Runs page reopens the last run it showed; name it, so the shot never depends on the order.
   { name: 'running', level: 'simple', live: true, hash: () => `history/${csvRun.projectKey}/${csvRun.pipelineId}`,
     before: "localStorage.removeItem('worca-cc.lingerRuns');localStorage.removeItem('worca-cc.history.cache.v1')",
     stage: releaseCheckout,

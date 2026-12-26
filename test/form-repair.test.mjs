@@ -1,7 +1,3 @@
-// test/form-repair.test.mjs
-// A refused form gets ONE repair, and both callers of that repair end it the same way: a step of a
-// run (the orchestrator's question loop) and a clarifier (the graph executor). The rows drive each
-// caller with a stand-in for the agent; the last ones hold the shared function itself.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -47,9 +43,8 @@ const FORMS = {
     layout: [{ widget: 'text', field: 'note' }], example: { rows: [] },
   },
 };
-const REFUSED = JSON.stringify({ form: 'pick', data: {} });   // `items` is missing
+const REFUSED = JSON.stringify({ form: 'pick', data: {} });
 
-/** A clarifier whose agent is `write(file, n)`, called for its n-th spawn. */
 async function clarifierRun(write) {
   const pipelineDir = tmp();
   const file = join(pipelineDir, 'clarify.json');
@@ -92,7 +87,6 @@ const STEP = {
   ],
 };
 
-/** One asking step of a run whose agent is `write(file, n, orch)`. */
 async function stepRun(tag, write, { ends = 'done' } = {}) {
   await writeGraphWorkflow(STEP);
   const seen = [];
@@ -172,7 +166,6 @@ test('a run stopped while its step repairs a form asks nothing, even when the re
   assert.deepEqual(seen, []);
 });
 
-/** The shared function over a `second` payload the repair writes (null: it writes nothing). */
 async function repairOf(second, { first = { kind: 'form', form: 'pick', data: {} } } = {}) {
   const { prepareFormWithRepair } = await import('../src/core/ask-forms.mjs');
   const file = join(tmp(), 'ask.json');

@@ -1,4 +1,3 @@
-        <!-- ===== VIEW: WORKSPACE CREATE (wizard) ===== -->
         <section class="view hidden" data-view="workspace-create">
           <div class="topbar">
             <div>
@@ -8,7 +7,6 @@
           </div>
 
           <section class="card" style="max-width:1100px">
-            <!-- Step 1: name + project multi-select -->
             <div class="wiz-step" id="wiz-step-1">
               <div class="wiz-grid">
                 <div class="wiz-main">
@@ -19,11 +17,9 @@
                   <div class="field">
                     <div class="wiz-proj-head">
                       <label class="label">Projects <span class="opt">(select 2 to 40)</span></label>
-                      <!-- Outside #wiz-projects so every checkbox in the list stays a project. -->
                       <label class="wiz-select-all"><input type="checkbox" id="wiz-select-all" /> Select all</label>
                     </div>
                     <div class="wiz-proj-list" id="wiz-projects"></div>
-                    <!-- Import: repositories that are not projects yet. Scan registers the ticked new rows first. -->
                     <div class="wiz-import" data-needs-git>
                       <div class="wiz-import-bar">
                         <button type="button" id="wiz-import-add" class="btn btn-sm">Add…</button>
@@ -73,10 +69,5 @@
               </div>
             </div>
 
-            <!-- Team metrics is NOT a wizard step any more: the home is adopted automatically when
-                 exactly one member already records (POST /api/workspaces), otherwise chosen on the
-                 workspace card ("Choose…"). -->
           </section>
         </section>
-        <!-- /view workspace-create -->
-

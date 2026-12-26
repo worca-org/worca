@@ -1,4 +1,3 @@
-// test/readiness-report.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildReport, validateReport, missingEvidence, renderMarkdown, commentBody, CHECKS, SECTIONS, ROLLBACK_NOTE, GATE_NOTE, SPLITTER_NOTE, cell, code } from '../tools/readiness/report.mjs';
@@ -63,7 +62,7 @@ test('PR titles, branches and files render as code spans: no table break, no lin
     dev: { conflict: false }, split: { conflict: true, files: ['ui/server.mjs'] }, action: 'catch up after the freeze (runbook recipe)' };
   const row = renderMarkdown(make(all(), [t])).split('\n').find((l) => l.startsWith('| [#7]'));
   assert.ok(row.includes('`see [x](https://e.vil) @team`'), row);
-  assert.ok(!row.replace(/`[^`]*`/g, '').includes('](https://e.vil)'), row);   // no bare link outside code spans
+  assert.ok(!row.replace(/`[^`]*`/g, '').includes('](https://e.vil)'), row);
   assert.ok(row.includes('`ui/server.mjs`'));
 });
 
@@ -71,14 +70,13 @@ test('commentBody starts with the marker, turns evidence and parity-reverted lin
   const checks = all(); checks.find((c) => c.id === 'rollback').evidence.push({ label: 'parity', href: 'parity-reverted/report.md' });
   checks.find((c) => c.id === 'open-prs').evidence = [{ label: 'open-prs.json', href: 'evidence/open-prs.json' }];
   const r = make(checks); const md = renderMarkdown(r);
-  // one 70 000-character line: the last-40-lines cut keeps it whole, so only the size cap can omit it
   const read = (h) => (h === 'evidence/suite-migrated.log' ? 'x'.repeat(70000) : `tail of ${h}`);
   const { marker, text, omitted } = commentBody(r, md, read);
   assert.equal(text.split('\n')[0], marker);
   assert.match(marker, /^\*\*Readiness dry run\*\* · dev 04370c0f6 · /);
   assert.match(text, /\]\(#ev-evidence-suite-migrated-log\)/);
   assert.match(text, /\]\(#ev-parity-reverted-report-md\)/);
-  assert.match(text, /```text\ntail of evidence\/open-prs\.json\n```/);       // .json evidence gets its tail too
+  assert.match(text, /```text\ntail of evidence\/open-prs\.json\n```/);
   assert.ok(text.length <= 60000, String(text.length));
   assert.match(text, /tail omitted: too long; see \$OUT\/evidence\/suite-migrated\.log/);
   assert.deepEqual(omitted, [{ href: 'evidence/suite-migrated.log', reason: 'too long' }]);
@@ -90,7 +88,7 @@ test('commentBody: every #ev- link has exactly one <a id> target, a missing file
   const links = new Set([...text.matchAll(/\]\(#(ev-[a-z0-9-]+)\)/g)].map((m) => m[1]));
   const ids = [...text.matchAll(/<a id="(ev-[a-z0-9-]+)"><\/a>/g)].map((m) => m[1]);
   assert.ok(links.size >= Object.keys(CHECKS).length);
-  assert.deepEqual([...links].sort(), [...ids].sort());                       // each link resolves, no id twice
+  assert.deepEqual([...links].sort(), [...ids].sort());
   assert.match(text, /tail not attached: no such file; see \$OUT\/evidence\/baseline\.log/);
   assert.deepEqual(omitted, [{ href: 'evidence/baseline.log', reason: 'no such file' }]);
 });

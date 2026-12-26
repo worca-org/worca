@@ -1,5 +1,3 @@
-// ui/server/actions.mjs — Actions: the services and commands a person starts from a run's checkout, and the setup that goes
-// before them.
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
 import { bareWorkspaceKey, checkoutRecordsFor } from '../../src/core/runs/run-state.mjs';
 import { worcaHome } from '../../src/core/projects.mjs';
@@ -15,32 +13,22 @@ import { projectKey } from '../../src/core/store.mjs';
 import { sendMapped } from '../routes/http.mjs';
 
 export function createActions(ctx) {
-// ---------------------------------------------------------------------------
-// Actions (issue #529): check out a finished run, run its setup once, and start the project's
-// actions (services and tasks) from Worca. Processes live in an ActionRegistry; each instance gets
-// a kind:'action' entry in the shared runs Map for the WS ring buffer and replay (D15).
-// ---------------------------------------------------------------------------
-const ACTION_ENTRY_CAP = 50;                        // finished action entries kept in `runs`
-// Resolved per use, never at import: worcaHome() throws under node:test while WORCA_HOME is unset, and
-// several suites import this module without one.
+const ACTION_ENTRY_CAP = 50;
 const actionsPidFileNow = () => actionsPidFile(worcaHome());
 const actions = new ActionRegistry({ portRange: () => parsePortRange(actionsSettings()) });
 Object.defineProperty(actions, 'pidFile', { get: actionsPidFileNow });
-Object.defineProperty(actions, 'stateFile', { get: () => actionsStateFile(worcaHome()) });   // Chat reads it (readActionsState)
-const stackStates = new Map();                     // `${runId}:${stackId}` -> state reported by runStack (D26)
-const stackTokens = new Map();                     // `${runId}:${stackId}` -> token of the live start; deleted by Stop
-const setupJobs = new Map();                       // `${runId}:${member}` -> Promise<boolean> (D25)
+Object.defineProperty(actions, 'stateFile', { get: () => actionsStateFile(worcaHome()) });
+const stackStates = new Map();
+const stackTokens = new Map();
+const setupJobs = new Map();
 let builtinsDetected = null;
 const builtins = () => (builtinsDetected ??= detectBuiltins({ overrides: actionsSettings() }));
-// What detection finds with NO override (Settings › Runs › Actions shows it next to Editor and Terminal).
-// PATH does not change under a running server, so once is enough.
 let builtinsAuto = null;
 const autoDetectedBuiltins = () => {
   const d = (builtinsAuto ??= detectBuiltins({ overrides: {} }));
   return { editor: d.editor?.label || null, terminal: d.terminal?.label || null };
 };
 
-/** D4: actions run locally, or on a hosted deployment that opted in. No isInContainer exemption. */
 const actionsEnabledHere = (req = null) =>
   !ctx.agentMayBeCaller(req) && (!ctx.REMOTE_MODE || envOptIn('WORCA_ACTIONS_REMOTE'));
 function requireActions(req, res) {
@@ -57,10 +45,8 @@ function noRawCommand(req, res) {
 // Why: Another Worca process may run a service in a checkout: its run must not be released as idle.
 const busyActionRunIds = (extra = []) =>
   new Set([...actions.running().map((s) => s.runId), ...busyRunIdsFromPidFile(actionsPidFileNow()),
-    // #573: open terminals too. The terminals are made after this; it only runs at request/boot time.
     ...ctx.terminals.busyRunIds(), ...busyRunIdsFromPidFile(ctx.terminalPidFileNow()), ...extra]);
 
-// ── registry → runs Map entry + frames (wireScriptBench's ring buffer, D15) ──────
 function actionEntry(instanceId) {
   let e = ctx.runs.get(instanceId);
   if (!e || e.kind !== 'action') {
@@ -88,14 +74,14 @@ actions.on('line', ({ instanceId, stream, text }) => recordActionFrame(instanceI
 actions.on('status', (snap) => {
   const e = actionEntry(snap.instanceId);
   // Why: The page drops a frame whose seq is not above the last one: a re-run must not start at 0 again.
-  if (snap.status === 'starting' && e.status !== 'starting') { e.events = []; }   // re-run: fresh buffer, seq keeps rising
+  if (snap.status === 'starting' && e.status !== 'starting') { e.events = []; }
   e.status = snap.status; e.forRun = snap.runId; e.endedAt = snap.endedAt;
   recordActionFrame(snap.instanceId, { type: 'action-status', snapshot: snap });
   ctx.emitChanged('actions-changed', snap.status);
 });
 
 function runRowForScope(req, res) {
-  const scope = ctx.resolveRunScope(req, res);          // query params; answers 400/404 itself
+  const scope = ctx.resolveRunScope(req, res);
   if (!scope) return null;
   const row = findPipelineRowById(req.params.id);
   const matches = row && (scope.workspaceId ? bareWorkspaceKey(row) === scope.workspaceId : (row.project_key === (scope.projectKey || projectKey(scope.projectDir))));
@@ -109,19 +95,17 @@ const memberFor = (row, key) => { const ms = membersOfRow(row); return key ? ms.
 const checkoutRecOf = (runId, pk) => checkoutRecordsFor(findPipelineRowById(runId))?.members.find((x) => x.projectKey === pk) || null;
 async function stopMemberServices(runId, projectKey) {
   // Why: First: a stack between two steps would check the run out again and start the next one.
-  for (const k of [...stackTokens.keys()]) if (k.startsWith(`${runId}:`)) stackTokens.delete(k);   // cancel starting stacks first
-  // stop() awaits a pending spawn, so a stack step that was mid-launch is caught here too.
+  for (const k of [...stackTokens.keys()]) if (k.startsWith(`${runId}:`)) stackTokens.delete(k);
   await actions.stopWhere((s) => s.runId === runId && (!projectKey || s.member === projectKey));
   for (const [k, st] of stackStates) if (st.runId === runId) stackStates.delete(k);
   await ctx.terminals.closeWhere((s) => s.runId === runId && (!projectKey || s.member === projectKey), 'system', 'checkout discarded');
 }
-/** The discardCheckout callback: (projectKey, runId) of the run being discarded, never the caller's run. */
 const stopCheckoutServices = (pk, runId) => stopMemberServices(runId, pk);
 const activeActionSnaps = (runId) => actions.listFor(runId).filter((s) => ['starting', 'running', 'ready'].includes(s.status));
 
 // Why: Callers share one job: two setups at once in one checkout would overwrite each other.
 function ensureSetup(runId, pk, { enabled, rerun = false }) {
-  const key = `${runId}:${pk}`; let settled = false;   // settled: this job wrote a setup state (none / skipped / ok / failed)
+  const key = `${runId}:${pk}`; let settled = false;
   if (setupJobs.has(key)) return setupJobs.get(key);
   const job = (async () => {
     const rec = checkoutRecOf(runId, pk);
@@ -141,14 +125,14 @@ function ensureSetup(runId, pk, { enabled, rerun = false }) {
         action: { id: SETUP_ACTION_ID, label: 'Setup', kind: 'task', cmd: cfg.setup, cmdWin32: null, cwd: '.', env: [], openUrl: null, ready: { kind: 'immediate' } } });
       end = await actions.waitFor(snap.instanceId, (s) => ['exited', 'failed', 'stopped'].includes(s.status), 3_600_000);
     // Why: Without this catch a setup that cannot start stays 'running', and its card says Setting up for good.
-    } catch { /* start failed or timed out → failed below */ }
+    } catch {}
     const ok = end?.status === 'exited' && end.exitCode === 0;
     const ms = Date.now() - t0;
     setSetupState(runId, pk, { status: ok ? 'ok' : 'failed', exitCode: end?.exitCode ?? null, at: new Date().toISOString(), ms }); settled = true;
     if (ok) writeActionsMeta(pk, { lastSetupMs: ms });
     ctx.emitChanged('pipelines-changed', 'updated');
     return ok;
-  })().catch(() => false).finally(() => { setupJobs.delete(key); if (settled) ctx.emitChanged('actions-changed', 'setup-done'); });   // the tab follows actions-changed only: a frame once the job is gone ends "Setting up"
+  })().catch(() => false).finally(() => { setupJobs.delete(key); if (settled) ctx.emitChanged('actions-changed', 'setup-done'); });
   setupJobs.set(key, job);
   return job;
 }
@@ -160,15 +144,11 @@ function sendCheckoutError(res, e) {
     ...(e?.holder ? { holder: e.holder, projectKey: e.projectKey || null } : {}) });
 }
 
-/** Re-running `npm ci` under a live dev server would pull node_modules out from under it. */
 const liveActionsOf = (runId, pk) => actions.listFor(runId)
   .some((s) => s.member === pk && s.actionId !== SETUP_ACTION_ID && ['starting', 'running', 'ready'].includes(s.status));
-/** A setup command saved after this checkout ran with none (Use this adds one) runs before its next start: never in a
- *  linked folder (the person's own clone runs setup only when asked) and never under a live action of that member. */
 const setupLate = (rec, runId, pk) => rec.setup?.status === 'none' && !rec.external && !!readProjectActions(pk).setup
   && !liveActionsOf(runId, pk);
 
-/** Start now, or, while setup is pending/running/interrupted (or added since, `setupLate`), queue behind it (D25). */
 async function startOrQueue(req, res, row, m, action, extra = {}) {
   const rec = checkoutRecOf(row.id, m.projectKey);
   if (!rec) return res.status(409).json({ error: 'Check out the run first.', code: 'NOT_CHECKED_OUT' });
@@ -178,17 +158,14 @@ async function startOrQueue(req, res, row, m, action, extra = {}) {
   const late = setupLate(rec, row.id, m.projectKey);
   if (late || ['pending', 'running', 'interrupted'].includes(setup) || setupJobs.has(`${row.id}:${m.projectKey}`)) {
     const instanceId = instanceIdFor(row.id, m.projectKey, action.id);
-    // A queued start that cannot start must say so; nobody is waiting on the HTTP answer any more.
     const report = (text) => {
       recordActionFrame(instanceId, { type: 'action-line', stream: 'sys', text });
-      const e = ctx.runs.get(instanceId);                        // never started: mark it finished so the cap can evict it
+      const e = ctx.runs.get(instanceId);
       if (e && !actions.get(instanceId)) { e.status = 'failed'; e.endedAt = Date.now(); }
-      // No registry snapshot exists for a start that never happened: a snapshot-less status frame tells the
-      // card to leave "Starts after setup" and carries the reason.
       recordActionFrame(instanceId, { type: 'action-status', snapshot: null, error: text });
       ctx.emitChanged('actions-changed', 'queued-failed');
     };
-    ensureSetup(row.id, m.projectKey, { enabled: true, rerun: setup === 'interrupted' || late })   // every caller passed requireActions
+    ensureSetup(row.id, m.projectKey, { enabled: true, rerun: setup === 'interrupted' || late })
       .then((ok) => (ok ? actions.start(spec) : report('Not started: the setup command did not finish successfully.')))
       .catch((e) => report(`Not started: ${e?.message || e}`));
     return res.status(202).json({ ...extra, queued: true, instanceId });

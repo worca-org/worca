@@ -1,21 +1,7 @@
-// src/core/bridge/translate/stream.mjs
-// OpenAI chat/completions stream chunks -> Anthropic Messages SSE events
-// (model-bridge-design.md §5.4/§5.5/§5.8). Pure state machine: feed parsed
-// chunk objects to `push`, call `finish` at end of stream; both return the
-// events to write, as `{event, data}` pairs. `serializeSse` renders them.
-//
-// Text streams live, one content block per contiguous run. Tool calls are
-// BUFFERED per tool_calls index and emitted as a complete block when the next
-// tool call (or text) begins, and at finish: Anthropic blocks are strictly
-// sequential and cannot be reopened, while upstreams may (rarely) interleave
-// argument deltas across indexes — buffering makes that case correct at the
-// cost of a tool block appearing a moment later than its first delta.
-
 import { randomBytes } from 'node:crypto';
 import { CHAT_REASONING_SIGNATURE, chatReasoningText, messageStart } from './common.mjs';
 import { sayEmptyAccount } from '../errors.mjs';
 
-/** finish_reason -> stop_reason (§5.5). */
 export function mapStopReason(finish, { emitted = false } = {}) {
   switch (finish) {
     case 'stop': return 'end_turn';
@@ -27,10 +13,8 @@ export function mapStopReason(finish, { emitted = false } = {}) {
   }
 }
 
-/** The overloaded_error a turn with no visible output becomes (ChatStreamTranslator#finish). */
 export const EMPTY_TURN_MESSAGE = 'upstream returned no output (no text or tool call), an upstream glitch; retrying';
 
-/** chat/completions usage -> Anthropic usage (§5.8). */
 export function mapUsage(usage) {
   const u = usage && typeof usage === 'object' ? usage : {};
   const prompt = Number(u.prompt_tokens) || 0;
@@ -43,13 +27,11 @@ export function mapUsage(usage) {
   };
 }
 
-/** Whether a tool call's accumulated arguments are complete JSON ('' = no args). */
 export function parsesAsJson(s) {
   if (typeof s !== 'string' || !s.trim()) return true;
   try { JSON.parse(s); return true; } catch { return false; }
 }
 
-/** The text that replaces a tool call cut off by finish_reason `length`. */
 export function truncatedToolNote(name) {
   return `[bridge: the ${name} call was cut off by the model's output or context limit before its arguments were complete, so it was not run. Split the work into smaller steps — e.g. write a large file in several shorter parts.]`;
 }
@@ -58,24 +40,22 @@ export function newMessageId() { return `msg_bridge_${randomBytes(12).toString('
 export function newToolUseId() { return `toolu_bridge_${randomBytes(12).toString('hex')}`; }
 
 export class ChatStreamTranslator {
-  /** @param {{model:string, onExtraContent?:(id:string, extra:object)=>void}} opts  the model name the CLI expects back
-   *  (catalog id); onExtraContent gets each tool call's `extra_content` (a Gemini thought signature) under the id the CLI sees */
   constructor({ model, onExtraContent = null } = {}) {
     this.model = model || 'bridge';
     this.onExtraContent = onExtraContent;
     this.id = newMessageId();
     this.started = false;
     this.nextIndex = 0;
-    this.textIndex = null;          // open text block index, or null
-    this.thinkIndex = null;         // open thinking block index, or null
-    this.tools = new Map();         // tool_calls index -> {id, name, args, order}
+    this.textIndex = null;
+    this.thinkIndex = null;
+    this.tools = new Map();
     this.toolOrder = [];
-    this.flushedTools = 0;          // how many of toolOrder have been emitted
+    this.flushedTools = 0;
     this.finishReason = null;
     this.usage = null;
-    this.costUsd = null;            // the upstream's own USD cost (OpenRouter usage.cost), when reported
+    this.costUsd = null;
     this.emittedAny = false;
-    this.sawText = false;           // any visible text (thinking is not visible output)
+    this.sawText = false;
     this.contentFilter = false;
   }
 
@@ -92,7 +72,6 @@ export class ChatStreamTranslator {
     return [{ event: 'content_block_stop', data: { type: 'content_block_stop', index: i } }];
   }
 
-  /** Close the open thinking block, signing it as ours (common.mjs#CHAT_REASONING_SIGNATURE). */
   _closeThinking() {
     if (this.thinkIndex === null) return [];
     const index = this.thinkIndex;
@@ -103,7 +82,6 @@ export class ChatStreamTranslator {
     ];
   }
 
-  /** Emit every buffered tool call not yet emitted (in first-seen order). */
   _flushTools(upTo = this.toolOrder.length) {
     const out = [];
     while (this.flushedTools < upTo) {
@@ -118,10 +96,6 @@ export class ChatStreamTranslator {
     return out;
   }
 
-  /**
-   * Feed one parsed chunk object. Returns the SSE events to write.
-   * @param {object} chunk
-   */
   push(chunk) {
     const out = this._start();
     if (!chunk || typeof chunk !== 'object') return out;
@@ -139,8 +113,6 @@ export class ChatStreamTranslator {
     if (!choice) return out;
     const delta = choice.delta || {};
 
-    // Reasoning streams first on a reasoning model; one live thinking block per
-    // contiguous run, closed before any text or tool block starts.
     const reasoning = chatReasoningText(delta);
     if (reasoning) {
       if (this.thinkIndex === null) {
@@ -155,7 +127,6 @@ export class ChatStreamTranslator {
 
     if (typeof delta.content === 'string' && delta.content.length) {
       out.push(...this._closeThinking());
-      // Text after tool calls: the tools are complete — flush them first.
       if (this.toolOrder.length > this.flushedTools) { out.push(...this._closeText(), ...this._flushTools()); }
       if (this.textIndex === null) {
         this.textIndex = this.nextIndex++;
@@ -172,7 +143,6 @@ export class ChatStreamTranslator {
         const key = Number.isInteger(tc.index) ? tc.index : (tc.id || this.toolOrder.length);
         let t = this.tools.get(key);
         if (!t) {
-          // A new tool call: text before it is complete; earlier tool calls are complete.
           out.push(...this._closeThinking(), ...this._closeText());
           out.push(...this._flushTools());
           t = { id: tc.id || newToolUseId(), name: '', args: '' };
@@ -196,16 +166,9 @@ export class ChatStreamTranslator {
     return out;
   }
 
-  /** End of stream: close blocks, emit message_delta + message_stop. */
   finish() {
     const out = this._start();
     out.push(...this._closeThinking());
-    // Cut off mid tool call (finish_reason `length` — the output cap, or on a
-    // small local model the context window filling up): the last call's
-    // arguments are unterminated JSON. Forwarded, the CLI rejects it as an
-    // InputValidationError and the model retries the same oversized call; so
-    // drop it and say why, and the CLI's max_tokens recovery asks for smaller
-    // steps. Earlier calls were complete when the next one began.
     let truncated = null;
     if (this.finishReason === 'length' && this.toolOrder.length > this.flushedTools) {
       const key = this.toolOrder[this.toolOrder.length - 1];
@@ -228,12 +191,6 @@ export class ChatStreamTranslator {
     out.push(...this._closeText());
     const hadTools = this.toolOrder.length > 0;
     let stop = mapStopReason(this.finishReason, { emitted: this.emittedAny });
-    // No text and no tool call — nothing at all, or reasoning only — on a turn
-    // that ended normally or not at all: an upstream glitch (OpenRouter's free
-    // Nvidia endpoint does it intermittently). Forwarded as an empty turn the CLI
-    // nudges "no visible output" and exits with no cause; as overloaded_error it
-    // retries with backoff, and a run that still fails names the reason. A length
-    // cut and a content filter keep their stop reasons: those are the model's.
     const visible = hadTools || this.sawText;
     if (stop === null || (!visible && (this.finishReason === 'stop' || this.finishReason == null))) {
       out.push({ event: 'error', data: { type: 'error', error: { type: 'overloaded_error', message: EMPTY_TURN_MESSAGE } } });
@@ -246,21 +203,14 @@ export class ChatStreamTranslator {
   }
 }
 
-/** Render `{event, data}` pairs as SSE text. */
 export function serializeSse(events) {
   let s = '';
   for (const e of events) s += `event: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`;
   return s;
 }
 
-/**
- * Incremental SSE `data:` parser for an upstream chat stream. Feed text
- * chunks; get back the parsed JSON objects (the `[DONE]` sentinel ends the
- * stream and sets `done`). Non-JSON data lines are skipped.
- */
 export class SseDataParser {
   constructor() { this.buf = ''; this.done = false; }
-  /** @param {string} text  @returns {object[]} */
   feed(text) {
     if (this.done) return [];
     this.buf += text;
@@ -272,11 +222,10 @@ export class SseDataParser {
       const data = raw.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n');
       if (!data) continue;
       if (data === '[DONE]') { this.done = true; break; }
-      try { out.push(JSON.parse(data)); } catch { /* skip non-JSON */ }
+      try { out.push(JSON.parse(data)); } catch {}
     }
     return out;
   }
-  /** Drain a trailing event with no terminating blank line. */
   end() {
     if (this.done || !this.buf.trim()) return [];
     const rest = this.buf; this.buf = '';

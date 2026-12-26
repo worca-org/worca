@@ -1,9 +1,3 @@
-// test/bitbucket-server.test.mjs
-// Self-hosted Bitbucket Server (Data Center) support: the shared URL parser, the credentials module
-// (host allowlist, Bearer token → per-call git http.extraHeader, strip), the forge routing, host-credentials'
-// gitEnvFor arm, and the PR REST client (via an injectable fetch) — create (reuse/fork/404), view, find-by-branch,
-// available, the PR Watch snapshot + checks read (#1792, faked REST against the live contract we probed), and the
-// explicit unsupported answers for comment/thread writes. Offline.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as shared from '../src/shared/bitbucket-server-remote.mjs';
@@ -32,14 +26,12 @@ function fakeFetch(routes) {
   fn.calls = calls;
   return fn;
 }
-// Server PR objects carry fromRef/toRef (refs/heads/…) and a version; never a synchronous mergeability.
 const prJson = (extra = {}) => ({ id: 7, state: 'OPEN', version: 1, title: 'T',
   fromRef: { id: 'refs/heads/feat/x', repository: { slug: 'api', project: { key: 'PROJ' } } },
   toRef: { id: 'refs/heads/main' }, ...extra });
 const API = (tail = '') => `https://bbs.example.com/rest/api/1.0/projects/PROJ/repos/api${tail}`;
 afterEach(() => { serverPr._testing.reset(); try { forge._testing?.reset?.(); } catch {} });
 
-// ── shared parser ────────────────────────────────────────────────────────────
 test('parseBitbucketServerPrUrl: web URL → coords + canonical', () => {
   assert.deepEqual(shared.parseBitbucketServerPrUrl(`${PR_URL}/`), { host: 'bbs.example.com', key: 'PROJ', slug: 'api', number: 7, url: PR_URL });
   assert.deepEqual(shared.parseBitbucketServerPrUrl(`${PR_URL}/diff`), shared.parseBitbucketServerPrUrl(PR_URL));
@@ -49,7 +41,6 @@ test('parseBitbucketServerPrUrl: web URL → coords + canonical', () => {
   assert.equal(shared.bitbucketServerPrUrl({ host: 'bbs.example.com', key: 'PROJ', slug: 'api' }, 7), PR_URL);
 });
 
-// ── credentials ──────────────────────────────────────────────────────────────
 test('bitbucket-server credentials: allowlist, token roles, git env injection, strip', () => {
   assert.deepEqual([...cred.bitbucketServerHosts(HOSTS)], ['bbs.example.com', 'bbs.test']);
   assert.equal(cred.isBitbucketServerHost('BBS.EXAMPLE.com', HOSTS), true);
@@ -102,7 +93,6 @@ test('gitEnvFor: the Server token never rides a git call to github.com, Azure De
   });
 });
 
-// ── forge routing ────────────────────────────────────────────────────────────
 test('forgeOf / forgeOfPrUrl / prIdentity route an allow-listed Bitbucket Server', async () => {
   await withEnv(HOSTS, () => {
     assert.equal(forge.forgeOf(REPO), 'bitbucket-server');
@@ -117,7 +107,6 @@ test('forgeOf / forgeOfPrUrl / prIdentity route an allow-listed Bitbucket Server
   });
 });
 
-// ── PR REST client ───────────────────────────────────────────────────────────
 test('pr client: createPr creates, reuses, refuses forks, surfaces a 404; Bearer auth', async () => {
   const f = fakeFetch([
     { match: /pull-requests\?state=OPEN/, reply: res(200, { values: [], isLastPage: true }) },
@@ -157,11 +146,10 @@ test('pr client: a branch 404 surfaces as { ok:false, kind: failed } and 401 as 
 });
 
 test('pr client: viewPr and findPrForBranch (client-side source matching, state=ALL, includeClosed)', async () => {
-  const open = prJson({ fromRef: { id: 'refs/heads/feat/x' } });                                  // id 7
+  const open = prJson({ fromRef: { id: 'refs/heads/feat/x' } });
   const merged = prJson({ id: 2, state: 'MERGED', fromRef: { id: 'refs/heads/feat/x' } });
   const declined = prJson({ id: 3, state: 'DECLINED', fromRef: { id: 'refs/heads/feat/x' } });
   const elsewhere = prJson({ id: 4, state: 'OPEN', fromRef: { id: 'refs/heads/elsewhere' } });
-  // The fake honors Server's single-value state query (as a real Server would): repeated state= params are not a union.
   const byState = (u) => (/[?&]state=([^&]+)/.exec(String(u)) || [])[1] || 'OPEN';
   const f = fakeFetch([
     { match: /pull-requests\/7$/, reply: res(200, open) },
@@ -197,8 +185,6 @@ test('pr client: a merged-only branch is found via state=ALL — repeated state=
 
 test('pr client: paging follows the server nextPageStart (a smaller limit than asked) until isLastPage', async () => {
   const merged = prJson({ id: 12, state: 'MERGED', fromRef: { id: 'refs/heads/feat/x' }, toRef: { id: 'refs/heads/main' } });
-  // A real server may cap each page below the asked 100 and continue at nextPageStart; the old code stopped after
-  // any page with fewer than 100 rows and guessed the next start = page*100, missing the branch PR on page 2.
   const filler = [prJson({ id: 1, fromRef: { id: 'refs/heads/other' } }), prJson({ id: 2, fromRef: { id: 'refs/heads/other' } })];
   const f = fakeFetch([
     { match: /pull-requests\?state=ALL&.*&start=0$/, reply: res(200, { values: filler, isLastPage: false, nextPageStart: 25 }) },
@@ -223,7 +209,6 @@ test('pr client: branch lookups filter server-side (at + direction=OUTGOING) and
     assert.equal(q.get('direction'), 'OUTGOING');
   }
 
-  // A server that ignores the filter and never says isLastPage costs at most 5 requests, not the whole history.
   let n = 0;
   const endless = fakeFetch([{ match: /pull-requests\?/, reply: () => {
     n += 1;
@@ -312,7 +297,6 @@ test('pr client: a personal repository (~owner) is refused with a clear message,
 });
 
 test('pr client: request() makes no call to a host off the allowlist', async () => {
-  // request() refuses a host outside the allowlist even when a URL is handed in directly (defense in depth).
   const f = fakeFetch([{ match: /bbs-else\.example|bbs\.example/, reply: res(200, prJson()) }]);
   serverPr._testing.setFetch(f);
   const offList = await serverPr.viewPr({ prUrl: 'https://bbs-else.example.com/projects/PROJ/repos/api/pull-requests/7', env: ENV });
@@ -358,10 +342,6 @@ test('pr client: available mirrors config; comment/thread writes answer unsuppor
   await withEnv(ENV, async () => assert.equal((await serverPr.available()).ok, true));
 });
 
-// ── PR Watch + checks (#1792): the live REST contract, faked ────────────────
-// PR detail: /pull-requests/7 (fromRef/toRef carry latestCommit); head/base build status on
-// /rest/build-status/latest/commits/{sha}; comments+approvals on /pull-requests/7/activities; behind on
-// /compare/commits?from=BASE&to=HEAD (the base commits the head lacks); mergeability on /pull-requests/7/merge.
 const HEAD = 'a'.repeat(40); const BASE = 'b'.repeat(40);
 const watchPr = (extra = {}) => ({ id: 7, state: 'OPEN', version: 3, title: 'T', draft: false,
   fromRef: { id: 'refs/heads/feat/x', latestCommit: HEAD, repository: { slug: 'api', project: { key: 'PROJ' } } },
@@ -376,8 +356,6 @@ const WATCH_ROUTES = [
   { match: /pull-requests\/7\/merge$/, reply: res(200, { canMerge: true, conflicted: false, outcome: 'CLEAN', vetoes: [] }) },
   { match: /rest\/build-status\/latest\/commits\/aaaa/, reply: res(200, page([status('FAILED')])) },
   { match: /rest\/build-status\/latest\/commits\/bbbb/, reply: res(200, page([status('SUCCESSFUL')])) },
-  // The base commits the head lacks: from=BASE&to=HEAD. The other direction (the head's own commits) answers
-  // differently, so a swapped query shows in behindBy.
   { match: new RegExp(`compare/commits\\?from=${BASE}&to=${HEAD}&`), reply: res(200, page([commit(1), commit(2)])) },
   { match: /compare\/commits/, reply: res(200, page([commit(3), commit(4), commit(5), commit(6), commit(7)])) },
   { match: /pull-requests\/7\/activities/, reply: res(200, page([
@@ -414,10 +392,6 @@ test('prWatchSnapshot: PR detail + build status + activities feed the gh snapsho
   assert.equal(pr.reviews.length, 0, 'Server has no changes-requested, so a review never fires on its own');
 });
 
-// The AI-PR-reviewer contract seen on a live Server: the author's own tool posts two PR-level comments as the author
-// account — a "/ai-review" command and an "## AI Review - <sha>" report (markdown body, no anchor/thread). Both
-// are COMMENTED activities, so both arrive as PR comments; they trigger a fix run only through the project's
-// trusted-reviewer allowlist (a PR-level comment the author's account posts is discussion by default).
 const AI_REVIEW_COMMENT = (id, text) => ({ action: 'COMMENTED', createdAt: 1_700_000_010_000,
   user: { name: 'JDOE', slug: 'jdoe' },
   comment: { id, version: 0, text, author: { name: 'JDOE', slug: 'jdoe', user: { name: 'JDOE', slug: 'jdoe' } },
@@ -432,13 +406,10 @@ test('prWatchSnapshot: the AI-PR-reviewer comments (posted as the author) stay r
   ]));
   const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
   assert.equal(snap.ok, true, snap.error);
-  // Both the command and the report arrive as PR comments, authored as the PR author (normLogin folds the case).
   assert.deepEqual(snap.pr.comments.map((c) => [c.databaseId, c.author.login, c.authorAssociation]), [
     [501, 'JDOE', 'MEMBER'], [502, 'JDOE', 'MEMBER']]);
   assert.equal(snap.pr.comments[0].body, review, 'markdown body passes through untouched');
-  // Default (no allowlist): the author's own PR-level comments are discussion — nothing fires.
   assert.equal(collectTriggers(snap.pr, []).fire, false, 'unlisted by default');
-  // Option 2: the user's Server login on watch.trustedReviewers — each comment goes to the change-request triage.
   const allowed = collectTriggers(snap.pr, [], { trustedLogins: ['JDOE'] });
   assert.equal(allowed.fire, true);
   assert.deepEqual(allowed.comments.map((c) => c.databaseId), [501, 502]);
@@ -471,7 +442,6 @@ test('prCheckFacts: the card rolls up build statuses; draft and base are named',
   assert.equal(f.items[0].state, 'FAILURE');
 });
 
-// Routes with one route replaced (same `match` source) or added in front.
 const watchRoutes = (...over) => [...over, ...WATCH_ROUTES.filter((r) => !over.some((o) => String(o.match) === String(r.match)))];
 const MERGE = /pull-requests\/7\/merge$/;
 
@@ -502,7 +472,6 @@ test('mergeability: vetoes alone are not a conflict; a refused or failed check i
   assert.equal(await outcome(res(500, {})), 'UNKNOWN');
   serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: MERGE, reply: res(429, {}) })));
   assert.equal((await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).class, 'rate-limit');
-  // findPrForBranch reads it from the listing row's commits, like viewPr.
   serverPr._testing.setFetch(fakeFetch(watchRoutes(
     { match: /pull-requests\?state=ALL&/, reply: res(200, page([watchPr()])) },
     { match: MERGE, reply: res(200, { canMerge: false, conflicted: true, outcome: 'CONFLICTED' }) })));
@@ -517,7 +486,6 @@ test('prWatchSnapshot: behindBy counts the base commits the head lacks (from=bas
   assert.equal(snap.pr.behindBy, 2, 'the base commits, not the head\'s own');
   const compare = f.calls.find((c) => /compare\/commits/.test(c.url));
   assert.match(compare.url, new RegExp(`from=${BASE}&to=${HEAD}&limit=100$`));
-  // An up-to-date head lacks no base commit: behindBy 0, so the "merge the base in first" path stays quiet.
   serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: new RegExp(`compare/commits\\?from=${BASE}&to=${HEAD}&`), reply: res(200, page([])) })));
   assert.equal((await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).pr.behindBy, 0);
 });
@@ -560,11 +528,9 @@ test('a failed head build-status read fails the snapshot and the card; the base 
   assert.equal(await serverPr.prCheckFacts({ prUrl: PR_URL, env: ENV }), null, 'the card reads unavailable');
   serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: HEAD_STATUS, reply: res(403, {}) })));
   assert.equal((await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).class, 'auth');
-  // A later page failing is a failure too, not a partial list.
   serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: HEAD_STATUS, reply: (u) => (/start=0$/.test(u)
     ? res(200, { values: [status('SUCCESSFUL')], isLastPage: false, nextPageStart: 25 }) : res(500, {})) })));
   assert.equal((await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).ok, false);
-  // The base tip only sorts a failure: its failed read leaves the snapshot whole.
   serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: BASE_STATUS, reply: res(500, {}) })));
   const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
   assert.equal(snap.ok, true, snap.error);
@@ -579,7 +545,6 @@ test('a fork PR or a malformed commit id is never watched or checked', async () 
   assert.deepEqual([snap.ok, snap.class], [false, 'failed']);
   assert.equal(await serverPr.prCheckFacts({ prUrl: PR_URL, env: ENV }), null);
   assert.equal(f.calls.some((c) => /build-status|\/merge$|activities/.test(c.url)), false, 'nothing past the PR detail');
-  // A head commit id that is not a SHA is malformed; a bad base id only skips the base reads.
   serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: /pull-requests\/7$/,
     reply: res(200, watchPr({ fromRef: { ...watchPr().fromRef, latestCommit: '../../admin' } })) })));
   assert.equal((await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).ok, false);
@@ -613,8 +578,6 @@ test('activities: a poll reads at most 5 pages, newest first', async () => {
   assert.equal(f.calls.filter((c) => /activities/.test(c.url)).length, 5);
 });
 
-
-// ── git-info dispatch ────────────────────────────────────────────────────────
 test('git-info: a server remote dispatches createPr into the Bitbucket Server client (key = bitbucket-server)', async () => {
   const gi = await import('../src/core/git-info.mjs');
   await withEnv({ WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_TOKEN: 'tok' }, async () => {
@@ -623,7 +586,7 @@ test('git-info: a server remote dispatches createPr into the Bitbucket Server cl
   });
   const post = { body: null, auth: null };
   serverPr._testing.setFetch(async (url, init = {}) => {
-    if ((init.method || 'GET') === 'GET') return res(200, { values: [], isLastPage: true });   // no open PR to reuse
+    if ((init.method || 'GET') === 'GET') return res(200, { values: [], isLastPage: true });
     post.body = init.body ? JSON.parse(init.body) : null; post.auth = init.headers?.authorization;
     return { status: 201, ok: true, headers: { get: () => null }, json: async () => prJson({ id: 9 }) };
   });

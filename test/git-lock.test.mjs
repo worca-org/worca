@@ -1,9 +1,3 @@
-// test/git-lock.test.mjs
-// clearStaleGitLocks: a git killed while holding a lock (SIGKILL skips git's own cleanup)
-// leaves index.lock, HEAD.lock or the branch's ref lock behind, and every later add/commit
-// in that checkout fails with "File exists". The helper removes a lock only when it is old
-// enough that no live git can still own it. Run teardown is the real case, so the
-// linked-worktree gitdir and the common dir it shares with every worktree are covered.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, utimes, realpath, rm } from 'node:fs/promises';
@@ -36,8 +30,6 @@ function freshRepo() {
   return dir;
 }
 
-/** A linked worktree on `feature`. Its index and HEAD locks live under <repo>/.git/worktrees/<name>/,
- *  the branch ref and packed-refs locks in the common <repo>/.git that every worktree shares. */
 async function linkedWorktree() {
   const repo = await freshRepo();
   const wt = join(await tmp(), 'wt');
@@ -60,8 +52,6 @@ async function plantLock(path, ageMs) {
 
 const treeOf = (dir, ref) => g(dir, ['ls-tree', '-r', '--name-only', ref]).stdout.split('\n').filter(Boolean);
 
-// One repo: nothing to clear before any lock exists, then a fresh lock is planted
-// and must survive.
 test('nothing to clear: no lock, a fresh lock (kept), not a git checkout', async () => {
   const repo = await freshRepo();
   await checkRows([
@@ -78,8 +68,6 @@ test('nothing to clear: no lock, a fresh lock (kept), not a git checkout', async
   ]);
 });
 
-// One linked worktree: snapshot with no lock, then plant a stale lock and snapshot
-// again to a second path, then plant what a killed `git commit` leaves and snapshot a third time.
 test('snapshotWorktreePatch: no clearedLocks without a lock; past stale locks it saves the work and reports each removal', async () => {
   const { wt, lock, headLock, refLock } = await linkedWorktree();
   await writeFile(join(wt, 'feature.mjs'), 'export {};\n');
@@ -96,7 +84,6 @@ test('snapshotWorktreePatch: no clearedLocks without a lock; past stale locks it
       assert.equal(res.ok, true, JSON.stringify(res));
       assert.equal(res.file, out);
       assert.equal(existsSync(lock), false);
-      // the caller turns each one into a run warning / audit line, so the removal leaves a trace
       assert.deepEqual(res.clearedLocks.map((l) => l.path), [lock]);
       assert.ok(res.clearedLocks[0].ageMs >= STALE_INDEX_LOCK_MS);
       assert.match(staleGitLockNote(res.clearedLocks[0]), /removed a stale git index lock \(\d+ min old/);
@@ -166,7 +153,6 @@ test('onIndexCopy: the changes are saved while the index is held, and it stays a
   const { wt, lock } = await linkedWorktree();
   const index = lock.slice(0, -'.lock'.length);
   const seed = join(wt, 'seed.txt');
-  /** Saves as Discard does. `during` runs right before the save. */
   const save = async (during = () => {}) => {
     const out = join(await tmp(), 'a.patch');
     const now = () => (existsSync(index) ? readFileSync(index) : null);
@@ -194,7 +180,6 @@ test('onIndexCopy: the changes are saved while the index is held, and it stays a
     } },
     { name: 'also when the server stops in the middle of it, and once it is done a stop leaves the lock of another git alone', run: async () => {
       const copy = join(await tmp(), 'copy');
-      /** What the lock and the copy are after a process that runs `then`, which has `onIndexCopy`, `lock` and its `args`. */
       const leftBy = (then) => {
         const child = `import { writeFileSync } from 'node:fs';
           const { onIndexCopy } = await import(${JSON.stringify(new URL('../src/core/git-lock.mjs', import.meta.url).href)});

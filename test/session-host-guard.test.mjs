@@ -1,4 +1,3 @@
-// test/session-host-guard.test.mjs — the host-only hook refuses the main agent's own tools, never a sub-agent's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -24,7 +23,6 @@ test('the settings entry runs this file; the CLI half denies with the hook proto
   assert.equal(junk.stdout.trim(), '');
 });
 
-// ── v2 ──
 const run = (payload, args = [], env = {}) => spawnSync(process.execPath, [FILE, ...args],
   { input: typeof payload === 'string' ? payload : JSON.stringify(payload), env: { ...process.env, WORCA_SESSION_GUARD_FIELD: '', ...env }, encoding: 'utf8' });
 

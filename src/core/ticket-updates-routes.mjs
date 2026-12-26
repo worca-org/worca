@@ -1,6 +1,3 @@
-// src/core/ticket-updates-routes.mjs — Ticket updates' host routes (plans/ticket-updates-design.md §5, D8), behind the
-// `ticketUpdates` flag. The manage sheet reads and saves here; listProjects, listStatuses and legacyMove run in the server
-// through callSource with the saved profile, never from the browser (POST /api/sources/call's allowlist is unchanged).
 import { requireFlag } from './flags.mjs';
 import { redactAskText } from './ask/redact.mjs';
 import { callSource as shimCallSource, raisedTimeoutMs } from './plugin-shim.mjs';
@@ -11,22 +8,14 @@ import { validateTicketUpdates, isProjectKey, TU_CATEGORIES, TU_LIMITS } from '.
 
 export { isProjectKey };
 
-/** listProjects pages up to 2,000 Jira Cloud projects (§3, A6-D14); a source's longer `timeoutMs` raises it. */
 export const LIST_PROJECTS_TIMEOUT_MS = 60_000;
 export const CANNOT_UPDATE = 'This plugin cannot update tickets.';
 
 const isBag = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v : []);
-/** The shim's answer for a disabled plugin (plugin-shim.mjs): `plugin "<name>" is disabled — …`. */
 const DISABLED = /^plugin "[^"]+" is disabled\b/;
-/** Board 5 A's line, the answer to a save while the connection is not saved (D12). */
 const notSaved = (tracker) => `Save this connection first. Ticket updates read ${tracker}'s projects and statuses through it.`;
 
-/**
- * The task source and profile a request names, guarded as PUT /api/plugins/:name/config guards them: an unknown source 400,
- * a bad profile id 400, a multi-profile source without a roster profile 400. `allowNew` (GET only, Deviation 2): a
- * multi-profile source whose roster is empty may name no profile. null after an answer was sent.
- */
 function guard(req, res, manifest, name, { body = false, allowNew = false } = {}) {
   const src = body ? (isBag(req.body) ? req.body : {}) : (req.query || {});
   const sources = manifest.taskSources || [];
@@ -48,7 +37,6 @@ function guard(req, res, manifest, name, { body = false, allowNew = false } = {}
   return { source, profile: source.multiProfile ? profile : null, bucket: source.multiProfile ? profile : DEFAULT_PROFILE, roster };
 }
 
-/** 'saved' when the profile is in the roster and every required config field has a stored value (D12), else 'new'. */
 function connectionOf(ctx) {
   if (ctx.source.multiProfile && !ctx.profile) return 'new';
   const schema = list(ctx.source.configSchema);
@@ -60,7 +48,6 @@ function connectionOf(ctx) {
   return missing ? 'new' : 'saved';
 }
 
-/** The section header's "<label> (<id>)" parts; a single-profile source is its source's name. */
 function profileOf(ctx) {
   if (ctx.profile) {
     const p = ctx.roster.find((x) => x.id === ctx.profile);
@@ -69,7 +56,6 @@ function profileOf(ctx) {
   return ctx.source.multiProfile ? null : { id: DEFAULT_PROFILE, label: ctx.tracker };
 }
 
-/** legacyMove's answer (D4) checked against the source's config schema: the old field's key and label, and what it means. */
 function legacyOf(answer, source) {
   if (!isBag(answer) || typeof answer.field !== 'string') return null;
   const field = list(source.configSchema).find((f) => f && f.key === answer.field);
@@ -80,10 +66,6 @@ function legacyOf(answer, source) {
   return { field: field.key, label: field.label || field.key, target };
 }
 
-/**
- * Mount the four routes. Deps from ui/routes/marketplace/plugins.mjs: requirePlugin(req, res) → name | null (it answers the 404), readManifest(name)
- * → manifest | null, onChanged() after a save (the `plugins-changed` frame); callSource for tests.
- */
 export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, onChanged = () => {}, callSource = shimCallSource } = {}) {
   const gate = requireFlag('ticketUpdates');
   const P = '/api/plugins/:name/ticket-updates';
@@ -105,21 +87,16 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
     const first = String((err && err.message) || err).split(/\r?\n/)[0];
     // Why: Redact first, then cut: a cut through a token leaves a half that is no longer recognised.
     console.error(`ticket updates: ${op} via ${ctx.name}/${ctx.source.id} failed (${kind}):`, redactAskText(first).slice(0, 200));
-    // The shim's own `plugin "x" is disabled` is not product copy (source-reach's NOT_COPY), so it would read "stopped
-    // unexpectedly"; say what is true instead.
     const error = DISABLED.test(first) ? `Worca could not reach ${ctx.tracker}: the ${ctx.tracker} plugin is disabled.`
       : reachSentence(ctx.tracker, { kind, message: err && err.message });
     return res.status(502).json({ error, kind });
   }
-  /** A throw stays in the route: the log gets only a redacted first line, and the caller still gets a JSON answer. */
   const safe = (handler) => async (req, res) => {
     try { await handler(req, res); } catch (err) {
       console.error('ticket updates: route failed:', redactAskText(String((err && err.message) || err).split(/\r?\n/)[0]).slice(0, 200));
       if (!res.headersSent) res.status(500).json({ error: err && err.message ? String(err.message) : String(err) });
     }
   };
-  /** Does the connector say ticketUpdates? An absent capabilities op is "no"; any other failure throws. With no profile yet
-   *  (Deviation 2) the probe runs against the default bucket: capabilities needs no connection. */
   async function capable(ctx) {
     const probe = !ctx.profile && ctx.source.multiProfile ? { profile: DEFAULT_PROFILE, allowLegacyDefault: true } : {};
     try {
@@ -131,7 +108,6 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
     }
   }
 
-  // GET: what the sheet paints. No tracker call: capabilities, and legacyMove for a saved connection (Deviation 1), in parallel.
   app.get(P, gate, safe(async (req, res) => {
     const ctx = start(req, res, { allowNew: true });
     if (!ctx) return;
@@ -149,7 +125,6 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
     res.json({ available: true, connection, profile, saved: !!rec, projects: rec ? list(rec.projects) : [], rules: rec ? list(rec.rules) : [], legacy });
   }));
 
-  // GET projects: the tracker's projects, unfiltered (D9: the section's own picker sees them all).
   app.get(`${P}/projects`, gate, safe(async (req, res) => {
     const ctx = start(req, res);
     if (!ctx) return;
@@ -160,14 +135,11 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
     } catch (err) { failed(res, ctx, 'listProjects', err); }
   }));
 
-  // GET statuses: one project's statuses with their category (D1); a category outside the four is left out.
   app.get(`${P}/statuses`, gate, safe(async (req, res) => {
     const ctx = start(req, res);
     if (!ctx) return;
     const project = typeof req.query.project === 'string' ? req.query.project.trim() : '';
     if (!project) return res.status(400).json({ error: 'project is required' });
-    // A project is a key, never a path: a "." or ".." part, a second slash, "%" or a backslash would let the plugin's URL reach
-    // another tracker endpoint. One slash is GitHub's owner/repo (PR 2, decision 1); each plugin checks its own shape again.
     if (!isProjectKey(project)) return res.status(400).json({ error: 'project is not a project key' });
     try {
       const r = await run(ctx, 'listStatuses', { project });
@@ -176,8 +148,6 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
     } catch (err) { failed(res, ctx, 'listStatuses', err); }
   }));
 
-  // PUT: §4's checks first (a bad body never spawns a child), then the connection and the capability, then the record with
-  // who saved it and when.
   app.put(P, gate, safe(async (req, res) => {
     const ctx = start(req, res, { body: true });
     if (!ctx) return;
@@ -186,7 +156,6 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
       if (err && err.code === 'BAD_REQUEST') return res.status(400).json({ error: err.message });
       throw err;
     }
-    // D12: a connection that is not saved has no Ticket updates (board 5 A).
     if (connectionOf(ctx) !== 'saved') return res.status(409).json({ error: notSaved(ctx.tracker) });
     let ok;
     try { ok = await capable(ctx); } catch (err) { return failed(res, ctx, 'capabilities', err); }

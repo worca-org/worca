@@ -1,6 +1,3 @@
-// test/metrics-auto-home.test.mjs
-// autoMetricsHome: the create wizard no longer asks for a metrics home; POST /api/workspaces
-// adopts the ONE member that already records, and leaves it unset in every other case.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { autoMetricsHome } from '../src/core/metrics/sync.mjs';

@@ -1,7 +1,3 @@
-// v22: diff_comments + ask_card_comments + ask_run_links.comment_ids. The tables
-// arrive through BOTH the ladder step AND the schemaGaps() self-heal (a DB stamped
-// current by a divergent ladder must still get them) — structure mirrors
-// test/ask-db-schema.test.mjs (which now also holds the v21 ask_worktrees check).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,8 +11,6 @@ useTempHome(after);
 const tableNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name);
 const indexNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map((r) => r.name);
 
-// The same minimal seed the db.test.mjs migration ladder and ask-db-schema use: the
-// tables the incremental-column repair ALTERs.
 const MINIMAL_SEED = `
   CREATE TABLE pipelines (id TEXT PRIMARY KEY);
   CREATE TABLE workflows (id TEXT PRIMARY KEY, name TEXT);
@@ -39,9 +33,6 @@ test('fresh schema: diff_comments FKs/index/rowid, ask_card_comments FK', async 
       assert.ok(idx.includes('idx_diff_comments_run'));
     } },
     { name: 'v22: the table keeps a rowid — creation order (D17) depends on it', run: () => {
-      // A TEXT PRIMARY KEY table is NOT `WITHOUT ROWID`, so rowid is the monotonic
-      // insertion counter listDiffComments orders by. If someone ever adds WITHOUT
-      // ROWID this throws and the ordering guarantee is caught here, not in prod.
       assert.doesNotThrow(() => db.prepare('SELECT rowid FROM diff_comments LIMIT 1').get());
     } },
     { name: 'v22: ask_card_comments points at diff_comments', run: () => {
@@ -65,9 +56,9 @@ test('v22: deleting a comment cascades its ask_card_comments rows (foreign_keys=
 test('ladder: a v21 DB gets the v22 tables and column and is stamped current', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(MINIMAL_SEED);
-  db.exec('PRAGMA user_version = 17');   // 17 -> current first, so ask_run_links exists
+  db.exec('PRAGMA user_version = 17');
   migrate(db);
-  db.exec('PRAGMA user_version = 21');   // rewind the stamp only: a real v21 DB
+  db.exec('PRAGMA user_version = 21');
   db.exec('DROP TABLE ask_card_comments');
   db.exec('DROP TABLE diff_comments');
   migrate(db);
@@ -89,7 +80,7 @@ test('self-heal: a stamped-current DB missing the v22 tables, or only ask_run_li
       db.exec('DROP TABLE ask_card_comments');
       db.exec('DROP TABLE diff_comments');
       assert.ok(!tableNames(db).includes('diff_comments'), 'precondition');
-      migrate(db);                            // stamp is current -> reconcileSchema fast path
+      migrate(db);
       assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'stamp not rewritten');
       assert.ok(tableNames(db).includes('diff_comments'), 'healed by reconcileSchema');
       assert.ok(tableNames(db).includes('ask_card_comments'), 'healed by reconcileSchema');
@@ -100,8 +91,6 @@ test('self-heal: a stamped-current DB missing the v22 tables, or only ask_run_li
       db.exec(MINIMAL_SEED);
       db.exec('PRAGMA user_version = 17');
       migrate(db);
-      // node:sqlite has no reliable DROP COLUMN — rebuild the table without it.
-      // CREATE TABLE AS SELECT loses the PK, which is fine: only the column set matters.
       db.exec(`
         CREATE TABLE ask_run_links_old AS
           SELECT thread_id, run_id, pipeline_id, card_id, status, phase, created_at FROM ask_run_links;
@@ -116,18 +105,12 @@ test('self-heal: a stamped-current DB missing the v22 tables, or only ask_run_li
   ]);
 });
 
-// M3: comment_ids is the first INCREMENTAL_COLUMNS entry whose host table is
-// itself created by a gap-repair DDL. Every stamp where ask_run_links is created
-// by the SAME repairSchemaGaps pass (20 and 21 via applySchemaV22, the current
-// stamp via reconcileSchema) used to end up stamped current with the column
-// missing, and
-// updateRunLink({commentIds}) threw into the log-only catch at ui/server.mjs:1157.
 test('M3: a stamp that creates ask_run_links in the SAME repair pass still gets comment_ids in ONE migrate()', () => {
   for (const stamp of [20, 21, SCHEMA_VERSION]) {
     const db = new DatabaseSync(':memory:');
     db.exec(MINIMAL_SEED);
     db.exec(`PRAGMA user_version = ${stamp}`);
-    migrate(db);                                  // ONE pass, as a real process does at boot
+    migrate(db);
     assert.ok(tableNames(db).includes('ask_run_links'), `stamp ${stamp}: ask_run_links created`);
     assert.ok(cols(db, 'ask_run_links').includes('comment_ids'),
       `stamp ${stamp}: comment_ids present after ONE migrate()`);

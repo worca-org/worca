@@ -1,4 +1,3 @@
-// test/parity.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -101,7 +100,6 @@ test('npm pack ships no harness file and no flaky register', () => {
   assert.ok(paths.includes('src/core/dev-kit.mjs'), 'the loader ships, and returns null without the kit');
 });
 
-// A child process: only an exiting CLI proves that no server child (or browser) was left alive to hold its event loop.
 test('run with a missing Chrome stops every started target and exits 1 instead of hanging', { timeout: 180_000 }, () => {
   const out = tmpDir('parity-nochrome-');
   const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(ROOT, 'tools', 'parity.mjs'),
@@ -120,7 +118,8 @@ test('dev against itself: 0 route, visual and flow differences; 18 shots; signed
   const code = await main(['run', '--a', 'tree:.', '--b', 'tree:.', '--out', out, '--quick'], { log: () => {} });
   const r = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
   assert.deepEqual([r.routeDiffs.length, r.visualDiffs.length, r.failedFlows.length, r.signedOutProblems.length, r.problems.length], [0, 0, 0, 0, 0]);
-  assert.equal(code, 0);   // --quick: timings reported, not gated, so 0 means every other gate passed
+  assert.equal(code, 0);
+
   for (const side of ['a', 'b']) {
     const s = JSON.parse(readFileSync(join(out, side, 'snapshot.json'), 'utf8'));
     assert.equal(s.shots.length, 18);
@@ -132,7 +131,6 @@ test('dev against itself: 0 route, visual and flow differences; 18 shots; signed
   }
 });
 
-/** A copy of this tree (node_modules linked) with one edit; `edit(copyRoot)` changes one file. */
 function mutatedCopy(edit) {
   const copy = tmpDir('parity-mut-');
   cpSync(ROOT, copy, { recursive: true, filter: (src) => !/\/(node_modules|\.git)(\/|$)/.test(src) });
@@ -147,8 +145,6 @@ async function runAgainst(copy) {
   return { code, r: JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')) };
 }
 
-// GET /api/diff-comments/counts (ui/server.mjs:7558): one literal line, called by no file under ui/public or src/shared,
-// not used by boot (/api/health) or any flow, so renaming it changes the route table and nothing else.
 const MUTATED_ROUTE = 'GET /api/diff-comments/counts';
 
 test('route only: a copy tree with one route renamed reports only-in-a and only-in-b, 0 visual differences, exit 1', { skip, timeout: 900_000 }, async () => {
@@ -169,7 +165,7 @@ test('visual only: one colour on one element (the run state word) is a visual di
   assert.equal(code, 1);
   assert.equal(r.routeDiffs.length, 0);
   assert.ok(r.visualDiffs.length > 0);
-  assert.deepEqual([...new Set(r.visualDiffs.map((v) => v.page))].sort(), ['history', 'live-run']);   // both show the run's state line
+  assert.deepEqual([...new Set(r.visualDiffs.map((v) => v.page))].sort(), ['history', 'live-run']);
   assert.ok(r.visualDiffs.every((v) => v.pixels > 0 && v.pixels < 1280 * 800 * 0.01), 'a small region, not the whole page');
 });
 
@@ -178,9 +174,8 @@ test('CI-image parity is its own workflow: docker:A (branch) vs docker:B (split 
   const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
   assert.match(wf, /^on:\n {2}push:\n {4}branches: \[dev\]\n {2}pull_request:\n {4}branches: \[dev\]\n/m);
   assert.match(wf, /^ {4}types: \[opened, synchronize, reopened, edited\]$/m, 'a stacked PR retargeted to dev (edited) runs it too');
-  assert.doesNotMatch(wf, /^\s+paths(?:-ignore)?:/m);                       // a required check must never be skipped
+  assert.doesNotMatch(wf, /^\s+paths(?:-ignore)?:/m);
   assert.match(wf, /^ {4}name: parity \(tree against the CI image\)$/m, 'the required-check name never changes');
-  // both images come from the same Dockerfile and context; only the tarball differs
   assert.equal(wf.match(/^ {10}file: docker\/Dockerfile$/gm)?.length, 2);
   assert.equal(wf.match(/^ {10}context: \.$/gm)?.length, 2);
   assert.match(wf, /fetch-depth: 0/, 'readiness split clones HEAD with git clone --shared');
@@ -192,5 +187,5 @@ test('CI-image parity is its own workflow: docker:A (branch) vs docker:B (split 
   assert.doesNotMatch(wf, /continue-on-error/);
   assert.ok(!ci.includes('--b docker:'), 'the docker parity runs in one place');
   const pack = (y) => y.slice(y.indexOf('      - name: Pack @worca/app'), y.indexOf('      - uses: docker/setup-buildx-action'));
-  assert.ok(pack(wf).length > 100); assert.equal(pack(wf), pack(ci));      // same image inputs, same gha cache key
+  assert.ok(pack(wf).length > 100); assert.equal(pack(wf), pack(ci));
 });

@@ -1,7 +1,3 @@
-// test/design-agent-tools.test.mjs — what a Design agent may use (docs/design.md "What the agents can use"): the
-// tools a workflow agent has (files, the shell, the web), the picked project to read, and the capture kit to start the
-// product and shoot its real screens. No picture ever comes from the web: there is no download tool, and the prompts
-// say so.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';

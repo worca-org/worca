@@ -1,4 +1,3 @@
-// test/step-questions-db.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -21,7 +20,7 @@ test('writeStepQuestions partial-upserts, orders by (stepKey, round), and is a n
     { name: 'writeStepQuestions partial-upserts and readStepQuestions orders by (stepKey, round)', run: async () => {
       const { id } = await seedPipeline(await tmpProject());
       await writeStepQuestions(id, '1:s0_0', 1, { agentKey: 'planner', nodeId: 's0_0', questions: QS });
-      await writeStepQuestions(id, '1:s0_0', 1, { agentKey: 'planner', nodeId: 's0_0', answers: AS }); // second call keeps questions
+      await writeStepQuestions(id, '1:s0_0', 1, { agentKey: 'planner', nodeId: 's0_0', answers: AS });
       await writeStepQuestions(id, '3:s2_0#2', 1, { agentKey: 'implementer', nodeId: 's2_0', questions: QS });
       const rows = readStepQuestions(id);
       assert.equal(rows.length, 2);
@@ -29,7 +28,7 @@ test('writeStepQuestions partial-upserts, orders by (stepKey, round), and is a n
         stepKey: '1:s0_0', round: 1, nodeId: 's0_0', agentKey: 'planner',
         questions: QS.questions, answers: AS.answers,
       });
-      assert.deepEqual(rows[1].answers, []); // answers not yet written
+      assert.deepEqual(rows[1].answers, []);
       assert.equal(rows[1].nodeId, 's2_0');
     } },
     { name: 'writeStepQuestions is a no-op on missing args (never throws)', run: async () => {
@@ -50,7 +49,7 @@ test('readPipelineExtras carries stepQuestions; unknown pipeline yields []', asy
 test('answers-only partial call preserves previously written identity columns', async () => {
   const { id } = await seedPipeline(await tmpProject());
   await writeStepQuestions(id, '2:s1_0', 1, { agentKey: 'reviewer', nodeId: 's1_0', questions: QS });
-  await writeStepQuestions(id, '2:s1_0', 1, { answers: AS }); // identity omitted
+  await writeStepQuestions(id, '2:s1_0', 1, { answers: AS });
   const rows = readStepQuestions(id);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].nodeId, 's1_0', 'nodeId survives identity-omitting call');

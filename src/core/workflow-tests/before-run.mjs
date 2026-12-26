@@ -1,8 +1,3 @@
-// src/core/workflow-tests/before-run.mjs — workflow tests 3b (D75): "The command passes" run once on the start commit, before
-// the workflow changed anything (SWE-bench's FAIL_TO_PASS / PASS_TO_PASS). It runs in its own short-lived clone of Worca's copy
-// of the project (never a checkout registered in the copy: the copy reset, P40, only knows tries), the example's setup first,
-// under the try's outward guard (D56). The result is kept for a week per project, start commit, setup and command, and dropped
-// when the copy is made again (its stamp). Nothing here touches the person's repository.
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -23,7 +18,6 @@ const RUN_RE = /^run-[0-9a-f]{12}$/;
 const cacheDir = (key) => join(beforeRoot(), 'cache', key);
 const firstLine = (e) => redactHead(String(e && e.message ? e.message : e || '').trim().split(/\r?\n/)[0], 300);
 
-/** What one before run is for: the example's project, start commit and setup, and the command check. */
 export const beforeSpecOf = (example, check, startCommit = example.project.startCommit) => ({
   key: example.project.key, startCommit, setupCmd: example.project.setupCmd || null, cmd: check.cmd, timeoutMin: check.timeoutMin,
 });
@@ -32,7 +26,6 @@ export function beforeHash(spec) {
     .digest('hex').slice(0, 32);
 }
 
-/** The kept result for `spec`, or null: none, another version, another copy stamp, older than a week, or unreadable. */
 export async function readBefore(spec, { now = Date.now(), stamp = null } = {}) {
   if (!KEY_RE.test(String(spec.key || ''))) return null;
   try {
@@ -52,18 +45,8 @@ async function keep(spec, rec) {
   await rename(tmp, file);
 }
 
-// One run per spec in this server, shared by every caller of it (the tries of a test start together, D36). The run has its
-// own stop: it is stopped only when every caller waiting on it has stopped; a caller that stops alone is answered 'stopped'
-// at once while the run goes on for the others. Each caller's onPhase gets the phases, a late one first the current phase.
-const inflight = new Map();   // key → { ac, waiting, phase, subs, p }
+const inflight = new Map();
 const STOPPED = Object.freeze({ ran: false, reason: 'stopped' });
-/**
- * The command on the start commit: the kept result, else a fresh run (one at a time per spec in this server). Never throws
- * and never rejects: an error is `{ ran: false, reason: 'error', text }`.
- * @param {{key: string, startCommit: string, setupCmd: string|null, cmd: string, timeoutMin: number}} spec
- * @param {{signal?: AbortSignal|null, onPhase?: (p: 'copy'|'setup'|'command') => void, run?: Function, clone?: Function}} [o]
- *   `run` and `clone` (tests) are the first caller's.
- */
 export function beforeRun(spec, o = {}) {
   try {
     const { signal = null, onPhase = null } = o;
@@ -74,7 +57,7 @@ export function beforeRun(spec, o = {}) {
       const j = { ac: new AbortController(), waiting: 0, phase: null, subs: new Set() };
       const phase = (ph) => {
         j.phase = ph;
-        for (const f of j.subs) { try { f(ph); } catch { /* a caller's progress never stops the run */ } }
+        for (const f of j.subs) { try { f(ph); } catch {} }
       };
       j.p = (async () => (await readBefore(spec)) || runFresh(spec, { ...o, signal: j.ac.signal, onPhase: phase }))()
         .catch((e) => ({ ran: false, reason: 'error', text: firstLine(e) }))
@@ -92,7 +75,7 @@ function waitOn(k, job, signal, onPhase) {
   job.waiting += 1;
   if (onPhase) {
     job.subs.add(onPhase);
-    if (job.phase) { try { onPhase(job.phase); } catch { /* as above */ } }
+    if (job.phase) { try { onPhase(job.phase); } catch {} }
   }
   return new Promise((resolve) => {
     let done = false;
@@ -151,8 +134,8 @@ async function runFresh(spec, { signal = null, onPhase = () => {}, run = runShel
     const rec = { v: BEFORE_VERSION, key: spec.key, startCommit: spec.startCommit, setupCmd: spec.setupCmd || null, cmd: spec.cmd, timeoutMin: spec.timeoutMin,
       stamp, at: new Date().toISOString(), ok: !!r.ok, exitCode: r.exitCode ?? null, timedOut: !!r.timedOut, ms: r.ms ?? null,
       summary: '', tail: r.tail || '', tests: reader.result() };
-    rec.summary = testsSummary(rec.tests) || commandSummary(r.tail);   // as the try's command value (finding 5)
-    if (!rec.timedOut) await keep(spec, rec).catch(() => {});   // a run its time limit stopped says nothing worth keeping
+    rec.summary = testsSummary(rec.tests) || commandSummary(r.tail);
+    if (!rec.timedOut) await keep(spec, rec).catch(() => {});
     return { ...rec, ran: true, cached: false };
   } catch (e) {
     return { ran: false, reason: 'error', text: firstLine(e) };
@@ -166,11 +149,6 @@ async function runFresh(spec, { signal = null, onPhase = () => {}, run = runShel
   }
 }
 
-/**
- * D75, at boot: a before run's clone whose owner is gone (its process ended, or no heartbeat for 30 minutes) is removed, and
- * so is an owner file with no clone; a live owner's clone stays (a second UI may share the Worca home). Kept results older
- * than a week go too. Never throws.
- */
 export async function sweepBeforeRuns({ log = () => {}, now = Date.now(), alive = processAlive } = {}) {
   const out = { runs: 0, kept: 0 };
   const root = beforeRoot();
@@ -199,7 +177,7 @@ export async function sweepBeforeRuns({ log = () => {}, now = Date.now(), alive 
     try { files = (await readdir(join(root, 'cache', k))).filter((f) => f.endsWith('.json')); } catch { files = []; }
     for (const f of files) {
       const p = join(root, 'cache', k, f);
-      try { if (now - (await stat(p)).mtimeMs >= BEFORE_MAX_AGE_MS) { await rm(p, { force: true }); out.kept += 1; } } catch { /* the next one */ }
+      try { if (now - (await stat(p)).mtimeMs >= BEFORE_MAX_AGE_MS) { await rm(p, { force: true }); out.kept += 1; } } catch {}
     }
   }
   if (out.runs || out.kept) log('info', `workflow tests: removed ${out.runs} leftover before run(s) and ${out.kept} old kept result(s)`);

@@ -1,9 +1,3 @@
-// test/ask-api-policy-cards.test.mjs
-// The team-policy card end to end over WORCA_MOCK (docs/team-policy.md "Chat"), against a
-// real bare origin: the mock's propose_policy_change → the parent re-validates and mints the card
-// → POST /api/ask/threads/:id/cards/:cardId `applied` publishes ONE commit to the worca-policy
-// branch (the change happens HERE, behind the click) or `declined` changes nothing; each flips the
-// card, stores the synthetic notice row and starts the "[worca event] policy card …" turn.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -16,7 +10,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'pre-receive hooks / sh not portable to win32' : false;
-useGitSandbox(before, after);   // FIRST: pins HOME / GIT_CONFIG_GLOBAL for the server and the git calls
+useGitSandbox(before, after);
 useTempHome(after);
 
 const origCwd = process.cwd();
@@ -44,7 +38,6 @@ before(async () => {
   await addProject({ name: 'gateway', path: gw });
   gwKey = (await listProjects()).find((p) => p.path === gw).key;
   if (skip) return;
-  // The policy the PM already published: a soft per-pipeline cap of $25 that asks for a reason.
   const { enableTeamPolicy, publishPolicy, resolveProjectPolicy } = await import('../src/core/policy/sync.mjs');
   await enableTeamPolicy(gw, { mode: 'here', title: 'Gateway team policy' });
   const cur = (await resolveProjectPolicy(gw)).doc;
@@ -52,7 +45,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   mod._testing.ctx.runs.clear();
   if (srv) {
     await Promise.race([
@@ -75,7 +68,7 @@ const snapshot = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).js
 function openWs(query = '') {
   const ws = new WebSocket(`${wsBase}${query}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -162,7 +155,6 @@ test('policy card apply publishes one commit (applied + notice + event turn); de
 });
 
 test('a proposal the real validator refuses leaves a notice, never a card', { skip }, async () => {
-  // The branch already says $40: proposing $40 again is "nothing changes".
   const { card, thread } = await proposePolicy('set the policy cap to $40');
   assert.equal(card, null);
   const s = await snapshot(thread.id);

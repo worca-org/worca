@@ -1,12 +1,5 @@
-// src/core/ask/web-tools.mjs
-// The chat's web tools (docs/guardrails.md "Web access"): read a page, search, and a card that asks for a host that is not
-// allowed yet. They are there only when the server turned web access on for the turn. Every rule (https, the allowlist,
-// redirects, private addresses, data in the URL, caps) is enforced in web-fetch.mjs, not here.
-// No imports: the fetch, the search and the check of a card come in through deps.web (web-deps.mjs).
-
-/** The web tools: there with deps.web; web_search with a search address too. */
 export function webToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolError }) {
-  const webPageCache = new Map();    // url -> the converted, redacted page (web_fetch paging; one turn's process)
+  const webPageCache = new Map();
 
   function webHostsText(list) {
     if (list.includes('*')) return 'any public https host (the user switched on "any host")';
@@ -46,7 +39,6 @@ export function webToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolError }) 
       if (!url) throw new AskToolError('web_fetch: url is required');
       const offset = clampInt(input.offset, 0, 1_000_000, 0);
       const maxChars = clampInt(input.maxChars, 1, L.webPageMaxChars, L.webPageDefaultChars);
-      // One download per URL per turn: the later pages come from this cache (redacted once, so offsets are stable).
       let page = webPageCache.get(url);
       if (!page) {
         const r = await webCall('web_fetch', () => w.fetch(url));

@@ -1,4 +1,3 @@
-// test/ui-workflows-app.test.mjs — the Workflows view's app.js integration.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -11,8 +10,6 @@ const AGENTS = [
   { key: 'planner', displayName: 'Plan', domain: 'coding', color: 'violet', order: 1, metaVersion: 2, fanOut: true, asksQuestions: true,
     inputs: [{ id: 'task', type: 'md', required: true }, { id: 'revise', type: 'md', required: false, loop: true }],
     outputs: [{ id: 'plan', type: 'md', when: 'always' }] },
-  // `verdict` is required by V13 for any `when: blocking|clean` output — without
-  // it every graph carrying this agent is permanently invalid and Save never enables.
   { key: 'reviewer', displayName: 'Review', domain: 'coding', color: 'blue', order: 4, metaVersion: 2, asksQuestions: true,
     verdict: { filename: 'review-cycle{cycle}.json' },
     inputs: [{ id: 'plan', type: 'md', required: true }],
@@ -36,7 +33,6 @@ const GITDIFF = SCRIPTS.find((s) => s.key === 'gitDiff');
 const tick = async (n = 1) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 async function go(w, h) { w.location.hash = h; w.dispatchEvent(new w.Event('hashchange')); for (let i = 0; i < 6; i += 1) await tick(); }
 
-/** One made-up server: its rows, its registry and what it was asked. `handle(url, init)` answers a request. */
 function makeServer({ agentsFail = false, workflows = null, del = null, onboarding = null, workspaces = null, fetchHandler = null } = {}) {
   const rows = workflows || [DEFAULT_ROW, V2_ROW, V1_ROW];
   const deletes = [];
@@ -54,7 +50,6 @@ function makeServer({ agentsFail = false, workflows = null, del = null, onboardi
     if (path.endsWith('/api/agents/docsWriter') && method === 'GET') return json({ meta: DOCS, markdown: '# Docs' });
     if (path.endsWith('/api/agents/docsWriter') && method === 'PUT') return json({ meta: DOCS, markdown: '# Docs', warnings: [], updatedVariants: [] });
     if (path.endsWith('/api/agents/docsWriter') && method === 'DELETE') return json({ ok: true });
-    // Off: the page keeps an ok answer for its life, so only the test of that memo lets one through.
     if (path.endsWith('/api/scripts/runtimes')) return json({ error: 'no probe' }, 500);
     if (path.endsWith('/api/scripts/gitDiff/duplicate') && method === 'POST') return json({ meta: { ...GITDIFF, key: 'gitDiffCopy', origin: 'user' } }, 201);
     const sk = path.match(/\/api\/scripts\/([^/]+)(\/.*)?$/);
@@ -64,7 +59,7 @@ function makeServer({ agentsFail = false, workflows = null, del = null, onboardi
       if (sk[2] === '/cases') return json({ cases: [], userCases: [], casesWritable: true });
       return json({ meta, source: '// x\n', sourceWin32: '', sourcePath: '/x/' + meta.key, sourceTruncated: false, cases: [], userCases: [], casesWritable: true });
     }
-    if (onboarding && path.endsWith('/api/onboarding')) return json(onboarding);   // the Getting started status (tours)
+    if (onboarding && path.endsWith('/api/onboarding')) return json(onboarding);
     if (path.endsWith('/api/ask/models')) return json({ default: { model: 'claude-opus-5-5', effort: 'high' }, models: [] });
     if (path.endsWith('/api/ask/threads') && method === 'POST') return json({ thread: { id: 'ask_0000abcd', mode: 'composer', title: null } }, 201);
     if (/\/api\/ask\/threads\/[^/]+\/messages$/.test(path) && method === 'POST') return json({ userMessageId: 'askm_0000aaaa', assistantMessageId: 'askm_0000bbbb' }, 202);
@@ -118,20 +113,17 @@ function makeServer({ agentsFail = false, workflows = null, del = null, onboardi
   return { handle, requests, seams };
 }
 
-// The app asks the server of the test that runs; what it asks for as it loads is answered by a plain one.
 let server = makeServer();
 const downloads = [];
 const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: (url, init) => server.handle(url, init),
   setup: (window) => {
     window.requestAnimationFrame = globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-    // jsdom cannot follow a link: a click on a download link only notes its address.
     const click = window.HTMLElement.prototype.click;
     window.HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute('download')) downloads.push(this.getAttribute('href')); else click.call(this); };
   },
 });
 
-/** Escape out of every dialog the last test left open: the canvas takes no key while one is shown. */
 async function closeDialogs(w) {
   const open = () => [...w.document.querySelectorAll('[aria-modal="true"]')].filter((m) => !m.closest('.hidden, [hidden]'));
   let left = open();
@@ -144,13 +136,10 @@ async function closeDialogs(w) {
   assert.deepEqual(left.map((m) => m.id || m.className), [], 'the last test left a dialog open');
 }
 
-/** Put the Workflows view back to its first entry. The composer, the Library and the chat dock mount once and keep what
- *  the last test left, so each is put back through its own controls; the registry is marked stale, so the next entry
- *  asks the new test's server for agents and scripts. */
 async function resetWorkflowsView(w) {
   await closeDialogs(w);
-  if (!w.__gv()) return;   // never entered yet
-  if (w.location.hash.startsWith('#workflows')) app.go('');   // a second boot inside one test
+  if (!w.__gv()) return;
+  if (w.location.hash.startsWith('#workflows')) app.go('');
   const doc = w.document;
   w.__gv().c.loadTemplate(null);
   const lib = w.__wfv.library();
@@ -169,14 +158,13 @@ async function resetWorkflowsView(w) {
   lib.openFolder(['workflows', '_yours']);
   lib.setOpen(true);
   click(doc.getElementById('wfc-new'));
-  doc.activeElement.blur();   // New chat and a folder click take the focus
+  doc.activeElement.blur();
   app.recv({ type: 'scripts-changed' });
 }
 
-/** The app as the test's own server sees it: the one window reset, the Workflows view back to its first entry. */
 async function boot({ flags = null, ...opts } = {}) {
   const { window } = app;
-  await resetWorkflowsView(window);   // before the new server listens: what the reset asks for is not the test's
+  await resetWorkflowsView(window);
   await tick(2);
   server = makeServer(opts);
   await app.fresh(flags ? { flags } : {});
@@ -186,11 +174,6 @@ async function boot({ flags = null, ...opts } = {}) {
   return { window, requests: server.requests, recv: app.recv };
 }
 
-// -------------------------------------------------------------------- MAJ-16
-// gvAgents/gvAgentsAll/gvPortsFn are written ONLY by gvLoadAgents(). An agent or script write
-// marks them dirty: the OPEN view reloads at once (invalidateAgentCaches, the scripts-changed
-// frame), any other page reloads on its next entry into #workflows — never on a clean re-entry.
-// (Ported from ui-composer-app.test.mjs: the composer once kept a stale registry all session.)
 const TESTER = { key: 'tester', displayName: 'Test', domain: 'coding', color: 'green', order: 9, metaVersion: 2,
   inputs: [{ id: 'done', type: 'md', required: true }],
   outputs: [{ id: 'report', type: 'md', when: 'always' }] };
@@ -205,23 +188,20 @@ test('MAJ-16: an agent mutation made off the view refreshes the Library and port
   const { window: win } = await boot();
   await go(win, 'workflows');
   const doc = win.document;
-  win.__wfv.library().openFolder(['agents', 'coding']);   // planner (and, later, tester) sit in the coding folder
+  win.__wfv.library().openFolder(['agents', 'coding']);
   assert.ok(doc.querySelector('#wfv-library .wfl-item[data-item="agent:planner"]'), 'precondition: planner in the Library');
   assert.equal(doc.querySelector('#wfv-library .wfl-item[data-item="agent:tester"]'), null, 'precondition: no tester yet');
   assert.ok(win.__gv().v.ports({ id: 'n1', kind: 'agent', key: 'planner' }).inputs.some((p) => p.id === 'revise'),
     'precondition: planner has a revise input');
 
-  await go(win, 'runs');                          // OFF the view: on it, invalidateAgentCaches reloads at once
-  // The registry gains an agent AND planner loses a port…
+  await go(win, 'runs');
   const planner2 = { ...AGENTS[0], inputs: [{ id: 'task', type: 'md', required: true }] };
   win.__setAgents([planner2, AGENTS[1], TESTER]);
-  // …and a real agent mutation runs, which is what invalidates the caches.
   const p = win.__agents.deleteAgentCard(null, { key: 'gone', displayName: 'Gone' });
   await tick();
   doc.getElementById('confirm-ok').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
   await p;
 
-  // Nothing changes until the view is re-entered (it is not the live view).
   await reenterView(win);
   assert.ok(doc.querySelector('#wfv-library .wfl-item[data-item="agent:tester"]'), 'the new agent is in the Library');
   assert.equal(win.__gv().v.ports({ id: 'n1', kind: 'agent', key: 'planner' }).inputs.some((p2) => p2.id === 'revise'),
@@ -244,11 +224,11 @@ test('MAJ-16: re-entry refetches the registry only after an invalidation, and a 
       await reenterView(win);
       assert.equal(win.__agentFetches(), 0, 'a clean re-entry refetches nothing');
       win.__resetAgentFetches();
-      await mutate();                                   // ON the view: invalidateAgentCaches reloads now
+      await mutate();
       for (let i = 0; i < 4; i += 1) await tick();
       assert.ok(win.__agentFetches() > 0, 'the open view reloads at once');
       await go(win, 'runs');
-      await mutate();                                   // OFF the view: only marks the registry dirty
+      await mutate();
       win.__resetAgentFetches();
       await go(win, 'workflows');
       assert.ok(win.__agentFetches() > 0, 'the invalidated view reloads on re-entry');
@@ -292,13 +272,11 @@ test('importing a workflow with script commands shows them first; Cancel and Clo
   assert.equal(await p1, false);
   assert.equal(win.__rows.length, n0, 'Cancel imported nothing');
   assert.equal(modal.classList.contains('hidden'), true);
-  // The modal's own Close button settles the confirmation too (no promise left hanging).
   const pClose = win.__gvImport(withShell);
   await tick();
   doc.getElementById('plugin-modal-close').click();
   assert.equal(await pClose, false);
   assert.equal(win.__rows.length, n0);
-  // Escape settles it too: modal-guard hands Escape to #plugin-modal, whose dismiss hooks answer "no".
   const pEsc = win.__gvImport(withShell);
   await tick();
   doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -408,7 +386,7 @@ test('leaving the view closes an open save dialog: a modal left open in the hidd
   await go(w, 'workflows');
   w.__gv().c.openSaveDialog();
   assert.ok(w.document.querySelector('#wfv-dialog-host dialog[open]'));
-  await go(w, 'runs');                                                  // browser Back / a typed address: the Back button is inert under the modal
+  await go(w, 'runs');
   assert.equal(w.document.querySelector('#wfv-dialog-host dialog[open]'), null);
 });
 
@@ -457,7 +435,7 @@ test('an in-view hop (a Library tab, back to the bare canvas) only routes: it fe
 });
 
 test('#workflows/<id> opens any id the server keeps; a head that is no id says so, never nothing', async () => {
-  const LONG = `wf_${'a'.repeat(170)}`;              // a minted wf_<slug> has no length cap
+  const LONG = `wf_${'a'.repeat(170)}`;
   const rows = [DEFAULT_ROW, { ...V2_ROW, id: 'myflow', name: 'Mine' }, { ...V2_ROW, id: LONG, name: 'Long one' }];
   await checkRows([
     { name: 'an id with no wf_ prefix (kept from a POST /api/workflows body) opens', run: async () => {
@@ -496,7 +474,7 @@ test('#workflows/agents/<unknown key> (Back after a Delete, an old #agents/<key>
   const { window: w } = await boot();
   await go(w, 'workflows');
   const doc = w.document;
-  await w.__wfv.routeWorkflows('agents/nobody');     // ONE route, as a browser's one hashchange makes (go() routes twice)
+  await w.__wfv.routeWorkflows('agents/nobody');
   await tick(4);
   assert.equal(w.location.hash, '#workflows/agents');
   assert.equal(doc.getElementById('wfv-sheet').hidden, true, 'the sheet closed');
@@ -505,7 +483,7 @@ test('#workflows/agents/<unknown key> (Back after a Delete, an old #agents/<key>
   assert.equal(lastToast(doc).tone, 'err');
   assert.match(lastToast(doc).title, /^No agent "nobody"/);
   assert.equal(doc.activeElement.id, 'wfv-lib-toggle', 'focus is never left on <body>');
-  await go(w, 'agents/gone');                        // an old address lands the same way
+  await go(w, 'agents/gone');
   assert.equal(w.location.hash, '#workflows/agents');
   assert.equal(doc.getElementById('wfv-sheet').hidden, true);
   assert.match(lastToast(doc).title, /^No agent "gone"/);
@@ -525,7 +503,7 @@ test('Escape or × on an agent editor with unsaved changes asks first: Cancel ke
   const doc = w.document;
   const esc = () => doc.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   const asking = () => !doc.getElementById('confirm-modal').classList.contains('hidden');
-  await go(w, 'workflows/agents/planner');            // a View sheet: nothing to lose, Escape closes at once
+  await go(w, 'workflows/agents/planner');
   doc.getElementById('wfv-sheet-close').focus();
   esc();
   await tick(6);
@@ -554,7 +532,7 @@ test('Escape or × on an agent editor with unsaved changes asks first: Cancel ke
   assert.equal(w.location.hash, '#workflows/agents/docsWriter/edit');
   assert.equal(doc.querySelector('#agents-list .agent-f-desc').value, 'Writes better docs.', '… and the edit');
   assert.equal(doc.activeElement, field, '… and the caret');
-  field.value = 'Writes docs.';                      // typed back: now only the system prompt differs
+  field.value = 'Writes docs.';
   const md = doc.querySelector('#agents-list .agent-f-md');
   md.value += '\nAlways cite sources.';
   md.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -564,7 +542,7 @@ test('Escape or × on an agent editor with unsaved changes asks first: Cancel ke
   assert.equal(asking(), true, 'an edited system prompt counts');
   doc.getElementById('confirm-cancel').click();
   await tick(4);
-  md.value = md.value.replace('\nAlways cite sources.', '');   // back again: only the Fan-out box differs
+  md.value = md.value.replace('\nAlways cite sources.', '');
   const fanOut = doc.querySelector('#agents-list .agent-f-fanout');
   fanOut.checked = !fanOut.checked;
   fanOut.dispatchEvent(new w.Event('change', { bubbles: true }));
@@ -580,7 +558,7 @@ test('Escape or × on an agent editor with unsaved changes asks first: Cancel ke
   assert.equal(doc.getElementById('wfv-sheet').hidden, true, 'Discard closes the sheet');
   assert.equal(ended, 1, 'and ends the editor in it: its icon picker no longer listens on the page');
   assert.equal(w.location.hash, '#workflows');
-  await go(w, 'workflows/scripts/new/node');          // another sheet: the agent editor left behind is not its loss
+  await go(w, 'workflows/scripts/new/node');
   doc.getElementById('wfv-sheet-close').click();
   await tick(6);
   assert.equal(asking(), false);
@@ -600,7 +578,7 @@ test('Escape or × on an agent editor with unsaved changes asks first: Cancel ke
   const gone = doc.querySelector('#agents-list .agent-f-desc');
   gone.value = 'Thrown away.';
   gone.dispatchEvent(new w.Event('input', { bubbles: true }));
-  doc.querySelector('#agents-list .agent-edit-cancel').click();     // the card editor's own Cancel is the discard
+  doc.querySelector('#agents-list .agent-edit-cancel').click();
   doc.getElementById('wfv-sheet-close').focus();
   esc();
   await tick(6);
@@ -638,7 +616,7 @@ test('the agent sheet leaves Escape to a code editor (its Tab-out) and to an ope
     await tick(4);
     const ta = doc.querySelector('#agents-list .afm-editor textarea');
     ta.focus();
-    ta.value = ta.value.replace('"Pick"', '"Pick one"');           // a changed form: Discard would lose it
+    ta.value = ta.value.replace('"Pick"', '"Pick one"');
     ta.dispatchEvent(new w.Event('input', { bubbles: true }));
     esc();
     await tick(6);
@@ -652,7 +630,7 @@ test('the agent sheet leaves Escape to a code editor (its Tab-out) and to an ope
     esc();
     await tick(4);
     assert.equal(asking(), true, 'from a plain field Escape still asks');
-    desc.focus();                                                   // Tab left the confirm (it traps no focus) for the sheet
+    desc.focus();
     esc();
     await tick(4);
     assert.equal(asking(), false, 'Escape answers the open confirm, never a second one stacked on it');
@@ -695,7 +673,7 @@ test('the agent wizard asks before Escape drops a running generation or its draf
       runnerType: 'producer', color: 'green', inputs: [{ id: 'diff', type: 'md' }], outputs: [{ id: 'notes', type: 'md' }] }, markdown: '# Notes' } });
     esc();
     await tick(4);
-    done();                                            // the generation finishes under the open confirm
+    done();
     await tick(2);
     assert.equal(step(), 3, 'the draft landed');
     assert.equal(doc.activeElement.id, 'confirm-ok', 'the confirm keeps the focus');
@@ -803,13 +781,12 @@ test('Library Edit on a user agent opens the agent sheet with that one card in e
 test('a Library Delete on an agent confirms with the old text, deletes, toasts, and the Library drops the row', async () => {
   const { window: w, requests } = await boot();
   await go(w, 'workflows/agents');
-  // The stub's registry never changes: from the DELETE on, answer it without the agent, as the server would.
   const real = globalThis.fetch;
   globalThis.fetch = (u, init) => real(u, init).then((r) => (/\/api\/agents(\?|$)/.test(String(u)) && requests.some((q) => q.method === 'DELETE')
     ? { ...r, json: async () => { const v = await r.json(); return { ...v, agents: v.agents.filter((a) => a.key !== 'docsWriter') }; } } : r));
   try {
     const lib = w.__wfv.library();
-    lib.openFolder(['agents', 'general']);                 // docsWriter's domain folder
+    lib.openFolder(['agents', 'general']);
     w.document.querySelector('.wfl-item[data-item="agent:docsWriter"] .wfl-main').click();
     [...w.document.querySelectorAll('.wfl-item[data-item="agent:docsWriter"] .wfl-actions button')].find((b) => b.textContent === 'Delete').click();
     await tick();
@@ -826,7 +803,6 @@ test('a Library Delete on an agent confirms with the old text, deletes, toasts, 
 test('a Library Duplicate on a script saves <key>Copy, toasts, and shows the new row open and washed', async () => {
   const { window: w, requests } = await boot();
   await go(w, 'workflows/scripts');
-  // From the duplicate POST on, the registry lists the copy, as the server would.
   const real = globalThis.fetch;
   globalThis.fetch = (u, init) => real(u, init).then((r) => (/\/api\/scripts$/.test(String(u).split('?')[0]) && requests.some((q) => q.url.endsWith('/duplicate'))
     ? { ...r, json: async () => { const v = await r.json(); return { ...v, scripts: [...v.scripts, { ...v.scripts.find((s) => s.key === 'gitDiff'), key: 'gitDiffCopy', origin: 'user' }] }; } } : r));
@@ -857,11 +833,9 @@ test('drag-free add: a Library "+" spawns the agent on the canvas and selects it
   assert.deepEqual(c.selection(), { kind: 'node', id: c.template().nodes.at(-1).id });
 });
 
-// One body answers both export POSTs: the dry run reads created/updated/noop/conflicts, the write reads written/skipped.
 const EXPORT_BODY = { created: ['/h/.claude/skills/graph-one/SKILL.md'], updated: [], noop: [], skipped: [], conflicts: [], warnings: [], orphans: [],
   written: ['/h/.claude/skills/graph-one/SKILL.md'] };
 const exportReply = () => Promise.resolve({ ok: true, status: 200, json: async () => EXPORT_BODY });
-/** A Library workflow row's ⋯ menu item (#1127: Export… and Delete… live there). */
 function rowMenu(doc, id, label) {
   doc.querySelector(`#wfv-library .wfl-wf[data-id="${id}"] .wfl-more`).click();
   [...doc.querySelectorAll('.wfv-menu-item')].find((b) => b.textContent === label).click();
@@ -891,13 +865,13 @@ test('Export…: a backdrop click never closes it; while a Preview or an Export 
       name: `while ${what} is out, Cancel is disabled and Escape does nothing; the answer gives Cancel back`, run: async () => {
         let release;
         const gate = new Promise((r) => { release = r; });
-        let posts = 0;                               // hold the first POST (Export's own dry run); the write answers at once
+        let posts = 0;
         const { win, doc, modal, cancel } = await openExport({ fetchHandler: (url) => (url.endsWith('/export')
           ? ((posts += 1) === 1 ? gate.then(exportReply) : exportReply()) : null) });
         pickFormat(win, doc, 'skill');
         doc.getElementById(btnId).dispatchEvent(new win.Event('click'));
         assert.equal(cancel.disabled, true, 'no way out while the request is out');
-        cancel.dispatchEvent(new win.Event('click'));   // a synthetic click reaches a disabled button: cancel() must hold too
+        cancel.dispatchEvent(new win.Event('click'));
         pressEscape(win);
         await tick();
         assert.equal(discardPrompt(doc), null, 'not even the question');
@@ -944,7 +918,7 @@ test('Export…: a backdrop click never closes it; while a Preview or an Export 
       assert.ok(discardPrompt(doc), 'changed: Escape asks');
       keepEditing(doc);
       await tick();
-      doc.getElementById('export-apply-btn').dispatchEvent(new win.Event('click'));   // the dry run, then the write
+      doc.getElementById('export-apply-btn').dispatchEvent(new win.Event('click'));
       await tick(3);
       assert.equal(doc.getElementById('export-done').classList.contains('hidden'), false, 'the Done view is up');
       pressEscape(win);
@@ -1010,7 +984,6 @@ test('MAJ-6 (ported): a Library Open asks before discarding unsaved edits; Cance
   assert.notEqual(c.template().id, 'wf_g');
 });
 
-/** The Tests page of wf_g, booted, with a new example and a name typed into it. */
 async function typedExample() {
   const overview = { workflowId: 'wf_g', name: 'Graph one', ctx: { liveVersionNo: 1, latestVersionNo: 1 }, columns: [], examples: [], running: null, latest: null, pastRuns: [] };
   const { window: w } = await bootVersions({ workflows: [DEFAULT_ROW, V2_ROW, { ...V2_ROW, id: 'wf_h', name: 'Graph two' }],
@@ -1027,7 +1000,6 @@ async function typedExample() {
   const asks = () => !doc.getElementById('confirm-modal').classList.contains('hidden');
   const answer = (yes) => { doc.getElementById(yes ? 'confirm-ok' : 'confirm-cancel').click(); return tick(4); };
   const shows = () => [doc.querySelector('#wft-ex-name')?.value, w.__gv().c.template().id];
-  // As the browser does it: one hashchange, which go() fires a second time.
   const visit = (h) => { w.location.hash = h; return tick(10); };
   return { w, doc, row, asks, answer, shows, visit };
 }
@@ -1133,7 +1105,6 @@ test('the sheet takes focus and the view behind it goes inert; Escape closes it 
   await go(w, 'workflows/agents/new');
   assert.ok(doc.getElementById('wfv-sheet').contains(doc.activeElement), 'the New agent sheet takes focus too');
   assert.equal(doc.activeElement.id, 'agw-name', '… on its first field once painted');
-  // The script sheet: Escape in one of the controller's fields stays there; Escape on the sheet's Close leaves.
   await go(w, 'workflows/scripts/new/node');
   doc.querySelector('#scripts-host [data-field="meta:displayName"]').focus();
   esc();
@@ -1155,7 +1126,6 @@ test('deleting the agent its sheet shows hands focus to the Library toggle, neve
   const { window: w, requests } = await boot();
   await go(w, 'workflows/agents');
   const doc = w.document;
-  // From the DELETE on, the registry answers without the agent, and LATE: a real round trip lands after the hashchange.
   const real = globalThis.fetch;
   globalThis.fetch = (u, init) => real(u, init).then((r) => (/\/api\/agents(\?|$)/.test(String(u)) && requests.some((q) => q.method === 'DELETE')
     ? new Promise((done) => setTimeout(() => done({ ...r, json: async () => { const v = await r.json(); return { ...v, agents: v.agents.filter((a) => a.key !== 'docsWriter') }; } }), 30)) : r));
@@ -1182,7 +1152,6 @@ test('deleting the agent its sheet shows hands focus to the Library toggle, neve
 
 test('a Library Delete on a user script confirms, deletes, toasts and drops the row; a refusal says why and keeps it', async () => {
   const MINE = { ...SCRIPTS.find((s) => s.key === 'gitDiff'), key: 'myScript', displayName: 'My script', origin: 'user' };
-  // The registry lists the user script until its DELETE succeeds, as the server would.
   const withMine = (requests, status) => {
     const real = globalThis.fetch;
     globalThis.fetch = (u, init) => real(u, init).then((r) => (/\/api\/scripts$/.test(String(u).split('?')[0]) && (!init || !init.method || init.method === 'GET')
@@ -1191,7 +1160,7 @@ test('a Library Delete on a user script confirms, deletes, toasts and drops the 
   };
   const pressDelete = async (w) => {
     const row = w.document.querySelector('.wfl-item[data-item="script:myScript"]');
-    if (!row.querySelector('.wfl-detail')) row.querySelector('.wfl-main').click();     // open the row's actions
+    if (!row.querySelector('.wfl-detail')) row.querySelector('.wfl-main').click();
     [...w.document.querySelectorAll('.wfl-item[data-item="script:myScript"] .wfl-actions button')].find((b) => b.textContent === 'Delete').click();
     await tick();
   };
@@ -1249,7 +1218,7 @@ test('an archived workflow is deleted only after a confirm: it is permanent, and
     ? json({ workflows: requests.some((q) => q.method === 'DELETE' && q.url.endsWith('/wf_arch')) ? [] : [ARCH] }) : real(u, init));
   try {
     await go(w, 'workflows');
-    w.__wfv.library().openFolder(['workflows', '_archived']);   // the Archived folder (library.mjs ARCHIVED)
+    w.__wfv.library().openFolder(['workflows', '_archived']);
     const chip = () => w.document.querySelector('#wfv-library .wfl-arch .wfl-del');
     chip().click();
     await tick();
@@ -1319,7 +1288,6 @@ test('a chat agent draft opens the wizard at step 3 with the draft', async () =>
   const doc = w.document;
   assert.equal(doc.getElementById('agw-step-3').classList.contains('hidden'), false);
   assert.equal(doc.querySelector('#agw-step-3 .agent-f-name').value, 'Release Notes');
-  // The draft stays on its chat card: an untouched review step closes at once; an edited one asks.
   const esc = () => doc.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   const asking = () => !doc.getElementById('confirm-modal').classList.contains('hidden');
   doc.querySelector('#agw-step-3 .agent-f-name').focus();
@@ -1342,7 +1310,6 @@ test('a chat agent draft opens the wizard at step 3 with the draft', async () =>
   await tick(4);
   assert.equal(doc.getElementById('wfv-sheet').hidden, false);
   assert.equal(doc.querySelector('#agw-step-3 .agent-f-name').value, 'Release Notes Pro');
-  // Regenerate turns it into a generated (paid) draft: untouched, closing loses it, so it asks again.
   const real = globalThis.fetch;
   globalThis.fetch = (u, init) => (String(u).split('?')[0].endsWith('/api/agents/generate') && init && init.method === 'POST'
     ? Promise.resolve({ ok: true, status: 202, json: async () => ({ genId: 'gen_9' }) }) : real(u, init));
@@ -1453,7 +1420,6 @@ test('a chat agent draft keeps its chat key through the review step, renamed or 
   const saved = () => requests.filter((r) => r.method === 'POST' && r.url.split('?')[0].endsWith('/api/agents')).map((r) => JSON.parse(r.body).meta);
   const save = async () => { doc.getElementById('agw-save').click(); await tick(6); };
   try {
-    // Renamed in the review step: the chat card's Save & add, its `then` ops and a build's draft list name it by its chat key.
     await w.__wfv.openAgentDraft(DRAFT);
     await tick(6);
     const name = doc.querySelector('#agw-step-3 .agent-f-name');
@@ -1461,7 +1427,6 @@ test('a chat agent draft keeps its chat key through the review step, renamed or 
     name.dispatchEvent(new w.Event('input', { bubbles: true }));
     await save();
     assert.deepEqual(saved().map((m) => [m.key, m.displayName]), [['releaseNotes', 'Release Notes Pro']], 'the chat key, the new name');
-    // Regenerated on step 3: still the chat's draft.
     await w.__wfv.openAgentDraft(DRAFT);
     await tick(6);
     doc.getElementById('agw-regen').click();
@@ -1470,7 +1435,6 @@ test('a chat agent draft keeps its chat key through the review step, renamed or 
     await tick(2);
     await save();
     assert.equal(saved()[1].key, 'releaseNotes', 'a Regenerate keeps the chat key');
-    // Back to step 1 (an aborted Regenerate) and a Generate under another name: a new agent, its key follows its name.
     await w.__wfv.openAgentDraft(DRAFT);
     await tick(6);
     doc.getElementById('agw-regen').click();
@@ -1506,8 +1470,6 @@ test('the chat sends the OPEN canvas, and a canvas-edit card frame changes the c
   assert.equal(body.composer.docToken, c.docToken());
   assert.equal(body.composer.graph.nodes.length, 2);
   const depth = c.undoDepth();
-  // ask-model.mjs drops a seq'd frame for a message it has not seen unless it is `ask-start` (or a turn is in
-  // flight): open the turn first, exactly as test/ui-ask-workflow-card.test.mjs does.
   recv({ type: 'ask-start', threadId: 'ask_0000abcd', messageId: 'askm_0000bbbb', userMessageId: 'askm_0000aaaa',
     model: 'claude-opus-5-5', effort: 'high', startedAt: 't', seq: 1 });
   recv({ type: 'ask-card', threadId: 'ask_0000abcd', messageId: 'askm_0000bbbb', seq: 2, block: { kind: 'card', id: 'card_0000aaaa', state: 'proposed',
@@ -1559,11 +1521,11 @@ test('the inline Undo follows the canvas: ⌘Z on the chat edit disables it at o
     model: 'claude-opus-5-5', effort: 'high', startedAt: 't', seq: 1 });
   recv({ type: 'ask-card', threadId: 'ask_0000abcd', messageId: 'askm_0000bbbb', seq: 2, block });
   await tick(); await tick();
-  recv({ type: 'ask-card', threadId: 'ask_0000abcd', messageId: 'askm_0000bbbb', seq: 3, block: { ...block, state: 'applied' } });   // the server's flip
+  recv({ type: 'ask-card', threadId: 'ask_0000abcd', messageId: 'askm_0000bbbb', seq: 3, block: { ...block, state: 'applied' } });
   await tick(); await tick();
   const undo = () => [...doc.querySelectorAll('#wfc [data-card-id="card_0000aaaa"] button')].find((b) => b.textContent === 'Undo');
   assert.equal(undo().disabled, false);
-  c.undo();                                  // ⌘Z: Task/End and the open id are unchanged, so the Library signature holds
+  c.undo();
   await tick(); await tick();
   assert.equal(undo().disabled, true, 'afterRender repainted the dock before its Library early return');
 });
@@ -1645,7 +1607,7 @@ test('a chat edit waits while the user types in the Params popover: the field ke
   doc.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
   await tick(2);
   assert.ok(c.template().nodes.some((n) => n.id === 'n_shell001'), 'a Backspace in the field never deletes the card');
-  ta.blur();                                          // a textarea commits on blur: the focus has gone when `change` fires
+  ta.blur();
   ta.dispatchEvent(new w.Event('change', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 300));
   await tick(3);
@@ -1713,7 +1675,7 @@ test('a card button in flight is aria-disabled, never `disabled` (Chrome would d
   save.click();
   assert.equal(save.disabled, false, 'the in-flight button keeps its focus');
   assert.equal(save.getAttribute('aria-disabled'), 'true');
-  save.click();                                       // a second press while in flight is ignored
+  save.click();
   await tick(8);
   assert.equal(requests.filter((r) => r.method === 'POST' && /\/cards\/card_0000dddd$/.test(r.url)).length, 1, 'one save, not two');
   assert.equal(save.getAttribute('aria-disabled'), null, 'it re-enables itself when the call settles');
@@ -1741,7 +1703,7 @@ test('after a keyboard Undo on a chat edit the focus stays on the card, so Backs
   const sel = '#wfc [data-card-id="card_0000aaaa"]';
   const undo = [...doc.querySelectorAll(`${sel} button`)].find((b) => b.textContent === 'Undo');
   undo.focus();
-  undo.click();                                       // Enter on the focused button
+  undo.click();
   await tick(6);
   assert.equal(undo.isConnected, false, 'precondition: the Undo rebuilt its card');
   assert.ok(doc.querySelector(sel).contains(doc.activeElement), `the focus is on the rebuilt card, not ${doc.activeElement.tagName}`);
@@ -1793,7 +1755,7 @@ test('an own edit after a chat edit stands the reused card\'s inline Undo down (
   await tick(6);
   const undo = () => [...doc.querySelectorAll('#wfc [data-card-id="card_0000aaaa"] button')].find((b) => b.textContent === 'Undo');
   assert.equal(undo().disabled, false, 'precondition: the chat step is the canvas\'s last step');
-  assert.equal(c.applyOps([{ op: 'add_node', id: 'n_shell001', kind: 'script', key: 'shell', x: 400, y: 420 }], 'add shell').ok, true);   // the user's own edit
+  assert.equal(c.applyOps([{ op: 'add_node', id: 'n_shell001', kind: 'script', key: 'shell', x: 400, y: 420 }], 'add shell').ok, true);
   await tick(6);
   assert.equal(undo().disabled, true, 'an enabled Undo here would do nothing when clicked (undoLive is false)');
 });
@@ -1812,7 +1774,7 @@ test('another workflow opened drops a draft card\'s "Save & add to canvas" (sig 
   await tick(6);
   const has = () => [...doc.querySelectorAll('#wfc [data-card-id="card_0000dddd"] button')].some((b) => b.textContent === 'Add to canvas');
   assert.equal(has(), true, 'precondition');
-  await go(w, 'workflows/wf_g');                      // another saved workflow (a clean canvas: no discard prompt)
+  await go(w, 'workflows/wf_g');
   await tick(6);
   assert.notEqual(c.docToken(), draft.card.docToken);
   assert.equal(has(), false, 'the card was made for the other document');
@@ -1867,12 +1829,11 @@ test('review M1: after a zoom-menu pick, a toolbar toggle or the Library End "+"
   assert.equal(doc.activeElement, zoom, 'the zoom trigger');
   delOnFocus();
   assert.ok(c.template().nodes.some((n) => n.id === end.id), 'a zoom pick then Delete: End stays');
-  // Delete End, then place it again from the Library's Flow folder.
   c.select({ kind: 'node', id: end.id });
-  c.deleteSelection();                                    // the user's own delete (applyOps refuses a batch losing End)
+  c.deleteSelection();
   assert.equal(c.template().nodes.some((n) => n.kind === 'end'), false);
   await tick(2);
-  w.__wfv.library().openFolder(['agents', '_flow']);        // the pinned Flow folder (library.mjs FLOW)
+  w.__wfv.library().openFolder(['agents', '_flow']);
   const add = doc.querySelector('#wfv-library .wfl-item[data-item="flow:end"] .wfl-add');
   add.focus();
   add.click();
@@ -1900,7 +1861,7 @@ test('review m4: a failed runtimes probe is not cached — the next registry loa
   try {
     await go(w, 'workflows');
     assert.equal(probes, 1, 'the entry probed once and failed');
-    recv({ type: 'scripts-changed' });                    // the open view reloads the registry
+    recv({ type: 'scripts-changed' });
     await tick(6);
     assert.equal(probes, 2, 'a failure is asked again');
     recv({ type: 'scripts-changed' });
@@ -1976,7 +1937,7 @@ test('closing a sheet to its tab address (#workflows/agents) keeps the Library\'
   view.click();
   await tick(6);
   assert.equal(doc.getElementById('wfv-sheet').hidden, false, 'precondition: the agent sheet is open');
-  await go(w, 'workflows/agents');                          // routeWorkflows('agents'): close the sheet, then open('agents')
+  await go(w, 'workflows/agents');
   assert.equal(doc.getElementById('wfv-sheet').hidden, true);
   assert.equal(doc.querySelector('#wfv-library .wfl-folder[data-folder="agents/coding"]').getAttribute('aria-expanded'), 'true', 'the coding folder is still open');
   assert.equal(doc.activeElement.dataset.focusKey, 'agent:planner:View', 'focus back on the opener, never the fallback or <body>');
@@ -1989,12 +1950,10 @@ test('the open Library overlay is kept clear of a fit only while a useful band s
   const { c, v } = w.__gv();
   restoreAfter(t, w, 'innerWidth');
   restoreAfter(t, v.stage, 'getBoundingClientRect');
-  // jsdom has no layout: the window width and the stage the view measures, at a phone and at the 760 px overlay edge.
   const size = (inner, stage) => {
     Object.defineProperty(w, 'innerWidth', { configurable: true, value: inner });
     v.stage.getBoundingClientRect = () => ({ left: 8, top: 60, width: stage, height: 700, right: 8 + stage, bottom: 760, x: 8, y: 60 });
   };
-  /** The graph's left and right edges on the stage after the last fit. */
   const span = () => { const b = v.bounds(0); const t = v.getTransform(); return [b.x * t.z + t.x, (b.x + b.w) * t.z + t.x, t.z]; };
   size(390, 374);
   if (!w.__wfv.library().isOpen()) doc.getElementById('wfv-lib-toggle').click();
@@ -2006,7 +1965,7 @@ test('the open Library overlay is kept clear of a fit only while a useful band s
   let [left, right, z] = span();
   assert.ok(z > 0.1, `the graph is readable (zoom ${z}), not a dot`);
   assert.ok(left >= 0 && right <= 374 && right - left > 200, `it spans the 374 px stage: ${left}..${right}`);
-  size(760, 744);                                          // the overlay leaves 744 − 396 = 348 px: the fit stays left of it
+  size(760, 744);
   c.fit();
   [left, right] = span();
   assert.ok(left >= 0 && right <= 744 - 396 + 0.5, `it fits the band beside the overlay: ${left}..${right}`);
@@ -2034,7 +1993,7 @@ test('the Workflows tour on a Library that opens on Workflows (#1127): Default i
   await go(w, 'workflows');
   try {
     assert.equal(await until(() => target() === '#wfv-library .wfl-wf[data-id="wf_default"]'), true, `Workflows is selected and Built-in is open: Default itself: ${target()}`);
-    doc.querySelector('#wfv-library .wfl-folder[data-folder="workflows/_builtin"]').click();      // fold Built-in
+    doc.querySelector('#wfv-library .wfl-folder[data-folder="workflows/_builtin"]').click();
     assert.equal(await until(() => target() === FOLDED), true, `a folded Built-in is the hop: ${target()}`);
     assert.equal(text(), 'Open “Built-in”: the built-in Default workflow lives in this folder.');
     doc.getElementById('wfl-filter-btn').click();
@@ -2055,16 +2014,13 @@ test('the Workflows tour on a Library that opens on Workflows (#1127): Default i
   }
 });
 
-// Export… → Worca plugin → Marketplace (#717): the dialog re-reads the PR-capable marketplaces on every open (one may
-// have been added since). A reopen while that read is still in flight must start its own read — and the first read's
-// late answer must not paint over the new open's state.
 test('Export… → Marketplace: reopening the dialog mid-read starts a fresh marketplace read, and the stale answer never paints', async () => {
   const { window: w } = await boot();
   await go(w, 'workflows');
   w.__wfv.library().open('workflows');
   const doc = w.document;
   const real = globalThis.fetch;
-  const pending = [];                                        // one resolver per publish-targets request, in order
+  const pending = [];
   const fetchTargets = (u, init) => {
     if (!String(u).includes('/api/marketplaces/publish-targets')) return real(u, init);
     return new Promise((resolve) => pending.push((body) => resolve({ ok: true, status: 200, json: async () => body })));
@@ -2080,9 +2036,9 @@ test('Export… → Marketplace: reopening the dialog mid-read starts a fresh ma
   try {
     await openMarketplace();
     assert.equal(pending.length, 1, 'the first open reads the marketplaces');
-    await openMarketplace();                                 // reopened while the first read is still in flight
+    await openMarketplace();
     assert.equal(pending.length, 2, 'the reopen starts its own read instead of reusing the stale one');
-    pending[0]({ targets: [{ id: 'old', name: 'Old', repo: 'o/m', ref: null }], skipped: [] });   // the stale read answers late
+    pending[0]({ targets: [{ id: 'old', name: 'Old', repo: 'o/m', ref: null }], skipped: [] });
     await tick(2);
     assert.equal(options().includes('old'), false, 'the stale answer never paints');
     assert.equal(doc.getElementById('export-apply-btn').disabled, true, 'still waiting on the live read');
@@ -2090,7 +2046,6 @@ test('Export… → Marketplace: reopening the dialog mid-read starts a fresh ma
     await tick(2);
     assert.deepEqual(options(), ['new']);
     assert.equal(doc.getElementById('export-apply-btn').disabled, false);
-    // and the read is not stuck: a later switch away and back reuses the list without another request
     doc.querySelector('#export-plugin-dest .seg-btn[data-pdest="folder"]').click();
     doc.querySelector('#export-plugin-dest .seg-btn[data-pdest="marketplace"]').click();
     await tick();
@@ -2126,19 +2081,19 @@ test('the top row never overlaps: on a stage too narrow for both groups the stat
   const stage = doc.getElementById('wfv-stage');
   const status = doc.getElementById('wfv-status');
   const more = doc.getElementById('wfv-status-more');
-  let width = 796;                                           // jsdom has no layout: the widths a browser would report
+  let width = 796;
   restoreAfter(t, stage, 'clientWidth');
   for (const sel of ['.wfv-tl', '.wfv-tr']) restoreAfter(t, stage.querySelector(sel), 'offsetWidth');
   Object.defineProperty(stage, 'clientWidth', { configurable: true, get: () => width });
   Object.defineProperty(stage.querySelector('.wfv-tl'), 'offsetWidth', { configurable: true, get: () => 328 });
   Object.defineProperty(stage.querySelector('.wfv-tr'), 'offsetWidth', { configurable: true, get: () => (status.dataset.compact === 'true' ? 200 : 360) });
-  win.__gv().c.spawn({ key: 'planner' });                    // unwired ports: the badge and the chip show
+  win.__gv().c.spawn({ key: 'planner' });
   await tick(); await tick();
   assert.equal(doc.getElementById('wfv-errors').hidden, false);
   assert.equal(status.dataset.compact, 'false', '328 + 8 + 360 fits 772');
   assert.equal(more.hidden, true);
   assert.equal(stage.style.getPropertyValue('--wfv-tr-w'), '360px');
-  width = 620;                                               // the Library open in a 1024px window
+  width = 620;
   win.dispatchEvent(new win.Event('resize'));
   assert.equal(status.dataset.compact, 'true');
   assert.equal(more.hidden, false);
@@ -2181,7 +2136,6 @@ test('F-26: the Save reason is Save\'s tooltip and its aria-describedby descript
   assert.equal(save.title, '');
 });
 
-// ------------------------------------------------- Workflow versions (plans/workflow-tests-plan.md Part 1, Task 7)
 const VERSIONS_OVERVIEW = {
   workflowId: 'wf_g', name: 'Graph one', liveVersionNo: 1,
   draft: { changed: true, changes: ['Renamed since v1'], partsChanged: [], sinceLatest: { versionNo: 2, changed: true, changes: ['New step Fact check'] } },
@@ -2271,7 +2225,6 @@ test('Save version on a plugin-owned or built-in canvas saves a copy first, neve
     await tick(4);
     const dlg = w.document.querySelector('#wfv-dialog-host dialog[open]');
     assert.ok(dlg, `${id}: the Save dialog`);
-    // Since #1127 the address opens the row as an unsaved copy already, so the dialog saves that copy as a new row.
     assert.deepEqual([w.__gv().c.template().id, dlg.dataset.saveAs], ['', ''], `${id}: a copy, never the row itself`);
     assert.equal(w.document.getElementById('mk-dialog'), null, id);
     assert.equal(calls.filter((c) => c.method === 'POST').length, 0, id);
@@ -2309,7 +2262,7 @@ test('Save version on an edited canvas saves it first; an edit made while that s
   assert.equal(readVersions(), before, 'and asks for no versions yet');
   saveDialog().querySelector('.sd-confirm').click();
   await tick(4);
-  gv.spawn({ key: 'reviewer' });                           // the save carries the canvas from before this edit
+  gv.spawn({ key: 'reviewer' });
   held.shift()();
   await tick(8);
   assert.equal(lastToast(doc).title, 'Save version did not start');
@@ -2323,7 +2276,6 @@ test('Save version on an edited canvas saves it first; an edit made while that s
   assert.equal(doc.querySelector('#mk-dialog-title').textContent, 'Save version 3', 'saved whole: now the version dialog');
 });
 
-// ------------------------------------------------- The Versions page (plans/workflow-tests-plan.md Part 1, Task 8)
 const okJson = (v, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => v });
 const ctrlZ = (w, target, shiftKey = false) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: shiftKey ? 'Z' : 'z', ctrlKey: true, shiftKey, bubbles: true, cancelable: true }));
 
@@ -2351,7 +2303,7 @@ test('Versions page: ⌘Z and ⇧⌘Z never reach the hidden canvas; back on Can
 
 test('Versions page: the version table, and Use for new runs asks first, then switches', async () => {
   const used = { ...VERSIONS_OVERVIEW, liveVersionNo: 2, versions: VERSIONS_OVERVIEW.versions.map((v) => ({ ...v, inUse: v.versionNo === 2 })) };
-  let current = VERSIONS_OVERVIEW;                              // the server's state: Use switches it
+  let current = VERSIONS_OVERVIEW;
   const { window: w, calls } = await bootVersions({ versions: () => okJson(current),
     extra: (url, init) => (/\/versions\/2\/use$/.test(url) && init.method === 'POST' ? ((current = used), okJson(used)) : null) });
   await go(w, 'workflows/wf_g');
@@ -2368,7 +2320,6 @@ test('Versions page: the version table, and Use for new runs asks first, then sw
   assert.equal(doc.querySelector('#mk-dialog-title').textContent, 'Use v2 for new runs?');
   assert.deepEqual([...doc.querySelectorAll('#mk-dialog .wfv-changes li')].map((li) => li.textContent),
     ['New step Fact check'], 'what changes for new runs: the version in use → v2');
-  // I4 / D6: a Library edit is no difference between versions; the dialog says once that every version uses it.
   assert.equal(doc.querySelector('#mk-dialog .wfv-use-library').textContent, 'Agents and scripts edited in the Library since are used by every version.');
   assert.doesNotMatch(doc.getElementById('mk-dialog').textContent, /changed in the Library/);
   assert.doesNotMatch(doc.getElementById('mk-dialog').textContent, /From v1/);
@@ -2483,7 +2434,7 @@ test('Library ⋯ Versions… opens that workflow on its Versions page; not for 
     assert.ok(more, `${id}: a ⋯ button`);
     clickEl(w, more);
     const items = [...doc.querySelectorAll('.wfv-menu-item')];
-    clickEl(w, more);                       // close it again (toggle)
+    clickEl(w, more);
     return items;
   };
   for (const id of ['wf_default', 'wfp_demo_quick', 'wf_old']) assert.equal(menuOf(id).some((b) => b.textContent === 'Versions…'), false, id);
@@ -2628,7 +2579,6 @@ test('the Versions page\'s undo guard holds only in the Workflows view: elsewher
   assert.equal(away.defaultPrevented, false, 'another view keeps its own ⌘Z');
 });
 
-// ------------------------------------------------- Export picks what it exports (D17, canvas board 21 "Version")
 const EXPORT_OVERVIEW = {
   workflowId: 'wf_g', name: 'Graph one', liveVersionNo: 1, latestVersionNo: 2,
   draft: { changed: true, changes: ['New step Fact check'], partsChanged: [], sinceLatest: null },
@@ -2636,8 +2586,6 @@ const EXPORT_OVERVIEW = {
     { id: 1, versionNo: 1, note: 'First version for the team', by: null, createdAt: '2026-10-24', inUse: true, runs: 0, changes: ['First version'] }],
   history: [],
 };
-/** Export… on wf_g with the flag on (or off); `versions` answers GET /versions; every export POST body and every
- *  JSON download href is recorded. */
 async function openExportUse({ flag = true, versions = () => okJson(EXPORT_OVERVIEW) } = {}) {
   const posts = [];
   const versionReads = [];
@@ -2651,7 +2599,7 @@ async function openExportUse({ flag = true, versions = () => okJson(EXPORT_OVERV
   await go(win, 'workflows');
   win.__wfv.library().open('workflows');
   const doc = win.document;
-  const open = async () => { rowMenu(doc, 'wf_g', 'Export…'); await tick(4); };   // #1127: Export… lives in the row's ⋯
+  const open = async () => { rowMenu(doc, 'wf_g', 'Export…'); await tick(4); };
   await open();
   const g = (id) => doc.getElementById(id);
   return { win, doc, g, open, posts, downloads, versionReads,
@@ -2761,7 +2709,7 @@ test('Export… a late versions read never lands in a re-opened dialog', async (
   assert.equal(field.classList.contains('hidden'), true, 'nothing until the read answers');
   g('export-cancel').dispatchEvent(new win.Event('click'));
   await tick();
-  await open();                                            // the second read answers at once: no versions
+  await open();
   release();
   await tick(4);
   assert.equal(field.classList.contains('hidden'), true, 'the first open\'s answer is dropped');
@@ -2774,7 +2722,7 @@ test('Export… while the versions read is out: Download, Preview and Export wai
   const { win, doc, g, posts, downloads } = await openExportUse({ versions: () => held.then(() => okJson(EXPORT_OVERVIEW)) });
   const apply = g('export-apply-btn');
   assert.equal(apply.disabled, true, 'Download waits for the versions');
-  apply.dispatchEvent(new win.Event('click'));                // a synthetic click reaches a disabled button
+  apply.dispatchEvent(new win.Event('click'));
   assert.deepEqual(downloads, [], 'never the draft while the default is still unknown');
   pickFormat(win, doc, 'skill');
   assert.deepEqual([g('export-plan-btn').disabled, apply.disabled], [true, true], 'a format switch keeps them waiting');
@@ -2785,7 +2733,7 @@ test('Export… while the versions read is out: Download, Preview and Export wai
   release();
   await tick(4);
   assert.deepEqual([g('export-plan-btn').disabled, apply.disabled], [false, false]);
-  apply.dispatchEvent(new win.Event('click'));               // the dry run and the write: ONE body per click
+  apply.dispatchEvent(new win.Event('click'));
   await tick(4);
   assert.deepEqual(posts.map((p) => [p.use, !!p.dryRun]), [[1, true], [1, false]]);
   assert.deepEqual(Object.keys(posts[0]).filter((k) => k !== 'dryRun').sort(), Object.keys(posts[1]).filter((k) => k !== 'resolutions').sort());
@@ -2830,7 +2778,6 @@ test('Export… from the canvas (Workflows ▾ › Export…) shows the Version 
   assert.equal(downloads.at(-1), '/api/workflows/wf_g/json?use=1');
 });
 
-// ------------------------------------------------- The Tests page (plans/workflow-tests-part2-plan.md Task 10)
 const TESTS_OVERVIEW = {
   workflowId: 'wf_g', name: 'Graph one', ctx: { liveVersionNo: 1, latestVersionNo: 2 },
   columns: [{ use: 1, label: 'v1 · the team uses it' }, { use: 'draft', label: 'Your draft' }],
@@ -2944,7 +2891,7 @@ test('U-T9 (U-T4 review): opening New run again while on New ends the Run it onc
   await tick(12);
   const sel = doc.getElementById('workflowSelect');
   assert.equal(sel.value, 'wf_g');
-  clickEl(w, doc.getElementById('runs-new'));   // New run (the Runs page head since dev's #1458); already on #new: showView('new') runs again, with no hand-off
+  clickEl(w, doc.getElementById('runs-new'));
   await tick(6);
   const project = doc.getElementById('projectSelect');
   project.selectedIndex = 2;
@@ -2965,13 +2912,13 @@ test('U-T9 (U-T4 review): a pinned workflow the list no longer has falls back to
   await tick(12);
   const sel = doc.getElementById('workflowSelect');
   assert.equal(sel.value, 'wf_g');
-  rows.splice(rows.indexOf(V2_ROW), 1);   // the workflow is gone when the project is picked
+  rows.splice(rows.indexOf(V2_ROW), 1);
   const project = doc.getElementById('projectSelect');
   project.selectedIndex = 1;
   project.dispatchEvent(new w.Event('change', { bubbles: true }));
   await tick(12);
   assert.equal(sel.value, 'wf_default', 'the fallback');
-  rows.push(V2_ROW);   // it is back; the dead pin must not pull the choice to it
+  rows.push(V2_ROW);
   project.selectedIndex = 2;
   project.dispatchEvent(new w.Event('change', { bubbles: true }));
   await tick(12);
@@ -2998,12 +2945,10 @@ test('Tests page (Task 10 fix 1): Workflows ▾ › New canvas while it shows: t
   assert.equal(page.querySelector('.wft-empty button').textContent, 'Save the workflow', 'U-T14 (F31)');
 });
 
-// ------------------------------------------------- The example editor (plans/workflow-tests-part2-plan.md Task 11)
 const exampleRow = (e) => ({ id: e.id, name: e.name, hasRequest: true, files: e.files, fromAt: null, note: null, tries: 3, basics: 2, checks: 0,
   cells: { 1: null, draft: null } });
 const fullExample = (id, name) => ({ id, name, request: `The request of ${name}.`, answers: [], otherwise: 'pick',
   basics: { noError: true, noHelp: true, maxCostUsd: null, maxSentBack: null }, checks: [], tries: 3, files: [], note: null });
-/** A small examples store behind /api/workflows/wf_g/tests; `holdFiles` keeps every file upload waiting until released. */
 async function bootEditor({ holdFiles = false, running = null } = {}) {
   const store = { 4: fullExample(4, 'Bulk invoice export'), 7: fullExample(7, 'Weekly report') };
   let nextId = 8;
@@ -3132,10 +3077,8 @@ test('U-T9 fix round 1 (F17): removing a file of an example the running test is 
   assert.equal(page.querySelectorAll('.wft-file').length, 0);
 });
 
-// ------------------------------------------- Use a past run as a test example (plans/workflow-tests-part2-plan.md Task 12)
 const PAST_RUN = { pipelineId: 'p2', workflowId: 'wf_g', workflowName: 'Graph one', title: 'Saved filters', request: 'Write the brief.',
   files: ['usage.csv'], qa: [], use: 1, useLabel: 'v1', testable: true, reason: null, reasonText: null };
-/** The Tests list with one past run; `holdPast` keeps GET past-run waiting until released. */
 async function bootFromRun({ holdPast = false } = {}) {
   const log = [];
   const held = [];
@@ -3203,7 +3146,6 @@ test('Add from a past run (Task 12): the run is read after the page went back to
   assert.equal(doc.querySelector('#mk-dialog'), null, 'the canvas shows: board 3 does not open over it');
 });
 
-// ------------------------------- Compare and one example side by side (plans/workflow-tests-part2-plan.md Task 14)
 const CMP_RUN = { id: 7, kind: 'compare', a: 1, b: 'draft', tries: 3, status: 'done', finishedAt: '2026-10-26T10:00:00Z', capUsd: 15,
   connectors: 'real', exampleIds: [1] };
 const cmpTile = (passed) => ({ passed: { passed, total: 3 }, costPerTry: 0.5, timePerTry: 60000, sentBack: 1, steady: { n: 1, of: 1 } });
@@ -3216,8 +3158,6 @@ const SBS = { run: CMP_RUN, compareTitle: CMP.title, example: { id: 1, name: 'Bu
   row: CMP.model.examples[0], tries: [{ n: 1, a: SBS_TRY(1), b: SBS_TRY(4) }, { n: 2, a: SBS_TRY(2), b: SBS_TRY(5) }] };
 const PROGRESS_DONE = { run: { ...CMP_RUN }, title: CMP.title, done: 6, total: 6, costUsd: 3, estimateUsd: 3, capUsd: 15, quick: null, takenMs: 60000,
   minutesLeft: null, rows: [{ exampleId: 1, name: 'Bulk invoice export', label: null, dots: ['passed', 'passed', 'passed'], summary: 'Done · 3 of 3 passed' }] };
-/** The progress page of test 7 (done), its Compare, example 1 side by side, a try's whole result; `holdPost` holds POST /runs,
- *  `holdResult` the whole-result reads. */
 async function bootCompare({ holdPost = false, holdResult = false, sbs = SBS, changes = null } = {}) {
   const log = [];
   const held = [];
@@ -3331,7 +3271,7 @@ test('Side by side (Task 14 fix 4): a whole result that lands after another try 
   const { window: w, page, held } = await bootCompare({ holdResult: true });
   clickEl(w, page.querySelector('.wft-crow2:not(.is-head) .wft-ex-open'));
   await tick(6);
-  clickEl(w, [...page.querySelectorAll('.wft-outs button')][1]);   // try 1's v3 draft result: GET …/tries/4/result, held
+  clickEl(w, [...page.querySelectorAll('.wft-outs button')][1]);
   await tick(2);
   clickEl(w, [...page.querySelectorAll('[role="tab"]')][1]);
   held[0]();
@@ -3347,17 +3287,17 @@ test('Side by side (Task 13 step 0): a retried diff read is the only read: a rep
   const { window: w, page, log, held } = await bootCompare({ sbs, changes: (tryId, h) => {
     seen.push(tryId);
     const n = seen.filter((t) => t === tryId).length;
-    if (n === 1) return okJson({ error: 'Not read.' }, 500);                 // the card's first read fails
+    if (n === 1) return okJson({ error: 'Not read.' }, 500);
     return new Promise((r) => h.push(() => r({ ok: true, status: 200, json: async () => ({ patch: 'diff --git a/a.mjs b/a.mjs\n', cut: false }) })));
   } });
   clickEl(w, page.querySelector('.wft-crow2:not(.is-head) .wft-ex-open'));
   await tick(8);
   const reads = (id) => gets(log).filter((p) => p === `/runs/7/tries/${id}/changes`).length;
   assert.deepEqual([reads(1), reads(4)], [1, 1], 'one read per try; both failed');
-  clickEl(w, page.querySelector('[aria-label="Read all the changes, v1"]'));   // the retry: GET held
+  clickEl(w, page.querySelector('[aria-label="Read all the changes, v1"]'));
   await tick(2);
   assert.equal(reads(1), 2);
-  clickEl(w, page.querySelector('.wft-fbtn'));                                 // pickFile repaints while the retry is out
+  clickEl(w, page.querySelector('.wft-fbtn'));
   await tick(4);
   assert.equal(reads(1), 2, 'the repaint sends no second GET for the try being read');
   assert.equal(reads(4), 1, 'a failed read is not tried again by a repaint alone');
@@ -3375,7 +3315,6 @@ test('a workflows-changed frame (a chat save, #1126) re-reads the list into an O
   w.__rows.push(chatRow);
   recv({ type: 'workflows-changed', action: 'saved' });
   await tick(8);
-  // Default, Graph one and Legacy one are all coding: one domain, no folders — every row is drawn in the section.
   assert.ok(w.document.querySelector('.wfl-wf[data-item="workflow:wf_from-chat"]'), 'the saved row is listed without leaving the view');
   await go(w, 'running');
   const n0 = requests.length;
@@ -3472,7 +3411,6 @@ test('a workflow that is slow to come does not take the canvas from what was ope
   assert.deepEqual([c.template().id, name()], ['', blank]);
 });
 
-// ------------------------------------------------- U-T14 (F35): the address names the Tests page that shows
 test('U-T14 (F35): the Tests page writes #workflows/<id>/tests with replaceState (no history entry), the Canvas tab clears it, and an example editor names its example', async () => {
   const { window: w } = await bootEditor();
   const before = w.history.length;
@@ -3553,8 +3491,6 @@ test('Fix round 1 (F35): an example that finishes loading, or a gone test that f
   assert.deepEqual([w.location.hash, replaced], ['#runs', []], 'the late 404 fallback leaves the Runs address alone');
 });
 
-// The columns model picker in the real app (spec 2026-11-26 "The surfaces"): app.js hands the Workflows view the run's
-// default harness (GET /api/run-defaults), the readiness rows (GET /api/engines) and Add model on a harness.
 const PICK_ROW = { id: 'wf_agent', name: 'Agent one', version: 2, domain: 'coding',
   nodes: [{ id: 'n_task', kind: 'task', x: 60, y: 200, config: {} }, { id: 'n_a', kind: 'agent', key: 'planner', x: 400, y: 200, config: {} }, { id: 'n_end', kind: 'end', x: 960, y: 200, config: {} }],
   wires: [{ id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_a', port: 'task' } }] };
@@ -3583,7 +3519,6 @@ test('in the real app the run\'s default harness decides an inherit step\'s effo
     assert.deepEqual([...doc.querySelectorAll('.wfv-menu .wfv-menu-item')].map((b) => b.textContent).slice(1).sort(), efforts, engine);
     doc.querySelector('.wfv-tb [data-tb="model"]').click(); await tick(4);
     assert.equal(pickerOpt(doc, 'harness', engine).querySelector('.badge')?.textContent, 'Default', engine);
-    // Codex is not ready: listed only where it is the run's default harness, with the reason on its sign-in.
     if (engine === 'codex') {
       pickerOpt(doc, 'harness', 'codex').click(); await tick();
       assert.deepEqual([...doc.querySelectorAll('.mdl-cols-pop .mdl-st')].map((e) => [e.textContent, e.title]), [['Not ready', 'not signed in']], engine);
@@ -3607,7 +3542,7 @@ test('in the real app Add model under a harness with no models opens Add model o
 });
 
 test('every Test button says what the test, the server or the dropped connection said', async () => {
-  let answer = null;      // the next answer of every /test route: [status, body], or null for a dropped connection
+  let answer = null;
   const sent = [];
   const reply = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
   const { window: w } = await boot({ fetchHandler: (url, init) => {
@@ -3669,7 +3604,7 @@ test('every Test button says what the test, the server or the dropped connection
 });
 
 test('New run: a setting that was refused or never reached the server says so, and its row goes back to what is stored', async (t) => {
-  let answer = null;   // the next answer of a config write: [status, body], or null for a dropped connection
+  let answer = null;
   const writes = [];
   const said = [];
   const reply = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
@@ -3684,7 +3619,6 @@ test('New run: a setting that was refused or never reached the server says so, a
     }
     return path.endsWith('/api/config') ? reply(CONFIG) : null;
   } });
-  // the rows' change handler names these two without `window.`
   for (const k of ['HTMLInputElement', 'HTMLSelectElement']) { restoreAfter(t, globalThis, k); globalThis[k] = w[k]; }
   const doc = w.document;
   await go(w, 'new');
@@ -3724,7 +3658,7 @@ test('a page the server does not answer says so in words, never "HTTP 0"', async
 });
 
 test('Runs: a waiting run the server would not start or cancel says why and what to do', async () => {
-  let answer = null;   // the next answer of a schedule action: [status, body], or null for a dropped connection
+  let answer = null;
   const reply = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
   const { window: w } = await boot({ fetchHandler: (url, init) => {
     const path = url.split('?')[0];

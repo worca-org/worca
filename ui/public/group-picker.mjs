@@ -1,10 +1,3 @@
-// ui/public/group-picker.mjs — Add to group… (runs redesign §3.3), shared by the Runs list and the Chats column: a
-// popover anchored to its opener, placed and clamped with placeFlyout. A combobox over one listbox (topnav-search.mjs's
-// pattern): the focus stays in "Find or create a group" and aria-activedescendant names the highlighted option. Order:
-// New group…, Recent (group-add.mjs), All groups; while typing, the matches, then Create "…" unless the text is an
-// existing name (case-insensitive). Nothing is highlighted on open, so Enter on an empty search does nothing. Each
-// group: the one status dot (status-dot.mjs) and its "2/3". groups: [{ id, title, model }]. `anchor` may be a function
-// (the opener is rebuilt by a repaint): Esc focuses whatever it answers then.
 import { renderStatusDot } from './status-dot.mjs';
 import { placeFlyout } from './side-flyout.mjs';
 import { icon } from './icons.mjs';
@@ -82,7 +75,7 @@ export function openGroupPicker({ doc, anchor, groups, recent = [], onPick, onCr
   list.append(createSep, create);
 
   const foot = mk('p', 'gp-foot');
-  foot.setAttribute('aria-hidden', 'true');   // the roles already say it; the hint is for sighted keyboard users
+  foot.setAttribute('aria-hidden', 'true');
   const hint = (keys, text) => { const s = mk('span', 'gp-hint'); s.append(...keys.map((k) => mk('kbd', 'kbd', k)), ` ${text}`); return s; };
 
   const shown = () => [...list.querySelectorAll('[role="option"]')].filter((o) => !o.hidden);
@@ -136,13 +129,13 @@ export function openGroupPicker({ doc, anchor, groups, recent = [], onPick, onCr
     }
     if (e.key === 'Enter') { e.preventDefault(); if (active) acts.get(active)(); }
   });
-  list.addEventListener('mousedown', (e) => e.preventDefault());   // a click keeps the focus in the search
+  list.addEventListener('mousedown', (e) => e.preventDefault());
   list.addEventListener('click', (e) => { const o = e.target.closest?.('[role="option"]'); if (o && acts.has(o)) acts.get(o)(); });
   const onDown = (e) => { if (!el.contains(e.target) && e.target !== anchorEl()) close(); };
   paintFoot();
   el.append(q, list, foot);
   doc.body.append(el);
-  placeFlyout(el, anchorEl(), { mode: 'down', gap: 4, margin: 8, win: doc.defaultView });   // its default win is globalThis.window, unset under a test's JSDOM
+  placeFlyout(el, anchorEl(), { mode: 'down', gap: 4, margin: 8, win: doc.defaultView });
   doc.addEventListener('pointerdown', onDown, true);
   q.focus();
   let open = true;

@@ -1,7 +1,3 @@
-// test/ui-tool-browser.test.mjs — the Browser tool (issue 1064): what the address bar means, local addresses through
-// the preview proxy in a frame without allow-same-origin, other sites in their own origin, back and forward, the
-// fallback for a site that refuses framing, Open externally on a local and a hosted Worca, and the empty tab's
-// services and dev server offer ("Use this" saves the Action, starts it, and opens it once ready).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -107,7 +103,7 @@ test('another site loads in its own origin; even once its frame loads it says it
   assert.match(h.frame().getAttribute('sandbox'), /allow-same-origin/);
   clock.tick(79);
   assert.equal(h.host.querySelector('.tool-browser-slow'), null, 'precondition: the hint is not up yet');
-  h.frame().dispatchEvent(new h.win.Event('load'));   // Chrome fires load for its own refused-to-connect page too
+  h.frame().dispatchEvent(new h.win.Event('load'));
   clock.tick(1);
   const hint = h.host.querySelector('.tool-browser-slow');
   assert.match(hint.textContent, /does not allow being shown here/);
@@ -142,7 +138,7 @@ test('on a hosted Worca, Open externally opens the proxied page (sandboxed on it
 test('links the page follows move the address bar; Back and Forward walk the tab\'s own history', async () => {
   const h = harness(mint());
   const tab = await h.mount({ url: 'localhost:5173' });
-  h.post({ type: 'worca-preview:location', href: 'http://localhost:4317/preview/5173/tok/', title: 'Home' });   // its load
+  h.post({ type: 'worca-preview:location', href: 'http://localhost:4317/preview/5173/tok/', title: 'Home' });
   h.post({ type: 'worca-preview:location', href: 'http://localhost:4317/preview/5173/tok/about', title: 'About' });
   assert.equal(tab.state.url, 'http://localhost:5173/about');
   assert.equal(tab.state.title, 'About');
@@ -165,7 +161,7 @@ test('links the page follows move the address bar; Back and Forward walk the tab
 test('a redirect on load and a replaceState replace the address; they add no Back step that would redirect again', async () => {
   const h = harness(mint());
   const tab = await h.mount({ url: 'localhost:5173/admin' });
-  h.kind.focus(tab);   // every activation focuses the address bar
+  h.kind.focus(tab);
   const input = h.host.querySelector('.tool-browser-url input');
   h.post({ type: 'worca-preview:location', href: 'http://localhost:4317/preview/5173/tok/login' });
   assert.deepEqual([tab.state.url, tab.state.back], ['http://localhost:5173/login', undefined]);
@@ -309,7 +305,7 @@ test('a dev server pinned to its own port names it; a ready check that fails say
   h.host.querySelector('.tool-browser-offer button').click();
   await tick();
   await h.setServices([{ instanceId: 'i1', kind: 'service', member: PK, runId: 'r', status: 'running', url: 'http://localhost:5173', readyError: 'no answer on 5173' }]);
-  clock.tick(120);   // past waitMs: "It is taking long" must not replace the reason
+  clock.tick(120);
   assert.equal(h.host.querySelector('.tool-browser-status').textContent, 'It is running but did not answer: no answer on 5173');
   assert.equal(h.host.querySelector('.tool-browser-status').getAttribute('role'), 'status');
 });
@@ -327,7 +323,7 @@ test('a started service that stops says so for good; one never seen says it stop
   await h.setServices([{ instanceId: 'i1', kind: 'service', member: PK, runId: 'r', status: 'starting', url: 'http://localhost:4401' }]);
   await h.setServices([]);
   assert.equal(status(h), 'It stopped. Its log is on the run\'s Actions tab.');
-  clock.tick(120);   // past waitMs
+  clock.tick(120);
   assert.equal(status(h), 'It stopped. Its log is on the run\'s Actions tab.', '"taking long" never replaces it');
   const never = harness(routes('i2'), { waitMs: 60, clock });
   await never.mount();
@@ -432,12 +428,10 @@ test('an external page then a local one: a new iframe each time, never the allow
   assert.equal(ext.isConnected, false);
   assert.doesNotMatch(loc.getAttribute('sandbox'), /allow-same-origin/);
   assert.equal(h.host.querySelectorAll('iframe').length, 1);
-  // back to the external one: a new frame again
   h.press('Back');
   await tick();
   assert.notEqual(h.frame(), loc);
   assert.match(h.frame().getAttribute('sandbox'), /allow-same-origin/);
-  // forward to local through the remint: new frame, no same-origin
   h.press('Forward');
   await tick();
   assert.doesNotMatch(h.frame().getAttribute('sandbox'), /allow-same-origin/);
@@ -452,7 +446,7 @@ test('a remount while Use this is still starting keeps the auto-open', async () 
   const tab = await h.mount();
   h.host.querySelector('.tool-browser-offer button').click();
   await tick();
-  h.kind.unmount(tab);          // the person looks at another tab while the start request is in flight
+  h.kind.unmount(tab);
   h.kind.mount(tab, h.host, h.api);
   await tick();
   release({ instanceId: 'i1' });
@@ -523,7 +517,6 @@ test('a Use this start that becomes ready after the person typed an address leav
   assert.equal(tab.state.url, 'https://example.com/');
 });
 
-// ── in the real app (app.js + index.html) ───────────────────────────────────────────────────────────
 async function bootApp() {
   const { bootChat, ok } = await import('./helpers/chat-panel-boot.mjs');
   const SVC = { instanceId: 'act:r1:app:web', runId: 'r1', member: PK, actionId: 'web', label: 'Web', kind: 'service', status: 'ready',
@@ -632,7 +625,6 @@ test('in the real app: a divider drag turns framed pages off, so a Browser tab c
   assert.match(css, /body\.tool-resizing iframe\{pointer-events:none;?\}/);
 });
 
-/** The project page with its sync chip read (`remoteLabel`) and window.open recorded. */
 async function bootProjectWithRemote(remoteLabel) {
   const { bootChat, ok } = await import('./helpers/chat-panel-boot.mjs');
   const ctx = await bootChat({ url: `http://localhost:4317/#projects/${PK}`, arms: (url) => {
@@ -645,7 +637,7 @@ async function bootProjectWithRemote(remoteLabel) {
   const opened = [];
   ctx.window.open = (...args) => { opened.push(args); return null; };
   await ctx.settle(8);
-  await new Promise((r) => setTimeout(r, 400));   // the sync chips' read is coalesced (300 ms)
+  await new Promise((r) => setTimeout(r, 400));
   await ctx.settle(8);
   const doc = ctx.window.document;
   doc.querySelector('.tool-panel .tool-new').click();
@@ -667,7 +659,6 @@ test('in the real app: the + page offers the project\'s GitHub repo, opened in a
   }
 });
 
-/** The real app with two running services in the sidebar's Running actions (both with a globe). */
 async function bootTwoServices() {
   const { bootChat, ok } = await import('./helpers/chat-panel-boot.mjs');
   const svc = (n, port) => ({ instanceId: `act:r${n}:app:web`, runId: `r${n}`, member: PK, actionId: 'web', label: 'Web', kind: 'service',
@@ -695,7 +686,6 @@ test('in the real app: a Running actions repaint keeps the focus on the same row
   let f = a.doc.activeElement;
   assert.ok(f.classList.contains('act-srow-open'), f.className);
   assert.equal(f.closest('.act-srow').dataset.instanceId, id2, 'the same row\'s globe');
-  // The second service's address stops being one a frame may open: its row keeps Stop, loses the globe.
   await a.repaint([a.svc(1, 4417), { ...a.svc(2, 4418), url: 'javascript:alert(1)' }]);
   f = a.doc.activeElement;
   assert.ok(f.classList.contains('act-stop'), `focus on ${f.className || f.tagName}`);
@@ -709,7 +699,6 @@ test('in the real app: the globe in the rail flyout closes the flyout before the
   tile.click();
   await a.settle(4);
   assert.equal(fly.hidden, false, 'precondition: the flyout is open');
-  // Window capture runs before the flyout's own focusin close (focus leaving it), so this sees the explicit close only.
   const atFocus = [];
   a.window.addEventListener('focusin', (e) => { if (e.target.closest?.('.tool-panel')) atFocus.push(fly.hidden); }, true);
   a.row('#side-actions-fly-rows', 'act:r1:app:web').querySelector('.act-srow-open').click();
@@ -736,7 +725,7 @@ test('Pick element: aria-disabled with a reason off local previews; on a preview
   assert.equal(btn.getAttribute('aria-disabled'), 'false');
   const asked = [];
   h.frame().contentWindow.postMessage = (m) => asked.push(m);
-  h.post({ type: 'worca-preview:picked', selector: 'h1' });          // not asked for: ignored
+  h.post({ type: 'worca-preview:picked', selector: 'h1' });
   await tick();
   assert.equal(sent.length, 0);
   btn.click();
@@ -764,11 +753,8 @@ test('Pick element: aria-disabled with a reason off local previews; on a preview
   btn.click();
   h.post({ type: 'worca-preview:pick-cancel' });
   assert.equal(btn.getAttribute('aria-pressed'), 'false');
-  // A reload while picking ends the pick (the new token's mint), and a picked message the new page posts by itself
-  // is ignored.
   btn.click();
   assert.equal(btn.getAttribute('aria-pressed'), 'true');
-  // A link the page follows loads a new page whose shim starts unarmed: its location report arms it again.
   asked.length = 0;
   h.post({ type: 'worca-preview:location', href: 'http://localhost:4317/preview/5173/tok/next' });
   assert.deepEqual(asked, [{ type: 'worca-preview:pick', on: true }]);
@@ -819,7 +805,6 @@ test('in the real app: a chat\'s undelivered assistant tab joins the strip, mark
   assert.ok(gets() > before, 'the chat on screen: its tabs are pulled');
 });
 
-/** A project page whose panel shows a local Browser tab, with the pick route answered by `pick`. */
 async function bootPicking(pick) {
   const { bootChat, ok } = await import('./helpers/chat-panel-boot.mjs');
   const tools = { v: 1, tabs: [{ id: 'tab_pk1', kind: 'browser', scope: { type: 'project', id: PK }, state: { url: 'http://localhost:4417/' }, at: 1 }],

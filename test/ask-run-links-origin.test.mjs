@@ -1,6 +1,3 @@
-// test/ask-run-links-origin.test.mjs — where a chat's run link came from (plan 06, S20) over WORCA_MOCK, with the setup
-// of test/ask-api-cards.test.mjs: a card's Start links with origin `card`, track_run with `track`, and a later track_run
-// keeps `card`. attachAskFollower reads the link's origin once and hands every follower event to runFollowerEvent.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -43,7 +40,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false, runStart: 'ask' });   // no flag gates the chat's reply to a card's run: off in this HOME; these cards wait for Start (chat flow C5)
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false, runStart: 'ask' });
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -52,12 +49,12 @@ before(async () => {
   gitInit(projectDir);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });
-  await setCurrentSourceBranch(projectDir);   // the card names no branch
+  await setCurrentSourceBranch(projectDir);
   projectKey = (await listProjects()).find((p) => p.path === projectDir).key;
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   await stopAndSettle(mod._testing.ctx.runs).catch(() => {});
   mod._testing.ctx.runs.clear();
   if (srv) {
@@ -90,12 +87,11 @@ function waitFor(pred, timeoutMs = WAIT_FOR_MS) {
   });
 }
 
-/** One mock turn that proposes a run card for the project; returns the thread and the proposed card block. */
 async function proposeCard() {
   const thread = (await (await post('/api/ask/threads', {})).json()).thread;
   const ws = new WebSocket(`${wsBase}?threadId=${thread.id}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   const r = await post(`/api/ask/threads/${thread.id}/messages`, { text: 'propose a run for this project', ...MODEL, context: { projectKey } });
   assert.equal(r.status, 202);
@@ -120,13 +116,11 @@ test("a card's Start links with origin card; track_run links with track; a later
     assert.equal(link.runId, runId);
     assert.equal(link.origin, 'card', 'the card\'s Start says where the link came from');
 
-    // track_run on the same (live) run: the link row is patched, never re-made, so it keeps `card`.
     await waitFor(() => mod._testing.ctx.runs.get(runId)?.pipelineId);
     const again = mod._testing.askTrackRun(thread.id, { id: runId }, null);
     assert.equal(again.ok, true);
     assert.deepEqual(listRunLinks(thread.id).map((l) => [l.runId, l.origin]), [[runId, 'card']]);
 
-    // track_run on another run makes a `track` link.
     const { id: oldId } = await seedPipeline(projectDir, { title: 'Old run', status: 'done', steps: [] });
     assert.equal(mod._testing.askTrackRun(thread.id, { id: oldId }, null).ok, true);
     assert.equal(listRunLinks(thread.id).find((l) => l.runId === oldId).origin, 'track');
@@ -155,7 +149,6 @@ test('attachAskFollower reads the link\'s origin and hands each event to runFoll
       { link, event: { kind: 'ended', status: 'stopped', by: 'person' } },
     ]);
 
-    // A follower whose link row is missing (or old, NULL) reads `track`; the origin is read once, at attach.
     seen.length = 0;
     const t2 = createThread();
     const orch2 = mkOrch();

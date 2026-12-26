@@ -1,16 +1,11 @@
-// test/artifact-viewer-kind.test.mjs — which viewer an artifact opens in, as one table over the kind and the path
-// (ui/public/artifacts/render.mjs viewerKindFor). The shared table (src/shared/artifact-kinds.mjs) answers for a path
-// alone and differs on purpose; its own answers are pinned in artifact-kinds.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { viewerKindFor } from '../ui/public/artifacts/render.mjs';
 import { viewerKindFor as kindForPath, mimeForPath } from '../src/shared/artifact-kinds.mjs';
 
-/** Kinds with an answer of their own, and what each gives a file whose name decides nothing. */
 const BY_KIND = { plan: 'markdown', review: 'markdown', result: 'diff', questions: 'text', extra: 'text', '': 'text' };
 const KINDS = [...Object.keys(BY_KIND), null, undefined];
 
-/** Endings that decide the viewer whatever the kind says. */
 const BY_ENDING = {
   markdown: ['md'],
   diff: ['diff', 'patch'],

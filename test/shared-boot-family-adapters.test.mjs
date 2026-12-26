@@ -1,7 +1,3 @@
-// test/shared-boot-family-adapters.test.mjs — the run-page and History detail adapters over the shared app boot:
-// runPageOn(app) (test/helpers/run-page-boot.mjs), historyFetch and detailOn(app)
-// (test/helpers/history-detail-boot.mjs). Their contract against a recording stand-in for the app, then each on the
-// real shared app. The helpers are read as namespaces, so a missing export fails its own tests, not the file's load.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,10 +13,8 @@ const app = useSharedApp({ before, beforeEach, after });
 
 const { PROJECT, ROW, DETAIL, DETAIL_URL, detailHash } = history;
 const PROJECTS = { projects: [{ name: 'proj', path: PROJECT, exists: true }] };
-// What useSharedApp's fresh() accepts; any other key throws.
 const FRESH_KEYS = ['fetchHandler', 'local', 'session', 'hooks', 'flags', 'level', 'hash'];
 
-// The parts of the shared app an adapter may touch, recording what it asks for.
 function recordingApp() {
   const seen = { fresh: [], gone: [], removed: [] };
   const stand = {
@@ -62,7 +56,6 @@ test('the adapters\' functions are not named like the helpers\' own boots', () =
   assert.deepEqual(names.filter((n) => ['bootApp', 'bootDetail', 'bootChat', 'bootGitApp', 'boot'].includes(n)), []);
 });
 
-// ── runPageOn ───────────────────────────────────────────────────────────────
 test('runPageOn resets the app with just the options the test gave', async () => {
   const { app: stand, seen } = recordingApp();
   const openPage = runPage.runPageOn(stand);
@@ -90,7 +83,6 @@ test('runPageOn\'s ctx is the app plus showRunning, which forgets the remembered
   assert.deepEqual(seen.gone, ['runs']);
 });
 
-// ── historyFetch and detailOn ───────────────────────────────────────────────
 test('historyFetch answers /api/projects with the History project, behind the test\'s handler, and nothing else', async () => {
   const bare = history.historyFetch();
   assert.deepEqual(await bodyOf(bare('/api/projects', {})), PROJECTS);
@@ -179,7 +171,6 @@ test('detailOn detail() takes the test\'s rows, detail and budget, asks its arms
   assert.equal(await bodyOf(options.fetchHandler(DETAIL_URL, {})), detail);
 });
 
-// ── on the real shared app ──────────────────────────────────────────────────
 const CLARIFY = {
   id: 'clarify-adapter', kind: 'clarify',
   questions: [{ id: 'q1', question: 'Where to store sessions?', options: ['Redis', 'Postgres', ''], allowFreeText: true }],

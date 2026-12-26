@@ -1,14 +1,9 @@
-/* ---------- the `workflow` question arm (spec §7.4): Auto's proposal in a qpanel ---------- */
 .qpanel-workflow .qpanel-head .qcount{font-family:var(--mono);font-weight:600;}
 .qbody{display:flex;flex-direction:column;margin-top:12px;}
 .qbody>*{min-width:0;}
 .qnote{margin:12px 0;padding:10px 12px;background:var(--amber-wash-2);border:1px solid var(--amber-line);border-radius:var(--r-sm);font-size:13px;line-height:1.5;color:var(--ink-2);}
 .qnote b{font-weight:600;color:var(--ink);}
-/* The revise echo already carries its own 12px bottom margin — one child-selector
-   deeper than the generic name margin below, so it wins wherever both match. */
 .ask-wfcard-body>.qnote+.ask-wfcard-namewrap{margin-top:0;}
-/* The agent table is one stacked card per agent (name, then model | effort, then the two switches, each
-   labelled), so it never depends on the panel being wide enough for five fixed columns. */
 .qtune{display:block;width:100%;font-size:13px;}
 .qtune thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);}
 .qtune tbody{display:block;}
@@ -22,27 +17,23 @@
 .qtune td.qtune-sw-cell{display:flex;align-items:center;min-height:24px;}
 .qtune-sw{display:inline-flex;align-items:center;gap:8px;position:relative;cursor:pointer;}
 .qtune-sw-t{font-size:var(--fs-body);color:var(--ink-2);}
-/* Disclosures on the workflow review panel: Why this? · Show graph · Customize agents */
 .wf-namelabel{flex:0 0 auto;font-weight:600;font-size:15px;line-height:1.35;color:var(--ink-3);}
-/* The preview: always visible, the whole card is one button that opens the large pan/zoom popup. */
 .wf-preview{display:block;position:relative;width:100%;margin:16px 0 0;padding:0;border:0;border-radius:var(--r-sm);background:transparent;font:inherit;text-align:left;cursor:zoom-in;}
 .wf-preview .ask-wfcard-graph{margin-top:0;transition:border-color .15s,height .24s cubic-bezier(.2,.7,.3,1);}
 .wf-preview:hover .ask-wfcard-graph{border-color:var(--hover-outline);}
 .wf-preview:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .wf-preview-hint{position:absolute;top:10px;right:10px;padding:3px 10px;border-radius:var(--r-xs);background:var(--panel);border:1px solid var(--line);color:var(--ink-2);font-size:var(--fs-meta);font-weight:600;opacity:0;transition:opacity .15s;pointer-events:none;}
 .wf-preview:hover .wf-preview-hint,.wf-preview:focus-visible .wf-preview-hint{opacity:1;}
-/* Why this? — three plain rows: label left, value right */
 .wf-facts{display:grid;grid-template-columns:max-content 1fr;gap:8px 20px;margin:0;font-size:13px;line-height:1.5;}
 .wf-facts dt{color:var(--ink-3);}
 .wf-facts dd{margin:0;color:var(--ink-2);min-width:0;}
 .wf-facts .ask-wfcard-match{margin:0;padding-left:0;}
 .wf-facts .ask-wfcard-match svg{display:none;}
-/* The large workflow popup */
 .wf-pop .wf-pop-card{width:min(1120px,100%);height:min(780px,88vh);max-height:none;display:flex;flex-direction:column;overflow:hidden;padding:0;}
 .wf-pop-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line);}
 .wf-pop-head h2{margin:0;font-size:var(--fs-section);font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .wf-pop-canvas{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;background:var(--canvas-2) radial-gradient(circle,var(--line-2) 1.1px,transparent 1.1px);background-size:22px 22px;}
-.wf-pop-canvas .gv-stage.gv-flow{position:absolute;inset:0;width:auto;height:100% !important;cursor:grab;}   /* the view sets an inline height from its rows; the popup's stage always fills the canvas */
+.wf-pop-canvas .gv-stage.gv-flow{position:absolute;inset:0;width:auto;height:100% !important;cursor:grab;}
 .wf-pop-canvas .gv-nav{right:16px;bottom:16px;}
 .wf-pop-hint{padding:10px 20px;border-top:1px solid var(--line);font-size:var(--fs-meta);color:var(--ink-3);}
 .wf-discs{display:flex;flex-direction:column;margin-top:16px;border-top:1px solid var(--line);}
@@ -61,10 +52,9 @@
 .qfree-area{margin-top:12px;min-height:64px;resize:vertical;line-height:1.5;}
 .qfree-area[hidden]{display:none;}
 .qfree.qfree-err{border-color:var(--red);}
-/* The proposal foot: every action is a design-system .btn (one height, one type size); these set layout only. */
 .wf-cancel{margin-right:auto;}
-.wf-send[hidden]{display:none;}   /* .btn's display:inline-flex would otherwise beat [hidden] */
-:is(.rd-questions,.chat-rc-q) .qanswered{font:600 var(--fs-body) var(--sans);color:var(--ink);}   /* the pill bar's lead, not a mono aside */
+.wf-send[hidden]{display:none;}
+:is(.rd-questions,.chat-rc-q) .qanswered{font:600 var(--fs-body) var(--sans);color:var(--ink);}
 .chat-q-text textarea.chat-q-input{width:100%;box-sizing:border-box;}
 .chat-q-err:empty{display:none;}
 

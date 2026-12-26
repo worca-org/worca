@@ -1,4 +1,3 @@
-// test/ui-workflow-tests-view.test.mjs — the Tests page (canvas boards 1, 19, 26 and 29; C1, C8, C11, C14, G4, G13, G19).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -53,7 +52,6 @@ test('the list: subtitle, the three buttons, How testing works, the latest test'
   assert.deepEqual(texts(latest, '.badge'), ['2 better', '1 worse', '3 same']);
   assert.deepEqual([...latest.querySelectorAll('.badge')].map((b) => b.className), ['badge green', 'badge red', 'badge']);
   assert.equal(latest.querySelector('.wft-link').textContent, 'See the comparison', 'U-T8 (F20): never "See what changed", the version diff\'s words');
-  // U-T5 F30: a zero count is the plain badge, never green or red.
   const zero = boot(overview({ latest: { ...overview().latest, counts: { better: 0, worse: 0, same: 6 } } })).root.querySelector('.wft-latest');
   assert.deepEqual([...zero.querySelectorAll('.badge')].map((b) => b.className), ['badge', 'badge', 'badge']);
   click(latest);
@@ -249,7 +247,6 @@ test('the focus stays on the page (inside the canvas-keys fence): after Hide, an
   assert.equal(doc.activeElement.id, 'out', 'a repaint never takes the focus from outside the page');
 });
 
-// Browser check H1: at 390px the result columns were cut off. On a phone each row stacks and each result names its column.
 test('the examples table: each result cell names its column, for the stacked phone layout (H1)', async () => {
   const { readStyleCss } = await import('../src/core/read-style-css.mjs');
   const css = readStyleCss();
@@ -308,7 +305,6 @@ test('U-T14 (F52, board UfMockNote): the list has the mock-mode note under the s
   renderTestsPage(root, overview(), {}, { doc: window.document, dateText, now: NOW, mock: true });
   const note = root.querySelector('.wft-mock-note');
   assert.equal(note.textContent, 'Mock mode: the results are canned answers, not a real verdict.');
-  // Fix round 1 (board M4): below the subtitle and the buttons, above the rest of the page; plain text with an info icon.
   assert.ok(note.previousElementSibling.classList.contains('wft-head'), 'right under the subtitle and the buttons');
   assert.ok(note.previousElementSibling.querySelector('.subtitle') && note.previousElementSibling.querySelector('.wft-acts'));
   assert.equal(note.classList.contains('hint'), false, 'ink text, not a grey hint');

@@ -1,6 +1,3 @@
-// test/schedules-view.test.mjs — the Schedules page view (one page, rows opened in place): its ticket accessors (every
-// model ticket; upcoming() drops the ones more than a window out; an optimistic upsert by id and a forget), and the
-// facts, notices and buttons it draws from pageModel.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -18,7 +15,6 @@ const ticketAt = (id, ms, extra = {}) => ({ id, kind: 'once', scheduleId: null, 
 const SOON = ticketAt('t_soon', 3600_000);
 const WEEK = ticketAt('t_week', 3 * 86400_000, { resumePipelineId: 'p_1' });
 
-/** The server, as the page reads it: the list, the past starts, every notice and the open problems among them. */
 function serve({ list = {}, feed = [], unread = 0, starts = [] } = {}) {
   globalThis.fetch = async (url) => {
     const u = String(url);
@@ -51,7 +47,6 @@ async function mount(extra = {}) {
 
 const rowOf = (host, key) => [...host.querySelectorAll('.sx-row[data-key]')].find((r) => r.dataset.key === key);
 const cardOf = (host, key) => [...host.querySelectorAll('.sx-need[data-key]')].find((r) => r.dataset.key === key);
-/** Open a row in place and return it (re-read: a repaint rebuilds it). */
 function open(host, key) {
   rowOf(host, key).querySelector('.sx-row-btn').click();
   return rowOf(host, key);
@@ -102,7 +97,6 @@ test('a row that follows a preset names it; a deleted preset says the next run w
   const { v, host } = view();
   try {
     await v.load();
-    // The opened row's Details list names the preset (the closed row's meta is its rule and project only).
     assert.ok(kvs(open(host, 't:t_preset')).includes('PresetQuick fix (read when the run starts)'));
     assert.ok(kvs(open(host, 't:t_gone')).includes('PresetOld fix (deleted: the next run will fail)'));
   } finally { v.destroy(); }
@@ -115,7 +109,6 @@ test('a request that carries a pr shows a Pull request row in Details; one witho
   const { v, host } = view();
   try {
     await v.load();
-    // M5 (08-7b Δ30): a stored request's old slices mode is not shown; the row names the open choice only.
     const rows = kvs(open(host, 't:t_pr'));
     assert.ok(rows.includes('Pull requestCreate a draft PR'), rows.join('|'));
     assert.equal(kvs(open(host, 't:t_nopr')).some((t) => t.startsWith('Pull request')), false);
@@ -142,7 +135,6 @@ test('a resolved problem in the feed reads as resolved, says what happened next,
   const feed = [
     row({ id: 3, kind: 'started', severity: 'info', ticketId: 't_res', pipelineId: 'p_run2', title: 'Run 2', message: 'started after all, when ‘Chat MCP’ finished.', unread: false }),
     row({ id: 2, kind: 'missed', severity: 'problem', ticketId: 't_open', pipelineId: null, title: 'Still missed', message: 'was waiting for ‘A’, which was stopped.', unread: true }),
-    // `unread: true` on a resolved row: an older server, or a row marked unread again — the view still never counts it.
     row({ id: 1, kind: 'missed', severity: 'problem', ticketId: 't_res', pipelineId: 'p_run2', title: 'Run 2', message: 'was waiting for ‘Chat MCP’, which was interrupted.', unread: true, resolvedAt: at }),
   ];
   serve({ list: { tickets: [ticketAt('t_open', -3600_000, { status: 'missed' })] }, feed, unread: 1 });
@@ -153,18 +145,15 @@ test('a resolved problem in the feed reads as resolved, says what happened next,
     const res = rowOf(host, 'n:1');
     assert.ok(res.querySelector('.sx-out-dot.is-muted'), 'neutral, not amber');
     assert.equal(res.querySelector('.sx-unread-dot'), null, 'never painted as unread');
-    // What happened next: the started notice of the same run, its own Done row.
     assert.match(rowOf(host, 'n:3').querySelector('.sx-meta').textContent, /started after all, when ‘Chat MCP’ finished\./);
     assert.equal(res.querySelector('.sx-eta').textContent, 'Open run');
     res.querySelector('.sx-row-btn').click();
     assert.deepEqual(opened, [{ runId: 't_res', pipelineId: 'p_run2', projectDir: '/p' }]);
-    // The open miss is still a problem: amber, unread, and its Needs you card (Run now, Cancel it, Reschedule).
     const openRow = rowOf(host, 'n:2');
     assert.ok(openRow.querySelector('.sx-unread-dot'));
     assert.ok(openRow.querySelector('.sx-out-dot.is-amber'));
     assert.deepEqual([...host.querySelectorAll('.sx-need')].map((c) => c.dataset.key), ['n:2'], 'the resolved one is not in Needs you');
     assert.deepEqual([...cardOf(host, 'n:2').querySelectorAll('button')].map((b) => b.textContent), ['Run now', 'Cancel it', 'Reschedule']);
-    // Counts: only the open problem.
     assert.equal(host.querySelectorAll('.sx-unread-dot').length, 1);
     assert.equal(v.counts.unread, 1);
     assert.equal(host.querySelector('.sx-mark-read').textContent, 'Mark all read');
@@ -177,12 +166,11 @@ test('a resolved miss with no run says only Resolved; one whose run is known but
     { id: 5, scope: 'schedule', kind: 'missed', severity: 'problem', ticketId: 't_a', scheduleId: null, pipelineId: null, projectDir: '/p', title: 'A', message: 'was due.', createdAt: at, unread: false, resolvedAt: at },
     { id: 4, scope: 'schedule', kind: 'failed', severity: 'problem', ticketId: 't_b', scheduleId: null, pipelineId: 'p_b', projectDir: '/p', title: 'B', message: 'could not start: x.', createdAt: at, unread: false, resolvedAt: at },
   ];
-  serve({ list: { tickets: [SOON] }, feed });   // a waiting run beside them
+  serve({ list: { tickets: [SOON] }, feed });
   const { v, host } = view({ openRun: () => {} });
   try {
     await v.load();
     assert.equal(host.querySelector('.sx-need'), null, 'resolved: nothing needs you');
-    // Both read muted; the one with no run has no Open run, the one whose run is known opens it.
     for (const k of ['n:5', 'n:4']) assert.ok(rowOf(host, k).querySelector('.sx-out-dot.is-muted'), k);
     assert.ok(rowOf(host, 'n:5').querySelector('.sx-row-static'), 'no run: no Open run');
     assert.equal(rowOf(host, 'n:5').querySelector('.sx-eta').textContent, '');
@@ -247,13 +235,11 @@ test('a line of runs: the head names the run the others wait for (mark, title, s
     const open = head.querySelector('button.sx-line-open');
     assert.deepEqual([open.type, open.dataset.act, open.getAttribute('aria-label'), open.textContent], ['button', 'open-run', 'Open run ‘One’', 'Open run']);
     assert.ok(head.querySelector('.sx-gap'));
-    // The cards: their place in line, and the run before each (no state words, no eta).
     const rows = [...line.querySelectorAll('.sx-row')];
     assert.deepEqual(rows.map((r) => [r.querySelector('.sx-t1').textContent, r.querySelector('.sx-t2').textContent, r.querySelector('.sx-rule').textContent]),
       [['Next', 'in line', 'After ‘One’'], ['2nd', 'in line', 'After ‘Two’']]);
     assert.equal(rows[0].classList.contains('is-first'), false, 'the first card\'s rail joins the head\'s');
     assert.ok(line.querySelector('.sx-chain-foot .sx-cancel-waiting'));
-    // A line whose first run has a start time: the clock, and no Open run.
     const timed = ticketAt('t_at', 3600_000, { title: 'At' });
     const t4 = ticketAt('t_four', 0, { runAt: '9999-12-31T00:00:00.000Z', title: 'Four', after: after('t_at', 'At') });
     const clock = [{ id: 't:t_at', title: 'At', members: [member('t_at', 'At', 'waiting', null), member('t_four', 'Four', 'waiting', 1)] }];
@@ -262,7 +248,6 @@ test('a line of runs: the head names the run the others wait for (mark, title, s
     const th = host.querySelector('.sx-chain[data-chain="t:t_at"] .sx-line-head');
     assert.ok(th.querySelector('.sx-line-mark.sx-time-mark svg path[d="M12 7v5l3 2"]'));
     assert.deepEqual([th.querySelector('.sx-line-open'), th.querySelector('.sx-line-state').hasAttribute('data-since')], [null, false]);
-    // A head in a warn tone (a paused run the others wait for): its state is amber, with no minutes.
     const t5 = ticketAt('t_five', 0, { runAt: '9999-12-31T00:00:00.000Z', title: 'Five', after: after('t_held', 'Held', { status: 'paused', pipelineId: 'p_held' }) });
     const paused = [{ id: 'p:p_held', title: 'Held', members: [member('t_held', 'Held', 'current', null, { pipelineId: 'p_held', runStatus: 'paused' }), member('t_five', 'Five', 'waiting', 1)] }];
     serve({ list: { tickets: [SOON, t5], chains: paused } });
@@ -283,8 +268,6 @@ test('a run sequence member: If it fails says it waits for its sequence, and it 
     await v.load();
     const heldRow = open(host, 't:t_held');
     assert.ok(kvs(heldRow).includes('If it failsWait for its run sequence'), kvs(heldRow).join('|'));
-    // Plan 04 Δ6: the server refuses a member's Run now, change and cancel (SEQUENCE_TICKET_REFUSAL): the page offers none;
-    // the sequence is answered from its group page (Retry, Skip, Cancel the rest). A plain after-ticket keeps all three.
     assert.equal(heldRow.querySelector('.sx-acts'), null);
     const heldChain = heldRow.closest('.sx-chain');
     assert.equal(heldChain.querySelector('.sx-chain-foot'), null, 'no bulk cancel and no Add a run at the end for a member');
@@ -296,7 +279,6 @@ test('a run sequence member: If it fails says it waits for its sequence, and it 
 });
 
 test('the feed words a sequence_stopped item Stopped in red, with Open when its group is known', async () => {
-  // Plan 04 C10 / Δ5: one Open, the group page (deps.groupHrefOf from app.js's run groups); never Open run; no group, no button.
   const at = new Date(Date.now() - 3600_000).toISOString();
   const row = (extra) => ({ scope: 'schedule', scheduleId: null, projectDir: '/p', createdAt: at, readAt: null, resolvedAt: null, severity: 'problem',
     kind: 'sequence_stopped', title: 'Onboarding', message: '“Invites” failed. 2 runs after it are waiting.', ...extra });
@@ -304,11 +286,9 @@ test('the feed words a sequence_stopped item Stopped in red, with Open when its 
     row({ id: 3, ticketId: 't_known', pipelineId: 'p_known', unread: true }),
     row({ id: 2, ticketId: 't_gone', pipelineId: 'p_gone', unread: false }),
     row({ id: 1, ticketId: 't_known', pipelineId: 'p_known', unread: false, resolvedAt: at }),
-    // Another kind on the same ticket keeps Open run: only a sequence_stopped item asks for its group.
     row({ id: 4, kind: 'failed', ticketId: 't_known', pipelineId: 'p_known', unread: false, message: 'could not start: x.' }),
   ];
   serve({ list: { tickets: [] }, feed, unread: 1 });
-  // The known group: a run sequence retried since its stop (no longer stopped), holding t_known's run.
   const groups = [{ id: 'seq_0a1b2c3d', kind: 'sequence', state: 'working', stop: null, members: [{ position: 1, title: 'Invites', ticketId: 't_known', pipelineId: 'p_known', status: 'running' }] }];
   const asked = [];
   const opened = [];
@@ -326,7 +306,6 @@ test('the feed words a sequence_stopped item Stopped in red, with Open when its 
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(location.hash, '#group/seq_0a1b2c3d');
     assert.deepEqual(opened, [], 'not the run page');
-    // In Done: Stopped in red while open, muted once resolved, and still one Open (never Open run).
     assert.ok(rowOf(host, 'n:3').querySelector('.sx-out-dot.is-red'));
     assert.ok(rowOf(host, 'n:1').querySelector('.sx-out-dot.is-muted'));
     assert.equal(rowOf(host, 'n:1').querySelector('.sx-eta').textContent, 'Open');

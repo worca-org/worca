@@ -1,8 +1,3 @@
-// test/run-harness-git-timeout.test.mjs
-// RunHarness._git is bounded: a git that never comes back is SIGKILLed after
-// `timeoutMs` and reported as a failed step, never awaited forever. (A wedged git
-// on the stop/teardown path — which ignores the abort signal on purpose — once
-// held `npm test` until CI's 30-minute job limit killed it.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RunHarness } from '../src/core/run-harness.mjs';
@@ -14,8 +9,6 @@ function bareHarness() {
   return h;
 }
 
-// A git alias that shells out to node and sleeps: portable (no `sleep` binary
-// needed) and independent of any repository state.
 const HANG = ['-c', 'alias.worca-hang=!node -e "setTimeout(() => {}, 5000)"', 'worca-hang'];
 
 test('_git kills a git that outlives timeoutMs and reports it as a failed step', async () => {

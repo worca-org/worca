@@ -1,4 +1,3 @@
-// test/ask-engine-ui.test.mjs — the panel's engine helpers (cascading-settings-design.md §6 Ask, D12, D16).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, needsHarness, SET_UP_HARNESS, moreHarnesses, notInstalledHarnesses, attachRefusal, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText, unavailableModels } from '../ui/public/ask-engine.mjs';
@@ -106,7 +105,7 @@ test('per-engine picks: remembered per engine; a switch leads with the last one,
   const storage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)) };
   assert.deepEqual(readEnginePicks(storage), {});
   rememberEnginePick(storage, 'codex', { model: 'gpt-5.4', effort: 'low' });
-  rememberEnginePick(storage, 'cursor', { model: 'x', effort: 'low' });   // not a chat engine: ignored
+  rememberEnginePick(storage, 'cursor', { model: 'x', effort: 'low' });
   assert.deepEqual(readEnginePicks(storage), { codex: { model: 'gpt-5.4', effort: 'low' } });
   const models = [{ id: 'gpt-5.5', efforts: ['low', 'medium'] }, { id: 'gpt-5.4', efforts: ['low', 'medium'] }];
   const defaults = { codex: { model: 'gpt-5.5', effort: 'medium' } };
@@ -144,7 +143,6 @@ test('pickerGroups notReady: an engine not installed here is left out, unless th
   assert.deepEqual(own.map((g) => [g.engine, g.models.map((m) => m.id), g.notReady || null]), [['claude', ['claude-opus-5-5'], null], ['codex', ['gpt-5.4'], 'not installed']]);
   assert.deepEqual(pickerGroups(many, { notReady, lock: 'codex', active: 'codex', current: 'gpt-5.5' }).map((g) => g.models.map((m) => m.id)), [['gpt-5.5']]);
   assert.deepEqual(pickerGroups(many, { notReady: {}, active: 'codex' }).map((g) => g.models.length), [1, 2], 'an empty map hides nothing');
-  // A model both harnesses reach stays in the Claude section.
   const both = [{ id: 'resp-1', engine: 'claude', harnesses: ['claude', 'codex'] }];
   assert.deepEqual(pickerGroups(both, { notReady }).map((g) => g.engine), ['claude']);
 });

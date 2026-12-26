@@ -1,6 +1,3 @@
-// test/api-ticket-updates.test.mjs — Ticket updates' routes (plans/ticket-updates-design.md §5, D8, D16) on the real server in
-// mock mode: jira-source linked with a saved connection (acme) and a profile without its values (beta), and a fixture plugin
-// with no profile yet. Guards, 502 with A6's sentence, 409 without the capability, 404 with the flag off.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
@@ -38,11 +35,11 @@ before(async () => {
   await writeFile(join(fixtureDir, 'connector', 'index.mjs'),
     'export default () => ({ async validateConfig() { return { ok: true }; }, async listTasks() { return { tasks: [] }; }, async getTask(id) { return { id }; }, async reportResult() {} });\n');
   await linkPlugin('tu-fixture', fixtureDir);
-  ({ server: srv } = await import('../ui/server.mjs'));   // the server with its WebSocket, as api-plugins-detail does
+  ({ server: srv } = await import('../ui/server.mjs'));
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
   ws = new WebSocket(`ws://127.0.0.1:${srv.address().port}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* not JSON */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
 });
 after(async () => {
@@ -138,8 +135,6 @@ test('projects and statuses: through the saved profile, unfiltered; a missing pr
   const s = await call('GET', `${TU}/statuses${Q('acme', '&project=SHOP')}`);
   assert.deepEqual(s.json.statuses[2], { value: '10012', label: 'Resolved', category: 'done' });
   assert.equal((await call('GET', `${TU}/statuses${Q('acme')}`)).status, 400);
-  // %252e%252e arrives as "%2e%2e" (Express decodes the query once), which a URL parser reads as "..": a key never has "%"
-  // or a control character.
   for (const bad of ['..', '.', 'A/B/C', 'A/..', '/A', 'A%5CB', 'A%3FB', 'X'.repeat(101), '%252e%252e', '.%252e', 'A%01B', 'A%7FB']) {
     assert.deepEqual(await call('GET', `${TU}/statuses${Q('acme', `&project=${bad}`)}`).then((x) => [x.status, x.json]),
       [400, { error: 'project is not a project key' }], `project=${bad} never reaches another Jira endpoint`);
@@ -147,7 +142,6 @@ test('projects and statuses: through the saved profile, unfiltered; a missing pr
   setMockSourceResponses({ listStatuses: [{ value: '1', label: 'Odd', category: 'closed' }, { value: '2', label: 'Open', category: 'todo' }] });
   assert.deepEqual((await call('GET', `${TU}/statuses${Q('acme', '&project=SHOP')}`)).json.statuses, [{ value: '2', label: 'Open', category: 'todo' }],
     'a category outside the four is left out');
-  // A tracker failure is logged on the server, first line only and at most 200 characters; the test captures the lines.
   const logged = [];
   const realError = console.error;
   console.error = (...a) => { logged.push(a.map(String).join(' ')); };
@@ -171,7 +165,6 @@ test('projects and statuses: through the saved profile, unfiltered; a missing pr
     'ticket updates: listProjects via jira-source/jira failed (plugin): plugin "jira-source" is disabled — enable it on the Marketplace page',
     `ticket updates: listProjects via jira-source/jira failed (plugin): ${'Y'.repeat(200)}`,
   ], 'the first line of each failure, at most 200 characters');
-  // A connector error can carry a credential; the server log gets it redacted, the response stays as before.
   const jwt = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJmYWtlIn0', 'c2lnbmF0dXJlZmFrZXNpZw'].join('.');
   const ghp = 'ghp_' + 'FAKE'.repeat(9);
   const leaked = [];
@@ -254,14 +247,12 @@ test('vault on: a pasted vault reference on a plugin config save answers 400 wit
   assert.ok(readFileSync(file).equals(bytes));
 });
 
-// In-process with a recording callSource: the server tests above run in mock mode, where no op limit shows.
 test("listProjects runs in 60 s, or the source's longer timeoutMs", async () => {
   for (const [declared, expected] of [[90_000, 90_000], [45_000, 60_000], [undefined, 60_000]]) {
-    // The already-normalized manifest readManifest answers with.
     const manifest = { taskSources: [{ id: 'main', displayName: 'Limit', inputs: [{ key: 'task', type: 'task-browser' }], configSchema: [],
       multiProfile: false, ...(declared ? { timeoutMs: declared } : {}) }] };
     const handlers = {};
-    const mount = (method) => (path, ...fns) => { handlers[`${method} ${path}`] = fns.at(-1); };   // the last one: past the flag gate
+    const mount = (method) => (path, ...fns) => { handlers[`${method} ${path}`] = fns.at(-1); };
     const seen = [];
     registerTicketUpdatesRoutes({ get: mount('GET'), put: mount('PUT') }, {
       requirePlugin: () => 'tu-limit', readManifest: () => manifest,

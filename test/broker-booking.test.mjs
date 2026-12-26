@@ -1,7 +1,3 @@
-// test/broker-booking.test.mjs — the broker's shared body budget and its booking, attacked (PR #854 review
-// V6–V8, V12): a declared Content-Length that never arrives gives the budget back at a deadline; a client that
-// stops reading a stream is booked in full, not $0; an over-cap JSON answer, a stream flag that is not `true`
-// and a background Responses call cannot dodge the booking; a keyless slot is never priced.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -57,7 +53,7 @@ test('V6: a declared body that never arrives gives the shared budget back at the
   for (let i = 0; i < 2; i++) { const s = rawPost(port, (await mint()).token, { 'content-length': '480' }); s.req.flushHeaders(); stalled.push(s); }
   let answered = 0;
   for (const s of stalled) s.response.then(() => { answered += 1; });
-  await waitFor(() => answered === 2, { timeout: 3000 });   // under bodyTotalMs: only the idle deadline answers this early
+  await waitFor(() => answered === 2, { timeout: 3000 });
   const victim = rawPost(port, (await mint()).token, { 'content-length': String(Buffer.byteLength(BODY)) });
   victim.req.end(BODY);
   assert.equal((await victim.response).status, 200, 'another token is served once the stalled bodies time out');
@@ -72,7 +68,7 @@ test('V7: a client that stops reading a stream is booked in full once it counts 
       const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
       ev('message_start', { message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-sonnet-4-5', content: [], usage: { input_tokens: 100000, output_tokens: 1 } } });
       const pad = 'y'.repeat(16 << 10);
-      for (let i = 0; i < 512; i++) ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: pad } });   // 8 MiB
+      for (let i = 0; i < 512; i++) ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: pad } });
       ev('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 50000 } });
       ev('message_stop', {});
       res.end();
@@ -85,7 +81,7 @@ test('V7: a client that stops reading a stream is booked in full once it counts 
   const body = JSON.stringify({ model: 'claude-sonnet-4-5', max_tokens: 10, stream: true, messages: [{ role: 'user', content: 'hi' }] });
   const sock = net.connect(port, '127.0.0.1');
   await new Promise((r) => sock.once('connect', r));
-  sock.pause();   // reads nothing, never hangs up
+  sock.pause();
   sock.write(`POST /p/anthropic/v1/messages HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\nanthropic-version: 2023-06-01\r\nauthorization: Bearer ${token}\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
   let rows = [];
   for (let i = 0; i < 50 && !rows.length; i++) { await sleep(100); rows = await usage(spawnId); }
@@ -126,8 +122,6 @@ test('V12: a slot that sends no key is keyless and never priced, whatever its cr
   assert.equal(rows[0].usd, 0);
 });
 
-// An upstream that reads the whole body, then waits `headerDelayMs` before its SSE headers and holds the
-// stream open until the test ends. A Copilot token exchange is served on the same origin.
 async function slowUpstream({ headerDelayMs = 400, failFirst = 0 } = {}) {
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -156,7 +150,6 @@ async function slowUpstream({ headerDelayMs = 400, failFirst = 0 } = {}) {
   closers.push(() => new Promise((r) => { release(); server.closeAllConnections?.(); server.close(r); }));
   return { url, bodies, release };
 }
-// Posts BODY and resolves with the status as soon as the response headers arrive.
 function postStatus(port, token, path = '/p/anthropic/v1/messages') {
   return new Promise((resolveP) => {
     const req = http.request({ host: '127.0.0.1', port, method: 'POST', path,
@@ -171,7 +164,7 @@ test('V13: the shared body budget is given back once the body is forwarded, befo
   const up = await slowUpstream({ headerDelayMs: 600 });
   const { port, mint } = await broker({ inflightBodyBytes: 500 }, { upstream: { url: up.url } });
   const first = postStatus(port, (await mint()).token);
-  await sleep(200);   // the first body is forwarded; its answer has not started
+  await sleep(200);
   assert.equal(await postStatus(port, (await mint()).token), 200, 'a forwarded body no longer holds the budget');
   assert.equal(await first, 200);
 });

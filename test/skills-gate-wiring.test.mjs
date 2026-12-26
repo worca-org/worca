@@ -1,14 +1,3 @@
-// test/skills-gate-wiring.test.mjs
-// Proves the orchestrator's gate composition (collect -> validate) throws loudly
-// on a missing skill, using the same calls run() makes, without spawning claude.
-//
-// Phase 3 adds the WIRING GUARD for this phase's one catastrophic failure mode. The
-// `requiresSkills` gate is false on EVERY shipped workflow (`grep requiresSkills
-// agents/` → zero hits), so if context assembly is ever nested back inside
-// `if (requiredSkills.length) { … }` the result is: no CLAUDE.md, no mcp.json, no
-// skill mount, no --mcp-config on any default pipeline — R1(a)-(d) and R2 silently
-// void — while `npm test` and both mock smokes stay green. Case (1) below is the
-// test that fails when that happens.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile } from 'node:fs/promises';
@@ -26,7 +15,6 @@ import { templateRepo } from './helpers/git-dir.mjs';
 import { fileURLToPath } from 'node:url';
 import { tmpDir } from './helpers/tmp.mjs';
 
-/** appendAudit writes pipeline_events rows, not a file (artifacts.mjs:920). */
 function auditText(pipelineId) {
   return getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id')
     .all(pipelineId).map((r) => r.text).join('\n');
@@ -41,7 +29,6 @@ after(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, f
 const HERMETIC_PROJECTS_ROOT = tmpDir('worca-cc-gate-proot-');
 after(() => rmSync(HERMETIC_PROJECTS_ROOT, { recursive: true, force: true }));
 
-/** MODE PINNING (§6 intro): the default is `legacy` through Phase 4. */
 async function withMode(mode, fn) {
   const prev = process.env.WORCA_RUN_ROOT;
   const prevRoot = process.env.WORCA_PROJECTS_ROOT;
@@ -67,7 +54,6 @@ test('gate: a plan whose agent requires a missing skill throws before any node',
   const plan = { steps: [[{ key: 'artDirector' }]] };
   const required = collectRequiredSkills(registry, plan);
   assert.deepEqual(required, [{ skill: 'imagegen', requiredBy: ['artDirector'] }]);
-  // repoRoot/projectDir/homeDir all empty => unresolvable => throw
   const ctx = { repoRoot: await tmp(), projectDir: await tmp(), homeDir: await tmp() };
   assert.throws(() => validateSkills(required, ctx), /imagegen/);
 });
@@ -78,11 +64,8 @@ test('gate: a plan that requires no skills produces an empty set (no gate, no in
   assert.deepEqual(collectRequiredSkills(registry, plan), []);
 });
 
-// ── Phase 3: the three wiring cases against the restructured :544+ region ─────
-
 const REAL_AGENTS_DIR = fileURLToPath(new URL('../agents/', import.meta.url));
 
-/** A copy of the real agents dir with `requiresSkills` added to the implementer. */
 async function agentsDirRequiring(skills) {
   const { cp } = await import('node:fs/promises');
   const dir = join(await tmp(), 'agents');
@@ -93,7 +76,6 @@ async function agentsDirRequiring(skills) {
   return dir;
 }
 
-// (1) THE guard for this phase's catastrophic failure mode.
 test('detached + ZERO required skills (the default workflow) still assembles the run context exactly once', async () => {
   const repo = await freshRepo();
   await writeFile(join(repo, 'CLAUDE.md'), '# memory\nZERO-SKILL-TOKEN\n');
@@ -101,8 +83,6 @@ test('detached + ZERO required skills (the default workflow) still assembles the
     const orch = createOrchestrator({
       projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
     });
-    // Spy on the real method, then delegate: we assert the CALL and its argument,
-    // and still let assembly actually happen so the files below exist.
     const calls = [];
     const real = orch._assembleContext.bind(orch);
     orch._assembleContext = async (resolutions) => { calls.push(resolutions); return real(resolutions); };
@@ -112,8 +92,6 @@ test('detached + ZERO required skills (the default workflow) still assembles the
       if (live || !s.branch?.worktreeDir) return;
       const runRoot = join(worcaHome(), 'runs', s.id);
       const text = await readFile(join(runRoot, 'CLAUDE.md'), 'utf8').catch(() => null);
-      // CLAUDE.md lands before the assembled run.json does: a state frame in between still sees setup's minimal
-      // manifest, so take the first one that carries the assembly's fields.
       const manifest = text ? await readRunManifest(runRoot) : null;
       // Why: CLAUDE.md lands before the final run.json: without the `bytes` check this test flakes.
       if (!live && manifest?.bytes) live = { text, manifest };
@@ -131,11 +109,9 @@ test('detached + ZERO required skills (the default workflow) still assembles the
   });
 });
 
-// (2) Declared skills: the validated Map is forwarded, and an unresolvable one still
-//     hard-fails before any node.
 test('detached + declared skills forwards the validated resolutions and mounts them', async () => {
   const repo = await freshRepo();
-  const agentsDir = await agentsDirRequiring(['worca']);      // a REAL bundled skill
+  const agentsDir = await agentsDirRequiring(['worca']);
   await withMode('detached', async () => {
     const orch = createOrchestrator({
       projectDir: repo, prompt: 'x', auto: true, claude: { mock: true },
@@ -182,13 +158,9 @@ test('detached + an UNRESOLVABLE declared skill still gates before any node — 
     assert.match(res.detail, /no-such-skill-anywhere/);
     assert.equal(assembled, 0, 'the gate throws BEFORE assembly, so no context is generated');
     assert.equal(orch.getState().resumePoint?.setupIncomplete, true, 'resume replays the setup — including this gate');
-    // No NODE ran. The preflight bookend is not one: the setup paused inside it, so it
-    // stays open (its clock stopped) until the resume's replay closes it.
     assert.ok(!orch.getState().steps.some((s) => !BOOKEND_EXECUTION_IDS.includes(s.executionId) && (s.status === 'start' || s.status === 'ok')),
       JSON.stringify(orch.getState().steps));
 
-    // The gate HOLDS on resume: with the skill still missing the replay pauses again
-    // on the same cause, and still nothing is assembled or dispatched.
     const saved = readPipelineForResume(orch.getState().id);
     const orch2 = createOrchestrator({
       projectDir: repo, auto: true, claude: { mock: true },
@@ -206,7 +178,6 @@ test('detached + an UNRESOLVABLE declared skill still gates before any node — 
   });
 });
 
-// (3) Legacy: no assembly at all, and today's injectSkills delivery + audit line.
 test('legacy (pinned) + declared skills: NO assembleRunContext, today\'s worktree injection and audit line', async () => {
   const repo = await freshRepo();
   const agentsDir = await agentsDirRequiring(['worca']);
@@ -229,17 +200,14 @@ test('legacy (pinned) + declared skills: NO assembleRunContext, today\'s worktre
     assert.ok(mounted, 'injectSkills({ targets }) delivered it into the worktree, exactly as today');
     assert.equal(orch.runContext, null);
     assert.equal(orch.mcpConfigPath, null);
-    // Today's audit line, verbatim — and NO context audit line.
     const audit = auditText(orch.getState().id);
     assert.match(audit, /Skills: injected worca into 1 worktree\(s\)\./);
     assert.doesNotMatch(audit, /^Context: /m, 'and no context audit line');
   });
 });
 
-// (4) Legacy, codex: the setup replay on resume puts a declared skill where codex reads it, as run() does.
 test('legacy + codex: the setup replay on resume injects a declared skill into .agents/skills, where codex reads it', async () => {
   const repo = await freshRepo();
-  // The first run pauses AT the gate (its skill cannot be found), so nothing is injected before the resume.
   const agentsDir = await agentsDirRequiring(['no-such-skill-anywhere']);
   await withMode('legacy', async () => {
     const claude = { mock: true, engine: 'codex' };
@@ -247,13 +215,11 @@ test('legacy + codex: the setup replay on resume injects a declared skill into .
     const res = await orch.run();
     assert.equal(res.status, 'paused', JSON.stringify(res));
     assert.equal(orch.getState().resumePoint?.setupIncomplete, true, 'the resume replays the setup');
-    // While paused, the requirement becomes a bundled skill (only bundled and plugin skills are copied in).
     const file = join(agentsDir, 'implementer.meta.json');
     await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), requiresSkills: ['worca'] }, null, 2));
 
     const orch2 = createOrchestrator({ projectDir: repo, auto: true, guardrailsId: 'permissive', claude, branch: { source: 'main' }, agentsDir,
       resume: readPipelineForResume(orch.getState().id) });
-    // Look right after the replay: teardown removes the worktree once the run ends.
     let seen = null;
     const replay = orch2._replaySetup.bind(orch2);
     orch2._replaySetup = async () => {

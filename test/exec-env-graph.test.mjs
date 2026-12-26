@@ -1,6 +1,3 @@
-// test/exec-env-graph.test.mjs — the code graph of a remote run is built INSIDE the sandbox (docs/e2b.md "How a run
-// works"): RemoteExecEnv.buildCodeGraph against the loopback fake, and the harness's side of it (no host build, no
-// upload, the instruction only once the sandbox build succeeded).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
@@ -16,7 +13,6 @@ const POSIX = { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : 
 useTempHome(after, 'worca-graph-home-');
 const { tmp, cleanup } = scratchDirs(); after(cleanup);
 
-/** A PATH whose `graphify` runs `body` (a sh script; "$2" is the dir graphify update gets). No other graphify. */
 function graphifyPath(body) {
   const bin = tmp('worca-graph-bin-');
   writeFileSync(join(bin, 'graphify'), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, 'graphify'), 0o755);
@@ -55,8 +51,6 @@ test('buildCodeGraph without graphify in the template, or a failing build, repor
     assert.equal(r.ok, false); assert.match(r.error, /kaboom/);
   } finally { await env.close('test'); }
 });
-
-// --- the harness: a remote run builds no graph on the host and asks the sandbox instead ---
 
 function remoteOrch({ mock = false, codeGraph } = {}) {
   const dir = tmp('worca-graph-proj-');

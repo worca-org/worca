@@ -1,5 +1,3 @@
-// ui/server/tool-panel.mjs — what a chat's tool panel works on: agent mode, the chat's folder, and the links of the
-// runs it follows.
 import fs from 'node:fs';
 import process from 'node:process';
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
@@ -20,10 +18,6 @@ import { branchExists } from '../../src/core/git-info.mjs';
 import { readWorkspace } from '../../src/core/workspaces.mjs';
 
 export function createToolPanel(ctx) {
-// ── Ask agent mode (#574) ─────────────────────────────────────────────────────────────────────────
-/** Agent mode exists only where a person's terminal does, and never under agent isolation (Ask then runs as an
- *  agent user, and a server-user shell would undo that). terminalEnabledHere(null) skips its agent-caller part
- *  and keeps only the hosted gate; per-request callers (the status route) add their req checks. */
 const askCommandsEnabled = () => !agentIdentity() && ctx.terminalEnabledHere();
 function chatAgentModeFor(threadId, bound = !!conversationForThread(threadId)) { return !bound && askCommandsEnabled(); }
 
@@ -33,7 +27,7 @@ const askCommands = createAskCommands({
   hostPid: process.pid,
   serverPort: () => ctx.server.address()?.port || Number(ctx.PORT) || null,
   // Why: Read at each command: Settings can move this folder, and commands must not reach the new one.
-  home: () => worcaHome(),                                   // lazily: tests set WORCA_HOME after importing this module
+  home: () => worcaHome(),
   threadTitle: (id) => askGetThread(id)?.title || '',
   resolveTarget: (...a) => ctx.askCommandTarget(...a),
   // Why: broadcast sends an ask- frame only to the owner of the chat: a loop over the
@@ -45,10 +39,6 @@ const askCommands = createAskCommands({
   onFinish: (threadId, block) => { ctx.startTerminalEventTurn(threadId, block).catch((e) => console.warn(`[worca-ui] ask: terminal event for ${threadId}: ${e?.message || e}`)); },
 });
 
-/** A chat's tool folder: its newest worktree of its pinned project that still exists, else that project's own folder.
- *  { gone } for a chat that is missing, archived or someone else's; { error, code } for a chat with no single project.
- *  `member` (a workspace chat only; project and No-project chats ignore it): the workspace member project the folder is
- *  for, checked against the workspace here on every request. */
 async function chatToolFolder(threadId, req, { trusted = false, member = null } = {}) {
   const t = askGetThread(threadId);
   if (!t || t.archivedAt || (!trusted && !ctx.askThreadVisible(t, req))) return { gone: true };
@@ -71,12 +61,8 @@ async function chatToolFolder(threadId, req, { trusted = false, member = null } 
   return folderOf(scope.projectKey);
 }
 
-// ── Chat links (issue 1064 §1–§2): the root a chat's file links resolve against ───────────────────────────────────────
 const chatLinks = createChatLinks();
 const RUN_ROOT_RE = /^run:([0-9a-f]{8})$/;
-/** The run a chat follows, as the root spec chatLinkRoots parses (`run:<id>`, never the bare id), or null: its newest
- *  run link with a saved, not deleted run (there is no "follows" field; D1). An archived run still counts: its
- *  branch is read (D2). */
 function followedRunOf(threadId) {
   for (const l of askListRunLinks(threadId)) {
     if (typeof l.pipelineId !== 'string' || !/^[0-9a-f]{8}$/.test(l.pipelineId)) continue;
@@ -85,7 +71,6 @@ function followedRunOf(threadId) {
   }
   return null;
 }
-/** A run's link roots, one per member: its folder while it has one (worktree, checkout), else its feature branch. */
 async function runLinkRoots(pid) {
   const row = findPipelineRowById(pid);
   if (!row || row.deleted_at) return { error: 'This run is gone.', code: 'ROOT_GONE' };
@@ -104,18 +89,15 @@ async function runLinkRoots(pid) {
   }
   return roots.length ? { roots, root, label } : { error: "This run's files are gone: it has no folder and no branch.", code: 'ROOT_GONE' };
 }
-/** A chat's link roots: { roots, root, label } | { gone } | { error, code }. `spec` undefined = the default (the followed
- *  run, else the chat's folder); '' = that folder; 'run:<id>' = a run it links; 'out' = its output folder. `trusted`: the tab bridge. */
 async function chatLinkRoots(threadId, req, { spec, trusted = false } = {}) {
   const t = askGetThread(threadId);
   if (!t || t.archivedAt || (!trusted && !ctx.askThreadVisible(t, req))) return { gone: true };
-  if (spec === 'out') return askOutRoot(threadId);   // issue 1064 D7: no project needed (the Overview's saved files)
+  if (spec === 'out') return askOutRoot(threadId);
   const want = spec === undefined ? followedRunOf(threadId) : spec;
   if (want) {
     const pid = RUN_ROOT_RE.exec(String(want))?.[1];
     if (!pid || !askListRunLinks(threadId).some((l) => l.pipelineId === pid)) return { error: 'This chat does not follow that run.', code: 'ROOT_REFUSED' };
     const r = await runLinkRoots(pid);
-    // A default root that is gone falls back to the chat's folder; an explicit one answers why.
     if (!r.error || spec !== undefined) return r;
   }
   const f = await chatToolFolder(threadId, req, { trusted });

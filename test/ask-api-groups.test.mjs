@@ -1,5 +1,3 @@
-// test/ask-api-groups.test.mjs — /api/ask/groups (issue #948 slice 3): create, rename, move, remove, ungroup, delete,
-// archive (409 while a member is busy) and suggest-name (404 while smartRunNaming is off).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -97,7 +95,6 @@ test('Archive group: 409 CHAT_BUSY while a member replies (nothing archived); 20
     const t = await (await call('GET', `/api/ask/threads/${b.id}`)).json();
     assert.equal(t.thread.archivedAt, null, 'no member archived');
   } finally { mod._testing.askJobs.delete(a.id); }
-  // b archived on its own first: the group archive changes (and answers) only a.
   assert.equal((await call('PATCH', `/api/ask/threads/${b.id}`, { archived: true })).status, 200);
   const ok = await call('POST', `/api/ask/groups/${group.id}/archive`, { archived: true });
   assert.equal(ok.status, 200);
@@ -135,7 +132,7 @@ test('deleting a group with its chats broadcasts ask-thread-deleted with the del
   process.env.WORCA_FLAGS = '';
   const msgs = [];
   const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   const deleted = () => msgs.filter((x) => x.type === 'ask-thread-deleted');
   const settle = () => new Promise((r) => setTimeout(r, 60));

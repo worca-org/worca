@@ -1,4 +1,3 @@
-// test/codex-catalog.test.mjs — live Codex model discovery from $CODEX_HOME/models_cache.json + static fallback.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, rmSync, utimesSync } from 'node:fs';
@@ -80,7 +79,6 @@ test('parseCodexModelsCache: an empty level list, or one of levels worca does no
 });
 
 test('codexBuiltinModels reads $CODEX_HOME/models_cache.json live without restart and keeps hidden fallbacks resolvable', async () => {
-  // Without CODEX_HOME under node:test, falls back deterministically to static CODEX_BUILTIN_MODELS.
   assert.equal(readCodexModelsCache(), null);
   assert.deepEqual(codexBuiltinModels(), CODEX_BUILTIN_MODELS);
 
@@ -110,7 +108,6 @@ test('codexBuiltinModels reads $CODEX_HOME/models_cache.json live without restar
   assert.equal(engineOfModel('gpt-6.4-nova'), 'codex');
   assert.equal(catalogHasModel('gpt-6.4-nova', { engine: 'codex' }), true);
 
-  // Hidden/omitted CODEX_PRICES model stays resolvable for old pins, but is hidden in composed catalog pickers.
   const catalog = await listModels('');
   const nova = catalog.find((m) => m.id === 'gpt-6.4-nova');
   const legacy = catalog.find((m) => m.id === 'gpt-5.6-terra');
@@ -120,7 +117,6 @@ test('codexBuiltinModels reads $CODEX_HOME/models_cache.json live without restar
   assert.equal(legacy?.hidden, true);
   assert.equal(engineOfModel('gpt-5.6-terra'), 'codex');
 
-  // Updating models_cache.json on disk is picked up on the next read without restart.
   const next = new Date(Date.now() + 5000);
   writeFileSync(cacheFile, JSON.stringify({
     models: [
@@ -140,7 +136,6 @@ const writeCache = (doc) => {
 const rowOf = (id, opts) => codexBuiltinModels(opts).find((m) => m.id === id) || null;
 const listed = (slug, priority) => ({ slug, visibility: 'list', priority });
 const hidden = (slug, priority) => ({ slug, visibility: 'hide', priority });
-// The chat's catalog with Codex on and nothing spawned (ask/models.mjs pickDefault is the code under test).
 const askModels = () => createAskModels({ codexAvailable: () => true, copilotAvailable: () => false, warmAuth: async () => {}, notInstalled: () => null });
 
 test('parseCodexModelsCache: a document that lists no model is no cache', () => {
@@ -152,7 +147,6 @@ test('parseCodexModelsCache: a document that lists no model is no cache', () => 
 test('codexBuiltinModels never hides a model Worca runs by default, wherever the cache puts it (finding 8)', () => {
   const dflt = roleDefaultsPayload().codex;
   assert.deepEqual([CODEX_DEFAULT_MODEL, dflt.deep.model, dflt.everyday.model, dflt.quick.model], ['gpt-6.2-sol', 'gpt-5.6-sol', 'gpt-6.2-sol', 'gpt-6-luna']);
-  // An older CLI's list: premium first, the old default, no gpt-6.2-sol; the Deep default marked hidden.
   writeCache({ models: [listed('gpt-6.3-astra', 1), listed('gpt-6.1-sol', 2), hidden('gpt-5.6-sol', 3), hidden('gpt-5.6-terra', 4)] });
   for (const id of ['gpt-6.2-sol', 'gpt-5.6-sol', 'gpt-6-luna']) assert.equal(rowOf(id)?.cacheHidden, undefined, `${id} is a Worca default: never hidden`);
   assert.equal(rowOf('gpt-5.6-terra').cacheHidden, true, 'a model the cache hides stays hidden');
@@ -183,7 +177,6 @@ test('a cache-only model the cache hides stays a hidden row that resolves (findi
   assert.deepEqual(await askModels().validateModelEffort('gpt-6.4-nova', 'medium', { engine: 'codex' }), { ok: true, model: 'gpt-6.4-nova', effort: 'medium' });
   assert.equal(rowOf('gpt-5.6-terra')?.cacheHidden, true, 'a hidden static model is still one row');
   assert.equal(codexBuiltinModels().filter((m) => m.id === 'gpt-5.6-terra').length, 1);
-  // A model the cache stops naming at all has no source left: it leaves the catalog, and the role falls back.
   writeCache({ models: [listed('gpt-6.2-sol', 1)] });
   assert.equal(enginesOfModel('gpt-6.4-nova'), null);
   assert.equal(resolveRoleModel('codex', 'deep', { roles, owners }), null);
@@ -200,10 +193,8 @@ test('a stale models_cache.json still adds its models but hides nothing by leavi
   assert.equal(rowOf('gpt-5.5', { now }).cacheHidden, undefined, 'older than seven days: stale');
   assert.equal(rowOf('gpt-6.4-nova', { now })?.cacheHidden, undefined, 'a stale cache still adds its listed models');
   assert.equal(rowOf('gpt-5.6-terra', { now }).cacheHidden, true, 'and still hides what it marks hidden');
-  // codex writes fetched_at with microseconds.
   writeCache(doc('2026-12-12T11:59:59.216234Z'));
   assert.equal(rowOf('gpt-5.5', { now }).cacheHidden, true);
-  // No (or no readable) fetched_at: the file's mtime.
   for (const fetchedAt of [undefined, 'yesterday']) {
     writeCache(doc(fetchedAt));
     const file = join(codexHome, 'models_cache.json');

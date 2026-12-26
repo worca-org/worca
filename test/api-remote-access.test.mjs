@@ -1,10 +1,3 @@
-// test/api-remote-access.test.mjs
-// ui/server.mjs with remote access ON (WORCA_ALLOWED_HOSTS + Cloudflare Access):
-// the Host allowlist, the identity middleware, the WebSocket upgrade check, the
-// trimmed /api/health and the in-container exemption. The certs endpoint is a
-// patched global fetch (the verifier is built at import, with the default
-// fetchImpl), so no network. Requests that must look remote carry the public
-// Host; http.request is used because fetch() drops a caller-set Host header.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -30,7 +23,7 @@ before(async () => {
   // Why: Stub fetch before the import: the server keeps the one it finds and would ask the real network.
   globalThis.fetch = (url, opts) => (String(url) === CERTS_URL ? fakeCerts(url) : realFetch(url, opts));
   const mod = await import('../ui/server.mjs');
-  srv = mod.server; // the module's server carries the /ws upgrade handler
+  srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   port = srv.address().port;
 });

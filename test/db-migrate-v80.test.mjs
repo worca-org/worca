@@ -1,7 +1,3 @@
-// test/db-migrate-v80.test.mjs — req_export_setups and req_export_links (plans/requirements-a6-design.md §3). A3 took v78
-// and dev took v79 (run_groups.name_source), so A6, first written as v79, is v80: a DB at 79 (stamped by A6's early
-// numbering, without dev's column), at 77 (A8), at 78 (stamped by A3's numbering, none of A6's tables), at A8's early 75,
-// at upstream's 74–76, or from below 72 reaches 80 with both tables.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

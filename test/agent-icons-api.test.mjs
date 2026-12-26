@@ -1,4 +1,3 @@
-// test/agent-icons-api.test.mjs — /api/agent-icons: the one installation-wide custom icon store.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -21,7 +20,7 @@ before(async () => {
   prevProxies = process.env.WORCA_IDENTITY_TRUSTED_PROXIES;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const mod = await import('../ui/server.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -40,7 +39,6 @@ const list = async (user) => (await (await fetch(`${base}/api/agent-icons`, { he
 const add = (body, user) => fetch(`${base}/api/agent-icons`, { method: 'POST', headers: { ...JSONH, ...as(user) }, body: JSON.stringify(body) });
 const remove = (id, user) => fetch(`${base}/api/agent-icons/${encodeURIComponent(id)}`, { method: 'DELETE', headers: as(user) });
 
-// ── fixtures: PNG / APNG builders (CRC-correct) ───────────────────────────────
 const enc = (s) => new TextEncoder().encode(s);
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
   let c = n;

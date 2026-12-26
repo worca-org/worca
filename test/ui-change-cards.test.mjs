@@ -1,6 +1,3 @@
-// test/ui-change-cards.test.mjs — the chat's twelve "apply this change?" cards (ui/public/chat/change-cards.mjs), as the chat
-// panel draws them: their markup in every state, what each button sends, when a card is built again, which builder draws
-// it, and that every card type the assistant can name has something that draws it.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,7 +14,7 @@ import { registerRunQuestionCard } from '../ui/public/chat/run-question-card.mjs
 import { registerScopeSwitchCard } from '../ui/public/chat/scope-switch-card.mjs';
 import { registerDesignChatCards } from '../ui/public/design/chat-cards.mjs';
 
-process.env.TZ = 'UTC';   // a schedule card prints instants in the reader's zone
+process.env.TZ = 'UTC';
 
 const TID = 'ask_00000001';
 const MID = 'askm_00000001';
@@ -27,7 +24,6 @@ const blockOf = (n, state, card, extra = {}) => ({ kind: 'card', id: idOf(n), st
 
 beforeEach(() => _resetChatExtensions());
 
-/** An open chat. `posts` records what its cards send; `answer(body)` is what the server says (a promise holds it). */
 async function openChat({ answer = () => ({ status: 200, body: {} }) } = {}) {
   const posts = [];
   const ctx = makePanel({ fetchHandler: async (url, opts) => {
@@ -57,8 +53,6 @@ async function openChat({ answer = () => ({ status: 200, body: {} }) } = {}) {
     show: (...blocks) => { push(...blocks.map((block) => ({ type: 'ask-card', block }))); return cards(); } };
 }
 
-// ---- the markup ----------------------------------------------------------------------------------------------------
-
 const NOTE = '<b>why</b>';
 const ROUTE_RESULTS = [{ slug: 'acme/a', result: 'routed' }, { slug: 'acme/b', result: 'skipped', reason: 'already records' },
   { path: '/x/c', result: 'failed', error: 'push rejected', hint: 'exempt worca-metrics' }, {}];
@@ -71,7 +65,6 @@ const MCP = { type: 'mcp', target: 'files', summary: 'Edit MCP server files', no
 const AT = '2026-09-19T00:00:00.000Z';
 const LATER = '2026-09-19T04:00:00.000Z';
 
-/** name → a stored card and the state it is drawn in; `error` is the block's own. No kind, or no field, is an old card. */
 const CARDS = {
   'metrics proposed': ['proposed', { type: 'metrics', kind: 'record', projectName: 'proj', note: NOTE, summary: 'Turn "Include my runs" off for proj', effects: ['Stops recording', 'Nothing else'] }],
   'metrics applied': ['applied', { type: 'metrics', kind: 'route_members', workspaceName: 'team', summary: 'Route every member', effects: ['no'], result: { detail: '1 routed', results: ROUTE_RESULTS } }],
@@ -175,8 +168,6 @@ const CARDS = {
 };
 
 test('every change card draws its recorded markup in each state', async () => {
-  // Recorded from the hand-written builders these cards replaced. A card whose words change on purpose gets its new
-  // markup here: the failing row prints it.
   const recorded = JSON.parse(readFileSync(new URL('./fixtures/change-cards.json', import.meta.url), 'utf8'));
   const names = Object.keys(CARDS);
   assert.deepEqual(Object.keys(recorded), names, 'one recorded card per case');
@@ -186,7 +177,6 @@ test('every change card draws its recorded markup in each state', async () => {
   const box = chat.doc.createElement('div');
   await checkRows(names.map((name, i) => ({ name, run: () => {
     box.innerHTML = recorded[name];
-    // Compared as nodes: the order an element got its attributes in is not part of the drawing.
     if (!drawn[i].isEqualNode(box.firstChild)) assert.equal(drawn[i].outerHTML, recorded[name]);
   } })));
   for (const type of CHANGE_CARD_TYPES) {
@@ -195,11 +185,8 @@ test('every change card draws its recorded markup in each state', async () => {
   }
 });
 
-// ---- the buttons ---------------------------------------------------------------------------------------------------
-
 const DECLINED = { state: 'declined' };
 const APPLIED = { state: 'applied' };
-/** card case → its buttons in order: the test hook and what a press sends. */
 const BUTTONS = {
   'metrics proposed': [['data-ask-mc-decline', DECLINED], ['data-ask-mc-apply', APPLIED]],
   'policy proposed': [['data-ask-mc-decline', DECLINED], ['data-ask-mc-apply', APPLIED]],
@@ -254,8 +241,6 @@ test('a workspace card sends the re-scan the person picked', async () => {
   assert.deepEqual(chat.posts, [[idOf(1), { state: 'applied', rescan: 'none' }]]);
 });
 
-// ---- when a card is built again, and by whom -------------------------------------------------------------------------
-
 test('a change card keeps its element and what was picked on it while its state holds, whatever else arrives', async () => {
   await checkRows(CHANGE_CARD_TYPES.map((type) => ({ name: type, run: async () => {
     const chat = await openChat();
@@ -306,13 +291,10 @@ test('a card type named like an object member is no change card', async () => {
   assert.deepEqual(chat.show(blockOf(1, 'proposed', { type: 'constructor', summary: 'Odd' })).map((el) => el.outerHTML), ['<div class="ask-card-stub">Odd</div>']);
 });
 
-// ---- every card type is drawn ----------------------------------------------------------------------------------------
-
-/** Card types the Chat page draws nothing for, with who does. */
 const NOT_DRAWN = { 'canvas-edit': 'the Workflows chat, where the canvas is' };
 
 test('every card type the assistant can name has something that draws it, or is stated to have nothing', async () => {
-  const own = ['environment', 'script-approval'];   // settings cards with a look of their own
+  const own = ['environment', 'script-approval'];
   assert.deepEqual([...CHANGE_CARD_TYPES, ...own].sort(), [...PROPOSAL_CARD_TYPES].sort(), 'every kind the chat can propose has its row on the page');
   registerChatActionCards();
   registerScopeSwitchCard();
@@ -321,9 +303,8 @@ test('every card type the assistant can name has something that draws it, or is 
   const chat = await openChat();
   registerDesignChatCards({ doc: chat.doc, studio: () => null });
   const types = [...CARD_TYPES];
-  // A card nothing draws reads as one line, its summary.
   const line = (type) => `nothing draws ${type}`;
-  const parts = (i) => ({ draft: { key: `k${i}` }, landing: { kind: 'extra-run', title: 'Another run' } });   // what a draft and a changes card cannot be drawn without
+  const parts = (i) => ({ draft: { key: `k${i}` }, landing: { kind: 'extra-run', title: 'Another run' } });
   chat.show(...types.map((type, i) => blockOf(i, 'proposed', { type, summary: line(type), ...parts(i) })));
   const lines = chat.cards().filter((el) => el.className === 'ask-card-stub').map((el) => el.textContent);
   assert.deepEqual(types.filter((type) => lines.includes(line(type))), Object.keys(NOT_DRAWN));

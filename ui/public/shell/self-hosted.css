@@ -1,9 +1,5 @@
-/* worca-cc UI — "Refined" design system. Warm off-white, white panels. No framework, no build step. */
-
-/* The hidden ATTRIBUTE always wins over an author `display:` (test/ui-functional-css.test.mjs). */
 [hidden]:not([hidden="until-found"]) { display: none !important; }
 
-/* ---------- self-hosted webfonts ---------- */
 @font-face{font-family:'Poppins';font-style:normal;font-weight:300;font-display:swap;src:url('/fonts/poppins-latin-300-normal.woff2') format('woff2');}
 @font-face{font-family:'Poppins';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/poppins-latin-400-normal.woff2') format('woff2');}
 @font-face{font-family:'Poppins';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/poppins-latin-500-normal.woff2') format('woff2');}
@@ -12,22 +8,14 @@
 @font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2');}
 
 :root{
-  /* Theme (spec 2026-09-04 §4.1): every colour token is light-dark(<light>, <dark>).
-     The light arm is the "Refined" palette exactly as it always was; the dark arm is
-     a true-dark, neutral grey scale (R = G = B; issue #1704). The MODE is the color-scheme property:
-     `light dark` here follows the OS; the two [data-theme] rules after this block
-     force one. The six status bases have equal arms and stay plain (D13).
-     Never restate a token's hex anywhere else — several tests count occurrences. */
   color-scheme:light dark;
 
   --bg:light-dark(#F1F1EF,#000000);
   --canvas-2:light-dark(#FBFBF9,#0D0D0D);
-  /* One session tray (05 §4.3): ink at 4% / 4% over the fill / 14%, resolved on --canvas-2; no hue on purpose. */
   --sess-fill:light-dark(#F2F2F0,#151515);
   --sess-head:light-dark(#E9E9E8,#1C1C1C);
   --sess-line:light-dark(#D4D4D2,#333333);
   --panel:light-dark(#FFFFFF,#151515);
-  /* Menus and popovers: one step above the panel in dark; white like the panel in light. */
   --menu:light-dark(#FFFFFF,#1C1C1C);
   --side-bg:light-dark(#FAFAFA,#0D0D0D);
   --side-ink:light-dark(#737373,#B4B4B4);
@@ -35,21 +23,11 @@
   --side-sel-bg:light-dark(#EFEFEF,#333333);
   --surface:light-dark(#FFFFFF,#333333);
   --field:light-dark(#F6F6F4,#0D0D0D);
-  /* A field's edge: none in light; in dark the sunken #0D0D0D fill needs an edge to show on the black page. */
   --field-line:light-dark(rgba(0,0,0,0),#3A3A3A);
-  /* A selected, kept or marked row outside the Runs and Chats lists: a translucent ink step, so it darkens (light) or
-     lightens (dark) whatever it sits on. --row-open is half of it, so the two keep their step. */
   --row-selected:color-mix(in srgb,var(--ink) 8%,transparent);
   --row-open:color-mix(in srgb,var(--row-selected) 50%,transparent);
-  /* The selected row of the Runs and Chats lists. It shows over the Needs-you amber tint too (--field there was 1.01:1).
-     Light stays at 8% (1.17:1 on the panel): at 9% --green-ink-strong on a selected Needs-you row drops to 4.43:1 (4.53:1
-     at 8%). Dark is 14% (1.45:1 on the panel): --red-ink-strong on that row reads 4.54:1, --ink-2 5.2:1 or more. Its PR
-     chips take the -ink-strong shades (.runs-pr). The arms are --ink's two colours: light-dark() takes literals here. */
   --row-list-selected:light-dark(rgba(25,25,27,.08),rgba(237,237,237,.14));
-  /* A selected chat or group with its members open: one block at ink 8% in both modes (1.17:1 light, 1.21:1 dark on the
-     panel), in dark a calmer step than a selected row, so the block of rows does not read as one heavy grey slab. */
   --row-group:color-mix(in srgb,var(--ink) 8%,transparent);
-  /* A thin progress track inside a row: --field in light; in dark a grey that shows on the panel and on a row fill. */
   --track:light-dark(#F6F6F4,#2A2A2A);
   --field-focus:light-dark(#FFFFFF,#151515);
   --ink:light-dark(#19191B,#EDEDED);
@@ -57,16 +35,12 @@
   --ink-3:light-dark(#9A9AA1,#9E9E9E);
   --on-ink:light-dark(#FFFFFF,#000000);
   --on-status:light-dark(#FFFFFF,#000000);
-  --on-signal:light-dark(#19191B,#19191B);   /* the '?' / '!' glyph on the flat --amber / --red: 7.3:1 / 5.5:1 */
+  --on-signal:light-dark(#19191B,#19191B);
   --line:light-dark(#ECECEA,#2A2A2A);
   --line-2:light-dark(#E3E3E0,#3A3A3A);
-  /* The mid grey of the chat's agents line: its tree characters and the band that sweeps its words; dark at 3:1 on --panel. */
   --group-line:light-dark(#B9B9B5,#686866);
-  /* The run status line (runs/run-line.css): the stretch that runs again, and a dot to go. Fills, not text (Q9). */
   --rl-soft:light-dark(#9C9C9D,#8A8A8A);
   --rl-todo:light-dark(#A9A9A5,#6E6E6E);
-  /* The terminal's own tones (terminal/terminal-pane.css), the values no other token holds. The --term-* block picks
-     them per theme; a pair with equal arms is a tone that block uses in one theme only. */
   --term-tone-dim:light-dark(#6B6B72,#6B6B72);
   --term-tone-selection:light-dark(#D3E5EE,#1E3039);
   --term-tone-scroll:light-dark(#D4D4D2,#D4D4D2);
@@ -78,62 +52,43 @@
   --term-tone-magenta:light-dark(#B4497A,#B4497A);
   --term-tone-cyan:light-dark(#26786F,#26786F);
   --term-tone-white:light-dark(#3A3A3F,#3A3A3F);
-  /* Hover grammar. Outlined things (buttons, pills, tabs, cards) strengthen their
-     outline to --hover-outline and keep their fill; borderless things (sidebar items,
-     rows, menu items) take the --hover fill, one grey that reads on white and on grey
-     (--hover-on-field is its alias). Solid buttons take the --solid-hover wash and lift;
-     tinted semantic buttons outline in their own colour; links change colour. No blue
-     fills, no brightness() (near-black x 1.08 is still near-black; a grey fill turns
-     white on a white card). */
-  /* One hover grey, on white and on grey alike: clearly past --field, yet light enough that
-     the secondary text on a hovered row keeps its contrast (dark: 4.5:1 for --ink-3). */
   --hover:light-dark(#EBEBE8,#2A2A2A);
   --hover-on-field:var(--hover);
   --hover-outline:var(--ink-3);
 
   --green-bg:light-dark(#E2F3DF,#1C2F1D);  --green:#5BAE5B;  --green-ink:light-dark(#2F7A38,#8FD48F);
-  --green-ink-strong:light-dark(#2C7535,#8FD48F);  /* sidebar Saved figure: 4.79:1 on --line (the spend card's hover fill); --green-ink is 4.48:1 */
+  --green-ink-strong:light-dark(#2C7535,#8FD48F);
   --peach-bg:light-dark(#FCEEDA,#33261A);  --peach:#EFA63C;  --peach-ink:light-dark(#B5751A,#F2B96A);
   --red-bg:light-dark(#FBE3E0,#34201D);    --red:#E76A5A;    --red-ink:light-dark(#C5483A,#F08C7E);
-  --red-ink-strong:light-dark(#B23F33,#F08C7E);   /* red text on the --panel sheet (the account menu's flat spend card): 5.75:1 */
+  --red-ink-strong:light-dark(#B23F33,#F08C7E);
   --blue-bg:light-dark(#DEEFF7,#1A2A33);   --blue:#5BA6CC;   --blue-ink:light-dark(#3782A8,#86C4E3);
-  --blue-ink-strong:light-dark(#2B6A8C,#86C4E3);   /* inline link text at small sizes: 5.9:1 on white (--blue-ink is 3.8:1) */
+  --blue-ink-strong:light-dark(#2B6A8C,#86C4E3);
   --violet-bg:light-dark(#EAE6F8,#262336); --violet:#8C7FD6; --violet-ink:light-dark(#6353B8,#B3A8EE);
-  --violet-ink-strong:light-dark(#5B4BB0,#B3A8EE);   /* glyph on --violet-bg at tile size: 5.6:1 */
+  --violet-ink-strong:light-dark(#5B4BB0,#B3A8EE);
   --amber-bg:light-dark(#FCE8C8,#332715);  --amber:#E6962A;  --amber-ink:light-dark(#A66510,#F0B45A);
   --amber-ink-strong:light-dark(#8E550B,#F0B45A);
-  --peach-ink-strong:light-dark(#925A12,#F2B96A);   /* small text on --peach-bg: --peach-ink is 3.3:1 in light */
-  /* Script, agent and Marketplace kind families (script-wizard plan S10; marketplace P3): the same lightness as the six above, both themes. */
-  --teal-bg:light-dark(#DDF2EF,#1A2E2B);   --teal:#4FB3A9;   --teal-ink:light-dark(#2A8A80,#86D3CA);   --teal-ink-strong:light-dark(#1F6B63,#9FE0D8);   /* teal text on --teal-bg at chip size: 5.4:1 light, 9.6:1 dark (--teal-ink is 3.6:1) */
+  --peach-ink-strong:light-dark(#925A12,#F2B96A);
+  --teal-bg:light-dark(#DDF2EF,#1A2E2B);   --teal:#4FB3A9;   --teal-ink:light-dark(#2A8A80,#86D3CA);   --teal-ink-strong:light-dark(#1F6B63,#9FE0D8);
   --pink-bg:light-dark(#FBE4EE,#33202A);   --pink:#E27BA8;   --pink-ink:light-dark(#B84A7C,#F0A2C3);
-  --pink-ink-strong:light-dark(#A63E6E,#F0A2C3);   /* glyph on --pink-bg at tile size: 4.9:1 */
+  --pink-ink-strong:light-dark(#A63E6E,#F0A2C3);
   --indigo-bg:light-dark(#E3E7F9,#232739); --indigo:#6A7FD8; --indigo-ink:light-dark(#4457B5,#A3B0EE);
   --lime-bg:light-dark(#EEF4D5,#262E15);   --lime:#A3BF3A;   --lime-ink:light-dark(#6E8A14,#C7DB6E);
-  --lime-ink-strong:light-dark(#56700E,#C7DB6E);   /* glyph on --lime-bg at tile size: 5.0:1 */
+  --lime-ink-strong:light-dark(#56700E,#C7DB6E);
   --cocoa-bg:light-dark(#F1E7DB,#2F2620);  --cocoa:#B08A5E;  --cocoa-ink:light-dark(#7E5D33,#D2B08A);
   --slate-bg:light-dark(#E8ECF0,#262A2E);  --slate:#8A96A3;  --slate-ink:light-dark(#58646F,#B3BEC8);
-  --slate-ink-strong:light-dark(#4A5661,#B3BEC8);   /* glyph on --slate-bg at tile size: 6.3:1 */
-  /* The Design stage's grammar (docs/design-system.md › Design stage exceptions). The stage always reads on a dark ground. */
+  --slate-ink-strong:light-dark(#4A5661,#B3BEC8);
   --stage-blue:light-dark(#2F80FF,#2F80FF);--stage-red:light-dark(#FF4A3D,#FF4A3D);--stage-orange:light-dark(#FF9F0A,#FF9F0A);
   --stage-page:light-dark(#06080C,#06080C);--stage-well:light-dark(#101217,#101217);--stage-rail:light-dark(#0B0D11,#0B0D11);--stage-chip-ink:light-dark(#0E1014,#0E1014);--stage-handle:light-dark(#FFFFFF,#FFFFFF);
   --stage-mark:light-dark(rgba(255,255,255,.62),rgba(255,255,255,.62));--stage-wire:light-dark(rgba(92,142,214,.10),rgba(92,142,214,.10));--stage-slotline:light-dark(rgba(47,128,255,.55),rgba(47,128,255,.55));
   --stage-edge:light-dark(rgba(255,255,255,.08),rgba(255,255,255,.08));--stage-cursor-shadow:light-dark(rgba(0,0,0,.5),rgba(0,0,0,.5));
   --stage-lemon:light-dark(#ECD86A,#ECD86A);--stage-coral:light-dark(#FF7B72,#FF7B72);--stage-sky:light-dark(#7FA6F5,#7FA6F5);
-  /* A deck's or a video's board: a tile's edge (dashed until it starts) and its chip. */
   --stage-tile-line:color-mix(in srgb,var(--stage-handle) 10%,transparent);--stage-tile-dash:color-mix(in srgb,var(--stage-handle) 20%,transparent);
   --stage-tag-bg:color-mix(in srgb,var(--stage-page) 72%,transparent);--stage-tag-ink:color-mix(in srgb,var(--stage-handle) 72%,transparent);
-  /* A video's timeline: its tick labels and a planned scene's plus. */
   --stage-tick-ink:color-mix(in srgb,var(--stage-handle) 60%,transparent);
-  --seq:light-dark(#B7B7BC,#8E8E8E);   /* text role too (.ask-thinking-meter): 4.85:1 on panel */
+  --seq:light-dark(#B7B7BC,#8E8E8E);
   --t-md:light-dark(#5B8DEF,#7FA6F5);
-  /* The group card's asks blue (design 2026-12): the line, bubble, action row and Runs-tab rail of a run that asks. */
   --ask:light-dark(#5B8DEF,#7FA6F5);--ask-bg:light-dark(#DEE8FB,#1E2A44);--ask-ink:light-dark(#2A4F9E,#A9C1F7);--ask-disc:light-dark(#9DBBF5,#4E6FAF);
   --t-md-bg:light-dark(#E4ECFD,#1E2A44);
-  /* The chat's widget cards (docs/design-system.md › Chat widgets, redesign 2026-12-09): one orange accent on the grey scale.
-     --cwg-accent fills what happens now (a working mark, the step's bubble, the primary button), with --cwg-on-accent on it;
-     --cwg-accent-ink is the large accent word (Needs you) and the lines removed; --cwg-accent-text the small accent text on
-     --cwg-accent-bg (a pressed button); --cwg-fill the raised grey of a second button; --cwg-mid a piece's total, a dashed
-     ring and a paused knob; --cwg-ink-3 the quiet text (4.5:1 on --panel in both modes, which --ink-3 is not in light). */
   --cwg-accent:light-dark(#F26B3A,#F26B3A);--cwg-on-accent:light-dark(#1B0E07,#1B0E07);--cwg-accent-ink:light-dark(#D9480F,#F26B3A);
   --cwg-accent-text:light-dark(#B03A0A,#F47A4A);--cwg-accent-bg:light-dark(#FBE2D6,#3B2114);
   --cwg-fill:light-dark(#F1F1EF,#262626);--cwg-mid:light-dark(#8F8F8F,#707070);--cwg-ink-3:light-dark(#707070,#8A8A8A);
@@ -147,26 +102,15 @@
   --card-glass-line:light-dark(rgba(24,24,27,.10),rgba(255,255,255,.09));
   --glass:light-dark(rgba(255,255,255,.55),rgba(21,21,21,.55));
   --glass-line:light-dark(rgba(24,24,27,.08),rgba(255,255,255,.08));
-  /* worca Chat (mockup 2026-10-10): a card's lift off the white page, and the glass composer's float. */
 
-  /* Question/ask amber wash (design §9, C3). --amber-bg is the SOLID amber; this
-     is the pale field it sits on, with its line and the radio ring. */
   --amber-wash:light-dark(#FEF7EC,#322816);
   --amber-wash-2:light-dark(#FEFAF3,#2B2314); --amber-line:light-dark(#F5D9A8,#6A5228); --radio-ring:light-dark(#D6D6D2,#4A4A4A);
-  /* The Projects sync bar's tints (design 2026-10-01): blue when behind, peach with uncommitted
-     changes (amber, diverged, uses the two above). */
   --blue-wash:light-dark(#F3F9FC,#1D272D); --blue-line:light-dark(#C9E2EF,#2E4858);
   --peach-wash:light-dark(#FEF6EC,#2A2219); --peach-line:light-dark(#F1DCBD,#504029);
-  /* Ask Worca run card head wash (mockup 2026-09-06): Worca-authored, same hue as the Auto tag. */
   --violet-wash:light-dark(#F6F4FC,#211E2E);
-  /* The top bar search's open pill (the chat-first canvas, 2026-10-09): a coral line and a soft halo. */
   --search-line:light-dark(rgba(221,107,77,.45),rgba(240,154,124,.45));
 
-  /* Semantic tokens introduced by the theme work (spec §3.2). Each light arm is
-     the literal it replaced, so the light theme did not move. */
   --on-ink-wash:light-dark(rgba(255,255,255,.18),rgba(0,0,0,.18));
-  /* A solid button's hover: drawn over its fill as an inset wash (box-shadow), so it
-     reads on ink, red or any colour, in both themes. */
   --solid-hover:light-dark(rgba(255,255,255,.14),rgba(0,0,0,.14));
   --on-ink-wash-2:light-dark(rgba(255,255,255,.22),rgba(0,0,0,.22));
   --on-ink-code:light-dark(rgba(255,255,255,.14),rgba(0,0,0,.14));
@@ -178,8 +122,6 @@
   --h-blue-ink:light-dark(#2E6E8E,#9FD3EE); --h-green-ink:light-dark(#3B7C3B,#9BD69B); --h-peach-ink:light-dark(#8A5A16,#F2C27A);
   --drop-ring:light-dark(#D8EFD6,#2A4A2C);
   --chip-ink:light-dark(#555555,#B4B4B4);
-  /* The Models page's brand marks (models/models-page.css): a mark's tile is light in both themes, and the own/plugin
-     tiles, the Best chip and their white text keep one look in both. Six gradients, a then b, picked by name. */
   --mark-tile:light-dark(#FFFFFF,#FFFFFF);
   --mark-g-indigo-a:light-dark(#4457B5,#4457B5); --mark-g-indigo-b:light-dark(#8C7FD6,#8C7FD6);
   --mark-g-teal-a:light-dark(#2A8A80,#2A8A80);   --mark-g-teal-b:light-dark(#5BA6CC,#5BA6CC);
@@ -188,52 +130,42 @@
   --mark-g-lime-a:light-dark(#6E8A14,#6E8A14);   --mark-g-lime-b:light-dark(#4FB3A9,#4FB3A9);
   --mark-g-slate-a:light-dark(#4A5661,#4A5661);  --mark-g-slate-b:light-dark(#8A96A3,#8A96A3);
   --best-a:light-dark(#2B6A8C,#2B6A8C); --best-b:light-dark(#4457B5,#4457B5);
-  --on-mark:light-dark(#FFFFFF,#FFFFFF);   /* white on the gradients: --on-ink turns dark in dark mode */
+  --on-mark:light-dark(#FFFFFF,#FFFFFF);
 
-  --r-xs:4px;               /* chips, badges, tags, inner segments, bar ends */
-  --r-sm:6px;               /* controls: buttons, inputs, selects, segment containers, menu items, tooltips */
-  --r-md:8px;               /* cards, panels, dialogs, menus, popovers */
-  --r-lg:12px;              /* the chat composer shell, the raised chat cards (.rpc-card), the run page's cards (.rov-card, .rov-strip) and every card beside a chat: the widget column's and its run cards (.chat-run-card), the live strip (.chat-live-strip) */
-  --r-pill:999px;           /* switch tracks, the run status line (.rl-: track, fills, bubble, cells, round chip) and the chat widget cards' pills (buttons, bars, a folded run, the chip) */
-  --r-widget:28px;          /* a chat widget card and a followed run's card (.chat-widget, .chat-run-card): the one large corner */
-  --h-sm:28px;              /* small control height: .btn-sm, .input-sm, .select-sm, segmented buttons, filter chips */
-  --h-md:32px;              /* the default: .btn, fields, tabs */
-  --h-lg:40px;              /* large: .btn-lg, .btn-pill, .filter-chip-pill. The touch floor (min-height:40px) stays a literal */
+  --r-xs:4px;
+  --r-sm:6px;
+  --r-md:8px;
+  --r-lg:12px;
+  --r-pill:999px;
+  --r-widget:28px;
+  --h-sm:28px;
+  --h-md:32px;
+  --h-lg:40px;
   --r-card:var(--r-md);
   --r-ctrl:var(--r-sm);
-  /* The stacking layers (docs/design-system.md › Layers). A box that must sit over another of its own layer takes
-     calc(var(--z-nav) + 1) and so on, up to 9; 1 to 9 without a token is order inside one box. */
-  --z-sticky:10;            /* bars that stick inside their own page */
-  --z-float:20;             /* a control's own drop-down, the canvas cards */
-  --z-panel:30;             /* side panels over a page: the model card, the search results, Ask's column, the terminal */
-  --z-nav:40;               /* the top bar's search, the phone drawer, the menus, a guide's spotlight */
-  --z-modal:50;             /* dialogs, and what opens from one */
-  --z-popup:60;             /* .pop, and a confirm dialog over the dialog that asks */
-  --z-tip:70;               /* tips, toasts, Pinpoint, a guide in a dialog */
-  --z-top:9999;             /* the screensaver, and the sign-in line over it */
-  --scrollbar-w:10px;        /* the width in shell/scrollbars.css; the Chat transcript has its own (--chat-scrollbar-w, chat/chat-shell.css) */
-  /* Type scale (docs/design-system.md › Type): one scale, no half sizes. 11 is the floor. */
+  --z-sticky:10;
+  --z-float:20;
+  --z-panel:30;
+  --z-nav:40;
+  --z-modal:50;
+  --z-popup:60;
+  --z-tip:70;
+  --z-top:9999;
+  --scrollbar-w:10px;
   --fs-caption:11px;--fs-meta:12px;--fs-body:13px;--fs-section:15px;--fs-subpage:18px;--fs-page:22px;--fs-stat:22px;--fs-display:28px;--fs-hero:32px;--fs-figure:44px;--fs-clock:64px;
   --lh-body:1.5;--lh-title:1.25;
   --shadow-pop:0 6px 28px light-dark(rgba(25,25,27,.10),rgba(0,0,0,.55)),0 1px 2px light-dark(rgba(25,25,27,.06),rgba(0,0,0,.4));
   --shadow-sheet:0 18px 60px light-dark(rgba(25,25,27,.14),rgba(0,0,0,.65)),0 2px 6px light-dark(rgba(25,25,27,.06),rgba(0,0,0,.4));
   --shadow-menu:0 12px 34px light-dark(rgba(25,25,27,.12),rgba(0,0,0,.8));
-  --shadow-dock:0 -8px 24px light-dark(rgba(25,25,27,.08),rgba(0,0,0,.45));   /* a panel docked at the bottom (step log drawer) */
+  --shadow-dock:0 -8px 24px light-dark(rgba(25,25,27,.08),rgba(0,0,0,.45));
   --knob-shadow:0 1px 3px light-dark(rgba(0,0,0,.18),rgba(0,0,0,.6));
-  --shadow-raised:0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.4));   /* the raised chat cards only (.rpc-card) */
-  /* The cards beside a chat only (.chat-widget, .chat-run-card): a soft halo around the card and a deeper shadow under
-     it. Each layer ends 9px from the card's sides (the column clips there) and the lower one about 19px under it, which
-     the 32px between two runs hold; inside a run the next card covers it. */
+  --shadow-raised:0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.4));
   --shadow-widget:0 2px 8px light-dark(rgba(25,25,27,.07),rgba(0,0,0,.5)),0 10px 18px -9px light-dark(rgba(25,25,27,.18),rgba(0,0,0,.8));
-  /* Spacing (docs/design-system.md › Spacing): one card padding, one compact padding for tiles and list cards. */
   --pad-card:24px;--pad-tile:16px;
-  /* Bar heights, border included (› Spacing): the top bar, the logo row and the tool panel's tab strip share one line;
-     the chat head and the tool panel's first bar under the strip share the next. */
   --topnav-h:48px;--chat-head-h:52px;
-  /* Named color-mix recipes (› Colour): a recipe used twice is a token. Per-element ones (var(--c), currentColor) stay inline. */
   --btn-hover:color-mix(in srgb,var(--ink) 7%,var(--panel));
   --ink-hover:color-mix(in srgb,var(--on-ink) 8%,var(--ink));
-  --quiet-hover:color-mix(in srgb,var(--ink) 7%,light-dark(rgba(0,0,0,0),rgba(237,237,237,.08)));   /* ink 7% in light; about 14% in dark, where 7% is lost on the black page */
+  --quiet-hover:color-mix(in srgb,var(--ink) 7%,light-dark(rgba(0,0,0,0),rgba(237,237,237,.08)));
   --danger-hover:color-mix(in srgb,var(--ink) 7%,var(--red-bg));
   --danger-solid-hover:color-mix(in srgb,var(--ink) 12%,var(--red-ink-strong));
   --amber-ring:color-mix(in srgb,var(--amber) 55%,var(--line-2));
@@ -246,12 +178,10 @@
   --blue-clear:color-mix(in srgb,var(--blue) 0%,transparent);
   --panel-veil:color-mix(in srgb,var(--panel) 88%,transparent);
   --red-ink-soft:color-mix(in srgb,var(--red-ink) 85%,var(--ink));
-  /* Diff counts and syntax (moved from .hd-diff and .hd-diff-pane,.ask-md,.code-editor,.apv). */
   --hd-count-add:light-dark(#176B4D,#6CCB93);--hd-count-del:light-dark(#B31D28,#F0868E);
   --hd-syntax-comment:light-dark(#5B6167,#8B949E);--hd-syntax-keyword:light-dark(#B31D28,#FF7B72);
   --hd-syntax-type:light-dark(#9A3E00,#FFA657);--hd-syntax-string:light-dark(#176B4D,#7EE787);
   --hd-syntax-literal:light-dark(#713BB8,#D2A8FF);--hd-syntax-title:light-dark(#075C82,#79C0FF);
-  /* The one switch (› Switch): ink when on, a muted track with a visible knob when locked. */
   --switch-off:light-dark(#8A8A85,#6E6E6E);--switch-on:var(--ink);--switch-knob-on:var(--on-ink);
   --switch-off-locked:var(--field);--switch-on-locked:var(--ink-3);--switch-knob-locked:var(--ink-3);
   --ask-dock-clearance:96px;
@@ -261,11 +191,8 @@
 }
 :root[data-theme="light"]{color-scheme:light;}
 :root[data-theme="dark"]{color-scheme:dark;}
-/* Paper is white: a forced dark scheme would print light ink on it. (@media print
-   is a medium query, not a scheme query — D5 holds.) */
 @media print{:root{color-scheme:light;}}
 
-/* ---------- base reset ---------- */
 *{box-sizing:border-box;}
 html,body{margin:0;padding:0;height:100%;overflow:hidden;}
 body{
@@ -276,10 +203,8 @@ body{
   line-height:var(--lh-body);
   -webkit-font-smoothing:antialiased;
 }
-/* A bare button takes its parent's step, not the browser's 13.33px (docs/design-system.md › Type). */
 button{font:inherit;}
 .hidden{display:none !important;}
 
-/* ---------- App shell ---------- */
 .app{display:flex;height:100vh;}
 

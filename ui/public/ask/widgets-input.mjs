@@ -2,14 +2,8 @@
 import { h, icon, ICON_CHECK, ICON_UP, ICON_DOWN, fmtBytes, extOf, toneOf, own } from './dom.mjs';
 import { resolvePath } from '../../../src/shared/forms/paths.mjs';
 
-/** '', null and undefined are "no value". `false` and `0` are values. */
 export const EMPTY = (v) => v === undefined || v === null || v === '';
 
-/**
- * Label + optional agent `help` + control + the role=alert error slot.
- * `group: true` draws the label as a <div id="<id>-l"> instead of a <label for>,
- * for a choice set whose control is a role=group of buttons.
- */
 export function fieldShell(item, ctx, control, { group = false, noLabel = false } = {}) {
   const { doc } = ctx;
   const s = ctx.schemaOf(item.field);
@@ -27,7 +21,6 @@ export function fieldShell(item, ctx, control, { group = false, noLabel = false 
     }
     wrap.appendChild(label);
   }
-  // `help` is AGENT content (the one prose the house rule allows here).
   const help = item.help || s.description;
   if (help) wrap.appendChild(h(doc, 'p', 'af-help', help));
   for (const node of Array.isArray(control) ? control : [control]) if (node) wrap.appendChild(node);
@@ -35,7 +28,6 @@ export function fieldShell(item, ctx, control, { group = false, noLabel = false 
   return wrap;
 }
 
-/** Mark a control as required/disabled the same way everywhere. */
 export function prepControl(node, item, ctx) {
   node.id = ctx.idFor(item.field);
   if (ctx.isRequired(item.field)) node.setAttribute('aria-required', 'true');
@@ -43,7 +35,6 @@ export function prepControl(node, item, ctx) {
   return node;
 }
 
-/** The white tick a picked choice carries. Built fresh per call (one node, one place). */
 function checkMark(ctx) {
   const m = h(ctx.doc, 'span', 'af-mark');
   const svg = icon(ctx.doc, ICON_CHECK, 12);
@@ -52,13 +43,6 @@ function checkMark(ctx) {
   return m;
 }
 
-/**
- * The option list for a choice widget:
- *  - `item.options = { from, value, label, description }` reads rows out of the
- *    ask DATA through the shared path language;
- *  - otherwise the schema's own `enum` (or `items.enum` for an array), relabelled
- *    by `item.labels` / `item.descriptions`.
- */
 export function optionsFor(item, s, ctx) {
   if (item.options && item.options.from) {
     const rows = resolvePath(item.options.from, { data: ctx.data });
@@ -77,7 +61,6 @@ export function optionsFor(item, s, ctx) {
   }));
 }
 
-/** One choice button: tick + label (+ description). `role` is 'button' or 'checkbox'. */
 export function choiceButton(ctx, opt, { id, role = null, on = false }) {
   const b = h(ctx.doc, 'button', 'af-choice');
   b.type = 'button';
@@ -92,7 +75,6 @@ export function choiceButton(ctx, opt, { id, role = null, on = false }) {
   return b;
 }
 
-/** The house `.seg` control, driven by aria-pressed + the `.on` class it styles on. */
 export function segmented(ctx, opts, current, onPick, { tones = null, small = false, idBase = '', labelledBy = '' } = {}) {
   const box = h(ctx.doc, 'div', small ? 'seg af-seg-sm' : 'seg');
   box.setAttribute('role', 'group');
@@ -119,14 +101,11 @@ function textWidget(item, ctx) {
   const s = ctx.schemaOf(item.field);
   const input = ctx.doc.createElement('input');
   const current = ctx.get(item.field) == null ? '' : String(ctx.get(item.field));
-  // `secret`: masked, never autofilled or spell-checked. A stored answer carries only a marker
-  // (`[typed]`, `[env:NAME]`), so a History view shows that marker as plain text, not dots.
   const masked = item.secret === true && !/^\[.*\]$/.test(current);
   input.type = masked ? 'password' : 'text';
   if (masked) { input.autocomplete = 'new-password'; input.spellcheck = false; }
   input.className = item.mono ? 'af-inp mono' : 'af-inp';
   if (item.placeholder) input.placeholder = String(item.placeholder);
-  // The engine tells the surface ONLY that the variable is set (`envSet`) — never its value.
   if (item.secret === true && item.envDefault) {
     input.placeholder = item.envSet
       ? 'Using $' + item.envDefault + ' from the environment. Type to override'
@@ -181,8 +160,6 @@ function sliderWidget(item, ctx) {
   const max = s.maximum != null ? Number(s.maximum) : 100;
   const cur = ctx.get(item.field);
   const val = cur == null ? min : Number(cur);
-  // Same rule as the toggle: a required slider with no value posts the position it
-  // shows (its minimum - what P1's auto mode answers); an optional one stays unanswered.
   if (!ctx.readonly && cur == null && ctx.isRequired(item.field)) ctx.values[item.field] = val;
   const out = h(ctx.doc, 'output', 'af-slider-val', `${val}${unit}`);
   const r = ctx.doc.createElement('input');
@@ -203,15 +180,10 @@ function sliderWidget(item, ctx) {
 
 function toggleWidget(item, ctx) {
   const s = ctx.schemaOf(item.field);
-  // The switch's visible state IS its answer, exactly as P1's auto mode reads it
-  // (answer.mjs `candidate`: a required boolean with no default is `false`): a
-  // required toggle with no value starts as the "off" it shows, so an untouched
-  // switch is never a `required` error on a control that plainly reads off. An
-  // optional one stays unanswered until moved - auto mode omits it too.
   if (!ctx.readonly && ctx.get(item.field) == null && ctx.isRequired(item.field)) ctx.values[item.field] = false;
   const box = ctx.doc.createElement('input');
   box.type = 'checkbox';
-  box.className = 'sw-input';                       // the existing switch skin
+  box.className = 'sw-input';
   box.checked = ctx.get(item.field) === true;
   prepControl(box, item, ctx);
   box.addEventListener('change', () => { ctx.values[item.field] = box.checked; ctx.set(item.field, box.checked); });
@@ -237,9 +209,6 @@ function selectWidget(item, ctx) {
   const s = ctx.schemaOf(item.field);
   const id = ctx.idFor(item.field);
 
-  // X5 / P1 C14 — today's clarify question, expressed as a form: suggestions + free
-  // text. `suggest` is a LAYOUT key (`item.suggest`), never a schema keyword; the
-  // field's schema is a plain { type: 'string' }, so no enum check ever runs.
   if (Array.isArray(item.suggest) && item.suggest.length) {
     const suggest = item.suggest;
     const list = h(ctx.doc, 'div', 'af-choices');
@@ -288,7 +257,7 @@ function selectWidget(item, ctx) {
     prepControl(sel, item, ctx);
     // Why: A select reports strings: a numeric option read from it would fail its own enum check.
     sel.addEventListener('change', () => { const o = opts[sel.selectedIndex - 1]; ctx.set(item.field, o ? o.value : ''); });
-    const wrap = h(ctx.doc, 'span', 'select-wrap');   // the house chevron
+    const wrap = h(ctx.doc, 'span', 'select-wrap');
     wrap.appendChild(sel);
     return fieldShell(item, ctx, wrap);
   }
@@ -332,7 +301,6 @@ function multiselectWidget(item, ctx) {
   return fieldShell(item, ctx, box, { group: true });
 }
 
-/** Rows a data-driven widget draws, through the shared path language. */
 function rowsOf(item, ctx) {
   const rows = resolvePath(item.bind, { data: ctx.data });
   return Array.isArray(rows) ? rows.filter((r) => own(r, 'id') != null) : [];
@@ -343,11 +311,6 @@ export function colsOf(item) {
   return (Array.isArray(item.columns) ? item.columns : []).filter((c) => c && typeof c === 'object' && !Array.isArray(c));
 }
 
-/**
- * One table cell. `format: 'delta'` signs the number and tones it; `format: 'pill'`
- * draws a `.af-pill` carrying `data-tone` when the column's `tones` names one of the
- * closed families (dom.mjs TONES). Shared with the `table` display widget.
- */
 export function cellFor(ctx, col, row) {
   const v = own(row, col.key);
   const td = ctx.doc.createElement('td');
@@ -378,7 +341,7 @@ function rankWidget(item, ctx) {
     ? ctx.get(item.field).slice()
     : rows.map((r) => String(r.id));
   const order = seeded.filter((rid) => byId.has(String(rid))).map(String);
-  ctx.values[item.field] = order.slice();          // D10: the data order IS the answer
+  ctx.values[item.field] = order.slice();
   const ol = h(ctx.doc, 'ol', 'af-rank');
   ol.setAttribute('aria-labelledby', `${id}-l`);
   let dragId = null;
@@ -568,21 +531,18 @@ function galleryPicker(item, ctx) {
   const grid = h(ctx.doc, 'div', 'af-gal');
 
   for (const r of rows) {
-    // X16: a ROW widget knows its file column from its own declared `fileKey`, so it
-    // needs no fileRefs lookup — the scalar widgets are the ones that had to guess.
     const rel = own(r, fileKey);
     const entry = ctx.fileFor(rel);
-    const url = entry ? ctx.fileUrl(entry.index) : null;      // X14: either may be absent
+    const url = entry ? ctx.fileUrl(entry.index) : null;
     const caption = String(own(r, capKey) ?? r.id);
     const kids = [];
     if (url) {
-      const img = ctx.doc.createElement('img');        // SVG included: <img> only
+      const img = ctx.doc.createElement('img');
       img.setAttribute('src', url);
       img.setAttribute('alt', caption);
       img.setAttribute('loading', 'lazy');
       kids.push(img);
     } else {
-      // No snapshot for this row: the pinned neutral tile, never a broken <img>.
       const tile = h(ctx.doc, 'span', 'af-nofile af-gal-nofile');
       tile.append(h(ctx.doc, 'span', 'af-file-badge', extOf(rel)),
         h(ctx.doc, 'span', 'af-file-name', String(rel ?? '')));

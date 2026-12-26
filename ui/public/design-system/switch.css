@@ -1,7 +1,3 @@
-/* One switch (docs/design-system.md › Switch): a 32x18 pill track and a 14px round knob that is always visible.
-   Two drivers paint the same pixels: a real checkbox (input.sw-input + span.switch, ui/public/switch.mjs) and a
-   role="switch" element that carries .on / aria-checked. On is ink; disabled or locked is a muted track with a
-   visible knob, never an opacity fade, and the row says why (.switch-why). */
 .switch-row{display:flex;align-items:center;gap:8px;}
 .switch{width:32px;height:18px;border-radius:var(--r-pill);background:var(--switch-off);position:relative;
   cursor:pointer;flex:0 0 auto;border:0;padding:0;transition:background .18s;}

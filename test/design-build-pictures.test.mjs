@@ -1,9 +1,3 @@
-// test/design-build-pictures.test.mjs — Design pictures (P2 Task B5a): the round's picture desk inside the build.
-// With pictures on (the design's switch and a ready service) the lead is told the kit line and the rules, the kit is
-// staged in work/.kit/, and a picture the lead asks for is made, booked once to the round, recorded and framed; off,
-// nothing of it exists. Every way a round ends (a halt, a settle with no halt, a thrown drive) closes the desk and
-// waits for it, so no picture row, frame or booking comes after the round's terminal `design-build` frame (SPEC §8).
-// Every test injects `imagesReady` and `generatePicture`: none reads the person's settings or reaches a service.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -56,7 +50,7 @@ test('1 pictures on: the lead is told, one picture is made, booked once to the r
 });
 test('2 pictures off, or the service not ready: no desk, no kit line, no rules, no command, no .pictures', async () => {
   for (const [d, deps] of [[newDesign({ pictures: false }), on], [newDesign(), { ...on, imagesReady: () => false }]]) {
-    stagePictureKit({ workDir: designWorkDir(d.id) });   // what an earlier round left
+    stagePictureKit({ workDir: designWorkDir(d.id) });
     const { build, calls } = newBuild(d, { brief: 'MOCK_SECTIONS=1', deps: { ...deps, runClaude: asking([['hero', 'wide']]) } });
     assert.deepEqual(await build.run(), { status: 'done', reason: null });
     assert.doesNotMatch(calls[0].prompt, /^Picture kit:/m); assert.ok(!calls[0].systemPrompt.includes('Made pictures'));
@@ -126,8 +120,6 @@ test('6b madeBefore counts this build\'s made pictures only: 1 on its Continue (
   assert.deepEqual(before, [0, 1, 0]);
 });
 
-/** A `generatePicture` that hangs until its call is aborted, then rejects as an abort, `lag` ms later. `h.signal` is
- *  the call's signal once it started; `h.aborted` turns true at the abort. */
 const hanging = (lag = 0) => {
   const h = { signal: null, aborted: false };
   h.deps = {
@@ -143,8 +135,6 @@ const hanging = (lag = 0) => {
   };
   return h;
 };
-/** The lead's plan stage asks for `a` and waits 200 ms only: still in the making (exit 3). It waits until the call
- *  has started (the desk looks every 400 ms), runs `then`, and goes on to the mock, the picture still in the making. */
 const askingLong = (h, seen = [], then = () => {}) => async (o) => {
   if (planning(o)) {
     seen.push(await kit(o.cwd, ['--wait-ms', '200', 'a', 'wide', 'A test picture of a, no text']));
@@ -174,7 +164,6 @@ test('4b a booking writes the round\'s cost at once, and a limit it reaches halt
 });
 test('4c a limit reached before the call: no call, nothing booked, the ask ends "the round stopped" and the round pauses', async () => {
   let asked = 0; const seen = [];
-  // The lead's spawn passes the gate; the picture's call meets the limit.
   const budgetStatus = () => ({ blocked: (asked += 1) > 1 });
   const { build } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=1', deps: { ...on, budgetStatus, runClaude: asking([['a', 'wide']], seen) } });
   assert.deepEqual(await build.run(), { status: 'paused', reason: 'total-limit' });
@@ -184,7 +173,6 @@ test('4c a limit reached before the call: no call, nothing booked, the ask ends 
 test('5b a Stop while the call waits on the spend gate: the service is never handed an aborted signal, and the round answers', async () => {
   const h = hanging(); const d = newDesign(); let gates = 0; let release;
   const held = new Promise((r) => { release = r; });
-  // The lead's spawn passes the team gate at once; the picture's call waits there until the Stop.
   const teamTotalGate = async () => { gates += 1; if (gates === 2) await held; return { blocked: false }; };
   const lead = async (o) => {
     if (planning(o)) {
@@ -210,7 +198,6 @@ test('7 a picture in the making when the round settles (no halt, done, a Stop): 
     ['MOCK_SECTIONS=1', { status: 'done', reason: null }, false],
     ['MOCK_SECTIONS=1', { status: 'stopped', reason: 'user' }, true],
   ]) {
-    // The call ends 300 ms after its abort: only a settle that waits for the desk sends the failed frame first.
     const h = hanging(300); const d = newDesign(); const seen = [];
     const { build, frames } = newBuild(d, { brief, deps: { ...h.deps, runClaude: askingLong(h, seen, () => { if (stop) void build.stop(); }) } });
     assert.deepEqual(await build.run(), end);
@@ -240,7 +227,6 @@ test('7c every other settle path waits for the desk: the lead failed; a Stop aft
     ['MOCK_SECTIONS=1 MOCK_REWORK=hero', { status: 'stopped', reason: 'user' }, 'rework'],
     ['MOCK_SECTIONS=1 MOCK_REWORK=hero', { status: 'paused', reason: 'failed' }, 'rework-fails'],
   ]) {
-    // As test 7: the call ends 300 ms after its abort, so only a settle that waits for the desk frames it first.
     const h = hanging(300); const d = newDesign(); const seen = []; const lead = askingLong(h, seen);
     const run = async (o) => {
       if (at === 'builder' && o.cwd !== designWorkDir(d.id)) void build.stop();
@@ -261,8 +247,6 @@ test('7c every other settle path waits for the desk: the lead failed; a Stop aft
 });
 test('8 a thrown drive with a picture in the making: the desk is done before run() answers error, engine-error, its terminal frame last', async () => {
   const h = hanging(); const d = newDesign(); let slots = 0;
-  // The lead's plan spawn and the builder's pass; the lead's integrate spawn throws, outside the builder stage (which
-  // aborts and awaits its own loops before it rethrows), so only _guarded waits for the desk.
   const acquireGlobal = async () => { slots += 1; if (slots > 2) throw new Error('slot table gone'); };
   const { build, frames } = newBuild(d, { brief: 'MOCK_SECTIONS=1', deps: { ...h.deps, acquireGlobal, runClaude: askingLong(h) } });
   assert.deepEqual(await build.run(), { status: 'error', reason: 'engine-error' });

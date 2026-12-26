@@ -1,5 +1,3 @@
-// test/skills-registry-inspect.test.mjs — one skill folder inspected (skills registry design §2b-8, §3.2 hash,
-// §3.3, §5 import consent): frontmatter, files, limits, hash, names, and every finding kind.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync, mkdirSync, symlinkSync, chmodSync } from 'node:fs';
@@ -206,7 +204,7 @@ test('readSkillMd reads a regular SKILL.md only: a FIFO, or a link to a FIFO or 
   execFileSync('mkfifo', [join(piped, 'SKILL.md')]);
   const zero = fresh();
   symlinkSync('/dev/zero', join(zero, 'SKILL.md'));
-  for (const d of [linked, piped, zero]) assert.equal(readSkillMd(d), null, d); // the FIFOs first: a regression blocks, it never reads /dev/zero
+  for (const d of [linked, piped, zero]) assert.equal(readSkillMd(d), null, d);
   assert.deepEqual(inspectSkillDir(linked, { name: 'x' }).problems, ['SKILL.md: symlink pointing outside the skill folder', 'SKILL.md is missing']);
   assert.deepEqual(inspectSkillDir(piped, { name: 'x' }).problems, ['SKILL.md is missing']);
   symlinkSync('pipe-here', join(piped, 'loop.md'));
@@ -255,8 +253,6 @@ test('frontmatter keys as YAML reads them: a quoted key, a ? key, a flow map or 
   assert.equal(fm('"name": other\ndescription: d').name, 'other');
   assert.equal(fm('name: s # the skill\ndescription: d').name, 's');
   assert.equal(fm('name: s\ndescription: d').hooks, false);
-  // the CLI's retry quotes `Use when: x`, so a quoted hooks key still counts and the word inside a value does not;
-  // a block over 16 KB is unknown, and shows the badge
   assert.equal(fm('name: s\ndescription: Use when: x\n"hooks": {}').hooks, true);
   assert.equal(fm('name: s\ndescription: Use when: it sets git hooks: up').hooks, false);
   assert.equal(fm(`name: s\ndescription: d\n"hooks": {}\nnotes: ${'a'.repeat(70000)}`).hooks, true);
@@ -282,15 +278,12 @@ test('frontmatter as Claude Code reads it: merge keys, duplicate keys, its quoti
   assert.deepEqual([big.hooks, big.shell, big.name], [true, true, 's'], 'over 16 KB: unknown, both badges');
   const broken = fm('name: s\ndescription: d\nx: "unterminated');
   assert.deepEqual([broken.hooks, broken.shell, broken.name], [true, true, 's'], 'parses neither way: unknown, both badges');
-  // an unknown block's name is the line reader's guess (the first `name:`; the CLI keeps the last): it cannot be checked
   const unread = 'SKILL.md frontmatter cannot be read the way Claude Code reads it (over 16 KB, or YAML Worca cannot parse), so its name cannot be checked';
   for (const y of [`name: un\ndescription: d\nnotes: ${'a'.repeat(17000)}\nname: other`, 'name: un\ndescription: d\n<<: {a: 1}\n"<<": {b: 2}\nname: other']) {
     assert.deepEqual(inspectSkillDir(writeSkill(fresh(), { 'SKILL.md': `---\n${y}\n---\n` }), { name: 'un' }).problems, [unread]);
   }
-  // a merge source that is not a map is ignored, as Bun ignores it: the block is read, and its last name is checked
   assert.deepEqual(inspectSkillDir(writeSkill(fresh(), { 'SKILL.md': '---\nname: un\ndescription: d\n<<: 1\nname: other\n---\n' }), { name: 'un' }).problems,
     ['SKILL.md names the skill "other", not "un"']);
-  // the CLI names a skill by String(name), untrimmed, up to 256 characters: a list, a number or padded text is a name
   assert.deepEqual([fm('name: "  s  "\ndescription: d').name, fm('name: 5\ndescription: d').name, fm('name: [other]\ndescription: d').name,
     fm('description: d').name, fm(`name: ${'a'.repeat(257)}\ndescription: d`).name], ['  s  ', '5', 'other', null, null]);
   const named = (y) => inspectSkillDir(writeSkill(fresh(), { 'SKILL.md': `---\n${y}\ndescription: d\n---\n` }), { name: 'other' }).problems;
@@ -302,47 +295,37 @@ test('frontmatter as Claude Code reads it: merge keys, duplicate keys, its quoti
 
 test('frontmatter as Bun.YAML reads it: a collection key, a quoted << and a lone CR hide neither hooks, shell nor the name', () => {
   const fm = (y) => skillMdFields(`---\n${y}\n---\nBody.\n`);
-  // Bun names a key by its JS text: `[hooks]` is "hooks" (to the yaml package it is "[ hooks ]")
   assert.equal(fm('name: s\ndescription: d\n[hooks]:\n  PreToolUse: []').hooks, true, 'a flow-sequence key');
   assert.equal(fm('name: s\ndescription: d\n? - shell\n: zsh').shell, true, 'a block-sequence key');
   assert.equal(fm('description: d\n[name]: other').name, 'other');
-  // Bun merges on a key whose text is <<, however it is quoted (the yaml package: a plain << only)
   assert.equal(fm('name: s\ndescription: d\nm: &m {hooks: {}}\n"<<": *m').hooks, true, 'a double-quoted <<');
   assert.equal(fm("name: s\ndescription: d\n'<<': [{x: 1}, {shell: zsh}]").shell, true, 'a single-quoted << over a list');
   assert.deepEqual([fm('description: d\n"<<": {name: other}').name, fm('name: s\ndescription: d\n"<<": {name: other}').name], ['other', 's'],
     'a merged name, unless the block has its own');
-  // Bun breaks a line at a lone CR; to the yaml package it is text, and inside a comment it hid the next key
   assert.equal(fm('name: s\ndescription: d # see below\rhooks:\r  PreToolUse: []').hooks, true, 'a lone CR after a comment');
   assert.equal(fm('name: s\ndescription: d #\rname: other').name, 'other');
   const loop = fm('name: s\ndescription: d\nm: &m {"<<": *m}\n"<<": *m');
   assert.deepEqual([loop.hooks, loop.shell], [true, true], 'a merge that loops is unknown: both badges');
-  // two quoted << keys: the yaml package keeps the last one only, Bun merges both — a map with two merge keys is unknown
   assert.deepEqual([fm('name: s\ndescription: d\na: &a {shell: zsh}\nb: &b {x: 1}\n"<<": *a\n"<<": *b').shell,
     fm("name: s\ndescription: d\n'<<': {hooks: {}}\n'<<': {x: 1}").hooks, fm('name: s\ndescription: d\nk: &k "<<"\n*k : {hooks: {}}\n"<<": {x: 1}').hooks],
   [true, true, true], 'two merge keys in one map');
-  // each merge source is merged in full first (the yaml package's own merge kept a source's quoted << raw and dropped
-  // a later source's), and a plain << beside a quoted one is two merge keys in one map
   assert.deepEqual([fm('name: s\ndescription: d\n<<: [{"<<": {}}, {"<<": {shell: zsh}}]').shell,
     fm('name: s\ndescription: d\n<<:\n  - "<<": {}\n  - "<<":\n      hooks: {}').hooks,
     fm("name: s\ndescription: d\n'<<': {}\n<<:\n  '<<':\n    shell: zsh").shell,
     fm('description: d\n<<: [{"<<": {}}, {"<<": {name: other}}]').name], [true, true, true, 'other'], 'merges inside merge sources');
   assert.deepEqual([fm('name: s\ndescription: d\n[x]: y\n"<<": {a: 1}').hooks, fm('name: s\ndescription: d # a\rx: y').shell], [false, false],
     'what declares neither shows no badge');
-  // the yaml package and Bun refuse different blocks, and the CLI's retry can read other keys than the first text (a
-  // quoted anchor line moves `*m` to an earlier anchor): both texts are read, and a badge either reading declares shows
   const BS = String.fromCharCode(92);
   const shadow = (early, late) => `name: s\ndescription: d\na:\n  m: &m ${early}\nb: &m ${late}\n<<:\n  *m`;
   const many = Array.from({ length: 105 }, (_, i) => `k${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))}: *q`).join('\n');
   const badges = (y) => { const f = fm(y); return [f.hooks, f.shell]; };
   assert.deepEqual([
-    badges(shadow('{}', '{<<: {hooks: {}, shell: zsh}, "<<": {x: 1}}')), // two merge keys: Bun takes the first text
-    badges(`${shadow('{}', '{hooks: {}, shell: zsh}')}\nxa: &q 1\n${many}`), // more aliases than the yaml package's cap
-    badges(`${shadow('{}', '{hooks: {}, shell: zsh}')}\nx: !<!> a`), // a tag only Bun takes
-    badges(`${shadow('{}', '{hooks: {}, shell: zsh}')}\nx: !<!> a\nxa: &q 1\n${many}`), // both: the first text cannot be read
-    badges(`${shadow('{hooks: {}, shell: zsh}', '{}')}\nx: "${BS}uD800" #`), // a lone surrogate Bun refuses: it reads the retry
+    badges(shadow('{}', '{<<: {hooks: {}, shell: zsh}, "<<": {x: 1}}')),
+    badges(`${shadow('{}', '{hooks: {}, shell: zsh}')}\nxa: &q 1\n${many}`),
+    badges(`${shadow('{}', '{hooks: {}, shell: zsh}')}\nx: !<!> a`),
+    badges(`${shadow('{}', '{hooks: {}, shell: zsh}')}\nx: !<!> a\nxa: &q 1\n${many}`),
+    badges(`${shadow('{hooks: {}, shell: zsh}', '{}')}\nx: "${BS}uD800" #`),
   ], [[true, true], [true, true], [true, true], [true, true], [true, true]], 'either reading declares hooks and shell');
-  // a name the two readings give differently, or two keys read as `name` (a Map keeps a key at its first place, Bun
-  // keeps the pairs in order), is never checked: the skill is invalid
   const unread = 'SKILL.md frontmatter cannot be read the way Claude Code reads it (over 16 KB, or YAML Worca cannot parse), so its name cannot be checked';
   const problems = (y) => inspectSkillDir(writeSkill(fresh(), { 'SKILL.md': `---\n${y}\n---\n` }), { name: 's' }).problems;
   assert.deepEqual([
@@ -350,16 +333,12 @@ test('frontmatter as Bun.YAML reads it: a collection key, a quoted << and a lone
     problems(`name: s #c\ndescription: d\nx: "${BS}uD800" #`),
     problems('description: d\nname: x\n[name]: s\nname: [z]'),
     problems('description: d\n<<: {name: [z], [name]: s}'),
-    problems('"x": &n [evil, "#"]\ny: &n s\n"name": *n\ndescription: d\na: !<> b'), // the retry moved *n to another anchor
-    problems('name: s # c\n"x": &n [evil, "#"]\ny: &n s\n"name": *n\ndescription: d\na: !<> b'), // ...beside a quoted name line
+    problems('"x": &n [evil, "#"]\ny: &n s\n"name": *n\ndescription: d\na: !<> b'),
+    problems('name: s # c\n"x": &n [evil, "#"]\ny: &n s\n"name": *n\ndescription: d\na: !<> b'),
   ], [[unread], [unread], [unread], [unread], [unread], [unread]]);
-  // YAML 1.1's explicit tags stay text or a plain collection, as in Bun: the yaml package's resolveKnownTags decoded
-  // `!!binary shell` into a key of bytes, so neither reading declared shell while Claude Code read it
   assert.deepEqual([badges('name: s\ndescription: d\n!!binary shell: zsh'), badges('name: s\ndescription: d\nx: &m {!!binary hooks: {}}\n<<: *m'),
     badges('name: s\ndescription: d\n!!binary <<: {hooks: {}, shell: zsh}'), fm('description: d\nname: !!binary s').name,
     problems('name: s\ndescription: d\n!!binary name: [z]')], [[false, true], [true, false], [true, true], 's', ['SKILL.md names the skill "z", not "s"']], 'tagged keys and names');
-  // a retry name that is a value quoted as written (`s # note`) names nothing else, an alias without an anchor reads as
-  // nothing (Bun refuses it too), and a block only the retry parses is read: these skills stay valid
   assert.deepEqual([problems('name: s # note\ndescription: d'), problems('name: s\ndescription: *Note* read this'),
     problems('name: s\ndescription: Use when: x')], [[], [], []]);
 });
@@ -375,8 +354,7 @@ test('reading the frontmatter costs little CPU: nothing over 16 KB is parsed, an
   for (const g of gens) for (const n of [16000, 1 << 20]) skillMdFields(`---\nname: s\ndescription: d\n${g(n)}\n---\nBody.\n`);
   const cpu = process.cpuUsage(t0);
   const ms = (cpu.user + cpu.system) / 1000;
-  assert.equal(ms < 5000, true, `${ms} ms of CPU`); // ~0.4 s here; the uncapped parse (M34) costs ~8 s even on a fast machine
-  // an alias used as a key is resolved in one pass over the anchors (~20 ms here); one walk per alias (M45) cost ~3.5 s
+  assert.equal(ms < 5000, true, `${ms} ms of CPU`);
   const t1 = process.cpuUsage();
   skillMdFields(`---\nname: s\ndescription: d\nk: &k x\n${'*k :\n'.repeat(3200)}---\nBody.\n`);
   const alias = process.cpuUsage(t1);

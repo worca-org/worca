@@ -1,8 +1,3 @@
-// test/chat-notifier.test.mjs — outbound notification pipeline (design §4.5):
-// event -> render -> prefs gating -> per-channel fan-out to notifyChatIds ->
-// mute suppression -> delivery via the (fake) channel host; plus the
-// chatPrefs/setChatPrefs settings round-trip (HOME sandboxed — the settings
-// file lives under defaultRoot()/.worca-cc, not WORCA_HOME).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -164,7 +159,6 @@ test('chatPrefs/setChatPrefs: defaults ON, merge-patch, unknown keys rejected', 
     assert.equal(chatPrefs().notify.done, true, 'merge does not clobber channels');
     assert.deepEqual(chatPrefs().channels, { 'tg-chat/main': { enabled: false } });
     await assert.rejects(setChatPrefs({ notify: { chaos: true } }), /unknown chat notify event/);
-    // W20: the chat's script tools, merged like every other chat pref.
     await setChatPrefs({ scriptTools: false });
     assert.equal(chatPrefs().scriptTools, false);
     assert.deepEqual(chatPrefs().channels, { 'tg-chat/main': { enabled: false } }, 'the toggle does not clobber the channels');
@@ -173,13 +167,11 @@ test('chatPrefs/setChatPrefs: defaults ON, merge-patch, unknown keys rejected', 
     await setChatPrefs({ scriptTools: true });
     assert.equal(chatPrefs().scriptTools, true);
     await assert.rejects(setChatPrefs({ scriptTools: 'yes' }), /chat scriptTools must be true or false/);
-    // Ask Worca's next-prompt suggestions: default on, merged like the script toggle.
     await setChatPrefs({ suggestions: false });
     assert.equal(chatPrefs().suggestions, false);
     await setChatPrefs({ notify: { done: false } });
     assert.equal(chatPrefs().suggestions, false, 'a notify patch keeps the suggestions switch');
     await assert.rejects(setChatPrefs({ suggestions: 'no' }), /chat suggestions must be true or false/);
-    // Chat runs: source branch is per project: a user-level write is refused, and a value an older Worca stored stays.
     const file = join(home, '.worca-cc', 'settings.json');
     const stored = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(file, JSON.stringify({ ...stored, chat: { ...stored.chat, sourceBranch: 'current' } }));
@@ -193,7 +185,6 @@ test('chatPrefs/setChatPrefs: defaults ON, merge-patch, unknown keys rejected', 
     await setChatPrefs({ suggestions: true });
     assert.equal(chatPrefs().suggestions, true);
     await assert.rejects(setChatPrefs('nope'), /must be an object/);
-    // chat prefs: "away" is a notify event, on by default
     assert.equal(chatPrefs().notify.away, true);
     await setChatPrefs({ notify: { away: false } });
     assert.equal(chatPrefs().notify.away, false);
@@ -203,9 +194,6 @@ test('chatPrefs/setChatPrefs: defaults ON, merge-patch, unknown keys rejected', 
   }
 });
 
-// meta() omitted `directions`, so renderDone's "Directions pending" warning was
-// unreachable from chat — the one surface /direct is posted from, i.e. the user
-// who posted the direction was the only one who could not be told it went unread.
 test('the done notification warns about unapplied directions, and only then', async () => {
   await checkRows([
     { name: 'the done notification warns about directions the run never applied', run: async () => {
@@ -257,8 +245,6 @@ test('Watch PR: notifyPrWatch renders started/published as info and needs-person
   assert.equal(sent.length, 0);
 });
 
-// Plan 04 D20 (04-3a): a stop is heard once in a channel that is both a notification target and the chat the sequence's
-// chat is bound to: skipNotice(notification, dest) keeps the notice out of that one destination.
 test('a schedule notice that skipNotice names for one destination is not sent there and is sent to the others', async () => {
   const asked = [];
   const skipNotice = (n, dest) => { asked.push({ kind: n.kind, ...dest }); return n.kind === 'sequence_stopped' && dest.chatId === '100'; };
@@ -269,7 +255,6 @@ test('a schedule notice that skipNotice names for one destination is not sent th
   assert.match(JSON.stringify(sent[0].message.body), /Run sequence:\*\* Team accounts/);
   assert.deepEqual(asked, [{ kind: 'sequence_stopped', plugin: 'tg-chat', channelId: 'main', chatId: '100' },
     { kind: 'sequence_stopped', plugin: 'tg-chat', channelId: 'main', chatId: '200' }], 'asked once per destination, outbound channels only');
-  // A notice no skipNotice names reaches every channel as today.
   sent.length = 0;
   notifier.notifySchedule({ kind: 'missed', severity: 'problem', title: 'Nightly', message: 'was missed.' });
   await settle();

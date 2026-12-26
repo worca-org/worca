@@ -1,5 +1,3 @@
-// The words for why a run is paused: one row per reason, and what each of the surfaces that name it shows. A reason a
-// surface does not name reads as a plain pause there, on purpose.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PAUSE_WORDS, pauseWord } from '../src/shared/pause-words.mjs';
@@ -18,8 +16,6 @@ import { GROUP_CARD_STATES } from './fixtures/group-card-states.mjs';
 const FORMS = ['short', 'lower', 'sentence', 'title', 'group', 'feed'];
 const NONE = 'Nothing runs until you resume';
 
-/** Per reason, what a person reads: the Runs list and a group's planning run, the run page's line, the chat's run card,
- *  the chat's pill, a group's row, a group's card, the notification (null: none), the Schedules feed. */
 const SHOWN = {
   usage_limit: ['Usage limit', 'Paused · usage limit', 'Usage limit reached', 'Paused · usage limit', 'usage limit',
     'the usage limit was reached', 'Worca: Usage limit reached', 'paused · usage limit reached'],
@@ -31,7 +27,6 @@ const SHOWN = {
     'it was paused', 'Worca: Cost cap reached', 'paused · the team cost cap was reached'],
   cost_total_policy: ['Team total', 'Paused · team total', 'Team total reached', 'Paused · team total', 'team total',
     'it was paused', 'Worca: Cost cap reached', 'paused · the team cost cap was reached'],
-  // The server is stopping: it waits on nobody, so it never notifies.
   drain: ['Restart', 'Paused · restart', 'Paused for a restart', 'Paused · restart', 'restart',
     'it was paused', null, 'paused · worca was stopping'],
   model_confirm: ['Confirm model', 'Paused', NONE, 'Paused · confirm model', 'confirm model',
@@ -56,7 +51,6 @@ const cardText = (run) => {
   return runCardOf({ run, model, line: runLine({ run, model }) }).wait.text;
 };
 
-/** The eight surfaces, in the order of SHOWN's columns. */
 function shownFor(pauseReason) {
   const run = { status: 'paused', steps: [], pauseReason };
   return [

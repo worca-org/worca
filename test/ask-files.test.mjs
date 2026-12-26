@@ -1,10 +1,3 @@
-// test/ask-files.test.mjs
-// Spec §7: preview files are SNAPSHOTTED at ask time and served by (runId, askId,
-// index) — never by path. This pins the three things that stand between an agent
-// string and a byte the host serves: the path SHAPE rules (platform-independent,
-// so Windows semantics are testable here), CONTAINMENT (realpath, case-fold,
-// symlink escape) and the magic-byte SNIFF + allowlist. No WORCA_HOME needed:
-// the module touches no store and no DB.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -98,7 +91,6 @@ test('sniffMime text probes: svg by ROOT element through any prelude, json/diff/
       assert.equal(sniffMime(Buffer.from('<!-- a -->\n<?php echo 1; ?>', 'utf8')), null, 'a non-element after the prelude is not prose');
       assert.equal(sniffMime(Buffer.from('<!-- only a comment -->', 'utf8')), null, 'a prelude with nothing after it is unrecognized');
       assert.equal(sniffMime(Buffer.from('<3 this design\n', 'utf8')), null, 'a bare "<" that opens no element is not classified either way');
-      // The on-disk path: the head-only binary pass must not pre-empt the full-body text probe.
       const work = await tmp();
       const pipe = await tmp();
       await writeFile(join(work, 'NOTES.md'), '<!-- generated -->\n# Title\n\nbody\n', 'utf8');
@@ -215,10 +207,6 @@ test('snapshotAskFiles: OUTSIDE the roots, a SYMLINK escape, and a directory are
 });
 
 test('isInside: the case-FOLD is platform-injected — win32/darwin fold, linux does not (E10)', () => {
-  // macOS realpath() preserves the case it is handed, so a fixture cannot prove
-  // this on one host; the pure function can.
-  // Fixture paths are joined with the host's separator: isInside compares against
-  // `sep`, so a literal '/' fixture would fail on a Windows host (F27).
   const P = (...parts) => parts.join(sep);
   assert.equal(isInside(P('', 'Work', 'Tree'), P('', 'work', 'tree', 'a.png'), { fold: true }), true);
   assert.equal(isInside(P('', 'Work', 'Tree'), P('', 'work', 'tree', 'a.png'), { fold: false }), false);
@@ -241,7 +229,7 @@ test('snapshotAskFiles: an exact-case root contains its file on every platform',
 test('snapshotAskFiles: a refused mime, and a mime the field does not accept', async () => {
   const work = await tmp();
   const pipe = await tmp();
-  await writeFile(join(work, 'evil.png'), HTML);      // claims .png, IS html
+  await writeFile(join(work, 'evil.png'), HTML);
   await writeFile(join(work, 'doc.pdf'), PDF);
   const bad = await snapshotAskFiles({
     refs: [{ path: 'data.f', rel: 'evil.png', accept: ['image/*'] }],
@@ -266,7 +254,6 @@ test('snapshotAskFiles: the caps — per file, per ask, and the file COUNT', asy
   assert.equal(over.files.length, 0);
   assert.equal(over.errors[0].code, 'too-many');
   assert.match(over.errors[0].message, /24/);
-  // A 26 MB body trips the per-file cap without ever being read into memory.
   const big = join(work, 'big.png');
   await writeFile(big, Buffer.concat([PNG, Buffer.alloc(26 * 1024 * 1024)]));
   const huge = await snapshotAskFiles({
@@ -291,7 +278,6 @@ test('snapshotAskFiles: a file an agent swaps for a pipe between the check and a
         return out;
       };
       syncBuiltinESMExports();
-      // A read that waits is let go, so the row fails instead of hanging.
       const free = setTimeout(() => { waited = true; fs.closeSync(fs.openSync(pipe, fs.constants.O_RDWR | fs.constants.O_NONBLOCK)); }, 3000);
       try { await snapshotAskFiles({ refs: [{ path: 'data.p', rel: 'a.png' }], roots: [root], destDir: dest }).catch(() => {}); }
       finally { clearTimeout(free); fs.promises[call] = real[call]; syncBuiltinESMExports(); }
@@ -312,7 +298,6 @@ test('readAskFileEntry: the route reader — index only, no path input, unknown 
   assert.equal(hit.mime, 'image/png');
   assert.equal(await readAskFileEntry(dest, 1), null);
   assert.equal(await readAskFileEntry(join(pipe, 'ask-files', 'nope'), 0), null);
-  // A tampered manifest can never name a path: the basename is re-validated.
   await writeFile(join(dest, 'manifest.json'),
     JSON.stringify({ version: 1, files: [{ index: 0, stored: `..${sep}..${sep}etc${sep}passwd`, mime: 'image/png' }] }), 'utf8');
   assert.equal(await readAskFileEntry(dest, 0), null, 'stored must match ^\\d{1,2}\\.[a-z0-9]{1,5}$');

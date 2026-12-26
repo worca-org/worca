@@ -1,9 +1,3 @@
-// test/git-raw-spawn-lint.test.mjs — security G2 drift guard. Every git call worca runs in a project or run
-// checkout gets git-guard's env (guardedGitEnv), and every `worktree add` goes through guardedWorktreeAdd.
-// A raw execFile/spawn of git anywhere else in src/ must be listed here, with why it is safe: the call passes the
-// guarded env itself, or it is plumbing that never runs a config command (rev-parse, ls-files without an index
-// refresh, remote get-url, …), or it runs in a repository worca made and agents cannot write. The runner they should
-// use, runGit, guards every call unless told not to: those calls are listed here too.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -14,7 +8,6 @@ import * as acorn from 'acorn';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const RAW = /\b(?:execFile|execFileSync|execFileP|spawn|spawnSync|exec|execSync)\(\s*['"`]git\b/g;
 
-// file → [count, why]
 const ALLOWED = {
   'src/core/git-guard.mjs': [3, 'the guard itself: the config listing (async + sync) and guardedWorktreeAdd, which pass the guarded env'],
   'src/core/git-run.mjs': [1, 'runGit(): env from guardedGitEnv, unless the caller opts out (UNGUARDED below)'],
@@ -40,8 +33,6 @@ const ALLOWED = {
   'src/cli/container-mounts.mjs': [1, 'trackedFiles(): env from guardedGitEnv'],
 };
 
-// file → [count, why]: the runGit calls that skip the guard. Each is plumbing that runs no program a repository can name, for a
-// caller that would take a refused config for an answer about the folder, or that makes the call for each of many runs.
 const UNGUARDED = {
   'src/core/in-base.mjs': [1, 'for-each-ref / merge-base, with GIT_NO_LAZY_FETCH (a partial clone would run its ssh command to fetch a missing commit): a refusal would read as "not merged"'],
   'src/core/git-lock.mjs': [1, 'symbolic-ref / rev-parse: a refusal would leave a stale lock in place for good'],
@@ -85,7 +76,7 @@ test('a call named only in a comment does not count; a call beside comment-like 
 });
 
 test('a runGit call skips the guard only where it is listed, with why', () => {
-  const { 'src/core/git-run.mjs': own, ...found } = countIn(/\bguard:\s*false\b/g);   // the module that has the option
+  const { 'src/core/git-run.mjs': own, ...found } = countIn(/\bguard:\s*false\b/g);
   assert.deepEqual(found, counts(UNGUARDED), 'a new `guard: false`: leave the guard on, or add it to UNGUARDED with why it is safe');
 });
 

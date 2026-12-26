@@ -1,8 +1,3 @@
-// test/ui-addons-copy.test.mjs — Models and Providers are pages of their own (sidebar › Add-ons), not
-// Settings tabs: no user-visible string in the UI or Ask's prompt sends anyone to "Settings › Models" or
-// "Settings › Providers", and no link or hash points at the old #settings/models or #settings/providers
-// (those still redirect; worca's own links go straight to the page). Comments aside, as in
-// test/ui-new-run-copy.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';

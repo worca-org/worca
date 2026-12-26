@@ -1,7 +1,3 @@
-// test/ui-workflow-test-editor-leave.test.mjs — pre-merge QA. B5: an example's changes not saved were dropped without a
-// word on Cancel, the Tests crumb, a page switch or closing the tab; now leaving asks first (as the canvas does), and the
-// browser asks before the tab closes. B6: a file over 5 MB was refused as "Request body too large."; now the editor says
-// the store's own rule before anything is sent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -157,7 +153,7 @@ test('B7: saving an example deleted meanwhile says so, and the changes stay on s
   const { h } = await openEditor();
   const { DELETED_MEANWHILE } = await import('../ui/public/workflows/tests-app.mjs');
   type(h, '#wft-ex-name', 'Bulk invoice export, Q4');
-  button(h, 'Save example').click();   // PUT …/examples/1 answers 404 in this harness, as for a deleted example
+  button(h, 'Save example').click();
   await settle();
   assert.equal(h.root.querySelector('.wft-error').textContent, DELETED_MEANWHILE);
   assert.equal(h.root.querySelector('#wft-ex-name').value, 'Bulk invoice export, Q4');
@@ -174,7 +170,6 @@ test('U1: "Add an exact check" opens on an exact check (Every quote is in the fi
   assert.equal(h.w.document.getElementById('wft-ck-kind').value, 'words', 'the other button keeps its own start');
 });
 
-// A server that takes its time: an answer to something asked for on another page of the workflow.
 const slowly = (body, status = 200) => held({ status, body });
 const NAME = 'Bulk invoice export, Q4';
 const withCriterion = { ...example, criteria: [{ id: 'k_1', text: 'Names a metric' }] };
@@ -405,7 +400,7 @@ test('Add example answered once the person went on: another example keeps its te
     [...h.w.document.querySelectorAll('.wft-dlg-ok')].at(-1).click();
     await settle();
     if (moves) {
-      closeTestDialogs();   // as Back does
+      closeTestDialogs();
       ctl.route('wf_a', moves === 'list' ? 'tests' : 'tests/1', true);
       await settle();
       if (moves === 'example') type(h, '#wft-ex-name', NAME);

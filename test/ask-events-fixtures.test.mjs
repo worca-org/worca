@@ -1,6 +1,3 @@
-// P1/T17: replay the CAPTURED fixtures (test/fixtures/ask/*.jsonl, real claude
-// 2.1.239 output, sanitised) through the reducer and assert STRUCTURE only —
-// ids, tokens and timings vary between captures and are never asserted.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
@@ -27,7 +24,6 @@ function replay(name, opts = {}) {
   for (const raw of frames) r.push({ type: raw.type, raw });
   return { frames, meta, out, proposals, summary: r.finish(), init, result: [...frames].reverse().find((f) => f.type === 'result') };
 }
-/** Main-stream assistant text the way the reducer joins it: blocks of one message concatenated, messages joined by a blank line. */
 const mainText = (frames) => {
   const byMsg = new Map();
   for (const f of frames) {

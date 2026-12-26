@@ -1,6 +1,3 @@
-// test/ui-setup-summary.test.mjs
-// Settings › General › Setup assistant: the saved setup in five rows (setupSummary in setup-assistant/answers.mjs,
-// painted by setup-assistant/summary.mjs): runs start on, the network, and the model of each job on that harness.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

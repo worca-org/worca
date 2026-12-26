@@ -1,6 +1,3 @@
-// ui/public/setup-assistant/pictures.mjs — Pictures in the setup guide: the image service, its model, price and key, with
-// Test picture and Save. It is the one optional job, under Roles' three choices (step-roles.mjs). It is saved at once
-// through the shell's savePictures, never by Apply. Pure DOM over the guide's context (guide.mjs GuideCtx).
 import { IMAGE_SERVICES, pictureSeconds, originOf } from '../../../src/shared/image-services.mjs';
 import { picturesBody, safeHttpUrl, TYPE_MODEL_ID } from './answers.mjs';
 import { el as make, button as makeButton, badge } from './ui.mjs';
@@ -9,13 +6,9 @@ import { markTile } from '../models/brand-marks.mjs';
 const PICTURES_LINE = 'Draws pictures for your designs';
 const BROKER_KEY_LINE = 'Keys are kept by the credential broker. Add this one on its key page.';
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-/** The service seg's word: the preset's label cut before a bracket ("Other (OpenAI-compatible)" → "Other"). */
 const serviceWord = (s) => s.label.replace(/\s*\(.*$/, '');
-/** Whether the guide is still on screen (a request answered after a close paints nothing). */
 const live = (doc) => !!doc.getElementById('setup-modal');
 
-/** The form's values for service `id`: the saved ones for the saved service, else the preset's. The saved key stays
- *  for the saved service, or for a preset at the saved address's origin (bridge-view.mjs applyImagesPreset). */
 function picturesForm(im, id) {
   const storedService = Object.hasOwn(IMAGE_SERVICES, im.service || '') ? im.service : 'openai';
   const p = IMAGE_SERVICES[id];
@@ -28,13 +21,11 @@ function picturesForm(im, id) {
   return { service: id, baseUrl: v.baseUrl, model: typed ? TYPE_MODEL_ID : v.model, typedModel: typed ? v.model : '', price: v.price,
     apiKey: keep ? String(im.keyRef || im.keyMasked || '') : '' };
 }
-/** The PATCH /api/providers/images (and POST /api/images/test) body for the form on screen. */
 function picturesFormBody(f, im, broker) {
   const model = f.model === TYPE_MODEL_ID ? (f.typedModel.trim() || TYPE_MODEL_ID) : f.model;
   return picturesBody({ service: f.service, baseUrl: f.baseUrl, model, price: f.price, ...(broker ? {} : { apiKey: f.apiKey }) }, im);
 }
 
-/** The Pictures row: what draws pictures now, and its form once open. Roles shows it under its three choices. */
 export function picturesRow(ctx) {
   const { doc, S } = ctx;
   const view = { ctx, doc, S, el: (tag, cls, text) => make(doc, tag, cls, text), btn: (text, cls, on) => makeButton(doc, text, cls, on) };
@@ -149,7 +140,7 @@ function picturesFormView(view, im, broker) {
   });
   const cancel = btn('Cancel', 'btn btn-sm sg-pic-cancel', () => ctx.set({ picOpen: false, picForm: null, picLine: null }));
   test.disabled = save.disabled = !!S.picBusy;
-  actions.append(cancel, test, save);   // The house order: the way out first, the primary last.
+  actions.append(cancel, test, save);
   form.append(actions);
   if (S.picLine) {
     const line = el('p', `hint sg-pic-result${S.picLine.ok ? '' : ' err'}`, S.picLine.text);

@@ -1,19 +1,12 @@
-// ui/public/cost-area-chart.mjs — the Cost report's smooth stacked area chart (Statistics › Cost). One area per
-// top-level row (largest at the bottom), Other in slate, Unallocated hatched, Ask Worca in indigo. Areas are kept per
-// series key, so an update morphs them (Web Animations on `d`) instead of redrawing; the first paint wipes in. Under
-// prefers-reduced-motion, or without element.animate (jsdom), shapes are set at once. Tooltips: .ch-hit[data-tip],
-// handled by app.js bindChartTips like every Statistics chart.
 import { niceScale, bucketLabel, tipDate, compactUsd, DEFAULT_FMT } from './stats-view.mjs';
 import { h, svg as s } from './dom.mjs';
 
 const CW = 560, CH = 260, L = 44, R = 12, T = 18, B = 26;
 export const SERIES_FILLS = Object.freeze(['var(--blue)', 'var(--green)', 'var(--teal)', 'var(--amber)', 'var(--pink)']);
-const KIND_FILLS = { other: 'var(--slate)', ask: 'var(--indigo)', requirements: 'var(--cocoa)', design: 'var(--lime)' };   // violet is Labs-only (docs/design-system.md); cocoa and lime are no series hue
+const KIND_FILLS = { other: 'var(--slate)', ask: 'var(--indigo)', requirements: 'var(--cocoa)', design: 'var(--lime)' };
 let chartSeq = 0;
 const r1 = (v) => Math.round(v * 10) / 10;
 
-/** Monotone cubic (Fritsch–Carlson) through [[x, y]…] → 'M…C…'. It never overshoots between two points, so a
- *  stacked band never dips under the band below it. */
 export function smoothPath(pts) {
   const n = pts.length;
   if (!n) return '';
@@ -37,12 +30,10 @@ export function smoothPath(pts) {
   return out;
 }
 
-/** One closed band: the top curve left to right, the bottom curve back. */
 export function areaPath(lo, hi) {
   return `${smoothPath(hi)} L${smoothPath([...lo].reverse()).slice(1)} Z`;
 }
 
-/** Cumulative bands, bottom first: [{ lo, hi }] per series (negative values count as 0). */
 export function stackBands(series) {
   const n = series[0]?.values.length || 0;
   const base = new Array(n).fill(0);
@@ -53,13 +44,9 @@ export function stackBands(series) {
   });
 }
 
-/** @returns {{ el: HTMLElement, update(spec): void, focus(key: string|null): void }} */
 export function createAreaChart({ doc = globalThis.document, fmt = DEFAULT_FMT, reducedMotion = false, onTagRuns = () => {} } = {}) {
   const hatchId = `cr-hatch-${++chartSeq}`;
   const fig = h(doc, 'figure', 'chart-fig cr-chart');
-  // The chart spans the full card, so a fixed 560-wide viewBox stretched its axis text to 18px+. The canvas tracks the
-  // rendered width instead (1 unit = 1 CSS px) at a fixed 260px height (docs/design-system.md › Charts), and a resize
-  // redraws it.
   let cw = CW, pw = CW - L - R;
   const ph = CH - T - B;
   let last = null;
@@ -90,7 +77,6 @@ export function createAreaChart({ doc = globalThis.document, fmt = DEFAULT_FMT, 
     if (k) focus(k.dataset.key);
   });
   fig.addEventListener('pointerleave', () => focus(null));
-  // The .ch-hit tooltip rects cover the areas, so a hover over an area lands on a rect: find the band under the pointer.
   let stack = { keys: [], bands: [], top: 1 };
   hits.addEventListener('pointermove', (e) => {
     const hit = e.target.closest && e.target.closest('.ch-hit');
@@ -107,7 +93,7 @@ export function createAreaChart({ doc = globalThis.document, fmt = DEFAULT_FMT, 
   if (typeof RO === 'function') {
     new RO(([entry]) => {
       const w = Math.round(entry.contentRect.width);
-      if (!w || w === cw) return;                       // hidden, or our own viewBox change settling
+      if (!w || w === cw) return;
       cw = w; pw = cw - L - R;
       svg.setAttribute('viewBox', `0 0 ${cw} ${CH}`);
       if (last) draw(last, false);
@@ -140,7 +126,6 @@ export function createAreaChart({ doc = globalThis.document, fmt = DEFAULT_FMT, 
     }
     const every = n <= 10 ? 1 : Math.ceil(n / 8);
     buckets.forEach((ms, i) => {
-      // The last bucket always gets a label; a regular one just before it would collide with it ("Mon 19 20").
       if (i !== n - 1 && (i % every || n - 1 - i < every / 2)) return;
       const t = s(doc, 'text', { x: xOf(i), y: CH - 8, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--ink-3)' });
       t.textContent = bucketLabel(ms, bucket);
@@ -153,7 +138,7 @@ export function createAreaChart({ doc = globalThis.document, fmt = DEFAULT_FMT, 
       const d = areaPath(bands[i].lo.map((v, j) => [xOf(j), yOf(v)]), bands[i].hi.map((v, j) => [xOf(j), yOf(v)]));
       let p = paths.get(row.key);
       if (!p) { p = s(doc, 'path', { class: 'cr-area' }); p.dataset.key = row.key; paths.set(row.key, p); }
-      plot.append(p);                                   // re-append keeps the stacking order
+      plot.append(p);
       p.setAttribute('fill', fillOf(row, i));
       p.classList.toggle('cr-area-none', row.kind === 'none');
       const from = p.getAttribute('d');

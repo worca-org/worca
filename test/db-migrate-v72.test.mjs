@@ -1,5 +1,3 @@
-// test/db-migrate-v72.test.mjs — the requirements tables (plans/requirements-design.md §3). Upstream's v71 is
-// utility_cost_ledger (Smart run naming); test/db-migrate-v71.test.mjs is upstream's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

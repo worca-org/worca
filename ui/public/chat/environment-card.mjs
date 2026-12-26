@@ -1,8 +1,3 @@
-// ui/public/chat/environment-card.mjs — the environment card (docs/environment-spec.md "From Chat"; card type
-// `environment`, src/core/ask/env-proposal.mjs). Chat proposes a project's environment spec, a build of its template
-// or image, or its sandbox network and template / image field; the user applies or declines it here. It is built in the
-// grammar of the other applied-change cards (the proxy card: .ask-mcard, a before → after list, Keep as is / Apply) and
-// answers `{ state: 'applied' | 'declined' }` on the existing card route. The route flips the block; this card re-renders.
 import { registerChatCard } from './extensions.mjs';
 import { button, h } from '../dom.mjs';
 
@@ -10,7 +5,6 @@ export const ENV_CARD_TYPE = 'environment';
 
 const TITLES = Object.freeze({ spec: 'Change the environment spec?', build: 'Build the sandbox environment?', config: 'Change the sandbox settings?' });
 
-/** build(block, ctx) for the chat card registry (CONTRACT §2) → { el }. */
 export function buildEnvironmentCard(block, ctx) {
   const doc = ctx.doc;
   const make = (tag, cls, text) => h(doc, tag, cls, text);
@@ -24,7 +18,6 @@ export function buildEnvironmentCard(block, ctx) {
   head.appendChild(make('span', 'ask-mcard-title', TITLES[card.kind] || 'Change the sandbox environment?'));
   rootEl.appendChild(head);
   const body = make('div', 'ask-mcard-body');
-  // Dynamic names go in the target line, never the title (docs/design-system.md, Card head).
   const target = [`project ${card.projectName || card.projectKey || ''}`, card.backendLabel || ''].filter(Boolean).join(' · ');
   body.appendChild(make('div', 'ask-mcard-target', target));
   if (card.note) body.appendChild(make('div', 'ask-mcard-note', card.note));
@@ -50,13 +43,12 @@ export function buildEnvironmentCard(block, ctx) {
     if (hint) body.appendChild(make('div', 'ask-mcard-hint', hint));
   }
   rootEl.appendChild(body);
-  const err = make('div', 'ask-card-err');   // a refused POST is written here (every card has one)
+  const err = make('div', 'ask-card-err');
   rootEl.appendChild(err);
   if (block.state === 'proposed') {
     const actions = make('div', 'ask-mcard-actions');
     const keep = button(doc, 'Keep as is', { size: 'sm', variant: 'quiet', cls: 'ask-card-not-now', data: { askEnvDecline: '' } });
     const apply = button(doc, card.kind === 'build' ? 'Build' : 'Apply', { size: 'sm', variant: 'primary', data: { askEnvApply: '' } });
-    // The flip frame rebuilds the card on success; a refusal keeps it and says why (as the built-in cards' postCard).
     const post = async (state) => {
       err.textContent = '';
       keep.disabled = true; apply.disabled = true;
@@ -76,7 +68,6 @@ export function buildEnvironmentCard(block, ctx) {
   return { el: rootEl };
 }
 
-/** Registers the card type (chat-page.mjs, before the chat mounts). Calling it again replaces the builder. */
 export function registerEnvironmentCard() {
   registerChatCard(ENV_CARD_TYPE, buildEnvironmentCard);
 }

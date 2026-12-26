@@ -14,7 +14,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-cc-askproj-');
 const ROOT = tmpDir('worca-askproj-root-');
-const made = [ROOT];                                              // temp folders this file makes; removed in after()
+const made = [ROOT];
 const v = (deps = {}) => createProjectChangeValidator({
   createProject: (i) => createProject(i, { projectsRoot: ROOT, ...deps }), addProjectFolder: (i) => addProjectFolder(i, deps) });
 before(() => { process.env.WORCA_GIT = '1'; gitTesting.reset(); });
@@ -42,7 +42,7 @@ test('validator: create and add become cards from dry runs; refusals are errors;
       assert.deepEqual(await v()({ kind: 'create', name: 'x', useGit: 'yes' }), { ok: false, errors: ['useGit must be true or false'] });
       assert.deepEqual(await v()({ kind: 'create', name: '../x' }), { ok: false, errors: ['the name must be one folder name, without / or \\'] });
       assert.deepEqual(await v()({ kind: 'add', path: join(ROOT, 'nope') }), { ok: false, errors: ['folder does not exist'] });
-      for (const path of ['.', 'docs', '../x']) {                   // the MCP child and the parent run in different folders
+      for (const path of ['.', 'docs', '../x']) {
         assert.deepEqual(await v()({ kind: 'add', path }), { ok: false, errors: ['the path must be absolute or start with ~'] }, path);
       }
       assert.deepEqual(await v({ gitAvailable: () => false })({ kind: 'create', name: 'g', useGit: true }), { ok: false, errors: ['git is not installed on this machine'] });

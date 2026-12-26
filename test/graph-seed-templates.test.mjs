@@ -1,8 +1,3 @@
-// test/graph-seed-templates.test.mjs
-// The 8 shipping graphs (7 seeds + the graph default) are frozen DATA that the
-// V24 migration will insert and the engine will run. These are the structural
-// invariants Amendment f pins; the zero-errors/zero-warnings validateGraph
-// drift guard against the real sidecars lands with the validator (P2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SEED_TEMPLATES, NODE_ID_MAP, FB_WIRE_MAP } from '../src/core/graph/seed-templates.mjs';
@@ -27,7 +22,6 @@ const PINS = {
 const VALVE = new Set(['and', 'or', 'combine']);
 const node = (t, id) => t.nodes.find((n) => n.id === id);
 
-/** The loop each v1 feedback id names, by ROLE — the pairing the static map encodes. */
 const LOOP_OF = {
   refine: ['refiner', 'refiner'], review: ['reviewer', 'implementer'], webui: ['manualWebUiTesting', 'implementer'],
 };
@@ -37,14 +31,10 @@ const EXPECTED_FB = {
   'wf_provided-plan': { fb_0: 'refine', fb_1: 'review', fb_2: 'webui' },
   'wf_full-no-decompose': { fb_0: 'refine', fb_1: 'review', fb_2: 'webui' },
   'wf_quick-fix': { fb_0: 'review' },
-  // The A28 convention (this seed is absent from the reference DB) — pinned so an edit is deliberate.
   'wf_clarify-implement': { fb_0: 'review', fb_1: 'refine' },
   'wf_clarify-quick-fix': { fb_0: 'review' },
 };
 
-/** The dynamic overlay resolver the V24 migration uses: the UNIQUE
- *  maxCycles-bearing wire on a path from `fromId` to `toId`, following and/or/
- *  combine valves, at most 4 hops. null when it is not unique. */
 function resolveWireId(tpl, fromId, toId) {
   const outOf = (id) => tpl.wires.filter((w) => w.from.node === id);
   const hits = new Set();
@@ -103,31 +93,22 @@ test('FB_WIRE_MAP equals the dynamic (from,to) resolver over the seed graphs', (
       `${wfId}: the map covers exactly the budget-bearing wires`,
     );
     for (const w of budgeted) {
-      // The loop's (from, to) as v1 saw it: source node -> ultimate consumer,
-      // following the OR valve where the seeds route through one.
       const direct = node(t, w.to.node);
       const to = VALVE.has(direct.kind)
         ? t.wires.find((x) => x.from.node === direct.id).to.node
         : w.to.node;
       assert.equal(resolveWireId(t, w.from.node, to), w.id, `${wfId}: resolve(${w.from.node}, ${to})`);
     }
-    // Every mapped feedback id is a v1 fb id, and the ids are distinct.
     assert.equal(new Set(Object.values(map)).size, Object.keys(map).length, `${wfId}: distinct wire ids`);
     for (const fbId of Object.keys(map)) assert.match(fbId, /^fb_/, `${wfId}: ${fbId}`);
   }
 });
 
 test('FB_WIRE_MAP pins the fb_N ↔ wire PAIRING: wf_default off the REAL v1 row, every seed by loop role', () => {
-  // wf_clarify-implement is absent from the reference DB, so its v1 feedback ORDER is a
-  // convention shared with P3's v1 fixture (test/fixtures/workflows-v1/wf_clarify-implement.json):
-  // fb_0 = the review loop (n_review.review -> n_impl.fix, w9), fb_1 = the refiner
-  // self-loop (n_refine.revise -> n_refine.revise, w5). V24 applies the STATIC
-  // maps only (spec §10.2), so this pairing is load-bearing and pinned verbatim.
   const t = byId['wf_clarify-implement'];
   assert.deepEqual({ ...FB_WIRE_MAP['wf_clarify-implement'] }, { fb_0: 'w9', fb_1: 'w5' });
   assert.deepEqual([t.wires.find((w) => w.id === 'w9').to.port, t.wires.find((w) => w.id === 'w5').to.port], ['fix', 'revise']);
 
-  // Every seed's fb_N named by the LOOP it stands for — the same pairing, stated as data.
   for (const [wfId, fbs] of Object.entries(EXPECTED_FB)) {
     const tpl = byId[wfId];
     assert.deepEqual(Object.keys(FB_WIRE_MAP[wfId]).sort(), Object.keys(fbs).sort(), `${wfId}: fb ids`);
@@ -139,10 +120,6 @@ test('FB_WIRE_MAP pins the fb_N ↔ wire PAIRING: wf_default off the REAL v1 row
     }
   }
 
-  // wf_default is no convention at all: both maps encode the REAL v1 default's
-  // node ids, agent keys and feedbacks. That row died with the v1 engine, so its
-  // shape is pinned here as the historical fact the V24 overlay maps derive from
-  // (it can never change again — the templates it describes are all archived).
   const v1 = {
     steps: [
       [{ id: 's_clarify', key: 'clarify' }],
@@ -184,7 +161,6 @@ test('the shipping constants are deep-frozen', () => {
   assert.equal(deepFreeze(5), 5);
 });
 
-// ── P2 seed drift guard: the seeds, the validator and the ported sidecars ─────
 const LOOP_WIRES = {
   'wf_full': ['w12', 'w15', 'w5'],
   'wf_no-clarify': ['w10', 'w3'],
@@ -214,12 +190,7 @@ test('loop wires are exactly the budgeted feedback wires (Amendment f pins)', ()
   for (const tpl of allGraphs()) {
     const { loopWireIds } = classifyLoops(tpl, portsFn);
     assert.deepEqual([...loopWireIds].sort(), LOOP_WIRES[tpl.id], `${tpl.id} loop wires`);
-    // Every loop wire carries a budget and no plain wire does (V13's placement rule).
     for (const w of tpl.wires) {
-      // `!!` is load-bearing: a plain seed wire has NO `config` key at all, so
-      // `w.config && …` short-circuits to `undefined`, and assert/strict's
-      // `equal` IS `strictEqual` — `undefined !== false` fails on the very first
-      // plain wire (`wf_full.w1`).
       const budgeted = !!(w.config && w.config.maxCycles !== undefined);
       assert.equal(budgeted, loopWireIds.has(w.id), `${tpl.id}.${w.id} budget placement`);
     }

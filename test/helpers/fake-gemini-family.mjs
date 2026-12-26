@@ -1,12 +1,7 @@
-// test/helpers/fake-gemini-family.mjs — POSIX stand-ins for the `gemini` (`agy`) and `qwen` binaries.
-// Each records its argv, env, cwd, stdin, workspace MCP config, `--settings` file, and `QWEN_CODE_SYSTEM_SETTINGS_PATH`
-// at spawn time, then prints a canned stream-json run. `--version` prints a version without touching the records.
-// `resumeError` (with `resumeExit`) answers a `--resume` the way the real CLI answers an unknown session: stderr only.
 import { writeFileSync, chmodSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { shq } from '../../src/core/exec-env/shell.mjs';
 
-/** The stream-json lines of one successful Antigravity (`agy`) run whose reply is `text`. */
 export function geminiReplyLines(text, sessionId = '00000000-0000-4000-8000-0000000000e1') {
   return [
     { event: 'init', conversation_id: sessionId, init: { model: 'gemini-4-neon-high', cwd: '/x', tools: [], permission_mode: 'always-proceed' } },
@@ -17,7 +12,6 @@ export function geminiReplyLines(text, sessionId = '00000000-0000-4000-8000-0000
   ];
 }
 
-/** The stream-json lines of one successful Qwen Code run whose reply is `text`. */
 export function qwenReplyLines(text, sessionId = '00000000-0000-4000-8000-0000000000a1') {
   return [
     { type: 'system', subtype: 'init', uuid: sessionId, session_id: sessionId, cwd: '/x', tools: [], mcp_servers: [], model: 'qwen3-coder', permission_mode: 'yolo' },
@@ -26,11 +20,6 @@ export function qwenReplyLines(text, sessionId = '00000000-0000-4000-8000-000000
   ];
 }
 
-/**
- * @param {string} dir
- * @param {'agy'|'qwen'} name
- * @param {{lines?:object[], exit?:number, stderr?:string, resumeError?:string|null, resumeExit?:number, modelsOut?:string|null, signedOut?:boolean, loginStatus?:{exit:number, stderr?:string}|null, sh?:string}} [o] `sh`: a command the agent runs in its cwd
- */
 function fakeBin(dir, name, { lines, exit = 0, stderr = '', resumeError = null, resumeExit = 1, resumeStdout = null, modelsOut = null, signedOut = false, loginStatus = null, version = '1.5.30', sh = '' } = {}) {
   const bin = join(dir, name);
   const rec = join(dir, `${name}-record.json`);
@@ -44,7 +33,6 @@ function fakeBin(dir, name, { lines, exit = 0, stderr = '', resumeError = null, 
     'const a=process.argv.slice(1);const si=a.indexOf("--settings");const pi=a.indexOf("--admin-policy");' +
     `fs.writeFileSync(${JSON.stringify(rec)},JSON.stringify({args:a,env:process.env,cwd:process.cwd(),stdin:fs.readFileSync(0,"utf8"),` +
     'mcpConfig:r(p.join(process.cwd(),".agents","mcp_config.json")),userMcpConfig:r(p.join(process.env.HOME||"",".gemini","config","mcp_config.json")),settings:si>=0?r(a[si+1]):null,policy:pi>=0?r(a[pi+1]):null,system:r(process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH)}))';
-  // loginStatus {exit, stderr}: `login --status` answers anything else (agy exits 2 on a flag it does not know).
   const loginBranch = loginStatus
     ? `if [ "$1" = "login" ] && [ "$2" = "--status" ]; then printf '%s\\n' ${shq(loginStatus.stderr || '')} >&2; exit ${loginStatus.exit}; fi\n`
     : signedOut
@@ -64,6 +52,5 @@ function fakeBin(dir, name, { lines, exit = 0, stderr = '', resumeError = null, 
   return { bin, record: read, args: () => read()?.args ?? null, env: () => read()?.env ?? null };
 }
 
-// Named `agy`: a bin named `gemini` is the retired Gemini CLI, which the engine refuses (cli-specs.mjs isRetiredGeminiBin).
 export const fakeGemini = (dir, reply, o = {}) => fakeBin(dir, 'agy', { lines: o.lines || geminiReplyLines(reply ?? ''), ...o });
 export const fakeQwen = (dir, reply, o = {}) => fakeBin(dir, 'qwen', { lines: o.lines || qwenReplyLines(reply ?? ''), ...o });

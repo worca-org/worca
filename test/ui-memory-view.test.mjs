@@ -1,6 +1,3 @@
-// test/ui-memory-view.test.mjs — full-app-boot jsdom tests for the Settings → Memory tab, the
-// memory-changed frame, the New-Pipeline Memory scope control and the Ask card handoff
-// (agent-memory-design.md §10, §7.3).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,7 +10,6 @@ import { cardAlertOf, lastToast, fieldErrorText } from './helpers/feedback.mjs';
 import { held } from './helpers/fake-host.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -71,18 +67,16 @@ async function boot({ fetchHandler, projects = PROJECTS } = {}) {
     if (u.includes('/api/workflows/')) return json(WORKFLOWS.find((w) => u.endsWith(w.id)) || WORKFLOWS[0]);
     if (u.includes('/api/agents')) return json({ agents: [], channels: [] });
     if (u.includes('/api/workspaces')) return json({ workspaces: [] });
-    if (u.includes('/api/guardrails')) return json({ guardrails: GUARDRAILS, default: 'permissive' });   // an upgraded install: the defrag run still lifts it to Normal
+    if (u.includes('/api/guardrails')) return json({ guardrails: GUARDRAILS, default: 'permissive' });
     if (u.includes('/api/run') && method === 'POST') return json({ runId: 'run-uuid-1' });
     if (u.includes('/api/branches')) return json({ branches: ['main'], current: 'main' });
     return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   window.localStorage.clear();
-  // The app restores the last project from localStorage; without it nothing is selected and both
-  // the global defragment host and the New-Pipeline submit would be refused.
   window.localStorage.setItem('worca-cc.lastProject', 'alpha');
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
   await new Promise((r) => setTimeout(r, 0));
@@ -92,7 +86,6 @@ async function boot({ fetchHandler, projects = PROJECTS } = {}) {
 }
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 const tick = () => new Promise((r) => setTimeout(r, 0));
-// jsdom does NOT fire hashchange on a `location.hash =` assignment.
 async function go(window, hash) {
   window.location.hash = hash;
   window.dispatchEvent(new window.Event('hashchange'));
@@ -101,7 +94,6 @@ async function go(window, hash) {
 const memPane = (window) => window.document.querySelector('.settings-pane[data-tab="memory"]');
 const getCount = (calls) => calls.filter((c) => c.url.endsWith('/api/memory/global') && c.method === 'GET').length;
 
-// Each row boots its own app: the second has no project registered.
 test('#settings/memory paints health card, file list and history; with no project Defragment is disabled and says why', async () => {
   await checkRows([
     { name: '#settings/memory paints the health card, the file list and the history from the API', run: async () => {
@@ -116,7 +108,6 @@ test('#settings/memory paints health card, file list and history; with no projec
       assert.equal(pane.querySelector('.mem-editor'), null, 'nothing selected yet');
       assert.equal(pane.querySelector('.mem-defrag').disabled, false, 'a registered project hosts the global run');
       assert.equal(pane.querySelector('.mem-host-hint').textContent, 'Runs on alpha. Pick another project on the New run page.');
-      // GET with no body sends no content-type (request shapes stay byte-identical to the other fetches).
       const get = calls.find((c) => c.url.endsWith('/api/memory/global') && c.method === 'GET');
       assert.equal(get.headers, null, 'no content-type on a body-less request');
     } },
@@ -154,7 +145,7 @@ test('#settings/memory names runs from /api/history: the title links to the run;
   await tick(); await tick();
   assert.equal(pane.querySelector('.mem-editor'), null, 'Enter on the link does not open the file');
   click(window, metaLink);
-  window.location.hash = metaLink.getAttribute('href');   // jsdom does not follow a link's href on a synthetic click
+  window.location.hash = metaLink.getAttribute('href');
   await tick(); await tick();
   assert.equal(window.location.hash, '#history/alpha-00000001/cc3b6fce');
   assert.equal(pane.querySelector('.mem-editor'), null, 'clicking the link does not open the file');
@@ -255,7 +246,6 @@ test('a memory file and its own Save: opened again meanwhile it shows what was s
   await land();
   assert.deepEqual([disk, text().value, lastToast(window.document).title], ['third\n', 'typed since\n', 'Memory saved']);
 
-  // The frame of that Save comes while the file is on its way back to the page.
   await save('fourth\n');
   await go(window, 'settings/memory/other');
   const timers = useAppTimers(t);
@@ -315,7 +305,7 @@ test('Save or Delete of a memory file pressed while another one loads: the other
 test('a memory file saved while another one was on its way, and opened again: it counts as saved, and shows what a run writes next', async (t) => {
   let disk = 'first\n';
   let slow = false;
-  const [read] = held(REPORT);                       // the other file never comes
+  const [read] = held(REPORT);
   let answer;
   const { window } = await boot({ fetchHandler: (u, o) => {
     if (o.method === 'PUT') {
@@ -372,7 +362,7 @@ test('a memory file whose page cannot be read again stays open with what is type
 
 test('a memory file open while another one is on its way: a refused read, a frame and a late Save each leave the right one', async (t) => {
   const disk = { testing: 'npm ci first.\n', naming: 'short names\n' };
-  let list = null;   // what a read of the list waits for
+  let list = null;
   let saved = null;
   const { window } = await boot({ fetchHandler: (u, o) => {
     const file = u.match(/global\/files\/(\w+)$/)?.[1];
@@ -550,7 +540,6 @@ test('New file: editable name with a client-side check, Save PUTs to that name a
       ed.querySelector('.mem-text').value = 'x\n';
       click(window, ed.querySelector('.mem-save'));
       await tick();
-      // #555: the name rule is a field error on the name input; the editor is not repainted.
       assert.match(fieldErrorText(ed.querySelector('.mem-name')), /letters, digits/);
       assert.equal(pane.querySelector('.mem-msg').textContent, '');
       assert.ok(!calls.some((c) => c.method === 'PUT'), 'no request for an invalid name');
@@ -623,8 +612,6 @@ test('memory-changed refetches only the open global tab (not other scopes/views)
   ]);
 });
 
-// Each row boots its own app: both start from a clean editor on #settings/memory/testing.
-// COMMENT_POKE_MS (250) runs on driven timers, enabled after the boot inside each row.
 test('a memory-changed frame never clobbers a dirty editor: it warns, keeps focus/selection, and the next Space never reloads the file', async (t) => {
   await checkRows([
     { name: 'a memory-changed frame never clobbers a dirty editor — it warns instead', run: async () => {
@@ -640,8 +627,7 @@ test('a memory-changed frame never clobbers a dirty editor: it warns, keeps focu
         const msg = window.document.getElementById('memory-msg');
         assert.match(msg.textContent, /changed on disk while you were editing/);
         assert.ok(msg.classList.contains('warn'));
-        // A SECOND frame (a burst of remembers, a run end) must not "forget" that the editor is dirty.
-        await timers.advance(300);   // > COMMENT_POKE_MS (250)
+        await timers.advance(300);
         WSStub.last._message({ type: 'memory-changed', scope: 'global' });
         await timers.advance(300);
         assert.equal(memPane(window).querySelector('.mem-text').value, 'my unsaved edit\n', 'the edit survived the second frame too');
@@ -661,7 +647,7 @@ test('a memory-changed frame never clobbers a dirty editor: it warns, keeps focu
       const timers = useAppTimers(t);
       try {
         WSStub.last._message({ type: 'memory-changed', scope: 'global' });
-        await timers.advance(300);   // > COMMENT_POKE_MS (250)
+        await timers.advance(300);
         const active = window.document.activeElement;
         assert.ok(active && active.classList.contains('mem-text'), `focus stayed in the textarea, got ${active && active.className}`);
         assert.equal(active.value, 'my unsaved edit\n');
@@ -808,11 +794,6 @@ test('an Ask card handoff carrying memoryScope paints the seg and rides the next
   assert.equal(run.body.memoryScope, 'project', 'the proposal scope was not silently turned into global');
 });
 
-// ---- History detail: the Memory tab's rows (agent-memory-design.md §6 / B6; run page restyle 11, C9) ----
-// buildHdMemory is the saved screen's Memory tab body (the Overview's chips became that tab); the History screen itself
-// is exercised by test/ui-history-detail-tabs.test.mjs, so the rows are driven through the same test hook it uses. A
-// row is a plain link (an <a>: this file's click helper sends a plain Event, which jsdom does not follow), so each case
-// reads its href.
 const HD_STATE = {
   id: 'p1', status: 'done', startedAt: '2026-09-09T10:00:00Z', totalActiveMs: 1000, totalCostUsd: 0.1,
   stepper: null, steps: [], active: [], warnings: [], wireDeliveries: {}, gate: null,
@@ -885,12 +866,10 @@ test('History memory rows: added/updated link to the Memory view, refused writes
   ]);
 });
 
-// ---- Settings › Memory: the Defragment model card (memory-defrag-model.mjs) ----
 const DM_CATALOG = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: ['medium', 'high'], custom: false },
 ];
-/** GET /api/settings answers `stored`; POST echoes what it was sent (the server's own shape). */
 function dmHandler(posts, stored = { model: 'claude-opus-5-5', effort: 'high' }) {
   return (u, o) => {
     const method = (o.method || 'GET').toUpperCase();
@@ -920,9 +899,6 @@ test('Settings › Memory: the defragment model lives in Engines › Helper jobs
   assert.equal(link.closest('.mem-model-link').dataset.minLevel, 'expert');
 });
 
-// A defragment run takes its run engine's own "Memory defragment" job (orchestrator.mjs defragSlotPair). A harness
-// without that job (Cursor, Copilot) has an empty slot (settings-cascade.mjs utilityModelFor), so its run falls to that
-// harness's own Quick jobs role (model-roles.mjs withRole): the link names that harness's Roles, never Claude's job.
 test('Settings › Memory: the defragment link names the run engine\'s Helper jobs when it has the job, else its Roles', async () => {
   const HELPER_LINE = 'The model every Memory defragment run uses is a helper job: Models › Jobs › Helper jobs.';
   const ROLE_LINE = 'The model every Memory defragment run uses is the Quick jobs role: Models › Jobs › Roles.';
@@ -931,7 +907,6 @@ test('Settings › Memory: the defragment link names the run engine\'s Helper jo
     ['cursor', '#models/jobs/roles/cursor', ROLE_LINE],
     ['copilot', '#models/jobs/roles/copilot', ROLE_LINE],
     ['claude', '#models/jobs/helpers/claude', HELPER_LINE],
-    // A hand-edited settings.json naming no harness: Claude's job, and nothing throws on the way.
     ['constructor', '#models/jobs/helpers/claude', HELPER_LINE],
   ]) {
     const base = dmHandler([]);
@@ -946,7 +921,6 @@ test('Settings › Memory: the defragment link names the run engine\'s Helper jo
     assert.equal(p.textContent.replace(/\s+/g, ' ').trim(), line, `run engine ${runEngine}: the line names what the run reads`);
     assert.deepEqual(errors, [], `run engine ${runEngine}: nothing threw`);
   }
-  // The run engine changed in another tab: the settings-changed frame's re-read repaints the link.
   let runEngine = 'claude';
   const base = dmHandler([]);
   const { window } = await boot({ fetchHandler: (u, o) => (u === '/api/settings' && (o.method || 'GET').toUpperCase() === 'GET'
@@ -982,10 +956,6 @@ test('Settings › Memory: a settings-changed frame re-reads the card and reload
   assert.doesNotMatch(window.document.getElementById('memory-msg').textContent, /changed on disk/, 'a settings change is not a memory conflict');
 });
 
-
-
-
-// Each row boots its own app: the second needs a clean editor.
 test('conflict-warning ordering: a settings-changed reload overtaking a memory-changed one keeps the warning; a clean editor owes none', async () => {
   await checkRows([
     { name: 'Settings › Memory: a settings-changed reload that overtakes a memory-changed one keeps the conflict warning', run: async () => {
@@ -1002,10 +972,10 @@ test('conflict-warning ordering: a settings-changed reload overtaking a memory-c
       await settle();
       memPane(window).querySelector('.mem-text').value = 'my unsaved edit\n';
       holdNext = true;
-      WSStub.last._message({ type: 'memory-changed', scope: 'global' });   // its GET hangs…
+      WSStub.last._message({ type: 'memory-changed', scope: 'global' });
       await settle();
       assert.ok(release, 'the frame\'s reload is in flight');
-      WSStub.last._message({ type: 'settings-changed' });                  // …and this keepDraft reload overtakes it
+      WSStub.last._message({ type: 'settings-changed' });
       await settle();
       release();
       await settle();
@@ -1016,7 +986,7 @@ test('conflict-warning ordering: a settings-changed reload overtaking a memory-c
       const { window } = await boot({ fetchHandler: dmHandler([]) });
       await go(window, 'settings/memory/testing');
       await settle();
-      WSStub.last._message({ type: 'memory-changed', scope: 'global' });   // nothing typed yet: a plain refresh
+      WSStub.last._message({ type: 'memory-changed', scope: 'global' });
       await settle();
       memPane(window).querySelector('.mem-text').value = 'typed after the refresh\n';
       WSStub.last._message({ type: 'settings-changed' });
@@ -1045,22 +1015,17 @@ test('an Ask card handoff carrying an engine picks it on New Pipeline, keeps it 
   assert.equal(run.body.engine, 'codex');
 });
 
-// ── Defragment ▾ › Schedule… (the split on the health card) ──────────────────────────────────────────────────
-// The schedule dialog module is shared by every boot of this file (only app.js is cache-busted): close it in each row.
 const DEF_SERIES = { id: 'sch_def', kind: 'recurring', title: 'Memory defragment (global)', projectDir: '/Users/me/dev/alpha', workspaceId: null,
   rule: { freq: 'weekly', interval: 1, weekdays: ['mo'], time: '09:00', tz: Intl.DateTimeFormat().resolvedOptions().timeZone, anchor: '2026-01-05', end: { type: 'never' } },
   overlap: 'skip', maxFailures: 3, failureStreak: 0, ifMissed: 'skip', graceMin: 30, status: 'active', pauseReason: null, runsCount: 0,
   nextRunAt: new Date(Date.now() + 86_400_000).toISOString(), lastRun: null, summary: { workflowId: 'wf_memory_defrag', memoryScope: 'global', prompt: 'Defragment global memory.' } };
 const SCHED_ANSWER = { runId: 'tk_def', scheduleId: 'sch_def' };
-// The person's own schedule defaults (Settings › Runs › Scheduled runs), none of them the built-in ones (run, 360, 3):
-// the Memory page opens the dialog before the Schedules page ever loaded, so the dialog must read them itself.
 const MY_SCHED_DEFAULTS = { ifMissed: 'skip', graceMin: 30, maxFailures: 5 };
 const schedHandler = (posts) => (u, o) => {
   const method = String((o && o.method) || 'GET').toUpperCase();
   if (u === '/api/settings' && method === 'GET') return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], schedule: MY_SCHED_DEFAULTS });
   if (u.endsWith('/api/run') && method === 'POST') { posts.push(JSON.parse(o.body)); return Promise.resolve({ ok: true, status: 202, json: async () => SCHED_ANSWER }); }
   if (u.includes('/api/schedules/history')) return json({ starts: [] });
-  // The page opens #schedules/s:<id> only when its list holds that series.
   if (u.includes('/api/schedules')) return json({ schedules: posts.length ? [DEF_SERIES] : [], tickets: [], chains: [], stoppedChains: [], counts: { scheduled: 0, missed: 0, recurring: posts.length ? 1 : 0 }, defaults: { ifMissed: 'skip', graceMin: 30, maxFailures: 3 } });
   return null;
 };
@@ -1102,7 +1067,6 @@ test('Defragment ▾: the caret opens a one-item menu (Schedule…); Escape and 
   window.document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
   assert.equal(defragMenuOf(window), null, 'an outside press closes it');
 
-  // A memory-changed repaint rebuilds the card: the open menu goes with its old caret, and the focus lands on the new one.
   click(window, caret);
   await tick();
   assert.ok(defragMenuOf(window));
@@ -1113,7 +1077,6 @@ test('Defragment ▾: the caret opens a one-item menu (Schedule…); Escape and 
   assert.notEqual(fresh, caret, 'the card was rebuilt');
   assert.equal(fresh.getAttribute('aria-expanded'), 'false');
   assert.equal(window.document.activeElement, fresh, 'the focus stays on the split');
-  // A second click opens it again (menu.mjs's current menu was closed, not left behind).
   click(window, fresh);
   await tick();
   assert.ok(defragMenuOf(window), 'the new caret opens it');
@@ -1166,7 +1129,7 @@ test('Defragment ▾ › Schedule… opens the New schedule dialog over Settings
 
 test('Defragment ▾ › Schedule… after the Schedules page loaded and the defaults changed since: the POST carries the CURRENT defaults, not the page\'s old copy', async () => {
   const posts = [];
-  let cur = { ifMissed: 'run', graceMin: 360, maxFailures: 3 };   // what the server answers now
+  let cur = { ifMissed: 'run', graceMin: 360, maxFailures: 3 };
   const base = schedHandler(posts);
   const { window } = await boot({ fetchHandler: (u, o) => {
     const method = String((o && o.method) || 'GET').toUpperCase();
@@ -1179,7 +1142,6 @@ test('Defragment ▾ › Schedule… after the Schedules page loaded and the def
   await withDomParser(window, async () => {
     await go(window, 'schedules');
     await settleN(14);
-    // Settings › Runs › Scheduled runs saved elsewhere (another tab, Chat): the Schedules page's copy is now stale.
     cur = { ...MY_SCHED_DEFAULTS };
     WSStub.last._message({ type: 'settings-changed' });
     await go(window, 'settings/memory');
@@ -1209,7 +1171,7 @@ test('Defragment ▾ › Schedule…: Cancel stays on Settings › Memory and po
     click(window, defragMenuOf(window).querySelector('.menu-item'));
     await settleN(14);
     assert.ok(sdlg(window), 'the dialog opened');
-    WSStub.last._message({ type: 'memory-changed', scope: 'global' });   // the card rebuilds under the dialog
+    WSStub.last._message({ type: 'memory-changed', scope: 'global' });
     await settleN(8);
     await closeSchedDialog(window);
     assert.equal(sdlg(window), null);
@@ -1228,7 +1190,7 @@ test('Defragment ▾ › Schedule…: a host project removed while the dialog\'s
   const sched = schedHandler(posts);
   const { window } = await boot({ projects, fetchHandler: (u, o) => {
     if (u.includes('/api/projects')) return json({ projects });
-    if (u.includes('/api/workspaces')) return held.then(() => json({ workspaces: [] }));   // Advanced reads the workspaces first
+    if (u.includes('/api/workspaces')) return held.then(() => json({ workspaces: [] }));
     return sched(u, o);
   } });
   await withDomParser(window, async () => {
@@ -1238,7 +1200,7 @@ test('Defragment ▾ › Schedule…: a host project removed while the dialog\'s
     await tick();
     click(window, defragMenuOf(window).querySelector('.menu-item'));
     await settleN(6);
-    projects = [BETA];   // alpha, the host, is removed meanwhile
+    projects = [BETA];
     WSStub.last._message({ type: 'projects-changed', action: 'deleted', key: PROJECTS[0].key });
     await settleN(8);
     release();

@@ -1,14 +1,5 @@
-/**
- * Renders a chat message ({ title, body: [{ kind, value, href? }] }, the host's NormalizedMessage in
- * src/core/chat/channel-protocol.mjs) as one platform's text: one walk over msg.body with a
- * per-platform style table (Slack mrkdwn, Discord markdown, Telegram HTML). Also holds the HTML
- * escape and the 429 backoff schedule the chat plugins' send loops share.
- * @module render-segments
- */
-
 import { toSlackMrkdwn, toTelegramHtml, escapeSlackText } from './markdown.mjs';
 
-/** Shared 429-retry backoff schedule for adapter send() loops. */
 export const SEND_BACKOFF_DELAYS = [1000, 5000, 30000];
 
 export function escapeHtml(text) {
@@ -19,21 +10,6 @@ export function escapeHtml(text) {
     .replace(/"/g, '&quot;');
 }
 
-/**
- * A style table maps segment kinds to formatter functions.
- * `title` formats msg.title; `text` is the fallback for unknown kinds.
- * @typedef {{
- *   title: (t: string) => string,
- *   markdown: (v: string) => string,
- *   bold: (v: string) => string,
- *   code: (v: string) => string,
- *   code_block: (v: string) => string,
- *   link: (v: string, seg: {href?: string}) => string,
- *   text: (v: string) => string,
- * }} SegmentStyle
- */
-
-/** @type {SegmentStyle} Slack mrkdwn (all text escaped — <!channel> etc. are control sequences). */
 export const SLACK_STYLE = {
   title: (t) => `*${escapeSlackText(t)}*\n`,
   markdown: (v) => toSlackMrkdwn(v),
@@ -44,7 +20,6 @@ export const SLACK_STYLE = {
   text: (v) => escapeSlackText(v),
 };
 
-/** @type {SegmentStyle} Discord markdown (standard markdown passes through). */
 export const DISCORD_STYLE = {
   title: (t) => `**${t}**\n`,
   markdown: (v) => v ?? '',
@@ -55,7 +30,6 @@ export const DISCORD_STYLE = {
   text: (v) => v,
 };
 
-/** @type {SegmentStyle} Telegram HTML (parse_mode: HTML, escaped). */
 export const TELEGRAM_HTML_STYLE = {
   title: (t) => `<b>${escapeHtml(t)}</b>\n`,
   markdown: (v) => toTelegramHtml(v),
@@ -67,12 +41,6 @@ export const TELEGRAM_HTML_STYLE = {
   text: (v) => escapeHtml(v),
 };
 
-/**
- * Render a NormalizedMessage with the given style table.
- * @param {{ title?: string|null, body: Array<{ kind: string, value: string, href?: string }> }} msg
- * @param {SegmentStyle} style
- * @returns {string}
- */
 export function renderSegments(msg, style) {
   const parts = [];
   if (msg.title) {

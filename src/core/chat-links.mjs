@@ -1,8 +1,3 @@
-// src/core/chat-links.mjs — the file side of chat links (issue 1064 §1–§2). A chat's ROOT is a folder (the run's
-// worktree or checkout, else the chat's own folder) or, for a run whose folder is gone, its branch. Here: which paths an
-// answer names exist there (resolve), the strict check open_tab makes (target), and the Files tab's reads of a branch
-// root (list, read, openRaw). Refused, always: anything leaving the root (absolute, `..`, a link out of a folder, any
-// link in a branch), .git, credential files (show_files' credentialReason) and worca's own files.
 import { spawn } from 'node:child_process';
 import { open, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,25 +13,22 @@ import { mapLimit } from './async-util.mjs';
 import { normalizeLinkPath, LINE_MAX } from '../shared/file-refs.mjs';
 
 export const CHAT_LINK_LIMITS = Object.freeze({
-  scanBytes: 2 * 1024 * 1024,       // a file up to this size has its lines counted (bigger: no clamp, no line check)
-  listMax: 50_000,                  // files listed for a bare-name search; a longer list never links a bare name
+  scanBytes: 2 * 1024 * 1024,
+  listMax: 50_000,
   listTreeBytes: 16 * 1024 * 1024,
   cacheMs: 30_000,
-  blobMax: 25 * 1024 * 1024,        // = ARTIFACT_RAW_MAX_BYTES: a branch file above it is a download fallback (413)
+  blobMax: 25 * 1024 * 1024,
   gitTimeoutMs: 20_000,
-  resolveConcurrency: 8,            // paths of one resolve request checked at once (each may read scanBytes or spawn git)
+  resolveConcurrency: 8,
 });
 const SHA_RE = /^[0-9a-f]{40,64}$/;
-const WORCA_OWN = ['.claude/rules/worca', '.claude/skills/readiness-rubric'];   // run mounts worca writes into a checkout
-// Credential files show_files' rule misses outside the home folder: Claude's own token and local settings (an env
-// block can hold keys), basic-auth files, cloud service-account keys.
+const WORCA_OWN = ['.claude/rules/worca', '.claude/skills/readiness-rubric'];
 const LINK_SECRET_RE = /(^|\/)(\.claude\/\.credentials\.json|\.claude\/settings\.local\.json|\.htpasswd|[^/]*service[-_]?account[^/]*\.json)$/;
 
 export class ChatLinkError extends Error {
   constructor(code, message) { super(message); this.name = 'ChatLinkError'; this.code = code; }
 }
 
-/** Why a root-relative POSIX path is never opened from a chat, or null. */
 export function linkRefusal(rel) {
   const low = String(rel || '').toLowerCase();
   if (WORCA_OWN.some((p) => low === p || low.startsWith(`${p}/`))) return "worca's own files are not opened from a chat";
@@ -87,7 +79,6 @@ async function readBlobHead(repoDir, sha, max, timeoutMs) {
   });
 }
 
-/** `git ls-tree -z --long` records: [{ mode, type, sha, size, path }]. */
 function parseTree(stdout) {
   const out = [];
   for (const rec of String(stdout || '').split('\0')) {
@@ -101,9 +92,8 @@ function parseTree(stdout) {
 const byName = (a, z) => a.localeCompare(z, undefined, { sensitivity: 'base', numeric: true });
 const isGitName = (name) => String(name).toLowerCase() === '.git';
 
-/** `trace(event)` (tests only): 'start' / 'end' around each path a resolve checks — pins the concurrency cap. */
 export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIMITS, trace = null } = {}) {
-  const lists = new Map();   // root key → { at, promise: { files, truncated } }
+  const lists = new Map();
 
   async function git(root, args, maxBytes) {
     const r = await runGitCapture(root.repoDir, args, { maxBytes, timeoutMs: limits.gitTimeoutMs });
@@ -111,7 +101,6 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
     return r;
   }
 
-  /** What `rel` is in a branch root: { path, type, size, sha } — a link (120000) is refused, a submodule is not there. */
   async function statBranch(root, rel) {
     if (!rel) return { path: '', type: 'dir', size: 0, sha: null };
     const r = await git(root, ['ls-tree', '-z', '--long', root.ref, '--', rel], 256 * 1024);
@@ -123,7 +112,6 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
     return { path: rel, type: 'other', size: 0, sha: null };
   }
 
-  /** { path, type, size, lines|null, binary } for a confirmed, allowed path of `root`. Throws ChatLinkError. */
   async function statRel(root, relIn) {
     let rel;
     try { rel = cleanRel(relIn); } catch { throw new ChatLinkError('REFUSED', 'That path is not inside this project.'); }
@@ -153,7 +141,6 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
     } finally { await fh.close().catch(() => {}); }
   }
 
-  /** Every file of the root (posix paths), cached for cacheMs: git ls-files in a folder, ls-tree -r in a branch. */
   function fileList(root) {
     const key = root.kind === 'branch' ? `b:${root.repoDir}:${root.ref}` : `d:${root.dir}`;
     const hit = lists.get(key);
@@ -173,7 +160,6 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
     return promise;
   }
 
-  /** The one file named `name` in the root, or null (none, several, or a list too long to tell). */
   async function findBare(root, name) {
     const { files, truncated } = await fileList(root);
     if (truncated) return null;
@@ -186,7 +172,6 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
 
   return {
     linkRefusal,
-    /** Browser candidates → { [raw]: { ok:true, path, type, lines?, member? } | { ok:false } }. Never throws. */
     async resolve(roots, raws) {
       const out = {};
       await mapLimit(raws, limits.resolveConcurrency ?? CHAT_LINK_LIMITS.resolveConcurrency, async (raw) => {
@@ -205,13 +190,12 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
               out[raw] = { ok: true, path: s.path, type: s.type, ...(s.lines != null ? { lines: s.lines } : {}),
                 ...(root.member ? { member: root.member } : {}) };
               return;
-            } catch { /* not in this root, or refused: plain text */ }
+            } catch {}
           }
         } finally { trace?.('end'); }
       });
       return out;
     },
-    /** open_tab's check: { path, type, line?, endLine?, root, member? }, or a ChatLinkError the assistant reads. */
     async target(roots, input = {}) {
       const n = normalizeLinkPath(input.path);
       if (!n) throw new ChatLinkError('BAD_PATH', 'path must be a path from the project\'s top folder, like src/app.js: never absolute, never with ..');
@@ -242,7 +226,6 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
       }
       throw new ChatLinkError('NOT_FOUND', `${n.path} is not in ${roots[0]?.label || "this chat's project"}`);
     },
-    /** The Files tab's folder listing of a branch root, in listFolder()'s shape. */
     async list(root, relIn = '') {
       const rel = cleanRel(relIn);
       if (rel) {
@@ -257,11 +240,10 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
         : e.type === 'tree' ? { name: e.name, type: 'dir' } : e.type === 'blob' ? { name: e.name, type: 'file', size: e.size } : { name: e.name, type: 'other' }));
       return { path: rel, entries, truncated: !!r.truncated || all.length > TOOL_FOLDER_LIMITS.maxEntries };
     },
-    /** One branch file as text, in readFolderFile()'s shape. */
     async read(root, relIn) {
       const rel = cleanRel(relIn);
       if (!rel) throw new ToolFolderError('NOT_A_FILE', 'Pick a file.');
-      if (linkRefusal(rel)) throw new ChatLinkError('REFUSED', `${rel}: ${linkRefusal(rel)}`);   // a branch root is chat-link surface: D5 always
+      if (linkRefusal(rel)) throw new ChatLinkError('REFUSED', `${rel}: ${linkRefusal(rel)}`);
       const s = await statBranch(root, rel);
       if (s.type !== 'file') throw new ToolFolderError('NOT_A_FILE', 'That is not a file.');
       const bytes = await readBlobHead(root.repoDir, s.sha, Math.min(s.size, TOOL_FOLDER_LIMITS.maxFileBytes), limits.gitTimeoutMs);
@@ -269,8 +251,6 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
       const text = binary ? '' : new TextDecoder('utf-8').decode(bytes, { stream: s.size > bytes.length });
       return { path: rel, size: s.size, shown: bytes.length, truncated: s.size > bytes.length, binary, text };
     },
-    /** One branch file as an open handle for sendRawFile: { fh, cleanup } (cleanup removes the private temp copy;
-     *  POSIX removes it at once, the open handle keeps the bytes). TOO_LARGE above blobMax. */
     async openRaw(root, relIn) {
       const rel = cleanRel(relIn);
       if (!rel) throw new ToolFolderError('NOT_A_FILE', 'Pick a file.');

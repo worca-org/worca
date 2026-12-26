@@ -1,9 +1,3 @@
-// test/secrets-start-prime.test.mjs — the vault's part of a start (secrets/flag.mjs startSecretVault): one bounded step
-// for server and CLI. With a slow OS store, a chat channel worker started after the settle gets its vaulted token on
-// its first start; with a never-answering store the start goes on within one limit, the config files keep their bytes
-// and a save lands in the file; a home with nothing saved asks the store nothing; and both sources run it once, after
-// the flag migration and before the egress proxy.
-// WORCA_MOCK is removed first: under it the channel host never spawns a worker, so "no worker" would prove nothing.
 delete process.env.WORCA_MOCK;
 const { test, after } = await import('node:test');
 const { default: assert } = await import('node:assert/strict');
@@ -42,8 +36,6 @@ const { osItemName } = await import('../src/core/secrets/os-store.mjs');
 const { worcaHome } = await import('../src/core/projects.mjs');
 const { readServerSource } = await import('../src/core/read-server-source.mjs');
 
-// The fixture chat channel of test/channel-host.test.mjs; its worker logs only whether it got the seeded token, so no
-// host redaction of the token's text can hide the answer.
 const NAME = 'fixture-chat';
 const SCHEMA = [{ key: 'token', type: 'text', label: 'Token', secret: true, required: true }];
 const TOKEN = 'tok-start-prime-0001';
@@ -58,7 +50,6 @@ const WORKER = [
 ].join('\n');
 
 let n = 0;
-/** A fresh Worca home (the per-home prime state must not carry over) with the fixture channel and a vaulted token. */
 function freshHome() {
   const dir = mkdtempSync(join(ROOT, `case${++n}-`));
   const state = join(dir, 'fake', 'state.json');
@@ -162,7 +153,6 @@ test('the vault off after a migration: the vault is still in use, the start sett
   }
 });
 
-// A sandbox for spawned starts: HOME = the Worca home's parent, and a fake state file outside it.
 function sandbox({ literals = true, fake = { state: 'available' } } = {}) {
   const dir = mkdtempSync(join(ROOT, `start${++n}-`));
   const home = join(dir, 'home');
@@ -270,7 +260,6 @@ test('a real server start with a hung store and a vaulted proxy login reaches li
     assert.ok(await waitFor(() => readFakeCalls(sb.state).length > asked, 60_000), out);
     const t0 = Date.now();
     assert.ok(await waitFor(() => out.includes('[worca-ui] listening on'), 30_000), out);
-    // One limit plus the rest of the server's start; a second wait on the store would add another LIMIT.
     assert.ok(Date.now() - t0 < LIMIT * 1.75, `listening after ${Date.now() - t0} ms\n${out}`);
     assert.ok(Date.now() - spawnedAt < loadBudget(LIMIT * 2), `listening ${Date.now() - spawnedAt} ms after the spawn\n${out}`);
     assert.match(out, /did not answer in time/);
@@ -280,7 +269,6 @@ test('a real server start with a hung store and a vaulted proxy login reaches li
 test('both sources start the vault once, after the flag migration and before the egress proxy, which then does not wait again', () => {
   const server = readServerSource();
   const cli = readFileSync(join(REPO, 'src/cli/worca-cc.mjs'), 'utf8');
-  // Once in the whole command line: the commands have their own files, and one of them could start it a second time.
   const everyCommand = readdirSync(join(REPO, 'src/cli')).filter((f) => f.endsWith('.mjs')).map((f) => readFileSync(join(REPO, 'src/cli', f), 'utf8')).join('\n');
   for (const [name, src, whole] of [['server', server, server], ['cli', cli, everyCommand]]) {
     const count = (needle) => whole.split(needle).length - 1;

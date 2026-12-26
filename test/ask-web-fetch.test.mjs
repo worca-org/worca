@@ -1,15 +1,8 @@
-// test/ask-web-fetch.test.mjs
-// web_fetch's server-side rules (docs/guardrails.md "Web access"), on a fake transport and a fake
-// resolver — the only real-network code path exercised refuses before it connects.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { checkWebUrl, looksLikeData, isBlockedAddress, makeGuardedLookup, createWebFetcher, httpsTransport, WebAccessError, WEB_LIMITS } from '../src/core/ask/web-fetch.mjs';
 
-// A request that never answers until it is aborted. It holds a ref'd timer: the fetcher's deadline is
-// AbortSignal.timeout(), which Node ≤ 22 does not let keep the process alive, so without it a test
-// awaiting only that deadline ends with "the event loop has already resolved" (a real socket keeps
-// the loop alive in production).
 const hangUntilAbort = ({ signal }) => new Promise((_, rej) => {
   // Why: Node 22 does not stay up for AbortSignal.timeout(): without this timer the test ends too early.
   const keepAlive = setTimeout(() => {}, 60_000);
@@ -62,9 +55,7 @@ test('SSRF: isBlockedAddress covers loopback/private/link-local/ULA/mapped (NAT6
     { name: 'isBlockedAddress covers loopback, private, link-local/metadata, ULA, mapped; NAT64 decodes', run: () => {
       for (const a of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.100.100.200', '0.0.0.0', '::1', '::', 'fe80::1', 'fd00:ec2::254', '::ffff:127.0.0.1', '64:ff9b::7f00:1', 'ff02::1']) assert.equal(isBlockedAddress(a), true, a);
       for (const a of ['::127.0.0.1', '64:ff9b:0:0:0:0:7f00:1', 'fe80::1%en0']) assert.equal(isBlockedAddress(a), true, a);
-      // Past the mapped or NAT64 prefix there must be one IPv4 address and nothing else; what cannot be read is refused.
       for (const a of ['::ffff:0:a00:1', '64:ff9b::1:0:0:1', '::ffff:8.8.8.8%en0', 'docs.example.com', '', undefined]) assert.equal(isBlockedAddress(a), true, String(a));
-      // regression: a '::ffff:0:0/96' IPv6 rule makes BlockList block every public IPv4 address
       for (const a of ['93.184.216.34', '8.8.8.8', '::ffff:93.184.216.34', '2606:2800:220:1:248:1893:25c8:1946', '64:ff9b::5db8:d822']) assert.equal(isBlockedAddress(a), false, a);
     } },
     { name: 'guardedLookup refuses a hostname resolving to 127.0.0.1 (and mixed answers)', run: async () => {
@@ -115,10 +106,8 @@ test('transport failures: size cap truncates, timeout aborts, unsupported type a
           && e.message.startsWith(`network error: ${code} — could not reach docs.example.com.`) && /may not have internet access/.test(e.message));
         assert.match(entries[0].error, new RegExp(`^network error: ${code}`));
       }
-      // Any other failure keeps the bare code.
       await assert.rejects(createWebFetcher({ allowedDomains: ALLOW, transport: fail('ECONNRESET') }).fetch('https://docs.example.com/'),
         (e) => e.message === 'network error: ECONNRESET');
-      // A timeout before the host answered hints too; one after it answered (a slow body) does not.
       const hang = createWebFetcher({ allowedDomains: ALLOW, limits: { ...WEB_LIMITS, timeoutMs: 30 },
         transport: hangUntilAbort });
       await assert.rejects(hang.fetch('https://docs.example.com/'), /timed out after .* may not have internet access/);

@@ -1,8 +1,3 @@
-// ui/public/run-telemetry-view.mjs — Run telemetry (Labs flag, docs/run-telemetry.md) on the run
-// page's Agents tab: one line of figures and a context-over-time chart per agent card, and one
-// line of Worca's own save / live-update figures above the cards. Data: GET /api/runs/:id/telemetry
-// (summarised server-side). The Running detail repaints its cards on every live frame, so the data
-// is cached per run and refetched at most every LIVE_TTL_MS; paint fills the slots it finds.
 import { flagOn, chip } from './flags.mjs';
 import { ctxLevel, ctxTrigger, fmtWindow, kTok } from './ask-meter.mjs';
 import { fmtUsd } from '../../src/shared/format.mjs';
@@ -11,16 +6,15 @@ import { plural } from '../../src/shared/text.mjs';
 import { h, svg as svgEl } from './dom.mjs';
 
 const LIVE_TTL_MS = 5000;
-const MISSING_TTL_MS = 30_000;   // a live run that recorded nothing (flag off when it started): ask rarely
+const MISSING_TTL_MS = 30_000;
 const W = 320, H = 64, PAD = 3;
-const HEADROOM = 1.15;   // the y-axis tops out a little above the peak, not at the window
+const HEADROOM = 1.15;
 
-const CACHE_MAX = 20;   // runs kept; the least recently painted one goes first
-const cache = new Map();   // runId -> { at (last settled fetch), data, inflight }, oldest use first
+const CACHE_MAX = 20;
+const cache = new Map();
 
 export function telemetryOn(doc) { return flagOn('runTelemetry', doc); }
 
-/** "1.2s", "4m 12s", "1h 3m"; '' for nothing. */
 export function fmtMs(v) {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) return '';
@@ -40,7 +34,6 @@ export function fmtBytes(v) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** The figures of one step, as display strings (pure; tested). */
 export function stepFigures(st) {
   if (!st) return [];
   const out = [];
@@ -69,7 +62,6 @@ export function stepFigures(st) {
   return out;
 }
 
-/** Harness figures for the line above the cards (pure; tested). */
 export function harnessFigures(h) {
   if (!h || !h.windows) return [];
   const out = [];
@@ -81,12 +73,9 @@ export function harnessFigures(h) {
   return out;
 }
 
-/** The context-over-time chart: the series scaled to its own peak (×1.15), sub-agent calls as dots, and the window
- *  (dashed) and the compaction start (dotted) only where they fall inside that scale. Its caption names the start,
- *  the peak and when, and the duration; the window says when it is off the scale. */
 export function contextChart(doc, st) {
   const pts = Array.isArray(st?.series) ? st.series : [];
-  if (!st?.perCall || pts.length < 2) return null;     // end-of-session sums are no context over time
+  if (!st?.perCall || pts.length < 2) return null;
   const sub = Array.isArray(st.subSeries) ? st.subSeries : [];
   const xMax = Math.max(1, pts[pts.length - 1][0], ...sub.map((p) => p[0]));
   const trigger = ctxTrigger(st.window);
@@ -102,14 +91,12 @@ export function contextChart(doc, st) {
   const line = (y0, cls) => svg.appendChild(svgEl(doc, 'line', { x1: PAD, x2: W - PAD, y1: y0, y2: y0, class: cls }));
   const inRange = (v) => v > 0 && v <= yMax;
   if (inRange(st.window)) line(y(st.window), 'tel-win');
-  // Two reference lines a few pixels apart read as one smudge: the compaction line only when it stands apart.
   if (inRange(trigger) && trigger !== st.window && (!inRange(st.window) || Math.abs(y(trigger) - y(st.window)) >= 4)) line(y(trigger), 'tel-trig');
   for (const c of st.compactions || []) {
     if (c.sub) continue;
     const cx = x(Math.min(xMax, Math.max(0, c.at)));
     svg.appendChild(svgEl(doc, 'line', { x1: cx, x2: cx, y1: PAD, y2: H - PAD, class: 'tel-compact' }));
   }
-  // Zero-length segments with round caps: dots that keep their shape when the chart stretches.
   if (sub.length) svg.appendChild(svgEl(doc, 'path', { d: sub.map((p) => `M${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}l0,0`).join(''), class: 'tel-sub' }));
   let d = '';
   pts.forEach((p, i) => { d += `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`; });
@@ -126,7 +113,6 @@ export function contextChart(doc, st) {
   return box;
 }
 
-/** The empty slot a card carries; `paintTelemetry` fills it. '' while the flag is off. */
 export function telemetrySlotHtml(stepKey, doc) {
   if (!telemetryOn(doc) || !stepKey) return '';
   return `<div class="ag-tel" data-flag="runTelemetry" data-tel-step="${esc(stepKey)}" hidden></div>`;
@@ -167,25 +153,19 @@ function fill(sec, data) {
     head.appendChild(tx);
     chip(head, doc);
     const c = head.querySelector('.flag-chip');
-    if (c) head.prepend(c);                 // the chip leads, so a long line wraps under it, not around it
+    if (c) head.prepend(c);
     sec.insertBefore(head, sec.firstChild);
   }
   head.querySelector('.tel-harness-tx').textContent = `Worca: ${figs.join(' · ')}`;
 }
 
-/**
- * Fill every telemetry slot in `sec` from the cache, then refetch when the copy is stale.
- * @param {Element} sec  @param {string} runId  @param {{live?:boolean, fetchImpl?:typeof fetch}} [o]
- */
 export function paintTelemetry(sec, runId, { live = false, fetchImpl = globalThis.fetch } = {}) {
   if (!sec || !runId || !telemetryOn(sec.ownerDocument)) return Promise.resolve(null);
   const c = cache.get(runId) || { at: 0, data: null, inflight: null, live: false };
-  cache.delete(runId);   // re-insert: Map order is the use order
+  cache.delete(runId);
   cache.set(runId, c);
   if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
   if (c.data) fill(sec, c.data);
-  // Never fetched; live and older than its TTL; or a finished run's first paint after a live copy (the
-  // last lines and the end record came later). A 404 or a failed fetch counts as fetched.
   const ttl = c.data ? LIVE_TTL_MS : MISSING_TTL_MS;
   const stale = !c.at || (live ? Date.now() - c.at > ttl : c.live);
   if (!stale) return Promise.resolve(c.data);
@@ -200,5 +180,4 @@ export function paintTelemetry(sec, runId, { live = false, fetchImpl = globalThi
   return c.inflight.then((data) => { if (data) fill(sec, data); return data; });
 }
 
-/** @internal tests */
 export function _resetTelemetryCache() { cache.clear(); }

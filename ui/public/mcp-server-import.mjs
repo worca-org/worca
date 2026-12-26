@@ -1,49 +1,33 @@
-// ui/public/mcp-server-import.mjs
-// Connectors › MCP servers › Import from other tools (docs/mcp-servers.md "From the Servers view"): list what the other
-// tools' config files hold (GET /api/mcp/discover: this machine's home configs where allowed, plus one optional
-// registered project), pick up to 10 servers and give each a worca name, review the import card the server builds
-// (POST /api/mcp/import, nothing written), then Import (the same body with apply and the review's digest). Every value
-// arrives masked; secrets become empty secret fields. The imported servers join no set.
-// `modal` is the Connectors page's centred dialog (connectors-layers.mjs) (`afterClose`: its header Close runs the step's Cancel; the shell
-// clears that hook on every open). Text goes in with textContent only.
 import { h } from './dom.mjs';
 
 export const IMPORT_MAX = 10;
 export const IMPORT_HINT = 'Imported servers join no set: turn them on in a set on Connectors › MCP servers.';
 export const HOME_NOTE = 'This worca does not read the home-folder configs of the machine it runs on. Pick a project to scan its files.';
 const INTRO = 'Worca reads these files and changes nothing in them. Values are never shown; secrets become empty secret fields you fill in.';
-// A template literal: test/shared-graph-purity.test.mjs reads a quoted string ending in that word as a module specifier.
 const IMPORT_PATH = `/api/mcp/import`;
 
 const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
-/** A row can be ticked iff discoveryView marked it importable: not in worca already, and nothing blocks it. */
 export const pickable = (row) => !!row && row.importable === true;
 
-/** What the server runs: the command and its arguments (masked ones stay ••••), or the URL. */
 export function targetText(row) {
   if (row.transport === 'stdio') return [row.command || '', ...(row.args || [])].join(' ');
   return row.url || '';
 }
 
-/** Open the Import from other tools modal. `onDone({ detail, names, set })` runs after a successful Import (the modal is
- *  closed); `onChanged()` after an Import that may have written part of the list (status ≥ 500, or "Added …").
- *  `sets` ([{ id, name }]) adds the "Into set" picker, `initialSet` its first choice (General); `set` in onDone is the
- *  picked set id (null without a picker): the import API adds definitions only, so the caller turns them on there. */
 export function openMcpImport({ api, modal, doc = globalThis.document, onDone = () => {}, onChanged = () => {}, sets = null, initialSet = 'general' }) {
   const st = { projects: [], key: '', data: null, picks: new Set(), names: new Map(), body: null, review: null, digest: '',
     set: sets && sets.length ? (sets.some((x) => x.id === initialSet) ? initialSet : sets[0].id) : null };
-  let busy = false;      // a review or an Import in flight: one request at a time
-  let scanSeq = 0;       // only the latest project's scan paints
-  // #plugin-modal is one shared dialog: an answer that lands after Cancel, Close, Back or a project change paints nothing.
+  let busy = false;
+  let scanSeq = 0;
   let closed = false;
-  let shownMsg = null;   // the message line of the step on screen
+  let shownMsg = null;
   const close = () => { closed = true; modal.close(); };
   const cancel = () => close();
   const onScreen = (node) => !closed && node === shownMsg && (typeof modal.shows !== 'function' || modal.shows(node));
   const open = (title, body, actions) => {
     modal.open(title, body, actions, { width: 'lg' });
-    if (modal.afterClose) modal.afterClose(cancel);   // after EVERY open: the shell clears the hook on each one
+    if (modal.afterClose) modal.afterClose(cancel);
   };
   const msgLine = () => {
     const m = h(doc, 'p', 'form-msg');
@@ -53,8 +37,7 @@ export function openMcpImport({ api, modal, doc = globalThis.document, onDone = 
   const tell = (msg, text, kind = 'err') => { msg.textContent = text; msg.className = `form-msg${kind ? ` ${kind}` : ''}`; };
   const errorOf = (r) => (r.data && r.data.error) || `HTTP ${r.status}`;
 
-  // ── list step ──
-  let rowEls = [];       // [{ row, cb, name }] of the rows on screen
+  let rowEls = [];
   let capEl = null;
   function syncPicks() {
     const full = st.picks.size >= IMPORT_MAX;
@@ -81,7 +64,7 @@ export function openMcpImport({ api, modal, doc = globalThis.document, onDone = 
   function serverRow(row) {
     const el = h(doc, 'div', 'mcp-imp-row');
     el.dataset.id = row.id;
-    if (row.inWorca) {   // already there: a greyed line with no pick box and no name to type
+    if (row.inWorca) {
       el.classList.add('cx-greyed');
       el.setAttribute('aria-disabled', 'true');
       const head = h(doc, 'div', 'mcp-imp-head');
@@ -172,7 +155,7 @@ export function openMcpImport({ api, modal, doc = globalThis.document, onDone = 
     fill();
     sel.addEventListener('change', () => {
       st.key = sel.value;
-      st.picks.clear(); st.names.clear();   // ids are per scan
+      st.picks.clear(); st.names.clear();
       st.data = null;
       resultsBox.replaceChildren(results());
       tell(msg, '', '');
@@ -194,7 +177,6 @@ export function openMcpImport({ api, modal, doc = globalThis.document, onDone = 
     return wrap;
   }
 
-  /** `note`: a message to show at once (a refused review that came back here). */
   function listStep(note = '') {
     const body = h(doc, 'div', 'mcp-imp');
     const msg = msgLine();
@@ -238,8 +220,6 @@ export function openMcpImport({ api, modal, doc = globalThis.document, onDone = 
     reviewStep();
   }
 
-  // ── review step ──
-  /** `changed`: the files or the registry moved since this review (409): Import becomes Review again. */
   function reviewStep(note = '', changed = false) {
     const rv = st.review;
     const body = h(doc, 'div', 'mcp-imp');
@@ -299,7 +279,6 @@ export function openMcpImport({ api, modal, doc = globalThis.document, onDone = 
     const error = r.ok ? '' : errorOf(r);
     const partial = !r.ok && (r.status >= 500 || /^Added /.test(error));
     if (!onScreen(msg)) {
-      // Closed while it wrote: nothing paints, but the page reads the registry again if it may have changed.
       if (r.ok || partial) await onChanged();
       return;
     }

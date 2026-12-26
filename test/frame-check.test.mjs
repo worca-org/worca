@@ -1,4 +1,3 @@
-// test/frame-check.test.mjs — the server's framing check (issue 1064 §3): verdicts, the cache, and every SSRF refusal.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
@@ -119,7 +118,7 @@ test('the cache is keyed by origin, the asking page and the policy (v3)', async 
 test('a transport that never answers ends at the deadline and frees its slot (v3)', async () => {
   const fc = createFrameCheck({ transport: () => new Promise(() => {}), limits: { ...FRAME_CHECK_LIMITS, timeoutMs: 30, inflightMax: 1 } });
   assert.deepEqual(await fc.check('https://hang.example/'), { framable: null, reason: 'timeout' });
-  assert.equal((await fc.check('https://hang2.example/')).reason, 'timeout');   // not 'busy': the slot was freed
+  assert.equal((await fc.check('https://hang2.example/')).reason, 'timeout');
 });
 
 test('never through an env proxy: the proxy would resolve the name itself (v3, SSRF)', async () => {

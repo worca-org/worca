@@ -1,13 +1,3 @@
-// src/core/ask/security-deps.mjs
-// The chat's security readers (docs/chat.md "Security and sandboxes"): the instance's security posture (the same rows as
-// Settings › General › Security, src/core/security-posture.mjs), the execution environments with their readiness, slots
-// and limits, a project's sandbox environment, and a run's sandbox state. The ONE module that reads them for the chat
-// (tools.mjs imports nothing).
-//
-// Where they run: the live facts (the proxy's state, the slot queue, a run's "waiting for a slot") live in the worca
-// server. The classic MCP child asks them over the per-turn proxy bridge (POST /api/ask/proxy, loopback only, one
-// token per turn: proxy-deps.mjs); the relay (agent isolation) runs the tools in the server, so it reads them here.
-// Nothing here returns a login, a hash, a token, a key or the value of a secret variable.
 import { securityPosture, whereWorcaRuns, WHERE_LABEL } from '../security-posture.mjs';
 import { describeExecEnvs, listExecBackends, getExecBackend, isExecEnvName } from '../exec-env/index.mjs';
 import { currentSpecHash } from '../exec-env/box-image.mjs';
@@ -26,24 +16,19 @@ import { securityToolFamily } from './security-tools.mjs';
 import { redactAskText } from './redact.mjs';
 import { loopbackBridge } from './bridge-client.mjs';
 
-/** The docs the chat cites for these questions (by path, as it cites every doc). */
 export const SECURITY_DOCS = Object.freeze(['docs/choose-a-setup.md', 'docs/security-overview.md', 'docs/hardened-box.md',
   'docs/local-sandbox.md', 'docs/e2b.md', 'docs/shared-instance.md', 'docs/environment-spec.md', 'docs/network-proxy.md']);
 
-/** What an operator sets up and the chat never changes (rule 27). */
 export const OPERATOR_ONLY_TEXT = 'The credential broker, agent users, the outbound allow-list and the box base image are set up by whoever runs this Worca (an operator), outside Worca: the chat cannot change them. See docs/security-overview.md and docs/hardened-box.md.';
 
-/** The operator-managed proxy login (docs/network-proxy.md "A login the operator manages"). */
 export const PROXY_MANAGED_TEXT = 'The proxy login is managed by the operator: nobody logs in or out from Worca. When the proxy rejects it, the operator must replace the login file (WORCA_EGRESS_LOGIN_FILE).';
 
 const remoteModeOf = (env) => { try { return isRemoteMode(readRemoteAccessConfig(env)); } catch { return false; } };
 const execEnvDefault = () => { try { return execEnvSetting() || 'local'; } catch { return 'local'; } };
 const labelOf = (name) => describeExecEnvs().find((e) => e.name === name)?.label || name;
-// A backend's server label can carry a redacted key ("E2B Cloud (key e2b_…abcd)"): never in a chat answer.
 const cleanServer = (s) => (typeof s === 'string' ? s.replace(/\s*\(key [^)]*\)/gi, '').trim() || null : null);
 const one = (s) => (typeof s === 'string' ? redactAskText(s).replace(/[\r\n]+/g, ' ').trim().slice(0, 400) : null);
 
-/** proxyHost.chatStatus()'s shape → the fields securityPosture reads (proxyHost.status()'s): never the login itself. */
 export function postureProxyOf(cs) {
   if (!cs || typeof cs !== 'object') return null;
   if (!cs.upstream || typeof cs.upstream === 'string') return { state: cs.state, error: cs.error || null, upstream: cs.upstream || null,
@@ -52,7 +37,6 @@ export function postureProxyOf(cs) {
     login: cs.login && cs.login.present ? { label: null } : null, managed: !!cs.managed, sidecar: !!cs.sidecar };
 }
 
-/** The posture payload (GET /api/security/posture's), for the chat: no row carries a login label. */
 export async function postureForChat({ env = process.env, proxyStatus = null } = {}) {
   let proxy = null;
   try { proxy = typeof proxyStatus === 'function' ? postureProxyOf(await proxyStatus()) : null; } catch { proxy = null; }
@@ -73,7 +57,6 @@ export async function postureForChat({ env = process.env, proxyStatus = null } =
 const PROXY_WORD = { 'This machine': 'file', Sidecar: 'sidecar', Operator: 'operator-managed', Rejected: 'operator-managed', 'No proxy': 'none', 'No login': 'none' };
 const NET_WORD = { Open: 'open', 'Allow-list': 'allow-list', 'Deny list': 'deny-list' };
 
-/** The [worca context] security: line's facts, from a posture: "unknown" items are dropped. */
 export function securityLineFacts(posture) {
   if (!posture || !Array.isArray(posture.rows)) return null;
   const row = (id) => posture.rows.find((r) => r.id === id) || null;
@@ -90,13 +73,9 @@ export function securityLineFacts(posture) {
   };
 }
 
-// ── the secret vault (docs/secrets.md) ──
-// Read with no OS key store call: where Worca runs, the setting, the counts by kind from the config files and the
-// server's last status (last-status.mjs).
 const VAULT_STATE_WORD = Object.freeze({ on: 'on', off: 'off', interrupted: 'migration-pending', locked: 'locked',
   unavailable: 'key-store-unavailable', unreadable: 'unreadable', container: 'not-available-in-container' });
 
-/** The security: line's vault item: on | off | pending | container, or null when it cannot be read. Never throws. */
 export async function vaultLineFact({ env = process.env } = {}) {
   try {
     const { vaultUnavailableHere } = await import('../secrets/place.mjs');
@@ -112,15 +91,11 @@ export async function vaultLineFact({ env = process.env } = {}) {
     if (totalOf(c.vault) === 0 && lastStatus()?.state === 'unavailable') return 'off';
     if (inFiles === 0) return 'on';
     const { movesSavedKeys } = await import('../secrets/moves.mjs');
-    if (!movesSavedKeys(env)) return 'on';   // nothing is pending: those keys stay in their files
+    if (!movesSavedKeys(env)) return 'on';
     return totalOf(c.vault) > 0 ? 'pending' : 'off';
   } catch { return null; }
 }
 
-/**
- * get_secrets_status's answer: the vault's state in words, the key store's name, how many secrets of each kind are in
- * the vault and still in files, and the last check. Never a value, a secret's name, a key or a path into the key store.
- */
 export async function secretsForChat({ env = process.env } = {}) {
   const { vaultUnavailableHere } = await import('../secrets/place.mjs');
   const { vaultModel } = await import('../../shared/secret-vault-view.mjs');
@@ -137,7 +112,6 @@ export async function secretsForChat({ env = process.env } = {}) {
   const counts = secretCounts();
   const inUse = vaultInUse();
   const noted = lastStatus();
-  // An `off` noted before a Turn on says nothing about the vault now.
   const last = noted && !(inUse && noted.state === 'off') ? noted : null;
   const settingsKeys = settingsKeysHere();
   const status = !inUse ? { state: 'off', moves, settingsKeys }
@@ -149,8 +123,6 @@ export async function secretsForChat({ env = process.env } = {}) {
     changeFromChat, docs: ['docs/secrets.md'] };
 }
 
-/** The header's facts for this message: the posture with the proxy state asked for at most `timeoutMs` (a sidecar
- *  that does not answer drops the proxy item, never the message). Never throws: null when nothing can be read. */
 export async function askSecurityFacts({ env = process.env, proxyStatus = null, timeoutMs = 400 } = {}) {
   try {
     let timer;
@@ -162,7 +134,6 @@ export async function askSecurityFacts({ env = process.env, proxyStatus = null, 
   } catch { return null; }
 }
 
-/** The run state's sandbox fields (the run page's words), or null on a local run. `state` = orch.state. */
 export function liveExecEnvView(state) {
   if (!state || typeof state !== 'object' || typeof state.execEnv !== 'string' || !state.execEnv || state.execEnv === 'local') return null;
   const review = Array.isArray(state.execEnvReview) ? state.execEnvReview.slice(0, 50).map((i) => ({ path: one(i && i.path), why: one(i && i.why) })) : [];
@@ -173,7 +144,6 @@ export function liveExecEnvView(state) {
     ...(review.length ? { filesHeldForReview: review } : {}) };
 }
 
-/** Every execution environment: label, ready or why not, slots in use / cap, the wait limit, the default. */
 export async function execEnvsForChat({ env = process.env, mock = mockEnabled(), statuses = null, remoteMode = remoteModeOf(env) } = {}) {
   let st = [];
   try { st = statuses ? await statuses() : await execEnvStatuses({ env, mock }); } catch { st = []; }
@@ -216,8 +186,6 @@ export function projectEnvForChat(projectKey, { env = process.env } = {}) {
   };
 }
 
-/** The backend's own readiness for a run (Docker running, E2B configured, the engine's credential on the server): the
- *  run start's checks, here when a card is built. Errors only, never a value. Mock mode skips the backend part. */
 export function execEnvPreflightErrors({ name, engine = 'claude', isWorkspace = false, workMode = 'git', env = process.env, mock = mockEnabled() } = {}) {
   if (!isExecEnvName(name) || name === 'local') return [];
   const b = getExecBackend(name);
@@ -227,7 +195,6 @@ export function execEnvPreflightErrors({ name, engine = 'claude', isWorkspace = 
   return [...new Set([...remotePreflight({ title: b.title, ...ctx }), ...(own.errors || [])])];
 }
 
-/** The bridge's ops (ui/routes/chat/ask.mjs): the same answers the in-process readers give, in the server. */
 export const SECURITY_BRIDGE_OPS = Object.freeze(['security-posture', 'exec-envs', 'project-env', 'run-exec-env', 'exec-preflight', 'secrets-status']);
 export async function securityBridgeOp(op, body = {}, { proxyStatus = null, liveRun = () => null, env = process.env } = {}) {
   if (op === 'security-posture') return postureForChat({ env, proxyStatus });
@@ -239,7 +206,6 @@ export async function securityBridgeOp(op, body = {}, { proxyStatus = null, live
   throw new Error(`security: unknown op "${op}"`);
 }
 
-/** The bridge the classic child was handed this turn, or null (relay mode, an outside client). */
 export function securityBridge({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
   const bridge = loopbackBridge({ env, cfgVar: 'WORCA_ASK_PROXY', tokenVar: 'ASK_PROXY_TOKEN', header: 'x-worca-ask-proxy', fetchImpl });
   return bridge ? bridge.call : null;
@@ -254,8 +220,6 @@ export function defaultExecEnvReady({ env = process.env, fetchImpl = globalThis.
   };
 }
 
-/** The tools' bundle (security-tools.mjs reads `deps.security`). `proxyStatus` / `liveRun` are the relay's in-process
- *  hooks (deps.proxy.status, deps.proxy.liveRun); the bridge wins when this turn has one. */
 export function defaultSecurityDeps({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
   const bridge = securityBridge({ env, fetchImpl });
   const liveOf = async (runId, liveRun) => {
@@ -264,19 +228,14 @@ export function defaultSecurityDeps({ env = process.env, fetchImpl = globalThis.
     return liveExecEnvView(live && live.orch ? live.orch.state : null);
   };
   return {
-    // The tool family (security-tools.mjs) tools.mjs adds, and the cards' validators (validate only: the parent turn
-    // re-validates and mints the card).
     toolFamilies: [securityToolFamily],
     envProposals: { validateSpecChange: validateEnvSpecChange, validateBuild: validateEnvBuild, validateSandboxConfig },
     security: {
       posture: ({ proxyStatus = null } = {}) => (bridge ? bridge('security-posture') : postureForChat({ env, proxyStatus })),
       execEnvs: () => (bridge ? bridge('exec-envs') : execEnvsForChat({ env })),
       projectEnv: (projectKey) => (bridge ? bridge('project-env', { projectKey }) : projectEnvForChat(projectKey, { env })),
-      // The secret vault: the server answers it.
       secrets: () => (bridge ? bridge('secrets-status') : secretsForChat({ env })),
     },
-    // get_run's sandbox fields (tools.mjs): where a run executed (its row) and, while it is live, its state.
-    // A live run's state names its sandbox before its row does (the row records it at the resume point or the end).
     runExecEnvOf: async (row, deps = {}) => {
       if (!row || !row.id) return null;
       let live = null;

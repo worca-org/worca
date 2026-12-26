@@ -1,7 +1,3 @@
-// test/ui-subagent-state.test.mjs — the sub-agent run model and its views. Also the home
-// of the former ui-subagent-log, -no-phantom, -tree, -type-pill, -uiphase-merge and
-// -views suites (suite reduction 2026-10-04): one shared boot harness, a WebSocket stub
-// that captures its instance, and recv() to inject frames.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +7,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { agentTypePillHtml } from '../ui/public/run-page/agent-groups.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -97,7 +92,7 @@ test('switch routes a subagent frame through onSubagent onto the live run model'
   ctx.selectProject();
   ctx.window.location.hash = 'running';
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
-  ctx.recv({ type: 'phase', runId: 'p1', phase: 'plan', cycle: 0 }); // mounts the card + run model
+  ctx.recv({ type: 'phase', runId: 'p1', phase: 'plan', cycle: 0 });
   ctx.recv({
     type: 'subagent', runId: 'p1', transition: 'spawn',
     id: 'tool_1', label: 'sub one', nodeId: 's0_0', stepKey: '0:s0_0',
@@ -115,7 +110,6 @@ test('onState and r.subAgents: a snapshot replaces the array (late join), an abs
   await checkRows([
     { name: 'onState replaces r.subAgents from an authoritative snapshot (covers late-join)', run: async () => {
       const r = ctx.window.__np.makeRun({ runId: 'p1' });
-      // A stale delta-built record that the snapshot should overwrite wholesale.
       ctx.window.__np.onSubagent(r, { transition: 'spawn', id: 'stale', nodeId: 's0_0', status: 'running' });
       ctx.window.__np.onState(r, {
         type: 'state', status: 'running',
@@ -130,7 +124,7 @@ test('onState and r.subAgents: a snapshot replaces the array (late join), an abs
     { name: 'onState without a subAgents field leaves the delta-built array intact', run: async () => {
       const r = ctx.window.__np.makeRun({ runId: 'p1' });
       ctx.window.__np.onSubagent(r, { transition: 'spawn', id: 'tool_1', nodeId: 's0_0', status: 'running' });
-      ctx.window.__np.onState(r, { type: 'state', status: 'running' }); // legacy/partial snapshot
+      ctx.window.__np.onState(r, { type: 'state', status: 'running' });
       assert.equal(r.subAgents.length, 1, 'no subAgents key → keep what deltas built');
       assert.equal(r.subAgents[0].id, 'tool_1');
     } },
@@ -190,21 +184,18 @@ test('subAgentsOf / subsByNode: per-node filtering, grouping with spawned + acti
     { name: 'subsByNode tolerates an empty/undefined list and skips records with no nodeId', run: async () => {
       assert.equal(window.__np.subsByNode([]).size, 0);
       assert.equal(window.__np.subsByNode(undefined).size, 0);
-      const m = window.__np.subsByNode([{ id: 'x', status: 'running' }]); // no nodeId
+      const m = window.__np.subsByNode([{ id: 'x', status: 'running' }]);
       assert.equal(m.size, 0, 'a record with no nodeId is not grouped');
     } },
   ]);
 });
 
-// ── from the former ui-subagent-log suite: end-to-end round-trip of the `sub` flag
-// (WS frame → record → DOM .log-line.sub-agent).
 test('a log frame with sub:true renders a .log-line.sub-agent; a main line does not', async () => {
   const ctx = await boot();
   ctx.selectProject();
   ctx.recv({ type: 'run-created', runId: 'p1', title: 't', projectDir: PROJECT, status: 'running', kind: 'run', startedAt: '10:00:00' });
   ctx.recv({ type: 'state', runId: 'p1', id: 'p1', status: 'running', steps: [] });
   await new Promise((r) => setTimeout(r, 0));
-  // The Running list card carries no log; the line lands in the run page's Live log tab.
   ctx.window.location.hash = 'running/p1/details/logs';
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await new Promise((r) => setTimeout(r, 0));
@@ -219,9 +210,6 @@ test('a log frame with sub:true renders a .log-line.sub-agent; a main line does 
   assert.ok(!plain.classList.contains('sub-agent'), 'main line is not styled');
 });
 
-// ── from the former ui-subagent-no-phantom suite: a subagent delta must attach to an
-// existing run, never create a phantom "(untitled)" card, while a non-subagent event for
-// an unknown run still creates the card (CLI / other-tab runs must still appear).
 test('an unknown run gets no phantom card from a subagent event, but a phase event still creates it (CLI/other-tab runs)', async () => {
   const { window, recv, ws } = await boot({ projects: [] });
   assert.ok(ws, 'app opened a WebSocket');
@@ -242,7 +230,6 @@ test('an unknown run gets no phantom card from a subagent event, but a phase eve
   ]);
 });
 
-// ── from the former ui-subagent-tree suite.
 test('subGroupStatus: anyStop -> stop, else anyRun -> run, else done', async () => {
   const { window } = await boot();
   const { subGroupStatus } = window.__np;
@@ -253,15 +240,11 @@ test('subGroupStatus: anyStop -> stop, else anyRun -> run, else done', async () 
   assert.equal(subGroupStatus([]), 'done');
 });
 
-// ── from the former ui-subagent-type-pill suite: the per-sub-agent type pill (raw
-// subagent_type), escaped and present only when set.
 test('agentTypePillHtml: raw value, escaped, empty string when absent', () => {
   assert.equal(agentTypePillHtml('worca-cc-planner'), '<span class="agent-type-pill">worca-cc-planner</span>');
   assert.equal(agentTypePillHtml(''), '');
   assert.equal(agentTypePillHtml(null), '');
   assert.equal(agentTypePillHtml(undefined), '');
-  // The "escaped" half of the name: the value is interpolated into innerHTML by
-  // the Agents tab, so markup must come back inert.
   assert.equal(agentTypePillHtml('<img src=x onerror=alert(1)>'),
     '<span class="agent-type-pill">&lt;img src=x onerror=alert(1)&gt;</span>');
   assert.equal(agentTypePillHtml('a"b'), '<span class="agent-type-pill">a&quot;b</span>');
@@ -275,7 +258,6 @@ test('onSubagent merges subagentType onto the run record', async () => {
   assert.equal(r.subAgents.find((s) => s.id === 'a1').subagentType, 'Explore');
 });
 
-// ── from the former ui-subagent-uiphase-merge suite.
 test('onSubagent merges uiPhase from a spawn delta and a finish delta without it keeps the spawn-time value', async () => {
   const { window } = await boot();
   await checkRows([
@@ -293,11 +275,9 @@ test('onSubagent merges uiPhase from a spawn delta and a finish delta without it
   ]);
 });
 
-// ── from the former ui-subagent-views suite: subAgentsOf wired into the graph adapters.
 test('subAgentsForNode: exact nodeId match wins; uiPhase is the fallback', async () => {
   const ctx = await boot();
   const r = ctx.window.__np.makeRun({ runId: 'p1' });
-  // A FROZEN v1 manifest — the only kind that still carries uiPhase on a node.
   r.stepper = { version: 1, feedbacks: [], steps: [{ kind: 'agents', nodes: [{ id: 'plan', uiPhase: 'plan', label: 'Plan' }] }] };
   r.subAgents = [{ id: 'a', nodeId: 's0_0', uiPhase: 'plan', status: 'running' }];
   assert.deepEqual(ctx.window.__np.subAgentsForNode(r, 'plan').map((s) => s.id), ['a'], 'matched by uiPhase against the frozen node');

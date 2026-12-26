@@ -1,5 +1,3 @@
-// test/requirements-helper-job.test.mjs — one Feature chat call per message, with a fake runner; never a real claude
-// (plans/requirements-a3-design.md D3, D11–D13, D15, D19, D20).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -29,7 +27,6 @@ const REPLY = { text: 'Cancelling until pick-up covers most tickets.', drafts: [
   proposals: [{ target: 'criterion', change: 'reword', id: 'R-po-3', value: 'The dialog names the order number.', reason: '“clear” cannot be tested.' }] };
 const DONE_ROUND = { spec: {}, criteria: [], questions: [], done: true, note: 'Done.' };
 
-/** A feature waiting for the answers to round 1 (two questions). */
 function pendingFeature() {
   const f = createFeature({ scopeType: 'project', scopeKey: 'shop-1234abcd', title: 'Cancel order', description: 'Before it ships' });
   const turnId = appendTurn(f.seq, { kind: 'round', payload: { questions: QS, note: '', done: false } });
@@ -37,7 +34,6 @@ function pendingFeature() {
     criteria: [{ id: 'R-po-3', text: 'The dialog is clear' }], assumptions: [{ id: 'A-2', text: 'Stock frees at once', status: 'open' }] } });
   return { f: getFeature(f.seq), turnId };
 }
-/** Answers the queued replies in order and books `cost` per call. */
 function fakeRunner(replies, cost = 0.1) {
   const calls = [];
   const runClaudeImpl = async (opts) => {
@@ -50,8 +46,6 @@ function fakeRunner(replies, cost = 0.1) {
   };
   return { calls, runClaudeImpl };
 }
-/** Holds every call until open() (then answers `reply`) or until its signal aborts (then throws, as a killed CLI does); `spent`
- *  is reported as a result event when the call starts. */
 function heldRunner(reply = REPLY, { spent = 0 } = {}) {
   const calls = [];
   let open;
@@ -151,7 +145,7 @@ test('D13: a spent budget refuses the send (409 BUDGET, code in the data) and wr
   assert.equal(r.calls.length, 0);
   assert.deepEqual(listHelperMessages(f.seq), []);
   let n = 0;
-  const budget = () => ({ blocked: (n += 1) > 2 });   // the send (1), the first attempt (2), the second attempt (3: spent)
+  const budget = () => ({ blocked: (n += 1) > 2 });
   await sendMessage(f.seq, { text: 'Hi' }, {}, deps(fakeRunner(['nope']), { budget }));
   assert.equal(last(f.seq).error.code, 'BUDGET');
   assert.equal(last(f.seq).costUsd, 0.1, 'the first attempt is booked');

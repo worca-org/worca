@@ -1,4 +1,3 @@
-// test/artifacts-list.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -16,23 +15,21 @@ test('listRunArtifacts returns attributed, byte-sized, ordered rows; [] for an u
   await checkRows([
     { name: 'listRunArtifacts returns attributed, byte-sized, ordered rows', run: async () => {
       const { id, dir } = await seedPipeline(process.cwd(), { title: 'A', status: 'done' });
-      writeFileSync(join(dir, 'note.md'), 'hello');                  // 5 bytes
+      writeFileSync(join(dir, 'note.md'), 'hello');
       mkdirSync(join(dir, 'extras'), { recursive: true });
-      writeFileSync(join(dir, 'extras', 'a.md'), 'world!!');         // 7 bytes
-      recordArtifact(id, 'note', 'note.md');                        // legacy: NULL attribution
+      writeFileSync(join(dir, 'extras', 'a.md'), 'world!!');
+      recordArtifact(id, 'note', 'note.md');
       recordArtifact(id, 'extra', 'extras/a.md', { stepKey: 'exec-9', nodeId: 'planner', cycle: 2 });
 
       const rows = await listRunArtifacts(id);
-      // seedPipeline records prompt.md too (NULL attribution) — filter to the ones we added.
       const note = rows.find((r) => r.kind === 'note');
       const extra = rows.find((r) => r.kind === 'extra');
-      assert.equal(note.stepKey, null);            // legacy row: NULL attribution
+      assert.equal(note.stepKey, null);
       assert.deepEqual(
         { kind: extra.kind, stepKey: extra.stepKey, nodeId: extra.nodeId, cycle: extra.cycle, relPath: extra.relPath, bytes: extra.bytes },
         { kind: 'extra', stepKey: 'exec-9', nodeId: 'planner', cycle: 2, relPath: 'extras/a.md', bytes: 7 },
       );
       assert.equal(note.bytes, 5);
-      // Legacy (NULL created_at) rows bucket ahead of attributed rows.
       const firstAttributedIdx = rows.findIndex((r) => r.createdAt != null);
       const lastLegacyIdx = rows.map((r) => r.createdAt).lastIndexOf(null);
       assert.ok(lastLegacyIdx < firstAttributedIdx, 'legacy NULL-attribution rows sort first');
@@ -45,19 +42,11 @@ test('listRunArtifacts returns attributed, byte-sized, ordered rows; [] for an u
   ]);
 });
 
-// Splitting resolveIndexedArtifactForRow into "access() picks the base" +
-// "readFile in the wrapper" changed the contract from "the first base the file
-// can be READ from" to "the first base it EXISTS at". access() is F_OK, and a
-// DIRECTORY passes it — so a run folder holding a `plans/` directory where the
-// store holds `plans/plan.md` fixes the base to the run dir and the read then
-// fails with EISDIR, returning 500 instead of the store-root copy.
 test('base selection skips a path that exists but is not a readable file', async () => {
   const { id, dir, key } = await seedPipeline(tmpDir('worca-basesel-'), { title: 'B', status: 'done' });
-  const storeRoot = dirname(dirname(dir));                 // <store>/<key>/
-  // The store-root copy: the real artifact, recorded store-root-relative.
+  const storeRoot = dirname(dirname(dir));
   await mkdir(join(storeRoot, 'plans'), { recursive: true });
   await writeFile(join(storeRoot, 'plans', 'plan.md'), '# the real plan\n', 'utf8');
-  // The run folder shadows the same rel path with a DIRECTORY.
   await mkdir(join(dir, 'plans', 'plan.md'), { recursive: true });
   recordArtifact(id, 'plan', 'plans/plan.md');
 
@@ -68,15 +57,11 @@ test('base selection skips a path that exists but is not a readable file', async
   assert.ok(key);
 });
 
-// The same shadowing case as the base-selection test, one layer up: sizeOf picked
-// the first base that STATS, so a directory at <runDir>/<rel> reported its inode
-// size while the viewer read the store-root file. The row and the viewer have to
-// mean the same copy.
 test('the byte size skips a directory shadowing the rel path', async () => {
   const { id, dir } = await seedPipeline(tmpDir('worca-sizeof-'), { title: 'S', status: 'done' });
   const storeRoot = dirname(dirname(dir));
   await mkdir(join(storeRoot, 'plans'), { recursive: true });
-  await writeFile(join(storeRoot, 'plans', 'plan.md'), 'exactly ten', 'utf8');   // 11 bytes
+  await writeFile(join(storeRoot, 'plans', 'plan.md'), 'exactly ten', 'utf8');
   await mkdir(join(dir, 'plans', 'plan.md'), { recursive: true });
   recordArtifact(id, 'plan', 'plans/plan.md');
 
@@ -84,17 +69,12 @@ test('the byte size skips a directory shadowing the rel path', async () => {
   assert.equal(row.bytes, 11, 'the readable file is measured, not the shadowing directory');
 });
 
-// Indexing only ever ADDED rows. The deck audit deletes and recreates shots/
-// every cycle, so a fix cycle that cuts a slide left the dropped slide's
-// screenshot indexed — a row that renders 0 B, 404s when clicked, and that
-// list_run_artifacts hands the model for read_run_artifact to fail on.
 test('forgetMissingArtifacts drops rows for files the directory no longer holds', async () => {
   const { id } = await seedPipeline(tmpDir('worca-forget-'), { title: 'F', status: 'done' });
   for (const n of ['s01.png', 's02.png', 's03.png']) recordArtifact(id, 'deck-shot', `shots/${n}`);
   recordArtifact(id, 'deck', 'deck/deck.html');
   recordArtifact(id, 'prompt', 'prompt.md');
 
-  // Cycle 2 reshoots two slides; the third was cut.
   const removed = forgetMissingArtifacts(id, 'shots', new Set(['s01.png', 's02.png']));
 
   assert.deepEqual(removed, ['shots/s03.png'], 'the prune names what it dropped');
@@ -107,7 +87,7 @@ test('forgetMissingArtifacts drops rows for files the directory no longer holds'
 
 test('forgetMissingArtifacts is one level deep and refuses nonsense', async () => {
   const { id } = await seedPipeline(tmpDir('worca-forget2-'), { title: 'F2', status: 'done' });
-  recordArtifact(id, 'deck-asset', 'deck/fonts/inter.woff2');   // nested: owned by nobody here
+  recordArtifact(id, 'deck-asset', 'deck/fonts/inter.woff2');
   recordArtifact(id, 'deck', 'deck/deck.html');
 
   assert.deepEqual(forgetMissingArtifacts(id, 'deck', new Set(['deck.html'])), [], 'a nested row is left alone');
@@ -120,15 +100,10 @@ test('forgetMissingArtifacts is one level deep and refuses nonsense', async () =
 
 test('forgetMissingArtifacts escapes LIKE wildcards (_ and %) in a directory name', async () => {
   await checkRows([
-    // `_` is a single-character WILDCARD in SQLite LIKE, and EXTRA_GLOB_RE admits it
-    // in a directory name — so sweeping `my_dir/` also selected rows under `myXdir/`,
-    // whose basenames are absent from my_dir's listing and were therefore DELETEd.
-    // An index row for a file still on disk, which then 404s from the raw route and
-    // from read_run_artifact.
     { name: 'forgetMissingArtifacts does not treat _ in a directory name as a wildcard', run: async () => {
       const { id } = await seedPipeline(tmpDir('worca-like-'), { title: 'L', status: 'done' });
       recordArtifact(id, 'shot', 'my_dir/a.png');
-      recordArtifact(id, 'shot', 'myXdir/b.png');          // a DIFFERENT directory
+      recordArtifact(id, 'shot', 'myXdir/b.png');
       recordArtifact(id, 'shot', 'my_dir/gone.png');
 
       const removed = forgetMissingArtifacts(id, 'my_dir', new Set(['a.png']));
@@ -149,15 +124,6 @@ test('forgetMissingArtifacts escapes LIKE wildcards (_ and %) in a directory nam
   ]);
 });
 
-// Plan/review markdown is STORE-ROOT relative, not run-dir relative:
-// listRunArtifacts and resolveIndexedArtifactFileForRow both resolve a row
-// against the run dir FIRST and then the store root. The prune only ever saw the
-// run dir's listing, so a row whose file lives at the store root looked absent
-// and was deleted. EXTRA_GLOB_RE accepts `reviews/*` and `plans/*`, so a plugin-
-// or user-authored agent declaring one silently unindexed every review of the
-// run on its first execution — files still on disk, 404 from the artifact routes,
-// gone from History. The prune must agree with the readers about where a row can
-// live.
 test('forgetMissingArtifacts keeps a row whose file lives at the store root', async () => {
   const projDir = tmpDir('worca-forget-store-');
   const { id } = await seedPipeline(projDir, { title: 'F3', status: 'done' });
@@ -169,7 +135,6 @@ test('forgetMissingArtifacts keeps a row whose file lives at the store root', as
   await writeFile(join(storeRoot, 'reviews', 'impl-review-1.md'), '# review', 'utf8');
   recordArtifact(id, 'review', 'reviews/impl-review-1.md');
 
-  // An agent sweeps a run-dir `reviews/` that exists but holds something else.
   const removed = forgetMissingArtifacts(id, 'reviews', new Set(['scratch.md']));
 
   assert.deepEqual(removed, [], 'the store-root review is not "missing"');
@@ -179,10 +144,6 @@ test('forgetMissingArtifacts keeps a row whose file lives at the store root', as
 
 test('listRunArtifacts paging: offset without limit, and an unsafe limit is no limit', async () => {
   await checkRows([
-    // SQLite accepts OFFSET only alongside LIMIT, so `hasOffset = hasLimit && …`
-    // silently returned page 1 to a caller that passed an offset and no limit — the
-    // shape a future caller reaches for after reading `nextOffset` in a response.
-    // `LIMIT -1` is SQLite's "no limit", which lets the offset stand on its own.
     { name: 'listRunArtifacts honours an offset given without a limit', run: async () => {
       const { id } = await seedPipeline(tmpDir('worca-offset-'), { title: 'O', status: 'done' });
       for (const n of ['a.md', 'b.md', 'c.md']) recordArtifact(id, 'plan', `plans/${n}`);
@@ -191,12 +152,6 @@ test('listRunArtifacts paging: offset without limit, and an unsafe limit is no l
       assert.equal(skipped.length, all.length - 2, 'two rows were skipped');
       assert.deepEqual(skipped, all.slice(2), 'and they are the right two');
     } },
-    // The offset guard was moved to Number.isSafeInteger because node:sqlite refuses
-    // to bind a non-safe integer (`datatype mismatch`, surfacing as a 500) — and the
-    // comment says the guard belongs "where the value meets the statement, so no
-    // caller can reintroduce it". `limit` is the same statement, bound the same way,
-    // and was left on Number.isInteger. Both current callers happen to clamp; the
-    // next one to forward a query param would not.
     { name: 'listRunArtifacts survives an unsafe limit the way it survives an unsafe offset', run: async () => {
       const { id } = await seedPipeline(tmpDir('worca-biglimit-'), { title: 'B', status: 'done' });
       recordArtifact(id, 'plan', 'plans/a.md');
@@ -208,13 +163,6 @@ test('listRunArtifacts paging: offset without limit, and an unsafe limit is no l
 
 test('re-kinding a file: indexedNamesUnder exposes the kind and forgetOtherKinds retires the old row', async () => {
   await checkRows([
-    // indexedNamesUnder returns BASENAMES, kind-blind — while recordArtifact's PK is
-    // (pipeline_id, kind, rel_path) and forgetMissingArtifacts only drops rows whose
-    // FILE is gone. So a file already indexed under kind A that a later sweep claims
-    // under kind B kept its A row: skipped entirely when its mtime predates the
-    // execution, and DOUBLE-listed when it did not. Reachable for any run spanning the
-    // V32 deck/deck-asset split, and for any sidecar edit that re-kinds a glob. A file
-    // has one kind at a time — that is exactly why the ports are first-match-wins.
     { name: 're-kinding a file replaces its row instead of leaving two', run: async () => {
       const { id } = await seedPipeline(tmpDir('worca-rekind-'), { title: 'K', status: 'done' });
       recordArtifact(id, 'deck', 'deck/deck-stage.js', { stepKey: 'x:n_build:1', nodeId: 'n_build', cycle: 1 });
@@ -244,13 +192,6 @@ test('re-kinding a file: indexedNamesUnder exposes the kind and forgetOtherKinds
   ]);
 });
 
-// The prune decides from a readdir SNAPSHOT taken before the sweep's own awaits.
-// run-harness names concurrent sweeps as real ("a workspace fan-out of an
-// extraFiles-declaring agent; _indexExtraFiles awaits between files, so they
-// interleave"): execution A lists shots/ as {s01..s03}, B then writes and records
-// s04.png, and A's prune deletes B's row for a file that is on disk — which then
-// 404s for the life of the run, since the raw route resolves `rel` only among
-// indexed rows. The FILE is the truth, not a snapshot of it.
 test('the prune keeps a row whose file exists, even if the listing missed it', async () => {
   const projDir = tmpDir('worca-prune-race-');
   const { id, dir } = await seedPipeline(projDir, { title: 'R', status: 'running' });
@@ -258,10 +199,9 @@ test('the prune keeps a row whose file exists, even if the listing missed it', a
   await mkdir(join(dir, 'shots'), { recursive: true });
   for (const n of ['s01.png', 's04.png']) await writeFile(join(dir, 'shots', n), 'x');
   recordArtifact(id, 'deck-shot', 'shots/s01.png');
-  recordArtifact(id, 'deck-shot', 'shots/s04.png');   // written by the other execution
-  recordArtifact(id, 'deck-shot', 'shots/s99.png');   // genuinely gone
+  recordArtifact(id, 'deck-shot', 'shots/s04.png');
+  recordArtifact(id, 'deck-shot', 'shots/s99.png');
 
-  // A stale snapshot that never saw s04.
   const removed = forgetMissingArtifacts(id, 'shots', new Set(['s01.png']), dir);
 
   assert.deepEqual(removed, ['shots/s99.png'], 'only the row with no file goes');
@@ -269,9 +209,6 @@ test('the prune keeps a row whose file exists, even if the listing missed it', a
   assert.ok(kept.includes('shots/s04.png'), `a file on disk keeps its row: ${kept.join(',')}`);
 });
 
-// G11: only `work` rows refused links; every other kind followed them, so an agent that swapped its plan (or any run
-// file) for a link made the artifact routes serve whatever the worca user can read. Every kind is now served only as
-// a real file with no link anywhere between its base and itself, and the listing sizes nothing behind a link.
 test('no artifact kind is served or sized through a link planted in the run dir or the store', async () => {
   const { symlink, rm } = await import('node:fs/promises');
   const { id, dir } = await seedPipeline(tmpDir('worca-g11-'), { title: 'G11', status: 'done' });
@@ -295,11 +232,11 @@ test('no artifact kind is served or sized through a link planted in the run dir 
   await rm(join(dir, 'extras'), { recursive: true });
   await rm(join(dir, 'note.md'));
   try {
-    await symlink(join(secretDir, 'settings.json'), join(storeRoot, 'plans', 'plan.md'));   // a file swapped for a link
-    await symlink(secretDir, join(dir, 'extras'), 'junction');                              // a folder swapped for a link
+    await symlink(join(secretDir, 'settings.json'), join(storeRoot, 'plans', 'plan.md'));
+    await symlink(secretDir, join(dir, 'extras'), 'junction');
     await writeFile(join(secretDir, 'a.md'), 'not yours', 'utf8');
     await symlink(join(secretDir, 'settings.json'), join(dir, 'note.md'));
-  } catch (e) { if (e.code === 'EPERM') return; throw e; }   // Windows without the privilege
+  } catch (e) { if (e.code === 'EPERM') return; throw e; }
   assert.equal(await resolveIndexedArtifactForRow(row, 'plans/plan.md'), null, 'a store-root plan swapped for a link');
   assert.equal(await resolveIndexedArtifactForRow(row, 'extras/a.md'), null, 'a run folder swapped for a link');
   assert.equal(await resolveIndexedArtifactForRow(row, 'note.md'), null, 'a run file swapped for a link');

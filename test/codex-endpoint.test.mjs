@@ -1,8 +1,3 @@
-// test/codex-endpoint.test.mjs — Codex models on their own OpenAI-compatible endpoint
-// (src/core/engines/codex-endpoint.mjs): the `-c model_providers.*` overrides and env a spawn gets,
-// the key kept off argv, no list price for an endpoint model, the fail-fast on a missing key, and
-// the Test button's hints. The live check against the real codex binary runs only when
-// WORCA_CODEX_LIVE_BIN names one (it serves the Responses API from test/helpers/fake-openai-responses.mjs).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, realpathSync, writeFileSync } from 'node:fs';
@@ -53,7 +48,6 @@ test('codexEndpointSpawn: a codex model provider by -c overrides; the key and he
   ]);
   assert.deepEqual(s.env, { [CODEX_PROVIDER_KEY_ENV]: FAKE_RESPONSES_KEY, WORCA_CODEX_PROVIDER_HEADER_0: 'blue' });
   assert.ok(!s.args.some((a) => a.includes(FAKE_RESPONSES_KEY)), 'the key never goes on argv');
-  // Not an endpoint model: a built-in, a plain Codex entry, a Claude entry.
   await addGlobalModel({ id: 'cx-plain', engine: 'codex' });
   for (const id of ['gpt-5.5', 'cx-plain', 'claude-sonnet-5', '']) assert.equal(codexEndpointSpawn(id), null, id);
 });
@@ -84,7 +78,6 @@ test('codexEndpointSpawn: no usable key fails fast with the provider hint, befor
 });
 
 test('runCodexProcess: an endpoint model spawns codex on its provider, the key in its env, no list price', POSIX, async () => {
-  // A Codex entry may take a built-in's id; on its own endpoint it is no longer priced at OpenAI's list price.
   await addGlobalModel({ id: 'gpt-5.5', engine: 'codex', upstream: UP });
   const dir = tmp();
   const fake = fakeCodex(dir, 'ok');
@@ -126,7 +119,7 @@ test('live: the real codex binary answers through a fake Responses endpoint, wit
     await addGlobalModel({ id: 'cx-live', engine: 'codex', upstream: { ...UP, baseUrl: srv.url } });
     const dir = tmp();
     const prev = process.env.CODEX_HOME;
-    process.env.CODEX_HOME = tmp();   // an empty codex home: no sign-in anywhere
+    process.env.CODEX_HOME = tmp();
     const events = [];
     let out;
     try {
@@ -150,12 +143,10 @@ test('an E2B codex run whose every model is on its own endpoint is asked for no 
   const keys = ['CODEX_API_KEY', 'OPENAI_API_KEY', 'CODEX_HOME'];
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   delete process.env.CODEX_API_KEY; delete process.env.OPENAI_API_KEY;
-  process.env.CODEX_HOME = tmp();   // no auth.json: this server has no codex sign-in at all
+  process.env.CODEX_HOME = tmp();
   try {
-    // Not mock, so e2bPreflight checks the sign-in. The nonexistent bin is the helper jobs' codex: its check only warns.
     const mk = (model) => createOrchestrator({ projectDir: tmp(), prompt: 'x', execEnv: 'e2b', claude: { engine: 'codex', model, bin: '/nonexistent/worca-test/codex' } });
     const endpointOnly = mk('Cx.Remote');
-    // Until the gate's async half has looked at the models (a 409 path that names no engine), the sign-in is asked.
     assert.match(endpointOnly.execEnvStartRefusal() || '', /Codex in a sandbox needs CODEX_API_KEY or OPENAI_API_KEY/);
     await endpointOnly._engineChecks(() => true);
     assert.doesNotMatch(endpointOnly.execEnvStartRefusal() || '', /Codex cannot sign in/);
@@ -167,7 +158,6 @@ test('an E2B codex run whose every model is on its own endpoint is asked for no 
   }
 });
 
-// Findings 5-7 (PR #1933): the effort a codex spawn sends is one its model takes (codexEffortFor), on every spawn.
 const ASTRA_CACHE = { models: [
   { slug: 'gpt-6.3-astra', visibility: 'list', priority: 1, supported_reasoning_levels: [{ effort: 'high' }, { effort: 'xhigh' }, { effort: 'max' }] },
   { slug: 'gpt-empty', visibility: 'list', priority: 2, supported_reasoning_levels: [] },

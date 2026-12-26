@@ -1,5 +1,3 @@
-// The run log's Thinking rows on Claude Code: a pipeline spawn asks for the reasoning's text with --thinking-display, and
-// only on a CLI that takes the flag (2.1.142+, by version: it is hidden from --help). Every other spawn is byte-identical.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync } from 'node:fs';

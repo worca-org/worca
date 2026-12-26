@@ -1,5 +1,3 @@
-// test/index-html.test.mjs — the shell carries the flags from the first paint (D5): <html data-flags>
-// lists what is on, #flag-gates hides what is off, and omitting flags is today's output byte for byte.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';

@@ -1,23 +1,17 @@
-// test/ui-run-overview.test.mjs — the run page's Overview cards (run page restyle plan 2, run 05): the Progress card's
-// numerals and headline (C2), the row that needs you's painter (C4), Now (C6) and Result (C7). The module alone, in its
-// own JSDOM document, no app boot. Nothing on the page calls these painters yet (runs 6 to 8 mount them).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { fmtDuration, fmtUsd } from '../src/shared/format.mjs';
 
-// Loaded per test, so a missing export fails each test by name instead of the whole file at once.
 const load = () => import('../ui/public/run-overview.mjs');
 
 const trackDom = useDomRelease(afterEach);
 const newDom = () => trackDom(new JSDOM('<!doctype html><body></body>'));
 const newDoc = () => newDom().window.document;
 
-// The page passes app.js's formatters: '' for a non-finite figure.
 const FMT = { duration: fmtDuration, usd: fmtUsd };
 
-/** The Progress card as C1 draws it. */
 function leadCard(doc) {
   const host = doc.body.appendChild(doc.createElement('div'));
   host.innerHTML = '<section class="rov-card rov-lead" aria-label="Progress"><div class="rov-head"><div class="rov-words">'
@@ -26,7 +20,6 @@ function leadCard(doc) {
   return host.firstElementChild;
 }
 
-// ── C2: numerals ──────────────────────────────────────────────────────────────────────────────────────────────────
 test('numeralParts: digit runs are numbers (with , and . inside), the rest units without their spaces', async () => {
   const { numeralParts } = await load();
   assert.deepEqual(numeralParts('58m 13s'), [{ n: '58' }, { u: 'm' }, { n: '13' }, { u: 's' }]);
@@ -103,7 +96,6 @@ test('setNumeral: every digit is its own cell, separators stay text', async () =
   assert.equal(n.querySelectorAll('.rov-num-d').length, 6, 'one cell per digit, none for , and .');
 });
 
-// ── C2: the Progress card's painters ─────────────────────────────────────────────────────────────────────────────
 test('paintRovHeadline: headline and sub, data-state and data-tone; the sub is a link only with an href', async () => {
   const { paintRovHeadline } = await load();
   const card = leadCard(newDoc());
@@ -224,8 +216,6 @@ test('paintRovNums: a changed title or href alone repaints the numeral; an href 
   }
 });
 
-// ── C4: the row that needs you ──────────────────────────────────────────────────────────────────────────────────
-/** A Progress card's row host, in a document with a focusable outside button. */
 function needHost() {
   const dom = newDom();
   const doc = dom.window.document;
@@ -255,7 +245,7 @@ test('paintRovNeed: the same need twice keeps the same button node', async () =>
   const { host } = needHost();
   paintRovNeed(host, KEPT(), handlers());
   const apply = host.querySelector('[data-act="apply-kept"]');
-  apply.disabled = true;   // busy: mid-request (I2)
+  apply.disabled = true;
   paintRovNeed(host, KEPT(), handlers());
   assert.equal(host.querySelector('[data-act="apply-kept"]'), apply, 'an unchanged need keeps every node');
   assert.equal(apply.disabled, true, 'a busy button stays busy');
@@ -301,7 +291,6 @@ test('paintRovNeed: each action kind is its element: link, chev, button, primary
   const discard = host.querySelector('[data-act="discard-kept"]');
   assert.deepEqual([discard.className, discard.title, discard.type], ['btn', 'Discard the kept work', 'button']);
   assert.equal(host.querySelector('[data-act="apply-kept"]').className, 'btn btn-primary');
-  // hrefOf turns a link the page can route into an anchor.
   paintRovNeed(host, N('cost', 'warn', 'Pipeline cost limit reached', { actions: [A('open-settings', 'link', 'Open Settings')] }),
     { ...handlers(), hrefOf: (a) => (a.id === 'open-settings' ? '#settings/runs' : '') });
   const settings = host.querySelector('[data-act="open-settings"]');
@@ -343,7 +332,6 @@ test('paintRovNeed: a link is an anchor only for #…, a path on this server or 
     const el = paint(href);
     assert.deepEqual([el.tagName, el.getAttribute('href')], ['A', want], JSON.stringify(href));
   }
-  // A backslash or a tab/newline inside reads as "//": the browser goes to another host.
   for (const href of ['javascript:alert(1)', 'data:text/html,x', '//evil.example/x', '/\\evil.example/x', '/\t/evil.example/x',
     '/\n/evil.example/x', '/\\/evil.example/x', 'https://x.test/a\\b', '#a\u0000b', 'evil.example/x']) {
     const el = paint(href);
@@ -381,7 +369,6 @@ test('paintRovNeed: a click calls onAct with the row; a menu pick calls onAct wi
   assert.deepEqual([ask.disabled, ask.title], [true, 'No chat follows this run']);
   ask.dispatchEvent(new doc.defaultView.Event('click'));
   assert.deepEqual(calls, [], 'a disabled control calls nothing');
-  // Every kind, disabled: a split's two halves, the switch, a text button and Details.
   paintRovNeed(host, N('warnings', 'warn', 'x', { details: { kind: 'list', items: ['a'] }, actions: [
     A('base-pipeline', 'split', 'Fix conflicts', { disabled: true, menuLabel: 'More', menu: [{ id: 'base-terminal', label: 'Fix in terminal' }] }),
     A('watch', 'switch', 'Watch', { disabled: true }), A('open-logs', 'chev', 'Open logs', { disabled: true }),
@@ -450,17 +437,14 @@ test('paintRovNeed: a changed need puts the focus back on the same data-act and 
   assert.equal(host.querySelector('.rov-need-details').hidden, true, 'a rebuild closes the details');
   assert.equal(host.querySelector('.rov-need-details').childElementCount, 0, 'and empties them');
   assert.equal(host.querySelector('.rov-need-more').textContent, '+3 more');
-  // No control with that data-act: the first control of the row takes the focus.
   paintRovNeed(host, KEPT(), handlers());
   assert.equal(doc.activeElement, host.querySelector('[data-act="open-logs"]'));
-  // The same data-act back but disabled: the first enabled control takes it, never <body>.
   host.querySelector('[data-act="discard-kept"]').focus();
   const busy = KEPT();
   busy.actions = busy.actions.map((a) => (a.id === 'open-logs' || a.id === 'discard-kept' ? { ...a, disabled: true } : a));
   paintRovNeed(host, busy, handlers());
   assert.equal(host.querySelector('[data-act="discard-kept"]').disabled, true);
   assert.equal(doc.activeElement, host.querySelector('[data-act="patch"]'), 'the first enabled control');
-  // The focus outside the row stays where it is.
   outside.focus();
   paintRovNeed(host, CONFLICTS(), handlers());
   assert.equal(doc.activeElement, outside);
@@ -488,7 +472,6 @@ test('paintRovNeed: Details toggles aria-expanded and stays open across a repain
   btn.click();
   assert.equal(details.hidden, true);
   assert.equal(btn.getAttribute('aria-expanded'), 'false');
-  // A scope fills from h.scopeDetails: run-scope-line.mjs's list, byte for byte.
   const scope = { steps: 1, files: 2, cross: true, groups: [{ label: 'Implementation', count: 3, paths: [{ path: '/etc/hosts', tool: 'Bash', cross: true },
     { path: '/opt/x', tool: '' }] }] };
   paintRovNeed(host, N('scope', 'warn', 'x', { actions: [A('details', 'chev', 'Details')], details: { kind: 'scope', scope } }),
@@ -519,7 +502,6 @@ test('paintRovNeed: custom is called on every paint and the painter leaves its t
   assert.deepEqual(seen, [['usage-limit', 'rov-need-text', 'rov-need-acts'], ['usage-limit', 'rov-need-text', 'rov-need-acts']]);
   assert.equal(host.querySelector('.rov-need-text').textContent, 'Usage limit until 14:00', 'the painter wrote no text');
   assert.equal(host.querySelector('.limit-resume'), own);
-  // I2: the focus is on the custom's second control; the custom keeps it through a rebuild, so the focus stays there.
   const second = host.querySelector('.limit-switch');
   second.focus();
   assert.equal(doc.activeElement, second);
@@ -566,7 +548,6 @@ test('paintRovNeed: a one-line text\'s title is its whole text, another need\'s 
   assert.equal(text().hasAttribute('title'), false, 'no title when it is empty');
 });
 
-// ── C6: Now ─────────────────────────────────────────────────────────────────────────────────────────────────────
 const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
 const NOW = T0 + 600000;
 const iso = (t) => new Date(t).toISOString();
@@ -576,12 +557,10 @@ const STEPPER = { version: 2, graph: { wires: [], nodes: [
   { id: 'n_docs', kind: 'script', key: 'docs', label: 'Docs' }, { id: 'n_or', kind: 'or', label: 'OR' },
   { id: 'n_roles', kind: 'agent', key: 'role-review', label: 'Plan Review' }] } };
 const MODELS = { n_plan: 'Opus 5.5', n_impl: 'Opus 5.5', n_rev: 'Sonnet 5.5', n_docs: 'Haiku 5.5' };
-/** A ledger row (graph/orchestrator _execStep): `n` is the ordinal; a running row has a live clock from `since`. */
 function row(nodeId, n, over = {}) {
   return { key: `x:${nodeId}:${n}`, executionId: `x:${nodeId}:${n}`, nodeId, kind: 'cycle', ordinal: n, cycle: n, phase: nodeId,
     status: 'done', activeMs: 30000, runningSince: null, startedAt: iso(T0), ...over };
 }
-/** A fan-out slice: phase `ph`, task `t`, its parent's ordinal `n`. */
 function task(nodeId, n, ph, t, over = {}) {
   const id = `x:${nodeId}:${n}:p${ph}t${t}`;
   return row(nodeId, n, { key: id, executionId: id, kind: 'task', taskId: `t${t}`, title: `Task ${t}`, phaseOrdinal: ph,
@@ -793,7 +772,6 @@ test('nowModel: pure: the same input gives deep-equal output and the input is no
   assert.deepEqual([run, o], input());
 });
 
-/** The Now card's host as C1 draws it. */
 function nowCard(doc) {
   const host = doc.body.appendChild(doc.createElement('div'));
   host.innerHTML = '<section class="rov-card rov-now"><header class="rov-card-head"><h2 class="rov-title"></h2><span class="rov-count"></span></header>'
@@ -826,14 +804,12 @@ test('paintRovNow: the head, the step line in form 1, rows as Row buttons into t
   }
   assert.deepEqual(btns.map((b) => b.querySelector('.rov-row-title').textContent), ['Task 1', 'Task 2']);
   assert.equal(card.querySelector('.rov-empty').hidden, true);
-  // A tick (only the step's time moves): the same rows, the focus stays, the new time is written.
   btns[1].focus();
   paintRovNow(card, nowModel(RUN([...BEFORE, task('n_impl', 1, 1, 1, running(11000)), task('n_impl', 1, 1, 2, running(11000))]), O()),
     { duration: fmtDuration });
   assert.deepEqual([...card.querySelectorAll('.rov-rows > li > button')], btns, 'a tick rebuilds no row');
   assert.equal(doc.activeElement, btns[1]);
   assert.equal(stepLine.querySelector('.rov-step-time').textContent, '11s');
-  // Paused: no live clock, no ticker hook, no pulse.
   const paused = { status: 'paused', runningSince: null, activeMs: 12000 };
   paintRovNow(card, nowModel(RUN([...BEFORE, task('n_impl', 1, 1, 1, paused)], { status: 'paused' }), O({ state: 'paused' })), { duration: fmtDuration });
   assert.equal(card.querySelector('.rov-step-time').hasAttribute('data-step-time'), false);
@@ -899,7 +875,6 @@ test('paintRovNow: an ask row is the "?" symbol with Asking; role rows follow, n
   assert.equal(card.querySelectorAll('.rov-rows > li').length, 0);
 });
 
-// ── C7: Result ──────────────────────────────────────────────────────────────────────────────────────────────────
 test('resultModel: the verdict, tasks, files, a Folder run\'s files and artifacts; hidden unless done', async () => {
   const { resultModel } = await load();
   const all = resultModel({ done: true, checks: 0, tasksDone: 8, files: { n: 23, added: 1204, removed: 318 }, artifacts: 3, artifactsLevel: 'advanced' });
@@ -954,10 +929,6 @@ test('paintRovResult: title Result; the verdict is a div with the product chip, 
   assert.equal(card.hidden, true);
 });
 
-// ── the stylesheet ──
-// ui/public/runs/run-overview.css read as rules (test/helpers/css-rules.mjs: comments blanked, an @container head is the
-// rule's `media`). jsdom lays nothing out, so each row pins, by rule body, a declaration a headless Chrome probe of the
-// assembled sheet showed the layout needs (review M1-M3, m7, m8 of run 05).
 const NARROW = '@container rd (max-width: 759.98px)';
 async function overviewSheet() {
   const { readFileSync } = await import('node:fs');
@@ -965,7 +936,6 @@ async function overviewSheet() {
   const rules = cssRules(readFileSync(new URL('../ui/public/runs/run-overview.css', import.meta.url), 'utf8'));
   const props = (r) => Object.fromEntries(r.body.split(';').map((d) => d.trim()).filter(Boolean)
     .map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
-  // The declarations of the one rule whose selector list is exactly `sel`, in `media` ('' for none).
   const rule = (sel, media = '') => {
     const hit = rules.filter((r) => r.sel === sel && r.media === media);
     assert.equal(hit.length, 1, `one rule "${sel}" ${media}`);
@@ -990,28 +960,21 @@ test('the stylesheet: a strip cell keeps the value under its label and the contr
   assert.equal(dd['padding-top'], '18px', 'one label line');
   assert.equal(dd['align-content'], 'flex-start', 'a cell its row stretches keeps its value lines at the top');
   assert.equal(dd.position, 'relative');
-  // Group, Sandbox, Worktree: the control is the dd's own child, beside the value on one line.
   const own = rule('.rov-strip .rd-kv-v:has(> .rd-group-add),.rov-strip [data-fact="sandbox"] .rd-kv-v:has(> :is(a,.link-btn)),.rov-strip [data-fact="worktree"] .rd-kv-v:has(> :is(.copy-btn,.hint))');
   assert.equal(own['flex-wrap'], 'nowrap', 'the control never wraps under the value');
   assert.equal(own['align-items'], 'flex-start');
   assert.equal(own['column-gap'], '12px');
-  // break-word does not lower a value's min-content: an unbreakable bare-text path would run over the next cells.
   assert.equal(own['overflow-wrap'], 'anywhere', 'beside a control that holds, the value takes the squeeze and stays in its cell');
-  // Beside a control that narrows, the value keeps its words (a squeeze shared by width broke "kept" into "ke / pt").
   assert.equal(rule('.rov-strip [data-fact="worktree"] .rd-kv-v:has(> :is(.copy-btn:not(.btn-icon),.hint))')['overflow-wrap'], 'break-word');
   const ctl = rule('.rov-strip .rd-kv-v > .rd-group-add,.rov-strip [data-fact="sandbox"] .rd-kv-v > :is(a,.link-btn),.rov-strip [data-fact="worktree"] .rd-kv-v > :is(.copy-btn,.hint)');
   assert.equal(ctl['align-self'], 'center');
   assert.equal(ctl.margin, '-18px 0 0 auto', 'at the right, back up by the label line: centred on the whole cell');
   assert.equal(ctl['min-width'], undefined, 'only a control that cuts its own words narrows');
   assert.equal(ctl['flex-shrink'], undefined);
-  // A control with fixed words holds its width on one line (Chrome: "Open" broke to "Ope / n", an icon copy button
-  // fell to 2px); only a labelled copy button (its path cut with "…") and the note narrow.
   const held = rule('.rov-strip .rd-kv-v > .rd-group-add,.rov-strip [data-fact="sandbox"] .rd-kv-v > :is(a,.link-btn),.rov-strip [data-fact="worktree"] .rd-kv-v > .copy-btn.btn-icon');
   assert.deepEqual([held['flex-shrink'], held['white-space'], held['min-width']], ['0', 'nowrap', undefined]);
   const narrows = rule('.rov-strip [data-fact="worktree"] .rd-kv-v > :is(.copy-btn:not(.btn-icon),.hint)');
   assert.deepEqual([narrows['min-width'], narrows['flex-shrink'], narrows['white-space']], ['0', undefined, undefined]);
-  // shape-it.css pulls a dd's first quiet button 11px left (0,4,0, later): the Group button always, a copy button after a
-  // bare-text value.
   assert.equal(rule('.rov-strip > .rd-kv-row > .rd-kv-v > .rd-group-add.btn-quiet,.rov-strip > [data-fact="worktree"] > .rd-kv-v > .copy-btn.btn-quiet')['margin-inline-start'], 'auto');
 });
 

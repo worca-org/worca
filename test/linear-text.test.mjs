@@ -1,6 +1,3 @@
-// test/linear-text.test.mjs — text a model, an agent, a ticket or a code host wrote is parsed in time linear in its length.
-// One table for all such parsers: a row is the input that made the parser's old pattern read the same text again and again
-// (seconds, or for good), and what the parser answers for it. The bound is CPU time, so a loaded machine does not fail it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -47,7 +44,6 @@ const graphifyCount = (command) => {
 };
 const manifest = (name, text) => { const dir = tmpDir('worca-cc-linear-'); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, name), text); return dir; };
 
-/** [what is slow in it, the call, the check on its answer] */
 const ROWS = [
   ['command summary: a run of quotes', () => parseSummary(`a${run('"', 60_000)}b`), (r) => assert.equal(typeof r, 'string')],
   ['web page: spaces in a <pre>', () => htmlToText(`<pre>a${run(' ', 99_000)}b</pre>`), (r) => assert.ok(/a +b/.test(r.text))],

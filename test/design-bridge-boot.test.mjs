@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 import { SECTION_ID_RE } from '../src/core/design/ids.mjs';
 import { bootBridge, BRIDGE_SRC, FINISHED_HERO } from './helpers/design-bridge.mjs';
 
-const WRONG = { mode: 'run', kind: 'web', canvas: { w: 1440 } };   // accepted, this answers err
+const WRONG = { mode: 'run', kind: 'web', canvas: { w: 1440 } };
 test('morphdom is an exact pin', () => {
   const v = JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).dependencies.morphdom;
   assert.match(v, /^\d+\.\d+\.\d+$/);
@@ -54,8 +54,6 @@ test('a bad body from the real parent is an err, not a throw', () => {
   assert.deepEqual(b.of('err').map((e) => e.code), ['bad-message', 'bad-message']);
 });
 
-// Beyond the plan's cases: the slice's other rules, and the harness fakes Tasks 5-9 build on.
-// Later handlers may answer other errors or `rects`, so these assert only what this slice decides.
 const notRects = (b) => b.sent.filter(({ m }) => m.t !== 'rects');
 
 test('only a /build/ or /run/ leaf path boots the bridge, and only parent-to-frame types are obeyed', () => {

@@ -1,4 +1,3 @@
-// test/checkout-keep-policy.test.mjs — keep a finished run's checkout by policy (issue #529, D10/D11).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -13,8 +12,6 @@ import { withEnv } from './helpers/with-env.mjs';
 
 const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined };
 
-// settingsFile() lives under HOME, not WORCA_HOME: repoint both BEFORE any src/core import,
-// or this test rewrites the developer's real settings.json (keep policy, cap).
 const home = useTempHome(after, 'worca-cc-keep-');
 const prevHome = process.env.HOME;
 const prevProfile = process.env.USERPROFILE;
@@ -51,7 +48,6 @@ async function seedDoneRun(repo, feature, { status = 'done' } = {}) {
 }
 
 test('keep policy: on-success keeps a done run with setup pending, not an error run; never is a no-op', async () => {
-  // One on-success checkout serves the setup-pending row too, and the never row reuses its repo.
   await setActionsSettings({ keep: 'on-success' });
   const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/k']);
   const { id } = await seedDoneRun(repo, 'worca-cc/k');
@@ -78,7 +74,6 @@ test('until-pr: released when the PR is MERGED or CLOSED, kept while OPEN or abs
   await setActionsSettings({ keep: 'until-pr' });
   const ids = {};
   for (const s of ['OPEN', 'MERGED', 'CLOSED', 'NONE']) {
-    // Feature branches are always sanitized to lowercase (worktree.mjs sanitizeBranchName).
     const feature = `worca-cc/${s.toLowerCase()}`;
     const repo = await freshRepo(); git(repo, ['branch', feature]);
     const { id } = await seedDoneRun(repo, feature);
@@ -93,14 +88,14 @@ test('until-pr: released when the PR is MERGED or CLOSED, kept while OPEN or abs
 
 test('until-pr: a checkout whose edits cannot be saved now is kept, and released at the next look', async () => {
   await setActionsSettings({ keep: 'until-pr' });
-  await releaseKeptCheckouts({ prState: async () => 'MERGED' });           // clear earlier rows' checkouts
+  await releaseKeptCheckouts({ prState: async () => 'MERGED' });
   const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/held-edits']);
   const { id } = await seedDoneRun(repo, 'worca-cc/held-edits');
   const { members: [{ worktreeDir }] } = await keepAfterRun({ pipelineId: id });
   persistPrState(id, { url: 'https://github.com/o/r/pull/5', number: 5, state: 'OPEN' });
   await writeFile(join(worktreeDir, 'mine.txt'), 'x');
   const lock = join(git(worktreeDir, ['rev-parse', '--absolute-git-dir']).stdout.trim(), 'index.lock');
-  await writeFile(lock, '');                                               // another git process is at work in it
+  await writeFile(lock, '');
   const merged = { prState: async () => 'MERGED' };
   assert.deepEqual([(await releaseKeptCheckouts(merged)).released, existsSync(join(worktreeDir, 'mine.txt'))], [[], true]);
   await rm(lock);
@@ -109,7 +104,7 @@ test('until-pr: a checkout whose edits cannot be saved now is kept, and released
 
 test('until-pr: an Azure DevOps PR URL is released when its PR is MERGED', async () => {
   await setActionsSettings({ keep: 'until-pr' });
-  await releaseKeptCheckouts({ prState: async () => 'MERGED' });           // clear earlier rows' checkouts
+  await releaseKeptCheckouts({ prState: async () => 'MERGED' });
   const feature = 'worca-cc/azure-merged';
   const repo = await freshRepo(); git(repo, ['branch', feature]);
   const { id } = await seedDoneRun(repo, feature);
@@ -122,7 +117,7 @@ test('until-pr: an Azure DevOps PR URL is released when its PR is MERGED', async
 
 test('until-pr: the default prState releases a checkout whose Azure DevOps PR completed', async () => {
   await setActionsSettings({ keep: 'until-pr' });
-  await releaseKeptCheckouts({ prState: async () => 'MERGED' });           // clear earlier rows' GitHub-URL checkouts, no gh
+  await releaseKeptCheckouts({ prState: async () => 'MERGED' });
   const feature = 'worca-cc/azure-done';
   const repo = await freshRepo(); git(repo, ['branch', feature]);
   const { id } = await seedDoneRun(repo, feature);
@@ -137,7 +132,7 @@ test('until-pr: the default prState releases a checkout whose Azure DevOps PR co
 
 test('until-pr: a held read keeps the checkout, and makes no request', async () => {
   await setActionsSettings({ keep: 'until-pr' });
-  await releaseKeptCheckouts({ prState: async () => 'MERGED' });           // clear earlier rows' checkouts, no gh
+  await releaseKeptCheckouts({ prState: async () => 'MERGED' });
   const feature = 'worca-cc/held';
   const repo = await freshRepo(); git(repo, ['branch', feature]);
   const { id } = await seedDoneRun(repo, feature);

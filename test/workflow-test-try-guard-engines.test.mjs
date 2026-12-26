@@ -1,8 +1,3 @@
-// test/workflow-test-try-guard-engines.test.mjs — workflow tests 3a, Task 5 (D56): the outward guard's env layers reach
-// the agents of every engine, not only Claude. The fake CLI is this node itself: a NODE_OPTIONS --require preload records
-// the env it was started with and exits before node loads the "script" (codex exec / goose run / opencode run), so the
-// test runs on Windows as well as POSIX (the adapters' own fakes are POSIX shell scripts). The turn itself then fails
-// (no stream): only the env matters here. Without tryGuard the env is the one a normal run gets.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -33,7 +28,6 @@ after(() => {
   rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
-/** Runs `run` with this node as the engine's CLI; returns the env the child was started with. */
 async function childEnv(tag, run) {
   const dir = mkdtempSync(join(home, `${tag}-`));
   const rec = join(dir, 'env.json');
@@ -69,10 +63,6 @@ for (const [name, run] of [
   });
 }
 
-// Final review: copilot, cursor and the gemini family (gemini, qwen) start with options (`--output-format …`), which node
-// itself refuses before any preload, so their fake CLI is a POSIX script that records its env (the adapters' own tests use
-// the same kind of fake). They go through each engine's adapter `run` (the wrapper a turn calls): a wrapper that dropped
-// tryGuard would show here.
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX script fake CLI (node refuses the leading options of these engines)' } : {};
 async function scriptEnv(tag, run) {
   const dir = mkdtempSync(join(home, `${tag}-`));
@@ -96,7 +86,6 @@ for (const name of ['copilot', 'cursor', 'gemini', 'qwen']) {
   });
 }
 
-// The rows above ran codex, goose and opencode by their process function: a turn calls the same one.
 test('every engine adapter\'s run is its process function', async () => {
   const copilot = await import('../src/core/engines/copilot.mjs');
   const cursor = await import('../src/core/engines/cursor.mjs');

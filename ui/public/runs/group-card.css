@@ -1,5 +1,3 @@
-/* The group page's card (group card plan, Task 5; docs/design-system.md › Group card). The headline, time and cost, the
-   line of runs and one action row. Narrow layout by the card's own width, never the viewport's. */
 .gcard{container:gcard / inline-size;box-sizing:border-box;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;min-width:0;}
 .gcard-body{padding:26px 32px 22px;}
 .gcard-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px 32px;}

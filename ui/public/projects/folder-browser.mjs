@@ -1,9 +1,6 @@
-// ui/public/projects/folder-browser.mjs — the folder browser (#folder-browser): one folder, or several with ticks. The caller
-// says where the pick goes; the New run form's own two buttons open it too.
 import { jsonFetch } from '../http.mjs';
 import { guardModal } from '../modal-guard.mjs';
 
-/** Where the browser remembers the project picked last. */
 export const LAST_PROJECT_KEY = 'worca-cc.lastProject';
 
 export function createFolderBrowser({ host: el, deps }) {
@@ -12,12 +9,8 @@ export function createFolderBrowser({ host: el, deps }) {
     pickFolder, pickedPaths,
   } = deps;
 
-  // --- Folder selector (Browse…): native OS dialog, in-app modal fallback ----
   let folderState = { path: '', parent: null, home: '' };
 
-  // New Pipeline's inline form: one picked folder fills it (as before); several open the
-  // review list — the form hides, and on close the dropdown selects the first added project
-  // (the single Save's auto-select), else it falls back to the last project.
   function newPipelinePicks(paths) {
     routePickedFolders(paths, {
       single: applyPickedFolder,
@@ -34,7 +27,6 @@ export function createFolderBrowser({ host: el, deps }) {
     return openFolderBrowser(el.newProjectPath.value.trim(), applyPickedFolder, { multiple: true, onSelectMany: newPipelinePicks });
   }
 
-  // Fill the path field; prefill an EMPTY name with the folder's basename.
   function applyPickedFolder(path) {
     el.newProjectPath.value = path;
     if (!el.newProjectName.value.trim()) {
@@ -43,11 +35,7 @@ export function createFolderBrowser({ host: el, deps }) {
     }
   }
 
-  // The in-app browser is shared by every Browse… button, so each opener names
-  // where "Select this folder" lands. Default sink = the add-project fields.
   let folderSink = applyPickedFolder;
-  // Multi mode: set only by an opener that passes { multiple: true, onSelectMany }.
-  // Ticked folders (path -> name) survive navigation; every open starts empty.
   let folderManySink = null;
   const folderPicks = new Map();
 
@@ -60,13 +48,9 @@ export function createFolderBrowser({ host: el, deps }) {
     syncFolderPicks();
     el.folderBrowser.classList.remove('hidden');
     folderGuard.opened();
-    // A stale or mistyped seed path from the text field 400s; fall back to home.
-    // Only the SEED gets this retry — navigation failures keep the current
-    // listing (loadFolders shows the error) instead of yanking the user home.
     if (!(await loadFolders(seedPath)) && seedPath) await loadFolders('');
   }
 
-  // Footer state for multi mode: the count line and "Add N selected"; hidden in single mode.
   function syncFolderPicks() {
     if (!el.folderSelectMany) return;
     const multi = !!folderManySink;
@@ -76,7 +60,6 @@ export function createFolderBrowser({ host: el, deps }) {
     el.folderSelectMany.disabled = n === 0;
     el.folderSelectMany.textContent = n ? `Add ${n} selected` : 'Add selected';
     el.folderPickCount.textContent = n === 1 ? '1 folder selected' : `${n} folders selected`;
-    // One primary action: in multi mode "Add N selected" is it, "Select this folder" steps back.
     el.folderSelect.classList.toggle('btn-primary', !multi);
   }
 
@@ -84,7 +67,6 @@ export function createFolderBrowser({ host: el, deps }) {
     el.folderBrowser.classList.add('hidden');
   }
 
-  /** Load a listing into the modal. Returns true on success. */
   async function loadFolders(path) {
     setFolderMsg('');
     try {
@@ -98,8 +80,6 @@ export function createFolderBrowser({ host: el, deps }) {
     }
   }
 
-  // Limited listing (a hosted Worca, terminal and actions off): say so, and offer each allowed
-  // folder, since Up stops at them. The server refuses anything outside (403 FS_OUTSIDE_ALLOWED).
   function renderFolderScope(data) {
     if (!el.folderScope) return;
     el.folderScope.textContent = '';
@@ -161,26 +141,22 @@ export function createFolderBrowser({ host: el, deps }) {
     el.folderMsg.textContent = text || '';
     el.folderMsg.className = 'hint' + (kind ? ' ' + kind : '');
   }
-  // A picker, often over another dialog: a backdrop click never closes it. Escape closes it, asking first
-  // only when folders are ticked (multi mode); its Cancel closes at once.
   const folderGuard = guardModal(el.folderBrowser, { kind: 'form', close: () => closeFolderBrowser(), isDirty: () => folderPicks.size > 0 });
 
-  /** The listeners of the page, put on once by app.js. */
   function wire() {
     el.newProjectBrowse.addEventListener('click', async () => {
       el.newProjectBrowse.disabled = true;
       setAddMsg('');
       try {
-        const data = await pickFolder('project', { multiple: true });   // never throws
+        const data = await pickFolder('project', { multiple: true });
         if (data.status === 'picked' && pickedPaths(data).length) newPipelinePicks(pickedPaths(data));
-        else if (data.status === 'canceled') { /* user dismissed the dialog */ }
+        else if (data.status === 'canceled') {}
         else if (data.status === 'busy') setAddMsg('A folder dialog is already open. Finish or cancel it first.', 'err');
-        else await browseNewProjectInWorca();                            // unsupported / error -> in-app fallback
+        else await browseNewProjectInWorca();
       } finally {
         el.newProjectBrowse.disabled = false;
       }
     });
-    // Worca's own browser, straight away: multi-select where the native dialog has none (Windows).
     if (el.newProjectBrowseMany) el.newProjectBrowseMany.addEventListener('click', () => { void browseNewProjectInWorca(); });
 
     el.folderUp.addEventListener('click', () => { if (folderState.parent) loadFolders(folderState.parent); });

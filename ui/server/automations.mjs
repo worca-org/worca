@@ -1,6 +1,3 @@
-// ui/server/automations.mjs — Git event automations: a run that starts when an issue or a pull request is opened.
-// src/core/automations.mjs owns the decisions; everything here is reading and writing: the forge with Worca's own
-// credential, runs through invokeStartRun, the Activity feed and the chats. The signed webhooks are in ui/server.mjs.
 import path from 'node:path';
 import process from 'node:process';
 import { createHash } from 'node:crypto';
@@ -36,10 +33,6 @@ import { chainBaseBranchesOf } from '../../src/core/scheduler.mjs';
 import { addNotification } from '../../src/core/notifications.mjs';
 
 export function createServerAutomations(ctx) {
-// Worca's own identities on a GitHub repository (src/core/automation-identity.mjs): each role's token login, or the App's
-// `<slug>[bot]`; cached per repository, an hour when complete, five minutes when a lookup failed.
-// Only Worca's OWN credentials are asked (asPerson: false); with "push as me" on the set is never complete. The cache key
-// carries a fingerprint of the credentials, so a changed token or App resolves again.
 const automationOwnIdentity = createOwnIdentityResolver({
   source: () => {
     const c = readGithubCredentials(process.env);
@@ -50,22 +43,17 @@ const automationOwnIdentity = createOwnIdentityResolver({
   userLogin: async (role, repo) => { const r = await ghApi({ role, repo, path: 'user', asPerson: false }); return r.ok ? r.json?.login || null : null; },
   appLogin: async () => { const cfg = loadAppConfig(process.env); return cfg ? appBotLogin(cfg) : null; },
 });
-/** The project's remote whose repository is `repo` (the remote a PR head is fetched from), else origin. */
 async function automationRemote(projectDir, repo) {
   const rl = await listRemotes(projectDir);
   const hit = rl.ok ? rl.remotes.find((r) => r.forge && String(r.slug || '').toLowerCase() === String(repo).toLowerCase()) : null;
   return hit?.name || 'origin';
 }
-/** A project's repository on GitHub (`owner/name`) or Azure DevOps (`dev.azure.com/org/project/repo`, its remote slug):
- *  origin's when it is on either, else the first such remote. */
 async function projectAutomationRepo(projectDir) {
   const rl = await listRemotes(projectDir);
   if (!rl.ok) return null;
   const hosted = rl.remotes.filter((r) => (r.forge === 'github' || r.forge === 'azure') && r.slug);
   return (hosted.find((r) => r.name === 'origin') || hosted[0])?.slug || null;
 }
-// A workspace's members as the engine reads them (createAutomationEngine's workspaceMembers): each member's directory,
-// key and repository, in the canonical member order (by project key). Cached a minute: the poll asks every tick.
 const automationWsCache = new Map();
 async function automationWorkspaceMembers(id, { fresh = false } = {}) {
   const hit = automationWsCache.get(id);
@@ -81,8 +69,6 @@ async function automationWorkspaceMembers(id, { fresh = false } = {}) {
   automationWsCache.set(id, { at: Date.now(), value });
   return value;
 }
-/** Every Azure DevOps repository a rule watches: project rules' own, and workspace rules' members' (the service hook's
- *  work items are offered to each; the engine claims a workspace's once per Azure project). */
 async function automationAzureRepos() {
   const out = new Set(listAutomationRules({ enabledOnly: true, scope: 'project' }).map((r) => r.repo).filter((r) => forgeOfRepo(r) === 'azure'));
   for (const id of new Set(listAutomationRules({ enabledOnly: true, scope: 'workspace' }).map((r) => r.workspaceId))) {
@@ -99,8 +85,6 @@ async function automationPlanText(pipelineId) {
   const hit = await resolveIndexedArtifactForRow(row, plans[plans.length - 1].relPath);
   return hit ? hit.text : null;
 }
-/** Open a run's PR (createRunPr: the issue source adds `Closes #N`) and turn on Watch PR for it. The defaults are the Git automation's
- *  draft; the PR-when-done step passes `draft`, the starter as `actor` and `onDraftFallback`. A workspace run opens one per changed member. */
 async function automationDraftPr(pipelineId, { draft = true, actor = 'automation', onDraftFallback = null } = {}) {
   if (!(await anyPrHost())) return { ok: false, error: 'no pull request host is available (install the GitHub CLI)' };
   const state = readPipelineStateById(pipelineId);
@@ -115,7 +99,7 @@ async function automationDraftPr(pipelineId, { draft = true, actor = 'automation
   const out = await createPrWithDraftRetry(ctx.createRunPr, { id: pipelineId, state, target, base, draft, actor }, onDraftFallback);
   if (!out.ok) return { ok: false, error: out.error };
   // Why: Watch pushes fixes by itself: never turn it on for a pull request that a person opened before.
-  if (!out.pr.existed && forgeOfPrUrl(out.pr.url)) {   // a PR a person already opened keeps its own Watch state
+  if (!out.pr.existed && forgeOfPrUrl(out.pr.url)) {
     try {
       setWatch({ prUrl: out.pr.url, pipelineId: out.pipelineIdForPr, memberKey: '', pushRemote: out.pushRemote, enabled: true, enabledBy: actor });
       ctx.broadcast(ctx.prWatchFrame(out.pipelineIdForPr, null));
@@ -124,7 +108,6 @@ async function automationDraftPr(pipelineId, { draft = true, actor = 'automation
   }
   return { ok: true, url: out.pr.url, fellBack: !!out.fellBack, existed: !!out.pr.existed, newDraft: !!out.newDraft };
 }
-/** A workspace run's PRs, one per changed member (src/core/workspace-prs.mjs openWorkspaceRunPrs). */
 const automationWorkspacePrs = (id, state, opts) => openWorkspaceRunPrs(id, state, opts, { prStateMembers, branchExists, commitsAhead, prTargetFor: ctx.prTargetFor, createRunPr: ctx.createRunPr, forgeOfPrUrl, setWatch, broadcast: ctx.broadcast, prWatchFrame: ctx.prWatchFrame, kickPrWatch: ctx.kickPrWatch, crosslinkMemberPrs: ctx.crosslinkMemberPrs, readPipelineStateById, appendAuditById });
 const automationHost = {
   listIssues: async ({ repo, since, etag }) => {
@@ -139,10 +122,8 @@ const automationHost = {
     const r = await ghApi({ repo, path: `repos/${repo}/issues/comments?${q}` });
     return r.ok ? { ok: true, items: Array.isArray(r.json) ? r.json : [] } : r;
   },
-  // One issue's newest comments (the last page when there are several), for a rule that re-runs on comments.
   issueComments: ({ repo, number }) => newestItems(ghApi, { repo, path: `repos/${repo}/issues/${Number(number)}/comments`, want: CONVERSATION_LIMITS.comments }),
   comment: ({ repo, number, body }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/comments`, body: { body } }),
-  // One review, event COMMENT: Worca never approves or requests changes.
   review: ({ repo, number, commitId, review }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/pulls/${Number(number)}/reviews`,
     body: { ...(commitId ? { commit_id: commitId } : {}), event: 'COMMENT', body: review.body, comments: review.comments } }),
   prFiles: async ({ repo, number }) => {
@@ -177,20 +158,16 @@ const automationHost = {
     return { ok: true, at };
   },
 };
-const automationIssuePictures = createGithubIssuePictures({ ghApi, fetch });   // an issue's pictures, under the outbound policy
-/** Triage's one cheap model call (the Smart run naming model: the Models page's Run naming pick, else the cheapest
- *  ready Claude model at its lowest effort). Recorded as utility spend `triage`: never billed to a run. Null when the
- *  total budget is spent or the model gives no usable answer; the engine then proposes a root-cause plan as before. */
+const automationIssuePictures = createGithubIssuePictures({ ghApi, fetch });
 async function automationClassify(ev) {
   if (mockEnabled({})) return mockTriage(ev);
   if (budgetStatus().blocked) return null;
   const pick = resolveNamingModel(await modelForJob('automationTriage'), await listModels(''), modelCostConfig);
-  if (!namingRuns(pick)) return null;   // a refusal (nothing set, Claude Code signed out): the engine proposes a root-cause plan
+  if (!namingRuns(pick)) return null;
   const out = await auxTextCall({ systemPrompt: TRIAGE_SYSTEM, prompt: triagePrompt(ev), model: pick.model || undefined },
-    { effortOverride: pick.effort || undefined, onCost: (c) => { try { recordUtilityCost('triage', c); } catch { /* the ledger never fails triage */ } } });
+    { effortOverride: pick.effort || undefined, onCost: (c) => { try { recordUtilityCost('triage', c); } catch {} } });
   return parseTriage(out);
 }
-// Azure DevOps (automation-azure.mjs): the same contract in GitHub's shapes; a PR head is its source branch.
 const automationAzureHost = createAzureAutomationHost({
   fetchHead: async ({ projectDir, repo, number, branch }) => {
     const remote = await automationRemote(projectDir, repo);
@@ -209,8 +186,6 @@ const automations = createAutomationEngine({
   hostFor: automationHostFor,
   ownLogins: (repo) => automationHostFor(repo).ownLogins(repo),
   isOwnPr: (url) => !!getDb().prepare('SELECT 1 FROM pipelines WHERE pr_url = ? UNION SELECT 1 FROM pipeline_member_prs WHERE pr_url = ? LIMIT 1').get(url, url),
-  // A feature request's proposal is a plan for the change, a bug's a reproduction and root cause.
-  // A fix after an approved plan goes straight to Implement ⇄ Review.
   ensureTemplate: (action, { triage = null, approved = false } = {}) => ensureAutomationTemplate(
     action === 'propose' && triage === 'feature' ? 'planOnly' : action === 'fix' && approved ? 'approvedFix' : TEMPLATE_FOR_ACTION[action] || 'fix'),
   classify: automationClassify,
@@ -227,7 +202,7 @@ const automations = createAutomationEngine({
     if (!entry?.pipelineId) return null;
     if (entry.automationTrigger && !entry.automationAudited) {
       entry.automationAudited = true;
-      try { appendAuditById(entry.pipelineId, `Started by a Git event automation: ${entry.automationTrigger}.`, { actor: 'automation' }); } catch { /* best effort */ }
+      try { appendAuditById(entry.pipelineId, `Started by a Git event automation: ${entry.automationTrigger}.`, { actor: 'automation' }); } catch {}
     }
     return entry.pipelineId;
   },
@@ -244,14 +219,13 @@ const automations = createAutomationEngine({
     if (runId) await ctx.stopRun(runId, 'automation');
   },
   planText: automationPlanText,
-  issuePictures: (a) => (/^dev\.azure\.com\//i.test(String(a.repo || '')) ? null : automationIssuePictures(a)),   // GitHub only
+  issuePictures: (a) => (/^dev\.azure\.com\//i.test(String(a.repo || '')) ? null : automationIssuePictures(a)),
   reviews: (pipelineId) => readPipelineExtras(pipelineId).reviews.filter((r) => r.kind === 'impl' || r.kind === 'impl-review' || !r.kind),
   openDraftPr: (pipelineId) => automationDraftPr(pipelineId),
   workspaceMembers: (id) => automationWorkspaceMembers(id),
   runUrl: () => null,
   notify: automationNotify,
   onChange: () => ctx.broadcast({ type: 'automations-changed' }),
-  // Runs are followed every minute (the cost cap); with webhooks the hosts are polled only as a 5-minute catch-up.
   intervalMs: 60_000,
   pollEveryMs: () => (ctx.webhookSecret() || ctx.adoWebhookSecret() ? 300_000 : 60_000),
   log: (m) => console.warn(`[worca-ui] ${m}`),

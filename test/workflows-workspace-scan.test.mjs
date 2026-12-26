@@ -1,7 +1,3 @@
-// test/workflows-workspace-scan.test.mjs
-// The reserved Workspace scan workflow (wf_workspace_scan) — the hybrid interconnection map (wsmap
-// spec D5): a built-in graph that may carry the unplaceable scan agents AND scripts, runnable, never
-// listed, while a SAVED copy of it is still refused — by the run gate (V4) and by resolveGraph.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -23,14 +19,11 @@ import { WORKSPACE_SCAN_OUTPUT_FILE } from '../src/core/workspace-scan-run.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// runOpts' spawnEnv honours a LOWER ambient cap (min(8, ambient)); start from none so the cap test
-// below reads worca's own 8 whatever the developer shell exports.
 delete process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY;
 const dirs = [];
 after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 }))));
 const tmp = async () => { const d = tmpDir('worca-cc-wfscan-'); dirs.push(d); return d; };
 
-/** The index's wire list (P2 "Workflow v3"), in template order. */
 const WIRES = [
   'n_task.task->n_extract.task',
   'n_extract.brief->n_scan.brief',
@@ -65,7 +58,6 @@ test('wf_workspace_scan is the reserved hybrid map pipeline, wired exactly as th
   for (const id of ['n_catalog', 'n_join', 'n_render']) assert.deepEqual(cfg[id], { awaitAll: true }, id);
   assert.deepEqual(cfg.n_extract, {});
   assert.equal(Object.isFrozen(GRAPH_WORKSPACE_SCAN_WORKFLOW.nodes[2].config), true, 'deep-frozen');
-  // With no scan models named, the factory defaults resolve onto the scan's agent nodes exactly as the pins did.
   const M = WORKSPACE_SCAN_DEFAULT_MODELS;
   const resolved = await resolveScan();
   for (const id of ['n_scan', 'n_usage']) {

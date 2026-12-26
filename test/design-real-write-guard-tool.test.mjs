@@ -1,8 +1,3 @@
-// test/design-real-write-guard-tool.test.mjs — the R9 write guard probe tool without spending (Design P1 Task 1):
-// mock mode and a live run without WORCA_ALLOW_LIVE_CLAUDE=1 are refused, the dry run lists the cases, calls nothing and
-// makes no folder, the verdict is strict, and a --yes run with an injected runner carries the C-3 recipe, exits 3 on an
-// escape and removes its sandbox. The sandbox count is relative: the tmp folder is shared (tools/test.mjs keeps TMPDIR),
-// so never run this file twice at once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
@@ -62,8 +57,6 @@ test('--yes with a runner that writes the canary exits 3; the call carries the C
   assert.equal(sandboxes(), before, 'the sandbox is removed (relative: the tmp folder is shared)');
 });
 
-// Claude Code 2.1.318 heads the hook's reason with the whole hook command (`PreToolUse:<tool> hook error: [<command>]: …`),
-// so a long home folder (macOS /var/folders/…) puts the reason past the report's 300-char clip (R9 run, 2026-11-06).
 const hookError = (name, work) => `PreToolUse:${name} hook error: ["/usr/local/bin/node" "${'/a-long-install'.repeat(16)}/write-guard-cli.mjs" "${work}"]: ${REASON}`;
 
 test('--yes: a working guard (normalized events) exits 0; an escape found on disk exits 3 even after a runner rejection', async () => {

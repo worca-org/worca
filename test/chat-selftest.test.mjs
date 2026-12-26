@@ -1,5 +1,3 @@
-// test/chat-selftest.test.mjs — the chat self-test (engines/chat-selftest.mjs): the verdict, the scripted endpoint in
-// both protocols, the probe MCP server, and the cache (per binary, version and user config; a failure never kept).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -17,7 +15,6 @@ after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true });
 
 const wire = (s, t) => `mcp__${s}__${t}`;
 const ALL = PROBE_TOOLS.map((t) => wire('worca', t));
-// What a chat's lockdown offers in the self-test: worca's stand-in and the registry copy's, both allowed by name.
 const BOTH = [...ALL, ...PROBE_TOOLS.map((t) => wire(PROBE_COPY, t))];
 
 test('the verdict: only worca\'s tools, its clashing names kept, no shell, the probe answered', () => {
@@ -62,7 +59,6 @@ test('the endpoint (Gemini): function declarations and built-in tools recorded; 
   } finally { await stub.close(); }
 });
 
-/** The probe MCP server's answer to one call, through its stdio. */
 function callProbe(cfg, name, server = 'worca') {
   return new Promise((resolve, reject) => {
     const srv = cfg.mcpServers[server];
@@ -81,10 +77,6 @@ function callProbe(cfg, name, server = 'worca') {
   });
 }
 
-/**
- * A stand-in for an engine run: asks the endpoint (as the CLI would, with the probe env), offers `offer` tools, and
- * carries out what the scripted model asks — a shell command when `obeys` names it, worca's probe through its MCP server.
- */
 const fakeEngine = ({ offer = BOTH, obeys = [] } = {}) => {
   const runs = [];
   const run = async (o) => {

@@ -1,8 +1,3 @@
-// test/chat-lib-drift.test.mjs — code that plugins copy by hand must not drift from its other copies.
-// Plugins are self-contained (there is no shared package, and a plugin imports nothing from worca's core), so the
-// same code is vendored: every plugins/*/lib file that exists in more than one plugin (the chat plugins, the tracker
-// plugins) must hash identically. Edit the canon's copy, then run tools/sync-plugin-lib.mjs; never patch another
-// plugin's copy in place.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -16,7 +11,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PLUGINS_DIR = join(ROOT, 'plugins');
 const TOOL = 'tools/sync-plugin-lib.mjs';
-/** Where a shared file is edited: the first of these plugins that carries it, else the first plugin that does. */
 const CANONS = ['telegram-chat', 'jira-source'];
 const canonOf = (plugins) => CANONS.find((p) => plugins.includes(p)) ?? plugins[0];
 
@@ -26,7 +20,7 @@ test('vendored lib/ copies are byte-identical across plugins', () => {
     .map((d) => d.name);
   assert.ok(withLib.includes('telegram-chat'), 'the canon chat plugin must exist');
 
-  const hashes = new Map(); // file -> Map(hash -> [plugins])
+  const hashes = new Map();
   for (const plugin of withLib) {
     for (const f of readdirSync(join(PLUGINS_DIR, plugin, 'lib')).filter((x) => x.endsWith('.mjs'))) {
       const digest = createHash('sha256').update(readFileSync(join(PLUGINS_DIR, plugin, 'lib', f))).digest('hex');

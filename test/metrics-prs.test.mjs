@@ -1,7 +1,3 @@
-// test/metrics-prs.test.mjs
-// Timeline PR states (src/core/metrics/prs.mjs): Action event files on the metrics branch, the
-// batched gh lookup + its cache, the local pipelines table, and graceful degradation when gh is
-// missing or signed out. gh is never spawned for real: every call goes through the test runner, or a stand-in on PATH.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -30,7 +26,6 @@ function writeEvent(slug, ev) {
   writeFileSync(join(dir, `${ev.number}.json`), JSON.stringify({ v: 1, kind: 'pr', repo: 'Acme/Billing-API', ...ev }));
 }
 
-/** A fake gh: `auth status` answers per `auth`; graphql answers from `prsByBranch`. */
 function fakeGh({ auth = 'ok', prsByBranch = {}, calls = [] } = {}) {
   return async (cmd, args) => {
     calls.push(args);
@@ -115,12 +110,10 @@ test('gh fills the gaps in batches, answers are cached, and a merged PR is not a
   assert.equal(first.prs.g0[0].via, 'gh');
   assert.deepEqual(first.prs.g1, [], 'looked up, no PR');
   assert.ok(existsSync(cachePath()));
-  // Second read inside the TTL: everything from the cache.
   calls.length = 0;
   const second = await resolveRunPrs({ runs, sinks: [] });
   assert.equal(calls.length, 0);
   assert.equal(second.prs.g0[0].state, 'MERGED');
-  // After the TTL only the unmerged branches are asked again.
   _testing.setNow(() => NOW + OPEN_TTL_MS + 1);
   await resolveRunPrs({ runs, sinks: [] });
   const asked = calls.filter((a) => a[0] === 'api').map((a) => a[a.length - 1]).join('\n');
@@ -146,8 +139,6 @@ test('degrades: no gh on PATH, gh signed out, non-GitHub repos, unreachable repo
   assert.match(out.status.ghDetail, /not logged in/);
   assert.equal(out.prs.m2, null);
 
-  // gh asks GitHub before it answers: ended for being slow, it has not said that nobody is signed in, and is asked again
-  // a minute later, not by every request in between.
   const calls = [];
   _testing.setRunner(fakeGh({ auth: 'too-slow', calls }));
   for (const [minutes, asked] of [[0, 1], [0.5, 1], [1, 2]]) {
@@ -237,8 +228,6 @@ test('bad lookup rows are dropped, not fatal', async () => {
   assert.equal(prs.ok, null);
 });
 
-// ---- Azure DevOps ----------------------------------------------------------------------------
-
 const freshCache = () => rmSync(cachePath(), { force: true });
 const AZ = 'dev.azure.com/acme/shop/api';
 const COORDS = async () => ({ org: 'acme', project: 'shop', repo: 'api' });
@@ -286,7 +275,6 @@ test('Azure DevOps repos: one PR listing per repo, matched to branches, cached; 
     assert.equal(first.prs.r2[0].mergedAt, null);
     assert.deepEqual(first.prs.r3, [], 'looked up, no PR');
 
-    // Within the TTL: MERGED is final, OPEN and "none" were just checked → no new listing; same answers from the cache.
     const second = await resolveRunPrs({ runs: AZ_RUNS, coordsFor: COORDS });
     assert.equal(urls.length, 1, 'served from pr-cache.json');
     assert.equal(second.prs.r1[0].via, 'azure', 'the cache keeps the Azure source (m5)');
@@ -323,7 +311,6 @@ test('a listing cut off at AZURE_MAX_PAGES leaves unmatched branches unknown and
   _testing.setNow(() => NOW);
   _testing.setRunner(fakeGh({}));
   const urls = [];
-  // Every page is full and inside the window; worca/a sits on the third page, worca/old on none of the ten.
   azurePr._testing.setFetch(async (url) => {
     urls.push(String(url));
     const skip = Number(/\$skip=(\d+)/.exec(String(url))[1]);
@@ -354,7 +341,6 @@ test('a cut-off listing that still found every needed branch names no repo (n8)'
   freshCache();
   _testing.setNow(() => NOW);
   _testing.setRunner(fakeGh({}));
-  // Same ten full pages as the M2 row, but both runs' branches are on page one.
   azurePr._testing.setFetch(async (url) => {
     const skip = Number(/\$skip=(\d+)/.exec(String(url))[1]);
     const value = Array.from({ length: 100 }, (_, i) => ({ pullRequestId: 6000 - skip - i, status: 'active', creationDate: '2026-09-23T00:00:00Z',

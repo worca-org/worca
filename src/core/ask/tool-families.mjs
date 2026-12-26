@@ -1,17 +1,3 @@
-// src/core/ask/tool-families.mjs
-// The chat's tools in the order the model reads them. The core tools stay in tools.mjs, in a few groups that stand between
-// the families; a string here is the place of such a group, a function is a family. mcp-stdio.mjs puts this list in front
-// of the families its bundles bring (deps.toolFamilies), and tools.mjs joins the whole list.
-//
-// A family is a function in its own file, <family>-tools.mjs. It gets tools.mjs's helpers (`h` there) and returns
-//   when()             whether this chat has the family's tools: one switch for what is listed and what may be called
-//   off(tool, input)   the refusal a call of a tool the chat does not have answers
-//   defs               its tools for the list; one may carry a `when()` of its own, on top of the family's
-//   handlers           name -> async (input) => answer
-// `when` and `off` may be left out: the family is then always there.
-//
-// Like tools.mjs, a family imports nothing and names no SQL verb in capitals: every reader and every check of a change
-// comes in through deps, so a file with tools in it can never write.
 import { commentToolFamily } from './comment-tools.mjs';
 import { gitToolFamily } from './git-tools.mjs';
 import { runInspectToolFamily } from './run-inspect-tools.mjs';
@@ -44,5 +30,4 @@ export const TOOL_FAMILIES = Object.freeze([
   'question', panelTabToolFamily, startDesignToolFamily,
 ]);
 
-/** The whole list for one chat: the tools above, then the families its bundles bring, each once. */
 export const allToolFamilies = (brought) => [...new Set([...TOOL_FAMILIES, ...(Array.isArray(brought) ? brought : [])])];

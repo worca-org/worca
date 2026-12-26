@@ -1,4 +1,3 @@
-// test/ask-mcp-import.test.mjs — propose_mcp_change kind "import" (src/core/ask/mcp-import.mjs) over a real discovery.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
@@ -72,7 +71,6 @@ test('sk-live-123 is never in the import card; OPENAI_API_KEY becomes an empty s
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(JSON.stringify(r).includes(SECRET), false);
   const def = r.card.change.servers[0].def;
-  // validateMcpDefinition builds env with Object.create(null): spread it before a strict deepEqual.
   assert.deepEqual({ ...def.env }, { OPENAI_API_KEY: { field: 'OPENAI_API_KEY' }, LOG_LEVEL: 'debug' });
   assert.deepEqual(def.fields.map((f) => [f.key, f.secret, f.required]), [['OPENAI_API_KEY', true, true]]);
   assert.ok(r.card.warnings.some((w) => w.startsWith('openai: OPENAI_API_KEY is an empty secret field')));
@@ -167,7 +165,6 @@ test('one-argument secret flags and command credentials are skipped; an auth val
   assert.equal(JSON.stringify(r).includes('hunter9'), false);
 });
 
-// Connectors › MCP servers' import (ui/routes/mcp-servers/servers.mjs) passes its own wording: no chat tool, no JSON.
 const uiValidate = createMcpImportValidator({ ...registry, errors: MCP_IMPORT_UI_ERRORS, discover: async () => disc });
 const CHAT_WORDS = /discover_mcp_servers|propose_mcp_change|"as"/;
 

@@ -1,5 +1,3 @@
-// test/ui-group-card.test.mjs — the group page's card (ui/public/group-card.mjs): headline, help, stats, the line and
-// the action row, for every board-4 state (jsdom, fixtures of test/fixtures/group-card-states.mjs).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -30,7 +28,6 @@ function mount(key, { cost = '$14.90', facts = null } = {}) {
       words: gc.action ? { cancel: labels['seq-cancel'], skip: labels['seq-skip'], retry: labels['seq-retry'], ...(stop && stop.waiting === 0 ? { endHere: labels['seq-skip'] } : {}) } : null });
     paintGroupCard(card, gc, { cost, onAction: (v) => calls.model.push(v), head,
       paintHead: (acts, slot, h) => {
-        // run-page/pr-button.mjs paintPrCta draws the slot's control; a stand-in with the same label and verb.
         const c = h.cta;
         slot.hidden = !c;
         if (c) {

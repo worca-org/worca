@@ -1,5 +1,3 @@
-// Every registry entry carries the agent .md's frontmatter (name/description/tools/model)
-// read from the file HEAD — the body never reaches the registry (auto-workflow P1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
@@ -45,7 +43,6 @@ test('a temp layer: CRLF + BOM parse, no-frontmatter and missing .md give null, 
   assert.equal(reg.nofm.description, '');
   assert.equal(reg.nomd.frontmatter, null);
   assert.ok(!JSON.stringify(reg).includes('BODY-MUST-NOT-LEAK'), 'the registry never carries a body');
-  // loadAgentFile keeps returning the same tools through the shared parser (and the whole prompt, as before).
   const loaded = await loadAgentFile(dir, 'crlf.md');
   assert.deepEqual(loaded.tools, ['Read', 'Bash']);
   assert.match(loaded.prompt, /BODY-MUST-NOT-LEAK/, 'the executor still gets the full prompt');

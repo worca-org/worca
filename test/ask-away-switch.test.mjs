@@ -1,6 +1,3 @@
-// test/ask-away-switch.test.mjs — the parent's half of set_away_now / set_run_away_mode
-// (createAwaySwitch): it re-checks the child's request, writes the toggle or the run switch, and
-// returns the chat line (wording §3.7).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAwaySwitch } from '../src/core/ask/away-deps.mjs';
@@ -42,7 +39,6 @@ test('global switch: sets the toggle, tells every surface; "I\'m back" inside th
       await s.sw({ kind: 'global', toggle: 'on' });
       const r = await s.sw({ kind: 'global', toggle: 'here' });
       assert.equal(r.ok, true);
-      // The zone is named only when it differs from this machine's (a UTC CI runner shows none).
       const tag = Intl.DateTimeFormat().resolvedOptions().timeZone === 'UTC' ? '' : ' UTC';
       assert.equal(r.line, `Right now it is 23:00${tag}. You count as here because you said "I'm back". Your away hours apply again from 22:00.`);
       assert.equal(s.live.orch.changed, 2, 'every run re-checks');

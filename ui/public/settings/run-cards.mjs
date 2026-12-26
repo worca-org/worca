@@ -1,13 +1,9 @@
-// ui/public/settings/run-cards.mjs — the cards of Settings that hold a few plain values each: cost limits, scheduled runs, sync,
-// waiting for the network, machine load, spawn diagnostics and pull requests.
 import { fmtDuration, fmtUsd, fmtUsd4 } from '../../../src/shared/format.mjs';
 import { fieldError } from '../feedback.mjs';
 import { renderBudgetReadout } from '../stats-view.mjs';
 import { ensureOption, setHintMsg } from './cards.mjs';
 import { estTitle } from '../page-util.mjs';
 
-// '' -> null (no limit). NaN is the validation-failure marker: anything that is
-// not a finite number of at least one cent.
 function readBudgetField(input) {
   const v = input.value.trim();
   if (v === '') return null;
@@ -19,11 +15,6 @@ function readBudgetField(input) {
 export function createRunCards({ host: el, deps }) {
   const { settingsCardPainted, mountSettingsCard, refreshBudget } = deps;
 
-  // ---------------------------------------------------------------------------
-  // Settings: budget & cost limits card. Reads the three limit keys off the same
-  // /api/settings payload the root card uses, and renders the live spend readout
-  // from the /api/budget snapshot paintBudget() already keeps fresh.
-  // ---------------------------------------------------------------------------
   function paintBudgetSettings(data) {
     el.budgetPerPipeline.value = data.pipelineCostLimitUsd ?? '';
     el.budgetTotal.value = data.totalCostLimitUsd ?? '';
@@ -55,17 +46,12 @@ export function createRunCards({ host: el, deps }) {
       resumeAfterUsageLimit: !!(el.budgetLimitResume && el.budgetLimitResume.checked),
     };
   }
-  // Clears both limits and leaves the reset period alone: POSTing `null` deletes
-  // the key server-side (the REST arm passes `body.x ?? ''` to the setter).
-  // The inputs are emptied without an event: after a failed post postSettingsCard's
-  // refresh shows the card as dirty; after a success paintBudgetSettings re-cleans it.
   function clearBudgetLimits() {
     el.budgetPerPipeline.value = '';
     el.budgetTotal.value = '';
     return { pipelineCostLimitUsd: null, totalCostLimitUsd: null };
   }
 
-  // Settings › Runs › Scheduled runs: the defaults a new schedule inherits.
   function paintScheduleSettings(data) {
     const d = data && data.schedule;
     const missed = document.getElementById('schedIfMissed');
@@ -88,7 +74,6 @@ export function createRunCards({ host: el, deps }) {
     };
   }
 
-  // Settings › Runs › Sync before run: the instance defaults every project inherits.
   function paintSyncSettings(data) {
     const d = data && data.sync;
     const before = document.getElementById('syncDefBeforeRun');
@@ -108,13 +93,12 @@ export function createRunCards({ host: el, deps }) {
       sync: {
         beforeRun: document.getElementById('syncDefBeforeRun').checked,
         onDiverged: document.getElementById('syncDefOnDiverged').value,
-        remote: remote || null,                            // empty = back to the default remote
+        remote: remote || null,
         refreshMinutes: Number(document.getElementById('syncDefRefresh').value),
       },
     };
   }
 
-  // Settings › General › Wait for the network (network-wait.mjs).
   function paintNetworkWaitSettings(data) {
     const d = data && data.networkWait;
     const on = document.getElementById('networkWaitEnabled');
@@ -129,7 +113,6 @@ export function createRunCards({ host: el, deps }) {
     maxWaitMin: Number(document.getElementById('networkWaitMaxMin').value),
   } });
 
-  // Settings › Runs › Machine load (runLimits: run-slots.mjs, the agents' WORCA_TEST_CONCURRENCY, run-retention.mjs).
   function paintRunLimitsSettings(data) {
     const d = data && data.runLimits;
     const sel = { maxConcurrentRuns: 'runLimitsMaxRuns', testWorkers: 'runLimitsTestWorkers', keepRunsDays: 'runLimitsKeepDays' };
@@ -151,10 +134,6 @@ export function createRunCards({ host: el, deps }) {
     } };
   }
 
-  // ---- Spawn-debug diagnostics card ----
-  // The checkbox is the STORED preference; the note says when the environment
-  // overrides it (a non-empty WORCA_DEBUG_SPAWN at launch), so an operator never
-  // sees an unchecked box while diagnostics are flowing — or the reverse.
   function paintDebugSpawnSettings(data) {
     const cb = document.getElementById('debugSpawnEnabled');
     if (!cb) return;
@@ -167,7 +146,6 @@ export function createRunCards({ host: el, deps }) {
     settingsCardPainted('debugSpawnSave');
   }
 
-  // ---- Pull requests card: the Create PR dialog drafts its description on open (autoGeneratePrDescription) ----
   function paintPrSettings(data) {
     const cb = document.getElementById('prAutoDescribe');
     if (!cb) return;
@@ -175,10 +153,9 @@ export function createRunCards({ host: el, deps }) {
     settingsCardPainted('prSettingsSave');
   }
 
-  /** The cards' listeners, put on once. */
   function wire() {
     mountSettingsCard({ card: 'budget-settings-card', save: 'budgetSave', reset: 'budgetReset',
-      read: readBudgetSettings, clear: clearBudgetLimits, paint: paintBudgetSettings, saved: refreshBudget });   // sidebar + readout repaint immediately
+      read: readBudgetSettings, clear: clearBudgetLimits, paint: paintBudgetSettings, saved: refreshBudget });
     mountSettingsCard({ card: 'schedule-settings-card', save: 'schedDefaultsSave', reset: 'schedDefaultsReset',
       read: readScheduleDefaults, clear: () => ({ schedule: { ifMissed: '', graceMin: '', maxFailures: '' } }), paint: paintScheduleSettings });
     document.getElementById('schedIfMissed')?.addEventListener('change', (e) => {

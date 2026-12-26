@@ -1,4 +1,3 @@
-// test/claude-args-session-host.test.mjs — the host spawn's flags reach argv; its definitions ride a file in the shared staging dir.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, chmod } from 'node:fs/promises';
@@ -7,7 +6,7 @@ import { buildClaudeArgs, runClaude } from '../src/core/claude-runner.mjs';
 import { planClaudeInvocation, stageClaudeInvocation, buildSettingsPayload } from '../src/core/engines/claude.mjs';
 import { argvLength, ARGV_INLINE_LIMIT } from '../src/core/engines/claude-argv.mjs';
 import { hostGuardHookEntry } from '../src/core/host-guard.mjs';
-import { tmpDir } from './helpers/tmp.mjs';   // v4
+import { tmpDir } from './helpers/tmp.mjs';
 
 process.env.WORCA_HOST_GUARD = '0';
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'POSIX fake claude' : false };
@@ -88,7 +87,7 @@ test('runClaude FORWARDS forwardSubagentText and agentsViaFile to the real spawn
   const bin = join(dir, 'fake-claude.sh');
   await writeFile(bin, `#!/bin/sh\nprev=""\nfor a in "$@"; do printf '%s\\0' "$a" >> ${JSON.stringify(out)}; if [ "$prev" = "--agents" ]; then cat "$a" > ${JSON.stringify(seen)}; fi; prev="$a"; done\nexit 0\n`);
   await chmod(bin, 0o755);
-  const prev = { WORCA_MOCK: process.env.WORCA_MOCK, ORCH_MOCK: process.env.ORCH_MOCK };      // v2: mockEnabled reads both
+  const prev = { WORCA_MOCK: process.env.WORCA_MOCK, ORCH_MOCK: process.env.ORCH_MOCK };
   delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK;
   try { await runClaude({ cwd: dir, bin, prompt: 'p', forwardSubagentText: true, agents: DEFS, agentsViaFile: true, mainThreadGuard: GUARD }); }
   finally { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
@@ -101,7 +100,7 @@ test('runClaude FORWARDS forwardSubagentText and agentsViaFile to the real spawn
 
 test('M-11 — the capability probe reads --forward-subagent-text from --help and the agents file from the version', POSIX_SHIM, async () => {
   const { probeClaudeCapabilities } = await import('../src/core/preflight.mjs');
-  const fake = async (version, help) => {                          // v2: hermetic, like test/skills-host.test.mjs:126-131
+  const fake = async (version, help) => {
     const d = tmpDir('worca-probe-'); dirs.push(d);
     const bin = join(d, 'claude');
     await writeFile(bin, `#!/bin/sh\ncase "$1" in\n  --version) echo "${version} (Claude Code)";;\n  --help) printf '%s\\n' ${JSON.stringify(help)};;\nesac\nexit 0\n`);
@@ -114,14 +113,14 @@ test('M-11 — the capability probe reads --forward-subagent-text from --help an
   const old = await probeClaudeCapabilities(await fake('2.1.278', '  --mcp-config <configs...>'));
   assert.equal(old.forwardSubagentText, false, 'no flag in --help');
   assert.equal(old.agentsFile, false, 'older than 2.1.281');
-  const caps = await probeClaudeCapabilities('claude');          // the no-real-claude shim (first on PATH under tools/test.mjs)
+  const caps = await probeClaudeCapabilities('claude');
   assert.equal(caps.forwardSubagentText, true);
   assert.equal(caps.agentsFile, true);
 });
 
 test('v4 — the main-thread guard is appended after the host guard, never in its place; an empty guard is no guard', () => {
   const prev = process.env.WORCA_HOST_GUARD;
-  delete process.env.WORCA_HOST_GUARD;                              // this file sets '0' at the top
+  delete process.env.WORCA_HOST_GUARD;
   try {
     const pre = buildSettingsPayload(null, { hostGuard: true, mainThreadGuard: GUARD }).settings.hooks.PreToolUse;
     assert.deepEqual(pre.slice(-2), [hostGuardHookEntry(), ...GUARD.hooks.PreToolUse]);
@@ -133,7 +132,7 @@ test('v4 — the main-thread guard is appended after the host guard, never in it
 
 test('v4 — the agents-file floor is 2.1.281 itself; v5: a CLI with no version or no --help reads false, never throws', POSIX_SHIM, async () => {
   const { probeClaudeCapabilities } = await import('../src/core/preflight.mjs');
-  const fake = async (version, help = '  --mcp-config <configs...>') => {   // null ⇒ that probe exits 1 (execSafe → null)
+  const fake = async (version, help = '  --mcp-config <configs...>') => {
     const d = tmpDir('worca-probe-'); dirs.push(d);
     const bin = join(d, 'claude');
     const say = (v) => (v === null ? 'exit 1' : `printf '%s\\n' ${JSON.stringify(v)}`);
@@ -155,7 +154,7 @@ test('v4 — the agents-file floor is 2.1.281 itself; v5: a CLI with no version 
 test('the capability probe knows --append-subagent-system-prompt-file (floor 2.1.281)', POSIX_SHIM, async () => {
   const { probeClaudeCapabilities, CLAUDE_SUBAGENT_PROMPT_FILE_MIN } = await import('../src/core/preflight.mjs');
   assert.equal(CLAUDE_SUBAGENT_PROMPT_FILE_MIN, '2.1.281');
-  const fake = async (version) => {                                        // null ⇒ `--version` exits 1 (execSafe → null)
+  const fake = async (version) => {
     const d = tmpDir('worca-probe-'); dirs.push(d);
     const bin = join(d, 'claude');
     const say = version === null ? 'exit 1' : `printf '%s\\n' ${JSON.stringify(`${version} (Claude Code)`)}`;

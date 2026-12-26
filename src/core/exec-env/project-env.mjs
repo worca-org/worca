@@ -1,6 +1,3 @@
-// src/core/exec-env/project-env.mjs
-// A project's sandbox environment (plans/e2b-execution-design.md §18): its backend fields (e2b: template), its
-// environment spec, its builds; which environment a run uses and whether that build is stale. Never blocks a run.
 import { readProjectExecEnv, updateProjectExecEnv } from '../config.mjs';
 import { getExecBackend, listExecBackends } from './registry.mjs';
 import { normalizeEnvSpec } from './env-spec.mjs';
@@ -17,7 +14,6 @@ export function setProjectEnvSpec(projectKey, input, { now = new Date() } = {}) 
 }
 export function clearProjectEnvSpec(projectKey) { updateProjectExecEnv(projectKey, (rec) => { rec.spec = null; }); }
 
-/** values: { field: string | null } — null or '' clears the field. Validated by the backend's projectFields. */
 export function setProjectBackendConfig(projectKey, backendName, values) {
   const backend = getExecBackend(backendName);
   const fields = new Map((backend.projectFields || []).map((f) => [f.key, f]));
@@ -38,8 +34,6 @@ export function setProjectBackendConfig(projectKey, backendName, values) {
   return rec.config[backend.name] || {};
 }
 
-/** Only a SUCCESSFUL build lands here (a failed one leaves the previous record and template in place).
- *  `result.server` is the backend's serverIdentity() the build ran against ({ id, label }), or null. */
 export function recordProjectBuild(projectKey, backendName, result, { now = new Date() } = {}) {
   const record = { name: result.name, id: result.id ?? null, buildId: result.buildId ?? null,
     specHash: result.specHash, baseVersion: result.baseVersion, server: result.server ?? null, builtAt: now.toISOString() };
@@ -47,10 +41,8 @@ export function recordProjectBuild(projectKey, backendName, result, { now = new 
   return record;
 }
 
-/** The backend's current base, or null when it cannot be read (e.g. a package without docker/): no base reason then. */
 export function safeBaseVersion(backend) { try { return backend.baseVersion?.() ?? null; } catch { return null; } }
 
-/** Why a recorded build no longer matches the project: its spec hash or the backend's base moved. */
 export function buildStaleness({ spec, build, baseVersion }) {
   const reasons = [];
   if (!spec) reasons.push('the project no longer has an environment spec');
@@ -59,17 +51,12 @@ export function buildStaleness({ spec, build, baseVersion }) {
   return { stale: reasons.length > 0, reasons };
 }
 
-/** The recorded build when it was made on the server `env` points at. A build on another server (e.g. after
- *  E2B_API_URL moved from a remote E2B to a local one) names an environment that does not exist here: it is set
- *  aside, with both servers' labels. A build without a recorded server predates the record and is kept. */
 export function usableBuild(backend, build, env = process.env) {
   const here = build?.server && backend.serverIdentity ? backend.serverIdentity(env) : null;
   if (!here || build.server.id === here.id) return { build, elsewhere: null };
   return { build: null, elsewhere: { builtOn: build.server.label, here: here.label } };
 }
 
-/** Which environment a run of `projectKey` uses on `backend`, plus run-log notes and `rebuild`: how to rebuild it when it
- *  lacks an engine's CLI (RemoteExecEnv.ensureCli), or null when the backend names no way. Never throws, never blocks. */
 export function resolveRunEnvironment(backend, projectKey, { env = process.env } = {}) {
   let rec; try { rec = readProjectExecEnv(projectKey); } catch { rec = { config: {}, spec: null, builds: {} }; }
   const recorded = rec.builds[backend.name] || null;
@@ -89,12 +76,9 @@ export function resolveRunEnvironment(backend, projectKey, { env = process.env }
   const network = sandboxNetwork(backend, config, env, notes);
   const rebuild = target.source === 'build' ? `Rebuild environment on the project page, or run: worca exec-env build --project ${projectKey}`
     : backend.rebuildHint ?? null;
-  // The build the sandbox starts from: a rebuild keeps the name, so a resume compares this too.
   return { ...target, buildId: target.source === 'build' ? build.buildId ?? null : null, notes, rebuild, network };
 }
 
-/** The backend's `network` for the project (null: open), with its run-log notes: what the sandbox reaches plus the
- *  limits, and a deny the backend cannot hold. `unheldDeny` never leaves here: the create call gets allowOut/denyOut. */
 function sandboxNetwork(backend, config, env, notes) {
   const egress = backend.network?.({ config, env }) ?? null;
   if (!egress) return null;
@@ -109,7 +93,6 @@ function sandboxNetwork(backend, config, env, notes) {
   return network;
 }
 
-/** GET /api/projects/:key/exec-env. `jobFor(backendName)` is the server's latest build job (build.mjs). */
 export function projectExecEnvView(projectKey, { jobFor = () => null, env = process.env } = {}) {
   const rec = readProjectExecEnv(projectKey);
   return {

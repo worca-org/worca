@@ -1,5 +1,3 @@
-// test/ui-run-presets-view.test.mjs — Settings › Presets (ui/public/run-presets-view.mjs): empty state, cards, the
-// callbacks, the gone badge, and a name holding HTML rendering as text.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

@@ -1,4 +1,3 @@
-// test/history-reconcile-api.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -14,14 +13,13 @@ const { runs } = _testing.ctx;
 
 let srv, base, home, prevHome;
 const KEY = 'beta-00000002';
-const OLD = new Date(Date.now() - 60 * 60 * 1000).toISOString(); // 1h ago -> stale (> 30 min)
+const OLD = new Date(Date.now() - 60 * 60 * 1000).toISOString();
 
 before(async () => {
   home = tmpDir('worca-cc-hist-recon-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
   writeStoreMeta(KEY, 'project', { key: KEY, name: 'Beta', path: '/repo/beta' });
-  // A stale running row (no branch -> no git calls on delete).
   seedPipelineRow({ id: 'pp', projectKey: KEY, title: 'Stuck', status: 'running',
                     startedAt: OLD, updatedAt: OLD });
   srv = appServer(app);
@@ -43,14 +41,12 @@ test('GET /api/history reconciles a stale running row to interrupted, which then
       const { pipelines } = await res.json();
       const row = pipelines.find((p) => p.id === 'pp');
       assert.ok(row, 'the seeded row is listed');
-      assert.equal(row.status, 'interrupted'); // was 'running'
+      assert.equal(row.status, 'interrupted');
     } },
     { name: 'the reconciled record is now deletable (200, not 409)', run: async () => {
-      // Self-contained: trigger the reconcile here too (idempotent) so this test passes
-      // even if run in isolation, then delete.
       await fetch(`${base}/api/history`);
       const res = await fetch(`${base}/api/runs/pp?projectKey=${KEY}`, { method: 'DELETE' });
-      assert.equal(res.status, 200); // previously 409 RUNNING
+      assert.equal(res.status, 200);
     } },
   ]);
 });

@@ -1,5 +1,3 @@
-// test/git-sync-combine.test.mjs — one ship flow, slice 3: a user group's combine check (git merge-tree over every
-// member branch) and the combined branch One ships from, against real repositories. No checkout ever moves.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -22,18 +20,16 @@ after(async () => {
 });
 beforeEach(() => _testing.reset());
 
-/** dev with f.txt, g.txt and h.txt; branches b1..bN at dev, each committing `edits[i]` = [file, text]. */
 function groupWorld(edits) {
   const w = makeWorld(root, { feature: 'b1' });
   writeFileSync(join(w.a, 'h.txt'), 'h\n'); g(w.a, 'add', 'h.txt'); g(w.a, 'commit', '-qm', 'h');
   edits.forEach(([file, text], i) => {
     const b = `b${i + 1}`;
-    g(w.a, 'branch', '-f', b, 'dev');                  // b1 exists (world's feature) and is not checked out
+    g(w.a, 'branch', '-f', b, 'dev');
     commitOnFeat(w, file, text, b);
   });
   return w;
 }
-/** HEAD, the named branches and the checkout's status: nothing of it may change. */
 const snapshot = (w, branches) => [g(w.a, 'rev-parse', 'HEAD'), ...branches.map((b) => g(w.a, 'rev-parse', b)),
   g(w.a, 'status', '--porcelain')];
 

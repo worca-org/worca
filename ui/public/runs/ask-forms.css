@@ -1,16 +1,5 @@
-/* ---------- Ask forms (agent-ask-forms design §6.1) ---------- */
-/* The declarative widget catalog, inside the same amber .qpanel wash. Every
-   colour is a token — the stylesheet's own rule, and several tests count hex
-   occurrences. Both themes ride the light-dark() tokens: no media query here.
-   Anything the renderer can hide carries an [hidden] guard, because an author
-   `display` beats the hidden attribute and `when` relies on it. */
 .af-form{display:flex;flex-direction:column;gap:14px;margin-top:12px;}
 .af-form>*{min-width:0;}
-/* `when` hides an EXISTING node (el.hidden = …) so focus and half-typed text survive.
-   The UA [hidden] rule loses to any author display, and almost every rule below sets
-   one, so this blanket guard carries the whole family. Specificity (0,1,1) beats a
-   single-class display rule without !important — keep every display rule at ONE class
-   (the stylesheet test pins that). */
 .af-form [hidden],.af-form[hidden]{display:none;}
 .af-fld{display:flex;flex-direction:column;gap:7px;}
 .af-fld[hidden]{display:none;}
@@ -22,7 +11,6 @@
 .af-err[hidden]{display:none;}
 .af-fld.af-bad .af-inp,.af-fld.af-bad .af-choices{border-color:var(--red);}
 
-/* text-ish controls */
 .af-inp{width:100%;font-family:inherit;font-size:var(--fs-body);color:var(--ink);background:var(--field);
   border:1.5px solid var(--line);border-radius:var(--r-sm);padding:10px 14px;transition:.14s;}
 .af-inp::placeholder{color:var(--ink-3);}
@@ -41,7 +29,6 @@
 .af-switch-txt{font-weight:500;font-size:var(--fs-body);color:var(--ink);}
 .af-select{width:100%;}
 
-/* choices — the .qopt idea, generalised to label + description */
 .af-choices{display:flex;flex-direction:column;align-items:stretch;gap:7px;}
 .af-choices.af-chips{flex-direction:row;flex-wrap:wrap;}
 .af-choice{display:flex;align-items:flex-start;gap:9px;font-family:inherit;font-weight:500;font-size:var(--fs-body);
@@ -61,7 +48,6 @@
 .af-seg-sm button{font-size:12px;padding:5px 11px;}
 .af-free{margin-top:2px;}
 
-/* rank */
 .af-rank{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px;}
 .af-rank li{display:flex;align-items:center;gap:11px;background:var(--panel);border:1.5px solid var(--line);
   border-radius:var(--r-sm);padding:9px 12px;}
@@ -78,7 +64,6 @@
 .af-icon-btn:disabled{opacity:.4;cursor:default;}
 .af-icon-btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 
-/* tables */
 .af-tbl-wrap{overflow-x:auto;border:1.5px solid var(--line);border-radius:var(--r-sm);background:var(--panel);}
 .af-tbl{width:100%;border-collapse:collapse;font-size:var(--fs-body);}
 .af-tbl th{text-align:left;font:600 var(--fs-meta) var(--mono);
@@ -89,7 +74,6 @@
 .af-tbl td.af-up{color:var(--green-ink);}
 .af-tbl td.af-down{color:var(--red-ink);}
 .af-pill{display:inline-block;padding:3px 9px;border-radius:var(--r-xs);font-weight:600;font-size:11px;background:var(--field);color:var(--ink-2);}
-/* the closed tone vocabulary (dom.mjs TONES): the four status families, tokens only */
 .af-pill[data-tone="ok"]{background:var(--green-bg);color:var(--green-ink);}
 .af-pill[data-tone="warn"]{background:var(--amber-bg);color:var(--amber-ink);}
 .af-pill[data-tone="bad"]{background:var(--red-bg);color:var(--red-ink);}
@@ -98,7 +82,6 @@
 .af-tbl tr.af-pick:hover td{background:var(--hover);}
 .af-tbl tr.af-pick[aria-selected="true"] td{background:var(--green-bg);}
 
-/* review list */
 .af-rv{display:flex;flex-direction:column;gap:9px;}
 .af-rv-item{background:var(--panel);border:1.5px solid var(--line);border-radius:var(--r-sm);padding:11px 13px;
   display:flex;flex-direction:column;gap:9px;}
@@ -117,7 +100,6 @@
 .af-form .seg button[data-tone="bad"].on{color:var(--red-ink);}
 .af-form .seg button[data-tone="info"].on{color:var(--blue-ink);}
 
-/* gallery, image, compare, media */
 .af-gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:11px;}
 .af-gal-card{display:flex;flex-direction:column;gap:6px;padding:9px;border:1.5px solid var(--line);
   border-radius:var(--r-card);background:var(--panel);text-align:left;font-family:inherit;}
@@ -142,7 +124,6 @@ button.af-gal-card:focus-visible{outline:2px solid var(--ink);outline-offset:2px
 .af-cmp-tag.af-r{right:9px;}
 .af-media{width:100%;border-radius:var(--r-sm);background:var(--field);}
 
-/* files, pdf, code, json, markdown, callout */
 .af-files{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;}
 .af-files li{display:flex;align-items:center;gap:9px;padding:8px 11px;border:1px solid var(--line);
   border-radius:var(--r-sm);background:var(--panel);font-size:12px;color:var(--ink);}
@@ -152,8 +133,6 @@ button.af-gal-card:focus-visible{outline:2px solid var(--ink);outline-offset:2px
 .af-file-note{font-size:var(--fs-meta);color:var(--ink-2);}
 .af-file-size{font:400 11px var(--mono);color:var(--ink-3);}
 .af-file-bar{display:flex;align-items:center;gap:9px;}
-/* X14 — the ONE placeholder for a file with no snapshot (P5's `example` preview) or a
-   rel the manifest lacks. Never a broken <img>, never an empty frame. P5 reuses it. */
 .af-nofile{display:flex;align-items:center;gap:9px;padding:10px 12px;border:1px dashed var(--line-2);
   border-radius:var(--r-sm);background:var(--field);color:var(--ink-3);font-size:12px;}
 .af-gal-nofile{width:100%;height:112px;justify-content:center;flex-direction:column;gap:5px;text-align:center;}
@@ -195,7 +174,6 @@ button.af-gal-card:focus-visible{outline:2px solid var(--ink);outline-offset:2px
 .af-callout.af-warn{background:var(--amber-bg);border-color:var(--amber-bg);color:var(--amber-ink);}
 .af-callout.af-bad{background:var(--red-bg);border-color:var(--red-bg);color:var(--red-ink);}
 
-/* layout containers */
 .af-grp{display:flex;flex-direction:column;gap:12px;padding:13px 15px;border:1px solid var(--amber-line);
   border-radius:var(--r-sm);background:var(--amber-wash-2);}
 .af-grp-title{margin:0;font-weight:600;font-size:var(--fs-body);color:var(--ink);}
@@ -205,24 +183,20 @@ button.af-gal-card:focus-visible{outline:2px solid var(--ink);outline-offset:2px
 .af-pane{display:flex;flex-direction:column;gap:14px;}
 .af-pane[hidden]{display:none;}
 
-/* the detail screen scales the family up to the ask-card tiles, like `.rd-questions .qopt` does */
 :is(.rd-questions,.chat-rc-q) .af-form{gap:24px;margin-top:16px;}
 :is(.rd-questions,.chat-rc-q) .af-label{font-size:var(--fs-body);}
 :is(.rd-questions,.chat-rc-q) .af-choice{min-height:52px;gap:14px;padding:12px 16px 12px 12px;border-radius:var(--r-sm);font-size:var(--fs-body);}
 :is(.rd-questions,.chat-rc-q) .af-inp{padding:13px 16px;border-radius:var(--r-sm);font-size:var(--fs-body);}
-/* the form is the run page's one ask card (the panel around it draws nothing); inside a chat card it is neither boxed
-   (review B2) nor tinted (Run 4 D21): it sits on the card's white, as on the Runs page */
 .rd-questions .qpanel[data-kind="form"] .af-form{padding:28px 32px;background:var(--panel);
   border:1px solid var(--line);border-radius:var(--r-card);}
 :is(.rd-questions,.chat-rc-q) .af-gal-card img{height:148px;}
 :is(.rd-questions,.chat-rc-q) .af-pdf-frame{height:640px;}
 
-/* readonly (History): the controls stay, greyed, and nothing hints why */
 .af-readonly .af-choice,.af-readonly .af-inp,.af-readonly .af-icon-btn{opacity:.78;}
 .af-readonly .af-choice{cursor:default;}
 .hd-cl-form{display:flex;flex-direction:column;gap:9px;padding:13px 15px;border:1px solid var(--line);
   border-radius:var(--r-card);background:var(--panel);}
-/* ---------- Gate (cycle gate) ---------- */
+
 .gate-intro{font-size:13px;color:var(--ink-2);margin:0 0 14px;line-height:1.5;}
 .issues{list-style:none;margin:0 0 16px;padding:0;display:flex;flex-direction:column;gap:9px;}
 .issue{background:var(--panel);border:1px solid var(--line);border-left-width:3px;border-radius:var(--r-sm);padding:12px 14px;}

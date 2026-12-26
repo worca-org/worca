@@ -1,6 +1,3 @@
-// test/api-terminal.test.mjs — the terminal's HTTP + WS contract (issue #573). Pipes mode
-// (WORCA_TERMINAL_PTY=0) so it runs anywhere bash does; the PTY path is covered by terminal-pty.test.mjs.
-// Every response body is consumed: an unread body keeps a keep-alive socket open and srv.close() hangs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -20,7 +17,7 @@ const created = [];
 const BASH = spawnSync('/bin/sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).status === 0;
 let homeDir, repo, key, srv, port, base, wsBase, wt;
 let chatId, bareChat, wt2, runsMap;
-let tabChatId;   // the tab mirror rows' own pinned chat (issue 1064 slice 3): 'archiving a chat closes its shells' archives chatId
+let tabChatId;
 
 function freshRepo(prefix) {
   const dir = realpathSync(templateRepo('apiterm', { branch: 'main', user: true, prefix }));
@@ -29,7 +26,6 @@ function freshRepo(prefix) {
 }
 const getJson = async (p) => (await fetch(`${base}${p}`)).json();
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-/** fetch() drops a caller-set Host and Origin; this sends them as given. */
 function raw(method, p, headers, body) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -48,7 +44,7 @@ function raw(method, p, headers, body) {
 function openWs(headers = { host: '127.0.0.1', origin: 'http://127.0.0.1' }) {
   const ws = new WebSocket(wsBase, { headers });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* not JSON */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
   return { ws, msgs, opened };
 }
@@ -194,7 +190,7 @@ test('run scope: a live (paused) run member folder; an archived run is 404 SCOPE
     assert.equal(gone.status, 404);
     assert.equal((await gone.json()).code, 'SCOPE_GONE');
   } finally {
-    getDb().prepare("UPDATE pipelines SET archived_at = NULL WHERE id = 'run-done'").run();   // later rows read run-done
+    getDb().prepare("UPDATE pipelines SET archived_at = NULL WHERE id = 'run-done'").run();
   }
 });
 
@@ -278,7 +274,7 @@ test('chat scope: another signed-in person\'s chat is 404 SCOPE_GONE (the tool r
   const theirs = askStore.createThread({ title: 'theirs', createdBy: 'alice@x.test' }).id;
   askStore.updateThread(theirs, { context: { pinned: true, projectKey: key } });
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   try {
     const own = await fetch(`${base}/api/tools/files?scope=chat&threadId=${theirs}`, { headers: { 'x-test-user': 'alice@x.test' } });
     assert.equal(own.status, 200);
@@ -307,7 +303,7 @@ test('GET /api/tools/changes: a folder that is not a git repository is 409 NOT_A
 test('bulk archive closes the run\'s shells', async () => {
   const dir = await realpath(tmpDir('worca-cc-apiterm-wt-'));
   created.push(dir);
-  seedPipelineRow({ id: 'run-bulk', projectKey: key, status: 'interrupted', branch: { feature: 'worca/b', worktreeDir: dir } });   // bulk Archive takes ended or interrupted runs
+  seedPipelineRow({ id: 'run-bulk', projectKey: key, status: 'interrupted', branch: { feature: 'worca/b', worktreeDir: dir } });
   const s = await post(`/api/runs/run-bulk/terminal?projectKey=${encodeURIComponent(key)}`, { cols: 80, rows: 20 });
   assert.equal(s.status, 201);
   const { session } = await s.json();
@@ -332,7 +328,6 @@ test('the retention sweep closes the shells of the runs it archives (dev #1067 a
   _testing.sockets.add(tab);
   const out = await _testing.sweepRunRetention(1).finally(() => _testing.sockets.delete(tab));
   assert.deepEqual(out.archived, ['run-old']);
-  // #1659: named by pipeline, so a tab drops a parked copy the server holds no entry for.
   assert.deepEqual(frames.filter((f) => f.type === 'pipelines-changed' && f.removedPipelineIds).map((f) => f.removedPipelineIds), [['run-old']]);
   assert.ok(getDb().prepare("SELECT archived_at FROM pipelines WHERE id = 'run-old'").get().archived_at, 'the run is archived');
   await waitFor(async () => (await getJson('/api/terminal')).sessions.find((x) => x.id === session.id)?.status !== 'running');
@@ -383,7 +378,6 @@ test('deleting a chat whose mirrored tabs cannot be dropped still deletes it (ne
   await g.json();
 });
 
-// ── The tool panel's tabs for the chat (issue 1064 slice 3) ──
 // Why: On the default range these tests would depend on what this machine runs on those ports.
 async function withQuietPort(fn) {
   const quiet = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/plain' }); s.end('quiet'); });
@@ -411,9 +405,8 @@ test('the tab mirror: PUT/GET per chat and project; cross-origin, run scopes and
   assert.equal(crossGet.status, 403, 'another local page cannot read the tab list (terminalCallerOk)');
   const run = await fetch(`${base}/api/tools/tabs?scope=run&runId=run-live`);
   assert.equal(run.status, 400); await run.json();
-  const g = await fetch(`${base}/api/tools/tabs?${tabsQ('ask_ffffffff')}`);   // no such chat
+  const g = await fetch(`${base}/api/tools/tabs?${tabsQ('ask_ffffffff')}`);
   assert.equal(g.status, 404); await g.json();
-  // An archived chat: archive it through its own route, the way the page does.
   const askStore = await import('../src/core/ask/store.mjs');
   const arch = askStore.createThread({ title: 'to archive' }).id;
   const pre = await put(`/api/tools/tabs?${tabsQ(arch)}`, { tabs: [{ id: 'tab_ar1', kind: 'files' }] });
@@ -486,7 +479,7 @@ test('the tab mirror: another signed-in person\'s chat is 404 SCOPE_GONE (askThr
   const theirs = askStore.createThread({ title: 'theirs tabs', createdBy: 'alice@x.test' }).id;
   askStore.updateThread(theirs, { context: { pinned: true, projectKey: key } });
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   try {
     const own = await put(`/api/tools/tabs?${tabsQ(theirs)}`, { tabs: [{ id: 'tab_al1', kind: 'files' }] }, { 'x-test-user': 'alice@x.test' });
     assert.equal(own.status, 200);
@@ -500,7 +493,6 @@ test('the tab mirror: another signed-in person\'s chat is 404 SCOPE_GONE (askThr
   } finally { delete process.env.WORCA_IDENTITY_HEADER; delete process.env.WORCA_IDENTITY_TRUSTED_PROXIES; }
 });
 
-// Tool tabs in a workspace chat (issue 1955): the assistant names a member project; the tool routes check it again.
 let wsFixture = null;
 const workspaceChat = () => (wsFixture ||= buildWorkspaceChat());
 async function buildWorkspaceChat() {

@@ -1,8 +1,3 @@
-// test/ui-skill-import.test.mjs — the Import skill modal (skills registry spec §6.4, §5, §2b-8): the four sources and the
-// source each builds (Paste's Name optional), Browse, a git repository's skill folders offered as a pick, the preview step
-// (the name from SKILL.md, read-only; file tree with sizes and flags; summary, limits; the consent with its shell-block and
-// hooks lines), Import, Back/Cancel discarding the stage, refusals in the modal, problems blocking Import, the hosted
-// sources; and the Skills view's Import skill button.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -30,12 +25,10 @@ const INS = {
     { path: 'references/example.env', kind: 'token', text: 'text shaped like an API token' },
     { path: 'references/example.env', kind: 'token', text: 'text shaped like an API token' }],
 };
-// An escaping symlink is a problem as well as a finding: never copied, and Import is blocked.
 const LINKED = { ...INS, problems: ['references/schema.sql: a link that leaves the skill folder'],
   findings: [...INS.findings, { path: 'references/schema.sql', kind: 'symlink', text: '→ ../../db/schema.sql leaves the folder' }] };
 const STAGE = '0123456789abcdef';
 
-// `shows`: the fake modal answers app.js's `shows(node)` (is this node in the open dialog?), as the real shell does.
 function harness({ over = {}, onRefused, home = [{ name: 'graphify', description: 'Any input to a knowledge graph' }], folderImports, shows = false } = {}) {
   const calls = [];
   const done = [];
@@ -141,7 +134,6 @@ test('Git URL, Paste and your Claude Code skills build their sources; Paste\'s N
   const p2 = harness();
   click(body(p2.modal).querySelector('[data-imp-src="paste"]'));
   type(body(p2.modal).querySelector('[data-imp="pname"]'), ' notes ');
-  // A SKILL.md with frontmatter but no name: (P1 refuses one with no frontmatter at all, so the Name never rescues that).
   type(body(p2.modal).querySelector('[data-imp="content"]'), '---\ndescription: Notes\n---\nPlain instructions.\n');
   await act(p2.modal, 'Preview');
   assert.deepEqual(sourceSent(p2), { source: { kind: 'paste', content: '---\ndescription: Notes\n---\nPlain instructions.\n', name: 'notes' } });
@@ -279,7 +271,7 @@ test('a preview that lands after Cancel, after another source was picked or afte
   const x = harness({ shows: true, over: { 'POST /api/skills/import/preview': () => d.answer } });
   type(body(x.modal).querySelector('[data-imp="path"]'), '/src/db-migrations');
   reading = act(x.modal, 'Preview');
-  x.modal.opened = null;   // the shell's own Close: no Cancel runs
+  x.modal.opened = null;
   d.land();
   await reading;
   await settle();
@@ -338,13 +330,11 @@ test('a hosted Worca: only Git URL and Paste; the summary counts only the findin
   assert.match(body(m.modal).textContent, /Folder and Claude Code imports need a local Worca\./);
   assert.equal(inspectionSummary({ files: [{ path: 'SKILL.md', bytes: 1024 }], bytes: 1024, scripts: [], shellBlocks: 0, findings: [] }),
     '1 file · 1.0 kB · 0 scripts · 0 shell blocks');
-  // P1 reports a link that stays inside the folder as a `symlink` finding AND lists it among the files (imported as a copy).
   const inside = { files: [{ path: 'SKILL.md', bytes: 1024 }, { path: 'docs/link.md', bytes: 10 }], bytes: 1034, scripts: [], shellBlocks: 0,
     findings: [{ path: 'docs/link.md', kind: 'symlink', text: 'symlink inside the skill folder (imported as a copy)' }] };
   assert.equal(inspectionSummary(inside), '2 files · 1.0 kB · 0 scripts · 0 shell blocks', 'a copied link is not counted as a dropped one');
   const link = [...fileTree(doc, inside).querySelectorAll('.sk-tree-row')].find((r) => r.querySelector('.mono').textContent === 'docs/link.md');
   assert.deepEqual([...link.querySelectorAll('.sk-flag')].map((f) => `${f.className}|${f.textContent}`), ['badge amber sk-flag|symlink · imported as a copy']);
-  // P1 lists at most 50 findings of a kind, then one "… and N more": the summary counts the rest too.
   const many = Array.from({ length: 50 }, () => ({ path: 'SKILL.md', kind: 'expansion', text: '${HOME}' }));
   assert.equal(inspectionSummary({ files: [{ path: 'SKILL.md', bytes: 1024 }], bytes: 1024, scripts: [], shellBlocks: 0,
     findings: [...many, { path: 'SKILL.md', kind: 'expansion', text: '… and 70 more' }] }), '1 file · 1.0 kB · 0 scripts · 0 shell blocks · 120 ${…} references');

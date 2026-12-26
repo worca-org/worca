@@ -1,6 +1,3 @@
-// test/ui-ask-widgets-display.test.mjs — the inline display widgets (ask-forms
-// §6.1). They add nothing to the answer, and every agent string reaches the DOM
-// through textContent — markdown ONLY through the injected host pipeline.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

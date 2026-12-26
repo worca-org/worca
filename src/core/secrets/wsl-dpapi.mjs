@@ -1,8 +1,3 @@
-// src/core/secrets/wsl-dpapi.mjs — the WSL2 backend without a Secret Service: the vault key is wrapped by Windows
-// DPAPI (scope CurrentUser) through Windows PowerShell 5.1 at its fixed absolute path, never `powershell.exe` from
-// PATH. The wrapped key lives beside the vault in WRAPPED_KEY_FILE. Key material travels only on the child's stdin:
-// the arguments are two fixed constants, the environment is the parent's, stderr is dropped and stdout never reaches
-// an error.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { accessSync, constants, linkSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -12,7 +7,6 @@ import { WRAPPED_KEY_FILE } from './files.mjs';
 
 const STDOUT_CAP = 64 * 1024;
 const MAX_WRAPPED_BYTES = 4096;
-// A backstop only: callStore bounds every call and aborts the signal first.
 const RUN_TIMEOUT_MS = 10_000;
 
 const script = (call) => [
@@ -25,17 +19,11 @@ const script = (call) => [
 const encoded = (s) => Buffer.from(s, 'utf16le').toString('base64');
 const BASE_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand'];
 
-/** The two fixed PowerShell argument lists. Nothing else is ever passed on the command line. */
 export const DPAPI_ARGS = Object.freeze({
   protect: Object.freeze([...BASE_ARGS, encoded(script('Protect'))]),
   unprotect: Object.freeze([...BASE_ARGS, encoded(script('Unprotect'))]),
 });
 
-/**
- * Run `file args` with `input` on stdin. Resolves `{ code, stdout }`: stdout capped at 64 KiB, stderr read and
- * dropped, the child killed on timeout or abort (code null), and a spawn failure such as ENOENT gives
- * `{ code: null, stdout: '' }`. Never rejects.
- */
 export function runWithInput(file, args, { input = '', timeoutMs = RUN_TIMEOUT_MS, signal } = {}) {
   return new Promise((resolve) => {
     let child;
@@ -56,7 +44,7 @@ export function runWithInput(file, args, { input = '', timeoutMs = RUN_TIMEOUT_M
       resolve(r);
     };
     function kill() {
-      try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      try { child.kill('SIGKILL'); } catch {}
       finish({ code: null, stdout: '' });
     }
     const timer = setTimeout(kill, timeoutMs);
@@ -77,7 +65,6 @@ export function runWithInput(file, args, { input = '', timeoutMs = RUN_TIMEOUT_M
   });
 }
 
-/** WSL_POWERSHELL when it is executable, else null. PATH is never searched. */
 export function findPowershell({ accessImpl = accessSync } = {}) {
   try {
     accessImpl(WSL_POWERSHELL, constants.X_OK);
@@ -90,7 +77,6 @@ export function findPowershell({ accessImpl = accessSync } = {}) {
 const storeError = (code) => Object.assign(new Error(`OS key store: ${code}`), { code });
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
-/** An OS store (kind `wsl-dpapi`) that keeps `home`'s vault key DPAPI-wrapped in WRAPPED_KEY_FILE. */
 export function dpapiOsStore({ home, powershell, run = runWithInput }) {
   const file = join(home, WRAPPED_KEY_FILE);
 
@@ -120,8 +106,6 @@ export function dpapiOsStore({ home, powershell, run = runWithInput }) {
       }
       return key;
     },
-    // The migration's preflight: protect 32 random bytes, unprotect them, compare. Both on stdin; no file is written,
-    // so nothing is left to delete.
     async probe({ signal } = {}) {
       const bytes = randomBytes(32);
       const p = await run(powershell, DPAPI_ARGS.protect, { input: bytes.toString('base64'), timeoutMs: RUN_TIMEOUT_MS, signal });
@@ -133,14 +117,12 @@ export function dpapiOsStore({ home, powershell, run = runWithInput }) {
       if (!text) throw storeError('probe-missing');
       if (!BASE64_RE.test(text) || !Buffer.from(text, 'base64').equals(bytes)) throw storeError('probe-mismatch');
     },
-    // Remove the wrapped key file (export). No PowerShell call: the file is the item. False when it was not there.
     async deleteKey() {
       try { unlinkSync(file); return true; } catch (err) {
         if (err?.code === 'ENOENT') return false;
         throw storeError('unavailable');
       }
     },
-    // Create-only: a temp file at 0600, then a link to the final name (EEXIST means exists), then the temp is removed.
     async setKey(key, { signal } = {}) {
       if (statOf()) throw storeError('exists');
       const r = await run(powershell, DPAPI_ARGS.protect, { input: Buffer.from(key).toString('base64'), timeoutMs: RUN_TIMEOUT_MS, signal });
@@ -157,7 +139,7 @@ export function dpapiOsStore({ home, powershell, run = runWithInput }) {
       } catch (err) {
         throw err?.code === 'exists' || err?.code === 'unavailable' ? err : storeError('unavailable');
       } finally {
-        try { unlinkSync(tmp); } catch { /* never created */ }
+        try { unlinkSync(tmp); } catch {}
       }
     },
   };

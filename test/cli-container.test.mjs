@@ -1,8 +1,3 @@
-// test/cli-container.test.mjs
-// `worca container` (src/cli/container.mjs): the wrapper around `docker compose`.
-// Every runtime call goes through an injected exec, so nothing here needs Docker.
-// The project-scoped box (src/cli/container-mounts.mjs) is planned against real temp repos; only the
-// `docker compose config` test needs Docker, and it is skipped without it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -26,7 +21,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
 useTempHome(after);
-// maskSettingsFor reads the user layer from $HOME/.worca-cc/settings.json: keep the developer's own settings out.
 const savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 const scratchHome = tmpDir('worca-container-home-');
 process.env.HOME = scratchHome;
@@ -36,7 +30,6 @@ after(() => {
   rmSync(scratchHome, { recursive: true, force: true });
 });
 
-/** A fake runtime: records every call; `compose version` succeeds for `available` binaries. */
 function fakeExec(available = ['docker']) {
   const calls = [];
   const exec = (cmd, args, opts = {}) => {
@@ -47,7 +40,6 @@ function fakeExec(available = ['docker']) {
   };
   return { exec, calls };
 }
-// aliasesOf: no mask has another spelling here, as on a case-sensitive filesystem (a Mac's is not; see the alias tests).
 const io = () => {
   const lines = [];
   const fails = [];
@@ -214,9 +206,6 @@ test('the real CLI routes `worca container help` and lists the subcommand in --h
 
 const POSIX_ONLY = process.platform === 'win32' && 'POSIX paths and symlinks';
 
-/** A real repo, by its real path (macOS /var → /private/var): an untracked .env, an ignored .env.local, a committed
- *  config/.env, a .env.example, a .tfvars, a link to a file inside, a link out of the project, and a legacy worca
- *  checkout holding a .env. */
 function secretProject() {
   const repo = realpathSync.native(tmp());
   const git = (...args) => { const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
@@ -237,7 +226,6 @@ function secretProject() {
   writeFileSync(join(repo, '.worca-cc', 'worktrees', 'r1', '.env'), 'RUN=own\n');
   return repo;
 }
-/** The mask targets an overlay binds, in file order (each volume line is a JSON flow map with `$` doubled). */
 const maskTargets = (yml) => yml.split('\n').filter((l) => l.startsWith('      - ')).map((l) => JSON.parse(l.slice(8).replaceAll('$$', '$')));
 
 test('secretPathsUnmask is a project setting validated like secretPaths', () => {
@@ -312,7 +300,6 @@ test('maskAliases: a mask that another spelling opens on this filesystem is name
     const cafe = 'config/café.pem'.normalize('NFC');
     mkdirSync(join(d, 'config'));
     writeFileSync(join(d, '.env'), 'x\n'); writeFileSync(join(d, cafe), 'k\n'); writeFileSync(join(d, 'plain.key'), 'k\n');
-    // What this filesystem does, probed apart from the code: APFS (a Mac) folds case and Unicode form, ext4 neither.
     const folds = existsSync(join(d, '.ENV'));
     const forms = existsSync(join(d, cafe.normalize('NFD')));
     const got = maskAliases(d, ['.env', cafe, 'gone.pem']);
@@ -378,7 +365,6 @@ test('up --project: only that folder is bound, its untracked secrets are masked,
     const o = io();
     assert.equal(await cmdContainer(['up', '--project', repo, '--projects', '/Users/me/dev'], { ...o, exec, dir }), 0);
     const box = boxName(repo);
-    // Compose calls only: `up` on the plain box also asks `docker ps` whether the hardened box holds the port.
     const first = calls.filter((k) => k.cmd === 'docker' && k.args[0] === 'compose' && k.args[1] !== 'version');
     assert.deepEqual(first.map((k) => k.args), [['compose', '-f', 'compose.yml', 'down'], ['compose', '-p', box, '-f', 'compose.yml', '-f', MOUNT_FILE, 'up', '-d']],
       'the whole-folder box is stopped first, then the project starts in a box (and volumes) of its own');
@@ -496,7 +482,7 @@ test('up --project refuses a folder that holds the Worca home, before it stops o
   const dir = tmp();
   const holder = realpathSync.native(tmp());
   const savedWorcaHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = holder;   // worcaHome() is <holder>/.worca-cc: its database and settings sit inside
+  process.env.WORCA_HOME = holder;
   try {
     const { exec, calls } = fakeExec();
     const o = io();

@@ -1,6 +1,3 @@
-// test/chat-flow-no-workflow-names.test.mjs — a guard (chat flow O12): none of the files the chat flow plan adds under
-// src/ and ui/ names a workflow by its id or its name. The chat reaches a workflow through the catalog's marks
-// ("writes plans", "takes a plan"), never through `wf_plans`, `wf_build_plan` or the old Shaper's name.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';

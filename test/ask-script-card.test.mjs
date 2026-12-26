@@ -1,9 +1,3 @@
-// test/ask-script-card.test.mjs
-// G6: the chat's script tools never run unsaved code or replace a saved script on their own. test_script with a
-// `draft` and every save_script stop at an approval card (src/core/ask/script-approval.mjs); the card route in
-// ui/server.mjs runs or saves behind the user's click and the event turn hands the model what happened. Running a
-// saved script by its key still runs at once. Rows: the tools (fake bundle), the bundle's dry run over the real
-// store, the card shape and the event text, the reducer hook, and the route over WORCA_MOCK.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -38,7 +32,6 @@ function fakeTools({ pin = null, over = {} } = {}) {
     list: async () => [],
     read: async (key) => (key === 'mark' ? { key, origin: 'user', runtime: 'node', writable: true, meta: { key, ...META }, source: SRC, sourceWin32: null, cases: [], userCases: [] } : null),
     save: async (input) => { saves.push(input); return { ok: true, key: input.key, created: false, path: '/h/.worca-cc/scripts/mark.mjs', link: `#scripts/${input.key}` }; },
-    // The real bundle's rule (script-approval.mjs savedRunNeedsCard) over this fake's read().
     async runNeedsCard(key, params) { return savedRunNeedsCard(await this.read(key), params); },
     test: async (input) => { tests.push(input); return { ok: true, result: { status: 'clean', exitCode: 0 } }; },
     ...over,
@@ -238,8 +231,6 @@ test('card view: a save that removes exitCodes or cases says so, never reads as 
   assert.match(sections.get('Test cases: removed')?.textContent ?? '', /test case of this script is deleted/);
 });
 
-// ── the route, over the real server (WORCA_MOCK) ─────────────────────────────
-
 let homeDir, osHome, prevHome, prevOs, srv, base, mod, store, scriptStore;
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
@@ -271,7 +262,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -295,7 +286,6 @@ async function seedCard(card) {
 }
 const noticeOf = async (threadId) => (await snapshot(threadId)).messages.filter((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic)).map((m) => m.blocks[0].text);
 
-/** A draft whose program leaves a marker file: the proof that it ran (or did not). */
 function markerDraft(marker) {
   const source = `import { writeFileSync } from 'node:fs';\nexport default async function () { writeFileSync(${JSON.stringify(marker)}, 'ran'); return { summary: 'marked' }; }\n`;
   return scriptApprovalCard('test_script', { key: 'markDraft', draft: { meta: META, source } }, { pin: null }).card;
@@ -343,7 +333,6 @@ test('route: a save card replaces the saved script only on the click', async () 
   assert.equal(after.meta.updatedBy?.by ?? after.meta.updatedBy, `ask:${threadId}`, 'stamped as the chat\'s change');
 });
 
-// ── V1 + V4: a run by key the user did not write, or with a command/code param set, stops at a card that shows it ──
 const SHELL_META = { key: 'shell', displayName: 'Shell', runtime: 'shell', params: [{ id: 'command', type: 'command', default: 'echo hello' }] };
 const builtinShell = { key: 'shell', origin: 'builtin', runtime: 'shell', writable: false, meta: SHELL_META, source: '', sourceWin32: null, cases: [], userCases: [] };
 const userShell = { ...builtinShell, origin: 'user', writable: true };
@@ -453,12 +442,10 @@ test('a save card replaces the script it was made for: one changed since is left
   const r = await applyScriptCard(card, { scripts: deps });
   assert.deepEqual([r.ok, r.error], [false, 'script "casMe" changed since this card was made — nothing was saved; ask the chat again']);
   assert.equal((await scriptStore.readScript('casMe')).source, theirs);
-  // The same script saved again by someone else (new stamps only) is no change; and one that was deleted is not put back.
   const now = scriptApprovalCard('save_script', input, { saved: await deps.read('casMe') }).card;
   await scriptStore.updateScript('casMe', { meta: { description: 'Mine.' }, source: theirs, by: 'cli' });
   assert.equal((await applyScriptCard(now, { scripts: deps })).ok, true);
   assert.equal((await scriptStore.readScript('casMe')).source, next);
-  // A save on its way when Apply is pressed, and new cases alone, are changes too.
   const again = scriptApprovalCard('save_script', { ...input, source: SRC }, { saved: await deps.read('casMe') }).card;
   const [, late] = await Promise.all([scriptStore.updateScript('casMe', { source: theirs, by: 'ui' }), applyScriptCard(again, { scripts: deps })]);
   assert.match(late.error, /changed since this card was made/);

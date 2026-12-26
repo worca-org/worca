@@ -1,7 +1,3 @@
-// test/ui-run-sequence-card.test.mjs — plan 05 (05-5, C15; README S19): the card for several runs in a row. Its four
-// lines (the title; the plans with More, which opens the members; the project, the count and the workflow; the source
-// and the branches), its chips, Decline and Start <n> runs to plan 04's door (ctx.startSequence), the door's answers,
-// and the one line after an answer (the sequence's word, View runs). The last rows go through the real panel ctx.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -137,8 +133,6 @@ test("line 4: 'dev → 4 branches, each on the one before'", async () => {
   assert.equal(rows[1].querySelector('.sr-only').textContent, ' to ');
 });
 
-// ---- a source the person can change: one popover, two trees ----
-
 const REMOTE = { name: 'origin', branches: ['main', 'dev', 'release/2'] };
 const leaf = (c, from, name) => c.doc.querySelector(`.rpc-tree-leaf[data-from="${from}"][data-name="${name}"]`);
 
@@ -261,7 +255,6 @@ test('Start posts the two ids, and the picked branch when the card named none', 
   assert.deepEqual(p.rec.starts, [{ id: 'card_00a0c501', opts: { sourceBranch: 'dev' } }]);
 });
 
-// #1854, as on a run's card: a choice of one is no choice.
 test('a branch needed in a project with one branch: it is picked, Start is on and sends it', async () => {
   const gate = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: ['acme-web'] } };
   const p = await paint({ ...SEQ, sourceBranch: null }, { runDefaults: () => gate, branchesOf: () => ({ status: 'ok', branches: ['main'], current: 'main' }) });
@@ -309,7 +302,6 @@ test('Start 4 runs reads Starting… and a second press posts nothing', async ()
   assert.equal(startLabel(c), 'Starting…', 'an accepted start waits for the flip frame');
 });
 
-/** A run's card or a sequence's with no branch of its own, whose starts wait for `answers.shift()`. */
 function bothCards(answers) {
   const start = () => { const r = answers.shift(); return r instanceof Error ? Promise.reject(r) : r; };
   return [
@@ -328,7 +320,6 @@ test('a run card and a sequence card take a refused start the same way: live aga
       const say = `${which}, ${name}`;
       const t = makeCtx();
       const b = block(card);
-      // The person picked a branch: a server that asks for one again takes that pick back.
       const picks = new Map(blocked ? [[b.id, { from: 'local', name: 'dev' }]] : []);
       Object.assign(t.ctx, start, { cardHolds: createCardHolds(), cardPicks: picks });
       const made = build(b, t.ctx);
@@ -427,7 +418,6 @@ test('Decline posts dismissed; the line reads Declined with Undo', async () => {
   assert.equal(c.rec.starts.length, 1, 'Undo brings back a live card');
 });
 
-/** How a started line's sequence ended or what it waits for ('' while it works): the anchor's end word. */
 const endWord = (c) => { const e = c.q('.rpc-line-end'); return e && !e.hidden ? e.textContent : ''; };
 
 test('answered: Started runs · title · View runs opens #group/seq_…; pokes of a member run read it again', async () => {
@@ -488,7 +478,6 @@ test('answered: a read that is out is waited for, one that failed is made again 
   assert.equal(c.rec.reads.length, 2);
   await tick(1);
   assert.equal(c.rec.reads.length, 3);
-  // A sequence that stopped may go on: it is read until it is done or canceled.
   answer = () => ({ id: SEQ_ID, state: 'stopped', members: [] });
   await tick(30_000);
   await tick(30_000);
@@ -522,12 +511,10 @@ test('answered done: the green check and Finished, the title; canceled: the dark
   const unread = await paint(SEQ, {}, { state: 'started', sequenceId: SEQ_ID });
   assert.equal(unread.q('.rpc-line').dataset.state, 'starting', 'before the first read');
   assert.equal(endWord(unread), '');
-  // An answer naming another sequence is not this card's: the line keeps what it had.
   const other = await paint(SEQ, { readSequence: () => ({ id: 'seq_0000beef', state: 'canceled', members: [] }) }, { state: 'started', sequenceId: SEQ_ID });
   assert.equal(other.q('.rpc-line').dataset.state, 'starting', 'another sequence\'s view is dropped');
 });
 
-// ---- the real panel ctx: startSequence and readSequence ----
 const THREAD = { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} };
 function api(rec) {
   return (url, opts) => {
@@ -613,8 +600,6 @@ test('the panel: a started run-sequence card is never a run progress card, regis
   ctx.panel.destroy();
 });
 
-// Chat flow C4 (p5-t2): a sequence card Worca is starting by itself (`starting`) and one it held (`held`): the same two
-// looks as the run proposal card. A cleared key stays stored as null, so the card reads both keys for truth.
 const HELD = Object.freeze({ code: 'outside', why: 'This chat read a web page or another outside source, so it asks first.' });
 
 test('starting draws the line with the word Starting and no button; the door\'s flip with its id becomes the row', async () => {
@@ -658,7 +643,6 @@ test('held.why is on the extra line: amber, with its icon, after a refusal and b
   const p = await paint({ ...SEQ, sourceBranch: null }, { runDefaults: () => gate }, { held: { ...HELD } });
   assert.equal(p.q('.rpc-extra').textContent, HELD.why);
   assert.equal(p.q('.rpc-start').getAttribute('aria-disabled'), 'true', 'the pick still holds Start');
-  // Starting that clears into held: the four lines again, with the reason.
   const s = await paint(SEQ, {}, { starting: true });
   s.made.handle.blockChanged(block(SEQ, { starting: null, held: { code: 'refused', why: 'Not started by itself: This card is being started.' } }));
   await settle();
@@ -689,8 +673,6 @@ test('a click that starts a held card clears its line', async () => {
   c.made.dispose();
 });
 
-// Chat flow C16 (p6-t2): a plans-first card. Its one member is the planning run and its top-level workflow is the build
-// workflow's. Every reader of the member count says "plans first", never "1 run".
 const PF_BRIEF = 'Add team invites: invite by email, an accept page, roles and seat limits. An invite expires after seven days, '
   + 'a resend makes a new link, and pending invites count as seats.';
 const PF = Object.freeze({
@@ -701,7 +683,6 @@ const PF = Object.freeze({
   members: [{ position: 1, title: 'Plan: Team invites', brief: PF_BRIEF, workflowId: 'wf_plan_it', dependsOn: [] }],
 });
 const RUN_COUNT = /\b\d+ runs?\b/;
-/** Everything a person reads or hears on the card: its text, every label and every title. */
 const spoken = (el) => [el.textContent, ...[el, ...el.querySelectorAll('*')]
   .flatMap((n) => ['aria-label', 'title'].map((a) => n.getAttribute(a) || ''))].join('\n');
 
@@ -735,7 +716,6 @@ test('plans first: the title, the brief with More, "worca · plans first, then B
   assert.deepEqual(c.rec.starts, [{ id: 'card_00a0c501', opts: {} }]);
   assert.deepEqual(c.rec.announced, ['Starting: plans first']);
   assert.equal(startLabel(c), 'Starting…');
-  // A short brief has no More; a card with no title is the planning run's.
   const short = await paint({ ...PF, title: '', members: [{ ...PF.members[0], brief: 'Add team invites.' }] });
   assert.equal(short.q('.rpc-more'), null);
   const box = short.q('.rpc-brief');
@@ -760,7 +740,6 @@ test('plans first answered: the sequence line (Started runs, the title, View run
   assert.equal(c.q('.rpc-line-act').textContent, 'View runs');
   assert.doesNotMatch(spoken(c.el), RUN_COUNT);
   c.made.dispose();
-  // Declined with the brief open: the line, then Undo brings back the card with the brief closed.
   const d = await paint(PF);
   click(d.q('.rpc-more'));
   click(d.q('.rpc-decline'));
@@ -775,7 +754,6 @@ test('plans first answered: the sequence line (Started runs, the title, View run
   assert.equal(d.q('.rpc-line'), null);
   assert.equal(d.q('.rpc-full').hidden, false);
   assert.equal(startLabel(d), 'Start');
-  // A card with no title: its line names the planning run.
   const untitled = await paint({ ...PF, title: '' }, {}, { state: 'dismissed' });
   assert.equal(untitled.q('.rpc-line-title').textContent, 'Plan: Team invites');
 });

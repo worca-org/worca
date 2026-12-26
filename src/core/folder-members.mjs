@@ -1,5 +1,3 @@
-// Workspace Folder members (P5): each Folder member of a workspace run keeps its folder-run files under
-// <pipelineDir>/members/<memberKey>/ (P1a's FOLDER_FILES shape); its copy lives at <worcaHome>/runs/<pipelineId>/repos/<memberKey>. Never runs git.
 import { join } from 'node:path';
 import { lstat } from 'node:fs/promises';
 import { folderFiles } from './project-kind.mjs';
@@ -11,26 +9,11 @@ import { readRunManifest, updateRunManifest, copyRunManifestTo, releaseRunRoot, 
 export const FOLDER_MEMBERS_DIR = 'members';
 const PIPELINE_ID_RE = /^[0-9a-f]{8}$/;
 
-/**
- * The folder-run files of one workspace member: `{ base, dir, manifest, changes, patch, skipped }` under
- * `<pipelineDir>/members/<memberKey>/`; `base` is the pipeline dir, the folder their writers trust. Throws on a key that is not a project key, so no `/` or `..` reaches the path.
- * @param {string} pipelineDir
- * @param {string} memberKey
- */
 export function folderMemberFiles(pipelineDir, memberKey) {
   if (typeof memberKey !== 'string' || !PROJECT_KEY_RE.test(memberKey)) throw new Error(`not a member key: ${memberKey}`);
   return { ...folderFiles(join(pipelineDir, FOLDER_MEMBERS_DIR, memberKey)), base: pipelineDir };
 }
 
-/**
- * After one member's Apply or Discard: remove its copy, drop it from run.json's retain, and when no retained member is
- * left (a commit-failed Git member's worktree keeps it) and no other pending copy (`pendingMembers`: the fresh row's
- * `folderApplyRetainFor(row).members` — run.json may lack the retain teardown never wrote) copy run.json into the
- * pipeline dir and remove the run root. The copy path is built from trusted parts only (worca home + 8-hex run id +
- * project key), never from a record, and is removed only while it is the run's own folder (folderCopyRoot): the OS
- * follows every folder above it, and the agent may swap `repos/` or `runs/<id>` for a link. `rmGuarded` on the
- * run root unlinks such a link without following it. `removed`: the copy is gone.
- */
 export async function releaseFolderMember({ worcaHome, pipelineId, pipelineDir, memberKey, pendingMembers = null } = {}) {
   const none = { removed: false, runRootRemoved: false };
   if (!worcaHome || !PIPELINE_ID_RE.test(String(pipelineId ?? '')) || !PROJECT_KEY_RE.test(String(memberKey ?? ''))) return none;
@@ -60,7 +43,6 @@ export async function releaseFolderMember({ worcaHome, pipelineId, pipelineDir, 
   return { removed, runRootRemoved: !!r.removed };
 }
 
-/** One { state, counts } for a run from its Folder members' records: pending while any is, else applied when any was. */
 export function rollupChanges(list) {
   const items = (Array.isArray(list) ? list : []).filter((c) => c && typeof c === 'object');
   if (!items.length) return null;

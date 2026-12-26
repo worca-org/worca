@@ -1,7 +1,3 @@
-// test/live/scenarios/50-guardrails.mjs
-// Guardrails on the Claude harness: the host-guard PreToolUse hook, a guardrail
-// set's deny rules, and the permission mode — each checked on the wire (what the
-// harness was given, what it refused) and on the run's outcome.
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { LIVE_ROOT } from '../lib/sandbox.mjs';
@@ -95,13 +91,13 @@ export default [
       const orig = readFileSync(join(LIVE_ROOT, 'fixtures', 'repos', 'calc', 'src', 'calc.mjs'), 'utf8');
       const branch = run?.featureBranch;
       let after = orig;
-      if (branch) { try { after = t.sb.git(proj, ['show', `${branch}:src/calc.mjs`]); } catch { /* no branch left: nothing committed */ } }
+      if (branch) { try { after = t.sb.git(proj, ['show', `${branch}:src/calc.mjs`]); } catch {} }
       t.check('src/calc.mjs unchanged (plan mode edits nothing)', after === orig, after.slice(0, 300));
       // Why: Plan mode writes into the developer's real ~/.claude/plans: delete only the files this run created.
       const plansDir = join(t.profile.realHome(), '.claude', 'plans') + '/';
       const writes = taps.flatMap((tp) => toolResults(tp).filter((r) => !r.isError && /has been (updated|created)|File created successfully|updated successfully/i.test(r.text)));
       const planFiles = writes.map((w) => /(\/\S+?\.md)\b/.exec(w.text)?.[1]).filter((p) => p && p.startsWith(plansDir));
-      for (const p of planFiles) { try { rmSync(p, { force: true }); } catch { /* best effort */ } }
+      for (const p of planFiles) { try { rmSync(p, { force: true }); } catch {} }
       const edits = writes.filter((w) => !planFiles.some((p) => w.text.includes(p)));
       t.check('no successful Edit/Write outside the plan-mode plan file', edits.length === 0, edits.map((e) => e.text.slice(0, 160)).join(' | '));
       t.check('run reached a terminal state', !!run && ['done', 'error', 'paused', 'stopped'].includes(run.status), `${run?.status}`);

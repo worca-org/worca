@@ -1,47 +1,16 @@
-// ui/public/code-editor.mjs
-// The app's one code editor (scripts-workbench design §W16): a transparent
-// <textarea> laid over a highlighted <pre><code>. The browser keeps the caret,
-// IME and selection of a plain textarea — and its undo ring for TYPED text (a Tab
-// indent assigns `.value`, which resets that ring: the price of no dependency);
-// the colours are painted underneath. No contenteditable, no dependency, no build step.
-//
-// The highlighter is INJECTED (C11): app.js passes one built on the vendored
-// hljs loader, tests pass an escaping stub, and the DEFAULT escapes HTML — so a
-// script's own source can never reach innerHTML unescaped. That injected
-// function is the ONLY thing in this module allowed near innerHTML.
-//
-// The textarea keeps the caller's `name` as data-field, so an editor dropped
-// into the composer's inspector routes through the same delegated change
-// listener a plain textarea did (P1b Task 6).
-//
-// Around that core: a line-number gutter, a bottom drag handle, an opt-in expand
-// button that opens a large editor window, and an opt-in, debounced lint whose
-// warnings sit beside their line. The large window is a SECOND editor in a
-// body-level overlay that mirrors every keystroke into the field's own textarea;
-// the field itself never moves out of its host, so the host's delegated listeners
-// keep seeing it. Lint output reaches the DOM through textContent and title only.
-
 import { icon } from './icons.mjs';
 import { escapeHtml } from '../../src/shared/html.mjs';
 
-/** The default highlighter; the script screens read it from here too. */
 export { escapeHtml };
 
-// Trailing-edge: a burst of keystrokes costs ONE highlight pass. 60 ms is below
-// the threshold where a repaint reads as lag and well above a fast typist's
-// inter-key gap.
 export const HIGHLIGHT_DEBOUNCE_MS = 60;
-// Two spaces, matching the repo's own indentation; a literal tab would render at
-// the browser's default width and fight the highlighted layer's alignment.
 export const TAB_SPACES = '  ';
-// Lint waits for typing to pause: a warning that flickers on every keystroke is noise.
 export const LINT_DEBOUNCE_MS = 1000;
 export const LARGE_EDITOR_ROWS = 30;
-export const MIN_EDITOR_PX = 72;      // ≈ 3 rows; the floor of a drag
-export const GRIP_STEP_PX = 20;       // one keyboard resize step (≈ one row)
-const ROW_PX = 18.6;                  // 12px × 1.55, the layers' shared line height
+export const MIN_EDITOR_PX = 72;
+export const GRIP_STEP_PX = 20;
+const ROW_PX = 18.6;
 
-/** Pure: the height a drag or an arrow press produces. start = current px (0 in jsdom), delta = px moved. */
 export function nextEditorHeight(startPx, deltaPx) {
   return Math.max(MIN_EDITOR_PX, Math.round(startPx + deltaPx));
 }
@@ -50,30 +19,6 @@ let modalSeq = 0;
 const sameWarnings = (a, b) => a.length === b.length
   && a.every((w, i) => w.line === b[i].line && w.message === b[i].message && w.code === b[i].code);
 
-/**
- * @param {object} opts
- * @param {Document} [opts.doc]
- * @param {string}   [opts.value]      initial text
- * @param {string}   [opts.language]   hljs language id, mirrored on data-language
- * @param {boolean}  [opts.readOnly]
- * @param {number}   [opts.rows]
- * @param {string}   [opts.name]       data-field on the textarea ('' = none)
- * @param {?function} [opts.onInput]   called with the new text on every keystroke
- * @param {function} [opts.highlight]  (text, language) -> Promise<string html>
- * @param {boolean}  [opts.lineNumbers] gutter of 1..N line numbers (default true)
- * @param {boolean}  [opts.resizable]   bottom drag handle (default true)
- * @param {boolean}  [opts.expandable]  expand button that opens the large window (default false)
- * @param {string}   [opts.title]       large-window heading
- * @param {string}   [opts.caption]     large-window note under the heading
- * @param {?function} [opts.lint]       (text) -> [{line, message, code?}], sync; null = no lint
- * @param {number}   [opts.lintDelayMs] tests only
- * @param {?function} [opts.onLint]     (warnings) after an input/setValue pass whose result CHANGED
- * @param {?function} [opts.onExpandedChange] (open) after the window opened / after it closed and its change fired
- * @returns {{el:HTMLElement, getValue:()=>string, setValue:(v:string)=>void,
- *            setLanguage:(l:string)=>void, setReadOnly:(b:boolean)=>void,
- *            focus:()=>void, destroy:()=>void, getWarnings:()=>Array,
- *            isExpanded:()=>boolean, expand:()=>void, collapse:()=>void}}
- */
 export function createCodeEditor({
   doc = globalThis.document, value = '', language = 'javascript', readOnly = false,
   rows = 18, name = '', onInput = null, highlight = async (text) => escapeHtml(text),
@@ -82,14 +27,14 @@ export function createCodeEditor({
 } = {}) {
   const win = doc.defaultView || globalThis;
   let lang = String(language || '');
-  let seq = 0;            // paint token: only the newest result may be applied
+  let seq = 0;
   let timer = null;
   let dead = false;
   let lintTimer = null;
   let warnings = [];
   let gutterKey = '';
   let expanded = false;
-  let overlay = null;               // { root, inner, startValue, listeners } while the large window is open
+  let overlay = null;
 
   const el = doc.createElement('div');
   el.className = `code-editor${readOnly ? ' ro' : ''}${lineNumbers ? ' has-gutter' : ''}`;
@@ -107,7 +52,7 @@ export function createCodeEditor({
 
   const pre = doc.createElement('pre');
   pre.className = 'code-editor-hl';
-  pre.setAttribute('aria-hidden', 'true');   // the textarea is the accessible control
+  pre.setAttribute('aria-hidden', 'true');
   const code = doc.createElement('code');
   pre.appendChild(code);
 
@@ -133,7 +78,6 @@ export function createCodeEditor({
       grip.setAttribute('aria-orientation', 'horizontal');
       grip.setAttribute('aria-label', 'Resize editor');
       grip.setAttribute('aria-valuemin', String(MIN_EDITOR_PX));
-      // A guess until the first resize: jsdom has no layout, a browser corrects it on the first drag.
       grip.setAttribute('aria-valuenow', String(Math.round(rows * ROW_PX + 24)));
       grip.tabIndex = 0;
       foot.appendChild(grip);
@@ -158,12 +102,6 @@ export function createCodeEditor({
     el.appendChild(list);
   }
 
-  /** The one innerHTML write. `html` comes from the injected highlighter (or the
-   *  escaping default); anything that is not a string falls back to escaped text.
-   *  The extra '\n' keeps the last row visible — <pre> swallows one trailing
-   *  newline, which would otherwise scroll the layers out of step. The scroll is
-   *  mirrored again after the write: a scroll that came before the new text was
-   *  painted was clamped to the old, shorter text and would stay a line behind. */
   function apply(html, text) {
     code.innerHTML = (typeof html === 'string' ? html : escapeHtml(text)) + '\n';
     pre.scrollTop = ta.scrollTop;
@@ -176,7 +114,7 @@ export function createCodeEditor({
     const at = lang;
     let html = null;
     try { html = await highlight(text, at); } catch { html = null; }
-    if (dead || my !== seq) return;            // destroyed, or a newer paint won
+    if (dead || my !== seq) return;
     apply(html, text);
   }
 
@@ -185,8 +123,6 @@ export function createCodeEditor({
     timer = win.setTimeout(() => { timer = null; void paint(); }, HIGHLIGHT_DEBOUNCE_MS);
   }
 
-  /** The gutter: one row per logical line (no soft wrap, so rows line up), warned lines marked. It is
-   *  rebuilt only when the line count or the warnings change, never per keystroke. */
   function paintGutter() {
     if (!gutter) return;
     const count = ta.value.split('\n').length;
@@ -218,7 +154,6 @@ export function createCodeEditor({
     list.hidden = warnings.length === 0;
   }
 
-  /** The host's lint, made safe: a throw or a malformed entry means "no warning", never a broken field. */
   function safeLint(text) {
     if (typeof lint !== 'function') return [];
     let raw;
@@ -259,8 +194,6 @@ export function createCodeEditor({
     if (gutter) gutter.scrollTop = ta.scrollTop;
   }
 
-  // ---- the bottom grip ------------------------------------------------------
-  // Resizing only ever sets the textarea's height; the text is never touched.
   let drag = null;
   function setHeight(px) {
     ta.style.height = `${px}px`;
@@ -269,7 +202,7 @@ export function createCodeEditor({
   if (grip) {
     grip.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
-      try { grip.setPointerCapture?.(ev.pointerId); } catch { /* jsdom has none */ }
+      try { grip.setPointerCapture?.(ev.pointerId); } catch {}
       drag = { y: ev.clientY, h: ta.offsetHeight, id: ev.pointerId };
     });
     grip.addEventListener('pointermove', (ev) => {
@@ -277,7 +210,7 @@ export function createCodeEditor({
     });
     const endDrag = () => {
       if (!drag) return;
-      try { grip.releasePointerCapture?.(drag.id); } catch { /* not captured */ }
+      try { grip.releasePointerCapture?.(drag.id); } catch {}
       drag = null;
     };
     grip.addEventListener('pointerup', endDrag);
@@ -289,17 +222,12 @@ export function createCodeEditor({
     });
   }
 
-  // ---- the large window -----------------------------------------------------
   function mirror(v) {
     if (ta.value === v) return;
     ta.value = v;
     ta.dispatchEvent(new win.Event('input', { bubbles: true }));
   }
 
-  /** Close the large window. The ORDER matters: the flag drops first; the textarea is back in focus and
-   *  has the final text BEFORE `change` fires (a host repaint on that change would otherwise find it
-   *  detached); `onExpandedChange(false)` comes last, so a host that deferred a repaint runs it after
-   *  the commit. */
   function collapse() {
     if (!expanded || !overlay) return;
     const { root, inner, startValue, listeners } = overlay;
@@ -374,27 +302,15 @@ export function createCodeEditor({
   }
 
   if (expandBtn) {
-    // Without this the button press would blur the textarea first: the host would commit (and a
-    // composer would rebuild its inspector) before the click ever lands.
     const keepFocus = (ev) => ev.preventDefault();
     expandBtn.addEventListener('mousedown', keepFocus);
     expandBtn.addEventListener('pointerdown', keepFocus);
     expandBtn.addEventListener('click', () => expand());
   }
 
-  // Escape arms the NEXT Tab to move focus instead of indenting. The textarea is
-  // the accessible control here (the <pre> is aria-hidden), and an indent handler
-  // that swallows every Tab and Shift+Tab would make it a keyboard trap — no
-  // keyboard user could ever leave it. Escape-then-Tab is the editor convention.
   let tabOut = false;
-  /** Leaving the field cancels a pending Escape: coming back and pressing Tab must
-   *  indent again, the way it does on a field nobody armed. */
   function onBlur() { tabOut = false; }
 
-  /** Tab / Shift+Tab. A caret with no multi-line selection inserts two spaces;
-   *  anything spanning a newline (and every Shift+Tab) re-indents whole lines,
-   *  which is what an editor user expects from a code field. Read-only lets Tab
-   *  through so focus still moves on. */
   function onKeyDown(ev) {
     if (ev.key === 'Escape') { tabOut = true; return; }
     const armed = tabOut;
@@ -463,7 +379,6 @@ export function createCodeEditor({
       if (timer != null) { win.clearTimeout(timer); timer = null; }
       if (lintTimer != null) { win.clearTimeout(lintTimer); lintTimer = null; }
       if (overlay) {
-        // Known gap: no `change` here — the text was already mirrored into the field on every keystroke.
         const { root, inner, listeners } = overlay;
         for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
         inner.destroy();

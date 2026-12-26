@@ -22,9 +22,6 @@ function parseArgs(argv) {
 }
 
 const a = parseArgs(process.argv.slice(2));
-// A bind-mounted repo keeps the host owner on Linux Engine, so the box must run
-// as that user to enter and write it (Docker Desktop translates ownership and
-// needs nothing). This mirrors compose's `user: ${WORCA_UID}:${WORCA_GID}`.
 if (a.user === null && process.platform === 'linux') a.user = `${userInfo().uid}:${userInfo().gid}`;
 const stamp = `${Date.now().toString(36)}`;
 const VOLUME = `worca-smoke-home-${stamp}`;
@@ -46,7 +43,6 @@ function sh(cmd, args, { allowFail = false, input } = {}) {
 }
 const docker = (args, o) => sh('docker', args, o);
 
-/** A throwaway git repo with one commit on `main`; the smoke's "project". */
 function freshRepo() {
   const dir = mkdtempSync(join(tmpdir(), 'worca-docker-smoke-'));
   const git = (args) => sh('git', ['-C', dir, ...args]);
@@ -61,8 +57,6 @@ function freshRepo() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** GET over node:http with an explicit Host header (fetch/undici silently drops a
- *  caller-set Host, which would make the foreign-Host probe test nothing). */
 function get(port, path, host) {
   return new Promise((res, rej) => {
     const req = http.request({ host: '127.0.0.1', port, path, method: 'GET', headers: { host }, timeout: 3000 }, (r) => {
@@ -81,19 +75,12 @@ async function waitHealth(port) {
     try {
       const res = await get(port, '/api/health', 'localhost');
       if (res.status === 200) return JSON.parse(res.body);
-    } catch { /* not up yet */ }
+    } catch {}
     await sleep(500);
   }
   return null;
 }
 
-/**
- * WORCA_DATA_DIR on a fresh named volume at /data (root-owned, as Railway mounts
- * it), container started as root: the entrypoint must own the volume, drop to
- * `worca` for everything it runs, keep HOME on the volume, re-own a top-level
- * dir a later boot finds root-owned, and refuse (78) when it starts non-root on
- * a volume it cannot write.
- */
 async function singleVolume() {
   const env = ['-e', 'WORCA_MOCK=1', '-e', 'WORCA_DATA_DIR=/data', '-v', `${DATA_VOLUME}:/data`];
   const boot = () => {
@@ -103,7 +90,6 @@ async function singleVolume() {
   };
   const inBox = (cmd, user = 'root') => docker(['exec', '--user', user, DATA_NAME, 'sh', '-c', cmd], { allowFail: true }).stdout.trim();
 
-  // Non-root on the root-owned volume: a clear refusal, not a half-working box.
   const nonRoot = docker(['run', '--rm', ...env, a.image, 'true'], { allowFail: true });
   if (nonRoot.status !== 78 || !/RAILWAY_RUN_UID=0/.test(nonRoot.stderr)) {
     fail(`single-volume as non-root: exit ${nonRoot.status}, expected 78 with a RAILWAY_RUN_UID hint`);
@@ -118,8 +104,6 @@ async function singleVolume() {
   }
   ok(`single-volume: /api/health -> ${health.name} ${health.version}`);
 
-  // PID 1 (tini) stays root by design; every node process (CLI + server) must not. Node 24+ names its
-  // main thread MainThread (uv_thread_setname), which is the process name on Linux, so look for both.
   const users = inBox('ps -C node,MainThread -o user= | sort -u');
   if (users !== 'worca') fail(`single-volume: node processes run as [${users.replace(/\n/g, ', ')}], expected only worca`);
   else ok('single-volume: the CLI and server run as worca');
@@ -134,7 +118,6 @@ async function singleVolume() {
 
   await agentIsolation(inBox);
 
-  // Simulate a later image adding/leaving a root-owned top-level dir, then reboot.
   docker(['stop', '-t', '15', DATA_NAME]);
   docker(['run', '--rm', '--user', '0:0', '--entrypoint', 'chown', '-v', `${DATA_VOLUME}:/data`, a.image, 'root:root', '/data/projects']);
   boot();
@@ -147,12 +130,6 @@ async function singleVolume() {
   else ok('single-volume: second boot re-owns a root-owned top-level dir and keeps the DB');
 }
 
-/**
- * Agents under their own uid (src/core/agent-user.mjs): the real runClaude, with asAgent, starts a
- * fake `claude` that reports who it is and what it can reach. It must run as worca-agent, get no
- * GitHub token, be unable to read the server's environment, database or HOME, and still commit in
- * a project worca owns; the server must then be able to remove what the agent wrote.
- */
 async function agentIsolation(inBox) {
   const serverEnv = inBox('tr "\\0" "\\n" < /proc/$(pgrep -u worca -o -x "node|MainThread")/environ | grep -E "^WORCA_AGENT_(USER|HOME)=" | sort', 'worca');
   if (serverEnv !== 'WORCA_AGENT_HOME=/data/agent-home\nWORCA_AGENT_USER=worca-agent') { fail(`agent isolation: server env\n${serverEnv}`); return; }
@@ -202,7 +179,6 @@ async function main() {
     ...(a.user ? ['--user', a.user] : []),
   ];
   try {
-    // 1. CLI: register + mock run.
     console.log(`docker:smoke: image ${a.image}${a.user ? ` as user ${a.user}` : ''}`);
     const cli = docker(['run', '--rm', ...common, a.image,
       'bash', '-c',
@@ -213,9 +189,8 @@ async function main() {
     else if (!/sandbox\t\/projects\/sandbox/.test(cli.stdout)) fail('`worca list` does not show the registered project');
     else ok('CLI: worca add + mock pipeline run + worca list');
 
-    // 2. UI server through a loopback-published ephemeral port.
     docker(['run', '-d', '--name', UI_NAME, '-p', '127.0.0.1:0:4317', ...common, a.image]);
-    const portOut = docker(['port', UI_NAME, '4317/tcp']).stdout.trim();   // "127.0.0.1:55123"
+    const portOut = docker(['port', UI_NAME, '4317/tcp']).stdout.trim();
     const port = Number(portOut.split('\n')[0].split(':').pop());
     if (!port) throw new Error(`cannot read published port from: ${portOut}`);
 
@@ -224,7 +199,7 @@ async function main() {
       try {
         const res = await get(port, '/api/health', 'localhost');
         if (res.status === 200) health = JSON.parse(res.body);
-      } catch { /* not up yet */ }
+      } catch {}
       if (!health) await sleep(500);
     }
     if (!health) {
@@ -241,8 +216,6 @@ async function main() {
       const stop = docker(['stop', '-t', '15', UI_NAME]);
       void stop;
       const code = Number(docker(['wait', UI_NAME]).stdout.trim());
-      // The server exits 143 after SIGTERM; tini (-e 143) reports that as 0, so platforms that
-      // treat a non-zero exit as a crash (Railway) see a clean stop. 137 would be a kill.
       const logs = docker(['logs', UI_NAME], { allowFail: true });
       const graceful = /stopping \(SIGTERM\)/.test(`${logs.stdout}${logs.stderr}`);
       if (code !== 0 || !graceful) {
@@ -251,12 +224,10 @@ async function main() {
       } else ok('UI: docker stop -> graceful SIGTERM, exit 0 (tini maps the server\'s 143)');
     }
 
-    // 3. The volume holds the database.
     const db = docker(['run', '--rm', '-v', `${VOLUME}:/worca`, a.image, 'test', '-s', '/worca/.worca-cc/worca-cc.db'], { allowFail: true });
     if (db.status !== 0) fail('worca-cc.db missing or empty in the home volume');
     else ok('volume: /worca/.worca-cc/worca-cc.db persisted');
 
-    // 4. Single-volume mode (WORCA_DATA_DIR): one root-owned volume, like Railway.
     await singleVolume();
   } finally {
     if (!a.keep) {

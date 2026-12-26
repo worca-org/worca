@@ -1,6 +1,3 @@
-// test/ask-secrets-status.test.mjs — the chat and the secret vault (docs/secrets.md): the get_secrets_status tool
-// (the vault's state, the key store's name and counts by kind, never a value, a secret's name, a key or a path), the
-// security: line's vault= item (no key store call; the header stays within its 1 KB), and the one rule sentence.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';

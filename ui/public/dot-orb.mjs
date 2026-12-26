@@ -1,15 +1,6 @@
-// ui/public/dot-orb.mjs — the worca orb as a sphere of dots on a <canvas>, drawn here (no library). The design board
-// is the "Thinking orb" artifact (claude.ai/artifact/Rx5K3rk9xtjAzCHeUrPXSp). It is still at rest and moves only
-// while a turn runs: thinking (two bright points wander over it), a tool call (a bright patch sweeps across), writing
-// (it spins faster under a rolling wave). Phases ease into each other.
-// A factory, not module state: the caller hands in doc/win, so the jsdom suites drive it with no canvas backend
-// (no requestAnimationFrame there = no getContext call, only data-phase). Both chats use it: the Workflows chat dock
-// (workflows/chat-dock.mjs) and Ask Worca (ask-panel.mjs); thinking-orb.mjs stays only the Auto-proposal page's (run-page/run-graph.mjs).
-
 const TAU = Math.PI * 2;
-const TILT = 0.36;                 // seen a little from above
+const TILT = 0.36;
 
-// spin rad/s · base brightness · twins (two wandering points) · spot (sweeping patch) · wave (rolling band)
 export const ORB_PHASES = Object.freeze({
   rest: Object.freeze({ spin: 0, base: 0.82, twins: 0, spot: 0, wave: 0 }),
   think: Object.freeze({ spin: 0.55, base: 0.42, twins: 1, spot: 0, wave: 0 }),
@@ -18,9 +9,6 @@ export const ORB_PHASES = Object.freeze({
 });
 const KEYS = Object.keys(ORB_PHASES.rest);
 
-/** The live turn's orb phase: a tool or sub-agent still running = 'tool'; the answer streaming = 'write' (the server's
- *  "Writing" label once a tool ran, or text before any tool); anything else = 'think'. `live` is the chat model's
- *  live() ({label, text}), `blocks` the live message's blocks — Ask and the Workflows chat stream the same ones. */
 export function turnPhase(live, blocks = []) {
   if (!live) return 'rest';
   const acts = (Array.isArray(blocks) ? blocks : []).filter((b) => b && (b.kind === 'tool' || b.kind === 'agent'));
@@ -29,7 +17,6 @@ export function turnPhase(live, blocks = []) {
   return 'think';
 }
 
-/** Evenly spread points on a unit sphere (golden-angle spiral), flat [x, y, z, …]. */
 const spheres = new Map();
 export function orbSphere(n) {
   let a = spheres.get(n);
@@ -46,19 +33,12 @@ export function orbSphere(n) {
 
 const unit = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; };
 
-/**
- * @param {{doc: Document, win: Window}} o
- * @returns {{create: (size?: number, cls?: string) => HTMLCanvasElement, set: (el: HTMLCanvasElement, phase: string) => void,
- *   phase: (el: HTMLCanvasElement) => string, destroy: () => void}}
- * — one shared animation loop for every orb it made, running only while one is live or settling: a finished turn eases
- * to a stop, draws its last frame and goes idle. Orbs out of sight skip the easing and snap to rest.
- */
 export function createDotOrbs({ doc, win }) {
   const raf = typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : null;
   const caf = typeof win.cancelAnimationFrame === 'function' ? win.cancelAnimationFrame.bind(win) : null;
   const reduced = () => { try { return Boolean(win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch { return false; } };
   const all = new Set();
-  const state = new WeakMap();      // canvas → its orb
+  const state = new WeakMap();
   let handle = null;
   let last = 0;
 
@@ -66,7 +46,6 @@ export function createDotOrbs({ doc, win }) {
     const size = Number(el.dataset.s) || 22;
     const o = { el, ctx: null, size, px: 0, n: Math.round(Math.max(110, Math.min(460, size * 4.8))),
       rot: 0.6, t: Math.random() * 20, phase: 'rest', cur: { ...ORB_PHASES.rest }, color: '', colored: false, drawn: false, idle: true, gone: 0 };
-    // No animation frames = nothing could ever move: skip the canvas backend entirely (jsdom has none).
     if (raf) {
       const dpr = Math.min(3, Math.max(1, win.devicePixelRatio || 1));
       el.width = Math.round(size * dpr); el.height = Math.round(size * dpr);
@@ -80,8 +59,6 @@ export function createDotOrbs({ doc, win }) {
     try { o.color = (win.getComputedStyle && win.getComputedStyle(o.el).color) || ''; } catch { o.color = ''; }
     if (!o.color) o.color = '#18181b';
   }
-  // An orb out of the loop misses every recolor(): it re-reads its colour once set() brings it back (Ask re-parents
-  // one canvas into each turn, so a theme switch between turns lands while it is out).
   const drop = (o) => { all.delete(o); o.colored = false; };
 
   function draw(o) {
@@ -90,7 +67,6 @@ export function createDotOrbs({ doc, win }) {
     const { ctx, px, cur, t } = o, c = px / 2, R = px * 0.46;
     const P = orbSphere(o.n), cr = Math.cos(o.rot), sr = Math.sin(o.rot), ct = Math.cos(TILT), st = Math.sin(TILT);
     const dot = R * Math.sqrt((4 * Math.PI) / o.n) * 0.27;
-    // highlight centres live in view space so they stay on the visible face
     const h1 = unit(0.55 * Math.sin(t * 0.9), 0.45 * Math.cos(t * 1.3), 0.8);
     const h2 = unit(-0.5 * Math.sin(t * 0.7 + 1), 0.5 * Math.sin(t * 1.1 + 2), 0.75);
     const sx = 0.72 * Math.sin(t * 1.15), sy = 0.3 * Math.sin(t * 0.55 + 1);
@@ -102,8 +78,8 @@ export function createDotOrbs({ doc, win }) {
       const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
       const x1 = x * cr + z * sr, z1 = -x * sr + z * cr;
       const y2 = y * ct - z1 * st, z2 = y * st + z1 * ct;
-      if (z2 < -0.12) continue;                    // the far side stays hidden
-      const d = (z2 + 1) / 2;                      // 0 = rim, 1 = facing us
+      if (z2 < -0.12) continue;
+      const d = (z2 + 1) / 2;
       let a = cur.base * (0.16 + 0.84 * d * d), s = 0.5 + 0.5 * d;
       if (cur.wave > 0.001) a *= 1 - cur.wave * 0.42 * (0.5 + 0.5 * Math.sin(y2 * 6.5 - t * 4.6));
       let b = 0;
@@ -129,11 +105,10 @@ export function createDotOrbs({ doc, win }) {
     let busy = false;
     for (const o of all) {
       if (o.idle) continue;
-      // A rebuilt thread may re-attach an orb a frame later: give a detached one a moment before dropping it.
       if (!o.el.isConnected) { if (o.gone++ > 120) drop(o); else busy = true; continue; }
       o.gone = 0;
       const tg = ORB_PHASES[o.phase];
-      if (!o.el.offsetParent) {                    // out of sight (the dock collapsed): no drawing, rest snaps
+      if (!o.el.offsetParent) {
         if (o.phase === 'rest') { o.cur = { ...tg }; o.idle = true; draw(o); } else busy = true;
         continue;
       }
@@ -152,7 +127,6 @@ export function createDotOrbs({ doc, win }) {
     if (!el) return;
     const o = state.get(el) || init(el);
     all.add(o);
-    // A detached canvas has no computed colour yet: read it the first time it is in the page (recolor() does it after).
     if (!o.colored && el.isConnected) { paintColor(o); o.colored = true; o.drawn = false; }
     const was = o.phase;
     o.phase = ORB_PHASES[phase] ? phase : 'rest';
@@ -160,11 +134,10 @@ export function createDotOrbs({ doc, win }) {
     el.classList.toggle('is-live', o.phase !== 'rest');
     if (!o.ctx) return;
     if (reduced()) { if (was !== o.phase || !o.drawn) { o.cur = { ...ORB_PHASES[o.phase] }; o.t = 2.2; o.idle = true; draw(o); } return; }
-    if (o.phase === 'rest' && o.idle) { if (!o.drawn) draw(o); return; }   // a past turn: one still frame, kept
+    if (o.phase === 'rest' && o.idle) { if (!o.drawn) draw(o); return; }
     o.idle = false; draw(o); kick();
   }
 
-  // a theme switch recolours every orb (settings/look.mjs applyTheme dispatches worca:theme; the OS flips system mode)
   function recolor() { for (const o of all) { if (o.el.isConnected) { paintColor(o); draw(o); } else o.colored = false; } }
   doc.addEventListener('worca:theme', recolor);
   let dark = null;
@@ -173,14 +146,14 @@ export function createDotOrbs({ doc, win }) {
 
   return {
     create(size = 22, cls = '') {
-      for (const o of all) if (o.idle && !o.el.isConnected) drop(o);   // a cleared chat's orbs; set() adds one back
+      for (const o of all) if (o.idle && !o.el.isConnected) drop(o);
       const el = doc.createElement('canvas');
       el.className = `dot-orb${cls ? ` ${cls}` : ''}`;
       el.dataset.s = String(size);
       el.width = size; el.height = size;
       el.style.width = `${size}px`; el.style.height = `${size}px`;
       el.setAttribute('aria-hidden', 'true');
-      el.dataset.phase = 'rest';                  // the caller set()s it once it is in the page (its colour comes from there)
+      el.dataset.phase = 'rest';
       return el;
     },
     set,

@@ -1,12 +1,3 @@
-// test/deck-optional-outputs.test.mjs — the deckPdf and deckAudio cards, for real.
-//
-// Both are OPTIONAL and skip themselves from the deckOutputs answers, so each is proved in
-// its three states: not requested (the default), requested-but-unavailable, requested-and-done.
-// The ElevenLabs API is a local HTTP server (WORCA_DECK_ELEVENLABS_BASE) and Chrome is a
-// script (WORCA_CHROME) — nothing here touches the network or needs a browser.
-//
-// Skipped when the host has no python: the cards are wired into the shipped Presentation
-// workflow, and a python-less machine is a supported configuration.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -73,7 +64,6 @@ async function withPython(t) {
   return true;
 }
 
-/** A local stand-in for ElevenLabs: records the requests, answers with fake mp3 bytes. */
 async function fakeElevenLabs({ status = 200 } = {}) {
   const seen = [];
   const server = createServer((req, res) => {
@@ -96,8 +86,6 @@ async function everyFileUnder(dir) {
   }
   return out;
 }
-
-// ── deckAudio ────────────────────────────────────────────────────────────────
 
 test('deckAudio: default and keyless requests skip without touching the deck', async (t) => {
   if (!(await withPython(t))) return;
@@ -132,12 +120,10 @@ test('deckAudio: requested with a key -> clips generated, files written, deck wi
   const api = await fakeElevenLabs();
   const saved = { base: process.env.WORCA_DECK_ELEVENLABS_BASE, key: process.env.WORCA_DECK_ELEVENLABS_API_KEY };
   process.env.WORCA_DECK_ELEVENLABS_BASE = api.base;
-  // The typed-key path: runCtx.secretEnv is merged into the child env by the script runner.
   const pdir = await fixture({ answers: values({ audio: GEN, voiceId: 'voice-1', apiKey: '[typed]' }) });
   try {
     const res = await runScriptExecution(ctxFor('deckAudio', pdir, { secretEnv: { WORCA_DECK_ELEVENLABS_API_KEY: KEY } }));
     assert.deepEqual(res.verdict.issues, [], JSON.stringify(res.verdict));
-    // one request per non-empty note, sent to the chosen voice with the key in the header
     assert.equal(api.seen.length, 2);
     assert.match(api.seen[0].url, /^\/v1\/text-to-speech\/voice-1\?output_format=mp3_44100_128$/);
     assert.equal(api.seen[0].key, KEY);
@@ -160,7 +146,6 @@ test('deckAudio: requested with a key -> clips generated, files written, deck wi
     }
     assert.ok(deck.indexOf('narration-script.js') < deck.indexOf('deck-narration.js'), 'script before engine');
 
-    // THE property: the key is in no file the run leaves behind — reports, verdict, envelope audit copy.
     for (const f of await everyFileUnder(pdir)) {
       assert.ok(!(await readFile(f, 'utf8').catch(() => '')).includes(KEY), `${f} must not contain the API key`);
     }
@@ -206,9 +191,6 @@ test('deckAudio: every clip failing is a blocking finding that does not echo the
   }
 });
 
-// ── deckPdf ──────────────────────────────────────────────────────────────────
-
-/** A stand-in for Chrome: writes a "PDF" with N pages to whatever --print-to-pdf names. */
 async function fakeChrome(pdir, pages) {
   const bin = join(pdir, 'fake-chrome.sh');
   const body = Array.from({ length: pages }, (_, i) => `<< /Type /Page /N ${i} >>`).join('\\n');

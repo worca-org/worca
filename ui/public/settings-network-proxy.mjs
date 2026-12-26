@@ -1,32 +1,22 @@
-// ui/public/settings-network-proxy.mjs — Settings › Network proxy (networkProxy.enabled, Simple level).
-// Save applies live (the server swaps the upstream); a new upstream must pass a Test first (UNTESTED).
 import { lostAnswer } from './action-errors.mjs';
 import { withButton, fieldError, clearFieldErrors } from './feedback.mjs';
 import { makeSwitch } from './switch.mjs';
 import { button, h as make } from './dom.mjs';
 import { jsonResult, refusalText } from './http.mjs';
 
-// The status sentences live in src/shared so setup apply's proxy-swap row says the same thing.
 export { PORT_EMPTY_NOTE, PORT_SWITCH_NOTE, FIXED_PORT_NOTE, SAVED_TEXT, PORT_PENDING_TEXT, NOT_SAVED_TEXT, SAVED_OFF_TEXT } from '../../src/shared/network-proxy-text.mjs';
 import { PORT_EMPTY_NOTE, PORT_SWITCH_NOTE, SAVED_TEXT, PORT_PENDING_TEXT, NOT_SAVED_TEXT, SAVED_OFF_TEXT } from '../../src/shared/network-proxy-text.mjs';
 import { UPSTREAM_TIMEOUTS } from '../../src/shared/proxy-timeouts.mjs';
 import { addVaultNote } from './settings/secret-vault-note.mjs';
 export const TESTING_TEXT = 'Testing…';
-/** In a container the login lives in the egress sidecar (docs/network-proxy.md, "Worca in a container"). */
 export const SIDECAR_NOTE = 'The egress sidecar holds the login: Worca sends it there and keeps no copy in its own container.';
-/** Natively, with the secret vault holding the saved login (docs/secrets.md). */
 export const VAULT_LOGIN_NOTE = 'The secret vault holds the login: its NT hash is encrypted, with the key in the OS key store.';
-/** The login choices; exported for the setup assistant's Login select (fit-1-2). */
 export const AUTH_OPTIONS = [['auto', 'NTLMv2 (recommended)'], ['basic', 'Basic (password in cleartext)'], ['digest', 'Digest (password from HTTPS_PROXY)'], ['none', 'No login']];
-/** Login modes that need the password itself, so Log in (a saved NT hash) is off, with this hint (D16). */
 const PASSWORD_NOTES = {
   basic: 'Basic sends the password in cleartext and cannot use a saved login: put DOMAIN%5Cuser:password@ in HTTPS_PROXY, or choose NTLMv2.',
   digest: 'Digest cannot use a saved login (it needs the password): put DOMAIN%5Cuser:password@ in HTTPS_PROXY, or choose NTLMv2.',
 };
 
-/** The card's JSON request helper: any answer comes back, a dropped connection throws. The setup assistant shares it and
- *  words that failure itself; its `headers` hold an endpoint key, which never goes into a URL. `asks`: a POST that stores
- *  nothing, so a lost one leaves nothing to look up. */
 export async function fetchJson(url, { method = 'GET', body, headers, asks = false } = {}) {
   const r = await jsonResult(method, url, body, { headers });
   if (r.status === 0) throw Object.assign(new Error(refusalText(0, null, asks ? 'GET' : method)), { status: 0 });
@@ -51,12 +41,10 @@ function input(doc, type, attrs = {}) {
   return i;
 }
 
-/** The status line: the server's sentence (proxyState().line, D12); the card adds no wording of its own. */
 export function statusText(st) {
   return st && typeof st.line === 'string' ? st.line : '';
 }
 
-/** The house select markup (`div.select-wrap`, as in #network-wait-settings-card). */
 function select(doc, options) {
   const wrap = make(doc, 'div', 'select-wrap');
   const sel = make(doc, 'select', 'select');
@@ -65,7 +53,6 @@ function select(doc, options) {
   return { wrap, sel };
 }
 
-/** The New run page's disclosure (details.advanced, index.html), named np-more here. */
 function moreFold(doc, ...rows) {
   const d = make(doc, 'details', 'advanced np-more');
   const s = make(doc, 'summary');
@@ -84,7 +71,6 @@ function build(doc, body) {
   const { wrap: authWrap, sel: auth } = select(doc, AUTH_OPTIONS);
   const noProxy = input(doc, 'text', { placeholder: 'intranet.acme.example, .corp.acme.example', spellcheck: 'false' });
   const fixedPort = input(doc, 'number', { min: '1024', max: '65535', placeholder: 'Automatic' });
-  // Empty means the default, shown as the placeholder (the same numbers the server uses).
   const secs = (k) => String(UPSTREAM_TIMEOUTS[k] / 1000);
   const connectS = input(doc, 'number', { min: '1', max: '3600', placeholder: secs('connectMs') });
   const authS = input(doc, 'number', { min: '1', max: '3600', placeholder: secs('authMs') });
@@ -92,7 +78,7 @@ function build(doc, body) {
   const domain = input(doc, 'text', { placeholder: 'ACME', autocomplete: 'off', spellcheck: 'false' });
   const user = input(doc, 'text', { placeholder: 'jdoe', autocomplete: 'username', spellcheck: 'false' });
   const password = input(doc, 'password', { autocomplete: 'new-password' });
-  addVaultNote(password);   // natively, with the vault on: the login's NT hash goes into it (in a box: the sidecar, no note)
+  addVaultNote(password);
   const { row: enabledRow, input: enabled } = makeSwitch(doc, { label: 'Use a corporate proxy', rowClass: 'np-switch' });
   enabled.id = 'npEnabled';
   const portNote = make(doc, 'small', 'hint', '');
@@ -112,14 +98,11 @@ function build(doc, body) {
   const actions = make(doc, 'div', 'add-project-actions');
   const btn = (id, text, look = {}) => { const b = button(doc, text, { size: 'sm', ...look }); b.id = id; return b; };
   const save = btn('npSave', 'Save'); const login = btn('npLogin', 'Log in', { variant: 'primary' }); const logout = btn('npLogout', 'Log out'); const test = btn('npTest', 'Test');
-  const detect = btn('npDetect', 'Auto-detect');   // GET /api/proxy/detect: fills host and port from this machine's settings
+  const detect = btn('npDetect', 'Auto-detect');
   actions.append(save, logout, detect, test, login);
-  // Empty small.hint lines filled by JS: the Settings tooltip contract allows no static .hint text.
-  // #npBasicNote keeps its slice-2 name on purpose: it now carries the Digest note too (tests pin the id).
   const basicNote = make(doc, 'small', 'hint', '');
   basicNote.id = 'npBasicNote';
   basicNote.hidden = true;
-  // Container only: where the login lives, or that the operator manages it (status only). Filled by JS.
   const where = make(doc, 'small', 'hint', '');
   where.id = 'npWhereNote';
   where.hidden = true;
@@ -128,13 +111,11 @@ function build(doc, body) {
   status.setAttribute('role', 'status');
   const results = make(doc, 'ul', 'np-results');
   results.id = 'npTestResults';
-  // needs-login only: the setup assistant's Network step (AC-4.5); the card's own Log in keeps its label.
   const setup = btn('npSetup', 'Fix in setup assistant', { cls: 'np-setup' });
   setup.hidden = true;
-  // Sidecar unreachable only: read the status again (nothing else can work until the sidecar answers).
   const retry = btn('npRetry', 'Retry');
   retry.hidden = true;
-  actions.prepend(retry);   // in the card's action row, before the others (they are off while it shows)
+  actions.prepend(retry);
   body.append(drows, actions, basicNote, where, status, setup, results);
   portNote.textContent = `${PORT_EMPTY_NOTE} ${PORT_SWITCH_NOTE}`;
   return { enabled, host, port, auth, noProxy, fixedPort, connectS, authS, idleS, domain, user, password, save, login, logout, test, detect, basicNote, status, setup, results,
@@ -145,7 +126,7 @@ function fill(f, st) {
   const s = (st && st.settings) || {};
   f.enabled.checked = s.enabled === true;
   // Why: A hand-edited settings file can hold a bad address: a throw here leaves the rest of the form empty.
-  if (s.upstream) { try { const u = new URL(s.upstream); f.host.value = u.hostname; f.port.value = u.port || '80'; } catch { /* left empty */ } }
+  if (s.upstream) { try { const u = new URL(s.upstream); f.host.value = u.hostname; f.port.value = u.port || '80'; } catch {} }
   f.auth.value = s.auth || 'auto';
   f.noProxy.value = Array.isArray(s.noProxy) ? s.noProxy.join(', ') : (s.noProxy || '');
   f.fixedPort.value = s.fixedPort ? String(s.fixedPort) : '';
@@ -158,10 +139,6 @@ function fill(f, st) {
   sidecarMode(f, st);
 }
 
-/**
- * In a container (`st.sidecar`) the egress sidecar holds the login: no local proxy port, and a line says where the
- * login lives. Managed by the operator (`st.managed`): status only, so no login form and nothing to save; Test stays.
- */
 export function sidecarMode(f, st) {
   const side = !!(st && st.sidecar);
   const managed = side && !!st.managed;
@@ -170,34 +147,30 @@ export function sidecarMode(f, st) {
   for (const b of [f.login, f.logout, f.save, f.detect]) b.hidden = managed;
   for (const i of [f.enabled, f.host, f.port, f.auth, f.noProxy, f.connectS, f.authS, f.idleS]) i.disabled = managed;
   if (f.where) {
-    const vault = !side && !!(st && st.loginInVault);   // natively only: in a container the sidecar holds it
+    const vault = !side && !!(st && st.loginInVault);
     f.where.hidden = !side && !vault;
     f.where.textContent = managed ? (st.managedNote || '') : side ? SIDECAR_NOTE : vault ? VAULT_LOGIN_NOTE : '';
   }
   unreachableMode(f, st);
 }
 
-/** The egress sidecar does not answer (`st.unreachable`): every button would fail the same way, so they are off and
- *  Retry reads the status again. The status line (the server's) says what is wrong. */
 export function unreachableMode(f, st) {
   const down = !!(st && st.sidecar && st.unreachable);
   f.down = down;
   for (const b of [f.save, f.logout, f.test, f.detect]) if (b) b.disabled = down;
   if (f.login) f.login.disabled = down || !!PASSWORD_NOTES[f.auth.value];
   if (f.retry) f.retry.hidden = !down;
-  if (f.where && down) f.where.hidden = true;   // "the sidecar holds the login" is beside the point while it is down
+  if (f.where && down) f.where.hidden = true;
 }
 
-/** The server's state line only: the inputs keep what the person typed (after a Test, ux-1-1). */
 function fillStatus(f, st) {
   f.status.textContent = statusText(st);
-  f.status.title = (st && st.lineTitle) || '';   // the address, the raw error or the time: never in the visible line
+  f.status.title = (st && st.lineTitle) || '';
   f.status.dataset.state = st ? st.state : '';
-  if (f.setup) f.setup.hidden = !(st && st.state === 'needs-login' && f.onOpenSetup && !st.managed);   // managed: nothing to fix here
+  if (f.setup) f.setup.hidden = !(st && st.state === 'needs-login' && f.onOpenSetup && !st.managed);
   basicMode(f);
 }
 
-/** D5/D16: Basic and Digest keep the login in the HTTPS_PROXY URL, so Log in is off and a hint says why. */
 function basicMode(f) {
   const note = PASSWORD_NOTES[f.auth.value];
   f.login.disabled = !!note || !!f.down;
@@ -205,7 +178,6 @@ function basicMode(f) {
   f.basicNote.textContent = note || '';
 }
 
-/** Render one Test result row per host. */
 export function renderResults(list, results) {
   list.replaceChildren(...(results || []).map((r) => {
     const li = list.ownerDocument.createElement('li');
@@ -216,7 +188,6 @@ export function renderResults(list, results) {
   }));
 }
 
-/** Mount the card; returns a no-op unsubscribe (the card has no flag to follow). */
 export function mountNetworkProxyCard({ doc = globalThis.document, fetchJson: fj = fetchJson, onOpenSetup = null } = {}) {
   const card = doc.getElementById('network-proxy-settings-card');
   const body = card && card.querySelector('#networkProxyBody');
@@ -239,7 +210,6 @@ export function mountNetworkProxyCard({ doc = globalThis.document, fetchJson: fj
       return { ok: r.ok && !r.data?.unreachable };
     }, { busy: 'Checking…', done: 'Reached' }));
     cur.auth.addEventListener('change', () => basicMode(cur));
-    /** The form as a networkProxy patch: Save and Test send the same values. */
     const patchOf = (c) => ({
       enabled: c.enabled.checked,
       upstream: c.host.value.trim() ? `http://${c.host.value.trim()}:${c.port.value.trim() || '8080'}` : null,
@@ -247,15 +217,12 @@ export function mountNetworkProxyCard({ doc = globalThis.document, fetchJson: fj
       fixedPort: c.fixedPort.value.trim() ? Number(c.fixedPort.value) : null,
       timeouts: { connectMs: ms(c.connectS), authMs: ms(c.authS), idleMs: ms(c.idleS) },
     });
-    /** Test these values (saved or not); one row per host. @returns {Promise<boolean|null>} passed; null: it could not run */
     const runTest = async (c, patch) => {
       const r = await fj('/api/proxy/test', { method: 'POST', body: { networkProxy: patch }, asks: true });
-      // NOT_CONFIGURED / UPSTREAM_INVALID / TEST_RUNNING: the server's sentence, as is.
       if (!r.ok) { c.status.textContent = r.data.error || 'The test could not run'; renderResults(c.results, []); return null; }
       renderResults(c.results, r.data.results);
       return !!r.data.ok;
     };
-    // Auto-detect fills the form only; Save still tests it first (UNTESTED), as for typed values.
     cur.detect.addEventListener('click', () => withButton(cur.detect, async () => {
       const r = await fj('/api/proxy/detect');
       const d = r.ok ? r.data : null;
@@ -266,7 +233,6 @@ export function mountNetworkProxyCard({ doc = globalThis.document, fetchJson: fj
       cur.status.textContent = d?.line || "Couldn't read this machine's proxy settings.";
       return { ok: !!d?.found };
     }, { busy: 'Detecting…', done: 'Filled in' }));
-    // A press without an answer: the status line says what may have happened all the same.
     const orLost = (lost) => (r) => { if (lostAnswer(r.error)) cur.status.textContent = `${lost}: ${r.error}`; };
     cur.save.addEventListener('click', () => withButton(cur.save, async () => {
       clearFieldErrors(body);
@@ -274,13 +240,12 @@ export function mountNetworkProxyCard({ doc = globalThis.document, fetchJson: fj
       const put = () => fj('/api/proxy/settings', { method: 'PUT', body: { networkProxy: patch } });
       let r = await put();
       if (!r.ok && r.data && r.data.code === 'UNTESTED') {
-        cur.status.textContent = TESTING_TEXT;   // #npStatus is the live region; the button keeps withButton's spinner
+        cur.status.textContent = TESTING_TEXT;
         if (!(await runTest(cur, patch))) { cur.status.textContent = NOT_SAVED_TEXT; return { ok: false }; }
         r = await put();
       }
       if (!r.ok) { fieldError(cur.host, r.data.error || 'Could not save'); return { ok: false }; }
       const port = (r.data.pending || []).includes('fixedPort') ? PORT_PENDING_TEXT : '';
-      // Saved, but the running proxy kept its connector (Decision 6a): say why and point at the host (ux-2-3).
       if (r.data.upstreamError) { cur.status.textContent = r.data.upstreamError; fieldError(cur.host, r.data.upstreamError, { focus: false }); }
       else cur.status.textContent = (patch.enabled ? SAVED_TEXT : SAVED_OFF_TEXT) + port;
       return { ok: true };
@@ -292,21 +257,20 @@ export function mountNetworkProxyCard({ doc = globalThis.document, fetchJson: fj
       if (!r.ok) { fieldError(({ user: cur.user, domain: cur.domain, password: cur.password, auth: cur.auth })[r.data.field] || cur.user, r.data.error || 'Could not log in'); return { ok: false }; }
       fill(cur, r.data);
       return { ok: true };
-    }, { busy: 'Logging in…', done: 'Logged in', idleDisabled: () => !!PASSWORD_NOTES[cur.auth.value] })   // stays off in Basic/Digest after "Logged in"
+    }, { busy: 'Logging in…', done: 'Logged in', idleDisabled: () => !!PASSWORD_NOTES[cur.auth.value] })
       .then(orLost('You may be logged in')));
     cur.logout.addEventListener('click', () => withButton(cur.logout, async () => {
       const r = await fj('/api/proxy/logout', { method: 'POST', body: {} });
       if (r.ok) fill(cur, r.data);
       return { ok: r.ok };
     }, { busy: 'Logging out…', done: 'Logged out' }).then(orLost('You may still be logged in')));
-    /** After a Test: the server's state line only. The inputs keep what the person typed (ux-1-1). */
     const refreshStatus = async () => {
       const r = await fj('/api/proxy/status');
       if (f === cur && r.ok) fillStatus(cur, r.data);
     };
     cur.test.addEventListener('click', () => withButton(cur.test, async () => {
       const ok = await runTest(cur, patchOf(cur));
-      if (ok !== null) void refreshStatus();   // a refusal keeps the server's sentence in the status line
+      if (ok !== null) void refreshStatus();
       return { ok: !!ok };
     }, { busy: TESTING_TEXT, done: 'Tested' }));
     void refresh();

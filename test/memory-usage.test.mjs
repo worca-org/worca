@@ -1,7 +1,3 @@
-// Memory usage counts, collect-only (plans/team-memory-usage-tracking.md): the InstructionsLoaded hook rides worca's own
-// --settings payload only when a mounted note has `paths:`, the hook script keeps addresses only, each signal counts
-// once per note per execution, reads come from the parsed tool events, the files are written at sync-back (never
-// during an execution), and a defragment run records nothing.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
@@ -52,7 +48,6 @@ const DIRS = [
   { scope: projectScope('demo-00000001'), rel: 'project' },
 ];
 
-/** Run the hook script the way the CLI does: the event on stdin, the log path as argv[2]. */
 function runHook(log, event) {
   const r = spawnSync(process.execPath, [HOOK, log], { input: JSON.stringify(event), encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, '', 'the hook prints nothing');
@@ -92,7 +87,7 @@ test('settings payload: the InstructionsLoaded hook joins worca\'s ONE --setting
 
 test('hook script: one address-only line per path_glob_match load; session_start and non-worca rules write nothing; a trigger outside the cwd is dropped', async () => {
   const cwd = tmpDir('worca-usage-cwd-');
-  const log = join(cwd, 'pipe', MEMORY_LOADS_DIR, 'e1.jsonl');   // the dir does not exist yet
+  const log = join(cwd, 'pipe', MEMORY_LOADS_DIR, 'e1.jsonl');
   runHook(log, load(cwd, 'project/billing.md', join(cwd, 'src', 'billing', 'a.js'), { agent_id: 'a1', agent_type: 'Explore' }));
   runHook(log, load(cwd, 'team/x.md', '/elsewhere/secret.js'));
   runHook(log, { ...load(cwd, 'project/always.md', null), load_reason: 'session_start' });

@@ -1,5 +1,3 @@
-// test/secret-paths.test.mjs — the one secret-path list (plans/core-protection-layer-design.md §4.6) and the sandbox
-// upload overlay that drops matching untracked and changed files (plan Task 12).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -63,7 +61,6 @@ test('secretPaths is a project setting: a list of single-line patterns', () => {
   assert.ok(isSecretPathList([]));
   assert.ok(isSecretPathList(['*.tfvars']));
   for (const bad of ['*.tfvars', [''], ['  '], ['a\nb'], [1], Array(201).fill('x')]) assert.ok(!isSecretPathList(bad), JSON.stringify(bad).slice(0, 40));
-  // A pattern that can never match a project file is refused, not silently kept: absolute, ./, a folder, a backslash.
   for (const never of ['~/.ssh/x', '/config/x', './x', 'secrets/', 'a\\b']) assert.ok(!isSecretPathList([never]), never);
   assert.ok(isSecretPathList(['.env.local', 'config/**/*.json', 'secrets/**']));
   const entry = settingEntry('secretPaths');
@@ -96,7 +93,6 @@ test('one list: the literal \'*.pem\' appears only in src/core/secret-paths.mjs'
   assert.deepEqual(hits, ['src/core/secret-paths.mjs']);
 });
 
-/** A repo with a committed .env, an untracked secret, a changed tracked file and an ordinary untracked file. */
 function secretRepo() {
   const repo = tmp('worca-secret-repo-');
   git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 't@t'); git(repo, 'config', 'user.name', 't');
@@ -139,7 +135,7 @@ test('tracked secret is warned about, not masked: a committed .env is in the bun
   const lines = overlaySecretLines(out);
   assert.equal(lines.length, 1);
   assert.match(lines[0].text, /^sandbox upload: 1 committed file looks like a secret and reaches the sandbox with the git history: \.env\. Deleting a file in a new commit keeps it in the older ones: rewrite the history/);
-  writeFileSync(join(repo, '.env'), 'TOKEN=changed\n');                       // changed: the new content stays home
+  writeFileSync(join(repo, '.env'), 'TOKEN=changed\n');
   out = await overlayFiles({ worktreeDir: repo });
   assert.deepEqual(out.masked, ['.env']);
   assert.deepEqual(out.trackedSecrets, ['.env']);
@@ -156,7 +152,7 @@ test('a secret committed once and deleted later is named: the bundle carries the
   const lines = overlaySecretLines(out);
   assert.equal(lines.length, 1);
   assert.match(lines[0].text, /^sandbox upload: 1 file that looks like a secret was deleted from the branch but is still in its older commits, which reach the sandbox with the git history: \.env\. Deleting a file in a new commit keeps it in the older ones: rewrite the history/);
-  git(repo, 'checkout', '-qb', 'other', 'HEAD~2');                      // a branch that never had it: nothing to name
+  git(repo, 'checkout', '-qb', 'other', 'HEAD~2');
   assert.deepEqual((await overlayFiles({ worktreeDir: repo })).historySecrets, []);
 });
 

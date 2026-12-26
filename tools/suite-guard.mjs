@@ -14,12 +14,10 @@ const EACH_HOOKS = new Set(['beforeEach', 'afterEach']);
 const ARRAY_METHODS = new Set(['forEach', 'map', 'flatMap', 'filter', 'some', 'every', 'reduce', 'find']);
 const LOOPS = new Set(['ForStatement', 'ForOfStatement', 'ForInStatement', 'WhileStatement', 'DoWhileStatement']);
 const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
-// A path segment naming app.js, optionally followed by a query or hash.
 const APP_JS = /(^|[/\\])app\.js([?#]|$)/;
 
 const parse = (source) => acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
 
-// Calls visit(node, ancestors) for every node below root, root included; ancestors runs outermost first.
 function walk(root, visit, ancestors = []) {
   if (!root || typeof root.type !== 'string') return;
   visit(root, ancestors);
@@ -32,7 +30,6 @@ function walk(root, visit, ancestors = []) {
   ancestors.pop();
 }
 
-// The helpers' syntax trees, parsed once per helpers Map; null for a helper that does not parse.
 const helperTrees = new WeakMap();
 function treesOf(helpers) {
   let trees = helperTrees.get(helpers);
@@ -46,8 +43,6 @@ function treesOf(helpers) {
 const resolveRel = (from, spec) => (spec.startsWith('./') || spec.startsWith('../'))
   ? posix.normalize(posix.join(posix.dirname(from), spec)) : null;
 
-// The module-level facts both classify and helperBoots need: variable initialisers (for following a binding to
-// app.js), named local functions, names imported from helpers, and the module's exports.
 function scan(ast, path) {
   const vars = new Map();
   const fns = new Map();
@@ -57,8 +52,8 @@ function scan(ast, path) {
       if (FUNCTIONS.has(n.init.type)) fns.set(n.id.name, n.init);
     } else if (n.type === 'FunctionDeclaration' && n.id) fns.set(n.id.name, n);
   });
-  const imports = []; // { local, from, imported } — imported '*' for a namespace
-  const exports = []; // { exported, local } or { exported, from, imported } or { star: from }
+  const imports = [];
+  const exports = [];
   for (const s of ast.body) {
     if (s.type === 'ImportDeclaration') {
       const from = resolveRel(path, s.source.value);
@@ -91,8 +86,6 @@ function scan(ast, path) {
   return { vars, fns, imports, exports };
 }
 
-// A boot import: a dynamic import() whose argument refers to app.js (directly or through a binding) and carries a
-// query string (the cache bust that re-runs the whole app).
 function isBootImport(node, vars) {
   const strings = [];
   const seen = new Set();
@@ -105,11 +98,9 @@ function isBootImport(node, vars) {
   return strings.some((s) => APP_JS.test(s)) && strings.some((s) => s.includes('?'));
 }
 
-// The local names that boot: names imported from a helper that exports a boot, then every named local function
-// whose body boots, to a fixed point. Returns a predicate over a function body (or any node).
 function bootFinder({ vars, fns, imports }, boots) {
   const names = new Set();
-  const namespaces = new Map(); // local namespace name -> the helper's booting exports
+  const namespaces = new Map();
   for (const { local, from, imported } of imports) {
     const b = boots.get(from);
     if (!b?.size) continue;
@@ -136,11 +127,9 @@ function bootFinder({ vars, fns, imports }, boots) {
   return { names, boots: boots_ };
 }
 
-// helpers: Map(repo-relative path -> source) of test/helpers/*.mjs. Returns Map(path -> Set of exported names that
-// boot app.js), resolved across helpers that import or re-export each other.
 export function helperBoots(helpers) {
   const scans = new Map();
-  for (const [path, ast] of treesOf(helpers)) if (ast) scans.set(path, scan(ast, path)); // an unparsable helper exports no boot
+  for (const [path, ast] of treesOf(helpers)) if (ast) scans.set(path, scan(ast, path));
   const out = new Map([...helpers.keys()].map((p) => [p, new Set()]));
   for (let changed = true; changed;) {
     changed = false;
@@ -165,12 +154,10 @@ const isEachHook = (c) => (c.type === 'Identifier' && EACH_HOOKS.has(c.name))
   || (c.type === 'MemberExpression' && !c.computed && EACH_HOOKS.has(c.property.name));
 const callback = (call) => [...call.arguments].reverse().find((a) => FUNCTIONS.has(a.type));
 
-// Decides whether one test file boots app.js inside each test. bootingTests counts the booting test() calls, each
-// weighted by how often it runs: a local factory's call count, and 2 for a loop or an array-method callback.
 function perTestBoots(path, ast, boots) {
   const s = scan(ast, path);
   const finder = bootFinder(s, boots);
-  const calls = new Map(); // local function name -> how often the file calls it
+  const calls = new Map();
   walk(ast, (n) => { if (n.type === 'CallExpression' && n.callee.type === 'Identifier') calls.set(n.callee.name, (calls.get(n.callee.name) ?? 0) + 1); });
   const fnName = new Map([...s.fns].map(([name, fn]) => [fn, name]));
   let bootingTests = 0;
@@ -198,19 +185,13 @@ function perTestBoots(path, ast, boots) {
   return { offends: eachHook || bootingTests >= 2, bootingTests };
 }
 
-// ── late awaits ──────────────────────────────────────────────────────────────
-// The runner ends a file's process as soon as the tests it knows of are done (forceExit in tools/test-run.mjs). While the
-// module waits at its top level, the tests below the await are not known yet: when those above end first, the rest never
-// run, and the file is green. So the file is followed as it is loaded: what is awaited, what registers a test, in order.
-
 const REGISTERS = new Set([...TEST_CALLEES, 'describe', 'suite']);
 const registersTest = (c) => (c.type === 'Identifier' && REGISTERS.has(c.name))
   || (c.type === 'MemberExpression' && !c.computed && c.object.type === 'Identifier' && REGISTERS.has(c.object.name)
     && (TEST_VARIANTS.has(c.property.name) || REGISTERS.has(c.property.name)));
 
-// Where the first top-level await below a test starts in the source; -1 when there is none.
 function lateAwait(ast) {
-  const fns = new Map(); // module-level function name -> the function
+  const fns = new Map();
   for (const s of ast.body) {
     const d = s.declaration ?? s;
     if (d.type === 'FunctionDeclaration' && d.id) fns.set(d.id.name, d);
@@ -220,8 +201,6 @@ function lateAwait(ast) {
   let late = -1;
   const running = new Set();
   const wait = (node) => { if (tests && late < 0) late = node.start; };
-  // A function called while the file loads. One that registers no test does not hold the module up by itself: what
-  // waits for it is an await of the caller.
   const enter = (fn) => {
     if (running.has(fn)) return;
     const [before, was] = [tests, late];
@@ -231,10 +210,9 @@ function lateAwait(ast) {
     if (tests === before) late = was;
   };
   function follow(node) {
-    if (FUNCTIONS.has(node.type)) return; // runs when it is called
+    if (FUNCTIONS.has(node.type)) return;
     for (const key of Object.keys(node)) for (const n of [node[key]].flat()) if (typeof n?.type === 'string') follow(n);
     if (node.type === 'AwaitExpression' || (node.type === 'ForOfStatement' && node.await)) wait(node);
-    // The second round of a loop comes after the tests of the first.
     if (LOOPS.has(node.type)) follow(node.body);
     if (node.type !== 'CallExpression') return;
     const c = node.callee;
@@ -249,35 +227,22 @@ function lateAwait(ast) {
   return late;
 }
 
-// ── source text ──────────────────────────────────────────────────────────────
-// Which product files a test reads as text. The file is walked as a small interpreter would run it, keeping only what
-// a path can be made of: strings, arrays, object literals, functions and the node: modules. A local function runs once
-// per distinct call and a loop once per element, so `read('ui/public/app.js')` and a list of files both resolve. A
-// value that is not known (a temp folder, a folder listing) makes the whole path unknown, and an unknown path is no read.
-//
-// A value is an array of what an expression may be; [] is "not known". Each entry is a string (a path or a file: URL),
-// { items } (an array, a Set or a Map, as a list of values), { props } (an object literal or a module), { fn, env } (a
-// local function), { module } (node:fs, node:path or node:url), { module, name } (a function of it) or { reader }.
-
-const CSS_RULES = 'test/helpers/css-rules.mjs'; // the allowed way to check CSS: importing it is no read
+const CSS_RULES = 'test/helpers/css-rules.mjs';
 const READER_MODULES = new Set(['src/core/read-style-css.mjs', 'src/core/read-server-source.mjs']);
 const NODE_MODULES = new Map([['fs', 'fs'], ['fs/promises', 'fs'], ['path', 'path'], ['path/posix', 'path'], ['url', 'url']]);
 const SUBMODULES = new Set(['default', 'promises', 'posix']);
 const READS = new Set(['readFile', 'readFileSync', 'createReadStream']);
-const ROOT_DIR = '/-repo-'; // stands for the repo's root: no literal path in a test starts with it
+const ROOT_DIR = '/-repo-';
 const PRODUCT = /^(ui|src)\/.*\.(js|mjs|cjs|css)$/;
 const NOT_KNOWN = [];
-const MANY = 1000; // more ways than this to build one string is no path
+const MANY = 1000;
 const SAME_LIST = new Set(['sort', 'reverse', 'slice']);
-// A file with none of these words can only read through a helper that has one.
 const READ_WORD = /readFile|createReadStream|read-style-css|read-server-source/;
 
 const text = (value) => value.filter((v) => typeof v === 'string');
 const lists = (value) => value.filter((v) => v.items);
-// Every way to join one string of each part, in order.
 const joined = (parts, sep = '') => parts.reduce((heads, part, i) => heads.flatMap((h) => text(part).map((t) => (i ? h + sep + t : t))).slice(0, MANY), ['']);
 
-// A value worked out when it is first asked for. One that needs itself is not known.
 function lazy(make) {
   let value = null;
   let busy = false;
@@ -289,18 +254,16 @@ function lazy(make) {
   };
 }
 
-// The names of a scope, and the scope around it.
 class Env {
   constructor(parent) { this.parent = parent; this.vars = new Map(); }
   set(name, make) { this.vars.set(name, lazy(make)); }
   find(name) { for (let e = this; e; e = e.parent) if (e.vars.has(name)) return e.vars.get(name); return null; }
 }
 
-// One reader per helpers Map: the helpers' own reads are worked out once, for every test file.
 function sourceReader(helpers) {
   const trees = treesOf(helpers);
-  let hits; // what the walk under way has read
-  let ran; // Map(function node -> Map(environment -> Map(arguments -> the call's value)))
+  let hits;
+  let ran;
   const running = new Set();
 
   const hitPath = (p) => {
@@ -313,7 +276,6 @@ function sourceReader(helpers) {
     try { return decodeURIComponent(path); } catch { return path; }
   };
 
-  // ── modules ──
   const member = (v, key) => {
     if (v.props) return v.props.get(key)?.() ?? NOT_KNOWN;
     if (v.items) return /^\d+$/.test(key) ? v.items[key] ?? NOT_KNOWN : NOT_KNOWN;
@@ -321,7 +283,6 @@ function sourceReader(helpers) {
     if (typeof v === 'string') return key === 'href' ? [v] : key === 'pathname' ? [urlPath(v)] : NOT_KNOWN;
     return NOT_KNOWN;
   };
-  // What `name` of a module is; '*' is the module itself.
   function imported(from, spec, name) {
     const node = NODE_MODULES.get(spec.replace(/^node:/, ''));
     if (node) return name === '*' ? [{ module: node }] : member({ module: node }, name);
@@ -330,7 +291,7 @@ function sourceReader(helpers) {
     if (path === CSS_RULES || !trees.get(path)) return NOT_KNOWN;
     return name === '*' ? [{ props: { get: (key) => () => exported(path, key) } }] : exported(path, name);
   }
-  const helperModules = new Map(); // path -> { env, exports }
+  const helperModules = new Map();
   const helperModule = (path) => {
     if (!helperModules.has(path)) helperModules.set(path, { env: moduleEnv(path, trees.get(path)), exports: scan(trees.get(path), path).exports });
     return helperModules.get(path);
@@ -350,9 +311,6 @@ function sourceReader(helpers) {
   };
   const topOf = (env) => { let e = env; while (e.parent) e = e.parent; return e; };
 
-  // ── names ──
-  // Binds every name of a pattern. `make` gives the value matched against it, or undefined where there is none (an
-  // argument left out, a key the object lacks): only then does a default apply.
   function bind(pattern, make, env) {
     if (pattern.type === 'Identifier') env.set(pattern.name, make);
     else if (pattern.type === 'AssignmentPattern') bind(pattern.left, () => make() ?? evaluate(pattern.right, env), env);
@@ -363,7 +321,6 @@ function sourceReader(helpers) {
   }
   const part = (value = NOT_KNOWN, key) => (value.length && value.every((v) => v.props instanceof Map && !v.props.has(key)) ? undefined
     : value.flatMap((v) => member(v, key)));
-  // The environment of a block: its declarations are known to the whole block, as their functions run later.
   function hoist(block, statements, parent) {
     const env = new Env(parent);
     const { path, assigned } = topOf(env);
@@ -386,7 +343,6 @@ function sourceReader(helpers) {
     return env;
   }
 
-  // ── values ──
   function evaluate(node, env) {
     switch (node.type) {
       case 'Literal': return typeof node.value === 'string' || typeof node.value === 'number' ? [String(node.value)] : NOT_KNOWN;
@@ -428,7 +384,6 @@ function sourceReader(helpers) {
     try { return [new URL(a, b).href]; } catch { return []; }
   }));
 
-  // ── calls ──
   function call(node, env) {
     const args = spread(node.arguments, env);
     const c = node.callee;
@@ -451,13 +406,12 @@ function sourceReader(helpers) {
   function listCall(v, method, args) {
     if (SAME_LIST.has(method)) return [v];
     if (method === 'concat') return [{ items: [...v.items, ...args.flatMap((a) => lists(a)[0]?.items ?? [a])] }];
-    if (!ARRAY_METHODS.has(method) || method === 'reduce') return NOT_KNOWN; // reduce hands its callback something else first
+    if (!ARRAY_METHODS.has(method) || method === 'reduce') return NOT_KNOWN;
     const results = v.items.map((item) => (args[0] ?? NOT_KNOWN).flatMap((f) => apply(f, [item])));
     if (method === 'map') return [{ items: results }];
     if (method === 'flatMap') return [{ items: results.flatMap((r) => lists(r)[0]?.items ?? [r]) }];
     return method === 'filter' ? [v] : NOT_KNOWN;
   }
-  // The value of calling one function; a read is noted here.
   function apply(f, args) {
     if (f.reader) { hits.add(`${f.reader}()`); return NOT_KNOWN; }
     if (f.fn) return run(f, args);
@@ -472,7 +426,6 @@ function sourceReader(helpers) {
     if (f.name !== 'join' && f.name !== 'resolve') return NOT_KNOWN;
     return joined(args, '\0').map((parts) => (f.name === 'join' ? posix.join(...parts.split('\0')) : posix.resolve(ROOT_DIR, ...parts.split('\0'))));
   }
-  // Runs a local function's body once per distinct arguments. A function that is already running is not entered again.
   function run({ fn, env }, args) {
     if (!ran.has(fn)) ran.set(fn, new Map());
     const byEnv = ran.get(fn);
@@ -494,19 +447,16 @@ function sourceReader(helpers) {
   const idOf = (o) => { if (!ids.has(o)) ids.set(o, ++lastId); return ids.get(o); };
   const keyOf = (value) => value.map((v) => (typeof v === 'string' ? v : v.items ? `[${v.items.map(keyOf).join('\u0002')}]` : `#${idOf(v.fn ?? v.props ?? v)}`)).join('\u0003');
 
-  // ── the walk ──
-  // args null: the function is met as a value, so nothing is known of its parameters.
   function enter(fn, env, args, returned) {
     const inner = new Env(env);
     fn.params.forEach((p, i) => {
       if (p.type === 'RestElement') bind(p.argument, () => (args ? [{ items: args.slice(i) }] : NOT_KNOWN), inner);
       else bind(p, () => (args ? args[i] : NOT_KNOWN), inner);
-      visit(p, inner, null); // a default may read
+      visit(p, inner, null);
     });
     if (fn.body.type === 'BlockStatement') visit(fn.body, inner, returned);
     else { visit(fn.body, inner, null); returned?.push(() => evaluate(fn.body, inner)); }
   }
-  // Visits every node once per set of names it can see; `returned` collects what the function being run returns.
   function visit(node, env, returned) {
     if (FUNCTIONS.has(node.type)) { enter(node, env, null, null); return; }
     switch (node.type) {
@@ -550,7 +500,6 @@ function sourceReader(helpers) {
     return [...out].filter((p) => trees.get(p));
   };
   const uses = new Map([...trees].filter(([path, ast]) => ast && path !== CSS_RULES).map(([path, ast]) => [path, helpersOf(path, ast)]));
-  // The helpers `is` holds for, and those that import one of them.
   const helpersWhere = (is) => {
     const found = new Set([...uses.keys()].filter(is));
     for (let before = -1; before !== found.size;) {
@@ -574,27 +523,21 @@ const readerFor = (helpers) => {
   return sourceReaders.get(helpers);
 };
 
-// ── test seams ───────────────────────────────────────────────────────────────
-// What a product module exports only so that a test can reach in: each member of an exported `_testing` object, and each
-// other export named `_…` or `…ForTest(s)`. One total for the whole repo, so a seam moves between modules at no cost.
-
 const PRODUCT_DIRS = ['src', 'ui', 'plugins', 'extension'];
 const SEAM_NAME = /^_|ForTests?$/;
-const NOT_SEAMS = new Set(['materializeForTest', 'projectsForTests']); // product features that test a server or a workflow
+const NOT_SEAMS = new Set(['materializeForTest', 'projectsForTests']);
 
-const nameOf = (id) => id.name ?? id.value; // an export's name may be a string
-// The identifiers a declaration binds: one, or those of a pattern.
+const nameOf = (id) => id.name ?? id.value;
 const boundIds = (p) => {
   if (p.type === 'Identifier') return [p];
   if (p.type === 'ObjectPattern') return p.properties.flatMap((q) => boundIds(q.value ?? q));
   if (p.type === 'ArrayPattern') return p.elements.flatMap((q) => (q ? boundIds(q) : []));
-  return boundIds(p.left ?? p.argument); // a default, or the rest
+  return boundIds(p.left ?? p.argument);
 };
 
-// How many test seams one product file exports. Throws when the file does not parse.
 export function countSeams(source) {
-  const values = new Map(); // module-level name -> what it is set to
-  const exported = []; // [the exported name, its local identifier; null when it comes from another module]
+  const values = new Map();
+  const exported = [];
   for (const s of parse(source).body) {
     const d = (s.type === 'ExportNamedDeclaration' && s.declaration) || s;
     const vars = d.type === 'VariableDeclaration' ? d.declarations : [];
@@ -604,7 +547,6 @@ export function countSeams(source) {
     if (d !== s) for (const id of vars.length ? vars.flatMap((v) => boundIds(v.id)) : [d.id]) exported.push([id.name, id]);
     for (const sp of s.specifiers) exported.push([nameOf(sp.exported), s.source ? null : sp.local]);
   }
-  // The members of the object a node gives; 1 when this file does not show them.
   const members = (node, seen) => {
     if (node?.type === 'Identifier' && !seen.has(node.name)) return members(values.get(node.name), seen.add(node.name));
     if (node?.type === 'CallExpression' && node.callee.object?.name === 'Object' && node.callee.property.name === 'freeze') return members(node.arguments[0], seen);
@@ -617,16 +559,9 @@ export function countSeams(source) {
   }, 0);
 }
 
-// ── the rules ────────────────────────────────────────────────────────────────
-
-// The findings about one test file, from one parse: { error }, or { offends, bootingTests, reads }, and { lateAwait } with
-// the line of a top-level await below a test when there is one. reads names what the
-// file reads of product source as text, sorted: repo paths, `readStyleCss()` or `readServerSource()`, and the helpers it
-// imports that read by themselves. boots: what helperBoots gives; helpers: Map(test/helpers path -> source).
 export function classify(path, source, boots, helpers = new Map()) {
   let ast;
   try { ast = parse(source); } catch (e) { return { error: e.message }; }
-  // Only a file that names app.js, or a helper that boots it, can boot it.
   const mayBoot = source.includes('app.js') || [...boots].some(([p, names]) => names.size && source.includes(posix.basename(p)));
   try {
     const late = lateAwait(ast);
@@ -635,7 +570,6 @@ export function classify(path, source, boots, helpers = new Map()) {
   } catch (e) { throw new Error(`suite guard: ${path} could not be checked (${e.message})`, { cause: e }); }
 }
 
-// The files that belong on one of the lists today, sorted.
 export function listFiles({ files, helpers, boots }, key) {
   if (key !== 'perTestBoot' && key !== 'sourceText') throw new Error(`unknown list "${key}": perTestBoot or sourceText`);
   return [...files].filter(([file, source]) => {
@@ -644,10 +578,6 @@ export function listFiles({ files, helpers, boots }, key) {
   }).map(([file]) => file).sort();
 }
 
-// files: Map(top-level test path -> source). helpers: Map(test/helpers path -> source). product: Map(path -> source) of
-// the code that ships, for the seams. list: the HEAD list or null.
-// base: { ref, files: Set, list } or null when the base-dependent rules (time, added) are skipped.
-// Returns the sorted problem messages; [] when clean.
 export function checkSuite({ files, helpers = new Map(), product = new Map(), boots, timings, list, base }) {
   const problems = [];
   const entries = Array.isArray(list?.perTestBoot) ? list.perTestBoot : [];
@@ -688,7 +618,7 @@ export function checkSuite({ files, helpers = new Map(), product = new Map(), bo
     else if (!reads.has(file) && !broken.has(file)) problems.push(`${file} is in "sourceText" of ${LIST_FILE} but no longer reads product source: remove it.`);
     if (typeof sourceText[file] !== 'string') problems.push(`${file} needs a string as its reason in "sourceText" of ${LIST_FILE} ("" while nobody has judged it).`);
   }
-  let seams = 0; // null: a file does not parse, so the total is not known
+  let seams = 0;
   for (const [file, source] of product) {
     try { const n = countSeams(source); if (seams !== null) seams += n; } catch (e) { seams = null; problems.push(`${file} could not be parsed: ${e.message}`); }
   }
@@ -711,7 +641,6 @@ export function checkSuite({ files, helpers = new Map(), product = new Map(), bo
         if (!was.has(file)) problems.push(`${file} was added to ${LIST_FILE}: the list only shrinks (compared with ${base.ref.slice(0, 10)}).`);
       }
     }
-    // A base from before one of these keys has nothing to compare with.
     if (list && base.list && list.seams > base.list.seams) {
       problems.push(`"seams" in ${LIST_FILE} went from ${base.list.seams} to ${list.seams}: the number only shrinks (compared with ${base.ref.slice(0, 10)}).`);
     }
@@ -724,8 +653,6 @@ export function checkSuite({ files, helpers = new Map(), product = new Map(), bo
   return problems.sort();
 }
 
-// env: the process environment. git(args) returns stdout and throws on a non-zero exit.
-// Returns { ref } (a commit to compare with) or { skip: reason } (the base-dependent rules are skipped).
 export function resolveBase(env, git) {
   const v = env.WORCA_SUITE_GUARD_BASE;
   if (v === 'none') return { skip: 'WORCA_SUITE_GUARD_BASE=none' };
@@ -742,8 +669,6 @@ export function resolveBase(env, git) {
   }
 }
 
-// The I/O layer: what checkSuite needs, read from the working tree at root and (when ref is set) from that commit.
-// parsed counts the files the checks parse: every helper, every top-level test file and every product file, each once.
 export function readRepo(root, ref) {
   const read = (rel) => readFileSync(posix.join(root, rel), 'utf8');
   const git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
@@ -752,10 +677,9 @@ export function readRepo(root, ref) {
   const helpers = new Map(mjs('test/helpers').map((f) => [`test/helpers/${f}`, read(`test/helpers/${f}`)]));
   const boots = helperBoots(helpers);
   const files = new Map(mjs('test').map((f) => [`test/${f}`, read(`test/${f}`)]));
-  // What git tracks or would add, so that a seam moved to a new file counts before it is committed.
   let paths;
   try { paths = git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...PRODUCT_DIRS]).split('\0'); } catch {
-    paths = PRODUCT_DIRS.flatMap((dir) => readdirSync(posix.join(root, dir), { recursive: true }).map((f) => `${dir}/${f}`)); // a copy without git
+    paths = PRODUCT_DIRS.flatMap((dir) => readdirSync(posix.join(root, dir), { recursive: true }).map((f) => `${dir}/${f}`));
   }
   const product = new Map(paths.filter((p) => /\.[cm]?js$/.test(p) && existsSync(posix.join(root, p))).map((p) => [p, read(p)]));
   const timingsPath = posix.join(root, 'test/timings.json');
@@ -766,7 +690,7 @@ export function readRepo(root, ref) {
   if (ref) {
     const baseFiles = new Set(git(['ls-tree', '--name-only', ref, 'test/']).split('\n').filter(Boolean));
     let baseList = null;
-    try { baseList = JSON.parse(git(['show', `${ref}:${LIST_FILE}`])); } catch { /* no list at the base: first landing */ }
+    try { baseList = JSON.parse(git(['show', `${ref}:${LIST_FILE}`])); } catch {}
     base = { ref, files: baseFiles, list: baseList };
   }
   return { files, helpers, product, boots, timings, list, base, parsed: helpers.size + files.size + product.size };

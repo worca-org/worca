@@ -1,8 +1,3 @@
-// src/shared/workspace-map/keys.mjs
-// Key normalisation (spec §5.2): a fact's `norm` is ALWAYS computed here, never trusted from an
-// LLM. Two facts join when their norms are equal; the fuzzy helpers (path suffix, topic glob,
-// host alias) are the only other ways a consume meets a provide. Pure and total: bad input → null.
-
 import { LIMITS } from './limits.mjs';
 import { isAzureHost, parseAzurePath } from '../azure-remote.mjs';
 
@@ -10,9 +5,6 @@ const HTTP_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HE
 const PKG_ECOSYSTEMS = Object.freeze(['npm', 'pypi', 'maven', 'go', 'cargo', 'nuget', 'gem', 'composer', 'git']);
 const LOCAL_HOSTS = Object.freeze(['localhost', '0.0.0.0', '127.0.0.1', '::1', 'host.docker.internal']);
 const PATH_CHARS = /^\/[\w.~!$&'()*+,;=:@%{}\-/]*$/;
-/** A framework route parameter with a regex, an optional mark or a catch-all: `{id:[0-9]+}`,
- *  `{id:\d{3}}` (one nested `{…}` level), `{id?}`, `{id:int?}`, `{*path}`, `{**rest}` (gorilla/mux,
- *  Spring, ASP.NET, Laravel). Bounded and alternation-disjoint: linear. */
 const BRACE_PARAM = /\{\*{0,2}[A-Za-z_][\w-]{0,64}(?:\?|:(?:[^{}]|\{[^{}]{0,20}\}){0,200})?\}/g;
 
 // Why: Unbounded, this pattern takes quadratic time: a 1 MB literal of colons would hang the scan.
@@ -22,12 +14,10 @@ export function queryAt(s) {
   const at = s.indexOf('://');
   USERINFO_END.lastIndex = at;
   const u = at === -1 ? null : USERINFO_END.exec(s);
-  const open = []; // '{': a placeholder, or a brace in its code; a quote: a string literal in a placeholder's code
-  let outer = -1; // where the outermost open placeholder starts
-  let quoted = -1; // a '?' / '#' before a name in a string of the open placeholder: the query starts at `outer` once it closes
+  const open = [];
+  let outer = -1;
+  let quoted = -1;
   for (let i = 0; i < s.length; i += 1) {
-    // the userinfo of the text's first URL, reached by the scan: skipped whole (a password may hold '?' or '#');
-    // a URL inside a query (`/cb?next=http://u:p@h/y`) is never reached — the query cut came first
     if (u && i === at) { i = u.index + u[0].length - 1; continue; }
     const c = s[i];
     const top = open.length ? open[open.length - 1] : '';
@@ -37,7 +27,6 @@ export function queryAt(s) {
       else if (c === '"' || c === "'" || c === '`') open.push(c);
       continue;
     }
-    // URL text: outside every placeholder, or a string literal in a placeholder's code
     if (top && c === '\\') { i += 1; continue; }
     if (top && c === top) { open.pop(); continue; }
     const opens = c === '{' ? 1 : (c === '$' || c === '#') && s[i + 1] === '{' ? 2 : 0;
@@ -50,19 +39,12 @@ export function queryAt(s) {
       if (quoted === -1 && /[\w${]/.test(s[i + 1] ?? '')) quoted = i;
     }
   }
-  // -1, or the text ended inside that placeholder: a quote was misread (a regex literal `/'/g` in its code), so the
-  // '?' / '#' was URL text
   return quoted;
 }
-/** The text before its query, trailing blanks dropped; a text that starts with its query keeps its first name only
- *  (`?hmac=…` → `?hmac=`): a query value of any name may be a credential (D21). Non-strings unchanged. */
 export function cutQuery(s) {
   const c = queryAt(s);
   return c > 0 ? s.slice(0, c).trimEnd() || s.slice(0, c) : c === 0 ? s.replace(/=[^]*$/, '=') : s;
 }
-/** cutQuery for a code expression (`BASE + '/x?sig=' + s`, `fmt.Sprintf("%s/x?sig=%s", b, s)`): a query starts inside one of
- *  its string pieces only — a '?' or '#' between them is an operator (`cfg?.api`, `a ? B : C`, `x ?? D`, `this.#base`).
- *  Each piece is read once (to its closing quote) and cut as cutQuery reads it: linear. Non-strings unchanged. */
 export function cutCode(e) {
   if (typeof e !== 'string') return e;
   for (let i = 0; i < e.length; i += 1) {
@@ -77,17 +59,11 @@ export function cutCode(e) {
   return e;
 }
 
-/** '/users/:id?x=1' → '/users/{}'. Accepts a full URL (scheme + host stripped), a relative path
- *  (Retrofit's "users/{id}" → '/users/{}') and a leading base-URL placeholder ('${base}/users').
- *  Every parameter style becomes '{}': :id, :id?, {id}, {0}, {id:[0-9]+}, {id?}, {*path}, {**rest},
- *  <id>, <int:id>, [id], [...slug], ${…}, %s, %d. '//' collapses; a trailing '/' goes (root stays
- *  '/'). null if not a path. */
 export function normPath(path) {
   if (typeof path !== 'string') return null;
   let s = path.trim();
   if (!s || s.length > 2048) return null;
   s = s.replace(/\$\{[^}]*\}/g, '{}');
-  // Before the query strip, which would cut `{id?}` at its '?' and leave `{id` behind.
   s = s.replace(BRACE_PARAM, '{}');
   const scheme = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(s) || /^\/\/[^/?#]*/.exec(s);
   if (scheme) s = s.slice(scheme[0].length);
@@ -107,7 +83,6 @@ export function normPath(path) {
   return PATH_CHARS.test(s) ? s : null;
 }
 
-/** → 'http:GET /users/{}' | null. A blank, 'ANY', 'ALL' or '*' method is '*'. */
 export function normHttp(method, path) {
   const raw = typeof method === 'string' ? method.trim().toUpperCase() : '';
   const m = !raw || raw === 'ANY' || raw === 'ALL' ? '*' : raw;
@@ -116,8 +91,6 @@ export function normHttp(method, path) {
   return p ? `http:${m} ${p}` : null;
 }
 
-/** → 'pkg:npm:@acme/auth' | null. npm, go, maven: as declared; pypi: PEP 503; cargo, nuget,
- *  gem, composer: lower-case. maven needs 'group:artifact' (a ':version' tail is dropped). */
 export function normPkg(ecosystem, name) {
   const eco = typeof ecosystem === 'string' ? ecosystem.trim().toLowerCase() : '';
   if (!PKG_ECOSYSTEMS.includes(eco) || typeof name !== 'string') return null;
@@ -132,9 +105,6 @@ export function normPkg(ecosystem, name) {
   return `pkg:${eco}:${n}`;
 }
 
-/** 'http://billing:8080/x' → 'billing'; 'billing.internal' → 'billing'; 'billing' → 'billing'.
- *  The first DNS label, lower-case, port and user-info stripped. IPs, IPv6, localhost and
- *  friends, and anything that is not host-shaped → null. */
 export function hostAlias(value) {
   if (typeof value !== 'string') return null;
   let s = value.trim();
@@ -142,8 +112,6 @@ export function hostAlias(value) {
   s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^\/\//, '');
   s = s.replace(/^[^@/]*@/, '');
   s = s.split(/[/?#]/)[0];
-  // A host is at most 253 chars (+ ':port'); longer input is not host-shaped, and the anchored
-  // port regex below is quadratic on long ':${…' runs (1 MB took 98 s in the P3 dry run).
   if (!s || s.length > 270 || s.startsWith('[')) return null;
   s = s.replace(/:(\d+|\{\}|\$\{[^}]*\})$/, '').toLowerCase();
   if (!s || LOCAL_HOSTS.includes(s) || /^\d+(\.\d+){3}$/.test(s)) return null;
@@ -155,10 +123,6 @@ const ENV_URL_TAILS = Object.freeze(['url', 'uri', 'host', 'hostname', 'endpoint
 const ENV_SOFT_TAILS = Object.freeze(['base', 'service', 'svc', 'server', 'api']);
 const ENV_HEADS = Object.freeze(['app', 'services', 'service', 'clients', 'client', 'remote', 'upstream', 'config']);
 
-/** Env / config keys that name another service → candidate aliases, most specific first:
- *  'BILLING_API_URL' → ['billing-api', 'billing_api', 'billing']; 'services.billing.url' → ['billing'];
- *  'billingBaseUrl' → ['billing-base', 'billing_base', 'billing']; ASP.NET 'Billing:Url' → ['billing'].
- *  [] unless the key ends in a URL-ish token (url/uri/host/hostname/endpoint/addr/address). */
 export function envStems(value) {
   if (typeof value !== 'string' || !value.trim() || value.length > 200) return [];
   const toks = value.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[._:\-\s]+/).filter(Boolean);
@@ -178,9 +142,6 @@ export function envStems(value) {
   return [...new Set(out)];
 }
 
-/** 'http://Billing.Internal:8080/x' → 'billing.internal': the whole host, lower-case, port and
- *  user-info stripped (hostAlias is its first label). IPs, IPv6, localhost and friends, and
- *  anything that is not host-shaped → null. */
 export function hostName(value) {
   if (typeof value !== 'string') return null;
   let s = value.trim();
@@ -194,14 +155,6 @@ export function hostName(value) {
   return /^[a-z0-9]([a-z0-9_-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9_-]*[a-z0-9])?)*$/.test(s) ? s : null;
 }
 
-/** A git remote → 'host/path' ('github.com/acme/billing-api'): the ONE normaliser for the origin
- *  alias (extract) and for submodule URLs (P3). Accepted forms: scp-like `user@host:org/repo(.git)`
- *  (the user is required: `host:path` alone reads like a Windows drive path) and
- *  `scheme://[user[:pass]@]host[:port]/path` for any scheme (https, http, ssh, git, git+ssh …).
- *  User-info and port are dropped, the result is lower-cased, repeated '/' collapsed, and a
- *  trailing '/' and '.git' stripped. Local paths, `file://` URLs and host-only URLs → null.
- *  Every Azure DevOps spelling of one repository (https dev.azure.com, {org}.visualstudio.com, ssh v3)
- *  folds to 'dev.azure.com/org/project/repo'; an Azure path the parser rejects keeps the generic slug. */
 export function remoteSlug(url) {
   if (typeof url !== 'string') return null;
   let s = url.trim();
@@ -215,7 +168,7 @@ export function remoteSlug(url) {
   }
   const slash = s.indexOf('/');
   const host0 = s.slice(0, slash).toLowerCase();
-  if (host0 === 'altssh.bitbucket.org') s = `bitbucket.org${s.slice(slash)}`; // Bitbucket's SSH-over-443 host: the same repository
+  if (host0 === 'altssh.bitbucket.org') s = `bitbucket.org${s.slice(slash)}`;
   if (isAzureHost(host0)) {
     const az = parseAzurePath(host0, s.slice(slash + 1).replace(/\/+$/, '').replace(/\.git$/i, '').split('/'));
     if (az) s = ['dev.azure.com', az.org, az.project, az.repo].map((x, i) => (i ? encodeURIComponent(x) : x)).join('/');
@@ -224,9 +177,6 @@ export function remoteSlug(url) {
   return /^[a-z0-9.-]+\/[\w.~/-]+$/.test(s) ? s : null;
 }
 
-/** Both args normalised paths. True when the provider's segments are a suffix of the consumer's
- *  ('{}' on either side matches any one segment) and at least one aligned pair is the same static
- *  segment — a consumer's '{}' alone never meets a provider ('/invoices/{}' does not match '/health'). */
 export function pathSuffixMatch(consumerPath, providerPath) {
   if (typeof consumerPath !== 'string' || typeof providerPath !== 'string') return false;
   const c = consumerPath.split('/').filter(Boolean);
@@ -249,24 +199,13 @@ export function pathSuffixMatch(consumerPath, providerPath) {
     if (!consParam) agreeBefore = true;
     if (consParam && !provParam) agreeAfter = true;
   }
-  // Crossed parameters (`/api/users/{}` against `/api/{tenant}/invoices`): each side's parameter sits on the
-  // other's literal — two different resources. They align only when a literal agrees AFTER the consumer's
-  // parameter and BEFORE the provider's, and the consumer's parameter is anchored in front too: a literal agrees
-  // before it (`/api/${version}/users/me` against `/api/v1/users/{id}`), or both paths start with it over a
-  // version (`${BASE}/${VERSION}/users/me` is `/{}/users/me`, against `/v1/users/{id}` or `/2/tweets/{id}`).
-  // A parameter after a literal the provider lacks is that resource's id (`/users/{}/settings/theme` against
-  // `/admin/settings/{}`), and a literal after both (`/users/{}/settings` against `/{tenant}/profile/settings`)
-  // is a shared word — neither aligns two resources.
   const lead = off === 0 && /^v?\d/.test(p[0]);
   return agree && !(provParam && consParam && !(agreeAfter && (agreeBefore || lead)));
 }
 
-/** Segments are separated by '.' (AMQP, NATS, Kafka) or ':' (Redis channels), and the
- *  separators must agree: '*' = exactly one segment, '#' = zero or more, '>' = one or more (the
- *  rest); exact otherwise. 'orders.*' ↔ 'orders.created'; 'chat:*' ↔ 'chat:room1'. */
 export function topicMatches(pattern, name) {
   if (typeof pattern !== 'string' || typeof name !== 'string' || !pattern || !name) return false;
-  const p = pattern.split(/([.:])/); // segments at even indexes, separators at odd ones
+  const p = pattern.split(/([.:])/);
   const n = name.split(/([.:])/);
   for (let i = 0; i < p.length; i += 2) {
     if (p[i] === '#') return true;
@@ -278,8 +217,6 @@ export function topicMatches(pattern, name) {
   return p.length === n.length;
 }
 
-/** The longest static prefix of a normalised path before the first segment holding '{}',
- *  returned only when it has ≥ 2 segments or ≥ 8 chars; else null. */
 export function httpTerm(normalisedPath) {
   if (typeof normalisedPath !== 'string' || !normalisedPath.startsWith('/')) return null;
   const segs = normalisedPath.split('/').filter(Boolean);
@@ -312,9 +249,6 @@ function normGraphql(key) {
   return /^\w+\.\w+$/.test(key) ? `graphql:${key}` : null;
 }
 
-/** kind + raw key → norm string (spec §5.2) or null when not keyable. Raw key forms: http
- *  "GET /users/:id" | "/users/:id" (method *) | a full URL; pkg "<eco>:<name>"; db "db:<name>" |
- *  "table:<name>" | bare name (→ table); service: host / URL / alias; others: trimmed text. */
 export function normKey(kind, key) {
   if (typeof key !== 'string') return null;
   const k = key.trim();
@@ -344,7 +278,6 @@ export function normKey(kind, key) {
   }
 }
 
-/** The part of a norm after its kind prefix: 'http:GET /a/{}' → 'GET /a/{}', 'pkg:npm:x' → 'npm:x'. */
 export function normBody(norm) {
   if (typeof norm !== 'string') return '';
   const i = norm.indexOf(':');

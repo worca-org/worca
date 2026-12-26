@@ -1,6 +1,3 @@
-// test/api-run-overlay.test.mjs — POST /api/run's per-run overlay (docs/models.md "Per-agent models for one run"):
-// checked against the workflow and the catalog (400s), resolved over the project layer for THAT run, recorded on the
-// manifest, stored as checked on a schedule — and never written into the project config.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -8,7 +5,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);   // outer isolation: the mock run below works ASYNC in-process
+useTempHome(after);
 
 let sandboxHome, projectsRoot, srv, base, runs, project, projectDir;
 const prevEnv = {};
@@ -44,7 +41,7 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_PROJECTS_ROOT = projectsRoot;
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');       // imported ⇒ no port bind
+  const mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -179,7 +176,7 @@ test('POST /api/run: a WORKSPACE run resolves the overlay over its primary membe
   try {
     for (const [i, d] of dirs.entries()) {
       await addProject({ name: `overlayws${i}`, path: d });
-      await setNodeModel(d, 'wf_default', 'n_impl', { model: 'claude-sonnet-5', effort: 'max' });   // each member's own pick
+      await setNodeModel(d, 'wf_default', 'n_impl', { model: 'claude-sonnet-5', effort: 'max' });
     }
     const ws = await createWorkspace({ name: 'overlay ws', projectPaths: dirs });
     const overlay = { nodes: { n_impl: { model: 'CLAUDE-HAIKU-4-5' } } };

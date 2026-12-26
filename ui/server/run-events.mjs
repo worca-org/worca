@@ -1,13 +1,3 @@
-// ui/server/run-events.mjs — what a chat does with the events of a run it follows (plan 06, S20, S21, S22, S27).
-// attachAskFollower (ui/server/ask-followers.mjs) hands every follower event here with the link it came from
-// ({ threadId, runId, cardId, origin, quiet }). Every followed run's question is its own card (06-2; chat flow D16),
-// also one that was already open when the follower attached (postOpenQuestion); a quiet follower (a pull request's fix
-// run) posts none. Only `card` and `sequence` links wake the chat (06-3).
-//
-// The wake (06-3, C12): startRunEventTurn starts a short, quiet chat turn (turnOrigin 'run-event', capped limits, no
-// MCP servers) when a run the chat started asks or ends, unless the Settings › Chat switch is off. It never
-// rejects: it is called from synchronous sinks (the follower, a sequence listener) and the server has no
-// unhandledRejection handler.
 import {
   appendMessage as askAppendMessage, findRunLinksByPipeline as askFindRunLinksByPipeline,
   findRunQuestionCards as askFindRunQuestionCards, getMessage as askGetMessage, getRunLink as askGetRunLink,
@@ -38,27 +28,18 @@ import { buildMembersOf, growStopText, isGrowStop } from '../../src/shared/run-s
 import { stopperOf } from '../../src/core/ask/follow.mjs';
 import { markIfRunFromOutside } from '../../src/core/ask/outside-runs.mjs';
 
-/** Test seams: `seen(link, event)` is called first for every event (06-1 Δ5); `now()` is the clock of the hourly counts
- *  and the slot wait; `start`, when set, replaces startAskTurn (06-3 Δ11: a start that throws). */
 export const _testing = { seen: null, now: () => Date.now(), start: null };
 
-/** The parts of run events the server and its other modules use; one per server (`ctx.runEvents`). */
 export function createRunEvents(ctx) {
-/** Whether a link's run questions are cards (C4; D16: every origin): the follower's waiting notice is then not posted.
- *  A quiet follower's are not: it posts neither card nor notice. */
 function carded(link) {
   return !!link && !link.quiet && runQuestionsAsCards({ origin: link.origin });
 }
 
-/** The follower's sink. 06-2: a run that asks posts its question card (C4). 06-3: it wakes the chat (C12; gateOf
- *  refuses every origin but `card` and `sequence`). */
 function runFollowerEvent(link, event, orch) {
   _testing.seen?.(link, event);
   if (!event) return;
   if (event.kind === 'asked' && carded(link)) {
     postQuestionCard(link.threadId, questionCardOf(link, event.question || {}, orch));
-    // Δ3: one macrotask later. The harness emits `question` before it sets the pending question and arms Away mode,
-    // all synchronously, so the away gate must read the run after that. Δ4: only a carded link.
     const ev = askedEvent(link, event.question || {}, orch);
     setImmediate(() => { startRunEventTurn(link.threadId, ev, { origin: link.origin }).catch(() => {}); });
   } else if (event.kind === 'ended' && link.origin === 'card') {
@@ -75,7 +56,6 @@ function runIdentity({ threadId, runId }, snap) {
   return { pipelineId, runId, title: typeof snap.title === 'string' ? snap.title : '' };
 }
 
-/** C10's `asked` event: the question's heading and its lines (the questions' texts, else a form's title, else the heading). */
 function askedEvent(link, q, orch) {
   const snap = snapshotOf(orch);
   const step = runStepLabel(snap.stepper, q.nodeId, typeof q.agent === 'string' ? q.agent : '');
@@ -90,16 +70,13 @@ function endedEvent(link, event, orch) {
     ...(typeof event.message === 'string' ? { message: event.message } : {}) };
 }
 
-// ---- the wake (C12) ---------------------------------------------------------------------------------------------
-
 const HOUR_MS = 3_600_000;
-const waiting = new Map();        // wakeKey → { threadId, origin, event, since }: one wake waits per chat and run or sequence
-const slots = [];                 // { key, w }: starters refused 429, oldest first (C12 step 6)
-const starts = new Map();         // 'run:<id>' | 'seq:<id>' | 'chat:<threadId>' → start times within the hour (C12 step 7)
+const waiting = new Map();
+const slots = [];
+const starts = new Map();
 let draining = false;
 
 const ownerKey = (event) => (event.kind === 'sequence-stopped' || event.kind === 'sequence-ended' ? `seq:${event.sequenceId}` : `run:${event.pipelineId}`);
-// m5: a key with no start within the hour is dropped when read, so the Map holds only the last hour's runs and chats.
 const recent = (k) => {
   const r = (starts.get(k) || []).filter((t) => _testing.now() - t < HOUR_MS);
   if (!r.length) starts.delete(k);
@@ -114,7 +91,6 @@ function noteStart(threadId, event) {
   for (const k of [ownerKey(event), `chat:${threadId}`]) starts.set(k, [...recent(k), _testing.now()]);
 }
 
-/** C12 step 1: the first gate that fails names why; null = wake. Synchronous, posts nothing. */
 function gateOf(threadId, event, origin) {
   if (chatPrefs().replyToRuns === false) return 'setting';
   if (origin !== 'card' && origin !== 'sequence') return 'origin';
@@ -138,7 +114,6 @@ function gateOf(threadId, event, origin) {
   return null;
 }
 
-/** "Chat could not reply to an event: …", then the result every caller (and drainAskDeferred) reads as said (Δ5). */
 function failed(threadId, error) {
   ctx.postAskSystemNotice(threadId, `Chat could not reply to an event: ${error || 'unknown error'}`);
   return { skipped: true };
@@ -150,19 +125,13 @@ function defer(threadId, starter) {
   deferred.get(threadId).push(starter);
 }
 
-/** Put a starter refused 429 on the slot list (at the front when it was the oldest), its event waiting under its key. */
 function park(key, w, { front = false } = {}) {
-  if (waiting.has(key) && waiting.get(key) !== w) return;   // a newer wake of the same key already waits: it says it
+  if (waiting.has(key) && waiting.get(key) !== w) return;
   waiting.set(key, w);
   if (w.since == null) w.since = _testing.now();
   if (!slots.some((x) => x.w === w)) slots[front ? 'unshift' : 'push']({ key, w });
 }
 
-/**
- * Wake the chat `threadId` for a run's or a sequence's event (C12). Resolves `{ skipped: <why> }` when a gate refuses
- * (nothing posted), `{ coalesced: true }` when a wake of the same run already waits (its event is replaced),
- * `{ deferred: true }` while the chat replies, else what the starter resolved. Never rejects (Δ11).
- */
 async function startRunEventTurn(threadId, event, { origin } = {}) {
   try {
     const why = gateOf(threadId, event, origin);
@@ -183,18 +152,12 @@ async function startRunEventTurn(threadId, event, { origin } = {}) {
   }
 }
 
-/** The starter of one waiting wake: a 429 parks it on the slot list. */
 const starterOf = (key, w) => async () => {
   const r = await runStarter(key, w);
   if (r.full) park(key, w);
   return r;
 };
 
-/**
- * The chat started a turn while the starter awaited (another wake, a person's message): wait for it again. A newer wake
- * of the same key already waits and says it. `ok` on purpose: drainAskDeferred stops at an ok result (the turn that is
- * running drains again when it ends), where a skipped one would pull this starter straight back while the chat is busy.
- */
 function redefer(key, w) {
   if (waiting.has(key) && waiting.get(key) !== w) return { skipped: true };
   waiting.set(key, w);
@@ -202,22 +165,18 @@ function redefer(key, w) {
   return { ok: true, deferred: true };
 }
 
-/** The question an `asked` event names is still the run's open question. */
 function questionOpen(event) {
   const open = (ctx.liveRunEntry(event.runId) || ctx.liveRunEntry(event.pipelineId))?.pendingQuestion;
   return !!open && String(open.id ?? '') === String(event.question?.id ?? '');
 }
 
-/** C12 step 4: the starter. Takes the latest event of its key, checks the gates again, then the engine, the model and
- *  the credential, and starts the turn. Resolves `{ ok: true, … }` or `{ skipped: true }` (`full` on a 429); never throws. */
 async function runStarter(key, w) {
   const { threadId, origin } = w;
   try {
     if (waiting.get(key) === w) waiting.delete(key);
     const { event } = w;
-    // Before the awaits too: a gate already shut posts nothing (no model, engine or credential notice).
     if (gateOf(threadId, event, origin)) return { skipped: true };
-    if (event.kind === 'asked' && !questionOpen(event)) return { skipped: true };   // answered meanwhile
+    if (event.kind === 'asked' && !questionOpen(event)) return { skipped: true };
     const thread = askGetThread(threadId);
     if (!thread) return { skipped: true };
     const engine = ctx.askChatEngineGate(threadId, thread);
@@ -228,8 +187,6 @@ async function runStarter(key, w) {
     const credential = ctx.askSharedOwner(thread) ? await ctx.askCredentialGate(ctx.chatActorReq(thread.createdBy), model) : null;
     if (credential) return failed(threadId, credential.error);
     const facts = event.kind === 'ended' ? await endFacts(event.pipelineId) : {};
-    // M1: after the last await, with none before start(): the switch or the archive may have changed, the
-    // question may have been answered, and another turn may have started in this chat meanwhile.
     if (gateOf(threadId, event, origin)) return { skipped: true };
     if (event.kind === 'asked' && !questionOpen(event)) return { skipped: true };
     if (ctx.askInFlight(threadId)) return redefer(key, w);
@@ -237,18 +194,16 @@ async function runStarter(key, w) {
     const timeZone = t.context && typeof t.context.timeZone === 'string' ? t.context.timeZone : null;
     const pageCtx = withChatScope(timeZone ? { timeZone } : {}, chatScopeOf(t.context));
     const start = _testing.start || ctx.startAskTurn;
-    // C2: a run from outside wakes the chat with its words: the chat counts as having read them (docs/chat.md).
     if (typeof event.pipelineId === 'string') markIfRunFromOutside(threadId, event.pipelineId);
     const r = await start({ threadId, thread: t, ctx: pageCtx, model, effort: mv.effort, text: runEventText(event, facts),
       synthetic: { notice: runEventNotice(event), quiet: true, event: 'run' }, turnOrigin: 'run-event', limitsCap: RUN_EVENT_LIMITS, noMcp: true });
     if (r && r.ok) {
-      onReplyEnd(threadId, r);   // Δ5: before any other await, a fast turn could end first
+      onReplyEnd(threadId, r);
       noteStart(threadId, event);
       return { ok: true, assistantMessageId: r.assistantMessageId };
     }
     if (r && r.status === 429) return { skipped: true, full: true };
-    if (r && r.status === 409 && r.error === 'turn in flight') return redefer(key, w);   // a backstop of the check above
-    // 'engine-changed' cannot come from here: `t` is the thread start() compares with.
+    if (r && r.status === 409 && r.error === 'turn in flight') return redefer(key, w);
     if (r && (r.status === 403 || r.status === 409)) return { skipped: true };
     return failed(threadId, r && r.error);
   } catch (e) {
@@ -256,7 +211,6 @@ async function runStarter(key, w) {
   }
 }
 
-/** C12 step 5: when the turn ends with text, one more ask-message frame of the reply marks the chat unread. */
 function onReplyEnd(threadId, r) {
   const turn = r.job && r.job.turn;
   if (!turn || typeof turn.once !== 'function') return;
@@ -264,13 +218,10 @@ function onReplyEnd(threadId, r) {
     try {
       const message = askGetMessage(r.assistantMessageId);
       if (message && typeof message.text === 'string' && message.text.trim()) ctx.broadcast({ type: 'ask-message', threadId, message, unread: true });
-    } catch { /* thread deleted meanwhile */ }
+    } catch {}
   });
 }
 
-/** C10's facts of an ended run, read when its turn starts: the result file, the plan index's open plans, the files; chat
- *  flow C17: its pull request (only once stored) and its change (results.json's summary). A read that fails gives null,
- *  and runEventText leaves that line out. */
 async function endFacts(pipelineId) {
   let rows = [];
   try { rows = await listRunArtifacts(pipelineId, { browsableOnly: true }); } catch { rows = []; }
@@ -299,11 +250,6 @@ async function endFacts(pipelineId) {
     files: newest.map((a) => ({ relPath: a.relPath, kind: a.kind })), more: 0, pr, change };
 }
 
-/**
- * C12 step 6: a chat turn ended (settleJob, after its own drain). Runs the oldest starters refused 429, through
- * askDeferred when their chat replies, and stops at the first that is refused again. A starter that waited longer than
- * RUN_EVENT_SLOT_WAIT_MS says so and is dropped. Never throws.
- */
 function runEventsSlotFreed() {
   if (draining || !slots.length) return;
   draining = true;
@@ -325,16 +271,8 @@ function runEventsSlotFreed() {
   })().catch(() => {}).finally(() => { draining = false; });
 }
 
-// ---- a sequence's stop and end (C18, 06-4) -------------------------------------------------------------------------
+let listening = null;
 
-let listening = null;   // the one subscription's dispose (Δ3: bootMaintenance runs in many tests, and once per boot)
-
-/**
- * Subscribe once to the sequences' `stopped` and `ended` events (onSequenceEvent, 04-3a); a second call adds no
- * listener and answers the same dispose. Each event wakes the chat that started the sequence at most once (C12 gates
- * and coalesces). The listener runs in emitSequenceEvent's plain try, so a wake never rejects (06-3 Δ11).
- * @returns {() => void} dispose
- */
 function startRunEventListeners() {
   if (listening) return listening;
   const off = onSequenceEvent((evt) => {
@@ -347,8 +285,6 @@ function startRunEventListeners() {
   return dispose;
 }
 
-/** Who stopped a member's run (Δ4): the live run's recorded stop (the harness's state, else the entry the stop route
- *  marks), else the stored state; stopperOf answers `person` when nobody is known (after a restart: no wake, D7). */
 function memberStopper(run) {
   const live = run ? ctx.liveRunEntry(run) : null;
   if (live?.orch?.state?.reviewStop) return 'worca';
@@ -360,13 +296,6 @@ function memberStopper(run) {
   return stopperOf(stored?.lastAction?.by);
 }
 
-/**
- * `{ type: 'stopped', id, position, reason, threadId, cardId }` → one `sequence-stopped` wake (C18). Nothing (null)
- * when the sequence has no chat or is gone. `memberTitle` and `waiting` come from the view's stop when it is the
- * event's member (Δ1), else from the member at `position` and the later members still waiting. A growing sequence (chat
- * flow C15) counts build runs: `position` is the member's among them; a stop of its planning run says `planning`, and a
- * growth stop `grow` with its sentence as `text`. Never rejects.
- */
 async function wakeSequenceStop(evt) {
   try {
     if (!evt || !evt.threadId) return null;
@@ -387,11 +316,6 @@ async function wakeSequenceStop(evt) {
   } catch { return { skipped: true }; }
 }
 
-/**
- * `{ type: 'ended', id, threadId }` → one `sequence-ended` wake (C18), its counts from the members (a growing sequence's
- * build runs, C15). Nothing (null) when the sequence has no chat or is gone; a sequence that is not done (canceled) is
- * refused by C12's gate. Never rejects.
- */
 async function wakeSequenceEnd(evt) {
   try {
     if (!evt || !evt.threadId) return null;
@@ -404,7 +328,6 @@ async function wakeSequenceEnd(evt) {
   } catch { return { skipped: true }; }
 }
 
-/** The `run-question` card of question `q` (C4), for the link `{ threadId, runId }`. */
 function questionCardOf({ threadId, runId }, q, orch) {
   const snap = snapshotOf(orch);
   const step = runStepLabel(snap.stepper, q.nodeId, typeof q.agent === 'string' ? q.agent : '');
@@ -413,35 +336,26 @@ function questionCardOf({ threadId, runId }, q, orch) {
     questionKind: typeof q.kind === 'string' ? q.kind : 'question', summary: runQuestionHeading(q, step) };
 }
 
-/**
- * Chat flow D16: a follower attached to a run that already asks (track_run, a feature's run, a stop, a resume) never
- * sees that question's event, which went out before. So the open question gets its card now, once: only when the link
- * gets cards (not a quiet follower) and the chat holds no open card for it. Never throws: the attach goes on.
- */
 function postOpenQuestion(link, orch) {
   try {
     if (!carded(link)) return;
     const q = ctx.liveRunEntry(link.runId)?.pendingQuestion;
     if (!q) return;
     const card = questionCardOf(link, q, orch);
-    if (!card.run) return;   // no pipeline to find its card by: neither the check below nor C7's flip could
+    if (!card.run) return;
     if (askFindRunQuestionCards(card.run, card.questionId).some((c) => c.threadId === link.threadId && c.block.state === 'proposed')) return;
     postQuestionCard(link.threadId, card);
-  } catch { /* a chat write never breaks the attach */ }
+  } catch {}
 }
 
-/** One assistant row holding the question's card, broadcast as unread (C4). */
 function postQuestionCard(threadId, card) {
   try {
     const message = askAppendMessage(threadId, { role: 'assistant', text: '', status: 'done',
       blocks: [{ kind: 'card', id: newAskId('card'), state: 'proposed', card }] });
     ctx.broadcast({ type: 'ask-message', threadId, message, unread: true });
-  } catch { /* thread deleted mid-run */ }
+  } catch {}
 }
 
-/** A run's question went away (C7): its open cards flip to answered (by you or elsewhere) or closed, and an answer by
- *  the chat's owner leaves the line "You answered" (C6). Called once by resolvePending when it cleared a question;
- *  never throws, and a deleted chat is skipped. */
 function runQuestionResolved(entry, pq, { reason, by = null, payload = null } = {}) {
   try {
     const pipelineId = entry && entry.pipelineId;
@@ -463,10 +377,10 @@ function runQuestionResolved(entry, pq, { reason, by = null, payload = null } = 
             blocks: [{ kind: 'notice', lead: 'You answered', text }] });
           ctx.broadcast({ type: 'ask-message', threadId, message });
         }
-      } catch { /* chat deleted meanwhile */ }
+      } catch {}
     }
   // Why: The run has already taken the answer: a chat error must not make it look refused.
-  } catch { /* never breaks the run's resolution */ }
+  } catch {}
 }
 
 return {

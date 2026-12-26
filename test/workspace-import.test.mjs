@@ -1,7 +1,3 @@
-// test/workspace-import.test.mjs
-// Unit tests for src/core/workspace-import.mjs: the JSONC reader, the .code-workspace parser, the
-// pasted-list parser, and importCandidates over real throwaway repositories (a repository, a folder
-// inside one, a folder of repositories, a worktree, a submodule, no commit, missing and non-git paths).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, realpathSync, statSync, readdirSync, rmSync, existsSync, chmodSync, truncateSync } from 'node:fs';
@@ -23,7 +19,6 @@ useTempHome(after);
 const created = [];
 after(() => { for (const d of created) rmSync(d, { recursive: true, force: true }); });
 const tmp = (tag) => { const d = tmpDir(`worca-cc-wsimp-${tag}-`); created.push(d); return d; };
-// A committed repository (with a file, so .git/index exists) copied into `into`.
 const repo = (into) => templateRepo('wsimp', { files: { 'README.md': '# hi\n' }, into });
 const mono = (into) => templateRepo('wsimp-mono', { files: { 'packages/api/index.js': 'x\n', 'packages/web/index.js': 'x\n' }, into });
 const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -68,7 +63,7 @@ test('codeWorkspaceFolders: relative paths resolve against the file, absolute st
     { name: undefined, path: '/ws' },
     { name: undefined, path: '/abs/gamma' },
     { name: undefined, path: '/abs/delta' },
-    { name: undefined, path: '/abs/epsilon' },   // no trailing slash: addProjects stores the path without one
+    { name: undefined, path: '/abs/epsilon' },
     { name: 'App', path: 'vscode-remote://ssh-remote+box/srv/app', problem: 'A remote folder (vscode-remote): only folders on this machine can join' },
   ]);
   assert.deepEqual(codeWorkspaceFolders('{"folders": []}', file), { problem: 'Lists no folders' });
@@ -176,10 +171,9 @@ test("importCandidates: a folder of the repository's own submodules stands for t
   assert.deepEqual(r.candidates.map((c) => [basename(c.path), c.status]), [['sup', 'new']]);
 });
 
-// A case-insensitive disk (macOS and Windows by default) opens /VAR/… as /var/….
 const CASE_INSENSITIVE = existsSync(tmpdir().toUpperCase());
 test('importCandidates: a registered project is found whichever side carries another letter case, also through a symlink', { skip: !CASE_INSENSITIVE && 'case-sensitive disk' }, async () => {
-  const raw = tmp('case');   // macOS: /var/…, a symlink to /private/var/…
+  const raw = tmp('case');
   const root = realpathSync(raw);
   const a = repo(join(root, 'CaseRepo'));
   const row = (c) => [c.status, c.path, c.name, c.key];
@@ -202,8 +196,8 @@ test('importCandidates: a folder or file that cannot be read says so, also when 
   const root = tmp('locked');
   const locked = join(root, 'locked');
   mkdirSync(locked);
-  const shut = repo(join(root, 'shut'));                 // a repository its own mode closes
-  const inner = repo(join(root, 'closed', 'inner'));     // a repository in a folder that cannot be searched
+  const shut = repo(join(root, 'shut'));
+  const inner = repo(join(root, 'closed', 'inner'));
   const listing = join(root, 'listing.code-workspace');
   writeFileSync(listing, JSON.stringify({ folders: [{ path: shut }, { path: inner }] }));
   const sealed = join(root, 'sealed.code-workspace');
@@ -219,14 +213,14 @@ test('importCandidates: a folder or file that cannot be read says so, also when 
       [sealed, 'problem', 'Cannot be read: permission denied'],
     ]);
   } finally {
-    for (const [p] of modes) chmodSync(p, 0o755);   // or the after() cleanup cannot remove them
+    for (const [p] of modes) chmodSync(p, 0o755);
   }
 });
 
 test('git that gives no answer is said to give none: a good repository is never called something else, by the import or by the scan launch check', { skip: process.platform === 'win32' && 'a sh script stands in for git' }, async (t) => {
   const root = tmp('no-answer');
   const [good, held, ended] = ['good', 'held', 'ended'].map((n) => repo(join(root, n)));
-  const headless = repo(join(root, 'headless'));   // git answers where it is, then not which commit
+  const headless = repo(join(root, 'headless'));
   const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const bin = tmp('no-answer-bin');
   writeFileSync(join(bin, 'git'), `#!/bin/sh
@@ -240,7 +234,7 @@ exec "${realGit}" "$@"
   process.env.PATH = `${bin}${delimiter}${path}`;
   t.after(() => { process.env.PATH = path; });
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const pastTheLimit = async (work) => {   // once git hangs, the time limit passes
+  const pastTheLimit = async (work) => {
     let done = false;
     const settled = work.finally(() => { done = true; });
     while (!done) {
@@ -255,7 +249,6 @@ exec "${realGit}" "$@"
   const all = [good, held, ended, headless];
   assert.deepEqual((await pastTheLimit(importCandidates(all, { projects }))).candidates.map((c) => [c.path, c.status, c.problem]),
     [[good, 'new', null], [held, 'problem', `C${slow}`], [ended, 'problem', `C${none}`], [headless, 'problem', `C${none}`]]);
-  // One of them in a folder of repositories: the others are still offered.
   const umb = repo(join(root, 'umbrella'));
   for (const n of ['ended', 'fine']) repo(join(umb, 'services', n));
   assert.deepEqual((await importCandidates([join(umb, 'services')])).candidates.map((c) => [basename(c.path), c.status, c.problem]),
@@ -328,15 +321,15 @@ test('importCandidates: the parent-folder search of one request stops past IMPOR
   assert.equal(r.truncated, true);
   assert.deepEqual(r.candidates.map((c) => [c.path, c.status, c.problem]), [
     [big, 'problem', 'The search stopped early: too many folders'],
-    [later, 'problem', 'The search stopped early: too many folders'],   // the budget is the request's: spent, it searches nothing
-    [flat, 'problem', 'Not a git repository, and none directly inside'],   // no folder in it, so nothing was cut
+    [later, 'problem', 'The search stopped early: too many folders'],
+    [flat, 'problem', 'Not a git repository, and none directly inside'],
   ]);
 });
 
 test('importCandidates: a .code-workspace file past CODE_WORKSPACE_MAX_BYTES is never read', async () => {
   const file = join(tmp('huge'), 'huge.code-workspace');
   writeFileSync(file, '');
-  truncateSync(file, CODE_WORKSPACE_MAX_BYTES + 1);   // sparse: no megabyte written
+  truncateSync(file, CODE_WORKSPACE_MAX_BYTES + 1);
   const r = await importCandidates([file]);
   assert.deepEqual(r.candidates.map((c) => [c.path, c.status, c.problem]), [[file, 'problem', 'Too large for a .code-workspace file']]);
 });

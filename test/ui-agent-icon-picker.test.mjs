@@ -1,5 +1,3 @@
-// test/ui-agent-icon-picker.test.mjs — the Agents form's icon picker (agent-icon plan §4.5), standalone on a bare jsdom:
-// selection, upload / paste staging, the gallery routes through an injected fetch, removal, the legacy value, teardown.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -21,7 +19,6 @@ const AGENTS = [
   { key: 'coder2', displayName: 'Coder twin', origin: 'builtin', icon: '<circle cx="12" cy="12" r="5"/>' },
   { key: 'mine', displayName: 'Mine', origin: 'user', icon: '<path d="M1 1"/>' },
 ];
-/** A structurally valid PNG of the given size; `idat` pads it, `animated` adds an acTL before the data. */
 function pngOf({ width = 1, height = 1, idat = 3, animated = false } = {}) {
   const chunk = (type, data) => {
     const out = new Uint8Array(12 + data.length);
@@ -51,7 +48,6 @@ const PNG_DATA_URL = PNG_URL.url;
 const CUSTOM_GLYPH = { id: 'ci_aaaaaaaaaaaa', name: 'My glyph', kind: 'glyph', svg: '<path d="M3 3l18 18"/>', usedBy: 0 };
 const CUSTOM_IMAGE = { id: 'ci_bbbbbbbbbbbb', name: 'My logo', kind: 'image', dataUrl: PNG_DATA_URL, usedBy: 2 };
 
-/** A fake fetch: routes by method + path; `icons` is the live custom list; `calls` records every request. */
 function makeFetch({ icons = [], post, del, failList = false } = {}) {
   const calls = [];
   const state = { icons: [...icons] };

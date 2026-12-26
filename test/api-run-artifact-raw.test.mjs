@@ -1,8 +1,3 @@
-// test/api-run-artifact-raw.test.mjs
-// The raw-bytes artifact route (GET /api/runs/:id/artifact-raw/*), for a project
-// run and a workspace run: `rel` still only SELECTS among the run's indexed rows,
-// the Content-Type comes from the shared mime table, scriptable markup is served
-// under a sandbox CSP, and an oversize file is refused with 413.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -38,9 +33,6 @@ before(async () => {
   await fh.truncate(26 * 1024 * 1024);
   await fh.close();
   recordArtifact(id, 'deck', 'deck/deck.html');
-  // Indexed under the UNLISTED subresource kind: deck.html's <script src> must
-  // still stream, or the stored deck is unviewable. The raw route resolves rows
-  // by rel_path alone — this pins that it stays kind-agnostic.
   recordArtifact(id, 'deck-asset', 'deck/deck-stage.js');
   recordArtifact(id, 'deck', 'deck/thing.xyz');
   recordArtifact(id, 'deck-asset', 'deck/poppins-400.woff2');
@@ -96,7 +88,6 @@ test('html is served with a sandboxing CSP and its relative siblings stream too'
   assert.equal(r.headers['content-security-policy'], 'sandbox allow-scripts');
   const js = await raw(`/api/runs/${id}/artifact-raw/deck/deck-stage.js`);
   assert.equal(js.status, 200);
-  // No fetch metadata: served as text, never as a script (V16); the deck's own frame is pinned below.
   assert.equal(js.headers['content-type'], 'text/plain; charset=utf-8');
 });
 
@@ -124,7 +115,6 @@ test('an unindexed path and a stored `..` row are a 404 for a project run and a 
   };
   for (const runId of [id, wsId]) {
     await notFound(`/api/runs/${runId}/artifact-raw/not/indexed.png`, 'artifact not found');
-    // The slash is encoded, or the client folds the `..` away and the route never sees it.
     await notFound(`/api/runs/${runId}/artifact-raw/..%2Foutside.html`, 'artifact not found');
   }
   for (const unknown of ['00000000', encodeURIComponent('bad key')]) {
@@ -132,21 +122,6 @@ test('an unindexed path and a stored `..` row are a 404 for a project run and a 
   }
 });
 
-// The viewer frames a deck with sandbox="allow-scripts" and no allow-same-origin,
-// so it has an opaque origin and every @font-face fetch is CORS-mode. Without an
-// allow-origin header the deck renders in fallback type — on the very path the
-// builder contract mandates. Scoped to fonts/media: scripts and styles are not
-// CORS-gated, and a broader header would let the framed script read bytes it can
-// currently only execute.
-// The localhost-only guard is the product's security boundary, and every part of
-// a sandboxed iframe's request is attacker-controllable: any page can produce
-// `Origin: null` from `<iframe sandbox="allow-scripts">`, and `Host:
-// localhost:PORT` is just what the browser sends when fetching localhost. An
-// exemption for it — added here to make a previewed deck's webfonts load — meant
-// any site the user visited while worca was running could read a run's
-// font/media bytes and probe artifact paths. The typography is not worth it: the
-// PDF and the standalone embed their fonts, and only the in-app preview falls
-// back.
 test('an opaque-origin or a real cross-site origin request is refused, however local it claims to be', async () => {
   for (const [origin, rel] of [['null', 'deck/poppins-400.woff2'], ['null', 'deck/deck.html'], ['null', 'shots/s01.png'],
     ['https://evil.example', 'deck/poppins-400.woff2']]) {
@@ -163,10 +138,6 @@ test('no artifact response carries a wildcard allow-origin header', async () => 
   }
 });
 
-
-// V16: the shell's CSP `script-src 'self'` admits any script on this origin, so agent-written JS served from
-// the artifact route would run in the shell if a script tag could be injected. A script load from this very
-// origin is refused; a sandboxed deck frame (opaque origin = cross-site) and the viewer's text fetch still work.
 function rawWith(path, headers) {
   return new Promise((resolve, reject) => {
     http.get(`${base}${path}`, { headers }, (res) => {
@@ -187,7 +158,6 @@ test('V16: artifact JS is not served to a script load from the worca origin itse
   assert.deepEqual([deck.status, deck.type], [200, 'text/javascript; charset=utf-8'], 'a sandboxed deck frame runs it');
   const viewer = await rawWith(url, { 'sec-fetch-dest': 'empty', 'sec-fetch-site': 'same-origin' });
   assert.deepEqual([viewer.status, viewer.type], [200, 'text/plain; charset=utf-8'], 'the viewer reads it as text');
-  // A browser that sends no fetch metadata cannot be told apart from the worca page: text, which nosniff never runs.
   const bare = await rawWith(url, {});
   assert.deepEqual([bare.status, bare.type], [200, 'text/plain; charset=utf-8'], 'no fetch metadata: never a script');
   assert.equal((await rawWith(`${url}?download=1`, { 'sec-fetch-site': 'same-origin' })).status, 200);
@@ -198,7 +168,7 @@ test('an Office file: the preview form downloads it; ?as=pdf is 501 without Libr
   assert.equal(plain.status, 200);
   assert.match(plain.headers['content-disposition'], /^attachment;/, 'never inline on the worca origin');
   const savedPath = process.env.PATH;
-  process.env.PATH = '/nonexistent-worca-bin';                       // no soffice anywhere (Linux CI; on a Mac the app path may exist → skip that row)
+  process.env.PATH = '/nonexistent-worca-bin';
   try {
     if (!(await import('../src/core/office-preview.mjs')).sofficeBin()) {
       const none = await raw(`/api/runs/${id}/artifact-raw/out/report.docx?as=pdf`);

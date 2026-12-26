@@ -1,4 +1,3 @@
-// ui/public/projects/bulk-add.mjs — adding several folders at once: a row per picked folder, and what became of each.
 import { jsonFetch } from '../http.mjs';
 import { cardAlert, fieldError } from '../feedback.mjs';
 import { guardModal } from '../modal-guard.mjs';
@@ -8,26 +7,19 @@ import { failedTitle } from '../action-errors.mjs';
 export function createBulkAdd({ host: el, deps }) {
   const { state, localStorage, basenameOf, renderProjectOptions, setProjectsMsg, renderProjectsList } = deps;
 
-  // ---- Add several projects: the review list ------------------------------------
-  // Opened with 2+ picked folders (native multi-select, or the folder browser's ticks) from the
-  // Projects view or New Pipeline's inline form. `onDone({added, skipped})` runs ONCE when the
-  // dialog closes — however it closes — so each entry point repaints its own surface.
-  let projBulk = null;   // { rows:[{path, name, include, status:''|'added'|'skipped', reason}], addedNames, onDone, saving }
+  let projBulk = null;
 
   function setProjBulkMsg(text, kind) {
     if (!el.projBulkMsg) return;
     el.projBulkMsg.textContent = text || '';
     el.projBulkMsg.className = 'hint' + (kind ? ' ' + kind : '');
   }
-  // A refusal concerns the dialog the user is in — a card alert above its button row.
   const projBulkCard = () => el.projectBulkModal && el.projectBulkModal.querySelector('.card');
   function projBulkAlert(title, detail = '') {
     setProjBulkMsg('');
     cardAlert(projBulkCard(), { title, detail });
   }
 
-  // A form: a backdrop click never closes it; Escape asks once a row was unticked or renamed. While the
-  // POST is out, Cancel and Escape wait for its answer.
   const projBulkGuard = el.projectBulkModal ? guardModal(el.projectBulkModal, {
     kind: 'form',
     close: () => closeProjectBulkModal(),
@@ -42,7 +34,7 @@ export function createBulkAdd({ host: el, deps }) {
       rows.push({
         path,
         name: basenameOf(path),
-        include: !registeredAs,                           // an already-registered folder starts unticked
+        include: !registeredAs,
         status: '',
         reason: registeredAs ? `already registered as “${registeredAs}”` : '',
       });
@@ -58,7 +50,6 @@ export function createBulkAdd({ host: el, deps }) {
     if (first) first.focus();
   }
 
-  // Rows that the next Add sends: ticked and not added yet.
   function projBulkPending() {
     return projBulk ? projBulk.rows.filter((r) => r.include && r.status !== 'added') : [];
   }
@@ -99,12 +90,11 @@ export function createBulkAdd({ host: el, deps }) {
     syncProjBulkSave();
   }
 
-  /** What became of a row, into the row as it stands: its fields stay the same ones. */
   function paintProjectBulkRow(li, row) {
     const added = row.status === 'added';
     const [cb, name, , status] = li.children;
     li.className = 'pb-row' + (added ? ' added' : '') + (row.status === 'skipped' ? ' skipped' : '');
-    li.toggleAttribute('data-dirty-ignore', added);        // nothing of it is left to lose
+    li.toggleAttribute('data-dirty-ignore', added);
     cb.checked = row.include && !added;
     cb.disabled = added;
     name.value = row.name;
@@ -130,7 +120,7 @@ export function createBulkAdd({ host: el, deps }) {
       if (Array.isArray(data.projects)) state.projects = data.projects;
       let addedNow = 0;
       for (const r of Array.isArray(data.results) ? data.results : []) {
-        const row = pending[r.index];                     // results answer the request BY INDEX
+        const row = pending[r.index];
         if (!row) continue;
         if (r.status === 'added') {
           row.status = 'added'; row.reason = ''; row.name = r.name || row.name;
@@ -140,10 +130,10 @@ export function createBulkAdd({ host: el, deps }) {
           row.status = 'skipped'; row.reason = r.reason || 'not added';
         }
       }
-      if (projBulk !== bulk) return;                      // closed while the request was in flight
+      if (projBulk !== bulk) return;
       const skipped = bulk.rows.filter((r) => r.status === 'skipped');
       if (!skipped.length) { closeProjectBulkModal(); return; }
-      projBulkGuard.fill(() => [...el.projBulkList.children].forEach((li, i) => paintProjectBulkRow(li, bulk.rows[i])));   // the answer's own ticks
+      projBulkGuard.fill(() => [...el.projBulkList.children].forEach((li, i) => paintProjectBulkRow(li, bulk.rows[i])));
       projBulkAlert('Not every project was added',
         `${addedNow ? `Added ${addedNow}. ` : ''}${skipped.length} could not be added. See the reason on each row. Rename and press Add again, or close.`);
     } catch (e) {
@@ -163,7 +153,6 @@ export function createBulkAdd({ host: el, deps }) {
     if (onDone) onDone({ added: addedNames, skipped: rows.filter((r) => r.status === 'skipped') });
   }
 
-  // "Added 3 projects. Skipped 1: beta (a project named "beta" already exists)."
   function bulkAddSummary(added, skipped) {
     const parts = [];
     if (added.length === 1) parts.push(`Added “${added[0]}”.`);
@@ -174,17 +163,15 @@ export function createBulkAdd({ host: el, deps }) {
     return parts.join(' ');
   }
 
-  // Projects view: repaint the list + New Pipeline dropdown, and say what happened.
   function onProjectsBulkDone({ added, skipped }) {
     if (added.length) {
       renderProjectsList();
-      renderProjectOptions(localStorage.getItem(LAST_PROJECT_KEY) || ''); // keep New-pipeline dropdown in sync
+      renderProjectOptions(localStorage.getItem(LAST_PROJECT_KEY) || '');
     }
     const text = bulkAddSummary(added, skipped);
     if (text) setProjectsMsg(text, skipped.length ? 'warn' : 'ok');
   }
 
-  /** The listeners of the page, put on once by app.js. */
   function wire() {
     if (el.projectBulkModal) {
       el.projBulkSave.addEventListener('click', () => { void saveProjectBulk(); });

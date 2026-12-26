@@ -1,10 +1,3 @@
-// src/core/run-overlay.mjs
-// A run's per-node overlay (docs/models.md "Per-agent models for one run"): agent picks that merge PER NODE over the
-// project's saved agent settings for ONE run — the Ask run card's lane (POST /api/run `overlay`) and Ask Worca's
-// proposal (propose_run `nodes`). ONE check for both: a node must be an agent node of the workflow, and the model
-// check is auto/classify.mjs checkShapeModels (unknown model, an effort the model does not list, an effort without a
-// model, a node without a model on a signed-out install) plus connections.mjs runsOn (the run's engine must run it).
-// Pure: the caller hands in the workflow row, the catalog and the engine. Nothing here writes project config.
 import { checkShapeModels } from './auto/classify.mjs';
 import { runsOn, harnessesLabel, pickEffortsOn } from '../shared/connections.mjs';
 import { engineLabel, MODEL_ENGINE_NAMES } from '../shared/engine-switch.mjs';
@@ -13,14 +6,9 @@ import { roleReviewOf, ROLE_KEY_RE } from '../shared/graph/role-review-step.mjs'
 import { cleanPick } from '../shared/graph/role-slots.mjs';
 import { capabilitiesOf } from '../shared/workflow-capabilities.mjs';
 
-/** The keys a run overlay's node entry may carry (resolveGraph reads exactly these from it). */
 export const OVERLAY_KEYS = Object.freeze(['model', 'effort', 'fanOut', 'askQuestions', 'subagentModel', 'engine']);
-/** More nodes than any workflow has: a bound on what one body may make the checks walk. */
 export const OVERLAY_MAX_NODES = 64;
-// No server path caps maxCycles today (setWireCycles in src/core/config.mjs only floors at 1, resolveGraph does
-// not clamp, the New run input has no max); 100 bounds a hand-written body without refusing any real config.
 export const OVERLAY_MAX_CYCLES = 100;
-/** A role-review node's per-role picks (`overlay.nodes[id].roles`): at most this many roles, keys as the spec's. */
 export const OVERLAY_MAX_ROLES = 12;
 
 const idText = (id) => JSON.stringify(String(id).slice(0, 64));
@@ -66,7 +54,6 @@ export const OVERLAY_ERRORS = Object.freeze({
 
 function fail(errors) { return { error: errors.join('; '), errors }; }
 
-/** One node's `roles` map: `{ key: { model?, effort?, engine? } }` trimmed (blank picks dropped), or null; errors pushed. */
 function parseRolePicks(raw, what, id, errors) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { errors.push(OVERLAY_ERRORS.roles(what, id)); return null; }
   const keys = Object.keys(raw);
@@ -91,11 +78,7 @@ function parseRolePicks(raw, what, id, errors) {
   return out.size ? Object.fromEntries(out) : null;
 }
 
-/** Shape-check an overlay's nodes map: { nodes } (null = empty) or { error, errors }. Values are typed and trimmed;
- *  '' is simply absent (an overlay names values, it never clears the project's). Built with a Map + fromEntries, so
- *  an id like "__proto__" stays an own key (and the agent-node check refuses it). */
 export function parseOverlayNodes(raw, { what = 'overlay.nodes', keys = OVERLAY_KEYS } = {}) {
-  // A run overlay also takes a role-review node's per-role picks; a proposal's own key list does not.
   const allowRoles = keys === OVERLAY_KEYS;
   if (raw === undefined || raw === null) return { nodes: null };
   if (typeof raw !== 'object' || Array.isArray(raw)) return fail([OVERLAY_ERRORS.nodes(what)]);
@@ -119,17 +102,14 @@ export function parseOverlayNodes(raw, { what = 'overlay.nodes', keys = OVERLAY_
       else if (k === 'model') {
         if (typeof v !== 'string' || !v.trim() || v.length > 200) errors.push(OVERLAY_ERRORS.model(id)); else entry.model = v.trim();
       } else if (k === 'effort') {
-        // Longer than any effort: refused here, so checkShapeModels' BAD_EFFORT never echoes it whole into an error.
         if (typeof v !== 'string' || v.length > 32) errors.push(OVERLAY_ERRORS.effort(id)); else if (v.trim()) entry.effort = v.trim();
       } else if (k === 'fanOut' || k === 'askQuestions') {
         if (typeof v !== 'boolean') errors.push(OVERLAY_ERRORS.flag(id, k)); else entry[k] = v;
       } else if (k === 'subagentModel') {
         if (typeof v !== 'string') errors.push(OVERLAY_ERRORS.subagent(id, 'subagentModel must be a string'));
-        // The issue quotes the value: a long one is cut (no sub-agent value is that long, so the cut one is refused too).
         else if (subagentModelIssue(v)) errors.push(OVERLAY_ERRORS.subagent(id, subagentModelIssue(v.length > 64 ? `${v.slice(0, 64)}…` : v)));
         else if (v) entry.subagentModel = v;
       } else if (k === 'engine') {
-        // A harness the pick runs on: a name of MODEL_ENGINE_NAMES, '' absent. Valid only beside a model (checkRunOverlay).
         if (typeof v !== 'string') errors.push(OVERLAY_ERRORS.engineType(id));
         else if (v && !MODEL_ENGINE_NAMES.includes(v)) errors.push(OVERLAY_ERRORS.unknownEngine(id, v));
         else if (v) entry.engine = v;
@@ -143,7 +123,6 @@ export function parseOverlayNodes(raw, { what = 'overlay.nodes', keys = OVERLAY_
   return { nodes: out.size ? Object.fromEntries(out) : null };
 }
 
-/** overlay.wires (loop budgets): { wires } (null = empty) or { error, errors }. Same Map + fromEntries guard as parseOverlayNodes. */
 export function parseOverlayWires(raw) {
   if (raw === undefined || raw === null) return { wires: null };
   if (typeof raw !== 'object' || Array.isArray(raw)) return fail([OVERLAY_ERRORS.wires]);
@@ -163,7 +142,6 @@ export function parseOverlayWires(raw) {
   return { wires: out.size ? Object.fromEntries(out) : null };
 }
 
-/** POST /api/run's `overlay`: { overlay: { nodes?, wires? } | null } or { error }. Shape only — checkRunOverlay checks it. */
 export function parseRunOverlay(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: OVERLAY_ERRORS.shape };
   const extra = Object.keys(raw).filter((k) => k !== 'nodes' && k !== 'wires');
@@ -176,15 +154,12 @@ export function parseRunOverlay(raw) {
   return { overlay: Object.keys(overlay).length ? overlay : null };
 }
 
-/** Why a workflow takes no per-run overlay, or null: Auto decides its agents at start; the workspace scan pins its own. */
 export function overlayWorkflowRefusal(workflow, { scan = false } = {}) {
   if (!workflow || workflow.auto === true || capabilitiesOf(workflow.id).decidesTopology) return OVERLAY_ERRORS.auto;
   if (scan) return OVERLAY_ERRORS.scan;
   return null;
 }
 
-/** The models a run's overlay set that its nodes really run (manifest.runOverlay beside the resolved cells), as
- *  policy/effective.mjs deviationsFor's `stepModels`: the run records an off-policy pick as it does a role's. */
 export function overlayStepModels(manifest) {
   const picks = manifest && manifest.runOverlay && typeof manifest.runOverlay.nodes === 'object' ? manifest.runOverlay.nodes : null;
   const cells = manifest && manifest.graph && Array.isArray(manifest.graph.nodes) ? manifest.graph.nodes : [];
@@ -194,7 +169,6 @@ export function overlayStepModels(manifest) {
     if (!n || n.kind !== 'agent' || typeof n.id !== 'string' || !Object.hasOwn(picks, n.id)) continue;
     const pick = picks[n.id] && typeof picks[n.id].model === 'string' ? picks[n.id].model : '';
     if (pick && typeof n.model === 'string' && n.model.toLowerCase() === pick.toLowerCase()) out.push({ role: n.key || n.id, model: n.model });
-    // A role pick the run layer won and the engine runs (resolveRolePicks: source 'run' with a model) runs its slice.
     const spec = n.roles && typeof n.roles === 'object' ? roleReviewOf(n.config) : null;
     for (const role of spec ? spec.roles : []) {
       const r = Object.hasOwn(n.roles, role.key) ? n.roles[role.key] : null;
@@ -204,13 +178,6 @@ export function overlayStepModels(manifest) {
   return out;
 }
 
-/**
- * Check parsed overlay nodes (and loop wires) against the workflow and the catalog the run's engine runs. A pick that
- * pins a harness (`engine`) is judged on that harness instead (its model must run there; its efforts are
- * pickEffortsOn's) and keeps its `engine`; `engine` without a model is refused.
- * @returns {{nodes: object, wires: object, errors: string[]}} canonical nodes (catalog casing; a model always carries `effort`,
- *   '' = the model's default, so a stored effort never rides under it — resolveGraph merges per key) + errors.
- */
 export function checkRunOverlay(nodes, { workflow = null, models = [], engine = 'claude', requireModel = false, wires = null } = {}) {
   const errors = [];
   const wfId = workflow && typeof workflow.id === 'string' ? workflow.id : '(unknown)';
@@ -224,7 +191,6 @@ export function checkRunOverlay(nodes, { workflow = null, models = [], engine = 
     if (!agentIds.has(id)) { errors.push(OVERLAY_ERRORS.notAgent(id, wfId)); continue; }
     const { reason: _reason, roles, ...tunables } = sel && typeof sel === 'object' ? sel : {};
     if (roles !== undefined) {
-      // Per-role picks only on a node that declares a role review, and only for the roles it declares.
       const spec = roleReviewOf(agents.get(id).config);
       if (!spec) { errors.push(OVERLAY_ERRORS.noRoleReview(id)); continue; }
       const declared = new Set(spec.roles.map((r) => r.key));
@@ -239,11 +205,8 @@ export function checkRunOverlay(nodes, { workflow = null, models = [], engine = 
     out.set(id, tunables);
     stages.push({ id, tunables });
   }
-  // Signed out (auto/runnable.mjs): the install has no default model, so EVERY agent node must name one.
   if (requireModel) for (const id of agentIds) if (!out.has(id)) stages.push({ id, tunables: {} });
   const catalog = Array.isArray(models) ? models.filter((m) => m && typeof m.id === 'string') : [];
-  // The soft stages against the catalog as today; each pinned harness's stages against the catalog with that harness's
-  // efforts (pickEffortsOn).
   const byHarness = (list) => {
     const groups = new Map([['', []]]);
     for (const st of list) {
@@ -261,7 +224,6 @@ export function checkRunOverlay(nodes, { workflow = null, models = [], engine = 
     }
   };
   shapeIssues(stages, { requireModel });
-  // Each role pick through the node pick's catalog and effort checks.
   const roleStages = rolePicks.map((p) => ({ id: `${p.id}.roles.${p.key}`, tunables: p.tunables }));
   shapeIssues(roleStages);
   const byId = new Map(catalog.map((m) => [m.id.toLowerCase(), m]));

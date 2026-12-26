@@ -1,8 +1,3 @@
-// src/core/pr-comment-triage.mjs
-// Watch PR: before a listed reviewer's PR-level comment starts a paid fix run, one short tool-less model call
-// decides whether it asks for code changes. Review bots also post notices ("review skipped", "rate limit
-// exceeded"), placeholders ("processing…") and summaries as PR-level comments; those start nothing.
-// Booked on the run that created the PR (sub_agents), like the PR description.
 import { randomUUID } from 'node:crypto';
 import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
@@ -22,9 +17,7 @@ function scratchDir() {
   return dir;
 }
 
-/** Characters of the comment sent to the model: a verdict says what it wants near the top. */
 export const TRIAGE_BODY_CAP = 6_000;
-/** A check that has not answered by then failed; the watcher tries again later. */
 export const TRIAGE_TIMEOUT_MS = 90_000;
 
 let _runClaude = runClaude;
@@ -50,10 +43,8 @@ export const TRIAGE_SYSTEM_PROMPT = [
   'must be fixed). Line 2: exactly one word, FEEDBACK or OTHER.',
 ].join(' ');
 
-/** `re` replaced in `text`, whose every match ends on `end`: nothing past the last `end` can match, so it is not scanned. */
 const replaceUpTo = (text, end, re, to) => { const at = text.lastIndexOf(end) + end.length; return at < end.length ? text : text.slice(0, at).replace(re, to) + text.slice(at); };
 
-/** The comment as plain text: HTML comments (bots' hidden state) and tags dropped, blank runs squeezed. */
 export function commentText(body) {
   return replaceUpTo(replaceUpTo(String(body || ''), '-->', /<!--[\s\S]*?-->/g, ''), '>', /<\/?[a-zA-Z][^>]*>/g, ' ')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
@@ -74,8 +65,6 @@ export function buildTriagePrompt({ body, author }) {
   ].join('\n');
 }
 
-/** true (asks for changes), false (anything else), or null when the reply names neither word. The LAST of the two
- *  words decides: a model that reasons before answering ("FEEDBACK? No, a notice. OTHER") ends on its answer. */
 export function parseTriageVerdict(text) {
   const words = String(text || '').toUpperCase().match(/\b(FEEDBACK|OTHER)\b/g);
   if (!words) return null;
@@ -83,15 +72,6 @@ export function parseTriageVerdict(text) {
 }
 
 const refusalWarned = new Set();
-/**
- * One check. `engine` is the origin run's engine (helper jobs run on Claude for engines without helpers);
- * the model is the PR comment triage job's (model-jobs.mjs `prTriage`): the project's classifier slot (its model only),
- * else the Quick jobs role (the project's team roles too), else Worca's Quick default. No model at all (Claude Code
- * signed out, nothing set): a JobModelRefusal after one console warning per project, so the watcher leaves the comment
- * unhandled and checks it again after TRIAGE_RETRY_MS (a sign-in or a role then lets it through). Throws too when the
- * call fails or the reply is unreadable; the watcher then tries again later.
- * @returns {Promise<boolean>} whether the comment asks for code changes
- */
 export async function triagePrComment({ body, author, projectKey = null, engine = 'claude', pipelineId = null, cwd = scratchDir(), signal,
   runClaudeImpl = _runClaude, pickModel = modelForJob } = {}) {
   const helper = helperEngineFor(engine);
@@ -111,8 +91,6 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
   let costUsd = null;
   let usage = null;
   const startedAt = new Date().toISOString();
-  // Names this call to worca's model bridge, so a bridged model's upstream cost can be read back below. A tag per call:
-  // a run's comments may be checked side by side, and two calls would read each other's figure.
   const bridgeTag = `pr-comment-check:${pipelineId ? `${pipelineId}:` : ''}${randomUUID().slice(0, 8)}`;
   let text = '';
   try {
@@ -125,7 +103,6 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
       allowedTools: [],
       tools: [],
       strictMcpConfig: true,
-      // Not the user's ~/.claude hooks, plugins or output style: they change how the model answers.
       ...(onClaude ? { settingSources: ['project'] } : {}),
       model: model || undefined,
       modelEnv: onClaude ? resolveModelEnv(model, { tag: bridgeTag }) : undefined,
@@ -142,13 +119,12 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
-    // Read even with no run to book on: the tag is this call's own and must not outlive it.
     const booked = helperCost({ model, costUsd, usage, bridgeTag });
     if (pipelineId) {
       try {
         upsertSubAgent(pipelineId, { id: `pr-comment-check-${randomUUID().slice(0, 8)}`, label: 'pr comment check', status: 'finished',
           startedAt, finishedAt: new Date().toISOString(), costUsd: booked, subagentType: 'pr-comment-check' });
-      } catch { /* booking is best effort */ }
+      } catch {}
     }
   }
   const verdict = parseTriageVerdict(text);

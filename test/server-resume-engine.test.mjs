@@ -1,8 +1,3 @@
-// test/server-resume-engine.test.mjs
-// A UI-triggered /api/resume should come back on the run's SAVED engine (and its
-// saved unguarded-engine consent), with the server itself naming no engine — the
-// constructor restore (src/core/run-harness.mjs) does all the work; this is its
-// own process so it does not share server-pause-resume.test.mjs's `runs` Map.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';

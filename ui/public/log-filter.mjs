@@ -1,38 +1,5 @@
-// ui/public/log-filter.mjs
-
-// Pure, DOM-free log-filtering rules shared by the run-card live log and the
-// History "Live logs" panel. Extracted so the narrowing semantics are
-// unit-testable without booting app.js (mirrors src/shared/log-line.mjs).
-//
-// A filter is { source, level, step, node, execution, cycle, session, search } where
-// '' / undefined means "all". Every axis composes with AND.
-// - level: exact match; a record with no level counts as 'info' (the same
-//   default logLineClass applies when rendering).
-// - source: matches the role itself AND its fanned-out sub-agents — a child
-//   line's source is "role ▸ label", so filtering by "planner" keeps
-//   "planner ▸ research auth" but not "plannerX".
-// - step: matches String(rec.stepIndex). Lines with no step attribution
-//   (preflight, orchestrator, ui notices) only show when no step is chosen.
-// - node: matches String(rec.nodeId) — the v2 graph node the line was attributed
-//   to; attribution-less lines only show when no node is chosen.
-// - execution: matches String(rec.executionId) — ONE execution of one node
-//   (x:<nodeId>:<ordinal>), so a loop's second cycle can be read alone.
-// - cycle: matches String(rec.cycle) — the feedback-loop rewind counter, which is
-//   orthogonal to step (a re-run keeps its stepIndex and bumps its cycle). Same
-//   attribution rule as step: cycle-less lines only show when no cycle is chosen.
-// - session: ONE session of a session-groups run (a sid): its main agent's lines
-//   (rec.session === sid) and its steps' own lines (rec.nodeId in `sessionMembers`).
-// - search: case-insensitive substring of rec.text, or of rec.desc (a Bash call's
-//   description, #911 slice 3) when present. Text only — the source column
-//   is already a dropdown, so matching it here would make that filter ambiguous.
-
-// The server's sub-agent separator ('planner ▸ research auth', src/core/agent-log): data to split on, not an icon.
 const SUB_SEP = ` ${String.fromCodePoint(0x25b8)} `;
 
-/** Compile a filter into a predicate. Per-axis normalization (notably the
- *  search term's toLowerCase) happens ONCE here instead of once per record —
- *  a repaint runs the predicate over up to MAX_LOG_LINES records per
- *  keystroke tick. Same semantics as logLineVisible by construction. */
 export function compileLogFilter(filter) {
   if (!filter) return () => true;
   const level = filter.level || '';
@@ -70,13 +37,6 @@ export function logLineVisible(rec, filter) {
   return compileLogFilter(filter)(rec);
 }
 
-// Distinct facet values the filter dropdowns offer, from the lines seen so far:
-// sources collapsed to their parent role (sub-agents fold into the role they
-// belong to), levels defaulted to 'info', steps = the stepIndex values present,
-// cycles = the cycle values present, nodes = the v2 nodeId values present,
-// executions = the v2 executionId values present. All sorted (steps/cycles
-// numerically, ids lexically) for stable dropdowns. `search` is free text and
-// has no facet.
 export function logFacets(lines) {
   const sources = new Set();
   const levels = new Set();

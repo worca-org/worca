@@ -1,6 +1,3 @@
-// test/ui-group-page-route.test.mjs — runs redesign slice 4 (D16): #group/:id renders the group page
-// (ui/public/group-page.mjs) into the Runs pane, for user groups, Run-after chains and run sequences; its Decisions
-// tab (D15) and its Ship for a user group (D6). The old Shaper's #feature/:id address opens the Runs list.
 import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clockTime, dueTime } from '../src/shared/format.mjs';
@@ -17,11 +14,8 @@ const GROUPS = { groups: [
 ] };
 const json = (b, s = 200) => Promise.resolve(new Response(JSON.stringify(b), { status: s, headers: { 'content-type': 'application/json' } }));
 const handler = (url) => (url.startsWith('/api/run-groups') ? json(GROUPS) : null);
-// The app loads its run groups at boot and again on each reset: no groups then (a failed load keeps the groups it
-// holds); each test's own come with boot()'s run-groups-changed.
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url) => (url.startsWith('/api/run-groups') ? json({ groups: [] }) : handler(url)) });
 const bootApp = runPageOn(app);
-// The shared app keeps the Ship dialog: a test that leaves it open closes here, so the next test opens its own.
 afterEach(async () => {
   const modal = globalThis.document?.getElementById('shipit-modal');
   if (!modal || modal.classList.contains('hidden')) return;
@@ -33,11 +27,10 @@ async function boot(fetchHandler = handler) {
   const ctx = await bootApp({ fetchHandler });
   ctx.wsBox.ws.dispatch('open', {});
   ctx.dispatch({ type: 'hello', runs: [] });
-  ctx.dispatch({ type: 'run-groups-changed' });   // the shared app loaded its groups at boot: this test's answer now
+  ctx.dispatch({ type: 'run-groups-changed' });
   await ctx.settle();
   return ctx;
 }
-// Run 3 (D1): the group page renders inside the Runs pane.
 const pageOf = (ctx) => ctx.window.document.querySelector('#runs-pane #group-detail');
 
 test('#feature/<id> (an old chat or notice link) opens the Runs list, never a group page', async () => {
@@ -143,7 +136,7 @@ test('#group/:chainId deep link loads the chains first; never "no longer exists"
   ctx.wsBox.ws.dispatch('open', {});
   ctx.dispatch({ type: 'hello', runs: [] });
   await ctx.settle();
-  ctx.go('group/chain_1');                                       // straight from boot: schedulesView never loaded
+  ctx.go('group/chain_1');
   await ctx.settle(8);
   const gp = pageOf(ctx).querySelector('.gpage');
   assert.ok(gp, 'the chain page rendered');
@@ -192,12 +185,10 @@ test('slice 3: Create PR on a ready user group opens the group dialog; the combi
   assert.equal(modal.querySelector('.shipit-prs-one-why').textContent, 'The runs conflict in f.txt');
   modal.querySelector('.shipit-ok').click();
   await ctx.settle(4);
-  // No project settings answer in this stub, so Watch PR defaults off and the payload is the mode alone.
   assert.deepEqual(posts, [{ url: '/api/run-groups/g_1/ship', body: { mode: 'separate' } }]);
   assert.equal(ctx.window.location.hash, hash);
 });
 
-// A run sequence that opens no pull request itself: Create PR shows for the runs that kept a branch.
 const seqGroup = (opensItself, mode = 'one') => ({ groups: [{ id: 'seq_0123456789ab', kind: 'sequence', title: 'Team accounts', projectKey: 'acme', sourceBranch: 'release', state: 'done',
   stop: null, grow: null, pr: { open: 'draft', mode, url: null, opensItself }, createdAt: null, cost: { usd: 0, byPipeline: {} },
   members: [1, 2, 3, 4].map((i) => ({ ...member(i), skipped: i === 3 ? true : undefined, canPr: i <= 2 })) }] });
@@ -318,7 +309,6 @@ test('Decisions: one section per member with a decision or a receipt; a live mem
   assert.equal(pageOf(ctx).querySelectorAll('.gpage-decision').length, 1, 'p3\'s away-mode decision');
   assert.match(whenLabel(DECISION.at), /^[A-Z][a-z]{2} \d+(, \d{4})?, /);
   assert.equal(pageOf(ctx).querySelector('.gpage-decision .rd-slabel').textContent.split(' · ')[1], whenLabel(DECISION.at), 'with its date: the tab names none of its runs\' days');
-  // p4 goes live with the recorded run's last frame: its plan and review receipts, with no decision fetched for it.
   const last = REPLAY_FRAMES[REPLAY_FRAMES.length - 1];
   ctx.dispatch({ type: 'hello', runs: [{ runId: 'r4', pipelineId: 'p4', title: 'Slice 4', projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z' }] });
   ctx.dispatch({ type: 'state', runId: 'r4', id: 'p4', status: 'running', stepper: last.stepper, steps: last.steps, active: [], progressFacts: last.progressFacts });
@@ -346,11 +336,9 @@ test('slice 3: a failed /api/run-groups reload keeps the page (same .gpage node,
   }
 });
 
-/** The buttons a person can see: not hidden themselves and not under a hidden ancestor. */
 const shownButtons = (root) => [...root.querySelectorAll('button')].filter((b) => !b.hidden && !b.closest('[hidden], .hidden'));
 
 test('plan 04 C10: a run sequence lists as one group row; a waiting member opens #group/<id>, its ⋯ has no Start now, Cancel or group moves, and its page reads Run sequence', async () => {
-  // The server's shape (src/core/run-groups.mjs sequenceGroup): run 1 saved, runs 2 and 3 waiting after the one before.
   const wait = (n) => ({ position: n, title: `Step ${n}`, pipelineId: null, ticketId: `t${n}`, status: null, pr: null,
     ticket: { status: 'scheduled', runAt: '9999-01-01T00:00:00.000Z', after: { kind: 'run', id: `p${n - 1}` } }, after: n - 1, adhoc: false });
   const SEQ = { id: 'seq_0a1b2c3d', kind: 'sequence', title: 'Invites', projectKey: 'acme', planning: null, state: 'running', stop: null,
@@ -360,7 +348,7 @@ test('plan 04 C10: a run sequence lists as one group row; a waiting member opens
   const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [SEQ] })
     : url.startsWith('/api/history') ? json({ pipelines: saved }) : handler(url, o)));
   const doc = ctx.window.document;
-  doc.documentElement.dataset.level = 'expert';                  // "Add to group…" and "Remove from group" are Advanced
+  doc.documentElement.dataset.level = 'expert';
   doc.dispatchEvent(new ctx.window.Event('worca:level'));
   ctx.go('runs');
   await ctx.settle(8);
@@ -388,7 +376,7 @@ test('plan 04 C10: a run sequence lists as one group row; a waiting member opens
     item.querySelector('.runs-more').click();
     await ctx.settle(2);
     const labels = [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].map((x) => (x.querySelector('.wfv-menu-l') || x).textContent);
-    item.querySelector('.runs-more').click();                     // close it through its anchor (menu.mjs keeps `current`)
+    item.querySelector('.runs-more').click();
     await ctx.settle(2);
     return labels;
   };
@@ -474,7 +462,6 @@ test('chat flow C15: a growing sequence held at open plans: its sentence, Plan a
   acts.querySelector('[data-head="seq-build"]').click();
   await ctx.settle(4);
   assert.deepEqual(posts, ['/api/run-sequences/seq_0c0c0c0c/build']);
-  // Grown: the planning member is listed but the Runs fact counts the two build runs.
   ctx.go('group/seq_0d0d0d0d');
   await ctx.settle(8);
   assert.deepEqual([...pageOf(ctx).querySelectorAll('.gpage .gruns-num')].map((n) => n.textContent), ['', '1', '2'], 'the build runs count from 1');
@@ -489,12 +476,10 @@ test('plan 04 C10: the Schedules page\'s sequence_stopped row in Earlier opens i
   const at = new Date(Date.now() - 60_000).toISOString();
   const note = (id, extra) => ({ id, scope: 'schedule', kind: 'sequence_stopped', severity: 'problem', scheduleId: null, projectDir: '/p', title: 'Onboarding',
     message: '“Invites” failed. 1 run after it is waiting.', createdAt: at, readAt: null, resolvedAt: null, unread: false, ...extra });
-  // One by its run, one by its ticket (no run), one whose group is gone.
   const feed = [note(3, { pipelineId: 'p_inv', ticketId: 't_old' }), note(2, { pipelineId: null, ticketId: 't_bil' }), note(1, { pipelineId: 'p_gone', ticketId: 't_gone' })];
   const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [SEQ] })
     : url.startsWith('/api/notifications') ? json({ notifications: feed, unread: 0 })
       : url.startsWith('/api/schedules') ? json({ schedules: [], tickets: [], counts: {}, defaults: {} }) : handler(url, o)));
-  // The old Activity tab's link lands on the page, where Done lists the notices.
   ctx.go('schedules/activity');
   await ctx.settle(10);
   const doc = ctx.window.document;
@@ -509,7 +494,6 @@ test('plan 04 C10: the Schedules page\'s sequence_stopped row in Earlier opens i
   assert.equal(ctx.window.location.hash, '#group/seq_0a1b2c3d');
 });
 
-// memberRun (runs/run-items.mjs) is the only place a finished member's History clock reaches the card: the words rows build the runs by hand.
 const clockSeq = (stop, mb2) => ({ id: 'seq_0c10c10c', kind: 'sequence', title: 'Clock', projectKey: 'acme', planning: null, state: 'stopped', stop,
   members: [
     { position: 1, title: 'One', pipelineId: 'p1', ticketId: 't1', status: 'done', pr: null, ticket: null, after: null, adhoc: false },
@@ -542,7 +526,7 @@ test('memberRun: History elapsedMs sums into the card Time, and a stopped member
 
 test('a group is finished when the last of its runs was; while one of them says no end, the line names the start', async () => {
   const day = 86_400_000;
-  const [first, second] = [Date.now() - 40 * day, Date.now() - 42 * day];   // two runs side by side: the first one took longer
+  const [first, second] = [Date.now() - 40 * day, Date.now() - 42 * day];
   const startedAt = new Date(Date.now() - 45 * day).toISOString();
   const line = async (two) => (await openClock(clockSeq(null, 'done'), [
     { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', startedAt, mtime: first, elapsedMs: 60000 },
@@ -569,7 +553,6 @@ test('memberRun: a paused member carries limitResetAt to the card sentence, and 
   const runAt = new Date(reset + 300_000).toISOString();
   const planned = await openClock(seq, runs, [{ id: 'tk1', title: 'Resume Two', status: 'scheduled', runAt, scheduleId: null, resumePipelineId: 'p2' }]);
   assert.ok(planned.textContent.includes(`The usage limit was reached. Run 2 resumes automatically at ${dueTime(runAt)}`), planned.textContent);
-  // The resume is cancelled while another page shows, where no schedules are read: the way back reads them.
   const tickets = [{ id: 'tk1', title: 'Resume Two', status: 'scheduled', runAt, scheduleId: null, resumePipelineId: 'p2' }];
   const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [seq] }) : url.startsWith('/api/history') ? json({ pipelines: runs })
     : url.startsWith('/api/schedules') ? new Promise((r) => { setTimeout(r, 5); }).then(() => json({ schedules: [], tickets: [...tickets] })) : handler(url, o)));
@@ -589,7 +572,7 @@ test('memberRun: a paused member carries limitResetAt to the card sentence, and 
 });
 
 test('a run that starts on another day, or was to: its row in the list and its group page name the day, on one clock', async () => {
-  for (const days of [2, -1, 9]) {   // nine days on, a weekday alone would name the wrong day
+  for (const days of [2, -1, 9]) {
     const runAt = new Date(Date.now() + days * 86_400_000).toISOString();
     const [one, two] = clockSeq(null, null).members;
     const chain = { id: 'chain_c10c', kind: 'chain', title: 'Clock', projectKey: 'acme', cost: { usd: 0, byPipeline: {} }, members: [one,

@@ -1,10 +1,3 @@
-// src/broker/main.mjs
-// `worca broker`: the credential broker (plans/credential-broker-design.html).
-// Two listeners:
-//   WORCA_BROKER_PORT (8080)    private only: the /p/<slot>/… proxy agents call with a
-//                               spawn token, and the /internal API the worca server calls
-//   WORCA_BROKER_UI_PORT (8081) the key page, the only port a public route may point at
-//                               (multi mode only)
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,7 +15,6 @@ function version() {
   catch { return null; }
 }
 
-/** Load config + slots; returns {config, slots} or {errors}. */
 export function loadBroker(env = process.env) {
   const { config, errors } = readBrokerConfig(env);
   let slots = [];
@@ -36,16 +28,11 @@ export function loadBroker(env = process.env) {
     errors.push('WORCA_BROKER_KEY_* is for single mode; in multi mode each person saves their own key on the key page (WORCA_BROKER_ALLOW_TEAM_KEYS=1 allows team keys for operator slots)');
   }
   for (const id of Object.keys(config.singleKeys)) {
-    // A plugin slot (p-…) only exists once worca registers it.
     if (!id.startsWith(PLUGIN_SLOT_PREFIX) && !slots.some((s) => s.id === id)) errors.push(`WORCA_BROKER_KEY_${id.toUpperCase().replace(/-/g, '_')} names an unknown slot`);
   }
   return { config: { ...config, version: version() }, slots, errors };
 }
 
-/**
- * Start both listeners. Resolves with {close, ports} once listening.
- * @param {object} o {config, slots, store?, log?}
- */
 export async function startBroker({ config, slots, store, log = (l) => process.stdout.write(`${l}\n`) }) {
   const st = store || openStore(config.dataDir ? join(config.dataDir, 'broker.db') : ':memory:');
   const service = createBrokerService({ config, slots, store: st, log });
@@ -54,10 +41,9 @@ export async function startBroker({ config, slots, store, log = (l) => process.s
   if (rot.unreadable) log(`vault key changed: ${rot.unreadable} credential(s) can't be decrypted; people must enter them again (or set WORCA_BROKER_VAULT_KEY_OLD)`);
 
   const priv = http.createServer((req, res) => service.handlePrivate(req, res));
-  // No forward-proxy behaviour: a CONNECT tunnel is refused outright.
   priv.on('connect', (_req, socket) => { socket.end('HTTP/1.1 405 Method Not Allowed\r\n\r\n'); });
   priv.on('clientError', (_err, socket) => socket.destroy());
-  priv.requestTimeout = 0;           // streamed completions can run for many minutes
+  priv.requestTimeout = 0;
   priv.headersTimeout = 30_000;
 
   const listen = (server, port) => new Promise((resolveP, rejectP) => {
@@ -73,7 +59,7 @@ export async function startBroker({ config, slots, store, log = (l) => process.s
   }
   const sweep = setInterval(() => {
     // Why: A full or locked database throws here, and a throw in a timer ends the broker.
-    try { st.deleteExpiredTokens(); st.deleteOldUsage(); } catch { /* next time */ }
+    try { st.deleteExpiredTokens(); st.deleteOldUsage(); } catch {}
   }, 3_600_000);
   sweep.unref();
 
@@ -89,12 +75,10 @@ export async function startBroker({ config, slots, store, log = (l) => process.s
   };
 }
 
-/** `worca broker secrets`: a fresh shared secret and vault key, for pasting into a secret store. */
 export function generateSecrets() {
   return { secret: randomBytes(32).toString('base64url'), vaultKey: randomBytes(32).toString('base64') };
 }
 
-/** `worca broker [serve]` entry. Returns an exit code, or never returns while serving. */
 export async function runBrokerCli(args = []) {
   const sub = args[0] || 'serve';
   if (sub === 'secrets') {

@@ -1,6 +1,3 @@
-// src/core/git-free/plugin-repo.mjs — plugin repositories without git (P6): a per-commit snapshot of a GitHub
-// repository's plugin folders (tree listing + one archive), and the HTTPS twins of addPluginRepo / inventoryFromCache.
-// Reached only through lazy imports from plugin-repo.mjs / plugin-inventory.mjs when gitAvailable() is false.
 import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -18,11 +15,9 @@ import { extractTarGz, ARCHIVE_LIMITS, isSafeRelPath } from './archive.mjs';
 import { createGithubClient, resolveCommit, resolveBranch, githubRepoOf, GithubError } from './github.mjs';
 
 const KEEP_SNAPSHOTS = 3;
-// plugin-repo.mjs tipSha's branch rule, verbatim (a ref outside it is "not found" there too).
 const BRANCH_RE = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 
-/** The GitHub repository of a plugin source, or GIT_MISSING (a source off github.com needs git; a Bitbucket one says so). */
 export function githubPluginRepo(url) {
   const r = githubRepoOf(url);
   if (!r) throw gitMissingError(url);
@@ -31,20 +26,15 @@ export function githubPluginRepo(url) {
 
 const clientFor = (url) => createGithubClient({ ...githubPluginRepo(url), role: 'read' });
 const metaFile = (root, sha) => join(root, `${sha}.meta.json`);
-// A plugin's subdir is a folder of the repository ('' = its root): git archive refuses one outside it (`..`), and a
-// `.`, `..` or empty segment would name another folder of the snapshot — or a local one.
 const nativeJoin = (dir, rel) => {
   if (rel && !isSafeRelPath(rel)) throw Object.assign(new Error('invalid subdir'), { code: 'BAD_REQUEST' });
   return rel ? join(dir, ...rel.split('/')) : dir;
 };
 
-/** The listing of a snapshot: { paths, linksSkipped, linksEscaping } (written beside the folder, never inside the repository's tree). */
 export function snapshotMeta(repoUrl, sha) {
   try { return { linksEscaping: [], ...JSON.parse(readFileSync(metaFile(repoSnapshotRoot(repoUrl), sha), 'utf8')) }; } catch { return { paths: [], linksSkipped: [], linksEscaping: [] }; }
 }
 
-// The commit a name (a tag, a branch, an abbreviated sha) last resolved to, per snapshot root: a lock pin may be such a
-// name (`worca plugin install --ref v1`), and prune keeps the folder of the commit it names.
 const revsFile = (root) => join(root, '.revs.json');
 const readRevs = (root) => { try { return new Map(Object.entries(JSON.parse(readFileSync(revsFile(root), 'utf8')))); } catch { return new Map(); } };
 function recordRev(root, rev, sha) {
@@ -56,7 +46,7 @@ function recordRev(root, rev, sha) {
     const tmp = `${revsFile(root)}.${randomBytes(4).toString('hex')}`;
     writeFileSync(tmp, JSON.stringify(Object.fromEntries(revs)));
     renameSync(tmp, revsFile(root));
-  } catch { /* unwritable: that folder is then kept only while among the newest */ }
+  } catch {}
 }
 
 function prune(root, keep) {
@@ -66,26 +56,20 @@ function prune(root, keep) {
   const shas = list.filter((e) => e.isDirectory() && SHA_RE.test(e.name))
     .map((e) => { try { return { name: e.name, t: statSync(join(root, e.name)).mtimeMs }; } catch { return null; } }).filter(Boolean)
     .sort((a, b) => b.t - a.t || (a.name === keep ? -1 : 1));
-  // A commit an installed plugin is pinned to stays too: its update preview diffs the plugin folder against it. A pin
-  // naming the commit by a tag, a branch or an abbreviated sha keeps the folder that name last resolved to.
   const revs = readRevs(root);
   let lock;
-  try { lock = pluginsLockToChange(); } catch { return; }   // damaged: what is pinned is unknown, a later prune sees to it
+  try { lock = pluginsLockToChange(); } catch { return; }
   const pinned = new Set(Object.values(lock).filter((e) => e?.repo && repoSnapshotRoot(e.repo) === root)
     .map((e) => (SHA_RE.test(e.pinnedSha) ? e.pinnedSha : revs.get(e.pinnedSha))));
   for (const { name } of shas.slice(KEEP_SNAPSHOTS)) {
     if (name === keep || pinned.has(name)) continue;
-    // The meta file first: a removal cut short (a killed process, a file in use) leaves a folder without it, which is
-    // never read as a snapshot (pluginSnapshot rebuilds it) and goes with a later prune — the read that pruned goes on.
     try {
       rmSync(metaFile(root, name), { force: true });
       rmSync(join(root, name), { recursive: true, force: true });
-    } catch { /* a later prune retries */ }
+    } catch {}
   }
 }
 
-/** The snapshot folder of the commit `rev` names (its plugin folders + the marketplace file), built once. `rev` is a
- *  commit sha, or a tag / branch name (`worca plugin install --ref`): the folder is named by the commit, never the name. */
 export async function pluginSnapshot(repoUrl, rev) {
   const root = repoSnapshotRoot(repoUrl);
   const c = clientFor(repoUrl);
@@ -111,9 +95,6 @@ export async function pluginSnapshot(repoUrl, rev) {
       include: (p) => p === 'worca-cc-marketplace.json' || dirs.some((d) => d === '' || p === d || p.startsWith(`${d}/`)),
       limits: ARCHIVE_LIMITS,
     });
-    // A link escaping the repository never lands (extractTarGz skips it: `linksEscaping`); one escaping only its plugin
-    // folder stays in the snapshot (worca's cache, never an execution path): every consumer reads a COPY that drops it
-    // relative to ITS root — exportVersionHttps reports both kinds exactly as exportVersion does.
     const below = (why) => r.skipped.filter((s) => s.why === why).map((s) => s.path.slice(s.path.indexOf('/') + 1));
     const linksSkipped = below('windows-link');
     const linksEscaping = below('escaping-link');
@@ -129,7 +110,6 @@ export async function pluginSnapshot(repoUrl, rev) {
   return dest;
 }
 
-/** addPluginRepo without git: same result shape, read from the commit's snapshot. */
 export async function addPluginRepoHttps(repoUrl, { ref = null, onProgress = null } = {}) {
   const c = clientFor(repoUrl);
   let sha;
@@ -144,7 +124,6 @@ export async function addPluginRepoHttps(repoUrl, { ref = null, onProgress = nul
   const snap = await pluginSnapshot(repoUrl, sha);
   onProgress?.({ phase: 'reading', sha });
   const { paths } = snapshotMeta(repoUrl, sha);
-  // git's `show` hands a committed symlink's target text, never the file it points at: refuse links the same way.
   const readText = async (p) => {
     const f = nativeJoin(snap, p);
     if (lstatSync(f).isSymbolicLink()) throw new Error(`${p}: a symlink`);
@@ -153,12 +132,10 @@ export async function addPluginRepoHttps(repoUrl, { ref = null, onProgress = nul
   return { repoUrl, sha, ...(await discoverPlugins(paths, readText)) };
 }
 
-/** inventoryFromCache without git: the consent inventory of `subdir` at `sha`, from the snapshot. */
 export async function inventoryHttps(repoUrl, sha, subdir) {
   const snap = await pluginSnapshot(repoUrl, sha);
   const tmp = await mkdtemp(join(tmpdir(), 'worca-cc-consent-'));
   try {
-    // A folder with no manifest at that commit is not in the snapshot (it holds plugin folders only): nothing to list.
     const src = nativeJoin(snap, subdir);
     if (existsSync(src)) cpSync(src, tmp, { recursive: true, verbatimSymlinks: true });
     // Why: The snapshot keeps links that leave the plugin's folder but stay in the repository: drop them here.
@@ -173,16 +150,13 @@ export async function inventoryHttps(repoUrl, sha, subdir) {
   }
 }
 
-/** exportVersion without git: `versions/<sha7>` = the plugin folder of the commit's snapshot (no .git). */
 export async function exportVersionHttps(name, sha, { repoUrl, subdir = '' } = {}) {
-  const versionDir = pluginVersionDir(name, sha); // refuses a pin that would leave versions/, before any read or write
+  const versionDir = pluginVersionDir(name, sha);
   githubPluginRepo(repoUrl);
   const snap = await pluginSnapshot(repoUrl, sha);
-  rmSync(versionDir, { recursive: true, force: true }); // re-export = fresh dir
+  rmSync(versionDir, { recursive: true, force: true });
   mkdirSync(versionDir, { recursive: true });
   try {
-    // A folder with no manifest at that commit is not in the snapshot: the export stays empty, and validation refuses it
-    // with git's own text (`worca-cc-plugin.json: missing`).
     const src = nativeJoin(snap, subdir);
     if (existsSync(src)) cpSync(src, versionDir, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
   } catch (err) {
@@ -194,7 +168,6 @@ export async function exportVersionHttps(name, sha, { repoUrl, subdir = '' } = {
     unlinkSync(join(versionDir, rel));
     escaping.push(rel);
   }
-  // Links escaping the whole repository never reached the snapshot; git archive wrote them and exportVersion removed them.
   const meta = snapshotMeta(repoUrl, basename(snap));
   for (const p of meta.linksEscaping) if (!subdir || p.startsWith(`${subdir}/`)) escaping.push(subdir ? p.slice(subdir.length + 1) : p);
   const warnings = escaping.sort().map((rel) => `removed symlink escaping the export dir: ${rel}`);
@@ -211,7 +184,6 @@ const readManifestRaw = (dir) => {
   try { return lstatSync(f).isSymbolicLink() ? null : JSON.parse(readFileSync(f, 'utf8')); } catch { return null; }
 };
 
-/** git's `%s`: the first paragraph of a commit message, its lines joined by spaces. */
 function commitSubject(message) {
   const lines = String(message ?? '').split('\n');
   let i = 0;
@@ -221,7 +193,6 @@ function commitSubject(message) {
   return out.join(' ');
 }
 
-/** Every file and symlink below `dir`: POSIX rel path → { mode, bytes } (a link's bytes are its target, as git stores it). */
 function treeEntries(dir) {
   const out = new Map();
   const walk = (abs, rel) => {
@@ -245,8 +216,6 @@ let reviewBudgetMs = REVIEW_DIFF_BUDGET_MS;
 const nextTurn = () => new Promise((r) => setImmediate(r));
 let reviewYield = nextTurn;
 
-/** One review's diff worker, started at its first text diff: diff() resolves to jsdiff's hunk lines, or null past its
- *  edit/time budget; close() stops the worker. */
 function reviewDiffer() {
   let worker = null;
   return {
@@ -265,12 +234,8 @@ function reviewDiffer() {
     close() { worker?.terminate().catch(() => {}); },
   };
 }
-const isBinary = (buf) => buf.subarray(0, 8000).includes(0);   // git's rule: a NUL in the first 8000 bytes
+const isBinary = (buf) => buf.subarray(0, 8000).includes(0);
 
-/** The changed paths between two plugin folders, in git's path order: { filename, status, oldMode, newMode, additions,
- *  deletions, changes, binary?, oldSize?, newSize?, hunk?, before?, after? } (filename carries the subdir, as git's does).
- *  A text diff past jsdiff's edit/time budget, or past the review's (REVIEW_DIFF_BUDGET_MS), is one whole-file hunk, as
- *  Folder runs' patches are (folder-copy.mjs). */
 async function treeChanges(pinRoot, candRoot, subdir) {
   const a = treeEntries(pinRoot);
   const b = treeEntries(candRoot);
@@ -292,9 +257,8 @@ async function treeChanges(pinRoot, candRoot, subdir) {
         continue;
       }
       const [oldText, newText] = [before.toString('utf8'), after.toString('utf8')];
-      await reviewYield();   // the server answers other requests between two files' diffs
+      await reviewYield();
       const left = Math.min(PATCH_DIFF_TIMEOUT_MS, deadline - Date.now());
-      // A spent budget takes the timeout fallback at once (jsdiff would still split both texts into lines first).
       const hunk = (left > 0 ? await differ.diff(oldText, newText, left) : null) ?? wholeFileHunk(oldText, newText);
       let additions = 0;
       let deletions = 0;
@@ -307,18 +271,13 @@ async function treeChanges(pinRoot, candRoot, subdir) {
   return out;
 }
 
-/** git log <pin>..<cand> -- <subdir> without git: compare's range (newest first) kept to the commits GitHub lists for the
- *  folder from the candidate. Pages of 100, at most 3 (compare itself stops at 250), until every commit of the range is
- *  found, a page is short, or a page holds none of them (a merged branch's older commits, and a range compare cut short,
- *  sit past the first older one).
- *  A root plugin is the whole repository: the range as it is. */
 async function scopeCommits(c, candidateSha, subdir, range) {
   if (!subdir || !range.length) return range;
   const inRange = new Set(range.map((x) => x.sha));
   const touched = new Set();
   for (let page = 1; page <= 3; page++) {
     const rows = await c.json('GET', `/commits?sha=${candidateSha}&path=${encodeURIComponent(subdir)}&per_page=100&page=${page}`);
-    if (!Array.isArray(rows)) return range;   // not a commit list: scope nothing rather than hide a commit
+    if (!Array.isArray(rows)) return range;
     const hits = rows.filter((r) => inRange.has(r?.sha));
     for (const r of hits) touched.add(r.sha);
     if (touched.size === inRange.size || rows.length < 100 || !hits.length) break;
@@ -326,10 +285,6 @@ async function scopeCommits(c, candidateSha, subdir, range) {
   return range.filter((x) => touched.has(x.sha));
 }
 
-/** fetchCandidate without git. GitHub's compare gives the commit list only (at most 250 commits; 404 when a rewritten
- *  history shares no commit with the pin). What the review shows and flags — the diffstat, the full diff, the new agents,
- *  the manifest delta — is read from the two commits' snapshots, as git reads the two trees: no compare cap (300 files),
- *  merge base or rename report can hide a change in the plugin folder. */
 export async function fetchCandidateHttps(name, { fullDiff = false } = {}) {
   const entry = pluginsLockToChange()[name];
   if (!entry || !entry.repo) throw new Error(`plugin "${name}" is not installed from a repo`);
@@ -355,16 +310,10 @@ export async function fetchCandidateHttps(name, { fullDiff = false } = {}) {
     try { cmp = await c.json('GET', `/compare/${pinnedSha}...${candidateSha}`); } catch (err) { if (err.code !== 'GITHUB_NOT_FOUND') throw err; }
     const range = (cmp?.commits || []).slice().reverse().map((x) => ({ sha: x.sha, subject: commitSubject(x.commit?.message) }));
     commits = await scopeCommits(c, candidateSha, subdir, range);
-    // The pinned commit's snapshot stays while a plugin is pinned to it (prune); one installed with git is fetched once.
     const pinRoot = nativeJoin(await pluginSnapshot(entry.repo, pinnedSha), subdir);
     const candRoot = nativeJoin(await pluginSnapshot(entry.repo, candidateSha), subdir);
-    // A snapshot holds only folders with a manifest at that commit — and always its root: the listing says whether the
-    // plugin's own manifest is there.
     const manifestPath = subdir ? `${subdir}/worca-cc-plugin.json` : 'worca-cc-plugin.json';
     if (!snapshotMeta(entry.repo, candidateSha).paths.includes(manifestPath)) throw Object.assign(new Error(`plugin "${name}": ${subdir || 'the repository root'} has no worca-cc-plugin.json at ${candidateSha.slice(0, 7)}`), { code: 'BAD_REQUEST' });
-    // Both sides read the way exportSkillsAt exports them: a scratch copy of the plugin folder without escaping links. Both
-    // are copied, and both trees read, before the review's first yield: another read of this repository (a marketplace
-    // refresh, another plugin's preview, the CLI) may prune the candidate's folder meanwhile — prune keeps pins, not it.
     const scratch = mkdtempSync(join(tmpdir(), 'worca-cc-skills-'));
     try {
       const side = (src, name_) => {
@@ -375,10 +324,9 @@ export async function fetchCandidateHttps(name, { fullDiff = false } = {}) {
       };
       const candDir = side(candRoot, 'cand');
       const pinDir = side(pinRoot, 'pin');
-      const changes = await treeChanges(pinRoot, candRoot, subdir);   // reads both trees before it first yields
-      diffstat = formatDiffstat(changes).trim();   // git diff --stat output is trimmed on the git path too
+      const changes = await treeChanges(pinRoot, candRoot, subdir);
+      diffstat = formatDiffstat(changes).trim();
       diffFull = fullDiff ? formatPatch(changes) : '';
-      // git diff --name-status -- <subdir>/agents: an added *.meta.json is a new agent; an exact rename (R) is not.
       const agents = subdir ? `${subdir}/agents/` : 'agents/';
       const metas = (status) => changes.filter((f) => f.status === status && f.filename.startsWith(agents) && f.filename.endsWith('.meta.json'));
       const gone = metas('removed');
@@ -408,7 +356,6 @@ function quotePath(name) {
   return `"${out}"`;
 }
 
-/** git's `diff --stat` rows and summary (bars scaled to 50 columns by the largest change; a binary row says `Bin`). */
 export function formatDiffstat(files) {
   if (!files.length) return '';
   const names = files.map((f) => quotePath(f.filename));
@@ -429,8 +376,6 @@ export function formatDiffstat(files) {
   return [...rows, sum].join('\n');
 }
 
-/** git's unified diff of treeChanges() rows (headers, mode lines, hunks; a binary file says so). Names are C-quoted as
- *  git quotes them (`"a/…"`), and a ---/+++ line whose name holds a space ends with a tab, as git's does. */
 export function formatPatch(files) {
   const tab = (label) => (label.includes(' ') ? '\t' : '');
   return files.map((f) => {
@@ -448,8 +393,6 @@ export function formatPatch(files) {
 }
 
 export const _testing = {
-  /** The review's diff budget in ms (null: the default). */
   setReviewBudget(ms) { reviewBudgetMs = ms ?? REVIEW_DIFF_BUDGET_MS; },
-  /** What the review awaits between two files' diffs (null: the next turn of the event loop). */
   setReviewYield(fn) { reviewYield = fn ?? nextTurn; },
 };

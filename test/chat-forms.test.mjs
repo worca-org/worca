@@ -1,6 +1,3 @@
-// test/chat-forms.test.mjs — the chat surface for a kind:'form' ask (spec §8):
-// the rendered notification (this task) and the /answer grammar (Task 6).
-// Pure renderer + router-against-fakes; no server, no orchestrator.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -17,7 +14,6 @@ useTempHome(after);
 const META = { runId: 'run-aaaa2951', title: 'Redesign the empty state' };
 const text = (msg) => msg.body.map((s) => s.value).join('\n');
 
-/** A kind:'form' 'question' event (the P2 envelope, ruling X1). */
 function formQuestion(over = {}) {
   return {
     id: 'form-x:n_a:1-r1', kind: 'form', agent: 'Designer', nodeId: 'n_a',
@@ -50,7 +46,6 @@ test('renderQuestion form asks: projection + reply command, capped safely, unren
       assert.match(body, /Two directions\./, 'a display widget contributes its text');
       assert.match(body, /1\. Verdict \{verdict\}/);
       assert.match(body, /2\. Tags \{tags\}/);
-      // X9's exact reply format, for the first <= 3 fields with no `when`.
       assert.match(body, /Reply: \/answer \*2951 verdict=<value> \| tags=<a,b>/);
     } },
     { name: 'renderQuestion: the projection is capped, and the reply command survives the cap', run: () => {
@@ -62,7 +57,6 @@ test('renderQuestion form asks: projection + reply command, capped safely, unren
       assert.equal((body.match(/^ {3}…$/gm) || []).length, 1, 'exactly one … marker (X9)');
     } },
     { name: 'renderQuestion: a form envelope projectForm cannot render still notifies, by title', run: () => {
-      // A review-list whose schema lost `items` makes promptFields throw (schema.items.properties).
       const junk = formQuestion({
         layout: [{ widget: 'review-list', field: 'r', bind: 'data.images', label: 'R' }],
         answerSchema: { type: 'object', properties: { r: { type: 'array' } } },
@@ -74,11 +68,8 @@ test('renderQuestion form asks: projection + reply command, capped safely, unren
   ]);
 });
 
-// ── /answer grammar (P1 C9/C10, ruling X8) ─────────────────────────────────────
-
 const CONFIG = { allowedChatIds: '42' };
 
-/** `answer` may return, or throw — ruling X2 makes a gate-3 rejection a THROW. */
 function fixture(pq, { answer } = {}) {
   const calls = [];
   const actions = {
@@ -166,7 +157,6 @@ test('/answer: a comma splits ONLY an array-typed field; in a closed enum it is 
   await send('/answer *2951 notes=a,b | tags=spacing,copy');
   assert.deepEqual(calls.at(-1)[2], { values: { notes: 'a,b', tags: ['spacing', 'copy'] } },
     'notes is a string, so its comma is literal; tags is an array');
-  // A closed-enum select is NOT free text: "a,b" is one token and P1 refuses it as an enum error.
   const closed = fixture(formQuestion());
   const reply = text(await closed.send('/answer *2951 verdict=a,b | tags=spacing'));
   assert.equal(closed.calls.length, 0, 'nothing reached orch.answer');

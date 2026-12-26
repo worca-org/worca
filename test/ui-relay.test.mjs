@@ -1,6 +1,3 @@
-// test/ui-relay.test.mjs
-// The hardened box's UI relay (src/core/ui-relay.mjs) and how Worca trusts it (src/core/remote-access.mjs
-// watchRelayPeers, createPeerGuard). Real sockets on loopback; name lookups are stubbed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -16,7 +13,6 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 const close = (srv) => new Promise((r) => srv.close(() => r()));
 
-/** Send `msg`, read until the peer closes. */
 function roundTrip(port, msg) {
   return new Promise((resolve) => {
     const s = net.connect(port, '127.0.0.1');
@@ -42,7 +38,6 @@ test('the relay admits only the published-port gateway (and its own loopback), f
   assert.equal(rule.allow('::ffff:172.30.1.1'), true);
   assert.equal(rule.allow('127.0.0.1'), true, 'the image healthcheck inside the relay container');
   for (const peer of ['172.30.0.3', '172.30.1.4', '10.0.0.1', '', undefined, null]) assert.equal(rule.allow(peer), false, `unknown peer ${peer} is refused`);
-  // No gateway, or routes that cannot be read: no rule at all, never "admit everyone".
   assert.match(relayPeerRule(() => []).error, /no default-route gateway/);
   assert.match(relayPeerRule(() => { throw new Error('ENOENT'); }).error, /cannot read this container's routes \(ENOENT\)/);
   assert.match(relayPeerRule(() => null).error, /no default-route gateway/);

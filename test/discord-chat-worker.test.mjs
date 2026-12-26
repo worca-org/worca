@@ -1,8 +1,3 @@
-// test/discord-chat-worker.test.mjs — the discord-chat example plugin:
-// gateway state machine (hello->identify->ready, heartbeat ACK loss -> resume,
-// RECONNECT/INVALID_SESSION, close-code mapping 4004/4014) with a scripted
-// FakeWebSocket, plus the ported REST send path (429 retry_after, kind
-// mapping) and validateConfig.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -78,7 +73,7 @@ test('gateway: RECONNECT resumes with session+seq against resume_gateway_url', a
   const s1 = await waitFor(() => FakeWebSocket.instances[0]);
   s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
   s1.frame({ op: 0, t: 'READY', s: 5, d: { session_id: 'sess1', resume_gateway_url: 'wss://resume.test', user: {} } });
-  s1.frame({ op: 7 }); // RECONNECT -> close -> reconnect via resume url
+  s1.frame({ op: 7 });
   const s2 = await waitFor(() => FakeWebSocket.instances[1]);
   assert.match(s2.url, /^wss:\/\/resume\.test/);
   s2.frame({ op: 10, d: { heartbeat_interval: 100000 } });
@@ -92,10 +87,9 @@ test('gateway: missed heartbeat ACK closes and resumes; heartbeat carries seq', 
   const { client, seen } = gatewayFixture();
   client.start();
   const s = await waitFor(() => FakeWebSocket.instances[0]);
-  s.frame({ op: 10, d: { heartbeat_interval: 30 } }); // fast beats
+  s.frame({ op: 10, d: { heartbeat_interval: 30 } });
   s.frame({ op: 0, t: 'READY', s: 9, d: { session_id: 'x', resume_gateway_url: null, user: {} } });
   await waitFor(() => s.sent.some((f) => f.op === 1 && f.d === 9));
-  // never ACK -> next beat detects the zombie and closes -> reconnect
   await waitFor(() => FakeWebSocket.instances.length >= 2);
   assert.ok(seen.logs.some((l) => /ACK missed/.test(l)));
   client.stop();
@@ -194,7 +188,6 @@ test('worker send: markdown render, 2000 split, 429 retry_after, kind mapping', 
   await assert.rejects(w.send('C1', msg), (e) => e.kind === 'rate-limit');
   mode = '403';
   await assert.rejects(w.send('C1', msg), (e) => e.kind === 'plugin' && e.permanent === true && /invite the bot/.test(e.message));
-  // Only a refusal that fails again is permanent: 404 and 400 are; an outage (5xx) and other statuses are not.
   mode = '404';
   await assert.rejects(w.send('C1', msg), (e) => e.kind === 'plugin' && e.permanent === true);
   mode = '400';
@@ -272,9 +265,6 @@ test('send(): every message body disables mention parsing', async () => {
   assert.deepEqual(bodies[0].allowed_mentions, { parse: [] });
 });
 
-// Gateway timer hygiene: the INVALID_SESSION delayed close must stay bound to
-// the socket that received the frame, and the steady heartbeat interval must
-// chain after the jittered first beat instead of racing it.
 class RecordingWS extends FakeWebSocket {
   close(code) { this.closedWith = code ?? 1000; super.close(code); }
 }
@@ -283,7 +273,7 @@ class BeatWS extends FakeWebSocket {
   send(data) {
     super.send(data);
     const f = JSON.parse(data);
-    if (f.op === 1) { this.beats.push(Date.now()); this.frame({ op: 11 }); } // auto-ACK
+    if (f.op === 1) { this.beats.push(Date.now()); this.frame({ op: 11 }); }
   }
 }
 
@@ -293,7 +283,6 @@ test('gateway: the INVALID_SESSION delayed close hits only the socket that recei
   const clientRun = async (body) => {
     const sockets = [];
     class OwnWS extends RecordingWS { constructor(url) { super(url); sockets.push(this); } }
-    // random:()=>0 → the delayed close lands at exactly 1000ms.
     const { client } = gatewayFixtureWith({ WebSocketImpl: OwnWS, random: () => 0 });
     try { await body(client, sockets); } finally { await client.stop(); }
   };
@@ -304,8 +293,8 @@ test('gateway: the INVALID_SESSION delayed close hits only the socket that recei
       const s1 = sockets[0];
       s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
       s1.frame({ op: 0, t: 'READY', s: 1, d: { session_id: 'sess', user: { username: 'bot' } } });
-      s1.frame({ op: 9, d: true });          // INVALID_SESSION arms the delayed close on s1
-      s1.close(4900);                        // client reconnects → s2
+      s1.frame({ op: 9, d: true });
+      s1.close(4900);
       await timers.settle();
       assert.equal(sockets.length, 2, 'the client reconnected');
       await timers.advance(1000);
@@ -421,7 +410,6 @@ test('interactions: ack type 6 then emit; modal buttons ack with type 9 and emit
   s.frame({ op: 0, t: 'INTERACTION_CREATE', s: 5, d: { id: 'I3', token: 't', type: 3, channel_id: 'T1', member: { user: { id: 'U1' } }, data: { custom_id: 'someone-else', component_type: 2 } } });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(calls.some((c) => c.url.includes('/interactions/I3/')), false, 'foreign custom_ids are not ours to answer');
-  // Discord's Label (type 18) modal layout is read too.
   assert.deepEqual(toInteraction({ id: 'I9', type: 5, channel_id: 'T1', member: { user: { id: 'U1' } },
     data: { custom_id: `w:${REF}`, components: [{ type: 18, id: 1, component: { type: 4, custom_id: 'text', value: 'via label' } }] } }).fields, { text: 'via label' });
   await w.stop();
@@ -478,7 +466,6 @@ test('channelAllowlist: messages in a thread this worker created are admitted, a
   await waitFor(() => first.events.inbound.length === 1);
   assert.equal(first.events.inbound[0].chatId, 'TH1');
   await first.w.stop();
-  // A new worker process with the persisted state (the host replays ctx.state in `hello`).
   const second = await startedWorker({ channelAllowlist: 'C1' }, { state: { freeformThreads: ['TH1'] } });
   threadMsg(second.s, 'm-restart');
   await waitFor(() => second.events.inbound.length === 1);
@@ -557,7 +544,7 @@ test('worker react: PUT/DELETE only the bot\'s own reaction, emoji encoded; 429 
   await w.react('C1', 'M1', '✅', true);
   assert.equal(calls.length, 2);
   assert.deepEqual(sleeps, [250]);
-  mode = 'long'; calls.length = 0;   // a long retry_after goes back to the host (its chain waits in order)
+  mode = 'long'; calls.length = 0;
   await assert.rejects(w.react('C1', 'M1', '✅', true), (e) => e.kind === 'rate-limit' && e.retryAfterMs === 30000 && e.permanent !== true);
   assert.equal(calls.length, 1);
   assert.deepEqual(sleeps, [250], 'the worker did not sleep');
@@ -571,7 +558,6 @@ test('worker react: PUT/DELETE only the bot\'s own reaction, emoji encoded; 429 
   await assert.rejects(w.react('C1', 'M1', '✅', true), (e) => e.kind === 'network' && e.permanent !== true);
 });
 
-// ── chat context (0.4.0): replies, attachments, history ────────────────────────────────────────────────────────────
 const ctxWorker = async (route, config = {}, state = {}) => {
   FakeWebSocket.instances = [];
   const calls = [];
@@ -668,7 +654,7 @@ test('worker chat context: in its own thread a Reply to worca\'s message carries
 });
 
 test('worker history(): oldest first, other bots skipped, worca kept, system rows dropped; only a seen, allowed server channel', async () => {
-  const page = [   // Discord answers newest first
+  const page = [
     { id: 'h4', type: 0, channel_id: 'C1', content: 'newest', timestamp: '2026-11-03T09:59:00Z', author: { id: 'U3', username: 'bob' } },
     { id: 'h3', type: 0, channel_id: 'C1', content: 'beep', timestamp: '2026-11-03T09:58:00Z', author: { id: 'B9', username: 'otherbot', bot: true } },
     { id: 'h2', type: 19, channel_id: 'C1', content: 'my answer', timestamp: '2026-11-03T09:57:00Z', author: { id: 'BOT1', username: 'worca', bot: true } },
@@ -739,13 +725,13 @@ test('worker typing: POST /typing now, refreshed every 8 s until stopped; a 429 
   await beat(8000);
   assert.equal(calls.length, 2);
   mode = 'limit';
-  await beat(8000);                                          // 429 retry_after 20 s
+  await beat(8000);
   assert.equal(calls.length, 3);
-  await beat(8000); await beat(8000);                        // 16 s later: still inside retry_after
+  await beat(8000); await beat(8000);
   assert.equal(calls.length, 3, 'no request while retry_after runs');
-  await beat(8000);                                          // 24 s after the 429
+  await beat(8000);
   assert.equal(calls.length, 4);
-  mode = '503';                                              // a 5xx skips one beat; typing goes on
+  mode = '503';
   await beat(8000);
   assert.equal(calls.length, 5);
   mode = 'ok';
@@ -758,11 +744,9 @@ test('worker typing: POST /typing now, refreshed every 8 s until stopped; a 429 
   const n = calls.length;
   await beat(8000);
   assert.equal(calls.length, n, 'stopped: no more requests');
-  // A stop that never comes: the refresh ends on its own after 30 min.
   await w.typing('C2', true);
   await beat(31 * 60 * 1000);
   assert.equal(timers.size, 0);
-  // Refusals: no access is permanent and starts no refresh; a refusal on a later beat stops it (logged only).
   mode = '403';
   await assert.rejects(w.typing('C3', true), (e) => e.kind === 'plugin' && e.permanent === true);
   assert.equal(timers.size, 0);

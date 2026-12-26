@@ -1,5 +1,3 @@
-// test/db-migrate-v66.test.mjs — v66: the draft release columns on pipelines, INCREMENTAL_COLUMNS added by the
-// hoisted repairSchemaGaps (a comment rung only). The old Shaper's shape_features columns left the lists (08-12a).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

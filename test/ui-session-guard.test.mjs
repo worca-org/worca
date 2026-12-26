@@ -1,7 +1,3 @@
-// test/ui-session-guard.test.mjs
-// ui/public/session-guard.mjs: an expired identity-proxy sign-in (fetch turns
-// into a cross-origin redirect -> TypeError) becomes one banner with a reload
-// button; a server that is simply down never does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -24,7 +20,7 @@ test('a failed same-origin fetch + an opaque-redirect probe shows the expired ba
     throw new TypeError('Failed to fetch');
   });
   await assert.rejects(win.fetch('/api/projects'), TypeError, 'the caller still sees its error');
-  await win.__worcaSessionGuard.check(); // settle the probe the failure started
+  await win.__worcaSessionGuard.check();
   const bar = banner(doc);
   assert.ok(bar, 'banner shown');
   assert.equal(bar.getAttribute('role'), 'alert');

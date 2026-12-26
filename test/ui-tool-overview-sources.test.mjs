@@ -1,6 +1,3 @@
-// test/ui-tool-overview-sources.test.mjs — the Overview's section builders (issue 1064, ui/public/tool-overview-sources.mjs)
-// over fake deps and a fake fetch, drawn by the real renderer (tool-overview.mjs): a chat's Environment, Context, Runs,
-// Pull requests, Artifacts and Background; a run's and a project's sections.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -10,7 +7,7 @@ import { createOverview } from '../ui/public/tool-overview.mjs';
 import { overviewSourceFor, chatOverviewSections } from '../ui/public/tool-overview-sources.mjs';
 import { registerBuiltinFileRenderers } from '../ui/public/chat/files-card.mjs';
 
-registerBuiltinFileRenderers();   // the app registers them at boot (registerFilesCard): filePreviewOf reads them
+registerBuiltinFileRenderers();
 
 const TID = 'ask_0000aaaa';
 const CHAT_VIEW = { project: 'app-0000aaaa', side: { type: 'chat', id: TID, projectKey: 'app-0000aaaa' } };
@@ -92,7 +89,7 @@ function makeDeps(over = {}) {
 function mount(view, deps, pre) {
   const dom = new JSDOM('<!doctype html><body><div id="h"></div></body>', { url: 'http://localhost/' });
   const win = dom.window;
-  if (pre) pre(win);   // e.g. spy on win.setInterval before the renderer starts its ticks
+  if (pre) pre(win);
   const host = win.document.getElementById('h');
   const ov = createOverview({ doc: win.document, win, source: (v) => overviewSourceFor(v, deps) });
   ov.mount(host, view);
@@ -263,7 +260,6 @@ test('runs: with openRun every chat run row (Runs, Mentioned, auto-fix sub-rows,
   assert.deepEqual(clicked('runs', 3), saved('r-2', 'aaaa0002'), 'the folded line: the parent');
   assert.deepEqual(clicked('mentioned', 0), saved('r-9', 'aaaa0009', { workspaceId: 'wks-1' }), 'a Mentioned row: a workspace run');
   assert.deepEqual(clicked('mentioned', 1), saved('r-f6', 'bbbb0006', { workspaceId: 'wks-1' }), 'a mentioned run\'s fix sub-row');
-  // Live: the store's run id (a resumed run has a new one) and, for a row with no History address, its project key.
   state.overview.runs[0].href = null;
   deps.runStore.live.set('aaaa0001', { source: 'live', runId: 'r-1b', pipelineId: 'aaaa0001', projectKey: 'app-0000aaaa', title: 'First', status: 'running', active: [], run: { status: 'running' } });
   deps.runStore.live.set('bbbb0001', { source: 'live', runId: 'r-f1', pipelineId: 'bbbb0001', title: 'fix', status: 'running', active: [], run: { status: 'running' } });
@@ -423,7 +419,7 @@ test('run environment: the live store\'s status wins over the fetched one, and a
   const o = mount(RUN_VIEW, a.deps);
   await tick();
   assert.deepEqual(o.rows('environment')[0], ['Running', ''], 'live "running" over the fetched "done"');
-  const n = makeDeps();   // nothing saved yet (no fetched state, no History row): the live status alone makes the row
+  const n = makeDeps();
   n.state.run = {};
   n.deps.runStore.live.set('cccc0001', liveRun());
   const y = mount(RUN_VIEW, n.deps);
@@ -501,8 +497,8 @@ test('a refetch pending at unmount never fires: nothing is fetched afterwards', 
   const fetches = () => calls.fetch.filter((u) => u.endsWith('/overview')).length;
   assert.equal(fetches(), 1);
   const timers = useAppTimers(t);
-  deps.askPanel.emit('links');       // schedules the 400 ms refetch
-  deps.runStore.poke('r-1', 'done'); // and restarts it
+  deps.askPanel.emit('links');
+  deps.runStore.poke('r-1', 'done');
   await timers.advance(100);
   o.ov.unmount();
   await timers.advance(400);

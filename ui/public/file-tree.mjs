@@ -1,5 +1,3 @@
-// Deterministic, project-scoped model and renderer for changed-file navigation.
-
 import { svg as svgNode } from './dom.mjs';
 
 function treeIcon(doc, kind) {
@@ -167,10 +165,6 @@ export function fileStatus(entry) {
 let nextTreeInstance = 0;
 
 export function renderFileTree(nodes, options = {}) {
-  // `collapsed` is a Set of DIRECTORY keys the caller owns across re-renders; this
-  // function reads it for the initial state and writes it on every toggle. The
-  // default is a throwaway Set, so a caller that does not pass one keeps the old
-  // always-expanded behaviour.
   const { doc = document, onPick, counts = () => doc.createTextNode(''), initialKey,
     collapsed = new Set() } = options;
   const idPrefix = `hd-tree-${nextTreeInstance++}`;

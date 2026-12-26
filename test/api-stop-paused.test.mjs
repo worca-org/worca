@@ -1,8 +1,3 @@
-// test/api-stop-paused.test.mjs — POST /api/stop on a PAUSED run through the real server
-// (mock runs): a run this server paused keeps its runId and its tabs get done(stopped);
-// a run the server no longer holds (restart) is stopped by pipeline id; an interrupted run
-// is refused; a stopped run cannot be resumed; a resume and a stop racing on one paused
-// run never both succeed.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -17,7 +12,7 @@ useTempHome(after);
 let homeDir, prevHome, srv, base, runs, getDb, _testing, dir;
 const req = async (method, p, body) => {
   const r = await fetch(`${base}${p}`, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
-  let j = null; try { j = await r.json(); } catch { /* empty */ }
+  let j = null; try { j = await r.json(); } catch {}
   return { status: r.status, body: j };
 };
 async function until(fn, ms = 30000, what = 'condition') {
@@ -42,14 +37,13 @@ before(async () => {
   await addProject({ name: `stop-paused-api-${Date.now()}`, path: dir });
 });
 after(async () => {
-  for (const e of runs.values()) { try { e.orch?.stop?.(); } catch { /* over */ } }
+  for (const e of runs.values()) { try { e.orch?.stop?.(); } catch {} }
   if (srv) await new Promise((r) => srv.close(r));
   delete process.env.WORCA_MOCK;
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-/** A mock run started and paused through the API: { runId, pipelineId, worktreeDir }. */
 async function pausedViaApi() {
   const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'x', mock: true });
   assert.equal(start.status, 200, JSON.stringify(start.body));
@@ -81,7 +75,7 @@ test('a run this server paused: Stop by runId settles it for real and its tabs g
 
 test('after a restart (no entry): Stop by pipeline id; a stale runId alongside is fine', async () => {
   const { runId, pipelineId } = await pausedViaApi();
-  runs.delete(runId);                                        // what a restart leaves behind
+  runs.delete(runId);
   const r = await req('POST', '/api/stop', { runId, pipelineId });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body, { ok: true, pipelineId, runId: null, status: 'stopped' });
@@ -132,8 +126,6 @@ test('a stale tab stopping a pipeline this server already resumed stops the live
   assert.equal(runs.get(resumed.body.runId).status, 'stopped');
 });
 
-// #1659: an ended status is final. The Stop dialog can be confirmed after the run finished, and a second tab or chat can
-// send a Stop for a run that has ended: it must rewrite nothing, and must not say it stopped anything.
 test('a Stop that arrives after the run ended changes nothing: finished and errored are refused, stopped answers ok', async () => {
   const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'x', mock: true });
   assert.equal(start.status, 200, JSON.stringify(start.body));
@@ -154,7 +146,7 @@ test('a Stop that arrives after the run ended changes nothing: finished and erro
   }, 60000, 'a finished run');
   const pipelineId = entry.orch.state.id;
   for (const status of ['done', 'error']) {
-    entry.status = status;       // 'error' on the same entry: the route's rule reads the entry
+    entry.status = status;
     const r = await req('POST', '/api/stop', { runId });
     assert.deepEqual([r.status, r.body.code, r.body.error], [409, 'ENDED', 'the run has already finished'], status);
     assert.equal(entry.status, status);
@@ -217,9 +209,6 @@ test('two tabs stopping one paused run at once: both join one stop, its tabs get
   assert.equal(dones.length, 1, 'no early settle from the losing request');
 });
 
-// A pause unwinds after its state(paused) frame: the harness still persists and audits (a forced pause
-// also builds the diff and writes back to the task source) before its done(paused). A Stop in that
-// window waits for it: two harnesses never work one run, and the entry ends stopped.
 for (const via of ['run', 'resume']) {
   test(`a Stop that lands while a ${via === 'run' ? '' : 'resumed '}run is still unwinding its pause waits for it: the entry ends stopped`, async () => {
     const { RunHarness } = await import('../src/core/run-harness.mjs');
@@ -228,8 +217,6 @@ for (const via of ['run', 'resume']) {
     let held = false;
     let release;
     const gate = new Promise((r) => { release = r; });
-    // Hold the pausing harness inside _completePaused: after its persist (the row and the entry read
-    // paused), before its done(paused).
     RunHarness.prototype._auditAction = async function heldAudit(kind, ...a) {
       if (armed && kind === 'pause' && !held) { held = true; await gate; }
       return audit.call(this, kind, ...a);
@@ -277,7 +264,6 @@ test('Check out waits while the stop of a paused run is still tearing its worktr
   const teardown = RunHarness.prototype._teardownRunRoot;
   let release;
   const gate = new Promise((r) => { release = r; });
-  // Hold the teardown: the row and the done frame already read stopped, the worktree is still there.
   RunHarness.prototype._teardownRunRoot = async function held(...a) { await gate; return teardown.apply(this, a); };
   try {
     const stopping = req('POST', '/api/stop', { runId });
@@ -293,9 +279,6 @@ test('Check out waits while the stop of a paused run is still tearing its worktr
   }
 });
 
-// A run this server paused, stopped from a terminal (`worca stop`): no frame reaches this server. A new
-// tab (a reload) and the scheduler tick both settle the entry, so no page keeps offering a Stop and a
-// Resume the row refuses until someone clicks one or the server restarts.
 test('a paused entry whose run was stopped from a terminal settles for a new tab and on the scheduler tick', async () => {
   const mod = await import('../ui/server.mjs');
   const { claimPausedForStop } = await import('../src/core/artifacts.mjs');
@@ -324,8 +307,6 @@ test('a paused entry whose run was stopped from a terminal settles for a new tab
   assert.ok(runs.get(b.runId).events.some((ev) => ev.type === 'done' && ev.status === 'stopped'));
 });
 
-// A stop that fails before its claim lands (the database locked past its busy timeout) leaves the
-// paused entry as it was: a reload snapshots entry.orch, and the stop's orchestrator was never rehydrated.
 test('a stop that fails before its claim leaves the paused entry on its own orchestrator', async () => {
   const { runId, pipelineId } = await pausedViaApi();
   await until(() => runs.get(runId)?.settled, 30000, 'the pause has unwound');
@@ -356,14 +337,12 @@ test('a stop of this server still in flight is never settled early by a new tab,
   let held = false;
   let release;
   const gate = new Promise((r) => { release = r; });
-  // Hold the stop after its claim (the row reads stopped), before it settles (its state + done frames).
   RunHarness.prototype._reattachMemoryForStop = async function heldMemory(...a) { held = true; await gate; return memory.apply(this, a); };
   try {
     const stopping = req('POST', '/api/stop', { runId });
     await until(() => held, 30000, 'the stop holds after its claim');
     assert.equal(rowOf(pipelineId).status, 'stopped');
     await mod._testing.ctx.schedulerTick();
-    // A Resume from another tab lands in the same window: refused, and it leaves the tabs to the stop too.
     const resumed = await req('POST', '/api/resume', { pipelineId });
     assert.equal(resumed.status, 400, JSON.stringify(resumed.body));
     const dones = () => runs.get(runId).events.filter((ev) => ev.type === 'done' && ev.status === 'stopped').length;
@@ -377,7 +356,6 @@ test('a stop of this server still in flight is never settled early by a new tab,
   }
 });
 
-// #1659: a stopped run's "is paused" notice closes: at once for a stop here, and on the next tick for `worca stop`.
 test('a stop closes the run\'s "is paused" notice, also with no entry, and one from a terminal on the next tick', async () => {
   const mod = await import('../ui/server.mjs');
   const { claimPausedForStop } = await import('../src/core/artifacts.mjs');
@@ -398,8 +376,6 @@ test('a stop closes the run\'s "is paused" notice, also with no entry, and one f
   assert.equal(open(b.pipelineId), 0, 'resolved by the tick');
 });
 
-// #1659: a run or resume whose launch rejects ends in error. A question it was waiting on is closed with it, so no
-// place (a hello, chat's /status, the chat's card) still asks the person.
 test('a launch that rejects closes its open question, as a run and as a resume', async () => {
   const { RunHarness } = await import('../src/core/run-harness.mjs');
   const { run, resume } = RunHarness.prototype;

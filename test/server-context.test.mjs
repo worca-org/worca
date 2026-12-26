@@ -1,6 +1,3 @@
-// The web server's one context (ui/server/context.mjs): what the routes and the server's own modules read. A name that is
-// swapped later (a test's stand-in, the live egress policy) must be read as it is at that moment, and two parts must not
-// give the same name.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServerContext, provide } from '../ui/server/context.mjs';

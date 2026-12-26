@@ -1,9 +1,3 @@
-// test/bridge-schema-keywords.test.mjs
-// An upstream that compiles tool schemas into a decoding grammar may refuse the
-// whole request over one validation keyword (OpenRouter's ModelRun on
-// qwen3.8-27b:free: `unsupported schema keyword "maxLength"`). The bridge learns
-// the keyword from the 400, drops it from every tool schema, retries, and keeps
-// dropping it for that upstream model — a keyword-named PROPERTY is never touched.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -26,7 +20,7 @@ test('dropSchemaKeywords: every depth, never a property named like the keyword, 
     type: 'object',
     properties: {
       channel: { type: 'string', maxLength: 256 },
-      maxLength: { type: 'integer', minimum: 1 },   // a PROPERTY called maxLength stays
+      maxLength: { type: 'integer', minimum: 1 },
       tags: { type: 'array', items: { type: 'string', maxLength: 10 } },
       pick: { anyOf: [{ type: 'string', maxLength: 5 }, { type: 'null' }] },
     },
@@ -60,8 +54,6 @@ test('withToolSchemaKeywordsDropped: chat and Responses tool shapes; no tools or
   assert.equal(withToolSchemaKeywordsDropped(body, new Set()), body);
 });
 
-// ── through handleMessages ──────────────────────────────────────────────────
-
 let home;
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 before(async () => {
@@ -83,7 +75,6 @@ function fakeReply() {
   });
 }
 const ok = () => new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
-// The live shape: OpenRouter nests the provider's own JSON error in metadata.raw.
 const refuse = (kw) => new Response(JSON.stringify({ error: { message: 'Provider returned error', code: 400, metadata: { raw: JSON.stringify({ error: { code: '400', message: REFUSAL.replace('maxLength', kw) } }), provider_name: 'ModelRun' } } }), { status: 400, headers: { 'content-type': 'application/json' } });
 const entry = { id: 'or-qwen', upstream: { provider: 'openai', api: 'openai-chat', model: 'qwen/qwen3.8-27b:free', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'sk-test' } };
 const body = {
@@ -106,7 +97,6 @@ test('handleMessages: a keyword refusal is learned, dropped and retried — and 
   assert.deepEqual(channelOf(seen[1]), { type: 'string', pattern: '^a' });
   assert.deepEqual(channelOf(seen[2]), { type: 'string' });
   assert.ok(logs.some((l) => /maxLength/.test(l) && /dropping/.test(l)), logs.join('\n'));
-  // The next request starts without both keywords: no refusal round trip.
   await handleMessages({ entry, body, tag: 't2', fetch, log: () => {} }, fakeReply());
   assert.equal(seen.length, 4);
   assert.deepEqual(channelOf(seen[3]), { type: 'string' });
@@ -123,9 +113,6 @@ test('handleMessages: a keyword refusal that repeats after the drop is answered,
   assert.match(reply.body.error.message, /unsupported schema keyword "maxLength"/);
 });
 
-// A tool whose schema the grammar cannot represent at all (the CLI's Workflow
-// tool: `args` takes any JSON value — "more than one JSON reading of the same
-// emitted value"): no keyword to drop, so that tool is left out for the model.
 const AMBIGUOUS = 'failed to translate request: folding the request grammar: tool "Workflow" parameter schema: parameter "args": more than one JSON reading of the same emitted value';
 
 test('withoutTools: chat and Responses shapes; input untouched', () => {

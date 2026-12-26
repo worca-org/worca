@@ -1,5 +1,3 @@
-// test/settings-secret-vault.test.mjs — the secretVault.enabled setting (docs/secrets.md), graduated from the
-// secretVault flag.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, readFileSync, rmSync, statSync, chmodSync } from 'node:fs';

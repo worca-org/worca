@@ -1,11 +1,3 @@
-// ui/public/group-dialog.mjs — the group dialog shared by the Runs list and the Chats column (Add to group, issue #948
-// slice 3): New group (Select › Group N, or Add to group… › New group) and Rename group (a chat group row's ⋯). The
-// shared dialog anatomy (dialog-layout.mjs), built the way keys-sheet.mjs builds its sheet. While smartRunNaming is on,
-// the name field takes Smart run naming's states (smart-naming.mjs createSuggestedName: shimmer, Suggested chip, Suggest
-// again ⌥R, Clear); off, a plain field. ⌘↵ saves, Esc closes (a typed name asks first) and hands the focus back.
-// `adapter` is the list's routes:
-// { suggest(signal), create({ name, nameSource }), rename?(id, { name, nameSource }) }, each answering parsed JSON,
-// { error } on a refusal or { aborted: true }. Its classes and ids keep the .chat-group-* names it had in the Chats column.
 import { failedTitle } from './action-errors.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
 import { createSuggestedName } from './smart-naming.mjs';
@@ -13,7 +5,7 @@ import { keyHint, isMac } from './list-keys.mjs';
 import { button, h } from './dom.mjs';
 import { openModal } from './modal-guard.mjs';
 
-export const GROUP_NAME_MAX = 120;   // the stores' group name limit (CHAT_GROUP_NAME_MAX, run-groups.mjs)
+export const GROUP_NAME_MAX = 120;
 
 export function openGroupDialog({ doc, mode = 'create', group = null, count = 0, noun = 'chat', suggestOn = false, adapter, icon,
   opener = null, fallback = null, onDone = () => {} }) {
@@ -54,7 +46,7 @@ export function openGroupDialog({ doc, mode = 'create', group = null, count = 0,
     adorn.append(acts);
   }
   const hint = el('p', 'hint chat-group-hint');
-  hint.setAttribute('aria-live', 'polite');   // "Suggesting a name…" and the Suggested hint are read out
+  hint.setAttribute('aria-live', 'polite');
   const err = el('p', 'chat-group-err');
   err.setAttribute('role', 'alert');
   err.hidden = true;
@@ -77,7 +69,6 @@ export function openGroupDialog({ doc, mode = 'create', group = null, count = 0,
     if (busy) return;
     const name = input.value.replace(/\s+/g, ' ').trim();
     if (!name) { err.textContent = 'Name the group.'; err.hidden = false; input.focus(); return; }
-    // An untouched suggestion saves as suggested; a Rename that kept the name keeps its source.
     const nameSource = field && field.state() === 'suggested' ? 'suggested'
       : rename && name === group.name ? (group.nameSource || 'user') : 'user';
     busy = true;
@@ -95,7 +86,6 @@ export function openGroupDialog({ doc, mode = 'create', group = null, count = 0,
     done();
     onDone(r.group, r);
   }
-  // Only a typed name is a change: a suggested one, or the empty field a new suggestion waits in, is nobody's typing.
   const { guard, done: leave } = openModal(doc, { kind: 'form', modal, card, close: done, opener, fallback, first: input,
     busy: () => busy, isDirty: () => guard.changed() && (!field || field.state() === 'edited') });
   function done() {
@@ -104,7 +94,7 @@ export function openGroupDialog({ doc, mode = 'create', group = null, count = 0,
     leave();
   }
   function onKey(e) {
-    if (!guard.isTop()) return;   // the "Discard changes?" question has the keys
+    if (!guard.isTop()) return;
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.isComposing) { e.preventDefault(); void save(); return; }
     if (field && e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyR') { e.preventDefault(); void field.run(); }
   }

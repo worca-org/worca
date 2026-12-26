@@ -1,47 +1,20 @@
-// ui/public/graph/run-hosts.mjs   (depth 3 below the repo root)
-//
-// The two run-graph HOSTS: `monitor` (the Workflow tab) and `card` (the chat run
-// card). One renderer (view.mjs) + one decor pass (run-decor.mjs) mounted with
-// per-host mode, zoom clamp, wheel policy and sizing. Nothing here knows about the
-// app's run model — run-page/run-graph.mjs hands it a manifest + a decor bag and gets clicks back.
-//
-// Measurement: `viewport` is a FUNCTION `() => ({left, top, width, height})`
-// (or null), handed VERBATIM to createGraphView; every size this module needs
-// is `view.readRect()` — the ONE measurement path the renderer already owns.
-// Bounds: `view.bounds(pad)` — the shared geometry over the RENDERED template
-// with the footer rows the view actually painted (never a second band count).
 import { createGraphView } from './view.mjs';
 import { applyDecor, manifestAgents, manifestNodes, manifestPortsFn, manifestTemplate } from './run-decor.mjs';
 import { fitBounds, ZOOM_STEP } from '../../../src/shared/graph/geometry.mjs';
 
 export const DETAIL_MIN_H = 360, DETAIL_MAX_H = 600, DETAIL_PAD_H = 48;
 export const HINT_TEXT = 'drag to pan · ⌘/ctrl+scroll to zoom';
-/** px of monitor canvas the nav cluster owns: 30px button + 12px inset + 12px air.
- *  The composer reserves `insetRight` for its rail for exactly this reason — the
- *  cluster is opaque and clickable, and an auto-fit that ignores it parks the
- *  bottom-right card's .xtoggle strip underneath. */
 export const NAV_INSET = 54;
-/** The cluster's three buttons: [data-nav, label, glyph]. The glyphs are the
- *  composer's (ui/public/index.html #gv-nav) so both canvases read identically. */
 export const NAV_BTNS = [
   ['in', 'Zoom in', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke-linecap="round"></path></svg>'],
   ['out', 'Zoom out', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12h14" stroke-linecap="round"></path></svg>'],
   ['center', 'Fit graph to view', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4.5" y="4.5" width="15" height="15" rx="2.5"></rect><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"></circle></svg>'],
 ];
-/** Air around the followed cards, in world px, so their edges and glow clear the well's edge. */
 export const FOCUS_PAD = 24;
-/** Chat P3 `card` host (the chat run card's graph well, U9): the Workflows rendering at a chat zoom. The well width
- *  picks the zoom between CARD_ZOOM_MIN and CARD_ZOOM (CARD_ZOOM_NARROW under CARD_NARROW_W px). #959: the floor is
- *  the 0.3 every host shares, so the graph is fitted into the well; only a graph wider than that at 0.3× pans. The
- *  zoom picks the well height, clamped CARD_MIN_H..CARD_MAX_H on the wrap's --run-host-h. The camera follows the
- *  running nodes unless the user panned or zoomed less than CARD_FOLLOW_IDLE_MS ago. */
 export const CARD_ZOOM = 0.74, CARD_ZOOM_NARROW = 0.6, CARD_ZOOM_MIN = 0.3, CARD_NARROW_W = 640;
 export const CARD_MIN_H = 200, CARD_MAX_H = 480, CARD_PAD = 16, CARD_FOLLOW_IDLE_MS = 5000;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-/** The nodes a card host's camera follows: the running steps; else the step a pause or
- *  stop parked; else `prev` (between two steps the camera stays put); else []
- *  (nothing to follow yet: the whole graph). */
 export function focusNodeIds(decor, prev = []) {
   const active = ((decor && decor.activeNodes) || []).map((a) => a.nodeId);
   if (active.length) return [...new Set(active)];
@@ -51,9 +24,6 @@ export function focusNodeIds(decor, prev = []) {
   return Array.isArray(prev) ? prev : [];
 }
 
-/** The followed nodes' framing (05 §4.8): `view.bounds(FOCUS_PAD, ids)` ∪ the header segment ABOVE it, for every session
- *  with a member in `ids`. The frame grows upward to the strip and never sideways: the strip spans every member, and
- *  its full width would zoom the running step out of focus. No session in focus: exactly `view.bounds`. */
 export function focusBoundsFor(view, ids, specs = []) {
   const b = view.bounds(FOCUS_PAD, ids);
   if (!b) return b;
@@ -67,15 +37,11 @@ export function focusBoundsFor(view, ids, specs = []) {
   return y0 < b.y ? { x: b.x, y: y0, w: b.w, h: b.y + b.h - y0 } : b;
 }
 
-/** Centre `b` (already padded) in a vw×vh viewport through the SHARED `fitBounds`;
- *  fit NEVER magnifies past 1× (spec §7.6). Returns the view's `{x, y, z}`. */
 export function fitInto(b, vw, vh, { zoomMin = 0.3 } = {}) {
   const f = fitBounds(b, { width: vw, height: vh }, { zoomMin, zoomMax: 1 });
   return { x: f.tx, y: f.ty, z: f.z };
 }
 
-/** The node-id set as a string — a change of it is the ONE structural change
- *  short of a new run (the manifest is never rewritten mid-run, spec §5.8). */
 const nodeSig = (stepper) => manifestNodes(stepper).map((n) => n.id).join(',');
 
 export function mountRunGraph(hostEl, opts = {}) {
@@ -86,67 +52,49 @@ export function mountRunGraph(hostEl, opts = {}) {
   const win = doc.defaultView || globalThis;
   const isCard = mode === 'card', isMonitor = !isCard;
   const zoomMin = 0.3, zoomMax = isCard ? CARD_ZOOM : 1.6;
-  const cardLinks = nodeClicks && isMonitor && !!onRowClick;   // only a monitor host takes clicks
-  // A session tray's header opens that session (Task 57): monitor hosts that were handed the callback only.
+  const cardLinks = nodeClicks && isMonitor && !!onRowClick;
   const sessionLinks = isMonitor && typeof onSessionClick === 'function';
 
   let view = null, stepper = null, decor = null, runId = null, expanded = null, ro = null, lastFit = null, bound = false, nav = null;
-  let focus = [];   // card hosts: the node ids the camera frames (focusNodeIds)
-  let touchedAt = 0;   // card hosts: when the user last panned or zoomed (0 = not since this run's first fit)
-  let followPending = false;   // card hosts: the running node moved while the user was looking around — follow when idle
-  // The last width `view.readRect()` reported. A host inside a `display:none`
-  // subtree (compact density, a closed detail) measures 0×0, and both fitters
-  // BAIL on that rather than poison the transform / --run-host-h with it; the
-  // first paint that sees a real box has to re-fit even when nothing structural
-  // changed, or the graph keeps the transform it had while it was hidden.
+  let focus = [];
+  let touchedAt = 0;
+  let followPending = false;
   let lastRectW = 0;
   const listeners = [];
   const on = (target, type, fn, o) => { target.addEventListener(type, fn, o); listeners.push([target, type, fn, o]); };
 
-  /** True until the user pans or zooms away from the last auto-fit. */
   const untouched = () => {
     if (!view || !lastFit) return true;
     const t = view.getTransform();
     return Math.abs(t.x - lastFit.x) < 0.5 && Math.abs(t.y - lastFit.y) < 0.5 && Math.abs(t.z - lastFit.z) < 1e-6;
   };
 
-  // Monitor (the detail pages), two-pass: the WIDTH decides the zoom, the zoom
-  // decides the host height (clamp 360..600 via --run-host-h on the wrap), then
-  // both axes fit into (width, hostH). `applyTransform: false` is the height
-  // pass alone — a touched view keeps its pan/zoom while a taller card lands.
-  // `fill` (the chat run card's Expand overlay): the wrap's CSS owns the height,
-  // so both axes fit into the box as measured and --run-host-h is never written.
   function fitMonitor(applyTransform) {
     const r = view.readRect();
-    if (!(r.width > 0)) return;                 // hidden host (0×0): a 0-width fit would
-    const b = view.bounds(24);                  // pin --run-host-h at the 360px floor and
-    if (!b) return;                             // zoom to the 0.3 clamp for good.
-    const vw = Math.max(1, r.width - NAV_INSET);   // the cluster is opaque and clickable
+    if (!(r.width > 0)) return;
+    const b = view.bounds(24);
+    if (!b) return;
+    const vw = Math.max(1, r.width - NAV_INSET);
     if (fill) {
       if (applyTransform && r.height > 0) view.setTransform(fitInto(b, vw, r.height, { zoomMin }));
       return;
     }
     const zw = clamp(Math.min(vw / b.w, 1), zoomMin, 1);
-    const hostH = clamp(Math.round((b.h - 48) * zw + DETAIL_PAD_H), DETAIL_MIN_H, DETAIL_MAX_H);   // b is padded 24 each side
+    const hostH = clamp(Math.round((b.h - 48) * zw + DETAIL_PAD_H), DETAIL_MIN_H, DETAIL_MAX_H);
     wrap.style.setProperty('--run-host-h', `${hostH}px`);
     if (applyTransform) view.setTransform(fitInto(b, vw, hostH, { zoomMin }));
   }
 
-  /** Stage-local centre of the host box — the point the buttons zoom about.
-   *  Reads the rect itself: the host may have resized since the last fit. */
   function hostCenter() {
     const r = view.readRect();
     return { x: (r.width || 0) / 2, y: (r.height || 0) / 2 };
   }
-  /** One discrete zoom press; view.zoomAbout owns the zoomMin..zoomMax clamp. */
   function zoomStep(mult) {
     if (!view) return;
     const c = hostCenter();
     view.zoomAbout(view.getTransform().z * mult, c.x, c.y);
     paintNav();
   }
-  /** The cluster's only state: a button that cannot move is disabled. Guarded —
-   *  a card host never builds a cluster, and destroy() drops it. */
   function paintNav() {
     if (!nav || !view) return;
     const z = view.getTransform().z;
@@ -155,7 +103,7 @@ export function mountRunGraph(hostEl, opts = {}) {
   }
   function buildNav() {
     nav = doc.createElement('div');
-    nav.dataset.minLevel = 'advanced';            // zoom cluster: interface mode (docs/ui-levels.md)
+    nav.dataset.minLevel = 'advanced';
     nav.className = 'gv-nav';
     for (const [key, label, glyph] of NAV_BTNS) {
       const b = doc.createElement('button');
@@ -164,29 +112,23 @@ export function mountRunGraph(hostEl, opts = {}) {
       b.dataset.nav = key;
       b.setAttribute('aria-label', label);
       b.title = label;
-      b.innerHTML = glyph;                        // a literal from this module, never run data
+      b.innerHTML = glyph;
       nav.appendChild(b);
     }
-    // A SIBLING of the stage, like .rg-hint: a press on a button can never reach
-    // the drag pipeline (the rule the composer's own cluster follows).
     wrap.appendChild(nav);
     on(nav, 'click', (e) => {
       const btn = e.target.closest && e.target.closest('.gv-nav-btn');
       if (!btn) return;
       if (btn.dataset.nav === 'in') zoomStep(ZOOM_STEP);
       else if (btn.dataset.nav === 'out') zoomStep(1 / ZOOM_STEP);
-      else fit();                                 // Center = zoom-to-fit, and it re-arms the auto re-fit
+      else fit();
     });
   }
 
-  /** Card hosts: false while the user panned or zoomed less than CARD_FOLLOW_IDLE_MS ago — the camera stays put. */
   function cardFollows() { return !touchedAt || now() - touchedAt >= CARD_FOLLOW_IDLE_MS; }
-  // Card (the chat run card's well): the width picks the zoom (CARD_ZOOM_MIN..CARD_ZOOM), the zoom picks the well
-  // height (CARD_MIN_H..CARD_MAX_H on --run-host-h). An axis that fits is centred; a longer one frames the followed
-  // nodes, clamped so the camera never shows past either end of the graph.
   function fitCard() {
     const r = view.readRect();
-    if (!(r.width > 0)) return;                 // hidden host (0×0): nothing to fit into
+    if (!(r.width > 0)) return;
     const b = view.bounds(CARD_PAD);
     if (!b) return;
     const top = r.width < CARD_NARROW_W ? CARD_ZOOM_NARROW : CARD_ZOOM;
@@ -196,8 +138,8 @@ export function mountRunGraph(hostEl, opts = {}) {
     const f = focus.length ? focusBoundsFor(view, focus, view.sessionSpecs()) : null;
     const place = (span, lo, size, fLo, fSize) => {
       const s = size * z;
-      if (s <= span) return (span - s) / 2 - lo * z;              // fits: centred
-      if (fLo == null) return -lo * z;                             // nothing to follow: the start edge
+      if (s <= span) return (span - s) / 2 - lo * z;
+      if (fLo == null) return -lo * z;
       return clamp(span / 2 - (fLo + fSize / 2) * z, span - (lo * z + s), -lo * z);
     };
     view.setTransform({
@@ -207,8 +149,6 @@ export function mountRunGraph(hostEl, opts = {}) {
     });
   }
 
-  /** Card hosts: a user pan or zoom keeps the graph in the well — fitCard's rule per axis: an axis that fits stays
-   *  centred, a longer one never shows past either end of the graph. */
   function clampCard(t) {
     const r = view.readRect();
     const b = view.bounds(CARD_PAD);
@@ -226,13 +166,10 @@ export function mountRunGraph(hostEl, opts = {}) {
     lastFit = view.getTransform();
     paintNav();
   }
-  /** The size pass without the transform (monitor only). */
   function sizeHost() {
     if (!view || !stepper || !isMonitor) return;
     fitMonitor(false);
   }
-  /** Re-fit while the user has not touched the view; otherwise only re-size the host. A card host re-fits once the
-   *  user has left it alone for CARD_FOLLOW_IDLE_MS (its well height is part of that fit). */
   function refit() {
     if (isCard) { if (cardFollows()) fit(); return; }
     if (untouched()) fit(); else sizeHost();
@@ -241,12 +178,7 @@ export function mountRunGraph(hostEl, opts = {}) {
   function paint() {
     if (!view || !decor) return;
     applyDecor(view, { ...decor, expanded });
-    // A card binds no footer accordion or result link (the panel is where you drill in): the strips applyDecor builds
-    // are no tab stops there, or a keyboard walk through the chat stops at every run node of every graph.
     if (isCard) for (const n of hostEl.querySelectorAll('.xtoggle, .xresult a')) n.setAttribute('tabindex', '-1');
-    // A tray header that opens its session is a tab stop (Enter / Space, like a linked card) once a member ran: one that
-    // never ran stays inert, as linkCards keeps a card that never ran. The host carries the class only while it has a
-    // tray (a run without a session keeps its DOM); the pointer goes with the tab stop.
     if (sessionLinks) {
       const heads = hostEl.querySelectorAll('.gv-sess-head');
       hostEl.classList.toggle('gv-sess-links', heads.length > 0);
@@ -261,32 +193,20 @@ export function mountRunGraph(hostEl, opts = {}) {
   }
 
   function mount() {
-    // `.run-flow` is the v1 flex column box (padding 66/52, width:max-content).
-    // The v2 renderer's `.gv-stage{position:absolute;inset:0}` would fill THAT
-    // padding box, not the wrap — `.gv-host` / `.gv-wrap-*` (style.css) reset it.
     hostEl.classList.add('gv-host');
     wrap.classList.add('gv-wrap', `gv-wrap-${mode}`);
-    // A card host is a pannable stage:
-    // the view's monitor mode (cards take pointer events; the nav binds drag + ⌘/ctrl-wheel zoom).
     view = createGraphView(hostEl, { mode: isCard ? 'monitor' : mode, doc, raf, viewport,
       portsFn: manifestPortsFn(stepper), agents: manifestAgents(stepper), zoomMin, zoomMax,
-      // The label row names the model the step RAN with: the manifest cell's resolved `model`
-      // (project node pick > team default > authored), not the template's authored config.model.
       modelOf: (node) => (manifestNodes(stepper).find((n) => n.id === node.id) || {}).model || (node.config && node.config.model) || '',
       modelLabel,
-      // The trays name the run's engine; until a decor says otherwise they follow the gate and the Labs flag (Task 57).
       engine: (decor && decor.run && decor.run.runEngine) || Object.values((decor && decor.sessions) || {}).map((s) => s.engine).find(Boolean) || undefined,
       sessionVerified, sessionsOn });
-    // The view never auto-binds a nav: monitor hosts ask for one. There is no
-    // engagement state any more — a plain wheel is always the page's (D2) — and
-    // onTransform is how a wheel zoom or a drag repaints the cluster.
     if (isMonitor) view.createNav({ onTransform: paintNav });
-    // A card host has no cluster: a user pan or zoom pauses the follow (cardFollows) and stays inside the well.
     if (isCard) {
       view.createNav({ onTransform: (t) => {
         touchedAt = now();
         const c = clampCard(t);
-        if (c.x !== t.x || c.y !== t.y) view.setTransform(c);   // a programmatic write never re-enters the nav
+        if (c.x !== t.x || c.y !== t.y) view.setTransform(c);
       } });
     }
   }
@@ -295,25 +215,17 @@ export function mountRunGraph(hostEl, opts = {}) {
     const runChanged = nextRunId !== runId;
     const structural = !view || runChanged || nodeSig(nextStepper) !== nodeSig(stepper);
     const sameBag = !structural && nextDecor === decor;
-    if (runChanged) { runId = nextRunId; expanded = null; lastFit = null; focus = []; touchedAt = 0; followPending = false; }   // one node open per surface; a new run is a new build
-    // A node-set change needs a view whose portsFn/headers read the NEW manifest.
+    if (runChanged) { runId = nextRunId; expanded = null; lastFit = null; focus = []; touchedAt = 0; followPending = false; }
     if (view && structural && nodeSig(nextStepper) !== nodeSig(stepper)) { view.destroy(); view = null; lastFit = null; }
     stepper = nextStepper; decor = nextDecor;
     if (!view) mount();
     if (!bound) { bind(); bound = true; }
-    if (structural) view.render(manifestTemplate(stepper), {});   // the O(n) wire rewrite: structural only
-    if (!sameBag) paint();                                       // statuses/footers/badges: fast paths
-    // A host that was hidden (0×0) when it was last painted never got a real fit:
-    // re-fit on the first paint that sees a box, structural or not.
+    if (structural) view.render(manifestTemplate(stepper), {});
+    if (!sameBag) paint();
     const rectW = view.readRect().width || 0;
     const revealed = rectW > 0 && !(lastRectW > 0);
     lastRectW = rectW;
     if (isCard) {
-      // Follow the running nodes (focusNodeIds) — unless the user is looking somewhere else (cardFollows). A move seen
-      // inside the idle window is remembered (followPending), so the first update after it catches up even when the
-      // running node has not changed again since.
-      // A card binds no node keys (the panel is where you drill in): the stage and the cards are no tab stops, so a
-      // keyboard walk through the chat does not stop at every card of every graph. Expand is the card's way in.
       if (structural) for (const n of [view.stage, ...hostEl.querySelectorAll('.node[tabindex]')]) n.setAttribute('tabindex', '-1');
       const next = focusNodeIds(decor, focus);
       const moved = next.join(',') !== focus.join(',');
@@ -326,12 +238,10 @@ export function mountRunGraph(hostEl, opts = {}) {
     if (cardLinks) linkCards();
   }
 
-  /** The execution a card click opens: the newest running one, else the latest. */
   function cardExecution(nodeId) {
     const rows = (decor && decor.footers && decor.footers[nodeId] && decor.footers[nodeId].rows) || [];
     return rows.filter((r) => r.led === 'active').pop() || rows[rows.length - 1] || null;
   }
-  /** A card with an execution behaves as a link to its log; one that never ran stays inert. */
   function linkCards() {
     for (const el of hostEl.querySelectorAll('.node[data-node-id]')) {
       const linked = !!cardExecution(el.dataset.nodeId);
@@ -367,7 +277,6 @@ export function mountRunGraph(hostEl, opts = {}) {
       wrap.appendChild(hint);
       buildNav();
       paintNav();
-      // (the wheel + drag gestures live in the view's nav — see mount() above)
       on(hostEl, 'click', (e) => {
         const head = e.target.closest && e.target.closest('.gv-sess-head');
         if (head) { if (sessionLinks && head.getAttribute('tabindex') === '0') onSessionClick(head.dataset.sessionId); return; }
@@ -379,7 +288,6 @@ export function mountRunGraph(hostEl, opts = {}) {
         if (gate) { if (onGateClick) onGateClick(gate.dataset.wireId); return; }
         const row = e.target.closest && e.target.closest('.xrow');
         if (row) { if (onRowClick) onRowClick(row.dataset.executionId, row.dataset.nodeId); return; }
-        // The rest of the footer (strip, live line, fan) is not the card body.
         if (e.target.closest && e.target.closest('.xfoot')) return;
         openCard(e);
       });
@@ -387,7 +295,7 @@ export function mountRunGraph(hostEl, opts = {}) {
         on(hostEl, 'keydown', (e) => {
           if (e.key !== 'Enter' && e.key !== ' ') return;
           if (!e.target.matches || !e.target.matches('.node[data-node-id][role="link"]')) return;
-          if (openCard(e)) e.preventDefault();   // Space would scroll the page too
+          if (openCard(e)) e.preventDefault();
         });
       }
       if (sessionLinks) {
@@ -399,9 +307,6 @@ export function mountRunGraph(hostEl, opts = {}) {
         });
       }
     }
-    // A card host (the chat run card): a plain vertical wheel stays the chat's scroll; shift+wheel or a mostly
-    // horizontal wheel (trackpads) pans along the graph; ⌘/ctrl+wheel is the nav's zoom. The gate pip reports out
-    // (the card scrolls to its own question).
     if (isCard) {
       on(hostEl, 'wheel', (e) => {
         if (!view || e.ctrlKey || e.metaKey) return;
@@ -418,7 +323,6 @@ export function mountRunGraph(hostEl, opts = {}) {
         if (gate && onGateClick) onGateClick(gate.dataset.wireId);
       });
     }
-    // jsdom has no ResizeObserver — guard through the document's window (P5's idiom).
     if (typeof win.ResizeObserver === 'function') {
       ro = new win.ResizeObserver(refit);
       ro.observe(wrap);
@@ -428,11 +332,11 @@ export function mountRunGraph(hostEl, opts = {}) {
   function destroy() {
     for (const [t, type, fn, o] of listeners) t.removeEventListener(type, fn, o);
     listeners.length = 0;
-    if (ro) { try { ro.disconnect(); } catch { /* jsdom */ } ro = null; }
+    if (ro) { try { ro.disconnect(); } catch {} ro = null; }
     const hint = wrap.querySelector(':scope > .rg-hint');
     if (hint) hint.remove();
     if (nav) { nav.remove(); nav = null; }
-    if (view) { view.destroy(); view = null; }   // view.destroy() tears every nav down
+    if (view) { view.destroy(); view = null; }
     hostEl.classList.remove('gv-host', 'gv-sess-links');
     wrap.classList.remove('gv-wrap', 'gv-wrap-monitor', 'gv-wrap-card');
     touchedAt = 0;
@@ -442,14 +346,9 @@ export function mountRunGraph(hostEl, opts = {}) {
     lastFit = null;
     lastRectW = 0;
     focus = [];
-    // bind() is called once per mount, guarded by `bound`. destroy() removed every
-    // listener, the hint chip and the ResizeObserver, so a later update() must be
-    // allowed to bind them again — otherwise the re-mounted view is inert.
     bound = false;
   }
 
-  /** Re-run the decor pass with the bag already held (an interface-mode change alters which
-   *  footer bands show, hence the card heights, hence the fit). */
   function repaint() { paint(); refit(); }
 
   return { update, fit, repaint, destroy, get view() { return view; } };

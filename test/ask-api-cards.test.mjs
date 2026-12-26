@@ -1,9 +1,3 @@
-// test/ask-api-cards.test.mjs
-// Cards end to end over WORCA_MOCK: propose (mock card from page context) →
-// Start (/api/run link seam) → follower notices, for a project AND a workspace
-// target; dismiss incl. the R-B mid-stream dual update; the rejection notice;
-// DELETE-while-followed. The full agentgen-api boot (cwd git sandbox — the
-// mock pipeline runs for real).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -46,16 +40,12 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false, runStart: 'ask' });   // no flag gates the chat's reply to a card's run: off in this HOME; these cards wait for Start (chat flow C5)
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false, runStart: 'ask' });
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
 
-  // A registered project (the mock card's target) + a workspace over it.
-  // POST /api/workspaces takes `projectPaths` and rejects fewer than 2 members
-  // ("a workspace needs at least 2 member projects"), so a second registered
-  // project is part of the fixture (dry-run-verified).
   projectDir = tmpDir('worca-cc-askcards-proj-');
   gitInit(projectDir);
   projectDir2 = tmpDir('worca-cc-askcards-proj2-');
@@ -63,7 +53,7 @@ before(async () => {
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });
   await addProject({ name: 'demo2', path: projectDir2 });
-  await setCurrentSourceBranch(projectDir, projectDir2);   // the cards name no branch
+  await setCurrentSourceBranch(projectDir, projectDir2);
   projectKey = (await listProjects()).find((p) => p.path === projectDir).key;
   const wsRes = await fetch(`${base}/api/workspaces`, {
     method: 'POST', headers: JSONH,
@@ -74,14 +64,10 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
+  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch {} }
   mod._testing.ctx.runs.clear();
   if (srv) {
-    // A RED WS test never reaches ws.close(), and an upgraded socket is NOT
-    // destroyed by closeAllConnections() — server.close()'s callback then never
-    // fires and the file hangs in teardown. Bound the wait so the failures
-    // actually print (pair the red run with --test-force-exit).
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
       new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
@@ -106,14 +92,10 @@ const snapshot = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).js
 function openWs(query = '') {
   const ws = new WebSocket(`${wsBase}${query}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
-// A hang detector, not a budget: the waits here cover a real mock pipeline run
-// (git init + worktree + spawn) that the loaded Windows 11 VM finishes 5-10x
-// slower than macOS — its 10 s default timed out mid-suite there. win32 gets
-// the headroom; POSIX keeps the tight deadline.
 const WAIT_FOR_MS = process.platform === 'win32' ? 60000 : 10000;
 function waitFor(pred, timeoutMs = WAIT_FOR_MS) {
   return new Promise((res, rej) => {
@@ -128,16 +110,6 @@ function waitFor(pred, timeoutMs = WAIT_FOR_MS) {
 }
 const frames = (msgs, threadId, type) => msgs.filter((m) => m.threadId === threadId && m.type === type);
 
-/** /api/run never forwards the orchestrator's `auto` flag, so a REAL mock run
- *  parks at every HITL gate for ever — wf_default's clarify question is the
- *  first one (test/api-sources.test.mjs:179 records the same fact: "HITL gates
- *  may hold a server run open"). This pump answers exactly as orchestrator auto
- *  mode does for every kind these runs hit (orchestrator.mjs:2802-2818:
- *  clarify/questions → the first non-blank option, gates → decision 'continue';
- *  real auto mode answers 'recovery' with 'abort', unreachable here — mock
- *  steps never fail), so a card-linked run
- *  reaches `done` and the follower posts its finish notice (dry-run-measured:
- *  518 ms to done with the pump; parked 60 s+ without). Returns a stopper. */
 function autoAnswerRun(runId) {
   let stopped = false;
   let last = null;
@@ -149,7 +121,7 @@ function autoAnswerRun(runId) {
       const payload = (pq.kind === 'clarify' || pq.kind === 'questions')
         ? { answers: (pq.questions || []).map((q) => ({ id: q.id, choice: (q.options || []).find((o) => o && o.trim()) || 'auto' })) }
         : { decision: 'continue' };
-      try { await post('/api/answer', { runId, id: pq.id, payload }); } catch { /* run gone */ }
+      try { await post('/api/answer', { runId, id: pq.id, payload }); } catch {}
     }
     if (!stopped) { const t = setTimeout(tick, 25); t.unref?.(); }
   };
@@ -157,7 +129,6 @@ function autoAnswerRun(runId) {
   return () => { stopped = true; };
 }
 
-/** Drive one mock turn whose text triggers the propose scenario; returns the proposed card block. */
 async function proposeCard(context, text) {
   const t = await newThread();
   const w = openWs(`?threadId=${t.id}`);
@@ -190,7 +161,6 @@ test('project card: propose → Start via /api/run → started flip, notice, fol
   const flipped = snap1.messages.flatMap((m) => m.blocks || []).find((b) => b.kind === 'card' && b.id === card.id);
   assert.equal(flipped.state, 'started', 'flip landed synchronously with the 200');
   assert.equal(flipped.runId, runId);
-  // Plan 05 (D8, 05-3): no "Run started" row; the card's one line says it.
   assert.ok(!snap1.messages.some((m) => m.role === 'system' && m.text === `Run started: "${card.card.title}"`));
   assert.equal(snap1.runLinks.length, 1);
   assert.equal(snap1.runLinks[0].runId, runId);
@@ -199,7 +169,6 @@ test('project card: propose → Start via /api/run → started flip, notice, fol
   const statuses = frames(w.msgs, thread.id, 'ask-run-status');
   assert.ok(statuses.length >= 1);
   assert.ok(statuses.some((s) => typeof s.pipelineId === 'string' && s.pipelineId), 'pipeline id captured from state');
-  // Review cycle 1, issue 8a: the frame carries the link's origin, so a live tab knows the run's questions are cards.
   assert.ok(statuses.every((s) => s.origin === 'card'), JSON.stringify(statuses.map((s) => s.origin)));
   const snap2 = await snapshot(thread.id);
   assert.ok(snap2.runLinks[0].pipelineId, 'link row carries the pipeline id');
@@ -208,13 +177,6 @@ test('project card: propose → Start via /api/run → started flip, notice, fol
   w.ws.close();
 });
 
-// v22: the propose→launch→state chain also carries diff-comment ids. The mock
-// propose scenario cannot pass commentIds through the model, so the card→ids
-// mapping is written directly — that IS the seam turn._onProposal writes and the
-// only part of the chain this test is not about. What it DOES cover is the two
-// ui/server.mjs edits, both of which live in catch-and-log blocks and would
-// otherwise fail silently: peek/clearPendingCardComments -> ask_run_links.comment_ids at
-// launch, and stampSentRunId on the FIRST state event.
 test('a card with pending comment ids: launch moves them onto the link row, the first state event stamps sent_run_id', async () => {
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
   const { addDiffComment, getDiffComment, setPendingCardComments } = await import('../src/core/diff-comments.mjs');
@@ -309,16 +271,12 @@ test('dismiss: {block} on success, 400 other states, 404 unknown, 409 not propos
       const ok = await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'dismissed' });
       assert.equal(ok.status, 200);
       assert.equal((await ok.json()).block.state, 'dismissed');
-      // The card's turn is already over — no live reducer took the flip, so the
-      // whole message re-broadcasts as an out-of-turn ask-message (§6.6 upsert key).
       await waitFor(() => frames(w.msgs, thread.id, 'ask-message').find((m) =>
         (m.message.blocks || []).some((b) => b.kind === 'card' && b.id === card.id && b.state === 'dismissed')));
       assert.equal((await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'dismissed' })).status, 409);
       w.ws.close();
     } },
     { name: "dismiss keeps the card's pending comment ids: Undo gives the card back whole (D9)", run: async () => {
-      // 05-1 (C4): Decline can be undone, so the card's parked comment ids stay with it; a superseded card drops them.
-      // Nothing reads ask_card_comments back through the API, so assert via the store.
       const { seedPipeline } = await import('./helpers/db-seed.mjs');
       const { addDiffComment, setPendingCardComments, peekPendingCardComments } =
         await import('../src/core/diff-comments.mjs');
@@ -443,8 +401,6 @@ test('R-B: dismissing WHILE the turn still streams survives finishMessage (live 
 test('resolveAskContext: workspace members line carries names; no deployment line locally, a container adds it; signedIn only from the caller', async () => {
   await checkRows([
     { name: 'resolveAskContext: the workspace members line carries the member names (§6.5)', run: async () => {
-      // Pins the C1 fresh-eyes fix: readWorkspace has NO `projects` field — members
-      // come from projectPaths basenames. Without the fix this is always [].
       const t = await newThread();
       const ctx = await mod._testing.resolveAskContext(t.id, { workspaceId }, []);
       assert.equal(ctx.workspace.id, workspaceId);
@@ -470,9 +426,6 @@ test('resolveAskContext: workspace members line carries names; no deployment lin
   ]);
 });
 
-// The whitelist in ui/server.mjs resolveAskContext: every summary-typed card is listed by type, state
-// and summary (one row per type; the four per-file "the context header lists a <type> card" tests were
-// copies of it). One thread per row: the header keeps only the last ASK_LIMITS.headerCards cards.
 test('resolveAskContext: every summary-typed card (metrics, policy, clone, web, workspace, actions, away, schedule, model, script-approval) is listed by type + summary', async () => {
   const store = await import('../src/core/ask/store.mjs');
   const SUMMARIES = {
@@ -508,10 +461,6 @@ test('rejected proposal (no valid target in context) → notice, no card', async
 });
 
 test('the run gate refuses a template whose agent is gone BEFORE any run is created (B-8a)', async () => {
-  // MAJ-15: POST /api/workflows validates agent keys, so the ghost graph is
-  // written through the STORE. assertRunnableWorkflow now re-validates it against
-  // the LIVE registry, so the refusal lands on the 400 — no run row, no link, and
-  // the card keeps its state instead of being marked failed after the fact.
   const { writeGraphWorkflow } = await import('../src/core/workflows.mjs');
   const ghost = await writeGraphWorkflow({
     id: 'wf_ghost-card', name: 'Ghost',
@@ -539,11 +488,6 @@ test('the run gate refuses a template whose agent is gone BEFORE any run is crea
 });
 
 test('a failure AFTER the 200 {runId}: "Run failed" notice + card failed (B-8b)', async () => {
-  // The late-failure path the run gate cannot pre-empt: a v1 row is NOT a graph,
-  // so assertRunnableWorkflow deliberately leaves it to the engine (the retired-
-  // engine message is better than a validator dump). The 200 lands first and the
-  // follower turns resolveGraph's throw into the card's `failed` state — the same
-  // machinery the ghost-agent fixture used before the gate started refusing it.
   const { writeWorkflow } = await import('../src/core/workflows.mjs');
   const legacy = await writeWorkflow({ name: 'Legacy Card', steps: [[{ id: 's0_0', key: 'planner' }]], feedbacks: [] });
   const { thread, card } = await proposeCard({ projectKey }, 'propose a doomed source');
@@ -583,10 +527,6 @@ test('DELETE while a followed run lives: run unaffected, followers detached, no 
   assert.equal((await fetch(`${base}/api/ask/threads/${thread.id}`)).status, 404);
 });
 
-// Review of PR #376: the card-state TOCTOU re-check inside POST /api/run threw
-// AFTER runs.set/wireRun and the throw was only console.error'd, so a second
-// Start for the same card fell through to orch.run() — two full pipelines for
-// one card. The loser must get a 409 and leave no run behind.
 test('double Start for one card launches exactly one run: the loser is 409 with no run entry', async () => {
   const { thread, card } = await proposeCard({ projectKey }, 'propose a run for this project');
   assert.ok(card && card.state === 'proposed');
@@ -594,14 +534,11 @@ test('double Start for one card launches exactly one run: the loser is 409 with 
     projectDir, prompt: card.card.brief, workflowId: card.card.workflowId,
     guardrailsId: card.card.guardrailsId, title: card.card.title,
     askThreadId: thread.id, askCardId: card.id,
-    sourceBranch: 'main',                    // forces the isValidSourceRef git spawn — the real await window
+    sourceBranch: 'main',
   };
   const runsBefore = mod._testing.ctx.runs.size;
   const w = openWs();
   await w.opened;
-  // Two DISTINCT sockets (fetch may queue same-origin requests behind one
-  // keep-alive connection, which would serialise them and hide the race). Both
-  // pass the early `proposed` check before either returns from the git spawn.
   const raw = (p, b) => new Promise((resolve, reject) => {
     const data = JSON.stringify(b);
     const req = http.request(`${base}${p}`, { method: 'POST', agent: false, headers: { ...JSONH, 'Content-Length': Buffer.byteLength(data) } }, (r) => {
@@ -610,8 +547,6 @@ test('double Start for one card launches exactly one run: the loser is 409 with 
     req.on('error', reject); req.end(data);
   });
   const [a, b] = await Promise.all([raw('/api/run', body), raw('/api/run', body)]);
-  // Pump EVERY run that got started before asserting, or a regression parks two
-  // mock runs at their HITL gates and this test hangs instead of failing.
   const started = [a, b].filter((r) => r.status === 200).map((r) => r.body.runId);
   const pumps = started.map((id) => autoAnswerRun(id));
   try {
@@ -631,9 +566,6 @@ test('double Start for one card launches exactly one run: the loser is 409 with 
   }
 });
 
-// Scheduled runs: a proposal card can be scheduled instead of started. The card waits in
-// state `scheduled` (runId = the ticket id), goes back to `proposed` when the ticket is
-// canceled, and flips to `started` — through the ordinary start path — when it fires.
 test('project card: Schedule → scheduled flip; cancel → proposed again; schedule + run-now → started', async () => {
   const { thread, card } = await proposeCard({ projectKey }, 'propose a run for this project');
   const findCard = async () => (await snapshot(thread.id)).messages.flatMap((m) => m.blocks || []).find((b) => b.kind === 'card' && b.id === card.id);
@@ -651,7 +583,6 @@ test('project card: Schedule → scheduled flip; cancel → proposed again; sche
   assert.equal(block.runId, runId);
   assert.equal(block.scheduledFor, at);
   assert.equal((await snapshot(thread.id)).runLinks.length, 0, 'nothing is linked until the run exists');
-  // A second Start on a scheduled card is refused like any non-proposed card.
   assert.equal((await post('/api/run', body({}))).status, 409);
 
   const del = await fetch(`${base}/api/schedules/${runId}`, { method: 'DELETE' });
@@ -674,8 +605,6 @@ test('project card: Schedule → scheduled flip; cancel → proposed again; sche
   stopPump();
 });
 
-// Review cycle 1, issue 3: the card can step back (a supersede, a Decline) while scheduleRequest awaits its staging; the
-// schedule re-reads the card before it creates anything, refuses 409 and removes the staged extras.
 test('project card: a card superseded while Schedule stages its extras is refused 409 and nothing is scheduled', async () => {
   const fsp = (await import('node:fs/promises')).default;
   const { existsSync, readdirSync } = await import('node:fs');
@@ -715,8 +644,6 @@ test('project card: a card superseded while Schedule stages its extras is refuse
   }
 });
 
-// Review cycle 1, issue 8g (C4): only a run proposal (no card.type) takes Undo's { state: 'proposed' }; every other typed
-// card keeps today's answers: 400 for any state but dismissed.
 test('a typed card sent { state: "proposed" } answers 400; only a run proposal can be undone', async () => {
   const { createThread, appendMessage } = await import('../src/core/ask/store.mjs');
   const thread = createThread();
@@ -727,8 +654,6 @@ test('a typed card sent { state: "proposed" } answers 400; only a run proposal c
   assert.match((await res.json()).error, /state must be "dismissed"/);
 });
 
-// ── Guardrails of a Chat-card start (moved from test/api-shape-first.test.mjs, plan 08 08-5, G5): a card never lands
-// on Permissive by default; :668's row is the only POST /api/run pin of 409 GUARDRAILS_CARD_ENGINE. ──
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const SETTLED = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
 async function untilSettled(runId, ms = 90000) {
@@ -740,14 +665,11 @@ async function untilSettled(runId, ms = 90000) {
   }
   throw new Error(`run ${runId} never settled`);
 }
-/** Run `fn` on an install whose default set is Permissive (a pre-v81 install). */
 async function onPermissiveDefault(fn) {
   const { prepare, GUARDRAILS_DEFAULT_META_KEY } = await import('../src/core/db.mjs');
   prepare('INSERT OR REPLACE INTO store_meta (key, kind, data) VALUES (?, ?, ?)').run(GUARDRAILS_DEFAULT_META_KEY, 'setting', JSON.stringify('permissive'));
   try { return await fn(); } finally { prepare('DELETE FROM store_meta WHERE key = ?').run(GUARDRAILS_DEFAULT_META_KEY); }
 }
-/** The run's branch record once its worktree is set up, then the run is stopped: a run under the suite's fresh HOME
- *  waits at its Clarify questions. */
 async function branchThenStop(runId, ms = 90000) {
   const { getDb } = await import('../src/core/db.mjs');
   const branchRow = (pid) => JSON.parse(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(pid)?.branch || 'null');
@@ -759,7 +681,6 @@ async function branchThenStop(runId, ms = 90000) {
   if (e && !SETTLED.has(String(e.status || ''))) await post('/api/stop', { runId });
   await untilSettled(runId);
 }
-/** The set the started run's orchestrator holds, and the note it got about a refused Permissive default; then stop it. */
 async function startedGuardrails(runId) {
   const e = mod._testing.ctx.runs.get(runId);
   const got = { id: e.orch.guardrailsId, note: e.orch._guardrailsNote || null };

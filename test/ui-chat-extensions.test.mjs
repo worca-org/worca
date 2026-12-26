@@ -1,5 +1,3 @@
-// test/ui-chat-extensions.test.mjs — worca Chat CONTRACT §2: the pure registry other Chat plans extend the Chat page
-// through (card builders by type, composer add-ons in registration order). No DOM: the module is plain data.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

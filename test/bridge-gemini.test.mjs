@@ -1,7 +1,3 @@
-// test/bridge-gemini.test.mjs
-// Gemini through the openai-chat bridge (docs/models.md › Gemini and Qwen models): a tool call's `extra_content`
-// (Gemini 3's thought signature) is kept by tool call id, streamed or buffered, and handed back on the next request;
-// a call the bridge no longer knows gets Google's stand-in signature on a Gemini base URL only.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -83,8 +79,6 @@ test('the Gemini pieces: base URL, store, stand-in signature, translators', asyn
     } },
   ]);
 });
-
-// ── end to end through handleMessages ──────────────────────────────────────
 
 let home;
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };

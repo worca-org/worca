@@ -1,5 +1,3 @@
-// test/run-card.test.mjs — a run's card beside the chat, as data (chat flow plan C8): one test per row of its tables.
-// The card is built from the run page's own model and line (src/shared), so nothing here loads a file under ui/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runModel } from '../src/shared/run-model.mjs';
@@ -13,7 +11,6 @@ import { stopperOf as followStopperOf } from '../src/core/ask/follow.mjs';
 const NOW = Date.parse('2026-12-05T12:00:00.000Z');
 const URL_PR = 'https://github.com/acme/app/pull/1852';
 
-// ---- a small workflow: Plan → Decompose → Implementation (fans out over tasks) → Review
 const port = (id, extra = {}) => ({ id, type: 'md', required: false, loop: false, expands: false, ...extra });
 const node = (id, label, x, inputs = [port('in')], extra = {}) => ({
   id, kind: 'agent', key: id.slice(2), label, x, y: 0, ports: { inputs, outputs: [], await: false }, ...extra,
@@ -40,7 +37,6 @@ const task = (t, over = {}) => row('n_impl', 1, { executionId: `x:n_impl:1:p1t${
 const live = (ago, over = {}) => ({ status: 'start', activeMs: 2000, runningSince: NOW - ago, ...over });
 const RUN = (over = {}) => ({ stepper: STEPPER, status: 'running', steps: [], active: [], pendingQuestion: null,
   elapsedMs: 60000, elapsedSince: NOW - 10000, ...over });
-/** The card as the app builds it: the page's model, the page's line with lineEndFor's end. */
 function card(run, opts = {}) {
   const model = runModel(run, { now: NOW });
   const line = runLine({ run, model, end: lineEndFor({ run, model }) });
@@ -52,14 +48,11 @@ const DONE = (over = {}) => RUN({ status: 'done', steps: [row('n_plan', 1), row(
   branch: { source: 'main', feature: 'worca/seats' }, ...over });
 const PR = (over = {}) => ({ url: URL_PR, number: 1852, state: 'OPEN', ...over });
 
-/** The clock rule of run-steps.mjs (restated): "14:30" on the same day, "Sat 14:30" on another. */
 function clockText(ms, now) {
   const day = (t) => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
   const hm = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(ms);
   return day(ms) === day(now) ? hm : `${new Intl.DateTimeFormat('en-GB', { weekday: 'short' }).format(ms)} ${hm}`;
 }
-
-// ---- activityWords: each row of its table
 
 test('activityWords: Read, the edits, Grep and Glob, Task and Agent, the web, anything else', () => {
   assert.equal(activityWords('Read src/core/seats.mjs'), 'Reading src/core/seats.mjs');
@@ -93,8 +86,6 @@ test('activityWords: a 90-character command is cut to 60', () => {
   assert.equal(activityWords(`Read ${'a'.repeat(40)}`), `Reading ${'a'.repeat(40)}`, 'a short one is whole');
 });
 
-// ---- askWordsOf, stopperOf
-
 test('askWordsOf: the heading names the step, the text is the first question, cut to 200', () => {
   const pq = { id: 'q1', kind: 'clarify', nodeId: 'n_plan', questions: [{ id: 'a', question: 'Count pending invites as seats?' }] };
   assert.deepEqual(askWordsOf(pq, STEPPER), { heading: 'A question from Plan', text: 'Count pending invites as seats?', count: 1 });
@@ -120,8 +111,6 @@ test('stopperOf lives in src/shared/run-card.mjs, and follow.mjs hands on the sa
   assert.equal(stopperOf(undefined), 'person');
 });
 
-// ---- agents
-
 test('one agent works', () => {
   const run = PLAN_LIVE();
   const model = runModel(run, { now: NOW });
@@ -145,7 +134,6 @@ test('one agent works', () => {
   assert.equal(c.result, null);
   assert.equal(c.strip, null);
   assert.equal(c.file, null);
-  // No activity yet: Working.
   assert.equal(card(run).agents[0].doing, 'Working');
 });
 
@@ -159,7 +147,6 @@ test('three task agents: two rows, newest first, the rest and the waiting tasks 
     [{ name: 'Task 3', doing: 'Editing src/a.mjs' }, { name: 'Task 2', doing: 'Working' }]);
   assert.equal(c.agentCount, 3);
   assert.equal(c.more, '+1 more agent · 2 tasks wait');
-  // Two more agents, and one task waiting.
   const five = RUN({
     steps: [row('n_plan', 1), row('n_decomp', 1), ...[1, 2, 3, 4].map((t) => task(t, live(9000 - t)))],
     active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }],
@@ -234,9 +221,6 @@ test('starting with a step already at work: its row, and no Worca row', () => {
   assert.deepEqual(c.agents.map((a) => a.name), ['Plan']);
 });
 
-// ---- workingAgentsOf: who works now, for the run's line in the conversation
-
-/** The agents as the conversation's line reads them: the page's model and line, as `card` builds them. */
 function working(run, activity = {}) {
   const model = runModel(run, { now: NOW });
   const line = runLine({ run, model, end: lineEndFor({ run, model }) });
@@ -270,7 +254,6 @@ test('workingAgentsOf: an agent lists its helpers at work, each its kind, its ta
     { key: 'toolu_3', name: 'Helper', item: '', line: '' },
     { key: 'toolu_5', name: 'Explore', item: 'by its execution', line: '' },
   ]);
-  // A helper that spoke before its agent's first call: the agent has no line of its own yet.
   const early = working(run, { 'x:n_plan:1': { text: '', desc: '', at: null, subs: { 'task of toolu_1': { text: 'Read b.mjs', desc: '', at: NOW } } } })[0];
   assert.deepEqual([early.doing, early.line, early.subs[0].line], ['Working', '', 'Read b.mjs']);
   assert.equal(working({ ...PLAN_LIVE(), subAgents: 'none' })[0].subs.length, 0);
@@ -316,8 +299,6 @@ test("workingAgentsOf: with no line, the step's name is the graph's label", () =
   assert.deepEqual(workingAgentsOf({ run: IMPL_LIVE(1) }).map((a) => [a.name, a.item]), [['Implementation', 'Task 1']]);
 });
 
-// ---- pauses
-
 test('paused by a person', () => {
   const c = card(RUN({ status: 'paused', lastAction: { kind: 'pause', by: 'ada' }, elapsedSince: null }));
   assert.deepEqual(c.wait, { kind: 'pause', title: 'Paused by you', text: 'Nothing runs until you resume',
@@ -353,7 +334,6 @@ test('an interrupted run reads as paused', () => {
   assert.equal(c.wait.title, 'Paused');
 });
 
-// Chat widgets fixes C5: a parked run's action follows what its model offers.
 test('a pausing run still works: title Pausing, no text, no action', () => {
   const c = card(RUN({ status: 'pausing', lastAction: { kind: 'pause', by: 'ada' }, steps: [row('n_plan', 1, live(5000))] }));
   assert.deepEqual(c.wait, { kind: 'pause', title: 'Pausing', text: '', act: null });
@@ -369,7 +349,6 @@ test('an interrupted run that can never resume: Open, and it cannot be resumed',
   assert.deepEqual(can.wait.act, { id: 'resume', label: 'Resume' });
 });
 
-// Chat widgets fixes C5: a parked run says why it paused when the run model names the cause.
 test('paused for a cause the run model names: the cause as a sentence', () => {
   const want = {
     usage_limit: 'Usage limit reached', cost_pipeline: 'Cost limit reached', cost_total: 'Total budget reached',
@@ -398,7 +377,6 @@ test('a pause: the reset time wins over the cause; no cause, a cause the model d
   assert.equal(cannot.wait.text, 'It cannot be resumed', 'a run that can never resume says so, whatever paused it');
 });
 
-// Chat widgets fixes C5: an ended run says how big its change is, from its results.
 const RESULTS = { filesChanged: 14, additions: 1204, deletions: 318, checks: 2, topFiles: [] };
 test('changes: an ended run whose results changed a file; null with none, without results, while it works', () => {
   assert.deepEqual(card(DONE(), { results: RESULTS }).changes, { files: 14, added: 1204, removed: 318 });
@@ -421,7 +399,6 @@ test('changes: an ended run whose results changed a file; null with none, withou
     { files: 2, added: 0, removed: 0 }, 'a count below zero or not finite reads 0');
 });
 
-// Chat widgets fixes C5: `short` is the folded card's word, the model's.
 test("short: the model's word, a finished word when one applies", () => {
   const BRANCH_DROPPED = { source: 'main', feature: 'worca/seats', branchDeleted: { reason: 'unchanged', at: 'x' } };
   const rows = [
@@ -442,7 +419,6 @@ test("short: the model's word, a finished word when one applies", () => {
 test("a parked run's clock stands still", () => {
   const c = card(RUN({ status: 'paused', elapsedMs: 90000, elapsedSince: null }));
   assert.deepEqual(c.clock, { ms: 90000, since: null });
-  // An interrupted run's saved anchor is stale: the clock does not run on it.
   const i = card(RUN({ status: 'interrupted', elapsedMs: 90000, elapsedSince: NOW - 5000,
     steps: [row('n_plan', 1, { status: 'start', runningSince: NOW - 5000 })] }));
   assert.equal(i.clock.since, null);
@@ -455,8 +431,6 @@ test('a working run counts from its anchor; a finished one shows its headline ti
   assert.deepEqual(card(done).clock, { ms: runHeadlineMs(done), since: null });
   assert.equal(card(DONE({ elapsedMs: undefined, totalActiveMs: 42000 })).clock.ms, 42000, 'an old run: its summed time');
 });
-
-// ---- failed
 
 test('failed: the wait row is the error, with Open; no result', () => {
   const c = card(RUN({ status: 'error', steps: [row('n_plan', 1, { status: 'error' })],
@@ -473,8 +447,6 @@ test('failed with no message kept', () => {
   assert.equal(c.wait.title, 'It stopped with an error');
   assert.equal(c.result, null);
 });
-
-// ---- results
 
 test('a pull request is open', () => {
   const c = card(DONE({ pr: PR() }));
@@ -494,12 +466,10 @@ test('the pull request has conflicts', () => {
 });
 
 test('merged: with its number, with none, and in its base with no request of its own', () => {
-  // Already in its base through another branch: Open (there is no request to view).
   assert.deepEqual(card(DONE({ inBase: { base: 'main' } })).result, { act: { id: 'open', label: 'Open' } });
   assert.deepEqual(card(DONE({ pr: PR({ state: 'MERGED' }) })).result, { act: { id: 'view-pr', label: 'View PR', href: URL_PR } });
   const azure = 'https://dev.azure.com/acme/app/_git/app/pullrequest/7';
   assert.deepEqual(card(DONE({ pr: { url: azure, state: 'MERGED' } })).result, { act: { id: 'view-pr', label: 'View PR', href: azure } });
-  // Only a web address is a link: anything else reads Open.
   assert.deepEqual(card(DONE({ pr: { url: 'javascript:alert(1)', state: 'MERGED' } })).result, { act: { id: 'open', label: 'Open' } });
 });
 
@@ -507,7 +477,6 @@ test('ready and a PR can be made', () => {
   const c = card(DONE(), { canCreatePr: true });
   assert.equal(c.state, 'ready');
   assert.deepEqual(c.result, { act: { id: 'create-pr', label: 'Create PR' } });
-  // What the run changed is not said beside the button: its results change nothing here.
   assert.deepEqual(card(DONE(), { canCreatePr: true, extras: { results: { additions: 822, deletions: 120, filesChanged: 14 } } }).result,
     { act: { id: 'create-pr', label: 'Create PR' } });
 });
@@ -524,13 +493,11 @@ test('ready, but no PR can be made here: the line, with Open', () => {
 });
 
 test('finished with nothing to ship: its own line with Open, never Create PR', () => {
-  // A git run that changed nothing (a run that only writes plans): the model offers no action.
   const dropped = { source: 'main', feature: 'worca-cc/plan-0a1b2c3d', branchKept: false, branchDeleted: { reason: 'unchanged', at: 'x' } };
   const c = card(DONE({ branch: dropped }), { canCreatePr: true });
   assert.equal(c.state, 'ready');
   assert.equal(c.word, 'Done');
   assert.deepEqual(c.result, { act: { id: 'open', label: 'Open' } });
-  // A Folder run lands through its Apply bar.
   assert.deepEqual(card(DONE({ workMode: 'folder' }), { canCreatePr: true }).result, { act: { id: 'open', label: 'Open' } });
 });
 
@@ -558,8 +525,6 @@ test('a live run has no result', () => {
   assert.equal(card(PLAN_LIVE()).result, null);
 });
 
-// ---- checks
-
 test('5 checks: 2 passed, 1 fails on the base branch too, 2 pending', () => {
   const c = card(DONE({ pr: PR({ checks: { state: 'pending', total: 5, failed: 0, pending: 2, inherited: 1 } }) }));
   assert.deepEqual(c.strip, ['done', 'done', 'failed', 'work', 'wait']);
@@ -579,8 +544,6 @@ test('more than 12 checks draw no strip', () => {
   assert.equal(c.wait.text, '10 of 13 passed');
 });
 
-// ---- the file, the line
-
 const FILE_KEYS = ['path', 'name', 'more'];
 const fileOfCard = (c) => (c.file ? pick(c.file, FILE_KEYS) : c.file);
 
@@ -590,7 +553,6 @@ test('the newest file, and how many others', () => {
   assert.deepEqual(card(PLAN_LIVE(), { files }).file.list, files, 'the viewer walks the files the card counts, oldest first');
   assert.deepEqual(fileOfCard(card(PLAN_LIVE(), { files: [{ relPath: 'a.md' }] })), { path: 'a.md', name: 'a.md', more: 0 });
   assert.equal(card(PLAN_LIVE(), { files: [] }).file, null);
-  // The column says the group already lists the run's files: the card shows none.
   assert.equal(card(PLAN_LIVE(), { files, fileTaken: true }).file, null);
 });
 
@@ -599,18 +561,13 @@ test('what the run was started with is never its file: the prompt, a workspace\'
     { relPath: 'extras/plan-0a1b2c3d.md', kind: 'plan' }, { relPath: 'extras/notes.md', kind: 'extra' }];
   assert.equal(card(PLAN_LIVE(), { files: [{ relPath: 'prompt.md', kind: 'prompt' }] }).file, null, 'a run that has only its prompt');
   assert.equal(card(PLAN_LIVE(), { files: started }).file, null);
-  // What the run writes shows, and only that is counted: a plan it wrote is kind `plan` too, under plans/.
   const wrote = [{ relPath: 'plans/team-invites.md', kind: 'plan' }, { relPath: 'reviews/review-1.md', kind: 'review' }];
   assert.deepEqual(fileOfCard(card(PLAN_LIVE(), { files: [...started, ...wrote] })), { path: 'reviews/review-1.md', name: 'review-1.md', more: 1 });
   assert.deepEqual(fileOfCard(card(PLAN_LIVE(), { files: [wrote[0], ...started] })), { path: 'plans/team-invites.md', name: 'team-invites.md', more: 0 },
     'a start file indexed later does not take the row');
-  // A file named prompt.md that the run wrote is its own.
   assert.deepEqual(fileOfCard(card(PLAN_LIVE(), { files: [{ relPath: 'out/prompt.md', kind: 'output' }] })), { path: 'out/prompt.md', name: 'prompt.md', more: 0 });
 });
 
-// ---- the card's file (chat widgets fixes C8): what the run wrote, never Worca's own records, a document first
-
-/** An artifact row as the files read keeps it (C7). */
 const art = (relPath, kind, nodeId = null, stepKey = null, cycle = null) => ({ relPath, kind, nodeId, stepKey, cycle });
 const shownFile = (files, opts) => { const f = fileOf(files, opts); return f ? pick(f, FILE_KEYS) : f; };
 
@@ -664,7 +621,6 @@ test('fileOf: the same path twice counts once, and its newest row stays; taken: 
   assert.equal(fileOf(files, { taken: true }), null);
   assert.equal(fileOf(null), null);
   assert.equal(fileOf([null, 3, {}, { relPath: '' }]), null);
-  // An older caller's `path` reads as the row's path.
   assert.deepEqual(shownFile([{ path: 'x/y.md' }]), { path: 'x/y.md', name: 'y.md', more: 0 });
 });
 
@@ -676,8 +632,6 @@ test('no line: the model word, no sub', () => {
   assert.equal(c.sub, '');
   assert.equal(c.line, null);
 });
-
-// ---- lineEndFor
 
 test('lineEndFor: null for a working run', () => {
   const run = PLAN_LIVE();

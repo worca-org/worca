@@ -1,13 +1,3 @@
-// test/scan-auth-gate-routed.test.mjs
-// The sign-in gate (refuseSignedOutClaude) is for first-party Claude. A workspace scan whose scan
-// agent runs on an endpoint-routed model needs no CLI sign-in — its investigators stay on that
-// endpoint (phases.mjs sameEndpointSubagentDirective) — so a signed-out install that reaches its
-// models only through a gateway (auto/runnable.mjs) can still Create workspace and Re-scan.
-// A first-party scan model is still refused (test/scan-auth-gate.test.mjs).
-//
-// Real mode with WORCA_CLAUDE_BIN pointing at a fake `claude` that answers `auth status` as
-// signed out and fails everything else. HOME is sandboxed: the catalog (settings.json) lives
-// under it. POSIX-only (a shell script as the bin).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, chmod } from 'node:fs/promises';
@@ -66,7 +56,6 @@ before(async () => {
   process.env.WORCA_CLAUDE_BIN = bin;
   clearClaudeAuthCache();
   const { addGlobalModel } = await import('../src/core/settings.mjs');
-  // The one model this "install" runs without a Claude sign-in: routed to an endpoint.
   await addGlobalModel({ id: 'gw-model', label: 'Gateway model', efforts: ['medium'], env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' } });
   const mod = await import('../ui/server.mjs');
   runs = mod._testing.ctx.runs;
@@ -138,7 +127,6 @@ test('POST /api/workspaces/scan: signed out with a stored first-party scan pick 
 });
 
 test('POST /api/workspaces/scan: signed out, no scan pick, a routed Everyday tasks role → the scan starts', { skip }, async () => {
-  // The scan agent takes the Everyday tasks role (it was Quick jobs).
   await post('/api/settings', { modelRoles: { claude: { everyday: { model: 'gw-model' } } } });
   try {
     const r = await post('/api/workspaces/scan', { projectPaths: [await repo('k'), await repo('l')], name: 'Everyday role WS' });

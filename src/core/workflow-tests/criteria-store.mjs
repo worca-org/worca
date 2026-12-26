@@ -1,6 +1,3 @@
-// src/core/workflow-tests/criteria-store.mjs — Part 4 storage (plans/workflow-tests-part4-plan.md D95–D97, D101, D106): the checking
-// model's answers (judgements); Tasks 8, 12 and 13 add the person's answers, the result you liked and Check the checker rounds.
-// Every write validates; reads never throw on bad JSON.
 import { createHash } from 'node:crypto';
 import { getDb, prepare } from '../db.mjs';
 import { criterionKey } from '../../shared/workflow-tests/criteria.mjs';
@@ -11,9 +8,7 @@ const parse = (t, f) => { try { const v = JSON.parse(t); return v ?? f; } catch 
 export const nowIso = () => new Date().toISOString();
 const int = (v) => (v == null ? null : Number(v));
 
-/** D95: what judgements and trust are kept by: the criterion's words, normalised (criterionKey), hashed. */
 export function criterionFp(text) { return createHash('sha256').update(criterionKey(text)).digest('hex').slice(0, 16); }
-/** Errors asked again on the next pass: the one list the cells use too (criteria-verdicts.mjs), final review M6. */
 export { RETRY_ERRORS };
 
 const J_COLS = `id, workflow_id, example_id, criterion_id, criterion_fp, model, purpose, try_id, other_try_id, round_id, card, variant, subject,
@@ -29,8 +24,6 @@ export function judgementOf(r) {
   };
 }
 
-/** One answer of the checking model. `j` = judgeCriterion's (or Task 14's judgePair's) result. `testRunId`: the test that wrote it (fix
- *  round 3, M7: a 'cap' or 'limit' row is worded only on that test). */
 export function insertJudgement({ workflowId, exampleId, criterionId = null, fp, model, purpose, tryId = null, otherTryId = null, roundId = null,
   card = null, variant = null, subject = null, testRunId = null, j }) {
   getDb();
@@ -43,8 +36,6 @@ export function insertJudgement({ workflowId, exampleId, criterionId = null, fp,
   return readJudgement(Number(info.lastInsertRowid));
 }
 
-/** The model of the example's latest answered check (a try, a pair or a checker round; failed calls skipped), or null.
- *  An example with no judge of its own keeps this model while it stays ready (judge-models.mjs judgeModelOfExample). */
 export function lastJudgeModel(workflowId, exampleId) {
   getDb();
   const r = prepare(`SELECT model FROM wf_test_judgements WHERE workflow_id = ? AND example_id = ? AND error IS NULL
@@ -57,7 +48,6 @@ export function readJudgement(id) {
   return judgementOf(prepare(`SELECT ${J_COLS} FROM wf_test_judgements WHERE id = ?`).get(Number(id)));
 }
 
-/** The newest 'try' judgement of each (try, criterion key, model) of these tries. */
 export function tryJudgements(tryIds) {
   getDb();
   const ids = [...new Set(tryIds.map(Number).filter(Number.isInteger))];
@@ -68,7 +58,6 @@ export function tryJudgements(tryIds) {
   return rows.filter((j) => { const k = `${j.tryId}|${j.fp}|${j.model}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
-/** Whether a try still needs this criterion checked by this model: never asked, or the last answer hit the limit or failed. */
 export function needsJudging(tryId, fp, model) {
   getDb();
   const r = prepare(`SELECT error FROM wf_test_judgements WHERE purpose = 'try' AND try_id = ? AND criterion_fp = ? AND model = ?
@@ -77,7 +66,6 @@ export function needsJudging(tryId, fp, model) {
 }
 
 const byKey = (by) => (typeof by === 'string' ? by : '');
-/** D96: the person's answer on one verdict: true = agree (Right), false = disagree (Wrong); a later one replaces it; null removes it. */
 export function setAnswer(judgementId, { agree, by = null }) {
   getDb();
   if (agree === null) {
@@ -93,20 +81,17 @@ export function answerOf(judgementId, by = null) {
   const r = prepare('SELECT agree FROM wf_test_judge_answers WHERE judgement_id = ? AND by_key = ?').get(Number(judgementId), byKey(by));
   return r ? r.agree === 1 : null;
 }
-/** I9: anyone's newest answer on one verdict (the trust report's "unless the person said that is right" reads it, whoever views). */
 export function latestAnswerOf(judgementId) {
   getDb();
   const r = prepare('SELECT agree FROM wf_test_judge_answers WHERE judgement_id = ? ORDER BY created_at DESC, id DESC LIMIT 1').get(Number(judgementId));
   return r ? r.agree === 1 : null;
 }
-/** D95: every answer on a criterion key and model in a workflow, as `{ judgeMet, agree }`. Pairs and repeats never count. */
 export function answersFor(workflowId, fp, model) {
   getDb();
   return prepare(`SELECT j.met AS met, a.agree AS agree FROM wf_test_judge_answers a JOIN wf_test_judgements j ON j.id = a.judgement_id
       WHERE j.workflow_id = ? AND j.criterion_fp = ? AND j.model = ? AND j.purpose IN ('try', 'real', 'planted') AND j.met IS NOT NULL`)
     .all(workflowId, fp, model).map((r) => ({ judgeMet: r.met === 1, agree: r.agree === 1 }));
 }
-/** D95: a Check the checker round of this key and model is done (all four cards answered). */
 export function roundDone(workflowId, fp, model) {
   getDb();
   return !!prepare(`SELECT 1 FROM wf_test_checker_rounds WHERE workflow_id = ? AND criterion_fp = ? AND model = ? AND status = 'done' LIMIT 1`)
@@ -115,7 +100,6 @@ export function roundDone(workflowId, fp, model) {
 
 export const LIKED_MAX = 2 * 1024 * 1024;
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
-/** D101: the example's one result you liked; a new one replaces it. `kind` 'text' | 'changes'. */
 export function putLiked(exampleId, { kind = 'text', name, data, fromPipeline = null }) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data || []);
   if (!buf.length) throw testError('the result you liked is empty', 'BAD_REQUEST');
@@ -158,28 +142,23 @@ export function roundJudgements(roundId) {
   getDb();
   return prepare(`SELECT ${J_COLS} FROM wf_test_judgements WHERE round_id = ? ORDER BY id`).all(Number(roundId)).map(judgementOf);
 }
-/** What a round's calls cost; `purpose` 'checker': only the round's own calls (its copies and checks), not its clearer words. */
 export function roundSpentUsd(roundId, { purpose = null } = {}) {
   getDb();
   if (purpose) return Number(prepare('SELECT COALESCE(SUM(amount_usd), 0) AS s FROM wf_test_judge_ledger WHERE round_id = ? AND purpose = ?').get(Number(roundId), purpose).s || 0);
   return Number(prepare('SELECT COALESCE(SUM(amount_usd), 0) AS s FROM wf_test_judge_ledger WHERE round_id = ?').get(Number(roundId)).s || 0);
 }
-/** P4-Q17: some call of the round reported no cost (booked as a $0 'unknown' row). */
 export function roundCostUnknown(roundId) {
   getDb();
   return !!prepare("SELECT 1 FROM wf_test_judge_ledger WHERE round_id = ? AND cost_kind = 'unknown' LIMIT 1").get(Number(roundId));
 }
-/** M18: at boot, a round left 'making' by a restart is failed (its calls stopped with the old process). Returns how many. */
 export function recoverRounds() {
   getDb();
   return Number(prepare(`UPDATE wf_test_checker_rounds SET status = 'failed', detail = 'Worca restarted before this round was ready. Try again.',
       finished_at = ? WHERE status = 'making'`).run(nowIso()).changes || 0);
 }
 
-/** D100: a pair's key: "better overall", or "closer to" one liked result (its sha256, so a new liked result asks again). */
 export const PAIR_BETTER = 'pair:better';
 export const pairFp = (likedSha = null) => (likedSha ? `pair:liked:${String(likedSha).slice(0, 16)}` : PAIR_BETTER);
-/** The newest pair answer of these two tries (A, B), or null. */
 export function pairJudgement(tryA, tryB) {
   getDb();
   return judgementOf(prepare(`SELECT ${J_COLS} FROM wf_test_judgements WHERE purpose = 'pair' AND try_id = ? AND other_try_id = ? ORDER BY id DESC LIMIT 1`)
@@ -191,20 +170,17 @@ export function likedSha(exampleId) {
   return r ? r.sha256 : null;
 }
 
-/** The newest round per criterion key and model in a workflow that is ready or done. */
 export function latestRounds(workflowId) {
   getDb();
   return prepare(`SELECT ${R_COLS} FROM wf_test_checker_rounds r WHERE workflow_id = ? AND status IN ('ready', 'done')
       AND id = (SELECT MAX(id) FROM wf_test_checker_rounds x WHERE x.workflow_id = r.workflow_id AND x.criterion_fp = r.criterion_fp AND x.model = r.model
       AND x.status IN ('ready', 'done'))`).all(workflowId).map(roundOf);
 }
-/** `live` = the keys `${exampleId}|${model}` of the examples that still exist with their current model. */
 export function pairJudgements(workflowId, live = null) {
   getDb();
   return prepare(`SELECT ${J_COLS} FROM wf_test_judgements WHERE workflow_id = ? AND purpose = 'pair' AND winner IS NOT NULL`).all(workflowId).map(judgementOf)
     .filter((j) => !live || live.has(`${j.exampleId}|${j.model}`));
 }
-/** `live` = the keys `${fp}|${model}` of the criteria as they stand; null counts everything. */
 export function tryProofCounts(workflowId, live = null) {
   getDb();
   const r = prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(proof_found), 0) AS f FROM wf_test_judgements WHERE workflow_id = ? AND purpose = 'try'

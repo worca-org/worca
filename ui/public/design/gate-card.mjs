@@ -1,10 +1,3 @@
-// ui/public/design/gate-card.mjs — the design-gate card: a chat's start_design was refused because the design's engine
-// needs the person's OK (ui/routes/chat/thread-cards.mjs postDesignGateCard). The card is a row of the chat with one
-// line and Review…, which opens the same consent dialog a new design opens (engine-gate-dialog.mjs), in place.
-// Allow and Use Claude post to the cards route, which re-runs the start from the card's own stored fields; Cancel (Escape,
-// a backdrop click) closes the dialog only, so the card stays and the person can come back; Not now posts `cancel`.
-// Nothing runs when this file loads.
-
 import { buildChatReceipt } from '../chat/question.mjs';
 import { openEngineGateDialog } from './engine-gate-dialog.mjs';
 import { kindWord } from './library.mjs';
@@ -14,16 +7,8 @@ import { isObj } from '../../../src/shared/is.mjs';
 const GATE_CODES = Object.freeze(['engine-gated', 'engine-refused']);
 const RECEIPTS = Object.freeze({ started: 'Design started', canceled: 'Not started', replaced: 'Replaced by a newer request' });
 
-
-/** The line a gate card shows with Design off (the route answers 404 then, so nothing here can be pressed). */
 export const DESIGN_GATE_OFF_LINE = 'A design waiting for your OK';
 
-/**
- * @param {object} block  the card block: { id, state, card: { kind, engine, label, overridable, reasons, notes, ... } }
- * @param {{ doc: Document, postCard: (block: object, body: object) => Promise<object>, announce?: (text: string) => void,
- *   enabled?: () => boolean }} ctx
- * @returns {{ el: HTMLElement, handle: { blockChanged: (b: object) => void }, dispose: () => void }}
- */
 export function buildDesignGateCard(block, ctx) {
   const doc = ctx.doc;
   const el = doc.createElement('div');
@@ -65,7 +50,6 @@ export function buildDesignGateCard(block, ctx) {
     const lock = (on) => { busy = on; review.disabled = on; notNow.disabled = on; };
     const say = (text) => { err.textContent = text; if (text && typeof ctx.announce === 'function') ctx.announce(text); };
 
-    // One press at a time: a second one while a post is out does nothing.
     const post = async (body) => {
       if (busy) return;
       lock(true);

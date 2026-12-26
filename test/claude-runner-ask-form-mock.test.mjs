@@ -1,8 +1,3 @@
-// test/claude-runner-ask-form-mock.test.mjs
-// The offline mock's ONE new marker (spec §4, E16 / ruling X10): MOCK_ASK_FORM carries
-// a one-line {"form","data"} payload that is written VERBATIM — to MOCK_ASK by a
-// producer, to MOCK_OUT by the clarify role. Without it, today's canned bodies are
-// written byte for byte; an unparseable marker degrades to them, never throws.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile } from 'node:fs/promises';

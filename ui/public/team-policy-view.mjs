@@ -1,11 +1,3 @@
-// ui/public/team-policy-view.mjs
-// Pure DOM renderers for the team-policy surfaces (team-policy design §11, boards 1–11):
-// the Projects cell, the enable dialog body, the effective-policy table, the editor, the
-// workspace card line, the Settings readout, the New pipeline notes line, the team-cap
-// pause words, the Plugins strip and the setup checklist. Like team-metrics-surfaces.mjs:
-// no fetch, no network — app.js owns data and delegates events. The few listeners here are
-// purely local (a show-all toggle, chip add/remove inside the editor).
-
 import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
@@ -20,7 +12,6 @@ import { SKILL_HOOKS_TEXT } from '../../src/shared/skill-texts.mjs';
 export const POLICY_PAUSE_REASONS = Object.freeze(['cost_pipeline_policy', 'cost_total_policy']);
 
 const usd = (n) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-/** Full minutes, and the date once a policy is a month old. */
 export const relTime = (iso, now = Date.now()) => ageOf(iso, { now, style: 'min', empty: null, round: 'floor', dateAfter: 30 });
 const capText = (caps) => {
   if (!caps) return '';
@@ -30,11 +21,9 @@ const capText = (caps) => {
   return parts.join(' · ');
 };
 
-// ---- Projects cell (board 2) --------------------------------------------------------------
-/** Classify a project status (from /api/policy/scopes → projects[]) into a cell variant. */
 export function projectTpState(s) {
   if (s.hasOrigin === false) return { kind: 'no-origin' };
-  if (!s.present) return { kind: s.unread ? 'blocked' : 'off' };   // P6: unread = a GitHub team repository not read yet
+  if (!s.present) return { kind: s.unread ? 'blocked' : 'off' };
   if (s.unknownSchema) return { kind: 'unsupported' };
   if (s.delegateTo && s.delegateState === 'invalid') return { kind: 'delegate-invalid' };
   if (s.blocked) return { kind: 'blocked' };
@@ -43,11 +32,6 @@ export function projectTpState(s) {
 }
 
 const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
-/**
- * One project's team-policy state in a few words — the metrics module's projectTmSummary shape:
- * `short` for a row chip and the project page's stat card ("home", "follows acme/gateway", "off"),
- * `detail` the sentence behind it, `tone` the dot colour.
- */
 export function projectTpSummary(s, { now = Date.now() } = {}) {
   const { kind } = projectTpState(s);
   const fields = s.fieldCount == null ? '' : `${s.fieldCount} field${s.fieldCount === 1 ? '' : 's'}`;
@@ -63,13 +47,12 @@ export function projectTpSummary(s, { now = Date.now() } = {}) {
   }
 }
 
-/** The Projects-row chip, the metrics chip's twin: a dot, the word and the short state, nothing else. */
 export function renderProjectTpChip(s, { doc = globalThis.document, now = Date.now() } = {}) {
   const chip = h(doc, 'span', 'pl-team-item pl-tp');
   chip.dataset.key = s.key;
   const sum = projectTpSummary(s, { now });
   chip.dataset.kind = sum.kind;
-  chip.append(dot(doc, sum.tone));   // muted = a hollow dot: the list lines its dots up in one column
+  chip.append(dot(doc, sum.tone));
   const state = h(doc, 'span', `pl-team-state${sum.tone === 'muted' ? ' muted' : ''}`);
   state.append(withRef(doc, sum.short, sum.ref));
   chip.append(h(doc, 'span', 'pl-team-name', 'Policy'), ' ', state);
@@ -77,7 +60,6 @@ export function renderProjectTpChip(s, { doc = globalThis.document, now = Date.n
   return chip;
 }
 
-/** The project page's team-policy block: the same two-row grid as the team-metrics cell. */
 export function renderProjectTpCell(s, { doc = globalThis.document, now = Date.now(), heading = true } = {}) {
   const cell = h(doc, 'div', 'tm-cell tp-cell');
   cell.dataset.key = s.key;
@@ -86,7 +68,7 @@ export function renderProjectTpCell(s, { doc = globalThis.document, now = Date.n
   const status = h(doc, 'span', 'tm-status');
   const actions = h(doc, 'div', 'tm-actions');
   const { kind } = projectTpState(s);
-  cell.dataset.kind = kind;   // the Getting started guide reads it (no-origin / off / on)
+  cell.dataset.kind = kind;
   const fields = s.fieldCount == null ? '' : ` · ${s.fieldCount} field${s.fieldCount === 1 ? '' : 's'}`;
   let hint = null;
   switch (kind) {
@@ -145,7 +127,6 @@ export function renderProjectTpCell(s, { doc = globalThis.document, now = Date.n
   return cell;
 }
 
-/** Enable dialog body (board 3). mode: 'here' | 'follow'. */
 export function renderPolicyEnableDialogBody({ project, origin, candidates = [], mode = 'here', change = false, repoInput = false, repo = '', needsGit = false }, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'tp-enable-body');
   const sub = h(doc, 'div', 'sub');
@@ -188,7 +169,6 @@ export function renderPolicyEnableDialogBody({ project, origin, candidates = [],
   return root;
 }
 
-// ---- Team policy page: read mode (board 4) ----------------------------------------------
 const GROUP_LABELS = { cost: 'Cost', ask: 'Chat', guardrails: 'Guardrails', models: 'Models', setup: 'Setup', plugins: 'Plugins', runs: 'Runs', night: 'Away mode' };
 const kindChip = (doc, kind, declaredKind) => {
   const c = h(doc, 'span', `tp-kind ${declaredKind === 'hard' ? 'hard' : kind}`, declaredKind === 'hard' ? 'hard' : kind);
@@ -196,7 +176,6 @@ const kindChip = (doc, kind, declaredKind) => {
   return c;
 };
 
-/** The effective-policy table: what the next run on this scope will use. */
 export function renderEffectiveTable(payload, { doc = globalThis.document, showAll = false } = {}) {
   const rows = payload.rows || [];
   const card = h(doc, 'section', 'card tp-effective');
@@ -259,15 +238,12 @@ export function renderEffectiveTable(payload, { doc = globalThis.document, showA
   return card;
 }
 
-/** Topbar chip: synced <rel> · <sha7> + Check now. */
 export function renderPolicySyncChip({ policy }, { doc = globalThis.document, now = Date.now(), busy = false } = {}) {
   const chip = h(doc, 'div', `sync-chip-inner tp-sync${busy ? ' is-busy' : ''}`);
   const warnings = policy?.warnings || [];
   if (busy) { const sp = h(doc, 'span', 'tm-busy-spin'); sp.setAttribute('aria-hidden', 'true'); chip.append(sp); chip.setAttribute('aria-busy', 'true'); }
   else chip.append(h(doc, 'span', `dot ${warnings.length ? 'amber' : 'green'}`));
   const txt = h(doc, 'span', 'sync-text');
-  // The team-metrics chip's words, and only its words: the commit id belongs with "updated by"
-  // on the policy panel, not with how fresh this machine's copy is.
   if (busy) txt.append(h(doc, 'span', 'tm-checking', 'Checking origin…'), policy?.checkedAt ? ' · ' : '');
   else txt.append(policy?.checkedAt ? 'Synced ' : 'Not checked yet');
   if (policy?.checkedAt) txt.append(h(doc, 'b', null, relTime(policy.checkedAt, now) || ''));
@@ -280,12 +256,6 @@ export function renderPolicySyncChip({ policy }, { doc = globalThis.document, no
   return chip;
 }
 
-// ---- Team policy page: the shared document (static) vs this machine (dynamic) ----------------
-/**
- * The header panel (board 4): what the TEAM published — title, where it comes from, the version
- * and who last changed it, the notes — with Edit policy as its own action. Everything here is the
- * same for every teammate; the stat cards below are what THIS machine makes of it.
- */
 export function renderPolicyHeader(payload, { doc = globalThis.document, now = Date.now(), editing = false } = {}) {
   const policy = payload.policy || {};
   const scope = payload.scope || {};
@@ -310,7 +280,6 @@ export function renderPolicyHeader(payload, { doc = globalThis.document, now = D
   const ver = [];
   if (policy.sha) { const c = code(doc, String(policy.sha).slice(0, 7)); c.title = `Policy version: commit ${String(policy.sha).slice(0, 7)} on ${policy.home}'s worca-policy branch`; ver.push(c); }
   if (policy.doc?.updatedAt) {
-    // updatedBy is the publisher: the signed-in person on a shared deployment, else the git user.
     const upd = h(doc, 'span', null, `${ver.length ? ' · ' : ''}updated ${relTime(policy.doc.updatedAt, now) || ''}${policy.doc.updatedBy ? ` by ${policy.doc.updatedBy}` : ''}`);
     if (policy.doc.updatedBy) upd.title = `Published by ${policy.doc.updatedBy}`;
     ver.push(upd);
@@ -334,11 +303,6 @@ const capSub = (row) => {
   return [src, row.note].filter(Boolean).join(' · ');
 };
 
-/**
- * The stat cards (board 4): what the policy means for THIS machine right now — the caps a run
- * will hit, the plugins it expects, and where your setup differs. Dynamic by nature, so they sit
- * apart from the published document above.
- */
 export function renderPolicyStats(payload, { doc = globalThis.document } = {}) {
   const rows = payload.rows || [];
   const byKey = (k) => rows.find((r) => r.key === k) || null;
@@ -359,7 +323,6 @@ export function renderPolicyStats(payload, { doc = globalThis.document } = {}) {
     total && total.effective.source !== 'none' ? [capSub(total), period?.effective?.display ? `per ${period.effective.display === 'weekly' ? 'week' : 'month'}` : ''].filter(Boolean).join(' · ') : 'neither you nor the team set one');
   const reqs = payload.requirements || [];
   const off = reqs.filter((r) => r.state !== 'ok');
-  // Counted by state ("1 missing · 1 below the floor"), never one word per plugin.
   const byState = ['missing', 'outdated', 'disabled']
     .map((st) => [off.filter((r) => r.state === st).length, st === 'outdated' ? 'below the floor' : st])
     .filter(([n]) => n > 0).map(([n, label]) => `${n} ${label}`);
@@ -379,7 +342,6 @@ const PLUGIN_STATE = {
   disabled: ['amber', 'disabled here'],
 };
 
-/** The Plugins tab (board 11): what the policy expects, against what this machine has. */
 export function renderPolicyPluginsPanel(payload, { doc = globalThis.document } = {}) {
   const reqs = payload.requirements || [];
   const blocked = payload.blockedPlugins || [];
@@ -414,8 +376,7 @@ export function renderPolicyPluginsPanel(payload, { doc = globalThis.document } 
       const [tone, label] = PLUGIN_STATE[r.state] || ['grey', r.state];
       const state = h(doc, 'td'); state.append(h(doc, 'span', `badge ${tone}`, label));
       const act = h(doc, 'td', 'tp-plugin-act');
-      if (r.state === 'missing') { const b = button(doc, 'Install…', { size: 'sm', cls: 'pl-policy-install' }); b.dataset.name = r.name; b.dataset.marketplace = r.marketplace || ''; act.append(b); }   // quiet: the head carries the primary action
-      else if (r.state === 'outdated') { const b = button(doc, 'Update…', { size: 'sm', cls: 'pl-policy-update' }); b.dataset.name = r.name; act.append(b); }
+      if (r.state === 'missing') { const b = button(doc, 'Install…', { size: 'sm', cls: 'pl-policy-install' }); b.dataset.name = r.name; b.dataset.marketplace = r.marketplace || ''; act.append(b); } else if (r.state === 'outdated') { const b = button(doc, 'Update…', { size: 'sm', cls: 'pl-policy-update' }); b.dataset.name = r.name; act.append(b); }
       else if (r.state === 'disabled') act.append(h(doc, 'small', 'hint', 'enable it on the Marketplace page'));
       else if (r.config) { const b = button(doc, 'Configure…', { size: 'sm', cls: 'pl-policy-configure' }); b.dataset.name = r.name; act.append(b); }
       tr.append(name, want, have, state, act);
@@ -443,7 +404,6 @@ export function renderPolicyPluginsPanel(payload, { doc = globalThis.document } 
   return root;
 }
 
-/** The Catalog tab: the guardrail sets and models the policy ships to everyone who follows it. */
 export function renderPolicyCatalogPanel(payload, { doc = globalThis.document } = {}) {
   const cat = payload.policy?.doc?.catalogs || {};
   const sets = cat.guardrailSets || [];
@@ -502,10 +462,9 @@ export function renderPolicyEmptyState({ doc = globalThis.document } = {}) {
   });
 }
 
-// ---- Team policy page: edit mode (board 5) --------------------------------------------------
 const KIND_LABEL = { default: 'Default', soft: 'Soft', hard: 'Hard' };
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const EFFORTS_BY_ENGINE = { ...HARNESS_EFFORTS, claude: EFFORTS };   // a policy takes `low` for Claude too (policy/registry.mjs)
+const EFFORTS_BY_ENGINE = { ...HARNESS_EFFORTS, claude: EFFORTS };
 
 function listChips(doc, row, items, labelOf) {
   const list = row.querySelector('.tp-list');
@@ -523,13 +482,11 @@ function listChips(doc, row, items, labelOf) {
 function readItems(row) { try { const v = JSON.parse(row.dataset.json || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } }
 function writeItems(row, items) { row.dataset.json = JSON.stringify(items); }
 
-// ---- the catalog editor: guardrail sets and models as forms ------------------------------------
 const CAT_TITLE = { guardrailSets: 'Guardrail sets', models: 'Models' };
 const CAT_HINT = {
   guardrailSets: 'Sets every teammate gets as read-only rows (gp:<id>). The policy\'s default set and minimum tier point at them.',
   models: 'Model entries every teammate gets as read-only rows, which "allowed models" can name. Env may use ${VAR} for tokens; a literal secret is refused at publish.',
 };
-/** A chip list for a catalog item field: the row idiom (dataset.json + .tp-list + an add row) on a small wrapper. */
 function chipField(doc, label, key, items, placeholder) {
   const wrap = h(doc, 'div', 'tp-cat-field tp-cat-chips'); wrap.dataset.key = key;
   wrap.append(h(doc, 'label', null, label));
@@ -553,7 +510,7 @@ function boolField(doc, label, cls, on) {
 }
 function catalogItem(doc, cat, item) {
   const it = h(doc, 'div', 'tp-cat-item'); it.dataset.cat = cat;
-  it.dataset.orig = JSON.stringify(item || {});   // the keys the document had: a round trip keeps them
+  it.dataset.orig = JSON.stringify(item || {});
   const head = h(doc, 'div', 'tp-cat-item-head');
   const rm = h(doc, 'button', 'btn btn-sm tp-cat-rm', 'Remove'); rm.type = 'button';
   const grid = h(doc, 'div', 'tp-cat-grid');
@@ -607,7 +564,6 @@ function catalogCard(doc, cat, items) {
   card.append(add);
   return card;
 }
-/** One catalog item back to its object: the keys the document had, plus whatever the form set. */
 function readCatalogItem(item) {
   let orig = {}; try { orig = JSON.parse(item.dataset.orig || '{}') || {}; } catch { orig = {}; }
   const id = item.querySelector('.tp-cat-id')?.value.trim();
@@ -636,7 +592,6 @@ function readCatalogItem(item) {
   return out;
 }
 
-/** Value control for one registry row; the row's dataset carries list-shaped values. */
 function valueControl(doc, meta, entry, row) {
   const wrap = h(doc, 'div', 'tp-control');
   const v = entry ? entry.value : undefined;
@@ -657,7 +612,7 @@ function valueControl(doc, meta, entry, row) {
     case 'bool': {
       const lab = h(doc, 'label', 'switch-row'); const cb = h(doc, 'input', 'sw-input tp-val'); cb.type = 'checkbox'; cb.checked = v === true;
       cb.setAttribute('aria-label', meta.label);
-      if (meta.offOnly) cb.disabled = true;             // a policy can only switch it off (registry: offOnly)
+      if (meta.offOnly) cb.disabled = true;
       lab.append(cb, h(doc, 'span', 'switch'), h(doc, 'span', 'txt', v === true ? 'on' : 'off'));
       cb.addEventListener('change', () => { lab.querySelector('.txt').textContent = cb.checked ? 'on' : 'off'; });
       wrap.append(lab); break;
@@ -707,7 +662,6 @@ function valueControl(doc, meta, entry, row) {
       break;
     }
     case 'roles': {
-      // models.roles (team setup D13): six fixed rows, harness × role, each an upstream model id and an effort.
       for (const hn of TEAM_ROLE_HARNESSES) for (const r of MODEL_ROLES) {
         const line = h(doc, 'div', 'path-row tp-role-row'); line.dataset.harness = hn; line.dataset.role = r;
         const name = `${engineLabel(hn)} · ${ROLE_LABELS[r]}`;
@@ -721,7 +675,6 @@ function valueControl(doc, meta, entry, row) {
       break;
     }
     case 'record': {
-      // One labelled control per shape key; the blank choice means "not set".
       for (const [k, want] of Object.entries(meta.shape || {})) {
         const line = h(doc, 'label', 'path-row tp-rec-row'); line.dataset.rec = k; line.dataset.want = Array.isArray(want) ? 'enum' : want;
         line.append(h(doc, 'span', 'tp-rec-label', k));
@@ -742,7 +695,6 @@ function valueControl(doc, meta, entry, row) {
       break;
     }
     case 'criteria': {
-      // Night mode criteria weights (0-10); a blank input keeps that criterion's default.
       for (const c of ['matchesMemory', 'reversible', 'smallestScope', 'codebaseConventions', 'cost']) {
         const lab = h(doc, 'label', 'tp-crit', `${c} `);
         const inp = h(doc, 'input', 'input input-mini tp-crit-val'); inp.type = 'number'; inp.min = '0'; inp.max = '10'; inp.step = '0.5';
@@ -753,8 +705,6 @@ function valueControl(doc, meta, entry, row) {
       break;
     }
     case 'mcpServers': {
-      // One chip per entry; + Add opens a JSON box for one entry, checked on blur (the full rules run
-      // at publish, POST /api/policy/validate).
       writeItems(row, Array.isArray(v) ? v : []);
       wrap.append(h(doc, 'div', 'tp-list'));
       const add = h(doc, 'button', 'btn btn-sm tp-mcp-add', 'Add server'); add.prepend(icon(doc, 'plus', 14)); add.type = 'button';
@@ -766,7 +716,6 @@ function valueControl(doc, meta, entry, row) {
       break;
     }
     case 'skills': {
-      // Plugin skills only (skills registry F8): one chip per { plugin, skill }, typed as plugin/skill.
       writeItems(row, Array.isArray(v) ? v : []);
       wrap.append(h(doc, 'div', 'tp-list'));
       const add = h(doc, 'div', 'path-row tp-add-row');
@@ -796,7 +745,6 @@ function valueControl(doc, meta, entry, row) {
 }
 
 const clipTo = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-/** "github · inline stdio · npx -y …" / "sentry · acme-tools" (MCP registry spec §11.1). */
 const mcpChip = (e) => (e.plugin ? `${e.server} · ${e.plugin}`
   : clipTo(`${e.name} · inline ${e.type} · ${e.type === 'stdio' ? [e.command, ...(Array.isArray(e.args) ? e.args : []).filter((a) => typeof a === 'string')].join(' ') : typeof e.url === 'string' ? e.url : 'url with fields'}`, 60));
 const chipLabel = (meta) => (it) => (meta.type === 'plugins' ? `${it.name}${it.minVersion ? ` ≥ ${it.minVersion}` : ''}${it.marketplace ? ` (${it.marketplace})` : ''}`
@@ -804,11 +752,8 @@ const chipLabel = (meta) => (it) => (meta.type === 'plugins' ? `${it.name}${it.m
   : meta.type === 'skills' ? `${it.skill} · ${it.plugin}`
   : meta.type === 'tagDimensions' ? `${it.label} (${it.key})${it.values?.length ? ` · ${it.values.join(', ')}` : ''}${it.default ? ` · default ${it.default}` : ''}${it.required ? ' · required' : ''}` : String(it));
 const LIST_TYPES = ['string[]', 'plugins', 'steps', 'mcpServers', 'skills', 'tagDimensions'];
-/** "acme/deploy-checklist" → { plugin, skill }: the plugin manifest's name rule and the Agent Skills name rule, each
- *  ≤ 64 (checked where it is read). Publish runs the full rules again (plugins.required, one name per Team set). */
 const SKILL_REF_RE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 const MCP_SHAPE_ERR = 'an entry is { "plugin", "server", "values"? } or an inline definition with "name" and "type"';
-/** The JSON box's check: parses, and has the shape of a plugin reference or an inline definition (what a chip shows). */
 function mcpEntryFromJson(text) {
   let v; try { v = JSON.parse(text); } catch { return { error: 'not valid JSON' }; }
   const str = (x) => typeof x === 'string' && x.trim() !== '';
@@ -835,13 +780,9 @@ function editorRow(doc, meta, entry, scope) {
     seg.append(b);
   }
   row.append(seg);
-  // "unset" keeps its own cell, so the first line never changes shape.
   const unsetCell = h(doc, 'div', 'tp-row-unset');
   const unset = h(doc, 'button', 'btn btn-sm btn-quiet tp-unset', 'unset'); unset.type = 'button'; unsetCell.append(unset);
   row.append(unsetCell);
-  // The options a soft cap carries (what a breach does, whether a reason is asked) sit on a line
-  // of their own under the value — the whole line appears or goes, and the input above never
-  // moves. An advisory field's window select is always there.
   const extra = h(doc, 'div', 'tp-extra');
   if (meta.cap) {
     const lab = h(doc, 'label', 'tp-onbreach'); lab.append('on breach ');
@@ -863,7 +804,6 @@ function editorRow(doc, meta, entry, scope) {
   return row;
 }
 
-/** Auto-pick the first allowed kind when a value changes on an unset row. */
 function ensureKind(row) {
   const seg = row.querySelector('.tp-kind-seg');
   if (seg.querySelector('.on')) return;
@@ -892,7 +832,6 @@ function wireEditor(doc, root, registry) {
       const meta = metaOf(row.dataset.key);
       if (LIST_TYPES.includes(meta.type)) {
         writeItems(row, []); listChips(doc, row, [], chipLabel(meta));
-        // Required skills: Unset also clears the typed reference and its error.
         const skillRef = row.querySelector('.tp-skill-ref');
         if (skillRef) { skillRef.value = ''; const err = row.querySelector('.tp-skill-err'); err.hidden = true; err.textContent = ''; }
       }
@@ -901,7 +840,6 @@ function wireEditor(doc, root, registry) {
       root.dispatchEvent(new (doc.defaultView.Event)('tp-change', { bubbles: true }));
       return;
     }
-    // The catalog editor: an item, an env row, a chip list on an item.
     const catRm = e.target.closest && e.target.closest('.tp-cat-rm');
     if (catRm) { catRm.closest('.tp-cat-item').remove(); root.dispatchEvent(new (doc.defaultView.Event)('tp-change', { bubbles: true })); return; }
     const catAdd = e.target.closest && e.target.closest('.tp-cat-add');
@@ -952,7 +890,6 @@ function wireEditor(doc, root, registry) {
         if (!name) return;
         const it = { name };
         let mkt = row.querySelector('.tp-plugin-marketplace').value.trim();
-        // Picked from the list: the marketplace it came from, unless one was typed.
         if (!mkt) { const opt = root.querySelector(`#tp-known-plugins option[value="${name.replace(/"/g, '\\"')}"]`); const from = opt && /^from (.+)$/.exec(opt.label || ''); if (from) mkt = from[1]; }
         if (mkt) it.marketplace = mkt;
         const min = row.querySelector('.tp-plugin-min').value.trim(); if (min) it.minVersion = min;
@@ -996,7 +933,6 @@ function wireEditor(doc, root, registry) {
       root.dispatchEvent(new (doc.defaultView.Event)('tp-change', { bubbles: true }));
     }
   });
-  // The mcp.required JSON box: checked when it loses focus; a good entry becomes a chip.
   root.addEventListener('focusout', (e) => {
     const box = e.target.closest && e.target.closest('.tp-mcp-json');
     if (!box) return;
@@ -1004,7 +940,6 @@ function wireEditor(doc, root, registry) {
     const text = box.value.trim();
     const got = text ? mcpEntryFromJson(text) : null;
     err.hidden = !got?.error; err.textContent = got?.error || '';
-    // An error, or an emptied box, is a change too: Publish reads whether an entry is still pending in a box.
     if (!got || got.error) { if (!text) box.hidden = true; root.dispatchEvent(new (doc.defaultView.Event)('tp-change', { bubbles: true })); return; }
     const items = readItems(row); items.push(got.value);
     writeItems(row, items); listChips(doc, row, items, chipLabel(metaOf(row.dataset.key)));
@@ -1022,7 +957,6 @@ function wireEditor(doc, root, registry) {
   root.addEventListener('input', (e) => {
     const row = e.target.closest && e.target.closest('.tp-edit-row');
     if (!row) {
-      // The document tab and the catalog editor: any keystroke is a change.
       if (e.target.closest && (e.target.closest('.tp-doc-head') || e.target.closest('.tp-catalogs'))) root.dispatchEvent(new (doc.defaultView.Event)('tp-change', { bubbles: true }));
       return;
     }
@@ -1039,22 +973,11 @@ function wireEditor(doc, root, registry) {
   });
 }
 
-/**
- * The editor (board 5): one card per registry group, a collapsed "For workspace runs" card,
- * the catalogs, a sticky publish bar. `registry` is the FIELDS list served by GET /api/policy.
- */
-/**
- * `known`: what this machine can offer as choices — { models: [{id,label}], plugins: [{name,marketplace}],
- * marketplaces: [id], guardrails: [{id,name}], workflows: [{id,name}] }. Each becomes a <datalist> on the
- * inputs that name such a thing (allowed models, a step's model, a required plugin and its marketplace, the
- * default guardrail set and workflow), so a value can be picked or typed — a policy may name something the
- * machine has not installed yet.
- */
 export function renderPolicyEditor(policyDoc, { registry = [], doc = globalThis.document, known = null } = {}) {
   const src = policyDoc || {};
   const root = h(doc, 'div', 'tp-editor');
   root.dataset.original = JSON.stringify(canonicalDoc(src));
-  // ---- tabs: the read view's pills, one section per subject, so the form is never one long scroll.
+
   const tabsBar = h(doc, 'div', 'tp-tabs tp-edit-tabs tabs'); tabsBar.setAttribute('role', 'tablist');
   const secs = h(doc, 'div', 'tp-edit-sections');
   const tabs = [];
@@ -1072,7 +995,6 @@ export function renderPolicyEditor(policyDoc, { registry = [], doc = globalThis.
   };
   tabsBar.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-sec]'); if (b) activate(b.dataset.sec); });
 
-  // Document: title and notes.
   const docSec = addTab('document', 'Document', () => 0);
   const headCard = h(doc, 'section', 'card tp-doc-head');
   const hh = h(doc, 'div', 'card-head'); hh.append(h(doc, 'h2', null, 'Document'), h(doc, 'small', 'hint', 'What the policy is called and who to ask. Soft caps pause and can be continued past; defaults only start a developer off.'));
@@ -1086,7 +1008,6 @@ export function renderPolicyEditor(policyDoc, { registry = [], doc = globalThis.
   headCard.append(tf, nf);
   docSec.append(headCard);
 
-  // One tab per registry group; the badge counts the fields the policy sets there.
   const groups = [];
   for (const m of registry) if (!groups.includes(m.group)) groups.push(m.group);
   const setCount = (scope, group) => [...root.querySelectorAll(`.tp-edit-row[data-scope="${scope}"]`)]
@@ -1104,7 +1025,6 @@ export function renderPolicyEditor(policyDoc, { registry = [], doc = globalThis.
     sec.append(card);
   }
 
-  // Workspace runs: the same fields, replacing the ones above for pipelines that target a workspace.
   const wsSec = addTab('workspace', 'Workspace runs', () => setCount('workspaceRuns'));
   const ws = h(doc, 'section', 'card tp-ws-card');
   const wsHead = h(doc, 'div', 'card-head'); wsHead.append(h(doc, 'h2', null, 'For workspace runs'), h(doc, 'small', 'hint', 'Values here replace the ones on the other tabs for pipelines that target a workspace following this home. A field left unset keeps the project-run value.'));
@@ -1114,7 +1034,6 @@ export function renderPolicyEditor(policyDoc, { registry = [], doc = globalThis.
   }
   wsSec.append(ws);
 
-  // Catalog: the guardrail sets and models the policy ships, edited as forms, never as JSON.
   const catSec = addTab('catalog', 'Catalog', () => root.querySelectorAll('.tp-cat-item').length);
   const cat = h(doc, 'div', 'tp-catalogs');
   cat.append(catalogCard(doc, 'guardrailSets', src.catalogs?.guardrailSets || []), catalogCard(doc, 'models', src.catalogs?.models || []));
@@ -1122,7 +1041,6 @@ export function renderPolicyEditor(policyDoc, { registry = [], doc = globalThis.
 
   root.append(tabsBar, secs);
   activate('document');
-  // Pick or type: one datalist per kind of thing, wired to every input that names one.
   const lists = {
     models: (known?.models || []).map((m) => ({ value: m.id, label: m.label && m.label !== m.id ? m.label : '' })),
     plugins: (known?.plugins || []).map((p) => ({ value: p.name, label: p.marketplace ? `from ${p.marketplace}` : '' })),
@@ -1146,9 +1064,6 @@ export function renderPolicyEditor(policyDoc, { registry = [], doc = globalThis.
   wire('.tp-edit-row[data-key="plugins.marketplaces"] .tp-add', 'marketplaces');
   wire('.tp-edit-row[data-key="guardrails.default"] .tp-val', 'guardrails');
   wire('.tp-edit-row[data-key="workflows.default"] .tp-val', 'workflows');
-  // The publish controls: the app moves them into the page header, next to Cancel editing, so the
-  // controls sit together and nothing floats over the form (the bar is the pure form of that).
-  // Cancel editing is the way out: a separate Discard said the same twice.
   const bar = h(doc, 'div', 'tp-publish-bar');
   const grow = h(doc, 'span', 'grow');
   const count = h(doc, 'span', 'tp-change-count', 'no changes');
@@ -1159,7 +1074,6 @@ export function renderPolicyEditor(policyDoc, { registry = [], doc = globalThis.
   const publish = h(doc, 'button', 'btn btn-primary btn-sm tp-publish', 'Publish to worca-policy'); publish.type = 'button'; publish.disabled = true;
   bar.append(grow, publish);
   root.append(bar);
-  // The message and the JSON view sit at the top, right under the header that holds the controls.
   const pre = h(doc, 'pre', 'tp-json mono'); pre.hidden = true;
   const msg = h(doc, 'p', 'form-msg tp-msg'); msg.setAttribute('aria-live', 'polite');
   root.prepend(msg, pre);
@@ -1168,8 +1082,6 @@ export function renderPolicyEditor(policyDoc, { registry = [], doc = globalThis.
   const refresh = () => {
     const dirty = editorDirty(root, src, { registry });
     count.textContent = dirty ? `${changedKeys(root, src, { registry })} change${changedKeys(root, src, { registry }) === 1 ? '' : 's'}` : 'no changes';
-    // An mcp.required entry still in its JSON box (an error, or not checked yet) holds Publish back: a click would
-    // publish the policy without it and close the editor, and the typed entry would be gone (MCP registry spec §11.1).
     const pending = [...root.querySelectorAll('.tp-mcp-json')].some((b) => b.value.trim() !== '');
     publish.disabled = !dirty || pending;
     publish.title = pending ? 'Fix or clear the MCP server entry first' : '';
@@ -1214,7 +1126,6 @@ function rowValue(row, meta) {
   }
 }
 
-/** The DOM read back into a policy document. Rows without a kind are omitted; empty lists are omitted. */
 export function docFromEditor(root, { registry = [] } = {}) {
   const metaOf = (key) => registry.find((m) => m.key === key) || { type: root.querySelector(`.tp-edit-row[data-key="${key}"]`)?.dataset.type };
   let orig = {}; try { orig = JSON.parse(root.dataset.original || '{}') || {}; } catch { orig = {}; }
@@ -1228,8 +1139,6 @@ export function docFromEditor(root, { registry = [] } = {}) {
     if ((meta.type === 'string[]' || meta.type === 'plugins' || meta.type === 'mcpServers' || meta.type === 'skills' || meta.type === 'tagDimensions') && !value.length) continue;
     if ((meta.type === 'steps' || meta.type === 'roles' || meta.type === 'record') && !Object.keys(value).length) continue;
     const entry = { kind, value };
-    // An attribute at its default is written only when the document already carried it: a fresh
-    // editor over a document that omits "onBreach": "pause" must read as unchanged.
     const had = orig[row.dataset.scope === 'workspaceRuns' ? 'workspaceRuns' : 'fields']?.[row.dataset.key] || {};
     if (meta.cap && kind === 'soft') {
       const ob = row.querySelector('.tp-onbreach-sel')?.value; if (ob && (ob !== 'pause' || 'onBreach' in had)) entry.onBreach = ob;
@@ -1263,9 +1172,7 @@ function changedKeys(root, original, { registry = [] } = {}) {
   return n;
 }
 
-// ---- Workspace card line (board 6) ----------------------------------------------------------
-// Home first, then the members in step with it, then the ones that need a look.
-const WS_MEMBER_WORD = {   // [one, several]
+const WS_MEMBER_WORD = {
   home: ['is the policy home', 'are the policy home'], 'is-home': ['carries the policy', 'carry the policy'],
   'follows-home': ['follows the home', 'follow the home'], 'follows-other': ['follows another home', 'follow another home'],
   own: ['carries its own policy', 'carry their own policy'], none: ['has no worca-policy branch', 'have no worca-policy branch'],
@@ -1273,12 +1180,6 @@ const WS_MEMBER_WORD = {   // [one, several]
 };
 const WS_MEMBER_RANK = Object.fromEntries(Object.keys(WS_MEMBER_WORD).map((k, i) => [k, i]));
 const memberWord = (state, n) => (WS_MEMBER_WORD[state] ? WS_MEMBER_WORD[state][n === 1 ? 0 : 1] : state);
-/**
- * The workspace page's Team policy block (design board 6, reworked): a facts list — POLICY HOME,
- * WORKSPACE RUNS, MEMBERS — with the label column the Team policy page's header uses, so a label
- * never runs into its value; the actions sit on their own row above it. `w` = /api/policy/scopes
- * → workspaces[].
- */
 export function renderWsPolicyLine(w, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'ws-policy-inner');
   const home = w.home || { state: 'unset' };
@@ -1298,16 +1199,12 @@ export function renderWsPolicyLine(w, { doc = globalThis.document } = {}) {
     facts.append(dt, dd);
     return dd;
   };
-  // POLICY HOME: the member whose policy governs workspace runs here, or why there is none.
   if (home.state === 'unset') fact('Policy home', h(doc, 'span', 'muted', 'none chosen'), ' · ', h(doc, 'span', null, 'workspace runs use your local settings'));
   else if (home.state !== 'ok') fact('Policy home', dot(doc, 'red'), ' ', h(doc, 'span', 'ws-sum-bad', home.detail || 'the policy home is stale'));
   else {
     const dd = fact('Policy home', dot(doc, 'green'), ' ', ref(doc, home.slug));
-    // The home is a member that itself follows another project: say through which one.
     if (home.follows) dd.append(' · follows ', ref(doc, home.follows));
   }
-  // WORKSPACE RUNS: only what the workspaceRuns block changes, by name; every other field is the
-  // same as for project runs, so it is not repeated here.
   if (home.state === 'ok') {
     const changed = Array.isArray(home.workspaceRuns) ? home.workspaceRuns : [];
     const LABEL = { 'cost.pipelineLimitUsd': 'pipeline cap', 'cost.totalLimitUsd': 'total cap', 'guardrails.default': 'guardrails' };
@@ -1319,8 +1216,6 @@ export function renderWsPolicyLine(w, { doc = globalThis.document } = {}) {
       });
     } else fact('Workspace runs', h(doc, 'span', 'muted', 'same values as project runs'));
   }
-  // MEMBERS: where each member's policy comes from, as counts — the table on the Team policy page
-  // has the rows. Only when the scopes payload carries members.
   if (members.length) {
     const counts = new Map();
     for (const m of members) counts.set(m.state, (counts.get(m.state) || 0) + 1);
@@ -1334,7 +1229,6 @@ export function renderWsPolicyLine(w, { doc = globalThis.document } = {}) {
   return root;
 }
 
-// ---- Settings readout + chip (board 7) --------------------------------------------------------
 export function renderTeamCapsReadout(homes, { doc = globalThis.document } = {}) {
   const list = (homes || []).filter((x) => x && x.slug && x.caps && (x.caps.pipeline || x.caps.total || x.caps.resetPeriod));
   if (!list.length) return null;
@@ -1363,7 +1257,6 @@ export function renderTeamChip({ kind, display }, { doc = globalThis.document } 
   return c;
 }
 
-// ---- New pipeline notes line (board 8) ----------------------------------------------------------
 export function renderPolicyNotesLine({ policy, notes = [] }, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'policy-line');
   const head = h(doc, 'div', 'pl-head-row');
@@ -1386,17 +1279,12 @@ export function renderPolicyNotesLine({ policy, notes = [] }, { doc = globalThis
   return root;
 }
 
-// ---- Team-cap pause words (board 9) ---------------------------------------------------------------
-// The harness detail carries the numbers and the home: "team cost cap reached ($11.40 >= $10.00, acme/gateway)"
-// or "team total cap reached ($160.00 >= $150.00 this month, acme/gateway)".
 const teamCapFigures = (rec) => /\((<?\$[\d.,]+) >= (<?\$[\d.,]+)(?: this (week|month))?, ([^)]+)\)/.exec(String(rec.pauseDetail || ''));
 const TEAM_CAP_ANY = {
   total: 'This is the total cap set by the team policy for this period; your own limits still apply. You can continue past it once for this period; the overshoot is recorded to team metrics.',
   pipeline: "This is the per-pipeline cap set by the team policy; your own limits still apply. You can continue past it for this pipeline; the overshoot is recorded to team metrics.",
 };
 
-/** The team-cap pause in words (run page restyle plan 2, the row that needs you): `title` the pause's headline, `text` its
- *  sentence as plain text; the spend and the caps read as every cost does. Pure. */
 export function teamCapPauseWords(rec, { budget = null } = {}) {
   const r = rec || {};
   const total = r.pauseReason === 'cost_total_policy';
@@ -1416,13 +1304,6 @@ export function teamCapPauseWords(rec, { budget = null } = {}) {
   return { title, text };
 }
 
-// ---- Plugins page strip + setup checklist (boards 10, 11) ---------------------------------------
-/**
- * The label of the one button that does everything the policy still asks for on this machine:
- * "Install all…" when plugins are missing, "Update all…" when installed ones are below the floor,
- * "Install & update all…" when both; null when nothing is left to do. Each item still gets its
- * own consent dialog (or update preview) in turn — the button only chains them.
- */
 export function requiredAllLabel(requirements = []) {
   const missing = (requirements || []).some((r) => r.state === 'missing');
   const outdated = (requirements || []).some((r) => r.state === 'outdated');
@@ -1431,7 +1312,6 @@ export function requiredAllLabel(requirements = []) {
   if (outdated) return 'Update all…';
   return null;
 }
-/** The primary "all" button (when there is anything to do) and the ghost "Set up…" that opens the checklist. */
 function requiredActions(doc, requirements) {
   const frag = doc.createDocumentFragment();
   const label = requiredAllLabel(requirements);
@@ -1444,9 +1324,6 @@ export function renderRequiredStrip(requirements = [], blockedPlugins = [], { do
   const off = (requirements || []).filter((r) => r.state !== 'ok');
   const blocked = blockedPlugins || [];
   if (!off.length && !blocked.length) return null;
-  // One panel, however many plugins the policy asks for: a compact row per item (a dot, the
-  // name and floor, who expects it, its state, a small per-row action) and the mass action in
-  // the head — the Team policy page's Plugins tab, in short form.
   const root = h(doc, 'section', 'card pl-required-card');
   const head = h(doc, 'div', 'card-head');
   head.append(h(doc, 'span', 'badge slate', 'team policy'), h(doc, 'b', null, 'Required by team policy'), h(doc, 'span', 'badge', String(off.length + blocked.length)));
@@ -1487,16 +1364,13 @@ export function renderRequiredStrip(requirements = [], blockedPlugins = [], { do
   return root;
 }
 
-// ---- MCP requirements (MCP registry spec §11.3): checklist rows, the MCP strip, the consent dialog ----
-// `r` = one /api/policy/scopes → mcpRequirements[] row. A button carries data-home / data-server /
-// data-action, and data-consent="1" when the consent dialog opens first; app.js posts { expectHash: r.hash }.
-const MCP_ROW = {   // state → [tone, badge, action, consent dialog first]
+const MCP_ROW = {
   'not-installed': ['grey', 'Not installed', 'install', true],
-  'needs-plugin': ['grey', null, null, false],        // the plugin's own required row is the action
+  'needs-plugin': ['grey', null, null, false],
   'never-consented': ['amber', 'Off', 'turn-on', true],
   changed: ['blue', 'Team definition changed', 'update', true],
   off: ['grey', 'Off', 'turn-on', false],
-  skipped: ['red', null, 'set', false],        // a §5.7 problem: the badge is the resolver's reason
+  skipped: ['red', null, 'set', false],
   ok: ['green', 'On', null, false],
 };
 const MCP_ACTION_LABEL = { install: 'Install', 'turn-on': 'Turn on', update: 'Update' };
@@ -1507,15 +1381,12 @@ function mcpRowParts(doc, r) {
   let actBtn = null;
   if (action) {
     actBtn = button(doc, action === 'set' ? (r.field ? `Set ${r.field}` : 'Open card') : MCP_ACTION_LABEL[action], { size: 'sm', variant: action === 'install' ? 'primary' : null, cls: 'tp-mcp-act' });
-    // `state`: the row as painted — app.js repaints instead of acting when the row has moved on since.
     Object.assign(actBtn.dataset, { home: r.home, server: r.serverId, action, state: r.state });
     if (consent) actBtn.dataset.consent = '1';
   }
   return { tone, state, sub, actBtn };
 }
 
-/** The MCP tab's strip (the renderRequiredStrip family): MCP requirements and required skills (`skills`, the
- *  /api/policy/scopes → skillRequirements rows; skills registry spec §6 board 1); null when none is open. */
 export function renderMcpStrip(rows = [], { doc = globalThis.document, skills = [] } = {}) {
   const open = (rows || []).filter((r) => r.state !== 'ok');
   const openSkills = (skills || []).filter((r) => r.state !== 'ok');
@@ -1525,8 +1396,6 @@ export function renderMcpStrip(rows = [], { doc = globalThis.document, skills = 
   const homeList = [...new Set([...open, ...openSkills].map((r) => r.home))];
   const homes = homeList.join(', ');
   if (!open.length) {
-    // Required skills only (skills registry spec §6 board 1): what the policy requires, in the amber register.
-    // "requires" names every skill those homes require (the policy's list), and how many are still open.
     const one = homeList.length === 1;
     const required = (skills || []).filter((r) => homeList.includes(r.home));
     const what = required.length === 1 ? `the skill ${required[0].name} · ${required[0].plugin}` : `${required.length} skills`;
@@ -1562,12 +1431,10 @@ export function renderMcpStrip(rows = [], { doc = globalThis.document, skills = 
 }
 
 const mcpPart = (p) => (typeof p === 'string' ? p : `${p.prefix || ''}{${p.field}}${p.suffix || ''}`);
-/** One definition as consent facts: what runs, what it is given, what each teammate fills, the set it joins. */
 function mcpDefFacts(doc, r, def, values) {
   const facts = h(doc, 'dl', 'tp-facts tp-mcp-facts');
   const fact = (label, ...parts) => { const dd = h(doc, 'dd'); dd.append(...parts); facts.append(h(doc, 'dt', null, label), dd); };
   const fields = new Map((def.fields || []).map((f) => [f.key, f]));
-  // A part as the team seeds it: a secret never shows a value; a field with no value and no default reads `{field}`.
   const textOf = (p) => {
     if (typeof p === 'string') return p;
     const f = fields.get(p.field);
@@ -1580,7 +1447,6 @@ function mcpDefFacts(doc, r, def, values) {
   fact('From', `${r.home} · worca-policy @ ${String(r.sha || '').slice(0, 7)}`);
   if (r.plugin) fact('Plugin', code(doc, r.plugin));
   fact('Type', def.type);
-  // §4.1 consent screens: a plugin server's `./` paths read `<plugin-dir>/…`.
   const shownPath = (s) => (r.plugin && typeof s === 'string' && s.startsWith('./') ? `<plugin-dir>/${s.slice(2)}` : s);
   if (def.type === 'stdio') fact('Runs', code(doc, [shownPath(def.command), ...(def.args || []).map((a) => shownPath(textOf(a)))].join(' ')));
   else fact('URL', code(doc, [].concat(def.url).map(textOf).join('')));
@@ -1591,7 +1457,6 @@ function mcpDefFacts(doc, r, def, values) {
   return facts;
 }
 
-/** The consent dialog body for Install / Turn on / Update (board 12); Update shows before and after. */
 export function renderMcpConsent(r, action, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'tp-mcp-consent');
   if (r.base && r.base !== r.name) root.append(h(doc, 'p', 'hint tp-mcp-base', `Runs as ${r.base} on this machine: the name ${r.name} is taken.`));
@@ -1648,7 +1513,6 @@ export function renderSetupChecklist({ home, requirements = [], seeds = [], trus
   const txt = h(doc, 'span', 'txt'); txt.append(h(doc, 'b', null, 'Trust this policy home'), h(doc, 'small', 'hint', `Install and update required plugins from ${home || 'this home'} automatically on this machine, without this checklist. Plugins run with your user privileges. MCP servers are never installed or turned on automatically, and required skills are never turned on automatically. However, updates to required skills apply without another review when you trust this home. You can turn this off on the Marketplace page at any time.`));
   trust.append(cb, h(doc, 'span', 'switch'), txt);
   root.append(trust);
-  // One footer action: the modal's own Close is the way out (a "Later" here said the same twice).
   const actions = h(doc, 'div', 'confirm-actions');
   const all = h(doc, 'button', 'btn btn-primary btn-sm tp-install-all', requiredAllLabel(requirements) || 'Install all…'); all.type = 'button';
   all.disabled = !requiredAllLabel(requirements);
@@ -1657,14 +1521,11 @@ export function renderSetupChecklist({ home, requirements = [], seeds = [], trus
   return root;
 }
 
-// ---- Required skills (skills registry spec §5, §6 board 10): checklist rows, the consent dialog, the click flow ----
-// `r` = one /api/policy/scopes → skillRequirements[] row. A button carries data-home / data-skill / data-state, and
-// data-consent="1" when the consent dialog opens first. There is no Update: consent covers { plugin, skill }.
-const SKILL_ROW = {   // state → [tone, badge, button, consent dialog first]
-  'needs-plugin': ['grey', null, null, false],        // the plugin's own required row is the action
+const SKILL_ROW = {
+  'needs-plugin': ['grey', null, null, false],
   'never-consented': ['amber', 'Off · never turned on', 'Turn on', true],
   off: ['grey', 'Off', 'Turn on', false],
-  skipped: ['red', null, null, false],                // the badge is the problem
+  skipped: ['red', null, null, false],
   ok: ['green', 'On', null, false],
 };
 function skillRowParts(doc, r) {
@@ -1675,18 +1536,14 @@ function skillRowParts(doc, r) {
   let actBtn = null;
   if (label) {
     actBtn = button(doc, label, { size: 'sm', variant: consent ? 'primary' : null, cls: 'tp-skill-act' });
-    // `state`: the row as painted — the click flow repaints instead of acting when the row has moved on since.
     Object.assign(actBtn.dataset, { home: r.home, skill: r.skillId, state: r.state });
     if (consent) actBtn.dataset.consent = '1';
   }
   return { tone, state, sub: r.state === 'needs-plugin' || !r.code ? `from ${r.plugin}` : facts.join(' · '), actBtn };
 }
 
-// Skills registry spec §4.1: `${CLAUDE_PLUGIN_ROOT}` points into the plugin Worca generates for a set, not the source plugin.
 const SKILL_PLUGIN_ROOT_TEXT = "references its plugin's other files, so it may not work from a set";
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} kB`);
-/** The Turn on dialog body (board 10): the GET …/consent payload — where the skill comes from, what it ships and may
- *  run, the set it joins, and its SKILL.md as text. */
 export function renderSkillConsent(c, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'tp-skill-consent');
   const from = h(doc, 'p', 'hint tp-skill-from');

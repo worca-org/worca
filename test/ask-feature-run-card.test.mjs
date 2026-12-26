@@ -1,5 +1,3 @@
-// test/ask-feature-run-card.test.mjs — POST /api/ask/threads/:threadId/feature-runs: a tracked run card titled with its
-// feature lands in a chat thread, once, and only for a run that started from that feature.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -36,7 +34,6 @@ const post = async (threadId, body, headers = {}) => {
   return { status: r.status, json: await r.json().catch(() => null) };
 };
 let n = 0;
-/** A feature with one start row (the run), plus an empty chat thread. */
 async function seed() {
   const req = await import('../src/core/requirements/store.mjs');
   const ask = await import('../src/core/ask/store.mjs');

@@ -1,6 +1,3 @@
-// test/away-per-person.test.mjs
-// B4: with WORCA_AWAY_PER_PERSON=1, "I'm here / I'm away" belongs to each signed-in person and a
-// run follows its owner's (who last started or resumed it). Unset = the one instance-wide switch.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -49,7 +46,7 @@ test('flag on: two people are away and here at the same time; nobody in particul
   process.env.WORCA_AWAY_PER_PERSON = '1';
   const now = Date.parse('2026-10-06T10:00:00Z');
   assert.equal(await setPersonNightModeToggle(ADA, 'on'), true);
-  assert.equal(await setPersonNightModeToggle(BOB.toUpperCase(), 'here', { now }), true);   // keys are lowercased
+  assert.equal(await setPersonNightModeToggle(BOB.toUpperCase(), 'here', { now }), true);
   assert.equal(nightModeToggleFor(ADA), 'on');
   assert.equal(nightModeToggleFor(BOB), 'auto');
   assert.equal(nightModeHereSinceFor(BOB), now);
@@ -74,12 +71,10 @@ test('flag on: each run follows its owner (starter, else the person who last res
   assert.equal(stateOf(bobRun).active, false, "bob is here: his run waits for him");
   assert.equal(adaRun.getState().night.owner, ADA);
   assert.equal(adaRun.getState().night.ownerToggle, 'on');
-  // A run Bob resumed (saved in the resume point) follows Bob, not its starter.
   const resumed = createOrchestrator({ projectDir: '/tmp/away-pp', startedBy: ADA,
     resume: { row: { started_by: ADA, status: 'paused' }, resumePoint: { night: { optIn: true, override: 'auto', owner: BOB } } } });
   assert.equal(resumed.awayOwner(), BOB);
   assert.equal(stateOf(resumed).active, false);
-  // A chat run ("ada via Slack") has no record: the instance default.
   await setNightModeToggle('on');
   const chat = createOrchestrator({ projectDir: '/tmp/away-pp', nightMode: true, startedBy: 'ada via Slack' });
   assert.equal(stateOf(chat).active, true);
@@ -97,8 +92,8 @@ test('flag unset: runs of different starters share the instance switch, and the 
 
 test('API: the toggle reads and writes the signed-in person\'s own switch only with the flag on', async () => {
   process.env.WORCA_MOCK = '1';
-  process.env.WORCA_IDENTITY_HEADER = 'x-test-user';   // a per-person sign-in (identity.mjs 'header')
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const mod = await import('../ui/server.mjs');
   const srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -108,7 +103,6 @@ test('API: the toggle reads and writes the signed-in person\'s own switch only w
     return { status: res.status, body: await res.json().catch(() => null) };
   };
   try {
-    // Flag off: one instance-wide switch, whoever sets it.
     assert.equal((await api('POST', '/api/settings', ADA, { nightModeToggle: 'on' })).status, 200);
     assert.equal((await api('GET', '/api/away-mode', BOB)).body.toggle, 'on');
     assert.equal((await api('GET', '/api/away-mode', BOB)).body.perPerson, undefined);

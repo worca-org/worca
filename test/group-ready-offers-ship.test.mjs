@@ -1,5 +1,3 @@
-// test/group-ready-offers-ship.test.mjs — the invariant "a group in state ready offers ship", for every kind
-// (chain, user group, run sequence), at the model, the card and the head.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { groupCard } from '../src/shared/run-group-words.mjs';

@@ -1,6 +1,3 @@
-// test/ui-new-run-plan-requirements.test.mjs — New run's Plan source (plan 03 C11) with requirements attached. The
-// attached list is read from sessionStorage when app.js loads (new-run/attached-requirements.mjs), so this case boots the app
-// itself with the list in storage, apart from test/ui-new-run-plan.test.mjs's one shared boot.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -77,7 +74,6 @@ test('requirements beside a plan are still sent, and the plan\'s title stands: n
   assert.deepEqual(body.plan, { text: '# Billing page\nBuild it.' });
   assert.equal('title' in body && body.title, false, `no suggested title: ${body.title}`);
 
-  // The prompt source keeps today's suggestion (a start clears the attached list: a fresh form).
   const ctx2 = await bootApp({ attached: [{ seq: 7, id: 'F-7', title: 'Cancel order', criteriaCount: 1, startable: true }], flags: 'requirements' });
   await pickProject(ctx2);
   ctx2.doc.querySelector('#title').value = '';

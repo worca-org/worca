@@ -34,13 +34,6 @@ test('mimeForPath covers documents and every deck media type, which are treated 
       assert.equal(mimeForPath('deck/font.otf'), 'font/otf');
       assert.equal(mimeForPath('x.unknown'), null);
     } },
-    // ROUND 3, F2. The deck bundlers were widened to match img|audio|video|source and
-    // their MIME tables gained the media types; these three artifact-side tables were
-    // not. An .m4a/.wav/.ogg/.webm/.avif a deck references then had no mime (the raw
-    // route answers 415, so the framed deck/deck.html preview renders without its
-    // voiceover, clip or artwork while the bundle embeds all three) and no binary
-    // kind (so read_run_artifact UTF-8-decodes the bytes — the exact case its guard
-    // exists for).
     { name: 'every media type a deck can reference has a mime and is treated as bytes', run: async () => {
       const expected = {
         'narration.mp3': 'audio/mpeg', 'narration.m4a': 'audio/mp4', 'narration.wav': 'audio/wav',
@@ -70,20 +63,12 @@ test('isBrowsableKind hides transient markers and the subresources an artifact l
   for (const k of ['deck', 'deck-shot', 'plan', 'review', 'prompt', 'result', 'extra']) {
     assert.equal(isBrowsableKind(k), true, k);
   }
-  // Transient run markers (their file is gone or is not a single file) and the
-  // kit/font/proof files deck.html pulls in: indexed so the raw route resolves
-  // them, never a row a human is asked to browse.
-  // Every kind run-harness._artifact refuses to INDEX must be non-browsable, or
-  // the viewer offers a row that resolves against nothing. `clarify` is emitted
-  // by both clarify sidecars and lives in the clarify table, not in a file.
   for (const k of ['pipeline', 'clarify', 'live-log', 'questions', 'deck-asset']) {
     assert.equal(isBrowsableKind(k), false, k);
   }
   assert.equal(isBrowsableKind(''), true, 'an unknown kind stays browsable');
 });
 
-// Chat P5: the popup viewer plays media inline, so media is no longer a download-only `binary` kind — the raw route
-// keys `attachment` on `binary`. The kinds stay byte kinds (never UTF-8 decoded) and raw-streamable.
 test('media plays inline: audio and video viewer kinds, avif is an image, fonts stay binary', () => {
   for (const p of ['n.mp3', 'n.m4a', 'n.wav', 'n.ogg', 'deck/NARRATION.MP3']) assert.equal(viewerKindFor(p), 'audio', p);
   for (const p of ['c.mp4', 'c.webm']) assert.equal(viewerKindFor(p), 'video', p);
@@ -131,14 +116,8 @@ test('readsLikeDocument: Markdown, HTML, PDF, Office and plain text read like a 
   assert.equal(readsLikeDocument(undefined), false);
 });
 
-// ---- the kinds Worca records about a run itself (chat widgets fixes C8)
-
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
-/** Step-less kinds that are neither a run record nor what a run is started with: the run's live log, the plan and files
- *  handed to it (copied under extras/, told apart by path), the files a run without a project keeps (its output), and
- *  the run dir itself (an empty path: nothing is recorded). A new kind must be sorted into one of the three lists. */
 const REST = new Set(['live-log', 'plan', 'extra', 'work', 'pipeline']);
-/** The constants a call may name for its kind, read from their modules. */
 const CONSTS = { DIRECTIONS_KIND, RUN_LOG_KIND, WORK_ARTIFACT_KIND };
 
 function sources(dir, out = []) {
@@ -151,7 +130,6 @@ function sources(dir, out = []) {
   return out;
 }
 
-/** The top-level arguments of the call whose `(` is at `open`, as source text (strings, nesting and comments kept). */
 function argsAt(src, open) {
   const args = [];
   let depth = 0;
@@ -175,7 +153,6 @@ function argsAt(src, open) {
   throw new Error('unclosed call');
 }
 
-/** The kinds a kind argument can be: a literal, a constant above, or a ternary of two literals. null: not resolved. */
 function kindsOf(expr) {
   const lit = /^'([^']*)'$/.exec(expr) || /^"([^"]*)"$/.exec(expr);
   if (lit) return [lit[1]];
@@ -185,9 +162,6 @@ function kindsOf(expr) {
   return null;
 }
 
-/** Every call that records an artifact with no step: `recordArtifact(id, kind, path)` (a fourth argument names the step)
- *  and the harness's `_artifact(kind, path)` (a third does), called on `this` or, in the modules it hands work to, on
- *  `host`. */
 function steplessCalls() {
   const out = [];
   for (const file of [...sources(join(ROOT, 'src')), ...sources(join(ROOT, 'ui'))]) {
@@ -195,10 +169,10 @@ function steplessCalls() {
     const re = /(?<![\w$.])(?<!function\s)recordArtifact\(|\b(?:this|host)\._artifact\(/g;
     for (let m = re.exec(src); m; m = re.exec(src)) {
       const lineStart = src.lastIndexOf('\n', m.index) + 1;
-      if (/^\s*(\/\/|\*)/.test(src.slice(lineStart, m.index))) continue;     // a comment naming the call
+      if (/^\s*(\/\/|\*)/.test(src.slice(lineStart, m.index))) continue;
       const args = argsAt(src, m.index + m[0].length - 1);
       const viaHarness = !m[0].startsWith('recordArtifact');
-      if (args.length >= (viaHarness ? 3 : 4)) continue;                       // names a step: a step's file
+      if (args.length >= (viaHarness ? 3 : 4)) continue;
       const at = `${relative(ROOT, file)}:${src.slice(0, m.index).split('\n').length}`;
       out.push({ at, expr: args[viaHarness ? 0 : 1], kinds: kindsOf(args[viaHarness ? 0 : 1]) });
     }
@@ -219,9 +193,7 @@ test('RUN_RECORD_KINDS: every kind Worca records with no step is a run record, a
       assert.ok(RUN_RECORD_KINDS.has(k) || START_KINDS.has(k) || REST.has(k), `${c.at}: kind ${k} is in no list: sort it`);
     }
   }
-  // Every record kind is really written with no step, and the lists hold nothing the code no longer writes.
   for (const k of [...RUN_RECORD_KINDS, ...START_KINDS, ...REST]) assert.ok(found.has(k), `no step-less call records ${k}`);
-  // The resolved forms: the three constants, the extras ternary and the harness's work wrapper.
   const sites = (k) => calls.filter((c) => c.kinds.includes(k)).map((c) => c.at.split(':')[0]);
   assert.ok(sites('directions').includes('ui/server/run-control.mjs') && sites('directions').includes('src/core/run-harness.mjs'));
   assert.ok(sites('live-log').includes('src/core/run-harness.mjs'));
@@ -229,6 +201,5 @@ test('RUN_RECORD_KINDS: every kind Worca records with no step is a run record, a
   assert.deepEqual(sites('extra'), ['src/core/runs/run-create.mjs']);
   assert.deepEqual([...new Set(sites('work'))].sort(), ['src/core/run-teardown.mjs', 'src/core/runs/run-lookup.mjs']);
   assert.deepEqual(sites('pipeline'), ['src/core/run-harness.mjs']);
-  // A step's file of any kind is left out: the harness's variable-kind record names its step.
   assert.equal(calls.some((c) => c.expr === 'kind'), false);
 });

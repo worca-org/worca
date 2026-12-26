@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// tools/parity/reuse.mjs — #919 crawl reuse rule (docs/split-by-feature.md, "Crawl reuse rule"): an earlier full crawl, and any
-// evidence that depends only on served output, stays valid while origin/dev's SHA is unchanged and the served CSS, the served
-// index.html and the route table are byte-identical. Re-crawl only when dev moved or a fingerprint differs.
-//   node tools/parity/reuse.mjs --earlier-dev SHA --dev SHA --tree LABEL=DIR [--tree LABEL=DIR ...] --out FILE   (exit 0 valid, 1 not, 2 usage)
 import { createHash } from 'node:crypto';
 import { existsSync, writeFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -13,18 +9,15 @@ import { readIndexHtml } from '../../src/core/read-index-html.mjs';
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
-/** { css, html, routes, routeCount } of one tree, read through its own src/core readers (this checkout's for a tree
- *  without them, such as dev before the #919 tooling): the monolith on an unsplit tree, its parts on a split one. */
 export async function servedFingerprint(dir, { list = listRoutes } = {}) {
   const core = join(dir, 'src', 'core'); const pub = join(dir, 'ui', 'public');
   const own = async (file, name, fallback) => (existsSync(join(core, file)) ? (await import(pathToFileURL(join(core, file)).href))[name] : fallback);
   const css = (await own('read-style-css.mjs', 'readStyleCss', readStyleCss))(pub);
   const html = (await own('read-index-html.mjs', 'readIndexHtml', readIndexHtml))(pub);
-  const routes = list({ kind: 'tree', root: dir });   // listRoutes: sorted METHOD path rows (routesFromStack in tools/parity/routes.mjs)
+  const routes = list({ kind: 'tree', root: dir });
   return { css: sha256(css), html: sha256(html), routes: sha256(JSON.stringify(routes)), routeCount: routes.length };
 }
 
-/** earlier/now: { dev, a, b } with a/b fingerprints (A = dev side, B = split side). */
 export function reuseVerdict(earlier, now) {
   const reasons = [];
   if (!earlier?.dev || earlier.dev !== now.dev) reasons.push(`dev moved: ${earlier?.dev?.slice(0, 9) ?? '(none recorded)'} → ${String(now.dev).slice(0, 9)}`);
@@ -34,7 +27,6 @@ export function reuseVerdict(earlier, now) {
   return { valid: !reasons.length, reasons };
 }
 
-/** The go/no-go's reuse.json: all trees share one fingerprint, and dev is the earlier run's dev. */
 export async function reuseReport({ earlierDev, dev, trees, list = listRoutes }) {
   const fps = []; for (const [label, dir] of trees) fps.push({ label, dir, ...(await servedFingerprint(dir, { list })) });
   const reasons = [];

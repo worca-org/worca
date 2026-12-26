@@ -1,4 +1,3 @@
-// test/wsmap-schema.test.mjs — the drop-invalid-keep-valid checkers (wsmap P1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -66,7 +65,6 @@ test('checkUsage: unknown entries, self relations and bad evidence are dropped o
   assert.ok(r.errors.some((e) => e.startsWith('members.web.rejected[1]: reason')));
   assert.ok(r.errors.includes('members.web.other[1]: to must be another member'));
   assert.equal(checkUsage({ version: 1, members: { web: { status: 'skipped' } } }, { memberKeys: ['web'] }).value.members.web, undefined);
-  // Persisted, a message keeps its path but never the agent-written value it echoes; the path is redacted.
   assert.equal(storedCheckError('members.web.uses[1]: unknown entry ghp_A1b2C3d4E5f6G7h8I9j0K1l2'), 'members.web.uses[1]: unknown entry');
   assert.equal(storedCheckError('members.web.other[0]: unknown member password=hunter2'), 'members.web.other[0]: unknown member');
   assert.equal(storedCheckError('members.ghost: unknown member'), 'members.ghost: unknown member');
@@ -128,25 +126,21 @@ test('checkSynthesis clips after redacting: what it keeps passes its own re-chec
   assert.equal(again.ok, true, again.errors.join('; '));
   assert.deepEqual(again.value, first.value);
   assert.deepEqual([first.value.overview.length, first.value.roles.web.length, first.value.coordination[0].length, first.value.orderNotes.length], [1500, 160, 400, 2000]);
-  // v6: the clip never splits a surrogate pair nor leaves a trailing space, so the stored value is a fixpoint.
   for (const tail of [' pwd: ab ' + String.fromCharCode(0xd83d, 0xde42), ' pwd: ab y']) {
     const kept = checkSynthesis({ version: 1, overview: 'a'.repeat(1500 - tail.length) + tail }).value.overview;
     assert.equal(checkSynthesis({ version: 1, overview: kept }).value.overview, kept, JSON.stringify(tail));
     const last = kept.charCodeAt(kept.length - 1);
     assert.ok(!(last >= 0xd800 && last <= 0xdbff) && kept === kept.trimEnd(), JSON.stringify(tail));
   }
-  // v7: the cut can leave text the redactor reads anew (`token=https://` cut to `token=https:/`): re-redacted until stable.
   const hs = String.fromCharCode(0xd83d);
   for (const tail of [' token=https://', ' AUTH_HOST=auth-svc.x', ' authorization: token x', ` y ${hs} ${hs}`]) {
     const kept = checkSynthesis({ version: 1, overview: 'secret: ab ' + 'z'.repeat(1489 - tail.length) + tail }).value.overview;
     assert.equal(checkSynthesis({ version: 1, overview: kept }).value.overview, kept, JSON.stringify(tail));
   }
-  // A glued token chain (`npm_…npm_…`) loses one token per redaction pass: the clip runs until its cut is stable.
   const chain = Array.from({ length: 37 }, (_, i) => `npm_Zq9${String(i).padStart(3, '0')}${'a'.repeat(30)}`).join('');
   const clean = checkSynthesis({ version: 1, overview: chain }).value.overview;
   assert.equal(clean.includes('Zq9'), false, clean);
   assert.equal(checkSynthesis({ version: 1, overview: clean }).value.overview, clean);
-  // Nothing left once the lone surrogates go: rejected as empty, never stored as '' (the re-check would reject it).
   const lone = checkSynthesis({ version: 1, overview: `${hs} ${hs}`, roles: { web: hs }, coordination: [hs, 'b'] }, { memberKeys: ['web'] });
   assert.deepEqual([lone.value.overview, lone.value.roles, lone.value.coordination], ['', {}, ['b']]);
   const relone = checkSynthesis(lone.value, { memberKeys: ['web'] });

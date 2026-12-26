@@ -1,7 +1,3 @@
-// The server's doors take a plan (plan 03 C7, README S13): planAtStart is the run handler's one call, and a ticket's
-// stored plan has one form, written only by stagePlanForTicket (a schedule, Run after) or planForTicket (the CLI, a
-// sequence member). An immediate start reads the plan and writes nothing until stage(); a fired ticket never reads the
-// reference again, only its own copy under a stage folder worca owns.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -33,7 +29,6 @@ const AUTO = { id: 'wf_auto', name: 'Auto', auto: true, nodes: [] };
 const DEFAULT = { id: 'wf_default', name: 'Default', nodes: [{ id: 'n_task', kind: 'task', config: {} }] };
 const BUILD = { id: 'wf_x', name: 'Build it', nodes: [{ id: 'n_task', kind: 'task', config: { planStoreSeed: true } }] };
 
-/** An ended planning run with `p1t1-plan.md` indexed and two attached files. */
 async function planningRun({ status = 'done' } = {}) {
   const dir = gitDir('run-plan-start');
   dirs.push(dir);
@@ -184,7 +179,6 @@ test('planAtStart: a fired ticket reads only its copy under its own stage folder
   dirs.push(scheduleStageDir(ticket.id));
   const fire = (stored, workflow = AUTO) => planAtStart(queued, { internal: { ticket }, stored, runId: ticket.id, target: targetOf(run), workflow });
 
-  // The source is rewritten after queuing: the fired ticket never reads it.
   await writeFile(join(run.dir, 'p1t1-plan.md'), '# Rewritten\n');
   const got = await fire(queued.internal);
   assert.equal(got.plan.title, 'Billing page', 'the title of the queued copy');
@@ -197,7 +191,6 @@ test('planAtStart: a fired ticket reads only its copy under its own stage folder
 
   assert.deepEqual(await fire(queued.internal, DEFAULT), { refusal: E.workflowPlans('Default') });
 
-  // A planPath outside the ticket's stage folder is never trusted, even when it reads.
   const elsewhere = join(await scratch('else'), planCopyName(read.sha256));
   await writeFile(elsewhere, PLAN);
   assert.deepEqual(await fire({ ...queued.internal, planPath: elsewhere }), { refusal: E.copyGone });
@@ -207,11 +200,9 @@ test('planAtStart: a fired ticket reads only its copy under its own stage folder
   await writeFile(other, PLAN);
   assert.deepEqual(await fire({ ...queued.internal, planPath: other }), { refusal: E.copyGone }, "another ticket's folder");
   assert.deepEqual(await fire({ ...queued.internal, planPath: `${scheduleStageDir(ticket.id)}/../0000bbbb-0000-4000-8000-000000000002/plan/${planCopyName(read.sha256)}` }), { refusal: E.copyGone });
-  // Under its own folder, but not the copy its planRef names.
   const renamed = join(scheduleStageDir(ticket.id), 'plan', 'other.md');
   await writeFile(renamed, PLAN);
   assert.deepEqual(await fire({ ...queued.internal, planPath: renamed }), { refusal: E.copyGone });
-  // A link in its place, a missing copy, no planRef: lost.
   const linked = join(scheduleStageDir(ticket.id), 'plan', 'linked.md');
   await symlink(elsewhere, linked);
   assert.deepEqual(await fire({ ...queued.internal, planPath: linked }), { refusal: E.copyGone });
@@ -242,9 +233,7 @@ test("planAtStart: a run sequence member's fired ticket reads its copy under the
   const got = await fire(staged.request.internal);
   assert.equal(got.plan?.title, 'Billing page', JSON.stringify(got));
   assert.deepEqual(got.plan.extras, [staged.request.internal.planPath]);
-  // The same copy, fired by a ticket of another sequence (or of no sequence): not its folder.
   assert.deepEqual(await fire(staged.request.internal, { id: theirs.members[1].ticketId, runAt: ticket.runAt }), { refusal: E.copyGone });
   assert.deepEqual(await fire(staged.request.internal, { id: '0000cccc-0000-4000-8000-000000000003', runAt: ticket.runAt }), { refusal: E.copyGone });
-  // Another member's folder of the same sequence is not this member's either.
   assert.deepEqual(await fire(staged.request.internal, { id: mine.members[0].ticketId, runAt: ticket.runAt }), { refusal: E.copyGone });
 });

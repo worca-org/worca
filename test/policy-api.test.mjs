@@ -1,7 +1,3 @@
-// test/policy-api.test.mjs
-// The team-policy routes (team-policy design §11) against a real bare origin: enable / follow,
-// scopes, the effective payload, notes, validate, publish (and a verbatim rejection), the
-// workspace policy home, and the run / resume gates' refusals.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -27,7 +23,7 @@ const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH,
 const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: JSONH, body: JSON.stringify(body ?? {}) });
 const patch = (p, body) => fetch(`${base}${p}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify(body) });
 
-useGitSandbox(before, after);   // FIRST: the server resolves settings under HOME
+useGitSandbox(before, after);
 before(async () => {
   mod = await import('../ui/server.mjs');
   srv = appServer(mod.app);
@@ -105,7 +101,6 @@ test('publish → rows show the fold with local settings; a hand-posted bad doc 
 
   const notes = await (await get(`/api/policy/notes?scope=project:${gwKey}&guardrailsId=permissive&models=claude-opus-4-8`)).json();
   assert.deepEqual(notes.notes.map((n) => n.code), ['guardrails:permissive<normal', 'model:claude-opus-4-8', 'plugin-missing:acme-jira']);
-  // No guardrailsId: the notes use the install default a start runs on (Normal here), not Permissive (V21).
   const byDefault = await (await get(`/api/policy/notes?scope=project:${gwKey}`)).json();
   assert.deepEqual(byDefault.notes.map((n) => n.code), ['plugin-missing:acme-jira']);
   await post('/api/settings', { pipelineCostLimitUsd: '' });
@@ -155,7 +150,6 @@ test('publish against a protected branch: 409 PUSH_REJECTED with stderr and the 
 });
 
 test('run and resume gates: 403 with needsPolicyAck / needsPolicyOverride, 400 reason_required, then through', { skip }, async () => {
-  // Cache a policy with a tiny total cap that requires a reason (no git: the resolver reads the cache).
   writeTeamPolicyPrefs(projectKey(gw), { doc: { schema: 1, fields: { 'cost.totalLimitUsd': { kind: 'soft', value: 1, requireReason: true }, 'cost.pipelineLimitUsd': { kind: 'soft', value: 1 } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } }, acks: {} });
   const { id: spent } = await seedPipeline(gw, { title: 'spent', status: 'done' });
   recordCostDelta({ pipelineId: spent, amountUsd: 1.5, tsMs: Date.now() });
@@ -165,18 +159,15 @@ test('run and resume gates: 403 with needsPolicyAck / needsPolicyOverride, 400 r
   assert.equal(j.code, 'team_total'); assert.equal(j.needsPolicyAck, true); assert.equal(j.policy.home, 'gateway'); assert.equal(j.policy.requireReason, true);
   r = await post('/api/run', { projectDir: gw, prompt: 'x', mock: true, pastTeamCap: true });
   assert.equal(r.status, 400); assert.equal((await r.json()).code, 'reason_required');
-  // Resume: the total ack + the pipeline override, both recorded.
   const liveWt = tmpDir('worca-policy-api-wt-');
   const { id: paused } = await seedPipeline(gw, { title: 'paused', status: 'paused', totalCostUsd: 3,
     branch: { source: 'main', feature: 'f', worktreeDir: liveWt, reusedExisting: false }, resumePoint: graphResumePoint({ pipelineDir: gw }) });
   r = await post('/api/resume', { pipelineId: paused });
   assert.equal(r.status, 403); j = await r.json(); assert.equal(j.code, 'team_total');
   r = await post('/api/resume', { pipelineId: paused, pastTeamCap: true, policyReason: 'agreed with Mara', mock: true });
-  // The total ack is recorded; the pipeline cap is overridden in the same request. The resume itself may
-  // proceed (mock) — only the gate outcome is asserted here.
   assert.notEqual(r.status, 403, await r.clone().text());
   const st = readPolicyState(paused);
   assert.deepEqual(st.overrides, ['pipeline']); assert.equal(st.reason, 'agreed with Mara');
-  for (const e of [...mod._testing.ctx.runs.values()]) { try { await e.orch?.stop?.(); } catch { /* best-effort */ } }
+  for (const e of [...mod._testing.ctx.runs.values()]) { try { await e.orch?.stop?.(); } catch {} }
   rmSync(liveWt, { recursive: true, force: true });
 });

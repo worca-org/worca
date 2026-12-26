@@ -1,4 +1,3 @@
-// test/cli-metrics.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -16,9 +15,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
 
-// useGitSandbox pins HOME/USERPROFILE/GIT_CONFIG_GLOBAL and useTempHome pins WORCA_HOME,
-// both by mutating process.env — the spawned CLI child inherits process.env, so it sees
-// the same project store, outbox and git identity as this test process.
 useGitSandbox(before, after);
 useTempHome(after);
 
@@ -48,7 +44,6 @@ test('worca metrics help / push with nothing pending / unknown verb', async () =
 });
 
 test('worca metrics push flushes a real outbox against a bare origin', { skip: process.platform === 'win32' }, async () => {
-  // Same WORCA_HOME as the child process, so the CLI sees this outbox and this project row.
   const root = tmpDir('worca-cli-metrics-root-');
   const bare = makeOrigin(root, 'billing-api');
   const dir = cloneAs(root, 'machineA', bare, 'billing-api');
@@ -75,7 +70,7 @@ test('worca metrics migrate-actors: help lists it; --name is repeatable; rewrite
   await enableTeamMetrics(dir, { mode: 'here', attribution: 'git-user' });
   await writeOutbox('migrate-api', makeRecord({ id: 'mig0000a', actor: 'ada@example.com' }));
   await writeOutbox('migrate-api', makeRecord({ id: 'mig0000b', actor: 'Bob Builder', startedAt: '2026-09-16T10:00:00Z' }));
-  assert.equal((await runCli(['metrics', 'push', '--project', dir])).code, 0);   // a dry run does not flush: the records must be on the branch
+  assert.equal((await runCli(['metrics', 'push', '--project', dir])).code, 0);
   const none = await runCli(['metrics', 'migrate-actors', '--project', dir]);
   assert.equal(none.code, 1);
   assert.match(none.stdout, /✗ migrate-api: no-names/);

@@ -1,6 +1,3 @@
-// test/extension-sidebar-composer.test.mjs — the sidebar's composer is Ask Worca's (the real sidebar.mjs in jsdom):
-// attachments, the area capture's chip, the model and scope pickers, cost + context, Settings' Pinpoint option and the
-// running-Action pre-pin.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootSidebar, stopSidebar, ok, pairedRoutes, SNAP } from './helpers/sidebar-harness.mjs';
@@ -17,7 +14,6 @@ const TAB = { type: 'tab', tabId: 7, readable: true, title: 'Rate limits', url: 
 const dec = (b64) => Buffer.from(b64, 'base64').toString('utf8');
 const MATCH = '/api/extension/actions/match?origin=http%3A%2F%2Flocalhost%3A5173';
 
-/** A paired sidebar whose message POSTs are recorded; `extra` routes first. */
 function rig(extra = null, opts = {}) {
   const posts = [];
   const route = pairedRoutes((p, o, method) => {
@@ -33,7 +29,6 @@ function rig(extra = null, opts = {}) {
   }, { projects: PROJECTS, ...opts });
   return { route, posts };
 }
-/** Type, press Send, and answer the sidebar's page-context request as the service worker would (from the last tab). */
 async function typeAndSend(h, text) {
   const input = h.$('textarea.ask-input');
   input.value = text;
@@ -56,7 +51,7 @@ test('the composer row is Ask\'s, minus voice, plus the capture button', async (
   const { route } = rig();
   const h = await bootSidebar({ storage: STORE, route });
   const row = h.$('.ask-composer-row');
-  const kids = [...row.children].map((c) => (c.matches('input[type=file][hidden]') ? 'file' : c.matches('[data-ask-attach-btn]') ? 'attach' : c.matches('[data-wx-capture-btn]') ? 'capture' : c.className.split(' ').find((k) => !/^btn(-|$)/.test(k))));   // the feature class, not the .btn skin
+  const kids = [...row.children].map((c) => (c.matches('input[type=file][hidden]') ? 'file' : c.matches('[data-ask-attach-btn]') ? 'attach' : c.matches('[data-wx-capture-btn]') ? 'capture' : c.className.split(' ').find((k) => !/^btn(-|$)/.test(k))));
   assert.deepEqual(kids, ['file', 'attach', 'capture', 'ask-scope-btn', 'ask-composer-spacer', 'ask-meter', 'ask-model-btn', 'ask-send', 'ask-stop']);
   assert.ok(h.$('.ask-stop').hidden);
   for (const gone of ['.ask-voice', '[data-ask-mic]', '.wx-scope', '#wx-scope']) assert.equal(h.$(gone), null, gone);
@@ -95,7 +90,6 @@ test('model: the popover lists the catalog; a pick relabels the button, is store
   const items = h.$$('.ask-pop-model .ask-model-item');
   assert.deepEqual(items.map((i) => i.querySelector('.ask-model-name').textContent), ['Opus 5.5', 'Sonnet 5.5']);
   assert.ok(items[0].querySelector('.ask-model-check'), 'the current pick is ticked');
-  // The one menu (docs/design-system.md › Menu), as ask-panel.mjs: .menu draws the box, .menu-item the row.
   assert.ok(h.$('.ask-pop-model').classList.contains('menu'), 'the popover wears .menu');
   assert.ok(items.every((i) => i.classList.contains('menu-item')), 'every row wears .menu-item');
   await h.click(items[1]);
@@ -295,7 +289,6 @@ test('settings: the paired head reveals Settings; the Pinpoint option is stored'
   assert.equal(h.store['worca.pinpointOnSelect'], true);
 });
 
-// ---- review leftovers (run 6680f4ff impl-review cycles 1/2) ------------------------------------------------------
 const uncaught = (h) => { const errs = []; h.win.addEventListener('error', (e) => errs.push(e.error || e.message)); return errs; };
 
 test('effort: with an empty model catalog (no pick), choosing an effort does not throw and stores nothing', async () => {
@@ -313,9 +306,9 @@ test('effort: with an empty model catalog (no pick), choosing an effort does not
 test('attach: an over-limit message is refused BEFORE a new thread is created (no empty thread left behind)', async () => {
   const { route, posts } = rig();
   const h = await bootSidebar({ storage: STORE, route });
-  await pickFiles(h, Array.from({ length: 8 }, (_, i) => new h.win.File(['x'], `n${i}.md`)));   // no page yet: 8 fit
+  await pickFiles(h, Array.from({ length: 8 }, (_, i) => new h.win.File(['x'], `n${i}.md`)));
   assert.equal(fileChips(h).length, 8);
-  await deliverTab(h, TAB);                                                                    // page-context.md makes 9
+  await deliverTab(h, TAB);
   const input = h.$('textarea.ask-input');
   input.value = 'too much';
   input.dispatchEvent(new h.win.Event('input', { bubbles: true }));
@@ -349,7 +342,6 @@ test('running Action: the match cache honours its TTL on the same origin, and is
     await deliverTab(h, { type: 'tab', tabId: 7, readable: true, title: 'Cart 3', url: 'http://localhost:5173/cart?3' });
     assert.equal(matches, 2, 'same origin, but past the TTL: asked again');
     assert.match(h.$('.wx-sends').textContent, /the running worca run it belongs to/, 'the match stays meanwhile');
-    // Saving an address forgets the pairing; pairing again (a fresh token) must not reuse the old Worca's answer.
     await h.click(h.$('.chat-head [data-wx-settings-btn]'));
     const addr = h.doc.getElementById('wx-base-url');
     addr.value = 'http://127.0.0.1:4889';
@@ -398,7 +390,7 @@ test('scope: the last good list names a pin while a later reload fails (a reconn
   await h.click([...h.$$('.ask-pop-scope .ask-scope-item')].find((x) => x.textContent === 'ACME Web'));
   assert.equal(h.$('.ask-scope-label').textContent, 'ACME Web');
   fail = true;
-  h.sockets.at(-1).onclose({ code: 1006 });                                        // the socket drops: probe → enterPaired
+  h.sockets.at(-1).onclose({ code: 1006 });
   await h.tick(1500);
   assert.ok(h.calls.filter((c) => c.includes('/api/projects')).length >= 2, 'the lists were re-read');
   assert.equal(h.$('.ask-scope-label').textContent, 'ACME Web');

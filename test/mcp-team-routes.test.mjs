@@ -1,6 +1,3 @@
-// test/mcp-team-routes.test.mjs — the Team consent routes (MCP registry spec §11.2, §11.3, §12):
-// definition, values and hash from the cached policy only; 409 on a stale expectHash; seeded values;
-// Team state removed only by a Team action on a present doc that no longer lists the entry; Forget.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -28,11 +25,9 @@ const GITHUB = { name: 'github', type: 'stdio', command: 'npx', args: ['-y', '@m
   values: { host: 'github.acme.io' } };
 // Why: A background Test really connects: a real address or a set GitHub token here reaches the network.
 const LINEAR = { name: 'linear', type: 'http', url: 'http://127.0.0.1:9/mcp', fields: [] };
-// No fields and a command that exits at once: a real background Test fails fast and records it.
 const PROBE = { name: 'probe', type: 'stdio', command: 'node', args: ['--version'], fields: [] };
 const doc = (value) => ({ schema: 1, fields: { 'plugins.required': { kind: 'soft', value: [{ name: 'acme-tools' }] }, 'mcp.required': { kind: 'soft', value } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } });
 const cache = (d, warnings = []) => writeTeamPolicyPrefs(KEY, { present: true, hasOrigin: true, docKnown: true, unknownSchema: false, slug: HOME, headSha: '8c1d2e0', delegateTo: null, checkedAt: new Date().toISOString(), doc: d, warnings });
-// The lead published for a newer Worca: this one cannot read the doc (discovery caches it with `unknownSchema`).
 const cacheUnreadable = () => writeTeamPolicyPrefs(KEY, { unknownSchema: true, doc: null, warnings: ['policy.json schema 2 needs a newer Worca (this one reads 1)'] });
 const hashOf = (d, name) => entryHash(normalizePolicyDoc(d).doc.fields['mcp.required'].value.find((e) => (e.name || e.server) === name));
 const file = (f) => JSON.parse(readFileSync(join(mcpDir(), `${f}.json`), 'utf8'));
@@ -75,7 +70,7 @@ test('Install re-tests the new member in the background (§7.3)', async () => {
   const id = `policy:${HOME}/probe`;
   assert.equal((await act('install', id, { expectHash: hashOf(D1, 'probe') })).status, 200);
   let tested = false;
-  for (let i = 0; i < 100 && !tested; i++) { await new Promise((res) => setTimeout(res, 100)); try { tested = Object.hasOwn(file('tests').tests, `${setId}|${id}`); } catch { /* not yet */ } }
+  for (let i = 0; i < 100 && !tested; i++) { await new Promise((res) => setTimeout(res, 100)); try { tested = Object.hasOwn(file('tests').tests, `${setId}|${id}`); } catch {} }
   assert.ok(tested, 'a Test result for the new member, without a click on Test');
 });
 
@@ -105,7 +100,6 @@ test('Update: a changed team definition keeps the consented copy until Update; u
   assert.equal(up.status, 200, await up.clone().text());
   assert.equal(file('servers').policy[`${HOME}/github`].def.args[1], '@modelcontextprotocol/server-github@2');
   assert.deepEqual(file('sets').teams[HOME].members[GH], { enabled: true, values: { host: 'github.acme.com' }, seeded: { host: 'github.acme.com' }, consent: newHash });
-  // A value the user changed is kept through an Update; only its seed follows the team (§11.2).
   await setTeamState(HOME, GH, { values: { host: 'mine.example' } });
   const D2b = doc([{ ...GITHUB, args: ['-y', '@modelcontextprotocol/server-github@3'], values: { host: 'github.acme.net' } }, LINEAR, { plugin: 'acme-tools', server: 'sentry' }]);
   cache(D2b);
@@ -115,16 +109,13 @@ test('Update: a changed team definition keeps the consented copy until Update; u
 });
 
 test('Team state goes only in a Team action on a present doc that no longer lists the entry; listed-but-absent or unreadable keeps it', async () => {
-  await setTeamState(HOME, SENTRY, { enabled: true, consent: 'c'.repeat(64) });   // listed, plugin not installed here
-  // linear still listed, in a shape this build drops (a newer rule, a typo): discovery cached the doc without it, with
-  // its warning. That is not "no longer listed": its state stays.
+  await setTeamState(HOME, SENTRY, { enabled: true, consent: 'c'.repeat(64) });
   const unread = normalizePolicyDoc(doc([GITHUB, { plugin: 'acme-tools', server: 'sentry' }, { ...LINEAR, values: { nope: 'x' } }]));
   cache(unread.doc, unread.warnings);
   assert.equal((await act('turn-on', LIN, { expectHash: hashOf(D1, 'linear') })).status, 404, 'not required in a shape this build reads');
   assert.ok(file('sets').teams[HOME].members[LIN], 'an entry this build drops keeps its state');
-  const D3 = doc([GITHUB, { plugin: 'acme-tools', server: 'sentry' }]);   // linear dropped
+  const D3 = doc([GITHUB, { plugin: 'acme-tools', server: 'sentry' }]);
   cache(D3);
-  // Reading the cache alone never removes anything.
   assert.equal((await fetch(`${base}/api/policy/scopes`)).status, 200);
   assert.ok(file('sets').teams[HOME].members[LIN], 'linear\'s state survives a read');
   const r = await act('turn-on', LIN, { expectHash: hashOf(D1, 'linear') });
@@ -147,21 +138,16 @@ test('Forget: a home still requiring servers keeps what it lists; one this Worca
   assert.equal(unread.status, 409);
   assert.equal((await unread.json()).error, 'this Worca cannot read every MCP server the policy of acme/platform lists; nothing was removed');
   assert.ok(file('secrets').sets[setId][GH].token, 'a policy this Worca cannot read removes nothing');
-  // Every entry of the cached doc is one this build drops: the set greys (it requires nothing readable), yet the team
-  // still lists them — Forget removes nothing either.
   const allDropped = normalizePolicyDoc(doc([{ ...GITHUB, values: { nope: 'x' } }]));
   cache(allDropped.doc, allDropped.warnings);
   assert.equal((await post(`/api/mcp/teams/${enc(HOME)}/forget`)).status, 409);
   assert.ok(file('secrets').sets[setId][GH].token, 'the token of an entry the team still lists stays');
-  // The team stopped requiring MCP servers: the Team set is greyed (P6 teamSetsOf) and Forget drops the whole home —
-  // its record too, so the greyed set leaves the list instead of staying there empty.
   cache(doc([]));
   const r = await post(`/api/mcp/teams/${enc(HOME)}/forget`);
   assert.equal(r.status, 200);
   assert.equal(file('sets').teams?.[HOME], undefined, 'the greyed set leaves the list');
   assert.equal(file('secrets').sets[setId]?.[GH], undefined);
   assert.equal(Object.keys(file('tests').tests).some((k) => k.startsWith(`${setId}|`)), false);
-  // No cached doc (no project here follows the home): the whole home goes too.
   await setTeamState(HOME, SENTRY, { enabled: true, consent: 'c'.repeat(64) });
   writeTeamPolicyPrefs(KEY, { present: false, docKnown: false, doc: null });
   assert.equal((await post(`/api/mcp/teams/${enc(HOME)}/forget`)).status, 200);
@@ -179,7 +165,6 @@ test('Update runs the §4.6 field migration (a field the team dropped loses its 
   assert.equal((await act('install', id, { expectHash: hashOf(A, 'mig') })).status, 200);
   const def = (await loadCatalog()).find((c) => c.id === id).def;
   await putMember(setId, id, { secrets: { token: 'tok-12345678' } }, { team: { home: HOME }, def });
-  // A user set holds it too (Add to set), switched on; the Team member is switched off.
   await putMember('general', id, { enabled: true, values: { host: 'a.example' }, secrets: { token: 'tok-general1' } }, { def });
   await setTeamState(HOME, id, { enabled: false });
   const B = doc([GITHUB, { name: 'mig', type: 'stdio', command: 'node', args: ['--version'], env: { MIG_TOKEN: { field: 'token' } }, fields: [MIG.fields[1]] }]);
@@ -188,11 +173,9 @@ test('Update runs the §4.6 field migration (a field the team dropped loses its 
   assert.deepEqual(file('sets').teams[HOME].members[id].values, {}, 'host is no field any more');
   assert.equal(file('sets').teams[HOME].members[id].enabled, false, 'Update keeps the switch');
   assert.ok(file('secrets').sets[setId][id].token, 'token is still a secret field: kept');
-  // §7.3: Update re-tests the switched-on memberships of the new definition (the user set's); a switched-off one starts nothing.
   let tested = false;
-  for (let i = 0; i < 100 && !tested; i++) { await new Promise((res) => setTimeout(res, 100)); try { tested = Object.hasOwn(file('tests').tests, `general|${id}`); } catch { /* not yet */ } }
+  for (let i = 0; i < 100 && !tested; i++) { await new Promise((res) => setTimeout(res, 100)); try { tested = Object.hasOwn(file('tests').tests, `general|${id}`); } catch {} }
   assert.ok(tested, 'the user set holding the updated definition is re-tested');
-  // One more Test of it, start to end: one the Update had started for the Team member beside the first would be over by then.
   assert.equal((await post(`/api/mcp/sets/general/members/${enc(id)}/test`)).status, 200);
   assert.equal(Object.hasOwn(file('tests').tests, `${setId}|${id}`), false, 'the switched-off Team member is not started');
 });
@@ -201,11 +184,9 @@ test('a Turn on that replaces an older consented copy re-tests every switched-on
   const id = `policy:${HOME}/mig`;
   const before = file('tests').tests[`general|${id}`]?.fingerprint;
   assert.ok(before, 'the previous test tested the user set\'s membership');
-  // The team stops listing mig: a Team action (here Forget) drops its Team state; the stored copy and the user set stay.
   cache(doc([GITHUB]));
   assert.equal((await post(`/api/mcp/teams/${enc(HOME)}/forget`)).status, 200);
   assert.equal(file('sets').teams[HOME].members[id], undefined);
-  // Listed again with a new definition: the first Turn on stores it in place of the old copy.
   const C = doc([GITHUB, { name: 'mig', type: 'stdio', command: 'node', args: ['-v'], env: { MIG_TOKEN: { field: 'token' } }, fields: [{ key: 'token', label: 'Token', secret: true, required: true }] }]);
   cache(C);
   assert.equal((await act('turn-on', id, { expectHash: hashOf(C, 'mig') })).status, 200);
@@ -236,13 +217,12 @@ test('adding a project discovers its team policy at once: a re-cloned home never
   }
 });
 
-// ---- retired policy servers (Task 6) -----------------------------------------------------------
 const del = (p) => fetch(`${base}${p}`, { method: 'DELETE' });
 
 test('a policy server no cached home requires is retired: flagged, still in the catalog, Remove deletes it everywhere', async () => {
   cacheUnreadable();
   assert.deepEqual((await loadCatalog()).filter((c) => c.retired).map((c) => c.id), [], 'a home whose policy this Worca cannot read retires nothing');
-  cache(doc([GITHUB, { ...LINEAR, values: { nope: 'x' } }]));   // linear still listed, in a shape this build drops
+  cache(doc([GITHUB, { ...LINEAR, values: { nope: 'x' } }]));
   assert.deepEqual((await loadCatalog()).filter((c) => c.retired).map((c) => c.id), [], 'a home listing an entry this build cannot read retires nothing');
   cache(doc([GITHUB]));
   const cat = await loadCatalog();
@@ -251,7 +231,7 @@ test('a policy server no cached home requires is retired: flagged, still in the 
   await putMember('general', LIN, { enabled: true }, { def: cat.find((c) => c.id === LIN).def });
   const { resolveSet, viewContext } = await import('../src/core/mcp/views.mjs');
   assert.ok(resolveSet({ ...(await viewContext()), setId: 'general' }).copies.some((c) => c.serverId === LIN), 'retired: still works in your own sets');
-  const still = await del(`/api/mcp/servers/${enc(GH)}`);   // P6's route: a required policy server stays
+  const still = await del(`/api/mcp/servers/${enc(GH)}`);
   assert.equal(still.status, 400);
   assert.equal((await still.json()).error, 'a server team policy requires cannot be removed here');
   assert.equal((await del(`/api/mcp/servers/${enc(`policy:${HOME}/nope`)}`)).status, 404);
@@ -271,13 +251,11 @@ test('reconcile persists the Team record of every cached home with entries (§4.
   await reconcileMcpStore();
   assert.deepEqual(Object.keys(file('sets').teams[HOME]).sort(), ['id', 'members', 'name', 'slug']);
   assert.equal(file('sets').teams[HOME].id, setId);
-  // A home that requires no MCP server gets no Team record (§4.4: one with ≥1 entry).
   writeTeamPolicyPrefs('other-0123abcd', { present: true, hasOrigin: true, docKnown: true, unknownSchema: false, slug: 'acme/other', headSha: '1111111', delegateTo: null, checkedAt: new Date().toISOString(), doc: { schema: 1, fields: {} }, warnings: [] });
   try { await reconcileMcpStore(); assert.equal(file('sets').teams?.['acme/other'], undefined); }
   finally { writeTeamPolicyPrefs('other-0123abcd', { present: false, docKnown: false, doc: null }); }
 });
 
-// ---- /api/policy/scopes carries mcpRequirements; MCP deviations on the policy page (Task 7) -----
 import { addProject } from '../src/core/projects.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 

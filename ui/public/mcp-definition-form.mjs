@@ -1,14 +1,8 @@
-// ui/public/mcp-definition-form.mjs
-// The manual MCP server definition form (spec §7.2): form state ↔ the §4.1 definition shape, and the
-// form itself — Name (read-only in Edit), Type, Command + Arguments or URL + one Bearer token tick,
-// Environment / Headers rows (key · value · per set · secret), `{name}` placeholders, the "Each set
-// fills in" list and live checks through POST /api/mcp/servers/validate.
 import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
 import { QUERY_SECRET_RE } from '../../src/shared/secret-names.mjs';
 
-// One "Add …" button: the shared plus icon, never a typed "+" (docs/design-system.md › Button).
 const addBtn = (doc, label, data) => { const b = button(doc, label, { size: 'sm', data }); b.prepend(icon(doc, 'plus', 14)); return b; };
 
 const PLACEHOLDER_RE = /\{([A-Za-z][A-Za-z0-9_]{0,31})\}/g;
@@ -16,19 +10,15 @@ export const fieldKeyFor = (name) => {
   const k = String(name).replace(/[^A-Za-z0-9_]/g, '_').replace(/^[^A-Za-z]+/, '');
   return (k || 'field').slice(0, 32);
 };
-/** A URL placeholder that is the value of a secret-named query parameter starts secret. */
 export function placeholderStartsSecret(url, key) {
   const m = new RegExp(`[?&]([^=&#]+)=\\{${key}\\}`).exec(url);
   return !!m && QUERY_SECRET_RE.test(m[1]);
 }
 export const blankDefinitionForm = () => ({ name: '', type: 'stdio', command: '', args: '', url: '', bearer: false, rows: [], placeholders: {}, description: '' });
 
-/** Form state → `{ name, def, errors }` in the §4.1 shape the server validates. */
 export function compileDefinition(form) {
   const fields = [];
   const errors = [];
-  // Edit: a field the stored definition declares with the same secret flag keeps what the form has no control
-  // for — its label, `oauth`, and `required`/`default` unless its default was changed here (`own`).
   const meta = form.meta || {};
   const add = (f, own = (m) => ({ required: m.required, ...(m.default !== undefined ? { default: m.default } : {}) })) => {
     if (fields.some((x) => x.key === f.key)) return;
@@ -78,9 +68,6 @@ export function compileDefinition(form) {
       add({ key: ref.field, label: ref.field, required: true, ...(secret ? { secret: true } : {}) });
     };
     let last = 0;
-    // Edit: a stored url that starts with a field (the field supplies scheme and host) keeps that ref whole while
-    // the text still starts with it — read afresh, its prefix would become text ahead of the field, and the
-    // resolver percent-encodes every url field after the first.
     const lead = form.urlLead;
     const leadText = lead ? `${lead.prefix || ''}{${lead.field}}${lead.suffix || ''}` : '';
     if (lead && url.startsWith(leadText)) {
@@ -97,21 +84,18 @@ export function compileDefinition(form) {
     def.url = parts.length === 1 && typeof parts[0] === 'string' ? parts[0] : parts;
     def.headers = map();
     if (form.bearer) {
-      // The tick owns the token field and the Authorization header: a row or placeholder holding either is an error.
       if (fields.some((x) => x.key.toLowerCase() === 'token')) errors.push('Bearer token: its field "token" is already declared. Rename the row or the placeholder');
       if (Object.keys(def.headers).some((k) => k.toLowerCase() === 'authorization')) errors.push('Authorization: the Bearer token tick sets this header. Remove the row');
       def.headers.Authorization = { field: 'token', prefix: 'Bearer ' };
       add({ key: 'token', label: 'Bearer token', secret: true, oauth: true, required: true });
     }
   }
-  // Edit: the stored fields keep their order; fields new here follow (a stable sort).
   const order = Object.keys(meta);
   const rank = (f) => (order.includes(f.key) ? order.indexOf(f.key) : order.length);
   fields.sort((a, b) => rank(a) - rank(b));
   return { name: form.name.trim(), def, errors };
 }
 
-/** A stored manual definition → form state (Edit definition). */
 export function formFromDefinition(name, def) {
   const fields = new Map(def.fields.map((f) => [f.key, f]));
   const rows = [];
@@ -120,7 +104,6 @@ export function formFromDefinition(name, def) {
     if (typeof v === 'string') { rows.push({ key, value: v, perSet: false, secret: false }); continue; }
     const f = fields.get(v.field) || {};
     if (def.type !== 'stdio' && key === 'Authorization' && v.field === 'token' && v.prefix === 'Bearer ' && !v.suffix && f.oauth) { bearer = true; continue; }
-    // A ref's prefix/suffix has no column: it rides on the row, so Save writes it back.
     rows.push({ key, value: f.default || '', perSet: true, secret: !!f.secret, fieldKey: v.field,
       ...(v.prefix ? { prefix: v.prefix } : {}), ...(v.suffix ? { suffix: v.suffix } : {}) });
   }
@@ -129,9 +112,8 @@ export function formFromDefinition(name, def) {
   let urlLead;
   if (def.type !== 'stdio') {
     const parts = Array.isArray(def.url) ? def.url : [def.url];
-    url = parts.map((p) => (typeof p === 'string' ? p : `${p.prefix || ''}{${p.field}}${p.suffix || ''}`)).join('');   // a ref's affixes are URL text
+    url = parts.map((p) => (typeof p === 'string' ? p : `${p.prefix || ''}{${p.field}}${p.suffix || ''}`)).join('');
     for (const p of parts) if (p && typeof p === 'object') placeholders[p.field] = { secret: !!fields.get(p.field)?.secret };
-    // A leading ref stays the url's first part on Save (compileDefinition), affixes and all.
     if (parts[0] && typeof parts[0] === 'object') urlLead = { field: parts[0].field, prefix: parts[0].prefix || '', suffix: parts[0].suffix || '' };
   }
   const arg = (a) => (typeof a === 'string' ? a : `${a.prefix || ''}{${a.field}}${a.suffix || ''}`);
@@ -139,7 +121,6 @@ export function formFromDefinition(name, def) {
     placeholders, description: def.description || '', meta: Object.fromEntries(def.fields.map((f) => [f.key, f])), ...(urlLead ? { urlLead } : {}) };
 }
 
-/** The definition form bound to `form` (mutated in place). `root.check()` validates now → boolean. */
 export function createDefinitionForm(doc, api, form, { edit }) {
   const root = h(doc, 'div', 'mcp-def');
   let timer = null;

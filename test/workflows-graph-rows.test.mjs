@@ -92,11 +92,6 @@ test('assertRunnableWorkflow: NOT_FOUND, ARCHIVED (verbatim), and the happy path
   });
 });
 
-
-// C-3: writeGraphWorkflow guarded the ASKED id against wf_default but not the
-// MINTED one, so any name slugging to "default" wrote a row listWorkflows()
-// filters out, readWorkflow() short-circuits past and DELETE refuses — the
-// user's pipeline vanished behind a 201.
 test('a name that slugs onto the reserved default id is refused, not silently re-minted', async () => {
   const count = () => prepare('SELECT COUNT(*) AS n FROM workflows').get().n;
   const before = count();
@@ -113,14 +108,9 @@ test('a name that slugs onto the reserved default id is refused, not silently re
   assert.equal(count(), before, 'no row was written for any of them');
   assert.equal(prepare('SELECT COUNT(*) AS n FROM workflows WHERE id = ?').get('wf_default').n, 0);
   assert.equal((await listWorkflows()).some((w) => w.id === 'wf_default'), false);
-  // A name that merely CONTAINS "default" is untouched.
   assert.equal((await writeGraphWorkflow({ ...GRAPH, name: 'de fault' })).id, 'wf_de-fault');
 });
 
-// MAJ-5: an id MINTED from the name (what Save-a-copy sends — no body.id) used
-// to UPSERT over whatever already sat on wf_<slug>, keeping the victim's
-// created_at so the clobber left no trace. `rejectCollision` is opt-in so the
-// importers/seeders that legitimately re-write a row keep their upsert.
 test('rejectCollision refuses a MINTED id that already exists; an in-place save is unaffected', async () => {
   const first = await writeGraphWorkflow({ ...GRAPH, name: 'Full copy' }, { rejectCollision: true });
   assert.equal(first.id, 'wf_full-copy');
@@ -139,21 +129,13 @@ test('rejectCollision refuses a MINTED id that already exists; an in-place save 
   assert.equal(victim.createdAt, first.createdAt);
   assert.equal(victim.updatedAt, first.updatedAt, 'not even updated_at moved');
 
-  // An IN-PLACE save carries body.id — that is a deliberate overwrite, never a collision.
   const inPlace = await writeGraphWorkflow({ ...bigger, id: 'wf_full-copy' }, { rejectCollision: true });
   assert.equal(inPlace.id, 'wf_full-copy');
   assert.equal(inPlace.nodes.length, 3);
-  // And WITHOUT the option the old upsert stands (importers, seeds, tests).
   assert.equal((await writeGraphWorkflow({ ...GRAPH, name: 'Full copy' })).id, 'wf_full-copy');
   assert.equal((await readWorkflow('wf_full-copy')).nodes.length, 2);
 });
 
-// ── MAJ-15: the run gate re-validates the graph against the LIVE registry ──────
-// A template is validated at SAVE time against the sidecars of that moment. Edit
-// an agent's ports afterwards and nothing re-checks it: the run started and
-// quiesced "done" with the reviewer never reached (lost output) or a node running
-// on an empty binding (lost input). assertRunnableWorkflow is the ONE pre-spawn
-// gate, so the check belongs there.
 const PORTED_META = {
   metaVersion: 2, displayName: 'Rev X', description: 'reviews', color: 'green',
   runnerType: 'producer', order: 42,
@@ -177,8 +159,6 @@ test('assertRunnableWorkflow refuses a template wired to a port its agent no lon
   await createAgent({ meta: { ...PORTED_META, key: 'revX' }, markdown: '# body\n\nbody text\n' });
   await writeGraphWorkflow(PORTED_GRAPH);
   assert.equal((await assertRunnableWorkflow('wf_ports')).id, 'wf_ports', 'clean before the edit');
-  // The user renames the output port in the Agents view. The store accepts it
-  // (a rename must be possible), so the RUN is what has to refuse.
   await updateAgent('revX', {
     meta: { ...PORTED_META, key: 'revX', outputs: [{ id: 'verdictOut', type: 'md', filename: 'review.md' }] },
   });
@@ -191,16 +171,12 @@ test('assertRunnableWorkflow refuses a template wired to a port its agent no lon
     assert.deepEqual(e.issues.map((i) => i.code), ['V5', 'V21']);
     return true;
   });
-  // The READ path must still serve the row, or the user can never repair it.
   assert.equal((await assertRunnableWorkflow('wf_ports', { checkGraph: false })).id, 'wf_ports');
-  // An injected registry wins over the live one (the run paths already hold one).
   const reg = loadAgentRegistry();
   await assert.rejects(() => assertRunnableWorkflow('wf_ports', { registry: reg }), (e) => e.code === 'INVALID_GRAPH');
 });
 
 test('the run gate refuses on ERRORS only — a warning-only template still runs', async () => {
-  // V17 (level W): an unknown config key is "preserved and ignored". A validator
-  // warning must never block a run, or every advisory rule becomes a hard stop.
   const warny = await writeGraphWorkflow({
     ...GRAPH, id: 'wf_warny',
     nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: { somethingNewer: 1 } },

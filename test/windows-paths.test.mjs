@@ -1,12 +1,3 @@
-// test/windows-paths.test.mjs — Windows portability guards.
-//
-// Regression for the Windows bug where every built-in agent vanished from the
-// UI: `new URL('../../agents/', import.meta.url).pathname` is a URL path, not a
-// filesystem path — `/C:/…/agents/` on Windows (ENOENT) and %-encoded on every
-// platform — so the built-in registry layer scanned as EMPTY. Downstream:
-// /api/agents returned nothing (saved workflows painted "Could not load this
-// workflow"), and setStep rejected each model change with `unknown step` (the
-// New Pipeline picker flickered back to its previous value).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -32,8 +23,6 @@ test('DEFAULT_AGENTS_DIR is a filesystem path (fileURLToPath), not a URL pathnam
 });
 
 test('the built-in layer is non-empty through the DEFAULT (argument-less) registry load', () => {
-  // This is the exact call /api/agents, listAgents() and config.mjs stepKeys()
-  // make; with the URL-pathname default it returned {} on Windows.
   const reg = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
   for (const key of ['clarify', 'planner', 'refiner', 'implementer', 'reviewer']) {
     assert.equal(reg[key]?.origin, 'builtin', `built-in "${key}" must resolve`);
@@ -41,9 +30,6 @@ test('the built-in layer is non-empty through the DEFAULT (argument-less) regist
   }
 });
 
-// Sweep: no module may derive a filesystem path from `import.meta.url` via
-// `.pathname` again. Walks src/, tools/, scripts/ and the server's files (ui/server.mjs,
-// ui/server/, ui/routes/): the Node side. Browser modules never touch the filesystem.
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -63,8 +49,6 @@ test('no Node-side module uses `new URL(…, import.meta.url).pathname` as a fil
 });
 
 test('scrubbedEnv: PATH, HOME, the proxy and CA variables on POSIX; Windows additionally gets the non-secret system baseline', async () => {
-  // A plain object for the host env, never process.env: on Windows that one answers every
-  // casing of a name, so HTTPS_PROXY and https_proxy would both come back.
   const HOST = {
     PATH: '/usr/bin', HOME: '/home/u', WORCA_HOME: '/home/u/.worca-cc',
     SYSTEMROOT: 'C:\\Windows', USERPROFILE: 'C:\\Users\\u', SECRET_TOKEN: 'nope',

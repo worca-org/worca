@@ -1,6 +1,3 @@
-// test/cli-runs.test.mjs — `worca runs`: the list across projects, the detail
-// view by id/prefix, --json, and the dispatch contract (unknown input never
-// silently falls through to a full list — issue #481).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -21,7 +18,6 @@ const home = useTempHome(after);
 
 function run(args) {
   return new Promise((res) => {
-    // HOME too: settings.json resolves under HOME, not WORCA_HOME.
     const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home };
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';
@@ -31,7 +27,6 @@ function run(args) {
   });
 }
 
-/** Seed one pipelines row. Columns mirror what listAllPipelines/detail read. */
 function insertPipeline({ id, projectKey, title, status, phase = 'plan', minutesAgo, costUsd = 0, activeMs = 0, branch = null, resumePoint = null, prompt = null, startedBy = null }) {
   const iso = (ms) => new Date(ms).toISOString();
   const t = Date.now() - minutesAgo * 60_000;
@@ -42,15 +37,12 @@ function insertPipeline({ id, projectKey, title, status, phase = 'plan', minutes
   `).run(id, projectKey, title, status, phase, iso(t), iso(t + 30_000), costUsd, activeMs, startedBy, prompt, branch, resumePoint);
 }
 
-/** A run dir + persisted results.json (the readPipelineByKey read path). */
 function seedResults(projectKey, id, summary) {
   const dir = join(home, '.worca-cc', 'store', projectKey, 'pipelines', `24-09-26-test-${id}`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'results.json'), JSON.stringify({ summary }));
 }
 
-/** A v2 stepper + n executed steps (executionCount's read path); optionally one
- *  loop wire with `loop` deliveries recorded in the outcome JSON (loopDeliveries' read path). */
 function seedExecutions(id, n, { loopWires = 0, loopDeliveries: deliveries = 0 } = {}) {
   const wires = [];
   for (let i = 0; i < loopWires; i++) wires.push({ id: `w-loop-${i}`, loop: true });
@@ -180,7 +172,6 @@ test('detail by full id and by unique prefix', async () => {
   assert.match(r.stdout, /changes\s+\+8 -0/, 'the persisted diff summary reads from results.json');
   assert.match(r.stdout, /duration\s+1m03s · 1 execution · 2 loop deliveries/, "the web UI's DURATION sub-line counts");
   assert.match(r.stdout, /started\s+\d+[hd] ago \(\w{3} \w{3} \d+, \d{2}:\d{2}\)/, 'relative age with the absolute stamp in parens');
-  // The run clock: `duration` prints the elapsed time when the row has it (the summed time above otherwise).
   getDb().prepare('UPDATE pipelines SET elapsed_ms = 45000 WHERE id = ?').run('aaa10001');
   assert.match((await run(['runs', 'aaa10001'])).stdout, /duration\s+45s · 1 execution/, 'elapsed wins over the 1m03s sum');
   getDb().prepare('UPDATE pipelines SET elapsed_ms = 0 WHERE id = ?').run('aaa10001');
@@ -215,7 +206,6 @@ test('refusals: ambiguous prefix (match count), unknown verb/id (one combined er
       assert.equal(r.code, 2);
       assert.match(r.stderr, /no run matches "lst", and "lst" is not a known verb either/);
       assert.doesNotMatch(r.stdout, /bbb20001/, 'the list must not print as a side effect');
-      // ...but through `show` the message stays about the run only.
       const s = await run(['runs', 'show', 'zzzz9999']);
       assert.equal(s.code, 2);
       assert.match(s.stderr, /no run matches "zzzz9999"/);
@@ -288,7 +278,7 @@ test('--json carries no shapeStats key, even for a row whose old shape_stats col
     reviewCycles: 2, checklist: null, cost: { shaping: 12.5, building: 30 } };
   insertPipeline({ id: 'fff50001', projectKey: 'proj-f', title: 'shaped run', status: 'done', minutesAgo: 1 });
   insertPipeline({ id: 'fff50002', projectKey: 'proj-f', title: 'plain run', status: 'done', minutesAgo: 1 });
-  addV60Shaper(getDb());                     // an older home keeps the column (a fresh one has none since 08-12a)
+  addV60Shaper(getDb());
   getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify(STATS), 'fff50001');
   const shaped = JSON.parse((await run(['runs', 'show', 'fff50001', '--json'])).stdout);
   assert.equal('shapeStats' in shaped, false);

@@ -1,5 +1,3 @@
-// test/night-decider-model.test.mjs — which model and effort the nightDecider runs with
-// (src/core/night/decider-model.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -39,10 +37,8 @@ test('effort: the configured one when the model offers it, else medium (and repo
   const haiku = resolveDeciderPair({ deciderModel: 'claude-haiku-4-5', deciderEffort: 'max' }, { models: MODELS });
   assert.deepEqual([haiku.model, haiku.effort, haiku.effortDropped], ['claude-haiku-4-5', 'medium', 'max']);
   assert.equal(resolveDeciderPair({ deciderModel: 'claude-haiku-4-5', deciderEffort: 'high' }, { models: MODELS }).effort, 'high');
-  // An effort with no catalog entry to check it against (the run's model off-catalog, or none) is passed as set.
   assert.equal(resolveDeciderPair({ deciderEffort: 'xhigh', runModel: 'off-catalog' }, { models: MODELS }).effort, 'xhigh');
   assert.equal(resolveDeciderPair({ deciderEffort: 'xhigh' }, { models: MODELS }).effort, 'xhigh');
   assert.equal(resolveDeciderPair({ deciderEffort: 'low' }, { models: MODELS }).effort, 'medium');
-  // The default is never reported as dropped, even for a model that lists no efforts.
   assert.equal(resolveDeciderPair({ deciderModel: 'x' }, { models: [{ id: 'x', efforts: [] }] }).effortDropped, null);
 });

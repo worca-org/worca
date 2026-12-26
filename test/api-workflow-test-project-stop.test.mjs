@@ -1,8 +1,3 @@
-// test/api-workflow-test-project-stop.test.mjs — workflow tests 3a, final review C1: a project try that pauses and is
-// stopped (the runner's deps.stopRun -> stopPausedPipeline -> stopPausedRun) never touches the person's repository. The
-// project has an `origin` remote (a local bare repo) and has run normally before (its store meta names the real folder),
-// so a base check that resolved to the real folder would fetch origin there (refs/remotes, FETCH_HEAD, objects).
-// The checkout, base-check and update-branch routes refuse a test try's row (409).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -31,7 +26,6 @@ const GRAPH = {
     { id: 'w2', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_end', port: 'result' } }],
 };
 
-/** A teammate pushes a new commit to origin/main, so a fetch in the person's repo would change refs and objects. */
 function teammatePush(n) {
   const b = tmpDir('worca-cc-wftpstop-b-');
   extra.push(b);
@@ -79,7 +73,6 @@ after(async () => {
 });
 
 test('a paused project try stopped by the runner leaves the person\'s repository as it was (no fetch, no base check)', { timeout: 300000 }, async () => {
-  // The project has run normally before: its store meta names the real folder (what the old membersOfRow read).
   const n = await _testing.invokeStartRun({ projectDir: real, prompt: 'Add a feature', title: 'Normal run', workflowId: 'wf_pstop' }, null, {});
   assert.equal(n.status, 200, JSON.stringify(n.body));
   await settled(n.body.runId);
@@ -89,14 +82,13 @@ test('a paused project try stopped by the runner leaves the person\'s repository
   pin = await pinStart({ key, name: 'tickets', projectDir: real });
   copyDir = join(homeDir, '.worca-cc', 'workflow-tests', 'repos', key);
   assert.ok(existsSync(join(copyDir, '.git')));
-  teammatePush(1);   // origin moved on: a fetch in `real` would now write refs/remotes/origin/main, objects and FETCH_HEAD
+  teammatePush(1);
   const was = repoSnapshot(real);
 
   const { tryRunBody } = await import('../src/core/workflow-tests/try-body.mjs');
   const body = tryRunBody({ name: 'Ticket 482', request: 'Fix the rounding.' }, [], { workflowId: 'wf_pstop', tryNo: 1,
     project: { copyDir, startCommit: pin.startCommit } });
   const out = await _testing.invokeStartRun(body, null, { workflowTest: { use: 'draft', project: { key, setupCmd: null },
-    // The first agent step pauses the try (as a step error, a cost cap or a network pause would).
     onOrch: (orch) => {
       orch._runners.producer = async (ctx) => {
         queueMicrotask(() => orch.pause());
@@ -117,7 +109,7 @@ test('a paused project try stopped by the runner leaves the person\'s repository
   const pipelineId = entry.pipelineId;
   assert.equal(artifacts.findPipelineRowById(pipelineId).status, 'paused');
 
-  const res = await _testing.stopPausedPipeline(pipelineId, 'worca');   // what the runner's deps.stopRun does for a paused try
+  const res = await _testing.stopPausedPipeline(pipelineId, 'worca');
   assert.equal(res.status, 'stopped');
   const row = artifacts.findPipelineRowById(pipelineId);
   assert.deepEqual([row.status, row.is_test], ['stopped', 1]);
@@ -126,7 +118,6 @@ test('a paused project try stopped by the runner leaves the person\'s repository
   assert.equal(repoSnapshot(real), was, 'nothing in the person\'s repository changed (refs, remotes, FETCH_HEAD, objects, worktrees, status)');
   assert.equal(existsSync(join(real, '.git', 'FETCH_HEAD')) ? 'kept' : 'absent', was.includes('FETCH_HEAD') ? 'kept' : 'absent');
 
-  // The routes that act on a run's branch refuse a test try's row; they never resolve to the person's folder.
   const { TRY_STAYS_IN_COPY_TEXT } = await import('../src/shared/workflow-tests/project-text.mjs');
   const scope = `?projectDir=${encodeURIComponent(real)}`;
   for (const path of [`/api/runs/${pipelineId}/base-check${scope}`, `/api/runs/${pipelineId}/update-branch${scope}`,
@@ -137,13 +128,11 @@ test('a paused project try stopped by the runner leaves the person\'s repository
   }
   assert.equal(repoSnapshot(real), was, 'and the routes changed nothing either');
 
-  // Core: whatever reads a try's row resolves to Worca's copy, never the person's folder, and the base check refuses it.
   const { membersOfRow } = await import('../src/core/checkout.mjs');
   const { baseMembersOfRow, checkRunBase } = await import('../src/core/base-conflicts.mjs');
   assert.equal(membersOfRow(row)[0].projectDir, copyDir);
   assert.deepEqual(baseMembersOfRow(row), []);
   assert.deepEqual((await checkRunBase(pipelineId)).members, []);
-  // Even a try row whose base reads as a branch name (a source the fetch would follow) is never checked or fetched.
   const { updateBranchRecords } = await import('../src/core/checkout.mjs');
   const { afterRunBaseCheck } = await import('../src/core/base-conflicts.mjs');
   updateBranchRecords(pipelineId, [key], (b) => { b.source = 'main'; });

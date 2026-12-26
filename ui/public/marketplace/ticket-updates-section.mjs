@@ -1,13 +1,8 @@
-// ui/public/marketplace/ticket-updates-section.mjs — Ticket updates in the manage sheet (plans/ticket-updates-design.md §8 boards
-// 1–6, §10, §11; D2, D4, D12). Host-drawn: every tracker read goes through the server's /api/plugins/:name/ticket-updates
-// routes (D8). The sheet owns Save: this module says when it is dirty, hands over the PUT body and takes the saved state
-// back. Removing a project from Projects you work on keeps its rule (D2). Pure DOM; `doc` and `api` are injected.
 import { icon } from '../icons.mjs';
 import { createMoveSelect, FALLBACK_ERROR } from './move-select.mjs';
 import { openProjectsPopover } from './projects-popover.mjs';
 import { h } from '../dom.mjs';
 
-/** How many projects' statuses load at once when the section opens, to find a status that is gone (§8, board 5 E). */
 export const STATUS_LOADS = 4;
 export const TU_COPY = Object.freeze({
   title: 'Ticket updates',
@@ -31,14 +26,9 @@ export const goneLine = (key, name) => `${key} has no status named ${name} any m
 const list = (v) => (Array.isArray(v) ? v : []);
 const fromLegacy = (t) => (t && t.category === 'done' ? { kind: 'category', value: 'done' }
   : t && typeof t.typed === 'string' && t.typed ? { kind: 'typed', value: t.typed } : null);
-/** Keys that move a closed select's choice (and fire change on Windows) without the user meaning to commit it. */
 const PICK_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
-let instances = 0;   // two sections on one page (the same source twice) never share an element id
+let instances = 0;
 
-/**
- * @param {{doc:Document, api:(m:string,u:string,b?:object)=>Promise<{ok:boolean,status:number,data:any}>, plugin:string, sourceId:string,
- *   profile?:string|null, tracker?:string, popHost?:Element|null}} o
- */
 export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null, tracker = 'the tracker', popHost = null }) {
   const mk = (tag, cls, text) => h(doc, tag, cls, text);
   const enc = encodeURIComponent;
@@ -48,14 +38,14 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
   const el = mk('section', 'mk-tu');
   el.hidden = true;
   el.dataset.sourceId = sourceId;
-  let info = null;           // the GET answer
-  let projects = [];         // [{ value, label }] picked, in pick order
-  let rules = [];            // [{ uid, project, label, target }]: All projects (project '') first; project null = a new row
+  let info = null;
+  let projects = [];
+  let rules = [];
   let baseline = '';
   let destroyed = false;
   let popover = null;
   let seq = 0;
-  const selects = new Map(); // rule uid → its move select
+  const selects = new Map();
   const statusCache = new Map();
   let projectsPromise = null;
   const refs = {};
@@ -63,7 +53,6 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
   const profileLabel = () => (info && info.profile ? info.profile.label : tracker);
   const legacyField = () => (info && info.legacy && info.legacy.field) || null;
 
-  // ---- reads, once per sheet opening; a failed one is asked again next time (§10 D) ----
   function statuses(key) {
     if (!key) return Promise.resolve([]);
     if (!statusCache.has(key)) {
@@ -88,7 +77,6 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
     return projectsPromise;
   }
 
-  // ---- what Save sends (D12) ----
   function collect() {
     return {
       projects: projects.map(({ value, label }) => ({ value, label })),
@@ -98,7 +86,6 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
     };
   }
 
-  // ---- projects you work on ----
   function renderChips() {
     refs.chips.replaceChildren(...projects.map((p) => {
       const c = mk('span', 'chip mk-tu-chip');
@@ -111,7 +98,7 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
       x.setAttribute('aria-label', `Remove ${p.value}`);
       x.append(icon(doc, 'x', 12));
       x.addEventListener('click', () => {
-        projects = projects.filter((y) => y.value !== p.value);   // its rule stays (D2)
+        projects = projects.filter((y) => y.value !== p.value);
         renderChips();
         refreshRules();
         refs.addProjects.focus();
@@ -142,11 +129,10 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
     refs.chips.setAttribute('role', 'list');
     refs.chips.setAttribute('aria-labelledby', hid);
     refs.addProjects = mk('button', 'btn btn-sm mk-tu-add-projects', TU_COPY.addProjects);
-    refs.addProjects.prepend(icon(doc, 'plus', 12));   // board 1: a 12 px + before the words (as app.js's Add to group…)
+    refs.addProjects.prepend(icon(doc, 'plus', 12));
     refs.addProjects.type = 'button';
     refs.addProjects.setAttribute('aria-haspopup', 'dialog');
-    refs.addProjects.setAttribute('aria-expanded', 'false');   // the popover sets it while open
-    // its own press toggles: a second one while open closes it (the popover ignores presses on its anchor)
+    refs.addProjects.setAttribute('aria-expanded', 'false');
     refs.addProjects.addEventListener('click', () => (popover ? popover.close() : openPopover()));
     const row = mk('div', 'mk-tu-chiprow');
     row.append(refs.chips, refs.addProjects);
@@ -155,7 +141,6 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
     return b;
   }
 
-  // ---- the rules ----
   const rowOf = (r) => (refs.listEl ? refs.listEl.querySelector(`[data-uid="${r.uid}"]`) : null);
   const option = (value, text, { name = '', placeholder = false } = {}) => {
     const o = mk('option', '', text);
@@ -166,10 +151,8 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
   };
   async function fillPicker(sel) {
     const taken = new Set(rules.map((x) => x.project).filter(Boolean));
-    // "OPS · Operations": key, middle dot, name, as the boards (decided 2026-10-30)
     const choices = (src) => src.filter((p) => !taken.has(p.value))
       .map((p) => option(p.value, p.label && p.label !== p.value ? `${p.value} · ${p.label}` : p.value, { name: p.label }));
-    // §10 C: an option's text is not announced when it changes, so the loading and failure lines are also said (aria-live)
     const live = sel.parentElement ? sel.parentElement.querySelector('.mk-tu-plive') : null;
     const say = (t) => { if (live) live.textContent = t; };
     delete sel.dataset.failed;
@@ -187,15 +170,13 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
       const msg = (e && e.message) || FALLBACK_ERROR;
       sel.replaceChildren(option('', msg, { placeholder: true }));
       say(msg);
-      sel.dataset.failed = '1';   // asked again when the select takes focus
+      sel.dataset.failed = '1';
     }
   }
   function projectPicker(r) {
     const wrap = mk('div', 'select-wrap mk-tu-pwrap');
     const sel = mk('select', 'select mk-tu-project');
     sel.setAttribute('aria-label', TU_COPY.project);
-    // WCAG 3.2.2: on Windows, each arrow key on a closed select fires change, so a pick made with the keys stays pending
-    // until Enter or blur; a mouse pick (no key before it) commits at once
     let typed = false;
     const commit = (focusMove) => {
       const o = sel.selectedOptions[0];
@@ -218,12 +199,9 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
     });
     sel.addEventListener('change', () => { if (!typed) commit(true); });
     sel.addEventListener('blur', () => {
-      // after the focus has landed: a Tab into this row (its move select or remove button, replaced with the row)
-      // goes on to the fresh row's move select; a move out of the row stays where it went
       setTimeout(() => {
         const row = rowOf(r);
-        if (!row || doc.activeElement === sel) return;   // gone, or the window lost the focus (the select keeps it)
-        // a press on this row's remove button (Tab from the select reaches the move select first): it removes, not commits
+        if (!row || doc.activeElement === sel) return;
         if (doc.activeElement === row.querySelector('.mk-tu-remove')) return;
         const inRow = row.contains(doc.activeElement);
         if (commit(inRow)) typed = false;
@@ -262,7 +240,7 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
       const rm = mk('button', 'btn btn-quiet btn-icon mk-tu-remove');
       rm.type = 'button';
       rm.setAttribute('aria-label', r.project ? `Remove the ${r.project} rule` : 'Remove the new rule');
-      rm.append(icon(doc, 'trash', 16));   // board 1: a trash can, not ×
+      rm.append(icon(doc, 'trash', 16));
       rm.addEventListener('click', () => removeRule(r));
       row.append(rm);
     }
@@ -283,15 +261,13 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
     rowOf(r)?.remove();
     refreshRules();
     if (!refs.addRule.disabled) { refs.addRule.focus(); return; }
-    // S11: Add a project rule may be disabled now; the focus never falls to <body>, where Tab would leave the sheet
-    // (manage-sheet.mjs's focus trap): the row above takes it, its remove button, else its move select (All projects)
     const above = prev ? rowOf(prev) : null;
     (above?.querySelector('.mk-tu-remove') || above?.querySelector('.mk-tu-move') || refs.addProjects).focus();
   }
   function addRule() {
     const pending = rules.find((x) => x.project === null);
     if (pending) { rowOf(pending)?.querySelector('.mk-tu-project')?.focus(); return; }
-    const r = { uid: uid(), project: null, label: '', target: { kind: 'category', value: 'done' } };   // board 4: starts at Any Done status
+    const r = { uid: uid(), project: null, label: '', target: { kind: 'category', value: 'done' } };
     rules.push(r);
     refs.listEl.append(ruleRow(r));
     refreshRules();
@@ -330,7 +306,6 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
     return b;
   }
 
-  // ---- a status that is gone (board 5 E) ----
   function markGone(r) {
     const row = rowOf(r);
     if (!row || row.querySelector('.mk-tu-gone')) return;
@@ -343,7 +318,6 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
     rowOf(r)?.querySelector('.mk-tu-gone')?.remove();
     selects.get(r.uid)?.describe(null);
   }
-  /** STATUS_LOADS projects at a time; a project that cannot be read marks nothing (its listbox says why when opened, §10 D). */
   async function checkGone() {
     const todo = rules.filter((r) => r.project && r.target && r.target.kind === 'status');
     let next = 0;
@@ -359,8 +333,6 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
     await Promise.all(Array.from({ length: Math.min(STATUS_LOADS, todo.length) }, worker));
   }
 
-  // ---- the section ----
-  /** Close whatever is open (each widget drops its document listeners); the focus is left where it is. */
   function closeWidgets() {
     for (const s of selects.values()) s.destroy();
     selects.clear();
@@ -398,7 +370,7 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
     const carried = info.saved ? null : fromLegacy(info.legacy && info.legacy.target);
     rules = [{ uid: uid(), project: '', label: '', target: all ? all.target : (carried || { kind: 'none' }) },
       ...list(info.rules).filter((x) => x && x.project).map((x) => ({ uid: uid(), project: String(x.project), label: String(x.label || x.project), target: x.target }))];
-    baseline = JSON.stringify(collect());   // a carried-over All projects row is not a change (§10 B)
+    baseline = JSON.stringify(collect());
     el.hidden = false;
     paint();
     if (info.connection === 'saved') void checkGone();

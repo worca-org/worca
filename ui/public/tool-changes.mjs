@@ -1,7 +1,3 @@
-// Changes is parked. To turn it on, import createChangesKind from ui/public/tool-changes.mjs in app.js and register it with toolKinds.
-// ui/public/tool-changes.mjs — the Changes tool (issue 1064): a run's own diff (live while it runs, its final diff after),
-// or a project's or chat's uncommitted work (git diff HEAD plus new files). The server picks the source
-// (GET /api/tools/changes); app.js lends the Diff tab's renderer (diff-pane.mjs), so both draw the same rows.
 import { scopeQuery } from './tool-tabs.mjs';
 import { h } from './dom.mjs';
 import { jsonFetch } from './http.mjs';
@@ -13,13 +9,11 @@ const SOURCE_NOTE = Object.freeze({
 });
 const EMPTY = Object.freeze({ 'run-live': 'No changes yet.', 'run-final': 'No diff captured for this run.', 'working-tree': 'No uncommitted changes.' });
 
-/** Why Changes is off on a design chat with no project. */
 export const DESIGN_NO_CHANGES = 'A design keeps versions, not git changes: its rounds are in Design.';
 
 export function createChangesKind({ doc, fetch, renderDiff }) {
   const make = (tag, cls, text) => h(doc, tag, cls, text);
   const epochs = new Map();
-  /** `focus`: Refresh was used — the focus waits on the tool while it loads, then goes back to Refresh. */
   async function draw(tab, host, api, { focus = false } = {}) {
     const epoch = (epochs.get(tab.id) || 0) + 1;
     epochs.set(tab.id, epoch);
@@ -30,7 +24,6 @@ export function createChangesKind({ doc, fetch, renderDiff }) {
     const refresh = make('button', 'btn btn-sm tool-changes-refresh', 'Refresh');
     refresh.type = 'button';
     refresh.disabled = true;
-    // A diff is fetched on show and on Refresh, never per frame: each fetch runs git on the server.
     refresh.addEventListener('click', () => { const t = api.tab(tab.id); if (t) draw(t, host, api, { focus: true }); });
     const body = make('div', 'tool-changes-body');
     bar.append(note, refresh);
@@ -63,7 +56,6 @@ export function createChangesKind({ doc, fetch, renderDiff }) {
     kind: 'changes', label: 'Changes', icon: 'diff', order: 40,
     shortcut: { code: 'KeyG', key: 'G', ctrl: true, shift: true, label: 'Ctrl+Shift+G' },
     title: () => 'Changes',
-    // A design chat's folder keeps versions, not git history: Design's rounds are its changes.
     unavailable: (view) => (view && view.design && !view.project ? DESIGN_NO_CHANGES : null),
     mount: (tab, host, api) => draw(tab, host, api),
     unmount: (tab) => { epochs.set(tab.id, (epochs.get(tab.id) || 0) + 1); },

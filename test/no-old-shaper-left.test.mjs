@@ -1,10 +1,3 @@
-// test/no-old-shaper-left.test.mjs — plan 08 (08-12b): nothing of the old Shaper is left.
-// - The four folders (src/core/shape, src/shared/shape, ui/public/shape, ui/routes/shape) are gone.
-// - No file under src, ui or agents imports a path with /shape/. Import statements only: a comment may still name
-//   the old path (src/core/requirements/save.mjs, the ui/public/ask/* headers).
-// - The word wf_shape is only in src/core/migrations/old-shaper.mjs, the v116 ladder step's literals, and shaperSmallRuns only in
-//   the list of removed flags (an old settings.json can still hold it).
-// - No doc links docs/shape-it-first.md.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';

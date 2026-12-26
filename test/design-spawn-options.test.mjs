@@ -1,5 +1,3 @@
-// test/design-spawn-options.test.mjs — Design P2 Task 6: every agent prompt string (src/core/design/prompts.mjs) and the
-// spawn recipe, model, deny-rule and builder-cap resolution (src/core/design/spawn-options.mjs). SPEC C-2, C-3, M5, M13.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -26,7 +24,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const D = 'd_0123456789ab'; const W = () => designWorkDir(D);
-/** C1: every instruction file under the design library, as the CLI matches it (forward slashes, picomatch). */
 const EXCLUDES = () => [`${designRoot().replaceAll('\\', '/')}/**`];
 const base = { engine: 'claude', agentId: 'a_11111111', buildId: 'b_111111111111', designId: D, prompt: 'P', model: 'claude-sonnet-5-5', effort: 'medium', maxBudgetUsd: 3, denyRules: ['Read(//**/.env*)'], signal: new AbortController().signal, onEvent: () => {} };
 
@@ -143,7 +140,6 @@ test('deny rules: Ask read denies always; no write-tool denies', async () => {
   assert.ok(!d.includes('Write') && !d.includes('Edit'));
 });
 
-// ── Rows beyond the plan ────────────────────────────────────────────────────────────────────────────────────────────
 test('the spawn passes engine claude, the model pair and the session; a null resume id is left out', () => {
   const o = designSpawnOptions({ ...base, role: 'builder', stage: 'first', sectionId: 'hero', resumeSessionId: null });
   assert.equal(o.engine, 'claude');
@@ -202,8 +198,6 @@ test('model roles: a set slot gives its model and effort, an unset effort the ro
   const env = designSpawnOptions({ ...base, role: 'builder', stage: 'first', sectionId: 'hero', model: 'gw-model-1' }).modelEnv;
   assert.equal(env?.ANTHROPIC_BASE_URL, 'http://127.0.0.1:9');
   assert.deepEqual(env, resolveModelEnv('gw-model-1', { tag: base.agentId }));
-  // A bridged model: the loopback bridge books its calls under the agent id, and a provider that is not ready throws
-  // `auth` out of designSpawnOptions (Task 10's _spawnOnce turns it into the outcome's error). Fixture as bridge-server's.
   await updateProvider('openai', { apiKey: 'sk-design-test', baseUrl: 'https://gateway.example.com/v1' });
   await addGlobalModel({ id: 'gw-bridged', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-x', apiKey: '${WORCA_DESIGN_TEST_UNSET_KEY}' } });
   const bridged = () => designSpawnOptions({ ...base, role: 'builder', stage: 'first', sectionId: 'hero', model: 'gw-bridged' });

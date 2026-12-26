@@ -1,4 +1,3 @@
-// test/member-prs.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -94,11 +93,9 @@ test('archive refresh: a branch dropped as unchanged (07-3 C14) is never looked 
     return ok('');
   });
   try {
-    // A single run: no lookup at all, no PR attached.
     await refreshFinalPrs({ id: 'dropped01', pr_url: null }, { id: 'dropped01', target: 'project', projectDir: '/r/api', branch: dropped });
     assert.deepEqual(heads, [], 'the dropped name was not looked up');
     assert.equal(readPrState('dropped01'), null);
-    // A workspace run: only the member that kept its branch is looked up.
     const primary = tmpDir('worca-cc-mpr-drop-');
     const { id } = await seedWorkspacePipeline(primary, 'wks-drop-00000003', {
       title: 'Drop', status: 'done', projects: MEMBERS, projectKeys: MEMBERS.map((m) => m.projectKey),

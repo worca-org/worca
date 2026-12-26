@@ -1,7 +1,3 @@
-// test/api-workflow-tests.test.mjs — the Tests routes end to end on the mock engine (flag workflowTests): examples and a
-// file, a past run as an example (D29), a test of v1 against the draft with the quick check, reuse (D26), the compare
-// and side-by-side reads, Try it once now, and that no try reaches the Runs list (D21). Also the server's runner deps:
-// a paused try's reason reaches the runner, the dialog's connector notes (D35), and a try cannot be paused.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -72,7 +68,6 @@ test('examples, a past run as an example, a test of v1 against the draft, reuse,
   assert.equal('testable' in o || 'reason' in o, false, '3a D62: every workflow can be tested, so the overview no longer says so');
   assert.equal((await call('POST', '/api/workflows/wf_api_t/versions', { note: 'First' })).status, 201);
 
-  // A past run of v1 (a normal run: it stays in the Runs list), turned into an example with the person's verdict.
   const usage = Buffer.from('filter,uses\nstatus,120\n').toString('base64');
   const past = await call('POST', '/api/run', { noProject: true, workflowId: 'wf_api_t', prompt: 'Plan saved filters for reports', mock: true,
     extras: [{ name: 'usage.csv', dataBase64: usage }] });
@@ -83,7 +78,6 @@ test('examples, a past run as an example, a test of v1 against the draft, reuse,
   const fr = await call('POST', `${WF}/examples/from-run`, { pipelineId: past.body.pipelineId, name: 'Saved filters', verdict: 'not-good', note: 'It ignored the usage data.' });
   assert.equal(fr.status, 201, JSON.stringify(fr.body));
   assert.deepEqual([fr.body.example.files.map((f) => f.name), fr.body.example.from.verdict, fr.body.example.from.use, fr.body.skipped], [['usage.csv'], 'not-good', 1, []]);
-  // The run's folder was its agent's to write in: a link in place of the folder its files sat in brings no other file in.
   if (process.platform !== 'win32') {
     const { findPipelineRowById, runDirForRow } = await import('../src/core/artifacts.mjs');
     const extras = join(await runDirForRow(findPipelineRowById(past.body.pipelineId)), 'extras');
@@ -98,21 +92,18 @@ test('examples, a past run as an example, a test of v1 against the draft, reuse,
     assert.equal((await call('DELETE', `${WF}/examples/${linked.example.id}`)).status, 200);
   }
 
-  // A written example with a file.
   const ex = (await call('POST', `${WF}/examples`, { name: 'Bulk invoice export', request: 'Plan a bulk invoice export.', checks: [{ kind: 'words', min: 1 }], tries: 1 })).body.example;
   const up = await call('POST', `${WF}/examples/${ex.id}/files`, { name: 'notes.md', dataBase64: Buffer.from('# Notes').toString('base64') });
   assert.deepEqual(up.body.example.files.map((f) => [f.name, f.size]), [['notes.md', 7]]);
   o = (await call('GET', WF)).body;
-  // U-T7 (D7): the draft is still the saved v1, so it has no column of its own.
   assert.deepEqual([o.columns.map((c) => c.label), o.draftSameAs], [['v1 · in use'], 1]);
   const saved = o.examples.find((e) => e.name === 'Saved filters');
   assert.deepEqual([saved.cells['1'], saved.cells.draft, saved.files], [{ passed: null, total: null, stale: false, past: 'not-good' }, null, ['usage.csv']]);
   assert.equal(o.pastRuns.length, 1);
 
-  // Test v1 against the draft on the written example, with the free quick check.
   const plan = (await call('GET', `${WF}/plan?a=1&b=draft&examples=${ex.id}&tries=1`)).body;
   assert.deepEqual([plan.a.want, plan.a.reusable, plan.b.label], [1, 0, 'Your draft (same as v1)']);
-  assert.equal(plan.perTryMs, null, 'finding 4: mock mode and no mock try yet: not known yet, not the past normal run\'s time');   // U-T4: the draft is still the saved v1, so "your changes" would be untrue
+  assert.equal(plan.perTryMs, null, 'finding 4: mock mode and no mock try yet: not known yet, not the past normal run\'s time');
   assert.deepEqual(plan.connectors, { mode: 'pretend', pretend: [], off: [], scripts: [], quickScripts: [], engines: [], personalOff: true },
     "board 30: no connector, no script step, Claude only; 3b (D78): Pretend on Claude Code, so the person's plugins are off");
   const started = await call('POST', `${WF}/runs`, { a: 1, b: 'draft', exampleIds: [ex.id], tries: 1, quickCheck: true, capUsd: 5 });
@@ -121,7 +112,7 @@ test('examples, a past run as an example, a test of v1 against the draft, reuse,
   assert.deepEqual([busy.status, busy.body.error], [409, 'A test of this workflow is running. Wait for it, or stop it first.'], 'one test at a time (D37)');
   assert.equal((await call('POST', `${WF}/examples/${ex.id}/try-once`, {})).status, 409, 'Try it once now waits too');
   const p = await finished(started.body.run.id);
-  assert.deepEqual([p.run.status, p.run.connectors, p.quick.status, p.done, p.total, p.title], ['done', 'pretend', 'passed', 2, 2, 'Your draft (same as v1) compared with v1']);   // pre-merge QA (U3): the draft is v1, unchanged
+  assert.deepEqual([p.run.status, p.run.connectors, p.quick.status, p.done, p.total, p.title], ['done', 'pretend', 'passed', 2, 2, 'Your draft (same as v1) compared with v1']);
   assert.ok(p.rows.every((r) => r.summary === 'Done · 1 of 1 passed' || r.summary === 'Done · 0 of 1 passed'));
   const c = (await call('GET', `${WF}/runs/${started.body.run.id}/compare`)).body;
   assert.equal(c.title, 'Your draft (same as v1) compared with v1');
@@ -134,23 +125,19 @@ test('examples, a past run as an example, a test of v1 against the draft, reuse,
   assert.equal(whole.status, 200);
   assert.equal((await call('POST', `${WF}/runs/${started.body.run.id}/continue`)).status, 400, 'only a stopped test can be finished');
 
-  // D21: no try is in the Runs list; the past run is.
   const tryIds = store.triesOfRun(started.body.run.id).map((t) => t.pipelineId);
   const listed = (await call('GET', '/api/history')).body.pipelines.map((x) => x.id);
   assert.ok(listed.includes(past.body.pipelineId));
   assert.ok(tryIds.every((id) => id && !listed.includes(id)));
 
-  // D26: v1's try is reused; only the draft is tried again.
   const plan2 = (await call('GET', `${WF}/plan?a=1&b=draft&examples=${ex.id}&tries=1`)).body;
   assert.equal(plan2.a.reusable, 1);
-  // Mock browser check, finding 4: in mock mode the Time row's per-try time comes from the mock tries' own times (U-T8).
   assert.equal(typeof plan2.perTryMs, 'number', 'the finished mock tries give the estimate its time');
   assert.equal(plan2.perTryMs, service.perTryMs('wf_api_t', { mock: true }), 'the mock tries\' time, never a normal run\'s');
   const again = await call('POST', `${WF}/runs`, { a: 1, b: 'draft', exampleIds: [ex.id], tries: 1, reuseA: true, capUsd: 5 });
   await finished(again.body.run.id);
   assert.equal(store.triesOfRun(again.body.run.id).filter((t) => t.runId === again.body.run.id).length, 1);
 
-  // U-T14 (F34): an example marked good from a past run of v1 now has v1's tries; the cell says the tries replaced that mark.
   getDb().prepare('UPDATE wf_test_examples SET from_pipeline = ?, from_use = ?, from_verdict = ? WHERE id = ?').run(past.body.pipelineId, store.useRef(1), 'good', ex.id);
   const marked = (await call('GET', WF)).body.examples.find((e) => e.id === ex.id);
   assert.equal(marked.cells['1'].past, null);
@@ -158,7 +145,6 @@ test('examples, a past run as an example, a test of v1 against the draft, reuse,
   assert.equal(marked.cells.draft.pastGood, false, 'a version the past run was not of has no such flag');
   getDb().prepare('UPDATE wf_test_examples SET from_pipeline = NULL, from_use = NULL, from_verdict = NULL WHERE id = ?').run(ex.id);
 
-  // Try it once now: one try of the draft; the side by side has one column.
   const once = await call('POST', `${WF}/examples/${ex.id}/try-once`, {});
   assert.equal(once.status, 201);
   assert.equal(once.body.run.connectors, 'pretend', 'Try it once now always pretends (D35)');
@@ -210,12 +196,11 @@ test('the dialog notes (D35): the file servers a try without a project loads, an
     const plan = (await call('GET', `${WF}/plan?b=draft&tries=1`)).body;
     assert.deepEqual(plan.connectors.off, [{ name: 'shared_db', reason: 'file-server' }]);
     const codex = await service.testPlan('wf_api_t', { b: 'draft', tries: 1 }, { connectorsPreview: async () => ({ copies: [], fileServers: [] }), runEngine: 'codex' });
-    assert.deepEqual(codex.connectors.engines, ['OpenAI Codex']);   // the engine catalog's name (dev renamed Codex)
+    assert.deepEqual(codex.connectors.engines, ['OpenAI Codex']);
   } finally { await rm(join(root, '.mcp.json'), { force: true }); }
 });
 
 test('the example routes: edit, delete a file, add from runs, stop a test, a try is no past run, bad ids, a deleted workflow', { timeout: 300000 }, async () => {
-  // A Windows-unsafe file name is refused at the route too (400, the store's plain-name text).
   const ex = (await call('POST', `${WF}/examples`, { name: 'Edit me', request: 'Plan a CSV import.', tries: 1 })).body.example;
   const nul = await call('POST', `${WF}/examples/${ex.id}/files`, { name: 'nul.txt', dataBase64: Buffer.from('x').toString('base64') });
   assert.deepEqual([nul.status, nul.body.error], [400, 'give the file a plain name, such as notes.md']);
@@ -225,7 +210,6 @@ test('the example routes: edit, delete a file, add from runs, stop a test, a try
   const delFile = await call('DELETE', `${WF}/examples/${ex.id}/files/a.md`);
   assert.deepEqual([delFile.status, delFile.body.example.files], [200, []]);
 
-  // From runs: ids are de-duplicated, and one run that cannot become an example adds none of them.
   const pastId = (await service.recentRuns('wf_api_t'))[0].pipelineId;
   const tryId = store.triesOfRun(store.listTestRuns('wf_api_t').at(-1).id)[0].pipelineId;
   const pr = (await call('GET', `/api/workflow-tests/past-run/${tryId}`)).body;
@@ -234,7 +218,6 @@ test('the example routes: edit, delete a file, add from runs, stop a test, a try
   const before = count();
   const mixed = await call('POST', `${WF}/examples/from-runs`, { pipelineIds: [pastId, tryId] });
   assert.deepEqual([mixed.status, mixed.body.error, count()], [400, 'A test try cannot become an example.', before], 'nothing is added');
-  // A run whose request is too long for an example: checked with the others before anything is added.
   const longId = 'f00dfeed';
   const db = getDb();
   db.prepare('CREATE TEMP TABLE IF NOT EXISTS p_copy AS SELECT * FROM pipelines WHERE 0').run();
@@ -246,25 +229,21 @@ test('the example routes: edit, delete a file, add from runs, stop a test, a try
   assert.deepEqual([long.status, long.body.error, count()], [400, 'the request is longer than 100000 characters', before], 'nothing is added');
   const twice = await call('POST', `${WF}/examples/from-runs`, { pipelineIds: [pastId, pastId] });
   assert.deepEqual([twice.status, twice.body.examples.length, twice.body.skipped, count()], [201, 1, [], before + 1]);
-  // U-T14 (F25): the run it came from says which example it already is; the others say nothing.
   const listed = await service.recentRuns('wf_api_t');
   assert.equal(listed.find((r) => r.pipelineId === pastId).alreadyExample, twice.body.examples[0].name);
   assert.ok(listed.filter((r) => r.pipelineId !== pastId).every((r) => r.alreadyExample === null));
   assert.equal((await call('DELETE', `${WF}/examples/${twice.body.examples[0].id}`)).status, 200);
   assert.equal(count(), before);
 
-  // exampleIds must be whole numbers: a 400, not "no example NaN".
   const nan = await call('POST', `${WF}/runs`, { a: 1, b: 'draft', exampleIds: ['x'], tries: 1 });
   assert.deepEqual([nan.status, nan.body.error], [400, 'example must be a whole number']);
 
-  // Stop a running test: its tries stop, the test says the person stopped it.
   const run = (await call('POST', `${WF}/runs`, { a: 1, b: 'draft', exampleIds: [ex.id], tries: 3, reuseA: false })).body.run;
   assert.equal((await call('GET', `${WF}/runs/${run.id}`)).body.run.status, 'running', 'still running when the stop is sent (else this row proves nothing)');
   assert.deepEqual((await call('GET', WF)).body.running.exampleIds, [ex.id], 'U-T9 (F17): the overview names the examples the running test tries');
   const stopped = await call('POST', `${WF}/runs/${run.id}/stop`);
   assert.deepEqual([stopped.status, stopped.body.run.status, stopped.body.run.stopReason], [200, 'stopped', 'person']);
 
-  // A deleted workflow's examples cannot be edited, and its test cannot be finished; stopping stays allowed.
   assert.equal((await call('DELETE', '/api/workflows/wf_api_t')).status, 200);
   for (const [method, p, body] of [['PUT', `${WF}/examples/${ex.id}`, { name: 'x' }], ['DELETE', `${WF}/examples/${ex.id}`],
     ['POST', `${WF}/examples/${ex.id}/files`, { name: 'b.md', dataBase64: 'eA==' }], ['DELETE', `${WF}/examples/${ex.id}/files/b.md`],

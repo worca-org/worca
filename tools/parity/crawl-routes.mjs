@@ -1,30 +1,17 @@
-// tools/parity/crawl-routes.mjs — every hash route the app registers (D5). Top-level views and settings cards come from the
-// served modules (topnav.mjs PAGE_TITLES, settings-index.mjs SETTING_ENTRIES); the tab lists are read by name from the source
-// of the modules in TAB_SOURCES. Params are filled from the seed; a route that cannot be filled is "unfillable" and fails the run.
-// The lists: WS_TABS, WD_TABS, PROJ_TABS, PD_TABS, TP_TABS, HD_TABS, RD_TABS, SETTINGS_TABS,
-// SETTINGS_FORM_TABS. A wrong pattern is not silent: its routes never render, so coverage lists them as unvisited and
-// the run fails.
-/** The modules under ui/public that hold a tab list. test/parity-crawl.test.mjs fails when a list sits anywhere else. */
 export const TAB_SOURCES = ['router.mjs', 'team-policy/policy-page.mjs', 'projects/project-page.mjs',
   'workspace-map/workspaces-page.mjs', 'history/saved-tabs.mjs', 'run-page/live-tab-row.mjs'];
 export const TAB_ROUTES = {
   SETTINGS_TABS: (t) => (t === 'general' ? ['#settings'] : [`#settings/${t}`]),
-  SETTINGS_FORM_TABS: () => [],   // the subset of SETTINGS_TABS painted from GET /api/settings: same routes, no new ones
+  SETTINGS_FORM_TABS: () => [],
   PROJ_TABS: (t, s) => [`#projects/${s.projectKey}/${t}`],
-  PD_TABS: (t, s) => [`#projects/${s.projectKey}/${t}`],        // project detail's object list (key:); same hash space as PROJ_TABS
+  PD_TABS: (t, s) => [`#projects/${s.projectKey}/${t}`],
   WS_TABS: (t, s) => [`#workspaces/${s.workspaceId}/${t}`],
-  WD_TABS: (t, s) => [`#workspaces/${s.workspaceId}/${t}`],     // workspace detail's object list (key:)
-  HD_TABS: (t, s) => [`#history/${s.projectKey}/${s.pipelineId}/details/${t}`],   // history/history-detail.mjs hdHash(…, 'details', tab)
+  WD_TABS: (t, s) => [`#workspaces/${s.workspaceId}/${t}`],
+  HD_TABS: (t, s) => [`#history/${s.projectKey}/${s.pipelineId}/details/${t}`],
   RD_TABS: (t) => [`#running/{held}/details/${t}`],
   GROUP_TABS: (t, s) => [`#group/${s.groupId}/${t}`],
-  TP_TABS: () => [],          // in-page tabs on #team-policy: exercised as elements, not routes
+  TP_TABS: () => [],
 };
-// PD/WD share the PROJ/WS hash space (parseProjParam, parseWsParam); RD is runDetailParts.
-// test/parity-crawl.test.mjs fails the moment a new *_TABS list appears without a mapping.
-// Routes no list names (workflows/agents/scripts sub-pages, marketplace, connectors, the Models tabs with
-// the Jobs blocks and the Providers rows, chat/new, requirements sub-pages, team-metrics/timeline).
-// Each is pinned to a string in ui/public by a test.
-/** PAGE_TITLES views that are only ever a detail page, catalogued with their id (none today: #group is a Runs route). */
 export const VIEW_ROUTES = {};
 export const STATIC_ROUTES = ['#chat/new', '#chat/{threadId}', '#new', '#new/schedule', '#getting-started', '#runs',
   '#running/{held}', '#history/{projectKey}/{pipelineId}', '#schedules', '#stats', '#team-metrics',
@@ -37,10 +24,6 @@ export const STATIC_ROUTES = ['#chat/new', '#chat/{threadId}', '#new', '#new/sch
   '#models/providers', '#models/providers/copilot', '#models/providers/openrouter', '#models/providers/openai', '#models/providers/anthropic',
   '#models/providers/speech', '#models/providers/images', '#models/providers/sound'];
 
-/**
- * Plain string lists (`['general', 'tags']`) give their strings. Object lists (`[{ key: 'overview', label: …, level: … }]`)
- * give their `key:` values only: their labels, levels, flag names and comments are quoted strings too.
- */
 export function tabListsOf(source) {
   const out = {};
   for (const m of source.matchAll(/\bconst ([A-Z][A-Z0-9_]*_TABS)\s*=\s*\[([\s\S]*?)\];/g)) {
@@ -50,11 +33,6 @@ export function tabListsOf(source) {
   return out;
 }
 
-/**
- * { registered: [hash…], unfillable: [pattern…] }. `views` from PAGE_TITLES, `cards` from SETTING_ENTRIES[].href,
- * `source` is the text of the TAB_SOURCES modules, joined;
- * `groupTabs` is group-page.mjs GROUP_TABS as given ([id, label] pairs), `marketplaceTabs` is marketplace/page.mjs TABS.
- */
 export function catalogue({ source, views, cards, groupTabs = [], marketplaceTabs = [], ids }) {
   const lists = { ...tabListsOf(source), GROUP_TABS: groupTabs.map((t) => (Array.isArray(t) ? t[0] : t)) };
   const pats = [...views.map((v) => VIEW_ROUTES[v] ?? `#${v}`), ...cards, ...marketplaceTabs.map((t) => `#marketplace/${t}`), ...STATIC_ROUTES];

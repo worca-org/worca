@@ -1,6 +1,3 @@
-// test/ui-folder-browser.test.mjs
-// JSDOM tests for the add-project Browse button: native-dialog happy path and
-// the in-app folder-browser modal fallback.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,7 +7,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -42,7 +38,7 @@ async function boot({ fetchHandler } = {}) {
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only global */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
@@ -150,7 +146,6 @@ const LISTINGS = {
   '': { path: '/home/me', parent: '/home', home: '/home/me', dirs: [{ name: 'a', path: '/home/me/a' }, { name: 'dev', path: '/home/me/dev' }] },
   '/home/me/dev': { path: '/home/me/dev', parent: '/home/me', home: '/home/me', dirs: [{ name: 'b', path: '/home/me/dev/b' }] },
 };
-// Any other path (the '' seed, '/home/me') answers the home listing.
 const dirsHandler = (status) => (u, opts) => {
   if (u.endsWith('/api/fs/pick-folder') && opts.method === 'POST') {
     return Promise.resolve({ ok: true, status: 200, json: async () => (typeof status === 'function' ? status(opts) : status) });

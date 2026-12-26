@@ -1,7 +1,3 @@
-// test/feature-pull-modal.test.mjs — the document modal adapter (feature-pull/modal.mjs): the wrapper the run-setup
-// overlay's CSS expects, a form guard (backdrop never closes), Escape unless busy, a focus trap, focus restored to the
-// trigger, and onClose exactly once per close path. jsdom only.
-
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

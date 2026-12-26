@@ -1,15 +1,8 @@
-// test/helpers/secret-literals.mjs — file-stored secrets in all four stores, in dev's shapes, written as raw JSON at
-// 0600 (as an install from before the vault left them), and the reader that tells, per secret, whether its file holds
-// the literal or a vault reference and what that reference resolves to. Shared by the migration tests and the
-// settings-child `seed-literals` command, so every test seeds and checks the same set. It loads neither the vault nor
-// the OS-store fake (the flag-off pair runs the seed and forbids the fake): the readers take a vault from the caller.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isVaultRef } from '../../src/core/secrets/refs.mjs';
 
-/** In every seeded value: a leak check looks for it. */
 export const CANARY = 'cnry7d3f';
-/** The proxy NT hash is 32 hex characters, so it carries its own marker. */
 const NT_HASH = (tag) => `c0ffee${Buffer.from(tag).toString('hex').padEnd(26, '0').slice(0, 26)}`;
 export const SAVED_AT = '2026-01-02T03:04:05.000Z';
 export const PLUGIN = 'vault-a';
@@ -17,10 +10,6 @@ export const MCP_SERVER = 'manual:pg';
 
 const value = (tag, slot) => `${CANARY}-${tag}-${slot}`;
 
-/**
- * Every seeded secret: `id`, `store`, the vault `field` (owner), the file it lives in (`file(home, worca)`), the
- * path of its raw value in that file, and its literal for `tag`.
- */
 export function secretSlots(tag = 'a') {
   return [
     { id: 'settings.openai', store: 'settings', field: 'providers.openai.apiKey', file: 'settings', path: ['providers', 'openai', 'apiKey'], value: value(tag, 'openai') },
@@ -35,7 +24,6 @@ export function secretSlots(tag = 'a') {
   ];
 }
 
-/** The four secret files of a seeded install. */
 export function secretFiles(home, worca) {
   return {
     settings: join(home, '.worca-cc', 'settings.json'),
@@ -50,16 +38,11 @@ const writeRaw = (file, obj) => {
   writeFileSync(file, JSON.stringify(obj, null, 2) + '\n', { mode: 0o600 });
 };
 
-/**
- * Write the literals of `secretSlots(tag)` into `home` (settings.json) and `worca` (the Worca home), plus the values a
- * migration must leave alone: a `${VAR}` key, a readable model env key and an `{ $env }` MCP secret. `big` adds a
- * 65 537-byte provider key (too large for the vault).
- */
 export function seedLiterals({ home, worca, tag = 'a', big = false }) {
   const v = Object.fromEntries(secretSlots(tag).map((s) => [s.id, s.value]));
   const files = secretFiles(home, worca);
-  let secretVault;   // the vault setting a test already stored stays
-  try { ({ secretVault } = JSON.parse(readFileSync(files.settings, 'utf8'))); } catch { /* no settings yet */ }
+  let secretVault;
+  try { ({ secretVault } = JSON.parse(readFileSync(files.settings, 'utf8'))); } catch {}
   writeRaw(files.settings, {
     ...(secretVault ? { secretVault } : {}),
     providers: {
@@ -85,11 +68,6 @@ export function seedLiterals({ home, worca, tag = 'a', big = false }) {
 
 const at = (obj, path) => path.reduce((x, k) => (x == null ? undefined : x[k]), obj);
 
-/**
- * Per secret id: `{ raw, ref, value }` — `ref` whether the file holds a vault reference, `value` what the file's
- * value reads as (the literal itself, or the reference resolved through `vault` for its own owner; null when it
- * does not resolve).
- */
 export async function readSecrets({ home, worca, vault, tag = 'a' }) {
   const files = secretFiles(home, worca);
   const parsed = {};
@@ -106,7 +84,6 @@ export async function readSecrets({ home, worca, vault, tag = 'a' }) {
   return out;
 }
 
-/** The entries of `vault` that are not `droppedAt`-marked ([] when there is no vault file). */
 export async function liveEntries(vault) {
   return (await vault.list()).filter((e) => e.droppedAt === undefined);
 }

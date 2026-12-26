@@ -1,5 +1,3 @@
-// test/ui-new-run-late-projects.test.mjs — a chat card opened in New run before the list of projects is there: the card's project, not
-// the last one used. The list is held back from the start of the page, so the file has one boot of its own.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';

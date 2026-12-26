@@ -1,8 +1,3 @@
-// src/core/mcp/test.mjs
-// Test (spec §7.3): start one membership exactly as a spawn would (P3 materializeCopy: launcher,
-// keep-list env, MCPCHILD_* declared env; agentSpawn under isolation), run initialize + tools/list
-// through the MCP SDK with a 2-minute bound (timeouts.mjs), kill the whole process tree, and store the result. The
-// connect runs outside the store lock; recordTest re-reads under it and writes only this entry.
 import { spawn, spawnSync } from 'node:child_process';
 import { McpStoreError, recordTest, toolNameOf } from './store.mjs';
 import { flagEnabled } from '../flags.mjs';
@@ -19,12 +14,10 @@ import { currentOwner } from '../billing.mjs';
 import { MCP_STARTUP_MS, mcpStartupMs } from './timeouts.mjs';
 
 export const TEST_TIMEOUT_MS = MCP_STARTUP_MS.test;
-const MAX_TOOLS = 10000;   // a tools/list that pages past this fails the Test (a cursor that never ends fills the heap)
+const MAX_TOOLS = 10000;
 const REF_RE = /\$\{(MCPSECRET_[0-9A-F]{8})\}/g;
 const own = (o, k) => !!o && Object.hasOwn(o, k);
-const SCHEMA_MAX = 20000;   // a tool's input schema is kept up to 20 KB of JSON: tests.json holds every membership's last Test
-/** What a Test keeps of one listed tool: its name, and for the workflow-test stand-ins (D35) its description, input
- *  schema and annotations. */
+const SCHEMA_MAX = 20000;
 export function toolRecord(x) {
   const out = { name: String((x && x.name) ?? '') };
   if (x && typeof x.description === 'string' && x.description) out.description = x.description.slice(0, 2000);
@@ -33,10 +26,6 @@ export function toolRecord(x) {
   return out;
 }
 
-/** One membership as a spawn would start it (P3 materializeCopy, this membership only, with the
- *  context's host facts): `{ entry, env, secretValues, fingerprint }`, or the §7.3 refusal as a
- *  McpStoreError (400 "fill in <field>" for a missing required field, else 409). A Team member nobody
- *  consented to never runs, not even for a Test. */
 export function materializeForTest(ctx, setId, serverId) {
   const live = setMembers(ctx, setId);
   if (!live) throw new McpStoreError(404, 'set not found');
@@ -57,7 +46,6 @@ export function materializeForTest(ctx, setId, serverId) {
   return { entry: mat.server, env: mat.env, secretValues: mat.secretValues, fingerprint: mat.fingerprint };
 }
 
-/** The entry with its `${MCPSECRET_…}` refs replaced from `env`, single pass (no `claude` in between). */
 function expand(entry, env) {
   const fill = (s) => (typeof s === 'string' ? s.replace(REF_RE, (m, n) => (own(env, n) ? env[n] : m)) : s);
   const map = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, fill(v)]));
@@ -66,20 +54,15 @@ function expand(entry, env) {
     : { type: entry.type, url: fill(entry.url), headers: map(entry.headers) };
 }
 
-/** The SDK, loaded by the first Test rather than with the server. */
 const loadSdk = () => Promise.all([
   import('@modelcontextprotocol/sdk/client/index.js'), import('@modelcontextprotocol/sdk/client/streamableHttp.js'),
   import('@modelcontextprotocol/sdk/client/sse.js'), import('@modelcontextprotocol/sdk/shared/stdio.js'),
 ]);
 
-/** A Transport over a spawned child's stdio (the SDK's own framing), so the child is ours to spawn. Nothing
- *  throws out of a stream listener: there it would end the whole server (the SDK's ReadBuffer throws once a
- *  line passes 10 MB); such a server closes, and the reason becomes its last stderr line. */
 function childTransport(child, stderr, { ReadBuffer, serializeMessage }) {
   const buf = new ReadBuffer();
   const t = {
     async start() {
-      // Out of file handles: a child with no streams. Its 'error' comes next, and `stderr` holds the reason by then.
       if (!child.stdout) await new Promise((_, reject) => { child.once('error', () => reject(new Error('the server could not start'))); });
       child.stdout.on('data', (chunk) => {
         try { buf.append(chunk); } catch (err) {
@@ -95,10 +78,8 @@ function childTransport(child, stderr, { ReadBuffer, serializeMessage }) {
           t.onmessage?.(msg);
         }
       });
-      child.stderr.setEncoding?.('utf8');   // a character that two chunks share stays one, or a secret with it is not known
+      child.stderr.setEncoding?.('utf8');
       child.stderr.on('data', (c) => stderr.add(String(c)));
-      // A server that stops reading (closed its stdin, or exited between two writes) fails the next write with EPIPE:
-      // an 'error' nobody hears would end the worca server; here it ends the connection, with that reason.
       child.stdin.on('error', (err) => { stderr.add(`\n${err.message}\n`); t.onclose?.(); });
       child.on('close', () => t.onclose?.());
     },
@@ -108,9 +89,6 @@ function childTransport(child, stderr, { ReadBuffer, serializeMessage }) {
   return t;
 }
 
-/** Kill the probe's process tree: the group on POSIX (and through sudo under agent isolation),
- *  `taskkill /T /F` on Windows, where killing the cmd.exe wrapper alone leaves npx/node running. taskkill and the
- *  sudo kill run only while the child runs: after it exits its pid may be reused (script-runner killTree does the same). */
 export function killProbe(child, { platform = process.platform, agent = null, kill = process.kill,
   spawnSyncImpl = spawnSync, killGroup = killAgentGroup } = {}) {
   const alive = child.exitCode == null && child.signalCode == null;
@@ -118,17 +96,15 @@ export function killProbe(child, { platform = process.platform, agent = null, ki
     if (alive) spawnSyncImpl('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
     return;
   }
-  try { kill(-child.pid, 'SIGKILL'); } catch { /* the group is gone */ }
+  try { kill(-child.pid, 'SIGKILL'); } catch {}
   if (agent && alive) killGroup(child.pid, agent);
 }
 
-/** initialize + tools/list against one expanded entry → tool records (toolRecord). Throws on failure or timeout;
- *  `err.rejected` marks an HTTP 401/403 (http/sse only). */
 export async function probe(entry, { platform = process.platform, env = process.env, agent = null, spawnImpl = spawn,
   timeoutMs = TEST_TIMEOUT_MS, kill = killProbe, redact = (s) => s } = {}) {
   const [{ Client }, { StreamableHTTPClientTransport }, { SSEClientTransport }, stdio] = await loadSdk();
   const client = new Client({ name: 'worca-test', version: '1.0.0' });
-  const stderr = streamTail(20_000, redact);   // long enough for a whole crash, whose message stands before its stack
+  const stderr = streamTail(20_000, redact);
   let child = null;
   let rejected = false;
   let transport;
@@ -138,13 +114,11 @@ export async function probe(entry, { platform = process.platform, env = process.
     let spawnEnv = { ...keepListEnv(env, platform), ...entry.env };
     if (agent) ({ file, args, env: spawnEnv } = agentSpawn(file, args, spawnEnv, agent));
     child = spawnImpl(file, args, { env: spawnEnv, stdio: ['pipe', 'pipe', 'pipe'], detached: platform !== 'win32', windowsHide: true });
-    // A spawn that fails (no sudo, EMFILE, EAGAIN) emits 'error' and then 'close'; an 'error' nobody hears ends the server.
     child.on('error', (err) => stderr.add(`\n${err.message}\n`));
     transport = childTransport(child, stderr, stdio);
   } else {
     const fetchSeen = async (url, init) => {
       const r = await fetch(url, init);
-      // Streamable HTTP's optional GET stream fails quietly; there only a POST's 401/403 is the token's.
       if ((r.status === 401 || r.status === 403) && (entry.type === 'sse' || init?.method === 'POST')) rejected = true;
       return r;
     };
@@ -153,8 +127,6 @@ export async function probe(entry, { platform = process.platform, env = process.
   }
   let timer;
   try {
-    // The SDK ends each request after 60 s of its own (DEFAULT_REQUEST_TIMEOUT_MSEC) unless told otherwise:
-    // hand it the whole bound, so the race below is the only limit.
     const request = { timeout: timeoutMs };
     const work = (async () => {
       await client.connect(transport, request);
@@ -175,21 +147,18 @@ export async function probe(entry, { platform = process.platform, env = process.
   } catch (err) {
     if (rejected) throw Object.assign(new Error('token rejected'), { rejected: true });
     const last = crashLine(stderr.text()).slice(-2000);
-    // fetch's own message is a bare "fetch failed"; the reason (ENOTFOUND, ECONNREFUSED…) is its cause.
     const why = err.cause?.message && !err.message.includes(err.cause.message) ? `${err.message}: ${err.cause.message}` : err.message;
     throw new Error(last ? `${why}: ${last}` : why);
   } finally {
     clearTimeout(timer);
-    if (child?.pid) kill(child, { platform, agent });   // none: it never started
+    if (child?.pid) kill(child, { platform, agent });
     await client.close().catch(() => {});
   }
 }
 
-const inflight = new Map();   // membership key → the run in progress
-const queued = new Map();     // membership key → the run a Save queued behind it (it tests what was saved)
+const inflight = new Map();
+const queued = new Map();
 
-/** POST /api/mcp/sets/:setId/members/:serverId/test. Concurrent calls for one membership share a run: the
- *  one a Save queued when there is one, else the one in progress. `probeImpl` is a test seam. */
 export function testMembership(setId, serverId, { probeImpl = probe } = {}) {
   const key = `${setId}|${serverId}`;
   if (queued.has(key)) return queued.get(key);
@@ -205,8 +174,6 @@ async function runTest(setId, serverId, probeImpl) {
   let result;
   try {
     const listed = await probeImpl(expand(m.entry, m.env), { agent, redact: redactor.text, timeoutMs: mcpStartupMs('test') });
-    // Flag-off review: `tools` stays the list of names every Worca reads; the details the workflow-test stand-ins offer
-    // (D35) go beside it, and only while workflow tests are on.
     const defs = (Array.isArray(listed) ? listed : []).map((t) => (typeof t === 'string' ? { name: t } : t));
     result = { at, ok: true, tools: defs.map(toolNameOf), error: null, fingerprint: m.fingerprint,
       ...(flagEnabled('workflowTests') ? { toolDefs: defs } : {}) };
@@ -217,9 +184,6 @@ async function runTest(setId, serverId, probeImpl) {
   return result;
 }
 
-/** Fire-and-forget re-tests (§7.3). One that finds its membership's probe in flight runs after it, so a
- *  Save always gets a Test of what it saved. A refusal (an unfilled field, a disabled plugin) is expected
- *  and stays quiet; anything else is logged. */
 export function retestInBackground(memberships) {
   for (const k of memberships) {
     const i = k.indexOf('|');
@@ -231,15 +195,11 @@ export function retestInBackground(memberships) {
   }
 }
 
-/** The members PUT's background Test (§7.3), given the state read BEFORE the write: a Save of a membership that is on
- *  once it lands (a new one starts on, P1 putMember) re-tests; a switch-off, or a Save of a switched-off membership,
- *  starts nothing (docs/mcp-servers.md: off starts nothing). */
 export function retestAfterSave(ctx, setId, serverId, patch) {
   const was = setMembers(ctx, setId)?.members.find((m) => m.serverId === serverId);
   if (patch.enabled ?? (was ? was.enabled : true)) retestInBackground([`${setId}|${serverId}`]);
 }
 
-/** Re-test every switched-on membership (user and Team) of the servers `match` accepts. Never rejects. */
 export async function retestServers(match) {
   // Why: Callers do not wait for this: without the catch, a failure here would end the whole server.
   try { retestInBackground(membershipKeys(await viewContext(), match)); }

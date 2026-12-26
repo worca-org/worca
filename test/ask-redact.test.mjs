@@ -1,6 +1,3 @@
-// test/ask-redact.test.mjs
-// P1/T6: best-effort redaction for text that flows from tools to the model and
-// from the model to the DB (ask-worca-design.md §6.1 redact.mjs, §6.6).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -97,11 +94,8 @@ test('a JWT is masked wherever it starts in a run, however long its payload, and
   const jwt = `eyJ${seg('h', 40)}.${seg('p', 20_000)}.${seg('s', 43)}`;
   assert.equal(redactAskText(`id_token ${jwt} end`), 'id_token <redacted-jwt> end');
   assert.equal(redactAskText(`x-${jwt}`), 'x-<redacted-jwt>');
-  // Two parts are no token; the whole one right behind them still is.
   assert.equal(redactAskText(`eyJ${seg('h', 12)}.${seg('p', 4)} ${jwt}`), `eyJ${seg('h', 12)}.${seg('p', 4)} <redacted-jwt>`);
-  // Header and payload lengths only this pattern takes: the shared one wants a second eyJ.
   assert.equal(redactAskText('eyJhbGciOiJI1.abcdefghij.klmnopqrst'), '<redacted-jwt>');
-  // And lengths only the shared one takes: a short payload, and no signature.
   assert.equal(redactAskText('id eyJhbGciOiJ.eyJzdWIi.c2ln end'), 'id eyJ*** end');
   assert.equal(redactAskText('id eyJhbGciOiJub25lIn0.eyJzdWIiOiJhIn0. end'), 'id eyJ*** end');
 });
@@ -121,24 +115,22 @@ test('the credential shapes the messenger patterns miss: an npm token, a databas
   const npm = `npm_${'a1B2c3D4e5'.repeat(3)}a1B2c3`;
   assert.equal(redactAskText(`//registry.npmjs.org/:_authToken=${npm}`), '//registry.npmjs.org/:_authToken=npm_***');
   assert.equal(redactAskText('DATABASE_URL=postgres://u:pw@db:5432/app'), 'DATABASE_URL=postgres://***@db:5432/app');
-  // A login holding a token the GitHub pattern already marked loses the whole login, so no part of it is left.
   assert.equal(redactAskText('git push https://x:ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/o/r'), 'git push https://***@github.com/o/r');
   for (const s of [`a ${npm} b`, 'postgres://u:pw@db', 'AKIAIOSFODNN7EXAMPLE', 'nats://tok@nats:4222']) {
     const once = redactAskText(s);
     assert.equal(redactAskText(once), once, `a second pass changes nothing: ${s}`);
   }
-  // Ordinary prose and config words stay: only the credential shapes run, no key=value rule.
   assert.equal(redactAskText('Password: must be 8 chars'), 'Password: must be 8 chars');
   assert.equal(redactAskText('ssh git@github.com and see ?sig=abc'), 'ssh git@github.com and see ?sig=abc');
 });
 
 test('the login of an npm registry goes, in chat, git and error text alike; the same names in code and prose stay', () => {
-  const login = Buffer.from('svc:hunter2-pass').toString('base64');   // made here, so that no scanner takes the file for a leak
+  const login = Buffer.from('svc:hunter2-pass').toString('base64');
   for (const [line, shown = line] of [
     ['npm error //reg.corp/:_authToken=0paque-t0ken rest', 'npm error //reg.corp/:_authToken=*** rest'],
     [`-//localhost:4873/:_auth=${login}\n+//reg.corp/npm/:_password=${login}`, '-//localhost:4873/:_auth=***\n+//reg.corp/npm/:_password=***'],
     ['npm config set "//reg.corp/:_authToken=0paque"', 'npm config set "//reg.corp/:_authToken=***"'],
-    ['//reg.corp/:_password="aHVudGVyMg=="', '//reg.corp/:_password="***"'],   // as npm itself writes it
+    ['//reg.corp/:_password="aHVudGVyMg=="', '//reg.corp/:_password="***"'],
     ['if (line.startsWith("//reg.corp/:_authToken=")) return;'], ['"//reg.corp/:_authToken="+token+"\\n"'],
     ['//registry.npmjs.org/:_authToken=${NPM_TOKEN}'], ['//reg.corp/:username=svc'],
     [`_auth=${login}`], ['this._password = value1;'], ['constructor(private readonly _auth: OAuth2Client) {}'], ['connect(_auth=auth1)'],
@@ -165,9 +157,7 @@ test('a text is masked before it is cut: no part of a login or of a private key 
   assert.equal(redactHead('a plain text', 7), 'a plain');
   assert.equal(redactTail('a plain text', 4), 'text');
   assert.equal(redactHead(null, 5), '');
-  // Only a little past the cut is read, and what is cut off there is not taken for whole.
   assert.equal(redactHead('x '.repeat(400_000), 6), 'x x x ');
-  // Lines stay lines: a key over four of them is marked on each, also when the list starts inside it.
   assert.deepEqual(redactAskLines(['a', ...KEY, 'b']), ['a', '<redacted>', '<redacted>', '<redacted>', '<redacted>', 'b']);
   assert.deepEqual(redactAskLines([...KEY.slice(2), 'b']), ['<redacted>', '<redacted>', 'b']);
   assert.deepEqual(redactAskLines([]), []);
@@ -177,7 +167,6 @@ test('a text is masked before it is cut: no part of a login or of a private key 
 });
 
 test('streamTail: a credential shows no part, wherever two chunks share it and wherever the stream is cut', () => {
-  // Joined at run time: GitHub's push protection refuses a commit with a token-shaped literal.
   const key = ['xoxb', '1234567890', 'ABCDEFGHIJKLMNOPQRSTUVWX'].join('-');
   const mask = (s) => s.replace(/xoxb-[A-Za-z0-9-]+/g, '<key>');
   const said = `refused for ${key} today`;
@@ -186,7 +175,6 @@ test('streamTail: a credential shows no part, wherever two chunks share it and w
     t.add(said.slice(0, at)); t.add(said.slice(at));
     assert.equal(t.text(), 'refused for <key> today', `split at ${at}`);
   }
-  // Both cuts, one character at a time: where the raw text is let go, and where the shown one starts.
   for (const kept of [CUT_AHEAD + 100, 100]) {
     for (let of = 0; of <= key.length + 1; of++) {
       const t = streamTail(100, mask);
@@ -195,7 +183,6 @@ test('streamTail: a credential shows no part, wherever two chunks share it and w
       assert.ok(t.text().length <= 100);
     }
   }
-  // A mask that makes the text much shorter brings the raw cut into what is shown.
   const short = streamTail(100, (s) => mask(s).replace(/(?:x )+/g, ''));
   short.add(`${said}\n${'x '.repeat((CUT_AHEAD + 80) / 2)}`); short.add('end');
   assert.equal(short.text(), 'end');
@@ -230,7 +217,7 @@ test('no module cuts a text before it masks it: a cut through a credential leave
   const root = new URL('../', import.meta.url);
   const found = [];
   for (const top of ['src/', 'ui/']) for (const f of readdirSync(new URL(top, root), { recursive: true }).filter((n) => /\.m?js$/.test(n)).map((n) => top + n.split(sep).join('/'))) {
-    if (f === 'src/core/ask/redact.mjs') continue;   // it reads a little past each cut
+    if (f === 'src/core/ask/redact.mjs') continue;
     const s = readFileSync(new URL(f, root), 'utf8');
     for (const m of s.matchAll(/\b(?:redact(?:AskText|AskLines|Prose|Tagged)|maskTagged)\(/g)) {
       const from = m.index + m[0].length;
@@ -253,9 +240,7 @@ test('a name or a question keeps its plain words after "bearer", "token=" and "b
     ['Rotate ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'Rotate ghp_<redacted>'], ['Read https://me:hunter@db.test', 'Read https://***@db.test'],
     ['Bearer auth of `<redacted#1f3a9c20>`', 'Bearer auth of `<redacted#1f3a9c20>`'],
   ]) assert.equal(redactProse(s), shown, s);
-  // What the model reads, and an error, keep the strict reading: there a plain word after the scheme can be a password.
   assert.equal(redactAskText('Authorization: Bearer horse'), 'Authorization: Bearer <redacted>');
-  // Cut like redactHead: masked first, and the word the reading ends in goes.
   assert.equal(proseHead('Add bearer authentication to the API', 26), 'Add bearer authentication ');
   assert.equal(proseHead('Log in with Bearer abc123def456 on every call', 25), 'Log in with Bearer <redac');
   assert.equal(proseHead(null, 5), '');
@@ -274,7 +259,7 @@ test('text that was cut before it came loses the word at the cut and the rest of
 });
 
 test('a key of 32 characters or more that starts with sk- is masked, one a person made of plain words too', () => {
-  const mixed = 'aB3dE5gH7jK9mN1pQ3sT5vW7xY9zA2cD4fG6hJ8kL0nP2rS4';   // 48 characters
+  const mixed = 'aB3dE5gH7jK9mN1pQ3sT5vW7xY9zA2cD4fG6hJ8kL0nP2rS4';
   const keys = {
     OpenAI: `sk-${mixed}`,
     'OpenAI, a project': `sk-proj-${mixed}_${mixed}-T3BlbkFJ${mixed}`,

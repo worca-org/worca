@@ -1,5 +1,3 @@
-// test/db-migrate-v95.test.mjs — Design sound: designs.sound_json (the design's sound choice; NULL = not asked yet, D2).
-// A comment-only rung: the column comes from INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps. First written as v92.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

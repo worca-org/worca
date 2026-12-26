@@ -1,4 +1,3 @@
-// ui/public/projects/projects-page.mjs — the Projects page: the list with its filters, one row per project.
 import { kindChip, projectKind } from '../run-kind.mjs';
 import { projectBarModel } from '../branch-sync.mjs';
 import { GIT_DIALOG } from '../project-git.mjs';
@@ -10,7 +9,6 @@ import { createAddDialogs } from './add-dialogs.mjs';
 import { createBulkAdd } from './bulk-add.mjs';
 import { cssEscape, reportStatus } from '../page-util.mjs';
 
-// Folder basename, tolerant of trailing slashes and either separator.
 export function basenameOf(p) {
   return String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
 }
@@ -18,7 +16,6 @@ export function basenameOf(p) {
 export const CHEVRON_RIGHT_SVG =
   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
 
-/** The "Nested repo" badge (a repository an older worca git-inited inside the user's repository), or null. */
 function nestedRepoBadge(p) {
   if (!p.nestedRepo) return null;
   const b = document.createElement('span');
@@ -28,16 +25,11 @@ function nestedRepoBadge(p) {
   return b;
 }
 
-/** Team memory E10: the "team memory available" chip of a project row whose origin has worca-memory while it is off
- *  (the Projects list after Add / Add projects, the workspace wizard's import list). The offer itself is on its Overview. */
 export function teamMemoryMark() {
   return Object.assign(document.createElement('span'), { className: 'badge blue team-mem-mark', textContent: 'team memory available',
     title: 'Your team shares memory for this repository. Turn it on from the project\'s Overview.' });
 }
 
-// The head's counts double as filters (design 2026-10-01). A chip shows only while its state has a
-// project; a filter whose last project leaves goes back to All. Rows without an answer count
-// toward All only.
 const PROJ_FILTERS = [
   ['behind', 'Behind', 'blue'], ['diverged', 'Diverged', 'amber'], ['dirty', 'Uncommitted', 'peach'],
   ['ok', 'Up to date', 'green'], ['offline', 'Offline', 'grey'], ['local', 'Local only', 'grey'],
@@ -132,28 +124,14 @@ export function createProjectsView({ host: el, deps }) {
   });
   const { openProjectBulkModal, saveProjectBulk, closeProjectBulkModal, onProjectsBulkDone } = bulkAdd;
 
-  // ---------------------------------------------------------------------------
-  // Projects management view (sidebar peer of Workspaces / Agents).
-  // Read-only list of {name, path, exists}; add via the Add project dialog, delete via a
-  // custom confirm modal. Shares state.projects with the New-pipeline dropdown.
-  // ---------------------------------------------------------------------------
-
   function setProjectsMsg(text, kind) {
     reportStatus(el.projectsMsg, 'form-msg', text, kind);
   }
 
-  // #projects entry: refetch the registry, paint the list, then route the detail half of the hash
-  // (#projects/<key>[/memory[/<name>]]). In-view hops (list <-> page, tab <-> tab, the hashchange
-  // echo of a route the page itself wrote) skip the fetch — showView calls routeProjectDetail
-  // directly for those. The user may leave the view or hop within it while /api/projects is in
-  // flight: a superseded entry paints nothing (loadHistoryView's historyLoadToken idiom), a reply
-  // landing behind another view paints nothing, and the route half follows the hash as it is NOW,
-  // not the param captured at entry — an in-view hop already routed that one, and re-routing the
-  // same key is a no-op.
   let projectsLoadToken = 0;
   async function loadProjectsView() {
     const token = ++projectsLoadToken;
-    await loadProjects();      // refresh shared state.projects from /api/projects
+    await loadProjects();
     if (token !== projectsLoadToken || router.currentShownView !== 'projects') return;
     renderProjectsList();
     const [view, param] = parseHash();
@@ -181,7 +159,7 @@ export function createProjectsView({ host: el, deps }) {
 
     const row = document.createElement('div');
     row.className = 'pl-row';
-    const kind = projectKind(p);   // 'git' | 'folder' | '': the chip, the No git box, the Folder filter
+    const kind = projectKind(p);
     if (p.vcs) item.dataset.vcs = p.vcs;
 
     const main = document.createElement('div');
@@ -201,10 +179,8 @@ export function createProjectsView({ host: el, deps }) {
     if (p.teamMemoryOffer) name.append(' ', tagLevel(teamMemoryMark(), 'advanced'));
     const path = document.createElement('div');
     path.className = 'proj-path';
-    appendBreakable(path, p.displayPath || p.path);   // a narrow column breaks it after a /, not mid-name
+    appendBreakable(path, p.displayPath || p.path);
     path.title = p.path;
-    // The title line: the name, then the readiness chip (paintReadinessChips fills the slot). A long name pushes
-    // the chip onto the next line instead of cutting the name.
     const title = document.createElement('div');
     title.className = 'pl-title';
     const rdSlot = document.createElement('span');
@@ -212,14 +188,10 @@ export function createProjectsView({ host: el, deps }) {
     title.append(name, rdSlot);
     main.append(title, path);
     row.appendChild(main);
-    // The sync bar's own column (branch | origin status | action). A keyed
-    // row's bar is always there; paintSyncChips fills it, and hides it only for a project the
-    // status read skips (a folder that is gone).
     const sync = document.createElement('div');
     sync.className = 'pl-sync';
     sync.dataset.needsGit = '';
     if (kind === 'folder') {
-      // A plain folder has no branch or origin: the bar's column says so (Projects board).
       const nogit = document.createElement('div');
       nogit.className = 'proj-nogit';
       nogit.append(wsIcon('folder', 15), Object.assign(document.createElement('span'), { className: 'proj-nogit-txt', textContent: 'No git' }));
@@ -231,10 +203,10 @@ export function createProjectsView({ host: el, deps }) {
         use.setAttribute('aria-label', `Use git for ${p.name}`);
         const key = p.key;
         use.addEventListener('click', (e) => {
-          e.stopPropagation();   // the row opens its page on click
+          e.stopPropagation();
           openProjectGitModal(key, 'init', () => document.querySelector(`#projects-list .pl-item[data-key="${cssEscape(key)}"] .proj-nogit-act`));
         });
-        use.addEventListener('keydown', (e) => e.stopPropagation());   // Enter / Space press this button, not the row
+        use.addEventListener('keydown', (e) => e.stopPropagation());
         nogit.append(use);
       }
       sync.appendChild(nogit);
@@ -247,10 +219,6 @@ export function createProjectsView({ host: el, deps }) {
     }
     row.appendChild(sync);
 
-    // The team column: two one-line chips (metrics, policy) that paintProjectCells fills
-    // from the scopes payloads. Status only — every control and
-    // every sentence behind a status lives on the project page's Team tab, so the row stays a
-    // row and the whole of it opens the page. Team setup is expert (docs/ui-levels.md).
     const team = document.createElement('div');
     team.className = 'pl-team';
     tagLevel(team, 'expert');
@@ -259,9 +227,6 @@ export function createProjectsView({ host: el, deps }) {
     const tpChip = document.createElement('span'); tpChip.className = 'pl-team-item pl-tp';
     team.append(tmChip, tpChip);
     row.appendChild(team);
-    // A keyed row IS the control (click / Enter / Space open the project page — the History
-    // card's .hist-head idiom) and carries the chevron. A keyless row (a project registered
-    // outside worca's store) has no page: no role, no chevron, default cursor.
     if (p.key) {
       row.setAttribute('role', 'button');
       row.classList.add('row-btn');
@@ -271,7 +236,7 @@ export function createProjectsView({ host: el, deps }) {
       open.type = 'button';
       open.className = 'btn btn-sm btn-quiet btn-icon proj-open';
       open.setAttribute('aria-label', 'Open project details');
-      open.innerHTML = CHEVRON_RIGHT_SVG;   // static markup
+      open.innerHTML = CHEVRON_RIGHT_SVG;
       row.appendChild(open);
     }
     item.appendChild(row);
@@ -319,7 +284,6 @@ export function createProjectsView({ host: el, deps }) {
   function renderProjectsList() {
     const host = el.projectsList;
     if (!host) return;
-    // A rebuild (a projects-changed broadcast after Use git, say) must not drop a focused row to <body>.
     const focusKey = host.contains(document.activeElement) ? document.activeElement.closest('.pl-item')?.dataset.key : null;
     host.innerHTML = '';
     if (!state.projects.length) {
@@ -334,7 +298,6 @@ export function createProjectsView({ host: el, deps }) {
     const card = document.createElement('section');
     card.className = 'card saved-card proj-card';
 
-    // Design 2026-10-01: title · state filters (paintProjFilters) · "Checked … ↻" and Sync all.
     const head = document.createElement('div');
     head.className = 'saved-head';
     const title = document.createElement('div');
@@ -357,7 +320,6 @@ export function createProjectsView({ host: el, deps }) {
     tools.append(syncCheckedNodes(), el.projectsSyncAll);
     head.append(title, filters, tools);
 
-    // Column header, wide cards only; its sync cell shares the bars' inner columns.
     const cols = document.createElement('div');
     cols.className = 'proj-cols';
     cols.setAttribute('aria-hidden', 'true');
@@ -370,7 +332,7 @@ export function createProjectsView({ host: el, deps }) {
     cols.append(Object.assign(document.createElement('span'), { textContent: 'Project' }), colSync, colTeam, document.createElement('span'));
 
     const list = document.createElement('div');
-    list.className = 'saved-list';   // real, styled class
+    list.className = 'saved-list';
     for (const p of state.projects) list.appendChild(buildProjectRow(p));
     const empty = Object.assign(document.createElement('div'), { className: 'proj-empty', textContent: 'No projects in this state.', hidden: true });
 
@@ -385,28 +347,26 @@ export function createProjectsView({ host: el, deps }) {
     void warmReadiness();
   }
 
-  /** The listeners of the page, put on once by app.js. */
   function wire() {
     syncBar.wire();
 
     readinessMenu.wire();
 
-    // ---- Event wiring (guarded so non-UI test imports don't throw) --------------
     if (el.projectsList) {
       const openRow = (row) => {
         const item = row.closest('.pl-item');
         if (!item || !item.dataset.key) return;
-        projectPage.projReturnFocus = item.dataset.key;                 // Back / Esc come home to this row
+        projectPage.projReturnFocus = item.dataset.key;
         location.hash = `projects/${item.dataset.key}`;
       };
       el.projectsList.addEventListener('click', (e) => {
         const row = e.target.closest && e.target.closest('.pl-row[role="button"]');
-        if (row) openRow(row);                              // a chevron click bubbles here too — one open
+        if (row) openRow(row);
       });
       el.projectsList.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
         const row = e.target.closest && e.target.closest('.pl-row[role="button"]');
-        if (!row || e.target !== row) return;               // the chevron's own Enter/Space arrives as a click
+        if (!row || e.target !== row) return;
         e.preventDefault();
         openRow(row);
       });
@@ -420,7 +380,6 @@ export function createProjectsView({ host: el, deps }) {
     bulkAdd.wire();
   }
 
-  /** Stop what outlives the page: the minute line, the add dialog's checks and polls, the popovers' route watch. */
   function destroy() {
     closeProjDetail({ instant: true });
     readinessMenu.destroy();

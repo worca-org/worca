@@ -1,4 +1,3 @@
-// test/marketplace-layers.test.mjs — the 600px sheet, the centred dialog and menus above them (marketplace P3, CONTRACT §3.3).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -33,11 +32,11 @@ test('createSheet: a body-level .viewer-modal host, a right panel, focus in and 
   assert.deepEqual([sheet.closeButton.className, sheet.closeButton.dataset.act, sheet.closeButton.getAttribute('aria-label'), sheet.closeButton.parentElement.className],
     ['btn btn-quiet btn-icon mk-close', 'close', 'Close', 'mk-sheet-head']);
   const opener = doc.getElementById('opener'); opener.focus();
-  sheet.open();                                    // opener = doc.activeElement
-  sheet.open();                                    // again while open: the opener stays the tile, never the focused Close
+  sheet.open();
+  sheet.open();
   assert.deepEqual([sheet.isOpen(), dialogOpen(doc), doc.activeElement === sheet.closeButton, hiddenAtFocus], [true, true, true, [false]], 'focus enters after the host shows');
   esc(doc);
-  sheet.close();                                   // closing a closed layer does nothing
+  sheet.close();
   assert.deepEqual([sheet.isOpen(), dialogOpen(doc), closed, events, doc.activeElement === opener], [false, false, ['a'], [['sheet', false, 'opener']], true],
     'LAYER_CLOSED once, after the host hid and focus went back');
 });
@@ -93,7 +92,7 @@ test('one sheet at a time; focus returns to the re-rendered opener (same first c
     'a hand-off: the host stays up, no LAYER_CLOSED');
   doc.getElementById('opener').remove();
   const twin = (cls, key) => { const n = Object.assign(doc.createElement('button'), { className: cls }); n.dataset.key = key; doc.body.append(n); return n; };
-  twin('mk-tile', 'off/b'); twin('mk-row', 'off/a');   // same first class, other key; same key, other class
+  twin('mk-tile', 'off/b'); twin('mk-row', 'off/a');
   const fresh = twin('mk-tile', 'off/a');
   b.close();
   assert.deepEqual([log, events, doc.activeElement === fresh], [['a', 'b'], ['sheet'], true]);
@@ -105,7 +104,7 @@ test('focus returns to the opener\'s data-focus-key twin first: a .btn opener\'s
   const opener = btn({ focusKey: 'set:acme', name: 'acme' }); doc.body.append(opener);
   const sheet = createSheet({ doc, win }); sheet.open(opener);
   opener.remove();
-  doc.body.prepend(btn({ name: 'acme' }));            // a decoy earlier in the document: same first class, same data-name
+  doc.body.prepend(btn({ name: 'acme' }));
   const twin = btn({ focusKey: 'set:acme' }); doc.body.append(twin);
   sheet.close();
   assert.equal(doc.activeElement === twin, true, 'the re-rendered twin, never the decoy');
@@ -302,7 +301,7 @@ test('setKind(form, { isDirty }): a control applied at once is no unsaved change
   const box = Object.assign(doc.createElement('input'), { type: 'checkbox' });
   s2.replace({ body: [box] });
   s2.open(doc.getElementById('opener'));
-  s2.setKind('form', { isDirty: () => false });                      // the re-arm of an open layer (SM64) carries it too
+  s2.setKind('form', { isDirty: () => false });
   box.checked = true;
   box.dispatchEvent(new win.Event('change', { bubbles: true }));
   esc(doc);

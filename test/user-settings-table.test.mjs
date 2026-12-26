@@ -1,5 +1,3 @@
-// test/user-settings-table.test.mjs — what a save of each user setting does: which frame tells the open tabs, which
-// field a refusal names, and what stays unwritten when a later value of the same save is refused.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -29,7 +27,6 @@ after(() => {
   for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
 
-/** What every row starts from: the requirements area is on, so its interview setting is read. */
 const FRESH = { flags: { requirements: true } };
 const store = (value) => { mkdirSync(CONFIG_DIR, { recursive: true }); writeFileSync(FILE, JSON.stringify(value)); };
 const stored = () => JSON.parse(readFileSync(FILE, 'utf8'));
@@ -38,13 +35,6 @@ beforeEach(() => { rmSync(CONFIG_DIR, { recursive: true, force: true }); store(F
 const MODEL = 'claude-sonnet-5-5';
 const NOT_A_FOLDER = fileURLToPath(import.meta.url);
 
-/**
- * One row per key of POST /api/settings.
- *   good, bad     a value it takes, and one it refuses
- *   frame         the frame a save of this key alone sends; null: none of the two
- *   writeField    a failed WRITE (not a refused value) names the field too
- *   back          what the reader answers after the write, where that is not the default with `good` laid over it
- */
 const ROWS = {
   root: { good: FOLDER, bad: NOT_A_FOLDER, frame: null, writeField: true },
   projectsRoot: { good: FOLDER, bad: NOT_A_FOLDER, frame: null, writeField: true },
@@ -106,7 +96,6 @@ const ROWS = {
 };
 const ALL = Object.entries(ROWS);
 
-/** The two "settings moved" frames an action sends, in order. The server sends them before the save settles. */
 async function framesOf(fn) {
   const types = [];
   const sock = { OPEN: 1, readyState: 1, send: (d) => types.push(JSON.parse(String(d)).type) };
@@ -114,12 +103,10 @@ async function framesOf(fn) {
   try { await fn(); } finally { server._testing.ctx.sockets.delete(sock); }
   return types.filter((t) => t === 'settings-changed' || t === 'budget-changed');
 }
-/** The refusal of a save, as `{ field, message }`. A save that lands fails the row. */
 async function refusalOf(body) {
   try { await applySettingsPatch(body); } catch (e) { return { field: e.settingsCtx ?? null, message: e.message }; }
   return assert.fail(`the save landed: ${JSON.stringify(body)}`);
 }
-/** Runs `check` for every row and names all that differ, so one broken row does not hide the others. */
 async function eachRow(rows, check) {
   const wrong = [];
   for (const [key, row] of rows) {
@@ -178,7 +165,7 @@ test('the Worca folder is saved first, then the chat, then the projects folder: 
 });
 
 test('a save that cannot be written names the field only for the keys that always did', async () => {
-  process.env.WORCA_FLAGS = 'requirements';   // no stored flag can turn the area on here: nothing can be stored
+  process.env.WORCA_FLAGS = 'requirements';
   try {
     await eachRow(ALL, async (key, row) => {
       rmSync(CONFIG_DIR, { recursive: true, force: true });
@@ -236,12 +223,10 @@ test('a live run hears of an Away change once, after the save is complete', asyn
     assert.equal(heard.length, 2);
     await applySettingsPatch({ nightModeToggle: 'off' });
     assert.equal(heard.length, 3);
-    // A later write of the save fails: the Away change is on disk, so the run hears of it.
     t.mock.method(server._testing.ctx.SETTINGS_PATCH_ROWS.find((r) => r.key === 'enforceTags'), 'set', async () => { throw new Error('the disk is full'); });
     await assert.rejects(applySettingsPatch({ nightMode: { maxDecisions: 5 }, enforceTags: false, actions: { editor: 'e' } }), /the disk is full/);
     assert.equal(heard.length, 4);
     assert.equal(heard[3].nightMode.maxDecisions, 5);
-    // One run that fails on it neither stops the others from hearing it nor fails the save.
     const others = new Map(server._testing.ctx.runs);
     server._testing.ctx.runs.clear();
     server._testing.ctx.runs.set('settings-table-broken', { orch: { nightConfigChanged: () => { throw new Error('this run is ending'); } } });
@@ -287,7 +272,6 @@ test('USER_SETTINGS has one row per key, and each row reads back what it wrote',
   await eachRow(USER_SETTINGS.map((r) => [r.key, r]), async (key, row) => {
     store({});
     assert.deepEqual(row.read(), row.default, 'nothing stored reads as the default');
-    // The flags row writes the whole stored map; the route's own setter takes a patch and drops the defaults.
     const good = key === 'flags' ? FRESH.flags : ROWS[key].good;
     await row.write(good);
     assert.deepEqual(row.read(), ROWS[key].back ?? (plain(good) && plain(row.default) ? { ...row.default, ...good } : good));

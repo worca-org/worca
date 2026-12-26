@@ -1,9 +1,3 @@
-// test/ui-setup-guide-models.test.mjs
-// ui/public/setup-assistant/step-models.mjs and copilot-flow.mjs — the setup guide's Models step in jsdom (boards 06–08,
-// 17, 21, 33–39): the search, the built-in row and its sign-in, GitHub Copilot (plan, GHE.com host, device sign-in, the asks, the
-// credential broker), OpenAI-compatible and Anthropic-compatible, the model checklist and "Keys are
-// saved". Ported from the old dialog's rows (test/ui-setup-assistant.test.mjs, line numbers in each name's comment) with
-// the "Model access" → "Models" and "sa-" → "sg-" word changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -17,30 +11,19 @@ import {
 
 const CLAUDE_ROW = 'builtin.claude';
 const builtin = (h, name = 'claude') => h.$(`.sg-provider[data-provider="builtin.${name}"]`);
-/** The providers with a row, in order. */
 const rowKeys = (h) => h.$$('.sg-provider').map((r) => r.dataset.provider);
-/** A row's right side: its one pill, the count or what it asks for. */
 const side = (row) => row.querySelector('.sg-count').textContent;
-/** A connected Copilot card folds its plan behind Change plan: open it. */
 async function showPlan(h) { if (h.$('.sg-cp-plan')) await h.click('.sg-cp-plan'); }
-/** The names the Copilot checklist offers (it is opened first). */
 async function offered(h) {
   await h.openRow('copilot');
   return h.$$('.sg-pick-list[data-kind="copilot"] .sg-pick-name').map((n) => n.textContent).join(' | ');
 }
-/**
- * A change that Apply sends: the per-run limit 5 → 7, then Review and Apply. The Preferences painter lands with Task 9,
- * so the answer is written the way its field writes it (the guide's answers), not typed.
- */
 async function applyLimit(h, value = 7) {
   h.state().answers.work.pipelineCostLimitUsd = value;
   await h.nav('review');
   await h.click('.sg-primary');
 }
 
-// ── Models › the built-in card (Claude Code) ──
-
-// :1076
 test('Models › Claude: the open row shows the terminal steps; Check again reads past the cache', async () => {
   let signedIn = true;
   const recheck = () => reply({ checks: [check('claude', signedIn ? 'ok' : 'no'), check('git', 'ok'), check('direct', 'ok')] });
@@ -62,7 +45,6 @@ test('Models › Claude: the open row shows the terminal steps; Check again read
   } finally { h.close(); }
 });
 
-// :1097
 test('Models › Claude: Check again is busy while it checks, then says what it found every time, and why when it fails', async () => {
   const dir = '/tmp/scratch-home/.claude';
   const signedOut = { checks: [check('claude', 'no', { facts: { configDirectory: dir } }), check('git', 'ok'), check('direct', 'ok')] };
@@ -80,9 +62,9 @@ test('Models › Claude: Check again is busy while it checks, then says what it 
     assert.equal(b.textContent, 'Checking…');
     assert.equal(b.disabled, true, 'busy while the detect runs');
     assert.equal(h.doc.activeElement, b, 'the pressed button keeps the focus');
-    b.dispatchEvent(new h.window.Event('click', { bubbles: true }));   // a press on the disabled button still dispatches
+    b.dispatchEvent(new h.window.Event('click', { bubbles: true }));
     await h.settle();
-    await h.goTo('models');                                             // a repaint while it checks
+    await h.goTo('models');
     await h.openRow(CLAUDE_ROW);
     assert.equal(h.$('.sg-recheck').textContent, 'Checking…', 'a repaint keeps it busy');
     assert.equal(h.$('.sg-recheck').disabled, true);
@@ -105,7 +87,6 @@ test('Models › Claude: Check again is busy while it checks, then says what it 
   } finally { h.close(); }
 });
 
-// :1138
 test('Models › Claude: a sign-in panel that names no folder (CLI not found) shows no "Worca checked" line', async () => {
   const notFound = { checks: [check('claude', 'no'), check('git', 'ok'), check('direct', 'ok')] };
   const h = await open({ entry: 'rerun', detect: notFound });
@@ -117,8 +98,6 @@ test('Models › Claude: a sign-in panel that names no folder (CLI not found) sh
     assert.doesNotMatch(builtin(h).textContent, /Worca checked/);
   } finally { h.close(); }
 });
-
-// ── Models › GitHub Copilot ──
 
 test('Models › Copilot: Use another account asks first, signs out, then runs the device sign-in here', async () => {
   const providers = { ...PROVIDERS, copilot: { connected: true, accountType: 'individual', login: 'jdoe' } };
@@ -154,19 +133,14 @@ test('Models › Copilot: the waiting line names the host the sign-in started on
   } finally { plain.close(); }
 });
 
-// ── Models › Copilot › a GHE.com tenant ──
-
 const copilotOn = (over = {}) => ({ ...PROVIDERS, copilot: { connected: false, login: null, accountType: 'individual', enterpriseHost: null, githubHost: 'github.com', ...over } });
-/** What the server answers once the tenant is saved: the PATCH answer is providersState(). */
 const TENANT = (over = {}) => copilotOn({ accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com', ...over });
 const TENANT_LOGIN = { deviceCode: 'd1', userCode: 'ABCD-1234', verificationUri: 'https://acme.ghe.com/login/device', interval: 0, host: 'acme.ghe.com' };
-/** The Copilot routes for a tenant: PATCH /api/providers/copilot, then the login and its polls on acme.ghe.com. */
 const TENANT_ROUTES = ({ patch = reply(TENANT()), pollAnswers = [reply({ ok: true, login: 'jdoe' })] } = {}) => ({
   ...COPILOT_ROUTES(pollAnswers), '/api/providers/copilot': patch, '/api/providers/copilot/login': reply(TENANT_LOGIN),
 });
 const planButton = (h, plan) => h.$(`.sg-copilot .sg-cp-plans button[data-value="${plan}"]`);
 const hostField = (h) => h.field('access.copilot.enterpriseHost');
-/** Pick a plan; a connected card shows its plans after Change plan. */
 const plan = async (h, v) => { await showPlan(h); await h.click(planButton(h, v)); };
 const patches = (h) => h.log.filter((r) => r.url === '/api/providers/copilot' && r.method === 'PATCH');
 const logins = (h) => h.log.filter((r) => r.url === '/api/providers/copilot/login' && r.method === 'POST');
@@ -229,7 +203,6 @@ test('Sign in with the saved plan and host sends no PATCH; a refused PATCH shows
     assert.equal(logins(same).length, 1);
     assert.equal(same.$('.mv-cp-status').textContent, 'Waiting for approval on acme.ghe.com…');
   } finally { same.close(); }
-  // Only a refusal that names the host marks the host field; any other (a settings write error) leaves it alone.
   const HOST_ERROR = 'enterpriseHost must be a GHE.com host like acme.ghe.com, with no path, port or credentials';
   for (const [patch, text, marked] of [[reply({ error: 'Not allowed here' }, 400), 'Not allowed here', false], [reply({ error: HOST_ERROR }, 400), HOST_ERROR, true],
     [reply({}, 200), "Couldn't save the GitHub Copilot plan", false]]) {
@@ -281,7 +254,6 @@ test('a plan pick or a host edit while a code is pending cancels it: the code bo
     assert.equal(edit.log.some((r) => r.url === '/api/providers/copilot/models'), false);
   } finally { edit.close(); }
 
-  // A poll already on the wire when the plan changes: its approval must not connect the answer or load models.
   const gate = deferred();
   const inFlight = await open({ entry: 'rerun', providers: TENANT(), routes: { ...TENANT_ROUTES(), '/api/providers/copilot/login/': () => gate.promise } });
   try {
@@ -339,12 +311,10 @@ test('connected on github.com: picking GHE.com asks inline (sign-out line names 
     assert.match(moveAsk(h).textContent, /This signs you out of GitHub Copilot \(@jdoe\), because the sign-in belongs to github\.com\./);
     assert.equal(h.$('.sg-cp-switch'), null, 'Use another account is not offered while the ask is up');
     assert.equal(h.writes().length, 0, 'nothing sent by a pick');
-    // A confirm while the host is not valid sends nothing.
     await h.click('.sg-cp-move-go');
     assert.equal(h.status().textContent, GHE_HOST_LINE); assert.ok(h.status().classList.contains('err'));
     assert.equal(hostField(h).getAttribute('aria-invalid'), 'true');
     assert.equal(h.writes().length, 0);
-    // The title follows the typed host in place, without rebuilding the field.
     const field = hostField(h); const title = moveAsk(h).querySelector('.sg-cp-move-title');
     await h.type('access.copilot.enterpriseHost', ' https://Acme.ghe.com/ ');
     assert.equal(hostField(h), field, 'the host field is not rebuilt by typing');
@@ -353,7 +323,6 @@ test('connected on github.com: picking GHE.com asks inline (sign-out line names 
     assert.equal(h.status().textContent, COPILOT_MOVE_LINE);
     assert.equal(h.next().disabled, true, 'Next waits for the choice');
     assert.equal(h.writes().length, 0);
-    // Cancel: back to Individual and the saved host, nothing sent.
     await h.click('.sg-cp-move-cancel');
     assert.equal(planButton(h, 'individual').getAttribute('aria-pressed'), 'true');
     assert.equal(moveAsk(h), null); assert.equal(hostField(h), undefined);
@@ -362,7 +331,6 @@ test('connected on github.com: picking GHE.com asks inline (sign-out line names 
     assert.equal(h.next().disabled, false);
     await plan(h, 'ghe-com');
     assert.equal(hostField(h).value, '', 'the saved host (none) came back, not the cancelled text');
-    // Switch and sign in: one PATCH, then the device flow on the tenant.
     await h.type('access.copilot.enterpriseHost', 'acme.ghe.com');
     await h.click('.sg-cp-move-go');
     assert.equal(patches(h).length, 1, 'one save, no second one from the sign-in');
@@ -472,7 +440,6 @@ test('Skip step with a code pending drops the code and its poll, so nothing conn
 const OLD_MODELS = { models: [{ id: 'old-model', name: 'Old Account Model', catalogId: 'copilot-old-model', inCatalog: false }] };
 
 test('a model list on the wire when a move overtakes it is dropped: the old account\'s models never show, and the next Models step asks again', async () => {
-  // The sign-in's own list: its poll answered ok, /models is pending, then Individual → GHE.com tenant is confirmed.
   const tail = deferred();
   const h = await open({ entry: 'rerun', providers: copilotOn(), routes: { ...TENANT_ROUTES(), '/api/providers/copilot/models': (_o, n) => (n === 1 ? tail.promise : reply({ models: [] })) } });
   try {
@@ -490,7 +457,6 @@ test('a model list on the wire when a move overtakes it is dropped: the old acco
     assert.doesNotMatch(await offered(h), /Old Account Model/);
   } finally { h.close(); }
 
-  // The Models step's own fetch: opening Models again and a host edit overtake it.
   const list = deferred();
   const step = await open({ entry: 'rerun', providers: copilotOn({ connected: true, login: 'jdoe' }),
     routes: { ...TENANT_ROUTES(), '/api/providers/copilot/models': (_o, n) => (n === 1 ? list.promise : reply({ models: [{ ...OLD_MODELS.models[0], id: 'new-model', name: 'New Account Model', catalogId: 'copilot-new-model' }] })) } });
@@ -556,14 +522,8 @@ test('Use another account: one sign-out at a time (the button waits for its answ
   } finally { h.close(); }
 });
 
-// ── Models › Copilot › a GHE.com tenant: the saved sign-in is never dropped unasked ──
-
 const HOST_FIELD = 'access.copilot.enterpriseHost';
 const ON_TENANT = { connected: true, accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com', login: 'jdoe' };
-/**
- * The provider side of the server: PATCH /api/providers/copilot saves the host (a host change signs out), the device
- * flow answers for the SAVED host, and an approved poll connects it. `st.copilot` is what GET /api/providers returns.
- */
 function copilotServer(copilot = PROVIDERS.copilot, { patch = null, routes = {} } = {}) {
   const st = { copilot: { ...copilot }, patches: [] };
   const hostOf = (c) => (c.accountType === 'ghe-com' ? c.enterpriseHost : 'github.com');
@@ -588,7 +548,6 @@ function copilotServer(copilot = PROVIDERS.copilot, { patch = null, routes = {} 
     ...routes,
   } };
 }
-/** The plan on screen; a connected card folds it behind Change plan, so its answer then. */
 const pressedPlan = (h) => h.$('.sg-copilot .sg-cp-plans button[aria-pressed="true"]')?.dataset.value ?? h.state().answers.access.copilotAccount;
 const copilotWrites = (h) => h.writes().filter((r) => r.url.startsWith('/api/providers/')).map((r) => `${r.method} ${r.url}`);
 const SAVE = 'PATCH /api/providers/copilot'; const LOGIN = 'POST /api/providers/copilot/login';
@@ -689,7 +648,7 @@ test('Models › Copilot: a sign-in made elsewhere since the dialog opened is as
   try {
     await plan(h, 'ghe-com');
     await h.type(HOST_FIELD, 'acme.ghe.com');
-    Object.assign(server.st.copilot, { connected: true, login: 'jdoe' });        // another tab signs in on github.com
+    Object.assign(server.st.copilot, { connected: true, login: 'jdoe' });
     await h.click('.sg-cp-signin');
     assert.match(h.$('.sg-cp-move').textContent, /\(@jdoe\), because the sign-in belongs to github\.com\./);
     assert.equal(h.doc.activeElement, h.$('.sg-cp-move-cancel'), 'the question takes the focus, on its safe answer');
@@ -702,7 +661,6 @@ test('Models › Copilot: a sign-in made elsewhere since the dialog opened is as
 
 const PLAIN_OUT = { connected: false, accountType: 'individual', login: null };
 const PLAIN_IN = { connected: true, accountType: 'individual', login: 'jdoe' };
-// Signed out at open: Sign in reads the move and writes nothing. Signed in at open: the switch saves the same host, which signs nobody out.
 const MOVED_ELSEWHERE = [
   { name: 'Sign in', from: PLAIN_OUT, press: '.sg-cp-signin', writes: [] },
   { name: 'Switch and sign in', from: PLAIN_IN, press: '.sg-cp-move-go', writes: [SAVE] },
@@ -715,7 +673,7 @@ test('Models › Copilot: a host already moved and signed in elsewhere shows tha
     try {
       await plan(h, 'ghe-com');
       await h.type(HOST_FIELD, 'acme.ghe.com');
-      server.st.copilot = { ...ON_TENANT, login: 'acme-dev' };    // another tab switched and signed in
+      server.st.copilot = { ...ON_TENANT, login: 'acme-dev' };
       await h.click(c.press);
       assert.deepEqual(copilotWrites(h), c.writes);
       assert.match(h.$('.sg-cp').textContent, /Connected as @acme-dev · acme\.ghe\.com/);
@@ -730,7 +688,7 @@ test('Models › Copilot: Use another account signs out only the account the row
   const h = await onAccess(server);
   try {
     await h.click('.sg-cp-switch');
-    server.st.copilot = { ...ON_TENANT, login: 'carol' };                     // another tab, while the question is up
+    server.st.copilot = { ...ON_TENANT, login: 'carol' };
     await h.click('.sg-cp-switch-go');
     assert.deepEqual(copilotWrites(h), []);
     assert.match(h.$('.sg-cp').textContent, /Connected as @carol · acme\.ghe\.com/);
@@ -748,7 +706,6 @@ test('Models › Copilot: a save the server refuses for another sign-in reads ag
     { name: 'after the yes', from: PLAIN, asked: true },
     { name: 'with no question asked: signed out at the read', from: { ...PLAIN, connected: false, login: null }, asked: false },
   ].map((c) => ({ name: c.name, run: async () => {
-    // @carol signs in on github.com between the dialog's read and its first save.
     let refused = false;
     const server = copilotServer(c.from, { patch: () => {
       if (!refused) { refused = true; Object.assign(server.st.copilot, { connected: true, login: 'carol' }); return CHANGED; }
@@ -836,7 +793,7 @@ test('Models › Copilot: an Apply refused for moving a sign-in reads the settin
   const h = await onAccess(server);
   try {
     await plan(h, 'business');
-    server.st.copilot = { ...ON_TENANT, login: 'carol' };                     // another tab moves and signs in
+    server.st.copilot = { ...ON_TENANT, login: 'carol' };
     await h.goTo('review');
     await h.click('.sg-primary');
     assert.equal(h.title(), 'Add models from your providers');
@@ -849,7 +806,7 @@ test('Models › Copilot: an Apply refused for moving a sign-in reads the settin
 
 test('Models › Copilot: a host saved at Sign in is kept by Cancel, named on Review and counted as applied', async () => {
   const server = copilotServer();
-  const h = await open({ entry: 'fix', step: 'models', routes: server.routes });   // Copilot is on as it opens
+  const h = await open({ entry: 'fix', step: 'models', routes: server.routes });
   try {
     await plan(h, 'ghe-com');
     await h.type(HOST_FIELD, 'acme.ghe.com');
@@ -864,7 +821,7 @@ test('Models › Copilot: a host saved at Sign in is kept by Cancel, named on Re
   try {
     await plan(g, 'individual');
     await g.click('.sg-cp-move-go');
-    await g.click('.sg-second');                               // signed out: Skip step keeps the saved host
+    await g.click('.sg-second');
     await g.goTo('review');
     assert.equal(g.status().textContent, 'GitHub Copilot is saved on github.com. Nothing else to change.');
     await g.click('.sg-primary');
@@ -882,7 +839,7 @@ test('Models › Copilot: the saved line goes once another tab moves the saved h
     await h.click('.sg-cp-signin');
     await h.click('.mv-cp-cancel');
     assert.equal(h.$('.sg-cp-saved').textContent, 'GitHub Copilot is saved on acme.ghe.com. It stays saved if you close setup.');
-    server.st.copilot = { connected: true, accountType: 'individual', login: 'carol' };   // another tab moves it back and signs in
+    server.st.copilot = { connected: true, accountType: 'individual', login: 'carol' };
     await h.click('.sg-cp-signin');
     assert.match(h.$('.sg-cp').textContent, /Connected as @carol/);
     assert.equal(pressedPlan(h), 'individual', 'an untouched pick follows what is saved');
@@ -895,12 +852,10 @@ test('Models › Copilot: the saved line goes once another tab moves the saved h
 
 test('Models › Copilot: a refusal that answers an overtaken save shows the sign-in read, not the refusal, and takes no focus', async () => {
   await checkRows([
-    // Signed out elsewhere: there is nothing new to ask about, and the refusal is for a pick the person left.
     { name: 'signed out elsewhere', now: { connected: false, login: null }, check: (h) => {
       assert.notEqual(h.status().textContent, 'The sign-in changed.');
       assert.doesNotMatch(h.$('.sg-copilot').textContent, /Connected as/);
     } },
-    // Another account elsewhere: the move question is drawn about it, and the person keeps typing the host.
     { name: 'another account elsewhere', now: { login: 'carol' }, check: (h) => {
       assert.ok(h.$('.sg-cp-move').textContent.includes('(@carol)'), h.$('.sg-cp-move').textContent);
     } },
@@ -911,10 +866,10 @@ test('Models › Copilot: a refusal that answers an overtaken save shows the sig
     try {
       await plan(h, 'ghe-com');
       await h.type(HOST_FIELD, 'acme.ghe.com');
-      await h.click('.sg-cp-move-go');                         // the save is out, agreeing to sign @jdoe out
+      await h.click('.sg-cp-move-go');
       h.field(HOST_FIELD).focus();
-      await h.type(HOST_FIELD, 'other.ghe.com');               // the person moves on: that save is overtaken
-      Object.assign(server.st.copilot, c.now);                 // another tab changed the sign-in meanwhile
+      await h.type(HOST_FIELD, 'other.ghe.com');
+      Object.assign(server.st.copilot, c.now);
       gate.resolve(CHANGED); await h.settle();
       c.check(h);
       assert.equal(h.doc.activeElement, h.field(HOST_FIELD), 'the focus stays in the host field');
@@ -942,12 +897,12 @@ test('Models › Copilot: after a re-read, an untouched account follows what is 
     const h = await open({ entry: 'rerun', routes: server.routes });
     try {
       if (picked) {
-        await h.goTo('models');                              // a link to this step switches Copilot on
+        await h.goTo('models');
         await plan(h, picked);
-        await h.click('.sg-provider-close[data-value="copilot"]');   // closed again: the pick is kept, nothing blocks Apply
+        await h.click('.sg-provider-close[data-value="copilot"]');
       }
-      server.st.copilot = { ...ON_TENANT };                     // another tab saves a tenant
-      await applyLimit(h);                                   // 409 SETTINGS_CHANGED: reload, keep the answers
+      server.st.copilot = { ...ON_TENANT };
+      await applyLimit(h);
       await h.goTo('models');
       await showPlan(h);
       assert.equal(pressedPlan(h), expected);
@@ -992,8 +947,6 @@ test('credential broker: no key input, no Copilot sign-in, the key page link onl
   }
 });
 
-// ── the Copilot sign-in kept by the credential broker ──
-
 const bySeq = (...answers) => (_o, n) => answers[Math.min(n, answers.length) - 1];
 const copilotRow = (h) => h.$('.sg-cp');
 const SIGNED_IN = /signed in on the key page/;
@@ -1013,7 +966,6 @@ test('broker: a key-page sign-in is picked up when the window regains focus (sav
     assert.equal(discardPrompt(h.doc), null, 'a refresh alone never makes the dialog dirty');
     assert.deepEqual(h.closes, ['later']);
   } finally { h.close(); }
-  // The saved providers follow too: Skip resets the step from them.
   const g = await open({ entry: 'fix', step: 'models', routes: route() });
   try {
     await focus(g);
@@ -1123,20 +1075,14 @@ test('broker: a keep-answers reload (409 SETTINGS_CHANGED) syncs the Copilot ans
   } finally { h.close(); }
 });
 
-
-// ── Models: the new layout (boards 06–08, 17, 21, 33–39) ──
-
-/** Five Claude Code built-ins and three role defaults: the card names three and "2 more". */
 const BIG = [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5'], ['claude-opus-5-1', 'Opus 5.1'], ['claude-sonnet-5-1', 'Sonnet 5.1']]
   .map(([id, label]) => ({ id, label, custom: false }));
 const ROLE_DEFAULTS = { claude: { deep: { model: 'claude-opus-5-5' }, everyday: { model: 'claude-sonnet-5-5' }, quick: { model: 'claude-haiku-5-5' } } };
-/** Claude Code and OpenAI Codex both ready; a saved Codex role picks Codex too. */
 const CODEX = [...BIG, { id: 'gpt-6', label: 'GPT-6', custom: false, engine: 'codex' }];
 const DETECT_CODEX = { checks: [check('claude', 'ok'), check('harnesses', 'ok', { facts: { engines: [{ name: 'claude', ready: true }, { name: 'codex', ready: true }] } }), check('git', 'ok'), check('direct', 'ok')] };
 const CODEX_SETTINGS = { ...SETTINGS, roleDefaults: ROLE_DEFAULTS, modelRoles: { codex: { deep: { model: 'gpt-6' } } } };
 const CONNECTED = { ...PROVIDERS, copilot: { connected: true, accountType: 'individual', login: 'jdoe' } };
 const cpModel = (name, over = {}) => ({ id: name.toLowerCase(), name, catalogId: `copilot-${name.toLowerCase()}`, inCatalog: false, ...over });
-/** Copilot's list: three to pick, one already in the catalogue, one GitHub's picker hides. */
 const CP_LIST = [cpModel('Alpha'), cpModel('Beta'), cpModel('Gamma'), cpModel('Delta', { inCatalog: true }), cpModel('Old', { pickerEnabled: false })];
 const cpRoutes = (list = CP_LIST) => ({ ...COPILOT_ROUTES(), '/api/providers/copilot/models': reply({ models: list }), '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) });
 const pickRows = (h, kind = 'copilot') => h.$$(`.sg-pick-list[data-kind="${kind}"] .sg-pick-row`).map((li) => {
@@ -1215,8 +1161,6 @@ test('Models: providers are Claude Code’s: the hint says so with another harne
   } finally { g.close(); }
 });
 
-// Review M4: a fix-it link opens Models for Copilot, whose row is Claude Code's, so both show even when only Codex is
-// picked, and stay after the sign-in. Never a gate on a row that is not on screen.
 test('Models: a fix-it open for Copilot with only Codex picked shows Claude Code and the Copilot row, open; the sign-in clears the gate', async () => {
   const settings = { ...SETTINGS, runEngine: 'codex' };
   const h = await open({ entry: 'fix', step: 'models', settings, detect: DETECT_CODEX,
@@ -1232,7 +1176,6 @@ test('Models: a fix-it open for Copilot with only Codex picked shows Claude Code
     assert.deepEqual(rowKeys(h), [CLAUDE_ROW, 'copilot'], 'the rows stay after the sign-in');
     assert.equal(h.next().disabled, false);
   } finally { h.close(); }
-  // The handle's goTo('models') (a second fix-it open over a re-run) does the same, for a Copilot signed in already too.
   const g = await open({ entry: 'rerun', settings, detect: DETECT_CODEX, providers: { ...PROVIDERS, copilot: { connected: true, accountType: 'individual', login: 'jdoe' } },
     routes: { '/api/config': reply({ models: CODEX }), ...COPILOT_ROUTES() } });
   try {
@@ -1244,14 +1187,12 @@ test('Models: a fix-it open for Copilot with only Codex picked shows Claude Code
   } finally { g.close(); }
 });
 
-// Review cycle 2, issue 3: the OpenAI address and GHE.com host gates sit on Claude Code's rows too, so those show (and
-// open) while one would block, even with Claude Code unticked; they stay while the provider is connected.
 test('Models: with only Codex picked, an OpenAI-compatible with no address, or a GHE.com plan with no host, shows its row, open', async () => {
   const settings = { ...SETTINGS, runEngine: 'codex' };
   const h = await open({ entry: 'rerun', settings, detect: DETECT_CODEX, routes: { '/api/config': reply({ models: CODEX }) } });
   try {
     assert.deepEqual(h.state().answers.harness.picked, ['codex']);
-    h.state().answers.access.openai = true;   // connected for Claude Code, then Claude Code unticked on Harness
+    h.state().answers.access.openai = true;
     await h.nav('models');
     assert.deepEqual(rowKeys(h), [CLAUDE_ROW, 'openai']);
     assert.ok(h.field('access.openai.baseUrl'), 'the address field is on screen');
@@ -1330,7 +1271,6 @@ test('Models: OpenAI Find models: the key rides in the header only, the picks ri
     assert.equal(failed.$('.sg-find-line').textContent, 'The server did not answer.');
     assert.equal(failed.$('.sg-pick-list[data-kind="openai"]'), null);
   } finally { failed.close(); }
-  // Ollama found by the check: its tile says so, and adding it fills the address.
   const ollama = await open({ entry: 'rerun', detect: { checks: [...DETECT.checks, check('ollama', 'ok', { facts: { models: 2 } })] } });
   try {
     await ollama.goTo('models');
@@ -1342,8 +1282,6 @@ test('Models: OpenAI Find models: the key rides in the header only, the picks ri
   } finally { ollama.close(); }
 });
 
-// Review M3: an OpenAI-compatible model a role names is never dropped from the import, Clear included (its row stays
-// checked and disabled, "In use on Roles"), so Apply never names a model it does not import.
 test('Models: OpenAI-compatible: a row a role names reads In use on Roles, and Clear keeps it in the import', async () => {
   const url = 'http://llm.local/v1';
   const find = `/api/providers/openai/models?baseUrl=${encodeURIComponent(url)}`;
@@ -1358,7 +1296,7 @@ test('Models: OpenAI-compatible: a row a role names reads In use on Roles, and C
     await h.openRow('openai');
     await h.click('.sg-pick-all[data-value="openai"]');
     assert.deepEqual(access(h).openaiImportModels, ['llama-3', 'qwen-2']);
-    h.state().answers.models.modelRoles.claude = { deep: { model: 'openai-llama-3' } };   // Roles names one of them
+    h.state().answers.models.modelRoles.claude = { deep: { model: 'openai-llama-3' } };
     await h.nav('roles'); await h.nav('models');
     await h.openRow('openai');
     assert.deepEqual(pickRows(h, 'openai'), ['Llama 3:on:fixed', 'Qwen 2:on']);
@@ -1373,8 +1311,6 @@ test('Models: OpenAI-compatible: a row a role names reads In use on Roles, and C
   } finally { h.close(); }
 });
 
-// Review cycle 2, issue 2: Close on a card whose pick a role names would drop that import, and the Apply would name a
-// model it does not import (a 400 on Roles). Remove is disabled, "In use on Roles", until no role names one.
 test('Models: Remove on the OpenAI-compatible or Copilot card is disabled while a role names one of its imports', async () => {
   const url = 'http://llm.local/v1';
   const find = `/api/providers/openai/models?baseUrl=${encodeURIComponent(url)}`;
@@ -1394,7 +1330,7 @@ test('Models: Remove on the OpenAI-compatible or Copilot card is disabled while 
     await h.nav('roles'); await h.nav('models'); await h.openRow('openai');
     assert.equal(close().disabled, true);
     assert.equal(close().title, 'In use on Roles');
-    close().dispatchEvent(new h.window.Event('click')); await settle();   // a click event still reaches a disabled button: the handler refuses too
+    close().dispatchEvent(new h.window.Event('click')); await settle();
     assert.equal(access(h).openai, true, 'the card stays open');
     await h.nav('review');
     await h.click('.sg-primary');
@@ -1442,7 +1378,6 @@ test('Models: Copilot checklist: Add all, Clear, the row’s count; picks fill a
     await h.click('.sg-primary');
     assert.deepEqual(h.applies()[0].body.access.copilot.importModels, ['beta', 'gamma']);
   } finally { h.close(); }
-  // 200 at most: the role pick counts toward it, so Add all stops at 199 of its own.
   const many = Array.from({ length: 205 }, (_, i) => cpModel(`M${String(i).padStart(3, '0')}`));
   const cap = await open({ entry: 'rerun', settings: { ...SETTINGS, modelRoles: { claude: { deep: { model: 'copilot-m204' } } } }, providers: CONNECTED, routes: cpRoutes(many) });
   try {
@@ -1454,7 +1389,6 @@ test('Models: Copilot checklist: Add all, Clear, the row’s count; picks fill a
     assert.equal(access(cap).importModels.length, 200);
     assert.ok(access(cap).importModels.includes('m204'), 'the role pick is never pushed out');
     assert.equal(cap.$('.sg-pick-cap').textContent, '200 models at most.');
-    // Every page: its unticked rows are past the cap.
     const off = [];
     for (;;) {
       off.push(...cap.$$('.sg-pick-cb').filter((cb) => !cb.checked));
@@ -1490,7 +1424,7 @@ test('Models: the search covers every row, groups what it finds, ticks and Add a
     const search = h.$('.sg-model-search');
     assert.equal(search.placeholder, 'Search 6 models', 'two built in and four from Copilot');
     search.focus();
-    await h.type(search, 'p');   // Opus 5.5, Alpha
+    await h.type(search, 'p');
     assert.equal(h.doc.activeElement, search, 'the search keeps its focus');
     assert.equal(h.$('.sg-provs').hidden, true, 'the rows give way to the matches');
     const groups = () => h.$$('.sg-group').map((g) => `${g.querySelector('.sg-group-name').textContent} (${g.querySelector('.sg-group-count').textContent}): ${[...g.querySelectorAll('.sg-pick-name')].map((n) => n.textContent).join(', ')}`);
@@ -1506,8 +1440,6 @@ test('Models: the search covers every row, groups what it finds, ticks and Add a
   } finally { h.close(); }
 });
 
-// PR review: a later Find models that fails, or another address, must not lose what a role names: the old list is what
-// maps a pick to its catalog id, and without it Remove and Clear came back and Apply named an unknown model.
 test('Models: a failed Find models keeps the role’s pick known; the same model at another address is followed', async () => {
   const A = 'http://a.local/v1'; const B = 'http://b.local/v1';
   const find = (u) => `/api/providers/openai/models?baseUrl=${encodeURIComponent(u)}`;
@@ -1617,7 +1549,6 @@ test('keys: the vault choice shows only with an offer; Move sends access.vault; 
   moving.querySelector('button[data-value="keep"]').click();
   assert.deepEqual(picks, [undefined]);
   window.close();
-  // In the guide: In files is the default and sends nothing; In the vault rides access.vault.
   const detect = { ...DETECT, vault: { offer: true, state: 'off', label: 'macOS Keychain', inFiles: 3 } };
   const h = await open({ entry: 'rerun', detect, routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
   try {
@@ -1644,19 +1575,17 @@ test('keys: the vault choice shows only with an offer; Move sends access.vault; 
   } finally { none.close(); }
 });
 
-// :375, the rest (T10): after the network part (test/ui-setup-guide-network.test.mjs), the device sign-in, a role on a
-// Copilot model still to import, Review and Apply, all in one dialog.
 test('corporate Copilot path: device sign-in → roles → Apply, in one dialog', async () => {
   const { netServer, DETECT_PROXY } = await import('./helpers/setup-guide-rig.mjs');
   const net = netServer();
   const h = await open({ detect: DETECT_PROXY, routes: { ...COPILOT_ROUTES(), ...net.routes } });
   try {
-    await h.click('.sg-primary');                                      // Start → Network
+    await h.click('.sg-primary');
     await h.click('.sg-test');
-    await h.click('.sg-primary');                                      // Continue: the network-only apply
+    await h.click('.sg-primary');
     await net.done(h);
     assert.equal(h.step(), 'harness');
-    await h.goTo('models');                                            // the fix-it link's way in: Copilot on
+    await h.goTo('models');
     await h.click('.sg-cp-signin');
     assert.equal(h.$('.mv-cp-code').textContent, 'ABCD-1234', 'the device sign-in runs in the guide');
     await h.flush();
@@ -1714,7 +1643,6 @@ test('Models: a long checklist shows 12 models a page, with ‹ › under it, an
     assert.equal(pickRows(h).length, 12);
     assert.equal(pickRows(h)[0], 'Model 01:off');
     assert.equal(at(), '1–12 of 26');
-    // One foot under the list: the pager (‹ › then where you are) on the left, Add all on the right; the head has no buttons.
     const foot = h.$('.sg-pick-foot[data-kind="copilot"]');
     assert.deepEqual([...foot.children].map((n) => n.className), ['sg-pager', 'sg-pick-acts']);
     assert.deepEqual([...foot.querySelector('.sg-pager').children].map((n) => n.dataset.value || n.textContent), ['copilot:prev', 'copilot:next', '1–12 of 26']);

@@ -1,6 +1,3 @@
-// test/ask-proposal-nodes.test.mjs — propose_run `nodes` (docs/models.md "Per-agent models for one run"): per-agent
-// picks for ONE run, checked like the run API (run-overlay.mjs) plus Ask's own rules (signed-out installs, the team
-// policy's allowed models as a warning), carried on the card as `nodes` / `warnings` only when present.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
@@ -105,8 +102,6 @@ test('signed out: every agent node needs a model the install can run (routed thr
     PROPOSAL_ERRORS.signedOutPick('n_plan', 'claude-opus-5-5')]);
   ok(await validateProposal({ ...base, nodes: { n_plan: { model: 'gw-coder' }, n_impl: { model: 'GW-CODER', effort: 'high' } } }));
   assert.equal(probes, 2, 'probed once per proposal with nodes');
-  // Readiness is no part of the rule: the MCP child cannot read a `${VAR}` provider key, so a routed model whose
-  // provider reads "not ready" there must count in both processes alike (the run fails fast if it really is not).
   const unready = validator({ claudeAuth: async () => 'signed-out', listModels: async () => MODELS.map((m) => (m.id === 'gw-coder' ? { ...m, needsSignIn: true } : m)) });
   assert.deepEqual(errs(await unready.validateProposal({ ...base, nodes: { n_plan: { model: 'gw-coder' } } })),
     ['node "n_impl": needs a model; this install has no default model (Claude Code is not signed in)'], 'the routed model still counts');
@@ -134,7 +129,6 @@ test('a premium-tier pick (Fable 5.1) is a WARNING on the card naming its model 
   const card = ok(await one.validateProposal({ ...base, nodes: { n_plan: { model: 'claude-fable-5-1', effort: 'high' }, n_impl: { model: 'claude-opus-5-5' } } }));
   assert.deepEqual(card.warnings, [premium], 'Opus 5.5 is top tier: no word on it');
   assert.match(card.nodes.n_plan.facts, /^anthropic · premium tier · \$10\/\$50 per Mtok/);
-  // The team policy's word comes first; a policy read that throws drops only its own.
   const allowed = { 'models.allowed': { value: ['claude-opus-5-5'], kind: 'soft' } };
   const both = ok(await validator({ listModels, policyFields: () => allowed }).validateProposal({ ...base, nodes: { n_plan: { model: 'claude-fable-5-1' } } }));
   assert.deepEqual(both.warnings, ["The planner's model claude-fable-5-1 is not in the allowed list (claude-opus-5-5). The run proceeds and is recorded as off-policy.", premium]);
@@ -143,7 +137,6 @@ test('a premium-tier pick (Fable 5.1) is a WARNING on the card naming its model 
   const twin = validator({ listModels, assertRunnableWorkflow: async () => ({ ...WF, nodes: [...WF.nodes, { id: 'n_plan2', kind: 'agent', key: 'planner', config: {} }] }) });
   assert.deepEqual(ok(await twin.validateProposal({ ...base, nodes: { n_plan: { model: 'claude-fable-5-1' }, n_plan2: { model: 'CLAUDE-FABLE-5-1' } } })).warnings, [premium],
     'two nodes of one agent on the same model: said once');
-  // The facts' tier decides: the entry's own cost moves a model into or out of premium; a label equal to the id is said once.
   const costs = { 'gw-pricey': { perMtok: { input: 9, output: 45 } }, 'claude-fable-5-1': { perMtok: { input: 4, output: 20 } } };
   const priced = validator({ listModels, costOf: (id) => costs[id] || null });
   assert.deepEqual(ok(await priced.validateProposal({ ...base, nodes: { n_plan: { model: 'claude-fable-5-1' }, n_impl: { model: 'gw-pricey', effort: 'high' } } })).warnings,
@@ -154,7 +147,7 @@ test('the sign-in answer is the parent turn\'s: the MCP child reads WORCA_ASK_CL
   const prev = process.env.WORCA_ASK_CLAUDE_AUTH;
   process.env.WORCA_ASK_CLAUDE_AUTH = 'signed-out';
   try {
-    const { validateProposal } = validator({ claudeAuth: undefined });   // the default reader
+    const { validateProposal } = validator({ claudeAuth: undefined });
     assert.deepEqual(errs(await validateProposal({ ...base, nodes: { n_plan: { model: 'gw-coder' } } })),
       ['node "n_impl": needs a model; this install has no default model (Claude Code is not signed in)']);
   } finally {
@@ -250,7 +243,6 @@ test('Copilot runs catalog models: a Claude pick on a Copilot run gets the per-n
       ['node "n_plan": claude-opus-5-5 runs on Claude Code, not on GitHub Copilot; pick a model this run\'s engine runs',
         'node "n_impl": claude-haiku-4-5 runs on Claude Code, not on GitHub Copilot; pick a model this run\'s engine runs']);
   }
-  // Codex runs catalog models: a Claude pick keeps its own per-node error there.
   const { validateProposal } = validator();
   assert.match(errs(await validateProposal({ ...base, engine: 'codex', nodes: { n_plan: { model: 'claude-opus-5-5' } } })).join('\n'), /claude-opus-5-5 runs on Claude Code, not on OpenAI Codex/);
 });

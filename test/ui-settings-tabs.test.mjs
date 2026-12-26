@@ -1,9 +1,3 @@
-// test/ui-settings-tabs.test.mjs — Guardrails is a Settings TAB, not a view:
-// the nav entry is gone, the panes live inside [data-view="settings"] and the
-// tab rides in the hash (#settings/<tab>). Plugins, Sets, Models and Providers
-// left for pages of their own (test/ui-addons-pages.test.mjs).
-// One app per file (test/helpers/shared-app-boot.mjs); the page loaded on a legacy address is in
-// test/ui-settings-tabs-deep-link.test.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
@@ -29,17 +23,14 @@ const app = useSharedApp({ before, beforeEach, after }, {
     if (u.includes('/api/models')) return ok({ models: [], custom: [] });
     if (u.includes('/api/plugins')) return ok({ installed: [], available: [], marketplaces: [] });
     if (u.includes('/api/settings')) return ok({ root: '/tmp/x', default: '/tmp/x' });
-    // The page keeps the first list of found apps for the session: refused here, so the test about it is the first to give one.
     if (u.includes('/api/actions/launchers')) return Promise.resolve({ ok: false, status: 503, json: async () => ({}) });
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: 0, pipelines: 0, workspaces: 0, projects_list: [], guardrails: GSETS });
   },
 });
 
-/** The shared app, put back for a test or for one row of it. `calls` gets every URL asked from here on. */
 async function boot() {
   const calls = [];
-  await app.fresh({ fetchHandler: (u) => { calls.push(u); return null; } });   // null: the file's answers
-  // A card keeps its unsaved edits whatever the server says: its own reset button drops the ones a test left.
+  await app.fresh({ fetchHandler: (u) => { calls.push(u); return null; } });
   for (const [card, reset] of [['actions-settings-card', 'act-reset'], ['night-settings-card', 'nightModeReset']]) {
     if (!app.document.querySelector(`#${card} .dirty-mark:not([hidden])`)) continue;
     app.document.getElementById(reset).click();
@@ -49,7 +40,6 @@ async function boot() {
   return { window: app.window, calls };
 }
 
-// jsdom does NOT fire hashchange on a `location.hash =` assignment.
 async function go(window, hash) {
   window.location.hash = hash;
   window.dispatchEvent(new window.Event('hashchange'));
@@ -185,12 +175,10 @@ test('Editor / Terminal: the dropdown (Browse… first, then the found apps) fil
 
   const input = doc.getElementById('act-editor');
   const pick = async (value) => { sel.value = value; sel.dispatchEvent(new window.Event('change', { bubbles: true })); for (let i = 0; i < 4; i++) await tick(); };
-  // A found app fills its command line; the dropdown goes back to its label.
   await pick(opts[2].value);
   assert.equal(input.value, '"C:\\Users\\ada\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe" {folder}');
   assert.equal(sel.value, '');
   assert.equal(doc.getElementById('act-editor-note').textContent, 'Picked VS Code. Try checks that it opens a folder; Save keeps it.');
-  // Browse… opens the system picker; its pick comes back as a command line.
   input.value = '';
   await pick('__browse__');
   assert.equal(input.value, '"C:\\Users\\ada\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe" {folder}');
@@ -217,8 +205,6 @@ test('Editor / Terminal: the dropdown (Browse… first, then the found apps) fil
   assert.ok(!note.classList.contains('err'), 'editing clears the Try result');
 });
 
-// #555 D8: a failed Settings GET used to land in the Root folders card, which
-// Simple mode hides. It now shows above the tabs, outside every level-gated card.
 test('#555 D8: a failed /api/settings load shows above the tabs, outside every card', async () => {
   const { window } = await boot();
   const base = globalThis.fetch;
@@ -234,8 +220,6 @@ test('#555 D8: a failed /api/settings load shows above the tabs, outside every c
   assert.equal(msg.closest('.settings-card'), null, 'it is not inside a settings card');
 });
 
-// ── #555: Settings cards report on the button, the field or the card ────────
-// Wrap the boot's fetch: record POST /api/settings bodies and answer them with `answer(body)`.
 function recordSettingsPosts(window, answer = null) {
   const posts = [];
   const base = globalThis.fetch;
@@ -294,8 +278,6 @@ test('#555 Actions: a low port above the high port flags both ports and posts no
 });
 
 test('Actions › Preview ports: All local ports by default, posted on Save, cleared by Reset; locked to the range on a hosted Worca', async () => {
-  // The page keeps the select as the row before left it: on the file's own answers it goes back to the default first,
-  // so what a row reads is what its server said.
   const defaultFirst = async (window) => {
     await go(window, 'settings/runs');
     await ticks();
@@ -419,8 +401,6 @@ test('Settings › Tags: its own tab at every level', async () => {
   ]);
 });
 
-// ── Settings sidebar: the tab strip stands as a left column (CSS), each tab has an icon, and General and Runs
-// list their cards as links under the open tab. Same tabs, same routes, same mode and Labs gates.
 test('Settings sidebar: tabs keep their order, labels and gates, each with one icon; General and Runs list their cards as links', async (t) => {
   const { SETTING_ENTRIES, UNLISTED_CARDS } = await import('../ui/public/settings-index.mjs');
   const entry = new Map(SETTING_ENTRIES.filter((e) => e.type === 'card').map((e) => [e.id.slice(5), e]));
@@ -511,7 +491,7 @@ test('Settings sidebar: tabs keep their order, labels and gates, each with one i
       const card = window.document.getElementById('budget-settings-card');
       let shows = 0;
       card.scrollIntoView = () => { shows += 1; };
-      window.location.hash = 'settings/runs/budget-settings-card';   // one route, as in a browser (go() makes two)
+      window.location.hash = 'settings/runs/budget-settings-card';
       await ticks();
       assert.equal(shows, 1);
       assert.equal(card.contains(window.document.activeElement), false, 'nobody types over a value that is still to come');

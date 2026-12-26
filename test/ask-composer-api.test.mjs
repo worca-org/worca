@@ -1,4 +1,3 @@
-// test/ask-composer-api.test.mjs — composer threads: their mode, their canvas, their own history list.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -59,7 +58,6 @@ test('validateComposerPayload refuses a malformed node or wire (a 400, never a 5
   for (const wire of [null, 5, [], { ...W, id: 7 }, { ...W, id: '' }, { ...W, from: 'n_task.task' }, { ...W, to: null }, { ...W, to: [] }]) {
     assert.equal(validateComposerPayload({ ...S, graph: { nodes: [T], wires: [W, wire] } }).error, 'composer.graph: malformed wire at index 1', JSON.stringify(wire));
   }
-  // What the browser really sends passes: minted and seed ids, every kind, a node with no config, seed wire ids.
   const nodes = [...KINDS.map((kind, i) => ({ id: `n_${kind}${i}`, kind, x: i * 10.5, y: -i, config: {} })), { id: 'n_ab12cd34', kind: 'end', x: 0, y: 0 }];
   const ok = validateComposerPayload({ ...S, graph: { nodes, wires: [W, { ...W, id: 'w_ab12cd34' }, { ...W, id: 'w10', config: { maxCycles: 3 } }] }, selection: { kind: 'wire', id: 'w10' } });
   assert.equal(ok.ok, true, ok.error);
@@ -99,8 +97,6 @@ test('composerCardPatch: per-type transitions, no event turn, sub-patch limited 
 
 import { createTurnReducer } from '../src/core/ask/events.mjs';
 
-// The reducer's entry point is push(); events are {type, raw} wrappers of the CLI's stream-json messages
-// (the shapes test/ask-events.test.mjs builds with `ev`, `atool`, `uresult`).
 const ev = (raw) => ({ type: raw.type, raw });
 const USAGE = { input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 };
 const tu = (toolId, name, input) => ev({ type: 'assistant', parent_tool_use_id: null, session_id: 's',
@@ -121,7 +117,6 @@ test('a composer tool result calls onComposerResult with the raw text; a plain t
     [['mcp__worca__edit_canvas', '{"ok":true}', false], ['mcp__worca__draft_agent', 'draft_agent: bad', true]]);
 });
 
-// ── D6 routes: an in-process server (the ask-api-threads boot) ──
 import { before } from 'node:test';
 const MODEL = 'claude-opus-5-5';
 const EFFORT = 'high';
@@ -197,8 +192,6 @@ test('a hostile canvas is a 400 before anything is stored: no message row, no ca
   assert.deepEqual(store.listMessages(thread.id), []);
 });
 
-// Live composer turns (real CLI, 2026-10-10): every composer card reached the [worca context] block as a RUN card line,
-// `cards: card_cb00940e proposed ( on ), card_3e94868f proposed ( on ), …` — no type, no name, an empty "(… on …)".
 test('a composer card is a [worca context] cards row with its type, state and name — never the run-card shape', async () => {
   const { composerHeaderCard } = await import('../src/core/ask/composer-payload.mjs');
   const { buildContextHeader } = await import('../src/core/ask/prompt.mjs');

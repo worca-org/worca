@@ -1,5 +1,3 @@
-// ui/public/run-page/changes-tab.mjs — the live run's Diff tab, and the Changes tab of a workspace run on both run pages: one row per
-// folder.
 import { sectionKey, splitPatchSections, patchIndex } from '../../../src/shared/diff-view.mjs';
 import { historyRunUrl } from '../history/history-detail.mjs';
 import { gitOnlyResults } from '../history/diff-tab.mjs';
@@ -12,12 +10,10 @@ import { histEmpty, runScopeQuery, cssEscape } from '../page-util.mjs';
 import { changesCounts, renderCountsNode, runChangesUrl, CHANGE_SIGN, CHANGE_WORD } from '../folder-changes.mjs';
 import { kindChip, folderMembersOf } from '../run-kind.mjs';
 
-// One row of the live Diff tab's file list.
 function rdDiffRow(entry) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'rd-diff-row';
-  // What Ask Worca's page context reads as "the file open here" (getPageContext).
   btn.dataset.path = entry.f.path;
   if (entry.project) btn.dataset.project = entry.project;
   const name = document.createElement('span');
@@ -35,8 +31,6 @@ function rdDiffRow(entry) {
   return btn;
 }
 
-// A Folder member's changes: the History row's member first (fresher after pipelines-changed), then the state's
-// member record (`state.branches[key].changes`, the saved detail).
 function wsMemberChanges(record, st, key) {
   const m = record && Array.isArray(record.members) ? record.members.find((x) => x && x.memberKey === key) : null;
   return (m && m.changes) || (st && st.branches && st.branches[key] && st.branches[key].changes) || null;
@@ -58,7 +52,6 @@ export function createChangesTab({ deps }) {
     rdHistoryRecord,
   } = deps;
 
-  // The diff source for this run: the worktree while it runs, the persisted patch after.
   async function rdFetchDiff(r) {
     if (!RD_TERMINAL.includes(r.status)) {
       const res = await fetch(`/api/runs/${encodeURIComponent(r.runId)}/live-diff`);
@@ -79,9 +72,6 @@ export function createChangesTab({ deps }) {
     return { results, patch, live: false };
   }
 
-  // One file of a live run's Diff tab or a Folder run's Changes tab, over the split patch `index`. `openCtx`
-  // ({ runId, q, model, protectedKeys }) adds the file head's open-in-editor icon; the Changes tab passes none. `note`: what
-  // a file without lines says, where that is not simply "no textual diff".
   function paintDiffFile(pane, index, entry, openCtx = null, note = undefined) {
     const key = sectionKey(entry.project, entry.f.path);
     const section = index && index.get(key);
@@ -108,7 +98,7 @@ export function createChangesTab({ deps }) {
     refresh.className = 'btn btn-sm rd-diff-refresh';
     refresh.textContent = 'Refresh';
     const noteEnd = document.createElement('span');
-    noteEnd.className = 'rd-diff-note-end';          // Refresh, then Open in <Editor> while the run is live
+    noteEnd.className = 'rd-diff-note-end';
     noteEnd.append(refresh);
     note.append(noteText, noteEnd);
     const host = document.createElement('div');
@@ -158,13 +148,11 @@ export function createChangesTab({ deps }) {
       const index = out.patch ? patchIndex(splitPatchSections(out.patch)) : null;
       renderDiffGrid({ host, rows, head: diffTotals(document, results), rowOf: rdDiffRow, keyOf: (e) => sectionKey(e.project, e.f.path), picked,
         onPick: (entry, { pane, key }) => { picked = key; paintDiffFile(pane, index, entry, openCtx); } });
-      if (chatPage.askSide?.shown()) chatPage.askPanel?.pageChanged?.();   // Ask worca beside the page: the first file opens with no click
+      if (chatPage.askSide?.shown()) chatPage.askPanel?.pageChanged?.();
       rdPaintTabBadges(deps.runDetailState.screen || sec, rdCtx(r));
     };
     refresh.addEventListener('click', () => { void load(); });
     void load();
-    // A live diff is fetched on activation and on Refresh, never per frame (each fetch
-    // spawns git). The run finishing swaps the source to the persisted patch once.
     let wasTerminal = RD_TERMINAL.includes(r.status);
     sec.__update = (c) => {
       const nowTerminal = RD_TERMINAL.includes(c.run.status);
@@ -172,8 +160,6 @@ export function createChangesTab({ deps }) {
     };
   }
 
-  // Folder runs (Projects, any way): what a run changed on its copy, in the Running Diff layout. Shared by the History
-  // detail (HD_TABS), the Running page and P5's members. Idempotent: every call starts over.
   function buildChangesTab(sec, { pipelineId, memberKey = '', memberName = '', status = '', changes = null } = {}) {
     sec.replaceChildren();
     const bar = document.createElement('div'); bar.className = 'fc-bar-host'; bar.hidden = true; const host = document.createElement('div'); host.className = 'rd-diff-host'; sec.append(bar, host);
@@ -195,7 +181,6 @@ export function createChangesTab({ deps }) {
         return;
       }
       if (!host.isConnected) return;
-      // No changes.json: setup never finished — or an Archive removed the run dir (a restored run reads `discarded`).
       if (res.status === 404 && body.error === 'no changes') {
         const settledTo = changes && (changesCounts(changes) || {}).total ? changes.state : '';
         empty(settledTo === 'discarded' ? 'These changes were discarded.' : settledTo === 'applied' ? 'These changes were already applied to the folder.' : 'No files changed');
@@ -233,17 +218,14 @@ export function createChangesTab({ deps }) {
       host.replaceChildren();
       renderDiffGrid({ host, head: [renderCountsNode(document, body.counts || {})], rowOf, keyOf: (f) => f.path,
         rows: files.map((f) => ({ path: String((f && f.path) || ''), change: f && f.change })),
-        // The saved patch ends at a byte cap (folder-copy.mjs buildChangesPatch): the files after it are listed, with no lines.
         onPick: ({ path }, { pane }) => paintDiffFile(pane, index, { project: null, f: { path } }, null, body.patchTruncated && !index.has(sectionKey(null, path))
           ? '(all the changes together are too large: the lines of this file were not saved)' : undefined) });
     })();
   }
 
-  // The Running page's Changes tab (a Folder run): No changes yet. while it goes; the saved changes once it ends.
   function buildRdChanges(sec, ctx) {
     const paint = (r) => {
       const fm = rdFolderMembers(r);
-      // A workspace run never takes the memberless path (its routes answer 400 without a memberKey), even before its members are known.
       if (fm.length || r.kind === 'workspace-run') buildMemberChanges(sec, { pipelineId: r.pipelineId, status: r.status, members: fm });
       else buildChangesTab(sec, { pipelineId: r.pipelineId, status: r.status, changes: rdFolderChanges(r) });
     };
@@ -252,8 +234,6 @@ export function createChangesTab({ deps }) {
     sec.__update = (c) => { if (!was && RD_TERMINAL.includes(c.run.status)) { was = true; paint(c.run); } };
   }
 
-  // P5: a workspace run's Changes — one section per Folder member, in member order: its name and Folder chip, then
-  // P1b's Changes (the member's own Apply bar and file list, every call with its memberKey) in a body under the header.
   function buildMemberChanges(sec, { pipelineId, status = '', members = [] } = {}) {
     sec.replaceChildren();
     if (!members.length) { const d = document.createElement('div'); d.className = 'hd-diff-empty'; d.textContent = 'Loading…'; sec.append(d); return; }
@@ -284,7 +264,6 @@ export function createChangesTab({ deps }) {
     return list.map((m) => ({ ...m, changes: wsMemberChanges(rec, st, m.memberKey) }));
   }
 
-  /** Repaint each Folder member's Apply bar under `root` from its own changes (the glance repaints call it). */
   function paintMemberBars(root, { pipelineId, status, members = [] } = {}) {
     if (!root) return;
     for (const m of members) {

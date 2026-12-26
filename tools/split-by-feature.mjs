@@ -18,18 +18,16 @@ import { catchUpCommand, residualRouteProblems, topZoneRouteProblems, keptMonoli
 import { expressMajor } from './express-routes.mjs';
 
 export const MIGRATION_VERSION = 1;
-export const SPIKE_GATE = Object.freeze({ movedShare: 0.95 });   // and ui/server.mjs within its ceiling in size-caps.json
+export const SPIKE_GATE = Object.freeze({ movedShare: 0.95 });
 const PINNED_REL = 'tools/split-by-feature/pinned.json';
 const CENTRAL_REL = 'tools/split-by-feature/central-routes.json';
 const MAP_REL = 'tools/split-by-feature/feature-map.json';
 const CAPS_REL = 'tools/split-by-feature/size-caps.json';
 
-/** The tree at `root` loads Express 4 or 5: pre-split PR branches stay on 4 while dev is on 5, and both are split and caught up. */
 export function assertExpress(root) {
   try { return expressMajor(root); } catch (e) { throw new Error(`split-by-feature v${MIGRATION_VERSION}: ${e.message}`); }
 }
 
-/** On a split tree: what an old-layout PR could still slip in (docs/split-by-feature.md, After the split). */
 function afterSplitProblems(root, mapText) {
   let map;
   try { map = loadMap(root, mapText); } catch (err) { return err.problems ?? [err.message]; }
@@ -42,7 +40,6 @@ function afterSplitProblems(root, mapText) {
     ...keptMonolithProblems(join(root, 'ui/public'), cmd), ...(expressMajor(root) === 5 ? express4SyntaxProblems(root) : [])];
 }
 
-/** Everything --apply would write, plus problems and stats. No I/O beyond reading the inputs. */
 export function planSplit({ root, serverSrc, css, html, mapText } = {}) {
   const ui = (p) => join(root, 'ui', p);
   if (existsSync(ui('public/parts.json')) && serverSrc === undefined) {
@@ -61,10 +58,10 @@ export function planSplit({ root, serverSrc, css, html, mapText } = {}) {
   let map;
   try { map = loadMap(root, mapText); } catch (err) { return { problems: err.problems ?? [err.message], files: new Map() }; }
 
-  const forced = new Map();                                // order pins (D6); each round only adds to it
-  const keepCentral = new Set();                           // shared helpers of a component too big for one file
+  const forced = new Map();
+  const keepCentral = new Set();
   let routes = planRoutes(serverSrc, map); let files; let c; let h;
-  try {                                                    // a name the rules cannot give is a problem, never a fallback
+  try {
     for (let round = 0; ; round++) {
       files = packFiles(routes, map);
       const flips = orderFlips(routes, files);
@@ -85,7 +82,7 @@ export function planSplit({ root, serverSrc, css, html, mapText } = {}) {
     const baseline = new Set(JSON.parse(readFileSync(join(root, PINNED_REL), 'utf8')).map((p) => p.key));
     for (const p of routes.pins) if (!baseline.has(p.key)) problems.push(`new pin: ${p.key} — ${p.reason} (ui/server.mjs:${p.line})`);
   }
-  const out = new Map();                                   // repo-relative path → text (null = delete)
+  const out = new Map();
   const routeFileList = [];
   for (const f of files) {
     const r = emitRouteFile({ name: f.name, feature: f.feature, stmtIdx: f.stmtIdx, plan: routes });
@@ -96,9 +93,8 @@ export function planSplit({ root, serverSrc, css, html, mapText } = {}) {
   for (const p of [...c.parts, ...h.parts]) {
     if (existsSync(ui(`public/${p.file}`))) problems.push(`part ${p.file} would overwrite an existing file (ui/public/${p.file}:1)`);
   }
-  // names are checked, never numbered (D11): before the feature index.mjs files are added
   for (const n of nameProblems([...routeFileList.map((f) => f.file), ...[...c.parts, ...h.parts].map((p) => `ui/public/${p.file}`)])) problems.push(`${n} (${MAP_REL}:1)`);
-  if (problems.length) return { problems, files: out, pins: routes.pins, routes, css: c.parts, html: h.parts };   // nothing to patch
+  if (problems.length) return { problems, files: out, pins: routes.pins, routes, css: c.parts, html: h.parts };
   const existing = new Set(readdirSync(ui('public'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name));
   const parts = [...c.parts, ...h.parts];
   for (const p of parts) out.set(`ui/public/${p.file}`, p.text);
@@ -106,10 +102,10 @@ export function planSplit({ root, serverSrc, css, html, mapText } = {}) {
   out.set('ui/public/parts.json', JSON.stringify({ version: MIGRATION_VERSION, css: c.parts.map((p) => p.file), html: h.parts.map((p) => p.file), dirs }, null, 2) + '\n');
   out.set('ui/public/style.css', null); out.set('ui/public/index.html', null);
   for (const [p, t] of routeIndex(routeFileList, routes)) out.set(p, t);
-  const server = patchServer(serverSrc, routes, routeFileList);  // removals, exports, imports, registration, assets
+  const server = patchServer(serverSrc, routes, routeFileList);
   out.set('ui/server.mjs', server);
   const owned = new Map([...routeFileList.map((f) => [f.file, f.feature]), ...parts.map((p) => [`ui/public/${p.file}`, p.feature])]);
-  for (const [p, t] of patchDocsAndPackage(root, c.parts, out, map, owned)) out.set(p, t);  // package.json files, docs/design-system.md:10, docs/feature-files.md, size-caps.json
+  for (const [p, t] of patchDocsAndPackage(root, c.parts, out, map, owned)) out.set(p, t);
   const regionRoutes = routes.routeInfo.size;
   const stats = { regionRoutes, movedRoutes: [...routes.routeInfo.keys()].filter((i) => routes.group.has(i)).length,
     pinnedRoutes: routes.pins.length, serverLinesAfter: lineCount(server) };
@@ -117,10 +113,6 @@ export function planSplit({ root, serverSrc, css, html, mapText } = {}) {
   return { problems, files: out, pins: routes.pins, routes, routeFiles: routeFileList, css: c.parts, html: h.parts, stats };
 }
 
-/**
- * A component over the cap cannot land in one file. Its declarations with more than one user stay central (they
- * are imported from ../server.mjs instead), which breaks the component apart on the next round.
- */
 export function splitHelpers(plan, oversized = []) {
   const out = [];
   for (const comp of oversized) for (const i of comp) {
@@ -130,12 +122,6 @@ export function splitHelpers(plan, oversized = []) {
   return out;
 }
 
-/**
- * Moved statements → route files. Statements of one group join into components through their declaration edges
- * (a helper always lands with every user). A component is one unit, keyed by its first route's path; the units of a
- * feature are named and packed by routeFiles (file-names.mjs, D7) into ui/routes/FEATURE/AREA.mjs files of at most
- * CAP lines. Returned in registrationOrder: the ROUTE_SEGMENTS order.
- */
 export function packFiles(plan, map) {
   const { group, uses, declStmt } = plan;
   const naming = { ...NAMING_DEFAULTS, ...map.naming };
@@ -145,16 +131,15 @@ export function packFiles(plan, map) {
     const d = declStmt.get(v);
     if (d !== i && group.get(d) === g) { const a = find(i); const b = find(d); if (a !== b) parent.set(Math.max(a, b), Math.min(a, b)); }
   }
-  const comps = new Map();                                 // root → sorted stmt indices
+  const comps = new Map();
   for (const i of [...group.keys()].sort((a, b) => a - b)) {
     const r = find(i);
     if (!comps.has(r)) comps.set(r, []);
     comps.get(r).push(i);
   }
-  // The size of the file a statement list would emit: its statements plus its own import head.
   const fileLines = (stmtIdx) => lineCount(emitRouteFile({ name: 'x', feature: 'x', stmtIdx: [...stmtIdx].sort((a, b) => a - b), plan }).text);
-  const units = new Map();                                 // feature → [{ segment, keys, full, lines, first, stmtIdx }] in source order
-  const oversized = [];                                    // components over the cap on their own
+  const units = new Map();
+  const oversized = [];
   for (const c of [...comps.values()].sort((a, b) => a[0] - b[0])) {
     const g = group.get(c[0]);
     const [feature, segment] = [g.slice(0, g.lastIndexOf('#')), Number(g.slice(g.lastIndexOf('#') + 1))];
@@ -176,17 +161,13 @@ export function packFiles(plan, map) {
 
 // Why: Routes register in this order: if orderFlips checks another one, a route hides another unseen.
 export function registrationOrder(files) {
-  const rank = new Map();                                  // `${segment} ${feature}` → its earliest statement in the segment
+  const rank = new Map();
   for (const f of files) { const k = `${f.segment} ${f.feature}`; rank.set(k, Math.min(rank.get(k) ?? Infinity, f.stmtIdx[0])); }
   return [...files].sort((a, b) => a.segment - b.segment || rank.get(`${a.segment} ${a.feature}`) - rank.get(`${b.segment} ${b.feature}`) || a.stmtIdx[0] - b.stmtIdx[0]);
 }
 
 const modId = (name) => `m_${name.replace(/[/-]/g, '_')}`;
 
-/**
- * ui/routes/FEATURE/index.mjs (SEGMENTS: the feature's areas per segment) and ui/routes/index.mjs (ROUTE_SEGMENTS: per
- * segment, the features' lists in registration order). `files` come in registrationOrder. Returns path → text.
- */
 export function routeIndex(files, plan) {
   const out = new Map();
   const features = [...new Set(files.map((f) => f.feature))].sort();
@@ -247,7 +228,6 @@ const once = (src, needle, what) => {
   return at;
 };
 
-/** The names a module already exports under their own name. */
 function exportedNames(body) {
   const names = new Set();
   for (const s of body) {
@@ -261,10 +241,9 @@ function exportedNames(body) {
   return names;
 }
 
-/** ui/server.mjs after the split: moved statements out, exports, imports, one registration line per segment, assets. */
 export function patchServer(src, plan, files) {
   const { body, ends, group } = plan;
-  const edits = [];                                        // [start, end, text] on the original offsets
+  const edits = [];
   once(src, STATIC_LINE, 'the static mount');
   once(src, EXPORT_LINE, '`export { app, server, runs };`');
   once(src, INDEX_DECL, 'the INDEX_FILE declaration');
@@ -293,7 +272,6 @@ export function patchServer(src, plan, files) {
   for (let at = src.indexOf(INDEX_READ); at >= 0; at = src.indexOf(INDEX_READ, at + 1)) edits.push([at, at + INDEX_READ.length, 'readIndexHtml(PUBLIC_DIR)']);
   const st = src.indexOf(STATIC_LINE);
   edits.push([st, st + STATIC_LINE.length, ASSET_BLOCK]);
-  // Highest offset first; at one offset, an insertion goes after a removal that ends there.
   edits.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
   for (let k = 1; k < edits.length; k++) if (edits[k][1] > edits[k - 1][0]) throw new Error(`split: overlapping edits at ${edits[k][0]}`);
   let out = src;
@@ -302,7 +280,6 @@ export function patchServer(src, plan, files) {
   return out;
 }
 
-/** Keep an entry only for a file still over 1,000 lines, at min(cap, count); add files over 1,000 lines. Never raises. */
 export function nextCaps(caps, counts) {
   const out = {};
   for (const rel of Object.keys({ ...caps, ...counts }).sort()) {
@@ -314,7 +291,6 @@ export function nextCaps(caps, counts) {
 }
 
 const CODE = /\.(mjs|js|css|html)$/; const VENDORED = /(\.min\.js$|\/vendor\/|\/fonts\/|dagre)/;
-/** Line counts of every code file under src/, ui/ and tools/ (the size-cap test's walk), with `out` applied. */
 export function codeLineCounts(root, out = new Map()) {
   const counts = {};
   for (const d of ['src', 'ui', 'tools']) {
@@ -331,10 +307,8 @@ export function codeLineCounts(root, out = new Map()) {
 const readCaps = (root) => (existsSync(join(root, CAPS_REL)) ? JSON.parse(readFileSync(join(root, CAPS_REL), 'utf8')) : {});
 const capsText = (caps) => JSON.stringify(caps, null, 2) + '\n';
 
-/** The size-cap ceiling recorded for the residual ui/server.mjs (undefined when there is none). */
 export function serverCeiling(root) { return readCaps(root)['ui/server.mjs']; }
 
-/** The spike gate: enough route statements moved, and the residual server no larger than its ceiling. */
 export function spikeGate(stats, ceiling) {
   const reasons = [];
   if (!(stats.movedShare >= SPIKE_GATE.movedShare)) reasons.push(`moved ${Math.floor(stats.movedShare * 100)}% < ${SPIKE_GATE.movedShare * 100}%`);
@@ -348,8 +322,6 @@ export function writeCaps(root) {
 }
 
 const DESIGN_SENTENCE = 'Every colour is a token in `:root` of `ui/public/style.css`';
-/** package.json files, the :root sentence in docs/design-system.md, docs/feature-files.md and the size caps.
- *  `owned`: generated path → its feature (route area files and parts; the index files are wiring and not listed). */
 export function patchDocsAndPackage(root, cssParts, out, map, owned = new Map()) {
   const res = new Map();
   const pkg = readFileSync(join(root, 'package.json'), 'utf8');
@@ -394,15 +366,13 @@ export function writeFiles(root, files, { onWrite = () => {} } = {}) {
   return changed;
 }
 
-/** True when `root` is a git checkout with staged or unstaged changes to tracked files; false outside git. */
 function gitDirty(root) {
   try { return execFileSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() !== ''; }
   catch { return false; }
 }
 
-const SAFETY_TESTS = ['test/public-assets.test.mjs', 'test/extension-css.test.mjs', 'test/index-html.test.mjs'];   // the shell readers that exist
+const SAFETY_TESTS = ['test/public-assets.test.mjs', 'test/extension-css.test.mjs', 'test/index-html.test.mjs'];
 
-/** `git archive HEAD` of `repo` into `dir`: the dry run's input is the commit, never the working tree. */
 export const gitArchive = (repo) => (dir) => execFileSync('sh', ['-c', 'git -C "$1" archive --format=tar HEAD | tar -x -C "$2"', 'sh', repo, dir]);
 
 export function dryRun({ repo = process.cwd(), json, tests = 'safety', exportTree = gitArchive(repo) } = {}) {
@@ -421,7 +391,6 @@ export function dryRun({ repo = process.cwd(), json, tests = 'safety', exportTre
     const gate = spikeGate(plan.stats, serverCeiling(after));
     writeFiles(after, plan.files);
     const treeHash = treeHashOf(after);
-    // a second apply, two ways: a fresh plan of the original over the split, and --apply's own already-split shortcut
     const secondApply = writeFiles(after, planSplit({ root: before }).files);
     if (!planSplit({ root: after }).alreadySplit) secondApply.push('ui/public/parts.json (the split tree is not seen as split)');
     const hashAgain = treeHashOf(after);
@@ -447,7 +416,6 @@ function runTests(dir, which, home) {
   return [{ files: SAFETY_TESTS, ok: r.status === 0, status: r.status, tail: String(r.stdout).split('\n').slice(-30).join('\n') }];
 }
 
-/** git write-tree over a throwaway index: the hash depends only on file contents and modes, never on git config. */
 export function treeHashOf(dir, { env: extra = {} } = {}) {
   const gitDir = join(dir, '.git-split');
   const env = { ...extra, PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull,
@@ -474,23 +442,17 @@ function dryRunMain(root, head, arg, { out, err }) {
   return 0;
 }
 
-
-/** The pointer every guard failure ends with: a PR that started before the split is caught up, not hand-moved. */
 export function catchUpHint(root) {
   return `if this branch started before the #919 split: run ${catchUpCommand(root)}`;
 }
 
-/** A guard's failure message with the catch-up hint at its end (test/split-by-feature-plan.test.mjs, test/parity-routes.test.mjs). */
 export const withCatchUpHint = (msg, root) => `${msg}; ${catchUpHint(root)}`;
 
-/** Short HEAD for messages; 'no-git' for a fixture root that is not a repository (--check needs no git). */
 function gitHead(root) {
   try { return execFileSync('git', ['-C', root, 'rev-parse', '--short=9', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
   catch { return 'no-git'; }
 }
 
-/** The generated tree, one line per folder: `ui/routes/runs/  a.mjs 983 · b.mjs 174`, routes in registration order,
- *  parts in source order (the --tree output; docs/split-by-feature.md, Layout). */
 export function treeLines(plan) {
   const lines = (p) => lineCount(plan.files.get(p));
   const folders = new Map();
@@ -526,7 +488,7 @@ export async function main(argv = process.argv.slice(2), { out = console.log, er
     out(`applied split-by-feature v${MIGRATION_VERSION} on ${head}: ${changed.length} files changed`);
     return 0;
   }
-  // --check (default)
+
   if (plan.problems.length) { for (const p of plan.problems) err(p); err(catchUpHint(root)); return 1; }
   if (plan.alreadySplit) out(`already split (parts manifest v${MIGRATION_VERSION} present): nothing left to move`);
   else {

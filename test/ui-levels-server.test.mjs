@@ -1,6 +1,3 @@
-// test/ui-levels-server.test.mjs — the interface mode over HTTP (docs/ui-levels.md): a fresh install
-// serves the shell in simple mode, the first thing a new user does pins that choice (so it does not
-// jump to expert once the install stops being "fresh"), and POST /api/settings stores and validates it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';

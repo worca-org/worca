@@ -1,6 +1,3 @@
-// test/api-platform-heartbeat.test.mjs
-// W3: the server's collect() for the platform heartbeat, against a real (temp) store and the live
-// registries: an idle server is ok and suspendable, and the body keeps the contract's shape.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 

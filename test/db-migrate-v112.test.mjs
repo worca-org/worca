@@ -1,6 +1,3 @@
-// test/db-migrate-v112.test.mjs — ask_threads.widgets (plan 01, S4): the chat's widget column, one JSON document per
-// chat (src/core/chat-widgets/store.mjs); NULL = none. A comment-only rung: the column comes from INCREMENTAL_COLUMNS,
-// added by the hoisted repairSchemaGaps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

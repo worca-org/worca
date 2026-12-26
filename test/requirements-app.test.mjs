@@ -1,4 +1,3 @@
-// test/requirements-app.test.mjs — app.js wiring of the Requirements page: flag gate, routing, frame relay.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -7,8 +6,6 @@ const app = useSharedApp({ before, beforeEach, after });
 const settle = () => app.settle(5);
 const hidden = (doc, view) => doc.querySelector(`[data-view="${view}"]`).classList.contains('hidden');
 
-/** The app after a hello that carries these flags. `answer(url, opts)`: a test's own answer to a request, or null for
- *  the empty one. */
 async function boot(flags, answer = () => null) {
   await app.fresh({ fetchHandler: (u, opts) => {
     const body = answer(u, opts) || (u.includes('/api/requirements') ? { features: [] } : null);

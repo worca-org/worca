@@ -1,4 +1,3 @@
-// test/ui-chats-list.test.mjs — the Chats column's pure model (issue #948 slice 2, ui/public/chats-list.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CHATS_SHOW, cleanChatsView, buildChatsModel, chatRow, chatArchivePlan, chatRowMenuItems, chatsViewChip, loadChatsView, CHATS_VIEW_KEY,
@@ -10,7 +9,7 @@ import { checkRows } from './helpers/rows.mjs';
 
 const NOW = new Date(2026, 9, 25, 12, 0, 0).getTime();
 const HOUR = 3600e3;
-const ELEVEN = clockTime(NOW - HOUR);      // on this computer's own clock, 12 or 24 hours
+const ELEVEN = clockTime(NOW - HOUR);
 const thread = (id, o = {}) => ({ id, title: `Chat ${id}`, createdAt: new Date(NOW - 50 * HOUR).toISOString(),
   updatedAt: new Date(NOW - HOUR).toISOString(), totals: { costUsd: 0.4 }, scope: { projectKey: 'worka-1' }, ...o });
 const daysAgo = (d) => new Date(NOW - d * 24 * HOUR).toISOString();
@@ -67,7 +66,6 @@ test('row: state column and sub line; busy rows carry their reason', () => {
   assert.equal(chatRow(thread('e', { commands: 1 }), { now: NOW }).busy, 'command');
 });
 
-// What the chat did, first match wins: Needs you · Started a run · Follows a run · Proposed a workflow · Chat.
 const dotOf = (r) => ({ state: r.model.state, kind: r.model.kind, dot: r.model.dot, pulse: r.model.pulse, symbol: r.model.symbol,
   icon: r.model.icon, dotLabel: r.model.dotLabel });
 
@@ -170,14 +168,13 @@ test('flat lists put pinned chats first and mark them; grouped lists do not; Sho
   assert.equal(byProject.sections.at(-1).moreLabel, 'Show more');
 });
 
-// ── #948 s3: topic groups ──
 const GID = 'askg_00000001';
 const G = (id, name, o = {}) => ({ id, name, nameSource: 'user', createdAt: daysAgo(5), count: 2, ...o });
 
 test('a group row folds its chats, sits in its newest chat\'s section, counts them and reads "2 projects"', () => {
   const threads = [
     thread('a', { groupId: GID, updatedAt: daysAgo(3) }),
-    thread('b', { groupId: GID, scope: { projectKey: 'worka-2' } }),     // today
+    thread('b', { groupId: GID, scope: { projectKey: 'worka-2' } }),
     thread('c', { updatedAt: daysAgo(2) }),
   ];
   const m = buildChatsModel({ threads, groups: [G(GID, 'Release prep')], now: NOW, scopeName: (s) => s.projectKey });

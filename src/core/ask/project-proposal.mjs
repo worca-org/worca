@@ -1,34 +1,12 @@
-// src/core/ask/project-proposal.mjs
-// The ONE validator behind mcp__worca__propose_project_change, and the event/notice text of the
-// project card (New by name, or add a folder that already exists). Pure: createProject and
-// addProjectFolder are injected (project-deps.mjs binds the real ones from ../project-create.mjs),
-// so the MCP child validates for the model's self-correction and the parent turn re-validates
-// authoritatively and mints the card — the clone-proposal.mjs split. Nothing here creates or
-// registers anything: both calls are dry runs; applying the card does it
-// (ui/server/card-kinds.mjs), behind the user's click.
-
 import { isAbsolute } from 'node:path';
 import { clip, eventText, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 
 const str =(v) => (typeof v === 'string' ? v.trim() : '');
-// A name the model types for `add` is what the user confirms on the card and what the registry stores: one line,
-// no bidirectional controls that reorder what the card shows, at most 100 characters (New's limit).
-// eslint-disable-next-line no-control-regex
 const NAME_BAD_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
-/** The hardened box's refusal of kind "add" (POST /api/projects and the card's Apply refuse a folder there too). */
 export const HARDENED_ADD_TEXT = 'In the hardened box, add a project by cloning it from its remote: use propose_clone_project with its https:// URL. A folder here is on the box\'s own disk, not on your machine.';
 
-/**
- * @param {object} r
- * @param {(input:object) => Promise<object>} r.createProject     project-create.mjs#createProject (called with dryRun: true)
- * @param {(input:object) => Promise<object>} r.addProjectFolder  project-create.mjs#addProjectFolder (called with dryRun: true)
- * @param {() => boolean} [r.hardened]  true in the hardened box (security-posture.mjs isHardenedBox): add is refused, clone only
- * @param {(input:object) => Promise<object>} [r.sandbox]  kind "sandbox": a project's sandbox network and template / image
- *   (env-proposal.mjs validateSandboxConfig); absent = the kind is unknown here
- */
 export function createProjectChangeValidator(r) {
-  /** @returns {Promise<{ok:true, card:object}|{ok:false, errors:string[]}>} */
   return async function validateProjectProposal(input) {
     const inp = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
     const kind = str(inp.kind);
@@ -40,7 +18,6 @@ export function createProjectChangeValidator(r) {
     const typed = kind === 'add' ? str(inp.name) : '';
     if (typed && [...typed].length > 100) return { ok: false, errors: ['the name may be up to 100 characters'] };
     if (typed && NAME_BAD_RE.test(typed)) return { ok: false, errors: ['the name cannot contain control characters'] };
-    // A relative path resolves against the cwd, and the MCP child and the parent run in different folders.
     const rawPath = kind === 'add' ? str(inp.path) : '';
     if (rawPath && !rawPath.startsWith('~') && !isAbsolute(rawPath)) return { ok: false, errors: ['the path must be absolute or start with ~'] };
     let dry;
@@ -63,7 +40,6 @@ export function createProjectChangeValidator(r) {
   };
 }
 
-/** `[worca event] …` — the synthetic turn's prompt after the user acted on a project card. */
 export function projectEventPrompt(answer) {
   const { card, result } = answer;
   const p = result?.project;
@@ -73,7 +49,6 @@ export function projectEventPrompt(answer) {
     applied: `: ${card?.kind === 'add' ? 'registered' : 'created and registered'}${where}${scope}` });
 }
 
-/** The user-row notice above the event turn. */
 export function projectNoticeText(answer) {
   const add = answer.card?.kind === 'add';
   return cardNoticeText(answer, { summary: 160, verb: add ? 'add' : 'create', done: add ? 'Added' : 'Created', more: (r) => r?.project?.path });

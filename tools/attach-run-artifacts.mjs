@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-// tools/attach-run-artifacts.mjs — copy files into a worca run's folder and index them as that run's artifacts, so Chat
-// (list_run_artifacts / read_run_artifact) and the run's Artifacts tab can read them.
-//   node tools/attach-run-artifacts.mjs --pipeline-dir DIR --kind KIND [--sub NAME] FILE...
-// Plain node:sqlite and the INSERT of recordArtifact (src/core/runs/artifact-index.mjs): never getDb(), which migrates — a branch's
-// schema must not migrate the host app's database. The run's pipelines row must exist.
 // Why: Never getDb() here: it migrates, and the schema of a branch would then change the database of the installed app.
 import { DatabaseSync } from 'node:sqlite';
 import { copyFileSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
@@ -11,9 +6,7 @@ import { basename, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
-/** The artifact kind rule of src/shared/graph/agent-meta.mjs (EXTRA_KIND_RE, not exported; a test keeps the two equal). */
 export const KIND_RE = /^[a-z][a-z0-9-]{0,31}$/;
-// recordArtifact's ON CONFLICT … DO UPDATE only COALESCEs step_key/node_id/cycle; with all three NULL, DO NOTHING is the same
 export const SQL = 'INSERT INTO artifacts (pipeline_id, kind, rel_path, step_key, node_id, cycle, created_at) VALUES (?, ?, ?, NULL, NULL, NULL, ?) '
   + 'ON CONFLICT(pipeline_id, kind, rel_path) DO NOTHING';
 export function pipelineIdOf(dir) {
@@ -21,7 +14,6 @@ export function pipelineIdOf(dir) {
   if (!m) throw new Error(`${dir}: not a run folder (…-ID)`);
   return m[1];
 }
-/** worcaHome() of src/core/home.mjs: WORCA_HOME (or the home dir) + .worca-cc; the settings.json root tier is not read. */
 export const dbPath = (env = process.env) => join(resolve(env.WORCA_HOME?.trim() || homedir()), '.worca-cc', 'worca-cc.db');
 
 export function attach({ dir, kind, sub = 'split-proof', files, db = new DatabaseSync(dbPath()), now = () => new Date().toISOString() }) {

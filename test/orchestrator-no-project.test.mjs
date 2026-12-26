@@ -1,5 +1,3 @@
-// test/orchestrator-no-project.test.mjs — P3: a run without a project, harness level. The store lives INSIDE a git
-// repository (as the full suite's .worca-cc-test does), so any git call in work/ would reach it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -16,11 +14,8 @@ import { NO_PROJECT_KEY, noProjectWorkDir } from '../src/core/store.mjs';
 import { countProjects, worcaHome } from '../src/core/projects.mjs';
 import { unharvestedWorkFor } from '../src/core/runs/run-state.mjs';
 import { mountDirs } from '../src/core/memory-sync.mjs';
-import { withNoGit } from './helpers/git-off.mjs';     // P0 (S24): WORCA_GIT=0 + _testing.set({ available:false }), restored after
+import { withNoGit } from './helpers/git-off.mjs';
 
-// Every git child process, whoever starts it (harness _git, the git-info / git-sync runners, store.mjs
-// canonicalProjectRoot, run-context, worktree.mjs, preflight, mcpjson-approval …): child_process is wrapped once
-// and the live ESM bindings re-synced, so a module's `import { execFileSync }` reaches the wrapper too.
 const cp = createRequire(import.meta.url)('node:child_process');
 const gitSpawns = { armed: false, sites: [] };
 const SHELL = /^(.*[\\/])?(sh|bash|zsh|cmd(\.exe)?)$/i;
@@ -52,7 +47,7 @@ const hostGit = (...a) => execFileSync('git', ['-C', host, ...a]).toString().tri
 async function runNoProject(workflowId, prompt, { beforeTeardown = null, during = (teardown) => teardown() } = {}) {
   const pipelineId = newPipelineId();
   gitSpawns.sites = [];
-  gitSpawns.armed = true;                          // armed before construction: the constructor reads settings too
+  gitSpawns.armed = true;
   try {
     const orch = createOrchestrator({ workMode: 'none', pipelineId, projectKey: NO_PROJECT_KEY, projectDir: noProjectWorkDir(pipelineId), workflowId, prompt, claude: { mock: true }, auto: true });
     if (beforeTeardown) {
@@ -76,7 +71,7 @@ test('never process.cwd(): a run without a project needs its id and works only i
   }
   const cwd = process.cwd();
   mkdirSync(noProjectWorkDir('ffff0000'), { recursive: true });
-  process.chdir(noProjectWorkDir('ffff0000'));   // a caller that names no projectDir runs in its cwd: never a run's work folder either
+  process.chdir(noProjectWorkDir('ffff0000'));
   try {
     assert.throws(() => createOrchestrator({ prompt: 'x', claude: { mock: true } }), { message: 'this folder belongs to a run without a project' });
   } finally {
@@ -89,13 +84,11 @@ test('never process.cwd(): a run without a project needs its id and works only i
   assert.deepEqual(o.getState().branch, { workMode: 'none', runRootMode: 'detached' }, 'recorded before setup, so a pre-setup pause resumes as none');
   assert.deepEqual([o.getState().projectKey, o.getState().projectName], [NO_PROJECT_KEY, 'No project']);
   assert.deepEqual(mountDirs({ members: o.members }).map((d) => d.rel), ['global'], 'memory: global only');
-  // a resume of a row paused before its first branch persist still knows it is a run without a project
   const r = createOrchestrator({ resume: { row: { id: 'abcd1234', project_key: NO_PROJECT_KEY, branch: null }, resumePoint: null, steps: [] }, claude: { mock: true } });
   assert.deepEqual([r.workMode, r.projectDir], ['none', noProjectWorkDir('abcd1234')]);
 });
 
 test('the default workflow with no project: done, 0 git spawns, work/ kept as artifacts, the host repo untouched', { timeout: 180000 }, async () => {
-  // git IS installed (tools/test.mjs exports WORCA_GIT=1, S1): the skips, not P0's short-circuit, keep it at 0
   const head = hostGit('rev-parse', 'HEAD');
   const projects = countProjects();
   const { orch, res, gitCalls, pipelineId } = await runNoProject('wf_default', 'Make a hello page');
@@ -108,8 +101,6 @@ test('the default workflow with no project: done, 0 git spawns, work/ kept as ar
   assert.equal(orch.getState().workMode, 'none');
   assert.equal(orch.policyRun, null, 'no team policy for no project');
   assert.equal(readStoreMeta(NO_PROJECT_KEY).name, 'No project');
-  // Every run without a project shares one store: its plan and review names carry its own id, so another run with the
-  // same title on the same day never overwrites them (and archiving that run never deletes them).
   assert.ok(row.base_name.endsWith(`-${pipelineId}`), row.base_name);
   const docs = (await listRunArtifacts(pipelineId)).filter((a) => /^(plans|reviews)\//.test(a.relPath));
   assert.ok(docs.length && docs.every((a) => a.relPath.includes(`-${pipelineId}`)), docs.map((a) => a.relPath).join('\n'));
@@ -139,7 +130,6 @@ test('Presentation with no project: done, 0 git spawns, its deck in Artifacts', 
 });
 
 test('work/ that cannot be copied keeps the run root, records why, and indexes nothing', { timeout: 180000 }, async () => {
-  // a FILE where the harvest's destination folder goes: the move takes the copy path and the copy fails
   const { orch, res, pipelineId } = await runNoProject('wf_default', 'Make a hello page', { beforeTeardown: (o) => writeFileSync(join(o.pipeline.dir, 'work'), 'in the way') });
   assert.equal(res.status, 'done', res.error);
   const work = join(worcaHome(), 'runs', pipelineId, 'work');

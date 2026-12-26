@@ -1,7 +1,3 @@
-// test/secrets-export.test.mjs — `worca secrets export`'s core (exportSecrets), in process over the file-backed OS-store
-// fake, after a real migration: a full restore at 0600 with the vault and the item gone and the setting off; leftover
-// entries go with the vault; every refusal changes no byte; an entry sealed after the snapshot refuses `changed`; the no-vault
-// branch, also with a store that cannot answer; and two child-process crash points that a rerun completes.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -38,7 +34,6 @@ const POSIX = process.platform !== 'win32';
 const yes = async () => true;
 let n = 0;
 
-/** A fresh install with the vault on (the default); seeded and migrated unless told otherwise. */
 async function fresh({ migrate = true, seed = true } = {}) {
   const dir = mkdtempSync(join(ROOT, `c${++n}-`));
   const tree = join(dir, 'tree');
@@ -121,7 +116,6 @@ test('no-change refusals: cancel, unreadable, server-running, unresolved and a h
       return { lockWaitMs: 100 };
     },
   };
-  // One comma too many: which vault entries that file still names is not known, so none is deleted.
   for (const name of ['settings', 'mcp', 'plugin', 'proxy']) {
     cases[`${name} not readable`] = async (c) => {
       const f = secretFiles(c.home, c.worca)[name];
@@ -192,7 +186,6 @@ test('no vault file: a reference left refuses unresolved with 0 deleteKey; zero 
 
   const k = await fresh({ migrate: false, seed: false });
   writeFakeState(k.state, { state: 'available', item: k.item, key: Buffer.alloc(32, 7) });
-  // Asked first, and under the migration lock: a cancel or a held lock keeps the item.
   assert.equal((await exportSecrets({ confirm: async () => false })).outcome, 'cancelled');
   writeFileSync(join(k.worca, MIGRATE_LOCK_FILE), JSON.stringify({ pid: process.ppid, token: 'foreign', at: new Date().toISOString() }));
   assert.deepEqual([(await exportSecrets({ confirm: yes, lockWaitMs: 100 })).reason], ['lock-busy']);
@@ -297,7 +290,7 @@ test('a Worca home that does not own settings.json: the settings keys its vault 
   process.env.WORCA_HOME = other;
   const vault = createVault({ home: worca, store: fileFakeOsStore(c.state, { item: osItemName(worca) }) });
   const held = await vault.put({ store: 'settings', field: 'providers.openai.apiKey', value: 'sk-legacy' });
-  const foreign = newVaultRef();   // the owning install's
+  const foreign = newVaultRef();
   const settings = join(c.worca, 'settings.json');
   writeFileSync(settings, JSON.stringify({ providers: { openai: { apiKey: held }, anthropic: { apiKey: foreign } } }), { mode: 0o600 });
   const r = await exportSecrets({ confirm: yes });

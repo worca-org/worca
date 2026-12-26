@@ -1,5 +1,3 @@
-// test/ui-run-page-modules.test.mjs — the parts of a run's page and the presets that carry its setup into the next run, each built on
-// its own over a stand-in host: the tab bar, the Task, Memory and Overview tabs, the wait for a usage limit, and the presets.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { held, usePage, CUT_OFF, LOST } from './helpers/fake-host.mjs';
@@ -20,8 +18,6 @@ const $ = (sel) => page.$(sel);
 const toasts = () => [...page.document.querySelectorAll('.toast')].map((t) => t.textContent);
 const reads = (path) => page.calls.filter((c) => c.method === 'GET' && c.url.split('?')[0] === path).length;
 const level = (name) => { page.document.documentElement.dataset.level = name; };
-
-// ── The tab bar ─────────────────────────────────────────────────────────────
 
 const TABS_OPTS = { tabsSel: '.rd-tabs', secsSel: '.rd-sections', tabClass: 'rd-tab', secClass: 'rd-sec', badgeClass: 'rd-badge', idPrefix: 'rd' };
 function tabsRig(opts = {}) {
@@ -81,8 +77,6 @@ test('tabs: the ones that do not fit go under More, and its menu opens them', ()
   assert.equal($('.tab-more'), null);
 });
 
-// ── The wait for a usage limit ──────────────────────────────────────────────
-
 const HOUR = 3_600_000;
 function limitRig(known = {}) {
   page.body('<p><span id="copy">kept</span><span id="acts"></span></p>');
@@ -138,7 +132,7 @@ test('usage limit: a refused booking says so and gives the button back; without 
 });
 
 test('usage limit: a time that brings its own full stop ends its sentence', (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 9, 21, 12).getTime() });   // no reset of this test was yesterday
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 9, 21, 12).getTime() });
   readerWrites(t, '06:00 p.m.');
   const { limit, run } = limitRig();
   const says = (ago) => { limit.paintLimitNotice($('#copy'), $('#acts'), { ...run, limitResetAt: new Date(Date.now() - ago).toISOString() }); return $('#copy').textContent.replace(/^.*limit\. /, ''); };
@@ -164,8 +158,6 @@ test('usage limit: one clock runs while a notice counts down, and stops when non
   ticks[0]();
   assert.deepEqual(stopped, [1]);
 });
-
-// ── Overview, Q&A and Task of a running run ─────────────────────────────────
 
 function liveRig(known = {}) {
   page.body('<div id="screen"></div><div id="sec"></div>');
@@ -267,8 +259,6 @@ test('what a run that stands still says', (t) => {
   assert.equal(says(ended), 'Stopped. Finished at 09:05 a.m.');
 });
 
-// ── Task and Memory ──────────────────────────────────────
-
 function taskRig(known = {}) {
   page.body('<div id="sec"></div>');
   const { deps } = page.deps({
@@ -320,8 +310,6 @@ test('Memory of a running run: only a changed list is drawn again, and the focus
   assert.equal(page.document.activeElement, row());
   assert.deepEqual(task.rdMemoryRows({ ...run, memory: null, _rdData: { data: { memory: run.memory } } }), [], 'an empty list of a run that goes is the truth');
 });
-
-// ── Presets ─────────────────────────────────────────────────────────────────
 
 const PRESET = (id, over = {}) => ({ id, name: `Preset ${id}`, scope: { kind: 'global' }, setup: { workflowId: 'wf_default', engine: 'claude', ...over } });
 function presetsRig({ state = {}, known = {} } = {}) {
@@ -384,7 +372,7 @@ test('a preset of a project, picked before the list of projects is there, waits 
   const [first, last] = [presets.applyPreset('a'), presets.applyPreset('b')];
   await page.settle(5);
   assert.equal(state.preset, null);
-  state.runTarget = 'none';   // a card that waited too was for No project: no person changed that
+  state.runTarget = 'none';
   Object.assign(state, { projectsLoaded: true, projects: [{ key: 'two', name: 'Two', path: '/two' }] });
   projects.resolve(); await Promise.all([first, last]);
   assert.deepEqual([state.preset.id, $('#projects').selectedIndex], ['b', 1]);
@@ -618,8 +606,6 @@ test('presets of Settings: Use names New run, and two pages keep their own late 
   assert.deepEqual([one, two].map((r) => r.names().filter((n) => n === 'openNewPipeline').length), [1, 1], 'a click on one page supersedes none on the other');
   assert.equal(two.state.preset, null);
 });
-
-// ── A run's setup used again ────────────────────────────────────────────────
 
 function saveRig(known = {}) {
   page.body('<button id="save" hidden></button><button id="again" hidden></button><dl id="of"><dd class="rd-kv-v"></dd></dl>');

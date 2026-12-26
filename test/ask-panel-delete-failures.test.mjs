@@ -1,6 +1,3 @@
-// test/ask-panel-delete-failures.test.mjs
-// #555: a failed worktree / chat delete raises one error toast in the panel's OWN
-// (injected) document and keeps the item; a successful delete removes it quietly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, deleteFromList } from './helpers/ask-panel-harness.mjs';
@@ -13,7 +10,6 @@ const WT = {
   path: '/home/u/.worca-cc/ask/ask_00000001/wt/wt_00000001', createdAt: '2026-08-24T00:00:00.000Z',
 };
 
-// `del` decides the DELETE outcome: 'ok' | 500 | 'throw'.
 function handler(state) {
   return (url, opts) => {
     const method = ((opts && opts.method) || 'GET').toUpperCase();

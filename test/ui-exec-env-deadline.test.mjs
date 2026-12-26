@@ -1,6 +1,3 @@
-// test/ui-exec-env-deadline.test.mjs — an E2B run's waiting question says when its parked sandbox is released
-// (state.execEnvWaitUntil, docs/e2b.md): the run page's question panel shows "Answer by …" with what happens then,
-// follows later state frames, and a local run never shows the line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clockTime } from '../src/shared/format.mjs';
@@ -12,7 +9,7 @@ import { readerWrites } from './helpers/reader-clock.mjs';
 const RUN_ID = 'run-e2b-wait-1';
 const GATE = { type: 'question', runId: RUN_ID, id: 'gate-w25-3', kind: 'gate', wireId: 'w25', nodeId: 'n_review',
   issues: [{ severity: 'major', title: 'The word "Chat" never appears on screen' }], deliveryNo: 3, holdNo: 1 };
-const until = new Date(Date.now() + 26 * 3_600_000).toISOString();   // on another day, so the line names it
+const until = new Date(Date.now() + 26 * 3_600_000).toISOString();
 const note = (panel) => panel && panel.querySelector('.qpanel-deadline');
 
 test('a waiting question on an E2B run shows when the sandbox is released; state frames update and clear it', async (t) => {

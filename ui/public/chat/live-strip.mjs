@@ -1,10 +1,3 @@
-// ui/public/chat/live-strip.mjs — the runs at work where the widget column has no room (chat flow plan C19, D22), and the
-// chat head's live label. The strip: one row per followed run that has not ended, three at most, then "+N more"; a row is
-// one button (the run's agent, its title, its word and step, who works on what, its cells or its round, its time) that the
-// column opens the sheet with. The label: `{n} run(s) need you`, else `{n} run(s) starting`, else `{n} run(s) · {a}
-// agent(s) working`, with the status dot; hidden when nothing is live, never a control. Both paint RunCards
-// (src/shared/run-card.mjs) the column already holds: no network, no timer. A repaint writes only what changed and keeps
-// each row's button (keyed by its follow), so the focus stays.
 import { paintStatusDot } from '../status-dot.mjs';
 import { clockWords } from './run-card-view.mjs';
 import { setText, setAttr, setHidden } from '../dom.mjs';
@@ -14,17 +7,12 @@ import { sanitizeIcon } from '../../../src/shared/graph/manifest.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
 import { plural } from '../../../src/shared/text.mjs';
 
-/** The most rows the strip shows; the rest are "+N more". */
 export const STRIP_MAX = 3;
 
-/** The RunCard states of a run that has ended (its follow may not say so yet). */
 const ENDED = new Set(['ready', 'done', 'in-review', 'merged', 'failed', 'stopped']);
-/** The step colours an avatar restates (`.chat-run-ava.h-<fam>`). */
 const FAMILIES = new Set(['flow', 'violet', 'blue', 'green', 'red', 'peach', 'amber', 'teal', 'pink', 'indigo', 'lime', 'cocoa',
   'slate']);
-/** A task cell's state → a cell's: a step's tasks. */
 const TASK_CELL = Object.freeze({ done: 'done', now: 'work', fail: 'failed' });
-/** The label's dot, by what it says. */
 const HEAD_DOT = Object.freeze({
   'needs-you': { ...RUN_STATES['needs-you'], symbol: null, state: 'needs-you' },
   starting: { ...RUN_STATES.starting, state: 'starting' },
@@ -36,9 +24,7 @@ const avaSvg = (glyph) => '<svg width="15" height="15" viewBox="0 0 24 24" fill=
   + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
   + `${sanitizeIcon(glyph) || USER_AGENT_ICON}</svg>`;
 
-/** strip element → { rows: Map key → row nodes, more } */
 const strips = new WeakMap();
-/** label element → { dot, text, kind } */
 const labels = new WeakMap();
 
 function make(doc, tag, cls, parent) {
@@ -48,16 +34,10 @@ function make(doc, tag, cls, parent) {
   return n;
 }
 
-/**
- * Whether a follow is at work: it has not ended, and its card (when known) says so too.
- * @param {{ended?:boolean}} follow
- * @param {object|null} card
- */
 export function isLive(follow, card) {
   return isObj(follow) && !follow.ended && !(isObj(card) && ENDED.has(card.state));
 }
 
-/** The row's second line and its name's middle: `{word} {sub}`, then ` · {agent}: {doing}`. */
 function wordsOf(card) {
   const c = isObj(card) ? card : {};
   const head = [str(c.word), str(c.sub)].filter(Boolean).join(' ');
@@ -66,7 +46,6 @@ function wordsOf(card) {
   return { head, line: [head, who].filter(Boolean).join(' · ') };
 }
 
-/** The cells a row shows: the working step's tasks; null with a round chip or none. */
 function cellsOf(card) {
   const line = isObj(card) && isObj(card.line) ? card.line : null;
   if (!line || (isObj(line.chip) && Number(line.chip.n) >= 2)) return null;
@@ -76,7 +55,6 @@ function cellsOf(card) {
   return cells && cells.length ? cells.map((s) => TASK_CELL[s] || 'todo') : null;
 }
 
-/** The round chip's number: the line's chip, 2 or more. */
 function roundOf(card) {
   const chip = isObj(card) && isObj(card.line) && isObj(card.line.chip) ? card.line.chip : null;
   const n = chip ? Number(chip.n) : 0;
@@ -110,7 +88,6 @@ function paintAva(row, card) {
   if (row.glyph !== glyph) { row.glyph = glyph; row.ava.innerHTML = avaSvg(glyph); }
 }
 
-/** The cells or the round chip, between the words and the time (one of them, or neither). */
 function paintTrail(doc, row, card) {
   const cells = cellsOf(card);
   const round = cells ? 0 : roundOf(card);
@@ -130,13 +107,6 @@ function paintTrail(doc, row, card) {
   } else if (row.round && row.round.parentNode) row.round.remove();
 }
 
-/**
- * Paint the strip's rows into `el` (its role and name are the host's). Idempotent: an equal paint writes nothing.
- * @param {Document} doc
- * @param {HTMLElement} el
- * @param {Array<{key:string, title:string, card:object|null}>} rows the live follows, in order
- * @param {{now?:number, onPress?:(key:string, button:HTMLElement) => void}} [opts]
- */
 export function paintLiveStrip(doc, el, rows, { now = Date.now(), onPress = null } = {}) {
   let st = strips.get(el);
   if (!st) { st = { rows: new Map(), more: null }; strips.set(el, st); }
@@ -173,10 +143,6 @@ export function paintLiveStrip(doc, el, rows, { now = Date.now(), onPress = null
   } else if (st.more && st.more.parentNode) st.more.remove();
 }
 
-/**
- * Put `order` first in `el`, in that order, never moving `focused` (a moved node loses the focus): the rows before it go
- * in before it, the rows after it after it.
- */
 function placeInOrder(el, order, focused) {
   const pin = order.indexOf(focused);
   if (pin < 0) {
@@ -188,7 +154,6 @@ function placeInOrder(el, order, focused) {
     }
     return;
   }
-  // Before the pin, from the nearest back: each row goes in before the row after it in `order`.
   for (let i = pin - 1; i >= 0; i -= 1) if (order[i].nextSibling !== order[i + 1]) el.insertBefore(order[i], order[i + 1]);
   let prev = focused;
   for (const n of order.slice(pin + 1)) {
@@ -197,18 +162,12 @@ function placeInOrder(el, order, focused) {
   }
 }
 
-/** Empty a strip this module painted. */
 export function clearLiveStrip(el) {
   if (!el) return;
   strips.delete(el);
   el.replaceChildren();
 }
 
-/**
- * The head's words, first match, over the follows that are live (isLive): a follow with no card yet is starting.
- * @param {Array<{follow:object, card:object|null}>} entries
- * @returns {{kind:'needs-you'|'starting'|'working', text:string}|null}
- */
 export function headLiveOf(entries) {
   const cards = (Array.isArray(entries) ? entries : []).filter((e) => isObj(e) && isLive(e.follow, e.card)).map((e) => e.card);
   if (!cards.length) return null;
@@ -221,12 +180,6 @@ export function headLiveOf(entries) {
   return { kind: 'working', text: `${plural(cards.length, 'run')} · ${plural(agents, 'agent')} working` };
 }
 
-/**
- * Paint the head's label: the dot and the words, or hidden. Idempotent.
- * @param {Document} doc
- * @param {HTMLElement} el `span.chat-head-live`
- * @param {{kind:string, text:string}|null} head headLiveOf's answer
- */
 export function paintHeadLive(doc, el, head) {
   if (!el) return;
   let st = labels.get(el);
@@ -241,7 +194,6 @@ export function paintHeadLive(doc, el, head) {
   if (st.kind !== head.kind && Object.hasOwn(HEAD_DOT, head.kind)) {
     st.kind = head.kind;
     paintStatusDot(st.dot, HEAD_DOT[head.kind]);
-    // The words say it: the dot is never named (a Needs you dot names itself by default).
     st.dot.removeAttribute('role');
     st.dot.removeAttribute('aria-label');
     st.dot.setAttribute('aria-hidden', 'true');
@@ -250,7 +202,6 @@ export function paintHeadLive(doc, el, head) {
   setHidden(el, false);
 }
 
-/** Empty a label this module painted. */
 export function clearHeadLive(el) {
   if (!el) return;
   labels.delete(el);

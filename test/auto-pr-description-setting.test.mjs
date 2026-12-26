@@ -1,6 +1,3 @@
-// test/auto-pr-description-setting.test.mjs
-// The opt-in autoGeneratePrDescription setting: OFF by default, boolean-only, and the
-// key leaves settings.json when it goes back to the default.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';

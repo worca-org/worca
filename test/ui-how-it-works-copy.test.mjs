@@ -1,5 +1,3 @@
-// The "How it works" explainer copy and the area registry (static data, no DOM):
-// coverage of every sidebar area, length rules, tour ids, samples, label pins and routes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -28,7 +26,6 @@ const screenText = (step) => [
   ...(step.art && step.art.kind === 'sample' ? [step.art.caption, ...step.art.items] : []),
 ].join(' ');
 const guideText = (g) => g.steps.map(screenText).join(' ');
-// A label found only in a comment is not a control: drop HTML comments, block comments, whole-line and trailing // comments.
 const withoutComments = (src) => src
   .replace(/<!--[\s\S]*?-->/g, '')
   .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -39,7 +36,6 @@ test('every sidebar area (plus new, settings and design) has a guide', () => {
   const sidebar = read('ui/public/shell/sidebar.html');
   const navIds = [...sidebar.matchAll(/data-nav="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(!navIds.includes('design'), 'the sidebar has no Design row: the Chat home\'s Design tab is the way in');
-  // Design keeps its guide (a design chat's ? opens it) though it has no sidebar row.
   const fromPage = new Set([...navIds.filter((id) => !RUNS_SUB_ROUTES.includes(id)), 'new', 'settings', 'design']);
   assert.deepEqual([...fromPage].sort(), [...GUIDE_AREA_IDS].sort());
   for (const id of GUIDE_AREA_IDS) assert.ok(guideFor(id), `guide for ${id}`);
@@ -107,7 +103,6 @@ test('the button CSS targets stable classes, never the title, and nothing in the
 });
 
 test('the room a row leaves the button fits a touch screen\'s 40px icon button too', () => {
-  // The reason for the numbers below: on a touch screen every icon button is at least 40px wide.
   assert.match(read('ui/public/design-system/buttons-component.css'), /@media \(pointer:coarse\)\{[^}]*\}\.btn-icon\{min-width:40px;?\}\}/);
   const css = read('ui/public/how-it-works/how-it-works.css');
   assert.match(css, /@media \(max-width:760px\)\{\.mdl-head > \.mv-head-actions:has\(\+ \.howto-slot\)\{flex-basis:calc\(100% - 40px\);?\}\}/, 'Models on a phone: a 32px button and the 8px gap');
@@ -119,8 +114,6 @@ test('the room a row leaves the button fits a touch screen\'s 40px icon button t
 });
 
 test('Schedules on a narrow phone: the intro takes a line of its own, the pair wraps under it and keeps to the right', () => {
-  // At 290px the row holds 258px; Any day, New schedule and the button need 315px, so they also wrap among themselves
-  // (scheduled-runs/schedules-page.css; tools/verify-theme-cdp.mjs and npm run verify:schedules measure it at 290px).
   const css = read('ui/public/how-it-works/how-it-works.css');
   const at = css.indexOf('@media (max-width:360px){');
   assert.ok(at >= 0, 'the narrow tier (the same 360px as chat-shell.css)');

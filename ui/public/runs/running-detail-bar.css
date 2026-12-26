@@ -1,38 +1,21 @@
-/* ---------- Running detail: bar, glance and Details modes ---------- */
-/* One screen, two modes (`.rd[data-mode]`): the glance (status line, sheet)
-   and Details (header card, tabs, mini bar). The bar is shared and sticky. Every
-   control on it is one height so the row reads as one strip. */
 .rd-bar,.hd-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;
   padding:12px 32px;background:var(--bg);border-bottom:1px solid var(--line);
   container:rd-bar / inline-size;}
-/* A bar too narrow for every control at once (the Runs list pane beside it at ~1280 px) drops the
-   switch's visible label first: the select keeps its aria-label and tooltip, the pill says what
-   happens. */
 @container rd-bar (max-width:900px){ .rd-night-wrap > .txt{display:none;} }
-.rd-bar-mid{flex:1 1 0;display:flex;justify-content:flex-start;align-items:center;gap:8px;min-width:0;}   /* basis 0: the name truncates before the controls wrap; flex-start: it sits at the bar's left, the controls at its right */
-/* The run's name. The page header's title owns it; the bar repeats it only once that heading has
-   scrolled out of view (run-page/page-parts.mjs watchPageTitle sets data-title-out), like a large title
-   collapsing into the navigation bar. */
+.rd-bar-mid{flex:1 1 0;display:flex;justify-content:flex-start;align-items:center;gap:8px;min-width:0;}
 .rd-bar-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:600 var(--fs-body) var(--sans);color:var(--ink);
   opacity:0;transition:opacity .2s;}
 :is(.rd,.hd)[data-title-out="1"] .rd-bar-title{opacity:1;}
 @media (prefers-reduced-motion:reduce){.rd-bar-title{transition:none;}}
 .rd-bar-end{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;min-width:0;}
-/* Every control in the bar keeps its words on one line: a squeezed bar wraps whole controls
-   onto a second row, never the text inside one ("Run after" over two lines). */
 .rd-bar-end > *{flex:none;white-space:nowrap;}
 .rd-back[hidden],.hd-bar .hd-back[hidden]{display:none;}
-/* A page that focuses its way back (or a menu handing focus back to its trigger) would otherwise paint that as
-   :focus-visible after a click. The ring shows only to keyboard users (app.js sets data-input from the last keydown /
-   pointerdown). Fields are not listed: a clicked field keeps its ink border. */
 :root[data-input="pointer"] :is(button,a,summary,[role="button"],[role="tab"],[role="switch"],[role="menuitem"],[tabindex]):focus-visible{outline:none;}
 .rd > .rd-error{margin:12px 32px 0;}
 .rd-glance[hidden],.rd-details[hidden]{display:none;}
 
-/* Run progress (runs redesign §2.3): four neutral sections; the run's state is told by the status dot, not the fill. */
 .run-prog{position:relative;margin-top:10px;outline:none;}
 .run-prog[hidden]{display:none;}
-/* Four sections, steps of one ink darker by stage; hard stops; neutral. */
 .run-prog-track{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;height:6px;}
 .run-prog[data-mode="nodes"] > .run-prog-track{display:block;border-radius:var(--r-xs);background:var(--line-2);overflow:hidden;}
 .run-prog-sec{position:relative;border-radius:var(--r-xs);background:var(--line-2);overflow:hidden;}
@@ -56,77 +39,47 @@
 .run-prog-stage.is-current > .run-prog-stage-name,.run-prog-agent.is-current{color:var(--ink);font-weight:600;}
 .run-prog.is-compact{margin-top:10px;}
 .run-prog.is-compact .run-prog-marks{display:none;}
-/* The group's continuous bar (runs redesign §2.3). */
 .run-chain-label{font-size:11px;color:var(--ink-3);margin-bottom:4px;}
 .run-chain-track{position:relative;height:6px;border-radius:var(--r-xs);background:var(--line-2);overflow:hidden;}
 .run-chain-track > .run-prog-fill{background:var(--ink-2);}
 @media (prefers-reduced-motion: reduce){.run-prog-fill{transition:none;}.run-prog[data-pulse="on"] .run-prog-sec.is-current > .run-prog-fill::after{animation:none;}}
 .rd-now{display:flex;flex-direction:column;gap:18px;}
-/* The run's name is the page's subject: the largest type on it. One line, cut with "…" at the column (D13): the full
-   name is the h1's text and its title (run-page/page-parts.mjs paintPageHead), and the bar repeats it on scroll (watchPageTitle). */
 .rd-page-head{min-width:0;}
 .rd-page-title{margin:0;font:700 var(--fs-page)/var(--lh-title) var(--sans);letter-spacing:-.02em;
   min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-/* The card's head (the group page's; the run pages lay theirs out under .rov-where, run-overview.css): the status line
-   top left; top right, level with the state word, the head buttons (.rd-head-acts: run-head.mjs, with the pull request
-   control .rd-pr-slot among them on the group page; a run page's is the header's .rd-bar-result), then Publish branch
-   (column 4). Column 2 is empty (the Live view switch's old column). */
 .rd-sheet-head{container:rd-head / inline-size;display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:start;min-width:0;
   --rd-word-line:calc(var(--fs-section) * var(--lh-title));--rd-btn-h:32px;}
-@media (pointer:coarse){.rd-sheet-head{--rd-btn-h:40px;}}   /* the touch .btn's min-height */
-/* The status block spans every head column so its bar (and the group bar, role rows) take the card's width; a subgrid
-   keeps the state word and its detail in column 1, so they stop where the switch or the buttons begin. The group page
-   (a bare .run-status) uses it; the run page has no status block since run page restyle run 08, and the chat card lays
-   the block out itself. */
+@media (pointer:coarse){.rd-sheet-head{--rd-btn-h:40px;}}
 .rd-sheet-head > .run-status{grid-area:1 / 1 / 2 / -1;grid-template-columns:subgrid;column-gap:0;}
 .rd-sheet-head > .run-status > *{grid-column:1 / -1;}
 .rd-sheet-head > .run-status > .run-status-head{grid-column:1;}
-/* A status block painted with paintRunStatus lead:false (the run pages' until run page restyle run 08 removed their
-   block) says only what a state line above it does not: a detail line with no dot column, on the word's line box beside
-   the head buttons. With nothing to say the head is gone: the head buttons take a row of their own and the card starts at
-   its progress bar. */
 .run-status-head:has(> .run-status-word[hidden]){column-gap:0;}
 .run-status-head:has(> .run-status-word[hidden]) > .run-status-detail{margin-top:0;line-height:var(--rd-word-line);}
-.run-status-head:has(> .run-status-detail > .run-status-link){column-gap:8px;}   /* Shaper slice 7: the linked status beside its dot */
+.run-status-head:has(> .run-status-detail > .run-status-link){column-gap:8px;}
 .rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .run-status{grid-area:2 / 1 / 3 / -1;}
 .rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .rd-head-acts:not([hidden]){grid-area:1 / 1 / 2 / 4;justify-self:end;margin:0;}
 .rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .hd-publish:not([hidden]){margin:0 0 0 8px;}
 .rd-sheet-head:has(> .run-status > .run-status-head[hidden]):has(> :is(.rd-head-acts,.hd-publish):not([hidden])) > .run-status:has(> :not([hidden])){margin-top:12px;}
 @container rd-head (max-width:420px){.rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .rd-head-acts:not([hidden]){justify-self:start;}
   .rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .hd-publish:not([hidden]){margin:8px 0 0;}}
-/* Nothing at all for the head (no line, no bar, no button): no empty row at the card's top. `has-exec` was
-   run-page/shared-head.mjs paintRunHead's (the exec line under the status block); nothing sets it since run page restyle run 08 moved that line
-   into the Sandbox cell. */
 .rd-sheet-head:not(.has-exec):has(> .run-status > .run-status-head[hidden]):not(:has(> .run-status > :not([hidden]),> :is(.rd-head-acts,.hd-publish):not([hidden]))){display:none;}
-/* Slice 3: centred on the state word's line (the detail may add lines under it): the buttons (32px, 40px on touch screens) overhang
-   that line each way, so the head is the status block's height with or without them, and the PR control's fade-out moves
-   nothing. A narrow card wraps them under the status. */
 .rd-sheet-head > .rd-head-acts{grid-area:1 / 3;display:flex;align-items:center;gap:8px;
   margin:calc((var(--rd-word-line) - var(--rd-btn-h)) / 2) 0 calc((var(--rd-word-line) - var(--rd-btn-h)) / 2) 16px;}
 .rd-sheet-head > .rd-head-acts[hidden]{display:none;}
-/* The PR slot may shrink in the row (its own max-width caps the label; style below), never past the card. */
 .rd-head-acts > .rd-pr-slot{min-width:0;}
-/* Try it's progress (Checking out… / Setting up… / Starting …): a busy button is aria-disabled, not disabled, so it keeps
-   the focus; it looks disabled and does not react to hover. */
 :is(.rd-head-acts,.rd-bar-result) > .rd-head-btn[aria-disabled="true"]{opacity:.6;cursor:progress;}
 :is(.rd-head-acts,.rd-bar-result) > .rd-head-btn[aria-disabled="true"]:hover{background-color:var(--panel);}
-/* The Try it step's note (a failed setup, or "Checked out" with nothing to start): words, never only a colour. */
 .rd-head-note{font-size:13px;line-height:1.3;color:var(--ink-2);white-space:nowrap;}
 .rd-head-note.is-bad{color:var(--red-ink);}
 @container rd-head (max-width:420px){.rd-sheet-head > .rd-head-acts{grid-area:2 / 1 / 3 / -1;justify-self:start;flex-wrap:wrap;margin:12px 0 0;max-width:100%;}
   .rd-head-acts > .rd-pr-slot{max-width:100%;}
   .rd-head-acts .btn-split-menu{right:auto;left:0;}}
 .rd-sheet-head:has(.btn-split-menu){position:relative;z-index:7;}
-/* Doubled classes: `.wfv-menu{position:fixed}` and `.btn-split-menu .menu-item{flex-direction:column}` come later in
-   this file at one class less, and would pin the menu to the viewport and stack the Watch row. */
 .rd-pr-menu.btn-split-menu{position:absolute;min-width:260px;}
 .rd-pr-menu.btn-split-menu .menu-item{flex-direction:row;align-items:center;gap:10px;}
 .rd-pr-menu.btn-split-menu .sw-item{align-items:flex-start;}
 .rd-pr-menu .wfv-menu-l{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;}
 .rd-pr-menu .sw-item[title] small{color:var(--amber-ink);}
-/* s2: "Where the work is" (run-head.mjs renderRoute) under the card head: the run's places in order. A 20px circle
-   (11px icon: the kind of place; colour: the state), the place (mono names truncate, full name in the title) and one
-   quiet status line. A 1px connector joins the circles, green between two done rows. */
 .rd-route{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--line);min-width:0;}
 .rd-route[hidden]{display:none;}
 .rd-route-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px;}
@@ -151,15 +104,12 @@
 .rd-route-place{display:flex;align-items:center;gap:6px;min-width:0;min-height:20px;font-size:var(--fs-body);color:var(--ink);}
 .rd-route-name{min-width:0;font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .rd-route-place .rd-fact-tx.is-strong{font-weight:600;}
-.rd-route-copy{flex:none;margin-block:-4px;}   /* the 28px button keeps the 20px line, so the name centres on its circle */
-.rd-route-second{font-size:var(--fs-meta);color:var(--ink-2);min-width:0;overflow-wrap:anywhere;}   /* --ink-3 is 2.8:1 in light */
+.rd-route-copy{flex:none;margin-block:-4px;}
+.rd-route-second{font-size:var(--fs-meta);color:var(--ink-2);min-width:0;overflow-wrap:anywhere;}
+
 .rd-route-second > .is-line{display:block;}
 .rd-route-fold{display:flex;flex-wrap:wrap;align-items:center;gap:14px 12px;margin:0;min-width:0;font-size:var(--fs-body);color:var(--ink);}
 .rd-route-fold-tx{flex:1 1 14em;min-width:0;overflow-wrap:anywhere;}
-/* Issue 1692: the head's buttons (.rd-head-acts, the same node the card's head holds) end the route's current row or
-   its folded line: one group, the primary last. The 32px buttons keep the row's 20px line. The text keeps at least
-   14em beside them: a wider group (Try it, Publish, Update, Create PR) wraps under it, right-aligned, instead of
-   squeezing the text to a letter a line. Narrow: under the row, at the text's start. */
 .rd-route{container:rd-route / inline-size;}
 .rd-route-row.has-acts{display:flex;flex-wrap:wrap;gap:14px 12px;}
 .rd-route-row.has-acts > .rd-route-main{flex:1 1 14em;}
@@ -171,18 +121,13 @@
   .rd-route-fold{flex-wrap:wrap;}
   .rd-route-fold > .rd-head-acts{justify-content:flex-start;flex-wrap:wrap;margin:0;}
 }
-/* The card's head row with nothing left in it: gone, and the route starts the card. */
 .rd-sheet-head.is-bare{display:none;}
 .rd-sheet-head.is-bare + .rd-route{border-top:0;padding-top:0;}
-/* The base check and its files, lines of the row that waits (the pill's tone dot is .hd-base-pill's). */
 .rd-route-second > .rd-route-check.is-line{display:flex;margin-top:6px;font-weight:500;}
 .rd-route-second > .rd-route-file.is-line{margin-left:14px;font-size:12px;overflow-wrap:anywhere;}
-/* A single run's branch facts are the route's: the card's two plain lines show only while it has no route, and never
-   their buttons (the head's group has them). A workspace keeps its lines, one per repository. */
 .rd-sheet-main:has(> .rd-route:not([hidden])) > :is(.hd-published,.hd-base-check)[data-scope="run"]{display:none;}
 .hd-publish[data-scope="run"],.hd-base-check[data-scope="run"] .btn{display:none;}
 .rd-fact-tx.is-merged{color:var(--violet-ink);}
-/* The route's second-line parts (run-head.mjs renderRoute): links, Watch / Commit it yourself, plain words. */
 .rd-fact-link{color:var(--blue-ink-strong);font-weight:500;text-decoration:none;}
 .rd-fact-link:hover{text-decoration:underline;}
 .rd-fact-act{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:4px;border-radius:var(--r-xs);}
@@ -193,22 +138,18 @@
 :is(.rd-fact-tx,.rd-fact-act).is-bad{color:var(--amber-ink);}
 :is(.rd-fact-tx,.rd-fact-act).is-ok{color:var(--green-ink);}
 @media (prefers-reduced-motion: reduce){.rd-route-dot.is-pulse{animation:none;}}
-/* The shared status block is run-status-card.mjs's (.run-status below): the run pages' state line and the chat card's. */
 
-/* A sheet row's state dot. */
 .rg-td{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--green);flex:none;}
 .rg-td-act{background:var(--blue);animation:wr-pulse 1.6s ease-in-out infinite;}
 .rg-td-ask{background:var(--amber);}
 .rg-td-fail{background:var(--red);}
 .rg-td-stop{background:var(--ink-3);}
 
-/* The sheet under the status line: the waiting question, the result, what runs now,
-   and the way into Details. */
 .rd-sheet{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:none;
   padding:var(--pad-card);display:flex;flex-direction:column;gap:16px;}
 .rd-sheet-main,.rd-sheet-nav{display:flex;flex-direction:column;gap:16px;min-width:0;}
-.rd-sheet-nav:not(:has(> .hd-ov > :not([hidden]))){display:none;}   /* flat: a :has() inside a :has() drops the rule */
-.rd-result:not(:has(.rd-srow)){display:none;}   /* the Local copy group, only while a checkout exists */
+.rd-sheet-nav:not(:has(> .hd-ov > :not([hidden]))){display:none;}
+.rd-result:not(:has(.rd-srow)){display:none;}
 .rd-sgroup{display:flex;flex-direction:column;gap:6px;}
 .rd-slabel{font:600 12px var(--sans);color:var(--ink-2);padding:0 4px;}
 .rd-slist{background:var(--field);border-radius:var(--r-ctrl);overflow:hidden;display:flex;flex-direction:column;}
@@ -219,30 +160,17 @@ button.rd-srow{cursor:pointer;}
 button.rd-srow:hover{background:var(--hover-on-field);}
 .rd-srow:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
 .rd-srow-tx{flex:1;min-width:0;overflow-wrap:anywhere;}
-.rd-srow-ico{flex:none;color:var(--ink-2);}   /* the tab icon the row leads to */
+.rd-srow-ico{flex:none;color:var(--ink-2);}
 .rd-srow-tx small{display:block;color:var(--ink-2);font-size:var(--fs-meta);}
 .rd-srow-v{color:var(--ink-2);font:400 var(--fs-body)/var(--lh-body) var(--sans);font-variant-numeric:tabular-nums;white-space:nowrap;}
-/* the Simple checkout row: text, then its Discard / Unlink buttons, wrapping on a narrow card */
 .rd-srow-checkout{flex-wrap:wrap;}
-.rd-srow-checkout .rd-srow-tx{flex:1 1 14em;}   /* a basis, so the buttons wrap under the text instead of squeezing it */
+.rd-srow-checkout .rd-srow-tx{flex:1 1 14em;}
 .rd-srow-acts{display:flex;flex-wrap:wrap;gap:8px;}
 .rd-srow.chv::after{content:"›";color:var(--ink-2);font-size:var(--fs-subpage);line-height:1;}
 .rd-slist .issues{margin:0;padding:10px 14px;}
 
 .rd-result{display:flex;flex-direction:column;gap:16px;}
 .rd-result[hidden]{display:none;}
-/* The pull request button's slot (run-page/pr-button.mjs paintPrCta): one node for the screen's life, so the
-   lookup's placeholder can become the button. It is as wide as its button, never the card.
-   Pending: a white button with a hairline and a spinner, at the button's own size (.rd-pr-wait
-   holds its glyph and line, invisible). On the answer, the state's colour grows as a circle from
-   the spinner (.rd-pr-fill, the size of the slot's diagonal and more, clipped by the slot's
-   radius), the spinner fades, then the icon and label come in. Compositor-only: transform and
-   opacity, will-change only on the nodes that animate; the slot's height never changes during
-   the morph. With no button after all, the placeholder fades out in place (in a narrow head, where
-   the slot is a row of its own, that row then closes at once: accepted, it is a rare case). */
-/* Capped at half its container (cqi: the group page's .rd-sheet-head; on a run page the header, rd-bar), so no label
-   ("Pushed to <remote>", a long error) can push the button past the card or squeeze its neighbours; the label
-   ellipsizes, the icon stays. */
 .rd-pr-slot{position:relative;width:fit-content;max-width:min(260px,50cqi);border-radius:var(--r-ctrl);}
 .rd-pr-slot[hidden]{display:none;}
 .rd-pr-status[hidden]{display:none;}
@@ -265,16 +193,11 @@ button.rd-prs-link{background:none;border:0;padding:0;font:inherit;cursor:pointe
 button.rd-prs-link:disabled{opacity:.6;cursor:default;text-decoration:none;}
 .rd-prs-watch{display:flex;align-items:center;gap:8px;flex:0 0 auto;margin-left:auto;cursor:pointer;font-weight:500;}
 .rd-pr-slot:is(.is-pending,.is-morph,.is-out){overflow:hidden;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);}
-.rd-pr-slot > [data-rd-cta]{position:relative;max-width:100%;}   /* above the colour layer */
+.rd-pr-slot > [data-rd-cta]{position:relative;max-width:100%;}
 .rd-pr-slot > [data-rd-cta] > span:not(.ic){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-/* Lock tip (Shaper slice 7): why a small-runs feature's Create N PRs is off, drawn above the button so it never covers
-   the status line (a native title opens below the pointer, on top of it). The Composer bar tip's look, tokens only, no
-   motion, no box at rest. A disabled button takes no focus: the same reason is the linked status line, and the button's
-   aria-describedby names this tip. .rd-pr-slot is already positioned; a head button gets .rd-tip-host. */
 .rd-tip-host{position:relative;display:inline-flex;}
 .rd-tip{display:none;position:absolute;z-index:9;bottom:calc(100% + 8px);right:0;width:max-content;max-width:min(320px, calc(100vw - 32px));padding:5px 8px;border-radius:var(--r-sm);background:var(--ink);color:var(--on-ink);font:500 11px/1.3 var(--sans);white-space:normal;pointer-events:none;}
 .rd-pr-slot:hover > .rd-tip,.rd-tip-host:hover > .rd-tip{display:block;}
-/* A narrow head puts the buttons on their own row under the status line, left-aligned: the tip opens below them. */
 @container rd-head (max-width:420px){.rd-head-acts .rd-tip{top:calc(100% + 8px);bottom:auto;left:0;right:auto;}}
 .rd-pr-wait{display:flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;height:32px;padding:0 12px;
   font:500 13px var(--sans);color:var(--ink-2);cursor:default;}
@@ -283,9 +206,7 @@ button.rd-prs-link:disabled{opacity:.6;cursor:default;text-decoration:none;}
   border-radius:50%;border:2px solid var(--line-2);border-top-color:var(--ink);animation:ws-spin .9s linear infinite;}
 .rd-pr-fill{position:absolute;left:50%;top:50%;width:calc(100% + 64px);aspect-ratio:1;margin:calc(-50% - 32px) 0 0 calc(-50% - 32px);
   border-radius:var(--r-sm);background:var(--ink);will-change:transform;animation:rd-pr-grow .32s cubic-bezier(.2,.8,.2,1) both;}
-.rd-pr-fill.pr-view,.rd-pr-fill.pr-merged{background:var(--panel);}   /* View is a secondary .btn: the fill grows its white */
-/* While it morphs the button lends its colour to the layer and sits out its hover (no lift, no
-   ring): only its icon and label move. */
+.rd-pr-fill.pr-view,.rd-pr-fill.pr-merged{background:var(--panel);}
 .rd-pr-slot.is-morph > [data-rd-cta]{background:transparent;transition:none;}
 .rd-pr-slot.is-morph > [data-rd-cta] > *{will-change:transform,opacity;animation:rd-pr-in .18s ease-out .22s both;}
 .rd-pr-slot.is-morph > .rd-pr-spin{animation:ws-spin .9s linear infinite,rd-pr-fade .15s ease-out both;}
@@ -298,17 +219,12 @@ button.rd-prs-link:disabled{opacity:.6;cursor:default;text-decoration:none;}
   .rd-pr-fill{animation-name:rd-pr-show;}
   .rd-pr-slot.is-morph > [data-rd-cta] > *{animation-name:rd-pr-show;}
 }
-/* Details: the header card and the tabs. The shared bar above carries the status and the way back. */
 .rd-details{display:flex;flex-direction:column;min-height:100%;}
 .rd-details .rd-body{flex:1 0 auto;}
 
-/* History uses the same two modes. Its graph is painted into the page body before the
-   tabs exist and moves into the Workflow tab on first open; until then it stays out of
-   the way. */
 .hd-body > .hd-graph{display:none;}
 .hd > .hd-error{margin:12px 32px 0;}
 
-/* Details › Diff and Q&A */
 .rd-diff-note{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;color:var(--ink-2);font-size:var(--fs-meta);}
 .rd-diff-refresh[hidden]{display:none;}
 .rd-diff-row{all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:var(--r-sm);cursor:pointer;font-size:var(--fs-body);}
@@ -330,11 +246,6 @@ button.rd-prs-link:disabled{opacity:.6;cursor:default;text-decoration:none;}
   .rg-td-act{animation:none;}
 }
 
-/* ---------- Running detail: pipeline graph ---------- */
-/* The dot-grid panel spec §5.3 asks for is already `.run-flow-wrap` —
-   radial-gradient var(--line-2) 1.1px at 22px 22px, --r-card radius, horizontal
-   scroll. This only supplies the margin box; the wrap's own legacy
-   `margin:0 0 18px` is zeroed so it does not double up with .rd-graph's. */
 .rd-graph{margin-top:18px;}
 .rd-graph .run-flow-wrap{margin:0;}
 

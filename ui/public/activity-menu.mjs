@@ -1,16 +1,3 @@
-// ui/public/activity-menu.mjs — the top bar's Activity button and its one panel: Needs you (dense rows), Recent, then
-// "See all activity". The button carries one badge (activity-model.mjs badgeState): the amber Needs you count, else a
-// neutral count of activity newer than the seen marker. Rows are links: a click or Enter opens the run and closes the
-// panel. side-flyout.mjs places it ('down', under the button) and closes it (the shared Escape stack, an outside
-// click, focus leaving), keeping aria-expanded. Opening writes the seen marker (SEEN_KEY, ms); a refresh never does,
-// except the very first one on a fresh install, which starts the marker at "now" so the badge reads 0.
-//
-//   const menu = createActivityMenu({ doc, win, button, badge, pop, getCounts, getRuns, navigate, storage, now });
-//   menu.refresh()   the badge (every updateNavCounts) and, while open, the list
-//   menu.seenAt()    the marker (ms), null until the first refresh or open
-//
-// getCounts() → { needs, fresh } (activityModel(...).counts, built by app.js with menu.seenAt()); getRuns() → { live,
-// history, active, designs, groups } (the full items, read only while open); navigate(hash) routes.
 import { createFlyout } from './side-flyout.mjs';
 import { activityModel, badgeState, SEEN_KEY, SECTION_EMPTY } from './activity-model.mjs';
 import { icon } from './icons.mjs';
@@ -32,7 +19,7 @@ export function createActivityMenu({
   }
   function writeSeen(ms) {
     ui.seen = ms;
-    try { if (storage) storage.setItem(SEEN_KEY, String(ms)); } catch { /* storage off: the marker lives in memory */ }
+    try { if (storage) storage.setItem(SEEN_KEY, String(ms)); } catch {}
   }
 
   const needsH = make('h3', 'activity-sec-h', 'Needs you');
@@ -78,7 +65,6 @@ export function createActivityMenu({
   }
   const links = () => [...pop.querySelectorAll('.activity-row, .activity-recent-row, .activity-foot-link')];
 
-  /** Paint the sections. A repaint that changes no row leaves the DOM alone; a focused row keeps focus across one that does. */
   function render() {
     const m = activityModel({ ...getRuns(), now: now(), seenAt: readSeen() });
     const sig = JSON.stringify([m.needs.map((r) => [r.key, r.href, r.title, r.project, r.pill.text, r.meta]), m.recent.map((r) => [r.key, r.href, r.icon, r.text, r.time])]);
@@ -107,8 +93,6 @@ export function createActivityMenu({
     e.preventDefault();
     if (to >= 0 && to < list.length) list[to].focus();
   });
-  // A row or the link: close, then route. A pointer close lets go of focus, a keyboard one (Enter: e.detail 0) hands it
-  // back to the button. A modified click is the browser's.
   pop.addEventListener('click', (e) => {
     const t = e.target.closest('.activity-row, .activity-recent-row, .activity-foot-link');
     if (!t || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -116,13 +100,12 @@ export function createActivityMenu({
     fly.close(e.detail === 0 ? {} : { blur: true });
     navigate(t.getAttribute('href'));
   });
-  // A keyboard open lands on the first row or link (createFlyout focuses menu items; this panel has links).
   button.addEventListener('click', (e) => {
     if (e.detail === 0 && fly.isOpen()) (links()[0] || seeAll).focus();
   });
 
   function refresh() {
-    if (readSeen() == null) writeSeen(now());   // a fresh install: nothing is new yet
+    if (readSeen() == null) writeSeen(now());
     const b = badgeState(getCounts());
     badge.textContent = b.text;
     badge.hidden = !b.n;

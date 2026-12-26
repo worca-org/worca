@@ -1,4 +1,3 @@
-// test/office-lite-slides-text.test.mjs — the simplified preview's slide and text readers (office-slides.mjs, office-text.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';

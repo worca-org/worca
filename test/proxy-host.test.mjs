@@ -1,5 +1,3 @@
-// test/proxy-host.test.mjs — src/core/proxy-host.mjs, the corporate proxy's shared server logic (the /api/proxy
-// routes, the chat's proxy bridge and the proxy card). In-process: fakes for every io, the real proxyState.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProxyHost, TESTED_TTL_MS } from '../src/core/proxy-host.mjs';
@@ -20,8 +18,6 @@ function host({ settings = { upstream: 'http://proxy.acme.test:8080', auth: 'ntl
       preview: (p) => { assertNetworkProxyInput(p); return mergeNetworkProxy(stored, p); },
       enabled: () => stored.enabled === true,
       ...(now ? { now } : {}),
-      // The REAL validation + merge, so a saved upstream is normalised to http://host:port exactly as
-      // setNetworkProxy stores it.
       saveNetworkProxy: async (p) => { calls.saved.push(p); assertNetworkProxyInput(p); stored = mergeNetworkProxy(stored, p); return { ...stored }; },
       readLogin: () => login,
       markLoginRejected: (id, o) => { calls.rejected.push([id, o]); return true; },
@@ -49,7 +45,6 @@ test('chatStatus never carries the NT hash, in any encoding', () => {
 
 test('status: a proxy started for the login in HTTPS_PROXY reports its state, not off', () => {
   const auto = { ...running('proxy.acme.test:8080'), autoStarted: true };
-  // The status names the HTTPS_PROXY upstream the auto-started proxy uses, never one left in settings.json.
   const st = createProxyHost({ egress: () => ({ ...running('proxy.env.test:8080'), autoStarted: true }),
     io: { env: () => ({ HTTPS_PROXY: 'http://jdoe:pw@proxy.env.test:8080' }), settings: () => ({ upstream: 'http://stale.acme.test:3128' }),
       enabled: () => false, readLogin: () => null } }).status();
@@ -68,7 +63,6 @@ test('chatStatus: enabled follows networkProxy.enabled', async () => {
 
 test('test(): NOT_CONFIGURED, UPSTREAM_INVALID, a candidate host, TEST_RUNNING', async () => {
   assert.equal((await host({ settings: {} }).h.test()).body.code, 'NOT_CONFIGURED');
-  // resolveUpstream answers {source, error} only when parseUpstreamUrl fails; https:// is the documented case.
   assert.equal((await host({ settings: { upstream: 'https://proxy.acme.test:8080' } }).h.test()).body.code, 'UPSTREAM_INVALID');
   assert.equal((await host({ settings: { upstream: 'http://proxy.acme.test:8080', auth: 'basic' }, login: null, egress: running('proxy.acme.test:8080') }).h.test()).status, 200);
   const other = host({ egress: running('old.acme.test:8080') });
@@ -101,10 +95,10 @@ test('R-sec-2: a pass older than TESTED_TTL_MS no longer satisfies the gate; an 
   let t = 1_000_000;
   const { h, calls } = host({ settings: { enabled: true, upstream: 'http://proxy.acme.test:8080', auth: 'none' }, login: null, now: () => t });
   const patch = { enabled: true, upstream: 'http://other.acme.test:3128', auth: 'none' };
-  await h.test(patch);                                                  // the chat tool's way: record false
+  await h.test(patch);
   assert.equal((await h.saveSettings(patch)).refused.body.code, 'UNTESTED');
   await h.test(patch, { record: true });
-  t += TESTED_TTL_MS + 60_000;                                          // 11 minutes later
+  t += TESTED_TTL_MS + 60_000;
   assert.equal((await h.saveSettings(patch)).refused.body.code, 'UNTESTED');
   assert.equal(calls.saved.length, 0, 'a refused save writes nothing');
   await h.test(patch, { record: true });
@@ -113,7 +107,7 @@ test('R-sec-2: a pass older than TESTED_TTL_MS no longer satisfies the gate; an 
 });
 
 test('architect-2-1: saving the running upstream again is never refused, also after a login change moved status().auth', async () => {
-  const running = { upstream: 'proxy.acme.test:8080', auth: 'auto' };   // status() after useLogin: auth 'auto', not the resolved mode
+  const running = { upstream: 'proxy.acme.test:8080', auth: 'auto' };
   const { h, calls } = host({ settings: { enabled: true, upstream: 'http://proxy.acme.test:8080' }, login: null,
     egress: { connector: { status: () => running } } });
   const r = await h.saveSettings({ enabled: true, upstream: 'http://proxy.acme.test:8080', noProxy: 'intranet.acme.test' });

@@ -1,6 +1,3 @@
-// test/helpers/ask-form-fixtures.mjs — three declared forms every ask-forms test shares.
-// Each call returns a fresh deep copy, so a test may mutate its form freely.
-
 const REVIEW = {
   version: 1, title: 'Pick an onboarding direction',
   data: { type: 'object', required: ['images'], properties: {

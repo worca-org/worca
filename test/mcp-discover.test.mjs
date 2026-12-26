@@ -1,4 +1,3 @@
-// test/mcp-discover.test.mjs — the read-only reader of other tools' MCP files (src/core/mcp/discover.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
@@ -24,8 +23,7 @@ function fixture() {
     '// VS Code user servers\n{ "servers": { "docs": { "type": "http", "url": "https://docs.example.test/mcp", "headers": { "Authorization": "Bearer ${input:docs-token}" } }, }, "inputs": [] }\n');
   put(join(home, '.codex', 'config.toml'), '[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\nbearer_token_env_var = "LINEAR_TOKEN"\n');
   put(join(home, '.gemini', 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: { search: { url: 'https://search.example.test/mcp', headers: { 'X-Api-Key': '$SEARCH_KEY' } } } }));
-  put(join(proj, '.cursor', 'mcp.json'), `{ "mcpServers": { "broken": { "env": { "K": "${SECRET}" } `);   // malformed: never closed
-  // proj/.vscode/mcp.json, proj/.mcp.json, proj/.codex/config.toml and proj/.agents/mcp_config.json are missing paths.
+  put(join(proj, '.cursor', 'mcp.json'), `{ "mcpServers": { "broken": { "env": { "K": "${SECRET}" } `);
   return { home, proj, projects: [{ key: 'shop-0000abcd', path: proj }] };
 }
 const run = async (f, extra = {}) => discoverMcpConfigs({ home: f.home, platform: 'darwin', env: {}, projects: f.projects, ...extra });

@@ -1,5 +1,3 @@
-// test/ui-log-frame-cost.test.mjs — what a server frame costs a tab with a long History: a frame of a run the tab
-// already holds maps no History row, a row that did change shows at once, and a save in another tab costs a page that is not Settings one settings read.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -14,14 +12,12 @@ const ok = (body, status = 200) => Promise.resolve({ ok: status < 400, status, j
 const $ = (sel) => app.document.querySelector(sel);
 const builds = () => app.window.__np.histItemBuilds();
 const click = (node) => node.dispatchEvent(new app.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-/** The Runs badge as a person reads it: the amber Needs-you number, else the grey live count, else ''. */
 const badge = () => {
   const needs = $('#nav-needs-count'), live = $('#nav-running-count');
   if (needs && !needs.hidden) return `needs ${needs.textContent}`;
   return live && !live.hidden ? `live ${live.textContent}` : '';
 };
 
-/** 300 finished runs, the first one the newest (so the list shows it). */
 const historyRows = () => Array.from({ length: ROWS }, (_, i) => ({
   id: `h${i}`, projectKey: KEY, projectName: 'proj', projectDir: DIR, title: `Finished ${i}`, status: 'done',
   startedAt: new Date(Date.UTC(2026, 8, 29) - i * 3_600_000).toISOString(), mtime: Date.UTC(2026, 8, 29) - i * 3_600_000, pr: null,
@@ -31,7 +27,6 @@ const historyFetch = (url) => (url.endsWith('/api/history') ? ok({ pipelines: hi
 const run = (runId, over = {}) => ({ runId, title: 'Live one', projectDir: DIR, status: 'running', kind: 'run', startedAt: '2026-10-01T00:00:00Z', pendingQuestion: null, ...over });
 const log = (runId, i = 0) => app.recv({ type: 'log', runId, source: 'planner', level: 'info', text: `line ${i}`, ts: i + 1 });
 
-/** The Runs page with the long History loaded and one live run in the list. */
 async function withLongHistory() {
   await app.fresh({ fetchHandler: historyFetch });
   const runId = app.uid();
@@ -63,7 +58,6 @@ test('200 log lines of a live run map no History row: with Activity open, and on
   await app.settle();
   assert.equal(builds() - start, 0, 'Runs');
 
-  // Read with no wait: the count is written while the frame is handled.
   app.recv({ type: 'state', runId, status: 'paused', steps: [] });
   assert.equal(badge(), 'needs 1', 'a state frame moves the badge at once');
 });
@@ -93,7 +87,6 @@ test('a History row that a frame changes shows the change at once, in the list a
   assert.ok(recent().includes('Renamed finished'), recent().join(' | '));
   click($('#topnav-activity'));
 
-  // A pull request with failing checks needs you, and one a fix run works on does not.
   const { token } = JSON.parse(app.calls.filter((c) => c.url.endsWith('/api/history/pr')).at(-1).opts.body);
   const pr = { number: 7, url: 'https://github.com/o/r/pull/7', state: 'OPEN', checks: { state: 'failing', total: 2, failed: 1, pending: 0 } };
   app.recv({ type: 'history-pr', token, items: [{ projectKey: KEY, id: 'h1', pr }] });
@@ -110,7 +103,6 @@ test('a log line that changes which runs the tab holds still moves the badge at 
   log(app.uid());
   assert.equal(badge(), 'live 2', 'the first frame of a run this tab did not know');
 
-  // The resumed run is known first, and its older copy turns paused after: the resumed run's next log line drops it.
   const pipelineId = app.uid('p');
   const old = app.uid(), resumed = app.uid();
   app.recv({ type: 'hello', runs: [run(runId), run(old, { pipelineId }), run(resumed, { pipelineId })] });
@@ -127,7 +119,6 @@ test('an agent generation that ended while the socket was down leaves the badge 
   assert.equal(badge(), 'live 2', 'precondition: the generation is counted');
   app.recv({ type: 'hello', runs: [run(runId), gen] });
   assert.equal(badge(), 'live 2', 'one the server still lists goes on');
-  // The server leaves a finished generation out of its list.
   app.recv({ type: 'hello', runs: [run(runId)] });
   assert.equal(badge(), 'live 1');
   app.recv({ type: 'hello', runs: [] });
@@ -162,8 +153,6 @@ test('a save in another tab costs the Runs page one settings read, and no card i
   app.recv({ type: 'settings-changed' });
   await app.settle(8);
   assert.equal(count('/api/settings'), 1);
-  // What the page itself shows: the update mark, the spend, the Away row. And the guide, a quarter of a second after a run
-  // ended: in a test above.
   const shown = new Set(['/api/onboarding', '/api/settings', '/api/app/version', '/api/app/update', '/api/budget', '/api/openrouter/free-daily', '/api/away-mode']);
   assert.deepEqual(paths().filter((p) => !shown.has(p)), [], 'no Settings card reads anything');
 

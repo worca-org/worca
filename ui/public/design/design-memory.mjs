@@ -1,20 +1,13 @@
-// ui/public/design/design-memory.mjs — what a design chat remembers about its Design tab, in one bounded localStorage
-// entry (`worca-cc.design`): which designs of which chats the tab has already shown ("seen" markers: the tab opens
-// itself only for a design with no marker), and the person's last stage view per design. Kept apart from
-// `worca-cc.tools` so the tab model's own load rules stay as they are. Storage failures keep the state in memory only.
-
 export const DESIGN_KEY = 'worca-cc.design';
 export const MAX_SEEN = 200;
 export const MAX_VIEWS = 30;
 
-// Same literal as CHAT_THREAD_RE in chat/chat-route.mjs (that module brings the whole route along, too much for this file).
 const THREAD_RE = /^ask_[0-9a-f]{8}$/;
 const DESIGN_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const VIEWPORTS = ['desktop', 'tablet', 'phone'];
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 const optNum = (v) => v === null || num(v);
 
-/** A clean copy of a stored or offered view, or null when its shape is wrong. */
 function cleanView(v) {
   if (!v || typeof v !== 'object') return null;
   const s = v.sig;
@@ -48,7 +41,6 @@ function load(storage) {
   return { seen: seen.slice(-MAX_SEEN), views: Object.fromEntries(newest(views)) };
 }
 
-/** @param {{ storage: Storage|null }} deps */
 export function createDesignMemory({ storage }) {
   const st = load(storage);
   let last = JSON.stringify({ v: 1, ...st });
@@ -58,7 +50,7 @@ export function createDesignMemory({ storage }) {
     const text = JSON.stringify({ v: 1, ...st });
     if (text === last) return;
     last = text;
-    try { storage?.setItem(DESIGN_KEY, text); } catch { /* private mode or quota: kept in memory */ }
+    try { storage?.setItem(DESIGN_KEY, text); } catch {}
   };
   const key = (t, d) => `${t}|${d}`;
   const okIds = (t, d) => typeof t === 'string' && THREAD_RE.test(t) && typeof d === 'string' && DESIGN_RE.test(d);
@@ -74,7 +66,6 @@ export function createDesignMemory({ storage }) {
     viewOf: (d) => (typeof d === 'string' && st.views[d] ? { ...st.views[d], sig: { ...st.views[d].sig } } : null),
     saveView(d, view) {
       if (typeof d !== 'string' || !DESIGN_RE.test(d)) return;
-      // The stage's `viewState()` carries no time: the write is stamped here (the newest views are the ones kept).
       const c = view && typeof view === 'object' ? cleanView({ at: Date.now(), ...view }) : null;
       if (!c) return;
       st.views[d] = c;

@@ -1,8 +1,3 @@
-// test/api-remote-access-failclosed.test.mjs
-// Remote access fails closed:
-//   - `node ui/server.mjs` with an allowlist but no identity check exits 1
-//     before binding, naming the missing settings;
-//   - a certs endpoint that is down from the start answers 503, never 500.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -21,13 +16,11 @@ useTempHome(after);
 
 const SERVER = join(dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'server.mjs');
 
-// PORT=0 means "default" to the server (4317, maybe the user's own UI): pick a free one.
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => r(p)); }); });
 
 async function boot(env, { until } = {}) {
   const port = String(await freePort());
   const home = tmpDir('worca-failclosed-');
-  // Only the settings under test: before() below sets a full config on process.env.
   const base = Object.fromEntries(Object.entries(process.env)
     .filter(([k]) => !/^WORCA_(ALLOWED_HOSTS|CF_ACCESS_|INSECURE_NO_IDENTITY_CHECK)/.test(k)));
   return new Promise((resolve) => {
@@ -77,7 +70,6 @@ test('boot: a complete config starts, binds and says remote access is on', async
   assert.match(out, new RegExp(`remote access on for worca-01\\.example\\.com; identity: cloudflare-access \\(${TEAM.replace(/\./g, '\\.')}\\)`));
 });
 
-// ── imported, certs endpoint down from the start ──────────────────────────────
 const PUBLIC = 'worca-01.example.com';
 const realFetch = globalThis.fetch;
 let srv, port;

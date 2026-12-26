@@ -1,11 +1,10 @@
-// test/terminal-context.test.mjs — where a run's terminal opens, and what env it starts with (#573).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { terminalTargets, terminalEnv, LIVE_WARNING } from '../src/core/terminal/context.mjs';
-import '../src/core/exec-env/index.mjs';   // loads the registry, which registers each backend's secretEnv
+import '../src/core/exec-env/index.mjs';
 import { NO_PROJECT_KEY, noProjectWorkDir } from '../src/core/store.mjs';
 import { createPipeline, newPipelineId, findPipelineRowById } from '../src/core/artifacts.mjs';
 import { membersOfRow } from '../src/core/checkout.mjs';

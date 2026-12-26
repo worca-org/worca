@@ -1,7 +1,3 @@
-// test/design-render.test.mjs
-// Design P6 Task 1: rendering with no model JS (L6.1, L6.2, L6.20). `staticDoc` is pure; `runChrome` and the queue run
-// on fake children, so no real Chrome starts here (the PDF probe is `tools/design-pdf-probe.mjs`, run by hand, M14).
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, getEventListeners } from 'node:events';
@@ -53,7 +49,7 @@ test('staticDoc with a kit: only the kit runs', () => {
 test('pdfArgs is the deck recipe, with no fresh profile', () => {
   const a = pdfArgs({ htmlPath: '/p/a b.html', pdfPath: '/p/a.pdf' });
   for (const yes of ['--headless=new', '--no-pdf-header-footer', '--virtual-time-budget=10000', '--print-to-pdf=/p/a.pdf']) assert.ok(a.includes(yes), yes);
-  assert.equal(a.at(-1), pathToFileURL('/p/a b.html').href);   // a drive letter on Windows
+  assert.equal(a.at(-1), pathToFileURL('/p/a b.html').href);
   assert.equal(a.some((x) => x.startsWith('--user-data-dir')), false);
   assert.ok(pdfArgs({ htmlPath: '/a', pdfPath: '/b', noSandbox: true }).includes('--no-sandbox'));
   assert.equal(chromeNoSandbox({ CHROME_NO_SANDBOX: '1' }), true);

@@ -1,6 +1,3 @@
-// test/remote-access.test.mjs
-// src/core/remote-access.mjs: the opt-in remote-access config, its fail-closed
-// validation, the Host/Origin allowlist and the provider-agnostic identity check.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -139,7 +136,6 @@ test('G4 peer guard: local mode trusts a loopback peer or a listed gateway, neve
 });
 
 test('routeGateways reads the IPv4 gateways of /proc/net/route; none where it is missing', () => {
-  // As read inside a container on a user-defined Docker network (probe, Docker 29).
   const table = [
     'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT',
     'eth0\t00000000\t010013AC\t0003\t0\t0\t0\t00000000\t0\t0\t0',
@@ -150,7 +146,6 @@ test('routeGateways reads the IPv4 gateways of /proc/net/route; none where it is
 });
 
 test('routeGateways keeps only the default route: a LAN router on a longer route is no Docker gateway (V15)', () => {
-  // A second network or a static route: the LAN router (192.168.1.1) is the gateway of a narrower route.
   const table = [
     'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT',
     'eth0\t00000000\t010013AC\t0003\t0\t0\t0\t00000000\t0\t0\t0',
@@ -158,7 +153,6 @@ test('routeGateways keeps only the default route: a LAN router on a longer route
     'eth1\t00000A0A\t0101A8C0\t0003\t0\t0\t0\t0000FFFF\t0\t0\t0',
   ].join('\n');
   assert.deepEqual(routeGateways(table), ['172.19.0.1']);
-  // a default route that is down (no UP flag) is not trusted either
   assert.deepEqual(routeGateways(table.replace('0003\t0\t0\t0\t00000000', '0002\t0\t0\t0\t00000000')), []);
   assert.deepEqual(readRouteGateways(() => { throw new Error('ENOENT'); }), []);
 });
@@ -178,7 +172,7 @@ test('isPeerThisMachine: own interface addresses (v4, v4-mapped, v6) yes; other 
   assert.equal(isPeerThisMachine(req('172.17.0.2'), ifaces), true);
   assert.equal(isPeerThisMachine(req('::ffff:172.17.0.2'), ifaces), true);
   assert.equal(isPeerThisMachine(req('::1'), ifaces), true);
-  assert.equal(isPeerThisMachine(req('172.17.0.1'), ifaces), false);   // Docker gateway: a person via a published port
+  assert.equal(isPeerThisMachine(req('172.17.0.1'), ifaces), false);
   assert.equal(isPeerThisMachine(req(undefined), ifaces), false);
 });
 

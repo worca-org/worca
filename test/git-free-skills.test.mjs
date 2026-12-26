@@ -1,4 +1,3 @@
-// test/git-free-skills.test.mjs — skill import from a GitHub URL without git (P6 Task 6).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -190,7 +189,6 @@ test('an archive of exactly 300 files and 1000 folders below a picked folder sta
 test('an archive cut short before its end-of-archive marker refuses the import: never a stage missing files', async (t) => {
   const { sha } = gh.repo('acme/k12', { files: { 'SKILL.md': SKILL('k12'), 'a.md': 'a\n' } });
   const top = `acme-k12-${sha.slice(0, 7)}`;
-  // a whole gzip member around a tar that stops after SKILL.md (its header and one block): a.md never arrives
   const tar = gunzipSync(tarGz([{ path: `${top}/SKILL.md`, body: SKILL('k12') }, { path: `${top}/a.md`, body: 'a\n' }]));
   gh.tarballOverride('acme/k12', sha, gzipSync(tar.subarray(0, 512 * 2)));
   const before = stages();

@@ -1,4 +1,3 @@
-// test/requirements-markdown-save.test.mjs — the rendered spec and Save to specs/ (design D11).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync, statSync, symlinkSync, existsSync, rmSync } from 'node:fs';
@@ -17,7 +16,6 @@ const feature = {
     criteria: [{ id: 'R-po-1', text: 'Cancel while unpaid' }], assumptions: [{ id: 'A-1', text: 'Full refund', status: 'confirmed' }] },
 };
 
-/** Symlinks need admin or Developer Mode on Windows: skip those cases there instead of failing. */
 function canSymlink() {
   const d = tmp('req-sl-');
   try { symlinkSync(d, join(d, 'probe'), 'dir'); return true; } catch { return false; }

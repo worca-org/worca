@@ -1,6 +1,3 @@
-// test/ui-activity-topnav.test.mjs — the top bar's Activity button and popover in the REAL index.html
-// and style.css: where they sit (the right slot, last), how they look (an outlined pill,
-// one badge, a 440px dialog; tokens only) and what a phone keeps (the icon and its badge).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,7 +9,6 @@ const html = readIndexHtml();
 const css = readStyleCss();
 
 const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
-/** The "Responsive nav tiers" phone block (the ≤760px one after the hamburger's base rule). */
 function phoneBlock() {
   const tiers = css.slice(css.indexOf('.mbar-menu,.nav-scrim,.side-close{display:none;}'));
   const at = tiers.indexOf('@media (max-width:760px){');
@@ -45,8 +41,6 @@ test('Activity sits last in the bar\'s right slot: a quiet button with its icon,
   }
   assert.equal(zIndexOf(ruleBody('.activity-pop')), 43, 'as the other flyouts');
   assert.equal(ruleBody('.activity-row button'), null, 'rows carry no actions');
-  // The time, the line under the title and an empty tab's text carry information: --ink-2 (4.5:1 and up on --panel
-  // and --hover in both themes), not the --ink-3 of labels (2.8:1 on white).
   for (const sel of ['.activity-recent-time', '.activity-row-sub', '.activity-empty', '.activity-recent-row']) assert.match(ruleBody(sel), /color:var\(--ink-2\);/, sel);
   const last = css.indexOf('.side-toggle[aria-expanded=\"false\"] .side-toggle-fill{display:inline;}');
   assert.ok(last > 0 && css.indexOf('\n.topnav-act{') > last && css.indexOf('\n.topnav-act{') < css.indexOf('\n.topbar{'),

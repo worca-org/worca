@@ -1,8 +1,3 @@
-// test/exec-env-engine-relay.test.mjs
-// Codex, Copilot and Cursor in an E2B sandbox behind worca's model relay: the CLI in the (fake) sandbox calls the relay
-// with a dummy credential, worca signs the call here with the server's key (or the token it exchanged for it) and
-// forwards it to a loopback stand-in for the vendor's API. No engine credential, refresh token or derived token reaches
-// the sandbox's env, argv or replies; worca books the usage its own relay measured.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -33,7 +28,6 @@ const HOST = { WORCA_MOCK: undefined, ORCH_MOCK: undefined, WORCA_CODEX_BIN: '/n
   WORCA_COPILOT_BIN: '/nonexistent/worca-test/copilot', WORCA_CURSOR_BIN: '/nonexistent/worca-test/cursor-agent',
   CODEX_API_KEY: undefined, OPENAI_API_KEY: undefined, COPILOT_GITHUB_TOKEN: undefined, CURSOR_API_KEY: undefined };
 
-// ── the vendors' stand-in: records every call, answers each API's streaming shape, echoes secrets to test scrubbing ──
 const sse = (events) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
 const envelope = (flag, b) => { const h = Buffer.alloc(5); h[0] = flag; h.writeUInt32BE(b.length, 1); return Buffer.concat([h, b]); };
 const varint = (n) => { const o = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; o.push(b); } while (n); return Buffer.from(o); };
@@ -99,8 +93,6 @@ function withEnv(vars, fn) {
   return fn().finally(() => { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
 }
 
-/** The stand-in CLI: `node <stub> <report> <command line>` makes the calls `calls(cmd, env)` lists against the relay
- *  and writes each one's status and body to the report. */
 function writeStub(dir, calls) {
   const stub = join(dir, 'cli-stub.mjs');
   writeFileSync(stub, `const [report, cmd] = process.argv.slice(2);
@@ -117,7 +109,6 @@ for (const c of list) {
   return stub;
 }
 
-/** A fake E2B whose `<cli>` runs the stub with exactly the env that command got, then prints `lines`. */
 async function sandboxFor({ cli, stub, lines, serverEnv }) {
   const f = fixture(tmp);
   const seen = { report: join(tmp('worca-engine-relay-report-'), 'report.json') };
@@ -136,7 +127,6 @@ async function sandboxFor({ cli, stub, lines, serverEnv }) {
   return { f, env, seen, report: () => JSON.parse(readFileSync(seen.report, 'utf8')) };
 }
 
-/** Nothing secret in what the sandbox got or saw. */
 function assertNoSecret(seen, report) {
   const visible = JSON.stringify({ cmd: seen.cmd, envs: seen.envs, report });
   for (const s of ALL_SECRETS) assert.equal(visible.includes(s), false, `a credential reached the sandbox: ${s.slice(0, 12)}…`);

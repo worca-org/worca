@@ -1,6 +1,3 @@
-// test/api-run-presets.test.mjs — run presets over HTTP (docs/run-presets.md, #712): CRUD,
-// the pick-time check, the start-time check on POST /api/run (409 preset-broken), the pin check, per-person presets
-// on a shared deployment, and a preset run that equals the hand-made run and writes no project config.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -28,8 +25,8 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_PROJECTS_ROOT = projectsRoot;
   process.env.WORCA_MOCK = '1';
-  process.env.WORCA_IDENTITY_HEADER = H;   // a request without the header is the local install (sees every preset)
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_HEADER = H;
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
@@ -90,7 +87,6 @@ test('a preset run with only a prompt sends the hand-made body plus the run-only
   assert.ok(Object.keys(preset.setup.overlay.nodes).length >= 4, 'full picks: every agent node of wf_default');
   for (const k of ['prompt', 'scheduledFor', 'title']) assert.equal(k in preset.setup, false, k);
 
-  // What the New run form sends after a pick: the hand-made keys + overlay + humanInLoop + presetId.
   const fromPreset = { ...hand, overlay: preset.setup.overlay, humanInLoop: preset.setup.humanInLoop, presetId: preset.id };
   const ra0 = await post('/api/run', hand);
   const a = await ra0.json();
@@ -112,7 +108,6 @@ test('a preset run with only a prompt sends the hand-made body plus the run-only
 });
 
 test('the pick-time engine probe checks a preset naming no guardrails against the install default (V21)', async () => {
-  // A fresh install starts runs on Normal, which carries rules codex cannot enforce; Permissive carries none.
   const { preset } = await (await post('/api/presets', { name: 'Codex bare', setup: { workflowId: 'wf_default', engine: 'codex', mock: true },
     basis: { projectDir: project.path } })).json();
   const check = await (await post(`/api/presets/${preset.id}/check`, { projectDir: project.path })).json();
@@ -213,8 +208,6 @@ test('a preset pinned to a project by its path in another spelling is pinned to 
     const r = await post('/api/presets', { name: how, scope: { kind: 'project', projectDir: path }, setup: { workflowId: 'wf_default' } });
     const { preset } = await r.json();
     assert.deepEqual([r.status, preset?.scope], [201, { kind: 'project', ref: own.key }], how);
-    // Past the check of the pin, so the overlay is what is refused: no run starts. Not from the other spelling: that run would
-    // be filed under another key, where the project does not list it.
     for (const [projectDir, why] of [[path, /is pinned to project/], [disk, /overlay\.nodes\.n_plan must be an object/], [project.path, /is pinned to project/]]) {
       const start = await post('/api/run', { projectDir, prompt: 'z', presetId: preset.id, overlay: { nodes: { n_plan: 5 } } });
       assert.equal(start.status, 400, how); assert.match((await start.json()).error, why, how);
@@ -264,12 +257,9 @@ test('a run started before the migration returns no run setup and the save actio
 });
 
 test('a preset saved from a run equals one saved in New run from the same picks; the setup holds no task', { timeout: 120000 }, async () => {
-  // n_plan is a model-only pick on purpose (D4): the checked overlay would carry effort '' for it, a New run save does not.
   const picks = { workflowId: 'wf_default', guardrailsId: 'normal', mock: true,
     overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5' } } } };
   const r = await post('/api/run', { projectDir: project.path, prompt: 'keep my picks', title: 'T', featureBranch: 'feat/x', allowUnguardedEngine: true, ...picks });
-  // An immediate start answers 200 { runId }; only a scheduled start (scheduledFor / repeat / after) answers 202, and it
-  // creates no pipelines row, so it would store no setup.
   assert.equal(r.status, 200, await r.clone().text());
   const pid = await waitPipeline((await r.json()).runId);
   const { setup } = await (await get(`/api/pipelines/${pid}/setup`)).json();

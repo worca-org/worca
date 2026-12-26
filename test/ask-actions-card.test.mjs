@@ -1,8 +1,3 @@
-// test/ask-actions-card.test.mjs
-// Ask Worca and Actions (docs/actions.md "Chat"): the card's validator (pure, over injected
-// readers), the event/notice text, the five tools (read-only + propose; no start/stop tool exists),
-// the registry's state file the tools read from another process, the deployment line,
-// and the card route over WORCA_MOCK — decline, apply a project config, apply stacks, a refusal.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile } from 'node:fs/promises';
@@ -22,8 +17,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { waitFor } from './helpers/wait.mjs';
 
 useTempHome(after);
-
-// ── the validator (pure) ─────────────────────────────────────────────────────
 
 const PROJECTS = [{ key: 'web-0000aaaa', name: 'web', path: '/r/web' }, { key: 'api-0000bbbb', name: 'api', path: '/r/api' }];
 const RUN = { id: 'run', label: 'Run', kind: 'service', cmd: 'npm start', env: [{ name: 'PORT', type: 'port', value: 'auto' }],
@@ -231,8 +224,6 @@ test('event and notice text: applied carries the detail, failed the error; conte
   assert.equal(actionsNoticeText({ state: 'applied', card, result: { detail: '2 actions saved' } }), 'Applied: Set up actions for web [worca context] · 2 actions saved');
 });
 
-// ── the tools ────────────────────────────────────────────────────────────────
-
 test('tools: five Actions tools with the bundle, none without; nothing starts, stops, checks out or discards', async () => {
   const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
@@ -265,8 +256,6 @@ test('tools: five Actions tools with the bundle, none without; nothing starts, s
   assert.equal(bare.list().some((d) => /actions|checkout|stacks/.test(d.name)), false);
 });
 
-// ── the registry's state file (read from another process) ─────────────────────
-
 test('state file: the log tail is masked before a line is cut, and a private key on several lines is masked on each', () => {
   const reg = new ActionRegistry({ pidFile: null, stateFile: null });
   const slot = { tail: [], snap: {} };
@@ -287,7 +276,7 @@ test('state file: an instance with its status, ports and log tail; a dead server
     const snap = await reg.start({ runId: 'r1', member: 'm1', worktreeDir: dir, branch: 'feat', action });
     await reg.waitFor(snap.instanceId, (s) => s.status === 'exited');
     // Why: The exit is reported before the file is written, so a single read here would flake.
-    const st = await waitFor(() => {   // the registry reports the exit just before it writes the file
+    const st = await waitFor(() => {
       const now = readActionsState(stateFile);
       return now.instances.some((s) => s.instanceId === snap.instanceId && s.status === 'exited') && now;
     });
@@ -307,8 +296,6 @@ test('state file: an instance with its status, ports and log tail; a dead server
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-// ── the prompt ───────────────────────────────────────────────────────────────
-
 test('deployment header: actions=off is rendered only when actions are off', async () => {
   const { buildContextHeader } = await import('../src/core/ask/prompt.mjs');
   const head = buildContextHeader({ now: '2026-10-02T10:00:00Z', deployment: { deployment: 'hosted', projectsRoot: '/data/projects', github: 'app', actions: 'off' } });
@@ -316,8 +303,6 @@ test('deployment header: actions=off is rendered only when actions are off', asy
   const on = buildContextHeader({ now: '2026-10-02T10:00:00Z', deployment: { deployment: 'hosted', projectsRoot: '/data/projects', github: 'app' } });
   assert.doesNotMatch(on, /actions=/);
 });
-
-// ── the route, over the real server (WORCA_MOCK) ─────────────────────────────
 
 let homeDir, prevHome, srv, base, mod, store, project, ws;
 const created = [];
@@ -356,8 +341,8 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const [rid, r] of mod._testing.ctx.runs) if (r.autoRescan) { try { r.orch.stop(); } catch { /* reap */ } mod._testing.ctx.runs.delete(rid); }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
+  for (const [rid, r] of mod._testing.ctx.runs) if (r.autoRescan) { try { r.orch.stop(); } catch {} mod._testing.ctx.runs.delete(rid); }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -444,7 +429,7 @@ test('apply: a card made before the actions or the stacks changed is refused, an
   const withToken = (value) => ({ ...RUN, env: [...RUN.env, { name: 'API_TOKEN', type: 'text', value }] });
   writeProjectActions(project.key, { actions: [withToken('old-value'), TEST] });
   const card = (await validateActionsChange({ kind: 'project', projectKey: project.key, actions: [withToken('old-value')] })).card;
-  writeProjectActions(project.key, { actions: [withToken('new-value'), TEST] });          // the person, on the Actions page
+  writeProjectActions(project.key, { actions: [withToken('new-value'), TEST] });
   await assert.rejects(applyActionsChange(card), { code: 'STALE', message: /^the actions of .+ changed since this card was made; ask the chat again$/ });
   assert.match(JSON.stringify(readProjectActions(project.key)), /new-value/);
   const again = (await validateActionsChange({ kind: 'project', projectKey: project.key, actions: [withToken('new-value')] })).card;

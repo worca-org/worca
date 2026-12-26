@@ -1,18 +1,12 @@
-// src/core/exec-env/slots.mjs
-// The capacity gate per backend (pool = backend name; clarify: capacity-full): a run QUEUES until a
-// slot frees. In-process count (no race inside one server) + the provider's running count (CLI runs,
-// other instances, foreign sandboxes). Two processes can still both see cap-1 and both start —
-// accepted and documented (plans/e2b-execution-design.md §9).
 import { abortError } from '../async-util.mjs';
 
-const inUse = new Map();   // pool -> count
-const waiters = new Map(); // pool -> runs queued for a slot (the status chip's "N waiting")
+const inUse = new Map();
+const waiters = new Map();
 const wakers = new Set();
 export function _resetSlotsForTests() { inUse.clear(); waiters.clear(); wakers.clear(); }
 const wake = () => { for (const w of [...wakers]) w(); };
 const used = (pool) => inUse.get(pool) || 0;
 const give = (pool) => inUse.set(pool, Math.max(0, used(pool) - 1));
-/** Runs of this server waiting for a slot of `pool` right now. */
 export const slotWaiters = (pool) => waiters.get(pool) || 0;
 
 function waitTurn(signal, pollMs) {
@@ -26,8 +20,6 @@ function waitTurn(signal, pollMs) {
   });
 }
 
-/** Resolves to a release() once a slot of `pool` is free. The slot is held while the provider counts, so two runs asking at
- *  the same moment never both take the last one. onWait({inUse, cap}) fires on the first wait only. */
 export async function acquireSandboxSlot({ pool = 'e2b', cap, signal = null, onWait = () => {}, countRunning = null, pollMs = 15_000, force = false } = {}) {
   let told = false;
   try {
@@ -39,7 +31,7 @@ export async function acquireSandboxSlot({ pool = 'e2b', cap, signal = null, onW
         remote = countRunning ? await Promise.resolve().then(countRunning).catch(() => 0) : 0;
         if (remote < cap) break;
         // Why: No wake here: the waiting runs would wake each other in a loop and flood the provider with counts.
-        give(pool);   // nobody is woken: they would find the provider as full, and look again on their own
+        give(pool);
       }
       if (!told) { told = true; waiters.set(pool, slotWaiters(pool) + 1); onWait({ inUse: Math.max(mine, remote), cap }); }
       await waitTurn(signal, pollMs);

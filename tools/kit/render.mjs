@@ -1,21 +1,8 @@
-// tools/kit/render.mjs — draws the library as HTML for /kit. Pure: no file access, no DOM.
-//   renderKit({ components, specimens, pseudo }) → the body of one pane: a section per registry component, then a
-//     section per specimen (the feature surfaces of the old theme fixture, specimens.mjs).
-//   paneDocument({ theme, body }) → one theme's document; pageDocument({ components, specimens }) → the page that
-//     frames both themes, with a tab per component and per feature surface, grouped by kind (kitTabs).
-// A component section holds its name, purpose, owner files and builder, then its cells in named rows: one row per
-// variant (its sizes, then its hover, focus and active, which the pane mirrors, pane.mjs), then a row each for the
-// shapes, the tones, the states and the fixed examples. A row's name says what its cells share; a cell's caption says
-// only what sets it apart in the row (a size, a pseudo state, a shape).
-// Every cell has its own `.kit-body`, so a primary button never shares a parent with another. A cell label has at most
-// three words. Registry text is escaped; a specimen's markup is the repo's own and goes in as it is.
-// Each cell carries `data-kit-opts` ("variant=primary size=small", "pseudo=hover", "example=pill,_soft"): what it shows.
 import { PSEUDO } from './pane.mjs';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ESC[ch]);
 
-/** A cell label: the parts joined, punctuation dropped, cut to three words. */
 export function label(...parts) {
   return parts.filter(Boolean).join(' ').replace(/[,;:]/g, '').split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
 }
@@ -24,10 +11,6 @@ const GROUPS = [['variants', 'variant'], ['sizes', 'size'], ['shapes', 'shape'],
 const BARE = new Set(['disabled', 'open', 'checked', 'hidden', 'readonly', 'required']);
 const attr = (name) => (BARE.has(name) ? ` ${name}` : ` ${name}="true"`);
 
-/**
- * Fills a template (`{class}` `{attrs}` `{label}` `{icon:NAME}`). A class written in the template itself that belongs to
- * a group in which this cell chose another entry (a default tone, say) is dropped, so the chosen one is not outvoted.
- */
 function fill(component, template, { classes, attrs, text, chosen }) {
   const overridden = new Set();
   for (const [key, one] of GROUPS) if (chosen[one]?.class) for (const e of component[key] ?? []) if (e.class) overridden.add(e.class);
@@ -47,11 +30,9 @@ function cell(component, { group, opts, caption, html }) {
     + `<div class="kit-body">${html}</div><figcaption class="kit-label">${esc(label(caption))}</figcaption></figure>`;
 }
 
-/** One named row: its lines of cells (a variant's sizes on one line, its hover, focus and active on the next). */
 const row = (name, lines) => `<div class="kit-row" data-kit-row="${esc(name)}"><div class="kit-row-name">${esc(name)}</div>`
   + `<div class="kit-row-cells">${lines.filter((l) => l.length).map((l) => `<div class="kit-line">${l.join('')}</div>`).join('')}</div></div>`;
 
-/** The rows of a component: `[{ name, lines: [[cell]] }]`, in reading order. */
 function componentRows(c, pseudo) {
   const base = c.base[0];
   const dflt = (list) => (list?.length ? list[0] : null);
@@ -105,24 +86,18 @@ export function renderKit({ components, specimens = [], pseudo = PSEUDO }) {
 
 const head = (extra) => `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kit</title>${extra}`;
 
-/** One theme's document: the app's stylesheet, the kit's, and the module that mirrors the state rules. Unknown theme → light. */
 export function paneDocument({ theme, body }) {
   const t = theme === 'dark' ? 'dark' : 'light';
   return `<!doctype html><html lang="en" class="kit-root" data-theme="${t}" data-kit-pane><head>${head('<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/kit/kit.css"><script type="module" src="/kit/pane.mjs"></script>')}</head>`
     + `<body class="kit-pane">${body}</body></html>`;
 }
 
-/** The groups of the tab bar, in order: one per component kind, then the feature surfaces (the specimens). */
 export const KIT_GROUPS = Object.freeze([
   { id: 'control', name: 'Controls' }, { id: 'field', name: 'Fields' }, { id: 'chip', name: 'Chips and badges' },
   { id: 'mark', name: 'Marks' }, { id: 'text', name: 'Text' }, { id: 'surface', name: 'Surfaces' },
   { id: 'specimen', name: 'Feature surfaces' },
 ]);
 
-/**
- * `[{ id, name, tabs: [{ id, name }] }]`: the tab bar. A tab's `id` is its section's id in the panes (`kit-button`,
- * `kit-specimen-runs`). A kind the groups do not name goes last under its own name; an empty group is left out.
- */
 export function kitTabs({ components = [], specimens = [] } = {}) {
   const groups = KIT_GROUPS.map((g) => ({ ...g, tabs: [] }));
   const byId = new Map(groups.map((g) => [g.id, g]));
@@ -144,7 +119,6 @@ function tabBar(groups) {
   return `<nav class="kit-tabs"><div class="kit-groups" role="tablist" aria-label="Groups">${top}</div>${rows}</nav>`;
 }
 
-/** The /kit page: the filter, the tab bar and one same-origin iframe per theme. */
 export function pageDocument({ components = [], specimens = [] } = {}) {
   const frame = (t) => `<iframe class="kit-frame" title="${t === 'dark' ? 'Dark' : 'Light'} theme" src="/kit/pane?theme=${t}"></iframe>`;
   return `<!doctype html><html lang="en" class="kit-root"><head>${head('<link rel="stylesheet" href="/kit/kit.css"><script type="module" src="/kit/page.mjs"></script>')}</head>`

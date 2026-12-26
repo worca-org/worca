@@ -1,22 +1,14 @@
-// ui/public/marketplace/move-select.mjs — Ticket updates' move select (plans/ticket-updates-design.md §8 board 4, §10 C/D, §11).
-// A button with role="combobox" opening a listbox placed by placeFlyout (side-flyout.mjs). Focus stays on the button while the
-// list is open and aria-activedescendant names the active option (group-picker.mjs's openGroupPicker, topnav-search.mjs);
-// group labels and sub-lines as cost-dimension-picker.mjs. A project's statuses load on first open through `loadStatuses` (the
-// section caches them); a failed load is asked again on the next open or by Try again. Pure DOM; `doc` is injected.
 import { icon } from '../icons.mjs';
 import { placeFlyout } from '../side-flyout.mjs';
 import { h } from '../dom.mjs';
 
 export const FALLBACK_ERROR = 'Worca could not finish that. Try again.';
-/** Letters typed within this long make one type-ahead word. */
 export const TYPE_AHEAD_MS = 700;
-/** The status groups in §9's order, each with its label. */
 export const CATEGORY_GROUPS = Object.freeze([
   ['done', (key) => `Done · ${key}'s workflow`], ['in_progress', () => 'In progress'], ['todo', () => 'To do'], ['cancelled', () => 'Cancelled'],
 ]);
 let seq = 0;
 
-/** The words a target shows as. */
 export function targetText(target) {
   const t = target || { kind: 'none' };
   if (t.kind === 'category') return 'Any Done status';
@@ -25,7 +17,6 @@ export function targetText(target) {
   return "Don't move";
 }
 
-/** Two targets are the same choice (a status by its id). */
 export function sameTarget(a, b) {
   const ka = (a && a.kind) || 'none';
   const kb = (b && b.kind) || 'none';
@@ -34,13 +25,8 @@ export function sameTarget(a, b) {
 }
 
 const keyOf = (t) => `${t.kind}:${t.value ?? ''}`;
-/** The dot class of a target: a status by its category, Any Done status green, a typed value grey, Don't move an empty dot. */
 const dotOf = (t) => `mk-tu-dot mk-tu-dot-${t.kind === 'status' ? (t.category || 'todo') : t.kind}`;
 
-/**
- * @param {{doc:Document, project?:string, value?:object|null, general?:boolean, label?:string|null,
- *   loadStatuses?:()=>Array|Promise<Array>, onChange?:(t:object)=>void, host?:Element|null, now?:()=>number}} o
- */
 export function createMoveSelect({ doc, project = '', value = null, general = false, label = null, loadStatuses = () => [],
   onChange = () => {}, host = null, now = () => Date.now() }) {
   const uid = `mk-tu-ms${++seq}`;
@@ -51,13 +37,13 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
   let loading = false;
   let failure = null;
   let pop = null;
-  let placedAt = null;   // the select's rect when the popup was last placed
+  let placedAt = null;
   let listEl = null;
   let liveEl = null;
   let retry = null;
   let active = null;
-  const targets = new Map();   // option element → its target
-  let moved = false;   // the person moved the active option since the list opened (keys, type-ahead)
+  const targets = new Map();
+  let moved = false;
   let typed = '';
   let typedAt = -Infinity;
 
@@ -70,8 +56,7 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
   btn.setAttribute('role', 'combobox');
   btn.setAttribute('aria-haspopup', 'listbox');
   btn.setAttribute('aria-expanded', 'false');
-  btn.setAttribute('aria-labelledby', lab.id);   // aria-controls only while the list exists (set in open, removed in close)
-  // board 1: the closed select shows the chosen target's dot before its name, as the options do
+  btn.setAttribute('aria-labelledby', lab.id);
   const dotEl = mk('span', dotOf(current));
   dotEl.setAttribute('aria-hidden', 'true');
   const txt = mk('span', 'mk-tu-move-t', targetText(current));
@@ -113,8 +98,6 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
   }
 
   function paintList() {
-    // Keep the active option across a repaint only once the person moved it; else open on the selected option (the first
-    // paint runs before the statuses load, so an unconditional keep would leave every status rule on Don't move).
     const keep = moved && active && targets.has(active) ? keyOf(targets.get(active)) : null;
     targets.clear();
     let i = 0;
@@ -126,7 +109,6 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
       for (const [cat, title] of CATEGORY_GROUPS) {
         const items = (loaded || []).filter((s) => s && s.category === cat);
         if (!items.length) continue;
-        // §11: the group says the category to a screen reader (aria-label, as group-picker.mjs); its visible label is not read twice
         const grp = mk('div', 'mk-tu-optgroup');
         grp.setAttribute('role', 'group');
         grp.setAttribute('aria-label', title(project));
@@ -136,7 +118,7 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
         grp.append(g, ...items.map((s) => optionEl({ kind: 'status', value: String(s.value), label: String(s.label ?? s.value), category: cat }, i++)));
         groups.push(grp);
       }
-      if (groups.length) {   // no separator with nothing under it (loading, a failure, an empty workflow)
+      if (groups.length) {
         const sep = mk('div', 'mk-tu-sep');
         sep.setAttribute('role', 'presentation');
         nodes.push(sep, ...groups);
@@ -152,7 +134,6 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
     if (!liveEl) return;
     const say = () => (general ? '' : (failure || (loading ? `Getting ${project}'s statuses…` : '')));
     retry.hidden = general || !failure;
-    // A live region that already holds its text when it is inserted is not announced: the first sentence waits one frame.
     const raf = doc.defaultView?.requestAnimationFrame;
     if (liveEl.dataset.ready || typeof raf !== 'function') { liveEl.dataset.ready = '1'; liveEl.textContent = say(); return; }
     if (liveEl.dataset.pending) return;
@@ -171,10 +152,9 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
       failure = String((e && e.message) || FALLBACK_ERROR);
     }
     loading = false;
-    if (pop) { paintList(); paintState(); place(); }   // the list grew with the statuses: fit it again
+    if (pop) { paintList(); paintState(); place(); }
   }
 
-  /** Under the select, or above it when only above has room; never over it (placeFlyout fit). The active option stays in view. */
   function place() {
     pop.style.minWidth = `${btn.offsetWidth}px`;
     placeFlyout(pop, btn, { mode: 'down', gap: 4, margin: 8, fit: true, win: doc.defaultView });
@@ -183,9 +163,6 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
   }
 
   const onDown = (e) => { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) close(); };
-  // The popup is fixed: it would stay put while the sheet scrolls or the window resizes, so it closes (as side-flyout's do).
-  // Only a scroller that holds the select counts, and only when the select moved from where the popup was placed (the focus or
-  // a scroll-into-view scrolls the sheet too, without moving the select away from its popup).
   const onScroll = (e) => {
     if (!pop || !placedAt || !e.target || typeof e.target.contains !== 'function' || !e.target.contains(btn)) return;
     const r = btn.getBoundingClientRect();
@@ -201,13 +178,13 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
     listEl.setAttribute('role', 'listbox');
     listEl.setAttribute('aria-label', general ? name : `${project} statuses`);
     liveEl = mk('p', 'mk-tu-live');
-    liveEl.setAttribute('aria-live', 'polite');   // inserted empty: a region that already holds its text is not announced
+    liveEl.setAttribute('aria-live', 'polite');
     retry = mk('button', 'btn btn-sm mk-tu-retry', 'Try again');
     retry.type = 'button';
     retry.hidden = true;
     retry.addEventListener('click', () => { void load(); btn.focus(); });
     pop.append(listEl, liveEl, retry);
-    pop.addEventListener('mousedown', (e) => e.preventDefault());   // a press keeps the focus on the select
+    pop.addEventListener('mousedown', (e) => e.preventDefault());
     pop.addEventListener('click', (e) => { const o = e.target.closest?.('[role="option"]'); if (o && targets.has(o)) pick(o); });
     (host || doc.body).append(pop);
     btn.setAttribute('aria-expanded', 'true');
@@ -250,7 +227,7 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
     typed = t - typedAt > TYPE_AHEAD_MS ? ch.toLowerCase() : typed + ch.toLowerCase();
     typedAt = t;
     const opts = options();
-    if (typed.length > 1 && active && titleOf(active).startsWith(typed)) return;   // a longer word stays while it still matches
+    if (typed.length > 1 && active && titleOf(active).startsWith(typed)) return;
     const i = opts.indexOf(active);
     const hit = [...opts.slice(i + 1), ...opts.slice(0, i + 1)].find((o) => titleOf(o).startsWith(typed));
     if (hit) { moved = true; setActive(hit); }
@@ -258,7 +235,7 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
 
   btn.addEventListener('click', () => (pop ? close() : open()));
   // Why: Firefox clicks a button on Space keyup even after a cancelled keydown: the list would close at once.
-  btn.addEventListener('keyup', (e) => { if (e.key === ' ') e.preventDefault(); });   // Space never clicks the button too
+  btn.addEventListener('keyup', (e) => { if (e.key === ' ') e.preventDefault(); });
   btn.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
     if (!pop) {

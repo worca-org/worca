@@ -42,7 +42,7 @@ const pairCheck = (engine) => (value, _layer, ctx) => {
   try {
     if (normalizeModelPair(engine, value) === null) return false;
     const owner = value?.model && modelOwnerReader ? modelOwnerReader(value.model, { projectDir: ctx?.projectDir || null }) : null;
-    return !owner || (Array.isArray(owner) ? owner.includes(engine) : owner === engine);   // owner: the harnesses that run it
+    return !owner || (Array.isArray(owner) ? owner.includes(engine) : owner === engine);
   } catch { return false; }
 };
 const webIn = (raw) => isObj(raw) ? { enabled: raw.enabled, anyHost: raw.anyHost ?? false, allowedDomains: raw.allowedDomains ?? [], search: raw.search ?? null } : raw;
@@ -67,19 +67,13 @@ const SCALARS = [
   scalar({ id: 'contextMaxBytesTotal', check: SETTING_CHECKS.byteCap, def: DEFAULT_CONTEXT_MAX_BYTES_TOTAL }),
   scalar({ id: 'skillMount', check: SETTING_CHECKS.skillMount, def: DEFAULT_SKILL_MOUNT }),
   scalar({ id: 'watchNewPrs', check: (value) => typeof value === 'boolean', def: false, hint: 'must be true or false' }),
-  // Watch PR: reviewer logins (bots or people who are not collaborators; a Bitbucket account UUID) whose review feedback on a watched PR
-  // may start a fix run, in addition to collaborators and the PR author. Project-only, like watchNewPrs.
   scalar({ id: 'watch.trustedReviewers', path: ['watch', 'trustedReviewers'], check: SETTING_CHECKS.stringArray, def: [], hint: 'must be an array of reviewer login strings', readUser: () => undefined }),
   scalar({ id: 'runUserClaudeSettings', check: (value) => typeof value === 'boolean', def: false, hint: 'must be true or false' }),
-  // Files the project adds to the secret-path list (secret-paths.mjs DEFAULT_SECRET_PATHS): kept out of a sandbox upload.
   scalar({ id: 'secretPaths', check: isSecretPathList, def: Object.freeze([]), hint: 'must be a list of project-relative file patterns, one line each (dir/** for a folder; no ~/, / or ./ start)' }),
-  // Patterns a project-scoped container box leaves unmasked (`worca container up --project`, src/cli/container-mounts.mjs).
   scalar({ id: 'secretPathsUnmask', check: isSecretPathList, def: Object.freeze([]), hint: 'must be a list of project-relative file patterns, one line each (dir/** for a folder; no ~/, / or ./ start)' }),
   scalar({ id: 'memory.softBytesPerFile', path: ['memory', 'softBytesPerFile'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_SOFT_BYTES_PER_FILE }),
   scalar({ id: 'memory.maxBytesPerFile', path: ['memory', 'maxBytesPerFile'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_HARD_BYTES_PER_FILE }),
-  // Team memory (phase 1a): project-only opt-in — no user layer (readUser off), no team key.
   scalar({ id: 'memory.team', path: ['memory', 'team'], check: SETTING_CHECKS.teamMemory, def: false, hint: 'must be true, false or "only"', readUser: () => undefined }),
-  // Create a PR when a run finishes: project-only (no user layer); the team layer is the policy's pr.* default.
   scalar({ id: 'pr.open', path: ['pr', 'open'], check: (value) => PR_OPEN.includes(value), def: 'none', teamKey: 'pr.open', hint: 'must be one of none | draft | ready', readUser: () => undefined }),
   scalar({ id: 'memory.teamMaxFiles', path: ['memory', 'teamMaxFiles'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_TEAM_MAX_FILES, hint: 'must be a positive whole number' }),
   scalar({ id: 'memory.maxFilesPerScope', path: ['memory', 'maxFilesPerScope'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_MAX_FILES_PER_SCOPE }),
@@ -88,21 +82,15 @@ const SCALARS = [
   scalar({ id: 'memory.defrag.files', path: ['memory', 'defrag', 'files'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_DEFRAG_FILES }),
   scalar({ id: 'memory.defrag.bytesPct', path: ['memory', 'defrag', 'bytesPct'], check: SETTING_CHECKS.pct, def: DEFAULT_MEMORY_DEFRAG_BYTES_PCT }),
   scalar({ id: 'memory.defrag.alwaysOnBytes', path: ['memory', 'defrag', 'alwaysOnBytes'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_DEFRAG_ALWAYS_ON_BYTES }),
-  // Chat runs: source branch. Project only (no user layer, no team layer): a value an older Worca left in
-  // settings.json is never read. A retired 'ask' reads 'require'; any other present value outside the modes reads the default
-  // 'current' at the project layer (not a blocking mode: nothing is held back on a hand-edited value); writes refuse it.
   { ...scalar({ id: CHAT_SOURCE_BRANCH_ID, path: ['chat', 'sourceBranch'], check: (value) => CHAT_SOURCE_BRANCH_MODES.includes(value),
     def: DEFAULT_CHAT_SOURCE_BRANCH, hint: SOURCE_BRANCH_TEXT.invalid.slice(CHAT_SOURCE_BRANCH_ID.length + 1),
     readUser: () => undefined }),
   readProject: (ctx) => presentMode(dig(ctx.projectSettings(), ['chat', 'sourceBranch'])) },
-  // The branch the Fixed branch mode starts from: project-only, read only while the mode is 'fixed'.
   scalar({ id: CHAT_SOURCE_BRANCH_FIXED_ID, path: ['chat', 'sourceBranchFixed'], check: isFixedBranchName, def: null,
     hint: SOURCE_BRANCH_TEXT.fixedInvalid.slice(CHAT_SOURCE_BRANCH_FIXED_ID.length + 1), readUser: () => undefined }),
-  // Project-only (not scalar()): scalar() defaults readUser to the user layer, which would inherit.
   { id: 'readiness.ignore', path: ['readiness', 'ignore'], store: 'settings', default: [],
     readUser: () => undefined, readProject: (ctx) => dig(ctx.projectSettings(), ['readiness', 'ignore']), team: null,
     validate: (value) => SETTING_CHECKS.stringArray(value), hint: 'must be an array of check-id strings' },
-  // Project layer now; the team layer is a follow-up (policy FIELDS + Team policy page).
   { id: 'readiness.tools', path: ['readiness', 'tools'], store: 'settings', default: {},
     readUser: () => undefined, readProject: (ctx) => dig(ctx.projectSettings(), ['readiness', 'tools']), team: null,
     validate: (value) => SETTING_CHECKS.toolMap(value), hint: 'must map engine names to "used" or "unused"' },
@@ -113,7 +101,6 @@ const NIGHT = NIGHT_FIELDS.map((field) => ({
   readUser: () => nightModeSettings()[field], readProject: (ctx) => ctx.nightProject()?.[field], team: (ctx) => ctx.teamValue(`night.${field}`),
 }));
 const STATIC = new Map([...SCALARS, ...NIGHT].map((entry) => [entry.id, entry]));
-// From the engine lists: step slots on every model engine, helper slots on the helper engines, Ask slots on the Ask engines.
 const STEP_RE = new RegExp(`^models\\.(${MODEL_ENGINES.join('|')})\\.steps\\.([A-Za-z0-9_-]{1,64})$`);
 const UTIL_RE = new RegExp(`^models\\.(${HELPER_ENGINES.join('|')})\\.(?:utility\\.(title|classifier|overview|prDescription)|(memoryDefrag|workspaceScan|secondOpinion))$`);
 const RUN_JOBS = new Set(['title', 'classifier', 'overview', 'prDescription']);
@@ -134,15 +121,13 @@ const CLAUDE_USER = {
   secondOpinion: () => pickPair(secondOpinionModelSetting()),
 };
 function utilEntry(engine, job) {
-  if (!HELPER_ENGINES.includes(engine)) return null;          // the own-sign-in engines: no utility ids (helper jobs run on Claude)
+  if (!HELPER_ENGINES.includes(engine)) return null;
   if (engine === 'claude' && job === 'workspaceScan') return null;
   return { id: utilityId(engine, job), family: 'utility', engine, job, path: ['utilityModels', engine, job], store: 'settings',
     default: undefined, userOnly: job === 'workspaceScan' || job === 'secondOpinion', validate: pairCheck(engine),
     readUser: engine === 'claude' ? CLAUDE_USER[job] : () => pickPair(dig(utilityModelsSetting(), [engine, job])),
     readProject: (ctx) => pickPair(dig(ctx.projectSettings(), ['utilityModels', engine, job])), team: null };
 }
-// Ask Worca (D17): user-only, not cascadable — reachable by id so one resolver serves every caller, but never
-// listed by settingIds(), so the project Settings API and tab are unchanged.
 const ASK_ENGINE = Object.freeze({ id: 'askEngine', path: ['askEngine'], store: 'settings', default: 'claude', userOnly: true, hint: 'must be an engine',
   validate: (value) => SETTING_CHECKS.engine(value), readUser: () => askEngineSetting(), readProject: () => undefined, team: null });
 const ASK_MODEL_RE = new RegExp(`^models\\.(${ASK_ENGINES.join('|')})\\.ask$`);
@@ -150,8 +135,6 @@ function askModelEntry(engine) {
   return { id: `models.${engine}.ask`, family: 'ask', engine, path: ['askModels', engine], store: 'settings', default: undefined, userOnly: true,
     validate: pairCheck(engine), readUser: () => pickPair(askModelsSetting()[engine]), readProject: () => undefined, team: null };
 }
-// The Requirements interview (A1.1 D1): Claude-only and user-only, found by id like the Ask entries and never listed by
-// settingIds(); not a UTILITY_JOBS entry, so utilityModels.codex.requirementsInterview is an unknown job.
 const REQUIREMENTS_INTERVIEW = Object.freeze({ id: 'models.claude.requirementsInterview', family: 'utility', engine: 'claude', job: 'requirementsInterview',
   path: ['requirementsInterview'], store: 'settings', default: undefined, userOnly: true, validate: pairCheck('claude'),
   readUser: () => pickPair(requirementsInterviewSetting()), readProject: () => undefined, team: null });
@@ -178,8 +161,6 @@ export function settingIds({ roles = [] } = {}) {
 
 function makeCtx(scope) {
   const selected = typeof scope === 'string' ? { projectDir: scope } : isObj(scope) ? scope : {};
-  // `key` names the project whose team policy applies; a workspace run (its primary member)
-  // keeps the team layer and skips only the project layer (`projectLayer`), as before Plan 2a.
   let key = null;
   if (typeof selected.projectKey === 'string' && selected.projectKey) key = selected.projectKey;
   else if (typeof selected.projectDir === 'string' && selected.projectDir) try { key = keyOfDir(selected.projectDir); } catch {}
@@ -281,10 +262,6 @@ export function writeProjectSettings(scope, patch, { roles = null } = {}) {
   });
 }
 
-/** Add project's "Chat runs: source branch" pick, written once the project is registered (null or undefined = no own
- *  value; a Fixed branch pick writes its branch in the same patch). The project exists by now, so a failed write is
- *  logged and the add still succeeds: it reads Auto (HEAD). Callers check the input first (assertChatSourceBranchInput),
- *  before they create anything. */
 export function applyCreationSourceBranch(projectDir, value, fixedName = null) {
   if (value === null || value === undefined) return;
   const patch = { [CHAT_SOURCE_BRANCH_ID]: value };
@@ -300,8 +277,6 @@ export function hasProjectSetting(id, scope) {
   return ctx.projectLayer && layerValue(entry, 'project', safeRead(entry.readProject, ctx), ctx) !== undefined;
 }
 
-/** The chat-card source branch mode for a scope: { mode, source, branch }. `branch` is the stored Fixed branch name or
- *  null (only meaningful under 'fixed'). Never throws: a failed read is the default 'current' (not a blocking mode). */
 export function chatSourceBranchMode(scope = null) {
   try {
     const result = resolveSetting(CHAT_SOURCE_BRANCH_ID, scope);
@@ -315,31 +290,18 @@ export function resolveRunEngine({ explicit = null, projectDir = null, projectKe
   const result = resolveSetting('run.engine', { projectDir, projectKey, workspace });
   return { engine: result.value, source: result.source };
 }
-/** Where a run executes (plans/e2b-execution-design.md §12): local | a registered backend. A SAVED remote
- *  default does not apply to a run no remote backend can take (a workspace run, a Folder project, a run without a
- *  project, an engine no sandbox runs) or that its backend refuses: that run stays local, and `fallback` says why. Only an explicit per-run
- *  backend is refused at the start. */
 export function resolveRunExecEnv({ explicit = null, projectDir = null, projectKey = null, workspace = false, engine = null, workMode = 'git' } = {}) {
   if (typeof explicit === 'string' && explicit.trim()) return { execEnv: explicit.trim(), source: 'run' };
   const result = resolveSetting('run.execEnv', { projectDir, projectKey, workspace });
   if (result.value !== 'local') {
     let backend = null;
-    try { backend = getExecBackend(result.value); } catch { /* a saved name no longer registered: selectExecEnv names it at start */ }
+    try { backend = getExecBackend(result.value); } catch {}
     const why = backend ? (remoteRefusesDefault({ workspace, engine, workMode }) ?? backend.refusesDefault?.({ workspace, engine, workMode }) ?? null) : null;
     if (why) return { execEnv: 'local', source: result.source, fallback: `the saved ${backend.title} default does not apply to ${why}; it runs locally` };
   }
   return { execEnv: result.value, source: result.source };
 }
 
-/**
- * The run body's `execEnv` (plans/e2b-execution-design.md §12): where the run's agent and script steps
- * execute, resolved through the `run.execEnv` cascade. Local adds NOTHING to the run options, so a
- * default run's options stay exactly as they were. The Watch PR fix and Resolve starts pass their
- * body through the same handler, so their explicit `execEnv: 'local'` resolves to {} here. A saved e2b
- * default never reaches a workspace run or a run on an engine no sandbox runs (resolveRunExecEnv's fallback): that run
- * gets `execEnvFallback`, the reason its log names. Only an explicit per-run e2b is refused with 409 for those.
- * @returns {{ error: string } | { opts: { execEnv?: string, execEnvFallback?: string } }}
- */
 export function runExecEnvOpts(body, scope = {}, engine = 'claude') {
   if (body.execEnv != null && body.execEnv !== '' && typeof body.execEnv !== 'string') return { error: 'execEnv must be a string' };
   let execEnv; let fallback; let source;
@@ -349,7 +311,6 @@ export function runExecEnvOpts(body, scope = {}, engine = 'claude') {
     source = resolved.source;
     execEnv = selectExecEnv(resolved.execEnv);
   } catch (err) { return { error: err.message }; }
-  // `execEnvDefault`: the remote environment is the saved default, not this start's pick (a mixed-harness run steps aside).
   if (execEnv !== 'local') return { opts: { execEnv, ...(source !== 'run' ? { execEnvDefault: true } : {}) } };
   return { opts: fallback ? { execEnvFallback: fallback } : {} };
 }
@@ -357,8 +318,6 @@ export function scopeForRunKey(key) {
   if (typeof key !== 'string' || !key) return null;
   return key.startsWith('workspaces/') ? { workspace: true } : { projectKey: key };
 }
-/** The slot of `job` on `engine`. An engine without helper slots (Cursor) gets an empty one, never Claude's: the
- *  memory defrag and the workspace scan run ON that engine, and a helper caller passes helperEngineFor(engine). */
 export function utilityModelFor(engine, job, scope = null) {
   const e = engine || 'claude';
   const entry = HELPER_ENGINES.includes(e) ? settingEntry(utilityId(e, job)) : null;
@@ -366,16 +325,9 @@ export function utilityModelFor(engine, job, scope = null) {
   const result = resolveWith(entry, makeCtx(scope)); const value = result.value || {};
   return { model: value.model || null, effort: value.effort || null, source: result.source };
 }
-// The Claude-only, user-only helper slots kept by their own settings.mjs getters (each `{ model, effort }`).
 const GETTER_SLOTS = Object.freeze({ naming: namingModel, agentGen: agentGenModel, commandSummary: commandSummaryModel });
 const EMPTY_SLOT = () => ({ model: null, effort: null, source: 'default' });
-/** Whether jobSlotPair's own read of `slotJob` is checked against the catalog (the helper slots, utilityModelFor) or
- *  left to its reader (the Ask slot; the getter slots, which keep any stored id). */
 export const slotCatalogChecked = (slotJob) => slotJob !== 'ask' && !Object.hasOwn(GETTER_SLOTS, slotJob);
-/** The own slot a job reads (model-jobs.mjs MODEL_JOBS `slot`) on `engine`: `'ask'` (Chat's slot, Ask engines only),
- *  `'naming'|'agentGen'|'commandSummary'` (Claude only), else the helper slot (utilityModelFor). The ONE place
- *  a job's `models.*` setting is read. Never throws: an engine without the slot gets an empty pair.
- *  @returns {{model:(string|null), effort:(string|null), source:string}} */
 export function jobSlotPair(engine, slotJob, scope = null) {
   const e = engine || 'claude';
   if (slotJob === 'ask') {
@@ -392,7 +344,6 @@ export function jobSlotPair(engine, slotJob, scope = null) {
   }
   try { return utilityModelFor(e, slotJob, scope); } catch { return EMPTY_SLOT(); }
 }
-/** The cascade layers of `engine`'s step slot `key` (config.mjs stepSlotDefaults), or null for an unknown slot. */
 export function stepSlotLayers(engine, key, scope = null) {
   try { return resolveSetting(`models.${engine}.steps.${key}`, scope).layers; } catch { return null; }
 }

@@ -38,7 +38,7 @@ test('auto never hands out a port held by another running action', async () => {
   await reg.stopAll();
 });
 
-test('typed port held by another action warns', async () => {   // out-of-range values are refused at save (Step 1)
+test('typed port held by another action warns', async () => {
   const a = await reg.start(spec({ member: 'a-11111111' }));
   const held = reg.get(a.instanceId).ports.PORT;
   const b = await reg.start(spec({ member: 'b-22222222', action: { ...spec().action, env: [{ name: 'PORT', type: 'port', value: held }] } }));

@@ -1,6 +1,3 @@
-// test/mount-folder.test.mjs
-// Worca's mounts in a checkout (skills, the memory copy) are cleared, rewritten and removed at places an agent can write.
-// A link planted on the way to one must cost nothing behind it, while a project that links `.claude` itself keeps its mounts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -21,7 +18,6 @@ const SKILL = '.claude/skills/demo';
 const RULES = '.claude/rules/worca';
 const SKILLS = '.claude/skills';
 
-/** Files under a new folder: `{ 'a/b.md': 'text' }`; a value `{ to }` is a link. */
 function tree(files, base = realpathSync(tmpDir('worca-mount-folder-'))) {
   for (const [rel, v] of Object.entries(files)) {
     const p = join(base, rel);
@@ -30,7 +26,6 @@ function tree(files, base = realpathSync(tmpDir('worca-mount-folder-'))) {
   }
   return base;
 }
-/** Where mountFolder puts the mount, as a path below `base`; null when a folder is missing, 'refused' behind a planted link. */
 async function placeOf(base, root, rel, o) {
   try {
     const f = await mountFolder(root, rel, o);
@@ -39,7 +34,6 @@ async function placeOf(base, root, rel, o) {
     return relative(base, f.path);
   } catch (err) { assert.equal(err.code, 'ENOTDIR'); return 'refused'; }
 }
-/** A project that links its `.claude` to a shared folder, its checkout, and the recorded links. */
 async function sharedClaude() {
   const base = tree({ 'shared/skills/own/SKILL.md': 'the project\'s own', 'victim/skills/demo/SKILL.md': 'keep', 'victim/rules/worca/x.md': 'keep', 'home/x': '' });
   for (const at of ['project', 'co']) { mkdirSync(join(base, at)); symlinkSync(join(base, 'shared'), join(base, at, '.claude')); }
@@ -196,7 +190,6 @@ test('a chat\'s checkout, a run\'s and a run\'s work/ are never opened or remove
   assert.deepEqual(['demo', 'work'].map((d) => readdirSync(join(base, 'out', d))), [['keep.txt'], ['keep.txt']]);
 });
 
-/** Runs `act()` with `hook(real, ...args)` in place of the fs function `name` for every module, then puts it back. */
 async function withFs(mod, name, hook, act) {
   const fs = createRequire(import.meta.url)(mod);
   const real = fs[name];
@@ -204,7 +197,6 @@ async function withFs(mod, name, hook, act) {
   syncBuiltinESMExports();
   try { return await act(); } finally { fs[name] = real; syncBuiltinESMExports(); }
 }
-/** A project with one commit, and its checkout at `runs/r1/repos/key`, as git registers it. */
 function projectWithCheckout(files = {}) {
   const base = tree({ 'project/f': 'x', 'runs/r1/f': '', ...files });
   const git = (...a) => execFileSync('git', a, { cwd: join(base, 'project') });
@@ -215,7 +207,6 @@ function projectWithCheckout(files = {}) {
 }
 
 test('removeWorktree: a folder above the checkout that turns into a link after the first look costs nothing behind it', POSIX, async () => {
-  // `repos` leads nowhere at the first look, and to somebody else's folder right after it.
   const { base, co, project } = projectWithCheckout({ 'victim/key/precious': 'keep' });
   renameSync(join(base, 'runs', 'r1', 'repos'), join(base, 'moved'));
   symlinkSync(join(base, 'late'), join(base, 'runs', 'r1', 'repos'));
@@ -228,7 +219,6 @@ test('removeWorktree: a folder above the checkout that turns into a link after t
   assert.ok(looked, 'the link was turned');
   assert.deepEqual(readdirSync(join(base, 'late', 'key')), ['precious']);
 
-  // `repos` is swapped for a link once the checkout was looked at. What stands behind it looks like that very checkout to git.
   for (const branch of ['run', null]) {
     const { base: b, co: at, project: from } = projectWithCheckout({ 'victim/key/precious': 'keep' });
     writeFileSync(join(b, 'victim', 'key', '.git'), readFileSync(join(at, '.git')));
@@ -260,12 +250,12 @@ test('a folder an agent can write in is removed without following a link put the
   for (const [what, remove, mod] of [
     ['the scratch folder', (base) => removeRunScratch(join(base, 'runs', 'r1')), 'node:fs/promises'],
     ['a run\'s folder', (base) => removeFolderTree(join(base, 'runs'), join(base, 'runs', 'r1')).catch(() => {}), 'node:fs/promises'],
-    ['a chat\'s folder', (base) => { try { removeFolderTreeSync(join(base, 'runs'), join(base, 'runs', 'r1')); } catch { /* the link */ } }, 'node:fs'],
+    ['a chat\'s folder', (base) => { try { removeFolderTreeSync(join(base, 'runs'), join(base, 'runs', 'r1')); } catch {} }, 'node:fs'],
   ]) {
     const plain = tree(below);
     await remove(plain);
     assert.equal(existsSync(join(plain, 'runs', 'r1', '.scratch')), false, what);
-    await remove(plain);   // nothing there is fine
+    await remove(plain);
 
     const base = tree({ ...below, 'victim/a.js': 'keep', 'victim/b.js': 'keep', 'victim/deep/c.js': 'keep' });
     const at = join(base, 'runs', 'r1', '.scratch', 'clone');
@@ -276,7 +266,6 @@ test('a folder an agent can write in is removed without following a link put the
     assert.ok(existsSync(join(base, 'moved')), `${what}: swapped`);
     assert.deepEqual(readdirSync(join(base, 'victim')).sort(), ['a.js', 'b.js', 'deep'], what);
 
-    // An empty folder: the one of that name behind the link stays too.
     if (mod === 'node:fs/promises') {
       const hollow = tree({ 'runs/r1/x': '', 'victim/x': '' });
       for (const p of ['runs/r1/.scratch/clone/empty', 'victim/empty']) mkdirSync(join(hollow, p), { recursive: true });
@@ -285,7 +274,6 @@ test('a folder an agent can write in is removed without following a link put the
       assert.ok(existsSync(join(hollow, 'moved')) && existsSync(join(hollow, 'victim', 'empty')), what);
     }
 
-    // A link above it that was there before: refused, and what it leads to stays.
     const behind = tree({ 'victim/r1/.scratch/f': 'keep', 'home/x': '' });
     symlinkSync(join(behind, 'victim'), join(behind, 'home', 'runs'));
     if (mod === 'node:fs') assert.throws(() => removeFolderTreeSync(join(behind, 'home'), join(behind, 'home', 'runs', 'r1')), { code: 'ENOTDIR' });
@@ -347,7 +335,6 @@ test('a process that keeps writing for a second after Stop, and a name that is b
   }
 });
 
-/** Runs `check(write)` for each of the two writers of a rules copy; `write(rules, within)` puts the global note `tabs` there. */
 async function eachMemoryCopy(check) {
   await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'tabs', 'Use tabs.');
   const dirs = [{ scope: GLOBAL_SCOPE, rel: 'global' }];
@@ -378,7 +365,6 @@ test('the memory copies go into the folder that was opened: once a link stands i
     let done;
     try { done = await write(join(rules, 'worca'), folder).then(() => 'written', (err) => err.code); } finally { await folder.close(); }
     assert.deepEqual(readdirSync(join(base, 'victim'), { recursive: true }).sort(), ['worca', join('worca', 'global'), join('worca', 'global', 'x.md')]);
-    // Linux acts through the open handle, wherever its folder is now; elsewhere the way there is looked at again, and refused.
     const inOpened = readdirSync(join(base, 'opened'), { recursive: true }).filter((f) => f.endsWith('.md'));
     assert.deepEqual([done, inOpened], process.platform === 'linux' ? ['written', [join('worca', 'global', 'tabs.md')]] : ['ENOTDIR', []]);
   });
@@ -394,7 +380,7 @@ test('assembleSkills: a project that links its `.claude` keeps its own skill, a 
   assert.match(refused.warnings.join('\n'), /^no skill mount: `\.claude\/skills` in the checkout is not a real folder/);
   assert.deepEqual(readdirSync(join(base, 'shared', 'skills')), ['own'], 'nothing written behind it');
   let previous = [];
-  for (let i = 0; i < 2; i++) {                             // a resume mounts again over the first mount
+  for (let i = 0; i < 2; i++) {
     const out = await mount({ links, previous });
     previous = out.records;
     assert.deepEqual([out.names, out.warnings], [['own', 'extra'], []]);

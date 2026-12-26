@@ -1,4 +1,3 @@
-// test/ui-chat-group-dialog.test.mjs — the Chats column's group dialog (issue #948 slice 3, chat-group-dialog.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

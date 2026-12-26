@@ -1,4 +1,3 @@
-// test/runs-layout-audit.test.mjs — the Runs list layout rules (runs redesign §3.3a; Known bugs 5, 8, 9) with injected rects
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -108,7 +107,6 @@ test('#955 member-height: a row inside a group is 26px, 40px on a coarse pointer
       <div class="runs-item" data-level="member" id="m3"><a class="runs-row"><span class="runs-row-title">3 · C</span><span class="runs-row-right"></span><span class="runs-row-sub">Refine Plan</span><div class="run-prog runs-stage"></div></a></div>
     </div></div></div>`).window.document;
   const root = doc.getElementById('l');
-  // No row draws a bar under itself any more (the old 3px line and stage block): m2 and m3, taller, are flagged too.
   const run = (m1, coarse, tall = R(0, 340, 60, 86)) => auditRunsLayout(root, { coarse, viewport: { width: 375, height: 800 },
     rect: (n) => ({ g: R(0, 340, 0, 120), m1, m2: tall, m3: R(0, 340, 86, 112) })[n.id] || R(0, 0, 0, 0) }, doc).map((p) => p.rule);
   assert.deepEqual(run(R(0, 340, 34, 60), false), []);

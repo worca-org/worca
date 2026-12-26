@@ -1,55 +1,3 @@
-// src/core/git-guard.mjs — the env for every git call worca runs in a project or run checkout (security G2).
-//
-// A run's agent can write the project's `.git`: run checkouts share its hooks and config, and on a hosted
-// container agents and server share the projects group (docker/entrypoint.sh, core.sharedRepository group).
-// Several config keys make git run a command: core.fsmonitor on any index refresh (status, add, diff),
-// filter drivers on add/checkout, diff drivers and textconv on diff, merge drivers on merge, credential
-// helpers, gpg programs and core.sshCommand on commit/push/fetch, plus every hook. Those commands would run
-// as worca, with the server's secrets and the call's push token. So worca never lets repository-local
-// config (scopes `local` and `worktree`, includes too) pick a command:
-//
-//  - Static keys are ALWAYS overridden, whatever the repository says, with the value from a trusted scope
-//    (system, global, worca's own GIT_CONFIG_* / -c) or a neutral default. These are race-free: an agent
-//    that rewrites .git/config between the listing below and the call changes nothing.
-//  - The proxy keys (http.proxy, http.<url>.proxy, remote.<x>.proxy) are overridden only where the repository sets
-//    them (read from the listing, like the named keys below): git reads an empty proxy as "no proxy, ignore
-//    HTTPS_PROXY", so a pin with nothing trusted to give would send every call around worca's local or the
-//    corporate proxy. The stand-in is what git would have used without the repository's value: the trusted one,
-//    else the env proxy.
-//  - Keys named by a driver or URL (filter.<x>.clean, diff.<x>.textconv, merge.<x>.driver, http.<url>.proxy,
-//    …) cannot be named in advance: they come from `git config --list --show-scope`, read just before the
-//    call. A config rewritten in the moment between that read and the call is not seen (a narrow race that
-//    needs an agent process still running; making .git/config not agent-writable on hosted setups closes it).
-//    The listing is reused for a short window (listingMemo below) only while nothing it depends on changed: every
-//    config file it read or could read (the repository's, the worktree's, the global ones, every include and
-//    includeIf target, present or not), HEAD (an `includeIf.onbranch` flips with it) and each `.git` from the cwd
-//    up. A file is compared by inode, size, mtime and ctime in nanoseconds: an agent can set an mtime, but not a
-//    ctime, which any write or utimes call moves. A file changed within the last RACY_MS when listed is never
-//    reused (a write in the same timestamp tick would look unchanged), and anything the memo cannot account for
-//    (no `.git` found, an origin or include it cannot resolve) is listed again on every call, as before. Calls that
-//    arrive while a listing for the same key runs wait for it and use it only if the memo then holds it (the same
-//    stamps, checked again after it), so a page asking for every member at once lists each repository once.
-//  - Keys git reads first-wins (remote.<x>.uploadpack/receivepack, core.gitProxy) cannot be overridden at all:
-//    a repository that sets them locally is refused.
-//  - core.worktree moves the work tree, so checkout and reset write files wherever it points, as worca. Git reads
-//    it while finding the repository, before GIT_CONFIG_* and -c apply, so no pin can override it either: a
-//    repository that sets it in scope local or worktree (`config.worktree`, or an include) is refused, unless it
-//    names the checkout that holds the cwd's `.git` (git sets that itself for a submodule: `.git/modules/<x>`).
-//    A linked worktree reads the shared config's value too once extensions.worktreeConfig is on, so only with it
-//    off is a shared value seen there harmless. Git reads that flag from the shared config file's own lines only
-//    (no include, never config.worktree), so a later `false` elsewhere does not turn it off: any row that turns it
-//    on counts.
-//
-// Two safe local shapes are kept, pinned to the value read: a per-repo `core.sshCommand` that only picks a
-// key (`ssh -i <path>`, deploy keys) and `git lfs install --local`'s exact filter commands.
-//
-// Hooks never run, except where a caller asks for them (`hooks: true`, worca's end-of-run commit and Apply
-// to branch, which have always run the project's commit hooks): then the repository's own hooks run, as on
-// a person's machine, unless agents run under their own user (agentIdentity) — there a hook is the agent's
-// code and would run as worca, so it never runs.
-// System config is trusted (not GIT_CONFIG_NOSYSTEM): it is not agent-writable and carries git-lfs and the
-// platform credential manager.
-
 import { execFile, execFileSync } from 'node:child_process';
 import { devNull, homedir } from 'node:os';
 import { existsSync, realpathSync, statSync } from 'node:fs';
@@ -60,19 +8,14 @@ import { agentIdentity } from './agent-user.mjs';
 
 const LIST_ARGS = ['config', '--list', '--show-scope', '--show-origin', '-z'];
 const LIST_TIMEOUT_MS = 10_000;
-/** The listing's timeout: its own 10 s, or the caller's smaller budget for the whole git call. */
 const listTimeout = (budget) => (budget > 0 ? Math.min(budget, LIST_TIMEOUT_MS) : LIST_TIMEOUT_MS);
 const UNTRUSTED = new Set(['local', 'worktree']);
 
-/** A hooks path that holds no hooks: the null device on POSIX; on Windows a worca-home folder that does not exist. */
 export function noHooksPath(platform = process.platform) {
   if (platform !== 'win32') return devNull;
   return join(process.env.WORCA_HOME || join(homedir(), '.worca-cc'), 'no-hooks');
 }
 
-/** `git config --list --show-scope [--show-origin] -z` → [{ scope, key, value[, origin] }]; a key given without `=`
- *  has value null. With `origin` true every row has three fields: scope, origin ("file:<path>", "command line:", …),
- *  then key and value. */
 export function parseConfigList(out, { origin = false } = {}) {
   const parts = String(out || '').split('\0');
   const list = [];
@@ -86,7 +29,6 @@ export function parseConfigList(out, { origin = false } = {}) {
   return list;
 }
 
-// Lower-case section and name, keep the subsection (git's own spelling of a key); `--list` already does this.
 const norm = (key) => {
   const a = key.indexOf('.'), b = key.lastIndexOf('.');
   return a === b ? key.toLowerCase() : `${key.slice(0, a).toLowerCase()}${key.slice(a, b)}${key.slice(b).toLowerCase()}`;
@@ -109,10 +51,6 @@ export function safeLocalSshCommand(v) {
 const LFS = { clean: 'git-lfs clean -- %f', smudge: 'git-lfs smudge -- %f', process: 'git-lfs filter-process' };
 
 const FIRST_WINS = [/^remote\..+\.(uploadpack|receivepack)$/, /^core\.gitproxy$/];
-// Named keys: [pattern, neutral value when no trusted scope sets the same key]. An empty filter command passes
-// content through; textconv `cat` and merge-file stand in for git's own behaviour (an empty one fails to run).
-// An empty diff command fails the diff instead of running something; git has no value that turns diff.external
-// off, so it is listed here too, and worca's patch diffs pass --no-ext-diff (race-free).
 const NAMED = [
   [/^diff\.external$/, ''],
   [/^filter\..+\.(clean|smudge|process)$/, ''],
@@ -126,22 +64,12 @@ const NAMED = [
 ];
 
 const PROXY_KEY = /^(http\.proxy|http\..+\.proxy|remote\..+\.proxy)$/;
-/** The proxy git takes from the env for a `url` (https unless it says http): https_proxy, HTTPS_PROXY (http_proxy
- *  for http), then all_proxy, ALL_PROXY; lower case first, as git and curl read them. '' when none is set. */
 export function envProxy(env, url = '') {
   const names = /^http:/i.test(url) ? ['http_proxy'] : ['https_proxy', 'HTTPS_PROXY'];
   for (const k of [...names, 'all_proxy', 'ALL_PROXY']) if (env?.[k]) return env[k];
   return '';
 }
 
-/**
- * The GIT_CONFIG_* entries that keep repository-local config from choosing a command, for one listing.
- * Pure. `refused` names a first-wins key set locally (the call must not run); `worktrees` are the local
- * core.worktree values, which finish() lets through only when they name the checkout itself; `worktreeConfig`
- * is whether any local or worktree row turns extensions.worktreeConfig on (git's boolean: anything but
- * false/no/off/0/empty). Git reads the flag from the shared file's own lines, so a later `false` never turns it off.
- * @returns {{ entries: Array<[string,string]>, refused: string|null, worktrees: Array<{scope: string, value: string}>, worktreeConfig: boolean }}
- */
 export function guardEntries(list, { env = process.env, hooks = false, isolated = agentIdentity() !== null } = {}) {
   const all = (list || []).map((e) => ({ ...e, key: norm(e.key) }));
   const trusted = all.filter((e) => !UNTRUSTED.has(e.scope));
@@ -163,7 +91,6 @@ export function guardEntries(list, { env = process.env, hooks = false, isolated 
   pin('core.askPass', '');
   entries.push(['core.editor', ':'], ['sequence.editor', ':']);
   pin('core.alternateRefsCommand', '');
-  // gpg.program is another name for gpg.openpgp.program: both get the trusted value of either.
   const openpgp = lastOf(trusted, 'gpg.program', 'gpg.openpgp.program') ?? 'gpg';
   entries.push(['gpg.program', openpgp], ['gpg.openpgp.program', openpgp]);
   pin('gpg.x509.program', 'gpgsm');
@@ -199,7 +126,6 @@ export function guardEntries(list, { env = process.env, hooks = false, isolated 
   return { entries, refused, worktrees, worktreeConfig };
 }
 
-/** `env` plus `entries` as GIT_CONFIG_* (after any the env already has, so they win over it but not over `-c`). */
 // Why: System config stays trusted: with GIT_CONFIG_NOSYSTEM git can lose git-lfs and the
 // credential helper, so checkouts hold bare LFS pointers and pushes fail.
 export function withGitConfig(env, entries) {
@@ -217,10 +143,6 @@ const refusal = (cwd, key) => Object.assign(
   { code: 'GIT_CONFIG_REFUSED', key },
 );
 
-/** A local core.worktree that cannot move cwd's checkout: it names the checkout that holds cwd's `.git` (a folder,
- *  or a file naming the git dir, as in a submodule; a relative value is read from the git dir, as git does), or it
- *  is the shared config's value seen from a linked worktree while `worktreeConfig` is off, where git reads only
- *  that worktree's config.worktree. With it on, git applies the shared value there too, so it must name the checkout. */
 export function worktreeIsOwnCheckout(cwd, value, scope = 'local', worktreeConfig = false) {
   try {
     const place = gitPlace(cwd);
@@ -231,7 +153,6 @@ export function worktreeIsOwnCheckout(cwd, value, scope = 'local', worktreeConfi
 }
 
 const unreadable = (cwd, why) => Object.assign(new Error(`git config could not be read in ${cwd}: ${why}`), { code: 'GIT_CONFIG_UNREADABLE' });
-/** Throws where a pipe stands at a file git opens: git would wait on it until it is ended, and so would the server. */
 function refuseHeld(cwd, env) {
   const file = cwd && blockedGitFile(cwd, { ownIndex: !!env.GIT_INDEX_FILE });
   if (file) throw unreadable(cwd, `${file} is not a file`);
@@ -243,17 +164,14 @@ function finish(cwd, env, opts, listed) {
   if (worktrees.some((w) => !worktreeIsOwnCheckout(cwd, w.value, w.scope, worktreeConfig))) throw refusal(cwd, 'core.worktree');
   return withGitConfig(env, entries);
 }
-// A cwd that does not exist cannot be listed; git itself then fails the same way, so list nothing.
 const listFailure = (err, stderr) => (err?.code === 'ENOENT' || err?.code === 'ENOTDIR' ? null : (String(stderr || '').trim() || err.message));
 
-// ── listingMemo: one listing per repository for a short window, while nothing it reads changed ──────────────
 const MEMO_TTL_MS = 30_000;
 const MEMO_MAX = 256;
 let RACY_MS = 2_000;
-const memo = new Map();   // key (cwd + the env git reads config locations from) -> { list, files, stamps, at }
-let listings = 0;         // listings actually run (tests)
+const memo = new Map();
+let listings = 0;
 
-// The env that picks which config files git reads, or adds config rows: part of the memo key.
 const realOr = (p) => { try { return realpathSync.native(p); } catch { return resolve(p); } };
 const memoKey = (cwd, env) => [realOr(cwd), ...Object.keys(env).filter((k) => /^GIT_/.test(k)
   || ['HOME', 'XDG_CONFIG_HOME', 'USERPROFILE', 'PREFIX'].includes(k)).sort().map((k) => `${k}=${env[k]}`)].join('\0');
@@ -269,10 +187,9 @@ function stampOf(p) {
   }
 }
 
-/** Every file the listing in `cwd` read or could read; null when one cannot be named (the call lists every time). */
 function dependsOn(cwd, env, list) {
   // Why: With GIT_DIR set git reads another repository than the one watched below, so a planted command goes unseen.
-  if (env.GIT_DIR || env.GIT_WORK_TREE || env.GIT_COMMON_DIR) return null;   // not the repository the walk below finds
+  if (env.GIT_DIR || env.GIT_WORK_TREE || env.GIT_COMMON_DIR) return null;
   const files = new Set();
   let place;
   try { place = gitPlace(cwd); } catch { return null; }
@@ -289,9 +206,9 @@ function dependsOn(cwd, env, list) {
     if (e.origin?.startsWith('file:')) {
       from = e.origin.slice(5);
       // Why: join() drops a `link/..` that git follows: the wrong file is watched, and a planted command goes unseen.
-      from = isAbsolute(from) ? from : `${top}/${from}`;   // never joined: stat follows a link before the `..` after it, as git does
+      from = isAbsolute(from) ? from : `${top}/${from}`;
       files.add(from);
-    } else if (e.origin !== 'command line:') return null;   // a blob, stdin, …: not a file to watch
+    } else if (e.origin !== 'command line:') return null;
     if (!/^include(if\..*)?\.path$/i.test(e.key)) continue;
     const v = String(e.value ?? '');
     // Why: An include that cannot be located (`~user/…`) can gain a planted command unseen, so nothing is reused.
@@ -325,28 +242,14 @@ const listed = (key, cwd, env, startedAt, stdout, err, stderr) => {
   return { list };
 };
 
-/**
- * The env for one git call in `cwd` (a project, run or retained checkout): `env` (default process.env) plus the
- * overrides above. Rejects (code GIT_CONFIG_REFUSED / GIT_CONFIG_UNREADABLE) when the call must not run.
- * `hooks: true` keeps the repository's hooks (see the header); every other override still applies.
- * `timeout` (ms) is the caller's budget for its whole git call: the listing never takes longer than it.
- * On Windows a listing that meets another process replacing the config file (Permission denied, unable to access) is
- * read once more after LIST_RETRY_MS (U-T1, F1: an agent's `git config …` in a sibling checkout writes the shared config).
- * `execFile` and `platform` are seams for the tests.
- */
 export async function guardedGitEnv(cwd, { env = process.env, hooks = false, timeout = 0, execFile: exec = execFile, platform = process.platform } = {}) {
   refuseHeld(cwd, env);
-  const key = cwd && exec === execFile ? memoKey(cwd, env) : null;   // a test's execFile seam is never memoized
+  const key = cwd && exec === execFile ? memoKey(cwd, env) : null;
   const hit = key && memoGet(key);
   if (hit) return finish(cwd, env, { hooks }, { list: hit });
-  // Calls for one repository that arrive while its listing runs (a page load asks for every member at once) wait
-  // for that listing instead of each starting their own, and use it only once the memo took it: nothing it depends
-  // on changed from RACY_MS before it started until now (memoGet re-checks), so it is what a listing of their own
-  // would read. A listing the memo refused (a racy file, a repository it cannot account for) is read again, as
-  // before. Only a call without a smaller budget joins (the running listing is bounded by the first caller's).
   const shared = key && inflight.get(key);
   if (shared && !(timeout > 0 && timeout < shared.timeout)) {
-    await shared.promise.catch(() => {});   // its failure is its caller's: this call lists on its own below
+    await shared.promise.catch(() => {});
     const now = memoGet(key);
     if (now) { joined += 1; return finish(cwd, env, { hooks }, { list: now }); }
   }
@@ -358,9 +261,8 @@ export async function guardedGitEnv(cwd, { env = process.env, hooks = false, tim
   }
   return finish(cwd, env, { hooks }, await own);
 }
-// key -> { promise (the listing's { list } / { stdout, error }), timeout }: the listing running now for that key.
 const inflight = new Map();
-let joined = 0;           // calls that waited for another call's listing (tests)
+let joined = 0;
 async function listOnce(key, cwd, env, timeout, exec, platform) {
   const list = () => new Promise((done) => {
     exec('git', LIST_ARGS, { cwd, env, timeout: listTimeout(timeout), killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
@@ -377,11 +279,9 @@ async function listOnce(key, cwd, env, timeout, exec, platform) {
   return key ? listed(key, cwd, env, startedAt, r.stdout, r.err, r.stderr)
     : { stdout: r.err ? '' : r.stdout, error: r.err ? listFailure(r.err, r.stderr) : null };
 }
-/** What git says when the config file is being replaced under it (Windows), and the wait before the one retry. */
 const LIST_BUSY = /Permission denied|unable to access/i;
 const LIST_RETRY_MS = 150;
 
-/** guardedGitEnv, synchronously (for the sync git callers). Throws instead of rejecting. */
 export function guardedGitEnvSync(cwd, { env = process.env, hooks = false, timeout = 0 } = {}) {
   refuseHeld(cwd, env);
   const key = cwd ? memoKey(cwd, env) : null;
@@ -407,33 +307,13 @@ export const _testing = {
   setRacyMs: (ms) => { const prev = RACY_MS; RACY_MS = ms; return prev; },
 };
 
-/**
- * `git worktree add` with the guard listed where the files are checked out (security G2). A plain
- * `worktree add` lists config in the project, then checks out under `.git/worktrees/<name>`, where a
- * conditional include (`includeIf.gitdir:…/worktrees/**`, `includeIf.onbranch:…`) the listing never saw can
- * name a filter driver. So the worktree is added with `--no-checkout` and its files are checked out by a
- * second git call inside it, with guardedGitEnv(dir). Every `worktree add` worca runs goes through here.
- *
- * An agent, or a process of its that outlived the run, can put a link to another project at `dir` between the two calls. So
- * the second one runs in the open folder, reached without following a link, once that is seen to be the worktree the first
- * one made. Where a call can only go by the path (everywhere but Linux) and something is put there after that look, git still
- * has the new worktree's own empty index: with that it refuses to write over a file that is there, but for one that the
- * project it is in ignores (`read-tree -u` does write over those).
- *
- * `branch` creates that branch at `commitish` (`-b`); `detach` and `force` are git's flags. `env` is the base
- * env (default process.env); `configArgs` go before the subcommand (`-c k=v`). `undo` removes the half-made worktree when
- * the checkout fails: git's own removal acts on whatever stands at `dir` by then, so a caller whose `dir` is in a folder
- * an agent can write in passes one that does not. `replaced`, in the answer and to `undo`: something else stands at `dir`
- * now, or may, so nothing may be removed there by its path. Never throws.
- * @returns {Promise<{ ok: boolean, code: number, stdout: string, stderr: string, replaced?: boolean }>}
- */
 export async function guardedWorktreeAdd(projectDir, dir, commitish, {
   branch = null, detach = false, force = false, env = process.env, configArgs = [], timeout = 120_000, signal, undo = null,
 } = {}) {
   const failed = (stderr) => ({ ok: false, code: -1, stdout: '', stderr });
   const run = async (cwd, args, { place = {}, ready = async () => {} } = {}) => {
     let guarded;
-    if (signal?.aborted) return abortedGit();   // before the guard too: it asks git for the config
+    if (signal?.aborted) return abortedGit();
     try { guarded = await guardedGitEnv(cwd, { env }); await ready(); } catch (err) { return failed(err.message); }
     if (signal?.aborted) return abortedGit();
     return new Promise((done) => {
@@ -449,7 +329,6 @@ export async function guardedWorktreeAdd(projectDir, dir, commitish, {
   const add = await run(projectDir, ['worktree', 'add', '--no-checkout', ...(force ? ['--force'] : []), ...(detach ? ['--detach'] : []),
     ...(branch ? ['-b', branch] : []), '--', dir, commitish]);
   if (!add.ok) return add;
-  // An index that does not exist yet: read-tree fills it and the files from HEAD, which the add already set.
   const fill = async () => {
     const replaced = `${dir} was replaced while its files were checked out; what stands there now was left alone`;
     const other = { ...failed(replaced), replaced: true };
@@ -470,7 +349,6 @@ export async function guardedWorktreeAdd(projectDir, dir, commitish, {
   };
   const checkout = await fill().catch((err) => ({ ...failed(err.message), replaced: true }));
   if (checkout.ok) return { ...checkout, stdout: add.stdout + checkout.stdout, stderr: add.stderr + checkout.stderr };
-  // As git does when its own checkout fails: the half-made worktree goes (a created branch stays).
   if (undo) await undo({ replaced: !!checkout.replaced });
   else if (!checkout.replaced) await run(projectDir, ['worktree', 'remove', '--force', '--', dir]);
   return checkout;

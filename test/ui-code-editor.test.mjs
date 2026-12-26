@@ -1,5 +1,3 @@
-// test/ui-code-editor.test.mjs — the shared code editor (scripts-workbench §W16, C11).
-// Pure jsdom: the module imports only the icon set, so no /vendor route and no hljs are involved.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -107,9 +105,9 @@ test('a stale highlight result is dropped: the newest text always wins', async (
   ed.setValue('v1');
   ed.setValue('v2');
   assert.equal(gates.length, 3, 'construction + two setValue paints');
-  gates[2]();              // newest resolves first
+  gates[2]();
   await tick();
-  gates[1](); gates[0]();  // the two older ones land afterwards
+  gates[1](); gates[0]();
   await tick();
   assert.equal(parts(ed).code.innerHTML, '<i>v2</i>\n');
   ed.destroy();
@@ -146,8 +144,8 @@ test('Tab/Shift+Tab indent and outdent single and multi-line selections', async 
     { name: 'Tab over a multi-line selection indents every touched line; Shift+Tab outdents', run: () => {
       const ed = createCodeEditor({ doc, value: 'one\ntwo\nthree' });
       const { ta } = parts(ed);
-      ta.selectionStart = 1;              // inside "one"
-      ta.selectionEnd = 5;                // inside "two"
+      ta.selectionStart = 1;
+      ta.selectionEnd = 5;
       key(ta);
       assert.equal(ed.getValue(), '  one\n  two\nthree');
       assert.equal(ta.selectionStart, 3, 'the caret keeps its column');
@@ -183,7 +181,6 @@ test('Escape then Tab leaves the editor: the accessible control is not a keyboar
   assert.equal(ed.getValue(), 'a  ');
   esc();
   assert.equal(key(ta, { shift: true }), true, 'Shift+Tab is released too, or focus could only go forwards');
-  // Leaving the field cancels the arm: a Tab after clicking away and back indents.
   esc();
   ta.dispatchEvent(new win.Event('blur'));
   ta.selectionStart = ta.selectionEnd = 0;
@@ -223,13 +220,11 @@ test('setValue / setLanguage repaint at once; the scroll is mirrored onto the pr
 });
 
 test('a repaint re-syncs the pre to the textarea: a scroll mirrored before the new text was painted is not left behind', async () => {
-  // Typing a new last line scrolls the textarea at once, but the pre only gets that line on the (debounced) paint,
-  // so the browser clamps the mirrored scroll to the old, shorter text (review of #1471).
   const ed = createCodeEditor({ doc, value: 'a', highlight: async (t) => escapeHtml(t) });
   const { pre, ta } = parts(ed);
   ta.scrollTop = 42; ta.scrollLeft = 7;
   ta.dispatchEvent(new win.Event('scroll', { bubbles: false }));
-  pre.scrollTop = 30; pre.scrollLeft = 0;          // what the browser's clamp leaves
+  pre.scrollTop = 30; pre.scrollLeft = 0;
   ed.setValue('a\nb');
   await tick();
   assert.deepEqual([pre.scrollTop, pre.scrollLeft], [42, 7]);
@@ -251,13 +246,10 @@ test('destroy: no more repaints, and a late highlight resolution touches nothing
   assert.equal(gates.length, 1, 'the input listener is gone');
 });
 
-// ---- gutter, grip, lint -------------------------------------------------------
-
 const type = (ta, v) => { ta.value = v; ta.dispatchEvent(new win.Event('input', { bubbles: true })); };
 const gutterRows = (ed) => [...ed.el.querySelectorAll('.code-editor-gutter > div')];
 const items = (ed) => [...ed.el.querySelectorAll('.code-editor-warnings > li')].map((li) => li.textContent);
 const mouse = (target, kind, init = {}) => target.dispatchEvent(new win.MouseEvent(kind, { bubbles: true, cancelable: true, ...init }));
-/** A lint that flags every line holding `bad`, so a test controls the result with the text. */
 const flagBad = (text) => text.split('\n').flatMap((l, i) => (l.includes('bad') ? [{ line: i + 1, message: `bad ${i + 1}`, code: 'x' }] : []));
 
 test('structure: gutter, grip and has-gutter by default; each is optional; the expand button is opt-in', () => {
@@ -462,11 +454,8 @@ test('lint output is made safe: a throw is no warning, junk is filtered, lines a
   ]);
 });
 
-// ---- the large window ------------------------------------------------------------
-
 const TITLE = 'Shell · n1 — Command';
 const CAPTION = "Runs with worca's privileges.";
-/** An expandable editor mounted in a host that records the events a composer would see. */
 function mount(opts = {}) {
   const host = doc.createElement('div');
   doc.body.appendChild(host);

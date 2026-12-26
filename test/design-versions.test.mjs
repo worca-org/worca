@@ -1,8 +1,3 @@
-// test/design-versions.test.mjs
-// Design P5 Task 10: versions as plain copies of work/ (dot entries and symlinks skipped, the last 20 kept), restore
-// that brings the source back, clears stale questions, keeps the kit and is itself a new version, and the restore
-// route on the receipt: 400 on a bad n or round, 409 while a build is live, a system notice row, a frame, no AI turn.
-// One in-process server on the mock engine (test/helpers/design-chat-boot.mjs); its temp home serves the store rows.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -12,7 +7,6 @@ import { bootDesignChat } from './helpers/design-chat-boot.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const { call, openWs, waitFrame, mod } = await bootDesignChat(after);
-// After the boot, so these open the boot's WORCA_HOME.
 const { createDesign, getDesign } = await import('../src/core/design/store.mjs');
 const { designDir, designWorkDir, distDir } = await import('../src/core/design/paths.mjs');
 const { copyLatestVersionInto, listVersions, restoreVersion, snapshotVersion } = await import('../src/core/design/versions.mjs');
@@ -63,7 +57,6 @@ test('restore brings the source back, clears stale questions, keeps the kit, and
   assert.equal(getDesign(d.id).status, 'done');
   assert.match(readFileSync(join(distDir(d.id), 'index.html'), 'utf8'), /data-section="hero">one</, 'dist follows the restored source');
 });
-// P6 Task 5: `done` (which lets the page export) follows only a rebuilt dist/; a new design starts `empty`.
 test('restore with an invalid plan leaves the status alone', async () => {
   const { d, w } = seed();
   writeFileSync(join(w, 'plan.json'), '{');
@@ -81,13 +74,11 @@ test('restore whose assembly throws leaves the status alone', async () => {
 test('a pruned or unknown version is a 404; a symlink is not copied', async () => {
   const { d, w } = seed();
   await assert.rejects(() => restoreVersion({ designId: d.id, n: 9 }), (e) => e.status === 404);
-  try { symlinkSync(join(w, 'plan.json'), join(w, 'link.json')); } catch { return; }   // Windows without the privilege
+  try { symlinkSync(join(w, 'plan.json'), join(w, 'link.json')); } catch { return; }
   await snapshotVersion({ designId: d.id });
   assert.equal(existsSync(join(designDir(d.id), 'versions/1/link.json')), false);
 });
 
-/** A design made through POST /api/design (so it has its chat), its work/ seeded as `seed` seeds one, and two
- *  snapshots: versions 1 and 2. */
 async function builtOnce() {
   const r = await call('POST', '/api/design', { kind: 'web', title: 'V' });
   assert.equal(r.status, 201);
@@ -104,13 +95,13 @@ test('restore route: 409 while a build runs, 400 on a bad n or round, notice row
   assert.equal((await call('POST', `/api/design/${d.id}/versions/abc/restore`, {})).status, 400);
   assert.equal((await call('POST', `/api/design/${d.id}/versions/1/restore`, { round: 0 })).status, 400);
   assert.equal((await call('POST', `/api/design/${d.id}/versions/99/restore`, {})).status, 404);
-  mod._testing.ctx.designBuilds.live = () => [{ designId: d.id }];   // an own property over the prototype method; deleted below
+  mod._testing.ctx.designBuilds.live = () => [{ designId: d.id }];
   assert.deepEqual((await call('POST', `/api/design/${d.id}/versions/1/restore`, {})).status, 409);
   delete mod._testing.ctx.designBuilds.live;
   const r = await call('POST', `/api/design/${d.id}/versions/1/restore`, { round: 2 });
   assert.deepEqual([r.status, r.body], [200, { ok: true, version: 3, restoredFrom: 1 }]);
   // Why: The frame can land after the response: with the socket closed first, this test turns flaky.
-  await waitFrame(frames, (f) => f.type === 'design-restored' && f.designId === d.id);   // before close: the frame may land after the response
+  await waitFrame(frames, (f) => f.type === 'design-restored' && f.designId === d.id);
   ws.close();
   const snap = (await call('GET', `/api/ask/threads/${d.threadId}`)).body;
   assert.equal(snap.messages.at(-1).text, 'Back to before round 2');
@@ -118,7 +109,6 @@ test('restore route: 409 while a build runs, 400 on a bad n or round, notice row
   assert.equal(snap.inFlight, null, 'no AI turn');
 });
 
-// Beyond the plan's rows: each kills a guard the rows above leave unpinned (the mutation check).
 test('a stale .tmp and a leftover folder never reach a version, only numbered folders are listed, a link in a version is not restored', async () => {
   const { d, w } = seed();
   const vs = join(designDir(d.id), 'versions');
@@ -129,7 +119,7 @@ test('a stale .tmp and a leftover folder never reach a version, only numbered fo
   assert.equal(existsSync(join(vs, '1/plan.json')), true);
   mkdirSync(join(vs, 'notes'));
   assert.deepEqual(listVersions(d.id).map((x) => x.n), [1], 'only numbered folders are versions');
-  try { symlinkSync(join(w, 'shell.html'), join(vs, '1/link.html')); } catch { return; }   // Windows without the privilege
+  try { symlinkSync(join(w, 'shell.html'), join(vs, '1/link.html')); } catch { return; }
   await restoreVersion({ designId: d.id, n: 1 });
   assert.equal(existsSync(join(w, 'link.html')), false);
 });
@@ -163,9 +153,6 @@ test('a finished round on the real server takes a version', async () => {
   assert.deepEqual(listVersions(d.id).map((x) => x.n), [1]);
 });
 
-// Several designs per chat: a new design made from an earlier one gets that design's newest kept version, copied
-// synchronously into its work/.from/ (copyLatestVersionInto): only plain files and folders inside the real version,
-// within a budget of files and bytes.
 const BIG = { files: 500, bytes: 64 * 1024 * 1024 };
 test('copyLatestVersionInto copies the newest kept version into another design\'s work/.from/', async () => {
   const { d: src, w } = seed();
@@ -197,7 +184,7 @@ test('copyLatestVersionInto: null with no kept version; a link in the version is
   try {
     symlinkSync(outside, join(designDir(src.id), `versions/${n}/linked`));
     symlinkSync(join(outside, 'secret.txt'), join(designDir(src.id), `versions/${n}/sections/secret.txt`));
-  } catch { return; }   // Windows without the privilege
+  } catch { return; }
   const out = copyLatestVersionInto({ sourceId: src.id, targetId: dst.id, parts: ['.from'], limits: BIG });
   assert.equal(out.entries.includes('linked/'), false);
   assert.equal(out.entries.includes('linked'), false);
@@ -208,7 +195,7 @@ test('copyLatestVersionInto: null with no kept version; a link in the version is
 });
 test('copyLatestVersionInto: the budget counts files only, and a file past either cap is skipped and counted', async () => {
   const { d: src } = seed();
-  await snapshotVersion({ designId: src.id });   // plan.json, shell.html, sections/hero/index.html
+  await snapshotVersion({ designId: src.id });
   const one = copyLatestVersionInto({ sourceId: src.id, targetId: createDesign({ kind: 'video', title: 'A' }, { by: 'local' }).id, parts: ['.from'], limits: { files: 1, bytes: BIG.bytes } });
   assert.deepEqual([one.files, one.skipped], [1, 2], 'readdir order is unsorted: counts only');
   const none = copyLatestVersionInto({ sourceId: src.id, targetId: createDesign({ kind: 'video', title: 'B' }, { by: 'local' }).id, parts: ['.from'], limits: { files: 500, bytes: 1 } });

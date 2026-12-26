@@ -1,4 +1,3 @@
-// test/requirements-model-choice.test.mjs — the default, a feature's harness and model, the switch (9c D2-D4, D13, D18).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -43,7 +42,6 @@ test('defaultChoice: codex default takes the everyday role model, else the catal
   assert.equal(r2.choice.engine, 'codex');
   assert.equal(r2.choice.effort, null);
   assert.ok(['gpt-everyday', 'gpt-first'].includes(r2.choice.model));
-  // a role model the catalog does not run on codex is ignored
   const r3 = await defaultChoice({ projectKey: 'k' }, deps('codex', { roleModel: () => ({ model: 'claude-opus-x' }) }));
   assert.notEqual(r3.choice.model, 'claude-opus-x');
 });

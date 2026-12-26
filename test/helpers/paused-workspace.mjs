@@ -1,4 +1,3 @@
-// test/helpers/paused-workspace.mjs — a mock workspace run, paused: what the tests of a resume that misses a checkout start from.
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -15,9 +14,6 @@ export const repo = () => templateRepo('reattach', { branch: 'main', user: true,
 export const folder = (prefix) => { const d = tmpDir(prefix); writeFileSync(join(d, 'notes.txt'), 'n\n'); return d; };
 export const metaOf = (id) => JSON.parse(getDb().prepare('SELECT workspace_meta FROM pipelines WHERE id = ?').get(id).workspace_meta);
 
-/** A paused workspace run over `members` ([[dir, 'git'|'folder'], …]), in the run-root mode asked for. Its members come
- *  back in the run's own order (the first is the primary). `broken`: a step wrote wip.txt in every checkout and then
- *  failed, so the pause saved the results so far. `work(dir)`: what the step did in each checkout before the pause. */
 export async function pausedWorkspace(mode, members, { broken = false, work = () => {} } = {}) {
   process.env.WORCA_RUN_ROOT = mode;
   const projects = members

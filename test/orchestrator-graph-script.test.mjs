@@ -1,8 +1,3 @@
-// test/orchestrator-graph-script.test.mjs
-// A script card inside a real (mock-agent) graph run: dispatch through the node
-// site, the $0 agent-shaped ledger row (D17), the envelope artifact, the review
-// row, a failure that PAUSES the run (D9) and a resume that re-runs the script
-// from scratch (D22). The script is a real `node` program; the agents are mock.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -21,8 +16,6 @@ after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true 
 const PROBE = await probePython();
 const pySkip = PROBE.ok ? false : `no python on this host: ${PROBE.reason}`;
 
-/** A script layer with one node program: passes unless a `failUntilMarker` file is absent — it creates the
- *  marker and throws, so the SECOND run (the resume) passes. Safe to run twice against the same paths (D22). */
 function scriptLayer(extra = () => {}) {
   const dir = tmpDir('worca-og-scripts-');
   scratch.push(dir);
@@ -48,8 +41,6 @@ export default async function ({ outputs, params, execution, log }) {
   return dir;
 }
 
-/** task -> planner -> implementer -> runTests -> reviewer -> end; reviewer.review -> implementer.fix (the mock
- *  reviewer blocks at cycle 1 and passes at cycle 2, so the script runs twice on a clean run). */
 async function gateWorkflow(id, params, extend = (tpl) => tpl) {
   return writeGraphWorkflow(extend({
     id, name: 'Script gate', domain: 'coding',
@@ -105,11 +96,10 @@ test('a script card runs inside a mock graph: $0 agent-shaped rows, key on exec 
   assert.equal(execs.some((e) => e.nodeId === 'n_plan' && ('runtime' in e || 'exitCode' in e)), false, 'agent events carry neither');
   assert.ok(execs.some((e) => e.nodeId === 'n_plan' && e.status === 'start' && e.key === 'planner' && e.agentKey === 'planner'), 'agent events carry both');
   assert.ok(logs.some((l) => l.source === 'runTests' && /^\[info\] cycle 1$/.test(l.text)), 'script logs land under the script key');
-  const arts = await listArtifacts(st.id);                       // [{ kind, relPath }], relPath dir-relative with '/' separators
+  const arts = await listArtifacts(st.id);
   assert.ok(arts.some((a) => a.kind === 'log' && a.relPath === 'tests-cycle1.md'), JSON.stringify(arts));
   assert.ok(arts.some((a) => a.kind === 'envelope' && a.relPath === 'scripts/n_tests-c1.envelope.json'));
   assert.ok(readPipelineExtras(st.id).reviews.some((r) => r.kind === 'tests' && r.cycle === 1), 'the script verdict is a review row');
-  // Persisted: the exec_meta bag round-trips nodeKey/runtime/exitCode.
   const saved = readPipelineForResume(st.id).steps.find((s) => s.nodeId === 'n_tests');
   assert.equal(saved.nodeKey, 'runTests');
   assert.equal(saved.runtime, 'node');
@@ -135,7 +125,6 @@ test('wired params in a real run: the orchestrator hands the card its params por
   const orch = createOrchestrator({ projectDir: gitDir('gscript-wired'), workflowId, prompt: 'demo', claude: { mock: true }, auto: true, scriptsDir });
   const res = await orch.run();
   assert.equal(res.status, 'done', res.error);
-  // Only _execCtx can prove this: drop `paramsPort` from ctx.script and the runner never looks at the wire.
   const audit = JSON.parse(readFileSync(join(orch.getState().pipelineDir, 'scripts', 'n_tests-c1.envelope.json'), 'utf8'));
   assert.deepEqual([audit.params, audit.wiredParams, Object.keys(audit.inputs)], [{ failUntilMarker: marker }, ['failUntilMarker'], ['done']]);
 });
@@ -177,10 +166,8 @@ test('preflight: a script key missing from the registry refuses the run with the
   assert.match(String(res.error), /unknown script "runTests"; no such key in the registry/);
 });
 
-// ── python cards (workbench spec §7 / W4) ─────────────────────────────────────
 const NO_PYTHON = 'script "runTests" needs python 3.8 or newer; none found on this machine (set WORCA_PYTHON)';
 
-/** The same gate card, as a PYTHON program. */
 function pythonScriptLayer() {
   const dir = tmpDir('worca-og-py-');
   scratch.push(dir);

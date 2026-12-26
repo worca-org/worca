@@ -102,7 +102,6 @@
     "runs/running-detail-tab.css",
     "shell/collapsible-sidebar.css",
     "shell/responsive-nav.css",
-    "chat/ask-worca.css",
     "terminal/terminal-pane.css",
     "chat/ask-worca-beside.css",
     "chat/ask-worca-live.css",

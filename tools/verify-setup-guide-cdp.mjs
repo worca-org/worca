@@ -11,14 +11,12 @@ const ROOT = path.resolve(arg('--root', fileURLToPath(new URL('..', import.meta.
 const proof = createProof({ checks: proofChecks(import.meta.url) });
 const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** One check: `n` is its id (C1-C15). */
 const check = (n, what, ok, detail) => proof.check(`${n}. ${what}`, ok, detail);
 async function finish() {
   console.log(`shots: ${SHOTS}`);
   await proof.shutdown();
 }
 
-// ---- the step titles, read from the guide's own source (its TITLES table), never retyped here.
 const TITLES = {};
 {
   const src = await readFile(path.join(ROOT, 'ui/public/setup-assistant/guide.mjs'), 'utf8');
@@ -26,7 +24,6 @@ const TITLES = {};
   for (const m of (block ? block[1] : '').matchAll(/^\s*(\w+): \['((?:[^'\\]|\\.)*)'/gm)) TITLES[m[1]] = m[2].replace(/\\(.)/g, '$1');
 }
 
-// ---- the home: fresh (no project, no run, welcomeSeen unset). HOME holds settings.json, WORCA_HOME/.worca-cc the DB.
 const SHOTS = process.env.SETUP_GUIDE_SHOTS ? path.resolve(process.env.SETUP_GUIDE_SHOTS) : await mkdtemp(path.join(tmpdir(), 'worca-sg-shots-'));
 await mkdir(SHOTS, { recursive: true });
 const home = await proof.tempDir('worca-sg-home-');
@@ -35,9 +32,6 @@ const UNSET = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY'].flatMap((k)
   .concat('CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_API_KEY', 'E2B_API_KEY');
 const { mod: { _testing }, base } = await startProofServer({ root: ROOT, home, env: {
   WORCA_HOME: path.join(home, 'w'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1', ...Object.fromEntries(UNSET.map((k) => [k, undefined])) } });
-// The detect probes: every key set (a missing one reads "Couldn't check this."). Claude installed and signed in; git
-// ok, gh missing, direct ok, Docker down; Claude Code and Codex ready, Cursor needs a sign-in, the rest missing; no
-// proxy, no Ollama, no API key, no E2B key, no team setup.
 const fast = (v) => async () => v;
 const engine = (name, label, ready, cause) => ({ name, label, ready, reason: ready ? null : cause === 'signin' ? 'not signed in' : 'not installed', ...(cause ? { cause } : {}) });
 _testing.setSetupProbes({
@@ -55,23 +49,20 @@ _testing.setSetupProbes({
   docker: fast({ state: 'down', server: 'Docker on this machine (context default)' }),
   e2b: fast({ keySet: false, installed: false, server: 'E2B Cloud' }),
 });
-// The role test waits until the walk releases it, so the Applying rows stay on screen; then every test answers ok.
 let released = false; const held = []; const tested = [];
 const release = () => { released = true; while (held.length) held.shift()(); };
 proof.atEnd(release);
 _testing.setSetupDeps({ testModel: (id) => { tested.push(id); return released ? { ok: true } : new Promise((r) => held.push(() => r({ ok: true }))); } });
-// The home is fresh.
 {
   const r = await (await fetch(`${base}/api/onboarding`)).json();
   if (r.fresh !== true) throw new Error(`the home is not fresh: ${JSON.stringify(r)}`);
 }
 log(`server ${base} (root ${ROOT})`);
 
-// ---- chrome + cdp
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }), { timeoutMs: 20_000 });
 const errors = [];
-let applyRequest = null;   // the requestId of the guide's POST /api/setup/apply that answered 202
+let applyRequest = null;
 on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => errors.push(d.exception?.description || d.text));
 on('Network.responseReceived', ({ requestId, response }) => { if (/\/api\/setup\/apply$/.test(response.url) && response.status === 202) applyRequest = requestId; });
 async function ev(expr) {
@@ -87,7 +78,6 @@ async function waitFor(expr, what, ms = 15000) {
 const tryWait = (expr, ms = 15000) => waitFor(expr, '', ms).then(() => true, () => false);
 const settle = () => ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r(true), 60))))');
 const q = (css) => `document.querySelector(${JSON.stringify(css)})`;
-/** A real click (mouse moved, pressed, released) at the middle of the element `expr` evaluates to. */
 async function click(expr) {
   const p = await ev(`(() => { const e = ${expr}; if (!e) return null; e.scrollIntoView({ block: 'center' });
     const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
@@ -123,7 +113,6 @@ const W = { wide: [1440, 900], narrow: [390, 844] };
 
 const CARD = '#setup-modal .sg-card';
 const stepNow = () => ev(`${q('#setup-modal .sg-body')}?.dataset.step ?? null`);
-/** The step is on screen with its answers loaded and nothing out (the nav is enabled again). */
 const onStep = (id, ms = 15000) => tryWait(`(() => { const b = ${q('#setup-modal .sg-body')}; return !!b && b.dataset.step === ${JSON.stringify(id)}
   && !b.querySelector('.sg-load') && [...document.querySelectorAll('#setup-modal .sg-nav-step')].every((n) => !n.disabled); })()`, ms);
 const navTo = async (id) => { await click(`${q('#setup-modal .sg-nav')}.querySelector('[data-step="${id}"]')`); return onStep(id); };
@@ -135,7 +124,6 @@ await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('Network.enable
 await scheme(false);
 await size(...W.wide);
 
-// ---- C1, C4, C6, C7: the card, overflow, the foot buttons, the audits.
 async function cardFits(at) {
   const g = await ev(`(() => { const c = ${q(CARD)}; if (!c) return null; const m = c.parentElement; const r = c.getBoundingClientRect(); const ms = getComputedStyle(m);
     const inner = m.clientWidth - parseFloat(ms.paddingLeft) - parseFloat(ms.paddingRight) - parseFloat(getComputedStyle(c).marginLeft) - parseFloat(getComputedStyle(c).marginRight);
@@ -171,8 +159,7 @@ async function audits(at, where) {
     JSON.stringify({ buttons: (b || []).slice(0, 6), type: (t || []).slice(0, 6) }));
 }
 
-// ---- C2, C3: the nav and the title.
-let navButtons = 6;   // a direct first start needs no Network answer, so its nav leaves Network out; Run setup shows all 7
+let navButtons = 6;
 async function navAndTitle(id, at, name) {
   const n = await ev(`(() => { const s = [...document.querySelectorAll('#setup-modal nav.sg-nav button.sg-nav-step')].filter((b) => b.getClientRects().length);
     return { n: s.length, tops: [...new Set(s.map((b) => Math.round(b.getBoundingClientRect().top)))], current: s.filter((b) => b.getAttribute('aria-current') === 'step').map((b) => b.dataset.step),
@@ -183,7 +170,6 @@ async function navAndTitle(id, at, name) {
   check('C3', `${id}, ${at}px: h2#setup-title is "${want}"`, !!TITLES[id] && n.title === want, JSON.stringify({ got: n.title, want }));
 }
 
-// ---- C8: a real Tab lands on a control with a visible :focus-visible outline.
 async function tabRing(id, at) {
   await press('Tab', 'Tab', 9);
   const f = await ev(`(() => { const a = document.activeElement; const cs = getComputedStyle(a);
@@ -193,7 +179,6 @@ async function tabRing(id, at) {
     f.inCard && f.visible && f.style !== 'none' && f.w > 0, JSON.stringify(f));
 }
 
-// ---- C9: Escape after an edit asks "Discard changes?"; Keep editing returns to the step.
 const DISCARD = `[...document.querySelectorAll('dialog.discard-modal')].find((d) => d.open && d.querySelector('h2')?.textContent === 'Discard changes?')`;
 async function discardKeep(id, at) {
   await press('Escape', 'Escape', 27);
@@ -203,18 +188,15 @@ async function discardKeep(id, at) {
   check('C9', `${id}, ${at}px: Escape after an edit opens "Discard changes?"; Keep editing returns`, ask && back, JSON.stringify({ ask, back, step: await stepNow() }));
 }
 
-// ---- C10: Welcome's needs-a-look rows, Harness's cards and its missing row stay inside the card at 390.
 async function insideCard(id, sel, what) {
   const r = await ev(`(() => { const c = ${q(CARD)}.getBoundingClientRect(); const s = [...document.querySelectorAll(${JSON.stringify(`#setup-modal ${sel}`)})].filter((e) => e.getClientRects().length);
     return { n: s.length, out: s.filter((e) => { const r = e.getBoundingClientRect(); return r.left < c.left - 0.5 || r.right > c.right + 0.5; }).map((e) => e.textContent.slice(0, 30)) }; })()`);
   check('C10', `${id}, 390px: ${what} stay inside the card`, r.n > 0 && r.out.length === 0, JSON.stringify(r));
 }
 
-// ---- C11: Quick jobs' picker menu opens inside the viewport; with `pick`, another model is picked.
 const QUICK = `${q('#setup-modal')}.querySelector('button.sg-role-pick[data-value="claude.quick"]')`;
 const MENU = `[...document.querySelectorAll('.mdl-pick-pop[role="menu"]')].find((m) => m.getClientRects().length)`;
 async function rolePicker(at, { pick = false } = {}) {
-  // The role menus belong to the third choice.
   if (!(await ev(`!!${QUICK}`))) { await click(q('#setup-modal input.sg-opt-radio[value="each"]')); await settle(); }
   await click(QUICK);
   const open = await tryWait(`!!(${MENU})`, 5000);
@@ -223,11 +205,10 @@ async function rolePicker(at, { pick = false } = {}) {
     open && m.r[0] >= 0 && m.r[1] >= 0 && m.r[2] <= m.vw && m.r[3] <= m.vh, JSON.stringify(m));
   if (!open) return null;
   if (!pick) {
-    await click(QUICK);   // the trigger again toggles it closed (an Escape here could reach a clean guide)
+    await click(QUICK);
     if (!(await tryWait(`!(${MENU})`, 3000))) await clickAt(4, 4);
     return null;
   }
-  // Another model: one no role card names yet, so Review can show the pick by its label.
   const used = await ev(`[...document.querySelectorAll('#setup-modal .sg-role-pick .sg-role-model')].map((e) => e.textContent)`);
   const target = await ev(`(() => { const used = ${JSON.stringify(used)};
     const items = [...(${MENU}).querySelectorAll('[role="menuitem"]')].filter((b) => b.getClientRects().length && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
@@ -241,7 +222,6 @@ async function rolePicker(at, { pick = false } = {}) {
   return label;
 }
 
-// ---- every step: the checks at 1440, then at 390 (resized in place), then back to 1440.
 const visited = [];
 async function stepChecks(id, name) {
   visited.push(id);
@@ -268,15 +248,11 @@ async function stepChecks(id, name) {
   await size(...W.wide);
 }
 
-// ================================ the first start ================================
-// #new on a fresh home: the app opens the guide by itself (entry 'first').
 await cdp('Page.navigate', { url: `${base}/?p=1#new` });
 if (!check('C0', '#new on a fresh home opens the guide on Welcome', await onStep('welcome', 30000), JSON.stringify(await ev(`({ hash: location.hash, modal: !!${q('#setup-modal')} })`)))) await finish();
 const name = await ev(`import('/setup-assistant/answers.mjs').then((m) => m.harnessName('claude'))`);
 const steps = await ev(`import('/setup-assistant/answers.mjs').then((m) => m.GUIDE_STEPS.map((s) => s.id))`);
 
-// The edit first (the walk's C11 pick), so every step's Escape has a change to discard: Roles, the picker at 1440,
-// then at 390 the pick of another Quick jobs model.
 await navTo('roles');
 await rolePicker(1440);
 await size(...W.narrow);
@@ -284,8 +260,6 @@ const picked = await rolePicker(390, { pick: true });
 await size(...W.wide);
 await navTo('welcome');
 
-// The walk: Welcome, Start (a direct network on a first start goes on to Harness, and the nav leaves Network out), then
-// Continue through to Review. Network is checked from Run setup below.
 await stepChecks('welcome', name);
 await primary();
 const afterStart = await onStep('harness') ? 'harness' : await stepNow();
@@ -299,7 +273,6 @@ check('C12', `the walk Start → … → Review reaches every step and keeps the
   afterStart === 'harness' && JSON.stringify([...new Set(visited)].sort()) === JSON.stringify(steps.filter((s) => s !== 'network').sort()) && !!picked && reviewRoles.includes(picked),
   JSON.stringify({ afterStart, visited, steps, picked, reviewRoles }));
 
-// ================================ Apply, Applying, Ready ================================
 {
   const sw = await ev(`${q('#setup-modal input.sg-test-roles')}?.checked ?? null`);
   const label = await ev(`${q('#setup-modal .sg-foot .sg-primary')}?.textContent ?? null`);
@@ -332,14 +305,12 @@ check('C12', `the walk Start → … → Review reaches every step and keeps the
   await size(...W.wide);
 }
 
-// ================================ Finish ================================
 {
   await click(q('#setup-modal .sg-foot .sg-finish'));
   const done = await tryWait(`location.hash === '#chat' && !${q('#setup-modal')}`, 10000);
   check('C14', 'Finish lands on #chat and #setup-modal is gone', done, JSON.stringify(await ev(`({ hash: location.hash, modal: !!${q('#setup-modal')} })`)));
 }
 
-// ================================ Settings › Run setup ================================
 {
   await ev("location.hash = '#settings';0");
   await tryWait(`!!${q('#setupRunAgain')} && ${q('#setupRunAgain')}.getClientRects().length > 0`, 15000);
@@ -347,14 +318,12 @@ check('C12', `the walk Start → … → Review reaches every step and keeps the
   const opened = await onStep('welcome', 15000);
   const tag = await ev(`${q('#setup-modal .sg-entry-tag')}?.textContent ?? null`);
   check('C15', 'Settings › Run setup opens the guide, with no entry tag', opened && tag === null, JSON.stringify({ opened, tag }));
-  // Network, with the proxy form open (an edit, so its Escape has a change to discard).
   if (opened) {
     navButtons = 7;
     await navTo('network');
     await click(`[...document.querySelectorAll('#setup-modal .sg-net-mode .seg button')].find((b) => /proxy/i.test(b.textContent))`);
     await stepChecks('network', name);
   }
-  // One dark shot set (no check: a person compares it with the boards).
   if (opened) {
     await scheme(true);
     for (const id of steps) { if (await navTo(id)) await shot(`${id}-1440-dark`); }

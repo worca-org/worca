@@ -1,11 +1,3 @@
-// test/diff-comments-api.test.mjs
-// CRUD over both route families (the /api/history key regex forbids the slash in a
-// workspace store key, so workspace runs need the twin), anchor validation, the
-// no-patch gate, the counts endpoint, and the diff-comments-changed broadcast.
-//
-// Boot recipe: `mod.server`, NOT http.createServer(mod.app) — this suite opens a
-// WebSocket and only the module's own server carries the path:'/ws' upgrade
-// handler (test/ask-api-worktrees.test.mjs carries the same warning).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
@@ -40,7 +32,7 @@ const SECRET_PATCH = `diff --git a/.env b/.env
 const j = async (path, init) => {
   const res = await fetch(base + path, init);
   let body = null;
-  try { body = await res.json(); } catch { /* empty body */ }
+  try { body = await res.json(); } catch {}
   return { status: res.status, body };
 };
 const post = (path, obj) => j(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
@@ -65,12 +57,7 @@ before(async () => {
 });
 
 after(async () => {
-  try { ws?.close(); } catch { /* already closed */ }
-  // BOUNDED close, the ask-api-worktrees.test.mjs recipe. server.close() does
-  // NOT resolve while a socket is still attached, and this suite opens a real
-  // WebSocket — `await new Promise((r) => srv.close(r))` on its own hangs the file
-  // until the runner's timeout. Race it against an unref'd 500 ms timer and force
-  // the sockets shut.
+  try { ws?.close(); } catch {}
   if (srv) await Promise.race([
     new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
     new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
@@ -178,8 +165,6 @@ test('workspace runs go through the twin route (the history :key regex forbids t
 test('run-level error paths: an unknown run 404s on every verb; a run with no patch refuses creation (409) but still lists', async () => {
   await checkRows([
     { name: 'a run with no patch: creation refused with 409, list still answers', run: async () => {
-      // The archive path deletes comments outright (D1), so this covers the OTHER way a
-      // run can be uncommentable: the artifact is simply not there.
       const dir = tmpDir('worca-cc-dcapi-nopatch-');
       const gone = await seedPipeline(dir, { title: 'Gone', status: 'done' });
       const goneUrl = `/api/history/${gone.key}/${gone.id}/comments`;
@@ -204,7 +189,6 @@ test('GET reports the sections the protected-path floor will refuse', async () =
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.body.protectedPaths, ['.env'],
     'SECTION KEYS, not globs — the secure preset never crosses the wire');
-  // …and the floor really does refuse it, so the browser and the server agree.
   assert.match((await post(url(), { path: '.env', side: 'new', line: 1, body: 'x' })).body.error,
     /protected path/);
 });
@@ -214,7 +198,7 @@ test('diff-comments-changed: every HTTP mutation and emitDiffCommentsChanged(id)
     { name: 'every mutation broadcasts diff-comments-changed with ids only', run: async () => {
       ws = new WebSocket(`ws://127.0.0.1:${srv.address().port}/ws`);
       const frames = [];
-      ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+      ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
       await new Promise((r) => ws.on('open', r));
       const c = (await post(url(), { path: 'src/a.js', side: 'new', line: 4, body: 'poke' })).body.comment;
       await patch(url(`/${c.id}`), { resolved: true });
@@ -226,11 +210,9 @@ test('diff-comments-changed: every HTTP mutation and emitDiffCommentsChanged(id)
       assert.deepEqual(pokes()[0], { type: 'diff-comments-changed', storeKey: run.key, pipelineId: run.id });
     } },
     { name: 'emitDiffCommentsChanged resolves an id to its store key and pokes; an unknown id pokes nothing', run: async () => {
-      // The MCP child's write lands in another process; this is the parent-side half of
-      // that path (the reducer half is pinned in test/ask-events.test.mjs).
       const sock = new WebSocket(`ws://127.0.0.1:${srv.address().port}/ws`);
       const seen = [];
-      sock.on('message', (d) => { try { seen.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+      sock.on('message', (d) => { try { seen.push(JSON.parse(String(d))); } catch {} });
       await new Promise((r) => sock.on('open', r));
       assert.equal(mod._testing.emitDiffCommentsChanged('00000000'), false, 'unknown id: no row, no frame');
       assert.equal(mod._testing.emitDiffCommentsChanged(run.id), true);

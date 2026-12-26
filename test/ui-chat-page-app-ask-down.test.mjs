@@ -1,6 +1,3 @@
-// test/ui-chat-page-app-ask-down.test.mjs — worca Chat in an app that booted on an address it does not know, with a chat
-// stored by an earlier session and every /api/ask request failing: still Chat home, a working new chat. The rest of the
-// page is in ui-chat-page-app.test.mjs, on an app whose requests are answered.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -8,7 +5,7 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 const STORED = 'ask_000000aa';
 const unhandled = [];
 const onRej = (e) => unhandled.push(e);
-let atBoot = null;       // the page and the requests as the app's boot left them
+let atBoot = null;
 const app = useSharedApp({ before, beforeEach, after }, {
   url: 'http://localhost:4317/#bogus',
   hooks: { askMarkdown: async () => { throw new Error('markdown disabled here'); } },

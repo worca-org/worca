@@ -1,11 +1,7 @@
-// ui/public/settings/smart-naming-card.mjs — Settings › Runs › Smart run naming: what Worca suggests, the branch pattern with its
-// preview, and the types.
 import { jsonResult } from '../http.mjs';
 import { flagOn, onFlagChange } from '../flags.mjs';
 import { patternProblem, PRESET_TYPES, renderPattern, TYPE_RE } from '../../../src/shared/naming/pattern.mjs';
 
-// Settings › Runs › Smart run naming (Labs, flag smartRunNaming). The rows stay editable while the flag is off (muted), so a
-// team can prepare them. The master switch is the flag itself (bindFlagSwitch, below).
 const snCard = () => document.getElementById('smart-naming-settings-card');
 const SN_PREVIEW = { type: 'fix', slug: 'safari-sso-redirect-loop', ticket: 'proj-123' };
 function snPaintMuted() {
@@ -22,8 +18,6 @@ function snPaintPreview() {
   out.textContent = problem ? `Not usable: ${problem}.` : `Preview: ${renderPattern(input.value.trim(), SN_PREVIEW)}`;
   out.classList.toggle('warn', !!problem);
 }
-// The model is a helper job (Models › Jobs › Helper jobs › Run naming); the card only says which one runs and
-// what a suggestion costs. /api/naming/config answers 404 while the flag is off, so the cost line waits for it.
 async function snPaintCost(naming) {
   const out = document.getElementById('smartNamingCost');
   if (!out) return;
@@ -39,10 +33,10 @@ async function snPaintCost(naming) {
 
 export function createSmartNamingCard({ deps }) {
   const { settingsCardPainted, mountSettingsCard, repaintJobs } = deps;
-  let offFlag = () => {};        // ends the flag listener
+  let offFlag = () => {};
 
-  let snTypesOn = [];            // the enabled types, in order
-  let snTypesAll = [];           // the toggles shown: the presets, then any custom type
+  let snTypesOn = [];
+  let snTypesAll = [];
   function snPaintTypes() {
     const host = document.getElementById('smartNamingTypes');
     const value = document.getElementById('smartNamingTypesValue');
@@ -110,7 +104,6 @@ export function createSmartNamingCard({ deps }) {
       types: [...snTypesOn],
     };
   }
-  /** The listeners of the page, put on once by app.js. */
   function wire() {
     document.getElementById('smartNamingPattern')?.addEventListener('input', snPaintPreview);
     mountSettingsCard({ card: 'smart-naming-settings-card', save: 'smartNamingSave', reset: 'smartNamingReset',

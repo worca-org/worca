@@ -12,13 +12,12 @@ const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const check = (ok, what, detail = '') => proof.check(what, ok, detail);
 
-// ---- a home of the proof's own (settings there, the DB in its .worca-cc), the mock engine, the server in process.
 const home = await proof.tempDir('worca-rl-home-');
 const proj = await proof.tempDir('worca-rl-proj-');
 const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home,
   env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
   // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
-  async seed() {   // once HOME has moved: git then reads no setting of this machine
+  async seed() {
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
     await writeFile(path.join(proj, 'README.md'), '# runs list proof\n');
     execFileSync('git', ['add', '-A'], { cwd: proj });
@@ -32,7 +31,6 @@ const { createRunGroup, addToGroup } = await load('src/core/run-groups.mjs');
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
   if (!r.ok) throw new Error(`could not pin the interface mode: HTTP ${r.status}`); }
 
-// ---- the runs: two paused runs, a done run with a merged PR, a scheduled ticket and a user group of 2.
 const key = projectKey(proj);
 writeStoreMeta(key, 'project', { key, name: 'Proof', path: proj });
 const now = new Date().toISOString();
@@ -50,8 +48,6 @@ pipeline('rl000005', 'stopped', 'Billing: refunds');
 const grp = createRunGroup({ title: 'Billing', pipelineId: 'rl000004' });
 addToGroup({ groupId: grp.id, pipelineId: 'rl000005' });
 pipeline('rl000006', 'done', 'A loose run to add to a group');
-// Live rows (the mock engine ends runs at once): two running runs and a running group of two, so the divider check below
-// has adjacent running rows and a group.
 const { EventEmitter } = await import('node:events');
 const liveRun = (id, title) => {
   pipeline(id, 'running', title);
@@ -67,7 +63,6 @@ const liveGrp = createRunGroup({ title: 'Running group', pipelineId: 'rl000012' 
 addToGroup({ groupId: liveGrp.id, pipelineId: 'rl000013' });
 log(`server ${base}`);
 
-// ---- chrome + cdp
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1280,900', '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }));
 const errors = [];
@@ -88,11 +83,9 @@ async function audit(where) {
   check(problems.length === 0, `${where}: 0 layout problems`, JSON.stringify(problems.slice(0, 8)));
 }
 const BUTTON_AUDIT = `(${auditButtons})(document.body, ${JSON.stringify(BUTTON_SPEC)}, null)`;
-// Every visible text on the type scale (docs/design-system.md › Type).
 const TYPE_AUDIT = `(${auditType})(document.body, ${JSON.stringify(TYPE_SPEC)}, null)`;
 const closeMenus = () => ev("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));document.querySelector('.group-picker')?.remove();0");
 
-// The list's resize handle: → x4 widens by 64px, Home resets the default, a drag reaches 600px and survives a reload.
 const listW = () => ev("Math.round(document.querySelector('#runs-shell .runs-list-pane').getBoundingClientRect().width)");
 const valueNow = () => ev("Number(document.querySelector('#runs-shell .runs-resize').getAttribute('aria-valuenow'))");
 async function press(key, code) {
@@ -100,8 +93,6 @@ async function press(key, code) {
 }
 async function resizeProof(at) {
   await ev("document.querySelector('#runs-shell .runs-resize').focus();0");
-  // The list's rendered width: an unfocused headless page fires no focus event, so aria-valuenow may still be the
-  // width painted while the view was hidden.
   const v0 = await listW();
   for (let i = 0; i < 4; i++) await press('ArrowRight', 39);
   const v1 = await valueNow();
@@ -122,7 +113,7 @@ async function resizeProof(at) {
   await sleep(400);
   check((await listW()) === 600, `${at}: the width survives a reload`, `list ${await listW()}px`);
   await audit(`the list at 600px, ${at}`);
-  await ev("localStorage.removeItem('worca-cc.runs.listWidth');0");   // the next combination starts from the default
+  await ev("localStorage.removeItem('worca-cc.runs.listWidth');0");
 }
 
 await cdp('Page.enable'); await cdp('Runtime.enable');
@@ -135,8 +126,6 @@ for (const width of [290, 375, 1440]) {
     await ev(`document.documentElement.dataset.theme=${JSON.stringify(theme)};0`);
     await sleep(400);
     await audit(`the list, ${at}`);
-    // Honest status: the sections read Needs you, Running, Waiting, Recent; the one-off ticket three hours out sits
-    // in Waiting and says when it starts; nothing scrolls sideways (only a sub-line may ellipsise; data-line keeps it whole).
     const w = await ev(`(() => {
       const list = document.getElementById('runs-list');
       const ids = [...list.querySelectorAll('.runs-sec')].map((s) => s.dataset.section);
@@ -154,12 +143,10 @@ for (const width of [290, 375, 1440]) {
     check(okWait, `${at}: the one-off ticket is in .runs-sec-waiting and reads "Waiting · starts …"`, JSON.stringify(w));
     check(!w.sideways, `${at}: the list does not scroll sideways`);
     if (okOrder && okWait && !w.sideways) log(`PASS waiting section ${at}`);
-    // The View menu.
     await ev("document.getElementById('runs-view-btn').click();0");
     await waitFor("!!document.querySelector('.wfv-menu')", `the View menu at ${at}`);
     await audit(`the View menu, ${at}`);
     await closeMenus();
-    // A row's ⋯ menu, then Add to group… from the loose run's ⋯.
     await ev("document.querySelector('#runs-list .runs-item[data-level=\"top\"] > .runs-row-tail .runs-more').click();0");
     await waitFor("!!document.querySelector('.wfv-menu')", `a row ⋯ menu at ${at}`);
     await audit(`a row ⋯ menu, ${at}`);
@@ -175,8 +162,6 @@ for (const width of [290, 375, 1440]) {
       check(gap === 16, `${at}: the Add to group picker is the full width minus 16px`, `innerWidth - width = ${gap}`);
     }
     await closeMenus();
-    // The decided corner: a highlighted row takes the sidebar nav item's radius (--r-sm) and hides its own divider.
-    // Probe rows carry the real classes, appended and removed in one evaluation (no repaint in between).
     const corners = await ev(`(() => {
       const row = document.querySelector('#runs-list .runs-item');
       const needs = row.cloneNode(false); needs.classList.add('is-needs');
@@ -191,8 +176,6 @@ for (const width of [290, 375, 1440]) {
     check(corners.nav === '6px' && corners.needs === corners.nav && corners.selected === corners.nav,
       `${at}: a selected and a Needs-you row have the nav item's corner`, JSON.stringify(corners));
     check(corners.lines.every((c) => c === 'rgba(0, 0, 0, 0)'), `${at}: a highlighted row hides its own divider`, JSON.stringify(corners.lines));
-    // Dividers: every top-level running row and running group draws one 1px --line bottom border, nothing paints over
-    // it, and its edge pixel is the same colour as a finished row's.
     const div = await ev(`(() => {
       const cs = (el) => getComputedStyle(el);
       const top = [...document.querySelectorAll('#runs-list .runs-item[data-level="top"]')];

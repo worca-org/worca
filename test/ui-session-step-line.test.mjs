@@ -1,4 +1,3 @@
-// test/ui-session-step-line.test.mjs — a member row says it ran inside a session, and where.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -23,18 +22,16 @@ test('the line names the session, the turn and the dispatch; plain rows get noth
   assert.equal(sessionRowLine({}, {}), '');
 });
 
-// ── v2: the exec row's tooltip, the drawer line on Running and History, and what a plain row keeps ──
 const REF = { sid: FIX_SID, hostEpoch: 1, hostSessionId: 'H', turnId: `t:${FIX_SID}:5`, dispatchId: 'd:x:n_review:1:a1', attempt: 1,
   memberAgentId: 'toolu_01ABCDEFGHIJKLMNOP', memberTranscriptId: 'ag-5', costSource: 'harness' };
 const LINE = `Inside session Build and review · turn 5 · dispatch d:x:n_review:1:a1`;
 const stamped = (st = groupedRunningState()) => ({ ...st, steps: st.steps.map((r) => (r.nodeId === 'n_review' ? { ...r, session: REF } : r)),
   sessionHosts: { [FIX_SID]: { ...st.sessionHosts[FIX_SID], label: 'Build and review' } } });
-// Review's second cycle, turn 7: the drawer on a card (no execution) reads the newest row, on a row its own.
 const REF2 = { ...REF, turnId: `t:${FIX_SID}:7`, dispatchId: 'd:x:n_review:2:a1', memberAgentId: 'toolu_02ZZZ' };
 const cycle2 = (st) => ({ ...st, steps: [...st.steps, { key: 'x:n_review:2', executionId: 'x:n_review:2', nodeId: 'n_review', ordinal: 2, cycle: 2, status: 'done', activeMs: 1000, costUsd: 0.2, session: REF2 }] });
 const LINE2 = 'Inside session Build and review · turn 7 · dispatch d:x:n_review:2:a1';
 // Why: `after`, never afterEach: a release after each test also stops the shared app's timers.
-const trackDom = useDomRelease(after);   // this file's own windows, released at its end: never the shared app's per test
+const trackDom = useDomRelease(after);
 
 test('v2 — the line reads only a real stamp: no sid, a turn id without a number and an unknown session', () => {
   assert.equal(sessionRowLine({ session: { turnId: 't:x:1' } }, {}), '', 'a stamp with no sid is no session');
@@ -68,7 +65,7 @@ test('v2 — the monitor: a member\'s exec row carries the line as its tooltip; 
   const dom = trackDom(new JSDOM('<!doctype html><body><div class="run-flow-wrap"><div id="h"></div></div></body>'));
   const doc = dom.window.document;
   const m = mountRunGraph(doc.getElementById('h'), { doc, mode: 'monitor', raf: (fn) => { fn(); return 1; } });
-  const paint = (d) => m.update('run1', st.stepper, { ...d, detail: true });   // the exec rows are Expert detail
+  const paint = (d) => m.update('run1', st.stepper, { ...d, detail: true });
   const expand = (id) => doc.querySelector(`.node[data-node-id="${id}"] .xtoggle`).dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
   paint(decor);
   expand('n_review');
@@ -112,7 +109,7 @@ test('v2 — the run page: a member\'s step drawer says where it ran, under its 
   await ctx.settle(2);
   assert.deepEqual(copied, [REF.memberAgentId]);
   assert.equal(copy.textContent, 'Copied');
-  frame(st.steps);   // the same frame again: the line is kept, not rebuilt (its button keeps the focus)
+  frame(st.steps);
   await ctx.settle(2);
   assert.equal(drawer.querySelector('.wf-log-sub'), sub);
   frame(cycle2(st).steps);
@@ -139,7 +136,7 @@ test('v2 — History: a member card\'s drawer says where it ran (its newest row,
     arms: (url) => (url.split('?')[0].endsWith('/log') ? Promise.resolve({ ok: true, status: 200, text: async () => NDJSON, json: async () => ({}) }) : null),
   });
   const { window } = ctx;
-  window.document.documentElement.dataset.level = 'expert';   // History's drawer follows its Logs tab (Expert)
+  window.document.documentElement.dataset.level = 'expert';
   await openDetail(ctx, 'details/workflow');
   await settleHd(window, 6);
   const card = window.document.querySelector('#hist-detail .hd-graph .node[data-node-id="n_review"]');
@@ -151,7 +148,6 @@ test('v2 — History: a member card\'s drawer says where it ran (its newest row,
   window.document.querySelector('#hist-detail .hd-graph .node[data-node-id="n_plan"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await settleHd(window, 4);
   assert.equal(drawer.querySelector('.wf-log-sub'), null, 'a step outside a session');
-  // v4 (cycle-2 review): a footer row opens its own execution, so the drawer reads that row, not the node's newest.
   window.document.querySelector('#hist-detail .hd-graph .node[data-node-id="n_review"] .xtoggle').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await settleHd(window, 2);
   window.document.querySelector('#hist-detail .hd-graph .xrow[data-execution-id="x:n_review:1"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));

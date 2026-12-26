@@ -1,32 +1,25 @@
-// ui/public/chat/queue.mjs — the messages sent while a reply runs: at most three wait per chat, the oldest goes when the reply
-// finishes, and each can be edited in place or taken out. The queues themselves (st.queues) stay on the panel's state: a
-// chat that is deleted or left takes its own with it.
 import { createAttachStore } from '../requirements-attach/store.mjs';
 import { renderAttachedCards } from '../requirements-attach/cards.mjs';
 import { revalidate } from '../requirements-attach/revalidate.mjs';
 import { icon } from '../icons.mjs';
 import { sizeInput } from '../ask/composer-parts.mjs';
 
-export const QUEUE_MAX = 3;            // messages a chat may stack while a reply runs (client-side: the server runs one turn per chat)
+export const QUEUE_MAX = 3;
 
-// Path data of the two glyphs a card's pencil swaps between, drawn in the panel's own weight (ctx.lineIcon).
 const ICONS = {
   pencil: ['M12 20h9', 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'],
   check: 'M5 13l4 4L19 7',
 };
 
-/** ctx: { doc, st, el, resolveFetch, fitInput, make, lineIcon, renderChips, turnBusy, motionOk, updateSendStop, sendMessage,
- *  settleSentElsewhere, requirementsOn, attachScope, dropAttached, announce, focusComposer, pageContext }. */
 export function createQueue(ctx) {
   const { doc, st, el, resolveFetch, fitInput, make, lineIcon, renderChips, turnBusy, motionOk, updateSendStop, sendMessage,
     settleSentElsewhere, requirementsOn, attachScope, dropAttached, announce, focusComposer, pageContext } = ctx;
-  let queueEdit = null;          // {id, item, li, ta}: the queued card whose text is being edited in place (one at a time)
-  let queueSeq = 0;              // the queue items' keys (a card's identity across repaints, for its exit and FLIP shift)
-  const ghosts = new Map();      // a leaving card's copy → its backstop timer
+  let queueEdit = null;
+  let queueSeq = 0;
+  const ghosts = new Map();
 
   function queueOf(id) { return id ? st.queues.get(id) || null : null; }
 
-  /** The composer's draft joins the open chat's queue: text, quote and files are snapshotted and the composer clears. */
   function enqueueDraft(draft) {
     const id = st.threadId;
     if (!id) return false;
@@ -37,7 +30,6 @@ export function createQueue(ctx) {
       renderQueue();
       return false;
     }
-    // The page it was typed on rides with it — the person may be elsewhere when it sends.
     const item = { key: `q${++queueSeq}`, text: draft.text, quote: draft.quote || null, files: draft.files.slice(), requirements: (draft.requirements || []).slice(), features: (draft.features || []).map((f) => ({ ...f })), page: draft.page || pageContext(),
       ...(draft.voice ? { voice: true } : {}), ...(draft.supersedes ? { supersedes: draft.supersedes } : {}),
       ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}) };
@@ -45,28 +37,26 @@ export function createQueue(ctx) {
     if (st.draftFor === id) {
       el.input.value = '';
       st.hist = { idx: -1, draft: '' };
-      dropAttached(item.requirements);               // the features travel with the queued text, like the input
-      fitInput();                                    // a programmatic clear fires no input event
+      dropAttached(item.requirements);
+      fitInput();
       st.pendingFiles = [];
       if (st.quote === draft.quote) st.quote = null;
       renderChips();
-    } else settleSentElsewhere(id, draft.text);      // a "turn in flight" answer while the next chat loads
+    } else settleSentElsewhere(id, draft.text);
     renderQueue();
     announce(`Queued: ${q.items.length} of ${QUEUE_MAX}, sends when the reply finishes`);
     return 'queued';
   }
 
-  /** Send the oldest item of the open chat's queue (one per finished reply). */
   async function drainQueue() {
     const id = st.threadId;
     const q = queueOf(id);
     if (!q) return;
-    // A finish seen while an item's POST is out (its turn ran and ended before the 202): drain again after it.
     if (q.draining) { q.again = true; return; }
     if (q.paused || !q.items.length || st.destroyed) return;
-    if (st.sending || turnBusy()) return;            // the next ask-done drains
+    if (st.sending || turnBusy()) return;
     const item = q.items[0];
-    if (queueEdit && queueEdit.item === item) return;   // it waits: saving or cancelling the edit drains
+    if (queueEdit && queueEdit.item === item) return;
     q.draining = true;
     q.again = false;
     renderQueue();
@@ -79,7 +69,7 @@ export function createQueue(ctx) {
       removeQueued(id, item, { sent: true });
       if (q.again && id === st.threadId) { q.again = false; drainQueue(); }
     } else if (r !== 'busy' && q.items.includes(item)) {
-      pauseQueue(id);                                // the composer line says why
+      pauseQueue(id);
       if (item.requirements && item.requirements.length) void recheckQueuedFeatures(item);
     }
     else if (id === st.threadId) renderQueue();
@@ -98,9 +88,9 @@ export function createQueue(ctx) {
     q.paused = false;
     const hadFocus = doc.activeElement === el.queueResume;
     renderQueue();
-    if (hadFocus) focusComposer();                    // the button hides itself: focus must not fall to the page
+    if (hadFocus) focusComposer();
     announce('Queue resumed');
-    drainQueue();                                     // sends now when idle; else the next clean finish sends
+    drainQueue();
   }
 
   function removeQueued(id, item, { sent = false, silent = false } = {}) {
@@ -114,8 +104,6 @@ export function createQueue(ctx) {
     if (!silent && id === st.threadId) announce(sent ? 'Queued message sent' : 'Removed from the queue');
   }
 
-  /** The pencil or a card's text: the text turns into a textarea in place — the item keeps its place, files and quote.
-   *  Not the item being sent. */
   function startQueueEdit(item) {
     const id = st.threadId;
     const q = queueOf(id);
@@ -146,8 +134,6 @@ export function createQueue(ctx) {
     sizeInput(ta);
   }
 
-  /** Drop the open edit's field; with `save` its text becomes the item's (non-empty only). Paints nothing.
-   *  @returns {'saved'|'emptied'|'same'|'gone'} */
   function closeQueueEdit(save) {
     const ed = queueEdit;
     queueEdit = null;
@@ -162,8 +148,6 @@ export function createQueue(ctx) {
     return 'saved';
   }
 
-  /** Save (Enter, ✓, blur with a change) or cancel (Escape, blur without one). Saving empty text removes the item,
-   *  like ×. Focus goes back to the card's text; a first item the edit held back drains now if the chat is idle. */
   function endQueueEdit(save, { refocus = true } = {}) {
     const ed = queueEdit;
     if (!ed) return;
@@ -182,8 +166,6 @@ export function createQueue(ctx) {
 
   function queueExcerpt(text) { const line = String(text).split('\n').find((l) => l.trim()) || ''; return line.trim(); }
 
-  /** A new card: its parts are built once; fillQueueCard keeps text, position and state current.
-   *  Only a new card plays the entry animation — a kept card must not, or it hides the FLIP shift. */
   function queueCard(item) {
     const li = make('li', 'ask-queue-item is-entering');
     li.dataset.key = item.key;
@@ -202,11 +184,10 @@ export function createQueue(ctx) {
     feats.setAttribute('data-ask-queue-features', '');
     feats.hidden = true;
     li.appendChild(feats);
-    // The pencil turns into ✓ (Save) while the card is edited.
     const pen = make('button', 'ask-queue-pen');
     pen.type = 'button';
     // Why: Without this the press blurs and saves, then the click opens the edit again and the queue waits.
-    pen.addEventListener('mousedown', (e) => { if (li.classList.contains('is-editing')) e.preventDefault(); });   // keep the field's focus: no blur-save first
+    pen.addEventListener('mousedown', (e) => { if (li.classList.contains('is-editing')) e.preventDefault(); });
     pen.addEventListener('click', () => { if (queueEdit && queueEdit.item === item) endQueueEdit(true); else startQueueEdit(item); });
     li.appendChild(pen);
     const x = make('button', 'btn btn-sm btn-quiet btn-icon ask-queue-x');
@@ -246,13 +227,11 @@ export function createQueue(ctx) {
     x.setAttribute('aria-label', `Remove queued message ${pos}`);
   }
 
-  /** × on a queued message's feature card: the message keeps its text and loses that feature (a refused one can be cleared). */
   function removeQueuedFeature(item, seq) {
     item.requirements = (item.requirements || []).filter((r) => r.seq !== seq);
     item.features = (item.features || []).filter((f) => f.seq !== seq);
     renderQueue();
   }
-  /** A queued message the server refused for its features: read their statuses afresh so the cards say why. */
   async function recheckQueuedFeatures(item) {
     if (!item.features || !item.features.length) return;
     const tmp = createAttachStore({ storage: null, key: 'queued' });
@@ -263,7 +242,6 @@ export function createQueue(ctx) {
     renderQueue();
   }
 
-  /** × on a card: the item leaves and focus goes to a neighbour card (or the input), not to the page body. */
   function removeQueuedByUser(item) {
     const shown = [...el.queueList.children];
     const at = shown.findIndex((li) => li.dataset.key === item.key);
@@ -274,9 +252,6 @@ export function createQueue(ctx) {
     else focusComposer();
   }
 
-  /** Repaint the open chat's queue, keyed by item: shown cards are kept and updated, new ones created. `leaving`: the
-   *  key of a card just sent or removed — its clone slides out while the rest shift (FLIP). Motion is skipped under
-   *  prefers-reduced-motion; the data is already final either way. */
   function renderQueue({ leaving = null, sent = false } = {}) {
     if (!el.queue) return;
     const q = queueOf(st.threadId);
@@ -290,19 +265,16 @@ export function createQueue(ctx) {
       if (old) spawnQueueGhost(old, sent);
     }
     const kept = new Map(shown.map((li) => [li.dataset.key, li]));
-    // Newest on top, oldest last — next to the input box it will be sent from.
     const want = items.map((it, i) => {
       const li = kept.get(it.key) || queueCard(it);
       fillQueueCard(li, it, i + 1, items.length, q);
       return li;
     }).reverse();
-    // A card edited in another chat, or whose item went away, keeps a non-empty change and closes its field.
     if (queueEdit && !want.includes(queueEdit.li)) closeQueueEdit(true);
     for (const li of shown) if (!want.includes(li)) li.remove();
     // Why: Moving a kept card drops its focus: an open edit would close half-typed and that text would be sent.
     want.forEach((li, i) => { if (el.queueList.children[i] !== li) el.queueList.insertBefore(li, el.queueList.children[i] || null); });
     el.queue.hidden = !items.length;
-    // A focused card that left (sent or removed) or turned to sending: focus goes to the input, not the page.
     const at = doc.activeElement;
     if (hadFocus && (!el.queueList.contains(at) || at.disabled)) focusComposer();
     const paused = !!q && q.paused;
@@ -318,7 +290,7 @@ export function createQueue(ctx) {
         if (!dy) continue;
         li.style.transition = 'none';
         li.style.transform = `translateY(${dy}px)`;
-        void li.offsetHeight;                        // commit the start position before the transition runs
+        void li.offsetHeight;
         li.style.transition = '';
         li.style.transform = '';
       }
@@ -332,7 +304,7 @@ export function createQueue(ctx) {
     const box = host.getBoundingClientRect();
     const r = li.getBoundingClientRect();
     const ghost = li.cloneNode(true);
-    ghost.classList.remove('is-entering');           // its entry animation would outrank the exit one
+    ghost.classList.remove('is-entering');
     ghost.classList.add('ask-queue-ghost');
     if (sent) ghost.classList.add('is-sent');
     ghost.removeAttribute('data-ask-queue-item');
@@ -345,12 +317,11 @@ export function createQueue(ctx) {
     host.appendChild(ghost);
     const done = () => { clearTimeout(ghosts.get(ghost)); ghosts.delete(ghost); ghost.remove(); };
     ghost.addEventListener('animationend', done, { once: true });
-    const t = setTimeout(done, 400);                 // backstop: no animationend (hidden tab, reduced motion set late)
+    const t = setTimeout(done, 400);
     if (t && typeof t.unref === 'function') t.unref();
     ghosts.set(ghost, t);
   }
 
-  /** Every queue is forgotten, and no copy of a card is waited for. */
   function destroy() {
     st.queues.clear();
     for (const t of ghosts.values()) clearTimeout(t);

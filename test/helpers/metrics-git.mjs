@@ -1,4 +1,3 @@
-// test/helpers/metrics-git.mjs
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -7,7 +6,6 @@ import { tmpDir } from './tmp.mjs';
 
 const NO_SIGN = ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false'];
 
-/** Pin HOME / USERPROFILE / GIT_CONFIG_GLOBAL into a throwaway directory for this suite. */
 export function useGitSandbox(before, after) {
   let home;
   const prev = {};
@@ -31,7 +29,6 @@ export function git(cwd, ...args) {
   return r.stdout.trim();
 }
 
-/** A bare repository acting as `origin`, seeded with a `main` branch. */
 export function makeOrigin(root, name) {
   const bare = join(root, 'remotes', `${name}.git`);
   mkdirSync(bare, { recursive: true });
@@ -46,7 +43,6 @@ export function makeOrigin(root, name) {
   return bare;
 }
 
-/** A developer clone. The dir basename IS the slug for file remotes (§4.3 fallback). */
 export function cloneAs(root, machine, bare, name) {
   const dir = join(root, machine, name);
   mkdirSync(dirname(dir), { recursive: true });
@@ -72,15 +68,12 @@ export function rejectAllPushes(bare, message = 'protected branch hook declined'
   writeHook(join(bare, 'hooks', 'pre-receive'), `printf '%s\\n' ${shq(message)} >&2\nexit 1`);
 }
 
-/** Failing client-side hooks in a clone's shared hooks dir (husky/lefthook/beads stand-in). */
 export function installFailingClientHooks(clone) {
-  // reference-transaction fires on fetch / reset --hard / update-ref too (decision 33).
   for (const h of ['pre-commit', 'commit-msg', 'pre-push', 'post-checkout', 'reference-transaction']) {
     writeHook(join(clone, '.git', 'hooks', h), `echo "${h} hook ran" >&2\nexit 1`);
   }
 }
 
-/** Push a marker config onto a fresh orphan worca-metrics branch without Worca (for chain tests). */
 export function pushRawMarker(root, bare, config) {
   const dir = mkdtempSync(join(root, 'raw-'));
   git(dir, 'init', '-q'); git(dir, 'config', 'user.name', 'raw'); git(dir, 'config', 'user.email', 'raw@t');
@@ -92,7 +85,6 @@ export function pushRawMarker(root, bare, config) {
   rmSync(dir, { recursive: true, force: true });
 }
 
-/** Minimal fake finished harness for recordRunMetrics (non-mock, row exists). Used from Step 3. */
 export function fakeHarness({ projectDir, runId, status = 'done', workspace = null, members = null }) {
   const now = new Date().toISOString();
   return {

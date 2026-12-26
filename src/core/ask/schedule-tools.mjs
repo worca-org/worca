@@ -1,9 +1,3 @@
-// src/core/ask/schedule-tools.mjs
-// The chat's scheduled run tools (docs/scheduled-runs.md "Chat"): list and read schedules and their activity, try a phrase,
-// pause, resume or skip one, and a card for every other change.
-// No imports: the schedules and the check of a change come in through deps.schedules (schedule-deps.mjs).
-
-/** The scheduled run tools. Listed in every chat; without deps.schedules each says it is unavailable. */
 export function scheduleToolFamily({ deps, SCHEMA, str, clampInt, AskToolError, pinnedScope, SCHEDULE_FIELDS }) {
   const schedulesOf = (tool) => {
     if (!deps.schedules) throw new AskToolError(`${tool}: scheduled runs are unavailable`);
@@ -24,8 +18,6 @@ export function scheduleToolFamily({ deps, SCHEMA, str, clampInt, AskToolError, 
     ...(s.askCardId ? { askCardId: s.askCardId } : {}),
     ...peopleOf(s),
   });
-  // Who made / last changed a series or scheduled run (identity.mjs actors); absent when unknown, and
-  // 'local' is not a person, so it is left out too.
   const peopleOf = (x) => {
     const person = (v) => (typeof v === 'string' && v && v !== 'local' ? v : null);
     const out = {};
@@ -34,8 +26,6 @@ export function scheduleToolFamily({ deps, SCHEMA, str, clampInt, AskToolError, 
     return out;
   };
   const shapeTicket = (t) => {
-    // Run chains (spec D11): a waiting after-ticket's run_at is the year-9999 sentinel — never a time to show.
-    // The model sees what it waits for instead; `after.id` is a run id (get_run) or a scheduled run id (get_schedule).
     const waiting = !!t.after && String(t.runAt || '').startsWith('9999-12-31');
     return {
       id: t.id, kind: 'once', title: deps.redact(t.title || ''), projectKey: t.projectKey, workspaceId: t.workspaceId,
@@ -65,7 +55,6 @@ export function scheduleToolFamily({ deps, SCHEMA, str, clampInt, AskToolError, 
   }
 
   const defs = [
-    // ---- scheduled runs (docs/scheduled-runs.md "Chat"): a run that starts later, once or on a repeat.
     { name: 'list_schedules',
       description: 'List what is scheduled: repeating schedules (id sch_…, the rule as a sentence, status active | paused | ended, why it paused, the next run, the failure streak) and one-off scheduled runs (id = the run id it will carry, time, status scheduled | missed). Optional projectKey OR workspaceId narrows it (omitting both uses the pinned scope, when there is one); includeEnded adds ended schedules and finished, canceled, skipped and failed runs. Times come in the user\'s timezone. Read-only.',
       inputSchema: SCHEMA.obj({ projectKey: SCHEMA.s('project key from list_projects'), workspaceId: SCHEMA.s('workspace id from list_projects'),

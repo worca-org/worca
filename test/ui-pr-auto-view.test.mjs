@@ -1,13 +1,9 @@
-// test/ui-pr-auto-view.test.mjs — ui/public/pr-auto-view.mjs: the New run form's PR fields (only a changed value is sent),
-// the run's saved policy the run page's route reads (run page restyle run 08, C8), the Workspace page's setting and the
-// Schedules row text.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { prFormState, prBodyOf, mountWorkspacePrSetting, createRunPrFields, prRowText, knownPrExempt, loadRunPrAuto, knownPrAuto, prAutoOutcome } from '../ui/public/pr-auto-view.mjs';
 import * as PR_AUTO from '../src/shared/pr-auto.mjs';
 
-// The server still answers `slices` until plan 08, 08-8b; the form reads `open` only.
 const PROJECT = { pr: { scope: 'project', open: { value: 'draft', source: 'project' }, slices: { value: 'each', source: 'default' } } };
 const WORKSPACE = { pr: { scope: 'workspace', open: { value: 'none', source: 'team' }, slices: null } };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -30,7 +26,6 @@ test('prBodyOf sends only a changed open, never slices', () => {
 const flat = (n) => (n.nodeType === 3 ? n.data : [...n.childNodes].map(flat).join(n.tagName === 'A' || n.tagName === 'SPAN' ? '' : ' '));
 const text = (el) => flat(el).replace(/\s+/g, ' ').trim();
 
-// ---- A stored outcome keeps its old reason; only the display says it in the new words (R-arch-6) ----
 const OLD_REASON = 'small runs ship a PR per run';
 
 test('a member\'s saved decision reads From the run sequence, and its waiting outcome keeps the sequence\'s words', () => {
@@ -39,7 +34,6 @@ test('a member\'s saved decision reads From the run sequence, and its waiting ou
   const waiting = { open: 'draft', slices: null, source: { open: 'sequence' }, readOnly: true, sequence: seq,
     outcome: { status: 'waiting', final: false, reason: PR_AUTO.PR_SEQUENCE_WAITING } };
   assert.deepEqual(prAutoOutcome(waiting), { status: 'waiting', reason: PR_AUTO.PR_SEQUENCE_WAITING });
-  // 08-7b: a stored Shaper slice's feature outcome is not read: its own outcome is the one shown.
   const slice = { open: 'draft', slices: 'one', source: { open: 'team' }, feature: { id: 'f1', source: { open: 'team' }, outcome: { status: 'opened', urls: ['u'] } }, outcome: { status: 'waiting' } };
   assert.deepEqual(prAutoOutcome(slice), { status: 'waiting', reason: '' });
   const opened = { open: 'ready', source: { open: 'sequence' }, sequence: seq, outcome: { status: 'opened', final: true, urls: ['https://github.com/o/r/pull/9'] } };
@@ -61,12 +55,10 @@ test('prAutoOutcome: the outcome the route shows is the run\'s own; null with no
   assert.equal(prAutoOutcome({ open: 'ready', source: { open: 'run' } }), null, 'no outcome yet');
   assert.deepEqual(prAutoOutcome({ open: 'ready', outcome: { status: 'failed', reason: 'gh failed', final: true } }), { status: 'failed', reason: 'gh failed' });
   assert.deepEqual(prAutoOutcome({ open: 'draft', outcome: { status: 'waiting' } }), { status: 'waiting', reason: '' }, 'no stored reason: none');
-  // 08-7b: a stored one-PR Shaper slice's feature outcome is never read: its own outcome is the one shown.
   const slice = { open: 'draft', slices: 'one', feature: { source: { open: 'team' }, outcome: { status: 'blocked', reason: 'two left' } }, outcome: { status: 'waiting' } };
   assert.deepEqual(prAutoOutcome(slice), { status: 'waiting', reason: '' });
 });
 
-/** GET /api/pipelines/:id/pr-auto: `box.answer`, after `box.hold` when set; `box.fail` answers a failed read. */
 const prAutoFetch = (box) => async (url) => {
   box.calls.push(url);
   if (box.hold) await box.hold;
@@ -123,7 +115,6 @@ test('knownPrAuto: undefined before any answer, then the newest answer of the ru
   clock += 10;
   await ask('done', done);
   assert.deepEqual(knownPrAuto('kpa00001'), done, 'the later status\'s answer');
-  // The running key is asked again: a re-set keeps its first place in the Map, and its answer was asked last.
   const again = { ...live, open: 'draft' };
   clock += 5000;
   await ask('running', again);
@@ -180,7 +171,6 @@ test('loadRunPrAuto: the run\'s own outcome decides when an answer is terminal; 
   clock += 5000;
   assert.deepEqual(await loadRunPrAuto('lra00011', 'done', opts), opened, 'a failure that is not final is asked again');
   assert.equal(box.calls.length, 4);
-  // 08-7b: a stored one-PR Shaper slice whose feature opened is not terminal on that: its own waiting outcome is asked again.
   const slice = { open: 'draft', slices: 'one', source: { open: 'feature' }, feature: { id: 'f1', source: { open: 'team' }, outcome: { status: 'opened', urls: ['u'] } }, outcome: { status: 'waiting', final: true } };
   box.answer = slice;
   assert.deepEqual(await loadRunPrAuto('lra00012', 'done', opts), slice);

@@ -1,4 +1,3 @@
-// test/orchestrator-workspace-folder.test.mjs
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -34,14 +33,12 @@ const folder = (tag) => { const d = tmpDir(`worca-wsf-${tag}-`); writeFileSync(j
 const norm = (p) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
 const under = (cwd, roots) => !!cwd && roots.some((r) => norm(cwd) === norm(r) || norm(cwd).startsWith(norm(r) + sep));
 const branchList = (dir) => spawnSync('git', ['-C', dir, 'branch', '--format=%(refname:short)']).stdout.toString().split(/\r?\n/).filter(Boolean);
-/** The workspace opts the server builds (Task 5): sorted by projectKey, each member with its workMode. */
 function wsOpts(members, branch = { source: 'main', feature: 'add-x' }) {
   const projects = members
     .map(([dir, workMode]) => ({ projectDir: dir, projectKey: projectKey(dir), projectName: basename(dir), workMode, branch }))
     .sort((a, b) => (a.projectKey < b.projectKey ? -1 : 1));
   return { workspace: { id: 'wks-mixed-0000abcd', key: 'wks-mixed-0000abcd', name: 'Mixed', description: '', projects }, branch };
 }
-/** Every git cwd the harness spawns through its two seams (H1 §7): `_git` and git-info's runner. */
 function spyGit(orch) {
   const cwds = [];
   const realGit = orch._git.bind(orch);
@@ -152,11 +149,10 @@ const pauseWhenCopied = (orch, keys) => {
 };
 
 test('an orphan Git member started without git resumes as a folder with git installed; a paused run stops into a retained copy', async (t) => {
-  const o = repo(); const f = folder('orphan');                  // `o` has .git; started without git it is a folder
+  const o = repo(); const f = folder('orphan');
   const ko = projectKey(o), kf = projectKey(f);
   const opts = wsOpts([[o, 'folder'], [f, 'folder']]);
   const ids = [];
-  // Only this subtest runs without git: withNoGit restores git when the subtest ends.
   await t.test('two runs start and pause without git', async (st) => {
     await withNoGit(st);
     for (let i = 0; i < 2; i++) {
@@ -184,7 +180,7 @@ test('an orphan Git member started without git resumes as a folder with git inst
     { name: 'stop of a paused run: status stopped, each Folder member has its changes and its copy is retained', run: async () => {
       const saved = readPipelineForResume(ids[1]);
       const meta = JSON.parse(saved.row.workspace_meta);
-      for (const k of [ko, kf]) writeFileSync(join(worcaHome(), 'runs', ids[1], 'repos', k, 'stopped.txt'), 'work so far\n');   // the agent's work so far
+      for (const k of [ko, kf]) writeFileSync(join(worcaHome(), 'runs', ids[1], 'repos', k, 'stopped.txt'), 'work so far\n');
       const orch = createOrchestrator({ workspace: { ...opts.workspace, projects: meta.projects }, claude: { mock: true }, resume: saved });
       assert.equal((await orch.stopPaused('local')).status, 'stopped');
       const man = JSON.parse(readFileSync(join(worcaHome(), 'runs', ids[1], 'run.json'), 'utf8'));
@@ -222,7 +218,7 @@ test('WORCA_GIT=0: an all-Folder workspace run never spawns git and lands one ch
 
 test('a read-only Workspace scan copies a Folder member, retains nothing, writes no changes and saves the workspace', async () => {
   const g = repo(); const f = folder('scan');
-  await addProject({ name: 'Scan Notes', path: f });              // finalize creates the workspace: Task 1's rule applies
+  await addProject({ name: 'Scan Notes', path: f });
   const name = 'Scan Mixed';
   const id = workspaceKey({ name, projectPaths: [g, f] });
   const orch = createOrchestrator({ workspace: { id, key: id, name, description: '', projects: wsOpts([[g, 'git'], [f, 'folder']]).workspace.projects },
@@ -248,7 +244,7 @@ test('a resumed workspace whose Folder member copy was swapped for a link ends w
   const id = first.getState().id;
   const copy2 = join(worcaHome(), 'runs', id, 'repos', k2);
   rmSync(copy2, { recursive: true, force: true });
-  symlinkSync(f2, copy2, 'dir');                                   // the copy now points at the real folder
+  symlinkSync(f2, copy2, 'dir');
   const saved = readPipelineForResume(id);
   const orch = createOrchestrator({ workspace: { ...opts.workspace, projects: JSON.parse(saved.row.workspace_meta).projects }, auto: true, claude: { mock: true }, resume: saved });
   const res = await orch.resume();
@@ -267,12 +263,11 @@ test('a mixed workspace whose Folder member copy is swapped for a link mid-run p
     if (swapped || orch.workDirs.size !== 2 || !orch.runCwd || !copy || !existsSync(copy)) return;
     swapped = copy;
     rmSync(copy, { recursive: true, force: true });
-    symlinkSync(target, copy, 'dir');                                // the copy now points at another folder
+    symlinkSync(target, copy, 'dir');
   });
   const res = await orch.run();
   assert.ok(swapped, 'the copy was swapped after setup');
   assert.equal(res.status, 'paused', JSON.stringify(res));
-  // The pause names the member's copy that was swapped, not the run root (a workspace's cwd names no member).
   assert.equal(orch.getState().pauseDetail, `the run's copy is not the run's own folder: ${swapped}`);
   assert.deepEqual(readdirSync(target), ['notes.txt'], 'no agent wrote through the link');
   assert.deepEqual(readdirSync(f), ['notes.txt']);

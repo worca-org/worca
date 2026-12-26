@@ -1,6 +1,3 @@
-// test/schedule-validators.test.mjs — the rules for a schedule's fields: the five checks (src/core/scheduler.mjs) with
-// their words, and what each door of the server says to a bad value and to a null: a start, a change to a waiting run, a
-// change to a repeating schedule, and the resume of a paused run at a time.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -42,12 +39,12 @@ const inHours = (h) => new Date(Date.now() + h * 3600e3).toISOString();
 
 test('each check takes the field by the name its door gives it, and answers with one sentence', () => {
   const { checkGraceMin, checkMaxFailures, checkIfMissed, checkAfterPolicy } = scheduler;
-  const rows = [   // [the check, its label, values it takes, values it refuses, the sentence]
+  const rows = [
     [checkGraceMin, 'graceMin', [0, 360, 10080], [-1, 10081, 1.5, '5', NaN, null, undefined, [], true], GRACE],
     [checkMaxFailures, 'maxFailures', [0, 3, 100], [-1, 101, 0.5, '3', null, undefined, {}], FAILURES],
     [checkMaxFailures, 'repeat.maxFailures', [1], [101], `repeat.${FAILURES}`],
     [checkIfMissed, 'ifMissed', ['run', 'skip'], ['later', '', null, undefined, 0, 'RUN'], MISSED],
-    [checkAfterPolicy, 'afterPolicy', ['done', 'any'], ['hold', 'sometimes', '', null, undefined], POLICY],   // `hold` is a run sequence's own word
+    [checkAfterPolicy, 'afterPolicy', ['done', 'any'], ['hold', 'sometimes', '', null, undefined], POLICY],
     [checkAfterPolicy, 'when', [], ['x'], 'when must be one of done | any'],
   ];
   for (const [check, label, good, bad, error] of rows) {
@@ -77,7 +74,6 @@ const send = async (method, path, body) => {
 };
 const start = (more) => send('POST', '/api/run', { projectDir: dir, prompt: 'do it', ...more });
 const RULE = { freq: 'daily', time: '09:00', tz: 'UTC' };
-/** Each door: how a waiting run or a schedule gets there, and what it then holds. */
 const DOORS = {
   start: async (fields) => {
     const r = await start({ scheduledFor: inHours(3), ...fields });
@@ -122,7 +118,7 @@ test('what each door says to a bad value, and to a null', async () => {
     ['start, repeating', { maxFailures: null }, holds(202, { maxFailures: 3 })],
     ['start, repeating', { maxFailures: 0 }, holds(202, { maxFailures: 0 })],
 
-    ['a waiting run', { graceMin: -1 }, holds(200, { graceMin: 42 })],       // a bad one is dropped here, not refused
+    ['a waiting run', { graceMin: -1 }, holds(200, { graceMin: 42 })],
     ['a waiting run', { graceMin: 10081 }, holds(200, { graceMin: 42 })],
     ['a waiting run', { graceMin: null }, holds(200, { graceMin: 42 })],
     ['a waiting run', { graceMin: 5 }, holds(200, { graceMin: 5 })],

@@ -1,11 +1,6 @@
-// ui/public/diff-pane.mjs — one file's diff and the file list beside it: a saved run's Diff tab, a live run's, and a
-// Folder run's Changes tab. A long file shows a window of lines with Show more for the next one, so a generated diff
-// never mints a million nodes at once and every line stays within reach.
 import { parseFileSection } from '../../src/shared/diff-view.mjs';
 import { langForPath, canHighlightParsed, highlightParsed } from './syntax-highlight.mjs';
 
-/** File rows of a results object ({ project, f, isNew }). A workspace's results hold one entry per project
- *  (results.perProject) and no file arrays of their own; each row carries its project, so its patch section is found. */
 export function diffFileRows(results) {
   const rows = [];
   const push = (project, r) => {
@@ -20,7 +15,6 @@ export function diffFileRows(results) {
   return rows;
 }
 
-/** A file's count chip. An entry carries either { added, removed } or { binary: true }, never both. */
 export function fileCountsNode(doc, f) {
   const out = doc.createElement('span');
   out.className = 'mono hd-diff-counts';
@@ -42,7 +36,6 @@ export function fileCountsNode(doc, f) {
   return out;
 }
 
-/** The file list's head: "N files changed" and the summed counts. Deleted files already count in filesChanged. */
 export function diffTotals(doc, results) {
   const sums = results.summary || {};
   const n = (sums.filesNew || 0) + (sums.filesChanged || 0);
@@ -51,7 +44,6 @@ export function diffTotals(doc, results) {
   return [total, fileCountsNode(doc, { added: sums.linesAdded || 0, removed: sums.linesRemoved || 0 })];
 }
 
-/** What every row of a file's body carries as data attributes: which file, in which project. */
 export function diffSectionMeta(entry, fileKey, section) {
   const path = String(section?.path ?? entry?.f?.path ?? '');
   return {
@@ -128,8 +120,6 @@ function afterPaint(win) {
   });
 }
 
-// One selected file's render state, shared by the window appender and the
-// highlighter so rows connected by a later "Show more" still get enhanced.
 function diffView(parsed, ownsBody) {
   let totalLines = 0;
   let digits = 3;
@@ -143,17 +133,13 @@ function diffView(parsed, ownsBody) {
   }
   return {
     parsed, ownsBody, digits, totalLines,
-    refs: new Map(),      // parsed line -> live .hd-dl-src
-    applied: new Set(),   // hunks whose highlight decision is final
-    highlighted: false,   // highlightParsed() has run and set line.html
+    refs: new Map(),
+    applied: new Set(),
+    highlighted: false,
     hunkIndex: 0, lineIndex: 0, renderedLines: 0,
   };
 }
 
-// Commit highlighted markup for every hunk whose rows are ALL connected. Stages
-// each hunk in detached DOM and verifies the exact source text before touching
-// the live rows; a hunk is decided once (valid or not) and never re-checked. A
-// hunk cut by a window boundary waits, plain, until its remaining rows connect.
 function applyHighlights(doc, view) {
   const { parsed, refs, applied, ownsBody } = view;
   for (const hunk of parsed.hunks) {
@@ -191,11 +177,6 @@ async function enhanceBody(doc, view, lang, highlight) {
   applyHighlights(doc, view);
 }
 
-// Connect the next window of rows before `tail` (the size-cap note, or null).
-// A hunk header is free — it never ends a window, so a boundary always falls
-// after a source row — and a hunk cut by the boundary continues without a
-// second header. When rows remain, a real grid row reports the running total
-// and offers exactly the next window.
 function appendWindow(doc, body, view, { meta, tail, windowLines, onWindow }) {
   const { parsed, refs } = view;
   const frag = doc.createDocumentFragment();
@@ -246,13 +227,9 @@ function appendWindow(doc, body, view, { meta, tail, windowLines, onWindow }) {
     frag.appendChild(more);
   }
   body.insertBefore(frag, tail);
-  // Rendering is windowed, so what the page hangs on a row (a comment) can only be hung once the row is connected:
-  // every window that connects says so here, "Show more" included.
   onWindow?.(body, meta);
 }
 
-/** The head of the open file: its path (what it was renamed from in the tooltip) and, in `headEnd`, its counts. The
- *  caller adds the open-in-editor icon to `headEnd`, and may paint the head before the patch is there. */
 export function renderPaneHead(pane, entry) {
   const doc = pane.ownerDocument;
   const head = doc.createElement('div');
@@ -270,21 +247,6 @@ export function renderPaneHead(pane, entry) {
   return { head, headEnd };
 }
 
-/**
- * The body of the open file, appended to `pane`: its lines, or a note where the patch has none.
- * @param {HTMLElement} pane
- * @param {object|null} section  the file's patch section (splitPatchSections), or none
- * @param {object} opts
- * @param {object} opts.meta        diffSectionMeta of the file
- * @param {string} [opts.note]      the text shown in place of lines
- * @param {number} opts.windowLines how many lines one window connects
- * @param {number} opts.maxCodeUnits the parser's size cap
- * @param {() => boolean} [opts.owns] false once the page shows something else: late work then paints nothing
- * @param {(body: HTMLElement, meta: object) => void} [opts.onWindow] after each window connects, and for a note
- * @param {{ forLanguage: Function }} [opts.highlight] the highlighter's loader; plain text without it
- * @param {string} [opts.tail]      the last row of a file the parser cut
- * @returns {{ body: HTMLElement, parsed: object|null }}
- */
 export function renderFileBody(pane, section, {
   meta, note = '(no textual diff for this file)', windowLines, maxCodeUnits, owns = () => true, onWindow = null,
   highlight = null, tail = '(large file, diff truncated)',
@@ -305,8 +267,6 @@ export function renderFileBody(pane, section, {
     return { body, parsed };
   }
   const view = diffView(parsed, () => pane.isConnected && pane.contains(body) && owns());
-  // The size-cap note is about rows the PARSER dropped, so it stays the last
-  // row; every window (and the show-more control) is inserted above it.
   let cut = null;
   if (parsed.truncated) {
     cut = doc.createElement('div');
@@ -323,20 +283,6 @@ export function renderFileBody(pane, section, {
   return { body, parsed };
 }
 
-/**
- * The file list beside the open file, appended to `host`. With `rows` it draws one button per file and opens the
- * `picked` one, else the first; without them it is only the frame, for a page that draws its own list.
- * @param {object} opts
- * @param {HTMLElement} opts.host
- * @param {object[]} [opts.rows]
- * @param {Node[]} opts.head  the list head's content
- * @param {(entry: object) => HTMLButtonElement} [opts.rowOf]
- * @param {(entry: object) => string} [opts.keyOf]
- * @param {string|null} [opts.picked]  the key of the file to open first
- * @param {(entry: object, at: { pane: HTMLElement, key: string }) => void} [opts.onPick]  draws the file into `pane`;
- *   it already runs before this call returns
- * @returns {{ list: HTMLElement, pane: HTMLElement, rowsHost: HTMLElement }}
- */
 export function renderDiffGrid({ host, rows = null, head, rowOf, keyOf, picked = null, onPick }) {
   const doc = host.ownerDocument;
   const make = (cls) => { const el = doc.createElement('div'); el.className = cls; return el; };

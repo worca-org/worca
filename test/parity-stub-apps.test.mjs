@@ -1,5 +1,3 @@
-// test/parity-stub-apps.test.mjs — the parity tools' app stub (tools/parity/stub-apps.mjs): pure parts in-process, then one real
-// server (startTarget) whose launcher routes must record and open nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
@@ -26,9 +24,8 @@ test('isAppLaunch: any spawn inside an app route; app programs anywhere; git, gh
 test('APP_BINS covers every editor and terminal builtins.mjs can launch', () => {
   const src = readFileSync(join(ROOT, 'src/core/actions/builtins.mjs'), 'utf8');
   const lists = /const EDITORS = \[([\s\S]*?)\];\nconst LINUX_TERMS = \[([\s\S]*?)\];/.exec(src);
-  // `\['NAME'` also matches argv arrays such as konsole's `(d) => ['--workdir', d]`: keep only program names (no leading '-')
   const bins = [...`${lists[1]}${lists[2]}`.matchAll(/\['([\w.-]+)'/g)].map((m) => m[1]).filter((b) => !b.startsWith('-'));
-  assert.ok(bins.length >= 8, bins.join());   // code, cursor, idea, webstorm, gnome-terminal, konsole, xfce4-terminal, x-terminal-emulator
+  assert.ok(bins.length >= 8, bins.join());
   for (const bin of bins) assert.ok(APP_BINS.has(bin), bin);
 });
 

@@ -1,15 +1,9 @@
-// ui/public/models/providers-tab.mjs — the Models page's Providers tab (DESIGN PRV-1): two headed cards of fold rows,
-// one row per provider or service. A row's head is one button (caret, mark, name, one summary line, state word); its
-// body is today's row body from bridge-view.mjs, folded until opened. Every link and field stays in the body, outside
-// the head button, the broker's key-page pill included. With the credential broker on, both cards carry
-// .mv-providers--broker, so the broker hide rules (settings/settings-cards.css) reach every row at any depth.
 import { icon } from '../icons.mjs';
 import { renderCopilotRow, renderOpenRouterRow, renderEndpointRow, renderSpeechRow, renderImagesRow, renderSoundRow } from '../bridge-view.mjs';
 import { markTile } from './brand-marks.mjs';
 import { providerState, providerSummary } from './provider-state.mjs';
 import { h as el } from '../dom.mjs';
 
-/** Each row's name, its mark (a provider's brand mark, or a neutral glyph for a service) and its body builder. */
 const ROWS = Object.freeze({
   copilot: { name: 'GitHub Copilot', mark: { kind: 'provider', key: 'copilot' }, body: (p, doc, signIn) => renderCopilotRow(p, { doc, signIn }) },
   openrouter: { name: 'OpenRouter', mark: { kind: 'provider', key: 'openrouter' }, body: (p, doc) => renderOpenRouterRow(p, { doc }) },
@@ -20,13 +14,11 @@ const ROWS = Object.freeze({
   sound: { name: 'Sound', mark: { kind: 'glyph', key: 'wave' }, body: (p, doc) => renderSoundRow(p, { doc }) },
 });
 
-/** The two cards in page order; the broker note opens the first. */
 const CARDS = Object.freeze([
   { id: 'mdl-sect-providers', title: 'Model providers', rows: ['copilot', 'openrouter', 'openai', 'anthropic'], note: true },
   { id: 'mdl-sect-media', title: 'Voice, pictures and sound', rows: ['speech', 'images', 'sound'], note: false },
 ]);
 
-/** The broker note: keys and the Copilot sign-in are per person, on the broker's key page (linked once it is known). */
 function brokerNote(doc, broker) {
   const note = el(doc, 'p', 'hint mv-broker-note', 'Keys and the GitHub Copilot sign-in are held by the credential broker: each person adds their own on the key page. Imports list models with your own key.');
   if (broker.keyPage) {
@@ -37,7 +29,6 @@ function brokerNote(doc, broker) {
   return note;
 }
 
-/** section.drow.drow-stack.mv-pv-card[data-row]: the fold head button over its (hidden unless open) body. */
 function foldRow(doc, p, name, { signIn, open, counts }) {
   const row = ROWS[name];
   const bodyId = `mdl-pv-${name}`;
@@ -62,22 +53,6 @@ function foldRow(doc, p, name, { signIn, open, counts }) {
   return item;
 }
 
-/**
- * → div.mdl-prov holding:
- *    h2.mdl-sect#mdl-sect-providers "Model providers"
- *    section.card.drows.mv-providers.mv-providers-split[aria-labelledby][.mv-providers--broker]   copilot, openrouter, openai, anthropic
- *    h2.mdl-sect#mdl-sect-media "Voice, pictures and sound"
- *    section.card.drows.mv-providers.mv-providers-split[aria-labelledby][.mv-providers--broker]   speech, images, sound
- *  Each row: section.drow.drow-stack.mv-pv-card[data-row=<name>] >
- *    button.mdl-fold.row-btn[type=button][aria-expanded][aria-controls]
- *      (span.mdl-fold-caret with the chevron icon, markTile size 'lg',
- *       span.mdl-fold-txt > (span.mdl-fold-name + span.mdl-fold-sum), span.mdl-st.<tone>)
- *    div.mdl-fold-body#mdl-pv-<name>[hidden]  > the row body (bridge-view.mjs)
- *  state = providerState(p, name, { hasModels: (counts[name] || 0) > 0 }); summary = providerSummary(p, name, counts).
- *  Open when open[name], or for copilot while signIn is set. With the broker on, the first card starts with the
- *  broker note (p.hint.mv-broker-note + a.mv-broker-link "Open the key page"). Tolerates {}.
- *  `providers` is GET /api/providers' payload (never a token); `signIn` is the Copilot device flow in flight, or null.
- */
 export function renderProvidersTab(providers, { doc = globalThis.document, signIn = null, open = {}, counts = {} } = {}) {
   const p = providers || {};
   const broker = p.broker && p.broker.enabled ? p.broker : null;
@@ -98,7 +73,6 @@ export function renderProvidersTab(providers, { doc = globalThis.document, signI
   return root;
 }
 
-/** Flips one row, or sets it when `force` is a boolean; returns the new state (false when `root` has no such row). */
 export function toggleProviderRow(root, name, force) {
   const item = root ? [...root.querySelectorAll('.mv-pv-card[data-row]')].find((r) => r.dataset.row === name) : null;
   const head = item ? item.querySelector(':scope > .mdl-fold') : null;

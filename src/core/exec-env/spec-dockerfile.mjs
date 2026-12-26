@@ -1,17 +1,6 @@
-// src/core/exec-env/spec-dockerfile.mjs
-// A project environment spec (env-spec.mjs) as Dockerfile instructions: the apt packages, then mise and each
-// pinned tool under /opt/mise with its shims first on PATH. Backend-neutral and pure: the box image
-// (`worca container build`), the E2B template and a Docker execution backend call the same function and wrap
-// the lines in their own FROM and USER. The lines must run as root.
-//
-// Every value is treated as untrusted. The spec's own checks already limit names and versions, and this module
-// checks them again with its own rules before it writes a byte: a value that could leave its single quotes, start
-// a new instruction or read as an option is refused, never escaped into something that runs.
 import { normalizeEnvSpec } from './env-spec.mjs';
 
-export const MISE_VERSION = '2026.10.7';   // the floor the Toolchain setup workflow installs
-// SHA-256 of the release binaries (SHASUMS256.txt of the GitHub release): a build downloads and verifies one
-// instead of piping the mise.run install script into a root shell. Move together with MISE_VERSION.
+export const MISE_VERSION = '2026.10.7';
 export const MISE_SHA256 = Object.freeze({
   x64: '6eb1b890e90818417ca34c90dbbd47881917d5cd199f31b63b062ea9c6b18d85',
   arm64: 'c7108d85a32ba17e4747d31d4a42f39f0c134f16211e204e8ef0a49d4f518fe1',
@@ -23,15 +12,12 @@ const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,127}$/;
 const TOOL_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const APT_NAME = /^[a-z0-9][a-z0-9+.-]{1,63}$/;
 const SPEC_HASH = /^sha256:[0-9a-f]{64}$/;
-// The PATH tail after the shims: `$PATH` (Dockerfile ENV expands it from the base) or a literal list of absolute
-// directories, for a builder that does not expand ENV (E2B's Template.fromDockerfile).
 const PATH_TAIL = /^(?:\$PATH|\/[A-Za-z0-9._/-]*(?::\/[A-Za-z0-9._/-]*)*)$/;
 
 export class SpecDockerfileError extends Error {
   constructor(message) { super(message); this.name = 'SpecDockerfileError'; this.code = 'EXEC_ENV_SPEC_RENDER'; }
 }
 
-/** One shell word in single quotes. The rules above never let a quote through; this stays correct if one did. */
 export function shellWord(s) { return `'${String(s).replaceAll("'", "'\\''")}'`; }
 
 function must(re, value, what) {
@@ -39,16 +25,8 @@ function must(re, value, what) {
   return value;
 }
 
-/**
- * The spec's Dockerfile instructions, in order: a marker comment, the apt layer, mise, the tools.
- * @param {{tools: {name:string, version:string}[], apt: string[], hash: string}} spec  normalizeEnvSpec output;
- *   anything else (a hand-made object, a stale hash) is refused
- * @param {{pathTail?: string}} [opts]  what follows the shims on PATH (default `$PATH`)
- * @returns {string[]} instructions (a RUN may span `\`-continued lines); join with '\n'. Empty spec: the comment only.
- */
 export function renderSpecLayers(spec, { pathTail = '$PATH' } = {}) {
   if (!spec || typeof spec !== 'object') throw new SpecDockerfileError('the environment spec must be an object');
-  // Re-validate through the spec's own checks, then insist the caller passed the canonical form.
   let canonical;
   try { canonical = normalizeEnvSpec({ version: spec.version, tools: spec.tools, apt: spec.apt }); } catch (err) { throw new SpecDockerfileError(err.message); }
   must(SPEC_HASH, spec.hash, 'spec hash');

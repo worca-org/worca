@@ -6,7 +6,7 @@
 .olp-dl-error{flex:0 0 100%;margin:0;font-size:var(--fs-meta);color:var(--red-ink);}
 .olp-dl-error[hidden]{display:none;}
 
-.olp-tabs{flex:0 0 auto;}          /* the shared underline tabs (.tabs/.tab) */
+.olp-tabs{flex:0 0 auto;}
 .olp-sheet{overflow:auto;max-width:100%;}
 .olp-table{border-collapse:collapse;font:var(--fs-meta) var(--mono);color:var(--ink);}
 .olp-table th,.olp-table td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top;white-space:pre-wrap;max-width:420px;}

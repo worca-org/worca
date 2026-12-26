@@ -1,11 +1,3 @@
-// ui/public/design/model-pills.mjs
-// The two model pickers of a Design composer (a new design's gear and the chat dock), drawn and worked as the Chat
-// composer's model picker (chat/model-menu.mjs openModelPopover): a quiet `.ask-model-btn` reading `Lead  Opus 5.5  high ⌄`
-// (the main agent) and `Builders  Sonnet 5.5  medium ⌄` (the agents that build one section each), and an
-// `.ask-pop-model` menu: the engine's models (one per family up front, the rest under More models), `Effort  high ›`
-// opening its own pane, and `More models ›`. Design adds one row, Default: what the agent runs on with no pick of this
-// design (the Models page's Design row, else the model role, else the engine's default model). The choices come from
-// GET /api/design/models (start) or GET /api/design/<id>/models (dock). Every string reaches the DOM through `textContent`.
 import { createFlyout } from '../side-flyout.mjs';
 import { icon } from '../icons.mjs';
 import { modelGroups } from '../../../src/shared/connections.mjs';
@@ -17,17 +9,14 @@ import { h } from '../dom.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
 
 export const PILL_ROLES = Object.freeze(['lead', 'builder']);
-/** The model role each agent falls back to (shared/model-roles.mjs SLOT_ROLES designLead / designBuilder). */
 const ROLE_OF = Object.freeze({ lead: 'deep', builder: 'everyday' });
 
 const str = (v) => (typeof v === 'string' && v ? v : null);
 
-/** A `{model, effort?}` pick with a model, else null. */
 export function readPick(v) {
   return isObj(v) && str(v.model) ? { model: v.model, ...(str(v.effort) ? { effort: v.effort } : {}) } : null;
 }
 
-/** The `/models` answer, checked: `{engine, label, efforts, models, picks, defaults}`, or null when it is not one. */
 export function readOptions(body) {
   if (!isObj(body) || !str(body.engine) || !Array.isArray(body.models)) return null;
   const models = body.models.filter((m) => isObj(m) && str(m.id))
@@ -45,29 +34,24 @@ export function readOptions(body) {
   };
 }
 
-/** A model's name as the Chat picker shows it: its catalog label, else its id. */
 export function shortModel(id, models) {
   if (!id) return null;
   const m = (models || []).find((x) => x.id === id);
   return m && str(m.label) ? m.label : id;
 }
 
-/** Where an agent's model comes from with no pick of its own, in words. */
 export function sourceText(role, source, engineLabel) {
   if (source === 'setting') return 'Models page';
   if (source === 'role') return ROLE_LABELS[ROLE_OF[role]];
   return `${engineLabel || 'the engine'}'s default`;
 }
 
-/** The efforts `model` takes on the options' engine: its catalog row's, else the engine's (an unknown model). */
 export function effortsFor(model, opts) {
   if (!opts) return [];
   const m = model ? opts.models.find((x) => x.id === model) : null;
   return m ? m.efforts : opts.efforts;
 }
 
-/** `effort` when `model` takes it, else `high`, else its first; nothing when the model takes no effort (ask/composer-parts.mjs
- *  coerceEffort): an OpenCode Zen `opencode/*` offers none and its pick must not carry one. */
 export function coerceEffort(model, effort, opts) {
   const list = effortsFor(model, opts);
   if (!list.length) return '';
@@ -75,10 +59,6 @@ export function coerceEffort(model, effort, opts) {
   return list.includes('high') ? 'high' : list[0];
 }
 
-/**
- * What one button shows, as the Chat button's three spans: `{agent, model, effort, title, isDefault}`. `pick` is the
- * design's own pick (null = Default).
- */
 export function pillView(role, pick, opts) {
   const agent = DESIGN_AGENT_LABELS[role];
   if (!opts) return { agent, model: '', effort: '', title: `${agent} model`, isDefault: true };
@@ -91,24 +71,8 @@ export function pillView(role, pick, opts) {
   return { agent, model, effort: shownEffort, title: `${agent} · ${model}${shownEffort ? ` · ${shownEffort}` : ''} (${from})`, isDefault: !pick };
 }
 
-/** The main pane's models and More models': the Chat picker's split, with `current` (the pick) up front. */
 export const splitModels = (models, current) => splitFamilies(models, { current });
 
-/**
- * Two pickers, `Lead` and `Builders`, in one `span.dz-models`.
- * @param {{doc: Document, win?: Window, fetch: Function, url: () => string|null, mode?: 'up'|'down'|'beside',
- *   parent?: HTMLElement|null,
- *   save?: (role: 'lead'|'builder', pick: object|null) => Promise<string>,
- *   onChange?: (picks: {lead: object|null, builder: object|null}) => void,
- *   seed?: {engine: string, lead?: object|null, builder?: object|null}|null}} o
- *   `url` names the choices to load (null loads nothing). `save` stores a pick and answers '' or the refusal, which
- *   puts the pick back (the dock); without it a pick is only kept here (a new design's gear reads `picks()`).
- *   `parent` is the popup the pickers sit in (composer-settings.mjs): each menu then opens as its submenu, so opening
- *   one leaves that popup open (use `mode: 'beside'`). `seed` (a new design's gear only, no `save`) puts earlier picks back at
- *   the first load, when the engine the choices came for is the engine they were made on.
- * @returns {{el: HTMLElement, load: () => Promise<void>, picks: () => {lead?: object, builder?: object},
- *   engine: () => string|null, reset: () => void, destroy: () => void}}
- */
 export function createModelPills({ doc, win = doc.defaultView || globalThis, fetch: fetchFn, url, mode = 'down', parent = null, save = null, onChange = () => {}, seed = null }) {
   const make = (tag, cls, text) => h(doc, tag, cls, text);
   const el = make('span', 'dz-models');
@@ -121,7 +85,6 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
   let saving = false;
 
   const pills = PILL_ROLES.map((role) => {
-    // The Chat button: agent (where Chat names the engine), model, effort, chevron.
     const btn = make('button', 'btn btn-sm btn-quiet ask-model-btn dz-model-btn');
     btn.type = 'button';
     btn.dataset.role = role;
@@ -157,7 +120,6 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
     }
   }
 
-  /** A row of the menu, as ask-panel.mjs menuItem. */
   function menuItem(cls, onPick) {
     const b = make('button', `menu-item ask-pop-item ${cls}`.trim());
     b.type = 'button';
@@ -168,7 +130,6 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
   }
   const closeFrom = (p, e) => p.fly.close(e && e.detail === 0 ? { refocus: true } : { blur: true });
 
-  /** One pane of `p`'s menu: 'main' (Default, the models, Effort, More models), 'effort' or 'more'. */
   function renderPane(p, pane) {
     p.pane = pane;
     const panel = p.menu;
@@ -221,7 +182,6 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
       byConnection(split.rest);
     } else {
       rows.push(make('div', 'ask-pop-group', `${DESIGN_AGENT_LABELS[role]} · ${opts.label}`));
-      // Default: no pick of this design. Its row names what that runs on, and where that comes from.
       const def = menuItem('ask-model-item dz-model-default', (e) => {
         closeFrom(p, e);
         void choose(role, null);
@@ -237,7 +197,6 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
       const effortRow = menuItem('ask-effort-row', current && efforts.length ? () => renderPane(p, 'effort') : null);
       effortRow.append(make('span', null, 'Effort'));
       if (!current || !efforts.length) {
-        // The engine's own default model: there is no model to set an effort on until one is picked.
         effortRow.disabled = true;
         effortRow.title = current ? 'This model takes no reasoning effort.' : 'Pick a model to change the effort.';
         effortRow.append(make('span', 'ask-pop-row-value', curEffort || 'not supported'));
@@ -254,7 +213,6 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
     panel.replaceChildren(...rows);
     if (p.fly.isOpen()) {
       p.fly.reposition();
-      // A pane change keeps the keyboard in the menu, as the Chat picker's focusFirst.
       if (panel.contains(doc.activeElement) || doc.activeElement === doc.body || !doc.activeElement) {
         const first = panel.querySelector('[role="menuitem"]:not(:disabled)');
         if (pane !== 'main' && first) first.focus();
@@ -262,7 +220,6 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
     }
   }
 
-  /** Keep `pick` for `role` (null = Default): saved first when the pickers save, and put back when that is refused. */
   async function choose(role, pick) {
     const before = picks[role];
     picks = { ...picks, [role]: pick };
@@ -297,7 +254,6 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
     opts = next;
     if (save) picks = { ...next.picks };
     else if (first && seed && seed.engine === next.engine) picks = { lead: seed.lead || null, builder: seed.builder || null };
-    // A new design's picks name models of the engine they were made on: another engine drops them.
     else if (engineChanged) picks = { lead: null, builder: null };
     paint();
     for (const p of pills) if (p.fly.isOpen()) renderPane(p, p.pane);
@@ -307,7 +263,6 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
   return {
     el,
     load,
-    /** The picks that name a model, as POST /api/design takes them. */
     picks: () => Object.fromEntries(PILL_ROLES.filter((r) => picks[r]).map((r) => [r, picks[r]])),
     engine: () => (opts ? opts.engine : null),
     reset() { picks = { lead: null, builder: null }; paint(); },

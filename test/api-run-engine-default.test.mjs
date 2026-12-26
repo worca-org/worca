@@ -1,5 +1,3 @@
-// test/api-run-engine-default.test.mjs — POST /api/run without an engine starts on the resolved default; an explicit
-// engine wins; GET /api/run-defaults; the runEngine settings key (plans/cascading-settings-design.md §4.2, §5).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -124,7 +122,7 @@ test('GET /api/engines: each engine\'s readiness from its own preflight; ?rechec
 test('GET /api/engines/:name/setup: a chat engine only; a CLI not found is said with no spawn; mock has every engine', async () => {
   assert.equal((await get('/api/engines/cursor/setup')).status, 404, 'Cursor has no chat');
   assert.equal((await get('/api/engines/nope/setup')).status, 404);
-  const mock = await get('/api/engines/codex/setup?recheck=1');   // past the readiness an earlier test left in the cache
+  const mock = await get('/api/engines/codex/setup?recheck=1');
   assert.equal(mock.status, 200);
   assert.deepEqual([mock.body.installed, mock.body.ready], [true, true], 'mock: every engine there and ready');
   const saved = { WORCA_MOCK: process.env.WORCA_MOCK, WORCA_GOOSE_BIN: process.env.WORCA_GOOSE_BIN };

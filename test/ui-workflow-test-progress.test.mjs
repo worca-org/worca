@@ -1,5 +1,3 @@
-// test/ui-workflow-test-progress.test.mjs — While the test runs, stopped, done (canvas boards 20, 27, 28; C7, C9, G8, D39).
-// The last rows open the page in the real app: what its buttons send and what a frame does there is app.js's part.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -73,7 +71,6 @@ test('stopped by the cap: why, a higher cap and Finish the rest (C7); by a perso
   assert.deepEqual(person.calls, [['continue', 15]]);
   const odd = boot(progress({ capUsd: 15.5 }, { status: 'stopped', stopReason: 'person' }));
   assert.equal(odd.root.querySelector('#wft-pg-cap').value, '$15.50');
-  // I2: a decimal comma is a point, never a thousands mark; what is not a cost goes to the action as NaN (app.js refuses it).
   for (const [typed, sent] of [['15,50', 15.5], ['$1.234,50', 1234.5], ['-2', Number.NaN], ['2e3', Number.NaN], ['', Number.NaN]]) {
     const b = boot(progress({}, { status: 'stopped', stopReason: 'person' }));
     b.root.querySelector('#wft-pg-cap').value = typed;
@@ -215,7 +212,7 @@ test('Stop testing and Finish the rest stay busy across repaints until their act
   const paint = (p) => renderTestProgress(root, p, actions, { doc });
   paint(progress());
   click(root.querySelector('.wft-acts .btn-danger'));
-  paint(progress({ done: 8 }));                       // a try ended meanwhile: the frame repaints the page
+  paint(progress({ done: 8 }));
   const stop = root.querySelector('.wft-acts .btn-danger');
   assert.equal(stop.disabled, true, 'the repainted Stop testing is still busy');
   click(stop);
@@ -276,11 +273,11 @@ test('U-T8 (F19): "Stopping…" in the pill and on the button, disabled, from th
   click(stop());
   assert.deepEqual([pill(), stop().textContent, stop().disabled], ['Stopping…', 'Stopping…', true], 'optimistic on the click');
   assert.equal(root.querySelector('.wft-pg-live').textContent, 'Stopping…');
-  paint(progress({ done: 8 }));                       // a frame before the server has stopped it
+  paint(progress({ done: 8 }));
   assert.deepEqual([pill(), stop().textContent, stop().disabled], ['Stopping…', 'Stopping…', true], 'a repaint keeps it');
-  paint(progress({ done: 8, stopping: true }));       // the server says it is stopping
+  paint(progress({ done: 8, stopping: true }));
   assert.deepEqual([pill(), stop().textContent, stop().disabled], ['Stopping…', 'Stopping…', true]);
-  pending.shift()();                                  // the stop answered, but the page was not repainted as stopped (it failed)
+  pending.shift()();
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual([pill(), stop().textContent, stop().disabled], ['Stopping…', 'Stopping…', true], 'the server still says stopping');
   paint(progress({ done: 8 }));
@@ -291,7 +288,7 @@ test('U-T8 (F19): "Stopping…" in the pill and on the button, disabled, from th
   pending.shift()();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(stops, 2);
-  const other = boot(progress({ stopping: true }));     // another tab, or a page opened while it stops
+  const other = boot(progress({ stopping: true }));
   assert.deepEqual([other.root.querySelector('.wft-pill').textContent, other.root.querySelector('.wft-acts .btn-danger').textContent,
     other.root.querySelector('.wft-acts .btn-danger').disabled], ['Stopping…', 'Stopping…', true]);
   click(other.root.querySelector('.wft-acts .btn-danger'));
@@ -356,19 +353,17 @@ test('final review M1: stopped because Worca could not run the command before th
   assert.equal(none.root.querySelector('.wft-stopped').textContent,
     "Worca could not run the command before the change: fatal: Unable to create '/w/.git/index.lock': File exists. No tries were made.");
   assert.ok([...none.root.querySelectorAll('.wft-acts button')].some((b) => b.textContent === 'Finish the rest'));
-  // Finish the rest after some tries were done: the before run is made again first, so no more tries were made.
   assert.equal(stoppedLine('worca-before', 'EBUSY: resource busy'), 'Worca could not run the command before the change: EBUSY: resource busy. No more tries were made.');
   assert.equal(boot(progress({ done: 0 }, { status: 'stopped', stopReason: 'worca-before', stopDetail: null })).root.querySelector('.wft-stopped').textContent,
     'Worca could not run the command before the change. No tries were made.');
 });
 
-// ---- The page in the app ----
 const WF = { id: 'wf_g', name: 'Graph one', version: 2, domain: 'coding', wires: [],
   nodes: [{ id: 'n_task', kind: 'task', x: 60, y: 200, config: {} }, { id: 'n_end', kind: 'end', x: 960, y: 200, config: {} }] };
 const TESTS = '/api/workflows/wf_g/tests';
 const RUN = `GET ${TESTS}/runs/9`;
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
-let answers = {};   // 'METHOD path' -> what the server answers
+let answers = {};
 
 const app = useSharedApp({ before, beforeEach, after }, {
   flags: { workflowTests: true },

@@ -1,8 +1,3 @@
-// test/slack-chat-worker.test.mjs — the slack-chat example plugin's Socket
-// Mode worker, in-process with injected fetchFn + a scripted FakeWebSocket:
-// ack-before-process, own/bot/subtype filtering, disconnect->fresh-URL reopen,
-// chat.postMessage error mapping (200 {ok:false} convention), and freeform chat:
-// Block Kit controls, interactive envelopes, modals, threads, edits, reactions.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -34,7 +29,6 @@ class FakeWebSocket {
   send(data) { this.sent.push(JSON.parse(data)); }
   close() { this.emit('close', {}); }
   emit(type, ev) { for (const cb of this.listeners[type].splice(0)) cb(ev); if (type === 'message') this.listeners.message = this.listeners.message; }
-  // message listeners persist; close/error are once-style in the worker
   message(obj) { for (const cb of this.listeners.message) cb({ data: JSON.stringify(obj) }); }
 }
 
@@ -103,7 +97,6 @@ test('socket lifecycle: hello -> connected; envelopes acked BEFORE processing; f
     meta: { platform: 'slack', messageId: '1.2', ts: '1.2', threadTs: null, team: 'T1', isGroup: true, mentionsBot: false, botId: 'USELF' },
   });
 
-  // filtered: own message, bot message, subtype, non-allowlisted channel — all acked, none emitted
   for (const ev of [
     { type: 'message', channel: 'C1', user: 'USELF', text: 'me' },
     { type: 'message', channel: 'C1', bot_id: 'B1', user: 'U2', text: 'bot' },
@@ -114,7 +107,6 @@ test('socket lifecycle: hello -> connected; envelopes acked BEFORE processing; f
   }
   assert.equal(events.inbound.length, 1);
 
-  // A 1:1 DM (channel_type "im") is the only non-group chat; anything else counts as a group.
   sock.message({ type: 'events_api', envelope_id: 'env-2',
     payload: { event: { type: 'message', channel: 'C1', channel_type: 'im', user: 'U9', text: '/direct x', ts: '1.3' } } });
   assert.equal(events.inbound[1].meta.isGroup, false);
@@ -229,13 +221,10 @@ test('mrkdwn render escapes Slack control sequences in every segment kind', () =
   assert.match(out, /<https:\/\/x\.test\/\?a=1&amp;b=2\|&lt;label&gt;>/);
 });
 
-// ── freeform chat: controls, interactions, threads, edits, reactions ──────────────────────────
-
 const REF = 'AbCdEfGhIjKlMnOpQrStUvWx';
 const REF2 = 'ZyXwVuTsRqPoNmLkJiHgFeDc';
 const MODAL = { title: 'Request changes to this run', fields: [{ id: 'text', label: 'What should change?', style: 'paragraph', required: true, maxLength: 4000 }] };
 
-/** A started worker over a recording Web API stub: `api[method](body)` answers one call (default {ok:true, ts}). */
 async function slackWorker(config = {}, { state = {}, api = {}, files = null } = {}) {
   FakeWebSocket.instances = [];
   const calls = [];
@@ -277,7 +266,6 @@ async function slackWorker(config = {}, { state = {}, api = {}, files = null } =
   return { w, sock, calls, events, state, sleeps, ctx, event, interactive };
 }
 
-/** A button click on a message inside the thread rooted at `threadTs` (null = a top-level message). */
 const clickPayload = (actionId, { channel = 'C1', threadTs = '100.1', user = 'U1', trigger = 'trig-1', type = 'button', value, blocks } = {}) => ({
   type: 'block_actions', trigger_id: trigger, team: { id: 'T1' }, user: { id: user, username: 'ada' },
   channel: { id: channel }, container: { type: 'message', channel_id: channel, message_ts: '200.9', ...(threadTs ? { thread_ts: threadTs } : {}) },
@@ -418,7 +406,6 @@ test('freeform threads: a top-level mention starts one; replies in the bot\'s th
   assert.equal(isValidIncoming(m), true);
   assert.equal(stripBotMention(m.text, m.meta.botId), 'plan the release', 'the host strips the Slack mention token');
 
-  // The bridge posts the header with options.thread: Slack threads need no create call.
   const header = await first.w.send('C1', { title: null, severity: 'info', body: [{ kind: 'markdown', value: '**worca chat**' }] },
     { thread: { fromMessageId: '100.1', name: 'worca: plan the release' } });
   assert.deepEqual(header, { ok: true, chunks: 1, messageIds: ['200.1'], threadId: 'C1:100.1' });
@@ -436,7 +423,6 @@ test('freeform threads: a top-level mention starts one; replies in the bot\'s th
   assert.equal(first.events.inbound.length, 2, 'edits are ignored');
   await first.w.stop();
 
-  // A new worker process with the persisted state (the host replays ctx.state in `hello`).
   const second = await slackWorker({ channelAllowlist: 'C2' }, { state: { freeformThreads: ['C1:100.1'] } });
   second.event({ type: 'message', channel: 'C1', user: 'U1', text: 'still here', ts: '100.4', thread_ts: '100.1' });
   assert.equal(second.events.inbound[0]?.chatId, 'C1:100.1', 'the bot\'s own thread passes the listen filter and keeps its chat id');
@@ -462,7 +448,7 @@ test('send: controls ride Block Kit on the last chunk; edits update in place and
     return json({ ok: true, ts: '200.7' });
   } } });
   const controls = [{ kind: 'button', ref: REF, label: 'Start run', style: 'primary' }];
-  const long = 'a'.repeat(3500);   // one plain message (4000), two with controls (3000)
+  const long = 'a'.repeat(3500);
   const r = await w.send('C1:100.1', { title: null, severity: 'info', body: [{ kind: 'text', value: long }], controls });
   assert.equal(r.chunks, 2, 'with controls, text is cut at a section\'s 3000 characters');
   const [p1, p2] = calls.filter((c) => c.method === 'chat.postMessage').map((c) => c.body);
@@ -621,12 +607,12 @@ test('chat context: a start mention inside a thread the bot did not open quotes 
   assert.ok(state.freeformThreads.includes(`C1:${ROOT_TS}`));
 
   const reads = () => calls.filter((c) => c.method === 'conversations.replies').length;
-  event(mentionIn(ROOT_TS, { ts: '1700000000.000600', text: '<@UBOT> and this?' }));      // in the now-bound thread
+  event(mentionIn(ROOT_TS, { ts: '1700000000.000600', text: '<@UBOT> and this?' }));
   const bound = await waitFor(() => events.inbound[1]);
   assert.equal(bound.chatId, `C1:${ROOT_TS}`);
   assert.equal(bound.replyTo, undefined, 'the root is the conversation\'s own start');
-  event(mentionIn('1700000000.000700', { ts: '1700000000.000800', user: 'U8' }));          // not a member
-  event(mentionIn('1700000000.000900', { ts: '1700000000.001000', channel: 'C2' }));       // not an allowed channel
+  event(mentionIn('1700000000.000700', { ts: '1700000000.000800', user: 'U8' }));
+  event(mentionIn('1700000000.000900', { ts: '1700000000.001000', channel: 'C2' }));
   await waitFor(() => events.inbound.length === 4);
   assert.equal(reads(), 1, 'no read for a stranger or an unlisted channel');
   assert.ok(events.inbound.slice(2).every((x) => x.replyTo === undefined));
@@ -764,7 +750,6 @@ test('chat context guards: an app_mention twin without channel_type still lets h
     'conversations.history': () => json({ ok: true, messages: [{ ts: '1700000000.000050', user: 'U2', text: 'before' }] }),
   } });
   const reads = () => calls.filter((c) => c.method === 'conversations.replies').length;
-  // Slack's app_mention event carries no channel_type, and it can arrive before its message twin.
   event({ type: 'app_mention', channel: 'C1', user: 'U9', text: '<@UBOT> top', ts: '1700000000.000060' });
   event({ type: 'message', channel: 'C1', channel_type: 'channel', user: 'U9', text: '<@UBOT> top', ts: '1700000000.000060' });
   await waitFor(() => events.inbound[0]);
@@ -772,7 +757,7 @@ test('chat context guards: an app_mention twin without channel_type still lets h
   assert.equal(events.inbound[0].meta.mentionsBot, true);
   assert.equal(reads(), 0, 'a top-level mention reads no thread root');
   assert.deepEqual((await w.history('C1', '1700000000.000060', 5)).map((q) => q.text), ['before'], 'the twin that carried channel_type still counts');
-  event(mentionIn(ROOT_TS));                                                                     // its root read hangs
+  event(mentionIn(ROOT_TS));
   event({ type: 'message', channel: 'C1', channel_type: 'channel', user: 'U5', text: 'next', ts: '1700000000.000700' });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(events.inbound.length, 1, 'a later message in the channel waits for the pending read');
@@ -808,7 +793,7 @@ test('files: plan-hidden, check_file_info, tombstoned, odd-port and userinfo URL
 
 test('history(): a long answer drops its oldest messages to stay under the 1 MiB frame', async () => {
   const big = Array.from({ length: 50 }, (_, i) => ({ ts: `1700000000.${String(1000 + i).padStart(6, '0')}`, user: 'U2', text: '中'.repeat(4000),
-    files: Array.from({ length: 10 }, (_, k) => fileOf(`${'中'.repeat(240)}${k}.md`)) })).reverse();   // Slack answers newest first
+    files: Array.from({ length: 10 }, (_, k) => fileOf(`${'中'.repeat(240)}${k}.md`)) })).reverse();
   const { w, events, event } = await slackWorker(FF, { api: { 'conversations.history': () => json({ ok: true, messages: big }) } });
   event({ type: 'message', channel: 'C1', channel_type: 'channel', user: 'U9', text: 'hi', ts: '1700000000.009000' });
   await waitFor(() => events.inbound[0]);

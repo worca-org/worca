@@ -1,5 +1,3 @@
-// test/ask-tab-tools.test.mjs — the chat's tab tools in the MCP child (issue 1064 slice 3): listed only with the bridge,
-// a thin forward to the server, read_tab marked untrusted and redacted, and the bridge client's own refusals.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAskTools } from './helpers/ask-tools.mjs';
@@ -7,13 +5,11 @@ import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { defaultTabDeps } from '../src/core/ask/tab-deps.mjs';
 
 const NAMES = ['open_tab', 'screenshot_tab', 'read_tab'];
-// A bridge that has the tab tools always brings all three calls (tab-deps.mjs), and open is the one that lists them.
 const open = async () => { throw new Error('nothing opens a tab in this row'); };
 const make = (tabs) => createAskTools({ limits: ASK_LIMITS, redact: (s) => String(s).replace(/ghp_\w+/g, 'ghp_<redacted>'), ...(tabs ? { tabs } : {}) });
 
 test('the tab tools are listed and callable only with the bridge', async () => {
   assert.deepEqual(make(null).list().filter((d) => NAMES.includes(d.name)), []);
-  // The handler always exists (as commandsOf's do): without the bridge it refuses with its own text.
   await assert.rejects(make(null).call('read_tab', { tabId: 'tab_a' }), /read_tab: the tool panel's tabs are not reachable/);
   assert.deepEqual(make({ open: async () => ({}) }).list().map((d) => d.name).slice(-3), NAMES, 'spread on the end: default pins unchanged');
   assert.deepEqual(make({ startDesign: async () => ({}) }).list().filter((d) => NAMES.includes(d.name)), [], 'a bridge with only start_design (Tool panel flag off) lists no tab tool');

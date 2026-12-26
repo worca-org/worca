@@ -1,5 +1,3 @@
-// src/core/actions/spawn.mjs — spawn a stored action command through the OS shell and stop
-// its whole process tree. Mirrors graph/script-runner.mjs (#runtime shell form + killTree).
 import { spawn } from 'node:child_process';
 import { killTree } from '../graph/script-runner.mjs';
 import { stripHostCredentials } from '../host-credentials.mjs';
@@ -19,7 +17,6 @@ export function shellArgv(command, platform = process.platform, env = process.en
   return { file: '/bin/sh', args: ['-c', command], verbatim: false };
 }
 
-/** Live children, reaped synchronously if the host exits without a graceful stop. */
 const live = new Map();
 // Why: An exiting server runs no async stop: without this its services live on and hold their ports.
 process.on('exit', () => { for (const [child, platform] of live) killTree(child, platform); });
@@ -28,7 +25,7 @@ export function spawnActionProcess({ command, cwd, env, platform = process.platf
   const { file, args, verbatim } = shellArgv(command, platform, env);
   const child = spawnImpl(file, args, {
     cwd, env,
-    detached: platform !== 'win32',          // own process group → kill(-pid) reaches grandchildren
+    detached: platform !== 'win32',
     windowsHide: true,
     windowsVerbatimArguments: verbatim,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -36,7 +33,7 @@ export function spawnActionProcess({ command, cwd, env, platform = process.platf
   live.set(child, platform);
   const pump = (stream, name) => {
     // Why: Out of file handles, spawn gives no streams: a throw here would end the server.
-    if (!stream) return;   // out of file handles: the caller hears the child's 'error'
+    if (!stream) return;
     let buf = '';
     stream.setEncoding('utf8');
     stream.on('data', (d) => {
@@ -53,17 +50,16 @@ export function spawnActionProcess({ command, cwd, env, platform = process.platf
   return child;
 }
 
-/** SIGTERM the group, wait `graceMs`, then killTree (SIGKILL group / taskkill /T /F). */
 export async function stopProcess(child, { graceMs = 3000, platform = process.platform } = {}) {
-  if (!child?.pid) return;                                               // never spawned
+  if (!child?.pid) return;
   // Why: Kill the group even when the leader has exited: a grandchild may live on and keep the port.
-  if (child.exitCode !== null || child.signalCode !== null) { killTree(child, platform); return; }   // leader gone: reap the group
+  if (child.exitCode !== null || child.signalCode !== null) { killTree(child, platform); return; }
   const closed = new Promise((r) => child.once('close', r));
-  if (platform !== 'win32') { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { /* gone */ } } }
+  if (platform !== 'win32') { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch {} } }
   const timer = new Promise((r) => setTimeout(r, platform === 'win32' ? 0 : graceMs).unref());
   await Promise.race([closed, timer]);
   // Why: Also after a clean end: a grandchild that ignores SIGTERM outlives its parent.
-  killTree(child, platform);               // always: reaches a grandchild that outlived its parent
+  killTree(child, platform);
   await Promise.race([closed, new Promise((r) => setTimeout(r, 2000).unref())]);
   child.stdout?.destroy(); child.stderr?.destroy();
 }

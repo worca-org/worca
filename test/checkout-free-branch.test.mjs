@@ -1,5 +1,3 @@
-// test/checkout-free-branch.test.mjs — freeBranchCheckout (#619): before a PR fix run, Worca
-// releases a branch checkout only when it provably owns the one holder and nothing uses it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
@@ -107,7 +105,6 @@ test('main, a foreign worktree, and an external (linked) holder are refused', as
   await assert.rejects(freeBranchCheckout({ projectDir: repo, branch: 'worca-cc/foreign' }), { code: 'FOREIGN_HOLDER' });
   assert.equal(existsSync(wt), true);
 
-  // useExisting links the person's own folder: external, never released.
   const repo2 = freshRepo(); git(repo2, ['branch', 'worca-cc/ext']);
   const { id } = await seedDoneRun(repo2, 'worca-cc/ext');
   const wt2 = tmpDir('worca-cc-fb-ext-'); created.push(wt2);
@@ -140,7 +137,6 @@ test('a checkout deleted by hand holds its branch no longer, on a project run an
   } })));
 
   const repo = freshRepo();
-  // Another run's checkout that is gone may have been moved away by a person: its branch was not asked for.
   const gone = {};
   for (const feature of ['worca-cc/asked', 'worca-cc/other']) {
     git(repo, ['branch', feature]);
@@ -231,7 +227,7 @@ test('an archived run lets go of no checkout: archive kept the branch for the on
   const { members: [m] } = await checkoutRun({ id });
   const putBack = moveAway(m.worktreeDir);
   await archivePipeline({ key, id });
-  git(repo, ['branch', 'worca-cc/gone']);   // and a run in the list whose own checkout is gone, on a branch of its own
+  git(repo, ['branch', 'worca-cc/gone']);
   const { members: [other] } = await checkoutRun({ id: (await seedDoneRun(repo, 'worca-cc/gone')).id });
   await rm(other.worktreeDir, { recursive: true, force: true });
   await freeBranchCheckout({ projectDir: repo, branch: 'worca-cc/arch' }).catch(() => {});
@@ -375,7 +371,7 @@ test('Discard of a checkout that the person had moved away: what they committed 
 });
 
 test('a home below a folder with an accent as Finder writes it: git still lets go of what Worca removed, and a person\'s commit still keeps its branch', { skip: process.platform !== 'darwin' && 'only macOS has two spellings of one name' }, async () => {
-  const home = join(tmpDir('worca-cc-accent-'), 'Mu\u0308ller');   // decomposed, while git writes the composed form
+  const home = join(tmpDir('worca-cc-accent-'), 'Mu\u0308ller');
   mkdirSync(home);
   const prev = process.env.WORCA_HOME;
   process.env.WORCA_HOME = home; _resetForTests();

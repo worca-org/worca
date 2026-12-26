@@ -1,4 +1,3 @@
-// ui/public/comment-thread.mjs — DOM-free grouping + the relative time label.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { groupCommentThreads, commentWhen } from '../ui/public/comment-thread.mjs';

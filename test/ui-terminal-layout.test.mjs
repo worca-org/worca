@@ -1,5 +1,3 @@
-// test/ui-terminal-layout.test.mjs — the pane coexists with the page and the toasts; no colour literals (#573); and what
-// the app hands the tool panel: the openers, the shells' frames, the connection, closed chats, Escape.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -27,7 +25,6 @@ test('the icon strip lives in the run bars; the project title row keeps its term
   assert.equal(html.match(/class="term-opener btn"/g)?.length, 1);
   assert.ok(html.indexOf('class="term-opener', html.indexOf('<h1 class="pd-title"></h1>')) - html.indexOf('<h1 class="pd-title"></h1>') < 400);
   assert.equal(html.match(/<span class="tool-icons" data-tool-icons role="group" aria-label="Tools"><\/span>/g)?.length, 2);
-  // Run page restyle 09 (C1): each bar's strip leads its row, before that bar's Run after button.
   for (const after of ['class="btn rd-after"', 'class="btn hd-after"']) {
     const at = html.indexOf(after);
     const strip = html.lastIndexOf('data-tool-icons', at);
@@ -61,8 +58,6 @@ test('the tool panel\'s lines meet the page\'s: the strip is the top bar\'s heig
   assert.match(head, /align-items:flex-end;/, 'the folder tabs sit on the hairline');
   assert.match(head, /padding:0 8px 0 12px;/);
   assert.match(head, /border-bottom:1px solid var\(--line\);/);
-  // +, maximize and hide: 28px like the tabs and on the hairline like them, so their centres meet; the hairline shows
-  // through their transparent bottom border (no fill under it on hover or pressed).
   const btn = ruleBody('.tool-head > .btn');
   assert.match(btn, /margin-bottom:-1px;/);
   assert.match(btn, /background-clip:padding-box;/);
@@ -70,8 +65,6 @@ test('the tool panel\'s lines meet the page\'s: the strip is the top bar\'s heig
   for (const sel of ['.chat-head', '.dz-stage-head']) {
     assert.match(ruleBody(sel), /(?:^|;)height:var\(--chat-head-h\);/, `${sel}: 52px, border included`);
   }
-  // Each kind's first bar takes the chat head's height on the chat page only: elsewhere (the run pages' .rd-bar/.hd-bar,
-  // the project page) it keeps its content size, so its line never ends a pixel off a run bar's.
   for (const sel of ['.term-context', '.tool-crumbs', '.tool-browser-bar', '.tool-changes-bar']) {
     assert.doesNotMatch(ruleBody(sel), /height|align-content/, `${sel}: content-sized off the chat page`);
   }
@@ -111,7 +104,6 @@ test('the pane\'s own tab strip is gone; the tool strip hides nothing it needs',
 test('the context is one line that fits a phone: the folder ellipsizes, an empty context takes no room', () => {
   assert.match(css, /\.term-folder\{[^}]*min-width:0;[^}]*text-overflow:ellipsis;white-space:nowrap;\}/);
   assert.ok(css.includes('.term-context:empty{display:none;}'));
-  // every colour outside the --term-* token block is a token (the block's own light-dark() pairs are checked below)
   const rules = css.slice(css.indexOf('.term-pane{'), css.indexOf('@media (max-width:879px){ body.term-open')).replace(TERM_BLOCK, '');
   assert.doesNotMatch(rules, /#[0-9a-f]{3,8}\b/i, 'tokens only');
 });
@@ -120,7 +112,7 @@ test('every .tov class the Overview builds has a rule; the chevron has its reduc
   const pane = readFileSync(new URL('../ui/public/terminal/terminal-pane.css', import.meta.url), 'utf8');
   const src = readFileSync(new URL('../ui/public/tool-overview.mjs', import.meta.url), 'utf8');
   const classes = new Set(['tov', ...[...src.matchAll(/\btov-[a-z]+(?:-[a-z]+)*/g)].map((m) => m[0])]);
-  classes.delete('tov-section');   // the data-tov-section attribute, not a class
+  classes.delete('tov-section');
   assert.ok(classes.size >= 18, [...classes].join(' '));
   for (const c of classes) assert.match(pane, new RegExp(`\\.${c}(?![a-z-])[^{]*\\{`), `.${c} has a rule`);
   assert.ok(css.includes('.tov{'), 'the part is in the shipped stylesheet');
@@ -132,15 +124,11 @@ test('every .tov class the Overview builds has a rule; the chevron has its reduc
   }
 });
 
-// ── the terminal's theme (#1837): token pairs, no restated theme hex, contrast from the values themselves ─────────
-const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');   // the theme tokens' comments hold colour words and ratios too
+const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
 const hexRe = /#[0-9a-fA-F]{6}\b/g;
 const termBlock = css.match(TERM_BLOCK)[0];
-/** Splits "a,b" at the top-level comma (an arm may hold var(...) or rgba(...)). */
 const splitArms = (v) => { let d = 0; for (let i = 0; i < v.length; i++) { if (v[i] === '(') d++; else if (v[i] === ')') d--; else if (v[i] === ',' && !d) return [v.slice(0, i).trim(), v.slice(i + 1).trim()]; } return null; };
-/** The declared value of a custom property in the first rule that sets it (theme block or terminal block). */
 const decl = (name) => { const m = bare.match(new RegExp(`(?:^|[;{\\s])${name}:((?:[^;{}()]|\\((?:[^()]|\\([^()]*\\))*\\))*)[;}]`)); return m && m[1].trim(); };
-/** A token's colour in one theme: light-dark() picks its arm, var() follows the name; the result is a hex. */
 const resolve = (value, theme) => {
   const v = value.trim();
   const ld = v.match(/^light-dark\((.*)\)$/s);
@@ -171,7 +159,6 @@ test('the terminal surface is --field with its own edge, and every --term-* toke
 test('the terminal block restates no hex that a theme token already holds', () => {
   const theme = new Set();
   for (const m of bare.replace(termBlock.replace(/\/\*[\s\S]*?\*\//g, ''), '').matchAll(/(--[\w-]+):([^;{}]*(?:\([^()]*\)[^;{}]*)*);/g)) {
-    // the tokens the terminal's colours come from: the surfaces, the inks and the status hues (not every grey another widget uses)
     if (!/^--(panel|field|line|line-2|ink|ink-2|ink-3|(red|green|amber|blue|pink|teal)(-ink|-ink-strong)?)$/.test(m[1])) continue;
     for (const h of m[2].match(hexRe) || []) theme.add(h.toUpperCase());
   }
@@ -194,13 +181,12 @@ test('all 16 ANSI colours read at 4.5:1 or better on the terminal surface, in bo
   }
 });
 
-// ── the tool panel and its terminal in the app ─────────────────────────────────────────────────────────────────────
 const PK = 'app-0000aaaa';
 const PK2 = 'api-0000bbbb';
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const shell = (id, extra = {}) => ({ id, scope: 'project', projectKey: PK, label: id, mode: 'pty', status: 'running', folder: 'ok', commands: 0,
   createdAt: '2026-10-03T10:00:00.000Z', cwd: '/tmp/app', ...extra });
-const shells = [];   // what the server lists; the start below adds one
+const shells = [];
 const history = historyArms({ rows: [ROW], detail: DETAIL, budget: okBudget() });
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url, opts) => {
   const path = url.split('?')[0];
@@ -244,7 +230,7 @@ test('the socket drops: the terminal says it is reconnecting and nothing is writ
   const old = app.wsBox.ws;
   const sent = [];
   old.send = (s) => sent.push(JSON.parse(s));
-  old.dispatch('close', { code: 4001 });                     // 4001: reconnect after 50 ms
+  old.dispatch('close', { code: 4001 });
   assert.match(panel().querySelector('.term-offline')?.textContent || '', /^Reconnecting to the worca server/);
   panel().querySelector('.term-hide').click(); await app.settle(4);
   assert.deepEqual(sent, [], 'the detach is not lost in a closed socket');
@@ -283,12 +269,11 @@ test('a run whose saved run arrives only with a later hello: its tools come with
 test('Escape typed in the terminal is the shell\'s on every page whose own Escape closes something', async () => {
   const doc = () => app.document;
   const hash = () => app.window.location.hash;
-  // The slide layout, where a run page's own Escape steps back to the list.
   const slide = () => { doc().getElementById('runs-shell').dataset.layout = 'slide'; };
   const stays = async (open, still, gone) => {
     await open(); await app.settle(8);
     assert.ok(still(), 'precondition: the page is open');
-    const inside = doc().createElement('button');             // any control in the pane: the Catalogue lets a text field keep its Escape anyway
+    const inside = doc().createElement('button');
     doc().querySelector('body > .term-pane').append(inside);
     try {
       pressEscape(app.window, inside); await app.settle(4);

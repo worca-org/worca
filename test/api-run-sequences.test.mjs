@@ -1,6 +1,3 @@
-// test/api-run-sequences.test.mjs — run sequences over HTTP (plan 04, 04-1a): the API's door POST /api/run-sequences,
-// GET /api/run-sequences/:id, the members run one after another on the branch of the one before, and a member's
-// ticket is changed only from its sequence. Booted like test/api-schedules.test.mjs (mock mode, no scheduler timer).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -11,8 +8,8 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { useSandboxHome } from './helpers/source-branch-current.mjs';
 
-useTempHome(after); // outer isolation: the runs finish ASYNC in-process
-useSandboxHome(after); // settings.json (the enforced tags) resolves under HOME, never the developer's
+useTempHome(after);
+useSandboxHome(after);
 
 let homeDir, prevHome, srv, base, mod, runs, schedulerTick, getDb, dir, folder, gitKey, folderKey;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -25,7 +22,6 @@ async function untilSettled(runId, ms = 90000) {
   while (Date.now() - t0 < ms) {
     const e = runs.get(runId);
     if (e && settled.has(String(e.status || ''))) return e;
-    // A mock wf_default run parks at its clarify question: answer it as auto mode would (api-schedules pattern).
     const pq = e && e.pendingQuestion;
     if (pq && !answered.has(`${runId}:${pq.id}`)) {
       answered.add(`${runId}:${pq.id}`);
@@ -62,7 +58,7 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  mod = await import('../ui/server.mjs'); // imported => no port bind, no scheduler timer
+  mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs, schedulerTick } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   const { addProject } = await import('../src/core/projects.mjs');
@@ -83,7 +79,7 @@ after(async () => {
   await rmWithRetry(folder);
 });
 
-let made = null; // the three-member sequence the first test makes and the second one drives to its end
+let made = null;
 
 test('POST /api/run-sequences: 400 for one member, for a forward dependsOn, for a Folder project; 201 { id } for three mock members', async () => {
   const bad = async (body, re) => {
@@ -97,8 +93,6 @@ test('POST /api/run-sequences: 400 for one member, for a forward dependsOn, for 
   await bad({ ...ok, members: three().map((m, i) => (i === 1 ? { ...m, dependsOn: [3] } : m)) }, /^Run 2 builds on run 3, which does not come before it\./);
   await bad({ ...ok, projectKey: folderKey, members: three() }, /^A run sequence needs one Git project\.$/);
   await bad({ ...ok, members: three(), colour: 'red' }, /^unknown field "colour"$/);
-  // M4: the shared settings are checked as POST /api/run checks them, before anything is stored (a fired member's
-  // ticket skips the overlay and strict-tag checks, and a bad set would fail every member and every Retry).
   await bad({ ...ok, members: three(), guardrailsId: 'nope' }, /^unknown guardrailsId "nope"$/);
   await bad({ ...ok, members: three(), guardrailsId: 7 }, /^guardrailsId must be a string$/);
   await bad({ ...ok, members: three(), overlay: { nodes: { n_nothere: { model: 'no-such-model' } } } }, /n_nothere/);
@@ -111,7 +105,6 @@ test('POST /api/run-sequences: 400 for one member, for a forward dependsOn, for 
   await bad({ ...ok, members: three(), labels: 'urgent' }, /^labels: labels must be a list of strings$/);
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n, 0, 'a refusal stores nothing');
 
-  // The API's door answers like startRunHandler while the server drains (Δ4).
   mod._testing.ctx.DRAIN.on = true;
   try {
     const r = await post('/api/run-sequences', { ...ok, members: three() });
@@ -126,11 +119,9 @@ test('POST /api/run-sequences: 400 for one member, for a forward dependsOn, for 
   assert.match(out.id, /^seq_[0-9a-f]{12}$/);
   assert.deepEqual(Object.keys(out), ['id']);
   made = out.id;
-  // Who started it and the source that named them ride every member's request (#1898): here the local machine.
   for (const row of getDb().prepare('SELECT request FROM run_sequence_members WHERE sequence_id = ?').all(made)) {
     assert.deepEqual(JSON.parse(row.request).internal, { startedBy: 'local', startedBySource: 'local' });
   }
-  // The create ticked the scheduler: member 1 started at once.
   const [t1] = memberTickets(made);
   assert.ok(runs.get(t1), 'member 1 runs');
   assert.equal((await (await fetch(`${base}/api/run-sequences/seq_000000000000`)).json()).error, 'No run sequence seq_000000000000.');
@@ -161,7 +152,6 @@ test('three mock members run one after another, each on the branch of the one be
   assert.deepEqual(view.members.map((m) => [m.position, m.title, m.state]), [[1, 'Roles', 'done'], [2, 'Invites', 'done'], [3, 'Billing', 'done']]);
   assert.ok(view.members.every((m) => /^[0-9a-f]{8}$/.test(m.run)), 'each member names its run (wireRun, C5)');
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_sequence_members WHERE sequence_id = ? AND pipeline_id IS NULL').get(made).n, 0);
-  // A member whose run id the wire missed takes it from its fired ticket on the next tick (C5's reconcile).
   getDb().prepare('UPDATE run_sequence_members SET pipeline_id = NULL WHERE sequence_id = ? AND position = 2').run(made);
   await schedulerTick();
   assert.equal(getDb().prepare('SELECT pipeline_id FROM run_sequence_members WHERE sequence_id = ? AND position = 2').get(made).pipeline_id, view.members[1].run);
@@ -171,7 +161,6 @@ test("a member's ticket: run now, cancel and change from the Schedules routes an
   const { createRunSequence, newSequenceId, SEQUENCE_TICKET_REFUSAL } = await import('../src/core/run-sequences.mjs');
   const { getTicket } = await import('../src/core/scheduler.mjs');
   const { validateScheduleChange } = await import('../src/core/ask/schedule-deps.mjs');
-  // Made in the core, not through the door: no tick starts member 1, so both tickets stay scheduled.
   const s = createRunSequence({ id: newSequenceId(), title: 'Held', projectKey: gitKey, projectDir: dir, sourceBranch: 'main', pr: {},
     members: ['One', 'Two'].map((title) => ({ title, request: { projectDir: dir, title, prompt: title, mock: true }, dependsOn: [] })) });
   try {
@@ -186,8 +175,6 @@ test("a member's ticket: run now, cancel and change from the Schedules routes an
         assert.equal(r.status, 409, `${method} ${path}`);
         assert.deepEqual(await r.json(), { error: SEQUENCE_TICKET_REFUSAL });
       }
-      // The chat's own check (change_schedule, the turn's re-check) refuses every member, member 1 included: its
-      // ticket carries no hold, so only the real sequence reader knows it (integration reach, schedule-deps.mjs).
       for (const action of ['move', 'run_now', 'cancel']) {
         assert.deepEqual(await validateScheduleChange({ id: m.ticketId, action, when: 'tomorrow 06:00' }, { timeZone: 'UTC' }),
           { ok: false, errors: [SEQUENCE_TICKET_REFUSAL] }, `${m.title} ${action}`);
@@ -196,7 +183,6 @@ test("a member's ticket: run now, cancel and change from the Schedules routes an
       assert.equal(t.status, 'scheduled');
       assert.equal(t.after ? t.after.policy : null, m === s.members[0] ? null : 'hold');
     }
-    // An unknown ticket still answers the route's own 404 first.
     const r = await call('DELETE', '/api/schedules/zzzzzzzz');
     assert.equal(r.status, 404);
     await r.arrayBuffer();
@@ -239,25 +225,17 @@ test("the start's own gates (review 2, majors A and B): a sequence every fire wo
   };
   const ok = { title: 'Team accounts', projectKey: gitKey, workflowId: 'wf_default', mock: true };
   const at = (i, over) => three().map((m, j) => (j === i ? { ...m, ...over } : m));
-  // A blank brief: the handler answers "prompt or promptMarkdown is required" on every start.
   await refused({ ...ok, members: at(0, { prompt: '   ' }) }, 400, /^Run 1 needs a plan or a brief, not both\.$/);
-  // Workflows the handler refuses on a fired ticket (no shape, no scan target, no memory scope).
   await refused({ ...ok, members: at(1, { workflowId: 'wf_workspace_scan' }) }, 400,
     /^The workflow "wf_workspace_scan" cannot run in a run sequence: the workspace scan starts from the Workspaces view\.$/);
   await refused({ ...ok, workflowId: 'wf_memory_defrag', members: three() }, 400, /cannot run in a run sequence: the Memory defragment workflow needs memoryScope/);
-  // Plan 08 (08-8b): the Verifier's old workflow is gone like every old Shaper id: the start's gate answers the sentence.
   await refused({ ...ok, members: at(2, { workflowId: 'wf_shape_verify' }) }, 400, /^The workflow "wf_shape_verify" no longer exists\. Pick another one\.$/);
-  // Plan 08, C7 (Δ10): an old Shaper id is gone, not refused for a sequence: the sentence alone.
   await refused({ ...ok, members: at(1, { workflowId: 'wf_shape' }) }, 400, /^The workflow "wf_shape" no longer exists\. Pick another one\.$/);
-  // An overlay on Auto (overlayWorkflowRefusal): Auto picks its agents when the run starts.
   await refused({ ...ok, workflowId: 'wf_auto', members: three(), overlay: { nodes: { n_plan: { model: 'claude-opus-5-5', effort: '' } } } }, 400,
     /^overlay needs a saved workflow/);
-  // The engine gate: Codex cannot hold the Normal set's permission rules (the handler's 409 on every fire).
   const eng = await refused({ ...ok, members: three(), engine: 'codex', guardrailsId: 'normal' }, 409, /codex/i);
   assert.equal(eng.code, 'engine-refused');
-  // Enforced tags: a required dimension with no value anywhere (fireTicket would skip every member's ticket).
   const CC = { key: 'cc', label: 'Cost centre', values: ['4410', '4420'], required: true };
-  // The user layer (settings.json under the sandbox HOME) is read in a test only with the fallback allowed.
   const prevFallback = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try {
@@ -265,7 +243,6 @@ test("the start's own gates (review 2, majors A and B): a sequence every fire wo
     const tag = await refused({ ...ok, members: three() }, 422, /^Add Cost centre to start$/);
     assert.deepEqual(tag.fields, { tags: 'Add Cost centre to start' });
     assert.equal(count(), before, 'no refusal stored a sequence');
-    // A pre-filled tag is what every member's ticket keeps.
     await (await post('/api/settings', { tagDimensions: [{ ...CC, default: '4420' }], enforceTags: true })).arrayBuffer();
     const r = await post('/api/run-sequences', { ...ok, members: three() });
     const out = await r.json();
@@ -287,12 +264,10 @@ test("the start's own gates (review 2, majors A and B): a sequence every fire wo
 
 test("M5 at the route: a member fired 4 minutes ago whose run is still starting reads working, and Retry and Skip refuse it (the route's live probe)", async () => {
   const { createRunSequence, newSequenceId, SEQUENCE_REFUSALS } = await import('../src/core/run-sequences.mjs');
-  // Made in the core, not through the door: no tick starts member 1. Its ticket then reads fired with no run row yet.
   const s = createRunSequence({ id: newSequenceId(), title: 'Slow start', projectKey: gitKey, projectDir: dir, sourceBranch: 'main', pr: {},
     members: ['One', 'Two'].map((title) => ({ title, request: { projectDir: dir, title, prompt: title, mock: true }, dependsOn: [] })) });
   const t1 = s.members[0].ticketId;
   getDb().prepare("UPDATE scheduled_runs SET status = 'fired', updated_at = ? WHERE id = ?").run(new Date(Date.now() - 4 * 60_000).toISOString(), t1);
-  // A run still starting (a slow clone, a big copy): live in the runs Map, no pipeline row yet.
   runs.set(t1, { id: t1, kind: 'run', status: 'starting', orch: {}, events: [], pendingQuestion: null });
   const view = async () => { const r = await fetch(`${base}/api/run-sequences/${s.id}`); return r.json(); };
   try {
@@ -304,7 +279,6 @@ test("M5 at the route: a member fired 4 minutes ago whose run is still starting 
     }
     assert.equal(memberTickets(s.id)[0], t1, 'no second ticket on member 1');
   } finally { runs.delete(t1); }
-  // The control: with nothing live, the same member reads failed (the route's probe, not the clock, kept it working).
   assert.equal((await view()).members[0].state, 'failed');
   const r = await post(`/api/run-sequences/${s.id}/cancel`, {});
   assert.equal(r.status, 200);
@@ -318,7 +292,6 @@ test("plan 08 (Δ69): a member whose live run waits on its clarify question read
   const t1 = memberTickets(out.id)[0];
   const view = async () => (await fetch(`${base}/api/run-sequences/${out.id}`)).json();
   try {
-    // A mock wf_default run parks at its clarify question: the run is live, its row active, its ask open.
     const e = await until(async () => { await schedulerTick(); const x = runs.get(t1); return x && x.pendingQuestion && x.pipelineId ? x : null; }, 60000);
     assert.equal(e.pendingQuestion.kind, 'clarify');
     const v = await until(async () => { const x = await view(); return x.members[0].run ? x : null; });
@@ -342,7 +315,6 @@ test('chat flow C15: plansFirst answers 201 with one member, the planning run (p
   await bad({ ...ok, workflowId: 'wf_default' }, '"Default" writes its own plan, so it cannot take one. Pick a workflow that takes a plan, or Auto.');
   await bad({ ...ok, pr: { open: 'draft', mode: 'stacked' } }, 'Plans first opens one pull request at the end.');
   await bad({ ...ok, plansFirst: { ...ok.plansFirst, colour: 'red' } }, 'plansFirst: unknown field "colour"');
-  // The build workflow's checks are a member workflow's: an overlay it does not take is refused too.
   const over = await post('/api/run-sequences', { ...ok, overlay: { nodes: { n_nothere: { model: 'no-such-model' } } } });
   assert.equal(over.status, 400);
   assert.match((await over.json()).error, /n_nothere/);
@@ -355,14 +327,12 @@ test('chat flow C15: plansFirst answers 201 with one member, the planning run (p
     const v = await (await fetch(`${base}/api/run-sequences/${out.id}`)).json();
     assert.deepEqual(v.members.map((m) => [m.position, m.title, m.plans === true]), [[1, 'Plan: Team accounts', true]]);
     assert.deepEqual([v.grow.state, v.grow.workflowId, v.done, v.total], ['pending', 'wf_build_plan', 0, 0], 'no build run yet');
-    // Build anyway answers only a stop for open plans.
     const build = await post(`/api/run-sequences/${out.id}/build`, {});
     assert.deepEqual([build.status, (await build.json()).error], [409, 'This run sequence is not waiting on open plans.']);
   } finally {
     await (await post(`/api/run-sequences/${out.id}/cancel`, {})).arrayBuffer();
     if (runs.get(t1)) { await (await post('/api/stop', { runId: t1 })).arrayBuffer(); await untilSettled(t1); }
   }
-  // A plain sequence reads grow: null, and its members carry no plans key.
   const plain = await (await fetch(`${base}/api/run-sequences/${made}`)).json();
   assert.equal(plain.grow, null);
   assert.ok(plain.members.every((m) => !('plans' in m)));
@@ -393,7 +363,6 @@ test('chat flow C15, workflowTests on: the door checks the workflows\' live vers
     () => refused(/^The workflow ".+" leaves no plan index \(plans\.json\), so nothing can be built from it\.$/));
   await withLiveVersion('wf_build_plan', { live: GRAPH_DEFAULT_WORKFLOW }, () => refused(/writes its own plan, so it cannot take one/));
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n, before, 'a refusal stores nothing');
-  // The reverse: both drafts mid-edit, both live versions fine. The door lets it through.
   const r = await withLiveVersion('wf_plans', { draft: GRAPH_DEFAULT_WORKFLOW },
     () => withLiveVersion('wf_build_plan', { draft: GRAPH_DEFAULT_WORKFLOW }, () => post('/api/run-sequences', body)));
   const out = await r.json();
@@ -414,12 +383,10 @@ test('chat flow C15 (review focus 4): the one pull request does not open when th
   const ended = [];
   const off = seqs.onSequenceEvent((e) => { if (e && e.id === made.id) ended.push(e.type); });
   try {
-    // The planning run ends: done, the only member, its sequence still to grow.
     seedPipelineRow({ id: '7b000001', projectKey: gitKey, title: 'Plan', status: 'done', startedAt: new Date().toISOString() });
     markTicketFired(made.members[0].ticketId, { pipelineId: '7b000001' });
     seqs.noteMemberPipeline(made.members[0].ticketId, '7b000001');
     assert.equal(seqs.readRunSequence(made.id).state, 'working', 'every member settled, the plans not runs yet: working, never done');
-    // The pass reads its plans (the seeded run wrote no index): a growth stop, never the end that opens the one PR.
     await runSequences.noteSequenceStatesNow();
     const v = seqs.readRunSequence(made.id);
     assert.deepEqual([v.state, v.stop && v.stop.reason, v.endedAt], ['stopped', 'no-plans', null]);

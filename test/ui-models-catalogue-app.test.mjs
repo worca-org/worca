@@ -1,9 +1,3 @@
-// test/ui-models-catalogue-app.test.mjs — the Catalogue tab wired into the booted app (models-menu P4, Task 6): the tab
-// count, the side panel (open, close, Escape, deep link, leaving the tab), the toolbar (search, Show all), the group
-// menu (Default for new runs), the hide switch per harness, the sub-group fixes, the panel's actions (Test, Edit,
-// Delete, Used by) and the reads (a project's /api/models, a settings-changed frame). Stubs route by METHOD and path.
-// One app per file (test/helpers/shared-app-boot.mjs); the page loaded on a model's own address is in
-// test/ui-models-catalogue-app-deep-link.test.mjs.
 import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -13,7 +7,6 @@ import { confirmDialog, dialogText } from './helpers/confirm-modal.mjs';
 import { pressEscape } from './helpers/popups.mjs';
 import { data } from './helpers/models-catalogue-fixture.mjs';
 
-// A throw in an app.js listener reaches the window's `error` event, never the test: every test ends with none.
 const pageErrors = [];
 afterEach(() => { assert.deepEqual(pageErrors.splice(0), []); });
 
@@ -22,8 +15,6 @@ const ENGINE_NAMES = ['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose',
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
 
-/** GET /api/models as the server sends it: the fixture's rows without the page's own facts, `providers` as the
- *  server's list of names (app.js replaces it with the GET /api/providers payload), and two uses of my-copilot-gpt. */
 function modelsBody(extra = {}) {
   const { legacy, projectName, providers, engines, runEngine, engineLocks, justImported, ...rows } = data();
   return {
@@ -37,8 +28,6 @@ function modelsBody(extra = {}) {
 
 const ok = (body) => ({ status: 200, body });
 
-/** The server: `arms` first, [method, path, body | () => ({ status, body })] (a path matches by prefix, so the more
- *  specific arms come first), then the defaults. `calls` gets every "<METHOD> <url>", `posts` every parsed POST body. */
 function server({ arms = [], settings = {}, projects = [], config = { steps: {}, customModels: [] }, calls = [], posts = [] } = {}) {
   const all = [
     ...arms,
@@ -71,14 +60,11 @@ const app = useSharedApp({ before, beforeEach, after }, {
   setup: (window) => { window.addEventListener('error', (e) => pageErrors.push(String(e.error?.stack || e.message))); },
 });
 
-// The page asks /api/engines again after 60 s. Each boot() moves the clock past that, so its own answer is the one read.
 const realNow = Date.now;
 let ahead = 0;
 Date.now = () => realNow() + ahead;
 after(() => { Date.now = realNow; });
 
-/** The Catalogue keeps its search, chip, Source and open groups for the session: put them back through the page's own
- *  controls. */
 function tidyCatalogue() {
   const { window, document: doc } = app;
   const set = (sel, value, type) => {
@@ -96,14 +82,12 @@ function tidyCatalogue() {
 }
 
 let projectsShown = [];
-/** The shared app as a test wants it, opened on `hash` with ONE route. `arms`, `settings` and `config`: see server().
- *  `projects`: the registered projects; the first one is the selected one. */
 async function boot({ hash = '', projects = [], ...answers } = {}) {
   tidyCatalogue();
   const calls = [];
   const posts = [];
   await app.fresh({ fetchHandler: server({ ...answers, projects, calls, posts }) });
-  ahead += 130_000;   // past the 60 s of an answer read at 61 s from now (the test that moves the clock itself)
+  ahead += 130_000;
   if (projects.length || projectsShown.length) {
     projectsShown = projects;
     frame('projects-changed');
@@ -131,7 +115,6 @@ const clearToasts = (doc) => doc.getElementById('toasts').replaceChildren();
 
 test('1: the tab count is the listed models, also after Jobs and back', async () => {
   const { window, doc } = await boot({ hash: 'models' });
-  // 10 distinct ids without a project: 2 Claude, 2 Codex and 1 Copilot built-in, 3 of yours, 1 plugin, 1 team.
   assert.equal(pill(doc).hidden, false);
   assert.equal(pill(doc).textContent, '10');
   assert.equal(doc.querySelector('#models-list .mv-filters .filter-chip[data-filter="all"] .n').textContent, '10');
@@ -192,7 +175,7 @@ test('4: search keeps focus and caret; Show all clears', async () => {
   const search = doc.querySelector('#models-list .mv-search');
   search.focus();
   search.value = 'zz';
-  search.setSelectionRange(1, 1);   // typed in the middle: a redrawn field would put the caret at the end
+  search.setSelectionRange(1, 1);
   search.dispatchEvent(new window.Event('input', { bubbles: true }));
   const again = doc.querySelector('#models-list .mv-search');
   assert.equal(doc.activeElement, again, 'the redrawn field has the focus');
@@ -219,7 +202,6 @@ test('5: hide Codex built-ins: the setting, the toast, a fresh read; an open Cod
   assert.match(lastToast(doc).title, /^OpenAI Codex's built-in models hidden from every picker\. Runs that already use one keep working\.$/);
   assert.ok(reads(calls) > before, '/api/models was read again');
   assert.equal(side(doc), null, 'the panel showing a Codex built-in closed');
-  // Claude's switch keeps its own setting.
   const claudeCb = group(doc, 'claude').querySelector('.mv-hide-builtin[data-engine="claude"]');
   clearToasts(doc);
   posts.length = 0;
@@ -289,7 +271,6 @@ test('9b: Test writes into the panel; a use opens its block on the Jobs tab', as
   const btn = doc.querySelector('#model-panel-host .mdl-act[data-act="test"]');
   assert.equal(btn.disabled, false);
   press(window, btn);
-  // PAN-3: the button itself reads "Testing…" with the spinner, then "Works"; the line under it holds the answer.
   assert.equal(btn.textContent, 'Testing…');
   assert.ok(btn.querySelector('.btn-spin') && btn.classList.contains('is-busy'), 'the spinner shows while it runs');
   assert.equal(doc.querySelector('#model-panel-host .mdl-test-result').textContent, '');
@@ -298,12 +279,11 @@ test('9b: Test writes into the panel; a use opens its block on the Jobs tab', as
   assert.ok(btn.classList.contains('is-done') && !btn.querySelector('.btn-spin'));
   assert.equal(doc.querySelector('#model-panel-host .mdl-test-result').textContent, 'Replied: pong');
   assert.equal(btn.disabled, false);
-  await waitFor(() => btn.textContent === 'Test', { timeout: 3000 });   // back to Test after the done beat
+  await waitFor(() => btn.textContent === 'Test', { timeout: 3000 });
   assert.ok(!btn.classList.contains('is-done'));
   press(window, row(doc, 'my-copilot-gpt'));
   press(window, doc.querySelector('#model-panel-host .mdl-use'));
   await settle();
-  // my-copilot-gpt's first use is a role (Planner on Claude Code): the Roles block.
   assert.equal(window.location.hash, '#models/jobs/roles');
 });
 
@@ -318,13 +298,12 @@ test('10: #models/model/<id> opens it, also a built-in, with filters cleared', a
   assert.equal(toggle(doc, 'codex').getAttribute('aria-expanded'), 'true');
   assert.ok(row(doc, 'gpt-6.1-sol', 'codex').classList.contains('is-found'));
 
-  // Back from another page the row is there from the last visit: the page's fresh read does not go to it a second time.
   await go(window, 'chat');
   const { scrollIntoView } = window.Element.prototype;
   let scrolls = 0;
   window.Element.prototype.scrollIntoView = () => { scrolls += 1; };
   try {
-    window.location.hash = 'models/model/gpt-6.1-sol';   // one route, as in a browser (go() makes two)
+    window.location.hash = 'models/model/gpt-6.1-sol';
     await settle();
   } finally { window.Element.prototype.scrollIntoView = scrollIntoView; }
   assert.equal(scrolls, 1);
@@ -335,7 +314,7 @@ test('10: #models/model/<id> opens it, also a built-in, with filters cleared', a
 test('10b: the fresh read of a linked model: a new harness is gone to, a group folded meanwhile stays folded', async () => {
   let answer = modelsBody();
   const { window, doc } = await boot({ hash: 'models', arms: [['GET', '/api/models', () => ok(answer)]] });
-  const link = async () => {   // from another page, with one route, as in a browser (go() makes two)
+  const link = async () => {
     await go(window, 'chat');
     window.location.hash = 'models/model/gw-claude';
     await settle();
@@ -373,7 +352,7 @@ test('10c: the fresh read brings a linked model to another harness, or without i
     source: () => enter(at('.mdl-source'), 'change', at('.mdl-source').options[1].value),
     row: () => press(window, row(doc, 'claude-opus-5-5')),
     focus: () => at('.mv-search').focus(),
-    fold: () => { press(window, toggle(doc, 'codex')); doc.activeElement.blur(); },   // where a clicked button takes no focus
+    fold: () => { press(window, toggle(doc, 'codex')); doc.activeElement.blur(); },
   };
   const state = () => [at('.mv-search').value, at('.mv-filters .filter-chip[aria-pressed="true"]')?.dataset.filter, at('.mdl-source').value,
     side(doc)?.getAttribute('aria-label')];
@@ -393,7 +372,7 @@ test('10c: the fresh read brings a linked model to another harness, or without i
       const focus = doc.activeElement.className;
       read(fresh);
       await settle();
-      if (what === 'gone' && how !== 'row') left[3] = undefined;   // the panel of a model that is no more closes
+      if (what === 'gone' && how !== 'row') left[3] = undefined;
       assert.deepEqual([...state(), doc.activeElement.className], [...left, focus], `${what}, ${how}`);
     }
   }
@@ -477,7 +456,6 @@ test('16: an open model the next read no longer lists closes its panel', async (
   assert.equal(row(doc, 'gw-claude'), null);
   assert.equal(side(doc), null);
   assert.equal(doc.getElementById('model-panel-host').childElementCount, 0);
-  // Closed for good: the model coming back in a later read does not reopen it.
   body = modelsBody();
   frame('settings-changed');
   await settle();
@@ -485,8 +463,6 @@ test('16: an open model the next read no longer lists closes its panel', async (
   assert.equal(side(doc), null);
 });
 
-// Review cycle 1 (M-1, M-2, M-4): a repaint nobody asked for (the engines cache, another tab's settings-changed, a
-// window focus) keeps the keyboard and a running Test; each of the Escape arm's bails and the Default refusal holds.
 const ENGINES_BODY = { engines: ENGINE_NAMES.map((name) => ({ name, label: name, ready: true })) };
 const frame = (type) => app.recv({ type });
 const defaults = (doc, engine) => [...toggle(doc, engine).querySelectorAll('.badge.slate')].map((b) => b.textContent);
@@ -512,7 +488,7 @@ test('4b: the engines answer landing while you type keeps the focus and the care
   hold = true;
   const now = Date.now;
   const t0 = now();
-  Date.now = () => t0 + 61_000;   // the 60 s engines cache is stale: the next draw reads /api/engines again
+  Date.now = () => t0 + 61_000;
   try {
     const search = doc.querySelector('#models-list .mv-search');
     search.focus();
@@ -565,8 +541,6 @@ test('5b: the hide switch keeps the keyboard through its own refresh', async () 
   const cb = group(doc, 'codex').querySelector('.mv-hide-builtin[data-engine="codex"]');
   cb.focus();
   cb.click();
-  // A browser's focus fixup drops the focus of a control that turns disabled (the switch is, while it saves); jsdom keeps
-  // it, and its blur() skips a disabled control, so do what the browser does.
   cb.disabled = false;
   cb.blur();
   cb.disabled = true;
@@ -617,7 +591,7 @@ test('9d: a repaint while a Test runs keeps "Testing…" and Test off; the answe
   assert.equal(btn().disabled, true, 'Test stays off while it runs');
   assert.equal(btn().textContent, 'Testing…', 'the button drawn anew reads Testing… too');
   assert.ok(btn().querySelector('.btn-spin'));
-  btn().dispatchEvent(new window.Event('click', { bubbles: true }));   // a plain Event reaches a disabled button too
+  btn().dispatchEvent(new window.Event('click', { bubbles: true }));
   assert.equal(posts.filter((p) => p.url === '/api/models/gw-claude/test').length, 1, 'one test at a time');
   release({ ok: true, text: 'pong' });
   await settle();
@@ -694,9 +668,6 @@ test('2c: Escape typed in the search is the field\'s (it clears it), not the pan
   assert.equal(side(doc), null, 'a switch is no text field: Escape there closes the panel');
 });
 
-// Review cycle 2 (MJ-1, minor 1, minor 2): the fix's own guards. A running Test stays held in a panel opened again, and
-// its answer stays out of a panel opened after it landed; a Test drawn off stays off; the hide switch never takes the
-// keyboard back from a control the user moved to; a repaint keeps the focus on the second of two look-alike controls.
 const testBtn = (doc) => doc.querySelector('#model-panel-host .mdl-act[data-act="test"]');
 const testOut = (doc) => doc.querySelector('#model-panel-host .mdl-test-result');
 
@@ -712,7 +683,7 @@ test('9f: a panel opened again while its Test runs keeps Test off and "Testing�
   assert.equal(side(doc).getAttribute('aria-label'), 'GW Claude');
   assert.equal(testBtn(doc).disabled, true, 'Test stays off while it runs');
   assert.equal(testBtn(doc).textContent, 'Testing…', 'the button drawn anew reads Testing… too');
-  testBtn(doc).dispatchEvent(new window.Event('click', { bubbles: true }));   // a plain Event reaches a disabled button too
+  testBtn(doc).dispatchEvent(new window.Event('click', { bubbles: true }));
   assert.equal(posts.filter((p) => p.url === '/api/models/gw-claude/test').length, 1, 'one test at a time');
   release({ ok: true, text: 'pong' });
   await settle();

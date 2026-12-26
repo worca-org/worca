@@ -1,4 +1,3 @@
-// test/requirements-view-model.test.mjs — Who interviews on New feature (9c boards 1, 2, 7, 8), in jsdom with a fake API.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -43,7 +42,6 @@ const ESTIMATES = {
   'gpt-sol': est(0.12, 0.02, { model: 'gpt-sol', look: { usd: 0.12 }, round: { usd: 0.02 } }),
 };
 
-/** A fake API: `routes` maps "METHOD path" (query stripped) to a body or a function of the parsed query. */
 function fakeApi(routes) {
   const calls = [];
   globalThis.fetch = async (url, opts = {}) => {
@@ -204,8 +202,6 @@ test('defaultLine: only when the choice differs from the default; fallbackLine: 
   assert.equal(fallbackLine(document, null), null);
 });
 
-// ── the page ────────────────────────────────────────────────────────────
-
 test('New feature: Who interviews is filled from the default; the sentence "Worca interviews with" is gone', async () => {
   const { host, calls } = await openNew();
   assert.ok(calls.some((c) => c.url === '/api/requirements/models'));
@@ -215,7 +211,6 @@ test('New feature: Who interviews is filled from the default; the sentence "Worc
   assert.equal(sel(host, 'effort').value, 'medium');
   assert.doesNotMatch(host.textContent, /Worca interviews with/);
   assert.equal(host.querySelector('.req-new-model'), null);
-  // the form's other fields keep their labels
   assert.ok(host.querySelector('#req-new-target'));
 });
 
@@ -320,14 +315,13 @@ test('N2: New feature: Who interviews says it is loading, then that the models c
   const box = host.querySelector('.req-who-box');
   assert.equal(box.hidden, false, 'the box is there while the models load');
   assert.equal(text(status()), 'Loading the models…');
-  release(undefined);   // the load fails (no catalog)
+  release(undefined);
   await settle();
   assert.equal(host.querySelector('.req-who'), null);
   assert.equal(box.hidden, false);
   assert.equal(text(status()), 'The models could not be loaded. Try again');
   const retry = status().querySelector('button');
   assert.equal(text(retry), 'Try again');
-  // keyboard: the button stays the same element and keeps focus through a retry (a11y, re-review Minor)
   retry.focus();
   let r2;
   retryPending = { p: new Promise((r) => { r2 = r; }) };
@@ -337,7 +331,7 @@ test('N2: New feature: Who interviews says it is loading, then that the models c
   assert.equal(status().querySelector('button'), retry, 'the same button');
   assert.equal(retry.getAttribute('aria-disabled'), 'true');
   assert.equal(document.activeElement, retry, 'focus stays on the button while loading');
-  retry.click();   // pressed again while loading: ignored
+  retry.click();
   await settle();
   r2(undefined);
   retryPending = null;
@@ -363,12 +357,10 @@ test('N2: New feature: models loaded but the default unknown: no Claude pick in 
     assert.equal(host.querySelector('.req-who'), null, `${what}: no selects (they would pick Claude)`);
     const status = host.querySelector('.req-who-box .req-who-status');
     assert.equal(text(status), 'The models could not be loaded. Try again', what);
-    // Try again asks the list again: with the default known the selects start on Codex
     listNow = LIST({ interview: CODEX_DEFAULT });
     status.querySelector('button').click();
     await settle();
     assert.equal(sel(host, 'harness')?.value, 'codex', `${what}: Try again draws the Codex default`);
-    // and before that, Create would have posted no model: checked on a fresh form
     listNow = listRoute;
     const again = await openNew(ROUTES({ 'GET /api/requirements': () => listNow, 'POST /api/requirements': { feature: { seq: 9 } } }));
     again.host.querySelector('#req-new-title').value = 'T';
@@ -391,8 +383,6 @@ test('styles: the new rules sit inside the Requirements block and use tokens onl
   assert.ok(lines.length > 0);
   assert.ok(lines.every((l) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(l)), 'tokens only');
 });
-
-// ── 9c boards 3, 4, 9: the feature's model button and dialog, the switch confirm, the brief's box and Refresh dialog ──
 
 const H9 = [
   H('claude', 'Claude Code', { files: true, company: 'Anthropic' }),
@@ -516,8 +506,6 @@ test('defaultLine: a lead ("Last made with …") first; alone when the pick is t
   assert.equal(defaultLine(document, { choice: dc, defaultChoice: dc, labels }), null);
 });
 
-// ── the feature page ──
-
 const F9 = (over = {}) => ({
   seq: 4, id: 'FEAT-4', scopeType: 'project', scopeKey: 'shop-1', title: 'Cancel an order', status: 'your_turn', state: 'your_turn', rounds: 2, costUsd: 0.21, busy: false,
   orientation: { summary: '', files: [], skipped: null },
@@ -551,7 +539,7 @@ const openFeature = async ({ f = F9(), confirm, extra = {}, turns = [] } = {}) =
 };
 const dialogEl = () => document.querySelector('[role="dialog"][aria-labelledby]');
 const putCalls = (calls) => calls.filter((c) => c.method === 'PUT');
-const chipsOf = (host) => [...host.querySelectorAll('.req-chips > *')];   // the chips and the cost and model buttons, in row order
+const chipsOf = (host) => [...host.querySelectorAll('.req-chips > *')];
 
 test('feature page: the model button follows the cost button, names the model and harness; the cost button says ≈ when estimated', async () => {
   const { host } = await openFeature();
@@ -672,8 +660,6 @@ test('feature page: a refused save (409) says why inside the dialog and keeps it
   assert.equal(text(dialogEl().querySelector('.req-dlg-msg')), 'Worca is working on this feature.');
   assert.ok(!dialogEl().querySelector('[data-ui="model-save"]').disabled);
 });
-
-// ── the brief page ──
 
 const BRIEF9 = '/api/requirements/brief/project/shop-1';
 const briefBody9 = (over = {}) => ({ brief: null, target: { name: 'shop', branch: 'main', repositories: 1, leftOut: [], slow: [] },
@@ -807,8 +793,6 @@ test('brief page: a pick the server refuses (400) is said in the message line an
   assert.match(host.querySelector('[data-ui="brief-create"]').textContent, /Create the brief/, 'the button is back');
   assert.equal(host.querySelector('[data-ui="brief-create"]').disabled, false);
 });
-
-// ── 9c boards 5 and 6: the thread, the code look as a step, notices, errors, the cost list ──
 
 const STEP_NOTICE = 'GPT-5.5 is no longer available, so this step used the default.';
 const turn = (id, kind, o = {}) => ({ id, kind, payload: {}, model: null, modelLabel: null, costUsd: null, costKind: null, engine: null, notices: [], by: null, at: '2026-11-09T10:00:00', ...o });
@@ -1045,14 +1029,12 @@ test('cost dialog: "So far" says "cost unknown" when the total is 0 and steps ar
   assert.ok(!/\$0\.00/.test(dialogEl().textContent), dialogEl().textContent);
 });
 
-// ---- 9c fix B2: the brief chip names the cost of the make that made it, in the cost words ----
 test('B2: the brief chip says the last make\'s cost: "cost unknown" for a Copilot make, never the old Claude cost or $0.00', async () => {
   const chip = async (brief, madeWith) => {
     const { host } = await openBrief9(briefBody9({ brief: madeBrief9(brief), madeWith }));
     return [...host.querySelectorAll('.req-brief-chips > *')].map(text);
   };
   const cop = { engine: 'copilot', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' };
-  // refreshed on Copilot after a $0.09 Claude make: the brief cost $0.09 in all, this make's cost is unknown
   let chips = await chip({ engine: 'copilot', model: 'claude-sonnet-5-5', costUsd: 0.0946, madeCostUsd: 0, madeCostKind: 'unknown' }, cop);
   assert.ok(chips.includes('Claude Sonnet 5.5 on GitHub Copilot · cost unknown'), chips.join(' | '));
   chips = await chip({ engine: 'copilot', model: 'claude-sonnet-5-5', costUsd: 0, madeCostUsd: 0, madeCostKind: 'unknown' }, cop);
@@ -1061,12 +1043,10 @@ test('B2: the brief chip says the last make\'s cost: "cost unknown" for a Copilo
   assert.ok(chips.includes('GPT-5.6 Sol on OpenAI Codex · ≈$0.04'), chips.join(' | '));
   chips = await chip({ costUsd: 0.5, madeCostUsd: 0.0946, madeCostKind: 'billed' }, { engine: 'claude', model: 'claude-opus-5-5', label: 'Opus 5.5' });
   assert.ok(chips.includes('Opus 5.5 on Claude Code · $0.09'), chips.join(' | '));
-  // a pre-9c brief (engine NULL, no make cost booked) shows as today
   chips = await chip({ engine: null, costUsd: 0.42, madeCostUsd: null, madeCostKind: null }, { engine: 'claude', model: 'claude-opus-5-5', label: 'Opus 5.5' });
   assert.ok(chips.includes('Opus 5.5 on Claude Code · $0.42'), chips.join(' | '));
 });
 
-// ---- 9c fix B3: a catalog that could not be loaded is asked again; a 9c page never shows the pre-9c model line ----
 test('B3: the brief box: a failed first models load is asked again on the next visit, and the pre-9c line never shows meanwhile', async () => {
   let fail = true;
   const routes = { ...ROUTES(), 'GET /api/requirements/estimates': BRIEF_ESTIMATES, [`GET ${BRIEF9}`]: briefBody9(),

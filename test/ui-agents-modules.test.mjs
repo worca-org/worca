@@ -1,5 +1,3 @@
-// test/ui-agents-modules.test.mjs — the agent sheet and the agent wizard of the Workflows view (ui/public/workflows/agents-page.mjs),
-// built over the sheet's own markup and a stand-in host: what each of them holds, and that leaving it lets go of it.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -19,7 +17,6 @@ const AGENTS = [
 ];
 const DRAFT = { meta: { key: 'notes', displayName: 'Notes', description: 'Writes notes.', runnerType: 'producer', outputs: [{ id: 'notes', type: 'md', filename: 'n.md' }] }, markdown: '# Notes' };
 
-/** The page's own parts over the sheet: the elements app.js hands it, and a socket that keeps what is sent. */
 function rig(known = {}) {
   page.body(SHEET);
   Object.assign(page.answers, { 'GET /api/agents': { agents: AGENTS, mockWriterRoles: ['reviewer'] }, 'GET /api/agent-icons': { icons: [] },
@@ -41,7 +38,7 @@ const step = () => [1, 2, 3].filter((n) => !$(`#agw-step-${n}`).classList.contai
 
 test('the agent sheet knows its agent and its unsaved work until it is left', async () => {
   const { view } = rig();
-  const listening = page.listeners(page.document);   // the form's icon picker listens on the page while it is there
+  const listening = page.listeners(page.document);
   await view.openAgentSheet('docsWriter', { edit: true });
   assert.deepEqual([view.agentSheetKey, view.hasAgent('docsWriter'), view.hasAgent('nobody')], ['docsWriter', true, false]);
   assert.equal($('#wfv-sheet-title').textContent, 'Docs Writer');
@@ -139,7 +136,6 @@ test('a chat\'s draft opens at step 3, is only lost once it is edited, and is sa
   assert.deepEqual(asked.filter(([name]) => name === 'wfvLibrary.highlight'), [['wfvLibrary.highlight', 'agent', 'notes']], 'the Library points at the new agent');
 });
 
-// A server that takes its time: the person has opened another editor by the time the answer comes.
 const OTHER = { key: 'tester', displayName: 'Tester', origin: 'user', runnerType: 'producer', inputs: [], outputs: [{ id: 'log', type: 'md', filename: 'log.md' }] };
 async function editOther(view) {
   await view.openAgentSheet('tester', { edit: true });

@@ -1,5 +1,3 @@
-// test/ui-tool-tabs.test.mjs — the tool panel's tab model and kind registry (issue 1064): views, scopes, groups, order,
-// moves, hidden counts, the server-shell sync, persistence; and kinds as registrations.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { viewOf, viewKey, inView, sessionScope, scopeQuery, runQuery, createTabModel, cleanScope, targetOfState, stateOfTarget, BLOCKED, TOOLS_KEY, openKeyOf } from '../ui/public/tool-tabs.mjs';
@@ -158,7 +156,7 @@ test('persistence: tabs, active, width and maximize round-trip; open is kept per
       const m = createTabModel({ storage: store, newId: ids });
       const a = m.open('terminal', vA.side, { sessionId: 't-9' });
       m.activate(vA, a.id);
-      m.setPrefs({ open: true, width: 600, max: true });   // an old caller's `open` is ignored: open/closed is per scope
+      m.setPrefs({ open: true, width: 600, max: true });
       m.setOpenAt('run:aaaa1111', true);
       const again = createTabModel({ storage: store, newId: ids });
       assert.deepEqual(again.tabs(), m.tabs());
@@ -188,7 +186,7 @@ test('persistence: tabs, active, width and maximize round-trip; open is kept per
       const store = memStore({ [TOOLS_KEY]: JSON.stringify({ v: 1, tabs: [], open: ['run:aaaa1111', 'run:aaaa1111', 'nope:x', 7, 'chat:', 'chat:../x', 'chat:ask_1'] }) });
       const m = createTabModel({ storage: store });
       assert.equal(m.isOpenAt('run:aaaa1111'), true);
-      m.setPrefs({ width: 470 });                          // any save writes the cleaned list
+      m.setPrefs({ width: 470 });
       assert.deepEqual(JSON.parse(store.map.get(TOOLS_KEY)).open, ['run:aaaa1111', 'chat:ask_1']);
       const many = createTabModel({ storage: memStore({ [TOOLS_KEY]: JSON.stringify({ v: 1, tabs: [], open: Array.from({ length: 60 }, (_, i) => `run:r${i}`) }) }) });
       assert.deepEqual([many.isOpenAt('run:r9'), many.isOpenAt('run:r10'), many.isOpenAt('run:r59')], [false, true, true], 'a stored list keeps its 50 newest');
@@ -255,9 +253,9 @@ test('at the cap the oldest Files or Changes tab of another run or chat makes ro
   let t = 0;
   const m = createTabModel({ storage: memStore(), newId: ids, now: () => (t += 1) });
   const run = (i) => ({ type: 'run', id: `run${String(i).padStart(4, '0')}` });
-  const shell = m.open('terminal', run(0));                // the oldest tab, but a shell
+  const shell = m.open('terminal', run(0));
   const proj = m.open('files', { type: 'project', id: 'app-0000aaaa' });
-  const kept = m.open('changes', run(1));                  // on screen as a guest
+  const kept = m.open('changes', run(1));
   for (let i = 2; i < 63; i += 1) assert.ok(m.open(i % 2 ? 'files' : 'changes', run(i)));
   assert.equal(m.tabs().length, 64);
   const oldest = m.tabs()[3];
@@ -266,7 +264,6 @@ test('at the cap the oldest Files or Changes tab of another run or chat makes ro
   assert.equal(m.tabs().length, 64);
   assert.equal(m.get(oldest.id), null, 'the oldest hidden Files/Changes tab went');
   for (const x of [shell, proj, kept]) assert.ok(m.get(x.id));
-  // A live shell at the cap gets its tab the same way.
   const next = m.tabs().find((x) => x.kind !== 'terminal' && x.scope.type !== 'project' && x.id !== kept.id);
   assert.equal(m.syncSessions([{ id: 's-new', status: 'running', scope: 'run', runId: 'run9999', createdAt: '2026-01-01T00:00:00Z' }], new Set([kept.id])), true);
   assert.ok(m.tabs().some((x) => x.state.sessionId === 's-new'));

@@ -1,5 +1,3 @@
-// test/ui-folder-run-history.test.mjs — Projects, any way (P1b): a Folder project's saved run. Changes in place of
-// Diff and Actions, no git chrome, the glance of board 10 (FolderRun.dc.html), Apply to folder and Discard.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDetail, deliverRows, settle, click, ROW, DETAIL, ok, fail, tabsOf, secOf, badgeOf, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
@@ -9,14 +7,12 @@ import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const bootDetail = detailOn(app).detail;
-// A test that turns git off on the one shared page (data-git) has it back as it was when the test ends.
 beforeEach((t) => restoreAfter(t, app.document.documentElement.dataset, 'git'));
 
 const ID = ROW.id;
 const COUNTS = { added: 9, modified: 4, deleted: 1 };
 const FROW = (over = {}) => ({ ...ROW, title: 'Rename receipts by date and vendor', projectName: 'Tax papers 2026', projectDir: '/tmp/tax',
   branch: null, sourceBranch: null, survived: false, workMode: 'folder', changes: { state: 'pending', counts: COUNTS }, ...over });
-// P1a rowToState: the detail payload carries the mode and the changes on `state` (state.workMode, state.changes).
 const FDETAIL = (over = {}, stateOver = {}) => ({ ...DETAIL,
   state: { ...DETAIL.state, title: 'Rename receipts by date and vendor', workMode: 'folder',
     branch: { workMode: 'folder', copyDir: `/tmp/worca/runs/${ID}/repos/tax` }, changes: { state: 'pending', counts: COUNTS }, ...stateOver },
@@ -47,7 +43,6 @@ function folderArms({ changes = () => ok(CHANGES), patch = () => text(PATCH), ap
   };
 }
 const boot = (over = {}) => bootDetail({ rows: [FROW()], detail: FDETAIL(), arms: folderArms(), ...over });
-// One level: the card no longer lists tab-opening rows (its .hd-result holds only Local copy).
 const tabRows = (doc) => [...doc.querySelectorAll('#hist-detail .hd-result [data-rd-tab]')];
 
 test('a folder run: Changes in place of Diff and Actions, at Simple level, the file count on its pill; the card opens no tabs', async () => {
@@ -147,7 +142,6 @@ const FRESULTS = { summary: { filesNew: 1, filesChanged: 2, filesDeleted: 1, lin
   changedFiles: [{ path: 'index.csv', status: 'M', added: 1, removed: 1 }, { path: 'old/notes.txt', status: 'D', added: 0, removed: 1 }],
   keyThingsToCheck: [], nitpicks: [] };
 
-/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
 const stateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
   return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 test('the folder run glance (board 10): Ready · 14 files changed in a copy, time · cost · +9 ~4 −1 files changed, the Folder chip', async () => {
@@ -155,23 +149,19 @@ test('the folder run glance (board 10): Ready · 14 files changed in a copy, tim
   await openDetail(ctx, '');
   const doc = ctx.window.document;
   const g = doc.querySelector('#hist-detail .hd-glance');
-  // Runs redesign: the one status block (run-model.mjs) words the run.
-  // Slice 3: the card head words a pending copy, and the route has the folder path's 2 rows (s2).
   assert.equal(stateOf(g).word, 'Ready');
   assert.equal(stateOf(g).text, 'Ready · 14 files changed in a copy');
   const rows = g.querySelectorAll('.rd-route .rd-route-row');
   assert.equal(rows.length, 2);
   assert.ok(rows[0].classList.contains('is-done'));
-  // Run 06: Changes is the Progress card's numeral, to the Changes tab.
   const changes = g.querySelector('.rov-lead .rov-nums > .rov-num:last-child');
   assert.equal(changes.dataset.num, 'changes');
   assert.equal(changes.querySelector('dt').textContent, 'Changes');
   assert.equal(changes.querySelector('a.rov-num-link').dataset.text, '14 files');
   assert.match(changes.querySelector('a.rov-num-link').getAttribute('href'), /\/details\/changes$/);
-  // Run page restyle 09 (C4): the kind chip rides in the header state line's chips.
   const chips = doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-chips');
   assert.equal(chips.querySelector('.kind-chip.kind-folder').textContent, 'Folder');
-  await deliverRows(ctx, [FROW()]);                                     // a second paint: the old chip must go
+  await deliverRows(ctx, [FROW()]);
   assert.equal(chips.querySelectorAll('.kind-chip').length, 1, 'one chip after every repaint');
 });
 
@@ -236,7 +226,6 @@ test('a folder run shows no git chrome and asks git or a forge nothing', async (
       const ctx = await bootDetail();
       const doc = ctx.window.document;
       doc.documentElement.dataset.git = 'off';
-      // s2 (D2): the head names the landing branch once the group lists answered; the hello loads them, as in the app.
       ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'hello', runs: [] }) });
       await openDetail(ctx, '');
       assert.equal(doc.querySelector('#hist-detail .hd-base').hidden, true);
@@ -298,9 +287,7 @@ test('a folder row that carries git-looking fields still shows no branch row and
   assert.equal(doc.querySelector('#hist-detail .hd-glance .rd-route .rd-route-copy'), null);
 });
 
-// Slice 3 (D14): the glance's Apply bar is the card head's Discard · Apply to folder; the Changes tab keeps its bar.
 const headOf = (doc) => doc.querySelector('#hist-detail .hd-glance .rd-head-acts');
-/** The words a person can see: `el`'s text without its hidden parts (the hidden Worktree cell keeps its label). */
 const shownText = (el) => { const c = el.cloneNode(true); for (const h of c.querySelectorAll('[hidden]')) h.remove(); return c.textContent; };
 const headBtn = (doc, id) => headOf(doc).querySelector(`[data-head="${id}"]`);
 const headLabels = (doc) => [...headOf(doc).querySelectorAll('[data-head]')].map((b) => b.textContent);
@@ -326,7 +313,7 @@ test('the head\'s Apply on the glance and the bar on Changes; Apply to folder ap
   assert.equal(doc.querySelector(`#runs-list a.runs-row[data-pipeline-id="${ID}"]`).dataset.line, 'Applied · 14 files changed', 'the list says so before History is read again');
   assert.deepEqual(headLabels(doc), [], 'nothing left to apply or discard');
   assert.equal(stateOf(doc.querySelector('#hist-detail .hd-glance')).word, 'Applied');
-  ctx.window.localStorage.setItem('worca-cc.run.showRoute', '1');   // the applied route's rows, not its fold
+  ctx.window.localStorage.setItem('worca-cc.run.showRoute', '1');
   await deliverRows(ctx, ctx.box.rows);
   assert.deepEqual([...doc.querySelectorAll('#hist-detail .hd-glance .rd-route .rd-route-row')].map((x) => x.classList.contains('is-done')), [true, true]);
   ctx.window.localStorage.removeItem('worca-cc.run.showRoute');

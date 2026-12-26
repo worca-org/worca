@@ -1,4 +1,3 @@
-// tools/parity/launch.mjs — #919 slice 2: start a target (source tree, installed package, Docker image) in a sandbox.
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync, lstatSync, cpSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -8,8 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APP_BINS } from './stub-apps.mjs';
 
 export const SIGNED_OUT_HOST = 'parity.invalid';
-export const HOST_APP_PORT = 4317;          // the host worca app; never a target's host port
-export const CONTAINER_PORT = 4317;         // the image's own EXPOSE (docker/Dockerfile)
+export const HOST_APP_PORT = 4317;
+export const CONTAINER_PORT = 4317;
 const KEEP = ['PATH', 'LANG', 'TMPDIR', 'TEMP', 'TMP', 'TERM', 'SystemRoot', 'ComSpec'];
 const GIT_ID = { GIT_AUTHOR_NAME: 'parity', GIT_AUTHOR_EMAIL: 'parity@example.invalid',
   GIT_COMMITTER_NAME: 'parity', GIT_COMMITTER_EMAIL: 'parity@example.invalid' };
@@ -17,7 +16,6 @@ const GIT_ID = { GIT_AUTHOR_NAME: 'parity', GIT_AUTHOR_EMAIL: 'parity@example.in
 export function parseTarget(spec) {
   const m = /^(tree|package|docker):(.+)$/.exec(String(spec));
   if (!m) throw new Error(`target must start with tree:, package: or docker: (got ${spec})`);
-  // the ref lands in the docker argv before the image: a leading '-' would be read as a docker option
   if (m[1] === 'docker' && !/^[a-z0-9][\w.\-/:@]*$/i.test(m[2])) throw new Error(`not a docker image reference: ${m[2]}`);
   return { kind: m[1], ref: m[2] };
 }
@@ -27,11 +25,10 @@ export const STUB_LOG = '.parity-stubbed-apps.ndjson';
 export const CANARY_LOG = '.parity-canary.log';
 export const CANARY_BIN = '.parity-canary-bin';
 
-/** A PATH dir whose app programs open nothing and log `$0 $*` to WORCA_APP_CANARY (no-op on Windows: no sh). */
 export function canaryBin(dir) {
   mkdirSync(dir, { recursive: true });
   for (const b of APP_BINS) {
-    if (b.includes('.')) continue;   // explorer.exe, wt.exe: Windows only
+    if (b.includes('.')) continue;
     const f = join(dir, b);
     writeFileSync(f, '#!/bin/sh\nprintf "%s\\n" "$0 $*" >> "${WORCA_APP_CANARY:-/dev/null}"\nexit 0\n');
     chmodSync(f, 0o755);
@@ -39,25 +36,20 @@ export function canaryBin(dir) {
   return dir;
 }
 
-/**
- * Allowlist env (D3): nothing of the operator's credentials or host config reaches a target. `stub` (default on) points the
- * app stub preload at its log and puts the canary dir first on PATH; `clockMs` pins the server clock (crawl only).
- */
 export function buildEnv(base, { home, port, signedOut = false, offline = false, stub = true, clockMs = null }) {
   const env = {};
   for (const [k, v] of Object.entries(base)) if (KEEP.includes(k) || k.startsWith('LC_')) env[k] = v;
   Object.assign(env, GIT_ID, { HOME: home, USERPROFILE: home, WORCA_HOME: home, WORCA_MOCK: '1',
     WORCA_NO_NATIVE_DIALOG: '1', PORT: String(port) });
   if (signedOut) Object.assign(env, { WORCA_ALLOWED_HOSTS: SIGNED_OUT_HOST, WORCA_IDENTITY_ISSUER: 'http://localhost:9' });
-  // after the KEEP allowlist filter: proxy keys in `base` are dropped by it, so they are set here, never passed in
   if (offline) Object.assign(env, { HTTP_PROXY: DEAD_PROXY, HTTPS_PROXY: DEAD_PROXY, http_proxy: DEAD_PROXY, https_proxy: DEAD_PROXY,
-    NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1', NODE_USE_ENV_PROXY: '1' });   // Node 26 here honours it
+    NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1', NODE_USE_ENV_PROXY: '1' });
   if (stub) Object.assign(env, { WORCA_STUB_APPS_LOG: join(home, STUB_LOG), WORCA_APP_CANARY: join(home, CANARY_LOG),
     PATH: [join(home, CANARY_BIN), env.PATH].filter(Boolean).join(delimiter) });
   if (stub && clockMs) env.WORCA_PARITY_CLOCK_MS = String(clockMs);
   return env;
 }
-export const DEAD_PROXY = 'http://127.0.0.1:9';   // discard port: every external call fails fast, the same on both sides (D9)
+export const DEAD_PROXY = 'http://127.0.0.1:9';
 
 export function freePort() {
   return new Promise((ok, fail) => {
@@ -66,10 +58,6 @@ export function freePort() {
   });
 }
 
-/**
- * The run args of tools/docker-smoke.mjs main(). That file runs main() at import, so it cannot be imported.
- * No --rm: an exited container must stay inspectable and keep its log; stop() removes it.
- */
 export function dockerArgs({ image, projectPath, vol, claudeVol, env, user }) {
   const args = ['run', '-d', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
     '-p', `127.0.0.1:0:${CONTAINER_PORT}`, '-v', `${vol}:/worca`, '-v', `${claudeVol}:/home/worca/.claude`,
@@ -90,10 +78,6 @@ async function waitHealthy({ base, logFile, t0, exited, ms = 60_000 }) {
   throw new Error(`no 200 from /api/health within ${ms} ms (server log: ${logFile})`);
 }
 
-/**
- * Extract a tree's `npm pack --ignore-scripts` tarball (no prepack build: `extension/dist` and other built files must
- * already exist in the tree, as for `test/extension-packaging.test.mjs`) and reuse that tree's node_modules (R-ops-4).
- */
 export function installPackage(treeDir) {
   const dir = mkdtempSync(join(tmpdir(), 'parity-pkg-'));
   const out = execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', dir], { cwd: treeDir, encoding: 'utf8' });
@@ -105,17 +89,16 @@ export function installPackage(treeDir) {
   return app;
 }
 
-/** Fixed paths for the UI server so A and B show the same paths (D15); a lock dir keeps two harness runs apart. */
 export function fixedRoot(base = tmpdir(), name = 'worca-parity') {
   const root = join(base, name);
   const lock = join(root, 'lock');
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const st = lstatSync(root);   // a shared $TMPDIR: refuse a planted or loose root (D15)
+  const st = lstatSync(root);
   if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${root} is not a plain directory`);
   if (process.getuid && st.uid !== process.getuid()) throw new Error(`${root} belongs to uid ${st.uid}`);
   if (process.platform !== 'win32' && (st.mode & 0o077)) throw new Error(`${root} is open to group/other (mode ${(st.mode & 0o777).toString(8)})`);
   try { mkdirSync(lock); } catch {
-    let pid = NaN; try { pid = Number(readFileSync(join(lock, 'pid'), 'utf8')); } catch {}   // no pid file: a dead owner
+    let pid = NaN; try { pid = Number(readFileSync(join(lock, 'pid'), 'utf8')); } catch {}
     let alive = false; if (Number.isInteger(pid) && pid > 0) { try { process.kill(pid, 0); alive = true; } catch {} }
     if (alive) throw new Error(`another parity run (pid ${pid}) holds ${lock}`);
   }
@@ -123,7 +106,6 @@ export function fixedRoot(base = tmpdir(), name = 'worca-parity') {
   return { root, release: () => rmSync(lock, { recursive: true, force: true }) };
 }
 
-/** The operator's git config (hooks, templates, signing) never touches the throwaway repo (D3). */
 function sandboxRepo(projectPath) {
   rmSync(projectPath, { recursive: true, force: true });
   mkdirSync(projectPath, { recursive: true });
@@ -133,7 +115,6 @@ function sandboxRepo(projectPath) {
   execFileSync('git', [...safe, '-C', projectPath, 'commit', '-q', '--allow-empty', '-m', 'init'], { env });
 }
 
-/** The fixed home and sandbox for one launch: wiped, then a template copy (crawl, D2) or a fresh empty repo. */
 export function prepareRoot({ fixed, template }) {
   const home = join(fixed, 'home'); const projectPath = join(fixed, 'sandbox');
   // Why: A server that was just stopped can leave late writes in home: one try would fail with ENOTEMPTY.
@@ -143,11 +124,6 @@ export function prepareRoot({ fixed, template }) {
   return { home, projectPath };
 }
 
-/**
- * opts.fixed: a fixedRoot().root for the UI server (wiped home and sandbox at fixed paths); else a fresh mkdtemp.
- * opts.stub (default on): tree and package servers load tools/parity/stub-apps.mjs (Docker is not stubbed); opts.clockMs pins its clock.
- * @returns {Promise<{kind, base, port, bootMs, root, projectPath, logFile, stubLog, canaryLog, alive: () => boolean, stop: () => Promise<void>}>}
- */
 export async function startTarget({ kind, ref, signedOut = false, appDir }, { port: wantPort, fixed, template, offline = false, stub = true, clockMs = null } = {}) {
   const port = wantPort ?? await freePort();
   if (port === HOST_APP_PORT) throw new Error(`refusing port ${HOST_APP_PORT}: it belongs to the host worca app`);
@@ -183,7 +159,6 @@ export async function startTarget({ kind, ref, signedOut = false, appDir }, { po
     } catch (e) { remove(); throw e; }
   }
   const out = openSync(logFile, 'a');
-  // realpath: ui/server.mjs listens only when argv[1] equals its own (realpath) URL, so /tmp/x (/private/tmp/x) never would
   const root = realpathSync(kind === 'package' ? (appDir ?? installPackage(resolve(ref))) : resolve(ref));
   if (stub && process.platform !== 'win32') canaryBin(join(home, CANARY_BIN));
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...(stub ? ['--import', pathToFileURL(STUB_APPS).href] : []),

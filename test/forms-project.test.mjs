@@ -1,4 +1,3 @@
-// test/forms-project.test.mjs — the text projection and the typed-answer grammar (ask-forms P1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { promptFields, projectForm, coerceInput, parseAnswerLine } from '../src/shared/forms/project.mjs';
@@ -7,7 +6,6 @@ import { collectAnswer } from '../src/shared/forms/answer.mjs';
 import { reviewForm, planForm, releaseForm } from './helpers/ask-form-fixtures.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-/** What P2's envelope looks like for a declared form + its example data. */
 const askOf = (form, files = []) => ({ title: form.title, agent: 'designer', data: form.example, layout: form.layout,
   answerSchema: resolveAnswerSchema(form.answer, form.example), files });
 const field = (ask, name) => promptFields(ask).find((f) => f.field === name);

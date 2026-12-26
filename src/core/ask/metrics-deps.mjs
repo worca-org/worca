@@ -1,13 +1,3 @@
-// src/core/ask/metrics-deps.mjs
-// The team-metrics dependency bundle of the Ask Worca tools (docs/team-metrics.md "Chat"):
-// the ONE module that touches the metrics core on the tools' behalf. tools.mjs may not import
-// anything, so every reader, the validator and the two writers live here. Two callers:
-//   • the MCP child (mcp-stdio.mjs): deps.metrics.* behind get_team_metrics, list_team_metrics_runs,
-//     push_team_metrics and propose_metrics_change (validate only — the card is the user's to apply);
-//   • the parent: turn.mjs re-validates a proposal with validateMetricsChange, and the cards route
-//     applies a confirmed card with applyMetricsChange.
-// Gnostic about the domain (scopes, ranges, homes, routing), agnostic about the mechanics: nothing
-// here names a slug directory, an outbox or a worktree to the model.
 import { listProjects } from '../projects.mjs';
 import { readWorkspace, updateWorkspace } from '../workspaces.mjs';
 import { readTeamMetricsPrefs } from '../config.mjs';
@@ -24,12 +14,10 @@ import { createMetricsChangeValidator } from './metrics-proposal.mjs';
 
 export { RANGES, GROUP_BYS, FILTER_DIMS };
 
-/** The authoritative validator, over the real readers (the turn's default; the child's too). */
 export const validateMetricsChange = createMetricsChangeValidator({
   listProjects, readWorkspace, readPrefs: readTeamMetricsPrefs, projectKeyOf: projectKey,
 });
 
-/** Only the filter dims the page knows, string values only; plus `tags` (valid tag queries). */
 function cleanFilter(filter) {
   const out = {};
   if (!filter || typeof filter !== 'object' || Array.isArray(filter)) return out;
@@ -42,11 +30,6 @@ function cleanFilter(filter) {
   return out;
 }
 
-/**
- * Apply a CONFIRMED metrics card (ui/server.mjs cards route, after the user's click). Returns a
- * result the card renders and the event turn quotes; throws the core's coded error on failure.
- * @param {object} card  the card block's `card` (metrics-proposal.mjs shape)
- */
 export async function applyMetricsChange(card, io = {}) {
   const enable = io.enable ?? enableTeamMetrics;
   const setRecord = io.setRecord ?? setRecordMyRuns;
@@ -70,7 +53,7 @@ export async function applyMetricsChange(card, io = {}) {
       return { ok: true, detail: `"Include my runs" is now ${card.record ? 'on' : 'off'}` };
     case 'workspace_home': {
       const ws = await update(card.workspaceId, { metricsProject: card.homePath ?? null });
-      try { metricsEvents.emit('changed', { action: 'metrics-home' }); } catch { /* a broken listener never fails the apply */ }
+      try { metricsEvents.emit('changed', { action: 'metrics-home' }); } catch {}
       return { ok: true, detail: card.homePath ? `metrics home is now ${card.homeProjectName || ws?.metricsProject || ''}`.trim() : 'metrics home cleared' };
     }
     case 'route_members': {
@@ -84,32 +67,21 @@ export async function applyMetricsChange(card, io = {}) {
   }
 }
 
-/**
- * @param {{threadId?:string|null}} [o]  threadId unused today; keeps the *-deps.mjs signature uniform
- */
-export function defaultMetricsDeps({ threadId = null } = {}) {   // eslint-disable-line no-unused-vars
+export function defaultMetricsDeps({ threadId = null } = {}) {
   return {
     metrics: {
       ranges: RANGES, groupBys: GROUP_BYS, filterDims: FILTER_DIMS,
-      /** Every project's and workspace's metrics status (the Projects cells / workspace cards read the same). */
       status: () => listScopes(),
-      /**
-       * One scope's records + the page's aggregate. Throws the core's coded errors (NOT_FOUND,
-       * NOT_ENABLED, DELEGATE_INVALID) and a RangeError for a bad range/groupBy — the tool maps them.
-       */
       async read(scope, { range = 'this-month', from = null, to = null, groupBy = 'workflow', filter = {}, refresh = false } = {}) {
-        resolveRange(range, { from, to });                     // RangeError before any git
+        resolveRange(range, { from, to });
         if (!isGroupBy(groupBy)) throw new RangeError(`unknown groupBy "${groupBy}" (expected ${GROUP_BYS.join(' | ')} | tag:KEY)`);
         const raw = await readScope(scope, { refresh: refresh === true });
-        // Display names for `HASH@shared` actors, known from this instance's own runs; never stored.
         const read = { ...raw, records: joinPeople(labelSharedActors(raw.records, sharedActorNames())) };
         const agg = aggregate(read.records, { range, from, to, groupBy, filter: cleanFilter(filter) });
         return { read, agg };
       },
-      /** Is this run on THIS machine (get_run / get_run_diff can open it)? */
       isLocalRun: (id) => { try { return !!findPipelineRowById(id); } catch { return false; } },
       validateChange: validateMetricsChange,
-      /** "Push now" for a scope, or every outbox on this machine. */
       async flush({ scope = null, all = false } = {}) {
         if (all) return flushAll();
         if (scope && scope.kind === 'project') {

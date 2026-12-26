@@ -1,22 +1,7 @@
-// src/core/ask/comment-tools.mjs
-// The chat's tools for the line comments on a run's diff (docs/chat.md): list, add, reply, resolve, delete.
-// No imports: the store comes in through deps.comments (comment-deps.mjs). A comment on a protected path is neither shown nor
-// changed.
-
-/** The diff comment tools. Listed in every chat. */
 export function commentToolFamily({ deps, L, SCHEMA, str, AskToolError, resolveRow, isProtectedBasename, unquoteToken, unquoteDiffPath }) {
-  // The History store key of a pipelines row — the same mapping lookupPipelineRow
-  // reverses. Comments are keyed the way History is.
   const storeKeyOf = (row) => ((row.target === 'workspace' || row.workspace_key)
     ? `workspaces/${row.workspace_key}` : row.project_key);
 
-  /**
-   * Return exactly what changed — never the whole run, never the patch. runId and
-   * storeKey are here because the parent process turns a successful write into the
-   * diff-comments-changed poke by reading them back out of the tool result
-   * (events.mjs); they are useful to the model too, since they say which run a
-   * comment belongs to.
-   */
   const shapeComment = (c) => ({
     id: c.id, runId: c.pipelineId, storeKey: c.storeKey, path: c.path, projectKey: c.projectKey,
     side: c.side, line: c.line,
@@ -25,17 +10,9 @@ export function commentToolFamily({ deps, L, SCHEMA, str, AskToolError, resolveR
     parentId: c.parentId ?? null,
   });
 
-  // Comment failures are model-actionable -> AskToolError text, never a crash.
   const asCommentError = (tool, err) => (err && err.name === 'DiffCommentError'
     ? new AskToolError(`${tool}: ${err.message}`) : err);
 
-  // Does this path hit the protected floor? UNQUOTE FIRST: git C-quotes any name
-  // holding '"', '\\', a tab or a control byte (and, in patches persisted before
-  // core.quotePath=false was pinned, any non-ASCII name), and a stored path can
-  // carry that literal — `"a/old\tsecret.pem"` does not match `*.pem`. Both the
-  // prefixed and the stripped form are tested: a `--- `-derived path keeps its a/
-  // or b/ prefix while a `rename from`-derived one does not, and stripping blindly
-  // would weaken the slash-anchored `**/secrets/**` pattern.
   const guardedPath = (p) => {
     if (!p) return false;
     const s = String(p);
@@ -47,10 +24,6 @@ export function commentToolFamily({ deps, L, SCHEMA, str, AskToolError, resolveR
       || isProtectedBasename(real.replace(/^[ab]\//, ''), deps.protectedPaths);
   };
 
-  // The read filter shared by EVERY tool that echoes or mutates a comment by id
-  // (D5: "the read is the authority"). BOTH rename sides: -M makes a rename+edit
-  // one section under its NEW name, and old_path is persisted for exactly this
-  // check — which must keep working once the patch itself is gone.
   const commentBlocked = (c) => !!c && (guardedPath(c.path) || guardedPath(c.oldPath));
   const redactLines = (lines) => (deps.redactLines ? deps.redactLines(lines) : lines.map((l) => deps.redact(l)));
 
@@ -86,24 +59,10 @@ export function commentToolFamily({ deps, L, SCHEMA, str, AskToolError, resolveR
       if (!['all', 'unresolved', 'resolved'].includes(status)) {
         throw new AskToolError('list_diff_comments: status must be all, unresolved or resolved');
       }
-      // Archived runs return null here (get_run_diff's posture); the comments still
-      // list, they simply lose their surrounding context. line_text is always there,
-      // which is exactly what it exists for.
       const patchText = row.archived_at ? null : await deps.readDiffPatch(row);
       const raw = deps.comments.list(storeKeyOf(row), row.id,
         { status, path: str(input.path) || null, patchText, keep: (c) => !commentBlocked(c) });
-      // The READ is the authority, exactly as in get_run_diff: creation already
-      // refuses protected anchors, but a preset can GROW afterwards, so re-evaluate
-      // now and omit the whole comment rather than trim it. BOTH sides, because a
-      // rename+edit is one section under its new name (old_path is persisted for
-      // exactly this check, which must also work once the patch is gone).
-      // Re-applied here even though `keep` was handed to the bundle above: the
-      // filter is this module's guarantee, not the bundle's, and it costs nothing
-      // on rows that are already gone.
       const visible = raw.filter((c) => !commentBlocked(c));
-      // Threads (D7): roots at the top, each with its replies nested in creation
-      // order. A reply whose root the guard dropped is dropped with it — same path,
-      // same verdict — so nothing here can leak a hidden thread through a reply.
       const byParent = new Map();
       for (const c of visible) {
         if (!c.parentId) continue;
@@ -135,8 +94,6 @@ export function commentToolFamily({ deps, L, SCHEMA, str, AskToolError, resolveR
     async reply_to_diff_comment(input) {
       const id = str(input.commentId);
       if (!id) throw new AskToolError('reply_to_diff_comment: commentId is required');
-      // The read filter applies to the PARENT (D5): a thread the guard hides takes
-      // no reply by id, and the refusal text never becomes an existence oracle.
       const parent = deps.comments.get(id);
       if (!parent || commentBlocked(parent)) throw new AskToolError('reply_to_diff_comment: comment not found');
       try {
@@ -147,52 +104,25 @@ export function commentToolFamily({ deps, L, SCHEMA, str, AskToolError, resolveR
     async resolve_diff_comment(input) {
       const id = str(input.commentId);
       if (!id) throw new AskToolError('resolve_diff_comment: commentId is required');
-      // The read filter applies to EVERY tool that echoes a comment, not just to
-      // list_diff_comments (D5: "the read is the authority"). Without this check a
-      // comment created before the preset grew is still echoable by id — with its
-      // path and its line_text — which is exactly the leak list_diff_comments closes.
-      // The id is not obtainable from list, so this is defence in depth, and it is
-      // one line. Checked BEFORE the write, so a protected comment is not silently
-      // mutated either. Both rename sides, same as list.
       const before = deps.comments.get(id);
       if (!before || commentBlocked(before)) throw new AskToolError('resolve_diff_comment: comment not found');
-      // Explicit tri-state, not `input.resolved !== false`: mcp-stdio.mjs checks only
-      // that `arguments` is an object — inputSchema is never enforced — so a model
-      // sending "false", 0 or null would otherwise RESOLVE the comment. Every other
-      // tool validates its own inputs the same way (git, open_worktree).
       if (input.resolved !== undefined && typeof input.resolved !== 'boolean') {
         throw new AskToolError('resolve_diff_comment: resolved must be true or false');
       }
       let comment;
       try { comment = deps.comments.setResolved(id, input.resolved !== false); }
-      catch (err) { throw asCommentError('resolve_diff_comment', err); }   // a reply id: D2, the store refuses
+      catch (err) { throw asCommentError('resolve_diff_comment', err); }
       if (!comment) throw new AskToolError('resolve_diff_comment: comment not found');
       return { comment: shapeComment(comment) };
     },
     async delete_diff_comment(input) {
       const id = str(input.commentId);
       if (!id) throw new AskToolError('delete_diff_comment: commentId is required');
-      // Read BEFORE removing: the parent process needs the run this touched to emit
-      // the poke, and after the row is gone there is nothing to read.
-      // Same read filter as resolve (D5): a comment the guard hides is not
-      // destroyable by id either, and the refusal is word-for-word the not-found
-      // one so the guard cannot become an existence oracle.
       const before = deps.comments.get(id);
       if (!before || commentBlocked(before)) throw new AskToolError('delete_diff_comment: comment not found');
-      // This is the ONLY irreversible capability in the Ask surface — everything
-      // else is propose-only or read-only — and the model reads untrusted text
-      // (diffs, run prompts, attachments) whose ids are enumerable from
-      // list_diff_comments. So it may retract its OWN notes and nothing else; the
-      // user deletes theirs from the Diff tab, behind a confirm ('Delete this comment?' in app.js).
       if (before.author !== 'ask') {
         throw new AskToolError('delete_diff_comment: only comments Ask wrote can be deleted — the user deletes their own from the Diff tab');
       }
-      // ...and "nothing else" has to hold for the whole THREAD: removing a root
-      // cascades its replies (the parent_id foreign key), so an ask-authored root
-      // would carry away replies the user wrote. Refuse that; a thread whose
-      // replies are all ask-authored still goes, because the cascade then reaches
-      // only rows the model wrote. The reply row itself stays deletable, which is
-      // what the refusal points the model at.
       if (!before.parentId) {
         const kin = deps.comments.list(before.storeKey, before.pipelineId, {});
         if (kin.some((c) => c.parentId === id && c.author !== 'ask')) {

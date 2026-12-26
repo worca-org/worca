@@ -1,26 +1,16 @@
-// src/core/pr/github.mjs
-// GitHub PR adapter over the GitHub CLI (gh), the sibling of pr/azure.mjs, pr/bitbucket.mjs and pr/bitbucket-server.mjs.
-// github.com and every host without an adapter of its own go through it. git-info.mjs makes the one instance
-// (createGithubPr) and hands it its runner and limit gate, so a scripted runner sees every gh call here too. Nothing
-// here may import git-info back: that would be a cycle.
-// The first part is pure: how checks, verdicts and CI logs read. The REST hosts answer through it as well.
 import { githubEnv } from '../github-credentials.mjs';
 import { redactBrokerTokens } from '../redact.mjs';
 import { redactAskText } from '../ask/redact.mjs';
 import { parseGithubPrUrl } from '../../shared/github-remote.mjs';
 
-/** "owner/name" of a github.com PR URL, or null. */
 export const ownerRepoOfPrUrl = (url) => { const p = parseGithubPrUrl(url, { lenient: true }); return p && `${p.owner}/${p.repo}`; };
 
-/** "owner/name" from gh's `[HOST/]OWNER/REPO`, or null. */
 export const ownerRepo = (repo) => (repo ? String(repo).split('/').slice(-2).join('/') : null);
 
-/** gh's PR selector for a head branch: `owner:branch` for a cross-repo head, else bare. */
 export function prHeadRef(head, headOwner) {
   return headOwner ? `${headOwner}:${head}` : head;
 }
 
-/** Normalize gh's `mergeable` / `mergeStateStatus` to MERGEABLE | CONFLICTING | UNKNOWN. */
 export function normalizeMergeable(raw) {
   const s = String(raw || '').toUpperCase();
   if (s === 'MERGEABLE' || s === 'CLEAN') return 'MERGEABLE';
@@ -28,9 +18,8 @@ export function normalizeMergeable(raw) {
   return 'UNKNOWN';
 }
 
-/** The list's CI verdict for one open PR, from `gh pr view --json` output. */
 export function prVerdictOf(obj) {
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;   // a catch-all stub's list JSON is no verdict
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
   const c = rollupChecks(obj.statusCheckRollup || []);
   return { draft: !!obj.isDraft, reviewDecision: obj.reviewDecision || null, mergeable: normalizeMergeable(obj.mergeable),
     checks: { state: c.state, total: c.total, failed: c.failed, pending: c.pending } };
@@ -42,15 +31,6 @@ const workflowOf = (c) => c?.workflowName || c?.checkSuite?.workflowRun?.workflo
 const cancelled = (c) => String(c?.conclusion || '').toUpperCase() === 'CANCELLED';
 const checkStamp = (c) => Date.parse(c.startedAt || c.completedAt || c.createdAt || '');
 
-/**
- * Drops the CANCELLED runs a later run of the same check superseded, as GitHub's merge box hides them. A check's
- * identity is its workflow and name for a CheckRun (the name alone when the item names no workflow) and its context
- * for a StatusContext. A CANCELLED entry is dropped when another entry of the identity is not CANCELLED and did not
- * start before it; when either lacks a timestamp (a queued run has none yet), any such entry is enough. Nothing
- * else is ever dropped, so a failure always counts, even when another run of the same name passed (a workflow run
- * for both `push` and `pull_request`, or two apps posting one name). A lone CANCELLED run stays. Entries without a
- * name pass through; order is kept.
- */
 export function latestChecks(items) {
   const list = Array.isArray(items) ? items : [];
   const groups = new Map();
@@ -75,19 +55,12 @@ export function latestChecks(items) {
   return list.filter((c) => !drop.has(c));
 }
 
-/**
- * Fold gh's `statusCheckRollup` (CheckRun and StatusContext items) into one PR-level answer:
- * `failing` when any check failed, else `pending` while any still runs, else `passing`;
- * `none` when the PR has no checks that ran. Skipped checks are counted apart (`skipped`, not in
- * `total`), as GitHub lists them; neutral and stale checks count as passed. A failed check whose name
- * also fails on the base branch head (`baseFailing`) is not the PR's: it counts as `inherited`, not `failed`.
- */
 export function rollupChecks(items, { baseFailing = [] } = {}) {
   const out = { state: 'none', total: 0, failed: 0, pending: 0, skipped: 0, inherited: 0 };
   const inherited = new Set(baseFailing);
   for (const c of latestChecks(items)) {
     const status = c?.__typename === 'StatusContext'
-      ? String(c.state || '').toUpperCase()                     // SUCCESS | PENDING | EXPECTED | FAILURE | ERROR
+      ? String(c.state || '').toUpperCase()
       : String(c?.status || '').toUpperCase() === 'COMPLETED' ? String(c.conclusion || '').toUpperCase() : 'PENDING';
     if (status === 'SKIPPED') { out.skipped += 1; continue; }
     out.total += 1;
@@ -109,13 +82,6 @@ const checksLabel = (c, base) => {
   return withSkipped && n ? `${withSkipped} · ${n} also failing on ${base || 'the base branch'}` : withSkipped;
 };
 
-/**
- * The PR's one-line verdict, in the order GitHub's merge box weighs it: draft, conflicts, changes
- * requested, failing or running checks, review required, behind the base, blocked by branch rules,
- * then ready to merge. `detail` is the checks line when the verdict is about something else; `base`
- * names the base branch in it ("· 2 also failing on dev").
- * tone: ok | run (checks running) | wait (on a person or the base) | bad | none. GitHub computes mergeStateStatus lazily; UNKNOWN falls back to the checks.
- */
 export function prMergeStatus({ checks, mergeable, mergeState, reviewDecision, draft, base } = {}) {
   const c = checks || { state: 'none', total: 0, failed: 0, pending: 0 };
   const state = String(mergeState || '').toUpperCase();
@@ -134,9 +100,6 @@ export function prMergeStatus({ checks, mergeable, mergeState, reviewDecision, d
   return detail ? say(c.state === 'passing' ? 'ok' : 'none', detail, false) : say('none', '', false);
 }
 
-/** The base branch head's checks by name: `failing` (completed, not passing: a PR failing the same
- *  check inherited it), `passing`, `pending` (still running), and `settled` when nothing runs. Only the
- *  first 100 contexts (best effort). */
 export function baseChecks(baseRef) {
   const nodes = baseRef?.target?.statusCheckRollup?.contexts?.nodes;
   const out = { failing: [], passing: [], pending: [], settled: true };
@@ -154,30 +117,22 @@ export function baseChecks(baseRef) {
 }
 
 export const PR_WATCH_LOG_BYTES = 12 * 1024;
-/** The longest suffix of `text` that fits in `max` UTF-8 bytes: a log's failure is at its end. */
 export function tailBytes(text, max) {
   const buf = Buffer.from(String(text || ''));
   return buf.length <= max ? buf.toString() : buf.subarray(buf.length - max).toString().replace(/^\ufffd+/, '');
 }
-/** The end of a CI log as it goes into a fix run's prompt and its record: every credential shape a step may print is
- *  masked, the broker's spawn tokens included. A log has no size limit, so only its last part is read; that part is
- *  larger than what is kept, starts at a line (else at a word) and is redacted before the last cut, so no credential is
- *  split at the edge of what is kept. */
 export function ciLogTail(text) {
   let part = tailBytes(text, 4 * PR_WATCH_LOG_BYTES);
   if (part.length < text.length) {
     const spare = part.slice(0, -PR_WATCH_LOG_BYTES);
     const line = spare.indexOf('\n');
     part = part.slice((line >= 0 ? line : spare.search(/\s/)) + 1);
-    // A private key whose first line was left out: give it one, or its body would be no key block to the redactor.
     const end = part.search(/-----END [A-Z ]*PRIVATE KEY-----/);
     const begin = part.search(/-----BEGIN [A-Z ]*PRIVATE KEY-----/);
     if (end >= 0 && (begin < 0 || begin > end)) part = `-----BEGIN PRIVATE KEY-----\n${part}`;
   }
   return tailBytes(redactAskText(redactBrokerTokens(part)), PR_WATCH_LOG_BYTES);
 }
-/** What explains a failed job: without the runner's setup (through "Complete job name:") and the
- *  post-job cleanup, which gh prints whole when it cannot map steps. */
 function jobPart(text) {
   let lines = text.split(/\r?\n/);
   const start = lines.findIndex((l) => l.startsWith('Complete job name: '));
@@ -187,10 +142,7 @@ function jobPart(text) {
   return lines.join('\n').trim();
 }
 
-// The PR fields a branch lookup reads. `isDraft` and `mergeable` ride the same call, so the
-// Runs list's PR glyph (draft, conflicts) costs no extra gh call per PR.
 const PR_FIELDS = 'number,state,url,isDraft,mergeable';
-// A recorded PR read for a caller that wants the verdict: one view answers both.
 const PR_WITH_VERDICT_FIELDS = `${PR_FIELDS},reviewDecision,statusCheckRollup`;
 
 const normalizePr = (pr) => ({
@@ -203,7 +155,6 @@ const normalizePr = (pr) => ({
 
 const VERDICT_FIELDS = 'isDraft,reviewDecision,mergeable,statusCheckRollup';
 
-// stderr only: stdout can carry a GraphQL payload whose fields ("author") read like an auth failure.
 const ghWatchFailure = (r) => {
   const text = String(r?.stderr || '').toLowerCase();
   if (/rate.?limit|secondary rate|abuse detection/.test(text)) return 'rate-limit';
@@ -213,33 +164,12 @@ const ghWatchFailure = (r) => {
 const pageOk = (p) => p && typeof p.hasNextPage === 'boolean'
   && (!p.hasNextPage || (typeof p.endCursor === 'string' && p.endCursor));
 
-// The base branch head's checks: shared by the watch snapshot and the PR card's checks line (prChecks),
-// so both tell the PR's own failures from the base's with the same fields.
 const BASE_TARGET = 'target{oid ... on Commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state createdAt}}}}}}';
-// `compare` against refs/pull/<n>/head (it lives in the base repository, fork or not): behindBy is how
-// many base commits the PR lacks.
 const WATCH_QUERY = `query PrWatch($owner:String!,$repo:String!,$number:Int!,$headRef:String!,$contextsCursor:String,$threadsCursor:String,$commentsCursor:String,$reviewsCursor:String,$withContexts:Boolean!,$withThreads:Boolean!,$withComments:Boolean!,$withReviews:Boolean!,$withBase:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){url state headRefName headRefOid baseRefName baseRefOid mergeable author{login} statusCheckRollup{contexts(first:100,after:$contextsCursor) @include(if:$withContexts){nodes{__typename ... on CheckRun{databaseId name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number) checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state createdAt targetUrl isRequired(pullRequestNumber:$number)}} pageInfo{hasNextPage endCursor}}} reviewThreads(first:100,after:$threadsCursor) @include(if:$withThreads){nodes{id isResolved comments(first:100){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}} issueComments:comments(first:100,after:$commentsCursor) @include(if:$withComments){nodes{databaseId body createdAt lastEditedAt updatedAt isMinimized author{login} authorAssociation} pageInfo{hasNextPage endCursor}} reviews(first:100,after:$reviewsCursor) @include(if:$withReviews){nodes{databaseId body state author{login} authorAssociation} pageInfo{hasNextPage endCursor}} baseRef @include(if:$withBase){compare(headRef:$headRef){behindBy} ${BASE_TARGET}}}}}`;
 const BASE_CHECKS_QUERY = `query PrBaseChecks($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){baseRefName baseRef{${BASE_TARGET}}}}}`;
 const COMMENTS_QUERY = `query PrWatchComments($threadId:ID!,$commentsCursor:String){node(id:$threadId){... on PullRequestReviewThread{comments(first:100,after:$commentsCursor){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}}}}`;
 
-/**
- * The adapter over gh. `run(cmd, args, opts)` is the plain runner; `ghRead(resource, args, opts)` and
- * `ghWrite(resource, args, opts)` are it behind the host's limit window; `hasGh()` says whether gh is installed;
- * `ghUsable()` answers without asking gh while no REST host is configured (then a missing gh fails by itself).
- */
 export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
-  /**
-   * Open a PR with `gh pr create`. `repo` ([HOST/]OWNER/REPO) targets the base
-   * repository explicitly — gh's non-interactive default prefers a remote named
-   * `upstream` over `origin`, so an omitted --repo can land a PR in the wrong repo.
-   * `headOwner` (the push remote's owner) selects the cross-repo `owner:branch`
-   * head; leave it null when the branch lives in `repo` itself — gh matches PRs by
-   * head LABEL, so the form must agree with where the branch actually is.
-   * On "already exists", recover the open PR's URL via `gh pr view` with the same
-   * selector + repo, else from the URL gh prints on the last stderr line.
-   * `draft` adds `--draft` (a new PR only; an existing one is recovered as-is).
-   * Returns { ok, url, existed } | { ok:false, error }.
-   */
   async function createPr({ projectDir, base, head, title, body = '', repo = null, headOwner = null, draft = false }) {
     const headRef = prHeadRef(head, headOwner);
     const repoArgs = repo ? ['--repo', repo] : [];
@@ -249,29 +179,18 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     if (cred.error) return { ok: false, error: cred.error };
     const r = await ghWrite('graphql', args, { cwd: projectDir, env: cred.env });
     if (r.ok) {
-      // gh prints the PR URL as the last stdout line.
       const url = (r.stdout.trim().split(/\r?\n/).pop() || '').trim();
       return { ok: true, url, existed: false };
     }
     if (/already exists/i.test(r.stderr || '')) {
-      // The person's own pull request, found as them ("push as me" reads, opt-in). Every other read of
-      // GitHub (status, checks, chips, the watcher, ghApi) feeds shared views, caches or automations,
-      // so it stays on worca's own credential.
       const v = await run('gh', ['pr', 'view', headRef, ...repoArgs, '--json', 'url', '-q', '.url'], { cwd: projectDir, env: (await githubEnv('read', { readAsPerson: true, repo: ownerRepo(repo) })).env });
       if (v.ok && v.stdout.trim()) return { ok: true, url: v.stdout.trim(), existed: true };
-      // gh's message ends with the existing PR's URL ("… already exists:\n<url>");
-      // use it when the view selector cannot resolve (e.g. a PR opened from another fork).
       const m = /https?:\/\/\S+\/pull\/\d+/.exec(r.stderr || '');
       if (m) return { ok: true, url: m[0], existed: true };
     }
     return { ok: false, error: (r.stderr || '').trim() || `gh exited ${r.code}` };
   }
 
-  /**
-   * Read mergeability. A `prUrl` is repo-agnostic (a fork PR lives in the BASE
-   * repo, which need not be the cwd's default) and wins; else the head selector
-   * (`owner:branch` when `headOwner`) scoped by `repo`. UNKNOWN on any failure.
-   */
   async function prMergeable({ projectDir, head, repo = null, headOwner = null, prUrl = null }) {
     if (!(await ghUsable())) return 'UNKNOWN';
     const selector = prUrl || (head ? prHeadRef(head, headOwner) : '');
@@ -282,8 +201,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     return normalizeMergeable(r.stdout.trim());
   }
 
-  /** The names failing on a PR's base branch head and the base branch's name, read with the same fields
-   *  as the watch snapshot. { base: null, failing: [] } on any failure: the line then counts every failure. */
   async function baseFailing({ projectDir, prUrl }) {
     const p = parseGithubPrUrl(prUrl, { lenient: true });
     if (!p) return { base: null, failing: [] };
@@ -292,8 +209,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     return { base: pr?.baseRefName || null, failing: pr ? baseChecks(pr.baseRef).failing : [] };
   }
 
-  /** A github.com PR's checks rollup, mergeability and merge verdict: one gh pr view, plus the base
-   *  branch head's failing checks so the line counts them apart. null on any failure. Never throws. */
   async function prChecks({ projectDir, prUrl }) {
     const repo = ownerRepoOfPrUrl(prUrl);
     if (!repo || !(await ghUsable())) return null;
@@ -312,38 +227,12 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     } catch { return null; }
   }
 
-  /** The OPEN PR's verdict by one extra `gh pr view` (merged PRs need none). Null on any failure: the chip keeps today's words. */
   async function openPrVerdict(projectDir, url) {
     const v = await ghRead('graphql', ['pr', 'view', url, '--json', VERDICT_FIELDS], { cwd: projectDir, env: (await githubEnv('read', { repo: ownerRepoOfPrUrl(url) })).env });
     if (!v.ok) return null;
     try { return prVerdictOf(JSON.parse(v.stdout || 'null')); } catch { return null; }
   }
 
-  /**
-   * Look up an existing PR for `head`, so the History UI can hide the Create-PR
-   * button when a PR is already open or merged: { ok:true, pr } | { ok:false,
-   * reason, retryAt? }. `pr` is { state, url, number, isDraft, mergeable } with
-   * state ∈ { OPEN, MERGED }, or null when there is none. Never throws.
-   * `mergeable` is normalized like prMergeable's (MERGEABLE | CONFLICTING | UNKNOWN).
-   *
-   * With a persisted `prUrl` (spec: later lookups use pr_url) the PR is read
-   * directly via `gh pr view <url>` — repo-agnostic, so a cross-repo PR is found
-   * even though `gh pr list` in the cwd would search the wrong repository. The
-   * view answers a JSON OBJECT (the list answers an array — parsed separately).
-   * The branch search runs for rows with no PR yet, when gh cannot read the URL
-   * (deleted PR, network, unparseable output), or when the PR behind the URL is
-   * CLOSED (unmerged) — a newer PR may exist for the branch. The list keeps the
-   * BARE branch: `gh pr list --head owner:branch` matches nothing. It scans the
-   * matches and selects by priority OPEN > MERGED, so a newer closed PR never
-   * masks an older merged one; a closed-but-not-merged PR is ignored, unless
-   * `includeClosed` asks for it as the last resort (the closed PR behind the URL,
-   * else the branch's newest closed one): the Runs list draws a PR dropped
-   * without merging, where every other caller reads "no PR" and offers Create.
-   *
-   * "No PR" needs every gh call the answer depends on to succeed: a failed or unparseable list, or a failed read of
-   * the recorded PR with no live PR in the list, is a failure; a limit is `rate-limited` with `retryAt`. A failed
-   * verdict is not (the PR comes back without `verdict`).
-   */
   async function lookup({ projectDir, head, prUrl = null, withVerdict = false, includeClosed = false }) {
     if (!(await ghUsable())) return { ok: false, reason: 'gh-unavailable' };
     const done = async (pr) => ({ ok: true, pr: withVerdict && pr.state === 'OPEN' ? { ...pr, verdict: await openPrVerdict(projectDir, pr.url) } : pr });
@@ -355,7 +244,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
       const view = (fields) => ghRead('graphql', ['pr', 'view', prUrl, '--json', fields], { cwd: projectDir, env });
       let withChecks = withVerdict;
       let v = await view(withChecks ? PR_WITH_VERDICT_FIELDS : PR_FIELDS);
-      // A credential that may read the PR but not its checks fails the whole view: read the PR alone.
       if (withChecks && !v.ok && !v.rateLimited) { withChecks = false; v = await view(PR_FIELDS); }
       if (v.rateLimited) return limited(v);
       let obj = null;
@@ -364,7 +252,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
         const pr = normalizePr(obj);
         if (pr.state === 'OPEN' && withVerdict) return { ok: true, pr: { ...pr, verdict: withChecks ? prVerdictOf(obj) : null } };
         if (pr.state === 'OPEN' || pr.state === 'MERGED') return { ok: true, pr };
-        // CLOSED: fall through to the branch search below; includeClosed's last resort.
         if (pr.state === 'CLOSED') closedAtUrl = pr;
       } else viewFailed = true;
     }
@@ -379,11 +266,8 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     try { arr = JSON.parse(r.stdout || '[]'); } catch { arr = null; }
     if (!Array.isArray(arr)) return { ok: false, reason: 'gh-bad-output' };
     const norm = arr.map(normalizePr);
-    // Requirement is binary: hide the button if any OPEN or MERGED PR exists.
     const live = norm.find((p) => p.state === 'OPEN') || norm.find((p) => p.state === 'MERGED');
     if (live) return done(live);
-    // The recorded PR could not be read, and a cwd branch search cannot prove a cross-repo PR is gone —
-    // unless the list itself names the recorded PR, which then is its known state.
     if (viewFailed) {
       closedAtUrl = norm.find((p) => p.url === prUrl) || null;
       if (!closedAtUrl) return { ok: false, reason: 'gh-failed' };
@@ -391,7 +275,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     return { ok: true, pr: includeClosed ? (closedAtUrl || norm.find((p) => p.state === 'CLOSED') || null) : null };
   }
 
-  /** OPEN | MERGED | CLOSED | null — unlike findPrForBranch, CLOSED is reported (keep policy `until-pr`). */
   async function prLifecycleState({ projectDir, prUrl }) {
     if (!(await ghUsable())) return null;
     const v = await ghRead('graphql', ['pr', 'view', prUrl, '--json', 'state'],
@@ -400,7 +283,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     try { const s = JSON.parse(v.stdout || 'null')?.state; return ['OPEN', 'MERGED', 'CLOSED'].includes(s) ? s : null; } catch { return null; }
   }
 
-  /** The branch a PR merges into (gh's baseRefName), as git-info's prBaseOf answers it. */
   async function prBaseOf({ projectDir, prUrl }) {
     if (!(await ghUsable())) return { ok: false, reason: 'gh-unavailable' };
     const r = await ghRead('graphql', ['pr', 'view', prUrl, '--json', 'baseRefName', '-q', '.baseRefName'],
@@ -414,8 +296,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     const cred = await githubEnv(role, { repo });
     if (cred.error) return { ok: false, class: 'auth', error: cred.error };
     const args = ['api', 'graphql', '-f', `query=${query}`];
-    // `-f` sends a raw string; `-F` types its value, and only the literals true/false and an integer
-    // become a GraphQL Boolean!/Int! (the @include switches and the PR number). Nothing else is typed.
     for (const [k, v] of Object.entries(vars)) {
       if (v == null) continue;
       if (typeof v === 'string') args.push('-f', `${k}=${v}`);
@@ -434,8 +314,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     const p = parseGithubPrUrl(prUrl, { lenient: true });
     if (!p) return { ok: false, class: 'failed', error: 'invalid GitHub pull request URL' };
     const repo = `${p.owner}/${p.repo}`;
-    // Each connection pages on its own cursor; a finished one is left out of later pages (@include), so
-    // uneven page counts never re-read (and re-collect) a page that was already taken.
     const cursor = { contexts: null, threads: null, comments: null, reviews: null };
     const open = { contexts: true, threads: true, comments: true, reviews: true };
     const contexts = []; const threads = []; const comments = []; const reviews = []; let facts = null;
@@ -449,8 +327,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
       if (!facts) {
         const base = baseChecks(pr.baseRef);
         facts = { url: pr.url || p.url, state: pr.state, branch: pr.headRefName, headSha: pr.headRefOid, author: pr.author || null,
-          // The base ref's live tip: `baseRefOid` is the base as GitHub last synced the PR, and lags a base
-          // that moved since (seen live: a stale oid is already in the PR head, so the merge guard proved nothing).
           base: pr.baseRefName || null, baseSha: pr.baseRef?.target?.oid || pr.baseRefOid || null, mergeable: normalizeMergeable(pr.mergeable),
           behindBy: Number(pr.baseRef?.compare?.behindBy) || 0,
           baseFailing: base.failing, basePassing: base.passing, basePending: base.pending, baseSettled: base.settled };
@@ -464,8 +340,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
       for (const c of cc.nodes) {
         if (typeof c.isRequired !== 'boolean') return { ok: false, class: 'failed', error: 'GitHub omitted isRequired' };
         if (c.__typename === 'StatusContext') { contexts.push({ ...c, type: 'status', headSha: facts.headSha }); continue; }
-        // The event that ran a check run's Actions workflow: pull_request_target runs the base branch's code, which no
-        // commit on the PR changes. null for other apps.
         const { checkSuite, ...checkRun } = c;
         contexts.push({ ...checkRun, type: 'check', runEvent: checkSuite?.workflowRun?.event || null, workflowName: checkSuite?.workflowRun?.workflow?.name || null });
       }
@@ -504,7 +378,6 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     if (cred.error) return { ok: false, class: 'auth', error: cred.error };
     const r = await ghRead('core', ['run', 'view', '--job', String(databaseId), '--log-failed', '--repo', repo], { cwd: projectDir, env: cred.env });
     if (!r.ok) return { ok: false, class: ghWatchFailure(r), error: (r.stderr || '').trim() || `gh exited ${r.code}` };
-    // `--log-failed` prefixes every line with "<job>\t<step>\t<timestamp> ": keep only the message.
     const text = String(r.stdout || '').replace(/(?<![^\n])[^\t\n]*\t[^\t\n]*\t\uFEFF?(?:\d{4}-\d\d-\d\dT[\d:.]+Z ?)?/g, '');
     return { ok: true, text: ciLogTail(jobPart(text)) };
   }
@@ -525,10 +398,8 @@ export function createGithubPr({ run, ghRead, ghWrite, ghUsable, hasGh }) {
     return r.ok ? { ok: true } : { ok: false, class: ghWatchFailure(r), error: (r.stderr || '').trim() || `gh exited ${r.code}` };
   }
 
-  /** { ok } | { ok:false, reason } — no network. */
   const available = async () => ((await hasGh()) ? { ok: true } : { ok: false, reason: 'GitHub CLI (gh) is not available' });
 
-  // forkRefusal null: GitHub opens a pull request from a fork.
   return { available, forkRefusal: null, createPr, lookup, prMergeable, prLifecycleState, prBaseOf, prChecks,
     prWatchSnapshot, failedBuildLog, replyToThread, prComment };
 }

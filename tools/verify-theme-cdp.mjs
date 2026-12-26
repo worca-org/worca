@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { auditButtons, auditSizes, auditStray, auditType, BUTTON_SPEC, SIZE_SPEC, STRAY_SPEC, TYPE_SPEC } from './button-audit.mjs';
 import { arg, connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 import { makeRecord } from '../test/fixtures/team-metrics/records.mjs';
-const [{ renderKit }, { COMPONENTS }, { SPECIMENS }] = await Promise.all(['render', 'registry', 'specimens'].map((m) => import(`./kit/${m}.mjs`)));   // the kit page (tools/kit) is the kitchen sink
+const [{ renderKit }, { COMPONENTS }, { SPECIMENS }] = await Promise.all(['render', 'registry', 'specimens'].map((m) => import(`./kit/${m}.mjs`)));
 
 const ROOT = new URL('..', import.meta.url);
 const REPO = fileURLToPath(ROOT);
@@ -17,25 +17,21 @@ const COMMON = path.resolve(REPO, execFileSync('git', ['rev-parse', '--git-commo
 const SCRATCH_DIR = path.join(COMMON, 'worca-theme');
 mkdirSync(SCRATCH_DIR, { recursive: true });
 const DEFAULT_SNAPSHOT = path.join(SCRATCH_DIR, 'light-identity.json');
-// A bare --snapshot or --compare takes the default file; a bare --out or --states counts as not given.
 const fileArg = (name) => { const v = arg(name); return v === true ? DEFAULT_SNAPSHOT : v; };
 const textArg = (name) => { const v = arg(name); return typeof v === 'string' ? v : ''; };
 const SNAPSHOT = fileArg('--snapshot');
 const COMPARE = fileArg('--compare');
-const WRITE_BASELINE = process.argv.includes('--write-baseline');   // a switch: `--write-baseline=false` writes nothing
+const WRITE_BASELINE = process.argv.includes('--write-baseline');
 const OUT = textArg('--out') || SCRATCH_DIR;
 mkdirSync(OUT, { recursive: true });
 const ONLY = textArg('--states').split(',').filter(Boolean);
 if (SNAPSHOT && COMPARE) { console.error('--snapshot and --compare are mutually exclusive: write the snapshot in one run, compare in the next'); process.exit(2); }
 if (COMPARE && ONLY.length) console.warn('WARN --states given: the identity compare is skipped (partial runs cannot be compared with a full snapshot)');
 const BASELINE_FILE = new URL('test/fixtures/contrast-baseline-light.json', ROOT);
-// The one-button-style gate: every visible button in every state is .btn in
-// one of 3 sizes x 4 variants. auditButtons is self-contained, so its source runs in the page as is.
 const BUTTON_AUDIT = `(${auditButtons})(document.body, ${JSON.stringify(BUTTON_SPEC)}, null)`;
-const buttonReport = [];   // { state, theme, sig, rule, got, text }
-const sizeReport = [];     // { state, theme, sig, rule, got, text }
-const designChecks = [];   // { what, ok, got } from the projects-detail, kitchen and cost tags states
-// Per state, the view (or the open dialog) whose buttons must all be .btn or a shared control.
+const buttonReport = [];
+const sizeReport = [];
+const designChecks = [];
 const STRAY_ROOTS = { workflows: '[data-view="workflows"]', 'workflows-library-scripts': '[data-view="workflows"]',
   'workflows-chat-open': '[data-view="workflows"]', 'settings-plugins': '[data-view="marketplace"]', connectors: '[data-view="connectors"]',
   'settings-models': '[data-view="models"]', 'settings-models-jobs': '#models-tab-jobs', 'settings-providers': '#models-tab-providers', 'team-policy': '[data-view="team-policy"]',
@@ -45,20 +41,17 @@ const STRAY_ROOTS = { workflows: '[data-view="workflows"]', 'workflows-library-s
   'settings-ask': '.settings-pane[data-tab="ask"]', 'settings-experimental': '.settings-pane[data-tab="experimental"]',
   'settings-memory': '.settings-pane[data-tab="memory"]', projects: '[data-view="projects"]' };
 const STRAY_AUDIT = (sel) => `(${auditStray})(document.querySelector(${JSON.stringify(sel)}), ${JSON.stringify(STRAY_SPEC)}, null)`;
-const strayReport = [];   // { state, theme, sig, rule, text }
-// Beside STRAY_ROOTS: the same action selector as test/ui-catalogue-rulebook.test.mjs (keep both in step).
+const strayReport = [];
 const FOOT = ['.confirm-actions', '.stop-actions', '.add-project-actions', '.mode-foot', '.report-head-actions', '.publish-actions',
   '.shipit-actions', '.mv-editor-btns', '.viewer-actions', '[data-card-actions]'].map((s) => `${s} .btn`).concat('#plugin-modal-close', '#engine-setup-close').join(', ');
 const DEBT = JSON.parse(readFileSync(new URL('../test/fixtures/ui-debt/guide-rules.json', import.meta.url), 'utf8'));
 const SIZE_AUDIT = `(${auditSizes})(document.body, ${JSON.stringify({ ...SIZE_SPEC, debt: DEBT.fieldSizeOverrides })}, null)`;
 const SIZE_STATES = new Set(['settings-general', 'settings-runs', 'settings-tags', 'settings-ask', 'settings-guardrails', 'settings-memory', 'settings-presets',
   'settings-models', 'settings-models-jobs', 'projects', 'projects-detail', 'workspaces', 'schedules', 'stats', 'team-metrics']);
-const typeReport = [];   // { state, theme, sig, rule, got, text }
+const typeReport = [];
 const TYPE_AUDIT = `(${auditType})(document.body, ${JSON.stringify(TYPE_SPEC)}, null)`;
-// The type-audited states (Chat home is 'ask-sheet', the baseline's key). The shell is on every one of them.
 const TYPE_STATES = new Set(['new', 'running-list', 'running-detail', 'running-detail-details', 'history-detail', 'history-detail-details', 'ask-sheet']);
 
-/** The i-th run page tab button in RD_TABS / HD_TABS order, whatever order the row draws them in (a page expression). */
 const TAB_ORDER = ['overview', 'task', 'diff', 'changes', 'artifacts', 'memory', 'actions', 'workflow', 'qa', 'clarify', 'logs', 'sessions', 'agents'];
 function tabAt(sel, i) {
   return `[...document.querySelectorAll(${JSON.stringify(sel)})].sort((a, b) => ${JSON.stringify(TAB_ORDER)}.indexOf(a.dataset.sec) - ${JSON.stringify(TAB_ORDER)}.indexOf(b.dataset.sec))[${i}]`;
@@ -67,13 +60,10 @@ const proof = createProof({ checks: proofChecks(import.meta.url) });
 const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- a one-commit git project + the app server in process ---------------------
-// settings.json lives under HOME, which WORCA_HOME does NOT cover: the proof's own home keeps the developer's STORED
-// THEME, budget caps and root out of every sample and out of the committed light baseline.
 const proj = await proof.tempDir('worca-theme-proj-');
 const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-theme-home-'),
   // Why: Keep git in here, after HOME has moved: the person's own signing or hooks could stop the proof.
-  async seed() {   // once HOME has moved: git then reads no setting of this machine
+  async seed() {
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
     }
@@ -83,8 +73,6 @@ const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofSer
   } });
 // Why: The default source is on GitHub: opening the Marketplace would then reach the network.
 (await load('src/core/marketplaces.mjs')).seedBuiltinMarketplace({ source: { url: proj, ref: null } });
-// These proofs measure the full UI, so pin the interface mode to Expert (docs/ui-levels.md) —
-// a fresh WORCA_HOME would otherwise serve Simple and hide what they measure.
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
   if (!r.ok) throw new Error(`could not pin the interface mode: HTTP ${r.status}`); }
 log(`server ${base} · project ${proj} · scratch ${SCRATCH_DIR}`);
@@ -93,13 +81,8 @@ const api = async (p, opt) => {
   const t = await r.text();
   try { return { status: r.status, body: JSON.parse(t) }; } catch { return { status: r.status, body: t }; }
 };
-// The one-time welcome dialog (docs/getting-started.md) would otherwise open over the first
-// New pipeline sample and sit on top of every state after it — it is a dialog, not a state.
-// Marking it seen is the only onboarding flag the proof touches; the sidebar pill stays and
-// is sampled with the rail like any other row.
 await api('/api/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ welcomeSeen: true }) });
 
-// ---- chrome + cdp ------------------------------------------------------------
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--password-store=basic', '--force-color-profile=srgb',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] }), { timeoutMs: 20_000 });
@@ -107,8 +90,6 @@ const waitEvent = (name, ms = 20000) => new Promise((res, rej) => {
   const to = setTimeout(() => { off(); rej(new Error(`timeout ${name}`)); }, ms);
   const off = on(name, (params) => { clearTimeout(to); off(); res(params); });
 });
-// The Team metrics fixture (team-metrics state → layout-widths): the scopes body of test/ui-team-metrics.test.mjs and
-// 12 records with long workflow names and actors, answered at the Request stage while Fetch is enabled.
 const TM_NOW = new Date().toISOString();
 const TM_SCOPES = {
   projects: [{ key: 'billing-api-0123abcd', name: 'billing-api', slug: 'acme/billing-api', enabled: true, recordsLocally: true, hasOrigin: true, runs: 12, pending: 0, record: true }],
@@ -130,14 +111,11 @@ on('Fetch.requestPaused', (params) => {
     body: Buffer.from(JSON.stringify(body)).toString('base64') }).catch(() => {});
 });
 const pageErrors = [];
-const consoleErrors = [];   // report-only: the run-monitor proof gates on these too, but this proof visits every view (plugins, models, stats) — a benign console.error there must not fail the theme gate
+const consoleErrors = [];
 on('Runtime.exceptionThrown', (p) => { pageErrors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text); });
 on('Runtime.consoleAPICalled', (p) => { if (p.type === 'error') consoleErrors.push((p.args || []).map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 200)); });
 await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('DOM.enable'); await cdp('CSS.enable');
-// A headless page is not "focused": without this, element.focus() sets activeElement but
-// fires no focus/focusin events, so :focus-visible outlines and focus-opened tooltips never appear.
 await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
-// A full-body walker resolves ~16 computed styles per element (up to 8000): give it 90 s, not the 20 s default.
 async function ev(expr, ms = 20000) {
   const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, ms);
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr.slice(0, 300)}`);
@@ -156,9 +134,6 @@ async function until(expr, tag, tries = 100) {
   }
   throw new Error(`timeout waiting for ${tag}`);
 }
-// Fonts + mask assets loaded (see the header), then every transition/animation
-// frozen and any running animation cancelled; two settles so the frozen values are
-// the ones getComputedStyle reports.
 const READY = `(async()=>{await document.fonts.ready;
   await Promise.all(['/assets/worca-logo.svg','/assets/worca-favicon.svg','/assets/worca-favicon.png'].map((src)=>new Promise((r)=>{const i=new Image();i.onload=i.onerror=r;i.src=src;})));return 1;})()`;
 const FREEZE_CSS = '*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}';
@@ -172,19 +147,16 @@ async function go(hash) {
   await ev(`location.hash=${JSON.stringify(hash)};0`);
   await cdp('Page.reload', {});
   await waitEvent('Page.loadEventFired');
-  await until('window.__np && window.__np.getRun', 'app boot');          // the house boot marker
+  await until('window.__np && window.__np.getRun', 'app boot');
   const route = hash.split('/')[0];
-  // The routed section must be the visible one. #running/… and #history/… render the Runs section.
   const view = ['running', 'history'].includes(route) ? 'runs' : route;
   await until(`document.querySelector('[data-view=${JSON.stringify(view)}]:not(.hidden)')`, `view ${view}`);
   // Why: Lists still load after the view shows: without this wait the audit samples half-filled pages.
-  await sleep(400);                                                       // async list loads (projects, agents, stats, plugins) land here
+  await sleep(400);
   await ev(READY);
   await freeze(hash);
 }
 
-// ---- theme audit ---------------------------------------------------------------
-// THEMES: [id, data-theme attribute, emulated prefers-color-scheme]
 const THEMES = [
   ['light', 'light', 'light'],
   ['dark', 'dark', 'light'],
@@ -204,22 +176,9 @@ async function injectKitchen() {
   await freeze('kitchen');
 }
 async function unhide(sel) { const ok = await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return 0;e.classList.remove('hidden');e.hidden=false;return 1;})()`); if (!ok) throw new Error(`no element for ${sel}`); await freeze(sel); }
-// unhide/rehide are for the CLASS-hidden modals only (every modal in index.html is a <div class="viewer-modal hidden">);
-// attribute-hidden elements (.ask-sheet, .run-ask-banner) are opened through their own controls.
 async function rehide(sel) { await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return 0;e.classList.add('hidden');return 1;})()`); }
 async function clickSel(sel) { const ok = await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return 0;e.click();return 1;})()`); if (!ok) throw new Error(`no element for ${sel}`); await freeze(sel); }
 
-// The page-side walker. `WALKER(rootSel)` returns {samples, styles} for the CURRENT
-// theme over `rootSel`'s subtree (the whole body when null). It is ONE template literal:
-// never put a backtick inside it, not even in a comment.
-//   samples: text / placeholder / icon / graphic / pseudo / outline contrast samples
-//   styles:  the identity rows (light only): [sig, chain, ...12 computed colours]
-// Keys are STRUCTURAL SIGNATURES (tag + sorted classes), never positions: a card
-// inserted before its siblings, a reordered list or a fresh run id must not move a
-// row. `chain` is the class list of the four nearest ancestors, for the drift
-// allow-list (inherited colour on a child of an allow-listed element).
-// `withStyles` false skips the identity rows (the focus and hover passes discard them —
-// without the flag every pass re-serialised up to 8000 × 14 strings for nothing).
 const WALKER = (rootSel, withStyles = false) => `(() => {
   const withStyles = ${withStyles ? 'true' : 'false'};
   // A color-mix() (the .btn hovers) computes to color(srgb r g b / a) with 0-1 channels, not rgb().
@@ -299,21 +258,14 @@ const WALKER = (rootSel, withStyles = false) => `(() => {
   return { samples, styles, capped };
 })()`;
 
-// Hover-only rules are sampled with the :hover pseudo-class
-// FORCED through the CSS domain, element by element, in every theme.
-// A selector with no element on the current screen is skipped (nodeId 0). `.field-clear` has a hover RULE but no
-// live element (it lives only in a mockup) — kept
-// so a future element is sampled. `.topnav-new` is New run in the top bar (a primary .btn: its hover is a tint).
 const HOVER_SELECTORS = ['.btn', '.btn-quiet', '.btn-danger', '.btn-primary', '.runs-row', '.runs-sec-head', '.wiz-proj', '.sp-row', '.grv-source-row',
   '.gr-rm', '.field-clear', '.agent-row-head', '.topnav-new', '.nav button', '.acct', '.mi', '.hd-tree-file', '.ap',
   '.act-srow', '.act-stop'];
 async function hoverSamples() {
-  // CDP node ids die on every Page.reload (every go()): fetch the document per call, and let a
-  // querySelector error THROW — a swallowed "Could not find node" would silently drop hover coverage.
   const docNodeId = (await cdp('DOM.getDocument', { depth: 0 })).root.nodeId;
   const out = [];
   for (const sel of HOVER_SELECTORS) {
-    const { nodeId } = await cdp('DOM.querySelector', { nodeId: docNodeId, selector: sel });   // a miss is nodeId 0
+    const { nodeId } = await cdp('DOM.querySelector', { nodeId: docNodeId, selector: sel });
     if (!nodeId) continue;
     await cdp('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] });
     await settle(`hover ${sel}`);
@@ -324,12 +276,6 @@ async function hoverSamples() {
   await settle('hover-clear');
   return out;
 }
-// Focus rings: the app paints them on :focus-visible, which Chrome grants to KEYBOARD focus —
-// element.focus() from a script leaves outlineStyle 'none' (measured: 0 outline samples). So
-// the first three tab stops are reached with trusted Tab key events (headless acks an input
-// dispatch only once it produces a frame: pump frames while one is in flight). The element
-// that was active before (a dialog's autofocused input, a popover's first item) is focused
-// again afterwards, so every theme pass sees the SAME state.
 function pumped(promise) {
   let done = false;
   promise.then(() => { done = true; }, () => { done = true; });
@@ -346,7 +292,7 @@ async function focusSamples() {
   for (let i = 0; i < 3; i += 1) {
     await tab();
     await settle('tab');
-    const { samples } = await ev(WALKER(null), 90000);   // no identity rows: only the outline samples are kept
+    const { samples } = await ev(WALKER(null), 90000);
     out.push(...samples.filter((s) => s.kind === 'outline'));
   }
   await ev(`(()=>{const p=window.__prevActive;if(p&&p!==document.body&&p.isConnected&&typeof p.focus==='function')p.focus({preventScroll:true});else if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();return 1;})()`);
@@ -354,43 +300,23 @@ async function focusSamples() {
   return out;
 }
 
-// ---- the state matrix -------------------------------------------------------
-// Each state: [id, async prepare(), async cleanup()]. prepare() leaves the state on
-// screen; the four themes are applied in place afterwards.
 let runId = null; let pipelineId = null; let projectKey = null;
 const states = [
   ['new', async () => { await go('new'); await until(`document.querySelector('.agent-row-head')`, 'the agent rows (rendered after /api/agents)'); await clickSel('.agent-row-head'); await ev(`document.querySelector('details.advanced')?.setAttribute('open','');0`); await freeze('new'); }],
   ['new-error', async () => { await ev(`document.getElementById('prompt').value='';0`); await clickSel('#start-btn'); await until(`document.querySelector('#run-form .field-invalid')`, 'the submit-time field error'); }],
-  // The Runs list (one list for live and finished runs). The audit id keeps its old name so
-  // test/fixtures/contrast-baseline-light.json still matches.
   ['running-list', async () => { await go('runs'); await until(`document.querySelector('#runs-list .runs-row')`, 'a run row'); }],
-  // The Running detail has two modes on one route: the glance (#running/<id>) and
-  // Details (#running/<id>/details[/<tab>]). Each mode is its own audited state.
   ['running-detail', async () => { await go(`running/${runId}`); await until(`document.querySelector('#run-detail .rd-glance:not([hidden]) .rd-page-title')?.textContent`, 'the glance'); }],
   ['running-detail-details', async () => { await go(`running/${runId}/details`); await until(`document.querySelector('#run-detail .rd-details:not([hidden]) .rd-tabs .rd-tab')`, 'detail tabs'); await freeze('details'); }],
-  // Every tab button is audited, the ones under "More" too (a click brings one into the row); the guard counts the row.
-  // Walked in table order (tabAt): the state names are positions in the run pages' tab tables, which contrast-baseline
-  // keys on, and "More" reorders the buttons.
   ['running-detail-tabs', async () => { const shown = await ev(`[...document.querySelectorAll('#run-detail .rd-tabs [role=tab]')].filter((b) => b.offsetParent).length`); if (shown < 2) throw new Error(`running-detail shows ${shown} tab(s): nothing to audit`); const n = await ev(`document.querySelectorAll('#run-detail .rd-tab').length`); for (let i = 1; i < n; i += 1) { await ev(`${tabAt('#run-detail .rd-tab', i)}.click();0`); await freeze('tab'); await auditCurrent(`running-detail-tab-${i}`); } }],
-  // No finished Running page: a finished run IS its saved run (run-page/hand-off.mjs rdSavedRoute), and after
-  // the reload every go() does, #running/<id> lands on #history/… — the history-detail states.
-  // The just-finished mock run LINGERS as a live row and the list hides its History row
-  // until the linger key is cleared (app.js isLingering).
   ['history-list', async () => { await ev(`localStorage.removeItem('worca-cc.lingerRuns');0`); await go('runs'); await until(`document.querySelector('#runs-list .runs-row[data-kind="hist"]')`, 'a finished run row'); }],
-  // History opens on the glance (like the Running detail); Details is its own state.
   ['history-detail', async () => { await go(`history/${projectKey}/${pipelineId}`); await until(`document.querySelector('.hd-glance:not([hidden]) .hd-result .rd-sgroup')`, 'the history glance'); }],
-  // The run header's ⋯ menu, open (measured by CONTROL_CHECKS; the page behind it is audited as history-detail-details). (the shared .menu: 8px corner, the menu shadow, rows of 30px or more).
-  // The ⋯ lives in the Details pane. Its trigger and rows stay hidden for a run that can be neither archived nor reported (history/saved-actions.mjs setupHdActions): the
-  // proof un-hides them to measure the menu's CSS.
   ['history-menu', async () => { await go(`history/${projectKey}/${pipelineId}/details`); await until(`document.querySelector('.hd-details:not([hidden]) .hd-tabs .hd-tab')`, 'history tabs'); await clickSel('#hist-detail .hd-bar-more'); await until(`document.querySelector('body > .wfv-menu')`, 'the ⋯ menu'); },
     async () => { await ev(`document.querySelector('#hist-detail .hd-bar-more').click()`); }],
-  // The tag line under the run's state line: key-cap chips and the icon button, the picker open; no sideways scroll, the popover inside the screen.
   ['history-detail-cost-tags', async () => {
     const json = { 'content-type': 'application/json' };
     await api(`/api/runs/${encodeURIComponent(pipelineId)}/tags`, { method: 'PUT', headers: json, body: JSON.stringify({ tags: ['client:northwind', 'team:docs'] }) });
     await go(`history/${projectKey}/${pipelineId}`);
     await until(`document.querySelector('#hist-detail .tag-line .tag-kv')`, 'the tag line');
-    // prepare() runs before auditCurrent's theme loop, so the line is measured in light and dark here.
     for (const theme of THEMES.slice(0, 2)) for (const width of [1440, 375, 290]) {
       await setTheme(theme);
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
@@ -403,7 +329,6 @@ const states = [
         ok: m.chips === 2 && m.btn === 'Edit tags' && m.inHost && m.scroll === m.client, got: m });
     }
     await setTheme(THEMES[0]);
-    // The picker opens from the button: at 290px (still emulated) it stays inside the screen and the page does not scroll sideways.
     await ev(`document.querySelector('#hist-detail .tag-line .tag-line-btn').click();0`);
     await until(`document.querySelector('.tag-picker')`, 'the tag picker');
     await freeze('cost-tags-editor-290');
@@ -411,7 +336,6 @@ const states = [
       return { left: r.left, right: r.right, vw: window.innerWidth, scroll: document.scrollingElement.scrollWidth, client: document.scrollingElement.clientWidth }; })()`);
     designChecks.push({ what: 'tag picker at 290px: the open picker stays inside the screen, no sideways scroll',
       ok: ed.left >= -0.5 && ed.right <= ed.vw + 0.5 && ed.scroll === ed.client, got: ed });
-    // Close it (a reload drops the open picker), so the audits below see the resting line.
     await go(`history/${projectKey}/${pipelineId}`);
     await until(`document.querySelector('#hist-detail .tag-line .tag-kv')`, 'the tag line');
     await cdp('Emulation.clearDeviceMetricsOverride');
@@ -422,11 +346,8 @@ const states = [
   }],
   ['history-detail-details', async () => { await go(`history/${projectKey}/${pipelineId}/details`); await until(`document.querySelector('.hd-details:not([hidden]) .hd-tabs .hd-tab')`, 'history tabs'); await freeze('details'); }],
   ['history-detail-tabs', async () => { const shown = await ev(`[...document.querySelectorAll('.hd-tabs [role=tab]')].filter((b) => b.offsetParent).length`); if (shown < 2) throw new Error(`history-detail shows ${shown} tab(s): nothing to audit`); const n = await ev(`document.querySelectorAll('.hd-tabs .hd-tab').length`); for (let i = 1; i < n; i += 1) { await ev(`${tabAt('.hd-tabs .hd-tab', i)}.click();0`); await until(`!document.querySelector('.hd-diff-pane') || document.querySelector('.hd-diff-pane .hd-dl-row, .hd-diff-none, .hd-diff-note')`, 'tab content'); await freeze('tab'); await auditCurrent(`history-detail-tab-${i}`); } }],
-  // The Workflows view (full screen): the canvas with the Library open, the Library's Scripts section with general expanded,
-  // the save dialog the engine opens itself, the agent sheet and the open chat.
   ['workflows', async () => { await go('workflows'); await until(`document.querySelector('[data-view="workflows"] .gv-world .node')`, 'workflow nodes'); await freeze('workflows'); }],
   ['workflows-library-scripts', async () => { await go('workflows/scripts'); await until(`document.querySelector('#wfv-library .wfl-folder[data-folder="scripts/general"]')`, 'the Library script folders');
-    // Folders expand in place and a click on an open one folds it: click only a collapsed general.
     await ev(`(()=>{const f=document.querySelector('#wfv-library .wfl-folder[data-folder="scripts/general"]');if(f.getAttribute('aria-expanded')!=='true')f.click();return 1;})()`);
     await until(`document.querySelector('#wfv-library .wfl-fold[data-fold="scripts/general"] .wfl-item[data-item^="script:"]')`, 'the Library script rows'); await freeze('library'); }],
   ['workflows-save-dialog', async () => { await go('workflows'); await until(`window.__gv && window.__gv()`, 'the canvas engine');
@@ -435,8 +356,6 @@ const states = [
   ['workflows-agent-sheet', async () => { await go('workflows/agents/new'); await until(`document.querySelector('#wfv-sheet:not([hidden]) .wfv-pane[data-pane="agent-new"]:not([hidden])')`, 'the agent sheet'); await freeze('sheet'); }],
   ['workflows-chat-open', async () => { await go('workflows'); await until(`document.getElementById('wfc-input')`, 'the chat dock');
     await ev(`(()=>{document.getElementById('wfc-input').focus();return 1;})()`); await until(`document.querySelector('.wfc-shell[data-open="true"]')`, 'the open chat'); await freeze('chat'); }],
-  // The project page: register a folder through the API first (the proof's home has none), then
-  // open it — Overview + header. The Memory tab is the Settings grid already audited above.
   ['projects-detail', async () => {
     const dir = await proof.tempDir('worca-theme-proj-');
     const r = await api('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'themeproof', path: dir }) });
@@ -447,17 +366,11 @@ const states = [
     const ring = () => ev(`(() => { const a = document.activeElement;
       return { input: document.documentElement.dataset.input, back: !!a && a.classList.contains('pd-back'),
         outline: a ? getComputedStyle(a).outlineStyle : '' }; })()`);
-    // prepare() runs once per state, before auditCurrent's theme loop, so this check walks light and dark itself
-    // (THEMES[0] is light, THEMES[1] dark) and leaves the page in light, as auditCurrent expects.
     for (const theme of THEMES.slice(0, 2)) {
       await setTheme(theme);
-      // A pointer user's open: go() reloads, so the page boots in pointer mode (input-mode.mjs), but an earlier state's trusted Tab
-      // events (focusSamples) or any stray keydown would flip it to keyboard. Pin pointer mode
-      // explicitly, then read, and require the mode in the check, so a keyboard-mode read can never pass or fail it.
       await ev(`document.documentElement.dataset.input='pointer';0`);
       const onOpen = await ring();
       designChecks.push({ what: `project Back (${theme[0]}): focused on open with no ring`, ok: onOpen.input === 'pointer' && onOpen.back && onOpen.outline === 'none', got: onOpen });
-      // A modifier alone no longer flips the mode; an arrow key does and moves no focus off a button.
       for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
       const afterKey = await ring();
       designChecks.push({ what: `project Back (${theme[0]}): the ring after a keydown`, ok: afterKey.input === 'keyboard' && afterKey.back && afterKey.outline === 'solid', got: afterKey });
@@ -465,34 +378,29 @@ const states = [
     await setTheme(THEMES[0]);
     await ev(`document.documentElement.dataset.input='pointer';0`);
   }],
-  // After projects-detail, which registers the project: the list then has a row to audit.
   ['projects', async () => { await go('projects'); await until("document.querySelector('#projects-list .pl-item')", 'a project row'); }],
   ['workspaces', async () => { await go('workspaces'); }],
   ['workspace-create', async () => { await go('workspace-create'); }],
   ['stats', async () => { await go('stats'); }],
-  // Team metrics with data (the proof's home records none), so the 1440 check measures real 6-10 column tables:
-  // CDP answers the two reads until layout-widths ends.
   ['team-metrics', async () => {
     await cdp('Fetch.enable', { patterns: [{ urlPattern: '*/api/team-metrics/scopes*', requestStage: 'Request' }, { urlPattern: '*/api/team-metrics?*', requestStage: 'Request' }] });
     await go('team-metrics');
     await until(`document.querySelector('#tm-body table.tm-tbl')`, 'the team metrics tables');
-    // By person too: the By actor card is on screen (and remembered, so layout-widths reloads onto it).
     await ev(`document.querySelector('#tm-view [data-tm-view="person"]').click();0`);
     await until(`document.querySelector('#tm-body .tm-breakdown')`, 'the By actor card');
   }],
-  // The settings, list and catalogue pages at 290 / 375 / 1440, and the fresh loads.
   ['layout-widths', async () => {
     const PAGES = [...['settings', 'projects', 'schedules', 'stats', 'team-metrics'],
       ...['workflows', 'marketplace', 'connectors', 'models', 'models/jobs', 'models/providers', 'team-policy', 'getting-started']];
     for (const width of [290, 375, 1440]) {
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
       for (const page of PAGES) {
-        const view = page.split('/')[0];                                     // #models/jobs, #models/providers: the Models view
-        await cdp('Page.navigate', { url: `${base}/?w=${width}&p=${page}#${page}` });   // a distinct URL: a real load
+        const view = page.split('/')[0];
+        await cdp('Page.navigate', { url: `${base}/?w=${width}&p=${page}#${page}` });
         await waitEvent('Page.loadEventFired');
         await until('window.__np && window.__np.getRun', 'app boot');
         await until(`document.querySelector('[data-view=${JSON.stringify(view)}]:not(.hidden)')`, `view ${page}`);
-        if (page === 'team-metrics') {   // By person is the remembered view
+        if (page === 'team-metrics') {
           await until(`document.querySelector('#tm-view [data-tm-view="person"][aria-pressed="true"]')`, 'By person');
           await until(`document.querySelector('#tm-body .tm-breakdown')`, 'the By actor card');
         }
@@ -501,21 +409,19 @@ const states = [
           return { doc: [d.scrollWidth, d.clientWidth], main: [main.scrollWidth, main.clientWidth] }; })()`);
         designChecks.push({ what: `no sideways scroll: #${page} at ${width}px`,
           ok: m.doc[0] === m.doc[1] && m.main[0] <= m.main[1], got: m });
-        // The Models page has no intro on any tab (models.html): its tab strip leads the page. Connectors follows
-        // Marketplace's frame (tabs first, no intro), so it skips the check too.
         if (width === 1440 && page !== 'workflows' && view !== 'models' && !['settings', 'projects', 'schedules', 'stats', 'team-metrics', 'marketplace', 'connectors'].includes(page)) {
           const pi = await ev(`(() => { const v = document.querySelector('[data-view=${JSON.stringify(view)}]');
             const ps = [...v.querySelectorAll('.page-intro')].filter((e) => e.offsetParent); const t = ps[0] ? ps[0].textContent.trim() : '';
             return { n: ps.length, len: t.length, one: !/[.!?]\\s+\\S/.test(t.replace(/[.!?]$/, '')), t }; })()`);
           designChecks.push({ what: `page intro: #${page} shows one sentence of at most 140 characters`, ok: pi.n === 1 && pi.len <= 140 && pi.one, got: pi });
         }
-        if (page === 'stats' && width === 290) {   // the range buttons really wrap, each 28px
+        if (page === 'stats' && width === 290) {
           const r = await ev(`(() => { const bs = [...document.querySelectorAll('#stats-range button')];
             return { n: bs.length, rows: new Set(bs.map((b) => b.offsetTop)).size, h: [...new Set(bs.map((b) => Math.round(b.getBoundingClientRect().height)))] }; })()`);
           designChecks.push({ what: 'stats range at 290px: six buttons wrap onto more than one row, each 28px',
             ok: r.n === 6 && r.rows > 1 && r.h.length === 1 && r.h[0] === 28, got: r });
         }
-        if (page === 'settings' && width !== 290) {   // right of the label on desktop, under it on a phone
+        if (page === 'settings' && width !== 290) {
           const st = await ev(`(() => { const inp = document.getElementById('settingsRoot'); const row = inp.closest('.drow');
             const lab = row.querySelector('.drow-label').getBoundingClientRect(), ctl = row.querySelector('.drow-control').getBoundingClientRect();
             const cs = getComputedStyle(row), inner = row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
@@ -527,7 +433,7 @@ const states = [
           designChecks.push({ what: `settings field at ${width}px: ${width === 1440 ? 'control right of the label' : 'control under the label at full width'}, 32px; the switch stays right`, ok, got: st });
         }
       }
-      if (width === 290) {   // run 1: the Chat composer's scope button on a phone shows its whole label or the icon alone
+      if (width === 290) {
         await cdp('Page.navigate', { url: `${base}/?w=${width}&p=chat#chat/new` });
         await waitEvent('Page.loadEventFired');
         await until('window.__np && window.__np.getRun', 'app boot');
@@ -537,20 +443,18 @@ const states = [
       }
     }
     await cdp('Emulation.clearDeviceMetricsOverride', {});
-    await cdp('Fetch.disable', {});   // the team-metrics fixture ends here: later states hit the real API
+    await cdp('Fetch.disable', {});
     for (const [page, title] of [['stats', 'Statistics'], ['team-metrics', 'Team metrics']]) {
       await ev('localStorage.clear();sessionStorage.clear();0');
       await cdp('Page.navigate', { url: `${base}/?fresh=${page}#${page}` });
       await waitEvent('Page.loadEventFired');
       await until('window.__np && window.__np.getRun', 'app boot');
-      await sleep(800);   // every boot fetch (flags, whoami, settings, hello) has answered
+      await sleep(800);
       const r = await ev(`({ hash: location.hash, shown: !!document.querySelector('[data-view=${JSON.stringify(page)}]:not(.hidden)'),
         chat: !!document.querySelector('[data-view="chat"]:not(.hidden)'), title: document.getElementById('topnav-title')?.textContent.trim() })`);
       designChecks.push({ what: `fresh load: #${page} shows ${title}`, ok: r.hash === `#${page}` && r.shown && !r.chat && r.title === title, got: r });
     }
   }],
-  // The views the matrix did not visit yet (schedules, connectors, team policy, two settings tabs).
-  // One one-off ticket (a scheduled POST /api/run), so the size audit has a row to measure.
   ['schedules', async () => {
     const t = await api('/api/run', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ projectDir: proj, prompt: 'theme proof schedule', workflowId: 'wf_default', mock: true, scheduledFor: new Date(Date.now() + 3600_000).toISOString() }) });
@@ -561,14 +465,7 @@ const states = [
   ['team-policy', async () => { await go('team-policy'); }],
   ['getting-started', async () => { await go('getting-started'); await until(`document.querySelector('#getting-started-host:not([hidden])')`, 'the tiles'); }],
   ['settings-general', async () => { await go('settings'); await until(`document.querySelector('.settings-pane[data-tab="general"]:not(.hidden) .card')`, 'general pane'); }],
-  // Tooltips open on mouseover / focusin (settings/info-tips.mjs TIP_SELECTOR handlers), not on click: a bubbling
-  // synthetic mouseover reaches the document listener whatever the page's focus state.
-  // The tip is named, not "the first one": document order is not the audit's business, and a
-  // card inserted above the root-folder one would silently swap which bubble the identity
-  // baseline holds (its <code>/<b> rows would read as vanished pairs).
   ['settings-tooltip', async () => { await ev(`(()=>{const t=document.querySelector('.settings-pane[data-tab="general"] .info-tip[aria-label="About Worca root folder"]');if(!t)throw new Error('no info-tip');t.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));return 1;})()`); await until(`document.querySelector('#info-bubble:not(.hidden)')`, 'a live tooltip'); await freeze('tooltip'); }, async () => { await ev(`(()=>{const t=document.querySelector('.settings-pane[data-tab="general"] .info-tip[aria-label="About Worca root folder"]');if(t)t.dispatchEvent(new MouseEvent('mouseout',{bubbles:true}));document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return 1;})()`); }],
-  // Budget, Scheduled runs and Chat notifications, and the Ask Worca card, left General for tabs of
-  // their own; each is audited where it now lives.
   ['settings-runs', async () => { await go('settings/runs'); await until(`document.querySelector('.settings-pane[data-tab="runs"]:not(.hidden) #budget-settings-card')`, 'runs pane'); }],
   ['settings-tags', async () => { await go('settings/tags'); await until(`document.querySelector('.settings-pane[data-tab="tags"]:not(.hidden)')`, 'the tags pane'); }],
   ['settings-presets', async () => { await go('settings/presets'); await until(`document.querySelector('.settings-pane[data-tab="presets"]:not(.hidden)')`, 'the presets pane'); }],
@@ -577,24 +474,17 @@ const states = [
   ['settings-guardrails', async () => { await go('settings/guardrails'); }],
   ['settings-models', async () => { await go('models'); }],
   ['settings-models-jobs', async () => { await go('models/jobs'); }],
-  // The catalog's model dialog: Add model › Next is the form, Add model › A provider › Next is
-  // step 2's list (the import). They render their own content, so the audit would never see the editor's fields or
-  // the import screen from 'settings-models' alone — the same gap that let a chip's contrast regress unnoticed.
   ['settings-model-editor', async () => { await go('models'); await clickSel('#model-create-btn'); await until(`document.querySelector('#model-editor-modal:not(.hidden) .mdl-add[data-step="1"]')`, 'Add model'); await clickSel('#model-editor-modal .mdl-next'); await until(`document.querySelector('#model-editor-modal:not(.hidden) .mv-editor')`, 'the editor dialog'); }, async () => { await ev(`(()=>{const c=document.querySelector('#model-editor-modal .mv-cancel');if(c)c.click();return 1;})()`); await rehide('#model-editor-modal'); }],
   ['settings-model-import', async () => { await go('models'); await clickSel('#model-create-btn'); await until(`document.querySelector('#model-editor-modal:not(.hidden) .mdl-add[data-step="1"]')`, 'Add model'); await clickSel('#model-editor-modal .mdl-opt[data-where="provider"]'); await clickSel('#model-editor-modal .mdl-next'); await until(`document.querySelector('#model-editor-modal:not(.hidden) .mdl-add[data-step="2"]')`, 'Add model, step 2'); }, async () => { await ev(`(()=>{const c=document.querySelector('#model-editor-modal .mdl-close');if(c)c.click();return 1;})()`); await rehide('#model-editor-modal'); }],
   ['settings-providers', async () => { await go('models/providers'); await until(`document.querySelector('#providers-list .mv-providers')`, 'the providers card'); }],
   ['settings-plugins', async () => { await go('marketplace'); }],
-  // Agent memory: seed ONE file through the API and open it, so the audit samples a selected
-  // row, the editor, its status line and a History row — an empty scope would paint the fresh badge
-  // and nothing else. The contrast baseline is NEVER regenerated for this: a new failing pair means
-  // a memory rule uses a wrong token.
   ['settings-memory', async () => {
     await api('/api/memory/global/files/theme-proof', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: '---\nname: theme-proof\ndescription: Theme audit seed\n---\nOne seeded rule.\n' }) });
     await go('settings/memory/theme-proof');
     await until(`document.querySelector('.settings-pane[data-tab="memory"]:not(.hidden) .mem-editor')`, 'the memory editor');
   }],
-  ['ask-sheet', async () => { await go('chat'); await until(`document.querySelector('[data-view="chat"]:not(.hidden) [data-chat-page] textarea.ask-input')`, 'the Chat page'); }],   // worca Chat: the id is the baseline's key
+  ['ask-sheet', async () => { await go('chat'); await until(`document.querySelector('[data-view="chat"]:not(.hidden) [data-chat-page] textarea.ask-input')`, 'the Chat page'); }],
   ['ask-model-picker', async () => { await clickSel('.ask-model-btn'); await until(`document.querySelector('.ask-pop-model')`, 'model popover'); }, async () => { await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));0`); }],
   ['ask-scope-picker', async () => { await clickSel('.ask-scope-btn'); await until(`document.querySelector('.ask-pop-scope')`, 'scope popover'); }, async () => { await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));0`); await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));0`); }],
   ['rail-collapsed', async () => { await go('new'); await clickSel('#side-toggle'); await until(`document.body.classList.contains('rail-collapsed')`, 'collapsed rail'); }, async () => { await clickSel('#side-toggle'); }],
@@ -603,10 +493,8 @@ const states = [
   ['modal-stop', async () => { await unhide('#stop-modal'); }, async () => { await rehide('#stop-modal'); }],
   ['modal-shipit', async () => { await unhide('#shipit-modal'); }, async () => { await rehide('#shipit-modal'); }],
   ['modal-viewer', async () => { await unhide('#viewer-card'); }, async () => { await rehide('#viewer-card'); }],
-  // Every index.html dialog, opened alone at 1440px: 24px card padding, 32px footer and head actions.
   ['dialog-sizes', async () => {
     await go('new');
-    // .mk-layer: the Marketplace's sheet and dialog hosts are built by design-system/layers.mjs, not index.html, and carry no .card.
     const ids = await ev(`[...document.querySelectorAll('.viewer-modal[id]:not(.mk-layer)')].map((m) => m.id)`);
     for (const id of ids) {
       if (id === 'model-editor-modal') { await go('models'); await clickSel('#model-create-btn'); await until(`document.querySelector('#model-editor-modal:not(.hidden) .mdl-add')`, 'Add model'); }
@@ -618,7 +506,6 @@ const states = [
       designChecks.push({ what: `dialog: #${id} pads its card 24px and its actions are 32px`,
         ok: !!d.pad && d.pad.every((p) => p === '24px') && d.hs.every(([, h]) => h === 32), got: d });
       if (id === 'shipit-modal') {
-        // The shared dialog anatomy (dialog-layout.mjs): on a short window the title stays pinned.
         await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 600, deviceScaleFactor: 1, mobile: false });
         await settle('dialog-pin resize');
         const pin = await ev(`(async () => { const m = document.getElementById('shipit-modal');
@@ -637,14 +524,12 @@ const states = [
         await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
         await settle('dialog-pin restore');
       }
-      // ux-2-1: the stray audit covers every index.html dialog, not only the 5 modal states in STRAY_ROOTS.
       for (const v of await ev(STRAY_AUDIT(`#${id}`), 90000)) strayReport.push({ state: `dialog-sizes #${id}`, theme: 'light', ...v });
       if (id === 'model-editor-modal') await ev(`(()=>{const c=document.querySelector('#model-editor-modal .mv-cancel');if(c)c.click();return 1;})()`);
       await rehide(`#${id}`);
     }
   }],
   ['kitchen', async () => { await go('new'); await injectKitchen();
-    // The #ds-proof block (tools/kit/specimens.mjs): the filter chip, the stacked table and the divided row.
     const ds = await ev(`(() => { const q = (s) => document.querySelector('#ds-proof ' + s); const cs = (e) => getComputedStyle(e);
       const probe = document.createElement('div'); probe.style.background = 'var(--field)'; document.body.append(probe);
       const field = cs(probe).backgroundColor; probe.remove();
@@ -660,10 +545,6 @@ const states = [
     designChecks.push({ what: 'table: stacks per row in a 480px wrapper, no sideways scroll', ok: ds.tdDisplay === 'flex' && ds.tdLabel === '"Branch"' && ds.wrapScroll === ds.wrapClient, got: ds });
     designChecks.push({ what: 'divided row: the control drops below the label at full width', ok: ds.ctlBelow && ds.ctlW === ds.rowW, got: ds });
   }],
-  // Actions (Phase B: pipelineId/projectKey exist only once the mock run finished). The first state registers
-  // the run's folder as a project (its key is the run's projectKey) and seeds its action config, so the editor
-  // renders an action row; they sit last so the extra project changes no earlier state. The fixture has no
-  // workspace, and the workspace Actions tab reuses the project tab's classes, so there is no workspace state.
   ['project-actions', async () => {
     const reg = await api('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'themerun', path: proj }) });
     if (!(reg.body.projects || []).some((x) => x.key === projectKey)) throw new Error(`could not register the run's project: ${JSON.stringify(reg.body)}`);
@@ -698,8 +579,6 @@ const states = [
   }],
 ];
 
-// What the catalogue pages show, measured in Chrome (jsdom applies no stylesheet).
-// tok(css) resolves a token through a probe: getComputedStyle answers rgb(), never var(--x).
 const TOK = `const tok = (prop, v) => { const p = document.createElement('i'); p.style[prop] = v; document.body.append(p); const r = getComputedStyle(p)[prop]; p.remove(); return r; };`;
 const dividedRows = (what, sel, n) => async () => {
   const dr = await ev(`(() => { const items = [...document.querySelectorAll(${JSON.stringify(sel)})];
@@ -715,8 +594,6 @@ const quietChip = (what, sel) => async () => {
 };
 const SLICE3_CHECKS = {
   'settings-plugins': async () => {
-    // The proof server always has the built-in marketplace, so the Marketplaces tab has at least 1 card once /api/marketplaces
-    // answers (every panel renders on every render). Marketplaces are cards, not divided rows.
     await until(`document.querySelector('#mk-root section.mk-mkt')`, 'the marketplace cards');
     const gb = await ev(`(() => { const b = document.querySelector('#mk-root .mk-mkt .mk-chip-built'); const probe = (cls) => { const p = document.createElement('span'); p.className = cls;
       document.body.append(p); const bg = getComputedStyle(p).backgroundColor; p.remove(); return bg; };
@@ -727,7 +604,6 @@ const SLICE3_CHECKS = {
   'settings-models': quietChip('Models', '.mv-filters .filter-chip[aria-pressed="true"]'),
   'workflows-library-scripts': quietChip('Library', '.wfl .filter-chip[aria-pressed="true"]'),
   'team-policy': async () => {
-    // No all-caps label (acronyms of 2-4 letters such as URL pass), and the sync chip in sans 12px when it is painted.
     const tp = await ev(`(() => { const v = document.querySelector('[data-view="team-policy"]'); const caps = [];
       for (const e of v.querySelectorAll('*')) { if (!e.offsetParent || e.children.length) continue; const t = e.textContent.trim();
         if (getComputedStyle(e).textTransform === 'uppercase' || (/^[A-Z][A-Z -]{4,}$/.test(t))) caps.push(t.slice(0, 40)); }
@@ -738,7 +614,6 @@ const SLICE3_CHECKS = {
   },
 };
 
-// ---- shared controls: measured in Chrome, light and dark (THEMES.slice(0, 2)), then back to light ------------
 const both = async (fn) => { for (const t of THEMES.slice(0, 2)) { await setTheme(t); await fn(t[0]); } await setTheme(THEMES[0]); };
 const switchCheck = (what, scope, min = 1) => async () => both(async (theme) => {
   const s = await ev(`(() => { const lum = (c) => { const m = c.match(/[\\d.]+/g).map(Number).slice(0, 3).map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
@@ -758,14 +633,11 @@ const menuCheck = (what, sel) => async () => {
   const ok = !!m && m.radius === '8px' && m.shadow && m.rows.length > 0 && m.rows.every((x) => x.h >= 30 && x.r === '6px');
   designChecks.push({ what: `menu: ${what} has the 8px corner, the menu shadow and rows of 30px or more with a 6px corner`, ok, got: m });
 };
-// The pointer suppressor only applies while html[data-input=pointer], and earlier states dispatch a synthetic Escape
-// that flips it to keyboard. So the check sets the pointer mode itself and asserts the mode too.
 const pointerMode = () => ev(`document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); document.documentElement.dataset.input`);
 const noRingOnLoad = (what, sel) => async () => {
   await pointerMode();
   const r = await ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return e && { mode: document.documentElement.dataset.input, outline: getComputedStyle(e).outlineStyle }; })()`);
   designChecks.push({ what: `no ring on load: ${what}`, ok: !!r && r.mode === 'pointer' && r.outline === 'none', got: r });
-  // Keyboard: a keydown flips the mode, then a script focus() shows the 2px solid ring.
   const k = await ev(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })); const e = document.querySelector(${JSON.stringify(sel)}); e.focus();
     const cs = getComputedStyle(e); return { mode: document.documentElement.dataset.input, style: cs.outlineStyle, width: cs.outlineWidth }; })()`);
   designChecks.push({ what: `no ring on load: ${what} shows a 2px solid ring after a key press`, ok: k.mode === 'keyboard' && k.style === 'solid' && k.width === '2px', got: k });
@@ -787,8 +659,6 @@ const scopeLabelCheck = async (what) => {
 };
 const showHdMenuParts = () => ev(`(() => { for (const s of ['.hd-archive', '.hd-report']) { const e = document.querySelector('#hist-detail ' + s); if (e) e.hidden = false; } return 1; })()`);
 const CONTROL_CHECKS = {
-  // The Clarify card's free-text field shows its whole 24-character placeholder, and a long recommended
-  // row stays inside the card, at 290, 375 and 1440px. The live mock run (phase A) is held at a Clarify question.
   'running-detail': async () => {
     for (const width of [290, 375, 1440]) {
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
@@ -808,8 +678,6 @@ const CONTROL_CHECKS = {
     }
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   },
-  // Run page restyle 11 (C9, Q14): the run is held at its question, so Q&A's count waits in amber, on screen: the audit
-  // that follows samples the amber pair (--amber-ink-strong on --amber-bg).
   'running-detail-details': async () => {
     const qa = await ev(`(() => { const b = document.querySelector('#run-detail .rd-tab[data-sec="qa"] .rd-tab-badge'); if (!b) return null;
       const cs = getComputedStyle(b); return { attn: b.classList.contains('is-attn'), text: b.textContent, display: cs.display, shown: b.getClientRects().length > 0,
@@ -841,7 +709,6 @@ const CONTROL_CHECKS = {
     designChecks.push({ what: 'badge slate: the kitchen-sink slate badge paints', ok: !!slate && slate !== 'rgba(0, 0, 0, 0)', got: slate });
   },
   'settings-tags': async () => {
-    // The proof's home has no cost tags: add two rows to the (unsaved) editor so the table has rows to measure.
     await ev(`(() => { const b = document.querySelector('#tagDimsEditor .tag-dim-add'); if (b) { b.click(); b.click(); } return 1; })()`);
     await switchCheck('Settings › Tags', '#tag-dims-settings-card')();
     const t = await ev(`(() => { const rows = [...document.querySelectorAll('#tagDimsEditor tr.tag-dim-row')];
@@ -865,9 +732,8 @@ const CONTROL_CHECKS = {
   'ask-sheet': () => scopeLabelCheck('the Chat page'),
 };
 
-// ---- collection ---------------------------------------------------------------
-const report = { light: [], dark: [], 'system-dark': [], 'system-light': [] };   // violations per theme id
-const identity = {};                                                             // light identity rows per state
+const report = { light: [], dark: [], 'system-dark': [], 'system-light': [] };
+const identity = {};
 let sampleCount = 0; let cappedStates = [];
 async function auditCurrent(stateId) {
   // Why: Without these two waits a sample lands inside a repaint, and correct code fails at random.
@@ -876,37 +742,31 @@ async function auditCurrent(stateId) {
   await until(`!document.querySelector('.rd-pr-slot:is(.is-morph,.is-out)')`, 'the PR button morph to finish');
   for (const theme of THEMES) {
     await setTheme(theme);
-    // THEMES entries are [id, data-theme, emulated scheme]; only the explicit light and dark themes are audited.
     if (theme[0] === 'light' || theme[0] === 'dark') {
       for (const v of await ev(BUTTON_AUDIT, 90000)) buttonReport.push({ state: stateId, theme: theme[0], ...v });
       if (STRAY_ROOTS[stateId]) for (const v of await ev(STRAY_AUDIT(STRAY_ROOTS[stateId]), 90000)) strayReport.push({ state: stateId, theme: theme[0], ...v });
       if (SIZE_STATES.has(stateId)) for (const v of await ev(SIZE_AUDIT, 90000)) sizeReport.push({ state: stateId, theme: theme[0], ...v });
       if (TYPE_STATES.has(stateId)) for (const v of await ev(TYPE_AUDIT, 90000)) typeReport.push({ state: stateId, theme: theme[0], ...v });
     }
-    const { samples, styles, capped } = await ev(WALKER(null, theme[0] === 'light'), 90000);   // identity rows only for the light pass
+    const { samples, styles, capped } = await ev(WALKER(null, theme[0] === 'light'), 90000);
     if (capped) cappedStates.push(`${stateId}/${theme[0]}`);
     const extra = [...await focusSamples(), ...await hoverSamples()];
     if (theme[0] === 'light') identity[stateId] = styles;
     sampleCount += samples.length + extra.length;
     for (const s of [...samples, ...extra]) {
-      if (s.unknown) continue;                              // image background: not judged, listed in the JSON
-      const advisory = s.disabled || s.advisory === true;    // disabled text and decorative graphics are report-only
+      if (s.unknown) continue;
+      const advisory = s.disabled || s.advisory === true;
       if (s.ratio < s.need) report[theme[0]].push({ state: stateId, ...s, advisory });
     }
   }
   await setTheme(THEMES[0]);
 }
 const key = (v) => `${v.state}|${v.kind}|${v.sig}|${v.hover || ''}|${v.fg}|${v.bg}`;
-// The light theme's intended drift and the logo/chevron rewrites: excluded from the identity compare
-// AND from the light gates (their colours change on purpose, so their baseline keys change too).
 const ALLOW_DRIFT = [/(^|[\s.])logo($|[\s.])|logo-mark|ask-pill-logo|ask-header-logo/, /hist-pr-link|hd-pr-link/, /mv-cost-rate-unit/,
   /origin-review|pl-setup-cmd|pl-diffstat|sp-row|sp-label|grv-source-row/, /fanout-toggle/, /ins-select/,
-  // 2026-12-12, the one Schedules page: the `schedules` state (same id and name) no longer draws the tabbed panes, so
-  // their rows (.sched-tabs, .sched-feed*, .sched-list, .sched-item and what they hold) vanish from it.
   /sched-(tabs|feed|list|item)/];
 const isDrift = (v) => ALLOW_DRIFT.some((re) => re.test(` ${v.sig} ${v.chain} `));
 
-// ---- seed: a mock run held at its clarify question, answered later -----------
 const started = await api('/api/run', { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ projectDir: proj, prompt: 'add a --verbose flag', workflowId: 'wf_default', mock: true }) });
 if (started.status !== 200) throw new Error(`POST /api/run -> ${started.status} ${JSON.stringify(started.body)}`);
@@ -918,13 +778,11 @@ await cdp('Page.navigate', { url: `${base}/#new` });
 await waitEvent('Page.loadEventFired');
 await until('window.__np && window.__np.getRun', 'app boot');
 
-// Phase A: the live run (question panel visible) — running states only.
 const phaseA = new Set(['running-list', 'running-list-compact', 'running-detail', 'running-detail-details', 'running-detail-tabs']);
 for (const [id, prepare, cleanup] of states) {
   if (!phaseA.has(id) || (ONLY.length && !ONLY.includes(id))) continue;
   log(`state ${id}`); await prepare(); if (CONTROL_CHECKS[id]) await CONTROL_CHECKS[id](); if (!['running-detail-tabs', 'layout-widths', 'dialog-sizes'].includes(id)) await auditCurrent(id); if (cleanup) await cleanup();
 }
-// answer → finish → history has a pipeline with a diff
 const q = entry.pendingQuestion;
 await api('/api/answer', { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ runId, id: q.id, payload: { answers: [] } }) });
@@ -935,26 +793,21 @@ const rec = (hist.body.pipelines || []).find((p) => p.id === entry.pipelineId) |
 if (!rec) throw new Error(`pipeline ${entry.pipelineId} is not in /api/history`);
 pipelineId = rec.id; projectKey = rec.projectKey;
 
-// Phase B: everything else.
 for (const [id, prepare, cleanup] of states) {
   if (phaseA.has(id) || (ONLY.length && !ONLY.includes(id))) continue;
   log(`state ${id}`); await prepare(); if (SLICE3_CHECKS[id]) await SLICE3_CHECKS[id](); if (CONTROL_CHECKS[id]) await CONTROL_CHECKS[id](); if (!['history-detail-tabs', 'history-menu', 'layout-widths', 'dialog-sizes'].includes(id)) await auditCurrent(id); if (cleanup) await cleanup();
 }
 
-// ---- outputs ------------------------------------------------------------------
 for (const t of Object.keys(report)) await writeFile(path.join(OUT, `theme-audit-${t}.json`), JSON.stringify(report[t], null, 1));
 log(`samples ${sampleCount}; violations light ${report.light.length} dark ${report.dark.length} system-dark ${report['system-dark'].length} system-light ${report['system-light'].length}; reports in ${OUT}`);
-proof.check(`the walker reads the whole kit page (its cap of 8000 visible elements was hit in: ${cappedStates.join(', ') || 'no state'})`, !cappedStates.some((s) => s.startsWith('kitchen/')));   // elements past the cap are not checked
+proof.check(`the walker reads the whole kit page (its cap of 8000 visible elements was hit in: ${cappedStates.join(', ') || 'no state'})`, !cappedStates.some((s) => s.startsWith('kitchen/')));
 const dump = (list, n) => JSON.stringify(list.slice(0, n), null, 1);
 if (SNAPSHOT) { await writeFile(SNAPSHOT, JSON.stringify(identity)); log(`identity snapshot → ${SNAPSHOT}`); }
 if (COMPARE && !ONLY.length) {
-  // Identity: every (sig, colour-tuple) the snapshot saw in a state must still exist
-  // in that state (additions and reorders are ignored); a vanished tuple is a diff
-  // unless its signature or ancestor chain is allow-listed (the intended drift and the logos).
   const prev = JSON.parse(await readFile(COMPARE, 'utf8'));
   const diffs = [];
   for (const [state, rows] of Object.entries(prev)) {
-    const now = new Set((identity[state] || []).map((r) => r.slice(0, 1).concat(r.slice(2)).join('|')));   // sig + tuple, chain ignored
+    const now = new Set((identity[state] || []).map((r) => r.slice(0, 1).concat(r.slice(2)).join('|')));
     const seenKeys = new Set();
     for (const row of rows) {
       const k = row.slice(0, 1).concat(row.slice(2)).join('|');
@@ -992,7 +845,6 @@ proof.check(`no stray clickables: ${strayReport.length} button(s) outside .btn o
 for (const c of designChecks) proof.check(c.what, c.ok, JSON.stringify(c.got));
 const missing = ['project Back', 'filter chip', 'table', 'divided row', 'tag line', 'no sideways scroll', 'fresh load', 'stats range at 290px', 'settings field at',
   'divided rows', 'quiet chip', 'grey badge', 'team policy type', 'page intro', 'dialog', 'Q&A count'].filter((w) => !designChecks.some((c) => c.what.startsWith(w)))
-  // The shared-control checks are matched as `name:` prefixes, so `chip` cannot be satisfied by an unrelated line starting with chip.
   .concat(['switch', 'checkbox ink', 'menu', 'badge slate', 'no ring on load', 'labels table', 'chip', 'card padding', 'scope label'].filter((w) => !designChecks.some((c) => c.what.startsWith(`${w}:`))));
 if (missing.length && !ONLY.length) proof.check(`design checks never ran: ${missing.join(', ')}`, false);
 proof.check(`no page errors (${pageErrors.length})`, !pageErrors.length, pageErrors.slice(0, 10).join('\n'));

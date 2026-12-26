@@ -1,8 +1,3 @@
-// test/preflight.test.mjs
-// Verifies that preflight detection branches the agent instruction by the
-// kind of graphify install (cli / skill / output-cached). Wrong wording is
-// the root cause of agents never invoking graphify — a CLI instruction makes
-// an agent try Bash, a Skill instruction makes it try the Skill tool.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
@@ -72,13 +67,10 @@ test('detectTools: no tooling → null tool; a graphify-out/ dir → output-cach
   await checkRows([
     { name: 'detectTools: project with no tooling returns null tool + empty instruction', run: async () => {
       const dir = await makeTmpDir();
-      // Use a HOME override so detection cannot accidentally find a real skill at
-      // ~/.claude/skills/graphify/SKILL.md on the host. detectGraphify reads HOME
-      // via os.homedir(), which honors $HOME on POSIX.
       const prevHome = process.env.HOME;
       const prevPath = process.env.PATH;
       process.env.HOME = dir;
-      process.env.PATH = ''; // no `which graphify`, no `pipx`, no `pip`
+      process.env.PATH = '';
       try {
         const tools = await detectTools(dir);
         assert.equal(tools.tool, null);
@@ -92,13 +84,13 @@ test('detectTools: no tooling → null tool; a graphify-out/ dir → output-cach
       }
     } },
     { name: 'detectTools: graphify-out/ in project → kind=output-cached, "read" wording', run: async () => {
-      _resetToolProbeCache();   // the file's beforeEach, once per former test
+      _resetToolProbeCache();
       const dir = await makeTmpDir();
       await mkdir(join(dir, 'graphify-out'), { recursive: true });
       const prevHome = process.env.HOME;
       const prevPath = process.env.PATH;
-      process.env.HOME = dir; // no skill file under this fake home
-      process.env.PATH = '';  // no CLI on PATH
+      process.env.HOME = dir;
+      process.env.PATH = '';
       try {
         const tools = await detectTools(dir);
         assert.equal(tools.tool, 'graphify');
@@ -118,7 +110,6 @@ test('detectTools: skill file under HOME → kind=skill, Skill-tool wording', PO
   const dir = await makeTmpDir();
   const fakeHome = await makeTmpDir();
   await mkdir(join(fakeHome, '.claude', 'skills', 'graphify'), { recursive: true });
-  // SKILL.md must exist for the skill probe to succeed.
   const { writeFile } = await import('node:fs/promises');
   await writeFile(join(fakeHome, '.claude', 'skills', 'graphify', 'SKILL.md'), '# graphify\n', 'utf8');
   const prevHome = process.env.HOME;
@@ -143,8 +134,6 @@ test('detectTools: CLI on PATH wins over a skill file (priority order)', POSIX_S
   const { writeFile, chmod } = await import('node:fs/promises');
   await writeFile(join(fakeHome, '.claude', 'skills', 'graphify', 'SKILL.md'), '# graphify\n', 'utf8');
 
-  // Fake `which` + `graphify` on a controlled PATH so whichOk('graphify') succeeds
-  // without depending on what's installed on the host.
   const binDir = await makeTmpDir();
   const which = '#!/bin/sh\n[ "$1" = graphify ] && echo "' + binDir + '/graphify" && exit 0\nexit 1\n';
   await writeFile(join(binDir, 'which'), which, 'utf8');
@@ -174,7 +163,7 @@ test('detectTools: CLI probes are memoized per PATH (fs checks stay live); _rese
   const graphifyProbes = () => d.existsCalls.filter((p) => p === '/nope/graphify').length;
 
   const prevHome = process.env.HOME;
-  process.env.HOME = dir; // no skill file under this fake home
+  process.env.HOME = dir;
   try {
     const first = await detectTools(dir, d.probe);
     assert.equal(first.tool, null);
@@ -190,7 +179,6 @@ test('detectTools: CLI probes are memoized per PATH (fs checks stay live); _rese
   }
 });
 
-// ---- PATH lookup in-process (no `which`; Windows included) ----
 const WIN_ENV = { Path: 'C:\\Users\\u\\.local\\bin;C:\\Windows\\system32', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
 function probeDeps({ platform = 'win32', env = WIN_ENV, files = [], execFn, readFile } = {}) {
   const calls = [];
@@ -259,7 +247,6 @@ test('detectTools: the CLI probes are cached per PATH for 60 s', async () => {
   assert.ok(d.existsCalls.length > second, 'reset probes again');
 });
 
-// ---- graphify / code-review-graph "found" means the build can spawn it ----
 const NPM_DIR = '/w/npm';
 const NODE_SHIM = (target) => `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\n` +
   `IF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n` +

@@ -1,6 +1,3 @@
-// test/settings-ask-web.test.mjs
-// The local Ask web settings (docs/guardrails.md "Web access"): off by default, normalized allowlist, a search
-// endpoint whose key is only ever a ${VAR} reference, and an explicit off that survives a save.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

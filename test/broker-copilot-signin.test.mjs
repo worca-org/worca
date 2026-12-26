@@ -1,8 +1,3 @@
-// test/broker-copilot-signin.test.mjs
-// GitHub Copilot sign-in on the key page (plans/credential-broker-design.html §5.6): the
-// broker runs GitHub's device flow, proves the account has Copilot with a token exchange,
-// then seals the GitHub token. The page only ever sees the user code. A fake GitHub
-// stands in for github.com and api.github.com.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -143,8 +138,6 @@ test('mismatched tenants in exchangeUrl and deviceBaseUrl are refused; one tenan
   mergeSlots(builtinSlots(), slot({ exchangeUrl: 'https://api.acme.ghe.com/copilot_internal/v2/token' }));
   mergeSlots(builtinSlots(), slot({ exchangeUrl: 'https://api.github.com/copilot_internal/v2/token', deviceBaseUrl: 'https://acme.ghe.com' }));
 });
-
-// ── GitHub's refusal of the exchange ─────────────────────────────────────────
 
 const refusal = (status, body, headers = {}) => async () => ({
   ok: false, status, json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),

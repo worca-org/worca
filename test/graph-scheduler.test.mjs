@@ -1,19 +1,3 @@
-// test/graph-scheduler.test.mjs
-// dataflow.mjs is the single-owner dataflow loop of the v2 graph engine: the token
-// store, the drain/launch walk over loops.launchOrder, per-wire loop budgets and
-// their human gates, the OR valve's same-drain collapse, End completion (the
-// recorded-not-routed drain) and the resume snapshot.
-//
-// Every execution — agent AND flow card — is routed through the injected `execute`,
-// so the fake below answers flow calls too. The fixtures use CUSTOM agent keys and a
-// hand-built portsFn: if any scheduler decision ever keys off a builtin agent name,
-// these go red first.
-//
-// TIMING NOTE: the fake resolves synchronously-scripted results through
-// `Promise.resolve(out).then(...)`. Two agents launched in ONE drain pass therefore
-// complete in the SAME microtask batch, and the run loop settles both before its next
-// pass — that is what "same drain" means in tests 6 and 22. A fake that resolves
-// later (a deferred) lands in a LATER drain (test 7). Do not "simplify" the fake.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createScheduler } from '../src/core/graph/dataflow.mjs';
@@ -30,10 +14,8 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-/** Per-ordinal script; the LAST entry repeats for every later execution. */
 const byOrdinal = (...list) => (args) => list[Math.min(args.ordinal, list.length) - 1] ?? {};
 
-/** Custom sidecar port shapes — no builtin key appears anywhere in this file. */
 const AGENTS = {
   maker: {
     inputs: [{ id: 'task', type: 'md', required: true }],
@@ -52,7 +34,6 @@ const AGENTS = {
     ],
     outputs: [{ id: 'done', type: 'void', when: 'always' }],
   },
-  // The refiner of a role-review shape: the reviewed plan and the merged findings arrive together (awaitAll).
   tightener: {
     inputs: [{ id: 'plan', type: 'md', required: true }, { id: 'findings', type: 'md', required: false }],
     outputs: [{ id: 'plan', type: 'md', when: 'clean' }, { id: 'revise', type: 'md', when: 'blocking' }],
@@ -67,8 +48,6 @@ const AGENTS = {
     inputs: [{ id: 'plan', type: 'md', required: true }],
     outputs: [{ id: 'tasks', type: 'json', when: 'always' }],
   },
-  // The presentation graph's shape: a builder inside a fix loop, and a node
-  // gated by `await` that also consumes the builder's payload directly.
   builder: {
     inputs: [{ id: 'task', type: 'md', required: true }, { id: 'fixes', type: 'md', required: false, loop: true }],
     outputs: [{ id: 'built', type: 'md', when: 'always' }],
@@ -80,7 +59,6 @@ const AGENTS = {
   },
 };
 
-/** A `config.roleReview` node takes the role-review port set, as the real ports module does. */
 const ownPorts = (node) => (node.config?.roleReview === true ? ROLE_REVIEW_PORTS : AGENTS[node.key]);
 const portsFn = (node) => (node.kind === 'agent'
   ? {
@@ -99,11 +77,6 @@ const W = (id, from, to, config) => ({
 });
 const TPL = (nodes, wires) => ({ id: 'wf_t', name: 'T', version: 2, domain: 'coding', nodes, wires });
 
-/**
- * Scripted fake `execute`: records every call IN CALL ORDER (the execution sequence
- * the pins are written against), tracks agent concurrency, and answers unscripted
- * calls with `{}`.
- */
 function harness({ template, script = {}, maxParallel, onAsk, onGate, sliceWorkKept }) {
   const events = []; const snapshots = []; const calls = []; const asks = []; const gates = [];
   let inFlight = 0; let maxInFlight = 0;
@@ -151,10 +124,6 @@ function harness({ template, script = {}, maxParallel, onAsk, onGate, sliceWorkK
   };
 }
 
-// ── fixtures (validation deliberately not run over these) ────────────────────
-
-/** maker -> {worker, checker}; checker.review loops back into worker.fix; the
- *  clean side reaches End. One SCC ⇒ w5 is the only loop wire (w4 is always-sourced). */
 const LOOP_TPL = TPL(
   [N('n_task', 'task'), N('n_make', 'agent', 'maker'), N('n_work', 'agent', 'worker'),
     N('n_check', 'agent', 'checker'), N('n_end', 'end')],
@@ -163,8 +132,6 @@ const LOOP_TPL = TPL(
     W('w5', 'n_check.review', 'n_work.fix', { maxCycles: 3 }), W('w6', 'n_check.pass', 'n_end.result')],
 );
 
-/** Two makers -> an OR valve (payload) and an AND card (sequencing) -> one worker
- *  whose `plan` comes from the valve and whose `await` gate comes from the AND. */
 const FLOW_TPL = TPL(
   [N('n_task', 'task'), N('n_a', 'agent', 'maker'), N('n_b', 'agent', 'maker'),
     N('n_and', 'and', null, { arity: 2 }), N('n_or', 'or', null, { arity: 2 }),
@@ -175,11 +142,6 @@ const FLOW_TPL = TPL(
     W('w9', 'n_sink.done', 'n_end.result')],
 );
 
-
-/** A node gated on a ONE-SHOT `await` that ALSO takes a payload from inside a fix
- *  loop — the shape whose re-fire behaviour the gate rule changed for graphs
- *  nobody re-saved. n_sink's gate comes from n_make (fires once); its payload
- *  comes from n_work, which the loop re-runs. */
 const GATED_LOOP_TPL = TPL(
   [N('n_task', 'task'), N('n_make', 'agent', 'maker'), N('n_work', 'agent', 'worker'),
     N('n_check', 'agent', 'checker'), N('n_sink', 'agent', 'worker'), N('n_end', 'end')],
@@ -191,8 +153,6 @@ const GATED_LOOP_TPL = TPL(
 );
 
 const md = (p) => ({ outputs: { out: { path: p } } });
-
-// ── 1. the core loop ─────────────────────────────────────────────────────────
 
 test('1 linear + loop: blocking re-fires the consumer, clean reaches End', async () => {
   const h = harness({
@@ -249,13 +209,6 @@ test('3 re-execution binds latched values and names only the fresh port', async 
 });
 
 test('4 a meta loop:true input fed by an always-source is still excused from the barrier', async () => {
-  // The seeds' OR-valve shape: `n_chk.review -> n_or.in1 -> n_or.out -> n_sink.fix`.
-  // The valve's out wire is ALWAYS-sourced, so it is not a classified loop wire, and
-  // the valve cannot fire before n_sink has run once (its only input is the checker's
-  // blocking review). Only the port's meta `loop` excuses `fix` from the first-run
-  // barrier (P2 folds meta loop ports into `loopInputs`; the scheduler ORs the flag in
-  // as well). Without the excuse n_sink waits forever for a fix token and the run
-  // quiesces with n_sink never fired.
   const tpl = TPL(
     [N('n_task', 'task'), N('n_a', 'agent', 'maker'), N('n_sink', 'agent', 'worker'),
       N('n_chk', 'agent', 'checker'), N('n_or', 'or', null, { arity: 2 }), N('n_end', 'end')],
@@ -306,13 +259,6 @@ test('5 awaitAll: every wired non-loop input must be fresh, or a lone fresh loop
 });
 
 test('5b awaitAll: a lone fresh NON-loop input does not re-fire — the barrier holds for all of them', async () => {
-  // The discriminating pin for the awaitAll arm: test 5's two assertions are both
-  // mode-independent (the first-run barrier, then the lone fresh LOOP token), so
-  // deleting the arm leaves them green. Here n_sink has TWO wired non-loop inputs
-  // (`plan` from the valve, `done` from n_c) and no fresh loop token when `done`
-  // arrives the second time, so the default any-fresh rule WOULD re-fire it.
-  // n_c re-runs off the loop wire (w8) and the OR valve re-emits into `plan` only
-  // when n_b lands, which is what puts the two inputs on separately timed clocks.
   const tpl = TPL(
     [N('n_task', 'task'), N('n_a', 'agent', 'maker'), N('n_b', 'agent', 'maker'),
       N('n_or', 'or', null, { arity: 2 }), N('n_c', 'agent', 'worker'),
@@ -336,15 +282,13 @@ test('5b awaitAll: a lone fresh NON-loop input does not re-fire — the barrier 
   await tick(); await tick();
   assert.equal(h.callsFor('n_c').length, 2, 'the blocking review re-fired the feeder over the loop wire');
   assert.equal(h.callsFor('n_sink').length, 1, 'awaitAll: a fresh `done` alone is NOT enough to re-fire');
-  lateB.resolve();                            // the valve re-emits, and `plan` goes fresh too
+  lateB.resolve();
   assert.equal(await run, 'done');
   const sink = h.callsFor('n_sink');
   assert.equal(sink.length, 2, 'it re-fires exactly once, when the LAST wired input goes fresh');
   assert.deepEqual(sink[1].trigger.freshPorts, ['plan', 'done'], 'both wired inputs were fresh at that bind');
   assert.equal(h.scheduler.getState().endReached, true);
 });
-
-// ── 2. the flow cards ────────────────────────────────────────────────────────
 
 test('6 OR collapses two same-drain arrivals into ONE emission of the freshest', async () => {
   const h = harness({ template: FLOW_TPL, script: { n_a: () => md('/p/a.md'), n_b: () => md('/p/b.md') } });
@@ -389,7 +333,6 @@ test('8 End: done carries the bound result and no token is emitted from it', asy
 });
 
 test('9 End drain: in-flight work publishes and latches, but routes nowhere', async () => {
-  // n_slow finishes AFTER End binds; its consumer must never launch.
   const tpl = TPL(
     [N('n_task', 'task'), N('n_fast', 'agent', 'maker'), N('n_slow', 'agent', 'maker'),
       N('n_late', 'agent', 'worker'), N('n_end', 'end')],
@@ -423,9 +366,6 @@ test('10 quiescence without an End token resolves done with the warning', async 
   const st = h.scheduler.getState();
   assert.equal(st.endReached, false);
   assert.equal(st.result, null);
-  // MIN-58: "finished at quiescence" alone never says WHY. The second line names the
-  // output whose token had nowhere to go — here the checker's CLEAN arm, which this
-  // fixture leaves unwired on purpose.
   assert.deepEqual(st.warnings, [
     'finished at quiescence: End not reached',
     'dead-ended output: n_check.pass: fired with no wire',
@@ -450,9 +390,6 @@ test('10a an execution\'s scope notice rides getState().scopeNotices and one sho
 });
 
 test('10b the dead-end set rides the snapshot: a resumed run still names it', async () => {
-  // MIN-58 resume twin. `deadEnds` is scheduler-local state exactly like `wires`: a
-  // run that paused AFTER an output fired into nothing and only quiesces after the
-  // resume would otherwise report the base line alone and lose the reason.
   const tpl = TPL(
     [N('n_task', 'task'), N('n_make', 'agent', 'maker'), N('n_check', 'agent', 'checker'),
       N('n_hold', 'agent', 'worker'), N('n_end', 'end')],
@@ -475,8 +412,6 @@ test('10b the dead-end set rides the snapshot: a resumed run still names it', as
     'dead-ended outputs: n_check.pass, n_hold.done: fired with no wire',
   ], 'the restored dead end is named beside the one the resumed leg found');
 });
-
-// ── 3. scheduling policy ─────────────────────────────────────────────────────
 
 test('11 fail-fast: the first error aborts in-flight siblings and errors the run', async () => {
   const stall = deferred();
@@ -612,8 +547,6 @@ test('17 abort fires the in-flight signal and errors the run', async () => {
   assert.equal(await run, 'error');
 });
 
-// ── 4. loop budgets and gates ────────────────────────────────────────────────
-
 const withMaxCycles = (template, wireId, maxCycles) => {
   const clone = structuredClone(template);
   const w = clone.wires.find((x) => x.id === wireId);
@@ -621,7 +554,6 @@ const withMaxCycles = (template, wireId, maxCycles) => {
   return clone;
 };
 
-/** n_pol refines itself: `revise` (blocking) self-wire is the loop wire. */
 const SELF_LOOP = TPL(
   [N('n_task', 'task'), N('n_pol', 'agent', 'polisher'), N('n_end', 'end')],
   [W('w1', 'n_task.task', 'n_pol.plan'), W('w2', 'n_pol.revise', 'n_pol.revise', { maxCycles: 2 }),
@@ -645,7 +577,6 @@ test('18 A1: maxCycles caps TOTAL source firings; the gate fires at the would-be
   assert.equal(h.asks[0].id, 'gate-w5-3', 'the FIRST hold keeps the plain gate-<wireId>-<deliveryNo> id');
   assert.deepEqual(Object.keys(h.asks[0]).sort(),
     ['deliveryNo', 'executionId', 'holdNo', 'id', 'issues', 'kind', 'nodeId', 'wireId']);
-  // MAJ-11: the cycle rides the PAYLOAD; the id is opaque (a re-hold suffixes -h<n>).
   assert.equal(h.asks[0].deliveryNo, 3);
   assert.equal(h.asks[0].holdNo, 1);
   assert.equal(h.asks[0].kind, 'gate');
@@ -698,7 +629,6 @@ test('20b E2: a forced continue is recorded as open issues on the run, and survi
   const open = h.scheduler.getState().openIssues;
   assert.deepEqual(open, [{ nodeId: 'n_pol', wireId: 'w2', executionId: 'x:n_pol:2', count: 2, critical: 1, major: 1, titles: ['a', 'b'] }]);
   assert.deepEqual(h.last().openIssues, open, 'the final snapshot carries them for a resumed or rehydrated run');
-  // A restored scheduler reports them too.
   const again = harness({ template: SELF_LOOP, script: {} });
   again.scheduler.reattach(h.last());
   assert.deepEqual(again.scheduler.getState().openIssues, open);
@@ -768,16 +698,11 @@ test('22 two loop wires into one OR gate independently in the same drain; a forc
     },
   });
   assert.equal(await h.scheduler.run(), 'done');
-  // maxCycles 1 ⇒ allowance 0 ⇒ the FIRST delivery on each wire gates.
   assert.deepEqual(h.asks.map((a) => a.id).sort(), ['gate-w6-1', 'gate-w7-1']);
   assert.deepEqual(h.scheduler.getState().wireDeliveries, { w6: 0, w7: 0 });
 });
 
 test('22b a forced token crossing an OR valve keeps forced + meta', { timeout: 5000 }, async () => {
-  // polisher(blocking, self-loop budget 1) -> OR -> End: the A4 forced `plan` token
-  // rides through the valve and End binds it still flagged. The valve's second input
-  // is deliberately left unwired (validation is not run here): a task-fed in2 would
-  // fire the valve — and End — at t0, before the forced token exists.
   const tpl = TPL(
     [N('n_task', 'task'), N('n_pol', 'agent', 'polisher'), N('n_or', 'or', null, { arity: 2 }), N('n_end', 'end')],
     [W('w1', 'n_task.task', 'n_pol.plan'), W('w2', 'n_pol.revise', 'n_pol.revise', { maxCycles: 1 }),
@@ -792,9 +717,6 @@ test('22b a forced token crossing an OR valve keeps forced + meta', { timeout: 5
   assert.deepEqual(end.bindings.result.meta, { issues: [{ severity: 'critical', title: 'boom' }] });
 });
 
-// ── 5. composite fan-out ─────────────────────────────────────────────────────
-
-/** maker -> splitter -> worker(expands `task`), with a checker loop for the A3 case. */
 const FANOUT = TPL(
   [N('n_task', 'task'), N('n_make', 'agent', 'maker'), N('n_split', 'agent', 'splitter'),
     N('n_work', 'agent', 'worker'), N('n_check', 'agent', 'checker'), N('n_end', 'end')],
@@ -814,7 +736,6 @@ const PHASES = [
 
 const manifest = () => ({ outputs: { tasks: { path: '/p/decomposition.json' } } });
 
-/** A composite-aware worker script; `onSlice` may throw to test sibling abort. */
 const compositeWorker = ({ phases = PHASES, onSlice = () => ({}) } = {}) => (args) => {
   if (args.composite === 'expand') return { phases };
   if (args.composite === 'phase') return {};
@@ -862,7 +783,6 @@ test('23 composite: expand → phases → parallel slices with siblings → fini
   assert.equal(h.tokenEvents().filter((e) => e.from.node === 'n_work').length, 1, 'the node publishes ONCE');
 });
 
-/** Three tasks in ONE phase: with maxParallel 2 the third is queued behind the semaphore. */
 const THREE_UP = [{ ordinal: 1, tasks: [
   { id: 'p1t1', title: 'One', file: 'tasks/p1-t1.md', path: '/p/tasks/p1-t1.md' },
   { id: 'p1t2', title: 'Two', file: 'tasks/p1-t2.md', path: '/p/tasks/p1-t2.md' },
@@ -880,10 +800,9 @@ test('24 sibling failure aborts phase-mates, never launches a queued slice, and 
       n_work: compositeWorker({
         phases: THREE_UP,
         onSlice: (a) => {
-          // p1t1 IGNORES its signal on purpose: the scheduler must not wait for it.
           if (a.slice.id === 'p1t1') { mateSignal = a.signal; return new Promise(() => {}); }
           if (a.slice.id === 'p1t2') throw new Error('slice exploded');
-          return {};                                    // p1t3 — must never be reached
+          return {};
         },
       }),
     },
@@ -936,9 +855,6 @@ test('26 A3: a fresh loop token beats the expands port — the fix re-fire is on
   assert.equal(second[0].bindings.task.path, '/p/decomposition.json', 'the latched manifest is still bound');
 });
 
-/** worker.done feeds BOTH the checker and (through an OR shared with the maker) the
- *  splitter, so after a blocking review the fix token AND a fresh manifest reach the
- *  worker in the SAME drain — the only shape where A3's loop-wins rule is observable. */
 const FANOUT2 = TPL(
   [N('n_task', 'task'), N('n_make', 'agent', 'maker'), N('n_or', 'or', null, { arity: 2 }),
     N('n_split', 'agent', 'splitter'), N('n_work', 'agent', 'worker'), N('n_check', 'agent', 'checker'), N('n_end', 'end')],
@@ -949,10 +865,6 @@ const FANOUT2 = TPL(
 );
 
 test('26b A3 in the same drain: a fresh loop token AND a fresh manifest ⇒ one normal execution, never a fan-out', async () => {
-  // The checker's first verdict and the splitter's second manifest are held back and
-  // released in ONE synchronous step, so both completions settle in the same batch and
-  // the worker's next firing sees `fix` AND `task` fresh together. (Left to their own
-  // timing they do NOT: the OR's inline `await` lets the checker land first.)
   const chk1 = deferred(); const split2 = deferred();
   const h = harness({
     template: FANOUT2,
@@ -978,8 +890,6 @@ test('26b A3 in the same drain: a fresh loop token AND a fresh manifest ⇒ one 
   assert.deepEqual(second[0].trigger.freshPorts, ['fix', 'task'], 'both were fresh in that firing — the loop token wins');
   assert.equal(second[0].bindings.task.path, '/p/decomposition.json');
 });
-
-// ── 6. snapshot / reattach ───────────────────────────────────────────────────
 
 test('27 the snapshot carries the full resume state, including outputs and recorded args', async () => {
   const h = harness({
@@ -1010,7 +920,7 @@ test('28 reattach re-invokes only the non-terminal execution, with its recorded 
     template: LOOP_TPL,
     script: {
       n_make: () => md('/p/plan.md'),
-      n_work: () => hold.promise.then(() => ({ paused: true })),   // the adapter's answer to a pause
+      n_work: () => hold.promise.then(() => ({ paused: true })),
     },
   });
   const run = first.scheduler.run();
@@ -1023,9 +933,6 @@ test('28 reattach re-invokes only the non-terminal execution, with its recorded 
   assert.equal(first.execEvents().some((e) => e.status === 'paused'), true);
   assert.equal(first.tokenEvents().some((e) => e.from.node === 'n_work'), false, 'a paused row publishes nothing');
 
-  // Tamper with the DELIVERED token (same seq, so it is not fresh and cannot re-fire
-  // the node): a resume that rebuilt its args from `tokens` would bind the tampered
-  // path; the recorded bindings are what the resumed execution must see.
   snap.tokens['n_work.plan'] = { ...snap.tokens['n_work.plan'], path: '/p/plan-v2.md' };
   const second = harness({
     template: LOOP_TPL,
@@ -1043,9 +950,6 @@ test('28 reattach re-invokes only the non-terminal execution, with its recorded 
 });
 
 test('28b an execution that answers { paused: true } pauses the RUN — no pause() call needed', async () => {
-  // The adapter's ask-then-resume path: the EXECUTION pauses the run (a human must
-  // answer before the session resumes). Nothing else may launch, and the run must
-  // resolve 'paused' — never quiesce to a false 'done'.
   const h = harness({
     template: LOOP_TPL,
     script: { n_make: () => md('/p/plan.md'), n_work: () => ({ paused: true }), n_check: () => ({ verdict: CLEAN }) },
@@ -1069,9 +973,6 @@ test('29 drain resume: a snapshot with `ended` set launches nothing', async () =
   resumed.scheduler.reattach(done.last());
   assert.equal(await resumed.scheduler.run(), 'done');
   assert.deepEqual(resumed.calls, []);
-  // A foreign snapshot carrying BOTH `ended` and a hold (this scheduler never writes
-  // one — End withdraws its gates before it snapshots): End wins, the hold is dropped
-  // and no ask is re-raised.
   const foreign = {
     ...done.last(),
     gates: [{ wireId: 'w5', nodeId: 'n_check', executionId: 'x:n_check:1',
@@ -1089,7 +990,7 @@ test('30 a restored hold re-raises its gate ask', { timeout: 5000 }, async () =>
   const first = harness({
     template: SELF_LOOP,
     script: { n_pol: (a) => blockingRevise(`/p/rev${a.ordinal}.md`) },
-    onAsk: (a) => { asked.resolve(a); return new Promise(() => {}); },   // never answered
+    onAsk: (a) => { asked.resolve(a); return new Promise(() => {}); },
   });
   const run = first.scheduler.run();
   await asked.promise;
@@ -1115,7 +1016,6 @@ test('31 pause mid-composite: the shell stays non-terminal, publishes nothing, a
     script: {
       n_make: () => md('/p/plan.md'),
       n_split: manifest,
-      // p1t1 is cancelled by the pause and answers like the adapter does; p1t2 finishes.
       n_work: compositeWorker({ onSlice: (a) => (a.slice.id === 'p1t1' ? hold.promise.then(() => ({ paused: true })) : {}) }),
     },
   });
@@ -1145,14 +1045,10 @@ test('31 pause mid-composite: the shell stays non-terminal, publishes nothing, a
   assert.equal(second.scheduler.getState().endReached, true);
 });
 
-// ── resume skips the slices a pause left finished ───────────────────────────
-
-/** PHASES with a content digest per task (the adapter stamps one on expand). */
 const withDigests = (over = {}) => PHASES.map((ph) => ({
   ...ph, tasks: ph.tasks.map((t) => ({ ...t, digest: over[t.id] ?? `d-${t.id}` })),
 }));
 
-/** First run: p1t1 is cancelled by a pause, p1t2 finishes (answering `p1t2Res`). Returns the snapshot. */
 async function pausedWithOneSliceDone(phases, p1t2Res = {}) {
   const hold = deferred();
   const first = harness({
@@ -1213,11 +1109,6 @@ test('31e a finished slice whose work the adapter says is gone runs again; its r
   assert.deepEqual(second.skips, []);
 });
 
-// ── MIN-25: the End drain cuts a composite short — that is `skipped`, not `done` ──
-// runComposite's bail() answered `{ outputs: {} }` for End/abort/failure, which
-// completeExecution treats as a SUCCESSFUL completion: the ledger row read `done`
-// although finish() never ran, and an empty token latched into the snapshot. Base
-// spec §"Completion": "anything cut off by the End drain" reports `skipped`.
 test('34 a composite cut short by the End drain is `skipped` and publishes nothing', { timeout: 5000 }, async () => {
   const TPL34 = TPL(
     [N('n_task', 'task'), N('n_make', 'agent', 'maker'), N('n_split', 'agent', 'splitter'),
@@ -1236,7 +1127,6 @@ test('34 a composite cut short by the End drain is `skipped` and publishes nothi
       n_task: () => ({ outputs: { task: { path: '/p/task.md' } } }),
       n_make: () => ({ outputs: { out: { path: '/p/plan.md' } } }),
       n_split: () => ({ outputs: { tasks: { path: '/p/tasks.json' } } }),
-      // The fast branch waits for the composite's FIRST slice, then races to End.
       n_fast: async () => { await sliceStarted.promise; return { outputs: { out: { path: '/p/fast.md' } } }; },
       n_work: async (a) => {
         if (a.composite === 'expand') {
@@ -1249,7 +1139,7 @@ test('34 a composite cut short by the End drain is `skipped` and publishes nothi
         if (a.composite) return {};
         if (a.kind === 'task' && a.slice?.phase === 1) {
           sliceStarted.resolve();
-          await waitUntil(endDone);          // End binds while phase 1 is still open
+          await waitUntil(endDone);
           return { outputs: {} };
         }
         return { outputs: {} };
@@ -1267,15 +1157,9 @@ test('34 a composite cut short by the End drain is `skipped` and publishes nothi
   assert.equal(h.tokenEvents().some((e) => e.from?.node === 'n_work'), false, 'and none was emitted');
   const markers = h.execEvents().filter((e) => e.nodeId === 'n_work' && e.kind === 'cycle').map((e) => e.status);
   assert.deepEqual(markers, ['start', 'skipped']);
-  // `skipped` is TERMINAL, so a resume must not re-invoke the abandoned shell.
   assert.equal(h.last().execs.find((e) => e.executionId === 'x:n_work:1').status, 'skipped');
 });
 
-// ── a pause raised INSIDE the expansion settles the shell with its expands binding ──
-// The adapter converts an expand-time throw into `{ paused: true }`. runComposite
-// must settle the shell on that answer: falling through to runUnexpanded would
-// strip `expandsPort`/the binding from the very entry the resume re-invokes, so the
-// node would re-run ONCE as a plain execution and the decomposition never be re-read.
 test('35 a paused expand settles the shell in place — the resume re-runs the WHOLE fan-out', async () => {
   const first = harness({
     template: FANOUT,
@@ -1306,7 +1190,6 @@ test('35 a paused expand settles the shell in place — the resume re-runs the W
   assert.equal(c.filter((x) => x.bindings?.task === undefined && !x.composite && !x.slice).length, 0, 'never a plain execution with the binding stripped');
 });
 
-/** Two script cards and one agent, all ready after the task fires. */
 const SCRIPT_PORTS = { inputs: [{ id: 'go', type: 'md', required: true }], outputs: [{ id: 'out', type: 'void', when: 'always' }] };
 function poolGraph() {
   const template = {
@@ -1357,7 +1240,6 @@ test('maxParallelScripts defaults from WORCA_MAX_PARALLEL_SCRIPTS (else 2); reat
   process.env.WORCA_MAX_PARALLEL_SCRIPTS = '1';
   try {
     const { template, portsFn } = poolGraph();
-    // A snapshot with n_s1 mid-flight (non-terminal) and the task done: reattach re-invokes n_s1 and it holds the ONE script slot.
     const snapshot = {
       version: 2, seq: 1, graph: template,
       tokens: { 'n_s1.go': { seq: 1, type: 'md', path: '/t.md' }, 'n_s2.go': { seq: 1, type: 'md', path: '/t.md' }, 'n_a.task': { seq: 1, type: 'md', path: '/t.md' } },
@@ -1386,14 +1268,6 @@ test('maxParallelScripts defaults from WORCA_MAX_PARALLEL_SCRIPTS (else 2); reat
   }
 });
 
-// A node whose `await` gate is wired must not RE-fire on a fresh payload alone.
-// The presentation graph has exactly this shape: `n_export` is gated on
-// `n_review.pass`, and also takes `built` straight from `n_build` — the target of
-// the fix loop. The first-run barrier covers `await`, but re-firing was plain
-// any-fresh, so once the export had run and then reported a blocking finding, the
-// builder's next `built` made the export ready again — firing it in parallel with
-// the audit on a deck nothing had re-checked, and its `pass` then ending the run
-// with the audit still in flight.
 test('a node gated on await does not re-fire on a fresh payload from inside the loop', async () => {
   const template = TPL(
     [
@@ -1405,7 +1279,7 @@ test('a node gated on await does not re-fire on a fresh payload from inside the 
       W('w2', 'n_task.task', 'n_gate.task'),
       W('w3', 'n_build.built', 'n_check.plan'),
       W('w4', 'n_check.pass', 'n_gate.await'),
-      W('w5', 'n_build.built', 'n_gate.built'),          // the payload from inside the loop
+      W('w5', 'n_build.built', 'n_gate.built'),
       W('w6', 'n_check.review', 'n_or.in1', { maxCycles: 4 }),
       W('w7', 'n_gate.report', 'n_or.in2', { maxCycles: 4 }),
       W('w8', 'n_or.out', 'n_build.fixes'),
@@ -1415,21 +1289,14 @@ test('a node gated on await does not re-fire on a fresh payload from inside the 
   const h = harness({
     template,
     script: {
-      // The check blocks once, then stays clean.
       n_check: byOrdinal({ verdict: BLOCKING('audit') }, { verdict: CLEAN }),
-      // The gate blocks on its FIRST run — the only way to reach a fix cycle
-      // after it has already fired — then passes.
       n_gate: byOrdinal({ verdict: BLOCKING('no renderer') }, { verdict: CLEAN }),
     },
   });
   await h.scheduler.run();
 
   const trace = h.calls.map((c) => `${c.nodeId}#${c.ordinal}`).join(' → ');
-  // Concurrency is the harm, not ordering: the gate must never be in flight
-  // beside the check whose verdict is supposed to release it.
   assert.equal(h.maxInFlight(), 1, `nothing in this graph may overlap: ${trace}`);
-  // And exactly one gate execution per clean check — the loose rule also gave the
-  // gate a THIRD run, once on the builder's payload and again on the check's pass.
   const gates = h.calls.filter((c) => c.nodeId === 'n_gate').length;
   const checks = h.calls.filter((c) => c.nodeId === 'n_check').length;
   assert.equal(checks, 3, trace);
@@ -1437,13 +1304,6 @@ test('a node gated on await does not re-fire on a fresh payload from inside the 
   assert.match(trace, /n_gate#2 → n_end#1$/, trace);
 });
 
-// The gate rule narrows re-firing for EVERY stored graph, with no version gate and
-// no Composer signal: a node gated on a one-shot `await` that also takes a payload
-// from inside a fix loop used to re-run each cycle and now holds its first output.
-// That reading of a gate is the intended one (an `await` that has not re-fired has
-// not re-opened, and the alternative is running concurrently with the checker it
-// waits on) — but it must not be SILENT, or the only symptom is a downstream
-// consumer reading a stale artifact for the rest of the run.
 test('a node held back by an unrefreshed await gate says so in the run log', async () => {
   const h = harness({
     template: GATED_LOOP_TPL,
@@ -1461,9 +1321,6 @@ test('a node held back by an unrefreshed await gate says so in the run log', asy
   assert.match(held[0], /gate/i, held[0]);
 });
 
-// ── role reviews (spec §3): a roleReview node fans out per role on EVERY firing ──
-
-/** maker -> roles(roleReview) -> tightener(awaitAll); tightener.revise loops into roles.revise (2 rounds, clean). */
 const ROLE_TPL = TPL(
   [N('n_task', 'task'), N('n_make', 'agent', 'maker'), N('n_roles', 'agent', 'checker', { roleReview: true }),
     N('n_ref', 'agent', 'tightener', { awaitAll: true }), N('n_end', 'end')],
@@ -1564,7 +1421,7 @@ test('R4 reattach re-runs a paused role-review shell as a composite fan-out, hol
 
   const second = harness({
     template: ROLE_TPL,
-    maxParallel: 1,           // a shell that took the only slot would starve its own slices
+    maxParallel: 1,
     script: { n_make: () => md('/p/plan.md'), n_roles: roleNode(), n_ref: refAt() },
   });
   second.scheduler.reattach(snap);
@@ -1576,7 +1433,6 @@ test('R4 reattach re-runs a paused role-review shell as a composite fan-out, hol
 });
 
 test('4.1: a failure waits for still-running siblings to settle (bounded) before the run resolves', { timeout: 5000 }, async () => {
-  // task -> {a, b} in parallel. a fails at once; b is still writing and stops only after its abort.
   const PAR = TPL(
     [N('n_task', 'task'), N('n_a', 'agent', 'maker'), N('n_b', 'agent', 'maker'), N('n_end', 'end')],
     [W('w1', 'n_task.task', 'n_a.task'), W('w2', 'n_task.task', 'n_b.task'), W('w3', 'n_a.out', 'n_end.result')],
@@ -1611,8 +1467,6 @@ test('4.1: a sibling that never settles does not hold the run past the grace', {
   assert.equal(await sched.run(), 'error');
   assert.ok(Date.now() - t < 2000, 'bounded by the grace');
 });
-
-// ── a reviewer stop ──────────────────────────────────────────────────────────
 
 const STOPPING = (reason = 'the plan said stop') => ({ verdict: { ...BLOCKING(), stopped: { reason } } });
 

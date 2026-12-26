@@ -1,14 +1,3 @@
-// src/core/phases.mjs
-//
-// What every agent of a run is spawned with, as text and options: the system prompt (the tool
-// instruction, the agent's own body, the run's memory), the blocks a task prompt is put together
-// from (directions, fan-out and sub-agent rules, workspace context, questions and forms, siblings,
-// diff instructions, a node's ports) and runOpts, which turns a run's settings into spawn options.
-// Nothing here starts an agent: graph/executor.mjs builds the prompt from these and spawns it.
-//
-// A prompt also carries the markers the offline mock runner parses (MOCK_ROLE / MOCK_OUT /
-// MOCK_JSON / MOCK_CYCLE / MOCK_IN / MOCK_BASE), so a full pipeline can run with WORCA_MOCK=1.
-
 import { resolveModelEnv, bridgedModelInfo } from './config.mjs';
 import { SUBAGENT_AUTO, SUBAGENT_INHERIT, SUBAGENT_MODELS, EFFORTS, effectiveSubagentModel } from './model-env.mjs';
 import { renderDirectionsBlock } from './directions.mjs';
@@ -18,42 +7,15 @@ import { runScratchDir, playwrightSocketsDir } from './run-manifest.mjs';
 import { LIMITS } from '../shared/workspace-map/limits.mjs';
 import { QUOTED_TEXT_NOTE, ROLE_QUOTE_LABELS } from '../shared/workspace-map/render.mjs';
 
-/** Phase 3 (deterministic delivery): the pending directions the orchestrator
- *  primed on ctx, rendered for THIS execution. '' when none — byte-identical
- *  prompts otherwise (test/graph-prompt-parity). */
 export function directionsPromptBlock(ctx) {
   const pending = Array.isArray(ctx?.directionsPending) ? ctx.directionsPending : [];
   return renderDirectionsBlock(pending, ctx?.executionId || 'this-step', ctx?.pipelineDir);
 }
 
-// ── allowedTools per role ──────────────────────────────────────────────────────
-// `Skill` lets agents invoke project (.claude/skills) and personal (~/.claude/skills)
-// skills via the Skill tool; without it, headless `claude -p` denies skill calls.
 export const READ_WRITE_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'Skill'];
-// Implementer additionally gets MultiEdit for larger, multi-hunk edits.
 export const IMPLEMENTER_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'Bash', 'Grep', 'Glob', 'Skill'];
-// A memory agent (sideEffect 'memory', agent-memory-design.md §7.1) edits files under the
-// run's memory mount and nothing else: no Bash, no Skill, no MultiEdit.
 export const MEMORY_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep'];
 
-/**
- * Effective `--allowedTools` for a node: the role's baseline file/exec tools UNION
- * the agent's frontmatter-declared tools (e.g. the Playwright MCP `browser_*` tools).
- *
- * Frontmatter only ADDS to the baseline — an agent that omits Write still keeps it
- * (so it can write its artifact JSON), and declaring MCP tools in the `.md` is all a
- * future agent needs to have them granted to its headless `claude -p` run. The list
- * is de-duplicated with the base entries kept first (stable, readable argv order).
- *
- * `declared` is `ctx.node?.tools`, already parsed from frontmatter by resolveWorkflow
- * (workflows.mjs parseFrontmatterTools). It is undefined for the clarify pre-step
- * (which runs off _phaseCtx and has no node), so callers pass it straight through and
- * get the base list back unchanged.
- *
- * @param {string[]} base       the role's default allow-list (READ_WRITE_TOOLS / IMPLEMENTER_TOOLS)
- * @param {string[]|undefined} declared  node.tools from frontmatter, may be undefined
- * @returns {string[]} de-duplicated union, base entries first
- */
 export function effectiveAllowedTools(base, declared, fanOut = false) {
   const out = Array.isArray(base) ? [...base] : [];
   const seen = new Set(out);
@@ -62,23 +24,10 @@ export function effectiveAllowedTools(base, declared, fanOut = false) {
     if (name && !seen.has(name)) { seen.add(name); out.push(name); }
   };
   for (const t of Array.isArray(declared) ? declared : []) add(t);
-  // Fan-out: unlock the sub-agent tool so this agent can spawn its own sub-agents.
-  // Grant BOTH names defensively: the installed `claude` CLI's sub-agent tool is
-  // named `Task`; an allowed-but-nonexistent name is harmless. (Do NOT rely on the
-  // orchestrator's `toolTarget` log-formatter as proof either name is honored.)
   if (fanOut) { add('Task'); add('Agent'); }
   return out;
 }
 
-/**
- * The built-in tools a pipeline spawn is offered (`--tools`): the built-in names of its allow-list (a rule's
- * `(specifier)` dropped; MCP grants are the MCP flags' business) plus ToolSearch, which reaches deferred MCP tools,
- * and WebFetch: without an allow rule it reaches only Claude Code's pre-approved documentation sites, which agents
- * read API docs on, for about 500 tokens. Everything else Claude Code ships (Artifact, Workflow, Cron, SendMessage, …) stays out of the tool schemas sent
- * with every call of the agent and of its sub-agents, which inherit the list. Pure + exported for testing.
- * @param {string[]} allowed  the spawn's effective allow-list (effectiveAllowedTools)
- * @returns {string[]}
- */
 export function builtinToolsFor(allowed) {
   const out = [];
   for (const t of [...(Array.isArray(allowed) ? allowed : []), 'WebFetch', 'ToolSearch']) {
@@ -88,13 +37,6 @@ export function builtinToolsFor(allowed) {
   return out;
 }
 
-/**
- * Whether a node runs under `--strict-mcp-config` (only the run's mcp.json loads, no user-scope, plugin or claude.ai
- * connector server). Only on a detached run (a legacy run has no mcp.json: its servers all load natively), and only
- * when mcp.json holds every server the run grants (the approved servers of the checkout's committed .mcp.json are in
- * it too, run-context.mjs attachCommittedMcp; one a drop kept out of it loads from the checkout only) and every
- * server the agent's frontmatter names (e.g. a plugin's Playwright). Pure + exported for testing.
- */
 export function strictMcpFor(ctx) {
   if (!isDetachedRun(ctx)) return false;
   const inConfig = new Set(Array.isArray(ctx.mcpConfigServers) ? ctx.mcpConfigServers : []);
@@ -103,40 +45,13 @@ export function strictMcpFor(ctx) {
   return named.every((s) => inConfig.has(s));
 }
 
-/**
- * Whether this run may fan out (spawn Task/Agent sub-agents). For a DISPATCHED
- * node the decision is the node's own `fanOut` (resolved by resolveWorkflow from
- * config > role > sidecar). The clarify pre-step has NO node (it runs off
- * _phaseCtx), so it carries a context-level `fanOut` instead. A present node wins
- * so a node that opted out is never overridden. Pure + exported for testing.
- */
 export function ctxFanOut(ctx) {
   if (!ctx || typeof ctx !== 'object') return false;
   return !!(ctx.node ? ctx.node.fanOut : ctx.fanOut);
 }
 
-/** wsmap M3: the scan's two fan-out nodes (agent keys). Their bodies dispatch investigators in waves, so
- *  they alone run with background tasks off; every other fan-out node keeps them (a separate decision). */
 const FOREGROUND_FANOUT = Object.freeze(['workspaceScanner', 'workspaceUsageMapper']);
 
-/**
- * D9 (wsmap spec): the run-level spawn env of a fan-out node — Claude Code runs a batch of
- * concurrency-safe tool calls (the Agent tool is one) at most CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY
- * at a time (default 10), so every fan-out spawn carries a cap of at most 8 investigators: 8, or
- * the parent env's own LOWER value when it sets the variable to a positive integer (a higher, zero,
- * fractional or unreadable value becomes 8). That cap bounds FOREGROUND calls only: the CLI runs an
- * Agent call in the background unless background tasks are off. The scan's two fan-out nodes
- * (FOREGROUND_FANOUT, by the node's agent key, or the key a workspace variant stands in for: the
- * exec ctx's `meta.workspaceVariantOf`) therefore also get CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
- * (as Ask Worca's ASK_SPAWN_ENV does): every dispatch runs in the foreground, and the CLI drops
- * `run_in_background` from the Agent, Bash and PowerShell tools' schemas. undefined for every node
- * that cannot fan out ⇒ that spawn env stays byte-identical. Never part of modelEnv: a catalog entry
- * that sets either variable wins over it (engines/spawn.mjs composeSpawnEnv merge order). Pure (the env is a
- * parameter) + exported for testing.
- * @param {object} ctx
- * @param {Record<string, string|undefined>} [env] the parent env
- * @returns {{CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY: string, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS?: '1'}|undefined}
- */
 export function fanOutSpawnEnv(ctx, env = process.env) {
   if (!ctxFanOut(ctx)) return undefined;
   const cap = LIMITS.INVESTIGATOR_CONCURRENCY;
@@ -147,20 +62,6 @@ export function fanOutSpawnEnv(ctx, env = process.env) {
   return out;
 }
 
-/**
- * Whether this run's EFFECTIVE model routes to a custom endpoint (an
- * ANTHROPIC_BASE_URL-overriding catalog/plugin entry). Stamped at dispatch
- * time — orchestrator._execCtx on ctx.node — from
- * modelHasBaseUrlRouting(effective model), so this stays pure.
- * A present node wins, mirroring ctxFanOut. Pure + exported for testing.
- */
-/**
- * The model env for a dispatched node: resolveModelEnv tagged with the
- * execution id (the bridge books its calls per tag). A bridged model whose
- * provider is not usable makes resolveModelEnv throw (fail fast, model-bridge
- * design §8.5) — except under the offline mock, which spawns nothing and must
- * keep running for a catalog that names a Copilot model nobody signed in to.
- */
 function resolveDispatchModelEnv(c, ctx) {
   try {
     return resolveModelEnv(c.model, { tag: ctx.executionId });
@@ -175,37 +76,19 @@ export function ctxEndpointRouted(ctx) {
   return !!(ctx.node ? ctx.node.endpointRouted : ctx.endpointRouted);
 }
 
-/**
- * The sub-agent model policy in force for this run: one of SUBAGENT_MODEL_VALUES.
- * Read from the NODE only — nothing else carries the setting (the v1 clarify
- * pre-step ctx fallback is gone with its caller). An unset or off-vocabulary
- * value resolves to the auto default: agents choose their children's models BY
- * DEFAULT, and 'inherit' is the stored opt-out.
- *
- * GATED ON FAN-OUT: a node that cannot spawn children has no children to place,
- * so a stale setting on a node whose fan-out was turned off resolves to
- * 'inherit' and emits no prompt block — every non-fan-out prompt keeps today's
- * bytes. Pure + exported for testing.
- */
 export function ctxSubagentModel(ctx) {
   if (!ctxFanOut(ctx)) return SUBAGENT_INHERIT;
   return effectiveSubagentModel(ctx && ctx.node ? ctx.node.subagentModel : undefined);
 }
 
-/** The run-scoped read-only investigator a PINNED fan-out node's children run as (D19). Claude Code
- *  sets a sub-agent's effort only from its definition, so worca defines one per spawn (--agents). */
 export const INVESTIGATOR_AGENT = 'worca-investigator';
 
-/** The investigator effort in force: fan-out nodes only, one of EFFORTS, else '' (no definition —
- *  children inherit the session effort, today's behaviour). Pure + exported for testing. */
 export function ctxSubagentEffort(ctx) {
   if (!ctxFanOut(ctx)) return '';
   const e = ctx && ctx.node ? ctx.node.subagentEffort : '';
   return EFFORTS.includes(e) ? e : '';
 }
 
-/** The `--agents` map for a pinned node, or undefined (argv byte-identical). A routed node's
- *  definition pins no model, so its children ride the node's own endpoint (sameEndpoint rule). */
 export function investigatorAgents(ctx) {
   const effort = ctxSubagentEffort(ctx);
   if (!effort) return undefined;
@@ -221,35 +104,26 @@ export function investigatorAgents(ctx) {
   };
 }
 
-/** Sub-agent tiers, lightest first. Under "agent picks" a child runs on its step's tier or lighter. */
 export const SUBAGENT_TIERS = ['haiku', 'sonnet', 'opus', 'fable'];
 
-/** The family tier ('haiku' | 'sonnet' | 'opus' | 'fable') named by a model id or alias, or '' when unknown. */
 export function modelTier(id) {
   if (typeof id !== 'string') return '';
   const m = /(?:^|[^a-z])(haiku|sonnet|opus|fable)(?![a-z])/i.exec(id);
   return m ? m[1].toLowerCase() : '';
 }
 
-/** The resolved model of a Claude step (`ctx.claudeOpts.model`), or '' when unknown or another engine's. */
 export function ctxParentModel(ctx) {
   const opts = ctx?.claudeOpts;
   const engine = opts?.engine ?? ctx?.node?.engine ?? ctx?.engine ?? 'claude';
   return engine === 'claude' && typeof opts?.model === 'string' ? opts.model : '';
 }
 
-/** The heaviest tier an "agent picks" step may hand its children, or '' when it has no such limit: a haiku
- *  or sonnet step under `auto`. A step's own pin is used as it is, so a pin, inherit and an unknown or
- *  heavier parent give ''. */
 export function subagentModelCap(policy, parentModel) {
   if (policy !== SUBAGENT_AUTO) return '';
   const tier = modelTier(parentModel);
   return tier === 'haiku' || tier === 'sonnet' ? tier : '';
 }
 
-/** The "agent picks" block. `legal` lists the offered models in print order; `light` and `heavy` name the
- *  mechanical-work and judgement-work bullets (one value when only one model is offered); `tier` is the
- *  step's own tier when it is lighter than the default menu, else ''. */
 function autoSubagentDirective(legal, [light, heavy], tier) {
   const rubric = {
     sonnet: 'mechanical, bounded investigation whose findings the report itself lets you ' +
@@ -283,24 +157,6 @@ function autoSubagentDirective(legal, [light, heavy], tier) {
   );
 }
 
-/**
- * The prompt wire of the sub-agent model policy — the ONLY wire. The CLI
- * resolves a child's model as Task-call `model` > the agent definition's own
- * `model:` frontmatter > env default > parent, so an omitted parameter lands
- * wherever the chosen agent definition says: both modes therefore instruct an
- * EXPLICIT `model` on every call, attributed to the operator (the Task tool's
- * own schema tells the model to set `model` only when a user asked for it, so
- * an unattributed hint would correctly be ignored).
- *
- * 'inherit' — and any value that escaped validation — contributes NOTHING, so
- * that prompt keeps the pre-feature bytes. The auto rubric keys on WHO CHECKS
- * THE OUTPUT rather than on apparent difficulty (the agent is sizing a sub-task
- * before anything has been read, and that estimate runs optimistic), and its
- * tiers describe READ-ONLY investigation — the enclosing fan-out block forbids
- * writing children. The premium `fable` is not on the auto menu (#1450): it runs only when a node pins it
- * (subagentModel 'fable'). A step's own pin is used as it is. "Agent picks" on a sonnet or haiku step
- * (`parentModel`) offers that tier and lighter: see subagentModelCap. Pure + exported for testing.
- */
 export function subagentModelDirective(subagentModel, { parentModel = '' } = {}) {
   if (subagentModel === SUBAGENT_AUTO) {
     const cap = subagentModelCap(subagentModel, parentModel);
@@ -320,15 +176,6 @@ export function subagentModelDirective(subagentModel, { parentModel = '' } = {})
   );
 }
 
-/**
- * The sub-agent block for an endpoint-routed node — it REPLACES
- * subagentModelDirective for every stored value (auto, a pin, inherit): the
- * CLI's Task `model` parameter takes only the alias enum, every alias expands
- * to an Anthropic id the custom endpoint does not serve, and the omitted
- * parameter inherits the parent's wire model ONLY through an agent definition
- * that pins no `model:` frontmatter. So the one working policy is: no `model`
- * parameter, unpinned agent types. Pure + exported for testing.
- */
 export function sameEndpointSubagentDirective() {
   return (
     '### Sub-agent model — same endpoint as this node (locked)\n\n' +
@@ -345,66 +192,27 @@ export function sameEndpointSubagentDirective() {
   );
 }
 
-// ── run-root mode gates for the §5.8 prompt variants ───────────────────────────
-// EVERY Phase-4 prompt variant is gated on `runRootMode === 'detached'`; the
-// workspace-specific ones are ADDITIONALLY gated on `isWorkspace` (§6 Phase 4).
-// Inside phases.mjs the detached signal is `ctx.runRoot`: orchestrator._nodeCtx sets
-// it to a path ONLY on a detached run and to null under legacy. Reading the CTX
-// rather than re-reading WORCA_RUN_ROOT here is deliberate — the orchestrator
-// consults the mode once per pipeline and a RESUMED run rides its RECORDED mode
-// (§8.14), so an env flip mid-run can never make a prompt lie about the layout.
-
-/** True on a detached run (single OR workspace). Pure; tolerates any ctx. */
 function isDetachedRun(ctx) {
   return !!(ctx && ctx.runRoot);
 }
 
-/** The workspace channel's member list, or [] when this is not a workspace run. */
 function wsMembers(ctx) {
   return ctx && ctx.workspace && Array.isArray(ctx.workspace.projects) ? ctx.workspace.projects : [];
 }
 
-/**
- * True only for a DETACHED WORKSPACE node: cwd is the run root and the members live
- * at `repos/<projectKey>` inside it. This is the gate for every workspace-specific
- * prompt variant (run-root task header, relative render, `git -C repos/<key>`
- * directives, §8.21's `omitProjectAgents`). Legacy workspace runs and every
- * single-project run are false, so their prompts keep today's bytes.
- */
 function isDetachedWorkspace(ctx) {
   return isDetachedRun(ctx) && wsMembers(ctx).length > 0;
 }
 
-/** Render-only relative checkout path for a member (§5.8: never persisted anywhere). Its dir on disk,
- *  which can be a shortened projectKey (worktree.mjs boundCheckoutName, #411); the key before it exists. */
 function relRepo(p) {
   return p && p.projectKey ? `repos/${p.worktreeDir ? basename(p.worktreeDir) : p.projectKey}` : null;
 }
 
-/**
- * Fan-out-gated prompt block: when a run may fan out, tell the agent to actually
- * parallelize multi-area codebase research instead of exploring serially. Empty
- * string when off, so non-fan-out task prompts are unchanged. Pure + exported.
- *
- * `omitProjectAgents` (§8.21, passed by callers on DETACHED WORKSPACE runs only)
- * drops the project half of the `subagent_type` sentence: with cwd = `<runRoot>`
- * there is no project `.claude/agents` to discover, so promising it would make a
- * named `subagent_type` fail to resolve at Task time. `~/.claude/agents` stays
- * promised — it is inherited env and remains true. Single mode (both run-root modes)
- * and legacy workspace runs keep today's byte-identical sentence.
- *
- * `personalOff` (workflow tests 3b, D70): a Pretend try's spawn loads no personal (`~/.claude`) agents or skills, so neither
- * is promised.
- */
 export function fanOutDirective(fanOut, { omitProjectAgents = false, subagentModel = '', endpointRouted = false, investigator = false, engine = 'claude', personalOff = false, parentModel = '' } = {}) {
   if (!fanOut) return '';
-  // Codex, Copilot and OpenCode have their own sub-agent tools; Cursor has none (fan-out never reaches it: _engineNodeOpts), so nothing.
   if (engine === 'copilot') return copilotFanOutDirective();
   if (engine === 'opencode') return opencodeFanOutDirective();
   if (engine && engine !== 'claude') return engine === 'codex' ? codexFanOutDirective() : '';
-  // Endpoint-routed: the usual "prefer a purpose-built agent" steering would
-  // walk the agent straight into frontmatter-pinned definitions whose model the
-  // custom endpoint cannot serve — swap the sentence AND the model block.
   const subagentSentence = investigator
     ? `Dispatch EVERY sub-agent with \`subagent_type: "${INVESTIGATOR_AGENT}"\` — the operator defined it for this ` +
       (endpointRouted
@@ -416,9 +224,6 @@ export function fanOutDirective(fanOut, { omitProjectAgents = false, subagentMod
         'its definition file) that a purpose-built agent pins no `model:` in its frontmatter — this ' +
         'node runs on a custom endpoint that serves only its own model (details in the sub-agent ' +
         'model block below).' +
-        // A detached-workspace run keeps its run-root caveat: the routed steer
-        // sends the agent checking definition files, and a run-root cwd cannot
-        // discover member projects' agents by name in the first place.
         (omitProjectAgents
           ? ' This run starts at the worca-cc run root, so no member project\'s own agents are ' +
             'discoverable by name.'
@@ -462,12 +267,6 @@ export function fanOutDirective(fanOut, { omitProjectAgents = false, subagentMod
   );
 }
 
-/**
- * fanOutDirective on Codex: its own spawn_agent tool, and worca's investigator defined as the codex agent role
- * `worca_investigator` (engines/codex.mjs codexInvestigatorRole: read-only instructions, the pinned model and
- * effort, the memory pointers). No model block: the role carries the model. Skills come from `.agents/skills`,
- * which codex lists for the agent itself. Pure + exported for testing.
- */
 export function codexFanOutDirective() {
   return (
     '## Fan-out ENABLED — parallelize your research\n\n' +
@@ -486,10 +285,6 @@ export function codexFanOutDirective() {
   );
 }
 
-/**
- * The fan-out directive of an engine whose `task` tool dispatches worca's investigator by name: `field` is the tool's
- * agent parameter, `defines` what the operator's agent carries.
- */
 function taskToolFanOutDirective(field, defines) {
   return (
     '## Fan-out ENABLED — parallelize your research\n\n' +
@@ -508,79 +303,24 @@ function taskToolFanOutDirective(field, defines) {
   );
 }
 
-/**
- * OpenCode's fan-out directive: its `task` tool, and worca's investigator defined as the config agent
- * `worca-investigator` (engines/opencode.mjs: read-only instructions, the memory pointers; it runs on the node's
- * model). Skills come from `.agents/skills`, which OpenCode lists for the agent itself. Pure + exported for testing.
- */
 export function opencodeFanOutDirective() {
   return taskToolFanOutDirective('subagent_type', "read-only instructions and this run's memory pointers");
 }
 
-/**
- * fanOutDirective on Copilot: its own `task` tool, and worca's investigator defined as the custom agent
- * `worca-investigator` (engines/copilot.mjs copilotInvestigatorAgent: read-only instructions and tools, the
- * memory pointers; it runs on the node's model). Skills come from `.agents/skills`, which copilot lists for
- * the agent itself. Pure + exported for testing.
- */
 export function copilotFanOutDirective() {
   return taskToolFanOutDirective('agent_type', "read-only instructions and tools, and this run's memory pointers");
 }
 
-/**
- * The `## Workspace Context` preamble injected into EVERY agent on a workspace run,
- * after the toolInstruction and before the role body. Pure + exported. Returns ''
- * when there is no workspace (or no description), so single-project system prompts
- * are byte-identical. The frozen description is injected VERBATIM — no length cap
- * (a scan's description is held to its line budget by the render card; a hand edit has no cap) —
- * after one framing sentence (QUOTED_TEXT_NOTE) when it quotes project text (`README: "…"`).
- * Accepts either the bus
- * channel shape (`workspaceDescription`, see orchestrator.mjs#_workspaceChannel) or
- * a plain `description` field.
- * @param {{workspaceDescription?:string, description?:string, projects?:Array<{projectName?:string}>}|null|undefined} ws
- * @returns {string}
- */
 export function workspaceContextBlock(ws) {
   const desc = String((ws && (ws.workspaceDescription ?? ws.description)) || '').trim();
   if (!desc) return '';
   const names = (ws.projects || []).map((p) => p.projectName).filter(Boolean).join(', ');
-  // M1: a scan quotes every role it copied from a member's own files (`README: "…"`); only then does
-  // the block say such text is data. Any other description (a hand edit, or one rendered before roles
-  // were quoted) passes through byte-identical.
   const note = ROLE_QUOTE_LABELS.some((l) => desc.includes(`${l}: "`)) ? `${QUOTED_TEXT_NOTE}\n\n` : '';
   return `## Workspace Context\n\n${note}${desc}\n\nMember projects: ${names}.\n`;
 }
 
-/**
- * The strategy-specific fan-out directive for a workspace node. Pure + exported.
- * Each block tells the agent to spawn one read-only/owning sub-agent per unit
- * (project / plan task / touched project), merge deterministically by sorted
- * projectKey/taskId, and — the binding anti-explosion rule (§5.6) — NEVER let a
- * sub-agent re-fan-out. Returns '' when there is no workspace or the strategy is
- * unknown, so non-workspace task prompts are unchanged.
- * `relative` (§5.8, set by callers on DETACHED WORKSPACE runs only) swaps the
- * "cwd into the named worktree" routing for in-place `git -C repos/<key> …` work:
- * every member checkout is INSIDE the shared cwd (`<runRoot>`), so a sub-agent must
- * not chdir anywhere. Merge order and the anti-recursion clause are identical in
- * both variants, and the legacy text is byte-identical to today.
- * `endpointRouted` (the same dispatch stamp `fanOutDirective` reads) swaps the
- * explore arm's `Explore` steering for a `general-purpose` investigator, so a
- * routed node is never ordered into a model-pinned agent one paragraph after
- * the same-endpoint block forbade it; legacy/default bytes are unchanged.
- * `serial` (a node on an engine with no grantable sub-agent tool, e.g. codex) keeps
- * the same per-unit work, order and merge rules but has the agent do each unit
- * itself, one at a time (workspaceSerialDirective).
- * P5: a workspace with a Folder member (`workMode: 'folder'`) gets FOLDER_FANOUT_RULE after either variant; without
- * one the bytes are today's.
- * @param {'explore'|'task'|'review'} strategy
- * @param {{projects?:Array<{projectName?:string,projectKey?:string,workMode?:string}>}|null|undefined} ws
- * @param {{relative?:boolean, endpointRouted?:boolean, serial?:boolean}} [opts]
- * @returns {string}
- */
 export function workspaceFanOutDirective(strategy, ws, opts = {}) {
   const text = fanOutDirectiveText(strategy, ws, opts);
-  // P5: the directive's per-member git routing never applies to a Folder member, and the sub-agents it dispatches
-  // never see the task-header note — the lead must pass the rule on.
   return text && wsMembers({ workspace: ws }).some((p) => p?.workMode === 'folder') ? text + FOLDER_FANOUT_RULE : text;
 }
 
@@ -588,7 +328,6 @@ const FOLDER_FANOUT_RULE = 'A Folder member (`Folder, no git` under `## Workspac
   'never run git there, and never let a sub-agent run it there — read that member\'s files and its changes file (named ' +
   'on its line; missing or empty means no changes yet). Pass this rule on to every sub-agent you dispatch for a Folder member.\n\n';
 
-/** workspaceFanOutDirective's text before the P5 Folder rule ('' when there is no workspace or the strategy is unknown). */
 function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = false, serial = false, code = false } = {}) {
   if (!ws) return '';
   if (serial) return workspaceSerialDirective(strategy, relative);
@@ -599,8 +338,6 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
   if (strategy === 'explore') {
     return (
       '## Workspace fan-out — explore across member projects\n\n' +
-      // Endpoint-routed: `Explore` pins a model the custom endpoint cannot serve —
-      // the same swap the generic fan-out block makes (sameEndpointSubagentDirective).
       (endpointRouted
         ? 'Dispatch ONE read-only `general-purpose` investigator per member project (cap 8) to survey '
         : 'Dispatch ONE read-only Explore sub-agent per member project (cap 8) to survey ') +
@@ -654,11 +391,6 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
   return '';
 }
 
-/**
- * workspaceFanOutDirective's `serial` variant: the agent has no sub-agent tool, so it
- * works through the units itself, in the order the fan-out variant merges them.
- * Returns '' for an unknown strategy. Pure.
- */
 function workspaceSerialDirective(strategy, relative) {
   if (strategy === 'explore') {
     return (
@@ -707,51 +439,25 @@ function workspaceSerialDirective(strategy, relative) {
   return '';
 }
 
-/**
- * Build the full appended system prompt: toolInstruction first (if any), then — on
- * a workspace run — the `## Workspace Context` block, then the agent body (or a
- * sensible inline fallback when the body is missing/empty). The optional 4th
- * `workspace` arg is the read-only workspace metadata; absent it,
- * workspaceContextBlock returns '' and the prompt is byte-identical to today's
- * single-project prompt. The optional 5th `memoryBlock` arg is the rendered
- * `## Worca memory` pointer block ('' when the run has no mount). Exported for testing.
- */
 export function buildSystemPrompt(toolInstruction, agentBody, role, workspace, memoryBlock = '') {
   const parts = [];
   const tool = (toolInstruction || '').trim();
   if (tool) parts.push(tool);
-  const ws = workspaceContextBlock(workspace); // '' when not a workspace run
+  const ws = workspaceContextBlock(workspace);
   if (ws) parts.push(ws);
-  // Agent memory (§4.3): the pointer block — the files themselves load natively from the
-  // cwd's .claude/rules/worca. Between the workspace preamble and the role body so the body
-  // (the contract) stays last. Trimmed: the renderer ends with one newline.
   const mem = (typeof memoryBlock === 'string' ? memoryBlock : '').trim();
   if (mem) parts.push(mem);
   const body = (agentBody || '').trim();
-  // The agent's .md body IS the contract (spec §1: the engine is generic). The v1
-  // per-role FALLBACK_PROMPTS table died with the v1 engine; a missing body now
-  // yields a body-less system prompt rather than a hard-coded role script.
   parts.push(body || '');
   return parts.filter(Boolean).join('\n\n');
 }
 
-/**
- * Resolve the agent .md body for a runner: the node's own resolved `agentPrompt`
- * (stamped by resolveWorkflow from its meta.agentFile — built-in OR user layer)
- * wins; the orchestrator's bulk-loaded ctx.agentPrompts[key] is the fallback (the
- * clarify pre-step and direct-unit ctxs have no node); FALLBACK_PROMPTS[role]
- * backstops inside buildSystemPrompt. Single resolution path for EVERY runner —
- * this is what fixes the decomposer's empty system prompt (agentPrompts never
- * carried a `decomposer` key and FALLBACK_PROMPTS has no `decomposer` role).
- * Exported for testing.
- */
 export function resolveAgentBody(ctx, key) {
   const nodeBody = typeof ctx?.node?.agentPrompt === 'string' ? ctx.node.agentPrompt.trim() : '';
   if (nodeBody) return ctx.node.agentPrompt;
   return ctx?.agentPrompts?.[key];
 }
 
-/** Render the MOCK marker block appended to every task prompt. */
 export function mockMarkers(fields) {
   const lines = [];
   for (const [key, val] of Object.entries(fields)) {
@@ -761,7 +467,6 @@ export function mockMarkers(fields) {
   return lines.join('\n');
 }
 
-/** Prepended to the task prompt when a node re-attaches to an interrupted session. */
 export const RESUME_HEADER =
   '## Resumed session\n\n' +
   'You were interrupted mid-task and this session has been resumed. First verify the\n' +
@@ -780,8 +485,6 @@ export const COLD_FOLLOWUP_HEADER =
   'already exist: check them first, keep what is correct, then complete the ORIGINAL task below.\n' +
   'Do not redo work that is already done.\n\n';
 
-/** Which header a prompt starts with (C38, C42). Pure; '' = none. A ctx with neither `sessionMode` nor
- *  `coldRedispatch` (every ungrouped run) gets exactly today's `ctx.resumeSessionId ? RESUME_HEADER : ''`. */
 export function promptHeaderFor(ctx) {
   const c = ctx || {};
   if (c.sessionMode === 'subagents' && (c.resumeSessionId || c.coldRedispatch)) {
@@ -793,15 +496,6 @@ export function promptHeaderFor(ctx) {
   return '';
 }
 
-/**
- * The per-agent forms section (spec §4): every form the agent may ask with, its
- * data schema, its answer schema and its example. Returns '' for an agent that
- * declares none, which is what keeps every prompt that exists today byte-identical.
- * `path` is the file to write the payload to; omitted for a clarifier, whose
- * Ports block already names its answers port. PURE.
- * @param {Record<string, object>|null|undefined} forms
- * @param {{path?: string}} [opts]
- */
 export function askFormsBlock(forms, { path: askPath } = {}) {
   const entries = Object.entries(forms || {});
   if (!entries.length) return '';
@@ -820,14 +514,6 @@ export function askFormsBlock(forms, { path: askPath } = {}) {
   );
 }
 
-/**
- * The one repair round a refused form ask gets (spec §5 gate 2): the exact error
- * list plus the data schema, and the SAME file to rewrite. Rendered by runOpts
- * for BOTH engines — a clarifier never has questionsEnabled, so it could not
- * ride questionsPromptBlock. '' when nothing is being repaired, which is what
- * keeps every other prompt byte-identical. PURE.
- * @param {{formRepair?: {form: string, errors: Array, schema: object|null, file: string}}} ctx
- */
 export function formRepairBlock(ctx) {
   const r = ctx && ctx.formRepair;
   if (!r) return '';
@@ -842,27 +528,12 @@ export function formRepairBlock(ctx) {
   );
 }
 
-/**
- * Ask-then-resume prompt block for a questions-enabled node (spec 2026-07-11).
- * Appended by runOpts, so EVERY producer/verifier runner inherits it with no
- * per-runner edits. ctx fields (set by the orchestrator per attempt):
- *   questionsEnabled  gate (node.askQuestions minus clarifier/decomposed/auto)
- *   questionsFile     absolute path for THIS round's questions JSON; null when
- *                     rounds are exhausted (closing note instead of directive)
- *   questionsAnswered [{id,question,choice}] already answered for this node
- * MOCK_ASK is emitted only on the first round (no prior answers) so the offline
- * mock asks exactly once, then performs its normal role side effects on resume.
- * Pure + exported for testing; returns '' when disabled (prompts byte-identical).
- */
 export function questionsPromptBlock(ctx) {
   if (!ctx || !ctx.questionsEnabled) return '';
   const prior = Array.isArray(ctx.questionsAnswered) ? ctx.questionsAnswered : [];
   const answered = prior.length
     ? '## Already answered — DO NOT ask these again\n\n' + renderAnswers(prior) + '\n'
     : '';
-  // Form answers already collected for this node, in the exact shape the agent
-  // receives them (spec §4). '' when there are none, so the legacy block is
-  // byte-identical.
   const priorForms = Array.isArray(ctx.formAnswers) ? ctx.formAnswers : [];
   const formAnswered = priorForms.length
     ? '## Your form answers\n\n' + priorForms
@@ -877,8 +548,6 @@ export function questionsPromptBlock(ctx) {
       'No more question rounds are available this run — proceed with reasonable assumptions.\n'
     );
   }
-  // MOCK_ASK only while NOTHING has been answered yet — legacy OR form: a resume that
-  // re-emitted it would make the offline mock re-ask every round until the cap.
   const mock = (prior.length || priorForms.length) ? '' : mockMarkers({ MOCK_ASK: ctx.questionsFile }) + '\n';
   return (
     '\n\n' + answered + formAnswered +
@@ -899,34 +568,11 @@ export function questionsPromptBlock(ctx) {
   );
 }
 
-/**
- * §8.10 mock write targets: every member's ABSOLUTE worktree dir on a DETACHED
- * WORKSPACE run, `[]` otherwise. The offline mock implementer writes `src/` +
- * `test/` into each entry instead of into its cwd, which under detached is the run
- * root — a directory that is no repo, so member checkouts would stay clean, nothing
- * would be committed, and the concatenated patch would be empty.
- *
- * The `ctx.runRoot` gate is LOAD-BEARING, not decoration: `ctx.runRoot` is non-null
- * only on detached runs, and without the gate a LEGACY workspace mock run would
- * start writing into every member worktree instead of only its cwd (the primary's
- * worktree) — a behavior change on the exact path §10's rollback contract promises
- * is byte-identical. Paths stay absolute on purpose (§5.8 keeps the bus channel
- * absolute for exactly this kind of consumer). Pure + exported for testing.
- */
 export function workspaceWriteTargetsFor(ctx) {
   if (!ctx || !ctx.runRoot) return [];
   return (ctx.workspace?.projects || []).map((p) => p.worktreeDir).filter(Boolean);
 }
 
-/** Map the orchestrator's claudeOpts into runClaude options shared by every role. */
-/**
- * The unique directories a node writes to (or reads its bound inputs from), in first-seen
- * order; [] when none: the dirs of its allocated outputs (a review handle has mdPath + jsonPath)
- * and bound inputs (ctx.bindings), its verdict, its questions file and a form-repair file, then
- * the pipeline dir itself (the clarify step writes clarify.json there), then — on a legacy
- * workspace run, whose cwd is the primary member's worktree — every member worktree (a detached
- * workspace run's cwd, the run root, already holds them at repos/<key>). PURE.
- */
 function nodeWritableDirs(ctx) {
   const files = [
     ...Object.values(ctx.outputs || {}).flatMap((o) => [o?.path, o?.mdPath, o?.jsonPath]),
@@ -945,38 +591,24 @@ function nodeWritableDirs(ctx) {
   return [...new Set(dirs)];
 }
 
-/** Workflow tests (D35): the belt beside --strict-mcp-config on a pretend try. Whether strict config alone already drops
- *  claude.ai connectors is checked against the real CLI in Task 15. */
 export const CLAUDE_AI_TOOLS = 'mcp__claude_ai_*';
 
-/** Workflow tests 3b (D70): the most a Pretend try's spawns load: never the user settings (the person's plugins, skills,
- *  agents and hooks). D70a: a try loads the run's own sources within these, so it sees what a normal run of the same
- *  project sees, minus the user's (a project-only run gives project only). */
 export const PLUGINS_OFF_SOURCES = Object.freeze(['project', 'local']);
 
 function pluginsOffSources(ctx) {
   const run = ctx.claudeSettingSources === null ? PLUGINS_OFF_SOURCES
     : Array.isArray(ctx.claudeSettingSources) ? ctx.claudeSettingSources : ['project'];
   const out = PLUGINS_OFF_SOURCES.filter((s) => run.includes(s));
-  // Task 5 (security review M4): never empty: no --setting-sources flag at all would load every source, the user's too.
   return out.length ? out : ['project'];
 }
-/** Task 5 (security review M11): whether the run itself (a normal run of it) loads the user settings. */
 const runLoadsUserSettings = (ctx) => ctx.claudeSettingSources === null
   || (Array.isArray(ctx.claudeSettingSources) && ctx.claudeSettingSources.includes('user'));
 
 export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
   const c = ctx.claudeOpts || {};
-  // MCP registry (design §6.1): the copies' secret env joins the fan-out env, and the tools
-  // withheld for the run's tool-name limit join the bridge's. Both stay undefined without a
-  // registry layer, so every other spawn is byte-identical.
   const fanEnv = fanOutSpawnEnv(ctx);
   const mcpEnv = ctx.mcpEnv && Object.keys(ctx.mcpEnv).length ? ctx.mcpEnv : null;
-  // P3: in a run without a project, an agent's own git never walks up from work/ into a repository that holds worcaHome.
   const ceilEnv = ctx.workMode === 'none' && ctx.projectDir ? { GIT_CEILING_DIRECTORIES: dirname(ctx.projectDir) } : null;
-  // A detached run's temp files live in its own scratch folder, which teardown removes: an agent's test run and its
-  // clones never pile up in the machine's temp dir. Claude Code keeps its own scratchpad under CLAUDE_CODE_TMPDIR.
-  // A Playwright MCP server's sockets would not fit under it (playwrightSocketsDir).
   const scratch = runScratchDir(ctx.runRoot);
   const scratchEnv = scratch ? { TMPDIR: scratch, CLAUDE_CODE_TMPDIR: scratch, PWTEST_SOCKETS_DIR: playwrightSocketsDir() } : null;
   const addDirs = [ctx.memoryMount, scratch].filter((d) => typeof d === 'string' && d);
@@ -988,114 +620,42 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
     prompt: promptHeaderFor(ctx) + prompt
       + questionsPromptBlock(ctx) + formRepairBlock(ctx) + directionsPromptBlock(ctx),
     resumeSessionId: ctx.resumeSessionId,
-    // Grant the role's baseline tools PLUS whatever the agent declared in its
-    // frontmatter (e.g. the Playwright MCP browser_* tools). ctx.node is present
-    // for every dispatched node (orchestrator._nodeCtx); the clarify pre-step has
-    // no node, so this falls back to the base list. Fixes "Browser permission not
-    // granted" for the Manual Web UI Testing agent and makes future MCP agents work.
     allowedTools: allowed,
-    // Fixed context (#943): every call of an agent and its sub-agents carries the tool schemas it is offered. Only
-    // the built-ins it is allowed, and on a detached run only the run's own MCP servers (strictMcpFor), are offered.
     tools: builtinToolsFor(allowed),
     ...(strictMcpFor(ctx) ? { strictMcpConfig: true } : {}),
-    // Claude Code's auto-memory is the user's own notes for the project the checkout belongs to (a run checkout is a
-    // worktree of it); a pipeline agent works from the run's memory mount instead, so it is neither read nor written.
     extraSettings: { autoMemoryEnabled: false },
-    // #943 C3: no ~/.claude settings, hooks, plugins or skills — read fresh at every spawn, recorded nowhere — unless the
-    // run opted in (ctx.claudeSettingSources null). A ctx that says nothing (tests, a direct unit) gets project-only too.
     ...(ctx.claudeSettingSources === null ? {} : { settingSources: Array.isArray(ctx.claudeSettingSources) ? ctx.claudeSettingSources : ['project'] }),
-    // §5.5/§5.3 detached-run context: the generated merged MCP config and one
-    // `mcp__<server>` grant per merged server. Both are undefined/[] on legacy runs,
-    // so the argv is byte-identical there. The grants are unioned inside the runner
-    // rather than here, which keeps effectiveAllowedTools' frontmatter semantics
-    // intact (a grant is not a declared tool).
     mcpConfigPath: ctx.mcpConfigPath,
     mcpServerGrants: ctx.mcpServerGrants,
-    // Workflow tests (D35): a pretend try loads ONLY its mcp.json (the stand-ins): no claude.ai connector, no
-    // ~/.claude.json server, no plugin server. Absent on every other spawn, so its argv stays byte-identical.
     ...(ctx.mcpStrict === true ? { strictMcpConfig: true } : {}),
-    // Workflow tests 3a (D56): a try's outward guard. Absent on every other spawn, so its argv and env stay byte-identical.
     ...(ctx.tryGuard ? { tryGuard: ctx.tryGuard } : {}),
-    // The run log's Thinking rows: --thinking-display on a pipeline spawn only. Absent elsewhere, so its argv stays byte-identical.
     ...(ctx.thinkingDisplay ? { thinkingDisplay: ctx.thinkingDisplay } : {}),
-    // The file variant of a sub-agent system prompt: an oversized memory block is staged to a file on a CLI that reads
-    // it. Absent elsewhere, so its argv stays byte-identical.
     ...(ctx.subagentPromptFile ? { subagentPromptFile: true } : {}),
-    // Workflow tests 3b (D70, D71): a Pretend try loads no user settings, and the runner carries over only the sign-in kept
-    // there. Absent on every other spawn, so its argv and env stay byte-identical.
-    // Task 5 (M11): `runLoadsUserSettings` tells the carry whether the person's sandbox applies to a normal run of it.
     ...(ctx.pluginsOff === true ? { settingSources: pluginsOffSources(ctx), pluginsOff: true, ...(runLoadsUserSettings(ctx) ? { runLoadsUserSettings: true } : {}) } : {}),
-    // Whose approvals decide the checkout's committed `.mcp.json` servers on Claude (claude-runner.mjs).
     mcpjsonProjectDir: ctx.mcpjsonProjectDir,
-    // P1 (S31): a non-git run's spawn asks no git (approvals, Cursor's info/exclude). Absent on git runs.
     ...(ctx.workMode && ctx.workMode !== 'git' ? { noGit: true } : {}),
-    // §8.10: offline-mock write targets. [] on legacy runs and on every single-project
-    // run, where the mock keeps writing at its cwd exactly as today. Ignored entirely
-    // by the real runner (it is never a spawn flag).
     workspaceWriteTargets: workspaceWriteTargetsFor(ctx),
     permissionMode: c.permissionMode || 'acceptEdits',
-    // Agent memory (memory-write-split design D4): the writable copy lives OUTSIDE the cwd, so it
-    // rides --add-dir — acceptEdits auto-approves edits "inside your working directory or
-    // additionalDirectories" (documented), nothing else about the spawn changes, and the CLI loads
-    // nothing from that dir (CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD is never set here).
-    // undefined when the run has no mount ⇒ buildClaudeArgs emits nothing and the argv is byte-identical.
-    // The run's scratch folder rides it too, so the file tools can write there as Bash can.
     addDirs: addDirs.length ? addDirs : undefined,
-    // The directories this node writes to outside the cwd (its outputs, verdict, questions
-    // file and clarify.json live in the store and the pipeline dir). Claude ignores it: acceptEdits
-    // already allows those writes. codex's workspace-write sandbox allows only the cwd, so its
-    // adapter adds each one as a writable root.
     writableDirs: nodeWritableDirs(ctx),
     model: c.model,
-    // #1450: "Let Codex decide" — the codex adapter then names no model of its own (_nodeModelPair).
     ...(c.cliDefault === true ? { cliDefault: true } : {}),
-    effort: c.effort,          // per-role effort from the orchestrator
-    // Per-model routing env (design §4.4), resolved HERE — the one funnel every
-    // dispatched node/role passes through — so every caller inherits it
-    // without per-caller edits. undefined
-    // when the model carries no env (or no model is set), keeping the spawn
-    // env byte-identical. The sub-agent model policy deliberately does NOT
-    // touch this env: its wires are the prompt block (subagentModelDirective) and, for a pinned effort, the --agents definition (investigatorAgents),
-    // and CLAUDE_CODE_SUBAGENT_MODEL is a reserved model-env key.
+    effort: c.effort,
     modelEnv: resolveDispatchModelEnv(c, ctx),
-    // D9 (wsmap): the fan-out concurrency cap (8, or the parent env's lower value), plus background
-    // tasks off on the scan's two fan-out nodes (so the cap holds there), merged OVER the guardrail env
-    // and UNDER modelEnv. undefined for every non-fan-out node ⇒ nothing merged ⇒ that spawn env is
-    // byte-identical.
     spawnEnv: fanEnv || mcpEnv || ceilEnv || scratchEnv ? { ...ceilEnv, ...fanEnv, ...mcpEnv, ...scratchEnv } : undefined,
-    // MCP registry (§5.5.3): every registry secret value is redacted from what the run records.
     redactValues: ctx.mcpRedact?.length ? ctx.mcpRedact : undefined,
-    // Model bridge (model-bridge-design.md §5.3): a translated model has no
-    // server-side web tools, so the runner withholds them. undefined for every
-    // non-bridged model ⇒ nothing emitted ⇒ argv byte-identical.
     disallowedTools: ctx.mcpStrict === true ? [...(excluded || []), ...(ctx.mcpDisallowed || []), CLAUDE_AI_TOOLS]
       : ctx.mcpDisallowed?.length ? [...(excluded || []), ...ctx.mcpDisallowed] : excluded,
-    // Agent memory (§4.3): Task-tool sub-agents inherit the rules natively but not
-    // --append-system-prompt, so the pointer block rides the sub-agent flag. undefined when the
-    // run has no mount ⇒ buildClaudeArgs emits nothing and legacy argv stays byte-identical.
     appendSubagentSystemPrompt: typeof ctx.memoryBlock === 'string' && ctx.memoryBlock.trim() ? ctx.memoryBlock : undefined,
-    // Pinned investigators (D19): the run-scoped definition a pinned fan-out node's children run
-    // as. undefined for every other node ⇒ nothing emitted ⇒ argv byte-identical.
     agents: investigatorAgents(ctx),
-    // Skills registry (design §4.3): one `--plugin-dir` per set plugin of this run (the generated
-    // plugins under <pipeline.dir>/skills; Agent-tool children see them too). undefined without set
-    // skills or with a blocked layer ⇒ nothing emitted ⇒ argv byte-identical.
     pluginDirs: ctx.skillPluginDirs?.length ? ctx.skillPluginDirs : undefined,
-    // Memory usage (memory-usage.mjs, U3): the execution's InstructionsLoaded hook file — null unless the run's rules
-    // copy holds a note with `paths:` ⇒ nothing in --settings and the argv stays byte-identical.
     memoryLoadLog: typeof ctx.memoryLoadLog === 'string' && ctx.memoryLoadLog ? ctx.memoryLoadLog : undefined,
-    // Guardrails: worca policy + lifted repo deny rules as {deny,...} rules ->
-    // ONE --settings payload; envScrub/envAllowlist -> spawn env. All undefined
-    // when the project has no guardrails, so the argv and env stay byte-identical
-    // (the runner treats undefined as "absent").
     permissionRules: c.permissionRules,
     envScrub: c.envScrub,
     envAllowlist: c.envAllowlist,
-    // Every role and node is a pipeline agent: under WORCA_AGENT_USER when the container has one.
     asAgent: true,
     bin: c.bin,
     engine: c.engine,
-    // The run's E2B execution environment (src/core/exec-env/); undefined on local runs.
     execEnv: c.execEnv,
     mock: c.mock,
     signal: ctx.signal,
@@ -1107,17 +667,14 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
 
 export const _runOptsForTests = runOpts;
 
-/** P1 (S9): a Folder run's task-prompt note — the copy has no git, even where the role instructions say "run git".
- *  '' unless ctx.workMode === 'folder' (P3 adds its 'none' note beside it). Exported for testing. */
 export function folderRunNote(ctx) {
-  // P5: a workspace names no single pipeline-dir patch — each Folder member's changes file is on its own line.
   const ws = wsMembers(ctx);
   if (ws.length) {
     if (!ws.some((p) => p?.workMode === 'folder')) return '';
     return 'Folder members of this run are copies of plain folders, not git repositories. Never run git in a Folder ' +
       (ws.some((p) => p?.workMode === 'folder' && p.changesPatch)
         ? 'member, even where your role instructions say so; read the changes file named on its line under Workspace projects.\n\n'
-        : 'member, even where your role instructions say so.\n\n');   // a read-only scan: no changes file
+        : 'member, even where your role instructions say so.\n\n');
   }
   if (ctx?.workMode !== 'folder') return '';
   return `This run works on a copy of a plain folder, not a git repository. Never run git here (no \`git init\`, ` +
@@ -1126,8 +683,6 @@ export function folderRunNote(ctx) {
     `to your cwd) and \`${join(ctx.pipelineDir, 'changes.json')}\` (the file list).\n\n`;
 }
 
-/** P3: a no-project run's task-prompt note — its cwd is the run's own work folder, with no git at all.
- *  '' unless ctx.workMode === 'none'. Exported for testing. */
 export function noProjectRunNote(ctx) {
   if (ctx?.workMode !== 'none') return '';
   return 'This run has no project and no git repository: your cwd is the run\'s own working folder. Never run git here ' +
@@ -1135,12 +690,7 @@ export function noProjectRunNote(ctx) {
     'Every file you make in this folder is kept as this run\'s result.\n\n';
 }
 
-/** A compact task header reused across roles. Exported for testing. */
 export function taskHeader(ctx, title) {
-  // Who gets the raw request + attachments? The ENTRY node (step 0) always, PLUS any
-  // userPrompt consumer (so the planner keeps the user's attachments even though Clarify
-  // is now the entry). Refiner/reviewer/planReviewer get the request text by policy but
-  // work off upstream artifacts, not attachments.
   const key = ctx.node?.key;
   const isEntry = !!ctx.isEntry;
   const consumesPrompt = !ctx.inputs || ('userPrompt' in ctx.inputs);
@@ -1151,9 +701,6 @@ export function taskHeader(ctx, title) {
   const attachBlock = (isEntry || consumesPrompt) ? renderAttachmentsBlock(ctx.extras) : '';
   const detached = isDetachedRun(ctx);
   const wsRun = isDetachedWorkspace(ctx);
-  // §5.8: workspace mode names the RUN ROOT as cwd and the members as ./repos/<key>;
-  // single mode (in BOTH run-root modes) keeps today's line byte-identical, because
-  // its cwd really is that project's own checkout.
   const locationLine = wsRun
     ? `Run root (your cwd): ${ctx.runRoot}\n` +
       `Member projects: ${wsMembers(ctx)
@@ -1162,18 +709,12 @@ export function taskHeader(ctx, title) {
       `You are in no single project: the cwd is a worca-cc run root that belongs to no member, ` +
       `and ALL code work happens inside the listed member worktrees.\n`
     : `Project directory (your cwd): ${ctx.projectDir}\n`;
-  // The env already points temp files here; a literal /tmp path in a command would still escape it.
   const scratchDir = runScratchDir(ctx.runRoot);
   const scratchLine = scratchDir
     ? `Scratch folder: ${scratchDir} — put every throwaway file, clone and test home here, never in /tmp. Use \`mktemp -d \"\$TMPDIR/x.XXXXXX\"\`: a bare mktemp ignores TMPDIR on macOS. The folder is deleted when the run ends.\n`
     : '';
-  // Skills hint. The detached sentence is truthful ONLY under detached, where
-  // project + root skills are COPIED into `<cwd>/.claude/skills` for the run (§5.7);
-  // legacy delivers neither (skills.mjs copies bundle/plugin entries only), so the
-  // legacy sentence stays exactly as today.
-  // Codex and OpenCode list the .agents/skills mount natively; another non-Claude engine (Cursor) is only told where it is.
   const nodeEngine = ctx.node?.engine || 'claude';
-  const personalOff = ctx.pluginsOff === true;   // 3b (D70): a Pretend try's spawn has no personal skills
+  const personalOff = ctx.pluginsOff === true;
   const skillsHint = nodeEngine === 'codex' || nodeEngine === 'opencode'
     ? `Project, root, set and your personal skills are mounted at .agents/skills for this run and are listed for ` +
       `you — read a skill's SKILL.md and use any that fit (e.g. design, framework-pattern, or knowledge-graph ` +
@@ -1210,31 +751,12 @@ export function taskHeader(ctx, title) {
   );
 }
 
-/**
- * On a workspace run, a `## Workspace projects` block listing each member's
- * checkout and checkpoint ref (its diff base), so the driving agent knows where to
- * work and what to diff against. Returns '' when there is no workspace, so
- * single-project task headers are byte-identical.
- *
- * `relative` (detached workspace runs only, §5.8) renders each checkout as
- * `repos/<projectKey>` — a RENDER-TIME token: the bus channel and
- * `state.branches[*].worktreeDir` stay ABSOLUTE (resume rehydrates member worktrees
- * from them, so a relative path there would hard-fail every workspace resume). It
- * also adds each member's graph location, because the scalar graph instruction is
- * meaningless at a non-repo cwd. Legacy keeps today's absolute render + cwd-into
- * wording.
- * @param {{projects?:Array<{projectKey?,projectName?,worktreeDir?,checkpointRef?,graphInstruction?}>}|null|undefined} ws
- * @param {{relative?:boolean}} [opts]
- */
 function workspaceProjectsBlock(ws, { relative = false } = {}) {
   const projects = ws && Array.isArray(ws.projects) ? ws.projects : [];
   if (projects.length === 0) return '';
   const lines = projects.map((p) => {
     const rel = relRepo(p);
-    // The `(pending)` tolerance is kept: before worktrees exist there is no dir, and
-    // a member with no projectKey cannot be relativized either.
     const where = (relative && rel) || p.worktreeDir || '(pending)';
-    // P5: a Folder member is a copy with no git — no diff base, no graph; its changes file instead (none on a scan).
     if (p.workMode === 'folder') {
       return `- **${p.projectName || p.projectKey}** (\`${p.projectKey}\`): copy \`${where}\` (Folder, no git)` +
         (p.changesPatch ? `, changes so far \`${p.changesPatch}\`` : '');
@@ -1263,13 +785,6 @@ function workspaceProjectsBlock(ws, { relative = false } = {}) {
   );
 }
 
-/**
- * Per-member diff hints for a DETACHED WORKSPACE node, '' otherwise (single mode in
- * both run-root modes, and legacy workspace runs, keep today's cwd-scoped wording).
- * At a run-root cwd there is no working tree to `git diff` and the scalar
- * `ctx.checkpointRef` is meaningless, so every consumer that used to say "via `git
- * diff` in your cwd" renders these lines instead (§5.8). Pure + exported.
- */
 export function workspaceDiffInstruction(ctx) {
   if (!isDetachedWorkspace(ctx)) return '';
   return wsMembers(ctx)
@@ -1280,13 +795,6 @@ export function workspaceDiffInstruction(ctx) {
     .join('\n');
 }
 
-/**
- * Build the clarify task prompt. When the user has already answered questions in
- * an earlier round, those are injected so the planner never re-asks them.
- * Exported for testing. Pure (no IO).
- * @param {import('./phases.mjs').PhaseContext} ctx
- * @param {{ round?: number, priorAnswers?: Array<{id,question,choice}> }} [opts]
- */
 export function buildClarifyPrompt(ctx, opts = {}) {
   const round = Number(opts.round) > 0 ? Number(opts.round) : 1;
   const priorAnswers = Array.isArray(opts.priorAnswers) ? opts.priorAnswers : [];
@@ -1324,17 +832,6 @@ export function buildClarifyPrompt(ctx, opts = {}) {
   );
 }
 
-/**
- * The shared-working-tree warning for a decomposed task that runs alongside phase
- * siblings. Parallel implementers share ONE tree with no locking, so the block
- * pins down the only safe behaviors: own files only, scoped tests, no tree-wide
- * git ops. Empty string when there are no siblings (solo task in its phase).
- * `code: false` is the note for agents that write only their own output files (no
- * code edits): their outputs only, the siblings' task files readable, nothing in the
- * project changed. The default keeps the implementer's wording byte for byte.
- * @param {Array<{id:string,title?:string,file?:string}>|undefined} siblings
- * @param {{ code?: boolean }} [opts]
- */
 export function siblingsBlock(siblings, { code = true } = {}) {
   if (!Array.isArray(siblings) || !siblings.length) return '';
   const lines = siblings
@@ -1363,18 +860,8 @@ export function siblingsBlock(siblings, { code = true } = {}) {
   );
 }
 
-/**
- * Build the implementer task body. Pure (exported for tests). When `taskPath` is
- * present (a decomposed run), the self-contained task file is authoritative and the
- * plan is reference/context only — the implementer no longer reads the whole plan;
- * `siblings` (the OTHER tasks of the same phase) appends the shared-tree rules.
- * Absent a taskPath, behavior is byte-identical to today (plan is authoritative)
- * and siblings are ignored, as they are in fix mode (the fix pass is always solo).
- * @param {{ mode:'implement'|'fix', planPath:string, reviewPath?:string, taskPath?:string, siblings?:Array<{id:string,title?:string,file?:string}> }} o
- */
 export function implementerBody({ mode = 'implement', planPath, reviewPath, taskPath, siblings } = {}) {
   if (mode === 'fix') {
-    // The fix-mode body (the graph executor renders the same text).
     return (
       `Address EVERY critical and major issue in the review below, then run the tests that cover what you changed. ` +
       `Follow the plan; deviate only if something does not work at all. ` +
@@ -1403,7 +890,6 @@ export function implementerBody({ mode = 'implement', planPath, reviewPath, task
       siblingsBlock(siblings)
     );
   }
-  // The implement-mode body (the graph executor renders the same text from the meta directive).
   return (
     `Implement the plan using TDD (red-green-refactor). Follow its contracts; deviate only if a contract ` +
     `does not work at all. The plan's goal sets the reach: cover every place the goal governs that the plan ` +
@@ -1412,18 +898,7 @@ export function implementerBody({ mode = 'implement', planPath, reviewPath, task
   );
 }
 
-/**
- * The reviewer's diff instruction — extracted VERBATIM from runReviewer so the v2
- * executor's `as: 'worktree'` renderer resolves to the same bytes. Prefer diffing
- * against the recorded checkpoint commit: new files are made visible via the
- * orchestrator's intent-to-add staging after each implement pass, so
- * `git diff <ref>` and `git status` both show greenfield work. Pure + exported.
- * @param {{checkpointRef?:string}} [ctx]
- * @returns {string}
- */
 export function diffInstruction(ctx) {
-  // P5: the single-run folder arm names <pipelineDir>/changes.patch — a workspace has none (its consumers render
-  // workspaceDiffInstruction instead, §5.8).
   if (ctx?.workMode === 'folder' && !wsMembers(ctx).length) {
     return `Inspect the changes in \`${join(ctx.pipelineDir, 'changes.patch')}\` (the folder as it was when the run ` +
       `started → your cwd; new and deleted files included) and \`${join(ctx.pipelineDir, 'changes.json')}\` (the list), ` +
@@ -1443,25 +918,12 @@ export function diffInstruction(ctx) {
       '`git diff HEAD`.';
 }
 
-// ── generic runners (metadata-declared agents, zero bespoke core code) ──────────
-
-/**
- * Pure: render the generic `## Inputs` / `## Outputs` blocks from the node's
- * typed channel handles (allocate()/bindInputs() output). userPrompt is skipped
- * (the task header already carries the request); the worktree channel renders an
- * inspect hint instead of a path. Exported for testing.
- */
 export function genericIoBlock(inputs = {}, outputs = {}) {
   const inLines = [];
   for (const [c, h] of Object.entries(inputs || {})) {
     if (!h || c === 'userPrompt') continue;
     const p = h.path || h.mdPath
       || (h.kind === 'worktree' ? '(the working tree — inspect with `git diff` / `git status` in your cwd)' : null)
-      // Detached workspace runs: cwd is the run root, so there is no single working
-      // tree to inspect and the scalar checkpoint ref is meaningless — name every
-      // member checkout WITH ITS OWN diff base (§5.8). The `runroot` kind is emitted
-      // only when (detached && isWorkspace) (orchestrator._ioBus), so this branch is
-      // mode-gated at the source.
       || (h.kind === 'runroot'
         ? `(the member checkouts under your cwd — inspect each with \`git -C repos/<key> diff <base>\`: ${
             (h.repos || [])
@@ -1491,18 +953,10 @@ export function genericIoBlock(inputs = {}, outputs = {}) {
   );
 }
 
-// ── small local helpers ────────────────────────────────────────────────────────
-
-/** Join a file name onto the pipeline dir without importing node:path's full surface. */
 function joinPipeline(pipelineDir, name) {
-  // Native separator: this builds a real filesystem path (writeFile targets and
-  // paths compared with join()-built values elsewhere). A hardcoded '/' produced
-  // a mixed-separator path on Windows; on POSIX join() is byte-identical to the
-  // old '/' form, so no non-Windows behaviour changes.
   return join(String(pipelineDir || '').replace(/[\\/]+$/, ''), name);
 }
 
-/** Render the answered clarifications as a markdown Q&A list for the plan prompt. */
 export function renderAnswers(answers) {
   if (!Array.isArray(answers) || answers.length === 0) {
     return '_No clarifying questions were asked._\n';
@@ -1514,13 +968,6 @@ export function renderAnswers(answers) {
   );
 }
 
-/**
- * Render the `## Attached files` block listing each attachment by path + name.
- * Single source of truth shared by renderPromptArtifact (the seeded file body) and
- * phases.mjs taskHeader (the entry agent's inline header) so the two cannot drift.
- * Returns '' when there are no attachments.
- * @param {Array<{name:string,path:string}>} [extras]
- */
 export function renderAttachmentsBlock(extras = []) {
   if (!Array.isArray(extras) || extras.length === 0) return '';
   return (
@@ -1530,16 +977,6 @@ export function renderAttachmentsBlock(extras = []) {
   );
 }
 
-/**
- * Render the markdown a seeded artifact channel holds: the user's request stands in
- * for the missing upstream artifact, with any attached files listed by path.
- * With a `plan` (plan 03 C5, the run's copy of the plan it was given) the document is the plan of record:
- * `## Request` (only when the person added one), `## Plan`, then the other attached files. With `plan` null
- * the bytes are the request-only document's.
- * @param {string} promptText
- * @param {Array<{name:string,path:string}>} [extras]
- * @param {{text:string}|null} [plan]
- */
 export function renderPromptArtifact(promptText, extras = [], plan = null) {
   if (plan) {
     const request = (promptText || '').trim();

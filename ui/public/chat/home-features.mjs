@@ -1,11 +1,3 @@
-// ui/public/chat/home-features.mjs — the Chat home's feature block under the composer: tabs Build · Review · Design ·
-// Automate, a row of cards per tab, "More actions" (a ⋯ menu button at the right end of the tab row, hidden on Design)
-// and a foot only on Design: "Your designs", which opens the person's designs under the cards (design/designs-grid.mjs) and closes them again. A card
-// only ARMS the composer (an intent chip, a starter prompt, a design-format chip) — nothing is sent until the person
-// sends. Track a run and Explain a diff also open a run picker whose pick prefills a mention of that run. The
-// remembered tab lives in localStorage (`worca-cc.chat.featureTab`); a stored `design` while the design flag is off
-// reads as Build. Whether the designs are open is remembered too (`worca-cc.chat.designsOpen`); the list loads only
-// while it shows.
 import { toggleMenu } from '../workflows/menu.mjs';
 import { levelShows } from '../ui-level.mjs';
 import { INTENTS } from './intent.mjs';
@@ -19,7 +11,6 @@ import { h as make } from '../dom.mjs';
 export const FEATURE_TABS = Object.freeze(['build', 'review', 'design', 'automate']);
 export const FEATURE_TAB_LABELS = Object.freeze({ build: 'Build', review: 'Review', design: 'Design', automate: 'Automate' });
 export const FEATURE_TAB_KEY = 'worca-cc.chat.featureTab';
-/** `'1'` while Your designs is open; anything else (or a storage that throws) is closed. */
 export const DESIGNS_OPEN_KEY = 'worca-cc.chat.designsOpen';
 export const PICKER_MAX = 8;
 
@@ -65,7 +56,6 @@ export const FEATURE_CARDS = Object.freeze({
   ]),
 });
 
-/** Build never shows more than this many cards. */
 export const BUILD_MAX = 5;
 
 const PICKERS = Object.freeze({
@@ -73,12 +63,10 @@ const PICKERS = Object.freeze({
   finished: Object.freeze({ header: 'Finished', empty: 'No finished runs' }),
 });
 
-/** The More menu's built-in intents (Away mode is a card): the interface mode each belongs to, as today. */
 const MORE_LEVEL = Object.freeze({ metrics: 'expert', model: 'expert', workspace: 'advanced', remember: 'advanced', tasks: 'advanced' });
 const MORE_FLAG = Object.freeze({ tasks: 'tasks' });
 const DEFAULT_FLAGS = Object.freeze({ scripts: true, tasks: false });
 
-/** The cards a tab shows: a card whose flag is not on is left out; Build is capped at BUILD_MAX, dropping `script` first. */
 export function shownCards(tab, { flags = {} } = {}, cards = FEATURE_CARDS) {
   const f = { ...DEFAULT_FLAGS, ...(flags || {}) };
   let list = (cards[tab] || []).filter((c) => !c.flag || f[c.flag] === true);
@@ -89,14 +77,12 @@ export function shownCards(tab, { flags = {} } = {}, cards = FEATURE_CARDS) {
   return list;
 }
 
-/** The prefill a picked run leaves in the composer: “<title>” (#<pipeline or run id>). */
 export function runMention(r) {
   const title = String((r && r.title) || '').trim() || 'Run';
   const id = (r && (r.pipelineId || r.runId)) || '';
   return id ? `“${title}” (#${id})` : `“${title}”`;
 }
 
-/** The remembered tab: missing, unknown or unreadable → build; a stored design with the flag off → build. */
 export function readFeatureTab(storage, { designOn = true } = {}) {
   let v = null;
   try { v = storage ? storage.getItem(FEATURE_TAB_KEY) : null; } catch { v = null; }
@@ -105,7 +91,6 @@ export function readFeatureTab(storage, { designOn = true } = {}) {
   return v;
 }
 
-/** The More actions menu's items (D11), in order. Pure apart from the closures that call deps. */
 export function moreActionItems({ level = 'expert', flags = {}, pins = [...DEFAULT_HOME_PINS], workflows = null, project = '', scriptCard = false, deps }) {
   const f = { ...DEFAULT_FLAGS, ...(flags || {}) };
   const arm = (id) => () => deps.setIntent(id);
@@ -130,12 +115,6 @@ export function moreActionItems({ level = 'expert', flags = {}, pins = [...DEFAU
   return items;
 }
 
-/**
- * @param {{ doc: Document, deps: object, getRuns?: () => object, storage?: Storage|null,
- *   timers?: { setTimeout, clearTimeout }|null }} o  `timers` run the designs list's loading line and reloads (default:
- *   the document's window). `deps.fetch` loads the list and `deps.openDesign(hash)` opens a tile's design; neither is
- *   read before the list first has to load.
- */
 export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], finished: [] }), storage = null, timers = null }) {
   const h = (tag, cls, text) => make(doc, tag, cls, text);
   const level = () => (typeof deps.level === 'function' ? deps.level() : 'expert');
@@ -145,11 +124,11 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
   let pins = [...DEFAULT_HOME_PINS];
   let workflows = null;
   let menu = null;
-  let picked = null;                 // a pick a throwing storage could not keep: this page load only
+  let picked = null;
   let tab = readFeatureTab(storage, { designOn });
-  let designsOpen = false;           // Your designs: '1' stored is open; a throwing write still toggles this page load
+  let designsOpen = false;
   try { designsOpen = !!storage && storage.getItem(DESIGNS_OPEN_KEY) === '1'; } catch { designsOpen = false; }
-  let grid = null;                   // the designs list, made the first time it must load
+  let grid = null;
 
   const el = h('section', 'chat-feat');
   el.setAttribute('aria-label', 'Start something');
@@ -180,15 +159,12 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
   more.append(homeIcon(doc, 'more', 16));
   more.setAttribute('aria-haspopup', 'menu');
   more.setAttribute('aria-expanded', 'false');
-  // Your designs (the Design tab's foot): the icon, the words in their own span (textContent would wipe a glyph), a
-  // chevron that points up while the list is open.
   const designsBtn = h('button', 'btn chat-feat-designs-btn');
   designsBtn.type = 'button';
   designsBtn.setAttribute('aria-controls', 'chat-feat-designs');
   let chevron = homeIcon(doc, 'chevron-down', 12);
   let chevronUp = false;
   designsBtn.append(homeIcon(doc, 'widgets', 14), h('span', null, 'Your designs'), chevron);
-  // Search designs at the foot's right end: the grid makes and drives the field, this holds it beside its glyph.
   const findHold = h('span', 'chat-feat-find');
   findHold.append(homeIcon(doc, 'search', 14));
   foot.append(designsBtn, findHold);
@@ -217,7 +193,6 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
     if (a.design) { deps.setDesignFormat(a.design); return; }
     if (a.arm) { arm(a.arm); return; }
     if (a.picker) {
-      // No focus move: the picker takes focus next, and a jump to the composer would close it.
       deps.setIntent(a.intent, { focus: false });
       openPicker(a.picker, anchor);
       return;
@@ -253,10 +228,7 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
     paintFoot();
     if (focus) tabBtns.get(tab).focus({ preventScroll: true });
   }
-  /** The designs show: the Design tab in front (the flag on) and the list open. Nothing reaches the grid otherwise. */
   const designsShow = () => designOn && tab === 'design' && designsOpen;
-  /** The foot and the region for the tab and the open state: More actions off Design, Your designs on it, never both;
-   *  the search and the list only while the designs show. */
   function paintFoot() {
     const onDesign = designOn && tab === 'design';
     more.hidden = onDesign;
@@ -272,7 +244,6 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
     region.hidden = !designsShow();
     findHold.hidden = !designsShow() || !grid;
   }
-  /** The list again, when it shows: made the first time, then loaded (the grid keeps how many it shows). */
   function loadDesigns() {
     if (!designsShow()) return;
     if (!grid) {
@@ -289,7 +260,7 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
     void grid.open();
   }
   function dropGrid() {
-    grid?.destroy();   // takes its field out of the foot too: a later grid never adds a second one
+    grid?.destroy();
     grid = null;
   }
   function select(t, { user = false, focus = false } = {}) {
@@ -299,10 +270,9 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
     tab = t;
     if (user) {
       picked = t;
-      try { if (storage) storage.setItem(FEATURE_TAB_KEY, t); } catch { /* storage off: the pick lasts this page load */ }
+      try { if (storage) storage.setItem(FEATURE_TAB_KEY, t); } catch {}
     }
     paintTabs({ focus });
-    // A person's pick (a click, the arrow keys: the home is on screen) that brings Design in front with the list open.
     if (user && t === 'design' && was !== 'design') loadDesigns();
   }
   tablist.addEventListener('keydown', (e) => {
@@ -325,14 +295,12 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
   });
   designsBtn.addEventListener('click', () => {
     designsOpen = !designsOpen;
-    try { if (storage) storage.setItem(DESIGNS_OPEN_KEY, designsOpen ? '1' : '0'); } catch { /* storage off: this page load only */ }
-    if (!designsOpen) grid?.reset();   // the next open starts from the first ten, with no query
+    try { if (storage) storage.setItem(DESIGNS_OPEN_KEY, designsOpen ? '1' : '0'); } catch {}
+    if (!designsOpen) grid?.reset();
     paintFoot();
     loadDesigns();
   });
 
-  /** Close the picker or More menu THIS block opened (never someone else's). A focus inside it goes back to its
-   *  anchor — never to <body>: a scroll of the home closes the menu under the keyboard. */
   function closeMenu() {
     const m = menu;
     menu = null;
@@ -341,7 +309,6 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
     m.close();
     if (had && m.anchor.isConnected) m.anchor.focus({ preventScroll: true });
   }
-  // A picker with only a disabled row leaves the focus on its card, so the menu's own Escape never sees the key.
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !menu || !menu.el.isConnected) return;
     e.preventDefault();
@@ -371,9 +338,6 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
       if (Array.isArray(next.pins)) pins = [...next.pins];
       if (Array.isArray(next.workflows)) workflows = next.workflows;
     },
-    /** The design flag changed: the Design tab shows or hides; a stored pick returns when it is on again. Off, the
-     *  designs list goes (the open state stays as stored); on, nothing loads by itself (the home decides). An open menu
-     *  closes: its card is painted again, or More hides with Design in front. */
     setDesignOn(on) {
       closeMenu();
       designOn = !!on;
@@ -382,15 +346,12 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
       else if (designOn && tab === 'build') tab = picked && picked !== 'design' ? picked : readFeatureTab(storage, { designOn });
       paintTabs();
     },
-    /** The Design tab in front (not stored as the person's pick); with `designs` the list opens (not stored). Loads
-     *  nothing: the home decides. A no-op with the flag off. */
     showDesign({ designs = false } = {}) {
       if (!designOn) return;
       if (designs) designsOpen = true;
       select('design');
     },
     loadDesigns,
-    /** A design-* frame, for the list while it shows; dropped otherwise (the next load reads the list anew). */
     pushDesignFrame(f) { if (grid && designsShow()) grid.pushFrame(f); },
     closeMenu,
     destroy() { closeMenu(); dropGrid(); el.remove(); },

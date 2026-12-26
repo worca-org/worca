@@ -1,8 +1,3 @@
-// src/core/exec-env/build.mjs
-// Builds of a project's sandbox environment (plans/e2b-execution-design.md §18). They run ONLY in the worca server
-// process: it alone holds the backend keys (agents, scripts and actions never get them — host-credentials.mjs strips
-// each backend's secretEnv). ui/server.mjs marks itself at load; `worca exec-env build` asks it over HTTP.
-// A build runs in the background; only a success replaces the project's build record.
 import { randomBytes } from 'node:crypto';
 import { getExecBackend } from './registry.mjs';
 import { readProjectExecEnv } from '../config.mjs';
@@ -16,7 +11,7 @@ export class ExecEnvBuildError extends Error {
   constructor(message, code, status) { super(message); this.name = 'ExecEnvBuildError'; this.code = code; this.status = status; }
 }
 
-const JOBS = new Map();   // jobId -> job
+const JOBS = new Map();
 const MAX_LOG = 2000;
 const TAIL = 20;
 const KEEP_MS = 3600_000;
@@ -27,13 +22,11 @@ export function publicBuildJob(j) {
   return { id, projectKey, backend, name, specHash, state, startedAt, endedAt, error, record, tail: redactLastLines(j.log, TAIL) };
 }
 export const buildJob = (id) => JOBS.get(id) || null;
-/** Log lines from absolute index `since` (the log keeps its last MAX_LOG lines). */
 export function buildJobLog(id, since = 0) {
   const j = JOBS.get(id); if (!j) return null;
   const from = Math.max(0, Number(since) - j.logBase);
   return { lines: j.log.slice(from), next: j.logBase + j.log.length, job: publicBuildJob(j) };
 }
-/** The newest job of a project on a backend (running first), for the project page. */
 export function latestBuildJob(projectKey, backendName) {
   let best = null;
   for (const j of JOBS.values()) {
@@ -43,9 +36,6 @@ export function latestBuildJob(projectKey, backendName) {
   return best;
 }
 
-/** Start a build of `projectKey`'s stored spec on `backendName`; returns the job at once. `onState(job)` fires at
- *  start and end. Throws ExecEnvBuildError (403 outside the server process, 400 unsupported, 409 not configured /
- *  no spec / running). */
 export function startEnvironmentBuild({ projectKey, backend: backendName, mock = false, env = process.env, onState = () => {} }) {
   if (!serverProcess) {
     throw new ExecEnvBuildError('Environment builds run only in the worca server process, which holds the backend keys. Use the project page, or `worca exec-env build` while the server runs.', 'EXEC_ENV_BUILD_REFUSED', 403);
@@ -79,7 +69,7 @@ export function startEnvironmentBuild({ projectKey, backend: backendName, mock =
     } finally {
       job.endedAt = new Date().toISOString();
       // Why: Nobody awaits this promise: a listener that throws would reject it and end the Worca server.
-      try { onState(job); } catch { /* a listener never breaks the job */ }
+      try { onState(job); } catch {}
       setTimeout(() => JOBS.delete(job.id), KEEP_MS).unref?.();
     }
   })();

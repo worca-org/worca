@@ -1,15 +1,9 @@
-// ui/public/mcp-servers/connectors-layers.mjs — the Connectors page's pop-ups on the shared layers
-// (design-system/layers.mjs): `modal` (centred .mk-dialog) and `sheet` (right .mk-sheet) keep the open/close/onClose/
-// shows/afterClose interface mcp-view.mjs, skill-import.mjs and mcp-server-import.mjs already use; `confirm` is a
-// decision dialog that names what goes and opens on Cancel. Esc, the scrim, focus trap and focus return are the layers'.
 import { createDialog, createSheet } from '../design-system/layers.mjs';
 import { icon } from '../icons.mjs';
 import { h as make } from '../dom.mjs';
 
-/** The foot's buttons. `run(fn)` runs one: the layer counts what is out. */
 function actionButtons(doc, actions, run) {
   return actions.map(([label, cls, fn]) => {
-    // Dialog actions are 32px (docs/design-system.md › Sizes): the layer drops the callers' btn-sm.
     const b = make(doc, 'button', cls.split(' ').filter((c) => c !== 'btn-sm').join(' '), label);
     b.type = 'button';
     b.addEventListener('click', (e) => { void run(() => fn(e)); });
@@ -20,7 +14,7 @@ function actionButtons(doc, actions, run) {
 export function createConnectorLayers({ doc, win }) {
   function controller(kindOfLayer) {
     let layer = null;
-    let quiet = false;                 // a programmatic close / replacement: no dismissal hooks, no afterClose
+    let quiet = false;
     let hooks = new Set();
     let after = null;
     const dismissed = () => {
@@ -42,12 +36,10 @@ export function createConnectorLayers({ doc, win }) {
     };
     const api = {
       open(title, bodyEl, actions = [], { width = 'md', kind = 'form' } = {}) {
-        // Hooks registered before open() belong to this layer; only a layer being replaced drops its own.
         const replacing = !!layer && layer.isOpen();
         take();
         if (replacing) { hooks = new Set(); after = null; }
         const opener = doc.activeElement;
-        // Actions still out (a read, then a write; a check, then a save): Escape is Cancel, never a question they go on behind.
         let out = 0;
         const run = async (fn) => { out += 1; try { await fn(); } finally { out -= 1; } };
         const stops = () => out > 0;
@@ -81,7 +73,6 @@ export function createConnectorLayers({ doc, win }) {
   const modal = controller('dialog');
   const sheet = controller('sheet');
 
-  /** Resolves true only on the confirm click; false on Cancel, Esc, Close or the scrim; exactly once. */
   function confirm({ title, message = '', lose = [], keep = '', confirmLabel = 'Remove', danger = true }) {
     return new Promise((resolve) => {
       let done = false;

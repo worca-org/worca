@@ -1,7 +1,3 @@
-// ui/public/run-needs.mjs — the row that needs you (run page restyle plan 2, C3): ONE arbiter over what a run needs from
-// the person, most urgent first (D1). The Progress card paints the first case and nothing else; the others wait and show
-// when it clears (Q3). Pure, no DOM: the input is plain data (the page fills it, run 7), every field may be missing, the
-// input is not changed and no clock is read (every HH:MM comes in formatted).
 import { canResolvePr } from './run-head.mjs';
 import { scopeSummaryText } from './graph/run-decor.mjs';
 import { normalizeLevel } from './ui-level.mjs';
@@ -12,7 +8,6 @@ import { awayAnswersSummary } from '../../src/shared/away-mode/labels.mjs';
 import { reviewerStopSentence as reviewerStop } from '../../src/shared/reviewer-stop-words.mjs';
 import { prWatchWaiting, prWatchReasonText } from './chat/pr-watch-words.mjs';
 
-/** The case ids, most urgent first. */
 export const NEED_ORDER = Object.freeze(['question', 'kept', 'cost', 'usage-limit', 'error-pause', 'paused', 'failed', 'stopped',
   'watch-stopped', 'fixing', 'conflicts', 'checks-failing', 'sandbox-review', 'network', 'away', 'warnings', 'scope']);
 
@@ -20,7 +15,6 @@ const PARKED = new Set(['paused', 'pausing', 'interrupted']);
 const WATCH_FIXING = new Set(['starting', 'fixing', 'publishing']);
 const QUOTE_MAX = 140;
 const KEPT_WORDS = 'The changes could not be committed.';
-// Kept work the run's steps never write (the head's not-written line, run-head.mjs): no commit failed.
 const NOT_WRITTEN_WORDS = "The changes were left uncommitted: this run's steps do not change the project.";
 const FIX_IN_TERMINAL = Object.freeze({ id: 'base-terminal', label: 'Fix in terminal', icon: 'terminal', minLevel: 'advanced' });
 const COST_ACTIONS = Object.freeze({
@@ -32,15 +26,12 @@ const COST_ACTIONS = Object.freeze({
     ['past-team-cap', 'button', 'Continue past team cap', 'Continue past team cap (this period)']],
 });
 
-/** A whole finite count of at least 0, else 0. */
 const countOf = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
 const str = (v) => (v == null ? '' : String(v));
 const cap = (s) => (s ? `${s.charAt(0).toUpperCase()}${s.slice(1)}` : s);
 const obj = (v) => (v && typeof v === 'object' ? v : null);
 const list = (v) => (Array.isArray(v) ? v : []);
 
-/** A question's raw text on one line, cut to QUOTE_MAX characters with "…" (I14). Characters are code points, so the cut
- *  never leaves half of an emoji. */
 function oneLine(s) {
   const t = [...str(s).replace(/\s+/g, ' ').trim()];
   return t.length > QUOTE_MAX ? `${t.slice(0, QUOTE_MAX - 1).join('')}…` : t.join('');
@@ -101,7 +92,6 @@ function cost(x, pause) {
   return words ? need('cost', 'warn', str(words.title), { title: str(words.text), actions }) : need('cost', 'warn', str(pause.line), { actions });
 }
 
-/** Case 9's words: how many fix runs, and why the watch stopped. */
 function watchStopped(x, watch) {
   const n = countOf(watch.fixRuns);
   const words = watchWhy(watch.reason);
@@ -133,7 +123,6 @@ function conflicts(x, pr, watch, base, adv) {
     return need('conflicts', 'warn', `This branch conflicts with ${where}. The pull request cannot merge until that is fixed.`,
       { actions: canResolvePr(watch) ? [fix('fix-conflicts', 'Merge the base branch into this pull request in a fix run, then push')] : [] });
   }
-  // Issue 1741: while its fix run holds the branch, Fix conflicts is not offered again (Re-check finishes it).
   if (base && base.fixing) return need('conflicts', 'warn', `This branch conflicts with ${where}. A fix run is merging it in.`);
   return need('conflicts', 'warn', `This branch conflicts with ${where}.`,
     { actions: [fix('base-pipeline', 'Merge the base branch into this branch in a fix run', { minLevel: 'advanced' })] });
@@ -157,11 +146,6 @@ function sandboxReview(review) {
       details: { kind: 'list', items: files.map((f) => `${str(f && f.path)}: ${str(f && f.why)}`) } });
 }
 
-/**
- * Every case that is true for the run `x`, in NEED_ORDER (C3's table): `{ id, icon, text, more, title, oneLine, actions,
- * details, custom }`. A run with a question is case 1 while it has not ended; kept work outranks a failure and carries
- * its words; the pull request cases need an open pull request.
- */
 export function runNeeds(input) {
   const x = obj(input) || {};
   const status = str(x.status);
@@ -225,5 +209,4 @@ export function runNeeds(input) {
   return out;
 }
 
-/** The case the Progress card paints, or null. */
 export const runNeed = (x) => runNeeds(x)[0] || null;

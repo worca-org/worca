@@ -1,11 +1,3 @@
-// src/core/ask/actions-proposal.mjs
-// The ONE validator behind mcp__worca__propose_actions_change, and the event/notice text of the
-// actions card (docs/actions.md "Chat"). Pure: the stored config and the workspace registry
-// are injected (actions-deps.mjs binds the real ones), so the MCP child validates for the model's
-// self-correction and the parent turn re-validates authoritatively and mints the card — the
-// workspace-proposal.mjs split. Nothing here writes and nothing here runs: the card is applied by
-// the server (ui/server/card-kinds.mjs) behind the user's click, and an action still only ever starts from a
-// person's Start button. Every command the card would store is shown on it word for word.
 import { normalizeProjectActions, normalizeAction, normalizeStacks, memberAliases } from '../actions/model.mjs';
 import { defDigest } from '../mcp/definitions.mjs';
 import { deepStrings, holdsForeignMark } from './mask-guard.mjs';
@@ -38,24 +30,9 @@ const describeStack = (s, nameOf) => [
   ...s.steps.map((st, i) => `${i + 1}. ${nameOf(st.member)} › ${st.action}${st.env.length ? ` (${st.env.map((e) => `${e.name}=${e.value}`).join(', ')})` : ''}`),
 ].join('\n');
 
-/**
- * @param {object} r
- * @param {() => Promise<Array<{key,name,path}>>} r.listProjects           registered projects
- * @param {(key:string) => object} r.readProjectActions                    the stored config (normalized)
- * @param {(id:string) => Promise<{id,name}|null>} r.readWorkspace
- * @param {(id:string) => Promise<Array<{projectKey,name}>|null>} r.workspaceMembers
- * @param {(id:string) => object[]} r.readWorkspaceStacks
- * @param {(key:string) => Promise<Array<{workspaceId,workspaceName,stackId,label,actions:string[]}>>} r.stacksUsing
- *        the workspace stacks that start one of this project's actions
- * @param {(s:string) => string} [r.redact]  the redaction the read tools apply (to recognise a value they showed redacted)
- */
 export function createActionsChangeValidator(r) {
   const redact = typeof r.redact === 'function' ? r.redact : (x) => x;
-  /** Whether `v` holds a redaction mark (mask-guard.mjs). The Ask tools show stored commands redacted, so a mark that
-   *  comes back stands for a stored credential, under whatever id: only an item sent back unchanged is swapped for the
-   *  stored one, anything else would store the mark. */
   const marked = (v, stored) => holdsForeignMark(v, stored, { redact });
-  /** The incoming action list with each redacted-but-unchanged action swapped back for the stored one. */
   function unredactActions(list, before) {
     return list.map((a, i) => {
       if (!marked(a, before)) return a;
@@ -66,7 +43,6 @@ export function createActionsChangeValidator(r) {
       throw Object.assign(new Error(`action "${clip(str(a?.id), 40)}" holds a redacted value — send it back exactly as get_project_actions returned it, or ask the user to change it on the project's Actions tab`), { field: `actions[${i}]` });
     });
   }
-  /** @returns {Promise<{ok:true, card:object}|{ok:false, errors:string[]}>} */
   return async function validateActionsChange(input) {
     const inp = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
     const kind = str(inp.kind);
@@ -81,7 +57,6 @@ export function createActionsChangeValidator(r) {
         if (!p) return { ok: false, errors: [`unknown projectKey "${clip(key, 120)}" — list_projects names the registered projects`] };
         if (!Array.isArray(inp.actions)) return { ok: false, errors: ['actions is required: the full list (send [] to remove them all; get_project_actions returns the current one)'] };
         const before = r.readProjectActions(key);
-        // setup and builtins left out keep what is stored; actions is always the whole list.
         let setup = Object.hasOwn(inp, 'setup') ? inp.setup : before.setup;
         if (marked(setup, before)) {
           if (str(setup) !== redact(before.setup || '')) return { ok: false, errors: ['the setup command holds a redacted value — send it back exactly as get_project_actions returned it, or ask the user to change it on the project\'s Actions tab'] };
@@ -121,7 +96,6 @@ export function createActionsChangeValidator(r) {
         return { ok: true, card };
       }
 
-      // kind === 'stacks'
       const id = str(inp.workspaceId);
       if (!id) return { ok: false, errors: ['workspaceId is required for kind "stacks"'] };
       const ws = await r.readWorkspace(id);
@@ -155,8 +129,6 @@ export function createActionsChangeValidator(r) {
   };
 }
 
-/** The chat's project or workspace as the target of a change that names none. The tool (actions-tools.mjs) and the turn that
- *  mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
 export function pin(input, pinnedScope) {
   const inp = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   if (str(inp.kind) === 'project' && !str(inp.projectKey) && pinnedScope?.projectKey) return { ...inp, projectKey: pinnedScope.projectKey };
@@ -164,8 +136,6 @@ export function pin(input, pinnedScope) {
   return inp;
 }
 
-/** `[worca event] …` — the synthetic turn's prompt after the user acted on an actions card. */
 export const actionsEventPrompt = (answer) => cardEventPrompt('actions', answer, { summary: 200, error: 300, detail: 300 });
 
-/** The user-row notice above the event turn. */
 export const actionsNoticeText = (answer) => cardNoticeText(answer, { summary: 160 });

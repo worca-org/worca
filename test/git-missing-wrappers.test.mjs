@@ -1,5 +1,3 @@
-// test/git-missing-wrappers.test.mjs — git missing: every async wrapper answers its own failure shape and spawns
-// nothing; injected runners sit behind the gate, so a counting stub sees any leak.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, utimesSync, existsSync } from 'node:fs';
@@ -22,7 +20,7 @@ import { envForShell } from '../src/core/graph/script-runner.mjs';
 
 useTempHome(after);
 afterEach(() => { cap.reset(); gitInfo.reset(); gitSync.reset(); teamGit.reset(); });
-const repo = gitDir('p0-wrap');                        // built while git is on (suite WORCA_GIT=1)
+const repo = gitDir('p0-wrap');
 const counter = () => { const calls = []; return { calls, fn: async (...a) => { calls.push(a); return { ok: true, stdout: '', stderr: '', code: 0 }; } }; };
 
 test('async wrappers while git is missing', async (t) => {
@@ -37,12 +35,11 @@ test('async wrappers while git is missing', async (t) => {
     { name: 'git-info: gh calls that make gh run git (no --repo and no PR URL; pr create) are refused like git', run: async () => {
       const r = counter(); gitInfo.setRunner(r.fn);
       const url = 'https://github.com/o/r/pull/1';
-      assert.equal(await findPrForBranch({ projectDir: repo, head: 'worca-cc/x-1' }), null);        // History list, archive, sources
-      assert.equal(await prMergeable({ projectDir: repo, head: 'worca-cc/x-1' }), 'UNKNOWN');      // POST /api/pr/mergeable
+      assert.equal(await findPrForBranch({ projectDir: repo, head: 'worca-cc/x-1' }), null);
+      assert.equal(await prMergeable({ projectDir: repo, head: 'worca-cc/x-1' }), 'UNKNOWN');
       assert.equal((await createPr({ projectDir: repo, base: 'main', head: 'worca-cc/x-1', title: 't', repo: 'o/r' })).ok, false);
       assert.equal(await findPrForBranch({ projectDir: repo, head: 'worca-cc/x-1', prUrl: url }), null);
       assert.equal(await prMergeable({ projectDir: repo, head: 'worca-cc/x-1', repo: 'o/r' }), 'UNKNOWN');
-      // only the calls gh answers without git reach the runner: a PR URL, and --repo
       assert.deepEqual(r.calls.map((c) => [c[0], ...c[1].slice(0, 4)]), [['gh', 'pr', 'view', url, '--json'], ['gh', 'pr', 'view', 'worca-cc/x-1', '--repo']]);
     } },
     { name: 'git-sync: commitInfo answers null, the runner is never called', run: async () => {
@@ -86,7 +83,6 @@ test('script children get the parent answer as WORCA_GIT (a child never probes)'
   assert.equal(envForShell({ ctx: {} }, { PATH: '/usr/bin' }).WORCA_GIT, '0');
 });
 
-// Imports here (ESM hoists them): every line above stays byte-identical for the later plans' anchors.
 import { rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -102,9 +98,9 @@ test('worktree cleanup paths while git is missing never run git', async (t) => {
       gitArrives();
       const proj = templateRepo('p0-co', { branch: 'main', user: true, files: { 'README.md': '# hi\n' } });
       execFileSync('git', ['branch', 'worca-cc/p0co'], { cwd: proj });
-      const gone = join(worcaHome(), 'runs', 'p0gone01', 'repos', 'wt');   // Worca's own: a person's stays (worktree-registry.mjs)
+      const gone = join(worcaHome(), 'runs', 'p0gone01', 'repos', 'wt');
       execFileSync('git', ['worktree', 'add', gone, 'worca-cc/p0co'], { cwd: proj });
-      rmSync(gone, { recursive: true, force: true });            // a stale registration: Check out would drop it
+      rmSync(gone, { recursive: true, force: true });
       const { id } = await seedPipeline(proj, { status: 'done', branch: { source: 'main', feature: 'worca-cc/p0co', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
       withNoGit();
       await checkoutRun({ id }).catch(() => {});
@@ -115,7 +111,7 @@ test('worktree cleanup paths while git is missing never run git', async (t) => {
       withNoGit();
     } },
     { name: 'removeBranchWorktree (boot sweep / cap / keep never): kept as unpushed-commits — git itself would find nothing unreached here', run: async () => {
-      const copy = gitDir('p0-detached');            // HEAD sits on a branch: a real `git rev-list … --not --branches` prints nothing
+      const copy = gitDir('p0-detached');
       insertBranchWorktree({ dir: copy, projectKey: 'p0wrap-00000001', branch: 'main', detached: true });
       assert.deepEqual(await removeBranchWorktree(copy, { projectDirOf: async () => repo }), { removed: false, reason: 'unpushed-commits' });
       assert.ok(existsSync(copy));
@@ -123,8 +119,6 @@ test('worktree cleanup paths while git is missing never run git', async (t) => {
   ]);
 });
 
-// A kept checkout is discarded with `force: true` (until-pr release, the checkout cap); the patch that saves its
-// uncommitted edits (snapshotWorktreePatch) needs git, so while git is missing nothing may discard it.
 import { releaseKeptCheckouts, enforceCheckoutCap } from '../src/core/checkout.mjs';
 import { persistPrState } from '../src/core/artifacts.mjs';
 
@@ -151,8 +145,6 @@ test('kept checkouts are never discarded while git is missing (their edits could
   ]);
 });
 
-// A run that ends while git is missing (git vanished mid-run, or Stop of a paused run) keeps its worktree and branch;
-// the after-run base check must not store "no-branch" for a branch it could not look at.
 import { afterRunBaseCheck } from '../src/core/base-conflicts.mjs';
 import { findPipelineRowById } from '../src/core/artifacts.mjs';
 

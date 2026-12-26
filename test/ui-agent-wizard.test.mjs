@@ -1,4 +1,3 @@
-// test/ui-agent-wizard.test.mjs — jsdom tests for the agent creation wizard.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -6,7 +5,6 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -47,7 +45,7 @@ async function boot({ fetchHandler } = {}) {
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
   await new Promise((r) => setTimeout(r, 0));
   if (WSStub.last) WSStub.last._open();
-  return { window, ws: () => WSStub.last }; // ws accessor: Task 7's wizard tests destructure it
+  return { window, ws: () => WSStub.last };
 }
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 
@@ -155,9 +153,6 @@ test('Step 3 Save POSTs /api/agents; a 409 keeps the user on Step 3 with the err
   assert.equal(posts[0].meta.displayName, 'Docs Writer');
   assert.equal(posts[0].meta.metaVersion, 2);
   assert.equal(posts[0].meta.outputs[0].filename, 'review-{cycle}.md');
-  // The wizard derives the key from the FINAL display name (agent-store.mjs:56),
-  // so a Step-3 rename still renames the agent. The card editor is the only
-  // caller that PUTs a key.
   assert.equal(posts[0].meta.key, undefined);
   assert.equal(doc.querySelector('#agw-step-3').classList.contains('hidden'), false, 'still on step 3');
   assert.match(doc.querySelector('#agw-msg').textContent, /already exists/);
@@ -190,7 +185,6 @@ test('agentgen-error returns to Step 1; leave-guard POSTs stop + unsubscribes a 
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(doc.querySelector('#agw-step-1').classList.contains('hidden'), false);
   assert.match(doc.querySelector('#agw-step1-hint').textContent, /builder exploded/);
-  // restart then navigate away -> leave-guard stop
   click(window, doc.querySelector('#agw-start'));
   await new Promise((r) => setTimeout(r, 0));
   window.location.hash = 'new';
@@ -200,8 +194,6 @@ test('agentgen-error returns to Step 1; leave-guard POSTs stop + unsubscribes a 
   assert.ok(ws().sent.some((m) => m.type === 'unsubscribe' && m.genId === 'agen_3'));
 });
 
-// ── the icon picker on Step 3 (agent-icon plan §4.5, D8, m2) ───────────────────────────────────────────────
-/** Boot, generate a draft and land on Step 3; `reply` answers the create POST. */
 async function toStepThree(reply, draftMeta = {}) {
   const posts = [];
   const { window, ws } = await boot({

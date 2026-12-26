@@ -1,5 +1,3 @@
-// A sent `feature` block as a card in the chat transcript. Click toggles a read-only panel in place with the frozen
-// snapshot markdown; nothing navigates. The snapshot is never replaced by server data — resolve only adds a note.
 import { icon } from '../icons.mjs';
 import { h as make } from '../dom.mjs';
 
@@ -7,7 +5,6 @@ const RESOLVE_URL = '/api/requirements/attach/resolve';
 const GONE_STATUSES = new Set(['archived', 'missing']);
 export const GONE_NOTE = 'This feature is no longer available.';
 
-/** Fill `mount` with the snapshot: the injected markdown renderer, or plain text when it is missing or fails. */
 async function fillMarkdown(mount, markdown, renderMarkdown) {
   const text = typeof markdown === 'string' ? markdown : '';
   const plain = () => { mount.textContent = text; };
@@ -21,7 +18,6 @@ async function fillMarkdown(mount, markdown, renderMarkdown) {
   }
 }
 
-/** True when the server says this feature is archived or deleted. Any failure or odd shape is false. */
 async function isGone(seq, fetchJson) {
   try {
     const res = await fetchJson(RESOLVE_URL, {
@@ -39,7 +35,6 @@ async function isGone(seq, fetchJson) {
   }
 }
 
-/** Render one frozen `feature` block. `block` is read, never written. */
 export function renderSentFeatureCard(doc, block, { fetchJson, flagOn, renderMarkdown }) {
   const id = block.id ?? `FEAT-${block.seq}`;
   const card = make(doc, 'div', 'sent-feature-card');

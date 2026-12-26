@@ -1,4 +1,3 @@
-// test/connectors-layers.test.mjs — the Connectors modal / sheet / confirm adapter over design-system/layers.mjs.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

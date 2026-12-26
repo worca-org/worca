@@ -1,5 +1,3 @@
-// ui/public/run-page/needs-row.mjs — the last row of the Progress card on both run pages: the one thing the run needs from the person, and
-// what its buttons do.
 import { ledgerRows } from '../../../src/shared/run-steps.mjs';
 import { clockTime, fmtUsd, fmtUsd4, fmtDuration, dueTime } from '../../../src/shared/format.mjs';
 import { openQuestion } from '../../../src/shared/run-status.mjs';
@@ -26,22 +24,13 @@ import { askHeading } from './live-glance.mjs';
 import { scrollToQuestions, rdHash } from './live-page.mjs';
 import { limitFocusKeeper } from './limit-panel.mjs';
 
-// ── Run page restyle run 07 (plan 2, C3/C4): the row that needs you ───────────────────────────────────────────────────
-// The Progress card's last row says the one thing the run needs from the person (run-needs.mjs runNeed, most urgent
-// first), painted by run-overview.mjs paintRovNeed. The page fills the arbiter's input (rovNeedFacts) and runs each
-// action (rovNeedHandlers); paintRunHead ends with the row's paint. `screen` is always the run screen (.rd / .hd), never
-// its glance: the kept work, the pause stamps and .hd-resume live outside the glance.
-
 const NEED_PARKED = new Set(['paused', 'pausing', 'interrupted']);
 
-/** A stepper node's label, '' when the stepper does not hold that node (never the raw id). */
 function stepperNodeLabel(stepper, id) {
   const nodes = stepper && stepper.graph && Array.isArray(stepper.graph.nodes) ? stepper.graph.nodes : [];
   return id && nodes.some((n) => n && n.id === id) ? nodeLabel(stepper, id) : '';
 }
 
-/** C3 `end`: the failed step (its stepper label), who stopped the run, and when it finished, on the reader's clock (the
- *  page's head has the day): the finish this tab saw, else the latest ledger row's end. */
 function needEnd(run, { by = '', finishedAtMs = null, reviewStop = '' } = {}) {
   const rows = Array.isArray(run && run.steps) ? run.steps : [];
   const failed = ledgerRows(run || {}).filter((x) => x && x.status === 'error').pop();
@@ -56,7 +45,6 @@ function needEnd(run, { by = '', finishedAtMs = null, reviewStop = '' } = {}) {
   return { step, by, reviewStop, at: ms ? clockTime(ms) : '' };
 }
 
-/** C3 `ask`: the waiting question as the row sums it up; `answerable` is the bar's rule (paintRdActions). */
 function needAsk(r, pq) {
   const qs = Array.isArray(pq.questions) ? pq.questions : [];
   return { kind: askKindOf(pq), quote: qs[0] && typeof qs[0].question === 'string' ? qs[0].question : '', heading: askHeading(r, pq),
@@ -64,11 +52,9 @@ function needAsk(r, pq) {
     answerable: !(pq.kind === 'prototype' || pq.stop) };
 }
 
-/** C3 `kept`: the head's kept work (screen._headKept) as the row reads it. */
 const needKept = (k) => (k ? { provisional: !!k.provisional, notWritten: !!k.notWritten,
   patch: k.recovery && k.recovery.href ? { href: k.recovery.href, download: k.recovery.download || '' } : null } : null);
 
-/** C3 `pr`: the run's own pull request (never a workspace's), with the model's conflicts / failing reason. */
 function needPr(f) {
   if (f.workspace || !f.gitChrome || !f.pr || !f.pr.url) return null;
   const id = f.m && f.m.pr ? f.m.pr.id : '';
@@ -76,11 +62,8 @@ function needPr(f) {
     problem: id === 'conflicts' || id === 'failing' ? id : '' };
 }
 
-/** C3 `watch`: the PR status's watch. While a pr-watch-changed frame has the PR read again, refreshRdPrStatus keeps the
- *  last answer (marked stale), so the row keeps its PR cases, as the head and the page model keep theirs. */
 const needWatch = (f) => (f.prStatus && f.prStatus.watch) || null;
 
-/** The decor's warnings once each, in order (the old banners' rule). */
 const needWarnings = (decor) => [...new Set((decor && Array.isArray(decor.warnings) ? decor.warnings : []).filter(Boolean).map(String))];
 
 export function createNeedsRow({ deps }) {
@@ -90,12 +73,8 @@ export function createNeedsRow({ deps }) {
     rdHistoryRecord, limitModelOf, paintLimitNotice, readyFor, pickResumeModel, resumeRunOnEngine, resumeRunFromCard, rdOpenPauseBtn, paintHdLive,
   } = deps;
 
-  /** Who stopped a run (a person's stop only), '' otherwise. */
   const needStopBy = (a) => (a && a.kind === 'stop' ? personLabel(a.by) : '');
 
-  /** C3 `pause` of a parked run: its reason, the parked line (never the question's "until the questions above are
-   *  answered") and, on a cost pause, the cost words (no clock in them, so the need stays the same between frames, I2).
-   *  `src` holds pauseReason, pauseDetail, limitEngine, modelConfirm, lastAction, pipelineId and totalCostUsd. */
   function needPause(src, status, stepper) {
     const reason = String(src.pauseReason || '');
     const mc = src.modelConfirm;
@@ -109,7 +88,6 @@ export function createNeedsRow({ deps }) {
     return { reason, detail: String(src.pauseDetail || ''), line, ...(words ? { words } : {}) };
   }
 
-  /** The saved state's decor bag, once per loaded state. */
   const savedNeedDecor = new WeakMap();
 
   function savedDecorOf(st) {
@@ -118,10 +96,6 @@ export function createNeedsRow({ deps }) {
     return savedNeedDecor.get(st);
   }
 
-  /**
-   * C3: the arbiter's input for the run on `screen`, from the head's facts `f` (headFactsOf). `extra`: `{ run }` on the
-   * live screen (the run read fresh), `{ record, data }` on the saved one. Plain data; every field may be missing.
-   */
   function rovNeedFacts(screen, f, extra = {}) {
     const pid = f.pipelineId || '';
     const watch = needWatch(f);
@@ -132,7 +106,7 @@ export function createNeedsRow({ deps }) {
     };
     if (extra.run) {
       const r = extra.run;
-      const g = f.run || r;                                   // S15: an ended run's glance copy (rdGlanceRun)
+      const g = f.run || r;
       const status = String(r.status || '');
       const decor = isGraphRun(g) ? runDecorFor(g, 'monitor') : null;
       const files = Array.isArray(r.execEnvReview) ? r.execEnvReview.filter((x) => x && typeof x.path === 'string') : [];
@@ -143,7 +117,6 @@ export function createNeedsRow({ deps }) {
         end: RD_TERMINAL.includes(status) ? needEnd(g, { by: needStopBy(r.lastAction), finishedAtMs: r.finishedAtMs, reviewStop: (r.reviewStop || g.reviewStop || {}).reason || '' }) : null,
         base: null,
         review: files.length ? { sandbox: execEnvTitle(r.execEnv), files } : null,
-        // The retry's end, on the reader's clock (runNeeds prints it as given).
         network: nw ? { host: String(nw.host || ''), until: dueTime(nw.until) } : null,
         away: awayAnswerCounts(Array.isArray(r.nightDecisions) ? r.nightDecisions : []),
         warnings: needWarnings(decor), scope: decor ? decor.scope : null, logsLevel: 'advanced' };
@@ -151,8 +124,8 @@ export function createNeedsRow({ deps }) {
     const rec = hdCurrentRecord(extra.record) || {};
     const data = (historyDetail.histDetailState && historyDetail.histDetailState.screen === screen && historyDetail.histDetailState.data) || extra.data || {};
     const st = data.state || {};
-    const t = hdLiveRun(rec);                                 // the tab's live run, or null
-    const seen = hdPipelineRun(rec);                          // the tab's run, live or one that ended here
+    const t = hdLiveRun(rec);
+    const seen = hdPipelineRun(rec);
     const status = String(hdShownStatus(seen, String(rec.status || st.status || '').toLowerCase()).status || '').toLowerCase();
     let pause = null;
     if (NEED_PARKED.has(status)) {
@@ -174,9 +147,6 @@ export function createNeedsRow({ deps }) {
       warnings: needWarnings(decor), scope: decor ? decor.scope : null, logsLevel: 'expert' };
   }
 
-  /** C4 (D23): the arbiter's need for this screen, adjusted for what its input cannot say. It never adds a case or
-   *  reorders them. Live: continuing past a cap needs a paused run (resumeRunFromCard ignores any other). Saved: Open
-   *  logs only where the Logs tab exists (a `live-log` artifact). */
   function rovNeedFor(screen, f, h) {
     const need = runNeed(h.needFacts(f));
     if (!need) return null;
@@ -191,7 +161,6 @@ export function createNeedsRow({ deps }) {
       ? { ...a, disabled: true, title: 'Possible once the run has paused' } : a)) };
   }
 
-  /** C4: paint the row into the Progress card under `root` (the screen paintRunHead got), from the head's facts. */
   function paintRunNeed(root, f, h) {
     const host = root && root.querySelector('.rov-lead > .rov-need');
     if (!host || !h || typeof h.needFacts !== 'function') return;
@@ -203,8 +172,6 @@ export function createNeedsRow({ deps }) {
     rovNeedAfter(host, need, h);
   }
 
-  /** C4: repaint only the row, from the head's last facts and handlers (the facts read the run, the tab's run and the
-   *  screen fresh). Nothing before the first head paint. */
   function repaintRunNeed(screen) {
     const host = screen && screen.querySelector('.rov-lead > .rov-need');
     const s = host && host._rov;
@@ -212,8 +179,6 @@ export function createNeedsRow({ deps }) {
     paintRunNeed(host.closest('.rov-lead').parentNode, s.f, s.h);
   }
 
-  /** After each row paint: Fix conflicts keeps the run icon (D21, #1706); a row that no longer holds the usage-limit
-   *  notice stops the minute tick; View fix run's click goes through the head's onFixRun (one listener per host). */
   function rovNeedAfter(host, need, h) {
     for (const el of host.querySelectorAll('.rov-need-acts [data-act]')) {
       if ((el.dataset.act === 'fix-conflicts' || el.dataset.act === 'base-pipeline') && !el.querySelector(':scope > .run-ic')) el.prepend(runIcon(document));
@@ -237,9 +202,6 @@ export function createNeedsRow({ deps }) {
     }
   }
 
-  /** D4: the chat that follows a run, by pipeline id: a thread id, null (none follows it) or a read in flight, which the
-   *  facts read as undefined. One read per pipeline (findFollowingThread); `repaint` runs when it
-   *  lands. A null is dropped when a run screen opens again (forgetNoRunChats). */
   const RUN_CHATS = new Map();
   const RUN_CHAT_PENDING = Symbol('run-chat-pending');
 
@@ -260,8 +222,6 @@ export function createNeedsRow({ deps }) {
     for (const [pid, v] of RUN_CHATS) if (v === null) RUN_CHATS.delete(pid);
   }
 
-  /** D4: Ask for changes from the run page: the one-line field under the row; Send posts to the run's chat, then opens
-   *  that chat (the side column on a page). A click while the field is open only focuses it. */
   function askChangesFlow(pid, threadId, row) {
     const box = row && row.details;
     if (!box || !pid || typeof threadId !== 'string' || !CHAT_THREAD_RE.test(threadId)) return;
@@ -280,8 +240,6 @@ export function createNeedsRow({ deps }) {
     field.focus();
   }
 
-  /** The row's Answer: live, the question card above the tabs (its own primary takes the focus); saved, the run's live
-   *  page. Never runAction: from a .hd its answerOrApprove can reach the hidden live screen. */
   function needAnswer(screen) {
     if (screen.classList.contains('rd')) { scrollToQuestions(screen); return; }
     const rec = hdCurrentRecord(null);
@@ -290,14 +248,12 @@ export function createNeedsRow({ deps }) {
     location.hash = rdHash(t.runId);
   }
 
-  /** C4: what the row's controls run, for the run on `screen` (`h`: headHandlers' object). No new endpoint. */
   function rovNeedHandlers(screen, f, h) {
     const saved = screen.classList.contains('hd');
     const liveRun = () => (saved ? null : runs.get(deps.runDetailState.runId) || null);
     const record = () => (saved ? hdCurrentRecord(null) : null);
     const pid = () => (saved ? (record() || {}).id : (liveRun() || {}).pipelineId) || f.pipelineId || '';
     const goDetails = (tab) => (saved ? hdGoDetails(tab) : rdGoDetails(tab));
-    // The History record's scope, as headFactsOf builds it (never the live run's own projectKey).
     const prScope = () => {
       const r = liveRun();
       const rec = saved ? record() : r && r.pipelineId ? rdHistoryRecord(r) : null;
@@ -347,12 +303,6 @@ export function createNeedsRow({ deps }) {
     };
   }
 
-  /**
-   * C4 case 4: the usage-limit notice as the row's custom need (the Overview banner's and the saved notice's code).
-   * Written only when what it shows changes (`sig`, I2): a mid-request Resume at keeps its node and no focus moves; the
-   * minute tick updates `.limit-countdown` in place and repaints at `repaintAt`. `o`: { p, gated, switches, model, busy,
-   * repaint, onSwitch(engine, btn), switchTitle(engine), onModel(btn) }.
-   */
   function limitCustom(need, textEl, actsEl, o) {
     const model = o.p ? limitModelOf(o.p) : null;
     const sig = JSON.stringify([need.text, o.gated, o.switches, o.model, o.busy,
@@ -395,8 +345,6 @@ export function createNeedsRow({ deps }) {
     ensureLimitTick();
   }
 
-  /** Case 4 on the live screen: the other engines' allowances and another model, then the notice, while the run is
-   *  paused (the Overview banner's gate). */
   function rdLimitCustom(screen, need, textEl, actsEl) {
     const r = deps.runDetailState.screen === screen ? runs.get(deps.runDetailState.runId) : null;
     if (!r) return;
@@ -409,7 +357,6 @@ export function createNeedsRow({ deps }) {
       busy: !!(pauseBtn && pauseBtn.disabled), repaint,
       switchTitle: (other) => engineSwitchNote(other, { mixed: Array.isArray(r.runEngines) }),
       onSwitch: (other, btn) => {
-        // The bar's toggle carries the busy state (the row repaints on every frame).
         const p = rdOpenPauseBtn();
         if (p && p.disabled) return;
         resumeRunOnEngine(r.runId, p || btn, other, { offer: true });
@@ -423,7 +370,6 @@ export function createNeedsRow({ deps }) {
     });
   }
 
-  /** Case 4 on the saved screen: the notice for a resumable usage-limit pause (the switches are the Resume menu's). */
   function hdLimitCustom(screen, need, textEl, actsEl) {
     const hd = historyDetail.histDetailState && historyDetail.histDetailState.screen === screen ? historyDetail.histDetailState : null;
     if (!hd || !hd.data || !hd.record) return;

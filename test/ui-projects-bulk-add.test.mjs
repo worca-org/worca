@@ -1,7 +1,3 @@
-// test/ui-projects-bulk-add.test.mjs
-// JSDOM tests for adding several projects at once from the Projects view: Add project -> the dialog's
-// Choose folder… (native multi-pick) -> review list -> POST /api/projects/bulk -> partial success reported per row and in #projects-msg.
-// (boot/WSStub/tick/click/goProjects/PROJECTS: copied from test/ui-projects-view.test.mjs)
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +8,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { backdropClick, pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -38,7 +33,6 @@ async function boot({ fetchHandler } = {}) {
   window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
   window.fetch = (url, opts) => {
     const u = String(url);
-    // A local worca: a native folder picker exists, so Add project opens the dialog on its Folder tab.
     if (u.includes('/api/fs/pick-folder') && ((opts && opts.method) || 'GET') === 'GET') return Promise.resolve({ ok: true, status: 200, json: async () => ({ available: true }) });
     if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
     if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: PROJECTS }) });
@@ -64,7 +58,6 @@ async function goProjects(window) {
   await tick(); await tick();
 }
 
-// Add project opens the dialog; its Choose folder… opens the native picker (#649).
 async function addAndChoose(window) {
   click(window, window.document.querySelector('#project-add-btn'));
   await tick(); await tick();
@@ -98,7 +91,6 @@ test('partial success: added rows lock, skipped rows show the reason, a rename +
   let cool = '/Users/me/dev/cool';
   const { window } = await boot({
     fetchHandler: (u, opts) => {
-      // A DIFFERENT folder named beta (registered beta lives at /Users/me/dev/beta): a name clash, not a registered path.
       if (u.includes('/api/fs/pick-folder')) return json({ status: 'picked', path: cool, paths: [cool, '/Users/me/other/beta'] });
       if (u.endsWith('/api/projects/bulk')) {
         posts.push(JSON.parse(opts.body));
@@ -138,10 +130,8 @@ test('partial success: added rows lock, skipped rows show the reason, a rename +
   assert.ok(doc.querySelector('#project-bulk-modal').classList.contains('hidden'), 'nothing left skipped -> closes');
   assert.deepEqual(lastToast(doc), { tone: 'ok', title: 'Added 2 projects.', detail: '', action: '' });
 
-  // The answer unticked the added row by itself, and a name typed there is in the project now: only the refused row has
-  // something to ask about, a name typed before Add or after it.
   for (const [before, after, asks] of [[null, null, false], [0, null, false], [1, null, true], [null, 1, true]]) {
-    cool += '-again';                                          // a folder not registered yet
+    cool += '-again';
     await addAndChoose(window);
     const rename = (i) => {
       const field = doc.querySelectorAll('#proj-bulk-list .pb-name')[i];
@@ -207,7 +197,6 @@ test('Add projects: a backdrop click never closes it; the footer Cancel next to 
 });
 
 test('one native pick fills the single Add dialog; several picks from Choose folder… open the review list', async () => {
-  // Each row boots with its own pick-folder answer (one path, then two).
   await checkRows([
     { name: 'a single native pick fills the Add dialog it was chosen from', run: async () => {
       const { window } = await boot({
@@ -261,12 +250,12 @@ test('while Add is posting, Cancel is disabled and Escape does nothing; a refusa
   await addAndChoose(window);
   const modal = doc.querySelector('#project-bulk-modal');
   const name = doc.querySelector('#proj-bulk-list .pb-name');
-  name.value = 'renamed';                                      // a change: Escape would ask, if it answered at all
+  name.value = 'renamed';
   name.dispatchEvent(new window.Event('input', { bubbles: true }));
   click(window, doc.querySelector('#proj-bulk-save'));
   await tick();
   assert.equal(doc.querySelector('#proj-bulk-close').disabled, true, 'no way out while the request is out');
-  click(window, doc.querySelector('#proj-bulk-close'));        // a synthetic click reaches a disabled button: cancel() must hold too
+  click(window, doc.querySelector('#proj-bulk-close'));
   pressEscape(window);
   assert.equal(discardPrompt(doc), null, 'not even the question');
   assert.equal(modal.classList.contains('hidden'), false);

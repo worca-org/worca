@@ -1,6 +1,3 @@
-// test/ui-history-detail-diff.test.mjs
-// History detail, the Diff tab: file list, patch viewer, windowing and highlighting.
-// Shared boot and fixtures: helpers/history-detail-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -12,8 +9,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { createHljsLoader } from '../ui/public/hljs-loader.mjs';
 
-// app.js takes its highlighter once, when it loads (window.__worcaTestHooks.hljsLoader). The file's hands each language
-// to the test's own loader (bootDetail's hljsLoader), else to a new real one, as each boot of app.js made.
 let hljs = createHljsLoader();
 const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: historyFetch(),
@@ -25,15 +20,9 @@ const bootDetail = (opts = {}) => {
   return openDetailPage(opts);
 };
 
-// ---------------------------------------------------------------------------
-// Diff tab — file list + patch viewer
-// ---------------------------------------------------------------------------
-
 test("Diff tab lists files and renders the selected file's hunks", async () => {
   const ctx = await bootDetail({ detail: diffDetail(diffResults()), arms: patchArm(PATCH) });
   await openDetail(ctx);
-  // buildHdDiff auto-selects row 1 through a fire-and-forget async select(), so the
-  // pane is still empty on the tick the tab is built.
   await settle(ctx.window);
   const doc = ctx.window.document;
 
@@ -44,13 +33,10 @@ test("Diff tab lists files and renders the selected file's hunks", async () => {
 
   const pane = paneOf(doc);
   assert.match(pane.textContent, /@@ -1,2 \+1,2 @@/);
-  // ASCII +/- in the patch BODY on purpose: these lines are a verbatim unified
-  // diff a user may copy, and a U+2212 yields a patch `git apply` rejects.
   assert.equal(pane.querySelector('.hd-dl-add .hd-dl-code').textContent, '+new');
   assert.equal(pane.querySelector('.hd-dl-del .hd-dl-code').textContent, '-old');
   assert.equal(pane.querySelector('.hd-dl-hunk').textContent, '@@ -1,2 +1,2 @@');
 
-  // The patch is fetched from the run's own /diff address, exactly once.
   const diffCalls = ctx.calls.filter((c) => c.url.endsWith('/diff'));
   assert.equal(diffCalls.length, 1);
   assert.equal(diffCalls[0].url, `/api/history/${KEY}/${ROW.id}/diff`);
@@ -66,12 +52,10 @@ test('file-list head shows file count and aggregate +/− (U+2212) without doubl
       assert.ok(head, 'the file list carries a head');
       assert.match(head.textContent, /1 file changed/);
       assert.match(head.textContent, /\+1/);
-      assert.match(head.textContent, /−1/);            // U+2212 in COUNT displays
-      assert.doesNotMatch(head.textContent, /-1/);     // never an ASCII hyphen here
+      assert.match(head.textContent, /−1/);
+      assert.doesNotMatch(head.textContent, /-1/);
     } },
     { name: 'a deleted file counted in filesChanged is not double-counted in the head', run: async () => {
-      // 'D' rows live in changedFiles (NEW_STATUS is {A,C}) AND count in filesDeleted,
-      // so file count = filesNew + filesChanged — never + filesDeleted.
       const results = diffResults({
         summary: { filesChanged: 2, filesDeleted: 1, linesAdded: 1, linesRemoved: 5 },
         results: {
@@ -96,9 +80,6 @@ test('file-list head shows file count and aggregate +/− (U+2212) without doubl
 });
 
 test('file in results but missing from the patch shows the no-textual-diff note', async () => {
-  // bucketFiles derives the summary from the same arrays (results.mjs:42-52), so a
-  // second row has to bump filesChanged too — leaving it at 1 encodes a state the
-  // product cannot produce.
   const results = diffResults({
     summary: { filesChanged: 2 },
     results: {
@@ -116,7 +97,6 @@ test('file in results but missing from the patch shows the no-textual-diff note'
 
   const rows = filesOf(doc);
   assert.equal(rows.length, 2);
-  // A binary entry carries {binary:true} and NEVER {added,removed}.
   const binary = fileOf(doc, 'assets/logo.png');
   assert.match(binary.textContent, /binary/);
 
@@ -135,7 +115,6 @@ test('non-done run (results null) shows the empty state and never fetches /diff'
   const { window } = ctx;
   const doc = window.document;
 
-  // No results -> Overview is the default tab; Diff builds on its first click.
   click(window, doc.querySelector('#hist-detail .hd-tab[data-sec="diff"]'));
   await settle(window);
 
@@ -143,12 +122,8 @@ test('non-done run (results null) shows the empty state and never fetches /diff'
   assert.ok(empty, 'the Diff tab shows the D1 empty state');
   assert.match(empty.textContent, /No diff captured for this run\./);
   assert.match(empty.textContent, /The run has committed no work, or its artifacts have been archived/);
-  // The old copy promised diffs only on completion — stopped/errored runs now
-  // persist one, so that sentence must be gone.
   assert.doesNotMatch(empty.textContent, /captured when a run completes/);
   assert.equal(doc.querySelector('#hist-detail .hd-diff-file'), null);
-  // endsWith, not includes: the diff-comments endpoints contain "/diff" as a
-  // substring and are unrelated to the patch.
   assert.ok(ctx.calls.every((c) => !c.url.endsWith('/diff')), 'the patch is never requested');
 });
 
@@ -171,11 +146,9 @@ test('a stopped or errored run with results renders the diff plus the partial-ru
       assert.match(notice.textContent, /partially written/);
       assert.match(notice.textContent, /cycles that completed/);
 
-      // The diff itself is unaffected — the artifact exists, so the tab is fully live.
       assert.equal(filesOf(doc).length, 1, 'the file list still renders');
       assert.match(paneOf(doc).textContent, /@@ -1,2 \+1,2 @@/);
 
-      // The notice sits ABOVE the diff grid, not after it.
       const grid = doc.querySelector('#hist-detail .hd-diff');
       const rel = notice.compareDocumentPosition(grid);
       assert.ok(rel & ctx.window.Node.DOCUMENT_POSITION_FOLLOWING, 'the notice precedes the grid');
@@ -201,7 +174,6 @@ test('a stopped or errored run with results renders the diff plus the partial-ru
 test('a failing patch fetch degrades to the file list + per-file note and re-arms the Diff tab for a retry', async () => {
   await checkRows([
     { name: 'diff fetch failing (404) degrades to the file list + a per-file note', run: async () => {
-      // No `arms`: the shared base already answers /diff with a 404.
       const ctx = await bootDetail({ detail: diffDetail(diffResults()) });
       await openDetail(ctx);
       await settle(ctx.window);
@@ -214,9 +186,6 @@ test('a failing patch fetch degrades to the file list + per-file note and re-arm
       assert.match(pane.textContent, /404/, 'the note names the failure');
     } },
     { name: 'a failed patch fetch re-arms the Diff tab for a retry', run: async () => {
-      // The same contract the Logs tab already honors: a memoised SETTLED rejection
-      // would brick the pane for the life of the screen, with recovery only through
-      // Back + reopen.
       const results = diffResults({
         summary: { filesChanged: 2, linesAdded: 2, linesRemoved: 1 },
         results: {
@@ -259,9 +228,6 @@ test('a failing patch fetch degrades to the file list + per-file note and re-arm
 });
 
 test('workspace run groups rows per project and keys sections by project', async () => {
-  // A workspace results object is {summary, perProject} with NO top-level file
-  // arrays, and its perProject keys are the same strings the patch's `# <key>`
-  // markers carry (orchestrator.mjs:3443).
   const WS_RESULTS = {
     summary: {
       filesNew: 0, filesChanged: 2, filesDeleted: 0,
@@ -304,12 +270,10 @@ diff --git a/a.js b/a.js
   const rows = filesOf(doc);
   assert.equal(rows.length, 2, 'the same file name appears once per project');
 
-  // Auto-selection landed on the FIRST project's a.js.
   let pane = paneOf(doc);
   assert.equal(pane.querySelector('.hd-dl-add .hd-dl-code').textContent, '+alpha');
   assert.equal(pane.querySelector('.hd-dl-del .hd-dl-code').textContent, '-one');
 
-  // The second same-named file resolves to the SECOND project's section.
   click(window, fileOf(doc, 'a.js', 'proj-b-00000002'));
   await settle(window);
   pane = paneOf(doc);
@@ -549,7 +513,7 @@ test('a patch or highlighter resolving after navigation never touches the new se
       await openDetail(ctx);
       const retiredPane = paneOf(ctx.window.document);
       assert.equal(retiredPane.querySelector('.hd-diff-body'), null);
-      go(ctx.window, 'new');   // leave Runs: a bare #history would restore this same run (D6)
+      go(ctx.window, 'new');
       await settle(ctx.window);
       release();
       await settle(ctx.window, 6);
@@ -567,7 +531,7 @@ test('a patch or highlighter resolving after navigation never touches the new se
       await settle(ctx.window);
       const retiredBody = paneOf(ctx.window.document).querySelector('.hd-diff-body');
       assert.ok(retiredBody);
-      go(ctx.window, 'new');   // leave Runs: a bare #history would restore this same run (D6)
+      go(ctx.window, 'new');
       await settle(ctx.window);
       release({
         lang: 'javascript',
@@ -631,9 +595,6 @@ const addedFileResults = (path, n) => diffResults({
 const bodyOf = (doc) => doc.querySelector('#hist-detail .hd-diff-body');
 const rowsOf = (doc) => doc.querySelectorAll('#hist-detail .hd-dl-row');
 const moreOf = (doc) => doc.querySelector('#hist-detail .hd-dl-more');
-// The Diff tab's size knobs (window.__worcaTestHooks) are read once, when app.js loads: the windowing tests that set
-// them are in test/ui-history-detail-diff-small-window.test.mjs and test/ui-history-detail-diff-section-cap.test.mjs.
-// The production window stays pinned hook-free here (the 5,001-row test below).
 
 test('the production window is 5,000 rows: 5,001 rows connect 5,000 plus a one-line show-more', async () => {
   const N = WINDOW + 1;
@@ -646,13 +607,8 @@ test('the production window is 5,000 rows: 5,001 rows connect 5,000 plus a one-l
   assert.equal(rowsOf(doc).length, WINDOW);
   assert.match(moreOf(doc).querySelector('.hd-dl-more-hint').textContent, /^5000 of 5001 lines shown$/);
   assert.equal(moreOf(doc).querySelector('button').textContent, 'Show 1 more line');
-  // Four-digit numbers widen the gutter past its three-digit floor.
   assert.equal(bodyOf(doc).style.getPropertyValue('--hd-gutter-width'), 'calc(4ch + 16px)');
 });
-
-// ---------------------------------------------------------------------------
-// Diff tab — the file head's open-in-editor icon (diff-open-editor.mjs)
-// ---------------------------------------------------------------------------
 
 const OPEN_PATCH = `diff --git a/src/a.js b/src/a.js
 --- a/src/a.js
@@ -673,8 +629,6 @@ const editorModel = (member = {}, over = {}) => ({ enabled: true, finished: true
 const twoFiles = () => diffResults({ summary: { filesChanged: 2, linesAdded: 2, linesRemoved: 2 },
   results: { changedFiles: [{ path: 'src/a.js', status: 'M', added: 1, removed: 1 }, { path: 'src/b.js', status: 'M', added: 1, removed: 1 }] } });
 
-/** Boot the Diff tab with an Actions model and recorded POSTs; `open` answers the open route. Each boot opens a run of
- *  its own (`id`): app.js keeps a run's Actions model, which draws the editor button, for the life of the shared app. */
 let opens = 0;
 async function bootOpen({ model, detail = diffDetail(twoFiles()), open = () => ok({ ok: true }), actions = null } = {}) {
   const id = `fcec${String(++opens).padStart(4, '0')}`;
@@ -687,7 +641,7 @@ async function bootOpen({ model, detail = diffDetail(twoFiles()), open = () => o
     if (url.startsWith(`/api/runs/${id}/open-in-editor?`)) { posts.push({ url, body: JSON.parse(opts.body) }); return open(); }
     return null;
   } });
-  go(ctx.window, `history/${KEY}/${id}/details/diff`);   // openDetail, for this run
+  go(ctx.window, `history/${KEY}/${id}/details/diff`);
   await settle(ctx.window);
   await settle(ctx.window, 6);
   return { ctx, doc: ctx.window.document, posts, id };

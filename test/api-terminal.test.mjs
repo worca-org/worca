@@ -1,6 +1,3 @@
-// test/api-terminal.test.mjs — the terminal's HTTP + WS contract (issue #573). Pipes mode
-// (WORCA_TERMINAL_PTY=0) so it runs anywhere bash does; the PTY path is covered by terminal-pty.test.mjs.
-// Every response body is consumed: an unread body keeps a keep-alive socket open and srv.close() hangs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -31,7 +28,6 @@ function freshRepo(prefix) {
 }
 const getJson = async (p) => (await fetch(`${base}${p}`)).json();
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-/** fetch() drops a caller-set Host and Origin; this sends them as given. */
 function raw(method, p, headers, body) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -50,7 +46,7 @@ function raw(method, p, headers, body) {
 function openWs(headers = { host: '127.0.0.1', origin: 'http://127.0.0.1' }) {
   const ws = new WebSocket(wsBase, { headers });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* not JSON */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
   return { ws, msgs, opened };
 }
@@ -139,8 +135,6 @@ test('a non-string branch on DELETE worktrees answers 400, not a crash', async (
   assert.equal(r2.enabled, true, 'the server is still up');
 });
 
-// run-done is a raw row with no store meta, so its member has no project dir: the start's own checkout
-// reports no-branch and the refusal stands (its wording now says so instead of "check out this run first").
 test('a finished run without a checkout answers 409', async () => {
   const r = await post(`/api/runs/run-done/terminal?${q()}`, {});
   assert.equal(r.status, 409);
@@ -149,13 +143,10 @@ test('a finished run without a checkout answers 409', async () => {
   assert.equal(t.members[0].state, 'needs-checkout');
 });
 
-// terminalTargets offers EVERY finished git member and never consults `affected`, while POST /checkout
-// refuses a member the run did not change (409 NOT_AFFECTED). So the start must make its own checkout,
-// or such a member has no terminal left by any route.
 test('a finished run the project did not change: the start checks it out itself and opens a shell there',
   { skip: !BASH }, async () => {
     const { seedPipeline } = await import('./helpers/db-seed.mjs');
-    spawnSync('git', ['branch', 'worca/cold'], { cwd: repo, encoding: 'utf8' });   // a branch with no commits of its own
+    spawnSync('git', ['branch', 'worca/cold'], { cwd: repo, encoding: 'utf8' });
     const cold = await seedPipeline(repo, { title: 'cold', status: 'done',
       branch: { source: 'main', feature: 'worca/cold', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
     const refused = await post(`/api/runs/${cold.id}/checkout?${q()}`, { members: [key] });
@@ -175,11 +166,9 @@ test('a finished run the project did not change: the start checks it out itself 
     await del.json();
   });
 
-// The start's own checkout can fail, and the terminal's error map knows none of the checkout codes:
-// each one has to come back as itself, not as a 500.
 test('a start whose checkout cannot be made answers with that checkout error, not a 500', async () => {
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
-  spawnSync('git', ['switch', '-q', '-c', 'worca/held'], { cwd: repo, encoding: 'utf8' });   // the person's own folder has it
+  spawnSync('git', ['switch', '-q', '-c', 'worca/held'], { cwd: repo, encoding: 'utf8' });
   try {
     const held = await seedPipeline(repo, { title: 'held', status: 'done',
       branch: { source: 'main', feature: 'worca/held', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
@@ -226,7 +215,6 @@ test('open, attach, type, get a block with its author, stop, close', { skip: !BA
 });
 
 test('a page on another local port can neither open nor drive a terminal (D13, G10)', { skip: !BASH }, async () => {
-  // G10: the global Origin check refuses such a page before any terminal gate, sockets included.
   const foreign = { host: `127.0.0.1:${port}`, origin: 'http://127.0.0.1:4401' };
   assert.equal((await raw('POST', `/api/runs/run-live/terminal?${q()}`, foreign, {})).status, 403);
   assert.equal((await raw('GET', '/api/terminal', foreign)).status, 403);
@@ -244,7 +232,7 @@ test('a page that stops reading gets one term-replay, not an unbounded backlog (
   await opened;
   ws.send(JSON.stringify({ type: 'term-attach', sessionId: session.id }));
   await waitFor(() => msgs.find((m) => m.type === 'term-replay' && m.sessionId === session.id));
-  ws._socket.pause();                                             // the tab stops reading (a slow browser)
+  ws._socket.pause();
   ws.send(JSON.stringify({ type: 'term-input', sessionId: session.id, data: 'head -c 40000000 /dev/zero | tr "\\0" x; echo; echo END-OF-FLOOD\n' }));
   await waitFor(async () => (await getJson(`/api/terminal/sessions/${session.id}`)).blocks.some((b) => b.command.startsWith('head -c') && b.status === 'done'), 60000);
   ws._socket.resume();
@@ -281,7 +269,7 @@ test('a session with more than 200 commands lists its newest 200, oldest first, 
 test('a branch terminal that cannot start leaves no new folder behind', { skip: !BASH }, async () => {
   spawnSync('git', ['branch', 'feat/leak'], { cwd: repo });
   const opened = [];
-  for (;;) {                                                   // fill every terminal slot
+  for (;;) {
     const r = await post(`/api/runs/run-live/terminal?${q()}`, {});
     const body = await r.json();
     if (r.status !== 201) { assert.equal(body.code, 'TOO_MANY_SESSIONS'); break; }
@@ -314,7 +302,7 @@ test('a project terminal without a branch opens in the project\'s own folder, an
   assert.deepEqual(audit.audit.map((a) => [a.action, a.detail]), [['open', repo]]);
   assert.deepEqual(await closeSession(session.id), { ok: true });
   await waitFor(async () => (await getJson('/api/terminal')).sessions.find((s) => s.id === session.id)?.status === 'closed');
-  await new Promise((res) => setTimeout(res, 200));        // the status listener's release runs async
+  await new Promise((res) => setTimeout(res, 200));
   assert.ok(existsSync(join(repo, '.git')), 'the project folder is still there');
   assert.equal(spawnSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).stdout, before);
 });

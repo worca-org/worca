@@ -1,6 +1,3 @@
-// test/ui-design-dock-drop.test.mjs — files dropped on the Design dock (ui/public/design/chat.mjs). The dock sits in the
-// chat's sheet, which takes a drop itself (ask-panel.mjs, buildDropTarget): the dock must leave every drag event alone,
-// or the files land in a list nothing sends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -18,7 +15,6 @@ test('files dropped on the dock reach the chat around it: no overlay, no note, e
   await settle();
   const seen = [];
   for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) sheet.addEventListener(type, (ev) => { seen.push([ev.type, ev.defaultPrevented]); });
-  // A file the chat's own rules refuse: a dock that read it would say so in its note.
   const dataTransfer = { types: ['Files'], files: [new File(['MZ'], 'setup.exe')], dropEffect: 'none' };
   const root = sheet.querySelector('.dsc-root');
   for (const type of ['dragenter', 'dragover', 'dragleave', 'dragenter', 'drop']) {

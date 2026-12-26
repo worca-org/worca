@@ -1,4 +1,3 @@
-// test/secrets-vault.test.mjs — the encrypted vault, in process, with the memory OS-store fake and temp homes.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
@@ -241,7 +240,6 @@ test('first key: a setKey refused because the item exists re-reads getKey and us
   const home = newHome();
   const held = randomBytes(32);
   const fake = createFakeOsStore();
-  // Another writer's key lands between our getKey (null) and our setKey.
   const store = { kind: 'fake', getKey: () => fake.getKey(), setKey: async (k) => { await fake.setKey(held); return fake.setKey(k); } };
   const vault = createVault({ home, store });
   const ref = await vault.put({ ...S, value: 'v' });
@@ -317,7 +315,6 @@ test('store states: refusals are not cached, a later call succeeds', async () =>
     assert.equal(e.reason, reason, state);
     fake.setState('available');
     const ref = await vault.put({ ...S, value: 'v' });
-    // And on a present vault, a read under a failing store is refused, then works again.
     const v2 = createVault({ home, store: fake, storeTimeoutMs: 50 });
     fake.setState(state);
     assert.equal((await code(v2.resolve(ref, S))).code, want, state);
@@ -338,7 +335,6 @@ test('key cache: 20 resolves make exactly 1 getKey', async () => {
 test('key cache: a cached key that no longer matches is dropped and fetched once more', async () => {
   const { home, vault, fake } = fixture();
   const ref = await vault.put({ ...S, value: 'v' });
-  // Another writer replaces the vault under a new key the shared fake now holds.
   rmSync(vaultFile(home));
   fake.setState('item-missing');
   const writer = createVault({ home, store: fake });
@@ -349,7 +345,6 @@ test('key cache: a cached key that no longer matches is dropped and fetched once
   assert.deepEqual(fake.calls.slice(before).map((c) => c.op), ['getKey']);
 });
 
-// The plaintext an attacker with the right key could plant: non-JSON text, under a correct envelope.
 function plantPlaintext(file, key, text) {
   const keyId = createHash('sha256').update(Buffer.concat([Buffer.from('worca vault key id'), Buffer.from([0]), key])).digest('hex').slice(0, 16);
   const nonce = randomBytes(12);
@@ -544,7 +539,7 @@ test('the call after a timeout asks the store again', async () => {
 
 test('readVaultEntriesSync round-trips and refuses a wrong key and a tampered file', async () => {
   const { fake, file, vault } = fixture();
-  assert.equal(readVaultEntriesSync(file, randomBytes(32)), null);   // missing file
+  assert.equal(readVaultEntriesSync(file, randomBytes(32)), null);
   const ref = await vault.put({ ...S, value: 'sk-sync' });
   const key = fake.peekKey();
   const r = readVaultEntriesSync(file, key);
@@ -559,9 +554,6 @@ test('readVaultEntriesSync round-trips and refuses a wrong key and a tampered fi
   assert.equal((() => { try { readVaultEntriesSync(file, key); } catch (e) { return e instanceof VaultError && e.code; } })(), 'tampered');
 });
 
-// ---- deleteVault (export) ----
-
-// The step-5 snapshot export takes: every entry id → its digest, read through a transaction.
 async function snapshotOf(vault) {
   return vault.transaction(async (tx) => {
     const m = new Map();

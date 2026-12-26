@@ -1,5 +1,3 @@
-// test/plugin-inventory.test.mjs — inventoryFromCache exports a pinned SHA from
-// the bare cache into a temp dir, inventories it, deletes it. Offline: local git.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -25,8 +23,6 @@ async function git(cwd, ...args) {
 }
 
 test('inventoryFromCache: depth-2 subdir inventory matches the manifest; throwaway tmp path in setup commands is rewritten to <plugin-dir> (C6)', async () => {
-  // One marketplace repo listing both depth-2 plugins, one addPluginRepo (one bare
-  // cache); each row exports and inventories its own subdir.
   const root = join(scratch, 'repo');
   mkdirSync(join(root, 'plugins', 'demo', 'connector'), { recursive: true });
   mkdirSync(join(root, 'plugins', 'withdep'), { recursive: true });
@@ -62,7 +58,7 @@ test('inventoryFromCache: depth-2 subdir inventory matches the manifest; throwaw
       const inv = await inventoryFromCache(found.repoUrl, found.sha, 'plugins/withdep');
       const joined = (inv.setupCommands || []).join('\n');
       assert.ok(inv.setupCommands.length > 0, 'setup commands present');
-      assert.doesNotMatch(joined, /\/var\/folders|\/tmp/); // no leaked throwaway path
+      assert.doesNotMatch(joined, /\/var\/folders|\/tmp/);
       assert.match(joined, /<plugin-dir>/);
     } },
   ]);

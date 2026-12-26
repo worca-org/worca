@@ -1,12 +1,10 @@
-// test/wsmap-catalog.test.mjs — stage 3: verified survey facts, entries, aliases, static
-// resolution, candidate scan, usage briefs (wsmap P1, spec §6.3).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { extractWorkspace } from '../src/core/workspace-map/extract.mjs';
 import identity from '../src/core/workspace-map/detectors/identity.mjs';
 import npm from '../src/core/workspace-map/detectors/pkg-npm.mjs';
-const P1_DETECTORS = Object.freeze([identity, npm]); // pinned: P3/P4 grow DETECTORS
+const P1_DETECTORS = Object.freeze([identity, npm]);
 import { buildCatalog, usageBriefs, usageBriefPath, termsOf, displayOf, isScanSkipped } from '../src/core/workspace-map/catalog.mjs';
 import { createFileCache, verifyFact } from '../src/core/workspace-map/verify.mjs';
 import { GUARDRAIL_PRESETS } from '../src/core/guardrails.mjs';
@@ -210,8 +208,6 @@ test('the candidate scan names a public host through a whole-host alias only, an
     web: { 'src/a.ts': "fetch('https://api.acme.com/v1/x');\nfetch('https://api.stripe.com/v1/charges');\nfetch('http://api:8080/v1/x');\n" },
   });
   try {
-    // gateway's whole public host is a deploy alias (its Ingress host): a survey alias no longer counts for a member
-    // whose needs do not list aliases (M7).
     const svc = { id: 'svc', claims: (rel) => rel === 'package.json', detect: (file, ctx) => ({ facts: ctx.member.key === 'web' ? [] : [{ kind: 'service',
       dir: 'provides', key: ctx.member.key === 'gateway' ? 'api.acme.com' : 'api', file: 'package.json', line: 1, match: '{' }],
       aliases: ctx.member.key === 'gateway' ? [{ value: 'api.acme.com', source: 'k8s-ingress' }] : [] }) };
@@ -351,7 +347,6 @@ test('a public dotted host never names a member by its first label; internal hos
       "fetch('http://billing:8080/x');", "fetch('http://billing.internal/y');"].join('\n') + '\n' },
   });
   try {
-    // A stand-in for a P3/P4 host fact: a static service consume keyed by a public host.
     const hosts = { id: 'hosts', claims: (rel) => rel === 'src/pay.ts', detect: () => ({ facts: [
       { kind: 'service', dir: 'consumes', key: 'api.stripe.com', file: 'src/pay.ts', line: 1, match: 'api.stripe.com', target: 'api.stripe.com' }] }) };
     const ex = await extractWorkspace({ name: 'S', members: w.members, detectors: [...P1_DETECTORS, hosts] });
@@ -369,8 +364,6 @@ test('a public dotted host never names a member by its first label; internal hos
     const cat = await buildCatalog({ extract: ex, survey: sv });
     assert.deepEqual(Object.fromEntries(cat.consumes.web.map((c) => [c.norm, c.toMember])),
       { 'http:POST /v1/charges': null, 'http:GET /p/session': null, 'http:GET /x': 'billing', 'http:GET /y': 'billing', 'service:api': null });
-    // Every edge rule needs an entry, a toMember or a candidate: none of them names api or billing
-    // for a public host (Task 14's join test shows the resulting edges).
     assert.deepEqual(cat.consumes.web.filter((c) => c.entry).map((c) => c.norm), []);
     assert.deepEqual(cat.candidates.web.filter((c) => c.via === 'host').map((c) => c.line), [3, 4], 'only internal hosts are service candidates');
   } finally {
@@ -403,7 +396,6 @@ test('the candidate scan stays linear when every route shares a prefix: 20 000 /
     const routes = { id: 'routes', claims: (rel) => rel === 'src/a.ts', detect: () => ({ facts: Array.from({ length: 5000 }, (_, r) =>
       ({ kind: 'http', dir: 'provides', key: `GET /api/v1/res${r}/:id/detail`, file: 'src/a.ts', line: 1, match: 'x' })) }) };
     const ex = await extractWorkspace({ name: 'S', members: w.members, detectors: [...P1_DETECTORS, routes] });
-    // Four detector passes' worth: 20 000 routes (MAX_FACTS_PER_MEMBER caps one member at 5 000 facts).
     const api = ex.members.api;
     api.provides = [0, 1, 2, 3].flatMap((k) => api.provides.map((f) => ({ ...f, key: f.key.replace('/api/v1/', `/api/v1/p${k}`), norm: f.norm.replace('/api/v1/', `/api/v1/p${k}`) })));
     const t0 = performance.now();

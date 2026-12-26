@@ -1,13 +1,9 @@
-// ui/routes/scheduled-runs/schedule-page.mjs — feature "scheduled-runs" (docs/scheduled-runs.md): the reads the Schedules
-// page adds. Registered BEFORE schedules.mjs (index.mjs): `GET /api/schedules/:id` there would take every
-// `GET /api/schedules/<word>` registered after it.
 import { actorOf, resolveIdentity } from '../../../src/core/identity.mjs';
 import { cancelWaitingMembers, startChainAnyway } from '../../../src/core/schedule-chains.mjs';
 import { listScheduleStarts } from '../../../src/core/schedule-history.mjs';
 import { parseScheduledFor } from '../../../src/shared/schedule/recurrence.mjs';
 import { badRequest, sendError } from '../http.mjs';
 
-/** An ISO instant with an offset or Z, as ms; null when absent; undefined when bad (a repeated key is bad too). */
 function instantParam(v) {
   if (v === undefined) return null;
   if (typeof v !== 'string') return undefined;
@@ -15,16 +11,11 @@ function instantParam(v) {
   return p.ok ? p.ms : undefined;
 }
 
-/** A chain's id as runChains builds it: `p:<pipelineId>` or `t:<ticketId>`. */
 const CHAIN_ID_RE = /^[pt]:[A-Za-z0-9_-]{1,80}$/;
 const CHAIN_BUSY = 'This row of runs is busy. Try again in a moment.';
-/** Chains with a bulk action in flight: one at a time per chain, whichever action. */
 const chainsBusy = new Set();
-/** The two verbs, called through this object so a test can hold one (an ES module export cannot be replaced). */
 export const chainVerbs = { cancelWaitingMembers, startChainAnyway };
 
-/** The chain id of a `{ chainId, expect? }` body (`expect` only where `fields` names it: the count a confirm named),
- *  or an error to answer 400 with. */
 function chainIdOf(body, fields = ['chainId']) {
   const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
   const extra = Object.keys(b).find((k) => !fields.includes(k));
@@ -34,7 +25,6 @@ function chainIdOf(body, fields = ['chainId']) {
   return { chainId: b.chainId, expect: b.expect === undefined ? null : b.expect };
 }
 
-/** Run one bulk action on a chain: 400 for a bad body, 409 while another runs on it; `act` answers { status, body }. */
 async function chainAction(ctx, req, res, action, act, fields) {
   const v = chainIdOf(req.body, fields);
   if (v.error) return badRequest(res, v.error);
@@ -53,10 +43,6 @@ async function chainAction(ctx, req, res, action, act, fields) {
 }
 
 export function register(app, ctx) {
-
-// GET /api/schedules/history?limit=&offset=&from=&to= -> { starts } — past starts, newest first, with their outcome
-// (Done, the calendar's month). limit: a whole number from 1 (above 500 reads 500); offset: how many of the newest to
-// skip (Done's Load more past 500); from/to: ISO instants, both inclusive.
 app.get('/api/schedules/history', (req, res) => {
   const q = req.query || {};
   let limit;
@@ -76,9 +62,6 @@ app.get('/api/schedules/history', (req, res) => {
   res.json({ starts: listScheduleStarts({ ...(limit === undefined ? {} : { limit }), ...(offset === undefined ? {} : { offset }), fromMs, toMs }) });
 });
 
-// POST /api/schedules/chains/cancel-waiting { chainId, expect? } -> { canceled } — a plain chain's "Cancel the N that
-// wait". `expect` is the N the confirm named: 409 and nothing canceled when another count waits now. A Chat card that
-// scheduled a canceled ticket goes back to `proposed`, as the single DELETE does.
 app.post('/api/schedules/chains/cancel-waiting', (req, res) => chainAction(ctx, req, res, 'cancel-waiting', async (chainId, { expect }) => {
   const r = await chainVerbs.cancelWaitingMembers(chainId, { by: actorOf(req), isLive: ctx.liveProbe, expect });
   if (r.error) return { status: r.status, body: { error: r.error } };
@@ -86,8 +69,6 @@ app.post('/api/schedules/chains/cancel-waiting', (req, res) => chainAction(ctx, 
   return { status: 200, body: { canceled: r.canceled } };
 }, ['chainId', 'expect']));
 
-// POST /api/schedules/chains/start-anyway { chainId } -> what POST /api/schedules/:id/run-now answers for run N, the
-// stopped chain's first missed member; once it started, the missed members after it wait for it again.
 app.post('/api/schedules/chains/start-anyway', (req, res) => chainAction(ctx, req, res, 'start-anyway', (chainId) => {
   const by = actorOf(req);
   const bySource = resolveIdentity(req).source;

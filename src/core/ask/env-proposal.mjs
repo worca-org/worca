@@ -1,13 +1,3 @@
-// src/core/ask/env-proposal.mjs
-// The environment cards (docs/environment-spec.md "From Chat"): the validators behind propose_environment_spec_change,
-// propose_environment_build and propose_project_change kind "sandbox", the event and notice text of the card, and the
-// Apply. One card type, `environment`, with three kinds:
-//   spec    set or clear a project's pinned tools and apt packages (normalizeEnvSpec; Apply = the put and delete …/exec-env/spec routes' code)
-//   build   build a project's template or image from its spec      (Apply = POST …/exec-env/build)
-//   config  a project's sandbox network (open | allow) and its template / image field (Apply = PATCH …/exec-env/config)
-// The MCP child validates for the model's self-correction; the parent turn re-validates and mints the card; the card
-// route applies it behind the user's click, through the same functions the routes call. A spec names tools and Debian
-// packages only: never a file, an env value or a secret.
 import { normalizeEnvSpec } from '../exec-env/env-spec.mjs';
 import { listExecBackends, getExecBackend } from '../exec-env/registry.mjs';
 import { readProjectExecEnv } from '../config.mjs';
@@ -17,7 +7,6 @@ import { clip, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 import { isObj } from '../../shared/is.mjs';
 
 export const ENV_CARD_TYPE = 'environment';
-/** The tools whose result mints an environment card (events.mjs / turn.mjs). */
 export const ENV_PROPOSAL_TOOLS = Object.freeze(['propose_environment_spec_change', 'propose_environment_build']);
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -25,12 +14,6 @@ const toolsText = (s) => (s && Array.isArray(s.tools) && s.tools.length ? s.tool
 const aptText = (s) => (s && Array.isArray(s.apt) && s.apt.length ? s.apt.join(', ') : 'none');
 const noteOf = (inp) => clip(str(inp.note), 200);
 
-/**
- * @param {object} [r]
- * @param {() => Promise<object[]>} [r.listProjects]
- * @param {(key:string) => {config:object, spec:object|null, builds:object}} [r.readProjectExecEnv]
- * @param {() => object[]} [r.backends]   the registered execution backends
- */
 export function createEnvProposalValidators(r = {}) {
   const R = { listProjects, readProjectExecEnv, backends: listExecBackends, ...r };
   async function projectOf(inp) {
@@ -51,7 +34,6 @@ export function createEnvProposalValidators(r = {}) {
   };
   const target = (p) => ({ projectKey: p.key, projectName: p.name || p.key });
 
-  /** propose_environment_spec_change: {projectKey, tools?, apt?, clear?, note?}. */
   async function validateSpecChange(input) {
     const inp = isObj(input) ? input : {};
     const { project, rec, error } = await projectOf(inp);
@@ -67,7 +49,6 @@ export function createEnvProposalValidators(r = {}) {
     }
     if (inp.tools === undefined && inp.apt === undefined) return { ok: false, errors: ['give tools and/or apt (the whole new list of each), or clear: true'] };
     let spec;
-    // Omitted keeps the current list: the card still shows and saves the whole spec.
     try { spec = normalizeEnvSpec({ tools: inp.tools !== undefined ? inp.tools : (before ? before.tools : []), apt: inp.apt !== undefined ? inp.apt : (before ? before.apt : []) }); }
     catch (err) { return { ok: false, errors: [String(err && err.message ? err.message : err)] }; }
     if (before && before.hash === spec.hash) return { ok: false, errors: ['the spec already holds exactly these tools and packages'] };
@@ -78,7 +59,6 @@ export function createEnvProposalValidators(r = {}) {
       ...(noteOf(inp) ? { note: noteOf(inp) } : {}) } };
   }
 
-  /** propose_environment_build: {projectKey, backend?, note?}. */
   async function validateBuild(input) {
     const inp = isObj(input) ? input : {};
     const { project, rec, error } = await projectOf(inp);
@@ -98,7 +78,6 @@ export function createEnvProposalValidators(r = {}) {
       ...(noteOf(inp) ? { note: noteOf(inp) } : {}) } };
   }
 
-  /** propose_project_change kind "sandbox": {projectKey, backend, network?: open|allow, template?, image?, note?}. */
   async function validateSandboxConfig(input) {
     const inp = isObj(input) ? input : {};
     const { project, rec, error } = await projectOf(inp);
@@ -127,18 +106,15 @@ export function createEnvProposalValidators(r = {}) {
       ...(noteOf(inp) ? { note: noteOf(inp) } : {}) } };
   }
 
-  /** The hash of the project's stored spec now, null without one: what a spec card's `expect` is checked against. */
   const specHash = (key) => R.readProjectExecEnv(key).spec?.hash ?? null;
 
   return { validateSpecChange, validateBuild, validateSandboxConfig, specHash };
 }
 
 const real = createEnvProposalValidators();
-/** The parent's (and the MCP child's) validators, bound to the real registry. */
 export const validateEnvSpecChange = real.validateSpecChange;
 export const validateEnvBuild = real.validateBuild;
 export const validateSandboxConfig = real.validateSandboxConfig;
-/** One validator per tool name (turn.mjs _checkCard). */
 export function validateEnvProposal(name, input, validators = real) {
   if (name === 'propose_environment_spec_change') return validators.validateSpecChange(input);
   if (name === 'propose_environment_build') return validators.validateBuild(input);
@@ -146,12 +122,6 @@ export function validateEnvProposal(name, input, validators = real) {
   return Promise.resolve({ ok: false, errors: [`unknown environment tool ${name}`] });
 }
 
-/**
- * Behind the card's Apply: re-validates against the project as it is now, then writes through the routes' own code.
- * @param {object} card
- * @param {{startBuild?: (o:{projectKey:string, backend:string}) => object, validators?: object, setSpec?: Function, clearSpec?: Function, setConfig?: Function}} [io]
- * @returns {Promise<{ok:true, detail:string, jobId?:string}>}
- */
 export async function applyEnvironmentChange(card, io = {}) {
   const v = io.validators || real;
   const invalid = (r) => Object.assign(new Error((r && r.errors ? r.errors : ['invalid proposal']).join('; ')), { code: 'INVALID' });
@@ -180,15 +150,13 @@ export async function applyEnvironmentChange(card, io = {}) {
     return { ok: true, jobId: job && job.id ? job.id : null, detail: `The build started (${job && job.id ? job.id : 'a background job'}). The project page shows its progress.` };
   }
   if (card.kind === 'config') {
-    getExecBackend(ch.backend);   // throws for a backend this build no longer has
+    getExecBackend(ch.backend);
     (io.setConfig || setProjectBackendConfig)(card.projectKey, ch.backend, ch.values || {});
     return { ok: true, detail: 'Saved. New runs of the project use it.' };
   }
   throw new Error(`unknown environment change kind "${card && card.kind}"`);
 }
 
-/** `[worca event] …` — the synthetic turn's prompt after the user acted on an environment card. */
 export const envEventPrompt = (answer) => cardEventPrompt('environment', answer, { summary: 160, error: 300, detail: 300, code: true });
 
-/** The user-row notice above the event turn. */
 export const envNoticeText = (answer) => cardNoticeText(answer, { summary: 120 });

@@ -52,7 +52,6 @@ test('readFrontmatterSync reads the HEAD of the file only and never throws', () 
   const p = readFrontmatterSync(big);
   assert.equal(p.name, 'worca-cc-x');
   assert.ok(!JSON.stringify(p).includes('BODY-MUST-NOT-LEAK'));
-  // A fence that closes beyond the window is "no frontmatter", not a partial parse.
   const late = file('late.md', `---\nname: late\n${'# filler\n'.repeat(2000)}---\n`);
   assert.equal(readFrontmatterSync(late), null);
   assert.equal(readFrontmatterSync(late, 64 * 1024).name, 'late', 'a wider window finds it');

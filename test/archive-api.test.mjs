@@ -1,11 +1,3 @@
-// test/archive-api.test.mjs
-// REST-contract regression lock for DELETE /api/runs/:id after it became an
-// ARCHIVE (soft delete). The route keeps its status codes (409 live, 404 unknown)
-// and its `{ ok: true, ...report }` body — what changes is that the pipelines row
-// SURVIVES with archived_at stamped, and the archived run disappears from the
-// history read. No settings sandbox here: this path never resolves settingsFile()
-// (resolveProjectDir -> normalizeProjectPath is pure, and worcaHome() short-circuits
-// on WORCA_HOME), so redirecting HOME would buy nothing.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -26,10 +18,8 @@ const del = (id) => fetch(
 
 before(async () => {
   home = tmpDir('worca-cc-archive-api-');
-  prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home; // store.mjs appends '.worca-cc'
-  _resetForTests();                                                 // DB singleton opens under this home
-  // Any real directory works as a seed target: only its projectKey is used, and
-  // the route never consults the projects registry.
+  prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
+  _resetForTests();
   seededProjectDir = tmpDir('worca-cc-archive-proj-');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -56,9 +46,6 @@ test('DELETE /api/runs/:id archives: 200 {archived:true}, row survives, history 
 });
 
 test('DELETE /api/runs/:id waits for a stopped run\'s teardown before it removes the run dir', async () => {
-  // The harness persists `stopped` and emits done BEFORE its finally: teardown then copies run.json into the
-  // run dir and flushes live-log.ndjson there. An archive in that window raced it (ENOTEMPTY on CI, or a run
-  // dir re-created after the archive). This entry stands in for that run: terminal status, launch not settled.
   const { id, dir } = await seedPipeline(seededProjectDir, { status: 'stopped' });
   const entry = { id: 'run-finishing', pipelineId: id, status: 'stopped', settled: false };
   let wrote = false;
@@ -75,7 +62,6 @@ test('DELETE /api/runs/:id waits for a stopped run\'s teardown before it removes
 });
 
 test('DELETE /api/runs/:id waits for a paused run\'s stop in flight', async () => {
-  // A paused run's entry settled long ago; its stop (STOPS_IN_FLIGHT) is what still commits and writes the run dir.
   const { id, dir } = await seedPipeline(seededProjectDir, { status: 'stopped' });
   let wrote = false;
   const stop = new Promise((r) => setTimeout(r, 300))

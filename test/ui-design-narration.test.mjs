@@ -1,5 +1,3 @@
-// test/ui-design-narration.test.mjs — what the round says about its sound (ui/public/design/narration.mjs, SPEC U4 and
-// §7): the composer's live line while the voice and the music are made, and the round's lines once they are in or failed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBuildNarration } from '../ui/public/design/narration.mjs';
@@ -63,7 +61,6 @@ test('a later drive replaces the last one\'s sound lines', () => {
   n.push(sound('failed', { voice: { made: 1, reused: 0 }, music: true, reasons: ['ElevenLabs rejected the key', 'ElevenLabs could not be reached'] }));
   n.push(sound('made', { voice: { made: 0, reused: 2 }, music: true, grown: 0 }));
   assert.deepEqual(soundLines(n), [['The voice is in for 2 scenes, with music.', '']]);
-  // Stop, then Continue: the paused drive's lines go as the round turns live again, before any sound frame.
   n.push(build('paused'));
   n.push(build('building'));
   assert.deepEqual(soundLines(n), []);
@@ -103,7 +100,6 @@ test('a late joiner\'s snapshot replays the sound the same way', () => {
   assert.equal(n.view().phase, 'Making the voice and the music');
   n.push(snap('planning', null));
   assert.deepEqual([soundLines(n), n.view().phase], [[], LEAD], 'a snapshot without sound has none');
-  // A paused round's snapshot holds no making state: its Continue does not read the sentence.
   n.push(snap('paused', { state: 'making', music: true }));
   n.push(build('building'));
   assert.equal(n.view().phase, LEAD);

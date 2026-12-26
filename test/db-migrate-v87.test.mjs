@@ -1,5 +1,3 @@
-// test/db-migrate-v87.test.mjs — the PR-when-done columns: pipelines.pr_auto and workspaces.settings_json (the old
-// Shaper's shape_features.pr_* left the lists in 08-12a).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

@@ -1,8 +1,3 @@
-// test/ui-onboarding-shell-shared.test.mjs
-// The Getting-started wiring in app.js once the welcome was seen, all on one app (test/helpers/shared-app-boot.mjs):
-// Hide → POST, Show again, Connect Claude Code, and the guides: nav hops across views, a replay that walks every stop
-// again, where the run and Ask tours end, and the interface-mode switch (asked up front, or raised mid-tour).
-// The first visit (welcome, setup assistant, one-time notice) is in test/ui-onboarding-shell.test.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -12,8 +7,6 @@ import { backdropClick, dragOut } from './helpers/popups.mjs';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
-/** Wait for a page condition (a guide re-lights on a tick, or on its 500 ms poll) — bounded,
- *  so a loaded machine cannot fail a step that has merely not painted yet. */
 const until = async (fn, ms = 3000) => {
   const t0 = Date.now();
   for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) return fn(); await new Promise((r) => setTimeout(r, 20)); }
@@ -28,17 +21,12 @@ const status = (done = [], flags = {}) => ({
 
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const refuse = (error) => Promise.resolve({ ok: false, status: 500, json: async () => ({ error }) });
-/** The server. `ob`: its onboarding answer and how it gives it. ob.current: the status; ob.hold: a promise a later GET
- *  waits on; ob.fail: the next GETs answer 500 with this error; ob.down: the next GETs reject (the server is not answering
- *  at all); ob.gets counts them, ob.posts gets every POST body. `level`: the saved interface mode. `settingsError`: the error a
- *  mode switch is refused with. */
 const server = (ob, { projects = [], level = null, settingsError = null } = {}) => (url, init) => {
   const post = init.method === 'POST';
   if (url.includes('/api/onboarding')) {
     if (post) {
       const { guidesReset, ...b } = JSON.parse(init.body);
       ob.posts.push(guidesReset ? { guidesReset, ...b } : b);
-      // The server's reset: every How it works area is unseen again, Workspaces' legacy flag included.
       ob.current = { ...ob.current, ...b, ...(guidesReset ? { guidesSeen: {}, workspaceGuideSeen: false } : {}) };
       return json(ob.current);
     }
@@ -54,11 +42,8 @@ const server = (ob, { projects = [], level = null, settingsError = null } = {}) 
 };
 const onboardingOf = (current) => ({ current, posts: [], gets: 0, hold: null, fail: null, down: null });
 
-// The welcome was seen when the page loads, so it never opens in this file.
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: server(onboardingOf(status([], { welcomeSeen: true }))) });
 
-/** End the tour a test left running and put away what it opened: the New run form's task and Mock switch, the account menu
- *  and the dialogs. */
 function tidy() {
   const { window, document: doc } = app;
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
@@ -72,16 +57,14 @@ function tidy() {
 }
 
 let projectsShown = [];
-/** The shared app as a test (or one row of a test) wants it, on the home page with the `onboarding` status read. `level`:
- *  the interface mode (docs/ui-levels.md); null = no attribute (gates nothing). */
 async function boot({ onboarding, projects = [], level = null, settingsError = null }) {
   tidy();
   const ob = onboardingOf(onboarding);
   await app.fresh({ level, fetchHandler: server(ob, { projects, level, settingsError }) });
   if (projects.length || projectsShown.length) { projectsShown = projects; app.recv({ type: 'projects-changed' }); }
-  if (level) app.recv({ type: 'settings-changed' });   // the saved mode is the one a refused switch goes back to
+  if (level) app.recv({ type: 'settings-changed' });
   app.recv({ type: 'onboarding-changed' });
-  await waitFor(() => ob.gets > 0);   // the page reads it 250 ms after the frame
+  await waitFor(() => ob.gets > 0);
   await settle();
   return { window: app.window, doc: app.document, posts: ob.posts, ob };
 }
@@ -186,7 +169,7 @@ test('Connect Claude Code › Check again: busy while it asks, a result line eve
   assert.equal(btn.textContent, 'Checking…');
   assert.equal(btn.disabled, true, 'busy while it asks');
   const gets = ob.gets;
-  click(window, btn);                       // a second press while busy asks nothing more
+  click(window, btn);
   ob.hold = null; release();
   await settle();
   assert.equal(ob.gets, gets, 'one check for the two presses');
@@ -200,7 +183,7 @@ test('Connect Claude Code › Check again: busy while it asks, a result line eve
   assert.equal(checked(), "Couldn't check just now: probe exploded");
   assert.equal(btn.disabled, false, 'usable again after a failure');
   ob.fail = null;
-  ob.down = 'Failed to fetch';               // the server is down: the request itself rejects
+  ob.down = 'Failed to fetch';
   click(window, btn);
   await settle();
   assert.equal(checked(), "Couldn't check just now: Worca's server could not be reached. Try again once the connection is back.", 'a rejected request is a failure, not an answer');
@@ -233,7 +216,7 @@ test('a tile guide: "Connect Claude Code" opens the setup dialog; "Chat" rings t
   assert.match(doc.getElementById('engine-setup-status').textContent, /not on the PATH/);
   click(window, doc.getElementById('engine-setup-close'));
   assert.equal(setup.classList.contains('hidden'), true);
-  click(window, doc.querySelector('.gs-tile[data-step="claude"]'));       // open it again
+  click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
   dragOut(window, doc.getElementById('engine-setup-status'), setup);
   assert.equal(setup.classList.contains('hidden'), false, 'a selection dragged out of the status does not close it');
   backdropClick(window, setup);
@@ -245,7 +228,6 @@ test('a tile guide: "Connect Claude Code" opens the setup dialog; "Chat" rings t
   assert.ok(layer, 'spotlight up');
   assert.ok(layer.dataset.target.startsWith('.nav button[data-nav="chat"]'), layer.dataset.target);
   assert.equal(doc.querySelector('.view[data-view="getting-started"]').classList.contains('hidden'), false, 'stays on the page');
-  // The user's own click on the Chat row routes; the input is next; typed text moves on to Send.
   click(window, doc.querySelector('.nav button[data-nav="chat"]'));
   await settle();
   assert.equal(doc.querySelector('.view[data-view="chat"]').classList.contains('hidden'), false);
@@ -256,13 +238,11 @@ test('a tile guide: "Connect Claude Code" opens the setup dialog; "Chat" rings t
   await settle();
   assert.equal(doc.querySelector('.guide-layer').dataset.target, '.ask-send');
 
-  // The workspace guide with fewer than two projects first sends the user to Projects.
   click(window, doc.querySelector('.gs-tile[data-step="workspace"]'));
   await settle();
   layer = doc.querySelector('.guide-layer');
   assert.ok(layer.dataset.target.startsWith('.nav button[data-nav="projects"]'));
   assert.match(layer.querySelector('.guide-text').textContent, /at least two projects/);
-  // Wherever the user goes, the hop is re-derived from the page rather than the guide ending.
   click(window, doc.querySelector('.nav button[data-nav="runs"]'));
   await settle();
   layer = doc.querySelector('.guide-layer');
@@ -271,7 +251,6 @@ test('a tile guide: "Connect Claude Code" opens the setup dialog; "Chat" rings t
   click(window, doc.querySelector('.nav button[data-nav="projects"]'));
   await settle();
   assert.equal(doc.querySelector('.guide-layer').dataset.target, '#project-add-btn');
-  // Esc ends it.
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
   await settle();
   assert.equal(doc.querySelector('.guide-layer'), null);
@@ -279,7 +258,6 @@ test('a tile guide: "Connect Claude Code" opens the setup dialog; "Chat" rings t
 
 test('a replay walks every stop again: a control whose state is already right is lit with its own copy and Next; a toggle is never passed by its click', async () => {
   const { doc, window } = await boot({ onboarding: status(['claude', 'project', 'run'], { welcomeSeen: true }), projects: [{ name: 'p', path: '/tmp/p', key: 'p-00000001', exists: true }] });
-  // Left over from an earlier run: a task in the box and Mock on.
   const prompt = doc.getElementById('prompt');
   prompt.value = 'kept from last time';
   click(window, doc.getElementById('mock-switch'));
@@ -297,7 +275,6 @@ test('a replay walks every stop again: a control whose state is already right is
   assert.equal(target(), '#runs-new', 'then New run, in the Runs page head');
   click(window, doc.getElementById('runs-new'));
   await settle();
-  // The project picker is a stop either way: unpicked it asks for a pick, picked it offers Next.
   assert.equal(target(), '#projectSelect');
   const sel = doc.getElementById('projectSelect');
   if (next()) {
@@ -311,14 +288,12 @@ test('a replay walks every stop again: a control whose state is already right is
   assert.equal(target(), '#prompt', 'the filled task box is still a stop');
   assert.match(text(), /what is there will do/, 'with copy that knows it is filled');
   assert.ok(next(), 'and a Next');
-  // Editing the box is the user's own "got it".
   prompt.value = 'kept from last time, edited';
   prompt.dispatchEvent(new window.Event('input', { bubbles: true }));
   await until(() => target() === '#mock-switch');
   assert.equal(target(), '#mock-switch');
   assert.match(text(), /Mock mode is on/);
   assert.ok(next());
-  // Clicking the switch turns Mock OFF: the hop stays, now asking for it back.
   click(window, doc.getElementById('mock-switch'));
   await until(() => target() === '#mock-switch' && !next());
   assert.equal(target(), '#mock-switch');
@@ -330,7 +305,6 @@ test('a replay walks every stop again: a control whose state is already right is
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
   await settle();
 
-  // Starting again: Next passes a pre-satisfied stop, and the walk is fresh (the task box is a stop again).
   click(window, doc.querySelector('.gs-pill'));
   await settle();
   click(window, doc.querySelector('.gs-tile[data-step="run"]'));
@@ -354,7 +328,6 @@ test('a replay walks every stop again: a control whose state is already right is
 });
 
 test('a step above the interface mode asks to switch first (Not now leaves all as it was; confirm switches and starts at the first real hop); at or below it asks nothing', async () => {
-  // A table over level/step: each row boots at its own interface mode and opens its own step.
   await checkRows([
     { name: 'a step above the interface mode asks to switch first; "Not now" leaves everything as it was', run: async () => {
       const { doc, window } = await boot({ level: 'simple', onboarding: status(['claude', 'project'], { welcomeSeen: true }), projects: [{ name: 'p', path: '/tmp/p', key: 'p-00000001', exists: true }] });
@@ -407,13 +380,12 @@ test('a mode lowered mid-tour: the hop rings the account corner, then Interface 
   click(window, doc.querySelector('.gs-tile[data-step="workspace"]'));
   await settle();
   assert.ok(target().startsWith('.nav button[data-nav="workspaces"]'), target());
-  // Lowered from the account menu itself: its side menu is still open, so the hop rings the mode there.
   click(window, doc.getElementById('side-acct'));
   click(window, doc.getElementById('acct-lvl'));
   click(window, doc.querySelector('#lvl-menu [data-level-choice="simple"]'));
   assert.equal(doc.documentElement.dataset.level, 'simple');
   assert.equal(await until(() => target() === '#lvl-menu [data-level-choice="advanced"]'), true, target());
-  click(window, doc.querySelector('.main'));             // a click outside puts the menu away
+  click(window, doc.querySelector('.main'));
   assert.equal(doc.getElementById('acct-menu').hidden, true);
   assert.equal(await until(() => target() === '#side-acct'), true, `the corner first: ${target()}`);
   click(window, doc.getElementById('side-acct'));

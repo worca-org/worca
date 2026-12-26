@@ -9,12 +9,10 @@ const proof = createProof({ checks: proofChecks(import.meta.url) });
 const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- a one-commit git project + the app server in process. settings.json lives under HOME, which WORCA_HOME does NOT
-// cover: the proof's own home keeps the developer's memory caps and defrag thresholds out of check 1's health badge.
 const proj = await proof.tempDir('worca-mem-proj-');
 const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-mem-home-'),
   // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
-  async seed() {   // once HOME has moved: git then reads no setting of this machine
+  async seed() {
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
     }
@@ -22,8 +20,6 @@ const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofSer
     execFileSync('git', ['add', '-A'], { cwd: proj });
     execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
   } });
-// These proofs measure the full UI, so pin the interface mode to Expert (docs/ui-levels.md) —
-// a fresh WORCA_HOME would otherwise serve Simple and hide what they measure.
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
   if (!r.ok) throw new Error(`could not pin the interface mode: HTTP ${r.status}`); }
 log(`server ${base} · project ${proj}`);
@@ -33,8 +29,6 @@ const api = async (p, opt) => {
   try { return { status: r.status, body: JSON.parse(t) }; } catch { return { status: r.status, body: t }; }
 };
 
-// ---- seed: the project + three global files + one project file, straight into the store.
-// AFTER the server import, so db.mjs has migrated the temp home this proof owns.
 const { writeMemory, readMemory, memoryRoot, GLOBAL_SCOPE, projectScope } = await load('src/core/memory-store.mjs');
 const { addProject } = await load('src/core/projects.mjs');
 const project = (await addProject({ name: 'memproof', path: proj })).find((p) => p.name === 'memproof');
@@ -45,7 +39,6 @@ await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'traps', 'grep -P does not exist o
 await writeMemory(memoryRoot(), projectScope(project.key), 'conventions', 'kebab-case file names.\n', { source: 'user', now: NOW });
 log(`seeded 3 global + 1 project file · project ${project.key}`);
 
-// ---- chrome + cdp
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1280,900', '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] }));
 const waitEvent = (name, ms = 15000) => new Promise((res, rej) => {
@@ -72,7 +65,6 @@ async function settle(tag = '') {
 
 const check = (n, what, ok, detail) => proof.check(`${n}. ${what}`, ok, detail);
 
-// ---- page helpers ----------------------------------------------------------
 async function go(hash, { first = false } = {}) {
   if (first) await cdp('Page.navigate', { url: `${base}/#${hash}` });
   else { await ev(`location.hash=${JSON.stringify(hash)};0`); await cdp('Page.reload', {}); }
@@ -80,7 +72,6 @@ async function go(hash, { first = false } = {}) {
   for (let i = 0; i < 80; i += 1) { if (await ev('!!(window.__np && window.__np.getRun)')) break; await sleep(100); }
   await settle(`load ${hash}`);
 }
-/** Wait until `expr` is truthy, forcing frames (the app paints from rAF). */
 async function until(expr, tag, tries = 100) {
   for (let i = 0; i < tries; i += 1) {
     if (await ev(`(()=>{try{return !!(${expr});}catch(e){return false;}})()`)) return true;
@@ -92,9 +83,6 @@ async function until(expr, tag, tries = 100) {
 const PANE = '.settings-pane[data-tab="memory"]:not(.hidden)';
 const EDITED = '---\nname: testing\ndescription: Suite rules (edited)\npaths: test/**\n---\nnpm ci before npm test.\nRun one file at a time.\n';
 
-// ---- (1) the tab, the badge, the seeded rows and the fallback host ---------
-// No localStorage hack: with one registered project globalDefragHost() falls back to it,
-// so the button is enabled and the hint NAMES the host in visible text.
 await go('settings/memory', { first: true });
 await until(`document.querySelector('${PANE} .mem-health .badge')`, 'memory pane painted');
 const head = await ev(`(()=>{const p=document.querySelector('${PANE}');const b=p.querySelector('.mem-health .badge');return {
@@ -109,7 +97,6 @@ check('1', 'the Memory tab is selected and titled, the scope is Healthy, the thr
   && head.defragDisabled === false && head.runEl === false
   && head.defragText === 'Defragment' && head.hint === 'Runs on memproof. Pick another project on the New run page.', head);
 
-// ---- (2) the deep link opens the file, read-locked on its name -------------
 await go('settings/memory/testing');
 await until(`document.querySelector('${PANE} .mem-editor')`, 'editor open');
 const ed = await ev(`(()=>{const p=document.querySelector('${PANE}');return {name:p.querySelector('.mem-name').value,ro:p.querySelector('.mem-name').readOnly,
@@ -129,7 +116,6 @@ const plain = await ev(`(()=>{const p=document.querySelector('${PANE}');
     tips:[...p.querySelectorAll('.mem-snap')].every(s=>s.title===s.dataset.id)};})()`);
 check('2c', 'History and file meta show plain words; the raw id is only the tooltip', plain.n > 0 && plain.raw.length === 0 && plain.tips, plain);
 
-// ---- (3) edit + Save -> a real PUT, a repainted hook ----------------------
 await ev(`(()=>{const ta=document.querySelector('${PANE} .mem-text');ta.value=${JSON.stringify(EDITED)};return 1;})()`);
 await ev(`document.querySelector('${PANE} .mem-save').click();0`);
 await until(`document.querySelector('${PANE} .mem-row[data-name="testing"] .mem-row-hook').textContent === 'Suite rules (edited)'`, 'saved hook repainted');
@@ -138,20 +124,16 @@ check('3', 'Save PUT the text: the store holds the new body with source user, an
   !!stored && stored.meta.description === 'Suite rules (edited)' && stored.meta.source === 'user'
   && stored.body.includes('Run one file at a time.'), stored && stored.meta);
 
-// ---- (4) Delete through the app's own confirm modal -----------------------
 await ev(`document.querySelector('${PANE} .mem-delete').click();0`);
 await until(`!document.getElementById('confirm-modal').classList.contains('hidden')`, 'confirm modal');
 const copy = await ev(`document.getElementById('confirm-message').textContent`);
 await ev(`document.getElementById('confirm-ok').click();0`);
 await until(`!document.querySelector('${PANE} .mem-row[data-name="testing"]')`, 'row removed');
-// AWAITED before the check: an un-awaited async helper inside `&&` is a truthy Promise, and the
-// route-back half of this check could then never fail.
 const hashIsList = (await ev('location.hash')) === '#settings/memory';
 const goneFromStore = (await readMemory(memoryRoot(), GLOBAL_SCOPE, 'testing')) === null;
 check('4', 'Delete asks first (naming the file), then removes it from the store and the list and routes back to the scope',
   /Delete “testing\.md”\?/.test(copy) && goneFromStore && hashIsList, { copy, hashIsList, goneFromStore });
 
-// ---- (5) Restore the NEWEST snapshot that still holds testing.md ----------
 const snaps = (await api('/api/memory/global/history')).body.snapshots;
 const snap = [...snaps].reverse().find((s) => (s.files || []).includes('testing.md'));
 if (!snap) throw new Error(`no snapshot holds testing.md: ${JSON.stringify(snaps)}`);
@@ -163,7 +145,6 @@ const rows5 = await ev(`[...document.querySelectorAll('${PANE} .mem-row')].map(r
 check('5', 'Restore replaces the scope with that snapshot: testing.md is back in the store next to style and traps',
   !!(await readMemory(memoryRoot(), GLOBAL_SCOPE, 'testing')) && rows5.join(',') === 'style,testing,traps', { snap: snap.id, rows5 });
 
-// ---- (6a) a REAL defragment run through the wrapper -----------------------
 const r = await api('/api/memory/global/defragment', { method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ projectKey: project.key, mock: true }) });
 if (r.status !== 200) throw new Error(`POST /api/memory/global/defragment -> ${r.status} ${JSON.stringify(r.body)}`);
@@ -181,14 +162,12 @@ check('6a', 'the wrapper started one run (200 { runId }) that defragmented the g
   && rep.health.writesSinceDefrag === 0 && rep.defragRunId === null,
   { status: r.status, runId: r.body.runId, pipelineId: entry && entry.pipelineId, health: rep && rep.health, defragRunId: rep && rep.defragRunId });
 
-// ---- (6b) the live control, rendered deterministically inside the page -----
 const live = await ev(`(async()=>{const m=await import('/memory-view.mjs');const rep=await (await fetch('/api/memory/global')).json();
   const el=m.renderHealthCard({...rep,defragRunId:'proof-run'},{doc:document});const b=el.querySelector('.mem-defrag');
   return {runId:b.dataset.runId,disabled:b.disabled,text:b.textContent,run:!!el.querySelector('.mem-run'),hint:!!el.querySelector('.mem-host-hint')};})()`);
 check('6b', 'while a defragment run is live the SAME button opens it: data-run-id, enabled, "Open run", and no second control',
   live.runId === 'proof-run' && live.disabled === false && live.text === 'Open run' && live.run === false && live.hint === false, live);
 
-// ---- (6c) and the real card is back to an enabled Defragment --------------
 await go('settings/memory');
 await until(`document.querySelector('${PANE} .mem-health .badge')`, 'memory pane repainted');
 const after6 = await ev(`(()=>{const p=document.querySelector('${PANE}');const b=p.querySelector('.mem-defrag');return {
@@ -198,7 +177,6 @@ check('6c', 'after the run the button is an enabled Defragment again, and the me
   after6.disabled === false && after6.runId === null && after6.text === 'Defragment' && after6.run === false
   && after6.rows.join(',') === 'style,traps', after6);
 
-// ---- (6d) the defragmented file and the newest snapshot name the run (page reloaded on #settings/memory) ----
 const hist6 = await api('/api/history');
 const rec6 = (hist6.body.pipelines || []).find((p) => p.id === entry.pipelineId);
 if (!rec6) throw new Error(`pipeline ${entry.pipelineId} is not in /api/history`);
@@ -212,7 +190,6 @@ check('6d', 'the defragmented file and the newest snapshot name the defrag run b
   named.text === (String(rec6.title || '').trim() || 'a run') && named.href === href6 && named.snapHref === href6 && named.leak === false,
   { ...named, title: rec6.title });
 
-// ---- (6e-6g) Defragment ▾: the menu, with real input (page still on #settings/memory) ----------------
 const press = async (x, y) => {
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
   await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
@@ -266,7 +243,6 @@ check('6g', 'Schedule… opens the New schedule dialog over Settings › Memory 
   dlg.hash === '#settings/memory' && dlg.wf === 'wf_memory_defrag' && dlg.scope === 'global' && dlg.task === true
   && back.hash === '#settings/memory' && back.focus === true, { dlg, back });
 
-// ---- (7) the project page's Memory tab + its deep link -------------------
 await go(`projects/${project.key}/memory/conventions`);
 await until(`document.querySelector('#proj-detail .pd-sec-memory .mem-editor')`, 'project page open on the file');
 const pr = await ev(`(()=>{const d=document.querySelector('#proj-detail');return {
@@ -280,7 +256,6 @@ check('7', 'the project page is open on its Memory tab with conventions.md in th
   pr.open === true && pr.title === 'memproof' && pr.tab === 'memory' && pr.name === 'conventions' && pr.rows.join(',') === 'conventions'
   && pr.defragDisabled === false && pr.hint === false && pr.expander === false, pr);
 
-// ---- (7b) the pills are hash-first ------------------------------------------
 await ev(`document.getElementById('pd-tab-overview').click();0`);
 await until(`location.hash === '#projects/${project.key}'`, 'the Overview route');
 const ov = await ev(`(()=>{const d=document.querySelector('#proj-detail');return {
@@ -291,7 +266,6 @@ const ov = await ev(`(()=>{const d=document.querySelector('#proj-detail');return
 check('7b', 'clicking Overview routes to #projects/<key>, lights its pill, hides the Memory section and shows the Overview cards under the project path',
   ov.tab === 'overview' && ov.path === project.path && ov.branchCard === true && ov.memoryHidden === true, ov);
 
-// ---- (8) the picker's Memory scope row ------------------------------------
 await go('new');
 await until(`document.getElementById('workflowSelect') && [...document.getElementById('workflowSelect').options].some(o=>o.value==='wf_memory_defrag')`, 'picker lists the defrag workflow');
 const pick = await ev(`(()=>{const sel=document.getElementById('workflowSelect');const row=document.getElementById('memory-scope-row');
@@ -303,14 +277,10 @@ await until(`document.getElementById('memory-scope-row').hidden === true`, 'scop
 check('8', 'the Memory scope row is hidden for Default, shown for Memory defragment, and hidden again',
   pick.before === true && pick.after === false && pick2 === true, { pick, pick2 });
 
-// ---- (9) the run's Memory tab rows are live links ------------------------------------
 const hist = await api('/api/history');
 const rec = (hist.body.pipelines || []).find((p) => p.id === entry.pipelineId);
 if (!rec) throw new Error(`pipeline ${entry.pipelineId} is not in /api/history`);
 await go(`history/${rec.projectKey}/${rec.id}`);
-// This run has results, so the detail opens on Diff, and the Memory tab (Advanced; this proof pins Expert) is a LAZY
-// body: click its pill, whose id the tab engine mints as `hd-tab-<key>`. The mock defragment merged testing.md into
-// style.md and emptied testing.md (src/core/engines/mock.mjs mockMemoryDefrag).
 const MEM_ROWS = `#hist-detail .hd-sec[data-sec="memory"] .rmem-row`;
 await until(`document.getElementById('hd-tab-memory')`, 'the Memory tab');
 await ev(`document.getElementById('hd-tab-memory').click();0`);

@@ -1,7 +1,3 @@
-// test/api-ingress.test.mjs — the Teams ingress route (design §4.7): the ONE
-// loopback-guard exemption. Uses raw http.request so the Host header can
-// impersonate a tunnel hostname (fetch forbids setting Host). WORCA_MOCK=1:
-// the webhook forward hits the mock channel host behavior hook.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -56,7 +52,6 @@ after(async () => {
   delete process.env.WORCA_MOCK;
 });
 
-/** Raw request with an arbitrary Host header (tunnel impersonation). */
 function raw(path, { method = 'POST', host = 'tunnel.example.com', headers = {}, body = '' } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path, method, headers: { Host: host, ...headers } }, (res) => {
@@ -100,7 +95,6 @@ test('uniform 404: wrong token, unknown plugin/channel; traversal falls to the 4
     assert.equal(res.status, 404, p);
     assert.doesNotMatch(res.body, /token|ingress|plugin "/i, 'no detail leaks');
   }
-  // `..` segments normalize OUT of /api/ingress, so the loopback guard owns them
   const trav = await raw(`/api/ingress/teams/../../etc/${TOKEN}`, { body: '{}' });
   assert.equal(trav.status, 403);
 });

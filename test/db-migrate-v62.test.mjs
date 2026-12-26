@@ -1,4 +1,3 @@
-// test/db-migrate-v62.test.mjs — v62 (#712 slice 2): pipelines.run_setup, the run's setup kept at start.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

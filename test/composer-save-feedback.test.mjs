@@ -1,7 +1,3 @@
-// test/composer-save-feedback.test.mjs — #555: with an injected `notify`, the composer's
-// save dialog reports through feedback.mjs. Save is a withButton (Saving… → Saved), an
-// empty name is a fieldError on the name input, a server refusal is a cardAlert above the
-// dialog's button row, and a success closes the dialog and raises "Pipeline saved".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { shell, API, RECT } from './helpers/composer-shell.mjs';
@@ -122,7 +118,7 @@ test('composer save: the dialog takes no text until the answer; a refusal gives 
   name.focus();
   clickSave(s, dlg);
   assert.equal(dlg.querySelector('.sd-body').inert, true);
-  name.blur();                         // what a browser does to the focus in there
+  name.blur();
   release();
   await tick(); await tick();
   assert.deepEqual([dlg.querySelector('.sd-body').inert, s.doc.activeElement === name, name.value], [false, true, 'Mine']);
@@ -197,7 +193,6 @@ test('#1127: Use as template opens a clean unsaved copy; the badge says Editing 
   c.loadTemplate({ ...fixture(), id: '' });
   assert.equal(c.copyOf(), null, 'every other load clears it');
 
-  // M5 (08-12a): the old Shaper's ids are no longer reserved, so a row that still carries one is an ordinary workflow.
   assert.deepEqual([
     isBuiltinWorkflow({ id: 'wf_default' }), isBuiltinWorkflow({ id: 'wf_shape' }), isBuiltinWorkflow({ id: 'wf_shape_req' }),
     isBuiltinWorkflow({ id: 'wf_x', origin: 'plugin:demo' }), isBuiltinWorkflow({ id: 'wf_x', origin: 'auto' }),

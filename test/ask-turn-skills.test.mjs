@@ -1,8 +1,3 @@
-// test/ask-turn-skills.test.mjs — skills registry §4.4: an Ask turn mounts its set skills per message under the
-// thread's folder (one generated plugin per set, the real P3 materializeSkillMount in the first row), names exactly what
-// the mount wrote (prompt section appended last, sub-agent note, allow rules), hands every attempt the plugin dirs,
-// removes the mount in finally, and survives a host whose Claude Code refuses --plugin-dir (the sideload safety net runs
-// the same attempt again without the layer). AskTurn over the REAL store (temp home) with an injected runClaudeImpl.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -17,8 +12,6 @@ import { worcaHome } from '../src/core/projects.mjs';
 
 const home = useTempHome(after);
 
-// A hook inside the mount's sweep: real-folder.mjs imports `rmdir` (on Windows `rm`) from node:fs/promises by name, so the
-// CJS object is patched and the ESM bindings re-synced. One row arms it, for one folder name only.
 let onSweepRm = null;
 for (const name of ['rm', 'rmdir']) {
   const real = fs.promises[name];
@@ -73,8 +66,7 @@ function makeTurn(s, over = {}, deps = {}) {
 const quiet = (t) => { const w = console.warn; console.warn = () => {}; t.after(() => { console.warn = w; }); };
 const notices = (id) => getMessage(id).blocks.filter((b) => b.kind === 'notice').map((b) => b.text);
 const SECTION = (names) => `SYS\n\n## Skills from your sets\nSkills from your sets this turn: ${names}\n`;
-const DIR_LINK = process.platform === 'win32' ? 'junction' : 'dir';   // a folder symlink (a junction on Windows)
-/** materializeSkillMount's answer for SKILLS(): both plugins written, nothing failed (the P3 shape). */
+const DIR_LINK = process.platform === 'win32' ? 'junction' : 'dir';
 const WROTE = (base, failed = []) => ({ base, pluginDirs: [join(base, 'billing'), join(base, 'general')], failed,
   plugins: [{ setId: 'billing', pluginName: 'billing', dir: join(base, 'billing'), skills: ['deploy-checklist'] },
     { setId: 'general', pluginName: 'general', dir: join(base, 'general'), skills: ['graphify'] }] });
@@ -139,7 +131,7 @@ test('a mount: per message under the thread, one plugin per set, both attempts c
       const stale = join(worcaHome(), 'ask', s.thread.id, 'skills', 'askm_0000dead');
       mkdirSync(join(stale, 'billing'), { recursive: true });
       writeFileSync(join(stale, 'billing', 'x'), 'x');
-      const other = join(worcaHome(), 'ask', s.thread.id, 'skills', 'att_0000beef');   // id-shaped, but no message folder
+      const other = join(worcaHome(), 'ask', s.thread.id, 'skills', 'att_0000beef');
       mkdirSync(other, { recursive: true });
       let during = null;
       const turn = makeTurn(s, { skills: SKILLS() }, {
@@ -315,7 +307,7 @@ test('a failed mount never breaks the turn: no skills this turn, a notice, the p
     } },
     { name: 'a thread id that is no store id never becomes a path either: nothing swept, nothing mounted', run: async () => {
       const s = seed();
-      const lib = join(worcaHome(), 'skills', 'deploy-checklist');   // the skill library — where <home>/ask/../skills/ points
+      const lib = join(worcaHome(), 'skills', 'deploy-checklist');
       mkdirSync(lib, { recursive: true });
       writeFileSync(join(lib, 'SKILL.md'), 'x');
       let mat = 0; let o = null;
@@ -376,12 +368,11 @@ test('a failed mount never breaks the turn: no skills this turn, a notice, the p
     } },
     { name: 'a thread deleted while the mount sweeps (stop, then ask/<thread>/ removed without waiting): the mount recreates nothing', run: async () => {
       const s = seed();
-      mkdirSync(join(worcaHome(), 'ask', s.thread.id, 'skills', 'askm_0000f00d'), { recursive: true });   // a crashed turn's folder: swept
+      mkdirSync(join(worcaHome(), 'ask', s.thread.id, 'skills', 'askm_0000f00d'), { recursive: true });
       let turn = null;
       turn = makeTurn(s, { skills: SKILLS() }, {
         runClaudeImpl: async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }); },
       });
-      // The delete lands inside the sweep's own removal: after the folder checks, before the mount.
       onSweepRm = () => { turn.stop(); deleteThread(s.thread.id); };
       try {
         assert.equal((await turn.run()).status, 'stopped');

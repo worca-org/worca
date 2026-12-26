@@ -1,4 +1,3 @@
-// test/marketplace-page.test.mjs — the Marketplace page controller (marketplace P3, CONTRACT §3.5, §4, §5).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -149,7 +148,7 @@ test('a held render waits for the LAST open layer; the plugin modal\'s own mk-la
   const { doc, window, page } = pageHarness({ trackDom });
   const log = specs(page, doc);
   await page.load();
-  const modal = doc.createElement('div'); modal.className = 'viewer-modal'; doc.body.append(modal);   // an open #plugin-modal
+  const modal = doc.createElement('div'); modal.className = 'viewer-modal'; doc.body.append(modal);
   const sheet = createSheet({ doc, win: window }); sheet.open(doc.body);
   await page.load({ background: true });
   sheet.close();
@@ -194,7 +193,7 @@ test('a held render lands when focus comes back into the page and no layer is op
   const { doc, page } = pageHarness({ trackDom });
   const log = specs(page, doc);
   await page.load();
-  const confirm = doc.createElement('div'); confirm.className = 'viewer-modal'; doc.body.append(confirm);   // an open #confirm-modal
+  const confirm = doc.createElement('div'); confirm.className = 'viewer-modal'; doc.body.append(confirm);
   await page.load({ background: true });
   doc.querySelector('#mk-root .mk-tab[data-tab="installed"]').focus();
   assert.equal(log.length, 1, 'focus inside the page under an open layer: still held');
@@ -211,9 +210,9 @@ test('a held render never lands in the middle of a press: the pressed control su
   page.registerTab('marketplaces', { count: (s) => s.marketplaces.length, render: (s, el) => {
     const b = doc.createElement('button'); b.className = 'probe'; b.addEventListener('click', () => clicks.push('probe')); el.replaceChildren(b); } });
   await page.load(); page.setTab('marketplaces');
-  const confirm = doc.createElement('div'); confirm.className = 'viewer-modal'; doc.body.append(confirm);   // an open #confirm-modal
+  const confirm = doc.createElement('div'); confirm.className = 'viewer-modal'; doc.body.append(confirm);
   await page.load({ background: true });
-  confirm.classList.add('hidden');                                                                          // Cancel: no mk-layer-closed
+  confirm.classList.add('hidden');
   const btn = doc.querySelector('#mk-root .probe'); const n = log.length;
   btn.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
   btn.focus();
@@ -235,7 +234,7 @@ test('a right-click ends the press: its context menu swallows the pointerup, foc
   const { window, doc, page } = pageHarness({ trackDom });
   const log = specs(page, doc);
   await page.load();
-  const confirm = doc.createElement('div'); confirm.className = 'viewer-modal'; doc.body.append(confirm);   // an open #confirm-modal
+  const confirm = doc.createElement('div'); confirm.className = 'viewer-modal'; doc.body.append(confirm);
   await page.load({ background: true });
   confirm.classList.add('hidden');
   const tab = doc.querySelector('#mk-root .mk-tab[data-tab="installed"]');

@@ -1,9 +1,3 @@
-// src/shared/cost/allocation.mjs — the Cost and value report's math (Statistics › Cost; Team metrics › Cost reuses it).
-// Allocates per-run facts by a primary then a secondary dimension: top 5 + Other (n) + Unallocated (+ Ask Worca,
-// + Requirements, + Design),
-// hours / Saved / $ per hour, shares, chart series, the dimension picker's order and the CSV. PURE and browser-safe
-// (the browser imports /src/shared/**). Money is summed in integer units of $0.0001 (roundUsd's precision), so every
-// part adds up to its parent and the rows to the total, exactly.
 import { savedUsd, roundHours } from '../human-estimate.mjs';
 import { rowsToCsv } from '../csv.mjs';
 
@@ -17,7 +11,6 @@ export const BUILTIN_DIMS = Object.freeze([
   Object.freeze({ id: 'status', label: 'Status' }),
 ]);
 const STATUS_LABELS = { finished: 'Finished', stopped: 'Stopped', failed: 'Failed', paused: 'Paused', running: 'Running' };
-// Today's Statistics group columns (ui/public/stats-view.mjs groupsToCsv), then the hours columns the report adds.
 export const TODAY_CSV_COLS = Object.freeze(['spendUsd', 'runs', 'finished', 'stopped', 'failed', 'running', 'paused', 'prsOpened', 'prsMerged']);
 export const HOURS_CSV_COLS = Object.freeze(['humanHours', 'savedUsd', 'usdPerHour']);
 
@@ -26,8 +19,6 @@ const toUnits = (usd) => Math.round((Number(usd) || 0) * UNIT);
 const fromUnits = (u) => u / UNIT;
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** A run's raw value for a dimension ('tag:client' | 'person' | 'project' | 'workflow' | 'status'); null = Unallocated.
- *  A plain tag (`spike`) has the value ''. */
 export function valueOf(run, dim) {
   if (dim.startsWith('tag:')) {
     const v = run.tags ? run.tags[dim.slice(4)] : undefined;
@@ -38,7 +29,6 @@ export function valueOf(run, dim) {
   return typeof v === 'string' && v !== '' ? v : null;
 }
 
-/** What a value reads as on screen and in the CSV. A plain tag reads as its key, as Statistics does today. */
 export function valueLabel(dim, value) {
   if (value === null) return UNALLOCATED;
   if (dim === 'status') return STATUS_LABELS[value] || value;
@@ -46,12 +36,10 @@ export function valueLabel(dim, value) {
   return value;
 }
 
-/** Every filter ({ dim, value }, value null = Unallocated) holds for the run. */
 export function matchesFilters(run, filters = []) {
   return filters.every((f) => valueOf(run, f.dim) === f.value);
 }
 
-/** spend ÷ hours, 2 dp; null (no value) at 0 hours, never Infinity. */
 export function costPerHour(spentUsd, hours) {
   const h = Number(hours);
   const s = Number(spentUsd);
@@ -59,7 +47,6 @@ export function costPerHour(spentUsd, hours) {
   return Math.round((s / h + Number.EPSILON) * 100) / 100;
 }
 
-/** A share as the report prints it: '—' for no spend, '<1%' under one percent (never '0%'), '>99%' short of the whole. */
 export function formatShare(part, total) {
   if (!(total > 0) || !(part > 0)) return '—';
   const pct = (part / total) * 100;
@@ -68,8 +55,6 @@ export function formatShare(part, total) {
   return `${Math.round(pct)}%`;
 }
 
-/** Σ over runs (+ extra units, for Ask Worca): money, hours, and cohort counts. A run that only spent in the window
- *  counts its money, not itself (D5). */
 function sum(runs, rate, extraUnits = 0) {
   let units = extraUnits, hours = 0;
   const c = { runs: 0, finished: 0, stopped: 0, failed: 0, running: 0, paused: 0, prsOpened: 0, prsMerged: 0 };
@@ -88,8 +73,6 @@ function sum(runs, rate, extraUnits = 0) {
     usdPerHour: costPerHour(spentUsd, humanHours), ...c };
 }
 
-/** One level: value rows by spend (ties by label), the values past `top` folded into Other (n) when 2+ are left, then
- *  Unallocated. Value and Unallocated rows carry the then-by level as `children`; Other carries its values as `members`. */
 function level(runs, dim, opts) {
   const groups = new Map();
   for (const r of runs) {
@@ -98,10 +81,8 @@ function level(runs, dim, opts) {
     groups.get(v).push(r);
   }
   const make = (kind, value, rs, label) => ({
-    // D20: the value is encoded, so a '/' in it cannot split the parent/child row paths the table builds.
     kind, dim, value, key: kind === 'value' ? `v:${encodeURIComponent(value)}` : kind, label: label ?? (dim === 'person' && kind === 'value' && typeof rs[0]?.personLabel === 'string' ? rs[0].personLabel : valueLabel(dim, value)),
     ...sum(rs, opts.rate),
-    // factIds feed the chart (deleted runs' spend included); runIds are the runs a person can open or tag.
     factIds: [...new Set(rs.map((r) => r.id).filter(Boolean))],
     runIds: [...new Set(rs.filter((r) => !r.orphan).map((r) => r.id).filter(Boolean))],
     children: opts.thenBy && kind !== 'other' ? level(rs, opts.thenBy, { ...opts, thenBy: null }) : [],
@@ -121,12 +102,6 @@ function level(runs, dim, opts) {
   return out;
 }
 
-/**
- * The report model. runs: facts as GET /api/stats?report=1 serves them (filtered by the caller). askUsd,
- * requirementsUsd (plans/requirements-design.md D9) and designUsd (the Design page) are spend that belongs to no run:
- * each is a last row of its own, part of the total, never allocated.
- * @returns {{ by, thenBy, rows, total, allocatedShare: number|null }}
- */
 export function allocate(runs, { by, thenBy = null, rate = 0, askUsd = 0, requirementsUsd = 0, designUsd = 0, top = TOP_N } = {}) {
   const second = thenBy && thenBy !== by ? thenBy : null;
   const rows = level(runs, by, { thenBy: second, rate, top });
@@ -150,9 +125,6 @@ export function allocate(runs, { by, thenBy = null, rate = 0, askUsd = 0, requir
   return { by, thenBy: second, rows, total, allocatedShare: total.units > 0 ? allocated / total.units : null };
 }
 
-/** Stacked chart series, one per top-level row (the rows' order, bottom first), one value per bucket. 'spend' reads
- *  each run's [bucketIndex, usd] pairs and the Ask Worca, Requirements and Design series; 'hours' each cohort run's
- *  hours at its hours bucket. Ask Worca, Requirements and Design have no hours, so the hours chart leaves them out. */
 export function allocationSeries(model, runs, { buckets, metric = 'spend', askSeries = null, requirementsSeries = null, designSeries = null }) {
   const n = buckets.length;
   const byId = new Map(runs.filter((r) => r.id).map((r) => [r.id, r]));
@@ -175,8 +147,6 @@ export function allocationSeries(model, runs, { buckets, metric = 'spend', askSe
   });
 }
 
-/** The dimension picker's options ({ id, label, group, share? }): policy dimensions in their order, the built-ins,
- *  then every other cost tag key a run carries, by share of spend (ties by key). */
 export function dimensionOptions({ dims = [], runs = [] } = {}) {
   const policy = dims.map((d) => ({ id: `tag:${d.key}`, label: d.label || d.key, group: 'policy' }));
   const taken = new Set(dims.map((d) => d.key));
@@ -192,13 +162,11 @@ export function dimensionOptions({ dims = [], runs = [] } = {}) {
   return [...policy, ...BUILTIN_DIMS.map((b) => ({ ...b, group: 'builtin' })), ...other];
 }
 
-/** Options whose label or id contains the typed text, case-insensitive; an empty query keeps them all. */
 export function filterDimensionOptions(options, text) {
   const q = String(text || '').trim().toLowerCase();
   return q ? options.filter((o) => o.label.toLowerCase().includes(q) || String(o.id).toLowerCase().includes(q)) : options;
 }
 
-/** A filter's value choices for a dimension: every value by spend, then Unallocated when some run lacks it. */
 export function valueOptions(runs, dim) {
   return level(runs, dim, { top: Infinity, rate: 0, thenBy: null })
     .map((r) => ({ value: r.value, label: r.label, spentUsd: r.spentUsd }));
@@ -206,8 +174,6 @@ export function valueOptions(runs, dim) {
 
 const unfold = (rows) => rows.flatMap((r) => (r.kind === 'other' ? r.members : [r]));
 
-/** The report as CSV (BOM + CRLF via rowsToCsv). One row per value, with Other (n) unfolded. With a then-by dimension,
- *  one row per (value, then-by value) leaf. Columns: the dimension label(s), today's columns, the hours columns. */
 export function reportCsv(model, { byLabel, thenByLabel = '' }) {
   const two = !!model.thenBy;
   const header = [byLabel, ...(two ? [thenByLabel] : []), ...TODAY_CSV_COLS, ...HOURS_CSV_COLS];

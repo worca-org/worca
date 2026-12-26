@@ -1,5 +1,3 @@
-// test/cli-flag-args.test.mjs — the flag parser the CLI's subcommands share (src/cli/args.mjs). Each caller keeps its own
-// words and exit code through `onError`; those are pinned in the callers' own tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -8,7 +6,6 @@ import { cmdExecEnv } from '../src/cli/exec-env.mjs';
 
 const SPEC = { value: ['--name', '--dir'], bool: ['--yes', '-h'], repeat: ['--param'] };
 
-/** The parse, plus every error it reported, for a caller that goes on after an error. */
 function parse(argv, spec = SPEC) {
   const errors = [];
   const args = flagArgs(argv, spec, (e) => errors.push(e));
@@ -76,7 +73,6 @@ test('an onError that throws ends the parse', () => {
   assert.throws(() => flagArgs(['--nope', '--name'], SPEC, ({ kind, flag }) => { throw new Error(`${kind} ${flag}`); }), /^Error: unknown --nope$/);
 });
 
-// The words and exit codes of `worca exec-env` are pinned in test/cli-exec-env.test.mjs; these are the forms beside them.
 test('worca exec-env takes --k=v and still passes over a single-dash word', async () => {
   const run = async (argv) => {
     const fails = [];

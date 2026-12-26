@@ -1,7 +1,3 @@
-// test/policy-defaults.test.mjs
-// Default-kind team-policy fields applied where Worca already reads its settings (team-policy
-// design §6, §8), from the discovery cache: default workflow, human in the loop, step models,
-// hide built-ins, Ask Worca limits, and the guardrail-set / model catalogs (gp:<id>, policy rows).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -44,7 +40,6 @@ const DOC = {
     guardrailSets: [{ id: 'gateway-normal', name: 'Gateway normal', protectedPaths: ['.env*'], deny: ['Bash(git push)'] }],
     models: [
       { id: 'acme-proxy-opus', label: 'Opus via Acme gateway', efforts: ['medium', 'high'], env: { ANTHROPIC_BASE_URL: 'https://llm.acme.internal', ANTHROPIC_AUTH_TOKEN: '${ACME_LLM_TOKEN}' } },
-      // A Claude-engine gateway model whose id is also a Codex built-in (review finding #1).
       { id: 'gpt-5.5', label: 'GPT-5.5 via Acme gateway', efforts: ['medium'], env: { ANTHROPIC_BASE_URL: 'https://llm.acme.internal' } },
     ],
   },

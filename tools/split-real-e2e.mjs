@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// tools/split-real-e2e.mjs — #919 T2: the same steps on two REAL instances side by side (no mock; the real claude CLI through
-// the login keychain; claude-haiku-5-5): A the unsplit branch, B its split tree. Never posts, never pushes, stops only the
-// servers it started. Writes OUT/report.json, OUT/report.md and OUT/shots/*.png (A | B in one image).
-//   node tools/split-real-e2e.mjs --a DIR --b DIR --out DIR [--model claude-haiku-5-5]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, symlinkSync, openSync, readFileSync, writeFileSync, realpathSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -13,13 +9,12 @@ import { chromePath } from './parity/flows.mjs';
 import { freePort, HOST_APP_PORT, STUB_APPS } from './parity/launch.mjs';
 
 export const FLOWS = ['pages', 'chat', 'run', 'history', 'setting', 'labs'];
-// `#requirements` is left out: it is behind the `requirements` flag (src/shared/flags/registry.mjs), so it is not a main page
 export const PAGES = ['#chat/new', '#new', '#runs', '#stats', '#workflows', '#projects', '#settings', '#models', '#schedules'];
 export const VIEWPORTS = [{ id: 'desktop', width: 1280, height: 800 }, { id: 'm375', width: 375, height: 812 }];
-const ANSWER = '.ask-msg-assistant';   // ask-panel.mjs `ask-msg ask-msg-${row.role}`: answer text may differ (request)
-const TITLE = '.rd-page-title, .hd-title';   // the run's title is written by the model (title job): kept as a heading, its text left out
-const NODES = ['n_clarify', 'n_plan', 'n_refine', 'n_impl', 'n_review'];   // wf_default (src/core/graph/builtin-workflows.mjs)
-export const SETTLED = ['done', 'stopped', 'error', 'paused', 'interrupted'];   // ui/server/live-runs.mjs SETTLED_RUN
+const ANSWER = '.ask-msg-assistant';
+const TITLE = '.rd-page-title, .hd-title';
+const NODES = ['n_clarify', 'n_plan', 'n_refine', 'n_impl', 'n_review'];
+export const SETTLED = ['done', 'stopped', 'error', 'paused', 'interrupted'];
 
 export function realEnv(base, { home, port, stubLog }) {
   if (port === HOST_APP_PORT) throw new Error(`refusing port ${HOST_APP_PORT}: it belongs to the host worca app`);
@@ -27,7 +22,6 @@ export function realEnv(base, { home, port, stubLog }) {
   return { ...env, HOME: home, USERPROFILE: home, WORCA_HOME: home, PORT: String(port), WORCA_NO_NATIVE_DIALOG: '1', WORCA_STUB_APPS_LOG: stubLog };
 }
 
-/** Structure of the visible view: view ids, headings, tabs (digits → #), the button count; answer text left out. */
 export const STRUCTURE = `(() => {
   const vis = (el) => el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== 'hidden';
   const pick = (sel) => [...document.querySelectorAll(sel)].filter(vis).filter((el) => !el.closest(${JSON.stringify(ANSWER)}))
@@ -47,7 +41,6 @@ export function judgeFlow(id, a, b) {
   return { id, ok: !why.length, detail: why.length ? why.join('; ') : 'same structure and status; 0 new console errors' };
 }
 
-/** The payload POST /api/answer takes for a pending ask, the way auto mode answers it; null = no auto answer. */
 export function answerFor(pq) {
   if (pq.kind === 'clarify' || pq.kind === 'questions') {
     return { answers: (pq.questions || []).map((q) => ({ id: q.id, choice: (q.options || []).find((o) => o && String(o).trim()) || 'auto' })) };
@@ -56,7 +49,6 @@ export function answerFor(pq) {
   return null;
 }
 
-// the server's own log file (never ui/ sources): opened for its stdout, read for "already in use"
 const openLog = (file) => openSync(file, 'a');
 const logSays = (file, re) => re.test(readFileSync(file, 'utf8'));
 
@@ -66,7 +58,6 @@ async function api(base, path, body, method = body === undefined ? 'GET' : 'POST
   return r.json();
 }
 
-/** One real server on `tree`: temp HOME with the login keychain linked (sandbox-home-real-claude-chat rule), a free port. */
 export async function startReal(tree, { out, name }) {
   const home = mkdtempSync(join(tmpdir(), `split-real-e2e-${name}-`));
   mkdirSync(join(home, 'Library'), { recursive: true });
@@ -86,7 +77,6 @@ export async function startReal(tree, { out, name }) {
   return { name, base, home, pid: child.pid, stop: () => (exited ? Promise.resolve() : new Promise((r) => { child.once('exit', r); child.kill('SIGTERM'); })) };
 }
 
-/** Open ws://…/ws, read the first `hello` frame, close; the run's summary ({ pipelineId, pendingQuestion, … }) or null. */
 function helloRun(base, runId) {
   return new Promise((ok, fail) => {
     const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws`);
@@ -97,7 +87,6 @@ function helloRun(base, runId) {
   });
 }
 
-/** Poll until the run settles; answer every pending ask once. Returns { value, ref: { key, pid } } (pid = pipeline id). */
 export async function waitRun(s, runId, project, { timeoutMs = 30 * 60_000, everyMs = 5_000 } = {}) {
   const answered = new Set(); let pipelineId = null;
   for (const end = Date.now() + timeoutMs; Date.now() < end; await new Promise((r) => setTimeout(r, everyMs))) {
@@ -137,8 +126,6 @@ export async function runSide(s, { browser, project, model, shots }) {
   };
   // Why: A reload aborts the fetches still under way, and each logs a console error that fails the flow.
   const idle = (page) => page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => {});
-  // the structure once it holds still: two reads 1 s apart agree (late content such as Settings › Install or the
-  // project rows' buttons arrives on either side at random under load), at most 20 s
   const structure = async (page) => {
     let prev = await page.evaluate(STRUCTURE);
     for (const end = Date.now() + 20_000; Date.now() < end;) {
@@ -148,8 +135,6 @@ export async function runSide(s, { browser, project, model, shots }) {
     return prev;
   };
   const go = async (page, hash) => { await page.goto(`${s.base}/${hash}`, { waitUntil: 'load' }); await page.waitForFunction(() => !!window.__np?.getRun, null, { timeout: 20_000 }); await idle(page); await page.waitForTimeout(800); };
-  // pages: every main page, light and dark, desktop and 375 px; one structure per page/theme/width (res.pageStructures, compared
-  // one by one in main), shots for the side-by-side; the flow's own structure is their concatenation
   res.pageStructures = {}; const errs = []; let failed = null;
   for (const theme of ['light', 'dark']) {
     await api(s.base, '/api/settings', { theme });
@@ -169,7 +154,6 @@ export async function runSide(s, { browser, project, model, shots }) {
   const ps = Object.values(res.pageStructures);
   res.pages = { ok: !failed, ...(failed ? { error: failed } : {}), status: `${ps.length} page views`, console: errs,
     structure: { view: Object.keys(res.pageStructures), headings: ps.flatMap((x) => x.headings), tabs: ps.flatMap((x) => x.tabs), buttons: ps.reduce((n, x) => n + x.buttons, 0) } };
-  // chat: one real message; the turn ends when Stop hides again and an answer row exists
   res.chat = await withPage(VIEWPORTS[0], async (page) => {
     await go(page, '#chat/new');
     await page.fill('[data-chat-page] textarea.ask-input', 'Reply with the single word: pong');
@@ -180,7 +164,6 @@ export async function runSide(s, { browser, project, model, shots }) {
     await page.screenshot({ path: join(shots, `${s.name}-light-desktop-chat.png`) });
     return { ok: bad === 0, status: bad ? 'error' : 'answered', structure: await structure(page) };
   });
-  // run: a small real run to finish (wf_default, every node on the model); a clarify question gets its first option
   res.run = await (async () => {
     try {
       const { runId } = await api(s.base, '/api/run', { projectDir: project, prompt: 'Add a file NOTES.md with exactly one line: hello from the 919 e2e check.',
@@ -190,7 +173,6 @@ export async function runSide(s, { browser, project, model, shots }) {
       return { ok: status.value === 'done', status: status.value, structure: { view: [], headings: [], tabs: [], buttons: 0 }, console: [] };
     } catch (e) { return { ok: false, error: e.message, console: [] }; }
   })();
-  // history: Diff, Logs and Artifacts tabs of that run, each non-empty (`.hd-sec[data-sec=…]`; uiLevel expert shows all three)
   res.history = await withPage(VIEWPORTS[0], async (page) => {
     if (!res.runRef) return { ok: false, error: 'no finished run' };
     for (const tab of ['diff', 'logs', 'artifacts']) {
@@ -202,17 +184,13 @@ export async function runSide(s, { browser, project, model, shots }) {
     }
     return { ok: true, status: 'tabs filled', structure: await structure(page) };
   });
-  // setting: "Draft the PR description with AI automatically" persists after a reload
   res.setting = await withPage(VIEWPORTS[0], async (page) => {
     await go(page, '#settings/runs'); const before = await page.isChecked('#prAutoDescribe');
-    // the checkbox is a visually hidden .sw-input under its switch: click its label, as a person does
     await page.click('label[for="prAutoDescribe"]'); await page.click('#prSettingsSave'); await idle(page); await page.waitForTimeout(500);
     await page.reload({ waitUntil: 'load' }); await go(page, '#settings/runs');
     const after = await page.isChecked('#prAutoDescribe'); const saved = (await api(s.base, '/api/settings')).autoGeneratePrDescription;
     return { ok: after === !before && saved === after, status: `prAutoDescribe ${before} → ${after}`, structure: await structure(page) };
   });
-  // labs: the first flag that is off goes on, and stays on after a reload (the two sides can hold different flags; the
-  // switch is a div[role=switch]: a click PATCHes /api/flags)
   res.labs = await withPage(VIEWPORTS[0], async (page) => {
     await go(page, '#settings/experimental');
     const key = await page.getAttribute('[data-flag-switch][aria-checked="false"]', 'data-flag-switch');
@@ -229,7 +207,6 @@ export async function runSide(s, { browser, project, model, shots }) {
 const GIT_ENV = { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'split-e2e', GIT_AUTHOR_EMAIL: 'split-e2e@example.invalid',
   GIT_COMMITTER_NAME: 'split-e2e', GIT_COMMITTER_EMAIL: 'split-e2e@example.invalid', GIT_AUTHOR_DATE: '2026-11-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-11-01T00:00:00Z' };
 
-/** The throwaway project, rebuilt byte-identical before each side (same path, same HEAD SHA). */
 export function makeProject(dir) {
   rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
   const git = (...a) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', `core.hooksPath=${devNull}`, ...a], { cwd: dir, env: { ...process.env, ...GIT_ENV }, encoding: 'utf8' });
@@ -239,7 +216,6 @@ export function makeProject(dir) {
   return git('rev-parse', 'HEAD').trim();
 }
 
-/** A | B in one PNG: a page with the two shots as data URLs in a two-column grid, screenshotted. */
 export async function sideBySide(browser, aFile, bFile, outFile) {
   const url = (f) => `data:image/png;base64,${readFileSync(f).toString('base64')}`;
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 400 } }); const page = await ctx.newPage();
@@ -274,7 +250,6 @@ export async function main(argv = process.argv.slice(2), { log = console.log } =
       try { sides[name] = await runSide(s, { browser, project, model, shots }); } finally { await s.stop(); }
     }
     const flows = FLOWS.map((id) => ({ ...judgeFlow(id, sides.A[id], sides.B[id]), evidence: 'report.md' }));
-    // pages: also each page/theme/width one by one
     const pageDiffs = Object.keys({ ...sides.A.pageStructures, ...sides.B.pageStructures })
       .filter((k) => JSON.stringify(sides.A.pageStructures[k]) !== JSON.stringify(sides.B.pageStructures[k]));
     const pages = flows.find((f) => f.id === 'pages');

@@ -1,8 +1,3 @@
-// src/core/requirements/export.mjs
-// Export to a tracker (plans/requirements-a6-design.md): a feature's spec becomes a ticket in the team's tracker through the
-// task-source contract's optional export ops (D3), never a tracker's own API. This module knows only "a source that can
-// export"; each plugin maps the tool-neutral ticket (ticket.mjs) to its own format. Every call runs here, server-side,
-// through callSource (D18): the browser never drives one, and no config value leaves the plugin.
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_PROFILE } from '../plugin-config.mjs';
 import { projectFilter, filterProjects, moveFor, describeMove } from '../ticket-updates.mjs';
@@ -24,42 +19,29 @@ import { trackersWith, defaultConnection, bindingsOf, sourceName, connectionLabe
 import { buildTicket, exportChanges, changeSummary, renderExportComment, ticketHash, exportDate, exportTime, exportLabel, normalizeLabels } from './ticket.mjs';
 
 export { isExporting };
-// D11's reach sentences live in src/core/source-reach.mjs (shared with Ticket updates); re-exported.
 export { reachReason, reachSentence };
 
-/** Every export op's time limit (D14), or the source's longer `timeoutMs`: a create makes up to three tracker calls;
- *  exportOptions pages through projects. */
 export const EXPORT_TIMEOUT_MS = 60_000;
 
-// exportOptions' last doneStatus per connection (saveSetup stores it on the setup).
 const lastDone = new Map();
-/** The last failed create per feature, in memory: { marker, kind }. After a restart nothing is known (the search grace applies). */
 const createFailures = new Map();
-/** Tests: forget every probe answer and failure (trackers.mjs), done status and failed create. */
 export function _resetExportCaches() { _resetTrackerCaches(); lastDone.clear(); createFailures.clear(); }
 
-/** D1, D3: the sources that can export. */
 export const exportTrackers = (d = {}) => trackersWith('export', d);
-
-// ---- the service: setup, preview, export, Forget the link, the feature's view ----
 
 const MODES = Object.freeze(['create', 'update', 'comment', 'new']);
 const ARCHIVED = 'this feature is archived; restore it first';
 const WORKING = 'Worca is still working on this feature. Try again in a moment.';
 export const ALREADY_EXPORTING = 'Worca is already exporting this feature.';
 const STALE = 'The spec changed since the preview. Look at the preview again.';
-/** How long a lost create's marker that the tracker's search does not find yet is kept (Jira Cloud's search lags a create
- *  by a few seconds): meanwhile an export answers BUSY instead of making a second ticket. */
 export const PENDING_SEARCH_GRACE_MS = 120_000;
 // Why: Add a kind only if the tracker surely made no ticket: a wrong one here creates a duplicate ticket.
 const CERTAIN_NO_TICKET = new Set(['auth', 'rate-limit', 'unimplemented']);
-/** A one-line field in the ticket (the Export anyway reason, a file name): its line breaks cannot make Markdown structure. */
 const oneLine = (v) => String(v).replace(/\s+/g, ' ').trim();
 const connOf = (x) => ({ plugin: x.plugin, sourceId: x.sourceId, profile: x.profile || null });
 const connKey = (c) => `${c.plugin}/${c.sourceId}/${c.profile || ''}`;
 const nowOf = (d) => (d && typeof d.now === 'function' ? d.now() : new Date());
 const mintMarker = () => `rexp_${randomBytes(6).toString('hex')}`;
-/** A ticket URL from the connector is a link only when it is http(s) (a javascript: or data: URL would be a live link). */
 const webUrl = (u) => (typeof u === 'string' && /^\s*https?:\/\//i.test(u) ? u.trim() : null);
 
 const trackerCall = (d, name, conn, op, args) => callTracker(d, name, conn, op, args, { floorMs: EXPORT_TIMEOUT_MS, verb: 'export' });
@@ -68,7 +50,6 @@ const editedError = (key, name) => new RequirementsError('CONFLICT', `${key} was
   { edited: true });
 const refusedError = (r) => new RequirementsError('CONFLICT', String((r && r.message) || 'The tracker refused the ticket.'), { refused: true, field: (r && r.field) || null });
 
-/** D4: the names of the files the spec mentions: the feature's files, then its scope brief's documents, each name once. */
 export function mentionedFiles(f) {
   const brief = usableBrief(f.scopeType, f.scopeKey);
   const rows = [...listAttachments('feature', f.seq), ...(brief ? listAttachments('brief', brief.id) : [])];
@@ -80,17 +61,13 @@ export function mentionedFiles(f) {
   return out;
 }
 
-/** The setup dialog's data (§6): no tracker call but the (cached) capability probe. */
 export async function exportSetupView(scope, { memberKeys = [] } = {}, d = {}) {
   const trackers = await exportTrackers(d);
   return { setup: getExportSetup(scope.scopeType, scope.scopeKey), trackers, defaultProfile: defaultConnection(scope, trackers, { memberKeys }) };
 }
 
-/** The connection a request names, when it is one of a listed tracker's (else BAD_REQUEST); its tracker. */
 const trackerFor = async (body, d) => connectionFrom(body, await exportTrackers(d));
 
-/** The setup's selects (D16), each loaded as the one before it changes. Caches doneStatus per connection and refreshes the
- *  setup's when it is the setup's own connection (D15). */
 export async function exportOptions(scope, body = {}, d = {}) {
   const { conn, t } = await trackerFor(body, d);
   const project = text(body.project, 100);
@@ -106,15 +83,12 @@ export async function exportOptions(scope, body = {}, d = {}) {
   };
   lastDone.set(connKey(conn), out.doneStatus);
   const setup = getExportSetup(scope.scopeType, scope.scopeKey);
-  // Ticket updates (D9): only the projects this connection works on; the setup's own project stays listed when it is this connection's
   const keep = setup && sameConn(setup, conn) && setup.trackerProject ? [setup.trackerProject] : [];
   out.projects = filterProjects(out.projects, projectFilter(conn.plugin, conn.sourceId, conn.profile || DEFAULT_PROFILE), keep);
   if (setup && sameConn(setup, conn) && setup.doneStatus !== out.doneStatus) setExportSetupDoneStatus(scope.scopeType, scope.scopeKey, out.doneStatus);
   return out;
 }
 
-/** Save the setup (D2): a listed connection, the tracker project and issue type with their names, labels (normalised, the
- *  fixed label is per export), an optional priority, where the criteria go. Never a config value. */
 export async function saveSetup(scope, body = {}, { by = null } = {}, d = {}) {
   const { conn } = await trackerFor(body, d);
   const project = text(body.project, 100);
@@ -132,8 +106,6 @@ export async function saveSetup(scope, body = {}, { by = null } = {}, d = {}) {
     priority, priorityName: priority ? (text(body.priorityName, 200) || priority) : null, criteria, doneStatus }, { by });
 }
 
-/** Everything a preview and an export share (D5–D8): the mode against the link, the setup, readiness with a reason, the
- *  connection, and the ticket or comment with its hash. No tracker call. */
 function planExport(f, body = {}, { target = { ok: false }, now = new Date() } = {}) {
   const mode = body.mode;
   if (!MODES.includes(mode)) throw new RequirementsError('BAD_REQUEST', 'mode must be create, update, comment or new');
@@ -156,22 +128,16 @@ function planExport(f, body = {}, { target = { ok: false }, now = new Date() } =
   const conn = connOf(mode === 'update' || mode === 'comment' ? link : setup);
   const name = sourceName(conn);
   if (mode === 'comment') {
-    // a ticket linked from another connection or project has no spec copy: a comment would list the whole spec as added
     if (!link.spec) throw new RequirementsError('CONFLICT', `Update ${link.key} once to give Worca a starting point for comments.`);
     const changes = exportChanges(link.spec, f.spec);
     if (!changes.length) throw new RequirementsError('CONFLICT', 'Nothing changed since the last export.');
     const comment = renderExportComment(f, changes, { since: exportDate(link.exportedAt, { year: false }), reason,
       after: sinceImport(link) ? 'import' : 'export' });
-    // the hash covers the connection too: a setup moved to another site between preview and send is a stale preview
     return { mode, link, setup, conn, name, reason, changes, comment, ticket: null, sent: null, fields: null,
       previewHash: ticketHash({ mode, conn: connKey(conn), key: link.key, comment }) };
   }
-  // update: the fields last sent (D7), except that a setup on the link's connection and tracker project gives the criteria,
-  // the issue type and the priority, so Change the export setup can fix a refused update; create and new: the setup's. The
-  // preview may change issue type, labels, priority (D6).
   const fromSetup = setup ? { projectName: setup.trackerProjectName, issueType: setup.issueType, issueTypeName: setup.issueTypeName, labels: setup.labels,
     priority: setup.priority, priorityName: setup.priorityName, criteria: setup.criteria } : {};
-  // A6.1 D11: an imported ticket keeps its own issue type and priority, so a Bug stays a Bug
   const setupRules = mode === 'update' && link.origin !== 'import' && setup && sameConn(setup, link) && setup.trackerProject === link.trackerProject;
   const base = mode === 'update'
     ? { ...fromSetup, ...(link.fields || {}), project: link.trackerProject,
@@ -182,8 +148,6 @@ function planExport(f, body = {}, { target = { ok: false }, now = new Date() } =
   const issueTypeName = text(body.issueType, 100) ? (text(body.issueTypeName, 200) || issueType) : (base.issueTypeName || issueType);
   const priority = body.priority === undefined ? (base.priority || null) : (text(body.priority, 100) || null);
   const priorityName = !priority ? null : body.priority === undefined ? (base.priorityName || priority) : (text(body.priorityName, 200) || priority);
-  // a link with no fields last sent (linked from another site) takes the setup's defaults, but never a criteria field id
-  // from the setup's other connection: its criteria stay in the description
   const foreign = mode === 'update' && !link.fields && !sameConn(setup, link);
   const criteria = !foreign && base.criteria && base.criteria.target === 'field' && base.criteria.field ? base.criteria : { target: 'description' };
   const ticket = buildTicket(f, { project: base.project, issueType, labels: Array.isArray(body.labels) ? body.labels : (base.labels || []), priority, criteria,
@@ -201,8 +165,6 @@ function planExport(f, body = {}, { target = { ok: false }, now = new Date() } =
     previewHash: ticketHash({ mode, conn: connKey(conn), key: link ? link.key : null, ticket }) };
 }
 
-/** The plan an export sends: the preview's, which its hash names. The ticket's export date is the preview's, today's or,
- *  for a preview made before midnight and sent after it, yesterday's; anything else is a stale preview. */
 function sentPlan(f, body, { target, now }) {
   const plan = planExport(f, body, { target, now });
   const hash = typeof body.previewHash === 'string' ? body.previewHash : null;
@@ -216,21 +178,16 @@ function sentPlan(f, body, { target, now }) {
   throw new RequirementsError('CONFLICT', STALE, { stale: true });
 }
 
-/** A6.1 D11: an imported link that no export has touched since. */
 const sinceImport = (l) => !!l && l.origin === 'import' && !!l.createdAt && l.exportedAt === l.createdAt;
 const linkDates = (l) => ({ key: l.key, madeOn: exportDate(l.createdAt, { year: false }), lastOn: exportDate(l.exportedAt, { year: false }),
   origin: l.origin || 'export', importedOn: l.origin === 'import' ? exportDate(l.createdAt, { year: false }) : null, sinceImport: sinceImport(l) });
 
-/** A History card line (board 28): an export turn as it is; A6.1's `import` turn as the action `imported`, with whether it made the
- *  link (`linked`) or which feature follows the ticket (`linkedTo`). 'local' (a single-user install) names nobody, as board 28. */
 function historyEntry(t) {
   const p = t.payload;
   return { action: t.kind === 'import' ? 'imported' : p.action, tracker: p.tracker || null, key: p.key || null, url: webUrl(p.url), reason: p.reason || null,
     ...(t.kind === 'import' ? { linked: p.linked !== false, linkedTo: p.linkedTo || null } : {}), when: exportTime(p.at || t.at), by: actorLabel(t.by) || null };
 }
 
-/** POST …/export/preview (D6, D7, D9): the ticket or the comment exactly as it would be sent, its hash, what changed, and
- *  for a ticket the tracker's answer on it (edited, gone). No lock. */
 export async function previewExport(seq, body = {}, { target } = {}, d = {}) {
   const f = requireFeature(seq);
   if (f.status === 'archived') throw new RequirementsError('CONFLICT', ARCHIVED);
@@ -245,14 +202,6 @@ export async function previewExport(seq, body = {}, { target } = {}, d = {}) {
     previewHash: plan.previewHash, changes: changeSummary(plan.changes), fields: plan.fields, link: plan.link ? linkDates(plan.link) : null, ...state };
 }
 
-/**
- * POST …/export (D6, D7, D9–D14). One export per feature at a time, taken before the first await; refused while a round or
- * look runs, while a start is in flight, and on an archived feature. The ticket or comment is rebuilt and must match the
- * preview's hash. A pending marker from an earlier create is looked for first: a ticket with the label, the marker and this
- * feature's footer is linked (an `export` turn `linked`) and the export goes on as an update of it. A create records its
- * marker before the call; any thrown failure keeps it (a lost answer), a refusal clears it. Nothing else is written on a
- * failure; a success writes the link and the turn in one transaction.
- */
 export async function runExport(seq, body = {}, { by = null, target } = {}, d = {}) {
   const f = requireFeature(seq);
   if (f.status === 'archived') throw new RequirementsError('CONFLICT', ARCHIVED);
@@ -278,9 +227,6 @@ export async function runExport(seq, body = {}, { by = null, target } = {}, d = 
       if (hit && typeof hit.key === 'string' && hit.key && hit.marker === row.pendingMarker && Array.isArray(hit.labels) && hit.labels.includes(label)
         && String(hit.lastLine || '').startsWith(`From Worca ${f.id} ·`)) {
         const madeAt = row.pendingAt || at;
-        // The found ticket is linked, but nothing is sent to it unless the preview named it: a first export's lost ticket
-        // made through another connection or tracker project than the setup's (the setup changed since), or a lost New
-        // ticket found while the preview was an update of, or a comment on, the old ticket, is a stale preview.
         const elsewhere = !row.key && !(plan.setup && sameConn(plan.setup, row) && plan.setup.trackerProject === row.trackerProject);
         const notPreviewed = elsewhere || ((mode === 'update' || mode === 'comment') && hit.key !== plan.link.key);
         tx(() => {
@@ -293,9 +239,6 @@ export async function runExport(seq, body = {}, { by = null, target } = {}, d = 
         found = true;
         if (mode === 'create' || mode === 'new') mode = 'update';
       } else {
-        // Nothing found yet while the marker is young: the tracker's search may lag the create, so the marker stays and
-        // nothing is made; past the grace, a ticket that fails the checks, or a create this process saw the tracker refuse
-        // (a CERTAIN_NO_TICKET kind for this very marker) is a definite no
         const age = now.getTime() - Date.parse(row.pendingAt || '');
         const failure = createFailures.get(f.seq);
         const certain = !!failure && failure.marker === row.pendingMarker && CERTAIN_NO_TICKET.has(failure.kind);
@@ -313,7 +256,7 @@ export async function runExport(seq, body = {}, { by = null, target } = {}, d = 
       createFailures.delete(f.seq);
       let r;
       try {
-        r = await trackerCall(d, plan.name, conn, 'createTicket', { ticket: { ...plan.ticket, marker } });   // a throw keeps the marker
+        r = await trackerCall(d, plan.name, conn, 'createTicket', { ticket: { ...plan.ticket, marker } });
       } catch (err) {
         createFailures.set(f.seq, { marker, kind: (err && err.data && err.data.kind) || 'plugin' });
         throw err;
@@ -343,18 +286,15 @@ export async function runExport(seq, body = {}, { by = null, target } = {}, d = 
       if (r && r.refused) throw refusedError(r.refused);
       const url = webUrl(r && r.url) || webUrl(link.url);
       tx(() => {
-        // the description changed: a missing read-back (null) skips the edited check once, never compares with the old text
         saveExportLink(f.seq, { ...link, url, exportedAt: at, spec: f.spec, fields: plan.sent, fingerprint: (r && r.fingerprint) || null }, { by });
         turn('updated', link.key, url);
       });
       return { action: 'updated', key: link.key, url };
     }
-    // A comment has no duplicate guard (design accepted): a comment whose answer was lost (a timeout), then Try again, can
-    // post the same comment twice. Comments carry no marker and cannot be found again the way a created ticket is.
     const r = await trackerCall(d, plan.name, conn, 'commentTicket', { key: link.key, body: plan.comment });
     if (r && r.gone) throw goneError(link.key, plan.name);
     tx(() => {
-      saveExportLink(f.seq, { ...link, exportedAt: at, spec: f.spec }, { by });   // a comment leaves the fingerprint as it was (D9)
+      saveExportLink(f.seq, { ...link, exportedAt: at, spec: f.spec }, { by });
       turn('commented', link.key, link.url);
     });
     return { action: 'commented', key: link.key, url: link.url };
@@ -363,8 +303,6 @@ export async function runExport(seq, body = {}, { by = null, target } = {}, d = 
   }
 }
 
-/** Forget the link (D12): the link row goes (key, URL, spec copy, fingerprint, pending marker), an `export` turn `forgot`;
- *  nothing is sent. A run already started keeps reporting to the ticket its pipeline row names. */
 export function forgetLink(seq, { by = null } = {}) {
   const f = requireFeature(seq);
   if (isExporting(f.seq)) throw new RequirementsError('BUSY', ALREADY_EXPORTING);
@@ -377,8 +315,6 @@ export function forgetLink(seq, { by = null } = {}) {
   });
 }
 
-/** D1: what the menu names: the setup's tracker, else the scope's bound tracker, else the only one; several and none
- *  bound: a tracker without a name; none: null ("Connect a tracker…"). */
 function viewTracker(f, setup, trackers) {
   if (!trackers.length) return null;
   const of = (c) => trackers.find((t) => t.plugin === c.plugin && t.sourceId === c.sourceId);
@@ -403,8 +339,6 @@ export async function exportView(f, turns = [], d = {}) {
       exporting: isExporting(f.seq),
       // Why: Without sameConn, Report back would move this ticket to a status of another tracker.
       doneStatus: link && setup && sameConn(setup, link) ? setup.doneStatus || null : null,
-      // Ticket updates (D14): what Report back will do, by the rule of the link's connection and tracker project (write-back's
-      // own moveFor), when its connector can hear a move; null with the flag off or nothing saved, and the hint keeps its two lines
       move: link && heardMove(link) ? describeMove(moveFor({ plugin: link.plugin, sourceId: link.sourceId, profile: link.profile || DEFAULT_PROFILE,
         project: link.trackerProject || '', status: 'completed' }), { project: link.trackerProject || '' }) : null,
       history: (turns || []).filter((t) => t && (t.kind === 'export' || t.kind === 'import') && t.payload).map(historyEntry).reverse(),

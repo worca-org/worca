@@ -1,9 +1,3 @@
-// test/ask-security-tools.test.mjs
-// Ask Worca and the security setups (docs/chat.md "Security and sandboxes", #1619): the security: line of the context
-// header, the three readers (get_security_posture, get_execution_environments, get_project_environment), get_run's
-// sandbox state, propose_run's sandbox preflight, the environment cards' validators, Apply, event and notice text, the
-// operator-managed proxy note, the hardened box's clone-only add, the Docker settings rows, the rules, and the hard
-// limits: no login, hash, token or key in any answer, and the proxy login, Docker secrets and the egress data denied.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -31,7 +25,6 @@ useTempHome(after);
 
 const SECRETISH = /ntHash|password|github_pat_|ghp_|sk-ant|\(key [^)]*\)/i;
 
-// ── the context header ─────────────────────────────────────────────────────────────────────────────────────────────
 test('security: line: one short word per fact, unknown items dropped, inside the 1 KB header', async () => {
   await checkRows([
     { name: 'a native install: not sandboxed, the login in a file', run: async () => {
@@ -84,7 +77,6 @@ test('get_security_posture: the Settings Security rows, never a login label, wit
   assert.equal(postureProxyOf(null), null);
 });
 
-// ── the readers ────────────────────────────────────────────────────────────────────────────────────────────────────
 test('get_execution_environments: ready or why not, slots, wait limits, the default; never a key fragment', async () => {
   const statuses = async () => [
     { name: 'e2b', servers: [{ label: 'E2B Cloud (key e2b_…abcd)', state: 'not-configured', running: null, cap: 4, waiting: 0, error: "E2B_API_KEY is not set in the worca server's environment." }] },
@@ -111,12 +103,10 @@ test('get_run: a live sandbox run carries its state (slot wait, image build, ans
     answerBy: '2026-11-26T12:00:00.000Z', filesHeldForReview: [{ path: 'package.json', why: 'npm scripts run on this machine' }] });
   assert.equal(liveExecEnvView({ execEnv: 'local' }), null);
   assert.equal(liveExecEnvView(null), null);
-  // In-process (the relay): the live run comes through deps.proxy.liveRun.
   const d = defaultSecurityDeps({ env: {} });
   const ee = await d.runExecEnvOf({ id: 'abcd1234' }, { proxy: { liveRun: (id) => (id === 'abcd1234' ? { orch: { state } } : null) } });
   assert.equal(ee.waitingForSlot, true);
   assert.equal(await d.runExecEnvOf({ id: 'ffff0000' }, {}), null, 'a run with no sandbox and no row record: nothing');
-  // Wired into get_run: the field only when the dep answers.
   const row = { id: 'abcd1234', project_key: 'api-0000abcd', status: 'running', title: 't', branch: '{}' };
   const base = { limits: ASK_LIMITS, redact: (s) => s, findRun: async () => row, getRunRow: async () => row, readStoreMeta: () => ({ name: 'api' }), totalsFor: () => ({ cost: 0 }), hasDiffPatch: async () => false, lookupPipelineRow: () => row };
   const withEe = await createAskTools({ ...base, runExecEnvOf: async () => liveExecEnvView(state) }).call('get_run', { id: 'abcd1234', projectKey: 'api-0000abcd' });
@@ -127,7 +117,6 @@ test('get_run: a live sandbox run carries its state (slot wait, image build, ans
   }
 });
 
-// ── the tool family ───────────────────────────────────────────────────────────────────────────────────────────────
 function familyTools({ pin = { projectKey: 'api-0000abcd' }, catalog = { projects: [{ key: 'api-0000abcd' }, { key: 'web-0000abcd' }], workspaces: [] } } = {}) {
   const calls = [];
   const tools = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, pinnedScope: () => pin, buildCatalog: async () => catalog,
@@ -158,7 +147,6 @@ test('the security tools: listed with the bundle, default to the pinned project,
   assert.deepEqual(calls.at(-1), ['build', 'api-0000abcd']);
   await assert.rejects(tools.call('propose_environment_spec_change', { projectKey: 'web-0000abcd', apt: ['jq'] }), /not this chat's|outside|scope/i);
   await assert.rejects(familyTools({ pin: null }).tools.call('get_project_environment', {}), /projectKey is required/);
-  // Nothing in the family writes the operator's settings: no broker, agent user, allow-list or base image tool.
   assert.ok(!names.some((n) => /broker|agent_user|allow|base_image|egress/.test(n)));
 });
 
@@ -168,7 +156,6 @@ test('get_network_proxy in operator-managed mode says the operator replaces the 
   assert.match(r.operatorManaged, /operator must replace the login file \(WORCA_EGRESS_LOGIN_FILE\)/);
 });
 
-// ── propose_run: the sandbox preflight ─────────────────────────────────────────────────────────────────────────────
 const PDEPS = {
   listProjects: async () => [{ key: 'demo-00000001', name: 'Demo', path: '/p/demo', exists: true }],
   readWorkflow: async (id) => (id === 'wf_default' ? { id, name: 'Default' } : null),
@@ -189,10 +176,8 @@ test('propose_run: the sandbox preflight runs when the card is built, and its re
   seen.length = 0;
   await createProposalValidator({ ...PDEPS, execEnvReady: async (c) => { seen.push(c); return []; } }).validateProposal({ projectKey: 'demo-00000001', brief: 'x', execEnv: 'local' });
   assert.deepEqual(seen, [], 'a local pick is never probed');
-  // The real check: mock mode skips the backend, the generic rules still apply; a legacy run root is refused.
   assert.deepEqual(execEnvPreflightErrors({ name: 'docker', mock: true }), []);
   assert.deepEqual(execEnvPreflightErrors({ name: 'local' }), []);
-  // The classic child asks the bridge, never its own env (which holds no backend key).
   assert.equal(securityBridge({ env: {} }), null);
   assert.equal(typeof securityBridge({ env: { WORCA_ASK_PROXY: JSON.stringify({ url: 'http://127.0.0.1:1/api/ask/proxy' }), ASK_PROXY_TOKEN: 't' } }), 'function');
   assert.equal(securityBridge({ env: { WORCA_ASK_PROXY: JSON.stringify({ url: 'http://evil.test/x' }), ASK_PROXY_TOKEN: 't' } }), null, 'loopback only');
@@ -203,7 +188,6 @@ test('propose_run: the execEnv field names every registered backend', () => {
   assert.match(tool.inputSchema.properties.execEnv.description, /^local \| e2b \| docker — /);
 });
 
-// ── the environment cards ─────────────────────────────────────────────────────────────────────────────────────────
 const BACKENDS = [
   { name: 'e2b', label: 'E2B sandbox', title: 'E2B', environmentNoun: 'template', capabilities: { buildEnvironment: true },
     environmentName: (k) => `worca-${k}`, projectFields: [{ key: 'template', label: 'E2B template', hint: 'a template name', validate: (v) => /^[a-z0-9-]+$/.test(v) },
@@ -256,7 +240,6 @@ test('propose_project_change kind "sandbox": network open | allow and the templa
   assert.match((await v.validateSandboxConfig({ projectKey: 'api-0000abcd', backend: 'docker', template: 'x' })).errors[0], /has no template setting/);
   assert.match((await v.validateSandboxConfig({ projectKey: 'api-0000abcd', backend: 'docker', network: 'wide' })).errors[0], /network: must be open or allow/);
   assert.match((await v.validateSandboxConfig({ projectKey: 'api-0000abcd', backend: 'docker', network: 'open' })).errors[0], /already has these/);
-  // The project validator hands the kind to it; the hardened box refuses a folder add and names the clone tool.
   const pv = createProjectChangeValidator({ createProject: async () => ({}), addProjectFolder: async () => ({ name: 'x', path: '/x', vcs: 'git' }),
     hardened: () => true, sandbox: (i) => v.validateSandboxConfig(i) });
   assert.equal((await pv({ kind: 'sandbox', projectKey: 'api-0000abcd', backend: 'docker', network: 'allow' })).card.type, 'environment');
@@ -273,7 +256,6 @@ test('Apply: spec, clear, build and config go through the routes\' own code; bui
   const spec = (await v.validateSpecChange({ projectKey: 'api-0000abcd', apt: ['git'] })).card;
   assert.equal((await applyEnvironmentChange(spec, io)).ok, true);
   assert.deepEqual(done.at(-1), ['set', 'api-0000abcd', { version: 1, tools: [], apt: ['git'] }]);
-  // The spec was changed after the card was made: neither the set nor the clear undoes that.
   const newer = { ...io, validators: validators({ spec: { version: 1, tools: [], apt: ['jq', 'make'], hash: 'sha256:y' } }) };
   const n = done.length;
   for (const input of [{ apt: ['git'] }, { clear: true }]) {
@@ -326,7 +308,6 @@ test('the environment card: target line, before → after rows, Keep as is / Bui
   assert.equal(applied.querySelector('[data-ask-env-apply]'), null);
 });
 
-// ── settings ──────────────────────────────────────────────────────────────────────────────────────────────────────
 test('chat settings: the Docker limits and resources, with the Settings page\'s own checks; one stored object for the resources', async () => {
   const s = {}; const bodies = [];
   const reg = createSettingsRegistry({ readSettings: () => s, applyUser: async (b) => { bodies.push(b); Object.assign(s, b); } });
@@ -342,11 +323,9 @@ test('chat settings: the Docker limits and resources, with the Settings page\'s 
   assert.deepEqual(bodies.at(-1), { dockerSandbox: { memory: '8g' } });
   await reg.apply({ id: 'dockerMaxSandboxes', value: 3 });
   assert.deepEqual(bodies.at(-1), { dockerMaxSandboxes: 3 });
-  // The operator's settings are not chat settings at all.
   for (const id of ['broker', 'agentUsers', 'egressAllow', 'boxImage']) assert.equal((await reg.check({ id, value: 1 })).ok, false, id);
 });
 
-// ── the rules ─────────────────────────────────────────────────────────────────────────────────────────────────────
 test('the rules: all three environments and their limits, the exact claim, the proxy commands, the box, the operator\'s settings, the eight docs', () => {
   const R = ASK_SYSTEM_RULES;
   for (const s of ['execEnv "docker"', 'execEnv "e2b"', 'Bedrock, Vertex and Foundry models are refused', 'no workspace, no Folder project and no run without a project (those stay Local)',
@@ -357,13 +336,11 @@ test('the rules: all three environments and their limits, the exact claim, the p
     'no tool and no Settings page changes them', '"[worca event] environment card <id> applied']) assert.ok(R.includes(s), s);
   for (const d of SECURITY_DOCS) assert.ok(R.includes(d), d);
   assert.match(R, /\n27\. Security setups and sandboxes/);
-  // The rewrites still apply, and the no-git rules name no git-only tool in the new text.
   assert.doesNotThrow(() => codexSystemRules());
   assert.ok(!/^2[47]\..*propose_clone_project/m.test(R));
   assert.ok(noGitSystemRules(R).includes('27. Security setups'));
 });
 
-// ── hard limits ───────────────────────────────────────────────────────────────────────────────────────────────────
 test('hard limits: the proxy login, Docker secrets (both names) and the egress data are denied to Read, commands and show_files', () => {
   const HOME = '/Users/zed';
   for (const p of [`${HOME}/.worca-cc/proxy-login.json`, `${HOME}/.worca-cc/proxy-login.json.tmp`, '/srv/other-home/proxy-login.json', '/run/secrets/proxy_login',
@@ -381,8 +358,6 @@ test('hard limits: the proxy login, Docker secrets (both names) and the egress d
   assert.ok(credentialReason('var/run/secrets/readme.md'), 'the folder pair, whatever the file is called');
 });
 
-// The command check is a guard on the chat's commands, not the boundary (file permissions and agent users are): a
-// spelling must still not walk past it.
 test('command check: system secret folders by path shape — slashes, . and .., globs, quotes, braces, cd then a relative name', async () => {
   const ctx = { cwd: '/repo', home: '/Users/zed/.worca-cc', userHome: '/Users/zed', egressDataDir: null };
   const refused = ['cat /run//secrets/x', 'cat /run/./secrets/x', 'cat /run/x/../secrets/x', 'cat /run/sec*', "cat /run/secr''ets/x", 'cat /ru?/secrets/x',

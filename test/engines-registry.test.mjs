@@ -1,4 +1,3 @@
-// test/engines-registry.test.mjs — the engine registry and the capability map
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { getEngine, listEngines, CAPABILITY_KEYS } from '../src/core/engines/index.mjs';

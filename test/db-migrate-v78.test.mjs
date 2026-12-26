@@ -1,5 +1,3 @@
-// test/db-migrate-v78.test.mjs — req_helper_messages and req_cost_ledger.helper_message_id (plans/requirements-a3-design.md §3).
-// A database at 77 (A8), at A8's early 75, at upstream's 74–76, or from below 72 reaches 78 complete.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

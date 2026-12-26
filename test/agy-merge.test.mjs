@@ -1,11 +1,9 @@
-// test/agy-merge.test.mjs — merging the catalogue's Antigravity effort-variant entries into one base model.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Sandbox BEFORE src/core loads: settings.json lives under HOME, the DB under WORCA_HOME.
 const home = tmpDir('worca-cc-agy-merge-home-');
 const whome = tmpDir('worca-cc-agy-merge-whome-');
 const dirs = [home, whome];
@@ -139,7 +137,7 @@ test('a pick saved on a variant while another is being removed is rewritten by t
   let first = true;
   const remove = async (id) => {
     await removeGlobalModel(id);
-    if (first) { first = false; writeSettings({ askModels: { gemini: { model: 'gemini-4-kryp-high' } } }); }   // saved while -high still exists
+    if (first) { first = false; writeSettings({ askModels: { gemini: { model: 'gemini-4-kryp-high' } } }); }
   };
   await mergeAgyVariants('gemini-4-kryp', { remove });
   assert.deepEqual(readBack().askModels.gemini, { model: 'gemini-4-kryp', effort: 'high' });

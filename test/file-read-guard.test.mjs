@@ -1,6 +1,3 @@
-// test/file-read-guard.test.mjs — the file-read guard (plans/requirements-a8-design.md D3, D15): the pure decision, the hook
-// CLI (any OS), the real hook command through a shell, the decision log, the runner's settings payload, and (POSIX shim)
-// the spawn argv.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync, readFileSync, readdirSync, chmodSync, existsSync } from 'node:fs';
@@ -20,7 +17,6 @@ const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const tmp = () => { const d = realpathSync.native(tmpDir('att-read-guard-')); dirs.push(d); return d; };
 const same = (p) => p;
-/** A realpath that records every path it is handed: the proof that a refused path never reached the file system. */
 const spy = (impl = same) => { const calls = []; const f = (p) => { calls.push(p); return impl(p); }; f.calls = calls; return f; };
 const read = (file_path, extra = {}) => ({ tool_name: 'Read', tool_input: { file_path }, ...extra });
 const ONLY = /^file-read guard: this read may open only the attached file\.$/;
@@ -140,7 +136,6 @@ test('the hook CLI: an uncaught error still exits 2 (the code is 2 until an expl
   const copy = join(dir, 'ratt_0123456789ab.pdf');
   writeFileSync(copy, 'x');
   const boom = join(dir, 'boom.mjs');
-  // Every 'end' listener throws outside the CLI's own try: the error is uncaught.
   writeFileSync(boom, "const on = process.stdin.on.bind(process.stdin);\nprocess.stdin.on = (ev, fn) => on(ev, ev === 'end' ? () => { throw new Error('boom'); } : fn);\n");
   const r = runHook(copy, read(copy), { nodeArgs: ['--import', pathToFileURL(boom).href] });
   assert.equal(r.status, 2, r.stderr);
@@ -184,7 +179,6 @@ test('the hook CLI run through a symlinked path, with NODE_PRESERVE_SYMLINKS=1 o
   assert.equal(readGuardHookEntry(copy).hooks[0].command.includes(realpathSync(CLI)), true, 'the entry names the CLI by its real path');
 });
 
-/** Git Bash on Windows (what Claude Code runs hooks with there), sh elsewhere; null when none is found. */
 function hookShell() {
   if (process.platform !== 'win32') return ['sh', '-c'];
   const found = [process.env.CLAUDE_CODE_GIT_BASH_PATH, 'C:\\Program Files\\Git\\bin\\bash.exe'].find((p) => p && existsSync(p));
@@ -245,7 +239,6 @@ test('the runner carries the guard in the one --settings payload, with the deny 
   for (const bad of ['', 'relative/x.pdf', { path: copy }, 1, true]) {
     assert.throws(() => buildSettingsPayload(null, { readGuard: bad }), /absolute/, `never a silent no-guard: ${JSON.stringify(bad)}`);
   }
-  // M-3: a caller's extraSettings cannot switch the guard off.
   const off = buildSettingsPayload(null, { readGuard: copy, extraSettings: { disableAllHooks: true, hooks: { PreToolUse: [] } } }).settings;
   assert.equal(off.disableAllHooks, false);
   assert.deepEqual(off.hooks.PreToolUse.map((h) => h.matcher), ['*']);
@@ -301,9 +294,8 @@ test('the deny rules: Ask\'s, plus Worca\'s attachments, Ask\'s threads, credent
     `${home}/.aws/credentials`, '/proc/self/environ', `${home}/.worca-cc/tmp/ask/mcp-1.json`]) {
     assert.ok(deny(p), p);
   }
-  // Every tmp folder the code makes, other than requirements/, is denied: a new one fails here until it is listed.
   const src = fileURLToPath(new URL('../src', import.meta.url));
-  const names = new Set(['gemini', 'qwen']);   // engines/turn.mjs: join(worcaHome(), 'tmp', name) for these two engines
+  const names = new Set(['gemini', 'qwen']);
   const walk = (d) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       if (e.isDirectory()) walk(join(d, e.name));
@@ -342,8 +334,6 @@ test('runClaude returns the guard\'s decisions; they cover the stream\'s tool ca
   const copy = join(dir, 'ratt_0123456789ab.pdf');
   writeFileSync(copy, 'x');
   const bin = join(dir, 'fake-claude.mjs');
-  // Runs the '*' PreToolUse command as Claude Code would (sh -c, the payload on stdin) for a Read of the copy and a
-  // Glob, then reports both tool calls on the stream.
   writeFileSync(bin, `#!${process.execPath}
 import { spawnSync } from 'node:child_process';
 const argv = process.argv.slice(2);

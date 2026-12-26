@@ -1,8 +1,3 @@
-// The Architecture (C4) pipeline's deterministic half: the check rules (c4-check.mjs), the setup
-// form data discovery builds (c4-discover.mjs), the render plan and the browser search
-// (c4-render.mjs, c4-raster.mjs), where the cards look on a project vs a workspace run
-// (c4-paths.mjs), the offline architect (src/core/c4-mock.mjs) and the V55 seed. The viewer's
-// parser and layouts are covered by test/c4-view.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
@@ -68,7 +63,6 @@ test('checkC4: the rules, blocking vs minor', async () => {
   ]);
 });
 
-/** A card's calling convention, the way script-runner.mjs builds it. */
 function cardIo(dir, ports) {
   mkdirSync(dir, { recursive: true });
   return Object.fromEntries(ports.map((p) => [p, { path: join(dir, `${p}.out`) }]));
@@ -185,7 +179,6 @@ test('the mock architect honours the setup answers and writes a file the check p
     const r = checkC4(mockC4Source(bandsFor(values)));
     assert.deepEqual(r.findings.filter(isBlocking), [], JSON.stringify(values));
   }
-  // create, then update the file it created
   const proj = join(tmp, 'mock-proj'); const pdir = join(tmp, 'mock-run'); mkdirSync(proj, { recursive: true }); mkdirSync(pdir, { recursive: true });
   writeFileSync(join(pdir, 'c4-setup.json'), JSON.stringify({ values: { target: 'Create a new file', newPath: 'arch/model.c4' } }));
   const created = writeMockC4({ modelPath: join(pdir, 'c4-model.json'), cwd: proj });
@@ -195,7 +188,6 @@ test('the mock architect honours the setup answers and writes a file the check p
   const updated = writeMockC4({ modelPath: join(pdir, 'c4-model.json'), cwd: proj });
   assert.equal(updated.created, false);
   assert.match(readFileSync(join(proj, 'arch', 'model.c4'), 'utf8'), /mock architect pass/);
-  // a path that escapes the checkout falls back to the default
   writeFileSync(join(pdir, 'c4-setup.json'), JSON.stringify({ values: { target: 'Create a new file', newPath: '../../etc/x.c4' } }));
   assert.equal(writeMockC4({ modelPath: join(pdir, 'c4-model.json'), cwd: proj }).path, 'docs/architecture/architecture.c4');
 });

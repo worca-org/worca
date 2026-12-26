@@ -1,4 +1,3 @@
-// What a run of a workflow uses: the pure helpers moved out of core/workflows.mjs (file-size cap).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rowChanges, runnableOf, snapshotBeforeWrite } from '../src/core/workflow-tests/runnable.mjs';

@@ -1,6 +1,3 @@
-// test/orchestrator-resume-rerun.test.mjs
-// Rerun (docs/runs.md): a rerun's live state carries `rerunOf` from its start, and a resumed rerun carries it again, so
-// the live run page links back without reading the saved run.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';

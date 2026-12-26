@@ -1,6 +1,3 @@
-// test/engine-turn.test.mjs — what one turn keeps true on every engine but Claude, whichever adapter runs it: no secret
-// leaves it, the turn cap and a stop end it, a session the CLI lost is started again once, and a turn that fails before
-// its process still cleans up. Each engine's own stream, rules and argv are in its test/<engine>-adapter.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, existsSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
@@ -31,12 +28,6 @@ const tmp = () => tmpDir('worca-turn-');
 
 const range = (n, f) => Array.from({ length: n }, (_, i) => f(i));
 
-/**
- * The seven engines. `ok(text, tools)` is the stream of a turn that made `tools` shell calls (each echoing `text`) and
- * answered `text`; `bad(text)` the stream of one that failed with `text`. `stored` is a session id of the engine, `lost`
- * the argv pattern of a resume and what the CLI prints when it does not know the session. `retries`: a run starts such
- * a session again. `chats`: the engine can be locked down for a chat.
- */
 const ENGINES = {
   qwen: {
     run: runQwenProcess, bin: 'qwen', stored: 'qwen:stored-1', retries: true, chats: true,
@@ -100,13 +91,9 @@ const ENGINES = {
   },
 };
 
-/** The one program every fake is a link to: it runs the `body` beside the link. macOS checks a program it never saw
- *  before it starts it, about a quarter of a second each, one after another. */
 const FAKE = join(tmpDir('worca-turn-fake-'), 'cli');
 writeFileSync(FAKE, '#!/bin/sh\n. "$(dirname "$0")/body"\n', { mode: 0o755 });
 
-/** A CLI that prints `err` on stderr, then `lines` on stdout. `lost`: [argv pattern, stderr line] of a call it refuses;
- *  `sh`: a shell line it runs first. */
 function cli(name, { lines = [], err = '', exit = 0, lost = null, hold = 0, sh = '' } = {}) {
   const dir = tmp();
   const bin = join(dir, name);
@@ -120,8 +107,6 @@ function cli(name, { lines = [], err = '', exit = 0, lost = null, hold = 0, sh =
   return { bin, runs: () => (existsSync(runs) ? readFileSync(runs, 'utf8').split('\n').filter(Boolean).length : 0), ended: () => existsSync(join(dir, 'end')) };
 }
 
-/** One turn of an engine on the fake: {out} or {err}, its events, the number of processes it started, and whether one
- *  that holds came to its own end. */
 async function turn(e, { opts = {}, onEvent = () => {}, ...fake }) {
   const c = cli(e.bin, fake);
   const events = [];
@@ -130,7 +115,6 @@ async function turn(e, { opts = {}, onEvent = () => {}, ...fake }) {
   return { ...r, events, runs: c.runs(), ended: c.ended() };
 }
 
-/** The files left under Worca's own tmp folder. */
 const leftovers = () => {
   const root = join(worcaHome(), 'tmp');
   return existsSync(root) ? readdirSync(root, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => join(d.parentPath, d.name)) : [];
@@ -151,7 +135,6 @@ for (const [name, e] of Object.entries(ENGINES)) {
   });
 
   test(`${name}: a secret that the cut of a long stderr splits is redacted from the thrown error`, POSIX, async () => {
-    // The error carries stderr's last 2000 characters: the cut falls inside the secret, and its tail matches no value.
     const { err } = await turn(e, { opts: { redactValues: [SECRET] }, err: `bad ${SECRET}${'y'.repeat(1990)}\n`, exit: 1 });
     assert.match(err?.message, /exited with code 1: … /);
     assert.ok(!err.message.includes(SECRET.slice(-8)), err.message.slice(0, 160));
@@ -176,8 +159,8 @@ for (const [name, e] of Object.entries(ENGINES)) {
     const opts = { resumeSessionId: e.stored };
     const [lost, twice, later, chat] = await Promise.all([
       turn(e, { opts, lines: e.ok('fresh', 0), lost: e.lost }),
-      turn(e, { opts, lost: ['*', e.lost[1]] }),   // a CLI that refuses every call
-      turn(e, { opts, lines: e.ok('hello', 1).slice(0, 1), err: `${e.lost[1]}\n`, exit: 1 }),   // one that did go on with the session
+      turn(e, { opts, lost: ['*', e.lost[1]] }),
+      turn(e, { opts, lines: e.ok('hello', 1).slice(0, 1), err: `${e.lost[1]}\n`, exit: 1 }),
       e.chats ? turn(e, { opts: { ...opts, askLockdown: true }, lines: e.ok('fresh', 0), lost: e.lost }) : null,
     ]);
     const said = lost.events.filter((ev) => ev.sessionGone === true);
@@ -216,7 +199,6 @@ for (const [name, e] of Object.entries(ENGINES)) {
 }
 
 test('a turn in a sandbox that cannot be prepared closes its relay route and leaves no file', async (t) => {
-  // A temp folder of its own: another test file makes such folders in the shared one.
   const own = tmp();
   const env = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP'].map((k) => [k, process.env[k]]));
   t.after(() => { for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
@@ -237,7 +219,6 @@ test('a turn in a sandbox that cannot be prepared closes its relay route and lea
 
 test('codex: the key of a model\'s own endpoint leaves the turn redacted, as a registry secret does', POSIX, async () => {
   const upstream = { provider: 'openai', api: 'openai-responses', model: 'm1', baseUrl: 'https://gw.example/v1', apiKey: SECRET };
-  // The settings are read and written in this file's own HOME.
   const { out, events } = await withEnv({ WORCA_TEST_ALLOW_HOME_FALLBACK: '1' }, async () => {
     await addGlobalModel({ id: 'cx-own', engine: 'codex', upstream });
     return turn(ENGINES.codex, { opts: { model: 'cx-own' }, lines: ENGINES.codex.ok(`the key is ${SECRET}`, 1) });

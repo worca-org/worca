@@ -1,4 +1,3 @@
-// test/ui-marketplace-marketplaces.test.mjs — P7: the Marketplaces tab, the Add marketplace dialog and U5, on the booted app.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,20 +8,16 @@ import { lastToast } from './helpers/feedback.mjs';
 import { OFFICIAL, EXAMPLE, LOCAL, NOTE0, row, POLICY, marketplaceApi } from './helpers/mk-marketplaces-fixtures.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-const html = readIndexHtml();   // the page markup the static checks read (the app itself boots once, below)
+const html = readIndexHtml();
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 10) => { for (let i = 0; i < n; i++) await tick(); };
 
-// The app is booted once for the file (test/helpers/shared-app-boot.mjs) and reset before each test; boot() resets
-// it with the test's server answers and level, and keeps its { window, doc, calls, state } shape. window.open is
-// stubbed at load, and each test's opener is cleared.
 const app = useSharedApp({ before, beforeEach, after }, {
   url: 'http://localhost:4319/',
   setup: (window) => { window.open = (...a) => { window.__opened = a; return null; }; },
   fetchHandler: marketplaceApi().fetchHandler,
 });
-// The one fake socket: frames reach the app as they did through the boot's own stub.
 const WSStub = { get last() { return { frame: (msg) => app.recv(msg) }; } };
 
 async function boot({ level = null, ...server } = {}) {
@@ -211,8 +206,6 @@ test('Browse n, then Remove… of that marketplace: Browse drops the From filter
     [OFFICIAL.plugins.length, false, String(OFFICIAL.plugins.length)]);
 });
 
-// ── Killers: the busy, focus and SM70 rules the rows above leave unpinned ──
-// Hold every (method, path) request until release(status, body): app.js calls the global fetch.
 function hold(window, method, path) {
   const orig = globalThis.fetch;
   const h = { n: 0, waiters: [] };
@@ -238,7 +231,7 @@ test('Marketplaces tab: a refresh in flight is one POST, busy through a re-rende
   assert.deepEqual([btn().getAttribute('aria-disabled'), doc.activeElement === btn()], ['true', true], 'the rebuilt button is busy and keeps the focus');
   btn().click(); await settle();
   assert.equal(h.n, 1);
-  failGet = true;   // the reload after it fails: nothing repaints the card
+  failGet = true;
   h.release(500, { error: 'git fetch failed' }); await settle();
   assert.deepEqual([lastToast(doc).tone, lastToast(doc).title, btn().getAttribute('aria-disabled'), btn().getAttribute('aria-busy')],
     ['err', 'git fetch failed', null, null]);
@@ -322,7 +315,6 @@ test('No marketplaces yet on the Marketplaces tab: a background re-read keeps th
     [true, 'acme/worca-pl', true]);
 });
 
-// ── Killers (refine cycle 2): busy marks, header focus, the ⋯ menu's shape, the remove dialog's error line, SM70's edge ──
 test('Marketplaces tab: a finished refresh frees its button for the next one; Retry frees its rebuilt twin; one refresh never frees another', async () => {
   let failGet = false;
   const { window, doc, calls } = await boot({ api: (m, p) => (failGet && m === 'GET' && p === '/api/plugins' ? { status: 500, body: { error: 'db locked' } } : undefined) });
@@ -436,7 +428,6 @@ test('Open it: the card takes focus once; a later re-render leaves the focus whe
   assert.equal(doc.activeElement, doc.querySelector(`.mk-mkt-browse[data-id="${EXAMPLE.id}"]`));
 });
 
-// ── Refine killers: the first marketplace replaces the empty state, so the opener and the field leave the page ──
 test('the first add from "No marketplaces yet": every close of the dialog leaves focus on the header Add, never <body>', async () => {
   const ADDED = { ...EXAMPLE, lastError: null, warnings: [], lastSync: { sha: EXAMPLE.lastSync.sha, at: '2026-10-20T12:00:00Z' } };
   const rows = [];
@@ -528,8 +519,6 @@ test('Remove…: a failed DELETE puts the focus back on Remove (a browser drops 
   const confirm = dialog(doc).querySelector('.mk-confirm');
   confirm.focus();
   confirm.click();
-  // A browser drops the focus from a button that turns disabled (jsdom keeps it there, and its blur() ignores a
-  // disabled button): move it away by hand.
   const away = doc.createElement('button');
   doc.body.append(away);
   away.focus();
@@ -539,7 +528,6 @@ test('Remove…: a failed DELETE puts the focus back on Remove (a browser drops 
   dialog(doc).querySelector('.mk-dlg-close').click(); await settle();
 });
 
-// ── Refine killers (cycle 3): focus with no twin left, and notes the user opened, across a re-render ──
 test('a re-render that drops the focused control with no twin puts the focus on the header Add, never <body> (cycle 3)', async () => {
   await checkRows([
     { name: 'Remove…: Cancel after another tab removed that marketplace', run: async () => {
@@ -653,7 +641,7 @@ test('Open it on a card not painted yet: once the user acts, a later paint never
     const url = doc.getElementById('mk-add-url');
     url.value = 'example/worca-marketplace'; url.dispatchEvent(new window.Event('input', { bubbles: true }));
     dialog(doc).querySelector('.mk-add-primary').click(); await settle();
-    dialog(doc).querySelector('.mk-add-primary').click(); await settle();   // Open it: EXAMPLE has no card yet
+    dialog(doc).querySelector('.mk-add-primary').click(); await settle();
     const r = doc.querySelector(`.mk-mkt-refresh[data-id="${OFFICIAL.id}"]`);
     press(r, window);
     r.focus();
@@ -703,14 +691,14 @@ test('Remove… open while Back moves the page to Browse: Cancel, Close and Esca
   const lost = (doc) => doc.activeElement === doc.body || !!doc.activeElement?.closest('[hidden], .hidden');
   const proto = app.window.HTMLElement.prototype;
   restoreAfter(t, proto, 'focus');
-  const focus = proto.focus;   // a browser never focuses a control it does not render
+  const focus = proto.focus;
   proto.focus = function (o) { if (this.closest('[hidden], .hidden')) return; return focus.call(this, o); };
   await checkRows(['Cancel', 'Close', 'Escape'].map((how) => ({ name: how, run: async () => {
     const { window, doc } = await boot();
     await go(window, 'marketplace/marketplaces');
     const more = doc.querySelector(`.mk-mkt-more[data-id="${EXAMPLE.id}"]`);
     more.focus(); more.click(); pick(doc, 'Remove…'); await settle();
-    await go(window, 'marketplace');   // Back: Browse shows behind the dialog, which stays open (P7-y); the ⋯ is in a hidden panel
+    await go(window, 'marketplace');
     assert.ok(dialog(doc), 'still open');
     if (how === 'Cancel') dialog(doc).querySelector('.mk-dialog-foot .btn-quiet').click();
     else if (how === 'Close') dialog(doc).querySelector('.mk-dlg-close').click();
@@ -804,7 +792,6 @@ test('U5: Add marketplace, the Marketplaces tab, Health and Leftover data are no
   ]);
 });
 
-// ── Fix cycle 1 (M1): a trusted policy home's missing plugin installs once the synced marketplaces change under the page ──
 test('trusted home: a required plugin a marketplace now offers installs once after a card refresh or a finished Add; an unchanged re-read never retries', async () => {
   const X = { name: 'acme-x', subdir: 'plugins/acme-x', version: '1.0.0', description: 'X', inventory: {}, installed: false, notes: [] };
   const SHA = 'f'.repeat(40);

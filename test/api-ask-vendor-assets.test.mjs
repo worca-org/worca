@@ -1,9 +1,3 @@
-// test/api-ask-vendor-assets.test.mjs
-// Ask Worca §10.7: the two ESM vendor routes for the chat's markdown pipeline.
-// marked has NO default export (use mod.marked); dompurify default-exports a
-// factory. Both files are self-contained ESM, so the data:-URL import proves
-// the served bytes are the real module. Misses fall into the existing /vendor
-// no-store 404; nothing here may disturb the hljs routes or the SPA fallback.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -87,7 +81,7 @@ test('T-V1 the Office preview fallback\'s two UMD scripts are served (JS, nosnif
     assert.equal(res.status, 200, pathname);
     assert.match(res.headers.get('content-type') || '', /^text\/javascript/i, pathname);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff', pathname);
-    win.eval(await res.text());     // UMD, never a data: ESM import (it has no exports)
+    win.eval(await res.text());
   }
   assert.equal(typeof win.JSZip.loadAsync, 'function');
   assert.equal(typeof win.docx.renderAsync, 'function');
@@ -108,7 +102,7 @@ test('T-V2 no other jszip / docx-preview path is served: plain no-store 404s, ne
 test('every vendor file goes out with its own type, cache and policy, and a name off the allow list is a miss', async () => {
   const JS = 'text/javascript; charset=utf-8';
   const DAY = 'public, max-age=86400';
-  const none = 'public, max-age=0';       // no Cache-Control of our own: the static sender's default
+  const none = 'public, max-age=0';
   const served = [
     ['/vendor/hljs/core.min.js', JS, none], ['/vendor/hljs/languages/javascript.min.js', JS, none],
     ['/vendor/marked/marked.esm.js', JS, none], ['/vendor/dompurify/purify.es.mjs', JS, none],

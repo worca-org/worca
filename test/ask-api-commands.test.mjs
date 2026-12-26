@@ -1,7 +1,3 @@
-// test/ask-api-commands.test.mjs — Ask agent mode's server half (#574): the loopback command bridge
-// (POST /api/ask/commands), the status route, real commands in a real bash over pipes, the finish event turn
-// (and its skip when a tool already showed the end), the audit trail and the live ask-command frame.
-// Every response body is consumed: an unread body keeps a keep-alive socket open and srv.close() hangs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -38,7 +34,6 @@ async function waitFor(pred, ms = 15000) {
 async function newThread() {
   const r = await fetch(`${base}/api/ask/threads`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   const { thread } = await r.json();
-  // P4: run_command acts only in the chat's project
   const p = await fetch(`${base}/api/ask/threads/${thread.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scope: { pinned: true, projectKey: key } }) });
   assert.equal(p.status, 200, await p.text());
   return thread;
@@ -115,7 +110,7 @@ test('run + wait in the project folder; a blocked command is a 409; the block, t
   const b = mod._testing.askCommandBridge({ threadId: t.id });
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   const frames = [];
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* binary */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   await new Promise((r) => ws.once('open', r));
   try {
     const blocked = await bridge(b.token, 'run', { command: 'git push --force', projectKey: key });
@@ -155,7 +150,6 @@ test('an end no tool showed starts one event turn; an end a wait_for returned is
     assert.match(row.text, new RegExp(`^\\[worca event\\] terminal block ${blockId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} exited 0; "echo ev-574"`));
     await idle();
 
-    // A turn in flight: the end is deferred, the wait shows it, and the drain skips the starter silently.
     const before = (await userRows(t.id)).length;
     mod._testing.askJobs.set(t.id, { status: 'running' });
     try {

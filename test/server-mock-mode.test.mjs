@@ -1,9 +1,3 @@
-// test/server-mock-mode.test.mjs
-// The server's mock mode (#510): WORCA_MOCK / ORCH_MOCK force EVERY run to mock, whatever the
-// request says, so the WS hello tells the UI (`serverMock`) and the UI locks its Mock switch on.
-// Read per connection, so one import covers all three environments.
-// Boot = the ask-api-threads recipe (temp home BEFORE the dynamic import; listen on the MODULE
-// server so /ws upgrades work).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
@@ -51,8 +45,6 @@ function hello() {
   });
 }
 
-// Each row sets its env, reads one hello, then clears both vars (the per-row reset the
-// old afterEach did between tests).
 const withMockEnv = (env, fn) => async () => {
   Object.assign(process.env, env);
   try { await fn(); } finally { delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK; }

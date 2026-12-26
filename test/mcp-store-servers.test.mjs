@@ -1,5 +1,3 @@
-// test/mcp-store-servers.test.mjs — manual definitions, removal everywhere, field migration (design §4.6),
-// base assignment and the Team-state writers the team-policy consent actions use (§11.2).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshHomes, plain, put, disk, recordWrites, vaultOn, vaultOf } from './helpers/mcp-store-fixtures.mjs';
@@ -48,7 +46,6 @@ test('addManualServers: every name is checked first, then the whole list is writ
   await addManualServer('postgres-ro', PG_RAW);
   put('servers', { ...disk('servers'), bases: { ...disk('servers').bases, 'plugin:gone/jira': 'jira' } });
   const before = JSON.stringify(disk('servers'));
-  // The second name is taken: by a stored server, a catalog name, another id's base, or the list itself.
   await assert.rejects(addManualServers([{ name: 'fresh-a', def: PG_RAW }, { name: 'postgres-ro', def: PG_RAW }]), { status: 409 });
   await assert.rejects(addManualServers([{ name: 'fresh-a', def: PG_RAW }, { name: 'sentry', def: PG_RAW }], { catalogNames: ['sentry'] }), { status: 409 });
   await assert.rejects(addManualServers([{ name: 'fresh-a', def: PG_RAW }, { name: 'jira', def: PG_RAW }]), { status: 409 });
@@ -73,9 +70,9 @@ test('editManualServer: the name stays; a type switch migrates every membership 
   assert.deepEqual(writes.map((w) => w.file), ['sets', 'secrets', 'servers']);
   const s = await readMcpStore();
   assert.equal(s.manual['postgres-ro'].type, 'http');
-  assert.deepEqual(plain(s.sets.billing.members[0].values), {}); // database flipped to secret; other gone
+  assert.deepEqual(plain(s.sets.billing.members[0].values), {});
   assert.deepEqual(plain(s.teams['acme/platform'].members[id]), { enabled: true, values: {}, seeded: {}, consent: 'h' });
-  assert.deepEqual(plain(s.secrets), {}); // password gone
+  assert.deepEqual(plain(s.secrets), {});
   await assert.rejects(editManualServer('nope', next), { status: 404 });
   await assert.rejects(editManualServer('postgres-ro', { type: 'http' }), { status: 400 });
 });
@@ -86,7 +83,7 @@ test('migrateServerFields: a key is kept only while it exists with the same secr
   const newDef = validateMcpDefinition({ ...PG_RAW, fields: [{ key: 'database', required: true }, { key: 'password', secret: true }, { key: 'extra', required: true }] },
     { name: 'pg', source: 'plugin' }).def;
   const writes = await recordWrites(() => migrateServerFields(id, validateMcpDefinition(PG_RAW, { name: 'pg', source: 'plugin' }).def, newDef));
-  assert.deepEqual(writes.map((w) => w.file), ['sets']); // only `other` (gone) dropped; secrets unchanged
+  assert.deepEqual(writes.map((w) => w.file), ['sets']);
   const s = await readMcpStore();
   assert.deepEqual(plain(s.sets.billing.members[0].values), { database: 'postgresql://ro@db/b' });
   assert.equal(s.secrets.billing[id].password.value, 'pw1');
@@ -110,7 +107,7 @@ test('removeServerEverywhere: memberships, Team state, secrets, tests, then the 
   assert.deepEqual(plain(s.teams['acme/platform'].members), {});
   assert.deepEqual([plain(s.secrets), plain(s.tests), plain(s.manual)], [{}, {}, {}]);
   assert.equal(s.bases[id], 'postgres-ro');
-  await addManualServer('postgres-ro', PG_RAW); // the same id may come back under its own base
+  await addManualServer('postgres-ro', PG_RAW);
   assert.equal(disk('servers').bases[id], 'postgres-ro');
   await putPolicyServer('acme/platform/github', { def: validateMcpDefinition(PG_RAW, { name: 'github', source: 'policy' }).def, hash: 'h' });
   await removeServerEverywhere('policy:acme/platform/github');
@@ -151,7 +148,7 @@ test('assignBases persists only new names, in arrival order, and the Team record
   await assignBases([], { homes: ['other/platform', 'acme/platform'] });
   const teams = disk('sets').teams;
   assert.deepEqual(teams['acme/platform'], { id: TEAM, slug: 'team-platfor', name: 'Team · acme/platform', members: {} });
-  assert.match(teams['other/platform'].slug, /^team-pl-[0-9a-f]{4}$/); // the persisted team-platfor is taken
+  assert.match(teams['other/platform'].slug, /^team-pl-[0-9a-f]{4}$/);
 });
 
 test('setTeamState and putPolicyServer: the P7 consent writes', async () => {
@@ -188,7 +185,7 @@ test('forgetTeamState: one server (record kept) or the whole home (record droppe
   assert.deepEqual(Object.keys(s.teams['acme/platform'].members), [b]);
   assert.deepEqual(Object.keys(s.secrets[TEAM]), [b]);
   assert.deepEqual(Object.keys(s.tests), [`${TEAM}|${b}`]);
-  await assert.rejects(forgetTeamState('acme/platform', b), { status: 400 }); // one id as text would match by substring
+  await assert.rejects(forgetTeamState('acme/platform', b), { status: 400 });
   await forgetTeamState('acme/platform');
   s = await readMcpStore();
   assert.deepEqual([plain(s.teams), plain(s.secrets), plain(s.tests)], [{}, {}, {}]);
@@ -213,7 +210,6 @@ test('hand edits below the top level never make a locked write throw', async () 
   assert.deepEqual([plain(s.projects), s.retired, plain(s.secrets)], [{}, ['billing'], {}]);
 });
 
-// ── vault on: removal everywhere and the load-time orphan sweep release their vault entries ──────────────────
 test('vault on: removeServerEverywhere leaves no vault entry for the server', () => vaultOn(async () => {
   const def = await addManualServer('pg', PG_RAW);
   put('sets', { sets: { billing: { name: 'Billing', slug: 'billing', members: [] }, shop: { name: 'Shop', slug: 'shop', members: [] } } });
@@ -230,7 +226,6 @@ test('vault on: a hand-orphaned vaulted record leaves no entry after the next lo
   await putMember('billing', 'manual:pg', { values: { database: 'postgresql://ro@db/b' }, secrets: { password: 'pw-vault-3' } }, { def });
   const ref = disk('secrets').sets.billing['manual:pg'].password.value;
   assert.ok(isVaultRef(ref));
-  // The member is removed by hand from sets.json: its secret is now an orphan the next locked load sweeps.
   put('sets', { sets: { billing: { name: 'Billing', slug: 'billing', members: [] } } });
   await addManualServer('other', PG_RAW);
   assert.equal(disk('secrets').sets?.billing, undefined);

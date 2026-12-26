@@ -12,7 +12,7 @@ const REG = {
   reviewer: { key: 'reviewer', metaVersion: 2, verdict: { filename: 'r.json' },
     inputs: [{ id: 'plan', type: 'md', required: true }],
     outputs: [{ id: 'review', type: 'md', when: 'blocking' }, { id: 'pass', type: 'void', when: 'clean' }] },
-  legacy: { key: 'legacy' },                       // v1-only sidecar: no inputs/outputs
+  legacy: { key: 'legacy' },
 };
 const portsFn = portsFnFor(REG);
 const agent = (id, key) => ({ id, kind: 'agent', key, x: 0, y: 0, config: {} });

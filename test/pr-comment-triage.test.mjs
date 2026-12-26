@@ -43,7 +43,6 @@ test('triagePrComment: one tool-less call on a Haiku-class model; the verdict co
 });
 
 test('triagePrComment runs on the Quick jobs role, not the Everyday one', async () => {
-  // Saved roles count only with the test opt-in (settings.mjs homeGuarded), read from this file's own HOME.
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   const file = join(home, '.worca-cc', 'settings.json');

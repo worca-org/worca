@@ -1,38 +1,17 @@
-// src/core/ask/tools.mjs
-// The worca MCP tools (ask-worca-design.md §6.4) — READ-ONLY BY CONTRACT.
-// House rule, enforced by test/ask-tools.test.mjs scanning this file: no
-// uppercase SQL write verbs anywhere in this module (use lowercase in prose),
-// no import of the db module and no direct database handle of any kind. Every reader is injected through
-// `deps` (tool-deps.mjs builds the real bundle). Handler failures are
-// AskToolError → the MCP child returns them as isError:true text so the model
-// can self-correct; they are never JSON-RPC errors.
-// This file holds the core tools, the helpers the tool families share and the join of both. Every other tool lives in a
-// family of its own (<family>-tools.mjs, listed in tool-families.mjs) and comes in through deps.toolFamilies.
-// No imports at all, here and in the families: diff paths
-// are repo-relative POSIX, so path handling here is plain string work, and the
-// guardrail match is the secret-path owner's (secret-paths.mjs isSecretPath), injected
-// as deps.isSecretPath next to deps.protectedPaths (tool-deps.mjs).
-
-/** What the read tools say about a hidden credential, where a save takes the text back (mask-guard.mjs). */
 const MARKS_NOTE = 'A credential in it shows as a mark with a tag (***#1f3a9c20, <redacted#1f3a9c20>): keep the mark exactly as it stands, tag included, when you send the text back, wherever you move it, and worca puts the value back.';
 
 export class AskToolError extends Error {
   constructor(message) { super(message); this.name = 'AskToolError'; }
 }
 
-/** The key of a tool result's extra MCP content blocks (an image, a PDF) beside its JSON text: rpc-server.mjs sends them
- *  after the text block, and drops the key from the JSON. Only a locked-down chat's media reads carry it. */
 export const MCP_CONTENT = '__mcpContent';
 // Why: Sent as base64: the model APIs behind these CLIs refuse much larger requests.
 export const MCP_MEDIA_MAX_BYTES = 20 * 1024 * 1024;
 const MEDIA_MIME = Object.freeze({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf' });
-/** The image or PDF mime of a file name, or null. */
 export function mediaMimeOf(path) {
   const m = /(\.[A-Za-z0-9]+)$/.exec(String(path || ''));
   return m ? MEDIA_MIME[m[1].toLowerCase()] ?? null : null;
 }
-/** The MCP block carrying one image or PDF: an image block, or an embedded PDF resource (the CLIs that take PDFs forward
- *  it as a document part). */
 export function mediaBlock({ mime, data, uri }) {
   return mime === 'application/pdf'
     ? { type: 'resource', resource: { uri, mimeType: mime, blob: data } }
@@ -40,16 +19,12 @@ export function mediaBlock({ mime, data, uri }) {
 }
 
 const scopeWhere = (s) => (!s ? 'No project' : s.projectKey ? `project ${s.projectKey}` : `workspace ${s.workspaceId}`);
-/** P4 (CONTRACT §4; canvas: "project-bound tools act only on the chat's scope"): the one refusal text, no tool prefix.
- *  scope = the chat's ({projectKey}|{workspaceId}|null = No project); target = what the call named (null = nothing:
- *  only a No-project chat is refused with nothing named, so the no-target text speaks of No project). */
 export function scopeRefusalText(scope, target = null) {
   const ask = scope ? '' : '; when you are fairly certain which project the message is about, call propose_scope_switch';
   return target
     ? `this chat's scope is ${scopeWhere(scope)} and project tools act only on it — ${scopeWhere(target)} is outside it. Another project or workspace means the user changes the chat's scope pill${ask}`
     : `this chat has No project, so there is no project to act on. The user picks one in the chat's scope pill${ask}`;
 }
-/** True when `target` is the chat's scope or, in a workspace chat, one of its member projects (memberKeys). */
 export function targetInScope(scope, target, memberKeys = []) {
   if (!target) return true;
   if (!scope) return false;
@@ -58,18 +33,15 @@ export function targetInScope(scope, target, memberKeys = []) {
   return Array.isArray(memberKeys) && memberKeys.includes(target.projectKey);
 }
 
-// The tools that only work with git on this machine: neither listed nor callable while deps.gitAvailable() is false.
 export const GIT_ONLY_ASK_TOOLS = Object.freeze(['list_branches', 'open_worktree', 'list_worktrees', 'remove_worktree', 'git', 'propose_clone_project', 'propose_pull_request']);
 
-const MEMBER_HEADER_RE = /^# ([a-z0-9][a-z0-9-]*-[0-9a-f]{8})$/;   // workspace patches = member patches joined as `# <projectKey>\n<patch>`
+const MEMBER_HEADER_RE = /^# ([a-z0-9][a-z0-9-]*-[0-9a-f]{8})$/;
 const DIFF_GIT = 'diff --git ';
-const NO_PROJECT_KEY = 'no-project-00000000';   // src/shared/no-project.mjs (this module imports nothing): a run with no project
-const FROM_RE = /^(?:rename|copy) from /;   // extended-header line naming the SOURCE file of a rename/copy
+const NO_PROJECT_KEY = 'no-project-00000000';
+const FROM_RE = /^(?:rename|copy) from /;
 
-// `\a \b \f \n \r \t \v` — every other escape (`\"`, `\\`) is the literal byte.
 const C_ESCAPES = new Map([[0x61, 7], [0x62, 8], [0x66, 12], [0x6e, 10], [0x72, 13], [0x74, 9], [0x76, 11]]);
 
-/** Undo git's C-quoting: `cl\303\251.pem` → `clé.pem`. Octal escapes are BYTES, so decode after reassembly. */
 function unquoteDiffPath(s) {
   const src = String(s ?? '');
   if (!src.includes('\\')) return src;
@@ -91,18 +63,10 @@ function unquoteDiffPath(s) {
   return out.subarray(0, n).toString('utf8');
 }
 
-/** Strip the surrounding quotes of a C-quoted token, or null when it is not quoted. */
 function unquoteToken(tok) {
   return tok.length > 1 && tok.startsWith('"') && tok.endsWith('"') ? tok.slice(1, -1) : null;
 }
 
-/**
- * The a-side of a `diff --git ` header (`a/<p>`, or `"a/<p>"` — git quotes each
- * side independently), or null when the token is not one. The prefix is required
- * here because an a-side that lost it (`diff.noprefix`) is indistinguishable from
- * a path, and a WRONG old path would drop a harmless file: the `--- ` label and
- * `rename from ` line below are the exact sources, this is the last resort.
- */
 function aSidePath(tok) {
   const inner = unquoteToken(tok);
   const body = inner ?? tok;
@@ -111,28 +75,6 @@ function aSidePath(tok) {
   return inner === null ? path : unquoteDiffPath(path);
 }
 
-/**
- * The b-side path of a `diff --git ` header, or null when the line has no
- * UNAMBIGUOUS one. git's core.quotePath defaults to true, so a path with
- * non-ASCII, `"`, `\` or a control byte is emitted C-quoted, and EACH SIDE is
- * quoted independently (`diff --git a/README.md "b/ren\303\245med.md"` on a
- * rename) — a quoted b-side therefore always ENDS the line, which makes it
- * unambiguous. Unquoted, the header separates the two sides with a bare space, so
- * a path containing ` b/` makes it a GUESS: for `secrets/plan b/creds.json` both
- * the first and the last ` b/` land inside a side, and either guess yields a path
- * (`creds.json`) that no longer matches the secrets guardrail glob while the body
- * still ships.
- * So only two shapes are read here, and both are exact:
- *   - exactly one ` b/` — nothing else can be the separator;
- *   - `a/<p> b/<p>` (a non-rename), whose separator position is fixed by the
- *     lengths, so at most one index can satisfy it.
- * Anything else returns null: the section's own `+++ ` line (tab-terminated, hence
- * unambiguous) is preferred over this whole function anyway, and a section left
- * with no path is dropped by get_run_diff rather than emitted.
- * The a-side is read from the SAME two exact shapes, so a rename can be checked on
- * both sides — see splitUnifiedDiff's oldPath.
- * @returns {{path: string|null, oldPath: string|null}}
- */
 function diffGitPaths(line) {
   const rest = line.slice(DIFF_GIT.length);
   if (rest.endsWith('"')) {
@@ -142,27 +84,19 @@ function diffGitPaths(line) {
   const first = rest.indexOf(' b/');
   if (first <= 0) return { path: null, oldPath: null };
   if (rest.indexOf(' b/', first + 1) < 0) return { path: rest.slice(first + 3) || null, oldPath: aSidePath(rest.slice(0, first)) };
-  const half = (rest.length - 1) / 2;                                  // `a/<p>` + ` b/` + `<p>`
+  const half = (rest.length - 1) / 2;
   if (!Number.isInteger(half) || !rest.startsWith('a/')) return { path: null, oldPath: null };
   if (rest.slice(half, half + 3) !== ' b/' || rest.slice(2, half) !== rest.slice(half + 3)) return { path: null, oldPath: null };
   const p = rest.slice(half + 3) || null;
-  return { path: p, oldPath: p };                                      // a non-rename: both sides are the same file
+  return { path: p, oldPath: p };
 }
 
-/**
- * The a-side of a header whose sides diffGitPaths could not separate, recovered
- * from a b-side the section's own `+++ ` line pinned down EXACTLY: the header then
- * has to end with ` b/<that path>`, so what precedes it IS the a-side. Turns
- * `a/a b/old.pem b/plain.txt` + `+++ b/plain.txt` into `a b/old.pem` — a rename out
- * of a protected file that the header alone reads as a guess.
- */
 function headerOldFromNew(rest, newPath) {
   if (rest == null || !newPath) return null;
   const suffix = ` b/${newPath}`;
   return rest.length > suffix.length && rest.endsWith(suffix) ? aSidePath(rest.slice(0, -suffix.length)) : null;
 }
 
-/** The path of a `--- `/`+++ ` label line, or null. git tab-terminates a name that needs it, so cut at the first tab. */
 function labelPath(line, prefix) {
   const tok = line.slice(4).split('\t')[0];
   const inner = unquoteToken(tok);
@@ -171,30 +105,12 @@ function labelPath(line, prefix) {
   return inner === null ? path : unquoteDiffPath(path);
 }
 
-/** The source path of a `rename from `/`copy from ` line: a whole-line value, C-quoted when it needs to be, never prefixed. */
 function fromPath(line) {
   const tok = line.slice(line.indexOf(' from ') + 6);
   const inner = unquoteToken(tok);
   return (inner === null ? tok : unquoteDiffPath(inner)) || null;
 }
 
-/**
- * `header` is true when a `diff --git ` line opened the section.
- * Split a unified diff into per-file sections (pure), lossless: concatenating the
- * sections' text reproduces the input. Text before the first header, and a header
- * whose path cannot be read, are `path: null` sections — get_run_diff drops those
- * rather than emitting them, because a section with no path cannot be checked
- * against the protected-path filter.
- * `oldPath` is the section's SOURCE file. diffPatch passes `-M` (git-info.mjs),
- * so a rename+edit is ONE section: `path` is the new name — harmless for
- * `config/.env` → `config/env.sample` — while its `-`/context lines are the old
- * file's content, which get_run_diff has to filter on the old name. Sources, most
- * exact first: `rename from ` / `copy from `, the tab-terminated `--- ` label, then
- * the header's a-side. Extended header only: past the first `@@` both shapes are
- * ordinary body lines — and only inside a section a `diff --git ` line opened,
- * because a patch without one never splits, so its first label would name every
- * file that follows.
- */
 export function splitUnifiedDiff(text) {
   const sections = [];
   let projectKey = null;
@@ -220,11 +136,6 @@ export function splitUnifiedDiff(text) {
       sections.push({ path: null, oldPath: null, projectKey, member: true, header: false, added: 0, removed: 0, text: `${line}\n` });
       continue;
     }
-    // Split on the literal marker, never on a path shape: `diff.noprefix`,
-    // `diff.mnemonicPrefix` and `diff.srcPrefix`/`dstPrefix` change or drop the
-    // `a/` … `b/` prefixes, and patches persisted before diffPatch pinned them
-    // cannot be regenerated. A header that starts no section swallows its file
-    // into the previous one — its `+` lines miscounted, its body past the filter.
     if (line.startsWith(DIFF_GIT)) {
       flush();
       const p = diffGitPaths(line);
@@ -233,29 +144,13 @@ export function splitUnifiedDiff(text) {
       continue;
     }
     if (!cur) start(null, null, null, false);
-    // Everything below is about the section's EXTENDED HEADER only: past the first
-    // `@@`, `+++ `/`--- ` at the head of a line are ordinary body lines (a diff of a
-    // diff, an added `++i;`, a removed YAML `---`), so they must not be read as
-    // paths and must not be excluded from the counts.
     if (!cur.inHunks && line.startsWith('@@')) cur.inHunks = true;
-    // …and they are read only inside a section a `diff --git ` line STARTED. Without
-    // one nothing splits the run, so the first label would name every file that
-    // follows: `--- /tmp/git-blob-1/aaa.txt` from a legacy external-diff patch, or
-    // the inner patch of `diff.submodule=diff`, then ships the credential file after
-    // it under `aaa.txt`. A section git never opened resolves no path, so it is
-    // dropped whole — the harmless first file goes with it rather than carrying it.
     // Why: A saved patch may lack the a/ and b/ prefixes: only these label lines then name
     // both files, and a missed name lets a credential file through.
     if (cur.hasHeader && !cur.inHunks && !cur.fromPlus && line.startsWith('+++ ')) {
-      // The `+++ ` line WINS over the `diff --git ` header: git tab-terminates a
-      // name that needs it, so this line is unambiguous where the header is a
-      // guess (a path containing ` b/`). src/shared/diff-view.mjs `splitPatchSections` has the
-      // same precedence.
       const p = labelPath(line, 'b/');
       if (p && p !== '/dev/null') { cur.path = p; cur.fromPlus = true; }
     }
-    // The old side, same precedence for the same reason: `rename from ` is a
-    // whole-line value, the `--- ` label is tab-terminated, the header is a guess.
     if (cur.hasHeader && !cur.inHunks && !cur.renameFrom && FROM_RE.test(line)) cur.renameFrom = fromPath(line);
     if (cur.hasHeader && !cur.inHunks && !cur.fromMinus && line.startsWith('--- ')) {
       const p = labelPath(line, 'a/');
@@ -269,27 +164,20 @@ export function splitUnifiedDiff(text) {
   return sections;
 }
 
-/** Extensions whose bytes must never be UTF-8 decoded. The shared table in
- *  src/shared/artifact-kinds.mjs is the authority for the raw route and the
- *  viewer; this module imports only the secret-path owner (source scans assert
- *  it), so the byte extensions are restated here and
- *  test/ask-tools.test.mjs cross-checks the two sets against viewerKindFor. */
 const BYTE_EXTENSIONS = new Set([
-  'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg',          // image
-  'pdf',                                                // pdf
-  'pptx', 'docx', 'xlsx', 'odt', 'odp', 'ods', 'key', 'zip', 'tar',   // Office documents, opaque documents/archives
-  'woff2', 'woff', 'ttf', 'otf',                        // fonts
-  'mp3', 'm4a', 'wav', 'ogg', 'mp4', 'webm', 'avif',    // media a deck can reference
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg',
+  'pdf',
+  'pptx', 'docx', 'xlsx', 'odt', 'odp', 'ods', 'key', 'zip', 'tar',
+  'woff2', 'woff', 'ttf', 'otf',
+  'mp3', 'm4a', 'wav', 'ogg', 'mp4', 'webm', 'avif',
 ]);
 
-/** Is this artifact path bytes rather than text? Pure, extension-only. */
 export function isByteArtifact(relPath) {
   const base = String(relPath || '').split('/').pop() || '';
   const dot = base.lastIndexOf('.');
   return dot > 0 && BYTE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
 }
 
-/** Byte-offset paging: cut at the last newline inside the window; never inside a UTF-8 sequence, never zero progress. */
 export function sliceBytes(text, offset = 0, maxBytes = 60000) {
   const buf = Buffer.from(String(text ?? ''), 'utf8');
   const totalBytes = buf.length;
@@ -299,17 +187,13 @@ export function sliceBytes(text, offset = 0, maxBytes = 60000) {
     const nl = buf.lastIndexOf(0x0a, end - 1);
     if (nl >= start) end = nl + 1;
     else {
-      while (end > start && (buf[end] & 0xc0) === 0x80) end -= 1;      // back off to a character boundary
-      // A window narrower than the first character would back off all the way to
-      // `start` and return nextOffset === offset, so the documented "page until
-      // truncated is false" loop never terminated. Emit that whole character instead.
+      while (end > start && (buf[end] & 0xc0) === 0x80) end -= 1;
       if (end === start) { end = start + 1; while (end < totalBytes && (buf[end] & 0xc0) === 0x80) end += 1; }
     }
   }
   return { text: buf.subarray(start, end).toString('utf8'), nextOffset: end, truncated: end < totalBytes, totalBytes };
 }
 
-/** Absent / non-numeric → dflt; otherwise clamped into [min, max] (spec §6.9: limit ≤ 100, maxBytes ≤ 200 000). */
 const clampInt = (v, min, max, dflt) => {
   if (v === null || v === undefined || v === '') return dflt;
   const n = Math.trunc(Number(v));
@@ -318,11 +202,8 @@ const clampInt = (v, min, max, dflt) => {
 };
 const parseJson = (v, fallback) => { if (v == null) return fallback; try { return JSON.parse(v); } catch { return fallback; } };
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-/** A failure of the code behind a tool, as the text the model reads. */
 const failed = (tool, err) => new AskToolError(`${tool}: ${err && err.message ? err.message : err}`);
-/** Run `fn` for `tool`: whatever it throws reaches the model as "<tool>: <what went wrong>". */
 const wrapErr = async (tool, fn) => { try { return await fn(); } catch (err) { throw failed(tool, err); } };
-// A live run's id (a UUID): it has no pipelines row yet, so it is passed through rather than resolved.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const SCHEMA = {
@@ -330,8 +211,6 @@ const SCHEMA = {
   s: (description) => ({ type: 'string', description }),
   i: (description, minimum, maximum) => ({ type: 'integer', description, minimum, maximum }),
   b: (description) => ({ type: 'boolean', description }),
-  // Chat flow C13: the counts of a task (src/shared/task-size.mjs reads them; its limits are pinned in the tests, as this
-  // file imports nothing). propose_run and propose_run_sequence share it.
   size: (description) => ({ type: 'object', additionalProperties: false, description,
     properties: {
       parts: { type: 'integer', minimum: 1, maximum: 20, description: 'results the task holds that could each ship and be used on their own' },
@@ -342,8 +221,6 @@ const SCHEMA = {
     },
     required: ['parts', 'areas', 'unknowns', 'risk'] }),
 };
-// The schedule fields propose_run, preview_schedule and propose_schedule_change share: the user's own
-// words in the CLI's forms, read in the user's timezone by schedule-spec.mjs — never a computed instant.
 const SCHEDULE_WHEN = SCHEMA.s('run ONCE at: "02:00" (its next occurrence), "today 22:00", "tomorrow 02:00", "+90m", "+2h", "2026-09-19 02:00", or ISO 8601 with an offset');
 const SCHEDULE_EVERY = SCHEMA.s('REPEAT: "day 03:30", "3 days 02:00", "weekdays 02:00", "weekends 09:00", "mon,wed,fri 02:00", "2 weeks mon 02:00", "month 1 02:00", "month last 02:00"; several a day: "day 09:00,13:00,17:00", "15m", "2h 08:00-20:00", "30m 09:00-18:00 weekdays" (at least 15 minutes apart)');
 const SCHEDULE_UNTIL = SCHEMA.s('every only: last date, YYYY-MM-DD');
@@ -356,34 +233,21 @@ const SCHEDULE_SOURCE_FROM_PREVIOUS = SCHEMA.b('after only: start on that run\'s
 const SCHEDULE_FIELDS = { when: SCHEDULE_WHEN, every: SCHEDULE_EVERY, until: SCHEDULE_UNTIL, count: SCHEDULE_COUNT, overlap: SCHEDULE_OVERLAP, maxFailures: SCHEDULE_MAX_FAILURES,
   after: SCHEDULE_AFTER, afterPolicy: SCHEDULE_AFTER_POLICY, sourceFromPrevious: SCHEDULE_SOURCE_FROM_PREVIOUS };
 
-/**
- * @param {object} deps  see tool-deps.mjs#defaultToolDeps for the real bundle
- * @returns {{list: () => Array<{name:string, description:string, inputSchema:object}>, call: (name:string, input:any) => Promise<any>}}
- */
 export function createAskTools(deps) {
   const L = deps.limits;
   // Why: With no matcher every path counts as protected: a bundle that forgot it would show secret files.
   const isProtectedBasename = (p, patterns) => (typeof deps.isSecretPath === 'function'
     ? deps.isSecretPath(p, patterns) : Array.isArray(patterns) && patterns.length > 0);
-  // git missing on this machine (P0): an absent dep means git is on, so every existing caller is unchanged.
   const gitOff = () => typeof deps.gitAvailable === 'function' && deps.gitAvailable() === false;
 
-  // #397: the user-pinned scope of this conversation — {projectKey}|{workspaceId}|
-  // null — re-read per call so a mid-conversation selector change is honoured.
-  // Optional dep: an absent or failing reader means "nothing pinned", never an error.
   const pinnedScope = () => {
     try { return typeof deps.pinnedScope === 'function' ? (deps.pinnedScope() || null) : null; }
     catch { return null; }
   };
-  // P4 (CONTRACT §4; canvas: "project-bound tools act only on the chat's scope"): the gate of the acting tools. A bundle
-  // without the scope reader is no chat (unit fakes, reader-only hosts) and has no gate; a failing reader is No project.
   const hasChat = typeof deps.pinnedScope === 'function';
   const targetOf = (input) => (str(input?.projectKey) ? { projectKey: str(input.projectKey) }
     : str(input?.workspaceId) ? { workspaceId: str(input.workspaceId) } : null);
-  /** A change that names no target takes the chat's (tool-deps.mjs PROPOSAL_PINS, by card type); a bundle without them
-   *  hands the input on as it is. */
   const withPin = (type, input) => (typeof deps.pins?.[type] === 'function' ? deps.pins[type](input, pinnedScope()) : input);
-  /** null when `target` may be acted on, else the refusal text (no tool prefix). */
   async function scopeError(target) {
     if (!hasChat || !target) return null;
     const scope = pinnedScope();
@@ -394,10 +258,7 @@ export function createAskTools(deps) {
     return targetInScope(scope, target, members) ? null : scopeRefusalText(scope, target);
   }
 
-  // The person signed in to this chat on a shared sign-in (identity.mjs isSharedIdentity), else null.
   const viewer = () => (typeof deps.viewer === 'string' && deps.viewer ? deps.viewer : null);
-  // A startedBy filter: lowercased; "me" resolves to the viewer, and is refused without a shared sign-in
-  // (on a local or one-person worca runs are not told apart by person).
   const personFilter = (v, tool) => {
     const raw = str(v);
     if (!raw) return '';
@@ -408,26 +269,20 @@ export function createAskTools(deps) {
     return raw.replace(/ \(this machine\)$/i, '').toLowerCase();
   };
 
-  // Composer chats (Workflows view, D10): composer-deps.mjs sets askMode and the composer bundle on a
-  // composer THREAD only. There, list() offers ONLY this allowlist and call() refuses everything else.
   const composerMode = deps.askMode === 'composer';
   const COMPOSER_ALLOW = new Set(['get_canvas', 'edit_canvas', 'build_workflow', 'draft_agent', 'draft_script', 'get_agent', 'get_workflow',
     'list_projects', 'list_workflows', 'list_scripts', 'get_script', 'test_script', 'list_models', 'read_attachment', 'web_fetch', 'web_search', 'read_file', 'grep', 'glob']);
 
-  // Chat flow C3: an ok proposal answer says whether Worca starts it by itself (start "now") or posts its card (start
-  // "card", with why). The origin is read at the call: mcp-stdio.mjs puts it on deps after the bundles are built. A
-  // verdict that throws keeps the plain answer; the parent decides anyway (turn.mjs, C5).
   const withStart = (r, input) => {
     if (!r || r.ok !== true || typeof deps.startVerdict !== 'function') return r;
     try {
       const v = deps.startVerdict({ card: r.card, input, origin: deps.turnOrigin });
       if (v && v.start === 'now') return { ...r, start: 'now' };
       if (v && v.start === 'card') return { ...r, start: 'card', why: typeof v.why === 'string' ? v.why : '' };
-    } catch { /* the plain answer */ }
+    } catch {}
     return r;
   };
 
-  // The core tools, in the groups that stand between the families: tool-families.mjs names the place of each group.
   const main = [
     { name: 'list_projects',
       description: 'List the registered projects (key, name, path) and workspaces (id, name, member project keys). Use the key / id in the other tools. Each project with a remote carries sync: {base, ahead, behind, dirty, fetchedAt} from the last fetch (no network).',
@@ -476,8 +331,6 @@ export function createAskTools(deps) {
           properties: { plugin: SCHEMA.s('plugin name'), sourceId: SCHEMA.s('task source id'), taskId: SCHEMA.s('the task id as find_tasks / get_task return it'),
             profile: SCHEMA.s('multi-profile sources only; default: the profile this project is bound to'),
             inputs: { type: 'object', description: 'the source\'s run inputs (list_task_sources), e.g. whether to write the result back', additionalProperties: true } } },
-        // Plan 03 C9: a plan to build as written. Its 32000 cap is RUN_PLAN_CARD_TEXT_MAX (src/shared/plan-input.mjs),
-        // written out here: this module imports nothing.
         plan: { type: 'object', additionalProperties: true,
           description: 'a plan to build as written, instead of planning again: {artifact: {run, path}, files?} is a file another run left (list_run_artifacts names its path; files are names of that run\'s attached files that go with it, at most 8), {file} is a path inside the project, {text} is the plan itself (at most 32000 characters). Give brief only as a short request beside it, or \'\'. The workflow must take a plan (its catalog line says "takes a plan") or be wf_auto.' },
         title: SCHEMA.s('run title, at most 5 words'), guardrailsId: SCHEMA.s('guardrail set id, only when the user names one; omitted, the run takes the install\'s default'),
@@ -552,8 +405,6 @@ export function createAskTools(deps) {
       }, ['runId', 'relPath']) },
   ];
   const presets = [
-    // Run presets (#712 slice 3): listed only when the bundle carries the reader (tool-deps.mjs), so a bundle without
-    // it (the test/ask-tools.test.mjs fake) lists exactly what it listed before.
     ...(typeof deps.listPresets === 'function' ? [
       { name: 'list_presets',
         description: 'List the user\'s run presets that fit the pinned project or workspace (and the any-project ones): id rp_…, name, scope, workflow, engine and guardrails. Pass an id as propose_run presetId. Read-only.',
@@ -596,9 +447,6 @@ export function createAskTools(deps) {
     if (projectKey) row = deps.lookupPipelineRow(projectKey, id);
     else if (workspaceId) row = deps.lookupPipelineRow(`workspaces/${workspaceId}`, id);
     else {
-      // #397: an unscoped id tries the user-pinned scope first (disambiguation
-      // when the same short id exists in two stores), then everywhere — never
-      // fewer results than an unpinned chat.
       const pin = pinnedScope();
       row = (pin && pin.projectKey ? deps.lookupPipelineRow(pin.projectKey, id)
         : pin && pin.workspaceId ? deps.lookupPipelineRow(`workspaces/${pin.workspaceId}`, id)
@@ -609,15 +457,10 @@ export function createAskTools(deps) {
     return row;
   }
 
-  // One sanitiser for every stored PR URL the model sees: a string without control characters, http(s) only, no
-  // userinfo, on a forge host worca supports (github.com, dev.azure.com, *.visualstudio.com, bitbucket.org), cut to
-  // origin + pathname (no query or fragment). Anything else is null; self-hosted forges are not supported by parsePrRef.
   const PR_HOSTS = new Set(['github.com', 'www.github.com', 'dev.azure.com', 'bitbucket.org']);
   function safePrUrl(value) {
     if (value == null) return null;
-    // Leading/trailing whitespace and control characters are trimmed; any inside the URL (an injected line) rejects it.
     const text = String(value).replace(/^[\s\u0000-\u001f\u007f-\u009f]+|[\s\u0000-\u001f\u007f-\u009f]+$/g, '');
-    // eslint-disable-next-line no-control-regex
     if (/[\s\u0000-\u001f\u007f-\u009f]/.test(text)) return null;
     let u;
     try { u = new URL(text); } catch { return null; }
@@ -628,7 +471,6 @@ export function createAskTools(deps) {
     return deps.redact(u.origin + u.pathname);
   }
 
-  // PR facts for a list row / get_run: pr, prs (workspace members), or fixesPr (a Watch PR fix run), never two of them.
   function prFieldsOf(info) {
     if (!info) return {};
     const norm = (p) => {
@@ -653,7 +495,7 @@ export function createAskTools(deps) {
     const isWs = row.target === 'workspace' || !!row.workspace_key;
     const branch = parseJson(row.branch, null) || {};
     const wsMeta = isWs ? (parseJson(row.workspace_meta, null) || {}) : null;
-    const none = !isWs && row.project_key === NO_PROJECT_KEY;   // P3: propose_run names it noProject: true, never this key
+    const none = !isWs && row.project_key === NO_PROJECT_KEY;
     const meta = isWs || none ? null : deps.readStoreMeta(row.project_key);
     return {
       id: row.id,
@@ -664,31 +506,22 @@ export function createAskTools(deps) {
         members: (Array.isArray(wsMeta.projects) ? wsMeta.projects : []).map((p) => p.projectName) } : null,
       status: row.status ?? null,
       phase: row.phase ?? null,
-      // The one run model's status line (src/shared/run-model.mjs): the same words as the app and the CLI (§5a.7).
-      // Conditional spread (the file's idiom): fakes without the dep keep today's exact shape.
       ...(typeof deps.runStatusLine === 'function' ? { statusLine: deps.runStatusLine(row) } : {}),
       startedAt: row.started_at ?? null,
       updatedAt: row.updated_at ?? null,
-      // A run on its source branch that merged back: its work is ON the source, its own branch is gone.
-      // A run that changed nothing (07-3 C14): its branch was dropped at teardown, so it names none.
       branch: (branch.branchDeleted ? null : branch.sameAsSource === true && branch.mergeBack?.merged === true ? branch.source : branch.feature) ?? null,
       sourceBranch: branch.source ?? null,
       ...(branch.sameAsSource === true ? { onSourceBranch: true, mergedBack: branch.mergeBack ? branch.mergeBack.merged === true : null } : {}),
-      // #527: the commit the run actually started from (only runs that recorded one).
       ...(branch.baseSha ? { baseSha: branch.baseSha } : {}), ...(branch.startRef ? { startRef: branch.startRef } : {}),
       guardrailsId: row.guardrails_id ?? null,
-      prompt: row.prompt == null ? null : deps.redact(row.prompt),     // run prompts are untrusted text (spec §6.3/§6.6)
+      prompt: row.prompt == null ? null : deps.redact(row.prompt),
       totalCostUsd: deps.totalsFor(row).cost,
       archived: !!row.archived_at,
-      // The person who started it (identity.mjs; 'local' on a local install, null before attribution).
       startedBy: row.started_by ?? null,
-      // Started by a schedule (docs/scheduled-runs.md): only then, so every other run keeps its shape.
       ...(row.scheduled_for || row.schedule_id ? { scheduled: { scheduledFor: row.scheduled_for ?? null, scheduleId: row.schedule_id ?? null } } : {}),
     };
   }
 
-  // Team policy (docs/team-policy.md "Chat"): the run's pipelines.policy_state and, while it is
-  // paused at a team cap, what that pause means. Null — and no key at all — for a run with neither.
   const POLICY_PAUSES = {
     cost_pipeline_policy: 'paused at the team policy\'s per-pipeline cap; the user can resume with "Continue past team cap" (with a reason when the policy asks for one) and the override is recorded to team metrics',
     cost_total_policy: 'paused at the team policy\'s total cap for this period; continuing is acknowledged once per period for this policy home, and the override is recorded to team metrics',
@@ -707,18 +540,14 @@ export function createAskTools(deps) {
       home: has ? String(st.home) : null, sha: has && st.sha ? String(st.sha).slice(0, 12) : null,
       overrides: has ? list(st.overrides) : [], exceeded: has ? list(st.exceeded) : [], deviations: has ? list(st.deviations) : [],
       unattended: has ? st.unattended === true : false, reason: has && typeof st.reason === 'string' ? deps.redact(st.reason) : null,
-      // Night mode counters, only on a run night mode decided anything in (older shapes unchanged).
       ...(has && st.night && typeof st.night === 'object' ? { night: { decisions: Number(st.night.decisions) || 0, flagged: Number(st.night.flagged) || 0, ...(st.night.answers != null ? { answers: Number(st.night.answers) || 0, checks: Number(st.night.checks) || 0 } : {}) } } : {}),
       ...(pause ? { pause } : {}),
     };
   }
 
-  const diffPageCache = new Map();   // run id -> { stamp, files, byPath, filtered } (get_run_diff paging)
+  const diffPageCache = new Map();
 
-  // B24: every string the model sees is redacted, here as everywhere else in this module.
-  // What comes back to be saved (a note, a script) is shown with a tag in every mark, so its hidden values can be put back.
   const tagged = (v) => (deps.redactTagged || deps.redact)(v);
-  // The scope a team metrics or team policy tool reads: the one named, else the chat's.
   const tmScopeOf = (input, tool) => {
     const projectKey = str(input.projectKey);
     const workspaceId = str(input.workspaceId);
@@ -730,8 +559,6 @@ export function createAskTools(deps) {
     if (pin && pin.workspaceId) return { kind: 'workspace', id: pin.workspaceId };
     throw new AskToolError(`${tool}: give projectKey or workspaceId — nothing is pinned for this chat`);
   };
-  // The core's coded errors are model-actionable (an unknown scope, a project that does not
-  // record, a bad range) → AskToolError text; anything else is a real failure.
   const TM_CODES = new Set(['NOT_FOUND', 'NOT_ENABLED', 'DELEGATE_INVALID', 'BAD_REQUEST', 'NO_ORIGIN', 'REMOTE_UNREACHABLE']);
   const tmError = (tool, err) => {
     if (err instanceof AskToolError) return err;
@@ -742,10 +569,6 @@ export function createAskTools(deps) {
     return err;
   };
 
-  // B24: every string the model reads is redacted — a script's output IS a test log, a test log
-  // prints environment, a case's input text and a param's default are user text too. The script
-  // shapes nest (meta.params[].default, cases[].inputs.<port>.text, verdict.issues[].detail), so
-  // the walk goes to every string at any depth; keys and non-strings are untouched.
   const redactDeep = (v, redact = deps.redact) => {
     if (typeof v === 'string') return redact(v);
     if (Array.isArray(v)) return v.map((x) => redactDeep(x, redact));
@@ -758,10 +581,7 @@ export function createAskTools(deps) {
     'propose_mcp_change', 'propose_network_proxy_change', 'propose_corporate_proxy_on', 'propose_environment_spec_change', 'propose_environment_build',
     'list_models', 'get_providers', 'test_provider', 'list_endpoint_models', 'list_copilot_models', 'list_presets', 'list_settings', 'save_script', 'test_script',
     'list_projects', 'list_workflows', 'list_runs', 'get_run', 'track_run', 'list_people', 'propose_scope_switch', 'get_team_policy', 'list_task_sources', 'get_network_proxy'];
-  // What these answer is carried out as it stands, so only a refusal of theirs, which may quote a stored value, is redacted.
   const REDACTED_REFUSALS = ['change_setting', 'propose_changes', 'propose_workflow'];
-  // An error's text reaches the model too, and a refusal quotes stored values (an endpoint's address with its login). The
-  // error keeps its class and code; one whose message cannot be set (a DOMException) becomes an AskToolError.
   const cleanError = (err) => {
     if (typeof deps.redact !== 'function') return err;
     if (!(err instanceof Error)) return new AskToolError(deps.redact(String(typeof err?.message === 'string' ? err.message : err)));
@@ -793,9 +613,6 @@ export function createAskTools(deps) {
   async function listProjectsMetrics(cat) {
     const m = deps.metrics && typeof deps.metrics.status === 'function' ? deps.metrics : null;
     if (!m) return { projects: cat.projects, workspaces: cat.workspaces };
-    // Team-metrics status rides on the call the model already makes first, so "why is this
-    // project missing from the numbers" needs no second tool. A status failure never hides
-    // the projects themselves.
     let st = null;
     try { st = await m.status(); } catch { st = null; }
     if (!st) return { projects: cat.projects, workspaces: cat.workspaces, metrics: { error: 'team metrics status unavailable' } };
@@ -819,7 +636,6 @@ export function createAskTools(deps) {
       workspaces: cat.workspaces.map((w) => ({ ...w, metrics: wsMetrics(byId.get(w.id)) })),
     };
   }
-  /** Team-policy status on the same rows ("why did my run pause" starts at list_projects too). */
   async function listProjectsPolicy(out) {
     const pol = deps.policy && typeof deps.policy.status === 'function' ? deps.policy : null;
     if (!pol) return out;
@@ -834,7 +650,6 @@ export function createAskTools(deps) {
       workspaces: out.workspaces.map((w) => ({ ...w, policy: tpWorkspace(byId.get(w.id)) })),
     };
   }
-  /** Branch sync status on the same rows (#527): the last fetch, no network. No-op without the dep. */
   async function listProjectsSync(out) {
     if (gitOff()) return out;
     const b = deps.branches && typeof deps.branches.status === 'function' ? deps.branches : null;
@@ -846,18 +661,16 @@ export function createAskTools(deps) {
     return { ...out, projects: out.projects.map((p) => {
       const s = m.get(p.key);
       // Why: Redact before the cut: half a token is no longer recognised and would reach the model.
-      return s ? { ...p, sync: { ...s, base: String(R(String(s.base))).slice(0, 255) } } : p;   // base is repository text: redact, then cut
+      return s ? { ...p, sync: { ...s, base: String(R(String(s.base))).slice(0, 255) } } : p;
     }) };
   }
-  /** { commits, fetchedAt } | null — offline; only for rows that recorded a start commit. */
   async function baseMovedOf(row, baseSha, source) {
     if (gitOff()) return null;
     if (!baseSha || !source || !row || !row.project_key) return null;
-    if (row.is_test) return null;   // 3a (final review round 2): a try's branch is in Worca's copy; its base is not the person's
+    if (row.is_test) return null;
     if (!deps.branches || typeof deps.branches.baseMoved !== 'function' || typeof deps.readStoreMeta !== 'function') return null;
     const meta = deps.readStoreMeta(row.project_key);
     if (!meta || !meta.path) return null;
-    // The remote the run actually synced against (its record), not today's setting.
     const rec = (parseJson(row.branch, null) || {}).sync || {};
     return deps.branches.baseMoved({ projectDir: meta.path, projectKey: row.project_key, source, baseSha,
       remote: rec.remote || null }).catch(() => null);
@@ -872,8 +685,6 @@ export function createAskTools(deps) {
     return pinnedScope();
   }
 
-  // A locked-down chat's image or PDF (read_attachment, read_file): metadata, plus the body as an MCP content block when
-  // this chat's engine forwards that kind to its model (deps.chatImages / deps.chatPdfs, engine-switch.mjs `chat`).
   const mediaResult = ({ name, kind, mime, bytes, uri, body, tool = 'read_attachment' }) => {
     const pdf = mime === 'application/pdf';
     const meta = { name, kind, mime, totalBytes: bytes };
@@ -883,7 +694,6 @@ export function createAskTools(deps) {
     if (!(bytes <= MCP_MEDIA_MAX_BYTES)) return { ...meta, note: `too large to view in this chat (${Math.ceil(bytes / 1048576)} MB; the limit is ${MCP_MEDIA_MAX_BYTES / 1048576} MB)` };
     const buf = body();
     if (!buf) throw new AskToolError(tool === 'read_file' ? `read_file: ${name} could not be read` : 'read_attachment: attachment not found');
-    // Copilot sends the block on only to a model that takes that kind, and drops it silently otherwise.
     const where = deps.engine === 'codex'
       ? `it is content[1] of this result: called directly, it is attached to the result — look at it there; called from exec, pass that block to image() to look at it`
       : deps.engine === 'copilot'
@@ -892,15 +702,12 @@ export function createAskTools(deps) {
     return { ...meta, note: `${pdf ? 'the PDF' : 'the image'} — ${where}`,
       [MCP_CONTENT]: [mediaBlock({ mime, data: Buffer.from(buf).toString('base64'), uri })] };
   };
-  /** Why the tools behind the tab bridge are not here. */
   const tabsOff = (tool) => `${tool}: the tool panel's tabs are not reachable from this chat on this worca`;
-  // The server's refusals already name the tool ("read_tab: …"); a transport failure gets the prefix here.
   const tabCall = async (tool, fn) => {
     try { return await fn(); }
     catch (err) { const m = String(err?.message || err); throw new AskToolError(m.startsWith(`${tool}: `) ? m : `${tool}: ${m}`); }
   };
 
-  // What a family gets (tool-families.mjs): this chat's deps and the helpers above.
   const h = { deps, L, SCHEMA, str, clampInt, sliceBytes, parseJson, UUID_RE, AskToolError, wrapErr, composerMode, hasChat, pinnedScope, targetOf, withPin,
     scopeError, scopeRefusalText, scopeOfInput, withStart, resolveRow, baseMovedOf, isProtectedBasename, splitUnifiedDiff, unquoteToken, unquoteDiffPath, tagged, redactDeep,
     mediaResult, mediaMimeOf, MCP_MEDIA_MAX_BYTES, MARKS_NOTE, SCHEDULE_FIELDS, tmScopeOf, tmError, tpCaps, tabCall, tabsOff };
@@ -919,24 +726,15 @@ export function createAskTools(deps) {
       const maxBytes = L.branchListMaxBytes || 60_000;
       const opts = { fresh: input.fresh !== false, pattern: str(input.pattern) || null, limit: clampInt(input.limit, 1, maxRows, 100) };
       const R = deps.redact;
-      // Redact FIRST, then cut: redact.mjs needs a whole token (ghp_ + ≥ 20 chars) to recognise it,
-      // and cutting first can leave a prefix it no longer matches.
       const t = (s, n) => (s == null ? null : String(R(String(s))).slice(0, n));
       const shape = (r) => (r && r.ok !== false ? {
         projectKey: r.projectKey, remote: r.remote, current: t(r.current, 200), fetchedAt: r.fetchedAt, stale: !!r.stale,
         ...(r.fetchError ? { fetchError: { kind: r.fetchError.kind, message: t(r.fetchError.message, 300) } } : {}),
         total: r.total, truncated: !!r.truncated,
-        // Names up to 255 (isSafeBranchName's bound): a cut name would not resolve in open_worktree.
         branches: (r.branches || []).map((b) => ({ name: t(b.name, 255), hasLocal: b.hasLocal, hasRemote: b.hasRemote, sha: b.sha,
           ...(b.remoteSha ? { remoteSha: b.remoteSha } : {}), ahead: b.ahead, behind: b.behind, at: b.at,
           author: t(b.author, 120), subject: t(b.subject, 200) })),
       } : { projectKey: r && r.projectKey, error: t(r && r.error, 300) || 'branch listing failed' });
-      // Rows and bytes are capped AFTER shaping: drop rows from the end of the longest list until
-      // both fit, and say so. Rows are sorted newest-first, so the oldest go first. The row cap is
-      // re-applied here because the per-member split rounds up (ceil(200 / 3) × 3 = 201). The byte
-      // cap measures the WHOLE result (member wrappers included), the same JSON the model receives.
-      // The size is tracked per popped row (one stringify per row, not of the whole result per row);
-      // the outer loop re-measures exactly, so the estimate can never let an over-cap result out.
       const fit = (lists) => {
         let rows = lists.reduce((n, x) => n + (x.branches || []).length, 0);
         for (;;) {
@@ -945,7 +743,7 @@ export function createAskTools(deps) {
           while (rows > opts.limit || size > maxBytes) {
             const longest = lists.reduce((a, b) => ((b.branches || []).length > (a.branches || []).length ? b : a));
             if (!longest.branches || !longest.branches.length) return;
-            size -= Buffer.byteLength(JSON.stringify(longest.branches.pop()), 'utf8') + 1;   // the row + its comma
+            size -= Buffer.byteLength(JSON.stringify(longest.branches.pop()), 'utf8') + 1;
             longest.truncated = true; rows -= 1;
           }
         }
@@ -981,9 +779,6 @@ export function createAskTools(deps) {
         if (!ref) throw new AskToolError('list_runs: pr must be a pull request URL (GitHub, Azure DevOps or Bitbucket), owner/repo#N, or a number');
       }
       const index = typeof deps.runPrIndex === 'function' ? deps.runPrIndex() : null;
-      // Unkeyed: the newest runsScanLimit rows are enough. Keyed: scan everything — a
-      // project's runs may all be older than the 200 globally newest (lite = one SQL
-      // + one readdir per store key, no git).
       const rows = await deps.listAllPipelines({ lite: true, limit: (wantKey || ref) ? -1 : L.runsScanLimit });
       const out = [];
       const fixRows = [];
@@ -993,7 +788,7 @@ export function createAskTools(deps) {
         if (query && !String(e.title ?? '').toLowerCase().includes(query)) continue;
         if (startedBy && String(e.startedBy ?? '').toLowerCase() !== startedBy) continue;
         const isWs = e.target === 'workspace' || String(e.projectKey).startsWith('workspaces/');
-        const none = !isWs && e.projectKey === NO_PROJECT_KEY;   // P3: a run with no project (propose_run: noProject: true)
+        const none = !isWs && e.projectKey === NO_PROJECT_KEY;
         const fixUrl = index?.fixes?.get(e.id) ?? null;
         const entry = index?.prs?.get(e.id) ?? null;
         const prInfo = fixUrl || entry ? { fixesPrUrl: fixUrl, pr: entry?.pr ?? null, members: entry?.members ?? {} } : null;
@@ -1023,23 +818,16 @@ export function createAskTools(deps) {
         });
         if (out.length >= limit) break;
       }
-      // With pr: the runs that opened it first, Watch PR fix runs after, never crowding the creators out.
       return ref ? [...out, ...fixRows].slice(0, limit) : out;
     },
     async get_run(input) {
       const row = await resolveRow(input, 'get_run');
       const run = shapeRun(row);
-      // Agent memory (§6): the run's memory changes, only when the run has any (the ledger is read
-      // by the injected dep; a row-only bundle answers null and the shape stays byte-identical).
       const memory = typeof deps.readRunMemory === 'function' ? await deps.readRunMemory(row) : null;
       const policy = runPolicy(row);
-      // Who acted on the run (pipeline_events.actor): only when anyone did, so other runs keep their shape.
       const actions = typeof deps.readRunActions === 'function' ? await deps.readRunActions(row) : [];
-      // #527: has the base moved on the remote since the run started (last fetch, no network).
       const baseMoved = await baseMovedOf(row, run.baseSha, run.sourceBranch);
       const prs = typeof deps.readRunPrs === 'function' ? await deps.readRunPrs(row) : null;
-      // Where it executes, when that is a sandbox (security-deps.mjs runExecEnvOf): its label and, while live, waiting for
-      // a slot, building the image, the answer-by time and the files held for review. A local run keeps its shape.
       const execEnv = typeof deps.runExecEnvOf === 'function' ? await deps.runExecEnvOf(row, deps).catch(() => null) : null;
       return { ...run, hasDiff: !run.archived && await deps.hasDiffPatch(row), ...(memory ? { memory } : {}), ...(policy ? { policy } : {}),
         ...(execEnv ? { execEnv } : {}),
@@ -1059,8 +847,6 @@ export function createAskTools(deps) {
         runs: r.runs, lastRunAt: r.lastRunAt ?? null, totalCostUsd: Number(r.totalCostUsd || 0),
       }));
     },
-    // Read-only by contract: the parent process (ui/server/ask-followers.mjs askTrackRun, via the turn's onTrackRun hook) does the
-    // linking and the following. A live run id lives only in the server's runs Map, so the child passes it through.
     async track_run(input) {
       const id = str(input.id);
       if (!id) throw new AskToolError('track_run: id is required');
@@ -1081,21 +867,12 @@ export function createAskTools(deps) {
         return { available: true, files: hit.files, ...sliceBytes(body, offset, maxBytes) };
       }
       let text = await deps.readDiffPatch(row);
-      // A run still in flight has no saved patch yet: its live worktree diff so far, when
-      // the host can read it (relay mode). Not memoised — it moves while the run works.
       let live = false;
       if (text == null && typeof deps.readLiveDiff === 'function') {
         text = await deps.readLiveDiff(row).catch(() => null);
         live = text != null;
       }
       if (text == null) return EMPTY_DIFF();
-      // Fail closed: a section whose path could not be read cannot be checked
-      // against the guardrail patterns, so it is dropped rather than emitted
-      // verbatim. Member headers carry no path by design and are what scopes the
-      // sections after them, so they are the one path-less shape that is kept.
-      // BOTH sides are checked: `-M` (diffPatch in git-info.mjs) makes a rename+edit one
-      // section under its NEW name, so `config/.env` → `config/env.sample` would
-      // otherwise ship the old file's credentials as `-`/context lines.
       const protectedSide = (p) => !!p && isProtectedBasename(p, deps.protectedPaths);
       const kept = splitUnifiedDiff(text).filter((s) => s.member || (!!s.path && !protectedSide(s.path) && !protectedSide(s.oldPath)))
         .map((s) => ({ ...s, text: deps.redact(s.text) }));
@@ -1111,47 +888,31 @@ export function createAskTools(deps) {
       return { available: true, files, ...sliceBytes(filtered(str(input.path)), offset, maxBytes) };
     },
     async propose_run(input) {
-      // #397: a proposal naming NO target defaults to the user-pinned scope. The
-      // parent turn applies the same default before its authoritative
-      // re-validation, so the card the user sees matches what the model got.
-      // P4: a named target outside the chat scope is refused (here and in turn.mjs _onProposal). noProject: true
-      // passes in any chat; noProject plus a key skips the gate, so validateProposal answers tooManyTargets.
       const named = input.noProject === true ? null : targetOf(input);
       if (named) {
         const err = await scopeError(named);
         if (err) return { ok: false, errors: [err] };
       }
-      // 05-1 (C3): the card a revision replaces must be this chat's own open proposal — the parent checks it again with
-      // the same words (proposal-check.mjs replacesError), so the model hears the refusal the card would get.
       if (input.replaces !== undefined && input.replaces !== null && input.replaces !== '' && typeof deps.replacesCheck === 'function') {
         const err = await deps.replacesCheck(input);
         if (err) return { ok: false, errors: [err] };
       }
       let inp = input;
-      // P3: noProject: true is a target of its own — the pin never fills it. P4: No project proposes noProject.
       if (!named && input.noProject !== true) {
         const pin = pinnedScope();
         inp = pin ? { ...input, ...pin } : hasChat ? { ...input, noProject: true } : input;
       }
       const attachments = typeof deps.listAttachments === 'function' ? (deps.listAttachments() || []) : [];
-      // The schedule fields (when / every) are read in the user's zone; a bundle without
-      // schedules (an older child, tests) validates them in this machine's zone.
       const sch = deps.schedules;
       // Why: Without owner the validator reads everyone's presets, not only this person's.
       const who = viewer() ? { owner: viewer() } : {};
       const r = await deps.validateProposal(inp, sch
         ? { attachments, timeZone: sch.timeZone(), nowMs: sch.now(), scheduleDefaults: sch.defaults(), ...who }
         : { attachments, ...who });
-      // commentIds are a ONE-WAY hand-off: a comment cited here is stamped
-      // "sent to #<runId>" the moment the user starts the run, and nothing ever
-      // un-stamps it. Refuse ids from a different project/workspace than this
-      // proposal targets. Unknown ids stay tolerated (the user may have deleted
-      // one since); only a WRONG-target id is an error — and propose_run already
-      // reports {ok:false, errors}, so the model can fix it itself.
       const cited = Array.isArray(input.commentIds) ? input.commentIds : [];
       if (r && r.ok && cited.length && deps.comments && typeof deps.comments.get === 'function') {
         const want = r.card.workspaceId ? `workspaces/${r.card.workspaceId}` : r.card.projectKey;
-        const none = r.card.target === 'none';   // P3: a run without a project works in an empty folder — every comment is off target
+        const none = r.card.target === 'none';
         const bad = want || none ? cited.filter((id) => {
           const c = typeof id === 'string' ? deps.comments.get(id) : null;
           return !!c && (none || c.storeKey !== want);
@@ -1169,20 +930,18 @@ export function createAskTools(deps) {
       const shape = input.shape && typeof input.shape === 'object' && !Array.isArray(input.shape) ? input.shape : null;
       if ((task && shape) || (!task && !shape)) throw new AskToolError('propose_workflow: give exactly one of task / shape');
       if (task.length > L.workflowTaskMaxChars) throw new AskToolError(`propose_workflow: task is longer than ${L.workflowTaskMaxChars} chars`);
-      // At most one target; with neither, the pinned scope whichever kind it is (D-W5, like propose_run).
       let projectKey = str(input.projectKey);
       let workspaceId = str(input.workspaceId);
       if (projectKey && workspaceId) throw new AskToolError('propose_workflow: give projectKey or workspaceId, not both');
       const named = targetOf(input);
       if (named) {
-        const err = await scopeError(named);   // P4: a named target outside the chat scope is refused
+        const err = await scopeError(named);
         if (err) throw new AskToolError(`propose_workflow: ${err}`);
       }
       if (!projectKey && !workspaceId) {
         const pin = pinnedScope();
         if (pin && pin.projectKey) projectKey = pin.projectKey;
         else if (pin && pin.workspaceId) workspaceId = pin.workspaceId;
-        // SEAMS S43: No project has no project for the classifier; a No-project run goes through propose_run.
         else if (hasChat) throw new AskToolError(`propose_workflow: ${scopeRefusalText(null)}. For work that belongs to no project, call propose_run with noProject: true and a saved workflow instead`);
       }
       if (!projectKey && !workspaceId) throw new AskToolError('propose_workflow: projectKey or workspaceId is required — nothing is pinned for this chat');
@@ -1206,7 +965,6 @@ export function createAskTools(deps) {
       if (!['raw', 'text'].includes(as)) throw new AskToolError('read_attachment: as must be raw or text');
       const a = deps.readAttachment(id);
       if (!a) throw new AskToolError('read_attachment: attachment not found');
-      // A generic binary (GENERIC_BINARY_MIME, application/octet-stream): neither an image nor a PDF, so never a media block.
       if (a.kind && a.kind !== 'text' && a.mime === 'application/octet-stream') {
         const meta = { name: a.name, kind: a.kind, mime: a.mime, totalBytes: a.bytes };
         const what = 'a binary file that is not an image or a PDF';
@@ -1214,25 +972,15 @@ export function createAskTools(deps) {
         return { ...meta, path: a.path, note: `${what}: Read shows only text, images and PDFs, so \`path\` is for tools that can open this type` };
       }
       if (a.kind && a.kind !== 'text' && deps.engine) {
-        // A locked-down chat has no Read tool and no file path to follow: worca sends the image or PDF itself, as an MCP
-        // content block of this result, on an engine that forwards such blocks to its model (engine-switch.mjs `chat`).
         return mediaResult({ name: a.name, kind: a.kind, mime: a.mime, bytes: a.bytes, uri: `worca://attachment/${id}`, body: () => deps.readAttachmentBody?.(id) });
       }
       if (a.kind && a.kind !== 'text') {
-        // #398: never a sliceBytes view of binary garbage — and deps.redact is a
-        // TEXT guard, so the body deliberately does not pass through it (the
-        // model reads the raw file; nothing here can scrub pixels).
         return { name: a.name, kind: a.kind, mime: a.mime, totalBytes: a.bytes, path: a.path,
           note: 'binary attachment: pass `path` to your Read tool to view the content' };
       }
       const offset = clampInt(input.offset, 0, Number.MAX_SAFE_INTEGER, 0);
       const maxBytes = clampInt(input.maxBytes, 1, L.attachmentReadMaxBytes, L.attachmentReadDefaultBytes);
       if (as === 'text' && a.mime === 'text/html') {
-        // Convert first, then redact and page, so offsets count bytes of the
-        // converted text. No base URL: an attachment has no origin, so relative
-        // links are dropped. maxChars = the text-attachment byte cap, so a real
-        // page converts whole; a cut (pathological nesting, the parse budget) is
-        // reported as conversionTruncated.
         if (typeof deps.htmlToText !== 'function') throw new AskToolError('read_attachment: HTML to text conversion is unavailable');
         const conv = await deps.htmlToText(a.text, null, { maxChars: L.attachment.maxBytesPerFile });
         const { text, truncated, totalBytes, nextOffset } = sliceBytes(deps.redact(conv.text), offset, maxBytes);
@@ -1249,39 +997,24 @@ export function createAskTools(deps) {
       if (str(input.kind)) filter.kind = str(input.kind);
       const limit = clampInt(input.limit, 1, L.artifactsListMaxLimit, L.artifactsListMaxLimit);
       const offset = clampInt(input.offset, 0, Number.MAX_SAFE_INTEGER, 0);
-      // Fetch one extra row to detect truncation without sizing the whole table.
-      // (Transient 'questions' scratch files are never indexed — see
-      // RunHarness._artifact — so every row here is readable.)
-      // browsableOnly, the same flag the HTTP twin sets: a deck run indexes one
-      // hidden subresource per kit file, so without it the budget is spent on rows
-      // no caller can open (read_run_artifact refuses them) while the deliverables
-      // fall past the cut. Filtered in SQL, BEFORE the limit.
       const rows = await deps.listRunArtifacts(row, { ...filter, limit: limit + 1, offset, browsableOnly: true });
       const artifacts = rows.slice(0, limit).map((a) => ({
         kind: a.kind, stepKey: a.stepKey, nodeId: a.nodeId, cycle: a.cycle,
         relPath: a.relPath, bytes: a.bytes, createdAt: a.createdAt,
       }));
-      // Rows are oldest-first, so the budget is spent on the OLDEST and the rows
-      // cut are the newest — a presentation run indexes past the 200 ceiling and
-      // its deck.pdf, standalone HTML and closing review all fall past it. Hand
-      // back the cursor, the way get_run_diff and read_run_artifact page bytes.
       const truncated = rows.length > limit;
       return { runId: row.id, artifacts, truncated, ...(truncated ? { nextOffset: offset + limit } : {}) };
     },
     async read_run_artifact(input) {
       const rel = str(input.relPath);
       if (!rel) throw new AskToolError('read_run_artifact: relPath is required');
-      // Validate the path BEFORE the row lookup. list_run_artifacts lists every
-      // indexed row — screenshots, PDFs and webfonts included — and this reader
-      // decodes UTF-8, so reading a slide render would spend the turn's context
-      // on replacement characters. Refuse, and say where the bytes are served.
       if (isByteArtifact(rel)) {
         throw new AskToolError(
           `read_run_artifact: ${rel} is binary, not text — this tool decodes UTF-8. `
           + "Open it in the app (the run's Artifacts tab serves the raw bytes) rather than reading it here.");
       }
       const row = await resolveRow({ ...input, id: str(input.runId) || str(input.id) }, 'read_run_artifact');
-      const hit = await deps.readRunArtifact(row, rel);       // resolveIndexedArtifactForRow -> {rel, text}|null
+      const hit = await deps.readRunArtifact(row, rel);
       if (!hit) throw new AskToolError('read_run_artifact: artifact not found');
       const offset = clampInt(input.offset, 0, Number.MAX_SAFE_INTEGER, 0);
       const maxBytes = clampInt(input.maxBytes, 1, L.artifactReadMaxBytes, L.artifactReadDefaultBytes);
@@ -1290,12 +1023,10 @@ export function createAskTools(deps) {
       return { runId: row.id, relPath: hit.rel, text, truncated, totalBytes, nextOffset };
     },
     async list_presets() {
-      // call() dispatches on handlers, not defs: without the dep the tool is unlisted AND answers empty.
       const all = typeof deps.listPresets === 'function' ? deps.listPresets() : [];
       const pin = pinnedScope();
       const fits = (p) => p.scope.kind === 'global' || (pin && (pin.projectKey ? p.scope.kind === 'project' && p.scope.ref === pin.projectKey
         : p.scope.kind === 'workspace' && p.scope.ref === pin.workspaceId));
-      // engine: null = the target's default engine (not necessarily Claude); guardrails: none = the install default a start runs on; wf_default is DEFAULT_WORKFLOW_ID, written out (no imports here).
       return { presets: all.filter((p) => !pin || fits(p)).map((p) => ({ id: p.id, name: p.name, scope: p.scope,
         workflowId: p.setup.workflowId || 'wf_default', engine: p.setup.engine || null, guardrailsId: p.setup.guardrailsId || deps.defaultGuardrailsId?.() || null })) };
     },
@@ -1309,7 +1040,7 @@ export function createAskTools(deps) {
       const n = files.length + runArtifacts.length + attachmentIds.length;
       if (!n) throw new AskToolError('show_files: give at least one of files, runArtifacts or attachmentIds');
       if (n > L.showFiles.maxFiles) throw new AskToolError(`show_files: at most ${L.showFiles.maxFiles} files per card`);
-      const rows = new Map();   // one resolveRow (async) per run id per call
+      const rows = new Map();
       const rowFor = (runId) => {
         if (!rows.has(runId)) rows.set(runId, resolveRow({ id: runId }, 'show_files'));
         return rows.get(runId);
@@ -1318,11 +1049,9 @@ export function createAskTools(deps) {
     },
   };
 
-  // The join. deps.toolFamilies is the whole list in its order: a group's name puts its core tools there, a function is a
-  // family. A group nobody placed comes first. A tool two of them bring is the first one's.
   const placed = Array.isArray(deps.toolFamilies) ? deps.toolFamilies : [];
-  const listed = [];             // { def, on }: every tool in its order, and whether this chat has it now
-  const refusals = new Map();    // tool -> (input) => why this chat does not have it now, or null
+  const listed = [];
+  const refusals = new Map();
   for (const item of [...Object.keys(slots).filter((slot) => !placed.includes(slot)), ...placed]) {
     const { when: there = () => true, off = (tool) => `${tool}: unavailable`, defs = [], handlers: own = {} } = typeof item === 'function' ? item(h) : { defs: slots[item] };
     for (const { when = () => true, ...def } of defs) {
@@ -1339,8 +1068,6 @@ export function createAskTools(deps) {
     list: () => listed.filter(({ def, on }) => (!composerMode || COMPOSER_ALLOW.has(def.name))
       && !(gitOff() && GIT_ONLY_ASK_TOOLS.includes(def.name)) && on()).map(({ def }) => ({ ...def })),
     async call(name, input) {
-      // Plan 06 C11: a turn a run event woke may call only its allow list (run-events.mjs, merged into the deps by
-      // createAskToolServer); every other name, one in neither list too, is refused. Missing deps refuse everything.
       if (deps.turnOrigin === 'run-event' && !(typeof deps.runEventToolAllowed === 'function' && deps.runEventToolAllowed(name))) throw new AskToolError(deps.runEventNotApplied || 'Not applied.');
       if (gitOff() && GIT_ONLY_ASK_TOOLS.includes(name)) throw new AskToolError(`${name}: git is not installed on this machine`);
       if (composerMode && !COMPOSER_ALLOW.has(name)) throw new AskToolError(`${name}: not available in the Workflows chat`);

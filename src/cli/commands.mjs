@@ -1,23 +1,11 @@
-// src/cli/commands.mjs
-// The commands of the CLI: their names, their help, and for each one how `main` (worca-cc.mjs) gets the process ready
-// and which file runs it. A new command is a name in SUBCOMMANDS, a row in COMMANDS and its lines in HELP.
-// It never imports worca-cc.mjs, which runs `main` when it loads.
 import process from 'node:process';
 
-/** Every subcommand. The typo guard of the bare run walks this list, so its order decides between two near names. */
 export const SUBCOMMANDS = Object.freeze([
   'add', 'list', 'remove', 'resume', 'run', 'runs', 'logs', 'stop', 'pause', 'doctor', 'plugin', 'marketplace',
   'config', 'flags', 'ui', 'workflow', 'metrics', 'script', 'policy', 'schedule', 'models', 'container', 'broker',
   'egress', 'extension', 'proxy', 'secrets', 'memory', 'setup', 'sessions', 'readiness', 'e2b', 'exec-env',
 ]);
 
-/**
- * The commands that resolve a vaulted provider or model key in this process, so `main` primes the settings vault
- * (the vault in use) before them: the bare pipeline run (''), `resume` (it drives the orchestrator in-process),
- * `models`, and `proxy` and `container` (they read the vaulted proxy login). Every other command goes through the server
- * or resolves no key, and never waits on the OS key store. With the vault on, these commands also move file-stored
- * secrets into the vault after the prime (secrets/flag.mjs startSecretVault); every other command never does.
- */
 export const CLI_PRIME_COMMANDS = Object.freeze(['', 'resume', 'models', 'proxy', 'container']);
 
 export const HELP = `worca: node-graph multi-agent pipelines
@@ -144,29 +132,11 @@ Options:
   -v, -V, --version        Print the version (worca <semver>) and exit
 `;
 
-/**
- * One command: `load` gives the function that runs it, `(rest, { out, c, fail }) => exit code`; it is null for a
- * command that lives in worca-cc.mjs. The traits, with what a command has unless its row says otherwise:
- * @typedef {object} CommandRow
- * @property {(() => Promise<Function>)|null} load
- * @property {boolean} primesVault  on CLI_PRIME_COMMANDS (off)
- * @property {boolean} egress       the outbound policy proxy starts first (on)
- * @property {boolean} git          git is probed first (on)
- * @property {boolean} flush        its output can pass a pipe's 64 KiB buffer: wait until both streams are written (off)
- * @property {boolean} standalone   a process of its own: it starts before any of the above, with no settings read (off)
- */
-
 // Why: Without `flush`, process.exit cuts an output over 64 KiB that goes to a pipe.
 const row = (name, load, traits = {}) => [name, Object.freeze({
   load, primesVault: CLI_PRIME_COMMANDS.includes(name), egress: true, git: true, flush: false, standalone: false, ...traits,
 })];
 
-/**
- * name → row. `''` is the bare run: any first word that is not a name here, a flag or no word at all.
- * No egress: `ui` leaves it to the server it starts, `proxy test` talks to the corporate proxy itself, and `setup` reads
- * a local file and talks to no one.
- * @type {Map<string, CommandRow>}
- */
 export const COMMANDS = new Map([
   row('', () => import('./bare-run.mjs').then((m) => m.bareRun)),
   row('help', async () => () => { process.stdout.write(HELP); return 0; }, { git: false }),

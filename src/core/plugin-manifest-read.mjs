@@ -6,13 +6,10 @@ import { join } from 'node:path';
 import { pluginCurrentDir } from './plugins-lock.mjs';
 import { normalizeManifest } from './plugin-manifest.mjs';
 
-/** Two saves inside one step of a disk's clock leave the same time, and some disks count in whole seconds. A file
- *  written this recently is read again each time. */
 const FRESH_MS = 2_000;
 const UNREADABLE = Object.freeze({ raw: undefined, manifest: null });
-const kept = new Map();   // the path through current/ → { stamp, answer }
+const kept = new Map();
 
-/** Freezes `value` and all it holds. Not recursive: a manifest may nest deeper than the stack is. */
 function deepFreeze(value) {
   const todo = [value];
   while (todo.length) {
@@ -24,7 +21,6 @@ function deepFreeze(value) {
   return value;
 }
 
-/** The checked manifest, or null when the check refuses it. */
 function checked(raw, dir) {
   try {
     const res = normalizeManifest(raw, { dir });
@@ -32,19 +28,12 @@ function checked(raw, dir) {
   } catch { return null; }
 }
 
-/**
- * An installed plugin's manifest: `raw`, the parsed file as its author wrote it (undefined when it is missing or no
- * JSON), and `manifest`, its checked form (null when the check refuses it). Both are frozen: callers share them.
- * Never throws.
- * @param {string} name
- * @returns {{raw: unknown, manifest: object|null}}
- */
 export function pluginManifest(name) {
   try {
     const dir = pluginCurrentDir(name);
     const file = join(dir, 'worca-cc-plugin.json');
     const real = realpathSync(file);
-    const st = statSync(real, { bigint: true });   // before the read: an edit in between shows as a new time next time
+    const st = statSync(real, { bigint: true });
     const stamp = [real, st.mtimeNs, st.size, st.ino].join('\n');
     const hit = kept.get(file);
     if (hit?.stamp === stamp) return hit.answer;

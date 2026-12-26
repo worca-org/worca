@@ -1,4 +1,3 @@
-// test/ui-switch.test.mjs — ui/public/switch.mjs: the checkbox driver of the one switch (docs/design-system.md › Switch).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

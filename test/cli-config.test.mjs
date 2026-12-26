@@ -1,4 +1,3 @@
-// test/cli-config.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -13,12 +12,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
 
-// The ledger/DB side of `worca config` lives under WORCA_HOME.
 const home = useTempHome(after);
 
-// settings sandbox: settingsFile() resolves under HOME, not WORCA_HOME.
-// WORCA_HOME (set by useTempHome / npm test) is deliberately left untouched
-// so the DB stays pinned to the temp home for the whole suite.
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
@@ -34,7 +29,6 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-/** Spawn the CLI with BOTH sandboxes pinned: WORCA_HOME (db) + HOME (settings). */
 function runCli(args) {
   return new Promise((res) => {
     const child = spawn(process.execPath, [CLI, ...args], {

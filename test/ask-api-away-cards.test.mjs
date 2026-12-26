@@ -1,8 +1,3 @@
-// test/ask-api-away-cards.test.mjs
-// The Away mode card over the cards route (ui/server.mjs, WORCA_MOCK): Apply writes the stored settings
-// with the same writers and key as POST /api/settings / PATCH /api/config; Keep as is (declined) writes
-// nothing; a card whose project is unknown fails. HOME is pinned to a temp dir: settings.json lives
-// under HOME, never WORCA_HOME, so a user-level Apply must never reach the developer's real file.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -32,7 +27,7 @@ async function waitFor(pred, ms = 10000) {
 
 before(async () => {
   homeDir = tmpDir('worca-cc-askaway-');
-  osHome = tmpDir('worca-cc-askaway-os-');   // settings.json lives under the OS home
+  osHome = tmpDir('worca-cc-askaway-os-');
   prevHome = process.env.WORCA_HOME;
   prevOs = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   process.env.WORCA_HOME = homeDir;
@@ -50,7 +45,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -64,7 +59,6 @@ after(async () => {
   for (const d of [homeDir, osHome]) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
 
-/** A thread with one assistant message holding a proposed Away mode card. */
 async function seedCard(card) {
   const thread = (await (await post('/api/ask/threads', {})).json()).thread;
   await post(`/api/ask/threads/${thread.id}/messages`, { text: 'hello', model: 'claude-opus-5-5', effort: 'high' });

@@ -1,5 +1,3 @@
-// test/ui-ask-composer-cards.test.mjs — the description source Ask's graph cards read (ask-composer-cards.mjs
-// describe / describeGraphs): the newest draft of a key in this chat, else the library row the composer reads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

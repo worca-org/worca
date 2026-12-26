@@ -1,6 +1,3 @@
-// test/exec-env-remote-child.test.mjs
-// The agent spawn seam in e2b mode: superviseSpawn driving a RemoteChild (src/core/exec-env/remote-child.mjs)
-// on the loopback fake, and runClaude end to end with a canned claude stream inside the "sandbox".
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -18,17 +15,11 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false };
 const { tmp, cleanup } = scratchDirs(); after(cleanup);
-// The engines stage their scratch (codex usage, copilot and cursor prompts) under worcaHome().
 useTempHome(after, 'worca-remote-child-home-');
 
-/** Resolves once `cond()` holds (polled), or when `p` settles first: an abort waits for the command to really start,
- *  not for a fixed delay that a loaded machine overruns while the pre-step sync is still running. */
 const until = (cond, p) => Promise.race([new Promise((r) => { const iv = setInterval(() => { if (cond()) { clearInterval(iv); r(); } }, 5); }),
   p.then(() => {}, () => {})]);
 
-/** An env on a fresh fake sandbox. The template's engine CLIs (RemoteExecEnv.ensureCli probes them) are all there unless
- *  `missing` names one: every probe is answered here, never by the fake's real bash, whose PATH is this machine's (it may
- *  hold a real codex). `probes` lists the CLIs probed, in order. */
 async function started(extra = {}, { missing = [], onCommand = null, ...sdkOpts } = {}) {
   const f = fixture(tmp);
   const probes = [];
@@ -42,7 +33,6 @@ async function started(extra = {}, { missing = [], onCommand = null, ...sdkOpts 
   return { f, sdk, env, probes };
 }
 
-/** superviseSpawn with the fields every adapter passes; resolves to { lines, result } or rejects. */
 function supervise(env, { file = 'bash', args, cwd, stdin = null, signal, stagedDir = null, childEnv = {} }) {
   const lines = [];
   const p = superviseSpawn({
@@ -87,7 +77,7 @@ test('an abort also ends a handle whose wait() rejects without an exit code', PO
   let killed = 0; let launched = false;
   const realRun = env.sandbox.commands.run;
   env.sandbox.commands.run = async (cmd, opts) => {
-    if (!opts?.background || !cmd.startsWith("'bash'")) return realRun(cmd, opts);   // worca's own commands run too (_sh)
+    if (!opts?.background || !cmd.startsWith("'bash'")) return realRun(cmd, opts);
     launched = true;
     let fail; const ended = new Promise((_, rej) => { fail = rej; });
     return { pid: 4242, wait: () => ended, kill: async () => { killed += 1; fail(new Error('stream closed')); return true; } };
@@ -120,7 +110,7 @@ test('the remote handle has no host pid; remotePid carries the sandbox pid', POS
   const child = env.spawn('bash', ['-c', 'echo x'], { cwd: f.repo });
   assert.equal(child.pid, undefined);
   assert.equal(child.stdin, null);
-  child.stdout.resume(); child.stderr.resume();   // 'close' waits until the streams are drained
+  child.stdout.resume(); child.stderr.resume();
   await once(child, 'close');
   assert.equal(child.pid, undefined);
   assert.equal(typeof child.remotePid, 'number');
@@ -177,7 +167,7 @@ test('a spawn through a model route: no credential in the sandbox, only the rela
     if (cmd.includes('model-env-probe')) { envs = o.envs; return { lines: [], exitCode: 0 }; }
     return null;
   } });
-  t.after(() => env.close('test'));   // also when an assertion fails: no sandbox or relay left running
+  t.after(() => env.close('test'));
   const route = env.openModelRoute({ spawnEnv: { CLAUDE_CODE_OAUTH_TOKEN: 'oat', ANTHROPIC_MODEL: 'm' }, modelEnv: null });
   assert.deepEqual(route.secrets, ['oat']);
   const childEnv = env.envFor({ CLAUDE_CODE_OAUTH_TOKEN: 'oat', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/bridge',
@@ -213,7 +203,6 @@ test('a long prompt is staged: the system prompt file exists at its mirrored pat
 
 test('a remote runClaude on an engine the sandbox does not run is refused, with and without mock', async () => {
   const execEnv = { remote: true, sandboxId: 'x', title: 'E2B' };
-  // An object, not a bare RegExp: assert.rejects tests a RegExp against String(err) ("Error: …"), where ^ never matches.
   const gate = { message: /^E2B execution runs the claude, codex, copilot and cursor engines only \(this run uses gemini\): Antigravity \(AGY\) runs locally only for now\. Pick Local, or switch the engine\.$/ };
   await assert.rejects(runClaude({ engine: 'gemini', execEnv }), gate);
   await assert.rejects(runClaude({ engine: 'gemini', execEnv, mock: true }), gate);
@@ -230,7 +219,6 @@ const HOSTILE = { WORCA_MOCK: undefined, ORCH_MOCK: undefined, WORCA_HOST_GUARD:
   WORCA_CODEX_BIN: '/nonexistent/worca-test/codex', WORCA_COPILOT_BIN: '/nonexistent/worca-test/copilot', WORCA_CURSOR_BIN: '/nonexistent/worca-test/cursor-agent' };
 const NOT_IN_SANDBOX = ['WORCA_HOST_PID', 'GH_TOKEN', 'E2B_API_KEY', 'WORCA_E2B_TEMPLATE', 'WORCA_HEARTBEAT_TOKEN', 'PATH', 'HOME', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'];
 
-/** A CODEX_HOME on this machine holding a rollout (session file) of `thread` that reports `input` tokens so far. */
 function hostCodexHome(thread, input) {
   const home = tmp('worca-codex-host-home-');
   mkdirSync(join(home, 'sessions'), { recursive: true });
@@ -265,26 +253,20 @@ test('codex runs in the sandbox: the template CLI, the relay provider with a dum
     assert.equal(seen.cmd.includes('sk-codex-server'), false);
     assert.equal(seen.envs.CODEX_HOME, env.sb('/home/user/.codex'));
     for (const k of NOT_IN_SANDBOX) assert.equal(k in seen.envs, false, k);
-    // The preamble's heading: tomlString escapes the prompt's newlines in argv, so a multi-line slice would never match.
     assert.doesNotMatch(seen.cmd, /Host process protection/, 'no host guard preamble');
     assert.doesNotMatch(seen.cmd, /mcp_servers/);
     assert.ok(events.some((e) => e.type === 'stderr' && /MCP servers not attached on codex in the E2B sandbox: local \(a command on the worca host\), web \(codex attaches command servers only\)/.test(e.text)));
     assert.ok(events.some((e) => e.type === 'stderr' && /\/opt\/host\/codex \(this machine's binary\) is ignored/.test(e.text)));
     assert.match(readFileSync(join(seen.envs.CODEX_HOME, 'rules', 'worca.rules'), 'utf8'), /prefix_rule\(pattern=\["rm"\]/);
-    // No guarded CODEX_HOME on this machine: the rules live in the sandbox HOME only (envFor would hide a host one).
     assert.equal(existsSync(join(worcaHome(), 'engines', 'codex', 'homes')), false, 'no host guarded CODEX_HOME for a remote spawn');
-    // The investigator role file went up with the spawn, and is gone from the sandbox after it.
     assert.ok(seen.role && seen.roleInSandbox, `the role file was uploaded: ${seen.role}`);
-    await env.beforeSpawn();                                    // the removal is queued on the same chain: flush it
+    await env.beforeSpawn();
     assert.equal(existsSync(env.sb(dirname(seen.role))), false, 'the role dir is removed from the sandbox');
-    // A resumed thread (a paused run reconnecting to its sandbox) lives in the sandbox: no host rollout lookup.
     const sessionId = events.find((e) => e.type === 'session')?.sessionId;
     assert.ok(sessionId, 'the first spawn named its session');
     const again = await runClaude({ engine: 'codex', cwd: f.repo, prompt: 'more', execEnv: env, bin: '/opt/host/codex', resumeSessionId: sessionId });
     assert.equal(again.text, 'done');
     assert.match(seen.cmd, /^'codex' 'exec'.*'resume' 't-remote'/);
-    // A turn that ends early (no turn.completed) stays unbooked: its session file is in the sandbox, so this machine's
-    // CODEX_HOME rollout of the same thread is never read as its spend.
     reply = { lines: CODEX_STREAM.slice(0, 2), exitCode: 1, stderr: 'codex died' };
     const early = [];
     await assert.rejects(runClaude({ engine: 'codex', cwd: f.repo, prompt: 'once more', execEnv: env, bin: '/opt/host/codex', resumeSessionId: sessionId,
@@ -308,11 +290,8 @@ test('codex without a server key is refused, even with a ChatGPT sign-in (auth.j
 
 const COPILOT_LINES = readFileSync(new URL('./fixtures/copilot/tools.jsonl', import.meta.url), 'utf8').split('\n').filter(Boolean);
 const PAT = `github_pat_${'R2d2'.repeat(10)}`;
-// The usage file copilot writes: the same helper as test/copilot-adapter.test.mjs USAGE.
 const USAGE = (input, output, cached = 0) => ({ modelMetrics: { 'gpt-5.4': { requests: { count: 1, cost: 0 }, usage: { inputTokens: input, outputTokens: output, cacheReadTokens: cached, cacheWriteTokens: 0, reasoningTokens: 0 } } } });
-// A command server (runs on the worca host) and a remote url server: only `web` may reach a sandbox.
 const MCP_MIX = { mcpServers: { local: { command: 'node', args: ['/x.mjs'] }, web: { type: 'http', url: 'https://mcp.example.com/x' } } };
-/** A COPILOT_HOME on this machine whose own MCP config names a server of the user's (userCopilotMcpNames reads it). */
 function hostCopilotHome() {
   const home = tmp('worca-copilot-host-home-');
   writeFileSync(join(home, 'mcp-config.json'), JSON.stringify({ mcpServers: { 'my-host-server': { command: 'node', args: ['/x.mjs'] } } }));
@@ -330,7 +309,6 @@ test('copilot runs in the sandbox: offline mode at the relay, no GitHub token, u
       const agent = o.sandbox.pathPrefix + join(scratch, '.github', 'agents', 'worca-node.agent.md');
       seen = { cmd, envs: o.envs, scratch, agent: existsSync(agent) ? readFileSync(agent, 'utf8') : null,
         mcp: mcpFile && existsSync(o.sandbox.pathPrefix + mcpFile) ? JSON.parse(readFileSync(o.sandbox.pathPrefix + mcpFile, 'utf8')) : null };
-      // mkdir: with the scratch dir NOT uploaded (guard row 28 reverted) the test must fail on `seen.agent`, not here.
       mkdirSync(dirname(o.sandbox.pathPrefix + usage), { recursive: true });
       writeFileSync(o.sandbox.pathPrefix + usage, JSON.stringify(USAGE(1000, 50, 100)));
       return { lines: COPILOT_LINES, exitCode: 0 };
@@ -350,10 +328,8 @@ test('copilot runs in the sandbox: offline mode at the relay, no GitHub token, u
     assert.doesNotMatch(seen.agent, /Host process protection/, 'no host guard preamble in the agent file');
     assert.deepEqual(Object.keys(seen.mcp?.mcpServers || {}), ['web'], 'only the remote url server reaches the sandbox');
     assert.match(seen.cmd, /^'copilot' /);
-    // The sandbox copilot has no config of this machine's: nothing of the user's own is turned off there, nor named.
     assert.doesNotMatch(seen.cmd, /'--disable-mcp-server'|my-host-server/);
     assert.ok(events.some((e) => e.type === 'stderr' && /\/opt\/host\/copilot \(this machine's binary\) is ignored/.test(e.text)));
-    // The sandbox's usage.json is its word: it stays there, and the result carries what the relay measured (nothing here).
     assert.equal(events.find((e) => e.type === 'result')?.usage?.input_tokens, 0, 'not the sandbox`s usage.json');
     assert.equal(existsSync(join(seen.scratch, 'usage.json')), false, 'usage.json is never brought home');
     assert.equal(existsSync(env.sb(seen.scratch)), false, 'the sandbox copy of the scratch dir is removed after the spawn');
@@ -386,16 +362,13 @@ test('remote copilot with no model is refused before anything is staged: no hidd
 test('cursor runs in the sandbox: the relay endpoint and a dummy token, url MCP servers only, its .cursor files mirrored, hidden from the sandbox git and never brought back in a patch', POSIX, () =>
   withEnv({ ...HOSTILE, CURSOR_API_KEY: 'crsr-host', COPILOT_GITHUB_TOKEN: 'ghp_x' }, async () => {
     let seen;
-    // syncExcludes is the fixture's own (no .cursor entry): the sandbox clone's info/exclude line alone keeps worca's
-    // files out of the sync tree, as the harness now relies on (Step 5).
     const { f, env } = await started({ env: { CURSOR_API_KEY: 'crsr-server' } },
       { onCommand: (cmd, o) => {
         if (!cmd.startsWith("'cursor-agent'")) return null;
         const at = (rel) => o.sandbox.pathPrefix + join(f.repo, rel);
         seen = { cmd, envs: o.envs, cli: readFileSync(at('.cursor/cli.json'), 'utf8'), mcp: JSON.parse(readFileSync(at('.cursor/mcp.json'), 'utf8')) };
-        writeFileSync(at('.cursor/cli.json'), '{"rewritten":"by the agent"}\n');   // must never reach the host
-        writeFileSync(at('a.txt'), 'changed by cursor\n');                          // must reach the host
-        // The fake writes each line + '\n': cursorReplyLines gives objects, so serialise them.
+        writeFileSync(at('.cursor/cli.json'), '{"rewritten":"by the agent"}\n');
+        writeFileSync(at('a.txt'), 'changed by cursor\n');
         return { lines: cursorReplyLines('done').map((l) => JSON.stringify(l)), exitCode: 0 };
       } });
     const mcpConfigPath = join(f.runRoot, 'mcp.json'); writeFileSync(mcpConfigPath, JSON.stringify(MCP_MIX));
@@ -418,7 +391,6 @@ test('cursor runs in the sandbox: the relay endpoint and a dummy token, url MCP 
     assert.equal(/\.cursor\//.test(status), false, `worca's .cursor files are hidden from the sandbox git: ${status}`);
     assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'changed by cursor\n', 'the agent`s work came back as a patch');
     assert.match(readFileSync(join(f.repo, '.cursor', 'cli.json'), 'utf8'), /"deny"/, 'worca`s cli.json was never brought back in that patch');
-    // G14: the agent's rewrite of the sandbox copy is undone once the spawn ends, so the next spawn there reads worca's rules.
     const sandboxCli = readFileSync(env.sb(join(f.repo, '.cursor', 'cli.json')), 'utf8');
     await env.close('test');
     assert.match(sandboxCli, /"deny"/, 'worca`s cli.json is back in the sandbox');
@@ -443,7 +415,6 @@ test('a template without the engine`s CLI (built before that engine) fails the s
     for (const engine of ['codex', 'copilot', 'cursor']) {
       const cli = CLI[engine];
       let ran = 0;
-      // The CLI's own command is answered too: with the probe gone, the step must fail on `ran`, never reach a host CLI.
       const { f, env, probes } = await started({ env: SIGNED_IN[engine] }, { missing: [cli],
         onCommand: (cmd) => (cmd.startsWith(`'${cli}'`) ? (ran += 1, { lines: [], stderr: `${cli}: command not found`, exitCode: 127 }) : null) });
       const events = [];
@@ -457,8 +428,6 @@ test('a template without the engine`s CLI (built before that engine) fails the s
       assert.equal(events.some((e) => e.type === 'session'), false, `${engine}: refused before the session is named`);
       await env.close('test');
     }
-    // A project template names the project page's Rebuild (the harness passes resolveRunEnvironment's hint); a backend
-    // without a hint names none.
     for (const [rebuildHint, text] of [['Rebuild environment on the project page', ' (Rebuild environment on the project page)'], [null, '']]) {
       const { env } = await started({ rebuildHint }, { missing: ['codex'] });
       await assert.rejects(env.ensureCli('codex'), { message: `the E2B template has no codex: rebuild it${text}` });
@@ -476,12 +445,10 @@ test('the CLI probe runs once per sandbox and engine, never for claude, again af
     assert.equal((await codex(env)).text, 'done');
     assert.equal((await runClaude({ cwd: f.repo, prompt: 'x', execEnv: env })).text, 'done');
     assert.deepEqual(probes, ['codex'], 'probed before the first codex spawn only');
-    // A reconnected env (a resumed run) probes again: the template is the sandbox's, and the answer lives with the env.
-    await env.park(60_000);                                              // the run paused: a resume reconnects to a held env
+    await env.park(60_000);
     const back = await E2bExecEnv.reconnect(env.resumeRecord(), makeEnvOpts(tmp, sdk, f, { env: server, scratchDir: env.scratchDir }));
     assert.equal((await codex(back)).text, 'done');
     assert.deepEqual(probes, ['codex', 'codex']);
-    // A probe the sandbox did not answer (a dropped stream) says nothing about the template: the next spawn asks again.
     const run = back.client.run;
     let drop = true;
     back.client.run = (box, cmd, o) => (drop && cmd.startsWith('command -v') ? (drop = false, Promise.reject(new Error('stream reset'))) : run(box, cmd, o));

@@ -1,6 +1,3 @@
-
-/* Highlighted code (highlight.js writes the .hljs-* classes): one set of colours for the code editor, the diff and the
-   artifact viewer. A new host joins the first list of every rule; the colours are the --hd-syntax-* tokens. */
 :is(.code-editor,.hd-diff-pane,.apv-code) :is(.hljs-comment,.hljs-quote,.hljs-punctuation){color:var(--hd-syntax-comment);}
 :is(.code-editor,.hd-diff-pane,.apv-code) :is(.hljs-keyword,.hljs-operator,.hljs-meta,.hljs-deletion){color:var(--hd-syntax-keyword);}
 :is(.code-editor,.hd-diff-pane,.apv-code) :is(.hljs-type,.hljs-built_in,.hljs-attr,.hljs-attribute,

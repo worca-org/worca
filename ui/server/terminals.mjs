@@ -1,4 +1,3 @@
-// ui/server/terminals.mjs — the shells in the page's side pane: who may use one, and their frames on the socket.
 import { worcaHome } from '../../src/core/projects.mjs';
 import { projectDirForKey } from '../../src/core/run-resume.mjs';
 import { actionsSettings } from '../../src/core/settings.mjs';
@@ -11,12 +10,6 @@ import { scrubGitText } from '../../src/core/git-sync.mjs';
 import { sendMapped } from '../routes/http.mjs';
 
 export function createTerminals(ctx) {
-// ---------------------------------------------------------------------------
-// Terminal (issue #573): worca-owned shells in the right-side pane. Sessions live in a TerminalManager;
-// their output rides /ws as term-* frames to the sockets that attached (D1). Gated like Actions:
-// local, or a hosted worca that set WORCA_TERMINAL_REMOTE; never a possible agent; and only for
-// pages served by this server (D13).
-// ---------------------------------------------------------------------------
 const terminalPidFileNow = () => terminalPidFile(worcaHome());
 const terminals = new TerminalManager({ runLive: (id) => ctx.isLiveRun(id) });
 Object.defineProperty(terminals, 'pidFile', { get: terminalPidFileNow, set: () => {} });
@@ -36,7 +29,6 @@ function terminalOriginOk(req, res) {
 }
 const terminalEnabledHere = (req = null) =>
   !ctx.agentMayBeCaller(req) && (!ctx.REMOTE_MODE || envOptIn('WORCA_TERMINAL_REMOTE'));
-/** Same origin and not a possible agent: what even Stop and Close need (they skip only the hosted gate). */
 function terminalCallerOk(req, res) {
   if (!terminalOriginOk(req, res)) return false;
   if (!ctx.agentMayBeCaller(req)) return true;
@@ -64,7 +56,6 @@ function terminalError(res, e) {
   return res.status(500).json({ error: scrubGitText(e?.message || '') || 'terminal failed' });
 }
 
-/** Archiving or deleting a chat closes its shells: its agent-mode ones (askCommands) and the ones its tabs opened. */
 function closeChatTerminals(threadId, reason) {
   return Promise.allSettled([
     ctx.askCommands.closeThread(threadId),
@@ -72,8 +63,6 @@ function closeChatTerminals(threadId, reason) {
   ]);
 }
 
-// Frames go out through the fan-out (fanout.mjs): a socket that falls behind skips term-data and gets one
-// term-replay once its send buffer drains, so a `yes` in a terminal never grows this server's memory.
 function terminalReplayFrame(sessionId) {
   const r = terminals.replay(sessionId);
   return r ? { type: 'term-replay', sessionId, data: r.data, seq: r.seq, segments: r.segments, snapshot: terminals.get(sessionId) } : null;
@@ -96,7 +85,7 @@ function handleTerminalMessage(ws, msg) {
   if (!terminals.get(id)) return;
   if (msg.type === 'term-attach') {
     ws.termAttached.add(id);
-    ws.termLagging?.delete(id);                    // a fresh replay supersedes any pending resync
+    ws.termLagging?.delete(id);
     const frame = terminalReplayFrame(id);
     if (frame) ctx.send(ws, frame);
     return;

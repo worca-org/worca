@@ -1,21 +1,14 @@
-// ui/public/design-system/layers.mjs — the right sheet and the centred dialog that Marketplace, MCP servers and Workflows share.
-// Both are body-level .viewer-modal hosts, so dialogOpen() and modal-guard treat them like every other pop-up:
-// Escape and the scrim reach only the layer on top. ONE sheet host per document, shared by every createSheet
-// controller (P4 install, P6 manage and update); one dialog root per createDialog call, removed on close (SM21).
 import { guardModal, focusables, trapTab } from '../modal-guard.mjs';
 import { icon } from '../icons.mjs';
 import { h as make } from '../dom.mjs';
 
-/** Dispatched on the document after a layer closes; detail { layer: 'sheet' | 'dialog' }. */
 export const LAYER_CLOSED = 'mk-layer-closed';
 
 const WIDTHS = ['sm', 'md', 'lg'];
 const KINDS = ['viewer', 'decision', 'form'];
-const sheets = new WeakMap();        // Document -> the one sheet host and its parts
-const openDialog = new WeakMap();    // Document -> { layer, handOff } of the createDialog layer on screen
+const sheets = new WeakMap();
+const openDialog = new WeakMap();
 
-// What close() needs to find the opener again after a re-render: its data-focus-key (the page's re-render key), else
-// its first class and the first of data-key / data-name / data-id it carries (no CSS.escape: jsdom lacks it).
 function markOf(opener) {
   if (!opener || typeof opener.focus !== 'function') return null;
   const cls = opener.classList?.[0] || null;
@@ -23,8 +16,6 @@ function markOf(opener) {
   return { el: opener, focusKey: opener.dataset?.focusKey ?? null, cls, attr, value: attr ? opener.dataset[attr] : null };
 }
 
-// The opener itself, else the element carrying its data-focus-key, else the first with its class and data-* value
-// (openers often share a first class such as `btn`, so the focus key goes first).
 function refind(doc, mark) {
   if (!mark) return null;
   if (mark.el.isConnected) return mark.el;
@@ -46,8 +37,6 @@ function focusIn(panel, closeButton) {
   target.focus();
 }
 
-// Focus goes back to the opener, or its re-rendered twin; when neither exists it stays where onClose put it,
-// and never on a control inside the layer that just left the screen.
 function focusBack(doc, root, mark) {
   const back = refind(doc, mark);
   if (back) back.focus();
@@ -89,14 +78,13 @@ function sheetHost(doc) {
   return s;
 }
 
-/** A controller over the ONE reused sheet host (created on first use, appended to <body>). `stops`: modal-guard's. */
 export function createSheet({ doc, win, onClose = () => {}, kind = 'viewer', stops = () => false }) {
   const s = sheetHost(doc);
   const { root, panel, closeButton } = s;
   let busyOn = false;
   let mark = null;
   let guard = null;
-  let isDirty = null;     // SM48: setKind(kind, { isDirty }) — a form whose controls apply at once says when it is dirty
+  let isDirty = null;
   const busy = () => busyOn;
   const own = { busy, layer: null };
   const isOpen = () => s.owner === own && root.isConnected && !root.classList.contains('hidden');
@@ -104,7 +92,6 @@ export function createSheet({ doc, win, onClose = () => {}, kind = 'viewer', sto
     if (busyOn) panel.setAttribute('aria-busy', 'true'); else panel.removeAttribute('aria-busy');
     closeButton.disabled = busyOn;
   };
-  // Another controller takes the host: this one's onClose runs, focus does not move.
   own.handOff = () => {
     s.owner = null;
     guard?.release();
@@ -160,8 +147,6 @@ export function createSheet({ doc, win, onClose = () => {}, kind = 'viewer', sto
   return layer;
 }
 
-/** One dialog per opening (SM21): built here, appended to <body> by open(), removed by close(). No Close of its own (SM40).
- *  `stops`, `isDirty`: modal-guard's. */
 export function createDialog({ doc, win, width = 'md', onClose = () => {}, kind = 'decision', stops = () => false, isDirty = null }) {
   const root = make(doc, 'div', 'viewer-modal mk-layer mk-dialog-host');
   root.id = 'mk-dialog-host';
@@ -219,7 +204,7 @@ export function createDialog({ doc, win, width = 'md', onClose = () => {}, kind 
     },
     close,
     isOpen,
-    changed: () => !!guard && guard.changed(),   // for an `isDirty` that counts more than the controls
+    changed: () => !!guard && guard.changed(),
     setBusy(on) {
       busyOn = !!on;
       paintBusy();
@@ -230,14 +215,12 @@ export function createDialog({ doc, win, width = 'md', onClose = () => {}, kind 
       fill(body, parts.body);
       fill(foot, parts.foot);
     },
-    /** Another rule for the open dialog. What was typed before still counts, until markClean() says that it is used. */
     setKind(next) {
       if (KINDS.includes(next)) kind = next;
       if (isOpen()) guard.rules({ kind });
     },
     markClean() { guard?.markClean(); },
   };
-  // Another dialog opens: this one leaves first, its onClose runs, focus does not move.
   function handOff() {
     if (!isOpen()) return;
     takeDown();

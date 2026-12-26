@@ -1,5 +1,3 @@
-// test/office-preview.test.mjs — Office documents as PDF (src/core/office-preview.mjs): where LibreOffice is found, a
-// conversion through a fake `soffice`, the cache by content hash, one job per hash, and every refusal.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -88,7 +86,7 @@ test('a failing soffice is CONVERT_FAILED; a hung one is killed at the limit (TI
   const pid = fake.hangPid();
   assert.ok(pid, 'the hung fake started its child');
   const alive = !gone(pid);
-  if (alive) try { process.kill(pid, 'SIGKILL'); } catch { /* raced */ }
+  if (alive) try { process.kill(pid, 'SIGKILL'); } catch {}
   assert.equal(alive, false, 'the hung soffice\'s child sleep was killed with its process group');
   fake.mode(null);
   assert.equal((await officePdf(doc('after'), 'ok.ods', { bin: fake.bin, cacheDir })).cached, false, 'the queue is not stuck');

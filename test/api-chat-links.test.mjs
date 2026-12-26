@@ -1,7 +1,3 @@
-// test/api-chat-links.test.mjs — chat links on the in-process server (issue 1064 §1–§3): the resolve route, a run's
-// branch root through the Files routes, the "chat links that run" check, the default root's fallback, open_tab files
-// over the tab bridge (refusals, the per-turn cap, dispose), bring-forward frames, the frame check and the setting.
-// Every response body is consumed: an unread body keeps a keep-alive socket open and srv.close() hangs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -17,7 +13,6 @@ const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 let homeDir, fx, key, srv, port, base, wsBase, mod, askStore, A, B, C, pid;
 
 const getJson = async (p) => (await fetch(`${base}${p}`)).json();
-/** fetch() drops a caller-set Host and Origin; this sends them as given. */
 function raw(method, p, headers, body) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -36,7 +31,7 @@ function raw(method, p, headers, body) {
 function openWs(headers = { host: '127.0.0.1', origin: 'http://127.0.0.1' }) {
   const ws = new WebSocket(wsBase, { headers });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* not JSON */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
   return { ws, msgs, opened };
 }
@@ -188,7 +183,7 @@ test('7. the same file twice is brought forward, with a focus frame carrying the
 test('8. the frame check refuses before any request', async () => {
   const lo = await post('/api/tools/frame-check', { url: 'http://localhost/' });
   assert.deepEqual([lo.status, lo.body.framable, lo.body.reason], [200, null, 'loopback']);
-  const lp = await post('/api/tools/frame-check', { url: 'http://localhost:5173/' });   // any non-default port is refused first
+  const lp = await post('/api/tools/frame-check', { url: 'http://localhost:5173/' });
   assert.deepEqual([lp.status, lp.body.framable, lp.body.reason], [200, null, 'port']);
   assert.equal((await post('/api/tools/frame-check', { url: '' })).status, 400);
   const login = await post('/api/tools/frame-check', { url: 'https://u:p@example.org/' });
@@ -233,7 +228,6 @@ test('extra: a deleted run is never a root: skipped as the default, 409 when ask
   assert.deepEqual([e.status, e.body.code], [409, 'ROOT_GONE']);
 });
 
-// ── the Overview's saved files (issue 1064, D7): root=out is the chat's output folder ───────────────────────────────
 test('root=out reads a file of the chat\'s output folder; a no-project chat can read it too', async () => {
   const { mkdir, writeFile } = await import('node:fs/promises');
   const out = askStore.askOutDir(A);
@@ -283,7 +277,7 @@ test('root=out follows the chat\'s visibility: an archived chat is 404 SCOPE_GON
   const prevHeader = process.env.WORCA_IDENTITY_HEADER;
   const prevProxies = process.env.WORCA_IDENTITY_TRUSTED_PROXIES;
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   try {
     const as = (who, p) => raw('GET', p, { ...H(), 'x-test-user': who });
     const bob = await as('bob@example.com', `/api/tools/file?scope=chat&threadId=${ALICE}&root=out&path=ok.txt`);

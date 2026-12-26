@@ -1,6 +1,3 @@
-// test/ui-http.test.mjs — the browser's one way to ask the server for JSON: what goes out, what a caller gets back for
-// an answer, a refusal, a dropped connection and an abort, and the words people read for each. Then the page's own helpers on
-// top of it, each with the shape its callers read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -14,7 +11,6 @@ import { jsonFetcher } from '../ui/public/requirements-attach/entries.mjs';
 import { fetchJson } from '../ui/public/settings-network-proxy.mjs';
 import { createChangesKind } from '../ui/public/tool-changes.mjs';
 
-/** A fetch that answers `status` with what `json` gives (a value, or a function that may throw), and keeps each call. */
 function answering(status, json) {
   const calls = [];
   const fetch = async (url, init) => {
@@ -64,7 +60,6 @@ test('a dropped connection says once that the server could not be reached', asyn
       { tone: 'err', title: 'The run may not have been stopped', detail: UNREACHABLE_DETAIL });
     return true;
   });
-  // No words in the result itself: each caller puts refusalText where its own readers look.
   assert.deepEqual(await jsonResult('GET', '/x', null, failing(cause)), { ok: false, status: 0, data: {} });
 });
 
@@ -75,7 +70,6 @@ test('an abort passes through jsonFetch as it is; jsonResult marks it when asked
   assert.deepEqual(await jsonResult('GET', '/x', null, failing(stop)), { ok: false, status: 0, data: {} });
   assert.deepEqual(await jsonResult('GET', '/x', null, { ...failing(new TypeError('Load failed')), aborted: true }), { ok: false, status: 0, data: {} },
     'only an abort is marked');
-  // Cut off while the body was coming in: an abort too, never an empty answer.
   const cut = answering(200, () => { throw stop; });
   await assert.rejects(jsonFetch('GET', '/x', null, cut), (e) => e === stop);
   assert.equal((await jsonResult('GET', '/x', null, { ...cut, aborted: true })).aborted, true);
@@ -181,7 +175,7 @@ test('Changes: a folder that is gone closes the tab, any other refusal shows the
 test('Chats: a group change says the server\'s words, or that the server could not be reached', async () => {
   const at = new Date(2026, 9, 25, 12, 0, 0);
   const chat = { id: 'ask_00000003', title: 'Ship notes', createdAt: at.toISOString(), updatedAt: at.toISOString(), totals: {}, scope: null, groupId: 'askg_00000001' };
-  let next = null;   // what archiving the group answers; null: the connection drops
+  let next = null;
   const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
   const { doc, panel, tick, flush } = makePanel({ innerWidth: 1600, now: () => at.getTime(), fetchHandler: (url, init = {}) => {
     if (url.endsWith('/archive')) { if (!next) throw new TypeError('Failed to fetch'); return reply(...next); }

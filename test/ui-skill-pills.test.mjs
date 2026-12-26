@@ -1,6 +1,3 @@
-// test/ui-skill-pills.test.mjs — main-agent header pills + per-sub-agent row pills,
-// escaped + kind-classed; and the run-model wiring (onStepSkills/onState/onSubagent).
-// bootLive() copied from test/ui-subagent-pill.test.mjs.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -48,16 +44,14 @@ test('skillPillsHtml renders main-agent header pills + per-sub-agent row pills, 
   const stepSkills = { 'n1|1': ['skill:graphify', 'mcp:playwright', 'mcp:<x>'] };
   panel.innerHTML = skillPillsHtml(stepSkills['n1|1']);
 
-  const head = panel.querySelector('.subs-skills'); // header pill row
+  const head = panel.querySelector('.subs-skills');
   const headPills = [...head.querySelectorAll('.skill-pill')].map((e) => e.textContent);
-  assert.deepEqual(headPills, ['graphify', 'playwright', '<x>']);          // names only, escaped
+  assert.deepEqual(headPills, ['graphify', 'playwright', '<x>']);
   assert.ok(head.querySelector('.skill-pill.is-mcp'), 'mcp pill carries is-mcp');
   assert.ok(head.querySelector('.skill-pill.is-skill'), 'skill pill carries is-skill');
-  assert.equal(head.querySelector('.skill-pill').innerHTML, 'graphify');   // not raw "skill:graphify"
+  assert.equal(head.querySelector('.skill-pill').innerHTML, 'graphify');
 });
 
-// §7.4: three label kinds must render — skill:<slug>, mcp:<server>[:<tool>],
-// and §7.1's overflow:<n> sentinel (a muted `+N more` pill, never a label pill).
 test('skill pill label kinds: a three-part mcp label renders "<server> · <tool>" with a raw-tag tooltip, the overflow sentinel is a muted last "+N more" pill, and a malformed overflow tag renders nothing', async () => {
   const { window } = await bootLive();
   const { skillPillsHtml } = window.__np;
@@ -67,8 +61,8 @@ test('skill pill label kinds: a three-part mcp label renders "<server> · <tool>
       const stepSkills = { 'n1|1': [
         'skill:graphify',
         'mcp:playwright:browser_navigate',
-        'mcp:playwright:browser_click',   // same server, second tool -> its OWN pill
-        'mcp:echo',                       // legacy two-part shape still renders
+        'mcp:playwright:browser_click',
+        'mcp:echo',
       ] };
       panel.innerHTML = skillPillsHtml(stepSkills['n1|1']);
 
@@ -95,7 +89,6 @@ test('skill pill label kinds: a three-part mcp label renders "<server> · <tool>
       assert.ok(pills.at(-1).classList.contains('is-overflow'), 'the sentinel pill carries .is-overflow');
       assert.ok(!pills.at(-1).classList.contains('is-skill'), 'it is not a label pill');
       assert.match(pills.at(-1).getAttribute('title') || '', /64/, 'the tooltip names the cap');
-      // The per-sub-agent row renders it too (same helper, both call sites).
       const rowHtml = skillPillsHtml(['skill:x', 'overflow:2']);
       panel.innerHTML = rowHtml;
       assert.equal(panel.querySelector('.skill-pill.is-overflow').textContent, '+2 more');
@@ -108,10 +101,6 @@ test('skill pill label kinds: a three-part mcp label renders "<server> · <tool>
   ]);
 });
 
-// §7.5 reload: a persisted step array renders through the exact chain the
-// reload paths use (subsGroupsForRender + stepSkillsFromSteps -> skillPillsHtml).
-// Proves the new label shapes are not just persisted (test/skill-persist) but
-// PAINTED after a reload, for both the main-agent group header and a sub-agent row.
 test('§7.5 reload: a persisted 64+overflow:6 step array paints 65 pills', async () => {
   const { window } = await bootLive();
   const { subsGroupsForRender, stepSkillsFromSteps, skillPillsHtml } = window.__np;
@@ -139,7 +128,7 @@ test('onStepSkills + onState populate r.stepSkills; onSubagent merges skills', a
   const { makeRun, onState, onSubagent, onStepSkills } = window.__np;
   const r = makeRun({ runId: 'run1' });
   onState(r, { steps: [{ key: '2:n1', nodeId: 'n1', cycle: 1, skills: ['skill:graphify'] }], subAgents: [] });
-  assert.deepEqual(r.stepSkills['n1|1'], ['skill:graphify']);              // composite nodeId|cycle key
+  assert.deepEqual(r.stepSkills['n1|1'], ['skill:graphify']);
   onStepSkills(r, { nodeId: 'n1', cycle: 1, skills: ['skill:graphify', 'mcp:playwright'] });
   assert.deepEqual(r.stepSkills['n1|1'], ['skill:graphify', 'mcp:playwright']);
   onSubagent(r, { id: 'a1', nodeId: 'n1', cycle: 1, status: 'running', skills: ['skill:brainstorming'] });

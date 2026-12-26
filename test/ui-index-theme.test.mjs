@@ -1,6 +1,3 @@
-// test/ui-index-theme.test.mjs — first paint in the stored theme (spec §5.2):
-// the server rewrites the one anchor in index.html into <html data-theme="…">
-// on every shell request, with no-store so a theme change is never served stale.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -65,13 +62,10 @@ test('GET /, /index, /index.html (any case) and an SPA path serve the shell in t
     assert.match(r.headers.get('content-type'), /^text\/html; charset=utf-8/i, p);
     assert.equal(r.headers.get('cache-control'), 'no-store', p);
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff', p);
-    // The shell can never be framed: a framed pairing prompt could be clickjacked (docs/browser-extension.md).
-    // Scripts only from this origin (G23): an HTML injection cannot run inline or third-party script.
-    // 'wasm-unsafe-eval' lets voice mode's onnxruntime compile its WebAssembly; it allows no JS eval.
     assert.equal(r.headers.get('content-security-policy'), "script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; frame-ancestors 'none'", p);
     assert.equal(r.headers.get('x-frame-options'), 'DENY', p);
     const html = await r.text();
-    assert.match(html, /<html lang="en" data-theme="system"( data-level="(simple|advanced|expert)")?( data-flags="[^"]*")?( data-git="(on|off)")?>/, p);   // + the interface mode (docs/ui-levels.md)
+    assert.match(html, /<html lang="en" data-theme="system"( data-level="(simple|advanced|expert)")?( data-flags="[^"]*")?( data-git="(on|off)")?>/, p);
     assert.doesNotMatch(html, /fetch-ahead/, `${p}: a Worca on this machine names no modules to fetch ahead`);
   }
   try {

@@ -1,5 +1,3 @@
-// test/cli-exec-env.test.mjs — `worca exec-env` (src/cli/exec-env.mjs): the spec is stored in this process, a build
-// never runs here (it asks the running server over HTTP and follows its log), unregistered dirs are refused.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';

@@ -12,7 +12,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const roots = [];
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
-/** A throwaway repo laid out like this one: { 'src/a.mjs': '…', … }. */
 function repo(files) {
   const root = tmpDir('worca-cc-related-');
   roots.push(root);
@@ -108,8 +107,6 @@ test('changedFiles: tracked changes against the base, plus untracked files', () 
   assert.deepEqual(changedFiles(root, first), ['src/a.mjs', 'src/b.mjs', 'src/new.mjs']);
 });
 
-// #919: tests read the shell sources through one reader module per file (read-style-css.mjs, read-index-html.mjs,
-// read-server-source.mjs); each names its own file, so the edges stay one per source.
 const REPO = new URL('../', import.meta.url).pathname;
 test('a change to ui/public/style.css selects the tests that load the server, which serves it, and not the readers of index.html', () => {
   const { tests } = relatedTests(REPO, [STYLE_CSS]);

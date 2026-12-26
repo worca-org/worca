@@ -1,20 +1,8 @@
-// ui/public/requirements/helper-panel.mjs — Feature chat: the panel beside a feature where a person asks Worca about it, with the changes
-// it proposes to the spec and the drafts it writes for the open questions.
 import { icon as sharedIcon } from '../icons.mjs';
 import { stepMeta, stepNotices } from '../requirements-model.mjs';
 import { api, h, icon, ICONS, isLocked, isWorking, measureText, menuItem, sectionTitle, usd, usdSpan } from './parts.mjs';
 
-/** The page gives `host`, `repaint()` (the feature and its chat fetched again), `redraw()` (painted again from what is there),
- *  `seqShown()`, `setFocusNext(ui)` (the control the next paint focuses), `errText(err)`, `notReadyBlock` and `menu`. */
 export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNext, errText, notReadyBlock, menu }) {
-  // Whether the panel is open, per feature for the page session; the chat as last fetched
-  // (GET …/helper, or null); the composer's unsent text, its focus cap (Help me answer), the control that opened the panel
-  // (Escape, Close and Back give the focus back to it), the last refusal and a spent budget; the drafts applied to the question
-  // card this visit ('<msgId>:<questionId>', so a repaint never applies one again); the log and its message nodes, kept
-  // across paints so the live region announces only what is new; the Answering… line and the log's other lines (the empty chat,
-  // a message without a reply, the spending limit), kept likewise; the newest message the log was scrolled to (a repaint without a new
-  // message leaves the reader where they are); a chat POST (or a reload) in flight, so a second press is ignored (each send is
-  // a paid call); how many times Try again reloaded a chat that could not be read (its line is announced again each time).
   const helperOpen = new Map();
   let helperData = null;
   let helperUi = freshHelperUi();
@@ -25,12 +13,11 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
   let helperWaitEl = null;
   let helperNewest = null;
   let helperBusy = false;
-  let viewGen = 0;   // bumped on each visit to another feature: a reply from an earlier visit (A, B, back to A) is dropped
-  let helperGen = 0;   // who owns the helperBusy guard: show() on another feature bumps it, so a late call cannot release a guard it no longer holds
+  let viewGen = 0;
+  let helperGen = 0;
   let helperReloads = 0;
   function freshHelperUi() { return { text: '', focus: null, opener: null, error: null, budget: false }; }
 
-  /** Another feature is shown: a chat POST still in flight for the last one never blocks this one's controls. */
   function reset() {
     helperData = null; helperUi = freshHelperUi(); helperApplied.clear(); helperNodes.clear(); helperTails.clear(); helperLog = null; helperWaitEl = null; helperNewest = null;
     helperBusy = false; helperGen += 1; viewGen += 1;
@@ -40,19 +27,14 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
 
   const HELP_STARTERS = ['Is anything missing from this spec?', "Which criteria can't be tested?", 'What edge cases am I missing?'];
   const HELP_FAILED = 'Worca could not answer. Try again.';
-  /** A 404 that names a chat message or a change (another tab cleared the chat) says so; any other 404 is the page's own line. */
   const HELP_GONE = new Set(['This message is no longer in the chat.', 'This change is no longer in the chat.']);
   const helpErr = (err) => (err && err.status === 404 && err.data && HELP_GONE.has(err.data.error) ? err.data.error : errText(err));
-  /** The section a proposal changes, in the spec card's words (SECTIONS), plus the criteria and the assumptions. */
   const helpLabel = (p) => (p.target === 'criterion' ? 'Acceptance criteria' : p.target === 'assumption' ? 'Assumptions' : sectionTitle(p.target));
-  /** "$L–H" from the last helper calls (one value when they agree); "$0.05" before any. */
   function helpRange(est) {
     if (!est || typeof est.low !== 'number' || typeof est.high !== 'number') return '$0.05';
     return usd(est.low) === usd(est.high) ? usd(est.low) : usdSpan(est.low, est.high);
   }
   const helpChat = (f) => helperData || { messages: [], answering: !!(f.helper && f.helper.answering), estimate: null };
-  /** A chat read from the server. A reply that started, or rows that are new since the last one, mean the cause of a spent
-   *  budget or a refusal is gone: their lines go. */
   function takeChat(body) {
     const lastId = (d) => { const rows = (d && d.messages) || []; return rows.length ? rows.at(-1).id : null; };
     if (body && ((body.answering && !(helperData && helperData.answering)) || lastId(body) !== lastId(helperData))) {
@@ -61,18 +43,15 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     }
     helperData = body;
   }
-  /** A refused chat POST: a spent budget says so in the chat, one way for every control; anything else under the composer. */
   function helpRefused(err) {
     if (err && err.data && err.data.code === 'BUDGET') helperUi.budget = true;
     else helperUi.error = helpErr(err);
   }
-  /** The composer's text, in the state and on screen (capture() reads the screen before every repaint). */
   function setComposer(value) {
     helperUi.text = value;
     const el = host.querySelector('[data-ui="helper-in"]');
     if (el) el.value = value;
   }
-  /** The cap above a product owner's message: its question, or the proposal it asks again about. */
   function helpCap(m) {
     const fo = m.focus;
     if (!fo) return null;
@@ -90,7 +69,7 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     helperUi.error = null;
     setFocusNext(f.status === 'archived' ? 'helper-more' : 'helper-in');
     redraw();
-    void repaint();   // the chat and its estimate
+    void repaint();
   }
   function closeHelper(f, to = null) {
     helperOpen.set(f.seq, false);
@@ -100,10 +79,9 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
   }
   function toggleHelper(f) {
     if (helperOpen.get(f.seq)) { closeHelper(f, 'helper-toggle'); return; }
-    helperUi.focus = null;   // the header toggle is for general talk; no Help me answer cap is carried over
+    helperUi.focus = null;
     openHelper(f, 'helper-toggle');
   }
-  /** Help me answer opens the panel with the question in focus: the composer holds its text and the cap; it never sends. */
   function helpMeAnswer(f, round, q, i) {
     helperOpen.set(f.seq, true);
     helperUi.focus = { roundTurnId: round.turnId, questionId: q.id, n: i + 1 };
@@ -115,8 +93,6 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     redraw();
     void repaint();
   }
-  /** The drafts of the newest reply whose round is this pending one fill the card, each once per visit (a cleared or
-   *  hand-changed draft stays so until the page is loaded again). */
   function applyHelperDrafts(round, d) {
     const msgs = (helperData && helperData.messages) || [];
     const m = [...msgs].reverse().find((x) => x.role === 'worca' && x.roundTurnId === round.turnId && (x.drafts || []).some((y) => !y.dropped));
@@ -138,19 +114,14 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     return dr && dr.why ? dr.why : '';
   };
 
-  // A proposed change as a card. The head names the section (and the id or the change for criteria and assumptions);
-  // a decided card says "Change"; "Why" only while it waits for a decision.
   const proposalSuffix = (p) => (p.target === 'criterion' ? (p.change === 'add' ? ' · add' : p.change === 'remove' ? ` · remove ${p.id}` : ` · ${p.id}`)
     : p.target === 'assumption' ? ` · ${p.change} ${p.id}` : '');
-  /** The rows: Before / After (a section, a reworded criterion; a list section shows only its changed lines), New (an add: its
-   *  id once accepted), Remove, Confirm / Reject (an assumption's text). The old side is muted. */
   function proposalRows(p) {
     const row = (k, value, old = false) => [h('span', { class: 'req-help-k', text: k }), h('span', { class: old ? 'req-help-old' : null }, ...[].concat(value))];
     if (p.target === 'goal') {
       const b = p.before || { text: '', measure: '' };
       const a = p.value || { text: '', measure: '' };
       const measures = b.measure !== a.measure;
-      // a changed measure reads as the spec card shows it: its own line under the text
       const show = (g) => (measures && g.measure ? [g.text, ' ', h('span', { class: 'hint req-help-measure', text: measureText(g.measure) })] : g.text);
       return [...(b.text ? row('Before', show(b), true) : []), ...row('After', show(a))];
     }
@@ -165,16 +136,11 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     const t = (p.before && p.before.text) || p.id;
     return p.change === 'confirm' ? row('Confirm', t) : row('Reject', t, true);
   }
-  /** A card's buttons and whether each is off, or null when it has none (decided, or stale and asked again).
-   *  Reject is off only on an archived feature; Accept waits while Worca answers and while the feature is locked; Ask again (a
-   *  stale card) waits while Worca answers or works. The card draws them from this, and a kept row is patched from it
-   *  (helperRowCtl, patchProposalButtons): `disabled` changes in place, never by rebuilding the row. */
   function proposalOff(p, ctx) {
     if (p.state !== 'proposed') return null;
     if (p.stale) return p.askedAgain ? null : { reject: ctx.archived, other: ctx.answering || ctx.working || ctx.archived };
     return { reject: ctx.archived, other: ctx.answering || ctx.locked };
   }
-  /** A kept row's card buttons made what proposalOff says now (a `disabled` change is not announced; a rebuilt row would be). */
   function patchProposalButtons(el, m, ctx) {
     for (const p of m.proposals || []) {
       const off = proposalOff(p, ctx);
@@ -185,10 +151,6 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
       }
     }
   }
-  /** One card: Reject / Accept; stale: the amber alert, Reject / Ask again (only the alert once asked again); Accepted
-   *  (green check) and Rejected as role=status lines, which take the focus after Accept or Reject (Ask again: the composer, where
-   *  the new message goes; a refusal leaves the focus where it was). Its name says its state. Nothing is decided
-   *  on an archived feature. */
   function proposalCard(f, m, p, ctx) {
     const label = helpLabel(p);
     const decided = p.state === 'accepted' || p.state === 'rejected';
@@ -216,10 +178,8 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
       ...[].concat(foot));
   }
 
-  /** Send (the composer's text or a starter's): a refusal keeps the typed text and says why under the composer; a spent budget
-   *  says so in the chat instead. */
   async function sendHelper(f, text = helperUi.text, focus = helperUi.focus) {
-    if (helperBusy) return;   // a second press while the first is in flight (each send is a paid call)
+    if (helperBusy) return;
     helperBusy = true;
     const seq = f.seq;
     const vg = viewGen;
@@ -228,7 +188,7 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     let late = false;
     try {
       const data = await api('POST', `/api/requirements/${seq}/helper/messages`, { text, ...(focus ? { focus } : {}) });
-      if (seqShown() !== seq || vg !== viewGen) { late = true; return; }   // another feature is shown now: this reply is not for it
+      if (seqShown() !== seq || vg !== viewGen) { late = true; return; }
       helperData = data;
       helperUi.budget = false;
       if (text === helperUi.text) { setComposer(''); helperUi.focus = null; }
@@ -242,11 +202,6 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     setFocusNext('helper-in');
     redraw();
   }
-  /** Stop, Try again, Clear chat, and the cards' Accept / Reject / Ask again: the server's chat comes back, then the feature is
-   *  fetched again (an accepted change is in the spec). A spent budget shows in the chat, any other refusal under the composer.
-   *  A press while another chat POST is in flight is ignored; the follow-up refetch does not hold the guard (a Stop pressed while
-   *  it runs is sent). A reply that lands after another feature was opened is dropped. `focusUi` is focused after the paint,
-   *  `refusedFocus` after a refusal (null: the focus stays where it was). */
   async function helperPost(f, method, path, focusUi = null, refusedFocus = focusUi) {
     if (helperBusy) return;
     helperBusy = true;
@@ -273,7 +228,6 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     if (to) setFocusNext(to);
     await repaint();
   }
-  /** Try again on a chat that could not be read: the feature and its chat are fetched again. */
   async function reloadHelper() {
     if (helperBusy) return;
     helperBusy = true;
@@ -289,12 +243,10 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
 
   const budgetLine = (f) => h('p', { class: 'req-help-budget', role: 'alert',
     text: `You have reached the Requirements spending limit for this ${f.resetPeriod === 'weekly' ? 'week' : 'month'}. Worca can answer again when it resets, or raise the limit in Settings › Budget.` });
-  /** A failed, stopped or refused reply; `m` null: a message left without a reply. Try again only on
-   *  the newest row, never while answering or on an archived feature. */
   function helperLine(f, m, ctx) {
     const code = m && m.error ? m.error.code : null;
     if (code === 'BUDGET') return budgetLine(f);
-    if (code === 'NOT_READY' || code === 'NOT_OFFERED') {   // the harness is not ready; never a silent switch
+    if (code === 'NOT_READY' || code === 'NOT_OFFERED') {
       const retry = ctx.newest && !ctx.answering && !ctx.archived
         ? h('button', { type: 'button', class: 'btn btn-sm req-help-retry', 'data-ui': 'helper-retry', disabled: ctx.working,
           onclick: () => helperPost(f, 'POST', '/retry', 'helper-in') }, 'Try again') : null;
@@ -310,17 +262,8 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     const cap = helpCap(m);
     return h('div', { class: 'req-help-msg-po', 'data-msg': m.id }, cap ? h('span', { class: 'req-help-cap', text: cap }) : null, m.text);
   }
-  /** A Worca row is a kept shell whose parts are each rebuilt only when their own signature changes, so the role=log live
-   *  region announces only the part that is new (an inserted node is read out in full): the text (or its failure line), the
-   *  dropped-draft line (fixed once the row is written), one part per card (its state, stale mark, Ask again and
-   *  applied id are all in the proposal) and the cost. Accept, Reject or a card going stale replaces only that card. Each
-   *  signature holds ONLY the parts of `ctx` (and of `f`) that change that part's DOM; whether a waiting card's buttons are off
-   *  is NOT in them: it is helperRowCtl, patched in place (a rebuilt card would fire a stale card's alert again and drop the
-   *  focus from its Reject). */
   function helperParts(f, m, ctx) {
     const code = m.error ? m.error.code : null;
-    // helperLine: the spending limit names the period; any other failed row shows Try again on the newest row only, off while a
-    // round or look runs
     const again = !!code && code !== 'BUDGET' && ctx.newest && !ctx.answering && !ctx.archived;
     const line = !code ? null : code === 'BUDGET' ? f.resetPeriod : [again, again && ctx.working];
     return [
@@ -333,8 +276,6 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
       !(m.error && (code === 'NOT_READY' || code === 'NOT_OFFERED')) && stepMeta(m) ? { k: 'cost', sig: JSON.stringify([m.modelLabel, m.model, m.engine, m.costUsd, m.costKind]), make: () => h('p', { class: 'hint req-help-cost', text: stepMeta(m) }) } : null,
     ].filter(Boolean);
   }
-  /** A Worca row's shell made what `parts` say: a part whose signature changed is replaced in place (`replaceWith`), the rest
-   *  keep their nodes. */
   function patchWorcaRow(node, parts) {
     const next = new Map();
     for (const part of parts) {
@@ -349,13 +290,9 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     node.parts = next;
     reconcileLog(node.el, [...next.values()].map((x) => x.el));
   }
-  /** The product owner's row is rebuilt only when this key changes (the message and its cap). */
   const helperRowKey = (m) => JSON.stringify([m, helpCap(m)]);
-  /** The second signature of a row: its waiting cards' buttons, off or on (proposalOff); "" for a row with none. */
   const helperRowCtl = (m, ctx) => (m.role === 'worca' && (m.proposals || []).some((p) => proposalOff(p, ctx))
     ? JSON.stringify((m.proposals || []).map((p) => proposalOff(p, ctx))) : '');
-  /** The log's message nodes; an unchanged message keeps its node across paints, and a Worca row keeps its shell and every part
-   *  that did not change (a live region announces only what is new). */
   function helperLogNodes(f, msgs, ctx) {
     const out = [];
     const keep = new Map();
@@ -378,7 +315,6 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     for (const [id, node] of keep) helperNodes.set(id, node);
     return out;
   }
-  /** The log's other lines (the empty chat, a message without a reply, the spending limit), kept across paints while they read the same (`sig`). */
   function helperTail(k, sig, make) {
     const had = helperTails.get(k);
     if (had && had.sig === sig) return had.el;
@@ -386,14 +322,11 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     helperTails.set(k, { sig, el });
     return el;
   }
-  /** The log's children made `wanted`, in order, without taking out a node that stays (a live region can announce a
-   *  re-inserted node as new): the gone ones are removed, the new ones inserted where they belong, the rest left in place. */
   function reconcileLog(log, wanted) {
     const keep = new Set(wanted);
     for (const el of [...log.children]) if (!keep.has(el)) el.remove();
     wanted.forEach((el, i) => { if (log.children[i] !== el) log.insertBefore(el, log.children[i] || null); });
   }
-  /** The waiting line, kept while Worca answers so its status is announced once. */
   function waitingLine(f) {
     if (!helperWaitEl) {
       helperWaitEl = h('div', { class: 'req-help-waiting' },
@@ -404,13 +337,10 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     helperWaitEl.querySelector('.req-help-stop').onclick = () => helperPost(f, 'POST', '/stop', 'helper-in');
     return helperWaitEl;
   }
-  /** The empty chat: what Worca knows, and three questions that send at once (none on an archived feature). */
   const helperEmpty = (f, ctx) => h('div', { class: 'req-help-empty' },
     h('p', { text: 'Ask about this feature here. It knows the spec, the interview so far, the product brief, your files and what its code look found. It can draft answers to open questions and suggest spec changes — nothing changes until you accept.' }),
     ctx.archived ? null : h('div', { class: 'req-help-starters' }, ...HELP_STARTERS.map((q, i) => h('button', { type: 'button', class: 'btn btn-sm req-help-starter',
       'data-ui': `helper-starter-${i}`, disabled: ctx.working, onclick: () => sendHelper(f, q, null) }, q))));
-  /** The composer: Enter sends, Shift+Enter adds a line; the count past 1,800; Send off when empty, past 2,000, while
-   *  Worca answers and while a round or look runs. */
   function helperComposer(f, data, ctx) {
     const ta = h('textarea', { id: 'req-help-in', class: 'req-help-in', rows: '2', 'data-ui': 'helper-in' });
     ta.value = helperUi.text;
@@ -420,7 +350,7 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     const go = () => { if (!send.disabled) void sendHelper(f); };
     const sync = () => {
       helperUi.text = ta.value;
-      if (!ta.value.trim() && helperUi.focus) { helperUi.focus = null; if (cap) cap.remove(); }   // emptied: general talk again
+      if (!ta.value.trim() && helperUi.focus) { helperUi.focus = null; if (cap) cap.remove(); }
       const n = ta.value.length;
       count.hidden = n <= 1800;
       count.textContent = n > 1800 ? `${n.toLocaleString('en-US')} of 2,000 characters` : '';
@@ -443,7 +373,6 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
         send),
       helperUi.error ? h('p', { class: 'req-help-refusal', role: 'alert', text: helperUi.error }) : null);
   }
-  /** The panel and, at 900 px and narrower, the full-screen sheet: the same DOM, the CSS decides. */
   function helperPanel(f) {
     const data = helpChat(f);
     const msgs = data.messages || [];
@@ -451,9 +380,7 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
     if (!helperLog) helperLog = h('div', { class: 'req-help-log', role: 'log', 'aria-live': 'polite', 'aria-label': 'Feature chat messages' });
     const lastRow = msgs.at(-1);
     const unanswered = !ctx.answering && lastRow && lastRow.role === 'po';
-    // a chat with messages that could not be read: never the empty chat's text and its starters (each a paid call) over it
     const unloaded = !helperData && !!(f.helper && f.helper.messages > 0);
-    // the tails' keys hold only the ctx their DOM reads (as helperParts)
     reconcileLog(helperLog, [
       ...helperLogNodes(f, msgs, ctx),
       unloaded ? helperTail('unloaded', String(helperReloads), () => h('p', { class: 'req-help-fail req-help-unloaded', role: 'alert' },
@@ -471,7 +398,6 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
       menuItem('Clear chat', () => clearHelper(f), { ui: 'helper-clear', disabled: ctx.answering || ctx.archived || !msgs.length }),
     ]);
     return h('aside', { class: 'req-help', 'aria-label': 'Feature chat', onkeydown: (e) => {
-      // an open menu closes itself first (menu()); an input method's Escape cancels its composition, not the panel
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
       e.preventDefault();
       closeHelper(f);
@@ -489,8 +415,6 @@ export function createHelperPanel({ host, repaint, redraw, seqShown, setFocusNex
         : helperComposer(f, data, ctx));
   }
 
-  /** The newest message in view, only when a new one came: a repaint (another tab's edit, a file read) never pulls the
-   *  product owner back down while they read older messages; opening the panel scrolls once. */
   function showNewest(f) {
     const log = isOpen(f.seq) ? host.querySelector('.req-help-log') : null;
     const rows = log && helperData ? helperData.messages || [] : [];

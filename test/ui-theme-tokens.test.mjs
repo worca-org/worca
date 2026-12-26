@@ -1,7 +1,3 @@
-// test/ui-theme-tokens.test.mjs — the theme token contract (spec §4.1, D12, D13):
-// every colour token is a light-dark() pair (six equal-arm bases excepted), both
-// arms clear the spec's contrast minimums, and (Task 2) no colour literal survives
-// outside the token blocks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -9,14 +5,13 @@ import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { ruleBody } from './helpers/css-rules.mjs';
 
 const css = readStyleCss();
-const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');            // comments stripped
+const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 function declarations(body) {
   return body.split(';').map((s) => s.trim()).filter(Boolean).map((d) => {
     const i = d.indexOf(':'); return [d.slice(0, i).trim(), d.slice(i + 1).trim()];
   }).filter(([k]) => k.startsWith('--'));
 }
-/** 'light-dark(A, B)' → [A, B] at the top-level comma; anything else → null. */
 export function arms(value) {
   const m = /^light-dark\(([\s\S]*)\)$/.exec(value.trim());
   if (!m) return null;
@@ -28,7 +23,6 @@ export function arms(value) {
   }
   return null;
 }
-/** Remove every balanced `light-dark(…)` call from a value. */
 function stripLightDark(value) {
   let out = value;
   for (;;) {
@@ -43,11 +37,11 @@ function stripLightDark(value) {
   }
 }
 const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(|(?<![-\w])(?:white|black)(?![-\w])/i;
-const EQUAL_ARMS = ['--green', '--peach', '--red', '--blue', '--violet', '--amber',   // D13's allowlist …
-  '--teal', '--pink', '--indigo', '--lime', '--cocoa', '--slate'];                     // … + the six script-only bases (script-wizard plan S10)
+const EQUAL_ARMS = ['--green', '--peach', '--red', '--blue', '--violet', '--amber',
+  '--teal', '--pink', '--indigo', '--lime', '--cocoa', '--slate'];
 
 const rootBody = ruleBody(bare, ':root');
-const tokens = new Map(declarations(rootBody));          // the diff counts and syntax colours live in :root too (D10)
+const tokens = new Map(declarations(rootBody));
 const arm = (name, which) => { const v = tokens.get(name); if (v == null) return null; const a = arms(v); return a ? a[which === 'dark' ? 1 : 0] : v; };
 
 test('theme: every colour token is a light-dark() pair, both arms colours; the six bases are plain and equal to the spec', () => {
@@ -56,7 +50,7 @@ test('theme: every colour token is a light-dark() pair, both arms colours; the s
   for (const [name, value] of tokens) {
     if (EQUAL_ARMS.includes(name)) { if (!/^#[0-9A-Fa-f]{6}$/.test(value)) bad.push(`${name} must stay a plain 6-digit hex (D13)`); continue; }
     const isColor = COLOR_LITERAL.test(value) || value.includes('light-dark(');
-    if (!isColor) continue;                                              // radii, fonts, sizes
+    if (!isColor) continue;
     const rest = stripLightDark(value);
     if (COLOR_LITERAL.test(rest)) bad.push(`${name}: colour outside light-dark(): ${value}`);
     const a = arms(value);
@@ -67,8 +61,6 @@ test('theme: every colour token is a light-dark() pair, both arms colours; the s
     '#4FB3A9', '#E27BA8', '#6A7FD8', '#A3BF3A', '#B08A5E', '#8A96A3']);
 });
 
-// The run status line (ui/public/runs/run-line.css): the stretch that runs again and a dot to go are the canvas's
-// greys in light; in dark they follow the owner's dark direction, neutral greys with no tint (Q9).
 test('run line tokens: two light-dark pairs with neutral dark arms', () => {
   const want = { '--rl-soft': ['#9C9C9D', '#8A8A8A'], '--rl-todo': ['#A9A9A5', '#6E6E6E'] };
   for (const [name, [light, dark]] of Object.entries(want)) {
@@ -78,7 +70,6 @@ test('run line tokens: two light-dark pairs with neutral dark arms', () => {
   }
 });
 
-// ---- WCAG math on the declared pairs (spec §3.1 minimums), both arms ----------
 const L = (hex) => {
   const h = hex.replace('#', ''); const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) / 255)
@@ -95,33 +86,32 @@ const PAIRS = [
   ['--hd-count-add', '--panel', 4.5], ['--hd-count-del', '--panel', 4.5],
   ...['comment', 'keyword', 'type', 'string', 'literal', 'title'].map((s) => [`--hd-syntax-${s}`, '--panel', 4.5]),
   ['--chip-ink', '--field', 4.5], ['--h-blue-ink', '--blue-bg', 4.5], ['--h-peach-ink', '--peach-bg', 4.5],
-  ['--blue-ink-strong', '--blue-bg', 4.5], ['--violet-ink', '--violet-bg', 4.5],   // the PR state colours (.rd-pr-fill.pr-view / .pr-merged, .hd-pr-link)
-  ['--amber-ink-strong', '--field', 4.5], ['--red-ink-strong', '--field', 4.5],   // the -strong amber and red inks on a --field ground
-  ['--amber-ink-strong', '--panel', 4.5], ['--red-ink-strong', '--panel', 4.5],   // the account menu's spend card tones, flat on the --panel sheet
-  // Shaper slice 16 (R-qa-5): the run row words "waiting for you" and "failed" read on the page ground.
+  ['--blue-ink-strong', '--blue-bg', 4.5], ['--violet-ink', '--violet-bg', 4.5],
+  ['--amber-ink-strong', '--field', 4.5], ['--red-ink-strong', '--field', 4.5],
+  ['--amber-ink-strong', '--panel', 4.5], ['--red-ink-strong', '--panel', 4.5],
   ['--amber-ink-strong', '--bg', 4.5], ['--red-ink-strong', '--bg', 4.5],
-  ['--side-ink', '--side-bg', 4.5], ['--side-sel-ink', '--side-sel-bg', 4.5],   // the sidebar rows and group labels (.nav button, .nav-sect) and the open page
-  ['--on-signal', '--amber', 4.5], ['--on-signal', '--red', 4.5],   // the status dot's '?' / '!' glyph (ui/public/status-dot.mjs)
+  ['--side-ink', '--side-bg', 4.5], ['--side-sel-ink', '--side-sel-bg', 4.5],
+  ['--on-signal', '--amber', 4.5], ['--on-signal', '--red', 4.5],
   ['--violet-ink-strong', '--violet-bg', 4.5], ['--lime-ink-strong', '--lime-bg', 4.5], ['--slate-ink-strong', '--slate-bg', 4.5],
-  ['--pink-ink-strong', '--pink-bg', 4.5],   // the Marketplace kind tiles' glyphs (.mk-t-chat / -skill / -wf / -mix)
-  ['--teal-ink-strong', '--teal-bg', 4.5], ['--indigo-ink', '--indigo-bg', 4.5], ['--cocoa-ink', '--cocoa-bg', 4.5],   // and .mk-t-mcp / -model / -script
-  ['--green-ink-strong', '--green-bg', 4.5], ['--amber-ink-strong', '--amber-bg', 4.5], ['--red-ink-strong', '--red-bg', 4.5],   // Marketplace status chips (L19)
-  ['--ink-2', '--sess-head', 4.5], ['--red-ink-strong', '--sess-head', 4.5],   // the session tray's header text, and its error text (.gv-sess-head, .gv-sess.bad)
-  ['--ink-2', '--hover', 4.5],   // the Marketplace "off" chip (.mk-chip-off)
-  ['--red-ink-strong', '--hover', 4.5],   // the Memory tab's refused or failed row on its hover (.rmem-state.is-bad, run page restyle 11)
-  ['--ink-2', '--line', 4.5],   // the Marketplace counts (.mk-count in the tabs and group heads, LC-P3-18)
-  ['--slate-ink', '--slate-bg', 4.5],   // .badge.slate: the Official and policy badges
-  ['--ink', '--menu', 4.5], ['--ink-2', '--menu', 4.5],   // menus and popovers (.menu and the pickers)
-  ['--h-peach-ink', '--amber-bg', 4.5], ['--on-ink', '--h-peach-ink', 4.5],   // the run status line's round chip, and its last round (.rl-rc)
+  ['--pink-ink-strong', '--pink-bg', 4.5],
+  ['--teal-ink-strong', '--teal-bg', 4.5], ['--indigo-ink', '--indigo-bg', 4.5], ['--cocoa-ink', '--cocoa-bg', 4.5],
+  ['--green-ink-strong', '--green-bg', 4.5], ['--amber-ink-strong', '--amber-bg', 4.5], ['--red-ink-strong', '--red-bg', 4.5],
+  ['--ink-2', '--sess-head', 4.5], ['--red-ink-strong', '--sess-head', 4.5],
+  ['--ink-2', '--hover', 4.5],
+  ['--red-ink-strong', '--hover', 4.5],
+  ['--ink-2', '--line', 4.5],
+  ['--slate-ink', '--slate-bg', 4.5],
+  ['--ink', '--menu', 4.5], ['--ink-2', '--menu', 4.5],
+  ['--h-peach-ink', '--amber-bg', 4.5], ['--on-ink', '--h-peach-ink', 4.5],
 ];
-const DARK_ONLY = [   // light fails these today (spec §7.4 baseline); dark must not
+const DARK_ONLY = [
   ['--ink-3', '--panel', 4.5], ['--ink-3', '--bg', 4.5], ['--ink-3', '--field', 4.5], ['--ink-3', '--field-focus', 4.5], ['--ink-3', '--surface', 4.5], ['--ink-3', '--canvas-2', 4.5], ['--ink-3', '--amber-wash', 4.5],
   ['--on-ink', '--ink-3', 4.5], ['--h-green-ink', '--green-bg', 4.5],
   ...['green', 'peach', 'red', 'blue', 'violet', 'amber', 'teal', 'pink', 'indigo', 'lime', 'cocoa', 'slate'].flatMap((f) => [[`--${f}-ink`, `--${f}-bg`, 4.5], [`--${f}-ink`, '--panel', 4.5], [`--${f}`, '--panel', 3], [`--${f}`, '--surface', 3], ['--on-status', `--${f}`, 4.5]]),
   ['--amber-ink', '--amber-wash', 4.5], ['--seq', '--panel', 3], ['--seq', '--canvas-2', 3],
-  ['--ink-3', '--hover', 4.5], ['--ink-3', '--menu', 4.5], ['--menu', '--panel', 1.05],   // a hovered row's meta; the menu a step off its panel (its --line-2 edge and shadow do the rest)
+  ['--ink-3', '--hover', 4.5], ['--ink-3', '--menu', 4.5], ['--menu', '--panel', 1.05],
   ['--line-2', '--panel', 1.5], ['--amber-wash', '--panel', 1.08], ['--surface', '--field', 1.1], ['--panel', '--bg', 1.1],
-  ['--group-line', '--panel', 3],   // the chat's agents line: its tree characters and the band that sweeps its words
+  ['--group-line', '--panel', 3],
 ];
 test('theme: light and dark arms clear the spec minimums', async () => {
   await checkRows(['light', 'dark'].map((which) => ({ name: `theme: ${which} arms clear the spec minimums`, run: () => {
@@ -137,7 +127,7 @@ test('theme: light and dark arms clear the spec minimums', async () => {
 });
 
 test('theme: no colour literal outside the token blocks (spec §4.2; Task 2 codemod)', () => {
-  const noData = bare.replace(/url\("data:[^"]*"\)/g, 'url(DATA)');              // :805 keeps stroke='%23fff' inside its SVG
+  const noData = bare.replace(/url\("data:[^"]*"\)/g, 'url(DATA)');
   const withoutTokens = noData.replace(rootBody, '');
   const bodies = withoutTokens.match(/\{[^{}]*\}/g) || [];
   const offenders = [];

@@ -1,5 +1,3 @@
-// test/ask-tool-families.test.mjs — the chat's tool families joined into one list: the order of every tool with everything
-// on, what a hidden family's tools answer, and how the join treats a family that brings no switch of its own.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
@@ -13,14 +11,12 @@ import { chatWidgetsToolFamily } from '../src/core/ask/widget-tools.mjs';
 const noop = () => {};
 const BASE = { limits: ASK_LIMITS, redact: (s) => s };
 const names = (tools) => tools.list().map((d) => d.name);
-/** Every optional bundle on, and the families the bundles bring. */
 const everything = (over = {}) => ({ ...BASE, scopeSwitch: {}, listPresets: () => [], scripts: { enabled: true }, composer: {}, design: {},
   models: {}, proxy: {}, clones: {}, projectChanges: {}, workspaceChanges: {}, actions: {}, mcpServers: {},
   web: { search: noop, allowedDomains: ['example.com'] }, files: {}, commands: {}, showFiles: {}, chatActions: {},
   runChanges: { check: noop, follows: () => true }, chatQuestions: {}, tabs: { open: noop, startDesign: noop },
   security: { secrets: noop }, envProposals: {}, chatWidgets: {}, sequences: { validate: noop },
   toolFamilies: [securityToolFamily, sequenceToolFamily, chatWidgetsToolFamily], ...over });
-/** What the call answers when it is refused: the text the model reads. */
 async function refusal(tools, name, input = {}) {
   try { await tools.call(name, input); } catch (err) {
     assert.ok(err instanceof AskToolError, `${name}: ${err && err.stack}`);
@@ -80,7 +76,6 @@ test('a listed tool is its name, its text and its input, nothing else', () => {
   for (const d of createAskTools(everything()).list()) assert.deepEqual(Object.keys(d), ['name', 'description', 'inputSchema'], d.name);
 });
 
-// What the model reads when it calls a tool this chat does not have.
 const DESIGN = 'only a chat with a design builds a design';
 const TABS = "the tool panel's tabs are not reachable from this chat on this worca";
 const HIDDEN = {
@@ -169,7 +164,6 @@ test('a call of a hidden tool with an input that is no object names the input; a
   assert.equal(await refusal(bare, 'no_such_tool'), 'unknown tool: no_such_tool');
 });
 
-// The join itself, over families made up here.
 const def = (name, more = {}) => ({ name, description: name, inputSchema: { type: 'object', properties: {} }, ...more });
 const joined = (toolFamilies) => joinTools({ ...BASE, toolFamilies });
 

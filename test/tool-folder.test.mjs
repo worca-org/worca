@@ -1,5 +1,3 @@
-// test/tool-folder.test.mjs — the tool panel's folder reader (issue 1064): one level at a time, never out of the folder,
-// never the .git folder, text with a cap, and a folder's uncommitted changes through git-info.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
@@ -33,7 +31,7 @@ test('cleanRel: a clean a/b path, and refusals for climbing, absolute, NUL and .
   assert.equal(cleanRel('src//a.js'), 'src/a.js');
   assert.equal(cleanRel('./src'), 'src');
   for (const bad of ['..', 'src/../..', '/etc', 'C:/x', 'a\0b', '.git', 'src/.git/config', '.GIT/config']) {
-    if (bad === '.GIT/config' && process.platform === 'linux') continue;   // case-sensitive: a real folder named .GIT is listed
+    if (bad === '.GIT/config' && process.platform === 'linux') continue;
     assert.throws(() => cleanRel(bad), (e) => e.code === 'BAD_PATH', bad);
   }
 });
@@ -75,7 +73,7 @@ test('readFolderFile: text, binary, the cap, and the same refusals', async () =>
 
 test('readFolderFile: a multi-byte character cut by the cap is dropped, never half-decoded', async () => {
   const root = tree();
-  writeFileSync(join(root, 'u.txt'), 'a'.repeat(TOOL_FOLDER_LIMITS.maxFileBytes - 1) + 'é');   // é = 2 bytes: one fits
+  writeFileSync(join(root, 'u.txt'), 'a'.repeat(TOOL_FOLDER_LIMITS.maxFileBytes - 1) + 'é');
   const r = await readFolderFile(root, 'u.txt');
   assert.equal(r.truncated, true);
   assert.equal(r.text, 'a'.repeat(TOOL_FOLDER_LIMITS.maxFileBytes - 1));

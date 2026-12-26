@@ -1,14 +1,3 @@
-// ui/public/chat/run-proposal-card.mjs — the four-line run proposal card (plan 05, C9, C11, C14; README S10, S26).
-// A person reads what will happen and where in four lines — the title, the brief, the target and workflow, the
-// branches — and answers with one press: Start (or Schedule), Decline, or Advanced, which opens New run filled from
-// the stored card. Settings at their defaults stay off the card; one the proposal changed is a chip. Start sends only
-// what the card named (runBodyFromCard); the server's flip frame, never this card, shows the run once it starts.
-// After an answer the same element is one line (C10, 05-3): the run's dot and word with View run, Declined with Undo,
-// Superseded with See newer, Scheduled with Edit, or Not started. The handle takes every state change in place.
-// The branches are two rows beside one drawing: where the run starts, on the spine, and where its work goes, on the
-// branch that leaves the spine and merges back into it. The source of one project is a button: it opens the branch
-// picker (chat/branch-tree.mjs: Local and Remote, each with its branches), and the branch picked there is the one Start
-// sends, whatever the card named.
 import { registerChatCard } from './extensions.mjs';
 import { button, h } from '../dom.mjs';
 import { icon } from '../icons.mjs';
@@ -33,19 +22,11 @@ import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
 import { andList } from '../../../src/shared/text.mjs';
 
-// '_BUILDER', not '_TYPE', on purpose: 'run-proposal' is a key in the chat card registry, never a `card.type`. A run
-// proposal has no type and is a moment card by cardStatus's rule for typeless cards (chat/moments.mjs); the moments
-// test reads every `*_TYPE = '…'` of a registering file as a card type and would demand a list entry that means nothing.
 export const RUN_PROPOSAL_BUILDER = 'run-proposal';
-/** Several runs in a row (plan 05 C15): a real `card.type`, one of the chat's moment cards (chat/moments.mjs). */
 export const SEQUENCE_CARD_TYPE = 'run-sequence';
 
-/** The run controls (run-controls.mjs chatRunControls) a started line's Stop calls (C18): handed over at registration, since the
- *  cards' ctx holds none. */
 let registeredControls = null;
 
-/** Register the four-line card under RUN_PROPOSAL_BUILDER, and the sequence card under its type. chat-page.mjs calls this
- *  beside registerChatRunLine, with the run controls the started line's Stop uses. */
 export function registerRunProposalCard({ controls = null } = {}) {
   registeredControls = controls && typeof controls === 'object' ? controls : null;
   registerChatCard(RUN_PROPOSAL_BUILDER, buildRunProposalCard);
@@ -60,19 +41,10 @@ const LINE_WORD = Object.freeze({ dismissed: 'Declined', superseded: 'Superseded
 
 const upperFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
-/** The time zone a card's schedule is read in: its rule's, the zone it was proposed in, else this browser's (C13). */
 const scheduleZone = (sch) => (sch && ((sch.rule && sch.rule.tz) || sch.timeZone)) || browserZone();
-/** Worca is starting this card by itself (chat flow C4): still proposed, with `starting` set. A cleared key stays stored
- *  as null, so it is read for truth. The card shows its one line, the word Starting, with no button until the door's
- *  flip clears it (the line is built again then, with its run's row). */
 const startingNow = (block) => Boolean(block) && block.state === 'proposed' && Boolean(block.starting);
-/** Why Worca held this card for the person (C4, `held: { code, why }`): its extra line, or '' (a code with no why draws
- *  none: the card already says it, or the setting asked for the card). */
 const heldWhy = (block) => (block && isObj(block.held) && typeof block.held.why === 'string' ? block.held.why.trim() : '');
-/** The starting line's dot: the run's Starting look, as the run's row draws it before its run is read. */
 const startingMark = (doc) => renderStatusDot(doc, { state: 'starting', ...RUN_STATES.starting });
-/** Which one line a block shows (C10), or null while it is proposed. A failed start that made a run is that run; a card
- *  Worca is starting (C4) shows the started line, with the word Starting. */
 export function lineKindOf(block) {
   const state = block && block.state;
   if (state === 'started' || (state === 'failed' && block.runId) || startingNow(block)) return 'started';
@@ -82,7 +54,6 @@ export function lineKindOf(block) {
 const isScheduled = (card) => Boolean(card.schedule && ['once', 'repeat', 'after'].includes(card.schedule.kind));
 const chainsOnPrevious = (card) => Boolean(card.schedule && card.schedule.kind === 'after' && card.schedule.sourceFromPrevious);
 
-/** The target a defaults or tags read is asked for: `{ projectDir }`, `{ workspaceId }`, or `{}` (No project). */
 function targetQuery(card) {
   const t = cardTarget(card);
   if (t === 'workspace' && card.workspaceId) return { workspaceId: card.workspaceId };
@@ -90,8 +61,6 @@ function targetQuery(card) {
   return {};
 }
 
-/** A text failure line: a network failure in the house words (actionError, with the caught error), a server refusal
- *  in its own words. */
 function refusalLine(what, lost, r) {
   if (r && r.cause !== undefined) {
     const e = actionError(what, r.cause, { lost, lostNext: NETWORK_NEXT });
@@ -100,10 +69,7 @@ function refusalLine(what, lost, r) {
   return String((r && r.error) || '');
 }
 
-/** A branch picked on the card, as the card reads it: its name under Local, `<remote>/<name>` under Remote. */
 const pickText = (pick) => (pick.from === 'remote' ? `${pick.remote || 'origin'}/${pick.name}` : pick.name);
-/** What Start adds for a picked branch: its name, and for one under Remote the sync that starts the run from the
- *  remote's copy (a branch under Local leaves the sync to the project's own setting, as a named branch does). */
 const pickStart = (pick) => ({ sourceBranch: pick.name, ...(pick.from === 'remote' ? { syncBeforeStart: true } : {}) });
 // Why: A match inside another name (dev in dev-2) would hide a warning that is still true.
 function namesBranch(text, name) {
@@ -112,19 +78,7 @@ function namesBranch(text, name) {
   return new RegExp(`(^|[^A-Za-z0-9_/-])${esc}($|[^A-Za-z0-9_/-])`).test(text);
 }
 
-/**
- * The drawings beside the two branch rows, 14 by 44: two 20px rows and the 4px between them, in the icon set's stroke
- * (2 of 24 at 14px). Each row has one dot, at its middle (10 and 34), and there is no other dot: a dot's row says
- * which line of text it is, its column says which branch. The spine (3.5) is the source branch, its dot by the first
- * row.
- *   fork:  the work goes to another branch. A line leaves the spine and ends at the second row's dot, on a column of
- *          its own (10.5); the spine goes on past it.
- *   merge: the run commits onto its source branch. The second row's dot is on the spine too; the work leaves the
- *          spine and comes back into it.
- * The markup is this module's own literal, never data.
- */
 const GRAPH_OPEN = '<svg width="14" height="44" viewBox="0 0 14 44" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">';
-/** A row's dot: filled, 4px, so it reads as that row's mark at a glance (the step dots of the line above are filled too). */
 const DOT = '<circle r="2" fill="currentColor" stroke="none" ';
 const BRANCH_GRAPHS = Object.freeze({
   fork: `${GRAPH_OPEN}<path class="rpc-graph-spine" d="M3.5 12v30"></path>`
@@ -135,14 +89,6 @@ const BRANCH_GRAPHS = Object.freeze({
     + `${DOT}cx="3.5" cy="10"></circle>${DOT}cx="3.5" cy="34"></circle></svg>`,
 });
 
-/**
- * The branch block of a proposed card (C9b), two rows beside one drawing (BRANCH_GRAPHS), each row by its dot: the
- * source, and where the work goes (another branch, or the source itself: the two have different drawings). A run that
- * makes no branch has the first row alone, with the branch icon. The card says what each row reads (`paint`); this keeps the elements, so the source button and its
- * focus stay through every repaint, and it opens the branch picker under that button. The local branches are read once
- * per card, on the first need; the remote's on every opening (the server keeps its fetch 45 s).
- * `onPick({ from, name, remote? })` gets the branch a person picked.
- */
 function createBranchBlock({ doc, ctx, projectDir, isIdle, onPick }) {
   const make = (tag, cls, text) => h(doc, tag, cls, text);
   const el = make('div', 'rpc-branch');
@@ -158,7 +104,7 @@ function createBranchBlock({ doc, ctx, projectDir, isIdle, onPick }) {
   const graph = make('span', 'rpc-branch-graph');
   graph.setAttribute('aria-hidden', 'true');
   el.appendChild(fromRow);
-  let lone = null;   // the first row stands alone, with its own icon (null: nothing painted yet)
+  let lone = null;
   let local = null;
   let menu = null;
   let opening = false;
@@ -177,7 +123,7 @@ function createBranchBlock({ doc, ctx, projectDir, isIdle, onPick }) {
   function close() { if (showing()) menu.close(); menu = null; }
   async function open() {
     if (opening || !isIdle()) return;
-    if (showing()) { close(); return; }   // the button's second press closes its popover
+    if (showing()) { close(); return; }
     opening = true;
     try {
       const remote = read({ fresh: true }).then((b) => (b && b.remote) || null);
@@ -192,16 +138,6 @@ function createBranchBlock({ doc, ctx, projectDir, isIdle, onPick }) {
     el,
     branches,
     close,
-    /**
-     * @param {object} o
-     * @param {string} o.source  what the first row reads
-     * @param {boolean} o.canPick  the source is a button
-     * @param {boolean} o.needed  nothing is picked yet and Start waits for it (the button is the row's call to act)
-     * @param {Node|null} o.dest  the second row's words; null: no second row
-     * @param {boolean} o.merges  the work goes back onto the source branch itself (the merge drawing, not the fork)
-     * @param {string} o.tip  the block's tooltip
-     * @param {{from:string, name:string}|null} o.inUse  the branch the picker marks as the one in use
-     */
     paint({ source, canPick, needed = false, dest = null, merges = false, tip = '', inUse: use = null }) {
       inUse = use;
       from.textContent = source;
@@ -226,16 +162,8 @@ function createBranchBlock({ doc, ctx, projectDir, isIdle, onPick }) {
   };
 }
 
-/**
- * New run's prefill from the stored card (C14: the 05-2b and 05-6 keys). Every setting the proposal holds comes along:
- * the per-agent models as a rerun hold with no run id (the run-only lane, never `rerunOf`), or the preset alone when
- * the card names one; the PR choice, the schedule, the plan, the chat's requirements, and the card link, so a start
- * there marks the card started. `sourceBranch` is a branch the person picked on the card: it wins over the card's own.
- * @returns {Promise<object>}
- */
 export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}) {
   const card = (block && block.card) || {};
-  // The card's chat and its requirements, before any await: by then the panel may show another chat.
   const threadId = typeof ctx.threadId === 'function' ? ctx.threadId() : undefined;
   const reqs = !card.source && typeof ctx.requirementsFor === 'function' ? (ctx.requirementsFor(block.id) || []) : [];
   const target = cardTarget(card) || 'project';
@@ -268,11 +196,9 @@ export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}
     if (ex && ex.error) throw new Error(ex.error);
     if (ex && Array.isArray(ex.extras) && ex.extras.length) p.extras = ex.extras;
   }
-  // What Start would send for the models and the PR choice (runBodyFromCard), so New run gets the same.
   const sent = runBodyFromCard(card, { threadId, cardId: block.id }) || {};
   if (isObj(card.preset) && card.preset.id) {
-    p.presetId = card.preset.id;   // the preset lane wins over a hold
-    // The card's own picks, as its Start sends them: New run puts them back over what the preset fills (M10, C14).
+    p.presetId = card.preset.id;
     const over = {};
     for (const k of ['workflowId', 'guardrailsId', 'engine', 'execEnv', 'tags', 'sourceBranch', 'sourceBranchByKey', 'featureBranch', 'sameAsSource']) {
       if (sent[k] !== undefined) over[k] = Array.isArray(sent[k]) ? sent[k].slice() : isObj(sent[k]) ? { ...sent[k] } : sent[k];
@@ -288,7 +214,6 @@ export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}
   const schedule = scheduleFieldsOf(card.schedule);
   if (schedule) p.schedule = schedule;
   if (reqs.length) p.requirements = reqs.map((r) => ({ ...r }));
-  // A plan card: the plan as New run's Plan source, its brief as the pane's Request (`prompt` above).
   const plan = isObj(card.plan) ? card.plan : null;
   if (plan) {
     p.plan = planInputOfCard(plan);
@@ -298,14 +223,6 @@ export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}
   return p;
 }
 
-/**
- * A press's hold, kept by the host (the panel) per card id, never by the card element (review cycle 1, issue 6). A chat
- * switch disposes the card and builds it again while a Start or Decline POST is out: the new card paints busy from the
- * hold, refuses presses, and takes the press's late outcome (`owner`). A refused press releases its hold at once; an
- * accepted one (`done`) keeps it until the server's copy of the block lands (`serverCopy` marks it, any later frame or
- * resync; the host's paint then calls `settleEnding`, and the card shown takes `ended`: a copy that is still proposed,
- * a ticket handed back, makes it live again) or the card draws its one line. A card's dispose never releases it.
- */
 export function createCardHolds() {
   const holds = new Map();
   const parked = new Map();
@@ -313,14 +230,10 @@ export function createCardHolds() {
     get: (id) => holds.get(id) || null,
     take(id, which) { const h = { id, which, done: false, owner: null }; holds.set(id, h); parked.delete(id); return h; },
     release(h) { if (h && holds.get(h.id) === h) holds.delete(h.id); },
-    /** The card drew its line: its hold ends, and a refusal parked for it is old news (never shown after an Undo). */
     releaseId(id) { holds.delete(id); parked.delete(id); },
-    /** A late outcome no live card took: the next card built for the id shows it. */
     park(id, r) { parked.set(id, r); },
     takeParked(id) { const r = parked.get(id); parked.delete(id); return r; },
-    /** A server copy of the blocks `seen` answers true for landed: an accepted hold among them ends at the next paint. */
     serverCopy(seen) { for (const h of holds.values()) if (h.done && !h.ending && seen(h.id)) h.ending = true; },
-    /** After the host painted the copies: the marked holds end, and the card shown for each hears it. */
     settleEnding() {
       for (const h of [...holds.values()]) {
         if (!h.ending) continue;
@@ -331,42 +244,12 @@ export function createCardHolds() {
   };
 }
 
-/**
- * What both proposal cards stand in: the element, the branch block and the answer row, the extra line, the chips and
- * Start's look, a press's hold and its late outcome, the one line after an answer, the focus, and the handle the
- * host calls. A builder keeps its own lines, what keeps Start from going and what Start sends, and hands them over as
- * functions. They are called from `begin()` on, so they may read what the builder makes after this call.
- * @param {object} o
- * @param {object} o.block  the stored block; `o.ctx` the cards' ctx; `o.controls` the run controls (a line's Stop)
- * @param {string} o.cls  the card's classes; `o.label` its name for a screen reader
- * @param {object} [o.state]  the builder's own fields of `st`
- * @param {(block:object) => string|null} o.kindOf  which one line a block shows, or null while it is proposed
- * @param {() => string} o.titleText  the line's title
- * @param {() => void} o.paintBranch
- * @param {() => ({text:string, tone:string}|null)} o.extraLine  the extra line, below a refusal and a held card's reason
- * @param {(text:string) => boolean} o.replaced  whether a line speaks of the branch the person replaced
- * @param {() => object[]} o.chipsOf
- * @param {() => boolean} o.blocked  whether something keeps Start from going
- * @param {() => string} o.startLabel  Start's words of the moment; `o.startSaid` what a press of it announces
- * @param {() => Promise<object>} o.send  sends the start: `{ ok: true }`, or its refusal. It reads the open chat before
- *   its first await: the POST still goes after a chat switch
- * @param {(r:object) => any} o.forced  `st.forced` once the server asked for a source branch
- * @param {(r:object) => string} o.refusalText  a refused start's words
- * @param {() => object|null} o.row  the started line's row (createRunLineRow's `ident` and `link`), or null while there is
- *   no run to show yet: the line says Starting
- * @param {{word:() => string, open:() => void}|null} [o.scheduled]  the run card's scheduled line and its Edit
- * @param {boolean} [o.undoFocus]  Start takes the focus after an Undo also when a repaint dropped it meanwhile
- * @param {() => void} [o.onAnswered]  the card became its one line: what the builder's own lines close
- * @param {() => void} o.relayout  a width change
- */
 function createProposalShell({ block, ctx, controls, cls, label, state = {}, kindOf, titleText, paintBranch, extraLine, replaced, chipsOf,
   blocked, startLabel, startSaid, send, forced, refusalText, row, scheduled = null, undoFocus = false, onAnswered = () => {}, relayout }) {
   const { doc } = ctx;
   const make = (tag, c, text) => h(doc, tag, c, text);
   const holds = ctx.cardHolds || createCardHolds();
-  // A branch picked on the card is the host's, per card id (as the holds are): a card built again shows it.
   const picks = ctx.cardPicks instanceof Map ? ctx.cardPicks : new Map();
-  /** `cur`: the block as the server has it now (blockChanged). `opening`: Advanced is on its way to New run. */
   const st = { cur: block, dead: false, starting: false, declining: false, opening: false, refusal: '', forced: null,
     pick: picks.get(block.id) || null, gate: undefined, defaults: undefined, current: '', ...state };
 
@@ -379,7 +262,6 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
   const branchBlock = createBranchBlock({ doc, ctx, projectDir: ((block && block.card) || {}).projectDir,
     isIdle: () => !st.dead && !st.starting, onPick: setPick });
   const extra = make('p', 'rpc-extra');
-  // The actions row: the chips, then Decline and the primary at the end.
   const actions = make('div', 'rpc-actions');
   const chips = make('span', 'rpc-chips');
   chips.setAttribute('role', 'list');
@@ -394,19 +276,15 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
   answer.append(decline, start);
   actions.appendChild(answer);
 
-  /** One of the ctx's reads: null when the host has none, or it failed. */
   const need = (fn, ...a) => (typeof ctx[fn] === 'function' ? Promise.resolve().then(() => ctx[fn](...a)).catch(() => null) : Promise.resolve(null));
-  /** A branch picked in the picker; null takes the pick back. Kept by the host, so a card built again has it. */
   function setPick(pick) {
     st.pick = pick || null;
     if (st.pick) { picks.set(block.id, st.pick); st.forced = null; } else picks.delete(block.id);
     paint();
   }
 
-  // ---- the four lines ----
   function extraNow() {
     if (st.refusal) return { text: st.refusal, tone: 'warn', status: true };
-    // Why Worca held the card; a press of Start clears it, as it clears a refusal.
     const why = st.starting ? '' : heldWhy(st.cur);
     if (why && !replaced(why)) return { text: why, tone: 'warn' };
     return extraLine();
@@ -447,22 +325,18 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
     paintStart();
   }
 
-  // ---- the presses: the hold is the panel's (createCardHolds) ----
-  /** The press's outcome reaches the card shown now for this id (its `owner`); none shown: the next one built. */
   function settle(hold, r) {
-    if (r && r.ok) { hold.done = true; return; }   // the flip frame turns the card into its line
-    if (holds.get(block.id) !== hold) return;        // a newer press holds the card now
+    if (r && r.ok) { hold.done = true; return; }
+    if (holds.get(block.id) !== hold) return;
     holds.release(hold);
     if (!(typeof hold.owner === 'function' && hold.owner(hold.which, r))) holds.park(block.id, { which: hold.which, r });
   }
-  /** An accepted press's hold ended on the server's copy: a card still proposed is live again. */
   function ended() {
     if (st.dead || kindOf(st.cur)) return;
     st.starting = false;
     st.declining = false;
     paint();
   }
-  /** A refused press, on this card: false when the card is gone (the outcome waits for the next one). */
   function refused(which, r) {
     if (st.dead) return false;
     if (which === 'decline') {
@@ -481,7 +355,6 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
     paint();
     return true;
   }
-  /** A press's hold, taken; the card paints busy. `flag`: the field of `st` that says so. */
   function hold(which, flag) {
     const taken = holds.take(block.id, which);
     taken.owner = refused;
@@ -493,7 +366,6 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
   }
   const busy = () => st.dead || st.starting || st.declining || st.opening;
   async function pressStart() {
-    // A press while starting (or declining) returns before it touches the busy state.
     if (busy() || blocked()) return;
     const taken = hold('start', 'starting');
     ctx.announce(startSaid);
@@ -505,16 +377,12 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
     let r;
     try { await ctx.postCard(block, { state: 'dismissed' }); r = { ok: true }; } catch (err) { r = { ok: false, cause: err }; }
     settle(taken, r);
-    // The focus goes to the line's Undo, which the dismissed line takes when it paints (renderView): the focus is still
-    // on Decline, or fell to <body> with the tail rebuild. A person who moved meanwhile keeps their place.
     if (r.ok && !st.dead) ctx.announce('Proposal declined');
   }
 
-  // ---- the one line after an answer; a started line is the run's own row (chat/run-line-row.mjs) ----
   const ln = { el: null, kind: null, starting: false, mark: null, word: null, title: null, act: null, row: null, error: '',
     undoing: false, undoAt: undefined };
   const win = ctx.win || (typeof window !== 'undefined' ? window : null);
-  /** The chat's run link of this card: the pipeline id comes with it. */
   function linkOf() { return typeof ctx.runLinkFor === 'function' ? ctx.runLinkFor({ cardId: st.cur.id }) : null; }
   function stopFollow() {
     if (ln.row) ln.row.destroy();
@@ -533,8 +401,6 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
       ln.el = make('p', 'rpc-line');
       ln.el.dataset.line = kind;
       if (kind === 'scheduled') ln.mark = icon(doc, 'schedule', 14);
-      // Worca is starting it, or the start was answered before its run is known: the starting dot and word, and no
-      // View until there is a run to view.
       if (kind === 'started') { ln.mark = startingMark(doc); ln.el.dataset.state = 'starting'; }
       ln.word = make('span', 'rpc-line-word');
       ln.title = make('span', 'rpc-line-title');
@@ -571,7 +437,7 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
   async function undo() {
     if (ln.undoing) return;
     ln.undoing = true;
-    if (undoFocus) ln.undoAt = doc.activeElement;   // the focus at the press: Start takes it only while it is still there
+    if (undoFocus) ln.undoAt = doc.activeElement;
     try {
       await ctx.postCard(st.cur, { state: 'proposed' });
     } catch (err) {
@@ -586,12 +452,9 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
       ln.undoing = false;
     }
   }
-  // Whether the focus is in this card. A repaint of the transcript can take the card out of the page before its new
-  // state lands (the focus then falls to <body> with no relatedTarget); a Tab or a click to another control ends it.
   let focusWithin = false;
   root.addEventListener('focusin', () => { focusWithin = true; });
   root.addEventListener('focusout', (e) => { if (e.relatedTarget && !root.contains(e.relatedTarget)) focusWithin = false; });
-  /** Focus a control of this card once the card is in the page, unless the focus went elsewhere meanwhile. */
   function focusOwn(target) {
     const go = () => {
       if (st.dead || !target.isConnected) return;
@@ -601,7 +464,6 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
     };
     if (root.isConnected) go(); else queueMicrotask(go);
   }
-  /** Draw the state the block is in: the four lines while proposed, else the one line; the element stays. */
   function renderView() {
     const kind = kindOf(st.cur);
     const a = doc.activeElement;
@@ -619,9 +481,9 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
       return;
     }
     st.starting = false;
-    st.declining = false;   // the answer came: an Undo back to proposed must find the card live
-    st.refusal = '';        // an old refusal never waits behind a line for the next proposed paint
-    st.pick = null;         // an answered card keeps no pick: an Undo shows the proposal as it came
+    st.declining = false;
+    st.refusal = '';
+    st.pick = null;
     picks.delete(block.id);
     holds.releaseId(block.id);
     branchBlock.close();
@@ -637,25 +499,19 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
   }
 
   const handle = {
-    /** The registered-card cache hands every change of the block here: a new state or a moved schedule repaints this
-     *  element, so it and the focus stay. */
     statesInPlace: true,
     blockChanged(next) {
       if (st.dead || !next) return;
       st.cur = next;
       renderView();
     },
-    /** The panel's one-second run tick: the started line's link (a first `state` names the pipeline) and its due read. */
     tick() { if (!st.dead && ln.row) ln.row.update({ link: linkOf(), tick: true }); },
-    /** The chat's run links moved; `reread` (a thread load, a reconnect) reads the run or the sequence again. */
     linkChanged(reread = false) { if (!st.dead && ln.row) ln.row.update({ link: linkOf(), reread: !!reread }); },
     relayout,
   };
-  /** The first paint, once the builder is ready → the built card. */
   function begin() {
     if (kindOf(st.cur)) renderView();
     else {
-      // A press of this card still out (the card was rebuilt mid-start): paint busy, and take its outcome.
       const held = holds.get(block.id);
       if (held) {
         if (held.which === 'start') st.starting = true; else st.declining = true;
@@ -679,7 +535,6 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
   return { st, root, full, actions, branchBlock, need, setPick, paint, begin };
 }
 
-/** C9: the card for a stored proposal block → { el, handle, dispose }. */
 export function buildRunProposalCard(block, ctx, controls = registeredControls) {
   const { doc } = ctx;
   const card = (block && block.card) || {};
@@ -700,12 +555,10 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     undoFocus: true, relayout });
   const { st, root, full, actions, branchBlock, need, paint, setPick } = shell;
 
-  // Line 1: the title.
   const title = make('p', 'rpc-title', card.title || '');
   title.title = card.title || '';
   full.appendChild(title);
 
-  // Line 2: the brief with More, a tracker task's chip and title, or the plan the run builds (C12) in the brief's place.
   let brief = null;
   let more = null;
   const plan = isObj(card.plan) ? card.plan : null;
@@ -735,7 +588,6 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     if (String(card.brief).length > BRIEF_MORE_CHARS || /\n/.test(card.brief)) wrap.appendChild(makeMore(brief));
     full.appendChild(wrap);
   }
-  /** More for `target`; `onToggle(open)` swaps what it shows (a text plan's first sentence and its whole text). */
   function makeMore(target, onToggle = null) {
     more = button(doc, 'More', { cls: 'link-btn rpc-more' });
     more.setAttribute('aria-expanded', 'false');
@@ -750,7 +602,6 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     });
     return more;
   }
-  /** C12's three forms: a run's file (pressable: it opens that run's file), a file in the checkout, or pasted text. */
   function planLine() {
     const name = String(plan.name || '');
     const fileIcon = () => icon(doc, 'file', 12);
@@ -771,7 +622,6 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     const line = make('p', 'rpc-plan');
     const run = plan.from === 'run' && typeof plan.run === 'string' && plan.run ? plan.run : '';
     if (run) {
-      // A pressable chip is a link, never a button.badge (an 18px chip is not a control).
       const open = button(doc, null, { cls: 'link-btn rpc-plan-open' });
       open.append(fileIcon(), name);
       open.addEventListener('click', () => call(ctx.openArtifact, { pipelineId: run }, { relPath: String(plan.path || ''), kind: 'plan' }));
@@ -786,7 +636,6 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     return line;
   }
 
-  // Line 3: the target, a separator, the step dots and the workflow's name.
   const meta = make('p', 'rpc-meta');
   const tgt = make('span', 'rpc-target');
   if (target === 'workspace') {
@@ -804,17 +653,14 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
   full.appendChild(meta);
   paintSteps();
 
-  // Line 4: the branches (C9b), two rows, and the extra line (C9c); both left out when empty.
   const branch = branchBlock.el;
   full.appendChild(actions);
-  // Advanced leads the actions row.
-  if (!card.source) {   // a tracker task picks its own task on New run; a plan card hands its plan over (05-6)
+  if (!card.source) {
     const adv = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'rpc-adv', onClick: pressAdvanced });
     adv.append(icon(doc, 'sliders', 14), 'Advanced');
     actions.prepend(adv);
   }
 
-  // ---- what the card reads (C11): the defaults of the moment, the lists, the tag rules ----
   need('runDefaults', targetQuery(card)).then((d) => {
     if (st.dead) return;
     st.defaults = d || null;
@@ -847,21 +693,17 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     steps.title = names.length ? names.join(', ') : (card.workflowName || '');
   }
 
-  // ---- the branch line ----
   function branchShown() {
     if (target === 'project') return Boolean(card.projectDir) && gitOn(doc) && !st.folder;
     return target === 'workspace' && gitOn(doc);
   }
-  /** "Chat runs: source branch" reaches this card: it names no branch and does not start on the run before it. */
   function gateApplies() { return branchShown() && !card.sourceBranch && !chainsOnPrevious(card); }
   function gateLoading() { return gateApplies() && st.gate === undefined && !st.forced; }
-  /** #1820: a failed defaults read (null) asks for nothing; the server checks the branch again at Start. */
   function needsPick() {
     if (target !== 'project' || !gateApplies()) return false;
     if (st.forced) return true;
     return Boolean(st.gate) && st.gate.needs.length > 0;
   }
-  /** #1820 "Fixed branch": the project's Fixed branch starts this card (the server fills it in at Start). */
   function fixedSource() { return target === 'project' && gateApplies() && Boolean(st.gate) && st.gate.mode === 'fixed'; }
   function memberNeeds() {
     if (target !== 'workspace' || !gateApplies()) return [];
@@ -869,7 +711,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     const nameOf = (key) => (members.find((m) => m && m.projectKey === key) || {}).name || key;
     let needs;
     if (st.forced) needs = st.forced.map((k) => (typeof k === 'string' ? { key: k, name: nameOf(k) } : k));
-    else if (!st.gate) return [];   // loading, or a failed read (#1820: the server checks again at Start)
+    else if (!st.gate) return [];
     else needs = st.gate.needs;
     const byKey = isObj(card.sourceBranchByKey) ? card.sourceBranchByKey : {};
     return needs.filter((n) => n && !(n.key && byKey[n.key])).map((n) => n.name || n.key);
@@ -880,8 +722,6 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
       if (b.current && b.current !== 'HEAD') { st.current = b.current; paint(); }
     });
   }
-  /** #1854: the gate needs a branch and the project has one branch: that one is picked, so Start never waits for a
-   *  choice of one. Only at the gate's read: a pick the server refused, or one an answer took back, is not made again. */
   function pickSole() {
     branchBlock.branches().then((b) => {
       if (st.dead || st.pick || !b || !needsPick()) return;
@@ -889,12 +729,8 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
       if (name) setPick({ from: 'local', name });
     });
   }
-  /** The source is one branch of one project, so the person can change it here (a workspace's are in Advanced; a run
-   *  on the branch of the run before it has none to pick). */
   function changeable() { return target === 'project' && branchShown() && !chainsOnPrevious(card); }
-  /** The branch the card starts from when the person picks nothing, or '' while only the server knows it. */
   function ownSource() { return card.sourceBranch || (fixedSource() ? String(st.gate.branch || '') : st.current) || ''; }
-  /** Where the run's work goes, as the second row reads it: `{ node, text }`, or null when the run makes no branch. */
   function destOf() {
     const words = (text) => ({ node: make('span', 'rpc-branch-same', text), text });
     if (card.sameAsSource === true) return words('the same branch');
@@ -905,7 +741,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
       to.append(make('span', 'rpc-branch-head', head), make('span', 'rpc-branch-tail', tail));
       return { node: to, text: feature };
     }
-    if (card.memoryScope) return null;   // a memory run writes notes, never a branch
+    if (card.memoryScope) return null;
     return words(target === 'workspace' ? 'a new branch in each repo' : 'a new branch');
   }
   function paintBranch() {
@@ -929,7 +765,6 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
         tip += ` · ${name}: ${br}`;
       }
     }
-    // What the proposal read about its own branch (remote only, behind) says nothing about a picked one.
     const note = !picked && card.sourceRef ? sourceRefNote(card.sourceRef) : '';
     if (note) tip += ` · ${note}`;
     const own = ownSource();
@@ -938,7 +773,6 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     if (branch.parentNode !== full) meta.after(branch);
   }
 
-  // ---- the extra line (C9c), the first that applies ----
   function tagProblem() {
     const t = st.tags;
     if (!t || !t.enforce || !Array.isArray(t.dims)) return null;
@@ -957,7 +791,6 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     if (tags) out.push(`${tags}. Advanced has the tags.`);
     return out;
   }
-  /** A line about the branch the card came with is no longer true once the person picked another: one that names it. */
   function replaced(text) {
     const pick = changeable() ? st.pick : null;
     const own = ownSource();
@@ -967,14 +800,12 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     const b = blockers();
     if (b.length) return { text: b[0], tone: 'warn' };
     if (card.warning) return { text: String(card.warning), tone: 'warn' };
-    // The proposal's line about its own source branch: gone with that branch.
     if (card.sourceWarning && !(changeable() && st.pick)) return { text: upperFirst(String(card.sourceWarning)), tone: 'warn' };
     if (needsRepo()) return { text: NEEDS_REPO_NOTE, tone: 'warn' };
     if (card.note) return { text: String(card.note), tone: 'note' };
     return null;
   }
 
-  // ---- the chips (C8): worked out against the defaults of the moment ----
   function chipsOf() {
     const d = st.defaults || {};
     const guards = st.options && Array.isArray(st.options.guardrails) ? st.options.guardrails : [];
@@ -991,12 +822,8 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     return shownChips(proposalChips(card, d, labels));
   }
 
-  // ---- the primary ----
   function blocked() { return gateLoading() || blockers().length > 0; }
-  /** What Start sends (the shell took the press's hold). */
   async function send() {
-    // Everything the panel answers from the open chat is read before the first await: the POST still goes after a chat
-    // switch (the hold is the panel's), and by then the panel's thread and model are the other chat's.
     const threadId = ctx.threadId();
     const body = runBodyFromCard(card, { threadId, cardId: block.id });
     if (!body) return { ok: false, error: 'This proposal names no project folder.' };
@@ -1008,7 +835,6 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
       if (ex.extras.length) body.extras = ex.extras;
     }
     if (reqs.length) body.requirements = reqs;
-    // The branch picked on the card wins over the one the card named (a run on the branch of the one before has none).
     if (st.pick && changeable() && !body.sourceFromPrevious) Object.assign(body, pickStart(st.pick));
     try { return await ctx.startRun(body); } catch (err) { return { ok: false, error: 'network error', cause: err }; }
   }
@@ -1026,9 +852,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     }
   }
 
-  // ---- the one line after an answer: what a run's says ----
   function titleText() { return (st.cur.card && st.cur.card.title) || card.title || ''; }
-  /** The run the started line is: the block's live run; the pipeline id comes with the chat's run link. */
   function rowIdent() {
     const none = cardTarget(card) === 'none';
     return { runId: st.cur.runId || null, pipelineId: null, projectKey: none ? NO_PROJECT_KEY : (card.projectKey || null),
@@ -1046,13 +870,11 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     const ms = Date.parse(cur.scheduledFor || (sch && sch.runAt) || '');
     return Number.isFinite(ms) ? formatInstant(ms, tz) : '';
   }
-  /** Edit opens the schedule's row: the series', or a once card's ticket (its `runId`). */
   function openSchedule() {
     const { cur } = st;
     call(ctx.openSchedules, { scheduleId: cur.scheduleId || null, ticketId: cur.scheduleId ? null : (cur.runId || null) });
   }
   function call(fn, ...args) { return typeof fn === 'function' ? fn(...args) : undefined; }
-  /** A width change: More shows only when the clamped brief overflows (a layout is there to ask). */
   function relayout() {
     if (!brief || root.hasAttribute('data-expanded') || !brief.clientHeight) return;
     const over = brief.scrollHeight > brief.clientHeight + 1;
@@ -1062,24 +884,18 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
   return shell.begin();
 }
 
-// ---- several runs in a row (plan 05 C15, 05-5; README S19) ----
-
 const SEQ_CHIP_KEYS = new Set(['engine', 'execEnv', 'guardrails', 'models', 'tags']);
-/** Which one line a sequence card shows, or null while it is proposed. One Worca is starting (C4) shows the started
- *  line, with the word Starting. */
 function sequenceLineKind(block) {
   const state = block && block.state;
   if (startingNow(block)) return 'started';
   return state === 'started' || state === 'failed' || state === 'dismissed' || state === 'superseded' ? state : null;
 }
-/** A sequence card's title: its own, else (plans first, C16) its planning run's. */
 function titleOf(card) {
   const c = isObj(card) ? card : {};
   if (c.title) return String(c.title);
   const first = isObj(c.plansFirst) && Array.isArray(c.members) ? c.members.find(isObj) : null;
   return first ? String(first.title || '') : '';
 }
-/** A member row's third column: `builds on <k>` / `builds on <k> and <m>` and `1 file` / `<n> files`, joined ` · `. */
 function memberFacts(m) {
   const out = [];
   const deps = Array.isArray(m.dependsOn) ? m.dependsOn.filter((d) => Number.isInteger(d)) : [];
@@ -1089,21 +905,11 @@ function memberFacts(m) {
   return out.join(' · ');
 }
 
-/**
- * C15: the card for several runs in a row → { el, handle, dispose }. The four lines (the title; the plans, with More
- * opening the members; the project, the count and the workflow; the source and the branches), the chips, Decline and
- * `Start <n> runs` to plan 04's door (`ctx.startSequence`); no Advanced (D13). After an answer the one line: the
- * sequence's word (`stateMark`), the title and View runs, read with `ctx.readSequence`; Declined with Undo, Superseded.
- * A plans-first card (chat flow C16: `plansFirst`, its one member the planning run, its top-level workflow the build
- * workflow's) never counts its members: the title, the planning run's brief with More, `{project} · plans first, then
- * {build workflow}`, a branch per plan, and Start.
- */
 export function buildRunSequenceCard(block, ctx, controls = registeredControls) {
   const { doc } = ctx;
   const card = (block && block.card) || {};
   const members = Array.isArray(card.members) ? card.members.filter(isObj) : [];
   const n = members.length;
-  // Plans first (C16): the one member is the planning run; how many runs follow is known only once it planned.
   const plansFirst = isObj(card.plansFirst);
   const make = (tag, cls, text) => h(doc, tag, cls, text);
   const shell = createProposalShell({ block, ctx, controls, cls: 'rpc-card rpc-seq',
@@ -1121,8 +927,6 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
   title.title = titleOf(card);
   full.appendChild(title);
 
-  // Line 2: the plans in order, with More opening one row per member under it. Plans first: no plan is written yet,
-  // so the planning run's brief, with More opening the whole of it (as a run card's brief).
   const wrap = make('div', 'rpc-brief-wrap');
   let list = null;
   let brief = null;
@@ -1149,7 +953,6 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     wrap.append(plans, makeMore());
     full.append(wrap, list);
   }
-  /** More: the members' rows, or (plans first) the whole brief; Less closes them. */
   function makeMore() {
     more = button(doc, 'More', { cls: 'link-btn rpc-more' });
     more.setAttribute('aria-expanded', 'false');
@@ -1165,7 +968,6 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     return more;
   }
 
-  // Line 3: the project, the count (plans first: "plans first, then"), the step dots and the build workflow's name.
   const meta = make('p', 'rpc-meta');
   const sep = () => { const s = make('span', 'rpc-sep', '·'); s.setAttribute('aria-hidden', 'true'); return s; };
   const wf = make('span', 'rpc-wf');
@@ -1179,7 +981,6 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
   else meta.append(make('span', 'rpc-target', card.projectName || ''), sep(), make('span', 'rpc-seq-count', `${n} runs`), sep(), wf);
   full.appendChild(meta);
 
-  // Line 4 (C9b), two rows: the source, then one branch per run, each on the one before; the extra line (C9c).
   const branch = branchBlock.el;
   full.appendChild(actions);
 
@@ -1196,7 +997,7 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
         paint();
       });
     }
-    if (needsPick() && !st.pick) {   // #1854: the project's one branch is picked, as on a run's card
+    if (needsPick() && !st.pick) {
       branchBlock.branches().then((b) => {
         if (st.dead || st.pick || !b || !needsPick()) return;
         const name = soleBranchPick({ need: true, branches: b.branches, want: '' });
@@ -1207,18 +1008,14 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
   });
 
   function branchShown() { return Boolean(card.projectDir) && gitOn(doc); }
-  /** "Chat runs: source branch" reaches the card when it names no branch (plan 04's door applies it at Start). */
   function gateApplies() { return branchShown() && !card.sourceBranch; }
   function gateLoading() { return gateApplies() && st.gate === undefined && !st.forced; }
-  /** #1820: a failed defaults read (null) asks for nothing; the door checks the branch again at Start. */
   function needsPick() {
     if (!gateApplies()) return false;
     if (st.forced) return true;
     return Boolean(st.gate) && st.gate.needs.length > 0;
   }
-  /** #1820 "Fixed branch": member 1 starts from the project's Fixed branch (the door fills it in at Start). */
   function fixedSource() { return gateApplies() && Boolean(st.gate) && st.gate.mode === 'fixed'; }
-  /** The branch the card starts from when the person picks nothing, or '' while only the door knows it. */
   function ownSource() { return card.sourceBranch || (fixedSource() ? String(st.gate.branch || '') : st.current) || ''; }
   function paintBranch() {
     if (!branchShown()) { branchBlock.close(); branch.remove(); return; }
@@ -1231,7 +1028,6 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
       inUse: st.pick || (own ? { from: 'local', name: own } : null) });
     if (branch.parentNode !== full) meta.after(branch);
   }
-  /** A line about the branch the card came with is no longer true once the person picked another: one that names it. */
   function replaced(text) {
     const own = ownSource();
     return Boolean(st.pick) && pickText(st.pick) !== own && namesBranch(text, own);
@@ -1242,7 +1038,6 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     if (card.note) return { text: String(card.note), tone: 'note' };
     return null;
   }
-  /** C15's chips: A PR per run, No PR while the default opens one, then C8's named settings. */
   function chipsOf() {
     const d = st.defaults || {};
     const pr = isObj(card.pr) ? card.pr : {};
@@ -1253,15 +1048,12 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     return shownChips(list);
   }
   function blocked() { return gateLoading() || (needsPick() && !st.pick); }
-  /** What Start sends (the shell took the press's hold). */
   async function send() {
-    // The branch picked on the card wins over the one the card named; none picked: the door reads the card.
     const opts = st.pick ? pickStart(st.pick) : {};
     let r;
     try { r = await ctx.startSequence(block, opts); } catch (err) { return { ok: false, error: 'network error', cause: err }; }
     return r && typeof r === 'object' ? r : { ok: false, error: 'The start was not answered.' };
   }
-  /** Answered: the members' rows close, and More says so for an Undo. */
   function closeMembers() {
     if (list) list.hidden = true;
     if (more) {
@@ -1269,7 +1061,6 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
       more.setAttribute('aria-expanded', 'false');
     }
   }
-  /** A width change: a plans-first brief shows More only when its clamp overflows (a layout is there to ask). */
   function relayout() {
     if (!brief || root.hasAttribute('data-expanded') || !brief.clientHeight) return;
     const over = brief.scrollHeight > brief.clientHeight + 1;

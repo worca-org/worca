@@ -1,9 +1,3 @@
-// test/feature-off.test.mjs
-// THE feature-off bar (spec §12, plan Global Constraints): with ZERO plugins
-// installed the plugin system must be invisible — sources are exactly
-// prompt+markdown, the registry has no plugin layer, and createPipeline stamps
-// the default source columns. Runs against a fresh sandbox home; this file is
-// a regression guard and must pass from its very first run.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

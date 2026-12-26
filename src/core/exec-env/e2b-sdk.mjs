@@ -1,14 +1,10 @@
-// src/core/exec-env/e2b-sdk.mjs
-// The ONE place the `e2b` package is imported — lazily, only in e2b mode, so local mode
-// never needs it (optionalDependencies, clarify: e2b-dependency). Mock mode gets the
-// loopback fake (./e2b-fake.mjs); tests inject any module with _setE2bForTests.
 import { join } from 'node:path';
 import { E2B_SDK_VERSION } from './e2b-config.mjs';
 import { createFakeE2b } from './e2b-fake.mjs';
 import { worcaHome } from '../projects.mjs';
 
 let override = null;
-const mockFakes = new Map();   // fake root -> fake (tests switch WORCA_HOME between cases)
+const mockFakes = new Map();
 export function _setE2bForTests(mod) { override = mod; }
 
 export { e2bInstalled } from './backends/e2b.mjs';

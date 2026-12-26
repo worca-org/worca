@@ -1,4 +1,3 @@
-// src/core/title.mjs
 import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
 import { resolveModelEnv, resolveModelCost, estimateCost, isPriceableUsage, catalogHasModel } from './config.mjs';
@@ -13,9 +12,6 @@ import { proseHead, redactHead } from './ask/redact.mjs';
 
 const CLI_DEFAULT_LABEL = 'the CLI default model';
 
-// Whether a catalog id can be spawned right now — the Models list's ready/needs-sign-in
-// state (config.mjs composeCatalog): a bridged entry needs its provider signed in, an
-// unbridged one (the unshadowed built-in) is always ready. Never throws.
 export function modelReady(id) {
   try {
     const bridged = findBridgedEntry(id);
@@ -24,8 +20,6 @@ export function modelReady(id) {
 }
 const MAX_LEN = 60;
 
-/** Cap `text` at `max` chars, masked before the cut: cut at the last space at or after max/2, else hard; drop trailing punctuation. The
- *  window is max+1 so a word ending exactly at the cap survives. */
 export function clipTitle(text, max) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   if (t.length <= max) return t;
@@ -34,14 +28,9 @@ export function clipTitle(text, max) {
   return (sp >= Math.floor(max / 2) ? cut.slice(0, sp) : cut.slice(0, max)).replace(/[\s,;:–—-]+$/, '').trim();
 }
 
-/** The most words a title Worca writes itself keeps: a run's, a chat's, a card's, a group's. A title a person, a plan
- *  or a tracker gave is never cut. */
 export const TITLE_MAX_WORDS = 5;
-// A cut title never ends on one of these ("Add Dark Mode Toggle To").
 const JOINING_WORDS = new Set(['a', 'an', 'the', 'and', 'or', 'of', 'to', 'for', 'in', 'on', 'at', 'by', 'with', 'from', 'into', 'when', '&']);
 
-/** Cap `text` at `max` words. A text within the cap passes whole (whitespace collapsed); a longer one keeps its first
- *  `max` words, less the joining words and punctuation the cut would end on (the plain cut when nothing else is left). */
 export function capTitleWords(text, max = TITLE_MAX_WORDS) {
   const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
   if (words.length <= max) return words.join(' ');
@@ -53,22 +42,7 @@ export function capTitleWords(text, max = TITLE_MAX_WORDS) {
 }
 
 const SOURCE_WORDS = Object.freeze({ slot: 'settings', role: 'role', 'cli-decides': 'cli-decides', 'worca-default': 'worca-default', 'run-model': 'run' });
-/**
- * Which model writes a title, decided PER CALL (#422) through the one job resolver (model-roles.mjs, job `title`):
- *   1. `opts.model`, else WORCA_TITLE_MODEL — explicit (an operator escape hatch, no catalog check)
- *   2. the stored `titleModel` (a project override on a run) — the job's own slot
- *   3. the Quick jobs role ("Let Claude Code decide": no model flag)
- *   4. `opts.runModel` — the model of the run / chat that asked for the title
- *   5. Worca's Quick jobs default; nothing (Claude Code signed out): `refusal`
- * Sync. `deps`: `env`; `stored` (a caller's stored id, owner-checked: a stale id is reported and skipped);
- * `inCatalog` (the owner check, tests); `roles`, `claudeAuth` (tests).
- * @param {{model?:string, runModel?:string}} [opts]
- * @returns {{model:string|null, effort:(string|undefined), source:'explicit'|'env'|'settings'|'role'|'cli-decides'|'run'|'worca-default'|'none',
- *   stale:string|null, refusal:object|null}}
- */
 const claudeCatalogHas = (id) => { try { return catalogHasModel(id, { engine: 'claude' }); } catch { return false; } };
-/** The stored `titleModel` as the title job's own slot: only while the catalog still carries it (#422); a stored id
- *  the catalog lost is `stale` and skipped. */
 function storedTitleOwn(stored = storedTitleModel, has = claudeCatalogHas) {
   let id = '';
   try { id = typeof stored() === 'string' ? stored().trim() : ''; } catch { id = ''; }
@@ -92,12 +66,6 @@ export function resolveTitleModel(opts = {}, { env = process.env, stored = store
   return { model: p.model, effort: p.effort, source, stale: slot.stale ?? p.stale, refusal: p.refusal };
 }
 
-/**
- * What the Settings card shows: the stored id, whether the environment
- * overrides it, and a stale stored id that no longer resolves. `model` is
- * null when titles follow their role or the run's model (the default).
- * @returns {{model:string|null, source:'env'|'settings'|'run', stale:string|null}}
- */
 export function describeTitleModel(deps) {
   const r = resolveTitleModel({}, deps);
   if (r.source === 'env' || r.source === 'settings') return { model: r.model, source: r.source, stale: null };
@@ -112,33 +80,21 @@ const SYSTEM = [
   'If the task is vague or conversational, still output your best-guess topic title.',
 ].join(' ');
 
-/** Normalize raw model output into a safe single-line title (pure, exported for tests). */
 export function sanitizeTitle(raw) {
   if (!raw || typeof raw !== 'string') return '';
-  let t = raw.replace(/```[\s\S]*?```/g, (m) => m.replace(/```/g, '')); // drop fence markers
-  t = t.split(/\r?\n/).map((l) => l.trim()).find((l) => l) || '';        // first non-empty line
-  t = t.replace(/^(?:title|task)\s*[:\-]\s*/i, '');                      // strip "Title:"/"Task:" label
-  t = t.replace(/^["'“”`]+|(?<!["'“”`])["'“”`]+$/g, '').trim();                      // strip wrapping quotes/backticks
-  t = t.replace(/\s+/g, ' ').replace(/(?<!\.)\.+$/, '').trim();                 // collapse ws, drop trailing dots
-  // Cut at a word boundary instead of mid-word ("…you'd li"); one unbroken run hard-slices.
+  let t = raw.replace(/```[\s\S]*?```/g, (m) => m.replace(/```/g, ''));
+  t = t.split(/\r?\n/).map((l) => l.trim()).find((l) => l) || '';
+  t = t.replace(/^(?:title|task)\s*[:\-]\s*/i, '');
+  t = t.replace(/^["'“”`]+|(?<!["'“”`])["'“”`]+$/g, '').trim();
+  t = t.replace(/\s+/g, ' ').replace(/(?<!\.)\.+$/, '').trim();
   t = clipTitle(t, MAX_LEN);
   return t.trim();
 }
 
-// A title that is really a clarifying question / refusal ("I need more context
-// to write a title…"). First-person or plea openers, a trailing question mark,
-// or prose far beyond the 2–5-word instruction all mean the model did not
-// title the task — the caller should keep its provisional title instead.
-// Narrow on purpose (review of PR #376): bare `what`/`which`/`unable`/`please`
-// openers dropped legitimate titles ("What's New Page Redesign", "Which Tab Is
-// Active Indicator", "Unable To Login Error Fix", "Please Wait Spinner Timing").
-// A question is caught by its trailing `?` above; `unable`/`please` count only
-// with the verbs a refusal actually uses.
 const REFUSAL_OPENER_RE =
   /^(?:i(?:['’](?:m|d|ll|ve))?\s|sorry\b|apolog|unfortunately\b|unable to (?:determine|identify|generate|create|provide|write|title|summari[sz]e|infer|tell|help|assist)\b|please (?:provide|share|clarify|give|specify|tell|include|describe|let me know)\b|could you\b|can you\b|tell me\b|what(?:['’]s)? (?:is|are|was|were|do|does|did|would|should|task|work)\b|which (?:task|one|of)\b|help me\b)/i;
 const MAX_WORDS = 12;
 
-/** True when sanitized model output looks like a refusal/question, not a title (pure, exported for tests). */
 export function isRefusalTitle(t) {
   if (!t || typeof t !== 'string') return false;
   if (/\?$/.test(t)) return true;
@@ -146,36 +102,16 @@ export function isRefusalTitle(t) {
   return t.split(' ').length > MAX_WORDS;
 }
 
-/**
- * Produce a concise LLM title for a prompt. Never throws — returns '' on any
- * failure/abort/empty input so the caller keeps the provisional title.
- * `permissionMode` (default 'acceptEdits') exists for Ask Worca: its title call
- * passes 'dontAsk' so the mock dispatcher can never reach a file-writing role.
- * The model: `opts.pick` (the caller's resolved job pick, model-roles.mjs), else the title job resolved here
- * (modelForJob 'title': explicit `opts.model` / WORCA_TITLE_MODEL, the stored titleModel, the Quick role,
- * `opts.runModel`, Worca's Quick default). A refused pick (Claude Code signed out, nothing set) spawns nothing:
- * `onError` gets a JobModelRefusal and the result is ''.
- * The effort reaches the Claude spawn as `effortOverride`: the pick's effort, else AUX_EFFORT.
- * `onError` fires ONCE when the call yields no usable title for any reason but
- * an abort (a spawn failure, a refusal, an empty reply) — the caller logs it on
- * its own channel; `model` is the attempt's id, null for the CLI default.
- * `deps` reaches resolveTitleModel (tests).
- * @param {string} prompt
- * @param {{cwd:string, signal?:AbortSignal, model?:string, runModel?:string, pick?:object, effort?:string, onError?:(info:{model:string|null, error:Error})=>void, bin?:string, mock?:boolean, envScrub?:boolean, envAllowlist?:string[], tools?:string[], strictMcpConfig?:boolean, settingSources?:string[], disableSlashCommands?:boolean, mcpConfigPath?:string, permissionMode?:string, onCost?:(c:{costUsd:number, usage:object|null, model:string|null})=>void, run?:Function, bridgeTag?:string}} opts
- * @param {Parameters<typeof resolveTitleModel>[1]} [deps]
- * @returns {Promise<string>}
- */
 export async function generateTitle(prompt, opts = {}, deps) {
   const text = String(prompt || '').trim();
   if (!text) return '';
   const engine = typeof opts.engine === 'string' && opts.engine && opts.engine !== 'claude' ? opts.engine : null;
   const report = (m, error) => {
     if (typeof opts.onError !== 'function') return;
-    try { opts.onError({ model: m || (engine ? `${engine}'s default model` : null), error }); } catch { /* a logging sink must never fail the caller */ }
+    try { opts.onError({ model: m || (engine ? `${engine}'s default model` : null), error }); } catch {}
   };
   let pick;
   if (opts.pick && typeof opts.pick === 'object') pick = opts.pick;
-  // Another engine titles on the model it was handed, or its own default — never the Claude catalog.
   else if (engine) pick = { model: (typeof opts.model === 'string' && opts.model.trim()) || null, source: 'explicit', stale: null, refusal: null };
   else if (deps) pick = resolveTitleModel(opts, deps);
   else {
@@ -201,14 +137,6 @@ export async function generateTitle(prompt, opts = {}, deps) {
   return r.title || '';
 }
 
-/**
- * What one helper call (a title, the Overview, a PR description or comment check, the Away review, the Auto
- * classifier) cost. A bridged model's upstream figure wins (the CLI prices an id it does not know at $0); it is read
- * once, so the tag is forgotten after. Else the CLI's figure through the model's cost override (resolveModelCost).
- * Null when neither gives a number (a per-token price and no usage): each caller decides what an unknown cost books.
- * @param {{model?:string|null, costUsd?:number|null, usage?:object|null, bridgeTag?:string|null}} call
- * @returns {number|null}
- */
 export function helperCost({ model, costUsd, usage, bridgeTag }) {
   const up = bridgeTag ? bridgeCostFor(bridgeTag) : null;
   if (up) { forgetBridgeTag(bridgeTag); return up.costUsd; }
@@ -217,86 +145,52 @@ export function helperCost({ model, costUsd, usage, bridgeTag }) {
   return Number.isFinite(c) ? c : null;
 }
 
-/**
- * One tool-less helper text call (a run/chat title, an Ask next-prompt suggestion) on `model`
- * (undefined → no --model flag). Resolves the model's raw text. Throws when the call itself fails
- * (an AbortError on a stop). Every priced result — a 429 retry spawns again — is booked through
- * opts.onCost; a bridged call cut before its `result` books its upstream's figure before rethrowing.
- * `engine`: null for Claude.
- * @returns {Promise<string>}
- */
 export async function auxTextCall({ systemPrompt, prompt, model, engine = null }, opts = {}) {
   try {
-    // A provider 429 (a shared free pool) is retried with the recovery backoff;
-    // nothing else is — a title is cosmetic, and an unspawnable CLI (stamped
-    // network) would only make the run wait for it.
     const { text } = await withRecoveryRetry(() => (opts.run || runClaude)({
       cwd: opts.cwd || process.cwd(),
       systemPrompt,
       prompt,
       model,
-      // Aux calls keep their model choice but still route through the catalog's
-      // env (design §4.8) — a global entry matching this id carries its routing
-      // env everywhere the id is used.
-      modelEnv: engine ? undefined : resolveModelEnv(model, { tag: opts.bridgeTag || undefined }),   // tag: read a bridged model's upstream cost back
+      modelEnv: engine ? undefined : resolveModelEnv(model, { tag: opts.bridgeTag || undefined }),
       // Why: Read-only is not enough for a chat: without askLockdown the engine's own tools can read any file.
       ...(engine ? { engine, sandbox: 'read-only', ...(opts.askLockdown ? { askLockdown: true, envScrub: true } : {}) } : {}),
       effort: opts.effortOverride || (engine && typeof opts.effort === 'string' && opts.effort) || AUX_EFFORT,
       permissionMode: opts.permissionMode || 'acceptEdits',
-      allowedTools: [],            // empty → no --allowedTools flag → claude defaults; pure text gen
+      allowedTools: [],
       signal: opts.signal,
-      spawnKind: 'aux',            // credential broker: a short-lived token (broker-client.mjs)
-      // Title generation runs DURING a pipeline run, so it must honor the same
-      // guardrails as the run itself. All three are undefined when absent, and
-      // runClaude treats undefined as "not passed" — existing callers are unchanged.
+      spawnKind: 'aux',
       bin: opts.bin,
-      // A run configured with claude:{mock:true} (tests, `--mock`) must title
-      // through runMock too: runClaude decides mock-vs-real from THIS field or
-      // WORCA_MOCK, and the 29 test files that only pass the option spawned the
-      // developer's real binary 157x per `npm test` (2026-08-30).
       mock: opts.mock,
       envScrub: opts.envScrub,
       envAllowlist: opts.envAllowlist,
-      // Ask Worca (ask-worca-design.md §6.8): sandbox hardening pass-through for the
-      // chat's background title call. All undefined for every existing caller, and
-      // runClaude emits nothing for undefined — pipeline title argv is unchanged.
-      // A pipeline title passes neither: no built-in tools and no MCP servers on Claude, so a task prompt full of
-      // instructions cannot get the title model to carry them out (it ran in the run's worktree under acceptEdits:
-      // edits, sub-agents and cost while the implementer worked). Ask passes its own sandbox lists.
       tools: opts.tools ?? (engine ? undefined : []),
       strictMcpConfig: opts.strictMcpConfig ?? (engine ? undefined : true),
       settingSources: opts.settingSources,
       disableSlashCommands: opts.disableSlashCommands,
       mcpConfigPath: opts.mcpConfigPath,
-      // true ⇒ Claude Code keeps no session transcript of this call (Guide's check of a draft). Undefined for every other caller.
       noSessionPersistence: opts.noSessionPersistence,
-      // Every priced result is real spend (a 429 retry spawns again): hand it to the caller to book.
       onEvent: normalizingOnEvent((e) => {
-        // A locked-down chat's helper call on an engine that reports no cost: priced from its tokens with the chat's
-        // rates (opts.rates, ask/chat-price.mjs), as the chat's own turns are.
         if (e?.type === 'result' && e.costUsd == null && engine && opts.rates && isPriceableUsage(e.usage)) e = { ...e, costUsd: estimateCost(e.usage, opts.rates) };
         if (e?.type !== 'result' || e.costUsd == null || typeof opts.onCost !== 'function') return;
         const usage = e.usage ?? null;
         const c = helperCost({ model, costUsd: e.costUsd, usage, bridgeTag: opts.bridgeTag });
-        // An unpriceable call books the CLI's own figure here, as titles always have.
-        try { opts.onCost({ costUsd: c ?? Number(e.costUsd), usage, model: model || null }); } catch { /* a sink never fails the call */ }
+        try { opts.onCost({ costUsd: c ?? Number(e.costUsd), usage, model: model || null }); } catch {}
       }),
     }), { classes: ['rate_limit'], signal: opts.signal });
     return typeof text === 'string' ? text : '';
   } catch (err) {
-    // A bridged call cut before its `result` (a stop) was still billed by its upstream: book that figure.
     const up = opts.bridgeTag ? bridgeCostFor(opts.bridgeTag) : null;
     if (up && typeof opts.onCost === 'function') {
       forgetBridgeTag(opts.bridgeTag);
-      try { opts.onCost({ costUsd: up.costUsd, usage: null, model: model || null }); } catch { /* a sink never fails the call */ }
+      try { opts.onCost({ costUsd: up.costUsd, usage: null, model: model || null }); } catch {}
     }
     throw err;
   }
 }
 
-const MAX_PARSE_TRIES = 200; // bounds the {…} scan on a long, brace-heavy reply
+const MAX_PARSE_TRIES = 200;
 
-/** The string `title` of the first {…} span in `text` that parses as JSON, or null. */
 function jsonTitle(text) {
   let tries = 0;
   for (let start = text.indexOf('{'); start !== -1; start = text.indexOf('{', start + 1)) {
@@ -310,12 +204,6 @@ function jsonTitle(text) {
   return null;
 }
 
-/**
- * The title from the reply's `{"title": …}` object, wherever it sits among other text and braces.
- * A reply that opens with `{` (bare or ```json-fenced) but holds no such object is null: unreadable
- * JSON is never the title. Any other reply is a plain-text title (codex, plain-text fakes), even one
- * that contains braces of its own ("Support {} In Config Parser").
- */
 function parseTitle(out) {
   const text = String(out || '');
   const title = jsonTitle(text);
@@ -324,12 +212,6 @@ function parseTitle(out) {
   return sanitizeTitle(text);
 }
 
-/**
- * One title spawn on `model` (undefined → no --model flag). Resolves `{title}`
- * on a usable title, `{aborted:true}` on a stop, `{error}` on an empty reply or
- * a refusal, and `{error, thrown:true}` when the call itself failed. Never
- * throws; every priced result is booked through opts.onCost as `model`. `engine`: null for Claude.
- */
 async function titleAttempt(text, model, opts, engine = null) {
   try {
     const out = await auxTextCall({
@@ -339,15 +221,12 @@ async function titleAttempt(text, model, opts, engine = null) {
     }, opts);
     const title = parseTitle(out);
     if (title === null) return { error: new Error(`the model reply had no readable {"title": …} object: ${redactHead(out, 120)}`) };
-    // An empty reply or a refusal is the model answering, not the model missing: not `thrown`, never retried.
     if (!title) return { error: new Error('the model returned an empty reply') };
     if (isRefusalTitle(title)) return { error: new Error(`the model did not write a title: ${redactHead(title, 120)}`) };
-    // D35: a mock engine's marker ("[mock] planner-plan: no MOCK_OUT given") is never a title; '' keeps the one the run has.
     if (/^\[mock\]/i.test(title)) return { error: new Error(`the engine returned a mock marker, not a title: ${redactHead(title, 120)}`) };
-    // The refusal check above read the whole reply; a title that is one keeps at most TITLE_MAX_WORDS words.
     return { title: capTitleWords(title) };
   } catch (err) {
-    if (err && err.name === 'AbortError') return { aborted: true }; // run was stopped — caller keeps provisional
+    if (err && err.name === 'AbortError') return { aborted: true };
     return { error: err instanceof Error ? err : new Error(String(err)), thrown: true };
   }
 }

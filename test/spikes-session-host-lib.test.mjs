@@ -1,5 +1,3 @@
-// test/spikes-session-host-lib.test.mjs — the spike library's pure half, and every spike's --dry path. No real
-// harness is spawned: child_process is mocked to throw inside dryRun, and the only real spawns are `node` itself.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
@@ -65,8 +63,6 @@ test('bigPrompt and runTurn dry: the argv the spike would spawn', async () => {
   assert.deepEqual(r.argv, ['-p', 'p', '--output-format', 'stream-json', '--verbose', '--resume', 'S', '--agents', '/tmp/a.json', '--max-turns', '4']);
 });
 
-// ---- beyond revision 3 (D1–D5) --------------------------------------------------------------------------------
-
 test('toolResult, hostAgentCalls, assistantMessages, sumUsage: the per-call views the spikes read', () => {
   assert.deepEqual(toolResult(F, 'T1'), { isError: false, text: 'ALPHA', meta: F[5].tool_use_result });
   assert.equal(toolResult(F, 'nope'), null);
@@ -82,8 +78,6 @@ test('strip: absolute paths and stderr do not survive either (the S9 fixture is 
     tool_use_result: { stderr: 'boom', filePath: '/Users/someone/repo/a.txt' } }));
   assert.ok(!out.includes('/Users/someone') && !out.includes('boom'), out);
   assert.ok(out.includes('"R1"') && out.includes('"Read"'));
-  // Review M1: worca's `cat` sub-agent hook puts its whole payload in hook_response.output; init carries memory paths;
-  // Glob's filenames and tool errors carry absolute paths; any other string is backstopped by root replacement.
   const home = homedir();
   const tmp = realpathSync(tmpdir());
   const run = join(tmp, 'worca-spikes', 'S9', 'work-local');
@@ -91,7 +85,6 @@ test('strip: absolute paths and stderr do not survive either (the S9 fixture is 
   const frames = [
     { type: 'system', subtype: 'init', session_id: 'S9', model: 'claude-haiku-4-5', tools: ['Agent', 'mcp__corp-srv__query'], cwd: run,
       memory_paths: { auto: `${home}/.claude/projects/${dashed(run)}/memory/` }, scratchpad_path: `${tmp}/scratch`,
-      // Cycle-2 review m1: the owner's installed inventory and other free text.
       skills: ['owner-skill'], slash_commands: ['owner-cmd'], agents: ['owner-agent'],
       plugins: [{ name: 'owner-plugin', source: 'owner-market' }], mcp_servers: [{ name: 'corp-srv', status: 'connected' }],
       plugin_errors: [{ message: 'owner-plugin-error' }] },
@@ -192,11 +185,8 @@ test('verdict: one JSON line; pass:null leaves the exit code alone', () => {
   assert.deepEqual(JSON.parse(lines[0]), { spike: 'S10-codex', pass: null, facts: { skipped: 'not installed' } });
 });
 
-// ---- the --dry harness used by Tasks 2–10 -------------------------------------------------------------------------
-
 const SPAWNERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'];
 
-/** Run a spike's main(['--dry']) in-process with every child_process entry point mocked to throw. */
 async function dryRun(main, env = {}) {
   const lines = [];
   const saved = {};
@@ -247,8 +237,6 @@ test('S2 definitionFacts: null without child evidence; a child holding Bash or r
   const none = { toolsRestrict: null, maxTurnsHonoured: null, childToolsWithList: null };
   assert.deepEqual(s2Facts([]), none, 'no Agent call');
   assert.deepEqual(s2Facts([host]), none, 'the child left no frame');
-  // Cycle-2 review M1: sub-agents emit no init, so a child that did tool work of its own and never tried Bash (told to
-  // run it first) is the positive evidence (D20).
   assert.deepEqual(s2Facts([host, msg('m1', read('R1')), msg('m2', read('R2'))]),
     { toolsRestrict: true, maxTurnsHonoured: true, childToolsWithList: null }, 'cut after 2 messages with work left; no init, no Bash try');
   assert.equal(s2Facts([host, msg('m1', { type: 'text', text: 'I have no Bash tool.' })]).toolsRestrict, null,
@@ -262,7 +250,6 @@ test('S2 definitionFacts: null without child evidence; a child holding Bash or r
   const bash = [host, msg('m1', { type: 'tool_use', id: 'B1', name: 'Bash', input: {} }),
     { type: 'user', parent_tool_use_id: 'A1', message: { content: [{ type: 'tool_result', tool_use_id: 'B1', content: 's2' }] } }];
   assert.equal(s2Facts(bash).toolsRestrict, false, 'a Bash call that ran');
-  // Review M3: a child that emitted a Bash tool_use held Bash; only an unknown-tool error shows `tools` removed it.
   const refused = (text) => [host, msg('m1', { type: 'tool_use', id: 'B1', name: 'Bash', input: {} }), { type: 'user',
     parent_tool_use_id: 'A1', message: { content: [{ type: 'tool_result', tool_use_id: 'B1', is_error: true, content: text }] } }];
   assert.equal(s2Facts(refused('This command requires approval')).toolsRestrict, false,
@@ -308,7 +295,7 @@ test('S3 denyFacts: true only when the child is refused in the host\'s deny word
   const HOST = 'echo s3-denied > s3c-host.txt';
   const CHILD = 'echo s3-denied > s3c.txt';
   const DENIED = (cmd) => `Permission to use Bash with command ${cmd} has been denied.`;
-  const NO_GRANT = 'This command requires approval';                 // `claude -p`, Bash with no grant (CLI 2.1.293–2.1.308)
+  const NO_GRANT = 'This command requires approval';
   const turn = (text, isError = true) => [use('H1', HOST), res('H1', DENIED(HOST), true), agent, use('C1', CHILD, 'A1'), res('C1', text, isError, 'A1')];
   const absent = { hostWrote: false, childWrote: false };
   assert.deepEqual(denyFacts(turn(DENIED(CHILD)), absent), { denyMatchesHost: true, denyReachesChildren: true });
@@ -320,10 +307,8 @@ test('S3 denyFacts: true only when the child is refused in the host\'s deny word
     null, 'not the host\'s refusal wording');
   assert.deepEqual(denyFacts(turn('', false), { hostWrote: false, childWrote: true }), { denyMatchesHost: true, denyReachesChildren: false },
     'the child wrote the file');
-  // Cycle-2 review m2: the rule refused the child's Bash; a file it then made with Write is not the Bash rule failing.
   assert.equal(denyFacts(turn(DENIED(CHILD)), { hostWrote: false, childWrote: true }).denyReachesChildren, true,
     'refused in the host\'s wording, then wrote the file another way');
-  // Cycle-2 review s1: the CLI embeds command.trim(), so a command with trailing whitespace is masked trimmed too.
   assert.equal(denyFacts([use('H1', HOST), res('H1', DENIED(HOST), true), agent, use('C1', `${CHILD}\n`, 'A1'),
     res('C1', DENIED(CHILD), true, 'A1')], absent).denyReachesChildren, true, 'a trailing newline in the child\'s command');
   assert.deepEqual(denyFacts([use('H1', HOST), res('H1', '', false)], { hostWrote: true, childWrote: false }),
@@ -387,7 +372,7 @@ test('S7a replacesDefaultFrom: only markers the definition does not carry; null 
 });
 
 test('s7-repo fixture: task A starts red (the off-by-one), task B green; CLAUDE.md carries the marker; no nested .git', () => {
-  assert.equal(sum([1, 2, 3]), 5);                 // the bug PLAN-A.md asks to fix
+  assert.equal(sum([1, 2, 3]), 5);
   assert.equal(slug('  Hello   World '), 'hello-world');
   const at = (p) => new URL(`../tools/spikes/session-host/fixtures/s7-repo/${p}`, import.meta.url);
   assert.match(readFileSync(at('CLAUDE.md'), 'utf8'), /^Project rule MARK-CLAUDEMD-7: tests live in test\/\.$/m);
@@ -416,7 +401,7 @@ test('S9 --dry: with and without --forward-subagent-text per CLI; worca\'s sub-a
 test('S10 --dry: installed engines print their two turns through the adapters\' builders; a missing one a skipped verdict', async () => {
   const bin = tmpDir('s10-path-');
   try {
-    for (const e of ['codex', 'opencode']) writeFileSync(join(bin, e), '#!/bin/sh\nexit 99\n', { mode: 0o755 });   // never run: --dry only looks them up
+    for (const e of ['codex', 'opencode']) writeFileSync(join(bin, e), '#!/bin/sh\nexit 99\n', { mode: 0o755 });
     const { argv, verdicts } = await dryRun(s10, { PATH: bin });
     assert.equal(argv.length, 4, argv.join('\n'));
     assert.match(argv[0], /^dry codex turn 1: codex exec --json --skip-git-repo-check --ignore-user-config --sandbox workspace-write .*agents\.s10a\.config_file=.*agents\.s10b\.config_file=.* -m \S+ -$/);
@@ -432,7 +417,7 @@ test('S10 --dry: installed engines print their two turns through the adapters\' 
 test('RESULTS.md: every spike row present; the Decisions block is the first fenced JSON block, parses, and is self-consistent', () => {
   const md = readFileSync(new URL('../tools/spikes/session-host/RESULTS.md', import.meta.url), 'utf8');
   for (const row of ['S1', 'S2', 'S3', 'S4', 'S6', 'S7a', 'S7b', 'S8b', 'S9', 'S10-codex', 'S10-copilot', 'S10-opencode']) {
-    assert.match(md, new RegExp(`^\\| ${row} \\| [^|\\s][^|]* \\|`, 'm'), row);         // a non-empty Pass cell
+    assert.match(md, new RegExp(`^\\| ${row} \\| [^|\\s][^|]* \\|`, 'm'), row);
   }
   const FENCE = String.fromCharCode(96).repeat(3);
   const D = JSON.parse(md.split(FENCE + 'json')[1].split(FENCE)[0]);

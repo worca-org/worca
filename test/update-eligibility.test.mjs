@@ -1,6 +1,3 @@
-// test/update-eligibility.test.mjs
-// Who may update Worca from the app (issue #841): shared installs, source builds, the `worca ui`
-// supervisor, the npm global folder, mock mode and the dry run. No real npm: exec is a fake.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, chmodSync } from 'node:fs';

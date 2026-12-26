@@ -1,4 +1,3 @@
-// test/async-util.test.mjs — the small promise helpers every core module shares (src/core/async-util.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { abortError, isAbort, mapLimit, sleep } from '../src/core/async-util.mjs';

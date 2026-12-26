@@ -1,4 +1,3 @@
-// test/readiness.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, rmSync, readdirSync } from 'node:fs';
@@ -20,7 +19,6 @@ const CRAWL = { pass: true, control: true, a: { spec: 'tree:base', tree: SHA }, 
   coverage: { screens: 3, routes: { registered: 2, visited: 2, unvisited: [], unfillable: [] }, elements: { found: 5, exercised: 4, skipped: 1, byReason: {} } } };
 const FP = { css: 'c', html: 'h', routes: 'r', routeCount: 1 };
 const RAISES = [{ file: 'ui/server.mjs', from: 9972, to: 10085, why: "dev's own growth" }];
-// a Playwright JSON report for e2e:extension: `afterStatus` on the migrated tree, 'unexpected' on the base (dev's darwin baselines)
 const pwReport = (st) => ({ suites: [{ title: 'visual.spec.mjs', specs: [{ title: 'sidebar light', tests: [{ projectName: '', status: st }] }] }] });
 
 function fakeDeps({ failOpenPrs = false, noAuth = false, badSha = false, gateFailed = false, splitterMissing = false, e2eFail = null, targets = [TARGET], gone = [], afterStatus = 'unexpected', calls = [], crawl = CRAWL, parityPass = true } = {}) {

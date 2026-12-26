@@ -1,6 +1,4 @@
-// test/helpers/chat-links-boot.mjs — the shared boot and fixtures of ui-chat-links-app.test.mjs and ui-chat-links-app-panel.test.mjs (split to keep each host file near 12 tests).
 import assert from 'node:assert/strict';
-// Static, so its afterEach (each test's jsdom window released, its timers stopped) is a file-level hook.
 import { bootChat, ok } from './chat-panel-boot.mjs';
 import { sleep } from './wait.mjs';
 
@@ -54,7 +52,6 @@ export async function boot({ url = `http://localhost:4317/#chat/${TID}`, setting
   return { ...ctx, doc, rec, link, clickLink, items, model };
 }
 
-// One files card holding every kind a card shows (row 12b / 12c / 12e).
 export const KIND_ITEMS = [
   ['report.pdf', 'pdf', 'application/pdf'], ['deck.docx', 'office', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
   ['notes.md', 'markdown', 'text/markdown'], ['data.csv', 'csv', 'text/csv'], ['data.json', 'json', 'application/json'],
@@ -63,7 +60,6 @@ export const KIND_ITEMS = [
 ].map(([name, kind, mime], i) => ({ attId: `att_0000000${i}`, name, kind, mime, bytes: 120 }));
 export const KIND_CARD = { kind: 'card', id: 'card_00000001', state: 'shown', card: { type: 'files', title: 'Every kind', items: KIND_ITEMS } };
 export const IMAGES = new Set(['image', 'svg']);
-/** Click each item's main control in turn; → per item 'popup' or the new Files tab's attKind. The pop-up is closed after each. */
 export async function clickEveryKind(a) {
   const seen = [];
   for (const item of KIND_ITEMS) {

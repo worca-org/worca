@@ -1,7 +1,3 @@
-// test/exec-env-pipeline.test.mjs
-// The harness lifecycle of the e2b execution environment (plans/e2b-execution-design.md §5, §8–§10), in mock mode
-// on the loopback fake: one sandbox per run, step outputs and code synced home, asks park the sandbox, pause parks
-// and resume reconnects, a lost sandbox fails the run cleanly, the capacity queue, and local mode unchanged.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -32,7 +28,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const POSIX = { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false, timeout: 180_000 };
 const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'worca-cc.mjs');
 const home = useTempHome(after, 'worca-e2b-pipeline-home-');
-// Settings live under $HOME/.worca-cc: never the developer's real file.
 const userHome = tmpDir('worca-e2b-pipeline-user-');
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
 const realGitConfig = join(process.env.HOME || '', '.gitconfig');
@@ -59,7 +54,6 @@ const fakeEvents = () => {
   const f = join(worcaHome(), 'tmp', 'e2b-fake', 'events.ndjson');
   return existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 };
-/** A fresh loopback fake for one in-process run. */
 function useFake() {
   const fake = createFakeE2b({ root: tmp('worca-e2b-fake-') });
   _setE2bForTests(fake);
@@ -67,7 +61,6 @@ function useFake() {
   return fake;
 }
 const ofType = (fake, type) => fake.events.filter((e) => e.type === type);
-/** Answer every ask one tick after it opens (_ask installs pendingQuestion after emitting). */
 function answerAll(orch) {
   orch.on('question', (q) => setImmediate(() => {
     const payload = q.kind === 'gate' ? { decision: 'continue' }
@@ -100,7 +93,6 @@ test('CLI end to end: one sandbox per run, the agents\' code reaches the local b
   assert.equal(ev.filter((e) => e.type === 'kill').length, 1, 'killed at teardown');
   assert.ok(!existsSync(join(worcaHome(), 'tmp', 'e2b-fake', ev[0].sandboxId)), 'no sandbox dir left');
   assert.ok(!existsSync(join(worcaHome(), 'tmp', 'e2b', row.id)), 'no scratch dir left');
-  // the mock implementer wrote src/feature.mjs INSIDE the sandbox; it reached the local branch commit
   const branch = JSON.parse(row.branch).feature;
   assert.match(execFileSync('git', ['-C', repo, 'show', `${branch}:src/feature.mjs`], { encoding: 'utf8' }), /\S/);
 });
@@ -135,8 +127,6 @@ test('local mode is unchanged: no outcome key, no sandbox, no resume-point key',
 test('CLI: an e2b run the remote layer cannot take is refused before anything is created (non-zero exit)', POSIX, () => {
   const repo = freshRepo();
   const before = getDb().prepare('SELECT COUNT(*) AS n FROM pipelines').get().n;
-  // WORCA_MOCK alone leaves claude.mock off, so the gate checks the helper jobs' codex on this machine: never the real one.
-  // Permissive guardrails: codex cannot enforce the default set's rules, and that refusal would come first.
   const r = spawnSync(process.execPath, [CLI, '--project', repo, '--prompt', 'demo task', '--yes', '--engine', 'codex', '--exec-env', 'e2b',
     '--guardrails', 'permissive'],
     { env: { ...process.env, WORCA_HOME: home, WORCA_MOCK: '1', WORCA_RUN_ROOT: 'legacy', HOME: userHome, USERPROFILE: userHome,
@@ -263,7 +253,6 @@ test('a waiting question publishes when its parked sandbox will be released, and
   assert.equal(Object.hasOwn(orch.getState(), 'execEnvWaitUntil'), false, 'cleared once nothing waits');
 });
 
-/** e2bMaxSandboxes: 1 in the temp user settings (settings tests must opt in to the home fallback). */
 function withCap1(fn) {
   const prev = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
   mkdirSync(join(userHome, '.worca-cc'), { recursive: true });
@@ -322,7 +311,6 @@ test('preflight refusals: a workspace run, the legacy run-root mode; a plain moc
   assert.equal(createOrchestrator({ projectDir: repo, prompt: 'x', claude: { mock: true } }).execEnvStartRefusal(), null, 'local');
 });
 
-/** Start an e2b run and pause it once the sandbox exists and a step finished; resolves the paused run's id. */
 async function pausedRun(fake, repo, { beforePause = () => {} } = {}) {
   const orch = createOrchestrator({ projectDir: repo, workflowId: 'wf_default', prompt: 'pause in e2b', auto: true,
     claude: { mock: true }, execEnv: 'e2b' });
@@ -361,7 +349,6 @@ test('resume after the project environment was built while paused replaces the s
   const first = ofType(fake, 'create')[0];
   assert.equal(first.template, 'worca-agent');
   assert.equal(saved.resumePoint.execEnv.environment, 'worca-agent', 'the resume point names the template');
-  // The project's environment is built while the run waits.
   const name = `worca-agent-${key}`;
   recordProjectBuild(key, 'e2b', { name, id: 'tpl1', buildId: 'b1', specHash: 'h', baseVersion: 'v' });
   const orch2 = createOrchestrator({ projectDir: repo, auto: true, claude: { mock: true }, resume: saved });
@@ -375,7 +362,6 @@ test('resume after the project environment was built while paused replaces the s
   const audit = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(id).map((e) => e.text).join('\n');
   assert.match(audit, new RegExp(`template changed \\(worca-agent → ${name} \\(build b1\\)\\)`));
 
-  // Same name, new build: the sandbox from build b1 is replaced too; same build reattaches.
   const id2 = await pausedRun(fake, repo);
   const saved2 = readPipelineForResume(id2);
   assert.equal(saved2.resumePoint.execEnv.environmentBuild, 'b1');
@@ -396,7 +382,6 @@ test('resume after the sandbox died while paused continues in a fresh sandbox; a
   const repo = freshRepo();
   const id = await pausedRun(fake, repo);
   const saved = readPipelineForResume(id);
-  // A refusal (here the legacy run-root mode) runs before the row is claimed: it stays paused.
   const prev = process.env.WORCA_RUN_ROOT;
   process.env.WORCA_RUN_ROOT = 'legacy';
   try {
@@ -435,14 +420,12 @@ test('a resumed run that fails before it reconnects kills its parked sandbox', P
   const repo = freshRepo();
   const id = await pausedRun(fake, repo);
   const saved = readPipelineForResume(id);
-  // A setup failure the policy pauses keeps the parked sandbox in the new point (nothing reconnected yet).
   const again = createOrchestrator({ projectDir: repo, auto: true, claude: { mock: true }, resume: saved });
   again._registerEngineConfig = async () => { throw new Error('setup hiccup'); };
   assert.equal((await again.resume()).status, 'paused');
   const repaused = readPipelineForResume(id);
   assert.equal(repaused.resumePoint.execEnv.sandboxId, saved.resumePoint.execEnv.sandboxId);
   assert.equal(fake.live.size, 1);
-  // A terminal failure before _resumeExecEnv ends the run: its parked sandbox goes.
   const orch2 = createOrchestrator({ projectDir: repo, auto: true, claude: { mock: true }, resume: repaused });
   orch2._registerEngineConfig = async () => { throw markTerminal(new Error('setup broke')); };
   const r = await orch2.resume();
@@ -498,8 +481,6 @@ test('a resumed run gets a fresh relay: the old one is killed, a route on the ne
   const first = new E2bExecEnv(makeEnvOpts(tmp, sdk, f));
   await first.start();
   assert.equal(first.relay.alive, true);
-  // A worca restart: the first env's process is gone (it never closes, and never restarts its relay); its sandbox
-  // and relay are not.
   first.relay.onDrop = null;
   const from = sdk.events.length;
   const second = await E2bExecEnv.reconnect(first.resumeRecord(), makeEnvOpts(tmp, sdk, f));
@@ -523,8 +504,6 @@ test('a resumed run gets a fresh relay: the old one is killed, a route on the ne
   first._stopHeartbeat();
 });
 
-// A remote spawn's model calls go through the relay (plans/model-relay-design.md §4): an E2B env on the
-// loopback fake whose `claude` calls the model the way the CLI does, with whatever the sandbox env holds.
 async function relayedClaudeEnv(t, extra = {}) {
   const seen = [];
   const init = JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' });
@@ -569,8 +548,6 @@ test('a remote run on a bridged model is no longer refused', POSIX, (t) => withR
   assert.equal(env.relay.routes.size, 0, 'the route closed with the spawn');
 }));
 
-// Plan Task 13: deny-all egress (allowOut empty). The relay rides the command's stdio and the sandbox's loopback, which
-// E2B keeps open under deny-all (plans/2026-10-22-e2b-kill-egress-checks.md §2), so a Claude step still reaches its model.
 test('a Claude step reaches its model through the relay with the sandbox egress closed (allowOut empty)', POSIX, (t) => withRealClaude(async () => {
   const seen = [];
   const bridge = http.createServer((req, res) => {

@@ -1,5 +1,3 @@
-// ui/public/projects/readiness-menu.mjs — how ready a project is for agents: the chip, its menu with each check, and the card in the
-// project's settings.
 import { h } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { jsonResult } from '../http.mjs';
@@ -11,24 +9,16 @@ import { LEVEL_WORDS, readinessMenuModel, renderLevelLabel, renderReadinessChip 
 import { failedTitle } from '../action-errors.mjs';
 import { jumpTo } from '../shell/jump-to.mjs';
 
-// The row summary of a fresh report (the server's summaryOf, report.mjs).
 const summaryOfClient = (r) => ({ level: r.level, failingCount: r.counts.mustFix + r.counts.shouldFix, ...r.counts });
 
 export function createReadinessMenu({ deps }) {
   const { state, router, projectByKey } = deps;
 
-  // ---- Agent readiness: a chip per project row, its popover, the ignore list and the per-tool setting ----------
-  // The row chip paints from the cache-only `readiness` summary on GET /api/projects. A project with no
-  // summary yet is evaluated once per page load (warmReadiness) and the summaries are re-read after.
-  // The row chip is status only (the whole row opens the project page); the project page header's chip opens the
-  // popover with the final report (GET /api/projects/:key/readiness): only the tools the project uses are
-  // judged. `readiness-changed` frames refetch it. Every string in a report is server data: textContent only.
-  const readinessReports = {};        // projectKey → last full report
-  const readinessHeadChips = new Map();   // projectKey → { chip, menu, fly }: the header chip's popover, reused across repaints
-  /** The header chip record of one project, or of all projects. */
+  const readinessReports = {};
+  const readinessHeadChips = new Map();
   const readinessRecs = (key) => (key ? [readinessHeadChips.get(key)] : [...readinessHeadChips.values()]).filter(Boolean);
-  const readinessTried = new Set();   // keys the cold-start warm-up already asked for
-  let readinessOff = false;           // GET answered {disabled: true}: no chips, no more asking
+  const readinessTried = new Set();
+  let readinessOff = false;
 
   async function fetchReadinessReport(key, { refresh = false } = {}) {
     const { ok, data } = await jsonResult('GET', `/api/projects/${encodeURIComponent(key)}/readiness${refresh ? '?refresh=1' : ''}`);
@@ -44,7 +34,7 @@ export function createReadinessMenu({ deps }) {
   }
 
   async function syncReadinessSummaries() {
-    const { data } = await jsonResult('GET', '/api/projects');   // without an answer: keep the summaries we have
+    const { data } = await jsonResult('GET', '/api/projects');
     for (const q of Array.isArray(data.projects) ? data.projects : []) {
       const p = q && projectByKey(q.key);
       if (p) p.readiness = q.readiness || null;
@@ -64,8 +54,6 @@ export function createReadinessMenu({ deps }) {
     if (router.currentShownView === 'projects') paintReadinessChips();
   }
 
-  // Re-read one project's report (`refresh` re-evaluates past the server cache) and repaint what shows it:
-  // the row chip, the open flyout and the project settings cards (`cards: false` for the card that asked).
   async function refreshReadiness(key, { refresh = false, cards = true } = {}) {
     const report = await fetchReadinessReport(key, { refresh });
     if (!report) return;
@@ -76,7 +64,6 @@ export function createReadinessMenu({ deps }) {
     if (cards) for (const card of document.querySelectorAll('.readiness-settings-card')) if (card.dataset.key === key) void fillReadinessCard(card, key);
   }
 
-  // Show one project's page with its report open (the add-project toast's action): the header chip opens it once painted.
   let readinessOpenOnPaint = null;
   function openReadinessBreakdown(key) {
     readinessOpenOnPaint = key;
@@ -84,8 +71,6 @@ export function createReadinessMenu({ deps }) {
     else location.hash = `projects/${key}`;
   }
 
-  // The row chip is status only, like the row's other chips: the row stays a row and the whole of it opens the page. The
-  // row names the chip in aria-describedby, so its state is read with the row.
   function paintReadinessChips() {
     for (const item of document.querySelectorAll('#projects-list .pl-item[data-key]')) {
       const key = item.dataset.key;
@@ -100,8 +85,6 @@ export function createReadinessMenu({ deps }) {
     }
   }
 
-  // The chip is the flyout's trigger (createFlyout toggles it on click); the menu lives on <body> and is
-  // filled when it opens. One per project for the page's life — createFlyout's document listeners are never removed.
   function newReadinessChip(key, chip, { closeOn = document.querySelector('.main') } = {}) {
     chip.setAttribute('role', 'button');
     chip.tabIndex = 0;
@@ -113,19 +96,16 @@ export function createReadinessMenu({ deps }) {
     menu.hidden = true;
     document.body.appendChild(menu);
     const rec = { chip, menu, fly: null };
-    // 'below': under the chip, left-aligned, height limited to the room below; only .rp-body scrolls.
     rec.fly = createFlyout({ doc: document, win: window, trigger: chip, menu, mode: 'below', closeOn, onOpen: () => void openReadinessMenu(key, rec) });
     chip.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
       e.preventDefault();
       e.stopPropagation();
-      chip.click();   // detail 0: createFlyout reads it as a keyboard open
+      chip.click();
     });
     return rec;
   }
 
-  // The project page header's chip, beside the name: the list row's chip and popover, kept in its own record. A page
-  // opened straight from a link has no summary yet: read the report once, then paint.
   function paintReadinessHeadChip(screen, key) {
     const slot = screen && screen.querySelector('.pd-rd-slot');
     if (!slot || !key) return;
@@ -147,15 +127,12 @@ export function createReadinessMenu({ deps }) {
       readinessHeadChips.set(key, rec);
     }
     if (rec.chip.parentNode !== slot) slot.replaceChildren(rec.chip);
-    // The toast's "See what to add": open once this navigation is over (a hashchange closes every popover).
     if (readinessOpenOnPaint === key) {
       readinessOpenOnPaint = null;
       requestAnimationFrame(() => requestAnimationFrame(() => { if (rec.chip.isConnected) rec.fly.open({ focus: true }); }));
     }
   }
 
-  // The Settings card's "View report": the header chip's popover, opened once this click is over (the flyout closes on
-  // a click outside it) and after the header is scrolled into view (it closes on a scroll of the page).
   function openReadinessFromCard(key) {
     const rec = readinessHeadChips.get(key);
     if (!rec || !rec.chip.isConnected) return;
@@ -178,7 +155,6 @@ export function createReadinessMenu({ deps }) {
       rec.menu.replaceChildren(Object.assign(document.createElement('div'), { className: 'rp-head', textContent: 'Readiness could not be read.' }));
       return;
     }
-    // Keep the reader's place across a repaint: which boxes are open and where the body is scrolled.
     const open = [...rec.menu.querySelectorAll('.rp-more')].map((d) => d.open);
     const body = rec.menu.querySelector('.rp-body');
     const top = body ? body.scrollTop : 0;
@@ -188,9 +164,6 @@ export function createReadinessMenu({ deps }) {
     if (next) next.scrollTop = top;
   }
 
-  // The popover: head with the level and "N of M checks pass"; the tools this project uses; one line naming
-  // the tools that are not judged; failing repository checks; the passed and ignored boxes; a fixed foot.
-  // Every string from the report is server data: textContent only.
   function buildReadinessMenu(key, report) {
     const m = readinessMenuModel(report, { engineLabel });
     const el = (tag, cls, text) => h(document, tag, cls, text);
@@ -203,7 +176,6 @@ export function createReadinessMenu({ deps }) {
     head.append(title);
     const end = el('div', 'rp-head-end');
     if (LEVEL_WORDS[m.level]) end.append(renderLevelLabel(m.level, { doc: document }));
-    // Closes this popover like Escape: a pointer click lets go of focus, a key press hands it back to the chip.
     const close = el('button', 'btn btn-sm btn-quiet btn-icon rp-close');
     close.append(icon(document, 'x', 14));
     close.type = 'button';
@@ -229,7 +201,6 @@ export function createReadinessMenu({ deps }) {
       if (LEVEL_WORDS[t.level]) row.append(renderLevelLabel(t.level, { doc: document }));
       if (t.detail) row.append(el('span', 'rp-tool-d', t.detail));
       if (t.fix) row.append(el('span', 'rp-tool-f', t.fix));
-      // The run engine is always judged: its "(runs use it)" reason says so, and it gets no button.
       if (!t.runs) {
         const btn = el('button', 'btn btn-sm btn-quiet rp-act', 'Not used here');
         btn.type = 'button';
@@ -245,11 +216,9 @@ export function createReadinessMenu({ deps }) {
       }
       body.append(row);
     }
-    // Plain text: the foot's Settings link is the one way to change it.
     if (m.notJudged.length) body.append(el('div', 'rp-notjudged', `Not judged: ${m.notJudged.join(', ')}.`));
 
     body.append(sec('Repository', 'Applies to every tool'));
-    // The shared severity chip (.issue-sev), its tone from the row's .sev-* class.
     const GROUP = { blocker: 'Must fix', warn: 'Should fix', info: 'Advice' };
     const SEV = { blocker: 'sev-critical', warn: 'sev-minor', info: 'sev-suggestion' };
     for (const sev of ['blocker', 'warn', 'info']) {
@@ -308,17 +277,13 @@ export function createReadinessMenu({ deps }) {
     return frag;
   }
 
-  // The settings PATCH replaces a whole value, so each write reads the list (or map) and writes it back. One chain per
-  // project keeps those read-then-write pairs in click order: a second quick click reads what the first one wrote.
-  const readinessWrites = new Map();   // projectKey → the tail of its write chain
+  const readinessWrites = new Map();
   function queueReadinessWrite(key, fn) {
     const next = (readinessWrites.get(key) || Promise.resolve()).then(fn, fn);
     readinessWrites.set(key, next.catch(() => {}));
     return next;
   }
 
-  // Add (`ignored`) or drop one check id on the project's own `readiness.ignore` list. Resolves to the
-  // PATCH's answer; the other ids on the list, known or not, are kept. A failed read writes nothing.
   function setReadinessIgnore(key, checkId, ignored) {
     const url = `/api/projects/${encodeURIComponent(key)}/settings`;
     return queueReadinessWrite(key, async () => {
@@ -331,8 +296,6 @@ export function createReadinessMenu({ deps }) {
     });
   }
 
-  // Set one tool's readiness choice ('used' | 'unused' | 'detect') on the project's own readiness.tools map.
-  // Resolves to the PATCH's answer and `prev`, the choice before it (for Undo); a failed read writes nothing.
   function setReadinessTool(key, engine, value) {
     const url = `/api/projects/${encodeURIComponent(key)}/settings`;
     return queueReadinessWrite(key, async () => {
@@ -346,31 +309,26 @@ export function createReadinessMenu({ deps }) {
     });
   }
 
-  // The popovers live on <body>, outside every view: any hash navigation (Back, a link) closes them.
   function closeReadinessPopovers() {
     for (const rec of readinessRecs()) if (rec.fly.isOpen()) rec.fly.close();
   }
 
-  // The project's Settings tab, scrolled to the Agent readiness card once that card has filled (fillReadinessCard).
   let readinessScrollTo = null;
   const settingsCardOf = (key) => [...document.querySelectorAll('.readiness-settings-card')].find((c) => c.dataset.key === key);
   const goToCard = (key) => jumpTo(() => settingsCardOf(key), { field: (c) => c, behavior: 'auto' });
   function openReadinessSettings(key) {
     closeReadinessPopovers();
     const hash = `projects/${key}/settings`;
-    // Already on that tab (the header chip's popover): no hashchange will refill the card, so go to it now.
     if (location.hash === `#${hash}` && settingsCardOf(key)) { goToCard(key); return; }
     readinessScrollTo = key;
     location.hash = hash;
   }
 
-  // The project page's Settings tab: a Detect / Used / Not used control per tool, then one switch per check
-  // (on = skipped for this project).
   function buildReadinessSettingsCard(key) {
     const card = document.createElement('section');
     card.className = 'card readiness-settings-card';
     card.dataset.key = key;
-    card.tabIndex = -1;   // openReadinessSettings focuses it
+    card.tabIndex = -1;
     void fillReadinessCard(card, key);
     return card;
   }
@@ -409,12 +367,11 @@ export function createReadinessMenu({ deps }) {
         b.addEventListener('click', async () => {
           if (b.disabled || e.setting === v) return;
           msg.textContent = '';
-          const hadFocus = document.activeElement === b;   // before the disable: a browser blurs a disabled button
+          const hadFocus = document.activeElement === b;
           const was = [...seg.children].map((x) => x.disabled);
           for (const x of seg.children) x.disabled = true;
           const { ok, status } = await setReadinessTool(key, name, v);
           if (!ok) {
-            // Keep the card (a refresh would rebuild it and wipe the message) and hand the buttons back.
             msg.textContent = failedTitle(status, 'Could not save.', 'It may not have been saved.');
             [...seg.children].forEach((x, i) => { x.disabled = was[i]; });
             if (hadFocus) b.focus();
@@ -427,7 +384,6 @@ export function createReadinessMenu({ deps }) {
       row.append(seg);
       const finds = e.detectedReason ? `Detect finds: ${e.detectedReason}` : 'Detect finds nothing';
       const judged = e.used ? `Judged: ${LEVEL_WORDS[e.level] || e.level}.` : 'Not judged.';
-      // The run engine's note below already says runs use it: its line says only how it is judged.
       row.append(Object.assign(document.createElement('span'), { className: 'rs-find', textContent: runs ? judged : `${finds}. ${judged}` }));
       if (runs) row.append(Object.assign(document.createElement('span'), { className: 'rs-note', textContent: 'Runs use this tool, so it is always judged. To stop, change the Run engine setting.' }));
       card.append(row);
@@ -469,7 +425,6 @@ export function createReadinessMenu({ deps }) {
     card.appendChild(msg);
   }
 
-  /** The listeners of the page, put on once by app.js. */
   function wire() {
     window.addEventListener('hashchange', closeReadinessPopovers);
   }

@@ -1,8 +1,3 @@
-// src/core/pr/azure.mjs
-// Azure DevOps pull requests over REST 7.1 (fetch; no az CLI). The PR half of Ship-it for a base remote
-// on dev.azure.com — git-info.mjs dispatches here by forge. Auth from azure-credentials.mjs.
-//
-/** @typedef {{ ok:true, url:string, number:number|null, existed:boolean } | { ok:false, error:string, kind?:'auth'|'unsupported'|'failed' }} PrCreateResult */
 import { azureAuthHeader, azureWorkItemsAuthHeader, readAzureCredentials } from '../azure-credentials.mjs';
 import { azurePrUrl, parseAzurePrUrl } from '../../shared/azure-remote.mjs';
 import { sameRepo } from '../forge.mjs';
@@ -19,7 +14,6 @@ const enc = encodeURIComponent;
 
 let _fetch = (...a) => globalThis.fetch(...a);
 export const _testing = {
-  // A scripted fetch sees today's calls: no limit window, unless a test names a dir (host-rate-limit useDir).
   setFetch(fn) {
     _fetch = typeof fn === 'function' ? fn : (...a) => globalThis.fetch(...a);
     if (typeof fn === 'function') limitsTesting.suspendUnlessDir();
@@ -35,17 +29,11 @@ const client = createRestClient({
   noCredential: 'no Azure DevOps credential: set WORCA_ADO_TOKEN (Code: Read & Write) where worca runs',
   headers: ({ auth, text }) => ({ accept: text ? 'text/plain' : 'application/json', 'content-type': 'application/json', 'x-tfs-fedauthredirect': 'Suppress', ...auth }),
   send: async (url, init, { version }) => ({ res: await _fetch(withVersion(url, version), init), at: url }),
-  // A rejected PAT answers 401 — or 203 with a sign-in page when the redirect is not suppressed.
   refusal: (status) => (status === 401 || status === 203 ? 'Azure DevOps refused the token (expired, revoked, or missing the Code scope)' : null),
   resetHeader: 'x-ratelimit-reset',
   errorText: (status, json) => `Azure DevOps ${status}${json?.message ? `: ${json.message}` : ''}`,
 });
 
-/**
- * One REST call: rest.mjs's `request`, with its options and its errors. `version` overrides the api-version (preview
- * APIs); `text: true` reads a plain-text body (build logs) into `text` instead of `json`. `auth` replaces the role's
- * Code PAT header (work item chips: azureWorkItemsAuthHeader); its fields win over the request's own.
- */
 export async function adoFetch(role, url, { env = process.env, auth = azureAuthHeader(role, env), ...options } = {}) {
   return client.request(url, { ...options, auth });
 }
@@ -58,7 +46,6 @@ const toPr = (coords, pr) => ({
   mergeable: MERGE[pr?.mergeStatus] || 'UNKNOWN',
 });
 
-/** Azure caps a PR description at 4,000 chars: cut at a paragraph boundary. */
 export function fitDescription(body, max = DESCRIPTION_MAX) {
   const text = String(body || '');
   if (text.length <= max) return text;
@@ -74,7 +61,6 @@ export function forkRefusal(baseRepo) {
   return `Azure DevOps pull requests between repositories (forks) are not supported yet; push to ${baseRepo?.name || 'the base remote'}.`;
 }
 
-/** { ok } | { ok:false, reason } — no network. */
 export async function available({ env = process.env } = {}) {
   return readAzureCredentials(env).mode !== 'none'
     ? { ok: true }
@@ -83,12 +69,11 @@ export async function available({ env = process.env } = {}) {
 
 async function activePr(baseRepo, head, base, env) {
   const q = `searchCriteria.sourceRefName=${enc(`refs/heads/${head}`)}&searchCriteria.targetRefName=${enc(`refs/heads/${base}`)}&searchCriteria.status=active`;
-  const { json } = await adoFetch('read', `${repoApi(baseRepo)}/pullrequests?${q}`, { env, gate: false });   // part of a create
+  const { json } = await adoFetch('read', `${repoApi(baseRepo)}/pullrequests?${q}`, { env, gate: false });
   const pr = Array.isArray(json?.value) ? json.value.find((x) => !x.forkSource) : null;
   return pr ? toPr(baseRepo, pr) : null;
 }
 
-/** @returns {Promise<PrCreateResult>} */
 export async function createPr({ base, head, title, body = '', baseRepo, pushRepo = null, workItemId = null, draft = false, env = process.env }) {
   if (!baseRepo?.org) return { ok: false, kind: 'failed', error: 'the base remote is not an Azure DevOps repository' };
   if (pushRepo && !sameRepo(pushRepo, baseRepo)) return { ok: false, kind: 'unsupported', error: forkRefusal(baseRepo) };
@@ -96,7 +81,7 @@ export async function createPr({ base, head, title, body = '', baseRepo, pushRep
     sourceRefName: `refs/heads/${head}`, targetRefName: `refs/heads/${base}`,
     title: title || head, description: fitDescription(body || title || head),
     ...(workItemId ? { workItemRefs: [{ id: String(workItemId) }] } : {}),
-    ...(draft === true ? { isDraft: true } : {}),   // a new PR only: a 409 recovers the existing one as-is
+    ...(draft === true ? { isDraft: true } : {}),
   };
   try {
     const { json } = await adoFetch('write', `${repoApi(baseRepo)}/pullrequests`, { method: 'POST', body: payload, env });
@@ -111,8 +96,6 @@ export async function createPr({ base, head, title, body = '', baseRepo, pushRep
   }
 }
 
-/** { state: OPEN|MERGED|CLOSED|null, url, number, isDraft, mergeable } | null — never throws, unless `strict` (then
- *  only a 404 is null and every other failure, an unreadable answer too, throws its adoFetch error). */
 export async function viewPr({ prUrl, env = process.env, strict = false }) {
   const p = parseAzurePrUrl(prUrl);
   if (!p) return null;
@@ -124,12 +107,9 @@ export async function viewPr({ prUrl, env = process.env, strict = false }) {
   } catch (e) { return lookupFailure(e, strict); }
 }
 
-// ── Chat answer chips (src/core/ask/refs.mjs): a title and a lifecycle, bounded by CHIP_TIMEOUT_MS ─────────────
 export const CHIP_TIMEOUT_MS = 10_000;
 const CHIP_STATE = { active: 'open', completed: 'merged', abandoned: 'closed' };
 
-/** One PR by organization, project and id (the Code PAT's read role): { kind:'pr', title, state:'open'|'draft'|
- *  'merged'|'closed' } | null. Never throws. */
 export async function prSummary({ org, project, number, env = process.env, timeoutMs = CHIP_TIMEOUT_MS }) {
   try {
     const { json } = await adoFetch('read', `https://dev.azure.com/${enc(org)}/${enc(project)}/_apis/git/pullrequests/${Number(number)}`, { env, timeoutMs });
@@ -139,8 +119,6 @@ export async function prSummary({ org, project, number, env = process.env, timeo
   } catch { return null; }
 }
 
-/** Work items in ONE organization (at most 200 ids, one call), read with azureWorkItemsAuthHeader: Map<id, { kind:
- *  'workitem', title, state, type }>. An id Azure leaves out (unknown, no access) is not in the map. Never throws. */
 export async function workItemSummaries({ org, ids, env = process.env, timeoutMs = CHIP_TIMEOUT_MS }) {
   const out = new Map();
   const list = [...new Set(Array.isArray(ids) ? ids : [])].filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, 200);
@@ -154,33 +132,23 @@ export async function workItemSummaries({ org, ids, env = process.env, timeoutMs
       if (!f || !Number.isInteger(w.id) || typeof f['System.Title'] !== 'string' || typeof f['System.State'] !== 'string') continue;
       out.set(w.id, { kind: 'workitem', title: f['System.Title'], state: f['System.State'], type: typeof f['System.WorkItemType'] === 'string' ? f['System.WorkItemType'] : '' });
     }
-  } catch { /* no answer: the chips keep their refs */ }
+  } catch {}
   return out;
 }
 
-/**
- * { state: OPEN|MERGED, url, number, isDraft, mergeable } | null — OPEN first, then MERGED, like the GitHub lookup;
- * `includeClosed` adds the newest abandoned PR (CLOSED) as the last resort. Never throws, unless `strict` (see viewPr).
- */
 export async function findPrForBranch({ head, baseRepo, includeClosed = false, env = process.env, strict = false }) {
   if (!head || !baseRepo?.org) return null;
   try {
     const q = `searchCriteria.sourceRefName=${enc(`refs/heads/${head}`)}&searchCriteria.status=all&$top=30`;
     const { json } = await adoFetch('read', `${repoApi(baseRepo)}/pullrequests?${q}`, { env });
     if (!Array.isArray(json?.value)) throw fail('failed', 'malformed Azure DevOps listing');
-    const prs = json.value.filter((x) => !x?.forkSource)   // a fork's same-named branch is not ours
+    const prs = json.value.filter((x) => !x?.forkSource)
       .map((x) => toPr(baseRepo, x));
     const pick = (state) => prs.find((x) => x.state === state);
     return pick('OPEN') || pick('MERGED') || (includeClosed && pick('CLOSED')) || null;
   } catch (e) { return lookupFailure(e, strict); }
 }
 
-/**
- * The PRs of one repo created since `minTime` (ISO), as raw API objects (the list is newest first). Throws adoFetch
- * errors (metrics status). `complete` is false when `maxPages` full pages ran out before the listing reached `minTime`:
- * older PRs inside the window may exist beyond the cap, so a branch with no match is UNKNOWN, not "no PR" (M2).
- * @returns {Promise<{ prs: object[], complete: boolean }>}
- */
 export async function listPullRequests(coords, { minTime = null, maxPages = 10, top = 100, env = process.env } = {}) {
   const min = minTime ? Date.parse(minTime) : NaN;
   const before = (p) => Number.isFinite(min) && !!p?.creationDate && Date.parse(p.creationDate) < min;
@@ -190,18 +158,13 @@ export async function listPullRequests(coords, { minTime = null, maxPages = 10, 
       ...(minTime ? [`searchCriteria.minTime=${enc(minTime)}`, 'searchCriteria.queryTimeRangeType=created'] : [])].join('&');
     const { json } = await adoFetch('read', `${repoApi(coords)}/pullrequests?${q}`, { env });
     const items = Array.isArray(json?.value) ? json.value : [];
-    // minTime/queryTimeRangeType are unconfirmed in 7.1 (design §8): filter locally too.
     out.push(...items.filter((p) => !before(p)));
-    if (items.length < top) return { prs: out, complete: true };                 // the listing ended
-    // The list is ordered by pullRequestId descending, i.e. newest created first (§7 manual check). Test the page's
-    // LAST (oldest) item, not any item: once the oldest on a page predates minTime, later pages hold only older PRs.
+    if (items.length < top) return { prs: out, complete: true };
     if (before(items.at(-1))) return { prs: out, complete: true };
   }
   return { prs: out, complete: false };
 }
 
-/** Work item to link on create: a run from the Azure Boards source, or from an automation's work item (#711)
- *  ("org/project#123"), in the base repo's org. */
 export function workItemIdFromSourceRef(sourceRef, baseRepo) {
   let ref = null;
   try { ref = typeof sourceRef === 'string' ? JSON.parse(sourceRef) : sourceRef; } catch { return null; }
@@ -211,18 +174,13 @@ export function workItemIdFromSourceRef(sourceRef, baseRepo) {
   return m && m[1].toLowerCase() === baseRepo.org.toLowerCase() ? Number(m[2]) : null;
 }
 
-// ── Watch PR (#619) ─────────────────────────────────────────────────────────
-// The Azure DevOps half of the PR watch adapter. Each answer is the snapshot shape pr-watch.mjs's
-// collectTriggers reads (the GitHub field names), so the watcher itself stays forge-blind. Failures are
-// { ok:false, class:'rate-limit'|'auth'|'failed', error }, like the gh adapter's.
-
 const POLICY = Object.freeze({
-  build: '0609b952-1397-4640-95ec-e00a01b2c241',          // Build validation
-  status: 'cbdc66da-9728-4af8-aada-9a5a32e4a226',         // Status check (an external service's PR status)
-  minReviewers: 'fa4e907d-c16b-4a4c-9dfa-4906e5d171dd',   // Minimum number of reviewers
+  build: '0609b952-1397-4640-95ec-e00a01b2c241',
+  status: 'cbdc66da-9728-4af8-aada-9a5a32e4a226',
+  minReviewers: 'fa4e907d-c16b-4a4c-9dfa-4906e5d171dd',
   requiredReviewers: 'fd2167ab-b0be-447a-8ec8-39368250530e',
 });
-const PREVIEW = '7.1-preview.1';                            // policy evaluations: list
+const PREVIEW = '7.1-preview.1';
 const UNRESOLVED = new Set(['active', 'pending']);
 const STATUS_STATE = { succeeded: 'SUCCESS', failed: 'FAILURE', error: 'ERROR', pending: 'PENDING', notSet: 'EXPECTED', notApplicable: 'NEUTRAL' };
 const EVALUATION_STATE = { approved: 'SUCCESS', rejected: 'FAILURE', broken: 'ERROR', queued: 'PENDING', running: 'PENDING' };
@@ -233,7 +191,6 @@ const projectApi = (p) => `https://dev.azure.com/${enc(p.org)}/${enc(p.project)}
 const prApi = (p) => `${repoApi(p)}/pullRequests/${p.number}`;
 const branchOf = (ref) => (typeof ref === 'string' && ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null);
 const statusKey = (genre, name) => (genre ? `${genre}/${name}` : String(name || ''));
-// Anyone who can comment on an Azure Repos PR is a member of its project: there is no outside contributor.
 const member = (identity) => ({ author: { login: identity?.uniqueName || identity?.id || null }, authorAssociation: 'MEMBER' });
 const live = (ev) => ev?.configuration && ev.configuration.isEnabled !== false && !ev.configuration.isDeleted && ev.status !== 'notApplicable';
 
@@ -252,11 +209,6 @@ async function listEvaluations(p, projectId, env) {
 
 const buildName = (ev) => ev.configuration.settings?.displayName || ev.context?.buildDefinitionName || ev.configuration.type?.displayName || 'Build';
 
-/**
- * The checks of a PR. Azure Repos runs PR builds only through a build validation policy, so its evaluations are
- * the checks (blocking = required); a status check policy makes an external service's status required. Statuses no
- * policy covers are listed as optional. An evaluation with a build is a `check` (its log is readable); one without (not queued yet, broken) is a `status` keyed by name and head.
- */
 function checksOf(p, evaluations, statuses, headSha) {
   const contexts = []; const covered = new Set();
   for (const ev of evaluations.filter(live)) {
@@ -277,7 +229,6 @@ function checksOf(p, evaluations, statuses, headSha) {
       contexts.push({ type: 'status', context: key || cfg.type?.displayName || 'Status check', state, targetUrl: null, isRequired, headSha });
     }
   }
-  // The newest status per context (the list holds one entry per post, across iterations).
   for (const [key, s] of latestStatuses(statuses)) {
     if (covered.has(key)) continue;
     contexts.push({ type: 'status', context: key, state: STATUS_STATE[s.state] || 'EXPECTED', targetUrl: s.targetUrl || null, isRequired: false, headSha });
@@ -295,12 +246,6 @@ function latestStatuses(statuses) {
   return latest;
 }
 
-/**
- * The base branch head's results for the PR's checks, by the same names: a build policy's pipeline on the
- * base branch at `baseSha` (the newest of its builds there), and the commit statuses on `baseSha`. A check
- * with no result on the base head is in no list. `settled` once none still runs. Best effort: a read
- * that fails leaves the lists empty, so every failure counts as the PR's own.
- */
 async function baseResults(p, { base, baseSha, evaluations, env }) {
   const out = { failing: [], passing: [], pending: [], settled: true };
   if (!base || !baseSha) return out;
@@ -327,20 +272,17 @@ async function baseResults(p, { base, baseSha, evaluations, env }) {
   return { failing: [...sets.failing], passing: [...sets.passing], pending: [...sets.pending], settled: sets.pending.size === 0 };
 }
 
-/** The base branch's live tip (a PR's lastMergeTargetCommit is the base as of its last merge, and lags). */
 async function baseTip(p, base, fallback, env) {
   const { json } = await adoFetch('read', `${repoApi(p)}/refs?filter=${enc(`heads/${base}`)}`, { env });
   return (Array.isArray(json?.value) ? json.value : []).find((r) => r?.name === `refs/heads/${base}`)?.objectId || fallback;
 }
 
-/** How many base commits the PR head lacks (0 when unknown). */
 async function behindBy(p, baseSha, headSha, env) {
   const q = `baseVersion=${enc(baseSha)}&baseVersionType=commit&targetVersion=${enc(headSha)}&targetVersionType=commit&$top=1`;
   const { json } = await adoFetch('read', `${repoApi(p)}/diffs/commits?${q}`, { env });
   return Number(json?.behindCount) || 0;
 }
 
-/** The PR and everything the watch and the checks line read about it. `threads: false` skips the review threads. */
 async function readPr(p, env, { threads: withThreads = true } = {}) {
   const { json: pr } = await adoFetch('read', prApi(p), { env });
   const state = STATE[pr?.status]; const branch = branchOf(pr?.sourceRefName); const base = branchOf(pr?.targetRefName);
@@ -363,12 +305,6 @@ async function readPr(p, env, { threads: withThreads = true } = {}) {
     contexts: checksOf(p, evaluations, statusList, headSha) };
 }
 
-/**
- * { ok, pr } for a watched Azure PR, in the gh snapshot's shape: the facts, base, baseSha (live tip), mergeable,
- * behindBy and the base head's results, the checks, the unresolved threads and the rejecting votes. Comment ids are
- * per thread in Azure, so a comment's key is "<thread>.<comment>". A reviewer's Rejected or Waiting-for-author vote
- * is a changes-requested review keyed by reviewer and vote: it fires once, and again only after the vote changes.
- */
 export async function prWatchSnapshot({ prUrl, env = process.env } = {}) {
   const p = parseAzurePrUrl(prUrl);
   if (!p) return { ok: false, class: 'failed', error: 'invalid Azure DevOps pull request URL' };
@@ -391,14 +327,6 @@ export async function prWatchSnapshot({ prUrl, env = process.env } = {}) {
 
 const rejecting = (pr) => (Array.isArray(pr?.reviewers) ? pr.reviewers : []).filter((r) => r && !r.isContainer && VOTE[r.vote]);
 
-/**
- * The PR card's raw facts for git-info's prChecks: the checks in the rollup's item shape, mergeability, the review
- * decision and merge state in GitHub's terms, the draft flag, the base name and the checks failing on the base head.
- *   reviewDecision: a rejecting vote → CHANGES_REQUESTED; a blocking reviewer policy not yet met → REVIEW_REQUIRED.
- *   mergeState: any other blocking policy not yet approved (linked work items, comment resolution, …) → BLOCKED;
- *   all approved and Azure's merge check succeeded → CLEAN; otherwise unknown. Azure never requires an up-to-date branch.
- * null on any failure. Never throws.
- */
 export async function prCheckFacts({ prUrl, env = process.env } = {}) {
   const p = parseAzurePrUrl(prUrl);
   if (!p) return null;
@@ -420,10 +348,6 @@ export async function prCheckFacts({ prUrl, env = process.env } = {}) {
   } catch { return null; }
 }
 
-/**
- * The failed tasks of one build: each task's name, its error issues and the last lines of its log (timestamps cut).
- * Raw text: the caller redacts and caps it. Reading builds needs the Build (Read) scope on the read token.
- */
 export async function failedBuildLog({ prUrl, databaseId, env = process.env } = {}) {
   const p = parseAzurePrUrl(prUrl);
   if (!p || !Number.isSafeInteger(databaseId) || databaseId <= 0) return { ok: false, class: 'failed', error: 'invalid build log request' };
@@ -446,7 +370,6 @@ export async function failedBuildLog({ prUrl, databaseId, env = process.env } = 
   } catch (e) { return watchFailure(e); }
 }
 
-/** Reply on a review thread (it stays open: the reviewer resolves it). */
 export async function replyToThread({ prUrl, threadId, body, env = process.env } = {}) {
   const p = parseAzurePrUrl(prUrl);
   if (!p || !Number.isSafeInteger(Number(threadId))) return { ok: false, class: 'failed', error: 'invalid thread reply request' };
@@ -457,7 +380,6 @@ export async function replyToThread({ prUrl, threadId, body, env = process.env }
   } catch (e) { return watchFailure(e); }
 }
 
-/** A PR-level comment: a new thread created closed, so it never blocks a comment-resolution policy. */
 export async function prComment({ prUrl, body, env = process.env } = {}) {
   const p = parseAzurePrUrl(prUrl);
   if (!p) return { ok: false, class: 'failed', error: 'invalid Azure DevOps pull request URL' };

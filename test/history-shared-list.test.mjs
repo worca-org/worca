@@ -1,6 +1,3 @@
-// test/history-shared-list.test.mjs
-// GET /api/history and the PR enrichment share one History build: callers that meet a running build join it, a
-// finished build is reused for about two seconds, and any database write since the build started gives a fresh one.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,7 +21,7 @@ const titleOf = (rows, id) => rows.find((r) => r.id === id)?.title;
 
 test('two shared calls with no write between them run one build, joined while it runs and reused once it ended', async () => {
   await seed();
-  closeDb();   // no earlier build of this file
+  closeDb();
   const a = listAllPipelinesShared();
   const b = listAllPipelinesShared();
   assert.equal(a, b, 'the second call joins the running build');

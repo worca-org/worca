@@ -1,5 +1,3 @@
-// test/ui-usage-view.test.mjs — pure tests for ui/public/usage-view.mjs: the usage rings' model (slots, tones, the
-// tie rule), the texts, and the painters for the avatar rings, the Usage row and the Usage submenu (detached DOM).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -11,7 +9,7 @@ import { ringDash, RING_R, INNER_R } from '../ui/public/account-menu.mjs';
 import { createFlyout } from '../ui/public/side-flyout.mjs';
 
 const TZ = 'UTC';
-const NOW = Date.parse('2026-11-18T14:28:00Z');   // a Wednesday
+const NOW = Date.parse('2026-11-18T14:28:00Z');
 const AT = (iso) => Date.parse(iso);
 const OPTS = { now: NOW, locale: 'en-GB', timeZone: TZ };
 const win = (kind, pct, iso) => ({ kind, pct, resetsAt: AT(iso) });
@@ -52,14 +50,12 @@ test('slots: session outer, week else day inner, highest pct wins, ties by reset
   assert.equal(m.row.engine, 'codex');
   assert.deepEqual(m.blocks.map((b) => [b.engine, b.name, b.windows.map((w) => w.label)]),
     [['claude', 'Claude Code', ['Session', 'Week']], ['codex', 'Codex', ['Session', 'Week']]]);
-  // Gemini's day fills the long slot only when no engine has a week; a week of the same engine wins over its day.
   const g = usageModel(answer(harness('gemini', [win('day', 52, '2026-11-19T00:00:00Z')])), { now: NOW });
   assert.equal(g.session, null);
   assert.deepEqual([g.long.engine, g.long.kind, g.long.pct], ['gemini', 'day', 52]);
   const both = usageModel(answer(harness('codex', [win('week', 10, '2026-11-20T00:00:00Z'), win('day', 90, '2026-11-19T00:00:00Z')])), { now: NOW });
   assert.deepEqual([both.long.kind, both.long.pct], ['week', 10]);
   assert.deepEqual([both.row.kind, both.row.pct], ['day', 90]);
-  // Ties.
   const t1 = [{ engine: 'codex', pct: 50, resetsAt: 2 }, { engine: 'claude', pct: 50, resetsAt: 3 }];
   assert.equal(pickTightest(t1).engine, 'codex', 'the earlier reset');
   const t2 = [{ engine: 'gemini', pct: 50, resetsAt: 2 }, { engine: 'codex', pct: 50, resetsAt: 2 }, { engine: 'claude', pct: 50, resetsAt: 2 }];
@@ -173,7 +169,7 @@ test('submenu: a reset breaks before its day, one with a date only between its d
   ]) {
     renderUsageMenu(menu, usageModel(answer(harness('codex', [win('week', 100, at)])), { now: NOW }), { doc, ...OPTS, locale });
     const reset = menu.querySelector('.uw-reset');
-    const plain = (s) => s.replace(/\s/g, ' ');   // some languages part the hour and AM with a narrow space
+    const plain = (s) => s.replace(/\s/g, ' ');
     assert.deepEqual([...reset.children].map((n) => plain(n.textContent)), pieces);
     assert.equal(reset.classList.contains('is-dated'), pieces.length > 1);
     assert.equal(plain(reset.textContent), pieces.length > 1 ? pieces.join(' ') : `resets ${pieces[0]}`);

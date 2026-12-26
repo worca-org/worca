@@ -1,4 +1,3 @@
-// test/run-log.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -15,7 +14,7 @@ test('buffers before bind, then flushes the full ordered stream on close', async
   const dir = tmpDir('worca-cc-rlw-');
   try {
     const w = createRunLogWriter({ flushMs: 5 });
-    w.push({ source: 'preflight', level: 'info', text: 'before dir', ts: 't0' }); // pre-bind
+    w.push({ source: 'preflight', level: 'info', text: 'before dir', ts: 't0' });
     w.bind(dir);
     for (let i = 0; i < 500; i++) w.push({ source: 'planner', level: 'info', text: `line ${i}`, ts: `t${i}` });
     await w.close();
@@ -40,7 +39,7 @@ test('close() is idempotent, a push after close is a no-op, and close() without 
         w.push({ source: 'a', level: 'info', text: 'kept', ts: 't' });
         await w.close();
         w.push({ source: 'a', level: 'info', text: 'dropped', ts: 't' });
-        await w.close(); // idempotent
+        await w.close();
         const lines = readLines(await readFile(join(dir, RUN_LOG_FILE), 'utf8'));
         assert.deepEqual(lines.map((l) => l.text), ['kept']);
       } finally {
@@ -62,14 +61,13 @@ test('a writer whose file cannot be appended to warns once, naming the file, and
   console.warn = (...a) => { warns.push(a.join(' ')); };
   try {
     const w = createRunLogWriter({ flushMs: 60000, maxBuffer: 1, fileName: 'gone.ndjson' });
-    w.bind(join(dir, 'missing'));   // a folder that does not exist: every append fails
+    w.bind(join(dir, 'missing'));
     w.push({ source: 'a', level: 'info', text: 'one', ts: 't' });
     w.push({ source: 'a', level: 'info', text: 'two', ts: 't' });
     await assert.doesNotReject(w.close());
     assert.equal(warns.length, 1, warns.join('\n'));
     assert.match(warns[0], /gone\.ndjson/);
     assert.match(warns[0], /ENOENT/);
-    // A second writer is a new file: it may warn again, once.
     const w2 = createRunLogWriter({ flushMs: 60000, maxBuffer: 1 });
     w2.bind(join(dir, 'missing'));
     w2.push({ source: 'a', level: 'info', text: 'x', ts: 't' });

@@ -1,12 +1,3 @@
-// ui/public/script-wizard.mjs
-// The two steps of the script wizard (script-wizard plan S1, S9, S11, S16, S20):
-// the runtime picker and the split workspace — identity, the interface read
-// from the code, the advanced disclosure, the editor and the bench mount. Pure
-// renderers returning DETACHED DOM (the script-forms.mjs posture); the page
-// controller in scripts-view.mjs binds the listeners and repaints the
-// Interface panel in place on every debounce. Every string is textContent;
-// the ONE innerHTML sink is scriptIcon, fed by the fixed set, the ƒ glyph, or a
-// saved fragment that passed sanitizeIcon.
 import { button } from './dom.mjs';
 import { icon, strokeSvg } from './icons.mjs';
 import { copyButton } from './copy-button.mjs';
@@ -27,23 +18,18 @@ const RUNTIME_LINE = Object.freeze({
 });
 const RUNTIME_SIG = Object.freeze({ node: 'export default async function (api)', python: 'def main(api)', shell: '$WORCA_IN_PLAN → $WORCA_OUT_LOG' });
 const EXT = Object.freeze({ node: '.mjs', python: '.py', shell: '.sh' });
-/** The mono hint an empty zone shows: how THIS runtime declares a port (S19). */
 export const IFACE_HINTS = Object.freeze({
   node: Object.freeze({ in: 'none yet · read inputs.<name>.path', out: 'none yet · write outputs.<name>.path', param: 'none yet · read params.<name>' }),
   python: Object.freeze({ in: 'none yet · read api.inputs.<name>.path', out: 'none yet · write api.outputs.<name>.path', param: 'none yet · read api.params.<name>' }),
   shell: Object.freeze({ in: 'none yet · read $WORCA_IN_<NAME>', out: 'none yet · write $WORCA_OUT_<NAME>', param: 'none yet · read $WORCA_PARAM_<NAME>' }),
 });
 
-/** 'builtin' -> 'built-in', 'plugin:tools' -> 'tools'. (Moved from scripts-view.mjs.) */
 export function originLabel(origin) {
   const o = String(origin || '');
   if (o.startsWith('plugin:')) return o.slice('plugin:'.length);
   return o === 'user' ? 'user' : 'built-in';
 }
 
-// A sidecar's `command` is a string or a per-platform map { default, win32, … }.
-// The editor holds the DEFAULT entry; the other entries ride a hidden field so a
-// save never flattens the map. (Moved from scripts-view.mjs.)
 export const commandText = (c) => (typeof c === 'string' ? c : (c && typeof c.default === 'string' ? c.default : ''));
 // Why: A command can differ per system: without the hidden rest, Save deletes the other systems' commands.
 export const commandExtra = (c) => {
@@ -56,7 +42,6 @@ export function joinCommand(textValue, extraJson) {
   try { extra = extraJson ? JSON.parse(extraJson) : {}; } catch { extra = {}; }
   return extra && typeof extra === 'object' && Object.keys(extra).length ? { default: textValue, ...extra } : textValue;
 }
-/** A shell script edits a FILE when its meta names one, a command otherwise. */
 export const shellMode = (meta) => (meta.runtime === 'shell' && !meta.file ? 'command' : 'file');
 const csv = (list) => (Array.isArray(list) ? list.join(', ') : '');
 // Why: Number('') is 0: a blank entry would make exit code 0 both clean and blocking.
@@ -65,16 +50,12 @@ const ints = (s) => String(s || '').split(',').map((x) => x.trim()).filter((x) =
 const chip = (doc, cls, label) => h(doc, 'span', `chip ${cls}`, label);
 const hidden = (doc, field, value) => { const i = doc.createElement('input'); i.type = 'hidden'; i.dataset.field = field; i.value = value == null ? '' : String(value); return i; };
 
-/** A 24×24 stroke svg around a TRUSTED fragment (the set's, the glyph, or one that passed sanitizeIcon).
- *  `name` rides as data-icon-name: the set's name, 'glyph' or 'custom' — what a test can read back
- *  (jsdom re-serializes a self-closed <path/> as <path></path>, so innerHTML is not comparable). */
 function scriptIcon(doc, fragment, size, name = 'custom') {
   const s = strokeSvg(doc, [], { size, stroke: 1.8 });
   s.dataset.iconName = name;
-  s.innerHTML = fragment;   // the ONE innerHTML in this module; every caller passes a trusted fragment
+  s.innerHTML = fragment;
   return s;
 }
-/** What a stored icon renders as: the set's fragment, else the saved one through the allowlist, else the ƒ. */
 function safeIcon(icon) {
   const named = iconNameOf(icon);
   if (named) return { svg: iconSvgOf(named), name: named };
@@ -84,7 +65,6 @@ function safeIcon(icon) {
 const safeColor = (c) => (SCRIPT_COLORS.includes(c) ? c : 'amber');
 
 function probeChip(doc, rt, probe) {
-  // process.version arrives as `v22.13.0`: one `v`, not `Node v22`.
   if (rt === 'node') return chip(doc, 'chip-ok rt-probe', probe && probe.version ? `Node ${String(probe.version).replace(/^v/, '')} · ready` : 'Node · ready');
   if (rt === 'python') {
     if (probe && probe.ok === false) return chip(doc, 'chip-warn rt-probe', 'python not found');
@@ -93,7 +73,6 @@ function probeChip(doc, rt, probe) {
   return chip(doc, 'chip-muted rt-probe', 'sh · cmd.exe on Windows');
 }
 
-/** The `1 Runtime › 2 Build & test` track. Step 1's pill is a BUTTON on step 2 (back to the picker). */
 function stepTrack(doc, { step, runtime = '' }) {
   const track = h(doc, 'div', 'wz-track');
   const one = h(doc, 'button', `wz-step-pill ${step === 1 ? 'on' : 'done'}`);
@@ -110,7 +89,6 @@ function stepTrack(doc, { step, runtime = '' }) {
   return track;
 }
 
-/** Step 1 (S16): three cards from the runtimes probe, Cancel, Continue. */
 export function renderRuntimeStep({ doc = globalThis.document, runtimes = {}, picked = 'node' } = {}) {
   const root = h(doc, 'div', 'wz wz-step-1');
   root.dataset.step = '1';
@@ -147,7 +125,6 @@ export function renderRuntimeStep({ doc = globalThis.document, runtimes = {}, pi
   return root;
 }
 
-/** The card exactly as the palette and the canvas will show it (S9). */
 export function renderTile({ doc = globalThis.document, name = '', key = '', runtime = 'node', color = 'amber', icon = '' } = {}) {
   const tile = h(doc, 'div', 'panel wz-tile');
   const box = h(doc, 'div', `tile tile-${safeColor(color)}`);
@@ -205,7 +182,6 @@ function identityPanel(doc, meta, { readOnly, isNew }) {
   return panel;
 }
 
-/** A ports:"config" script's defaultPorts as inert rows (S8). */
 function configRows(defaultPorts) {
   const dp = defaultPorts || { inputs: [], outputs: [] };
   return {
@@ -214,11 +190,6 @@ function configRows(defaultPorts) {
   };
 }
 
-/**
- * The Interface panel (S3–S8, S20). Repainted IN PLACE by the controller on every
- * debounce and every chip click; `rows` is Task 1's Rows. `verdictFilename` is
- * the sidecar's, handed in explicitly so a re-render never loses it.
- */
 export function renderInterfacePanel({
   doc = globalThis.document, runtime = 'node', key = '', rows = null, verdict = false, routing = false, readOnly = false,
   configPorts = false, defaultPorts = null, verdictFilename = '',
@@ -228,7 +199,6 @@ export function renderInterfacePanel({
   head.append(h(doc, 'span', 'wz-panel-title', 'Interface'), chip(doc, 'chip-muted', configPorts ? 'ports per card' : 'read from the code'));
   panel.appendChild(head);
   const base = rows || { inputs: [], outputs: [], params: [] };
-  // A config script's params are the sidecar's (the runner reads them, not the program): never `not in code`.
   const r = configPorts ? { ...configRows(defaultPorts), params: (base.params || []).map((p) => ({ ...p, inCode: true })) } : base;
   const portInert = readOnly || configPorts;
   const hints = IFACE_HINTS[runtime] || IFACE_HINTS.node;
@@ -315,8 +285,6 @@ export function renderInterfacePanel({
   return panel;
 }
 
-/** The Advanced disclosure's one-line summary (S11): `10 min timeout · general · order 50`. Exported so the
- *  controller can keep it in step with the three fields as they are typed. */
 export function advSummary(meta) {
   const timeoutSec = Math.round((meta.timeoutMs || 600000) / 1000);
   const order = Number.isFinite(meta.order) ? meta.order : 50;
@@ -348,17 +316,10 @@ function advancedPanel(doc, meta, { readOnly, advOpen, verdictFile }) {
   return panel;
 }
 
-/**
- * The editor panel alone (S15): the file name, the runtime chip, a shell script's
- * Command | File and sh | win32 controls, Load example, the code editor and the
- * hidden mirrors of the halves that are not on screen. Exported so the controller
- * can swap ONLY this panel on a mode / tab hop — the bench under it (a run in
- * flight, its result, the typed inputs) stays mounted.
- */
 export function renderEditorPanel(doc, data, { readOnly, highlight, srcMode, srcTab, editors, onSourceInput, key }) {
   const meta = data.meta;
   const rt = meta.runtime || 'node';
-  const panel = h(doc, 'div', 'panel wz-editor script-source');   // .script-source: the controller reads dataset.srcMode off it
+  const panel = h(doc, 'div', 'panel wz-editor script-source');
   panel.dataset.srcMode = srcMode; panel.dataset.srcTab = srcTab;
   const head = h(doc, 'div', 'wz-ed-head');
   const command = rt === 'shell' && srcMode === 'command';
@@ -436,15 +397,10 @@ function wsHead(doc, meta, { readOnly, isNew, runtimes, sourcePath }) {
   return bar;
 }
 
-/**
- * Step 2 (S1): the whole workspace. `rows` / `verdict` / `routing` are the
- * controller's interface state; `onSourceInput(text)` is the editor's live hook.
- * `root._editors` carries the code editors so the caller can tear them down.
- */
 export function renderWorkspace(data, {
   doc = globalThis.document, runtimes = {}, readOnly = false, isNew = false, highlight = async (t) => escapeHtml(t),
   srcMode = '', srcTab = 'default', rows = null, verdict = false, routing = false, advOpen = false, onSourceInput = null,
-  verdictFilename = null,     // the SIDECAR's verdict filename; null = read it off data.meta
+  verdictFilename = null,
 } = {}) {
   const meta = data.meta;
   const editors = [];
@@ -469,7 +425,6 @@ export function renderWorkspace(data, {
   return root;
 }
 
-/** Read the workspace back as the wire body `POST /api/scripts` / `PUT` take (S17, S20). Pure over `root`. */
 export function collectScriptDraft(root) {
   const val = (name, scope = root) => { const n = scope.querySelector(`[data-field="${name}"]`); return n ? String(n.value) : ''; };
   // Why: Number('') is 0: a cleared Timeout box would save a script that is stopped after one second.
@@ -503,7 +458,7 @@ export function collectScriptDraft(root) {
     let dp = null;
     try { dp = JSON.parse(config); } catch { dp = null; }
     meta.ports = 'config'; meta.defaultPorts = dp || { inputs: [], outputs: [] }; meta.inputs = null; meta.outputs = null;
-    meta.verdict = verdictFilename ? { filename: verdictFilename } : null;       // the sidecar's, untouched (S8)
+    meta.verdict = verdictFilename ? { filename: verdictFilename } : null;
   } else {
     meta.inputs = built.inputs; meta.outputs = built.outputs; meta.ports = null; meta.defaultPorts = null;
     meta.verdict = built.verdict;

@@ -1,7 +1,3 @@
-// test/ui-ask-widgets-input.test.mjs — the typed input widgets (ask-forms §6.1):
-// number, slider, toggle, date, select (cards / segmented / dropdown / suggest)
-// and multiselect. Pure jsdom; every widget is exercised through renderAskForm so
-// the engine contract (collect, when, readonly) is exercised with it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
@@ -82,10 +78,6 @@ test('slider, toggle and date write typed values (number, boolean incl. false, v
 });
 
 test('a REQUIRED toggle or slider with no default answers with the state it shows', () => {
-  // P1's auto mode (answer.mjs `candidate`) reads an untouched required boolean as
-  // `false` and an untouched required number as its minimum. The switch reads "off"
-  // and the slider sits at its minimum, so the web posts the same - never a
-  // `required` error on a control whose visible state is a legal value.
   const f = mount(askOf(
     [{ widget: 'toggle', field: 't', label: 'Ship it' }, { widget: 'slider', field: 's', label: 'Weight' }],
     { t: { type: 'boolean' }, s: { type: 'integer', minimum: 10, maximum: 50 } },
@@ -163,8 +155,6 @@ test('select: cards with no preselect and one winner, >6 options as a dropdown, 
 });
 
 test('select with suggest: buttons plus free text, either one is the answer', () => {
-  // X5 / P1 C14: `suggest` is a LAYOUT key of select. The schema is plain string,
-  // so there is no enum and collectAnswer runs no enum check.
   const f = mount(askOf(
     [{ widget: 'select', field: 'q', label: 'Where?', suggest: ['Redis', 'Postgres'] }],
     { q: { type: 'string' } },
@@ -183,22 +173,14 @@ test('select with suggest: buttons plus free text, either one is the answer', ()
 });
 
 test('every layout key the widgets read is in P1 LAYOUT_ITEM_KEYS (X6 / C15)', () => {
-  // Gate 1 refuses an item key that is not in the table, so a widget that reads one
-  // would work in a test and be dropped at load time. Walk the sources instead of
-  // trusting a comment.
-  // W3 runs this task BESIDE Tasks 5 and 6, so the display / layout modules may not
-  // exist yet; scan whichever are on disk (Task 11's blast-radius run sees all three).
   const files = ['widgets-input.mjs', 'widgets-display.mjs', 'widgets-layout.mjs']
     .map((f) => [f, fileURLToPath(new URL(`../ui/public/ask/${f}`, import.meta.url))])
     .filter(([, p]) => existsSync(p));
   assert.ok(files.length >= 1, 'widgets-input.mjs is always there');
   const allowed = new Set(COMMON_ITEM_KEYS);
   for (const keys of Object.values(LAYOUT_ITEM_KEYS)) for (const k of keys) allowed.add(k);
-  // Keys the ENGINE owns on a column/tab descriptor, never on a layout item.
   const notItemKeys = new Set(['key', 'align', 'mono', 'unit', 'format', 'tones', 'value',
     'description', 'from', 'id', 'verdict', 'note', 'children',
-    // Stamped onto a secret text item by the engine (applyEnvDefaults) — "is the env var set?" —
-    // never authored, so it is deliberately NOT a P1 item key.
     'envSet']);
   const offenders = [];
   for (const [f, p] of files) {
@@ -227,8 +209,6 @@ test('multiselect: role=checkbox entries, aria-checked, an array answer', () => 
   assert.deepEqual(f.snapshot().m, ['z']);
   assert.deepEqual(f.collect().errors, [], 'one pick satisfies minItems');
 });
-
-// --------------------------------------------------------------- data widgets
 
 const ROWS = {
   items: [

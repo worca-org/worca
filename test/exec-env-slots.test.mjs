@@ -1,9 +1,6 @@
-// test/exec-env-slots.test.mjs
-// The e2b capacity queue (src/core/exec-env/slots.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { acquireSandboxSlot, _resetSlotsForTests } from '../src/core/exec-env/slots.mjs';
-/** The one slot, or a rejection when nobody gave it back. */
 const freeSlot = (opts = {}) => acquireSandboxSlot({ cap: 1, pollMs: 10, signal: AbortSignal.timeout(2000), ...opts });
 test('cap 1: the second acquire waits until the first releases; onWait fires once', async () => {
   _resetSlotsForTests();
@@ -55,14 +52,14 @@ test('abort while waiting rejects with AbortError and frees nothing', async () =
   setTimeout(() => ac.abort(), 20);
   await assert.rejects(p, (e) => e.name === 'AbortError');
   r1();
-  const r2 = await freeSlot();   // the aborted waiter took no slot
+  const r2 = await freeSlot();
   r2();
 });
 test('force acquires past the cap (a reconnecting run already holds its sandbox)', async () => {
   _resetSlotsForTests();
   const r1 = await acquireSandboxSlot({ cap: 1 });
   const r2 = await acquireSandboxSlot({ cap: 1, force: true, countRunning: async () => 99 });
-  r2(); r2();                                          // release is idempotent
+  r2(); r2();
   r1();
   const r3 = await freeSlot(); r3();
 });
@@ -81,7 +78,7 @@ test('a forced slot counts too: the next run waits until it is given back', asyn
 test('pools are counted apart: a full e2b pool does not hold a loopback run', async () => {
   _resetSlotsForTests();
   const a = await acquireSandboxSlot({ pool: 'e2b', cap: 1 });
-  const b = await freeSlot({ pool: 'loopback' });   // resolves at once
+  const b = await freeSlot({ pool: 'loopback' });
   let waited = false;
   const c = acquireSandboxSlot({ pool: 'e2b', cap: 1, pollMs: 10, onWait: () => { waited = true; } });
   await new Promise((r) => setTimeout(r, 30));

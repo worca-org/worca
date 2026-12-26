@@ -1,10 +1,5 @@
-// ui/public/run-scope-line.mjs — E9 on the run page: every path the run's agents touched outside their checkout, as the
-// list the row that needs you opens under Details (run-needs.mjs), grouped by step; a path in another run's folder or
-// another session's scratch (the data channel E9 exists for) is marked. Expected paths never reach it (exec-manifest.mjs).
-
 import { h as el } from './dom.mjs';
 
-/** The scope's Details list, grouped by step, with its closing note (the row that needs you shows it too). */
 export function scopeDetails(doc, scope) {
   const details = doc.createDocumentFragment();
   for (const g of scope.groups) {

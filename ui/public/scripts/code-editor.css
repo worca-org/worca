@@ -1,8 +1,3 @@
-/* ---------- shared code editor (scripts workbench §W16) ---------- */
-/* Two layers, one box: the <pre> paints the colours, the textarea above it is
-   transparent ink with a visible caret. Both must share EVERY metric that moves
-   a glyph — font, size, line-height, padding, white-space, tab-size — or the two
-   layers drift apart as the text grows. */
 .code-editor{position:relative;border:1px solid var(--line-2);border-radius:var(--r-ctrl);background:var(--field);overflow:hidden;}
 .code-editor:focus-within{background:var(--field-focus);border-color:var(--ink);}
 /* Why: If the two layers differ in font or spacing, the caret no longer sits on the text a person sees. */
@@ -14,7 +9,6 @@
 .code-editor .code-editor-hl code{font:inherit;color:inherit;background:none;padding:0;}
 .code-editor .code-editor-ta{position:relative;display:block;width:100%;min-height:0;resize:none;
   overflow:auto;background:transparent;color:transparent;caret-color:var(--ink);outline:none;}
-/* The line-number gutter shares the layers' metrics so one row is one logical line. */
 .code-editor{--ce-gutter:calc(var(--ce-digits,2)*1ch + 18px);}
 .code-editor .code-editor-gutter{position:absolute;inset-block:0;left:0;width:var(--ce-gutter);box-sizing:border-box;
   margin:0;padding:12px 8px 12px 0;font-family:var(--mono);font-size:12px;line-height:1.55;white-space:pre;tab-size:2;
@@ -36,9 +30,6 @@
 .code-editor.ro{background:var(--field);}
 .code-editor.ro .code-editor-ta{cursor:default;caret-color:transparent;}
 
-
-/* The large editor window: a body-level .viewer-modal (scrim, fixed, centred) above the popover and the
-   Scripts sheet, below #confirm-modal. It is no .card, so the .viewer-modal .card cap does not apply. */
 .viewer-modal.code-editor-modal{z-index:calc(var(--z-modal) + 6);}
 .code-editor-modal-card{width:min(1400px,94vw);height:90vh;display:flex;flex-direction:column;background:var(--panel);
   border-radius:var(--r-card);box-shadow:var(--shadow-sheet);overflow:hidden;}

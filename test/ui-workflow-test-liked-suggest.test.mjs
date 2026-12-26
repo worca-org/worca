@@ -1,5 +1,3 @@
-// test/ui-workflow-test-liked-suggest.test.mjs — board 2's liked row, board 3's liked box and chips, board 6's pair block
-// (plans/workflow-tests-part4-plan.md Task 24; P4-M2, P4-M6, P4-M7 and board 58's words, approved 2026-11-20).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -73,7 +71,6 @@ test('P4-M2: the dialog: upload a file, or use a try\'s result; the server\'s wo
   click(ok);
   await tick();
   assert.equal(doc.querySelector('#mk-dialog'), null, 'closes once kept');
-  // No try to pick: only the upload, and nothing picked says so.
   const b = dom();
   openLikedDialog({ doc: b.doc, win: b.win, tries: [], onFile: async () => ({ ok: true }), onTry: async () => ({ ok: true }) });
   assert.equal(b.doc.getElementById('wft-liked-try'), null);
@@ -108,7 +105,6 @@ test('the editor shows the row under the criteria; Replace and Remove save at on
   assert.deepEqual(calls.at(-1), ['remove']);
   assert.equal(root.querySelector('.wft-liked .wft-liked-file'), null);
   assert.equal(doc.activeElement.textContent, 'Add a result you liked', 'the focus stays on the row');
-  // A new example: the row waits for the first save.
   const fresh = doc.createElement('section');
   renderExampleEditor(fresh, { ...ex, id: null }, actions, { doc, win: window });
   const add = [...fresh.querySelectorAll('.wft-liked button')].find((b) => b.textContent === 'Add a result you liked');
@@ -142,7 +138,6 @@ test('P4-M6: the pair block\'s words, its states, the note on disagreeing, and U
   assert.equal(unsure.querySelector('.wft-pair-said').textContent, 'Worca could not decide: it answered differently when the order changed.');
   assert.equal(unsure.querySelector('button'), null, 'no Agree or Disagree');
   assert.equal(unsure.querySelector('.wft-pair-note'), null);
-  // An answer given before (a reload): what was said, and Undo takes it back.
   const sent = [];
   const done = pairBlock(doc, { judgementId: 9, winner: 'a', reason: 'It sets a goal you can measure.', question: 'better', answer: false }, L,
     { onAnswer: async (id, agree) => { sent.push([id, agree]); return { answer: agree, trust: null }; } });
@@ -163,7 +158,6 @@ test('Task 14: the reason\'s "result A" / "result B" and "the first / second res
   assert.equal(pairReasonText('result A sets a goal; result B does not.', L), "v4's result sets a goal; v5 draft's result does not.");
   assert.equal(pairReasonText('The first result is clearer than the second result.', L), "v4's result is clearer than v5 draft's result.");
   assert.equal(pairReasonText('The result a reader wants is short.', L), 'The result a reader wants is short.', 'only the capital side letters');
-  // Fix round 1: a possessive names the version, never "v4's result's".
   assert.equal(pairReasonText("result A's goal can be measured; result B's cannot.", L), "v4's goal can be measured; v5 draft's cannot.");
   assert.equal(pairReasonText("The first result's goal is clearer than the second result's.", L), "v4's goal is clearer than v5 draft's.");
 });
@@ -197,7 +191,6 @@ test('P4-M6: the side by side shows the pair question above the try tabs, and it
   assert.equal(once.querySelector('.wft-pair'), null, 'one version: no pair');
 });
 
-// Board 3 and P4-M7.
 const past = (over = {}) => ({
   pipelineId: 'abcd1234', workflowId: 'wf_b', workflowName: 'Product brief writer', title: 'Saved filters for reports',
   request: 'Write the brief.', files: ['reports-interviews.md', 'usage.csv'],
@@ -253,7 +246,6 @@ test('P4-M7: the note\'s hint, loading, the chips, a chip added, and what is sen
   await tick();
   assert.match(box.textContent, /^Worca turned your note into criteria[\s\S]*Click one to add it\. You can change the words later\./);
   const chips = () => [...box.querySelectorAll('button.wft-sugg-chip')];
-  // The board's "+" is the plus icon (no typed glyph, docs/design-system.md › Icons), then the words.
   assert.deepEqual(chips().map((b) => b.textContent), ['Uses numbers from usage.csv', 'Ranks the filters by how often they are used', 'Says how many people use filters today']);
   assert.ok(chips().every((b) => b.firstElementChild.matches('.ic[aria-hidden="true"]') && b.querySelector('svg')));
   assert.ok(chips().every((b) => b.classList.contains('wft-sugg-tag')), 'the approved violet suggestion style');
@@ -332,8 +324,6 @@ test('P4-M7 and board 58: none found, and a failure in the server\'s words; the 
   assert.equal('criteria' in sent, false, 'nothing picked, nothing sent');
 });
 
-// Fix round 1: Safari and Firefox on macOS do not focus a clicked button, so a blur's relatedTarget is null; pointerdown comes before
-// the blur in every browser.
 const press = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.Event('pointerdown', { bubbles: true }));
 const release = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.Event('pointerup', { bubbles: true }));
 
@@ -345,11 +335,10 @@ test('fix round 1: a press on Cancel or Add example sends no paid call, even whe
   note.value = LONG;
   const cancel = [...doc.querySelectorAll('.mk-dialog-foot button')].find((b) => b.textContent === 'Cancel');
   press(cancel);
-  blur(note);   // relatedTarget null, as Safari
+  blur(note);
   release(cancel);
   await tick();
   assert.deepEqual(asked, [], 'leaving the dialog asks nothing');
-  // After the press is over, a plain blur asks again as before.
   blur(note);
   await tick();
   assert.deepEqual(asked, [LONG]);
@@ -365,7 +354,7 @@ test('fix round 1: a chip clicked right after the note was edited keeps the pick
   note.value = LONG;
   blur(note);
   await tick();
-  note.value = `${LONG} Also the limit.`;   // edited, then a chip is clicked: pointerdown, the note's blur, then the click
+  note.value = `${LONG} Also the limit.`;
   const chip = doc.querySelectorAll('button.wft-sugg-chip')[1];
   press(chip);
   blur(note);
@@ -389,7 +378,7 @@ test('fix round 1: a note changed while Worca read it is asked again once the an
   blur(note);
   const changed = `${LONG} And the export limit.`;
   note.value = changed;
-  blur(note);   // still out: nothing more is sent yet
+  blur(note);
   assert.deepEqual(asked, [LONG]);
   answers[0]({ suggestions: ['Uses numbers from usage.csv'] });
   await tick();

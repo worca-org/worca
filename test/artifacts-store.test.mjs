@@ -1,4 +1,3 @@
-// test/artifacts-store.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
@@ -20,12 +19,9 @@ test('createPipeline stamps projectKey + projectName into the pipelines row', as
   _resetForTests();
   try {
     const { id } = await createPipeline(proj, { prompt: 'demo task', title: 'Demo' });
-    // State now persists to the pipelines row (was state.json).
     const row = getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id);
     assert.equal(row.project_key, projectKey(proj));
-    // projectName lives in store_meta (not a pipelines column).
     assert.ok(typeof readStoreMeta(projectKey(proj)).name === 'string' && readStoreMeta(projectKey(proj)).name.length > 0);
-    // Back-compat: a single-project pipeline has NO workspace discriminator/fields.
     assert.equal(row.target, 'project');
     assert.equal(row.workspace_key, null);
     assert.equal(row.workspace_meta, null);
@@ -46,7 +42,7 @@ test('a run in a project registered by a path in another spelling carries the pr
       await addProject({ name: 'Shop front', path: join(stored, 'Repo') });
       await createPipeline(join(asked, 'Repo'), { prompt: 'demo task', title: 'Demo' });
       assert.equal(readStoreMeta(projectKey(join(asked, 'Repo'))).name, 'Shop front', how);
-      getDb().prepare('DELETE FROM store_meta').run();   // an older Worca let the folder be registered twice: each path has its own project
+      getDb().prepare('DELETE FROM store_meta').run();
       getDb().prepare("INSERT INTO projects (key, name, path, created_at) VALUES (?, 'Shop two', ?, '2099-01-01')").run(projectKey(join(asked, 'Repo')), join(asked, 'Repo'));
       await createPipeline(join(asked, 'Repo'), { prompt: 'demo task', title: 'Demo' });
       assert.equal(readStoreMeta(projectKey(join(asked, 'Repo'))).name, 'Shop two', how);
@@ -80,8 +76,6 @@ test('a run with no title is named by its first line: a plain word after "bearer
   }
 });
 
-// ---- Workspace-keyed artifact routing (opt-in; single-project paths unchanged) ----
-
 const WKEY = 'wks-demo-12345678';
 
 test('artifactPaths: project store by default (never under the project dir), workspace store with a workspaceKey', async () => {
@@ -96,7 +90,6 @@ test('artifactPaths: project store by default (never under the project dir), wor
     assert.equal(ws.plans, join(expectRoot, 'plans'));
     assert.equal(ws.reviews, join(expectRoot, 'reviews'));
     assert.equal(ws.pipelines, join(expectRoot, 'pipelines'));
-    // Absent the key, byte-identical to the legacy project path.
     const proj2 = artifactPaths(proj);
     assert.equal(proj2.root, join(storeRoot(), projectKey(proj)));
     assert.equal(proj2.plans, join(storeRoot(), projectKey(proj), 'plans'));
@@ -115,9 +108,7 @@ test('planPath/reviewPath thread the optional workspaceKey into the workspace st
     assert.equal(pp, join(workspaceStorePath(WKEY), 'plans', '03-06-26-feat.md'));
     const rp = reviewPath(proj, 'feat', '03-06-26', 'impl-review', WKEY);
     assert.equal(rp, join(workspaceStorePath(WKEY), 'reviews', '03-06-26-feat-impl-review.md'));
-    // Legacy single-project signatures still resolve under the project key.
     assert.match(posix(planPath(proj, 'feat', 1, '03-06-26')), new RegExp(`${projectKey(proj)}/plans/03-06-26-feat\\.md$`));
-    // reviewPath defaults to impl-review and accepts a kind suffix.
     assert.match(posix(reviewPath('/p', 'feat', '03-06-26')), /\/reviews\/03-06-26-feat-impl-review\.md$/);
     assert.match(posix(reviewPath('/p', 'feat', '03-06-26', 'plan-review')), /\/reviews\/03-06-26-feat-plan-review\.md$/);
   } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
@@ -129,7 +120,7 @@ test('ensureArtifactDirs writes the workspace meta shape under store/workspaces/
   const b = tmpDir('worca-cc-wmeta-b-');
   const prev = process.env.WORCA_HOME;
   process.env.WORCA_HOME = home;
-  _resetForTests(); // reopen the DB singleton against this temp home
+  _resetForTests();
   try {
     const p = await ensureArtifactDirs(a, WKEY, {
       workspaceId: WKEY,
@@ -140,8 +131,7 @@ test('ensureArtifactDirs writes the workspace meta shape under store/workspaces/
       ],
     });
     assert.equal(p.root, workspaceStorePath(WKEY));
-    await stat(p.pipelines); // throws if missing
-    // Workspace meta now lives in store_meta keyed by the workspace key.
+    await stat(p.pipelines);
     const meta = readStoreMeta(WKEY);
     assert.equal(meta.key, WKEY);
     assert.equal(meta.id, WKEY);
@@ -149,7 +139,6 @@ test('ensureArtifactDirs writes the workspace meta shape under store/workspaces/
     assert.ok(Array.isArray(meta.projectKeys) && meta.projectKeys.length === 2);
     assert.ok(Array.isArray(meta.projectPaths) && meta.projectPaths.length === 2);
     assert.ok(meta.firstSeenAt);
-    // The project-shape `path` field must NOT leak into a workspace meta.
     assert.equal(meta.path, undefined);
   } finally {
     _resetForTests();
@@ -165,7 +154,6 @@ test('createPipeline (workspace) stamps the workspace_meta superset and freezes 
   process.env.WORCA_HOME = home;
   _resetForTests();
   try {
-    // 5000 chars: the frozen copy must keep the FULL text verbatim (no cap).
     const description = '# Workspace: Demo\nlots of detail\n'.padEnd(5000, 'x');
     const projects = [
       { projectKey: projectKey(a), projectDir: a, projectName: 'a' },
@@ -180,11 +168,8 @@ test('createPipeline (workspace) stamps the workspace_meta superset and freezes 
       workspaceDescription: description,
       projects,
     });
-    // Lives in the workspace store, not under any project key.
     assert.ok(dir.startsWith(join(workspaceStorePath(WKEY), 'pipelines')), 'pipeline dir under workspace store');
 
-    // State now persists to the pipelines row; the workspace superset collapses
-    // into the workspace_meta JSON column.
     const row = getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id);
     assert.equal(row.target, 'workspace');
     assert.equal(row.workspace_key, WKEY);
@@ -199,7 +184,6 @@ test('createPipeline (workspace) stamps the workspace_meta superset and freezes 
     assert.deepEqual(wm.checkpointRefs, {});
     assert.deepEqual(wm.branches, {});
 
-    // Frozen description snapshot file present and matching (still written for humans).
     const wd = await readFile(join(dir, 'workspace-description.md'), 'utf8');
     assert.equal(wd, description);
     assert.equal(wd.length, 5000, 'on-disk snapshot is the full text');

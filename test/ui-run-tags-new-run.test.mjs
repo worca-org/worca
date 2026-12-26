@@ -1,8 +1,3 @@
-// test/ui-run-tags-new-run.test.mjs — the New run form's tests of test/ui-run-tags.test.mjs (#718, #923): the
-// project's defaults prefill the tag field, ride the body and come back after a start, an Ask handoff's tags, and the
-// tag dimensions' slots. They need the app LOADED with New run on a project target (web), which app.js reads from
-// storage once, so they live in their own file, booted with it (test/helpers/shared-app-boot.mjs). The New run boot is
-// test/ui-engine-default-prefill.test.mjs's.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyFlags } from '../ui/public/flags.mjs';
@@ -13,7 +8,6 @@ const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () =
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const flagsOn = (window) => applyFlags({ runLabels: true }, window.document);
 
-// The answers New run reads, per test (bootForm sets them); the file's fetch reads them at the boot and after.
 let form = { tagsFor: () => [], dims: null, runResponse: null, posted: [], puts: [] };
 function answer(url, opts = {}) {
   const u = String(url);
@@ -41,8 +35,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: answer,
 });
 
-// New run on project web with the test's answers: the target and the project picked again, so the form reads the
-// project's defaults and dimensions from them.
 async function bootForm({ tagsFor = () => [], dims = null, runResponse = null } = {}) {
   form = { tagsFor, dims, runResponse, posted: [], puts: [] };
   await app.fresh();
@@ -114,7 +106,7 @@ test('policy off: a run without a tag ticked Mandatory starts quietly — no war
   assert.equal(ctx.doc.getElementById('runTagDimsWarn').hidden, true, 'no "is required" warning under the field');
   const body = await submit(ctx);
   assert.equal(body.tags, undefined, 'the run is posted with no tags');
-  for (const toast of ctx.doc.querySelectorAll('.toast')) {   // the run page opens, so no "Run started" toast (F-24)
+  for (const toast of ctx.doc.querySelectorAll('.toast')) {
     assert.doesNotMatch(toast.textContent, /Missing required tag/);
     assert.doesNotMatch(toast.className, /warn/);
   }

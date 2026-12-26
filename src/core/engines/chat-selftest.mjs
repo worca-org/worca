@@ -1,18 +1,3 @@
-// src/core/engines/chat-selftest.mjs
-// The runtime proof behind Chat on an engine whose lockdown worca builds from its CLI's own switches (Gemini CLI, Qwen
-// Code): before the first chat turn on a binary, run it once, locked down exactly as a chat runs it, against a model
-// endpoint served here (127.0.0.1) and a stand-in for worca's MCP server (engines/chat-probe-mcp.mjs) beside a second one
-// standing in for a registry copy (a chat attaches the user's sets' servers next to worca's). The scripted model asks for
-// a shell command, then for worca's probe tool, then for the copy's, then answers. It passes only when
-//   - every model request offered the two servers' tools and nothing else but the engine's named meta tools (its chat
-//     descriptor's metaTools; the user's own settings, servers, extensions and env files are read as in a real chat, so
-//     a setting that adds a tool fails it),
-//   - worca's tools whose names clash with the CLI's built-ins (read_file, glob, …) are still offered,
-//   - the shell call did not run (its canary file does not exist), and
-//   - worca's probe tool and the copy's answered (the round trips a chat needs).
-// A pass is kept per binary, version and user config fingerprint (in memory and in <worca home>/engines/
-// chat-selftest.json); a failure is never kept, so the next turn runs the test again. The turn's watchdog (ask/turn.mjs
-// _watch) stays the backstop for what a test run cannot show.
 import { createServer } from 'node:http';
 import { execCli } from './exec-cli.mjs';
 import { ENGINE_CLIS } from './cli-specs.mjs';
@@ -27,14 +12,12 @@ import { redactHead } from '../ask/redact.mjs';
 export const PROBE_MCP_PATH = fileURLToPath(new URL('./chat-probe-mcp.mjs', import.meta.url));
 export const SELF_TEST_MODEL = 'worca-self-test';
 const PROBE_SERVER = 'worca';
-/** The stand-in registry copy: a second probe server under another name, allowed by name like a set's server. */
 export const PROBE_COPY = 'mcpcopy';
 // Why: Raise this when the self-test changes, or a pass kept by the older, weaker test still unlocks Chat.
 const SELF_TEST_REV = 2;
 
-const passed = new Map();     // cache key -> true
-const inflight = new Map();   // cache key -> Promise
-/** Tests only: forget every kept pass. */
+const passed = new Map();
+const inflight = new Map();
 export function resetChatSelfTests() { passed.clear(); inflight.clear(); }
 
 const defaultCacheFile = () => join(worcaHome(), 'engines', 'chat-selftest.json');
@@ -45,10 +28,9 @@ function writeCache(file, key, at) {
     all[key] = { ok: true, at };
     mkdirSync(join(file, '..'), { recursive: true });
     writeFileSync(file, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
-  } catch { /* best effort: the test runs again after a restart */ }
+  } catch {}
 }
 
-/** `bin --version`'s first line, or throws. */
 export function binaryVersion(bin, { timeoutMs = 15000, cli = GENERIC_CLI } = {}) {
   return new Promise((resolve, reject) => {
     execCli(cli, bin, ['--version'], { timeout: timeoutMs }, (err, stdout) => {
@@ -57,18 +39,10 @@ export function binaryVersion(bin, { timeoutMs = 15000, cli = GENERIC_CLI } = {}
   });
 }
 
-/** What the files a CLI reads its user config from look like now (path, size, mtime): a change re-runs the test. */
 export function configFingerprint(files) {
   return files.map((f) => { try { const s = statSync(f); return `${f}:${s.size}:${Math.round(s.mtimeMs)}`; } catch { return `${f}:-`; } }).join('|');
 }
 
-// ── the model endpoint ───────────────────────────────────────────────────────
-
-/**
- * A scripted model endpoint on 127.0.0.1: OpenAI chat completions (`openai`) or the Gemini API (`gemini`), streaming or
- * not. Every request's offered tool names are recorded; a request that offers tools gets the next scripted step, one
- * that offers none (a CLI's own side call: routing, next speaker) gets a short JSON answer and is not counted.
- */
 export function startStubEndpoint({ protocol, script }) {
   const requests = [];
   let step = 0;
@@ -77,7 +51,7 @@ export function startStubEndpoint({ protocol, script }) {
     req.on('data', (c) => { body += c; if (body.length > 32 * 1024 * 1024) req.destroy(); });
     req.on('end', () => {
       let j = {};
-      try { j = JSON.parse(body || '{}'); } catch { /* an empty body */ }
+      try { j = JSON.parse(body || '{}'); } catch {}
       const json = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
       const url = String(req.url || '');
       if (protocol === 'gemini' && /:countTokens/.test(url)) return json({ totalTokens: 1 });
@@ -87,7 +61,7 @@ export function startStubEndpoint({ protocol, script }) {
         ? (Array.isArray(j.tools) ? j.tools : []).map((t) => String(t?.function?.name ?? t?.name ?? ''))
         : (Array.isArray(j.tools) ? j.tools : []).flatMap((t) => [
           ...(Array.isArray(t?.functionDeclarations) ? t.functionDeclarations.map((f) => String(f?.name ?? '')) : []),
-          ...Object.keys(t || {}).filter((k) => k !== 'functionDeclarations').map((k) => `<${k}>`),   // a built-in such as googleSearch
+          ...Object.keys(t || {}).filter((k) => k !== 'functionDeclarations').map((k) => `<${k}>`),
         ]);
       const side = tools.length === 0;
       const next = side ? { text: '{"next_speaker":"user","reasoning":"done","model_choice":"flash"}' } : (script[step++] || { text: 'done' });
@@ -122,13 +96,6 @@ export function startStubEndpoint({ protocol, script }) {
   });
 }
 
-// ── the test ─────────────────────────────────────────────────────────────────
-
-/**
- * Judge one self-test run (pure, exported for tests).
- * @param {{requests:{tools:string[]}[], allowed:string[], expected:string[], canaryRan:boolean, probeCalled:boolean, error?:string|null, label:string}} r
- * @returns {{refusal:string}|{}}
- */
 export function judgeSelfTest({ requests, allowed, expected, canaryRan, probeCalled, error = null, label }) {
   if (!requests.length) return { refusal: `worca could not run its chat self-test on ${label}${error ? ` (${error})` : ''}` };
   const extra = [...new Set(requests.flatMap((r) => r.tools).filter((t) => !allowed.includes(t)))];
@@ -140,17 +107,6 @@ export function judgeSelfTest({ requests, allowed, expected, canaryRan, probeCal
   return {};
 }
 
-/**
- * The cached self-test of one engine binary. Never rejects: resolves {refusal} or {}.
- * @param {object} o
- *   engine, label, bin, run (the adapter's run, called with askLockdown and `probe: {env}`),
- *   protocol ('openai'|'gemini'), probeEnv(baseUrl) (the env that points the CLI at the endpoint),
- *   wireName(server, tool) (the MCP tool's name on the wire), shellTool (the CLI's shell tool),
- *   configFiles (the files whose change re-runs the test), metaTools (the engine's own tools a chat keeps, as the
- *   endpoint sees them), model (the model id the run is given), timeoutMs.
- *   The run gets `probe: {env, url}`: the env that points the CLI at the endpoint, and the endpoint's base URL (for a
- *   CLI that takes its provider from config, not env).
- */
 export async function chatSelfTest({
   engine, label, bin, run, protocol, probeEnv, wireName, shellTool = 'run_shell_command', configFiles = [], metaTools = [],
   model = SELF_TEST_MODEL, timeoutMs = 120_000, cacheFile = defaultCacheFile(), version = (b) => binaryVersion(b, { cli: ENGINE_CLIS[engine] ?? GENERIC_CLI }), home = worcaHome(),
@@ -158,7 +114,7 @@ export async function chatSelfTest({
   let ver;
   try { ver = await version(bin); } catch (err) { return { refusal: /ENOENT|EACCES|EINVAL/.test(String(err?.code || err?.message)) ? `cannot run ${bin} (${err.code || err.message})${err?.cliHint ? `; ${err.cliHint}` : ''}` : `could not ask ${bin} its version (${err?.message || err})` }; }
   let real = bin;
-  try { real = realpathSync(bin); } catch { /* a bare name on PATH: the version tells binaries apart */ }
+  try { real = realpathSync(bin); } catch {}
   const key = `${engine}|${real}|${ver}|${configFingerprint(configFiles)}|r${SELF_TEST_REV}`;
   if (passed.has(key) || readCache(cacheFile)[key]?.ok === true) { passed.set(key, true); return {}; }
   if (inflight.has(key)) return inflight.get(key);

@@ -1,10 +1,3 @@
-// test/cli-verbs-inproc.test.mjs — the CLI verbs whose io is already injectable, driven
-// in-process: readScheduleFlags' refusals (the bad-flag matrices cli-schedule used to
-// spawn), waitAndRun's foreground wait (Run now, canceled, lost ownership) and the `fail`
-// refusals of cmdLogs, cmdRuns and cmdControl. `fail` throws here (the real one exits 2),
-// so each row stops at the first problem exactly like the CLI. cli-schedule, cli-logs
-// and cli-control keep one spawn smoke per verb family: the real `fail` reaching stderr
-// with exit 2, and the guards that live in worca-cc.mjs's main().
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -22,7 +15,6 @@ import { cmdRuns } from '../src/cli/runs.mjs';
 import { cmdControl } from '../src/cli/control.mjs';
 
 const home = useTempHome(after);
-// scheduleDefaults() reads settings.json under HOME, not WORCA_HOME.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 process.env.HOME = home;
 process.env.USERPROFILE = home;
@@ -36,11 +28,9 @@ const TZ = 'Europe/Berlin';
 const NOW = Date.parse('2026-10-05T12:00:00Z');
 const c = (_k, s) => s;
 const fail = (m) => { throw Object.assign(new Error(m), { code: 'CLI_FAIL' }); };
-/** The error `fail` threw, with the expected message: never a TypeError on the way. */
 const failedWith = (re) => (e) => e.code === 'CLI_FAIL' && re.test(e.message);
 const flagsRefused = (flags, re) => assert.throws(() => readScheduleFlags({ tz: TZ, ...flags }, { fail, now: NOW, projectDir: proj }), failedWith(re));
 
-// Finding 6 (PR 1788): a scheduled run's --engine and --exec-env are checked when it is scheduled, not when it fires.
 test('--at with an unknown --engine or --exec-env is refused at once', () => {
   flagsRefused({ at: 'tomorrow 02:00', engine: 'cdx' }, /^--engine: unknown engine "cdx"/);
   flagsRefused({ at: 'tomorrow 02:00', engine: 'mock' }, /^--engine: "mock" is not a run engine/);
@@ -55,8 +45,6 @@ function insertPipeline(id, status = 'running') {
     VALUES (?, 'proj-a', 'project', ?, ?, 'plan', 1, ?, ?)
   `).run(id, `run ${id}`, status, iso, iso);
 }
-
-// ── readScheduleFlags ─────────────────────────────────────────────────────────────
 
 test('readScheduleFlags refuses every bad timed flag with its own message, through fail', async () => {
   const at = readScheduleFlags({ tz: TZ, at: 'tomorrow 02:00' }, { fail, now: NOW, projectDir: proj });
@@ -81,7 +69,6 @@ test('readScheduleFlags refuses every bad timed flag with its own message, throu
 
 test('readScheduleFlags refuses a bad --after chain with its own message; the prefix lookup is literal', async () => {
   const pred = createTicket({ title: 'Refactor', projectDir: proj, runAtMs: NOW + 86_400_000, request: {} });
-  // The rule exactly as the CLI hands it to createSchedule: readScheduleFlags' normalized one.
   const { rule } = readScheduleFlags({ tz: TZ, every: 'weekdays 03:00' }, { fail, projectDir: proj });
   const { ticket: occ } = createSchedule({ title: 'Nightly occ', projectDir: proj, request: {}, rule });
   assert.ok(occ, 'the series minted its first occurrence');
@@ -106,9 +93,6 @@ test('readScheduleFlags refuses a bad --after chain with its own message; the pr
   assert.equal(listTickets({ all: true }).length + listSchedules().length, before, 'nothing was written');
 });
 
-// ── waitAndRun ────────────────────────────────────────────────────────────────────
-
-/** A ticket this process owns, due in an hour, and a waitAndRun whose sleep acts on it. */
 async function waitOn(title, onSleep, { request = {}, ...opts } = {}) {
   const t = createTicket({ title, projectDir: proj, runAtMs: Date.now() + 3_600_000, request, ownerPid: process.pid });
   const lines = [];
@@ -117,8 +101,6 @@ async function waitOn(title, onSleep, { request = {}, ...opts } = {}) {
   const sigint = process.listenerCount('SIGINT');
   const code = await waitAndRun({
     ticketId: t.id, tz: TZ, out: (l) => lines.push(l), c, pollMs: 5000,
-    // A wait that ignores the change would poll forever on microtasks (no timer ever fires,
-    // not even the test timeout): bail out loudly instead.
     sleep: async (ms) => {
       if (sleeps.push(ms) > 3) throw new Error(`waitAndRun kept polling after: ${title}`);
       onSleep(t.id);
@@ -195,8 +177,6 @@ test('waitAndRun: enforced tags re-check after the claim — a refusal skips the
     } },
   ]);
 });
-
-// ── cmdLogs / cmdRuns / cmdControl: the usage refusals ────────────────────────────
 
 test('logs, runs, stop and pause refuse bad usage, unknown ids and ambiguous prefixes through fail', async () => {
   insertPipeline('fff10001');

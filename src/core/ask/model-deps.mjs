@@ -1,12 +1,3 @@
-// src/core/ask/model-deps.mjs
-// The models + providers dependency bundle of the Ask Worca tools (docs/models.md "Chat"):
-// the ONE module that touches the catalog and the bridge on the tools' behalf (tools.mjs may not
-// import anything). Two callers:
-//   • the MCP child (mcp-stdio.mjs): deps.models.* behind list_models, get_providers,
-//     test_provider, list_copilot_models and propose_model_change (validate only);
-//   • the parent: turn.mjs re-validates a proposal with validateModelChange, and the cards route
-//     applies a confirmed card with applyModelChange.
-// Never a credential out: env values and keys are masked unless they are ${VAR} references.
 import { listModels, PREDEFINED_MODELS, EFFORTS, globalModelRefs, removeGlobalModelAndRefs, modelCostConfig } from '../config.mjs';
 import { modelFacts } from '../model-tiers.mjs';
 import { listGlobalModels, addGlobalModel, updateGlobalModel, updateProvider, providerConfig, openRouterConfig, updateOpenRouter } from '../settings.mjs';
@@ -22,18 +13,12 @@ import { harnessesOf } from '../../shared/connections.mjs';
 import { createModelChangeValidator, mergeEditPatch, maskEntry } from './model-proposal.mjs';
 
 const envHas = (name) => typeof process.env[name] === 'string' && process.env[name].trim() !== '';
-/** The OpenAI-compatible row is on openrouter.ai with key text: OpenRouter models borrow that key while the OpenRouter
- *  row has none (registry.mjs openRouterKeyFor's 'openai-legacy'). Not providersState().openrouter.legacyKey, which is
- *  false whenever the OpenRouter row has a key — the very key a proposal may clear. */
 const openRouterLegacyKey = () => {
   const oa = providerConfig('openai');
   return openRouterKeyFor({ provider: 'openai', baseUrl: oa.baseUrl }, { openrouter: {}, openai: oa }).source === 'openai-legacy';
 };
-/** One row's picking facts as list_models shows them (model-tiers.mjs): vendor, price tier, list price, free, window —
- *  and `billing: 'copilot'` on a Copilot import (premium requests: no token price, no tier, never free). */
 export const factFields = (f) => (f ? { vendor: f.vendor, tier: f.tier, price: f.price, free: f.free, context: f.context, ...(f.billing ? { billing: f.billing } : {}) } : {});
 
-/** The authoritative validator, over the real readers (the turn's default; the child's too). */
 export const validateModelChange = createModelChangeValidator({
   listGlobalModels, listPluginModels, policyModels: policyCatalogModels, predefined: PREDEFINED_MODELS,
   addModel: addGlobalModel, updateModel: updateGlobalModel, updateProvider,
@@ -43,10 +28,6 @@ export const validateModelChange = createModelChangeValidator({
   openRouterConfig, updateOpenRouter, openRouterLegacyKey,
 });
 
-/**
- * Every catalog model as list_models shows it: the picker row (source, efforts, bridge facts,
- * readiness) joined with the entry's own masked config when it is a user (global) entry.
- */
 export async function listModelsForAsk() {
   const rows = await listModels('');
   const globals = new Map(listGlobalModels().map((m) => [m.id.toLowerCase(), m]));
@@ -64,7 +45,6 @@ export async function listModelsForAsk() {
       id: row.id, label: row.label, source: source[String(row.custom)] || String(row.custom),
       ...(row.plugin ? { plugin: row.plugin } : {}), ...(row.policy ? { policyHome: row.policy } : {}),
       editable: !!g, engine: row.engine || 'claude', efforts: row.efforts,
-      // The engines (harnesses) that can run it, preferred first: a provider model runs on more than one.
       harnesses: harnessesOf(row),
       ...factFields(facts.get(row.id)),
       connection: up ? 'provider' : row.routed ? 'env' : 'default',
@@ -78,11 +58,6 @@ export async function listModelsForAsk() {
   return { models, efforts: [...EFFORTS], providers: [...UPSTREAM_PROVIDERS] };
 }
 
-/**
- * Apply a CONFIRMED model card (ui/server.mjs cards route, after the user's click). Every setter
- * re-validates; an edit re-merges its patch onto the entry as it is NOW. Returns a result the card
- * renders and the event turn quotes; throws on failure.
- */
 export async function applyModelChange(card, io = {}) {
   const c = card.change || {};
   switch (card.kind) {
@@ -99,7 +74,6 @@ export async function applyModelChange(card, io = {}) {
     case 'remove_model': {
       const r = await (io.removeModel ?? removeGlobalModelAndRefs)(c.id);
       const n = (r?.clearedSteps || 0) + (r?.clearedNodes || 0);
-      // The event turn quotes this detail: it names the Settings › Memory ref it cleared too.
       return { ok: true, detail: `${c.id} removed${n ? ` · ${n} workflow selection${n === 1 ? '' : 's'} cleared` : ''}${r?.clearedMemoryDefrag ? ' · Settings › Memory defragment model cleared' : ''}` };
     }
     case 'provider': {
@@ -107,7 +81,6 @@ export async function applyModelChange(card, io = {}) {
         await (io.patchOpenRouter ?? patchOpenRouter)(c.set || {});
         return { ok: true, detail: 'OpenRouter provider saved' };
       }
-      // A copilot card also carries the sign-in its warning was about (a card made before it did is unguarded).
       const guard = c.agreedSignOut === undefined ? {} : { agreedSignOut: c.agreedSignOut };
       await (io.patchProvider ?? patchProvider)(c.provider, { ...(c.set || {}), ...guard });
       return { ok: true, detail: `${c.provider} provider saved` };
@@ -117,7 +90,6 @@ export async function applyModelChange(card, io = {}) {
       const bits = [];
       if (r.created?.length) bits.push(`added ${r.created.join(', ')}`);
       if (r.updated?.length) bits.push(`refreshed ${r.updated.join(', ')}`);
-      // The endpoint's skips carry a reason (an embedding model, no tool calls); Copilot's are ids.
       if (r.skipped?.length) bits.push(`skipped ${r.skipped.map((s) => (typeof s === 'string' ? s : `${s.id} (${s.why})`)).join(', ')}`);
       return { ok: true, detail: `${bits.join(' · ') || 'nothing to import'}, from ${r.serverLabel || r.baseUrl || 'the endpoint'}` };
     }
@@ -134,10 +106,7 @@ export async function applyModelChange(card, io = {}) {
   }
 }
 
-/**
- * @param {{threadId?:string|null}} [o]  threadId unused today; keeps the *-deps.mjs signature uniform
- */
-export function defaultModelDeps({ threadId = null } = {}) {   // eslint-disable-line no-unused-vars
+export function defaultModelDeps({ threadId = null } = {}) {
   return {
     models: {
       list: listModelsForAsk,

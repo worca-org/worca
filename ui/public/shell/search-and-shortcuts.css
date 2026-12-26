@@ -1,4 +1,4 @@
-.keys-title{margin:0;font:600 var(--fs-section)/1.25 var(--sans);}   /* the .card h2 size */
+.keys-title{margin:0;font:600 var(--fs-section)/1.25 var(--sans);}
 .keys-cols{display:grid;grid-template-columns:1fr 1fr;gap:0 32px;}
 .keys-sec + .keys-sec{margin-top:16px;}
 .keys-h{margin:0 0 4px;font:600 var(--fs-meta)/1.5 var(--sans);color:var(--ink-2);}
@@ -26,7 +26,6 @@
   font-size:12px;color:var(--ink-3);}
 .tsearch-tx{display:flex;flex-direction:column;min-width:0;padding:4px 0;}
 .tsearch-sub{font-size:12px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-/* A plugin's long description must not squeeze its Installed / Available state: the meta keeps its width (55% cap). */
 .tsearch-opt-plugin .tsearch-meta{flex-shrink:0;}
 .tsearch-dot{flex:none;width:8px;height:8px;margin:0 4px;border-radius:50%;background:var(--seq);}
 .tsearch-dot.tone-need{background:var(--amber);}

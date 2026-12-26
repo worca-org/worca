@@ -1,7 +1,3 @@
-// test/ui-workspace-scan-model.test.mjs — the choose-a-scan-model window: the header's "Scan
-// model" control (label, open, Save → PUT /scan-models, Clear → PUT null) and a Re-scan that
-// answers 428 SCAN_MODEL_REQUIRED opening the window and, on Save, persisting + re-starting the
-// scan with the picked model (`{ models: pick }`).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -46,7 +42,6 @@ async function boot({ ws = WS, scanAnswers = null, holdConfig = null, memberResc
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = WSStub;
   window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  // The persisted picks per workspace id (the PUT mutates it so a later GET/label sees it).
   const scanModels = new Map((ws.map((w) => [w.id, w.scanModels || null])).filter(([, p]) => p != null));
   const putBodies = [];
   const scanPosts = [];
@@ -62,7 +57,6 @@ async function boot({ ws = WS, scanAnswers = null, holdConfig = null, memberResc
       return holdConfig && holdConfig.on ? holdConfig.wait.then(answer) : Promise.resolve(answer());
     }
     if (u.endsWith('/api/workspaces') || u.includes('/api/workspaces?')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ workspaces: list() }) });
-    // A member change of a pick-less workspace answers needsModel (the server's startAutoRescan).
     const membersS = u.match(/\/api\/workspaces\/(wks-[0-9a-f-]+)\/members$/);
     if (membersS && method === 'POST') {
       memberPosts.push({ id: membersS[1], body: JSON.parse(opts.body || '{}') });
@@ -94,7 +88,7 @@ async function boot({ ws = WS, scanAnswers = null, holdConfig = null, memberResc
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -116,13 +110,11 @@ test('the header "Scan model" control labels the saved pick (or "Set scan model"
   assert.ok(!modal.classList.contains('hidden'), 'the header control opens the window');
   assert.ok(!window.document.getElementById('scan-model-clear').classList.contains('hidden'), 'the header offers Clear');
   assert.equal(window.document.getElementById('sm-scan-model').value, 'claude-opus-5-5', 'pre-filled from the saved pick');
-  // Cancel closes it without writing.
   click(window, window.document.getElementById('scan-model-cancel'));
   await settle();
   assert.ok(modal.classList.contains('hidden'));
   assert.equal(putBodies.length, 0);
 
-  // Clear: the "Clear saved model" action PUTs null and the label drops to "Set scan model".
   click(window, page.querySelector('.ws-scan-model'));
   await settle();
   click(window, window.document.getElementById('scan-model-clear'));
@@ -132,7 +124,6 @@ test('the header "Scan model" control labels the saved pick (or "Set scan model"
   page = window.document.querySelector('#ws-detail .pd.wd');
   assert.equal(page.querySelector('.ws-scan-model-label').textContent, 'Set scan model', 'the cleared pick drops the label');
 
-  // A pick-less workspace's control starts unstyled: "Set scan model".
   await open(window, 'wks-b2b2b2b2b2b2000002');
   page = window.document.querySelector('#ws-detail .pd.wd');
   assert.equal(page.querySelector('.ws-scan-model-label').textContent, 'Set scan model');
@@ -145,7 +136,6 @@ test('the header control saves a changed model: PUT /scan-models carries the fou
   await settle();
   const doc = window.document;
   const sm = doc.getElementById('sm-scan-model');
-  // Swap the scan model and its effort together (the pair rule repaints the effort list).
   sm.value = 'claude-sonnet-5';
   sm.dispatchEvent(new window.Event('change', { bubbles: true }));
   await settle();
@@ -162,8 +152,7 @@ test('the header control saves a changed model: PUT /scan-models carries the fou
 
 test('Re-scan of a pick-less workspace (428 SCAN_MODEL_REQUIRED) opens the window; Save PUTs the pick and re-POSTs /scan with it', async () => {
   const { window, putBodies, scanPosts } = await boot({
-    ws: [WS[1]],   // pick-less Beta only
-    // The FIRST /scan answers 428; the follow-up (with the picked model) succeeds.
+    ws: [WS[1]],
     scanAnswers: (i) => (i === 0
       ? { status: 428, body: { code: 'SCAN_MODEL_REQUIRED', error: 'This workspace has no scan model saved (or the saved model is no longer available); choose one to scan.' } }
       : null),
@@ -174,18 +163,14 @@ test('Re-scan of a pick-less workspace (428 SCAN_MODEL_REQUIRED) opens the windo
   await settle();
   const modal = window.document.getElementById('scan-model-modal');
   assert.ok(!modal.classList.contains('hidden'), '428 opens the choose-a-scan-model window');
-  // The window is pre-filled from Settings, and Save is not the way out of a REQUIRED pick —
-  // no "Clear saved model" on a required window.
   assert.ok(window.document.getElementById('scan-model-clear').classList.contains('hidden'));
   assert.equal(window.document.getElementById('sm-scan-model').value, 'claude-sonnet-5', 'pre-filled from Settings › Runs › Workspaces');
-  // Capture the error node before Save: starting the run navigates away from the ws detail screen.
   const pageErr = page.querySelector('.pd-error');
   click(window, window.document.getElementById('scan-model-ok'));
   await settle();
   assert.equal(window.document.getElementById('scan-model-modal').classList.contains('hidden'), true, 'the window closes on Save');
   assert.equal(putBodies.length, 1, 'the picked model is saved first');
   assert.deepEqual(putBodies[0], { workspaceScan: { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' } });
-  // Two POSTs: the refused one, then the follow-up carrying the explicit pick.
   assert.equal(scanPosts.length, 2);
   assert.equal(scanPosts[0].body.models, undefined, 'the first POST had no model');
   assert.deepEqual(scanPosts[1].body.models, { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' },
@@ -216,14 +201,12 @@ test('a member change of a pick-less workspace (rescan.needsModel) opens the win
   const doc = window.document;
   click(window, doc.querySelector('#ws-detail .wd-members-add'));
   await settle();
-  // The Add-members plugin modal lists the registered non-members.
   const box = doc.querySelector('#plugin-modal .wd-add-row input[type="checkbox"]');
   assert.ok(box, 'Add lists the registered non-members');
   box.checked = true;
   box.dispatchEvent(new window.Event('change', { bubbles: true }));
   click(window, [...doc.querySelectorAll('#plugin-modal button')].find((b) => b.textContent === 'Add'));
   await settle();
-  // needsModel opens the pick-a-model window (over the still-open Add modal — the z-index fix).
   const modal = doc.getElementById('scan-model-modal');
   assert.ok(!modal.classList.contains('hidden'), 'a member change with no saved model opens the window');
   assert.equal(doc.getElementById('sm-scan-model').value, 'claude-sonnet-5', 'pre-filled from Settings');
@@ -238,7 +221,6 @@ test('a member change of a pick-less workspace (rescan.needsModel) opens the win
   assert.ok(doc.querySelector('#ws-detail .wd-members .wd-rescan.is-running'), 'the re-scan loader shows the run');
 });
 
-// The Engine select (issue #1690) in the pick-a-model window, the re-scans' guardrail consent and the header label.
 const CODEX_PICK = { scanModel: 'gpt-5.5', scanEffort: null, agentModel: null, agentEffort: null, engine: 'codex' };
 const CODEX_REFUSAL = { code: 'engine-refused', overridable: true, error: 'engine codex: guardrail set "normal" has permission rules this engine cannot enforce' };
 const modelIds = (doc) => [...doc.getElementById('sm-scan-model').options].map((o) => o.value);
@@ -442,7 +424,7 @@ test('a changed scan pick is asked about before Escape drops it; a click beside 
   holdConfig.on = true;
   click(window, opener);
   await settle();
-  click(window, doc.getElementById('scan-model-ok'));      // pressed while the lists still load
+  click(window, doc.getElementById('scan-model-ok'));
   release();
   await settle();
   backdropClick(window, scan);

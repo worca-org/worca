@@ -1,6 +1,3 @@
-// test/api-run-answer.test.mjs — POST /api/runs/:id/answer (ui/routes/runs/control.mjs) and the stop it answers through
-// POST /api/answer. Moved from test/api-shape-first.test.mjs (plan 08, 08-5, G5) when that file went: the route stays.
-// Boot = the server-mock-mode recipe (temp home + WORCA_MOCK BEFORE the dynamic import; listen on the MODULE server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -32,7 +29,6 @@ after(async () => {
   if (savedMock === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = savedMock;
 });
 
-/** A live run stand-in holding a plan approval stop. */
 function fakePlanRun(id, answer) {
   runs.set(id, { id, kind: 'run', status: 'running', events: [], orch: { answer }, pendingQuestion: { id: 'plan-n_refine-1', kind: 'plan' } });
 }
@@ -47,7 +43,7 @@ test('the plan route answers the held id and refuses the rest', async () => {
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].payload, { decision: 'approve' });
 
-    fakePlanRun('answer-route-run', answer);   // the answer settled the held id; hold it again
+    fakePlanRun('answer-route-run', answer);
     r = await post('/api/runs/answer-route-run/answer', { id: 'plan-n_refine-1', decision: 'revise', feedback: 'f', source: 'check' });
     assert.equal(r.status, 200, await r.text());
     assert.deepEqual(calls[1].payload, { decision: 'revise', feedback: 'f', source: 'check' });
@@ -94,7 +90,6 @@ test('a held plan is also answered through POST /api/answer (never stranded)', a
   } finally { runs.delete('answer-stranded-run'); }
 });
 
-/** A run holding a gate that takes only 'continue' / 'another' for 'gate-1', like run-harness.mjs's validator. */
 function fakeGateRun(id) {
   const pq = { id: 'gate-1', kind: 'gate' };
   const orch = { answer: (qid, payload) => qid === 'gate-1' && ['continue', 'another'].includes(payload?.decision) };

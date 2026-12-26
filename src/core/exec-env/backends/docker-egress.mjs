@@ -1,21 +1,3 @@
-// src/core/exec-env/backends/docker-egress.mjs
-// The host half of the Local sandbox (Docker) network (docs/local-sandbox.md "Network"). A sandbox container has no
-// network (`--network none`): a raw socket in it reaches nothing, not the internet, not this machine, not the local
-// network. Its HTTPS_PROXY points at the in-container relay (../docker-egress-relay.mjs), which carries each connection
-// over `docker exec` stdio to here. Here, the egress proxy of src/core/egress-proxy.mjs applies the project's policy
-// (open, or allow listed hosts only: dockerNetwork's lists) and this module's connector dials:
-//
-// - Never an address of this machine (loopback, its own interfaces), link-local (cloud metadata) or multicast, after
-//   resolving the name and pinning the address it checked. Worca's own server and its local proxy listen on loopback.
-//   Nor a reserved address: no service lives there, and some IPv6 forms only carry an IPv4 one (NAT64, 6to4) that the
-//   host's network would deliver.
-// - In open mode, no private address either (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7): the local network,
-//   and Docker Desktop's way to the host. In allow mode a listed host may be private: someone listed it.
-// - When this process's env names a proxy (HTTPS_PROXY), through that proxy. With a corporate proxy that needs a
-//   login that is Worca's local proxy on 127.0.0.1, which does the login: the login stays in Worca, never reaches the
-//   container, and nothing listens beyond loopback.
-//
-// Lazily imported (inside the docker client): node built-ins, egress-proxy.mjs, env-proxy.mjs and net-address.mjs only.
 import net from 'node:net';
 import http from 'node:http';
 import dns from 'node:dns/promises';
@@ -26,12 +8,10 @@ import { classifyAddress } from '../../net-address.mjs';
 import { scrubGitText } from '../../git-text.mjs';
 import { lastWords } from '../../../shared/error-text.mjs';
 
-// Names that mean this machine or the container platform, refused before any lookup.
 const LOCAL_NAME = /^(localhost|.*\.localhost|(?:.*\.)?docker\.internal|host-gateway)$/i;
 const LOOKUP_TIMEOUT_MS = 5_000;
 const CONNECT_TIMEOUT_MS = 30_000;
 
-/** An IPv4-mapped IPv6 address as its IPv4 address ('::ffff:127.0.0.1', '::ffff:7f00:1'); others unchanged. */
 export function unmapAddress(addr) {
   const a = String(addr).toLowerCase().replace(/^\[|\]$/g, '');
   const m = /^(?:(?:0{1,4}:){5}|::)ffff:(.+)$/.exec(a);
@@ -43,14 +23,12 @@ export function unmapAddress(addr) {
   return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
 }
 
-/** This machine's own addresses: a sandbox must never dial one (a server bound to 0.0.0.0 listens there). */
 function ownAddresses() {
   const out = new Set();
-  try { for (const list of Object.values(networkInterfaces())) for (const i of list || []) out.add(unmapAddress(i.address.split('%')[0])); } catch { /* none readable */ }
+  try { for (const list of Object.values(networkInterfaces())) for (const i of list || []) out.add(unmapAddress(i.address.split('%')[0])); } catch {}
   return out;
 }
 
-/** Why `addr` may not be dialled under `mode` ('open' | 'allow'), or null when it may. */
 export function addressRefusal(addr, mode, own = ownAddresses()) {
   const a = unmapAddress(addr);
   if (!net.isIP(a)) return 'it is not an IP address';
@@ -64,11 +42,6 @@ export function addressRefusal(addr, mode, own = ownAddresses()) {
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
 
-/**
- * Where a connection to `host` goes: { address } (direct, to the address checked) or { proxy } (through the proxy the
- * server's env names, which resolves the name itself), or a thrown { status, message }.
- * `lookup` and `env` are injectable for tests; `env` is read at each call (a new proxy applies to new connections).
- */
 export async function routeFor(host, { mode = 'open', env = process.env, lookup = (h) => dns.lookup(h, { all: true, verbatim: true }), port = 443, own } = {}) {
   const h = normalizeHost(host);
   if (!h) throw refuse(400, 'no host');
@@ -85,7 +58,6 @@ export async function routeFor(host, { mode = 'open', env = process.env, lookup 
   try {
     addrs = await Promise.race([lookup(h), new Promise((_, rej) => setTimeout(() => rej(new Error('lookup timed out')), LOOKUP_TIMEOUT_MS).unref?.())]);
   } catch (err) {
-    // Behind a corporate proxy this machine often cannot resolve outside names: the proxy does.
     if (proxy) return { proxy };
     throw refuse(502, `${h} could not be resolved (${err?.code || err?.message || err})`);
   }
@@ -98,7 +70,6 @@ export async function routeFor(host, { mode = 'open', env = process.env, lookup 
   return proxy ? { proxy } : { address: list[0] };
 }
 
-/** A CONNECT tunnel through `proxyUrl` (credential-free: env-proxy.mjs withoutProxyLogin) to host:port. */
 function tunnelVia(proxyUrl, host, port) {
   return new Promise((resolve, reject) => {
     let u; try { u = new URL(proxyUrl); } catch { reject(refuse(502, 'HTTPS_PROXY is not a valid URL')); return; }
@@ -124,7 +95,6 @@ function dialDirect(address, port) {
   });
 }
 
-/** The egress-proxy connector (egress-proxy.mjs createProxy `connector`): every allowed host goes through routeFor. */
 export function sandboxConnector({ mode, env = process.env, lookup, onRefuse = () => {} } = {}) {
   const route = async (host, port) => {
     try { return await routeFor(host, { mode, env, lookup, port }); }
@@ -139,7 +109,7 @@ export function sandboxConnector({ mode, env = process.env, lookup, onRefuse = (
     },
     forward(req, res, { host, port, url }) {
       route(host, port).then((r) => {
-        if (res.destroyed) return;   // the client left during the lookup
+        if (res.destroyed) return;
         let target;
         if (r.proxy) { const u = new URL(r.proxy); target = { host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port) || 80, path: url.href }; }
         else target = { host: r.address, port, path: url.pathname + url.search };
@@ -158,8 +128,6 @@ export function sandboxConnector({ mode, env = process.env, lookup, onRefuse = (
   };
 }
 
-/** The egress-proxy policy of a sandbox: open, or allow `allow` (worca's list: ".x" is x and its subdomains) minus
- *  `deny` ("x" that name only, ".x" its subdomains), the meaning sandbox-egress.mjs gives the E2B allow list. */
 export function sandboxPolicy(network) {
   if (!network) return { mode: 'open', allow: [], deny: [] };
   const allow = [];
@@ -171,12 +139,6 @@ const MAX_LINE = 8 * 1024 * 1024;
 const MAX_CONNS = 256;
 const MAX_PENDING = 16 * 1024 * 1024;
 
-/**
- * One container's network relay, host side. `exec()` starts `node <relay> <port>` in the container with stdin open
- * and resolves a child-like process ({ stdin, stdout, stderr, on('close'), kill() }). The relay's connections go into
- * a policy proxy on 127.0.0.1 here (createProxy, never on another interface). start() resolves once the in-container
- * relay listens; `onExit` fires when it ends without stop().
- */
 export class EgressRelay {
   constructor({ exec, network = null, env = process.env, lookup, log = () => {}, onExit = () => {} }) {
     Object.assign(this, { exec, env, lookup, log, onExit });
@@ -268,7 +230,7 @@ export class EgressRelay {
   }
 
   get alive() { return !!this.child && !this._stopped; }
-  _kill() { const c = this.child; this.child = null; try { c?.stdin?.end(); } catch { /* gone */ } try { c?.kill('SIGKILL'); } catch { /* gone */ } }
+  _kill() { const c = this.child; this.child = null; try { c?.stdin?.end(); } catch {} try { c?.kill('SIGKILL'); } catch {} }
   async stop() {
     this._stopped = true;
     for (const s of this.conns.values()) s.destroy();

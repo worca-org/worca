@@ -1,5 +1,3 @@
-// test/pr-watch-gh.test.mjs — the GitHub adapter behind Watch PR (#619). Every gh call
-// goes through git-info's injectable runner, so nothing here reaches github.com.
 import { test, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseGithubPrUrl } from '../src/core/forge.mjs';
@@ -24,7 +22,6 @@ const ok = (data) => ({ ok: true, stdout: JSON.stringify(data), stderr: '', code
 const fail = (stderr, code = 1) => ({ ok: false, stdout: '', stderr, code });
 const page = (nodes, next = null) => ({ nodes, pageInfo: { hasNextPage: !!next, endCursor: next } });
 
-/** Parse `gh api graphql -f query=… -f k=v -F n=1` back into { query, vars, flags } (flags: k -> '-f' | '-F'). */
 function graphqlArgs(args) {
   const vars = {}; const flags = {}; let query = null;
   for (let i = 2; i < args.length; i += 2) {
@@ -47,7 +44,6 @@ const prNode = ({ contexts, threads = page([]), comments = page([]), reviews = p
   statusCheckRollup: rollup !== undefined ? rollup : { contexts: contexts || page([]) }, reviewThreads: threads, issueComments: comments, reviews,
 } } } });
 
-/** Brace depth at the first `needle` (the runner stub never parses the query, GitHub does). */
 const depthAt = (q, needle) => { let d = 0; const end = q.indexOf(needle); for (let i = 0; i < end; i++) d += q[i] === '{' ? 1 : q[i] === '}' ? -1 : 0; return d; };
 
 test('every snapshot query is balanced and asks reviewThreads, issueComments and reviews on the pull request, beside statusCheckRollup', async () => {
@@ -64,7 +60,6 @@ test('every snapshot query is balanced and asks reviewThreads, issueComments and
     assert.equal((q.match(/{/g) || []).length, (q.match(/}/g) || []).length, 'balanced braces');
     const field = depthAt(q, 'statusCheckRollup{');
     assert.equal(depthAt(q, 'reviewThreads('), field, 'reviewThreads is a pullRequest field');
-    // GitHub names a PR's issue comments `comments`; there is no `issueComments` field (the alias keeps the reply's key).
     assert.equal(depthAt(q, 'issueComments:comments('), field, 'issueComments aliases the pullRequest comments field');
     assert.doesNotMatch(q, /[{\s]issueComments\(/, 'no field named issueComments');
     assert.equal(depthAt(q, 'reviews('), field, 'reviews is a pullRequest field');
@@ -84,7 +79,6 @@ test('snapshot pages every dimension independently and uses the read credential 
   const calls = runner(async (cmd, args) => {
     const { query, vars } = graphqlArgs(args);
     if (query.startsWith('query PrWatchComments')) {
-      // Two threads, each with its own second comment page.
       return ok({ data: { node: { comments: page([comment(vars.threadId === 'T1' ? 12 : 22)]) } } });
     }
     const contexts = vars.contextsCursor ? page([check(2, { isRequired: true })]) : page([check(1)], 'c1');
@@ -101,7 +95,6 @@ test('snapshot pages every dimension independently and uses the read credential 
   assert.deepEqual(snap.pr.reviews.map((r) => r.databaseId), [31, 32]);
   assert.equal(snap.pr.headSha, 'sha1');
   for (const c of calls) assert.deepEqual([c.args[0], c.args[1]], ['api', 'graphql']);
-  // Comment pages follow each thread's own cursor through node(id:).
   const commentCalls = calls.map((c) => graphqlArgs(c.args)).filter((x) => x.query.startsWith('query PrWatchComments'));
   assert.deepEqual(commentCalls.map((x) => [x.vars.threadId, x.vars.commentsCursor]), [['T1', 'tc1'], ['T2', 'tc2']]);
   const owners = calls.map((c) => graphqlArgs(c.args).vars).filter((v) => v.owner);
@@ -109,7 +102,6 @@ test('snapshot pages every dimension independently and uses the read credential 
 });
 
 test('uneven page counts collect every item once and stop asking for finished connections', async () => {
-  // contexts=2 pages, threads=1 page, comments=2 pages, reviews=3 pages.
   const reviewPages = { '': ['r1', 31], r1: ['r2', 32], r2: [null, 33] };
   const commentPages = { '': ['cc1', 101], cc1: [null, 102] };
   const calls = runner(async (cmd, args) => {
@@ -121,7 +113,6 @@ test('uneven page counts collect every item once and stop asking for finished co
     const [next, id] = reviewPages[vars.reviewsCursor || ''];
     const reviews = page([{ databaseId: id, state: 'COMMENTED', body: 'x', author: { login: 'rev' }, authorAssociation: 'OWNER' }], next);
     const pr = prNode({ contexts, threads, comments, reviews }).data.repository.pullRequest;
-    // A connection left out by @include(if:false) is absent from the response.
     if (vars.withContexts === 'false') pr.statusCheckRollup = {};
     if (vars.withThreads === 'false') delete pr.reviewThreads;
     if (vars.withComments === 'false') delete pr.issueComments;
@@ -151,7 +142,6 @@ test('issue comments are collected once, keep every author association, and a ma
   assert.equal(snap.ok, true, snap.error);
   assert.deepEqual(snap.pr.comments.map((c) => [c.databaseId, c.authorAssociation]), [[201, 'MEMBER'], [202, 'NONE']]);
   assert.equal(calls.filter((c) => graphqlArgs(c.args).vars.commentsCursor === 'm1').length, 1, 'comments paginate on their own cursor');
-  // A malformed issueComments connection fails the whole snapshot, like a malformed reviews connection.
   gitInfo.reset();
   runner(async (cmd, args) => {
     const { query } = graphqlArgs(args);
@@ -216,7 +206,6 @@ test('failures are classified as rate-limit, auth, or failed', async () => {
   assert.equal((await ghPrWatchSnapshot({ projectDir: '/p', prUrl: PR })).class, 'auth');
   runner(async () => fail('something broke'));
   assert.equal((await ghPrWatchSnapshot({ projectDir: '/p', prUrl: PR })).class, 'failed');
-  // Only stderr classifies: "author" in a GraphQL payload on stdout is not an auth failure.
   runner(async () => ({ ok: false, stdout: '{"author":{"login":"x"}}', stderr: 'boom', code: 1 }));
   assert.equal((await ghPrWatchSnapshot({ projectDir: '/p', prUrl: PR })).class, 'failed');
   runner(async () => fail('secondary rate limit'));
@@ -236,7 +225,6 @@ test('failed job log: explicit repo, job prefixes stripped, secrets redacted, th
   assert.doesNotMatch(r.text, /build\tUNKNOWN STEP|runner version|Provisioner|Post job cleanup|usr\/bin\/git/);
   assert.doesNotMatch(r.text, /wbt_abcdefghijklmnopqrstuvwxyz0123456789/);
   assert.ok(Buffer.byteLength(r.text) <= 12 * 1024);
-  // A step-mapped log (no setup or cleanup lines) is kept as it is when short.
   runner(async () => ({ ok: true, stdout: [line('boom'), line('done')].join('\n'), stderr: '', code: 0 }));
   assert.equal((await ghFailedJobLog({ projectDir: '/p', prUrl: PR, databaseId: 1 })).text, 'boom\ndone');
 });
@@ -263,20 +251,15 @@ test('failed job log: only the end of a huge log is redacted, and no credential 
     return r.text;
   };
   const gh = 'ghp_' + 'A1b2C3d4E5'.repeat(4);
-  // The last 20 characters of the token would be the first of the 12 KB tail.
   const edge = await logOf(`token ${gh}\n${'y'.repeat(cap - 1 - 20)}`);
   assert.equal(edge.includes(gh.slice(-20)), false);
-  // A key block whose first line lies before the part that is read.
   const key = `-----BEGIN RSA PRIVATE KEY-----\n${`${'MIIEkeymaterial'.repeat(4)}\n`.repeat(1000)}-----END RSA PRIVATE KEY-----\nFAIL the assertion`;
   assert.equal(await logOf(key), '-----BEGIN PRIVATE KEY-----\n<redacted>\n-----END PRIVATE KEY-----\nFAIL the assertion');
-  // The part that is read starts inside a token, and what follows shrinks so much when it is redacted that the start is kept.
   const pem = (n) => `-----BEGIN RSA PRIVATE KEY-----\n${'k'.repeat(n)}\n-----END RSA PRIVATE KEY-----\nFAIL the assertion`;
   const rest = `\n${pem(4 * cap - 20 - 1 - pem(0).length)}`;
   assert.equal(20 + rest.length, 4 * cap, 'the last 20 characters of the token are the first that are read');
   assert.equal(await logOf(`token ${gh}${rest}`), '-----BEGIN PRIVATE KEY-----\n<redacted>\n-----END PRIVATE KEY-----\nFAIL the assertion');
-  // The cleanup after a failure can be longer than everything that is read: it goes first.
   assert.equal(await logOf(`FAIL the assertion\nPost job cleanup.\n${'z'.repeat(79)}${`\n${'z'.repeat(79)}`.repeat(2000)}`), 'FAIL the assertion');
-  // A download's progress redraws one line with \r and no \n: 1 MB of it stays one line of the log.
   const progress = `${'Downloading 17.3 MB of 88.1 MB (19.6%)\r'.repeat(26_000)}done`;
   for (const [what, text] of [['one long run', '-eyJ'.repeat(262_144)], ['progress updates', progress]]) {
     const t = performance.now();
@@ -304,7 +287,6 @@ test('the snapshot names the checks failing on the base branch head, on the firs
   assert.deepEqual(seen, ['true', 'false']);
   assert.deepEqual(snap.pr.baseFailing, ['ui proofs', 'ci/legacy']);
   assert.deepEqual([snap.pr.basePassing, snap.pr.basePending, snap.pr.baseSettled, snap.pr.behindBy], [['unit'], ['slow'], false, 3]);
-  // The base's live tip, not the PR's lagging baseRefOid: the merge guard and the conflict key use it.
   assert.equal(snap.pr.baseSha, 'tip');
 });
 
@@ -319,7 +301,6 @@ test('the snapshot asks how far the PR is behind its base', async () => {
   const snap = await ghPrWatchSnapshot({ projectDir: '/p', prUrl: PR });
   assert.equal(snap.ok, true, snap.error);
   assert.deepEqual(snap.pr.contexts.map((c) => [c.name, c.type, c.runEvent, Object.hasOwn(c, 'checkSuite')]), [['c1', 'check', 'pull_request_target', false], ['c2', 'check', null, false]]);
-  // No base ref or comparison: not behind, base settled, nothing failing.
   assert.deepEqual([snap.pr.behindBy, snap.pr.baseFailing, snap.pr.baseSettled], [0, [], true]);
 });
 
@@ -335,7 +316,6 @@ test('GraphQL variables are typed explicitly: strings raw (-f), booleans and the
   const { query, vars, flags } = graphqlArgs(calls[0].args);
   assert.deepEqual(flags, { owner: '-f', repo: '-f', number: '-F', headRef: '-f', withContexts: '-F', withThreads: '-F', withComments: '-F', withReviews: '-F', withBase: '-F' });
   assert.deepEqual([vars.number, vars.headRef, vars.withContexts, vars.withThreads, vars.withComments, vars.withReviews, vars.withBase], ['7', 'refs/pull/7/head', 'true', 'true', 'true', 'true', 'true']);
-  // Required-check detection asks GitHub per pull request, on both check kinds.
   assert.match(query, /CheckRun\{[^}]*isRequired\(pullRequestNumber:\$number\)/);
   assert.match(query, /StatusContext\{[^}]*isRequired\(pullRequestNumber:\$number\)/);
 });

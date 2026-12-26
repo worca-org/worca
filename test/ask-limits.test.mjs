@@ -1,7 +1,3 @@
-// test/ask-limits.test.mjs
-// P1/T5: Ask Worca per-turn limits in settings.json (ask-worca-design.md §6.9, D12)
-// and their fresh reader. Settings sandbox: settingsFile() lives under HOME,
-// not WORCA_HOME (same pattern as test/cost-settings.test.mjs).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';

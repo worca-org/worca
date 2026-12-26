@@ -1,7 +1,3 @@
-// test/github-app.test.mjs
-// GitHub App mode (src/core/github-app.mjs + githubEnv): a fresh, role-scoped installation
-// token per call, never cached; the key from a file or base64. A local RSA key and a fake
-// GitHub API; no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
@@ -13,11 +9,10 @@ import { githubMode } from '../src/core/deployment.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-const PEM = privateKey.export({ type: 'pkcs1', format: 'pem' });   // GitHub hands out PKCS#1
+const PEM = privateKey.export({ type: 'pkcs1', format: 'pem' });
 const B64 = Buffer.from(PEM).toString('base64');
 const ENV = { WORCA_GH_APP_ID: '12345', WORCA_GH_APP_KEY_B64: B64, WORCA_GH_APP_INSTALLATION_ID: '777', PATH: '/bin' };
 
-/** A fake api.github.com: records calls, verifies the App JWT, hands out numbered tokens. */
 const ALL = { contents: 'write', metadata: 'read', pull_requests: 'write', issues: 'write' };
 function fakeGithub({ installations = [{ id: 777 }], repoInstall = { 'acme/api': 888 }, tokenStatus = 201, granted = ALL, installStatus = 200 } = {}) {
   const calls = [];
@@ -108,7 +103,6 @@ test('mint: never above what the installation grants (an App for issues only sti
   assert.deepEqual(posts[0].body.permissions, { contents: 'read', metadata: 'read', issues: 'read' });
   assert.deepEqual(posts[1].body.permissions, { contents: 'read', metadata: 'read', issues: 'write' });
   assert.ok(gh.calls.some((c) => c.method === 'GET' && c.path === '/app/installations/777' && c.valid));
-  // The installation unreadable: the role's full set, and GitHub decides.
   const blind = fakeGithub({ installStatus: 403 });
   await mintInstallationToken(cfg, { role: 'read', fetchImpl: blind });
   assert.deepEqual(blind.calls.find((c) => c.method === 'POST').body.permissions, { contents: 'read', metadata: 'read', pull_requests: 'read', issues: 'read' });

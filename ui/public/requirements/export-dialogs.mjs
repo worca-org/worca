@@ -1,39 +1,23 @@
-// ui/public/requirements/export-dialogs.mjs — export to a tracker: the ⋯ menu's items, the setup, Not Ready, the preview, Export again
-// and the comment dialogs, and what the page shows of an export (the ticket chip, the line after it, the History card, Report back).
 import { makeSwitch } from '../switch.mjs';
 import { icon as sharedIcon } from '../icons.mjs';
 import { andList } from '../../../src/shared/text.mjs';
 import { api, failingChecks, h, icon, ICONS, linkOf, menuItem, REASON_MAX, sentence, webHref, xOf } from './parts.mjs';
 import { connFrom, connValue, createTrackerForm, exportField, focusLost, labelDraft, labelsField, mdBlocks, stateBox } from './tracker-form.mjs';
 
-// An export link a ticket import made. A backtick literal, because the specifier scan in
-// test/shared-graph-purity reads the word in quotes followed by a quote as a dynamic import.
 const IMPORT_ORIGIN = `import`;
 
-/** Every dialog is the page's modal with the page behind inert (openModal's `page`); `dialogGen` drops an answer for one that is gone.
- *  The page gives:
- *    openModal, closeDialog, dialogGen(), shownDialog()   its one dialog layer
- *    seqShown()                  the feature on screen, or null
- *    onScreen(seq)               whether the host still shows that feature's page
- *    showAnswer({ feature, turns })   paints the answer, over any fetch under way
- *    repaint()                   fetches and paints the page again
- *    errText(err), targetName(f), importChanged()   a refusal in words; the project's name; a saved setup changes the import dialog too */
 export function createExportDialogs({ host, openModal, closeDialog, dialogGen, shownDialog, seqShown, onScreen, showAnswer, repaint, errText, targetName, importChanged }) {
   const { live, syncSelect, exportSelect } = createTrackerForm({ dialogGen, shownDialog });
-  let exportDone = null;     // { seq, text } — "Created SHOP-123" after an export
-  let exportDoneEl = null;   // its role=status line, kept across paints
-  const reportBack = new Map();   // seq → the Report back switch (on unless switched off)
+  let exportDone = null;
+  let exportDoneEl = null;
+  const reportBack = new Map();
 
-  /** The menu's tracker name: "Jira", "a tracker" (several, none bound), or null (none can export). */
   const trackerName = (f) => { const x = xOf(f); return x && x.tracker ? (x.tracker.name || 'a tracker') : null; };
   const exportUrl = (f, path = '') => `/api/requirements/${f.seq}/export${path}`;
   const setupUrl = (f, path = '') => `/api/requirements/export-setup/${f.scopeType}/${encodeURIComponent(f.scopeKey)}${path}`;
   const exportTrigger = () => host.querySelector('[data-ui="menu-export"]');
 
   const ARCHIVED_NOTE = 'Restore the feature to export it.';
-  /** A separator, then Export to <tracker>… and Export setup…, or Connect a tracker…; archived: aria-disabled (still
-   *  focusable and announced; activating it does nothing), with why (its title, and the visible line under the open menu:
-   *  exportArchNote). */
   function exportItems(f) {
     const x = xOf(f);
     if (!x) return [];
@@ -44,12 +28,9 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     if (archived) { go.setAttribute('aria-disabled', 'true'); go.setAttribute('aria-describedby', 'req-export-arch'); go.title = ARCHIVED_NOTE; }
     return [sep, go, menuItem('Export setup…', () => { void openSetup(f, { trigger: exportTrigger() }); }, { ui: 'mi-export-setup' })];
   }
-  /** The archived item's description: a visible line under the open menu, outside role="menu" (which holds
-   *  only items and separators). */
   const exportArchNote = (f) => (f.status === 'archived' && xOf(f) && xOf(f).tracker
     ? h('p', { class: 'hint req-export-archnote', id: 'req-export-arch', text: ARCHIVED_NOTE }) : null);
 
-  /** Where trackers are connected. The Marketplace button only at the Advanced level (docs/ui-levels.md). */
   function openConnect(trigger) {
     closeDialog(false);
     const close = h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'connect-close', onclick: () => closeDialog(true) }, 'Close');
@@ -63,15 +44,10 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     openModal(card, { kind: 'viewer', trigger, first: close, page: true });
   }
 
-  /** A sheet's way back to the feature (shown at phone width only, by CSS). */
   const backButton = (f) => h('button', { type: 'button', class: 'link-btn req-export-back', 'data-ui': 'export-back', 'aria-label': `Back to ${f.id}`,
     onclick: () => { if (shownDialog()?.canClose()) closeDialog(true); } }, `← ${f.id}`);
 
   const CHOOSE_CONNECTION = 'Choose a connection';
-  /** Set up export for <name>, per project or workspace. Each select loads through …/options as the one
-   *  before it changes; a later change supersedes an answer still on its way. The controls are built once, after the setup
-   *  loaded, and every answer updates them in place (an open dropdown, the focus and typed labels stay). `then` goes on with
-   *  the export after Save. */
   async function openSetup(f, { trigger = null, then = null } = {}) {
     closeDialog(false);
     const scopeName = targetName(f);
@@ -80,7 +56,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     const body = h('div', { class: 'req-export-body' });
     const alertEl = h('p', { class: 'form-msg err req-export-alert', role: 'alert' });
     const save = h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'setup-save', disabled: true }, then ? 'Save and continue' : 'Save');
-    // the focus starts on the title, so it is inside the dialog even when the load below fails
     const title = h('h2', { id: 'req-setup-title', tabindex: '-1', text: `Set up export for ${scopeName}` });
     const card = h('section', { class: 'card req-dialog req-export req-export-setup', role: 'dialog', 'aria-modal': 'true',
       'aria-labelledby': 'req-setup-title', 'aria-describedby': 'req-setup-desc' },
@@ -100,11 +75,10 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       return st.trackers.flatMap((t) => (t.profiles || []).map((p) => ({ value: connValue({ plugin: t.plugin, sourceId: t.sourceId, profile: p.id }),
         label: `${several ? `${t.name} · ` : ''}${p.label}` })));
     };
-    // a saved connection that is gone (or none at all): the list leads with "Choose a connection", so picking any one loads
     const connKnown = () => !!st.conn && conns().some((x) => x.value === connValue(st.conn));
     const selOf = (wrap) => wrap.querySelector('select');
 
-    let c = null;   // the controls, once built
+    let c = null;
     function build() {
       const radio = (ui, onpick) => h('input', { type: 'radio', name: 'req-setup-crit', 'data-ui': ui, onchange: onpick });
       c = {
@@ -112,7 +86,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
           const v = e.currentTarget.value;
           st.conn = v ? connFrom(v) : null;
           if (st.conn) { void load('projects'); return; }
-          st.loads += 1; st.ready = false; sync();   // back on "Choose a connection": an answer on its way is dropped
+          st.loads += 1; st.ready = false; sync();
         } }),
         proj: exportSelect({ id: 'req-setup-proj', ui: 'setup-project', list: [], value: null,
           onchange: (e) => { st.project = e.currentTarget.value; void load('types'); } }),
@@ -144,7 +118,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
           c.critHint));
     }
 
-    /** Brings the built controls up to date with `st`, in place. */
     function sync(focusUi = null) {
       if (c) {
         const tn = (trackerNow() || {}).name || 'the tracker';
@@ -161,7 +134,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
         c.critField.checked = toField;
         c.critField.disabled = !firstField;
         c.critFieldText.textContent = `A ${tn} field`;
-        // said as "Acceptance Criteria (custom field)"; the saved name stays the field's own
         const critSel = selOf(c.crit);
         syncSelect(critSel, st.fields.map((x) => ({ value: x.value, label: `${x.label} (custom field)` })), toField ? st.crit.field : (firstField || {}).value);
         critSel.disabled = !toField;
@@ -172,7 +144,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       if (focusUi) { const el = card.querySelector(`[data-ui="${focusUi}"]`); if (el && !el.disabled) el.focus(); }
     }
 
-    /** `draw`: a load that the person's own pick asked for draws a change of theirs; the first one does not (openSetup's end). */
     // Why: Check after every answer: a late one for an old pick would be saved with the new connection.
     async function load(from, draw = sync) {
       const n = ++st.loads;
@@ -220,10 +191,10 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
         await api('PUT', setupUrl(f), { ...st.conn, project: st.project, projectName: nameIn(st.projects, st.project), issueType: st.type,
           issueTypeName: nameIn(st.types, st.type), labels: st.labels, priority: st.prio, priorityName: st.prio ? nameIn(st.prios, st.prio) : null,
           criteria: st.crit });
-        importChanged();   // the saved setup is where the import dialog starts (its connection and project)
+        importChanged();
         if (!live(g)) return;
         st.busy = false;
-        if (then) { then(); return; }   // the next dialog takes over (it closes this one)
+        if (then) { then(); return; }
         closeDialog(true);
         void repaint();
       } catch (err) {
@@ -241,10 +212,8 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       const s = r.setup;
       st.conn = s ? { plugin: s.plugin, sourceId: s.sourceId, profile: s.profile } : (r.defaultProfile || null);
       dlg.refill(() => {
-        // in here, as `state` reads the labels: what was saved is where the dialog starts, not a change of the person's
         if (s) Object.assign(st, { project: s.trackerProject, type: s.issueType, prio: s.priority, labels: s.labels || [], crit: s.criteria || { target: 'description' } });
         build();
-        // the focus goes on to the Connection only while it is still where the dialog put it (never taken from the user)
         sync(document.activeElement === title ? 'setup-conn' : null);
       });
       if (connKnown()) await load('projects', () => dlg.refill(sync));
@@ -253,50 +222,36 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     }
   }
 
-  /** Export to <tracker>…: the setup first when the scope has none, then the export goes on. */
   function startExport(f, trigger) {
     const x = xOf(f);
     if (!x || !x.tracker || f.status === 'archived' || x.exporting) return;
-    // a linked feature updates or comments without a setup; only a new ticket needs one
     if (!x.hasSetup && !linkOf(f)) { void openSetup(f, { trigger, then: () => continueExport(f, trigger) }); return; }
     continueExport(f, trigger);
   }
-  /** After the setup (or with one): Not Ready asks for a reason first; a feature with a ticket chooses what happens;
-   *  else the preview of a create. */
   function continueExport(f, trigger) {
     const next = (reason) => (linkOf(f) ? openAgain(f, { reason, trigger }) : openPreview(f, { mode: 'create', reason, trigger }));
     if (f.readiness && f.readiness.ok) next(null);
     else openExportNotReady(f, trigger, next);
   }
 
-  /** A new ticket for a feature, the export setup first when it has none (one place for the again dialog's Continue and the gone
-   *  state's New ticket). */
   function newTicket(f, { reason = null, trigger = null } = {}) {
     const go = () => openPreview(f, { mode: 'new', reason, trigger });
     if (!(xOf(f) || {}).hasSetup) void openSetup(f, { trigger, then: go });
     else go();
   }
-  /** A ticket gone from the tracker, as the server says it. */
   const goneError = (key, name) => ({ status: 409, data: { gone: true, error: `${key} no longer exists in ${name}.` } });
-  /** What went wrong, as a state: a tracker that cannot be reached (nothing recorded; the main button tries again), a field it
-   *  refuses (Change the export setup, then back here), a ticket that is gone (Forget the link, New ticket), a spec that
-   *  changed under the preview (a fresh one). Anything else: the server's sentence. A state that hides the main button
-   *  while it has the focus hands the focus to the state's first button; a failed send (its buttons waited, disabled, so the
-   *  focus fell to <body>) hands it back to the main button. `focus: false`: the caller places the focus itself. */
   function showFailure(box, err, ctx, { focus = true, asks = false } = {}) {
     const dd = (err && err.data) || {};
     const { f, name, reason, trigger } = ctx;
     const toMain = () => { const m = focus && ctx.main ? ctx.main() : null; if (m && !m.hidden && !m.disabled) focusLost(m); };
     const lost = focus ? focusLost : () => {};
     if (err && err.status === 502) {
-      // the note speaks of the preview on screen: a preview that never loaded shows the sentence and Try again alone
       const shown = ctx.hasPreview ? ctx.hasPreview() : true;
       box.show(errText(err), { note: shown
         ? `Nothing was recorded. The preview stays open, so you can try again once the connection is fixed on the Marketplace page (Installed › ${name}).` : null });
       ctx.retryLabel('Try again');
       toMain();
     } else if (dd.refused) {
-      // Cancel and Change the export setup; sending the same ticket again would be refused again
       ctx.hideGo(true);
       const change = h('button', { type: 'button', class: 'btn', 'data-ui': 'export-change-setup',
         onclick: () => { void openSetup(f, { trigger, then: ctx.reopen }); } }, 'Change the export setup');
@@ -308,7 +263,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       let forgetting = false;
       const note = `It was deleted or moved where this connection cannot see it. Forget the link removes the ${key} chip; the history keeps the export.`;
       const forget = h('button', { type: 'button', class: 'btn', 'data-ui': 'export-forget', onclick: async () => {
-        if (forgetting) return;   // no double DELETE
+        if (forgetting) return;
         forgetting = true;
         ctx.setBusy(true);
         try {
@@ -333,25 +288,20 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       ctx.reload();
     } else { box.show(errText(err, { asks })); toMain(); }
   }
-  /** After Forget the link: the page without the chip (the History card keeps the export); the focus on Export ▾ when
-   *  the dialog was still open (`focus`). */
   function forgotten(f, data, focus = true) {
     exportDone = null;
-    reportBack.delete(f.seq);   // the next ticket starts with Report back on
+    reportBack.delete(f.seq);
     if (seqShown() !== f.seq) return;
-    showAnswer(data);   // a fetch already under way would paint the chip back
+    showAnswer(data);
     const t = exportTrigger();
     if (focus && t) t.focus();
   }
 
-  /** Report back to SHOP-123, on by default once the feature has a ticket; the ticket moves only to the status
-   *  its connection names. The shared switch (switch.mjs). `where` keeps the ids apart: card, dialog, runs. */
   function reportRow(f, where) {
     const l = linkOf(f);
     if (!l) return null;
     const hintId = `req-report-hint-${where}`;
     const done = xOf(f).doneStatus;
-    // Ticket updates: the rule's move when the link's connection has one; else what the connection names
     const mv = xOf(f).move;
     const lead = 'When the run ends, Worca comments with the result and the pull request link';
     const name = l.tracker || trackerName(f) || 'the tracker';
@@ -369,32 +319,24 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
         : done
           ? `${lead}, and moves the ticket to ${done} (the status named in the ${name} connection; without one, it only comments).`
           : `${lead}. The ${name} connection names no status to move the ticket to, so it only comments.`;
-    // the switch is kept on the feature as it moves: a dialog holding it has nothing to lose with it
     return h('div', { class: 'req-report', 'data-dirty-ignore': '' }, row,
       h('p', { class: 'hint req-report-hint', id: hintId, text: hintText }));
   }
-  /** A send that failed: the edited race (`onEdited`, the preview's), a ticket an earlier export made that was found
-   *  and linked (relinked), else showFailure. */
   function sendFailed(box, err, ctx, g, onEdited = null) {
     const dd = (err && err.data) || {};
     if (dd.linked) void relinked(box, err, ctx, g);
     else if (dd.edited && onEdited) onEdited();
     else failed(box, err, ctx);
   }
-  /** A preview or send refused NOT_READY { failing } (the feature stopped being Ready while the dialog was open): the
-   *  feature is fetched again (the dialog's copy is from before the change), then the Not Ready dialog for those checks, and
-   *  `ctx.notReady(reason, now)` goes on in the same mode. Anything else: showFailure. Answers true when Not Ready takes over
-   *  (the caller leaves its dialog alone). While "Discard changes?" is up over the dialog nothing replaces what the
-   *  question asks about: the dialog says it, and its Try again asks for the reason. */
   function failed(box, err, ctx, opts) {
     const failing = err && err.data && Array.isArray(err.data.failing) ? err.data.failing : null;
     if (!failing || !ctx.notReady || (shownDialog() && !shownDialog().guard.isTop())) { showFailure(box, err, ctx, opts); return false; }
     void (async () => {
       ctx.setBusy(true);
-      if (ctx.wait) ctx.wait(true);   // the buttons wait (a send re-enabled them) until Not Ready opens
+      if (ctx.wait) ctx.wait(true);
       let now = null;
       // Why: If this read throws, the dialog stays busy and neither Cancel nor Escape can close it.
-      try { const data = await api('GET', `/api/requirements/${ctx.f.seq}`); now = data && data.feature; } catch { /* the dialog's copy */ }
+      try { const data = await api('GET', `/api/requirements/${ctx.f.seq}`); now = data && data.feature; } catch {}
       ctx.setBusy(false);
       if (!live(ctx.g)) return;
       const nf = now && now.seq === ctx.f.seq ? now : ctx.f;
@@ -402,14 +344,12 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     })();
     return true;
   }
-  /** CONFLICT { stale, linked }: a ticket an earlier export made was found and linked; nothing was sent. The page shows
-   *  the link, and Export again opens for that ticket saying so, as the History line does (never a second create preview). */
   async function relinked(box, err, ctx, g) {
     const { f } = ctx;
     ctx.setBusy(true);
     let data = null;
     // Why: Nobody catches a throw here: the dialog would stay busy, with no way to close it.
-    try { data = await api('GET', `/api/requirements/${f.seq}`); } catch { /* the sentence below */ }
+    try { data = await api('GET', `/api/requirements/${f.seq}`); } catch {}
     ctx.setBusy(false);
     if (!live(g)) return;
     const now = data && data.feature;
@@ -417,7 +357,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     if (seqShown() === now.seq) showAnswer(data);
     openAgain(now, { reason: ctx.reason, trigger: ctx.trigger, notice: `Linked ${err.data.linked}, which an earlier export made. Nothing was sent.` });
   }
-  /** The description was edited in the tracker since the last export. */
   function editedState(box, key, name, { onUpdate, onComment }) {
     box.show([h('b', { text: `${key} was edited in ${name} since your last export.` }), ' Updating replaces its description.'], { warn: true, buttons: [
       h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'export-update-anyway', onclick: onUpdate }, 'Update anyway'),
@@ -426,9 +365,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     ] });
   }
 
-  /** Send what the dialog previewed: "Exporting to <tracker>…" on its status line and its buttons wait; on success
-   *  the dialog closes and the page says what happened. A late answer for a dialog that is gone only repaints the feature
-   *  when the host still shows it (onScreen; the frame does that too). */
   async function sendExport(f, g, { name, body, statusEl, buttons, setBusy, onFail }) {
     setBusy(true);
     for (const b of buttons) b.disabled = true;
@@ -448,22 +384,18 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       if (live(g)) onFail(err);
     }
   }
-  /** After an export: "Created SHOP-123" (or Updated, Commented on) on the header's status line, the page from the answer,
-   *  the focus on the chip (else on Export ▾). Another feature on screen keeps its paint. */
   function exported(f, res) {
     const verb = { created: 'Created', new: 'Created', updated: 'Updated', commented: 'Commented on' }[res.action] || 'Exported';
     exportDone = { seq: f.seq, text: `${verb} ${res.key}` };
     if (seqShown() !== f.seq) return;
-    showAnswer(res);   // a fetch already under way would paint the feature as it was before the export
+    showAnswer(res);
     const to = host.querySelector('[data-ui="export-chip"]') || exportTrigger();
     if (to) to.focus();
   }
 
-  /** Before Ready, a reason: the failing checks as the Start dialog lists them, with words of their own for open questions
-   *  and undecided assumptions; a required reason (1–500) that the preview puts at the top of the description. */
   function openExportNotReady(f, trigger, then, keys = null) {
     closeDialog(false);
-    const failing = failingChecks(f, keys);   // `keys`: the server's NOT_READY failing checks
+    const failing = failingChecks(f, keys);
     const spec = f.spec || {};
     const openQ = spec.openQuestions || [];
     const openA = (spec.assumptions || []).filter((a) => a.status === 'open').map((a) => a.id);
@@ -494,24 +426,18 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     openModal(card, { trigger, first: area, page: true });
   }
 
-  /** The ticket as the tracker will show it; only this is sent. Issue type, labels and priority change for this
-   *  export only, and each change asks for a fresh preview (and hash). `mode`: create, update or new. The fields are built
-   *  with the first preview and updated in place after (an open dropdown, the focus and a label being typed stay). */
   function openPreview(f, { mode, reason = null, force = false, trigger = null } = {}) {
     closeDialog(false);
-    // the tracker's name: the feature's view until the preview answers with the one it exports to (several trackers, none bound)
     let name = (mode === 'update' && (linkOf(f) || {}).tracker) || trackerName(f) || 'the tracker';
-    // this export's own choices (undefined / null: the preview's base); the issue types and priorities as …/options answered
     const st = { issueType: undefined, issueTypeName: null, labels: null, priority: undefined, priorityName: null,
       types: null, prios: null, choicesFor: null, labDraft: labelDraft() };
     let data = null; let busy = false; let n = 0; let choicesN = 0; let forceNow = force;
-    let ownLabels = [];   // the preview's labels without Worca's own, which stays
+    let ownLabels = [];
     const lead = h('p', { class: 'req-dlg-lead' });
     const fieldsEl = h('div', { class: 'req-export-fields' });
     const desc = h('div', { class: 'req-export-desc folded', id: 'req-exp-desc', tabindex: '0', role: 'region', 'aria-label': 'Description preview' });
     const more = h('button', { type: 'button', class: 'btn req-export-more', 'data-ui': 'export-more', 'aria-expanded': 'false', 'aria-controls': 'req-exp-desc',
       onclick: () => { desc.classList.remove('folded'); more.setAttribute('aria-expanded', 'true'); more.hidden = true; desc.focus(); } }, 'Show all');
-    // Fields and the description: hidden until the first preview arrives (a first load that fails shows no empty boxes)
     const descHead = h('h3', { id: 'req-exp-desc-h', text: `Description, as ${name} will show it` });
     const titleTo = document.createTextNode(`to ${name}`);
     const onlyHint = h('span', { class: 'hint', text: `Only what you see here is sent to ${name}.` });
@@ -523,8 +449,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     const statusEl = h('p', { class: 'req-export-status', role: 'status' });
     const cancel = h('button', { type: 'button', class: 'btn', 'data-ui': 'export-cancel', onclick: () => { if (!busy) closeDialog(true); } }, 'Cancel');
     const go = h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'export-go', disabled: true });
-    // At 900 px and narrower CSS hides the title's "FEAT-7 " ("Export to Jira") and shows
-    // "FEAT-7 · <title>" under it; one h2 still labels the dialog, and takes the focus on open.
     const title = h('h2', { id: 'req-exp-title', class: 'req-export-title', tabindex: '-1' },
       'Export ', h('span', { class: 'req-export-tid', text: `${f.id} ` }), titleTo);
     const card = h('section', { class: 'card req-dialog req-export req-export-preview', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'req-exp-title' },
@@ -535,7 +459,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       grid,
       ...box.top,
       h('div', { class: 'req-export-foot' }, onlyHint, statusEl,
-        h('div', { class: 'req-dlg-btns' }, cancel, go), box.hint));   // the note under Cancel and Try again
+        h('div', { class: 'req-dlg-btns' }, cancel, go), box.hint));
     const dlg = openModal(card, { trigger, first: title, canClose: () => !busy, page: true, state: () => JSON.stringify(st.labels || ownLabels) });
     const g = dialogGen();
     const key = () => (data && data.key) || (linkOf(f) || {}).key || '';
@@ -549,7 +473,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     const ctx = { f, g, name, key, reason, trigger, setBusy: (b) => { busy = b; },
       hideGo: (b) => { go.hidden = b; }, retryLabel: (t) => { go.textContent = t; go.disabled = false; },
       main: () => go, wait: (b) => { go.disabled = b; cancel.disabled = b; },
-      hasPreview: () => descMd !== null,   // a preview was drawn (it stays on screen when a later one fails)
+      hasPreview: () => descMd !== null,
       reload: () => load({ keep: true }), reopen: () => openPreview(f, { mode, reason, force: forceNow, trigger }),
       notReady: (why, nf = f) => openPreview(nf, { mode, reason: why, trigger }) };
     const setName = (next) => {
@@ -585,11 +509,10 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       } catch (err) {
         if (!live(g) || k !== n) return;
         data = null;
-        if (failed(box, err, ctx, { asks: true }) || !live(g)) return;   // the Not Ready dialog takes over
+        if (failed(box, err, ctx, { asks: true }) || !live(g)) return;
         if (!go.hidden) { go.textContent = 'Try again'; go.disabled = false; }
       }
     }
-    /** The issue types of the project and the priorities of the issue type, once per issue type the preview shows. */
     async function loadChoices() {
       const fl = data && data.fields;
       if (!fl || st.choicesFor === fl.issueType.value) return;
@@ -602,16 +525,15 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
         st.prios = r.priorities || [];
         fill();
       } catch {
-        if (k === choicesN) st.choicesFor = null;   // the selects keep the current value alone; the next preview asks again
+        if (k === choicesN) st.choicesFor = null;
       }
     }
 
-    let c = null;        // the field controls, built with the first preview
-    let labSig = null;   // the labels the Labels field was last built from (the server's, normalised)
+    let c = null;
+    let labSig = null;
     let descMd = null;
     const selOf = (wrap) => wrap.querySelector('select');
     const val = (t = '') => h('p', { class: 'req-export-val', text: t });
-    // a list that lacks the current value (choices not loaded yet, or failed) still shows it
     const withNow = (list, now) => (now && !list.some((x) => x.value === now.value) ? [now, ...list] : list);
     function build() {
       c = { proj: val(), summary: val(), types: [], prios: [], lab: h('div'), crit: h('div'),
@@ -631,7 +553,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       fieldsEl.replaceChildren(c.projFld, exportField('req-exp-type', 'Issue type', c.type), exportField(null, 'Summary', c.summary, "The feature's title"),
         c.lab, exportField('req-exp-prio', 'Priority', c.prio), c.crit);
     }
-    /** Brings the fields and the description up to date with the preview, in place. */
     function fill() {
       const fl = data.fields;
       if (!c) build();
@@ -644,7 +565,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       c.prios = [{ value: '', label: 'None' }, ...withNow(st.prios || [], fl.priority)];
       syncSelect(selOf(c.type), c.types, fl.issueType.value);
       syncSelect(selOf(c.prio), c.prios, fl.priority ? fl.priority.value : '');
-      // the Labels field is rebuilt only when the server's labels change; a label being typed survives it (labDraft)
       const sig = JSON.stringify(fl.labels);
       if (sig !== labSig) {
         labSig = sig;
@@ -660,7 +580,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       c.crit.replaceWith(crit);
       c.crit = crit;
       if (data.ticket.description !== descMd) { descMd = data.ticket.description; desc.replaceChildren(...mdBlocks(descMd)); }
-      // a control that was rebuilt under the focus hands it to its successor
       const ui = active && !active.isConnected ? active.getAttribute('data-ui') : null;
       if (ui) { const el = card.querySelector(`[data-ui="${ui}"]`); if (el && !el.disabled) el.focus(); }
     }
@@ -674,12 +593,9 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     void load();
   }
 
-  /** Export FEAT-7 again. The tracker is asked first (gone, edited); then Update (the default), a
-   *  comment (only when something changed) or a new ticket, and Continue shows that result's preview. The choices are built
-   *  once; picking one updates the dialog in place. `notice`: a sentence to say first (a ticket found and linked). */
   function openAgain(f, { reason = null, trigger = null, notice = null } = {}) {
     closeDialog(false);
-    const name = (linkOf(f) || {}).tracker || trackerName(f) || 'the tracker';   // the tracker the ticket sits on
+    const name = (linkOf(f) || {}).tracker || trackerName(f) || 'the tracker';
     let data = null; let mode = 'update'; let busy = false;
     const desc = h('p', { class: 'req-dlg-lead', id: 'req-again-desc' });
     const box = stateBox();
@@ -690,7 +606,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       onclick: () => {
         if (busy || !data) return;
         if (mode === 'comment') openComment(f, { reason, trigger });
-        // a new ticket needs the export setup, which a feature that started from a ticket may not have yet
         else if (mode === 'new') newTicket(f, { reason, trigger });
         else openPreview(f, { mode, reason, trigger });
       } }, 'Continue');
@@ -699,11 +614,10 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       text: lk0.origin === IMPORT_ORIGIN && lk0.sinceImport ? `Export ${f.id} to ${name}` : `Export ${f.id} again` });
     const card = h('section', { class: 'card req-dialog req-export req-export-again', role: 'dialog', 'aria-modal': 'true',
       'aria-labelledby': 'req-again-title', 'aria-describedby': 'req-again-desc' },
-      // the alert (edited in Jira) under the choices, what changed and the note, so picking a choice moves no card
       backButton(f), title, desc, modes, changes, note, ...box.els,
       h('div', { class: 'req-dlg-btns' },
         h('button', { type: 'button', class: 'btn', 'data-ui': 'again-cancel', onclick: () => { if (!busy) closeDialog(true); } }, 'Cancel'), cont));
-    const dlg = openModal(card, { trigger, first: title, canClose: () => !busy, page: true });   // the title until the choices load
+    const dlg = openModal(card, { trigger, first: title, canClose: () => !busy, page: true });
     const g = dialogGen();
     const key = () => (data && data.link && data.link.key) || (linkOf(f) || {}).key || '';
     const ctx = { f, g, name, key, reason, trigger, setBusy: (b) => { busy = b; }, hideGo: (b) => { cont.hidden = b; },
@@ -723,11 +637,9 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       const i = x.id ? x.line.indexOf(x.id) : -1;
       return h('p', { class: 'req-export-change' }, ...(i >= 0 ? [x.line.slice(0, i), h('code', { text: x.id }), x.line.slice(i + x.id.length)] : [x.line]));
     };
-    /** Once, with the tracker's answer. */
     function render() {
       const L = data.link;
       const changed = data.changes.length > 0;
-      // an imported link says so: until the first export the dialog is about the import, then the usual one with "was imported on"
       const imported = L.origin === IMPORT_ORIGIN;
       const first = imported && L.sinceImport;
       title.textContent = first ? `Export ${f.id} to ${name}` : `Export ${f.id} again`;
@@ -741,7 +653,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
             : `${L.key} was made on ${L.madeOn}. The spec has not changed since the last export (${L.lastOn}).`;
       if (data.gone) {
         modes.hidden = true; changes.hidden = true; note.hidden = true; cont.hidden = true;
-        showFailure(box, goneError(L.key, name), ctx, { focus: false });   // load() places the focus once
+        showFailure(box, goneError(L.key, name), ctx, { focus: false });
         return;
       }
       modes.replaceChildren(
@@ -759,7 +671,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       update();
       if (notice && !(data.edited && mode === 'update')) box.show(notice);
     }
-    /** The picked choice: its radio, the edited alert for Update, Continue. */
     function update() {
       for (const [v, r] of Object.entries(radios)) r.checked = v === mode;
       const warn = data.edited && mode === 'update';
@@ -769,21 +680,18 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       } else box.clear();
       cont.hidden = warn;
     }
-    /** The tracker's answer on the ticket. A failure says why with Try again (Continue waits); NOT_READY opens Not Ready. */
     async function load() {
       if (loading) return;
       loading = true;
       try {
         const d = await api('POST', exportUrl(f, '/preview'), { mode: 'update', ...(reason ? { reason } : {}) });
         if (!live(g)) return;
-        // the default choice once the choices exist, while the focus is still where the dialog put it (the title, or the Try
-        // again this answer removes); never taken from the user. A gone ticket keeps it on the title (its alert is announced).
         const moveFocus = document.activeElement === title || document.activeElement === retry;
         data = d;
         dlg.refill(render);
         if (moveFocus && !d.gone && radios.update) radios.update.focus();
-        else if (moveFocus) title.focus();   // gone: no choices; the title, as on open (a Try again focused is gone too)
-        else if (d.gone) focusLost(title);   // gone with the focus lost: the title, never Forget the link first
+        else if (moveFocus) title.focus();
+        else if (d.gone) focusLost(title);
       } catch (err) {
         if (!live(g)) return;
         const failing = err && err.data && Array.isArray(err.data.failing) ? err.data.failing : null;
@@ -794,15 +702,13 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     void load();
   }
 
-  /** The comment itself before it is sent; the description and fields stay. Back returns to the choices. */
   function openComment(f, { reason = null, trigger = null } = {}) {
     closeDialog(false);
-    const name = (linkOf(f) || {}).tracker || trackerName(f) || 'the tracker';   // the tracker the ticket sits on
+    const name = (linkOf(f) || {}).tracker || trackerName(f) || 'the tracker';
     const linkKey = (linkOf(f) || {}).key || '';
     let data = null; let busy = false;
     const box = stateBox();
     const statusEl = h('p', { class: 'req-export-status', role: 'status' });
-    // hidden until the first comment arrives (a first load that fails shows no empty box)
     const body = h('div', { class: 'req-export-desc req-export-comment', tabindex: '0', role: 'region', 'aria-label': 'Comment preview', hidden: true });
     const back = h('button', { type: 'button', class: 'btn', 'data-ui': 'comment-back', onclick: () => { if (!busy) openAgain(f, { reason, trigger }); } }, 'Back');
     const add = h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'comment-add', disabled: true }, 'Add comment');
@@ -813,13 +719,13 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       h('p', { class: 'req-dlg-lead', text: `This comment is added to ${linkKey}. Its description and fields stay as they are.` }),
       body, ...box.top,
       h('div', { class: 'req-export-foot' }, h('span', { class: 'hint', text: `Only what you see here is sent to ${name}.` }), statusEl,
-        h('div', { class: 'req-dlg-btns' }, back, add), box.hint));   // the note under the buttons
+        h('div', { class: 'req-dlg-btns' }, back, add), box.hint));
     openModal(card, { kind: 'decision', trigger, first: title, canClose: () => !busy, page: true });
     const g = dialogGen();
     const ctx = { f, g, name, key: () => linkKey, reason, trigger, setBusy: (b) => { busy = b; }, hideGo: (b) => { add.hidden = b; },
       retryLabel: (t) => { add.textContent = t; add.disabled = false; }, reload: () => load({ keep: true }), reopen: () => openComment(f, { reason, trigger }),
       main: () => add, wait: (b) => { add.disabled = b; back.disabled = b; },
-      hasPreview: () => body.childElementCount > 0,   // a comment was drawn (it stays on screen when a later load fails)
+      hasPreview: () => body.childElementCount > 0,
       notReady: (why, nf = f) => openComment(nf, { reason: why, trigger }) };
     async function load({ keep = false } = {}) {
       add.disabled = true;
@@ -837,8 +743,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       } catch (err) {
         if (!live(g)) return;
         data = null;
-        if (failed(box, err, ctx, { asks: true }) || !live(g)) return;   // the Not Ready dialog takes over
-        // a refusal (no starting point for comments yet, nothing changed) answers the same again: Back is the way on
+        if (failed(box, err, ctx, { asks: true }) || !live(g)) return;
         if (err && err.status === 409) add.hidden = true;
         else if (!add.hidden) { add.textContent = 'Try again'; add.disabled = false; }
       }
@@ -853,7 +758,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     void load();
   }
 
-  /** The ticket chip after the header chips: a link to the ticket, opened in a new tab (the shared external icon). */
   function exportChip(f) {
     const l = linkOf(f);
     if (!l) return null;
@@ -864,7 +768,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
         h('span', { text: l.key }), sharedIcon(document, 'external', 12))
       : h('span', { class: 'chip req-export-chip', text: l.key });
   }
-  /** "Created SHOP-123", one role=status node kept across paints (only its text changes are announced). */
   function exportDoneLine(f) {
     if (!xOf(f) || (!xOf(f).tracker && !linkOf(f))) return null;
     if (!exportDoneEl) exportDoneEl = h('p', { class: 'req-export-done', role: 'status' });
@@ -875,7 +778,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     }
     return exportDoneEl;
   }
-  /** The History card, its export lines only, newest first; shown once the feature has one. */
   function historyCard(f) {
     const list = (xOf(f) && xOf(f).history) || [];
     if (!list.length) return null;
@@ -885,7 +787,6 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       created: (x) => [`Exported to ${tracker(x)} as `, keyLink(x)], new: (x) => [`Exported to ${tracker(x)} as `, keyLink(x)],
       updated: (x) => ['Updated ', keyLink(x), ` in ${tracker(x)}`], commented: (x) => ['Commented on ', keyLink(x), ` in ${tracker(x)}`],
       linked: (x) => ['Linked ', keyLink(x), ', which an earlier export made'], forgot: (x) => ['Forgot the link to ', keyLink(x)],
-      // the import, linked to the ticket or not
       imported: (x) => (x.linked === false ? [`Started from ${x.key} in ${tracker(x)}, not linked: ${x.linkedTo || 'another feature'} is.`]
         : ['Imported ', keyLink(x), ` from ${tracker(x)}`]),
     };
@@ -896,9 +797,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
         x.by ? h('span', { class: 'hint', text: x.by }) : null))));
   }
 
-  /** Whether a start tells the ticket how the run ended: on unless switched off. */
   const reportsBack = (seq) => reportBack.get(seq) !== false;
-  /** Another feature is shown: the last one's "Created SHOP-123" goes. */
   const clearDone = () => { exportDone = null; exportDoneEl = null; };
   return { exportItems, exportArchNote, reportRow, exportChip, exportDoneLine, historyCard, reportsBack, clearDone };
 }

@@ -1,11 +1,3 @@
-// test/ui-resume-at.test.mjs — "Resume at…" (scheduled resume of a paused run):
-// the paused run page's split (Resume + caret → "Resume at…"), its cap-pause refusal
-// (arrow kept, item disabled), the History-detail split, the simple-level gate
-// contract, and the schedule sheet opening with the missed-slot policy pre-selected
-// to Skip (changeable). Harness: jsdom boot of the REAL index.html + app.js with
-// the dispatchable WebSocket stub from test/ui-cost-paused.test.mjs:37-42, the
-// URL-armed fetch mock (most-specific arm FIRST), and the afterEach window-close
-// OOM guard from test/ui-history-detail.test.mjs:37-38.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -14,20 +6,18 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECT = '/tmp/proj-resume-at';
 const KEY = 'proj-resume-at-abcd1234';
 
-const live = [];   // OOM guard: close every window we boot (ui-history-detail.test.mjs:37-38 idiom)
+const live = [];
 afterEach(() => { while (live.length) { try { live.pop().close(); } catch {} } });
 
 const ok = (body, status = 200) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
 
 async function boot({ fetchHandler, level } = {}) {
-  // `level`: the server-rendered interface mode (docs/ui-levels.md); null = no attribute (gates nothing).
   let html = readIndexHtml();
   if (level) html = html.replace('<html lang="en" data-theme="system">',
     `<html lang="en" data-theme="system" data-level="${level}">`);
@@ -43,12 +33,10 @@ async function boot({ fetchHandler, level } = {}) {
     dispatch(type, evt) { for (const fn of this._listeners[type] || []) fn(evt); }
   };
   const fetchCalls = [];
-  // The resume tickets the server has made: the Schedules list answers them, so the page can open the new one's row.
   const resumed = [];
   window.fetch = (url, opts) => {
     fetchCalls.push({ url: String(url), opts });
     if (fetchHandler) { const r = fetchHandler(String(url), opts || {}); if (r) return r; }
-    // most specific FIRST
     if (String(url).includes('/api/schedules/resume')) {
       const b = JSON.parse(opts.body);
       const at = b.scheduledFor || '9999-12-31T00:00:00.000Z';
@@ -68,7 +56,6 @@ async function boot({ fetchHandler, level } = {}) {
     }
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
-  // DOMParser too: the ring of a running row on the Schedules page parses its SVG through it (schedules-view.mjs).
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'DOMParser']) {
     try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
@@ -81,7 +68,6 @@ async function boot({ fetchHandler, level } = {}) {
   return { window, doc: window.document, recv, settle, go, fetchCalls };
 }
 
-/** A paused run is open on its run page (the Runs list has no cards; the page's split is the control). */
 async function pausedCard(ctx, { reason = null, detail = null } = {}) {
   const { doc, recv, settle, go } = ctx;
   go('runs');
@@ -96,7 +82,6 @@ async function pausedCard(ctx, { reason = null, detail = null } = {}) {
   return page;
 }
 
-/** Drive the sheet: pick tomorrow 02:00, then OK. The sheet's inputs update state on `input`. */
 async function confirmSheet(ctx) {
   const { window, doc, settle } = ctx;
   const modal = doc.getElementById('schedule-modal');
@@ -104,8 +89,6 @@ async function confirmSheet(ctx) {
   const missed = modal.querySelector('#sched-missed');
   assert.equal(missed.value, 'skip', 'missed policy is pre-selected to Skip');
   assert.equal(missed.disabled, false, 'the user may still pick "Start it late"');
-  // Tomorrow in LOCAL time: the sheet reads date + time in the browser's zone, and a UTC
-  // date is still today's local date past midnight east of UTC, putting 02:00 in the past.
   const d = new Date(Date.now() + 86400000);
   const dateIn = modal.querySelector('#sched-date');
   dateIn.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -121,9 +104,6 @@ async function confirmSheet(ctx) {
 }
 
 test('run page: the Pause/Resume toggle grows a caret only while paused; "Resume at…" opens the sheet (Skip preselected), posts {pipelineId, ifMissed, scheduledFor} and lands on #schedules/t:<ticketId>', async () => {
-  // One boot at advanced level walks the run page from running to paused and through the
-  // schedule sheet (confirmSheet asserts Skip is preselected); each step's state is recorded
-  // as it happens, and the rows read the records.
   const ctx = await boot({ level: 'advanced' });
   const { doc, recv, settle, go } = ctx;
   go('running');
@@ -140,16 +120,16 @@ test('run page: the Pause/Resume toggle grows a caret only while paused; "Resume
   const menu = card.querySelector('.rd-resume-menu');
   const paused = { splitHidden: split?.hidden, action: card.querySelector('.rd-pause').dataset.action,
     pauseHidden: card.querySelector('.rd-pause').hidden, moreHidden: more.hidden, menuHidden: menu.hidden };
-  more.click();                                          // open the menu
+  more.click();
   await settle();
   const item = card.querySelector('.rd-resume-at');
   const opened = { menuHidden: menu.hidden, itemDisabled: item.disabled, expanded: more.getAttribute('aria-expanded') };
-  item.click();                                          // schedule
+  item.click();
   await settle();
   const sheetTitle = doc.getElementById('sched-title').textContent;
-  await confirmSheet(ctx);                               // unchanged helper
+  await confirmSheet(ctx);
   const posts = ctx.fetchCalls.filter((c) => c.url.includes('/api/schedules/resume'));
-  await settle(8);                                       // the page loads and opens the new ticket's row
+  await settle(8);
   const hash = ctx.window.location.hash;
   const landed = doc.querySelector('#schedules-page .sx-row[data-key="t:ticket-1"] .sx-row-btn');
   await checkRows([
@@ -186,7 +166,6 @@ test('run page: the Pause/Resume toggle grows a caret only while paused; "Resume
 });
 
 test('cap pauses (all four reasons) keep the caret but disable "Resume at…" with no POST; a usage_limit pause keeps it enabled', async () => {
-  // A boot per cap reason (the loop), then one for the usage_limit pause.
   await checkRows([
     { name: 'cap-paused run pages keep the arrow but disable "Resume at…" (all four cap reasons)', run: async () => {
       for (const reason of ['cost_pipeline', 'cost_total', 'cost_pipeline_policy', 'cost_total_policy']) {
@@ -199,7 +178,7 @@ test('cap pauses (all four reasons) keep the caret but disable "Resume at…" wi
         await ctx.settle();
         const item = card.querySelector('.rd-resume-at');
         assert.equal(item.disabled, true, `item disabled for ${reason}`);
-        item.click();                                        // a disabled item must not schedule
+        item.click();
         await ctx.settle();
         const posts = ctx.fetchCalls.filter((c) => c.url.includes('/api/schedules/resume'));
         assert.equal(posts.length, 0, `no schedule POST for ${reason}`);
@@ -215,8 +194,6 @@ test('cap pauses (all four reasons) keep the caret but disable "Resume at…" wi
     } },
   ]);
 });
-
-// ── History detail ───────────────────────────────────────────────────────────
 
 const detailFor = ({ pauseReason = null } = {}) => ({
   state: {
@@ -244,8 +221,6 @@ const histFetch = (pauseReason = null) => (url) => {
 };
 
 test('History detail: the bar carries the Resume split (no card Resume); "Resume at…" opens the sheet and posts the pipeline id', async () => {
-  // One boot at advanced level: the run route opens Details (one level, Overview tab) with the split in its bar;
-  // each step's state is recorded as it happens, and the rows read the records.
   const ctx = await boot({ level: 'advanced', fetchHandler: histFetch() });
   ctx.go(`history/${KEY}/fcec04e8`);
   await ctx.settle(8);
@@ -300,7 +275,7 @@ test('History detail keeps the split for every cap pause but disables "Resume at
     const item = ctx.doc.querySelector('.hd-resume-at-item');
     assert.equal(item.disabled, true, `item disabled for ${reason}`);
     assert.equal(ctx.doc.querySelector('.hd-resume').hidden, false, `Resume kept for ${reason}`);
-    item.click();                                        // a disabled item must not schedule
+    item.click();
     await ctx.settle();
     const posts = ctx.fetchCalls.filter((c) => c.url.includes('/api/schedules/resume'));
     assert.equal(posts.length, 0, `no schedule POST for ${reason}`);
@@ -312,7 +287,6 @@ test('at data-level="simple" the resume carets carry data-min-level="advanced" (
   const card = await pausedCard(ctx);
   assert.equal(card.querySelector('.rd-resume-more').getAttribute('data-min-level'), 'advanced');
   assert.ok(card.querySelector('.rd-resume-split'), 'split wrapper still ships (Resume alone at simple)');
-  // History detail too
   const ctx2 = await boot({ level: 'simple', fetchHandler: histFetch() });
   ctx2.go(`history/${KEY}/fcec04e8`);
   await ctx2.settle(8);

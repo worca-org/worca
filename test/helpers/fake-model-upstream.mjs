@@ -1,15 +1,7 @@
-// test/helpers/fake-model-upstream.mjs
-// A stand-in model provider for the credential broker's tests: speaks enough of
-// Anthropic's Messages API (and OpenAI's chat completions) to be proxied, records
-// every request it receives, and can misbehave on demand (echo the key in an error,
-// redirect, reject the key).
 import http from 'node:http';
 
 export const GOOD_KEY = 'sk-ant-test-0123456789abcdefGOODKEY';
 
-/**
- * @returns {Promise<{url:string, requests:object[], set:(o:object)=>void, close:()=>Promise<void>}>}
- */
 export async function startFakeUpstream({ validKeys = [GOOD_KEY], host = '127.0.0.1', port = 0 } = {}) {
   const requests = [];
   const state = { mode: 'ok' };
@@ -39,20 +31,18 @@ export async function startFakeUpstream({ validKeys = [GOOD_KEY], host = '127.0.
         return;
       }
       if (req.method === 'GET' && path === '/api/v1/key') {
-        // OpenRouter's key info: its label is the key itself, masked.
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ data: { label: `${key.slice(0, 15)}...${key.slice(-3)}`, limit: null, usage: 0.5, is_free_tier: false } }));
         return;
       }
       if (req.method === 'POST' && path === '/v1/messages') {
         let parsed = {};
-        try { parsed = JSON.parse(body || '{}'); } catch { /* keep {} */ }
+        try { parsed = JSON.parse(body || '{}'); } catch {}
         if (parsed.stream) {
           res.writeHead(200, { 'content-type': 'text/event-stream', 'request-id': 'req_1', 'set-cookie': 'leak=1' });
           const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
           ev('message_start', { message: { id: 'msg_1', type: 'message', role: 'assistant', model: state.model || 'claude-sonnet-5', content: [], stop_reason: null, usage: { input_tokens: 1000, output_tokens: 1, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } } });
           ev('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
-          // A first chunk now, the rest after a pause: proves the broker streams instead of buffering.
           ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'hello' } });
           setTimeout(() => {
             ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: ' world' } });
@@ -69,7 +59,7 @@ export async function startFakeUpstream({ validKeys = [GOOD_KEY], host = '127.0.
       }
       if (req.method === 'POST' && (path === '/api/v1/chat/completions' || path === '/v1/chat/completions')) {
         let parsed = {};
-        try { parsed = JSON.parse(body || '{}'); } catch { /* keep {} */ }
+        try { parsed = JSON.parse(body || '{}'); } catch {}
         const usage = { prompt_tokens: 7, completion_tokens: 3, ...(path.startsWith('/api/') ? { cost: 0.0123 } : {}) };
         if (parsed.stream) {
           res.writeHead(200, { 'content-type': 'text/event-stream' });

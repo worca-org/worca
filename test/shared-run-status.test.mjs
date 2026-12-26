@@ -1,5 +1,3 @@
-// The run statuses every screen, route and job reads: which mean "still going", which mean "has ended", and the wider list
-// the browser accepts for a run that is over.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { LIVE, LIVE_SET, ENDED, ENDED_SET, TERMINAL, TERMINAL_SET, PARKED, PARKED_SET, openQuestion, endedByRow, sqlStatuses } from '../src/shared/run-status.mjs';

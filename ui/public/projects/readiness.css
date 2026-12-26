@@ -1,9 +1,5 @@
-/* Agent readiness: the row chip (status only), the project page header's chip and its popover. Both chips are the
-   shared chip (.badge, design-system.css's one chip rule: 18px, 11px / 500, 4px corners, no border or ring) in its
-   green / amber / red / grey tones; amber and red text takes the -ink-strong shade, the AA one on its tint at 11px.
-   The count is a solid number chip inside it, regular weight. */
 .pl-rd{gap:5px;user-select:none;}
-.pd-rd-slot .pl-rd{cursor:pointer;}   /* the header chip, the one chip that opens the report */
+.pd-rd-slot .pl-rd{cursor:pointer;}
 .pl-rd:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .pl-rd.amber,.rd-lbl.amber{color:var(--amber-ink-strong);}
 .pl-rd.red,.rd-lbl.red{color:var(--red-ink-strong);}
@@ -12,12 +8,10 @@
 .pl-rd.amber .rd-n{background:var(--amber-ink-strong);}
 .pl-rd.red .rd-n{background:var(--red-ink-strong);}
 
-/* The project page header: the name, then its chip; the slot takes the free width so the header's buttons stay right. */
 .pd-row1:has(.pd-rd-slot) .pd-title{flex:0 1 auto;}
 .pd-row1 .pd-rd-slot{display:inline-flex;align-items:center;flex:1;min-width:0;}
 
 .readiness-pop{display:flex;flex-direction:column;}
-/* One class: the narrow-screen .activity-pop width (shell/responsive-nav.css, a later part) still wins there. */
 .readiness-pop{width:460px;}
 .rp-head{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:14px 16px 12px;border-bottom:1px solid var(--line);}
 .rp-head-end{flex:none;display:flex;align-items:center;gap:6px;margin-right:-6px;}
@@ -36,7 +30,6 @@
 .rp-notjudged{padding:4px 16px 2px;font-size:var(--fs-meta);color:var(--ink-2);}
 .rp-chk{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 8px;padding:8px 16px;}
 .rp-chk:hover{background:var(--field);}
-/* The severity is the shared .issue-sev chip; its tint comes from the row's .sev-* class, its text from the AA shade. */
 .rp-chk.sev-critical .issue-sev{color:var(--red-ink-strong);}
 .rp-chk.sev-minor .issue-sev{color:var(--amber-ink-strong);}
 .rp-chk.sev-suggestion .issue-sev{color:var(--blue-ink-strong);}
@@ -44,7 +37,6 @@
 .rp-chk-d{grid-column:1 / -1;font-size:var(--fs-meta);color:var(--ink-2);}
 .rp-chk-f{grid-column:1 / -1;font-size:var(--fs-meta);}
 .rp-ign{grid-row:1;grid-column:3;}
-/* The passed and ignored boxes: the shared .disclosure (its triangle, native-control.css), then a line icon. */
 .rp-more{margin:8px 16px 0;border-radius:var(--r-md);background:var(--field);}
 .rp-more + .rp-more{margin-top:6px;}
 .rp-more > summary{padding:8px 10px;font-size:var(--fs-meta);font-weight:500;color:var(--ink-2);border-radius:var(--r-md);}

@@ -1,5 +1,3 @@
-// test/ask-model.test.mjs — DOM-free thread model (spec §10.1 ask-model, §10.8
-// replay rules). Frames come from test/helpers/ask-frames.mjs; no jsdom needed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -76,7 +74,6 @@ test('ask-model: replaying the same stamped frames is a no-op (seq dedupe)', () 
   for (const f of frames) m.apply(f);
   const before = JSON.stringify(m.messages());
   const results = frames.map((f) => m.apply(f));
-  // every replayed frame is dropped — stale seq or terminal row, never applied
   assert.ok(results.every((r) => r.dropped));
   assert.equal(JSON.stringify(m.messages()), before);
 });
@@ -90,7 +87,6 @@ test('ask-model seq: a gap is reported and not applied; after load(inFlight) the
       const r = m.apply({ type: 'ask-delta', text: 'skipped ahead', threadId: TID, messageId: MID, seq: 3 });
       assert.deepEqual(r, { gap: true });
       assert.equal(m.live().text, '');
-      // seq 2 still applies afterwards — the gap report did not consume the counter
       assert.deepEqual(m.apply({ type: 'ask-delta', text: 'ok', threadId: TID, messageId: MID, seq: 2 }), { ok: true });
       assert.equal(m.live().text, 'ok');
     } },
@@ -100,7 +96,6 @@ test('ask-model seq: a gap is reported and not applied; after load(inFlight) the
       const r = m.apply({ type: 'ask-delta', text: 'tail of the answer', threadId: TID, messageId: MID, seq: 41 });
       assert.deepEqual(r, { ok: true });
       assert.equal(m.live().text, 'tail of the answer');
-      // ask-done heals the missing prefix: payload text replaces the accumulation
       m.apply({ type: 'ask-done', text: 'the whole answer', blocks: [], usage: { input: 1, output: 2, cacheRead: 0, cacheCreation: 0 }, costUsd: 0.01, durationMs: 9, model: 'm', status: 'done', threadTotals: { costUsd: 0.01, turns: 1 }, threadId: TID, messageId: MID, seq: 42 });
       assert.equal(m.messages()[0].text, 'the whole answer');
       assert.deepEqual(m.thread().totals, { costUsd: 0.01, turns: 1 });
@@ -121,9 +116,6 @@ test('ask-model echo vs canonical: out-of-turn ask-message replaces the optimist
       assert.equal(m.messages()[0].seq, 1);
       assert.equal(m.messages()[0].blocks[0].id, 'att_00000001');
     } },
-    // #398: the sender's own tab — the broadcast (persisted row, store-minted ids)
-    // lands before the 202 resolves, then the echo ran and REPLACED it with id-less
-    // blocks, so buildAttachmentPill fell back from thumbnail to name pill.
     { name: 'ask-model: the local echo never replaces an already-received canonical row', run: async () => {
       const m = createThreadModel({ threadId: TID });
       const persisted = { id: 'askm_u0000001', threadId: TID, seq: 1, role: 'user', text: 'hello', blocks: [{ kind: 'attachment', id: 'att_00000001', name: 'shot.png', bytes: 2048, attKind: 'image', mime: 'image/png' }], status: null, reason: null, model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: 't1' };
@@ -179,7 +171,6 @@ test('ask-model run links: ask-title/ask-run-status upsert (null = no change); r
       assert.deepEqual(m.runLinkForCard('card_00000001').runId, 'r1');
       assert.equal(m.runLinkByPipeline('nope'), null);
       assert.equal(m.runLinkForCard(null), null);
-      // a resume: the SAME pipeline under a new runId wins by recency (the newer frame lands later)
       m.apply({ type: 'ask-run-status', threadId: TID, runId: 'r2', pipelineId: 'abcd1234', cardId: 'card_00000001', status: 'running', phase: null });
       assert.equal(m.runLinkByPipeline('abcd1234').runId, 'r2');
     } },
@@ -336,7 +327,7 @@ test('ask-model: dirty tracking drains once per kind; unknown ask-* frames consu
       ];
       for (const f of stampFrames(bare, { threadId: TID, messageId: MID })) m.apply(f);
       const d = m.takeDirty();
-      assert.equal(d.structure, true);           // the streaming row appeared
+      assert.equal(d.structure, true);
       assert.equal(d.label, true);
       assert.equal(d.meters, true);
       assert.ok(d.answer.has(MID));
@@ -365,7 +356,6 @@ test('ask-model: dirty tracking drains once per kind; unknown ask-* frames consu
 test('ask-model: a replayed ask-start after progress is stale, not a reset', () => {
   const m = createThreadModel({ threadId: TID });
   const { frames } = replayFixture('plain-text', { threadId: TID, messageId: MID });
-  // apply everything but the terminal ask-done, then replay ask-start (seq 1)
   const nonTerminal = frames.filter((f) => f.type !== 'ask-done');
   for (const f of nonTerminal) m.apply(f);
   const before = m.live().text;
@@ -381,11 +371,9 @@ test('ask-model ordering: canonical user rows land after seq-less live rows, kee
   await checkRows([
     { name: 'ask-model: a canonical user ask-message lands after seq-less live rows, not at the top', run: async () => {
       const m = createThreadModel({ threadId: TID });
-      // Turn 1 in a never-reloaded thread: the echo and the streamed answer carry no seq.
       m.noteLocalUserMessage({ id: 'askm_u0000001', text: 'first question', attachments: [] });
       const { frames } = replayFixture('plain-text', { threadId: TID, messageId: MID });
       for (const f of frames) m.apply(f);
-      // Turn 2: the POST-side broadcast delivers the persisted user row BEFORE the local echo runs.
       m.apply({ type: 'ask-message', threadId: TID, message: userRow('askm_u0000002', 3, 'second question') });
       assert.deepEqual(m.messages().map((r) => r.id), ['askm_u0000001', MID, 'askm_u0000002']);
     } },
@@ -401,22 +389,18 @@ test('ask-model ordering: canonical user rows land after seq-less live rows, kee
       m.noteLocalUserMessage({ id: 'askm_u0000001', text: 'first question', attachments: [] });
       m.apply({ type: 'ask-message', threadId: TID, message: userRow('askm_u0000001', 1, 'first question') });
       const { frames } = replayFixture('plain-text', { threadId: TID, messageId: MID });
-      for (const f of frames) m.apply(f); // assistant row stays seq-less until a reload
+      for (const f of frames) m.apply(f);
       m.apply({ type: 'ask-message', threadId: TID, message: userRow('askm_u0000002', 3, 'second question') });
       assert.deepEqual(m.messages().map((r) => r.id), ['askm_u0000001', MID, 'askm_u0000002']);
     } },
   ]);
 });
 
-// Review of PR #376: adopting an out-of-turn delta seeded lastSeq to that frame's
-// (high) seq, so the forced-subscribe replay (seq 1..N, incl. ask-start) was
-// dropped as stale — blank/truncated answer, and no ask-start for the panel.
 test('ask-model: a stray delta adopted before the subscribe replay does not make the replayed prefix stale', () => {
   const m = createThreadModel({ threadId: TID });
   m.load(snapshot({ inFlight: { messageId: MID } }));
   assert.deepEqual(m.apply({ type: 'ask-delta', text: 'E', threadId: TID, messageId: MID, seq: 5 }), { ok: true });
   assert.equal(m.live().text, 'E');
-  // the forced-subscribe replay after resync(): seq 1..5 again
   assert.deepEqual(m.apply({ type: 'ask-start', threadId: TID, messageId: MID, seq: 1, startedAt: 't', model: 'm', effort: 'high' }), { ok: true }, 'a replayed start REWINDS an adopted turn');
   for (const [seq, text] of [[2, 'A'], [3, 'B'], [4, 'C'], [5, 'E']]) {
     assert.deepEqual(m.apply({ type: 'ask-delta', text, threadId: TID, messageId: MID, seq }), { ok: true }, `seq ${seq}`);
@@ -424,7 +408,6 @@ test('ask-model: a stray delta adopted before the subscribe replay does not make
   assert.equal(m.live().text, 'ABCE', 'the prefix is applied once and the adopted tail is not doubled');
   assert.deepEqual(m.apply({ type: 'ask-delta', text: 'F', threadId: TID, messageId: MID, seq: 6 }), { ok: true });
   assert.equal(m.live().text, 'ABCEF');
-  // a SECOND replayed start (nothing adopted since) is stale exactly as before
   assert.deepEqual(m.apply({ type: 'ask-start', threadId: TID, messageId: MID, seq: 1 }), { dropped: 'stale-seq' });
   assert.equal(m.live().text, 'ABCEF');
 });
@@ -441,7 +424,7 @@ test('ask-model: ask-worktrees replaces the list and marks dirty.worktrees; othe
   assert.deepEqual(m.worktrees(), [WT]);
   assert.equal(m.takeDirty().worktrees, true);
   assert.equal(m.takeDirty().worktrees, false, 'drained');
-  assert.deepEqual(m.apply({ type: 'ask-worktrees', threadId: 'ask_ffffffff', worktrees: [] }), { dropped: 'other-thread' });   // apply()'s own filter
+  assert.deepEqual(m.apply({ type: 'ask-worktrees', threadId: 'ask_ffffffff', worktrees: [] }), { dropped: 'other-thread' });
   assert.deepEqual(m.apply({ type: 'ask-worktrees', threadId: TID }), { dropped: 'no-live' }, 'no array → dropped, list untouched');
   assert.deepEqual(m.worktrees(), [WT]);
   assert.equal(m.takeDirty().worktrees, false);
@@ -460,7 +443,7 @@ test('ask-model: an agent ask-block bumps totals().agents live and marks meters 
     { type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 't' },
     { type: 'ask-block', block: { kind: 'tool', id: 'toolu_t', name: 'mcp__worca__list_runs', input: {}, status: 'running', durationMs: null } },
     { type: 'ask-block', block: agentBlock('toolu_a1', 'running') },
-    { type: 'ask-block', block: agentBlock('toolu_a1', 'running') },   // re-emitted (child log line)
+    { type: 'ask-block', block: agentBlock('toolu_a1', 'running') },
     { type: 'ask-block', block: agentBlock('toolu_a2', 'running') },
     { type: 'ask-block', block: agentBlock('toolu_a1', 'done') },
     { type: 'ask-done', text: 'ok', blocks: [agentBlock('toolu_a1', 'done'), agentBlock('toolu_a2', 'done')], usage: null, costUsd: 0.1, durationMs: 5, model: 'm', status: 'done',
@@ -563,7 +546,6 @@ test('ask-model: ask-spoken accumulates in live().spoken with no dirty flag; a d
   m.apply(stamped[3]);
   assert.equal(m.live().text, 'Full.');
 
-  // adopted mid-turn, then the subscribe replay rewinds: spoken restarts from '' with the text
   const a = createThreadModel({ threadId: TID });
   a.load(snapshot({ inFlight: { messageId: MID } }));
   assert.deepEqual(a.apply({ type: 'ask-spoken', text: 'late', threadId: TID, messageId: MID, seq: 5 }), { ok: true });

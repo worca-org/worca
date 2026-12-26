@@ -1,4 +1,3 @@
-// test/cli-subcommands.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, realpath, mkdir, writeFile } from 'node:fs/promises';
@@ -20,8 +19,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
 
-// Default-isolate store for runs that don't pass an explicit `home`. run()
-// spreads process.env into the child, so this temp home propagates.
 useTempHome(after);
 
 const created = [];
@@ -33,11 +30,8 @@ async function freshHome() {
 async function freshProj() {
   const dir = tmpDir('worca-cc-proj-');
   created.push(dir);
-  // Canonicalize to match what process.cwd() reports inside the spawned child
-  // (macOS resolves /var -> /private/var and /tmp -> /private/tmp on getcwd).
   return realpath(dir);
 }
-/** A registered-project-shaped git repo with one commit (the legacy sweep needs git). */
 async function freshGitRepo() {
   const dir = await freshProj();
   const g = (args) => spawnSync('git', args, { cwd: dir });
@@ -69,7 +63,6 @@ function run(args, { home, cwd, extraEnv } = {}) {
   });
 }
 
-// Escape a string for safe inclusion as a literal in a RegExp.
 function reEsc(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -90,7 +83,6 @@ test('add accepts an explicit name with --path <dir> and --path=<dir>', async ()
   await checkRows([
     { name: 'add accepts explicit name and --path', run: async () => {
       const home = await freshHome();
-      // A not-yet-existing path under a fresh dir: add accepts it, and nothing else can own it.
       const path = join(await freshProj(), 'nope-explicit');
       const r = await run(['add', 'demo', '--path', path], { home });
       assert.equal(r.code, 0, r.stderr);
@@ -116,7 +108,6 @@ test('add accepts an explicit name with --path <dir> and --path=<dir>', async ()
 
 test('add expands a leading ~ in --path using HOME', async () => {
   const home = await freshHome();
-  // Force a known HOME for the spawned CLI so we can predict the expansion.
   const fakeHome = join(await freshProj(), 'fake-home');
   const r = await run(['add', 'demo', '--path=~/sub/dir'], { home, extraEnv: { HOME: fakeHome } });
   assert.equal(r.code, 0, r.stderr);
@@ -164,7 +155,7 @@ test('add without a name, when another project has the folder\'s name: says how 
 });
 
 test('list prints the empty hint, then shows entries and marks missing ones', async () => {
-  const home = await freshHome(); // one home: list, add ghost, list
+  const home = await freshHome();
   await checkRows([
     { name: 'list on empty registry prints hint and exits 0', run: async () => {
       const r = await run(['list'], { home });
@@ -175,7 +166,6 @@ test('list prints the empty hint, then shows entries and marks missing ones', as
       await run(['add', 'ghost', '--path', '/no/such/dir/x'], { home });
       const r = await run(['list'], { home });
       assert.equal(r.code, 0);
-      // stdout is from a non-TTY pipe, so [missing] is uncolored.
       assert.match(r.stdout, new RegExp(`ghost\\t${reEsc(resolve('/no/such/dir/x'))}\\t\\[missing\\]`));
     } },
   ]);
@@ -229,14 +219,8 @@ test('remove refuses a project with a paused run, and one whose folder Worca mad
   for (const name of ['busy', 'own']) assert.match(list.stdout, new RegExp(`^${name}\\t`, 'm'), `${name} is still registered`);
 });
 
-// ── Phase 1: `worca doctor` (reconcile + run-root sweep) ──────────────────────
-// This is what keeps a CLI-only user (who never boots ui/server.mjs) from
-// accumulating crashed-run roots under <worcaHome>/runs forever.
-
 test('doctor runs the reconcile + sweep pair and exits 0 on an empty home', async () => {
   const home = await freshHome();
-  // §6 intro: pin the mode rather than inheriting it — under `legacy` the legacy
-  // sweep is a declared no-op, which is itself part of what this asserts.
   const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /reconciled 0 stale running record\(s\)/, 'the reconcile step ran');
@@ -244,7 +228,6 @@ test('doctor runs the reconcile + sweep pair and exits 0 on an empty home', asyn
   assert.match(r.stdout, /legacy worktrees: skipped/, 'and the legacy sweep reports itself skipped');
 });
 
-// Plan 08, C6 (08-4): the doctor counts the old Shaper work still open and changes nothing.
 test('doctor prints "old Shaper work: none" on an empty home', async () => {
   const home = await freshHome();
   const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
@@ -253,7 +236,6 @@ test('doctor prints "old Shaper work: none" on an empty home', async () => {
   assert.doesNotMatch(r.stderr, /old Shaper check failed/);
 });
 
-/** Rows written into another home's database (the doctor's child reads that home). */
 function inHome(home, fn) {
   const prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = home;
@@ -262,8 +244,6 @@ function inHome(home, fn) {
 }
 const shaperLines = (stdout) => stdout.split('\n').filter((l) => /old Shaper work|piece\(s\) of old Shaper|folder\(s\) of staged files|default workflow\./.test(l));
 
-// Plan 08, C7 (08-5): the doctor runs the ladder's step itself (a database stamped past 116 by another checkout never
-// ran it) and removes the staged files of the features it closed.
 test('doctor closes the old Shaper work on a database stamped 116 with the rows still open, once, and removes the staged folder once', async () => {
   const home = await freshHome();
   const { seedOldShaperWork, SEEDED, stagedDir } = await import('./helpers/old-shaper-seed.mjs');
@@ -327,15 +307,12 @@ test('doctor reports node-pty spawn-helper state (or that node-pty is absent) an
   const home = await freshHome();
   const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
   assert.equal(r.code, 0, r.stderr);
-  // Under `legacy` the legacy block returns early — the check must already have run.
   assert.match(r.stdout, /^(node-pty: not installed|node-pty spawn-helper: (ok|none for this platform|NOT executable; fix with: chmod \+x ))/m);
   assert.doesNotMatch(r.stderr, /spawn-helper check failed/);
 });
 
 test('doctor reclaims a terminal run root and KEEPS an interrupted one (the keep-set, end to end)', async () => {
   const home = await freshHome();
-  // Two run roots with hand-written manifests (no worktrees: the sweep tolerates
-  // members whose dirs are already gone) and two pipelines rows to classify them.
   const runs = join(home, '.worca-cc', 'runs');
   for (const [id, status] of [['done0001', 'done'], ['intr0001', 'interrupted']]) {
     await mkdir(join(runs, id, 'repos'), { recursive: true });
@@ -344,7 +321,6 @@ test('doctor reclaims a terminal run root and KEEPS an interrupted one (the keep
     await writeFile(join(runs, id, 'CLAUDE.md'), '# generated\n');
     void status;
   }
-  // Seed the rows from THIS process against the same home the child will read.
   const prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = home;
   _resetForTests();
@@ -363,10 +339,6 @@ test('doctor reclaims a terminal run root and KEEPS an interrupted one (the keep
   assert.ok(existsSync(join(runs, 'intr0001')), 'the interrupted run root SURVIVES (resumable)');
   assert.ok(existsSync(join(runs, 'intr0001', 'CLAUDE.md')), 'its contents are untouched');
 });
-
-// ── Phase 7: doctor also sweeps the LEGACY <projectDir>/.worca-cc/worktrees base ──
-// Same keep-set, same registry fan-out as the server boot — for the CLI-only user
-// who never runs ui/server.mjs.
 
 test('doctor prunes leftover legacy worktrees per registered project (detached) and exits 0', async () => {
   const home = await freshHome();
@@ -398,7 +370,6 @@ test('doctor prunes leftover legacy worktrees per registered project (detached) 
   assert.match(r.stdout, /legacy worktrees: kept 1, removed 1, quarantined 0, skipped 0 across 2 project\(s\)/, r.stdout);
   assert.equal(existsSync(gone.worktreeDir), false, 'the terminal legacy checkout was pruned');
   assert.ok(existsSync(kept.worktreeDir), 'the paused one SURVIVES (resume re-enters it)');
-  // Branches are never touched, in any disposition.
   const branches = spawnSync('git', ['-C', repo, 'branch', '--format=%(refname:short)']).stdout.toString();
   assert.match(branches, /worca-cc\/clidone1/);
 });

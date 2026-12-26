@@ -1,6 +1,3 @@
-// ui/public/c4/c4-view.mjs headless: the parser, view resolution, both layouts and the SVG
-// renderer — the path the c4Render card takes. The <worca-c4> element itself is exercised in the browser;
-// which artifacts open in it is artifact-viewer-kind.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -30,8 +27,6 @@ test("every view of worca's own model renders headless, with and without dagre, 
 });
 
 test('an edge that ends at a container drawn as a frame does not break the layout', () => {
-  // dagre throws "Cannot set properties of undefined (setting 'rank')" on an edge into a compound
-  // node; the viewer routes those edges between the boxes instead (a real run hit this).
   const m = parseC4(`specification { element system  element container }
 model { s = system 'S' { app = container 'App'  db = container 'DB' }  ext = system 'Ext'
   s.app -> s.db 'reads'  s -> ext 'calls'  ext -> s 'webhook' }

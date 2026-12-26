@@ -1,4 +1,3 @@
-// test/projects.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -41,13 +40,13 @@ test('addProjects adds the valid rows and reports each skipped row with its reas
   await addProject({ name: 'existing', path: c });
 
   const { results, projects } = await addProjects([
-    { name: 'alpha', path: a },                 // 0 added
-    { name: 'ALPHA', path: b },                 // 1 duplicate name within the batch
-    { name: 'again', path: c },                 // 2 path already registered
-    { name: 'gone', path: join(home, 'nope') }, // 3 no longer exists
-    { name: 'file', path: file },               // 4 not a directory
-    { name: '  ', path: b },                    // 5 empty name
-    { name: 'beta', path: b },                  // 6 added
+    { name: 'alpha', path: a },
+    { name: 'ALPHA', path: b },
+    { name: 'again', path: c },
+    { name: 'gone', path: join(home, 'nope') },
+    { name: 'file', path: file },
+    { name: '  ', path: b },
+    { name: 'beta', path: b },
   ]);
 
   assert.deepEqual(results.map((r) => [r.index, r.status]), [

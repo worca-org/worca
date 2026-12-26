@@ -1,14 +1,7 @@
-// ui/public/flags-view.mjs — Settings › Labs (docs/feature-flags.md, D8): one row per
-// registry flag that is not retiring, with its stage, switch, lock note and docs link; an All
-// switch on top that turns every unlocked flag on or off; Reset all.
-// Split out of app.js so a test can drive it against the real pane without booting the app.
-// The host owns the endpoints: `api(method, body)` answers { ok, status, data } and never rejects
-// (page-util.mjs#mcpApi bound to /api/flags); `confirm(opts)` resolves a boolean (shell/modals.mjs#confirmModal).
 import { STAGE_LABEL, applyFlags, currentFlags, onFlagChange } from './flags.mjs';
 import { flagByKey } from '../../src/shared/flags/registry.mjs';
 import { escapeHtml as esc } from '../../src/shared/html.mjs';
 
-/** The rows' markup. `flags` is GET /api/flags' `flags`. */
 export function flagRowsHtml(flags) {
   if (!flags.length) return '<p class="hint">No Labs features in this release.</p>';
   return flags.map((f) => {
@@ -24,7 +17,6 @@ export function flagRowsHtml(flags) {
   }).join('');
 }
 
-/** The master row on top: on when every unlocked flag is on; a click turns them all on or off. */
 export function allRowHtml(flags) {
   const free = flags.filter((f) => !f.locked);
   if (!free.length) return '';
@@ -35,19 +27,12 @@ export function allRowHtml(flags) {
     + '</div>';
 }
 
-/**
- * @param {{host:HTMLElement, msgEl?:HTMLElement, resetBtn?:HTMLButtonElement,
- *          api:(method:string, body?:object)=>Promise<{ok:boolean,status:number,data:any}>,
- *          confirm:(o:object)=>Promise<boolean>}} o
- * @returns {{load:(sub?:string)=>Promise<void>, toggle:(key:string)=>Promise<void>, toggleAll:()=>Promise<void>, resetAll:()=>Promise<void>}}
- */
 export function createFlagsView({ host, msgEl = null, resetBtn = null, api, confirm }) {
   const doc = host.ownerDocument;
   let flags = [];
   const say = (text, tone = '') => { if (msgEl) { msgEl.textContent = text; msgEl.className = `form-msg${tone ? ` ${tone}` : ''}`; } };
 
   function paint({ focusKey = null, sub = '' } = {}) {
-    // A `flags` frame repaints this tab too (app.js); keep the keyboard user's place across it.
     const active = doc.activeElement;
     if (!focusKey && active && host.contains(active) && active.dataset.flagSwitch) focusKey = active.dataset.flagSwitch;
     const allFocused = active && host.contains(active) && active.hasAttribute('data-flag-all');
@@ -60,7 +45,7 @@ export function createFlagsView({ host, msgEl = null, resetBtn = null, api, conf
     const row = host.querySelector(`#flag-row-${target}`);
     if (!row) return;
     if (sub) { row.classList.add('flag-row-target'); row.scrollIntoView?.({ block: 'center' }); }
-    row.querySelector('[data-flag-switch]').focus();   // a repaint drops focus: put it back
+    row.querySelector('[data-flag-switch]').focus();
   }
 
   async function load(sub = '') {
@@ -79,7 +64,6 @@ export function createFlagsView({ host, msgEl = null, resetBtn = null, api, conf
     paint({ focusKey });
   }
 
-  /** Every prerequisite of `key` that is off, transitively, in a stable order. */
   function missing(key, acc = []) {
     for (const r of (flags.find((x) => x.key === key) || {}).requires || []) {
       const f = flags.find((x) => x.key === r);
@@ -103,7 +87,6 @@ export function createFlagsView({ host, msgEl = null, resetBtn = null, api, conf
     await save({ [key]: turnOn }, key);
   }
 
-  /** Every unlocked flag on, or — when they all are — every unlocked flag off. One PATCH. */
   async function toggleAll() {
     const free = flags.filter((f) => !f.locked);
     if (!free.length) return;
@@ -139,14 +122,6 @@ export function createFlagsView({ host, msgEl = null, resetBtn = null, api, conf
   return { load, toggle, toggleAll, resetAll };
 }
 
-/**
- * A single flag's switch outside the Labs page (Settings › Runs › Smart run naming): the same
- * value, one source. `el` is a `.switch[role=switch]`, or a whole `<button>` row (a menuitemcheckbox
- * whose .switch only shows aria-checked). A button turns Enter and Space into a click by itself, so it
- * gets no key handler (one flip per key). The message (a refusal, "Locked by WORCA_FLAGS", '' to clear)
- * goes to `msgEl` (a status line) and to `onMsg(text, { error })`.
- * `api(method, body)` is the /api/flags binding ({ok, status, data}, never throws). Returns an unbind function.
- */
 export function bindFlagSwitch(el, key, { api, msgEl = null, onMsg = null }) {
   const doc = el.ownerDocument;
   const paint = (on) => { el.classList.toggle('on', on); el.setAttribute('aria-checked', String(on)); };

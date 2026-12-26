@@ -1,14 +1,3 @@
-// src/core/dep-seed.mjs
-// Seed a fresh run checkout with the project's installed dependencies (performance audit §4.2): a git
-// worktree has no untracked node_modules, so the first agent that ran tests used to install them, at
-// 10–100 s a time and a full copy of disk per checkout. A copy-on-write clone takes ~3 s and shares disk
-// blocks until written: `cp -c` (APFS clonefile) on macOS, `cp --reflink=auto` on Linux (a plain copy
-// where the filesystem cannot clone). Agents that run `npm ci` anyway still work: they replace the clone.
-//
-// Only when it is safe: the project has node_modules, the checkout has none, the checkout ignores
-// node_modules (else the clone would reach the commit), and every lockfile matches byte for byte between
-// the project and the checkout (else tests would run against other dependencies). Windows is skipped.
-
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -24,7 +13,6 @@ const CLONE_TIMEOUT_MS = 120_000;
 
 const readOrNull = (file) => { try { return readRegularBytesSync(file, { follow: true }); } catch { return null; } };
 
-/** Why the checkout cannot take the project's node_modules, or null when it can. Pure fs reads, exported for tests. */
 export function seedRefusal(projectDir, worktreeDir) {
   if (process.platform === 'win32') return 'not on Windows';
   if (!existsSync(join(projectDir, 'node_modules'))) return 'the project has no node_modules';
@@ -41,10 +29,6 @@ export function seedRefusal(projectDir, worktreeDir) {
   return locks ? null : 'no lockfile';
 }
 
-/**
- * Clone <projectDir>/node_modules into <worktreeDir>. Never throws.
- * @returns {Promise<{ seeded: boolean, ms?: number, reason?: string }>}
- */
 export async function seedNodeModules({ projectDir, worktreeDir }) {
   const refusal = seedRefusal(projectDir, worktreeDir);
   if (refusal) return { seeded: false, reason: refusal };
@@ -59,10 +43,9 @@ export async function seedNodeModules({ projectDir, worktreeDir }) {
   const attempt = async (args) => {
     try { await run('cp', args, { timeout: CLONE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }); return null; }
     // Why: Half a tree would look installed, and the plain copy below would nest inside it.
-    catch (err) { await rm(dst, { recursive: true, force: true }).catch(() => {}); return err; }   // never leave half a tree
+    catch (err) { await rm(dst, { recursive: true, force: true }).catch(() => {}); return err; }
   };
   let err = await attempt(process.platform === 'darwin' ? ['-c', '-R', src, dst] : ['-R', '--reflink=auto', src, dst]);
-  // macOS off APFS refuses -c: a plain copy still beats every agent installing.
   if (err && process.platform === 'darwin') err = await attempt(['-R', src, dst]);
   if (err) return { seeded: false, reason: `cp failed: ${redactHead(String(err?.stderr || '').trim() || err?.message || err, 200)}` };
   return { seeded: true, ms: Date.now() - t0 };

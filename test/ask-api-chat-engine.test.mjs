@@ -1,4 +1,3 @@
-// test/ask-api-chat-engine.test.mjs — the engine lock over HTTP (cascading-settings-design.md D12).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -46,8 +45,6 @@ test('a Claude model in a Codex chat is still refused on POST and PATCH: switchi
   assert.equal(store.getThread(id).model, 'gpt-5.5');
 });
 
-// Task 0 (a) was NOT CONFIRMED (plans/ask-on-codex-spike.md): this codex cannot be locked down, so the real catalog offers
-// no Codex model and a fresh chat cannot pick one. (With a lockable codex both engines are listed: test/ask-chat-engine.test.mjs.)
 test('GET /api/ask/models: per-engine defaults, Codex included; a fresh chat may pick either engine until its first reply', async () => {
   const cat = await (await fetch(`${base}/api/ask/models`)).json();
   assert.equal(cat.models.some((m) => m.engine === 'codex'), true);
@@ -63,7 +60,7 @@ test('GET /api/ask/models: per-engine defaults, Codex included; a fresh chat may
 
 test('an event turn in a Codex chat whose pick is no longer valid falls back to the Codex default only — never to Claude', async () => {
   const t = store.createThread();
-  store.updateThread(t.id, { model: 'gpt-5.5', effort: 'none' });   // an effort this Codex model does not offer
+  store.updateThread(t.id, { model: 'gpt-5.5', effort: 'none' });
   store.appendMessage(t.id, { role: 'user', text: 'hi' });
   store.appendMessage(t.id, { role: 'assistant', text: 'here', status: 'done', model: 'gpt-5.5', effort: 'low',
     blocks: [{ kind: 'card', id: 'card_00000901', state: 'proposed', card: { type: 'schedule', summary: 'Start now' } }] });
@@ -79,7 +76,7 @@ test('an event turn in a Codex chat whose pick is no longer valid falls back to 
 
 test('an event turn in a Codex chat whose model left the catalog stays on Codex and says so in the chat', async () => {
   const t = store.createThread();
-  store.updateThread(t.id, { model: 'gpt-retired-9', effort: 'low', engine: 'codex' });   // no catalog knows this id
+  store.updateThread(t.id, { model: 'gpt-retired-9', effort: 'low', engine: 'codex' });
   store.appendMessage(t.id, { role: 'user', text: 'hi' });
   store.appendMessage(t.id, { role: 'assistant', text: 'here', status: 'done', model: 'gpt-retired-9', effort: 'low',
     blocks: [{ kind: 'card', id: 'card_00000902', state: 'proposed', card: { type: 'schedule', summary: 'Start now' } }] });
@@ -134,7 +131,6 @@ test('POST …/engine dryRun previews the switch and writes nothing (#943)', asy
 });
 
 test('POST …/engine dryRun names the PDFs and the MCP servers the destination cannot take (#943)', async (t) => {
-  // General holds one remote server: Claude attaches it, Codex takes stdio servers only (unattachableMcp).
   const { addManualServer, putMember, deleteMember } = await import('../src/core/mcp/store.mjs');
   const def = await addManualServer('docs', { type: 'http', url: 'https://docs.example.com/mcp', fields: [] });
   await putMember('general', 'manual:docs', { enabled: true, values: {} }, { def });
@@ -236,7 +232,7 @@ test('a chat with no reply yet and a Workflows chat cannot switch', async () => 
 
 test('a destination its checks refuse is refused at the preview already, and nothing changes', async () => {
   const id = codexChat();
-  assert.equal((await send('POST', '/api/settings', { askMaxBudgetUsd: 5 })).status, 200);   // a per-turn cost cap: an unpriced model cannot keep it
+  assert.equal((await send('POST', '/api/settings', { askMaxBudgetUsd: 5 })).status, 200);
   try {
     const plan = await SWITCH(id, { engine: 'copilot', model: 'copilot/gpt-5.4', effort: 'high', dryRun: true });
     assert.equal(plan.status, 409, JSON.stringify(plan.body));
@@ -253,8 +249,6 @@ test('the dropped count includes the switch\'s own row, as the first turn after 
   const id = codexChat();
   store.appendMessage(id, { role: 'user', text: 'x'.repeat(399_900) });
   store.appendMessage(id, { role: 'assistant', text: 'ok', status: 'done', model: 'gpt-5.5', effort: 'low', engine: 'codex' });
-  // Opus 5.5's budget is 400 000 characters: the two turns take 399 985 with their separators, 400 024 with the
-  // "System: Switched from Codex to Claude" row.
   const plan = await SWITCH(id, { engine: 'claude', model: 'claude-opus-5-5', effort: 'high', dryRun: true });
   assert.deepEqual(plan.body.transcript, { totalTurns: 2, droppedTurns: 1 });
 });

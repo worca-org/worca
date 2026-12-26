@@ -1,5 +1,3 @@
-// test/branch-name.test.mjs — the branch-name rules (src/shared/branch-name.mjs), and that each module that gives one
-// under a name of its own gives this very function: the server's sync and worktree code, the settings, the browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -27,7 +25,7 @@ test('sanitizeBranchName: any text becomes a name git takes, at most 80 characte
     ['--a//b__c..', 'a/b__c'],
     ['x'.repeat(120), 'x'.repeat(80)],
     ['feature//x', 'feature/x'],
-    [`${'a'.repeat(79)}/x`, 'a'.repeat(79)],                  // a cut on a separator drops it
+    [`${'a'.repeat(79)}/x`, 'a'.repeat(79)],
     ['a/'.repeat(60), `${'a/'.repeat(39)}a`],
     [null, ''],
   ].map(([raw, want]) => ({ name: JSON.stringify(raw), run: () => assert.equal(sanitizeBranchName(raw), want) })));

@@ -1,6 +1,3 @@
-// ui/public/graph/save-dialog.mjs
-// The composer's save modal — a real <dialog>, never window.prompt. Pure
-// renderer: it returns a DETACHED dialog; composer.mjs mounts it and owns the POST.
 import { h } from '../dom.mjs';
 
 export function renderSaveDialog({ name = '', domain = '', domains = [], title = 'Save pipeline', note = '', doc = globalThis.document } = {}) {
@@ -8,9 +5,6 @@ export function renderSaveDialog({ name = '', domain = '', domains = [], title =
   dlg.className = 'save-dialog';
   const form = h(doc, 'div', 'sd-body');
   form.appendChild(h(doc, 'h2', 'sd-title', title));
-  // `note` is standing provenance ("this row belongs to a plugin"), NOT an
-  // error: it sits above the fields and never shares the .sd-msg line, which
-  // the server's 422/409 refusals own.
   if (note) form.appendChild(h(doc, 'p', 'sd-note', note));
 
   const nameWrap = h(doc, 'div', 'sd-field');
@@ -22,7 +16,6 @@ export function renderSaveDialog({ name = '', domain = '', domains = [], title =
   form.appendChild(nameWrap);
 
   const domWrap = h(doc, 'div', 'sd-field');
-  // Grouping by domain is expert housekeeping (docs/ui-levels.md); a non-default one stays visible.
   domWrap.dataset.minLevel = 'expert';
   if (domain && domain !== 'general') domWrap.dataset.levelKeep = '1';
   domWrap.appendChild(h(doc, 'label', null, 'Domain'));
@@ -47,13 +40,11 @@ export function renderSaveDialog({ name = '', domain = '', domains = [], title =
   return dlg;
 }
 
-/** jsdom (and older browsers) lack showModal — fall back to the `open`
- *  attribute so the modal is still in the accessibility tree. */
 export function openDialog(dlg) {
-  if (typeof dlg.showModal === 'function') { try { dlg.showModal(); return; } catch { /* already open */ } }
+  if (typeof dlg.showModal === 'function') { try { dlg.showModal(); return; } catch {} }
   dlg.setAttribute('open', '');
 }
 export function closeDialog(dlg) {
-  if (typeof dlg.close === 'function') { try { dlg.close(); return; } catch { /* not open */ } }
+  if (typeof dlg.close === 'function') { try { dlg.close(); return; } catch {} }
   dlg.removeAttribute('open');
 }

@@ -1,5 +1,3 @@
-// test/helpers/git-app-boot.mjs — boot the real shell + app.js in jsdom with <html data-git>, a recording fetch and a
-// WS stub (ui-clone-project.test.mjs's recipe). The caller passes its useDomRelease tracker.
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { sleep } from './wait.mjs';

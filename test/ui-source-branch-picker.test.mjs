@@ -1,5 +1,3 @@
-// test/ui-source-branch-picker.test.mjs — ui/public/source-branch-picker.mjs: the Fixed branch select of the project
-// Settings row (local + "Remote only" groups from GET /api/branches?fresh=1) and remoteOnlyNames, moved here from app.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

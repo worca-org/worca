@@ -1,25 +1,15 @@
-// src/core/engines/claude-sign-in.mjs
-// The Claude Code sign-in kept in the person's own user settings (workflow tests 3b, D71). A Pretend try spawns with
-// `--setting-sources project` (or `project,local`, D70a), which drops that file; readUserSignIn reads only the sign-in out of it, so the try is
-// still signed in and nothing else of the person's setup (hooks, plugins, permissions, other env) comes along. The key rule
-// is the requirements interview's (A1.1 D6), moved here unchanged.
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, posix } from 'node:path';
 
-/** Keys of the user settings' `env` block that sign Claude Code in or route its traffic (A1.1 D6). */
 export const SIGN_IN_ENV_KEYS = new Set([
   'CLAUDE_CODE_OAUTH_TOKEN', 'NODE_EXTRA_CA_CERTS', 'CLOUD_ML_REGION', 'GOOGLE_APPLICATION_CREDENTIALS',
   'CLAUDE_CODE_CLIENT_CERT', 'CLAUDE_CODE_CLIENT_KEY',
 ]);
 export const isSignInEnvKey = (k) => SIGN_IN_ENV_KEYS.has(k) || /^https?_proxy$/i.test(k) || k.startsWith('ANTHROPIC_')
   || k.startsWith('CLAUDE_CODE_USE_') || k.startsWith('AWS_');
-/** The settings keys that sign in by running a command. */
 export const SIGN_IN_SETTINGS_KEYS = Object.freeze(['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport']);
 
-/** The user settings file the CLI reads: `settings.json` in CLAUDE_CONFIG_DIR (trimmed), else in `<home>/.claude`. Task 5
- *  (security review M10): null for a relative CLAUDE_CONFIG_DIR. The CLI resolves it against the spawn's working directory
- *  (the checkout), not Worca's, so Worca would read another file than the CLI; nothing is carried then. */
 export function userSettingsFile({ env = process.env, home } = {}) {
   const set = typeof env?.CLAUDE_CONFIG_DIR === 'string' && env.CLAUDE_CONFIG_DIR.trim() ? env.CLAUDE_CONFIG_DIR.trim() : null;
   if (set !== null && !isAbsolute(set)) return null;
@@ -28,12 +18,6 @@ export function userSettingsFile({ env = process.env, home } = {}) {
 
 const none = (state) => ({ state, env: {}, settings: {} });
 
-/**
- * The sign-in in the person's user settings, and nothing else. 'none': no file (ENOENT / ENOTDIR), a blank one, not an
- * object, or no sign-in in it. 'unreadable': a file that exists but cannot be read or parsed; nothing is carried from it
- * (the CLI cannot use it either). Env values that are text, numbers or yes/no are kept as text. Never throws.
- * @returns {{state: 'none'|'found'|'unreadable', env: Record<string,string>, settings: Record<string,string>}}
- */
 export function readUserSignIn({ env = process.env, home, read = (p) => readFileSync(p, 'utf8') } = {}) {
   try {
     const file = userSettingsFile({ env, home });
@@ -58,12 +42,10 @@ export function readUserSignIn({ env = process.env, home, read = (p) => readFile
       }
     }
     return Object.keys(out).length || Object.keys(settings).length ? { state: 'found', env: out, settings } : none('none');
-  } catch { return none('none'); }   // homedir() can throw: inside the try
+  } catch { return none('none'); }
 }
 
-/** D81: at most this many of the person's own deny rules are carried. */
 export const SAFETY_DENY_MAX = 500;
-/** D81a: a settings file larger than this (bytes) is not read; it adds nothing. */
 export const SETTINGS_FILE_MAX = 1024 * 1024;
 const noSafety = () => ({ deny: [], sandbox: null });
 const isPlain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -71,7 +53,6 @@ const readCapped = (p) => {
   if (statSync(p).size > SETTINGS_FILE_MAX) throw Object.assign(new Error('settings file too large'), { code: 'EFBIG' });
   return readFileSync(p, 'utf8');
 };
-/** A settings file as an object (a leading BOM read), or null: no file, unreadable, too large, not JSON, not an object. Never throws. */
 function settingsObject(file, read) {
   try {
     const raw = String(read(file));
@@ -89,13 +70,10 @@ const isPort = (v) => Number.isInteger(v) && v >= 0 && v <= 65535;
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const isEnvName = (v) => typeof v === 'string' && ENV_NAME_RE.test(v);
 const isMachName = (s) => typeof s === 'string' && !(s.endsWith('*') ? s.slice(0, -1) : s).includes('*');
-/** A regular expression with at least one capturing group (the CLI's `extract` rule). */
 function capturingRegex(src) {
   if (typeof src !== 'string') return false;
   try { return new RegExp(`${new RegExp(src).source}|`).exec('').length - 1 >= 1; } catch { return false; }
 }
-/** The first key of `o` that `shape` does not name, or whose value fails its check, as a dotted path; null when all pass.
- *  A check is a predicate, a nested shape (a plain object), or a function returning a problem path (`{ problem }`). */
 function shapeProblem(o, shape, at) {
   if (!isPlain(o)) return at;
   for (const [k, v] of Object.entries(o)) {
@@ -113,14 +91,13 @@ const CRED_COMMON = Object.freeze({ mode: isCredMode, extract: (v) => typeof v =
   onExtractNoMatch: (v) => v === 'warn' || v === 'deny' || v === 'error', maskClaims: isStrList, injectHosts: isStrList });
 const CRED_FILE = Object.freeze({ ...CRED_COMMON, path: isText, maskDuplicates: isBool });
 const CRED_ENV = Object.freeze({ ...CRED_COMMON, name: isEnvName });
-/** One `credentials.files` (`env` false) or `credentials.envVars` (`env` true) entry, by the CLI's own rules. */
 function credentialProblem(e, env, at) {
   const p = shapeProblem(e, env ? CRED_ENV : CRED_FILE, at);
   if (p) return p;
   if (env ? !isEnvName(e.name) : !isText(e.path)) return `${at}.${env ? 'name' : 'path'}`;
   if (!isCredMode(e.mode)) return `${at}.mode`;
   if (e.mode !== 'mask') return null;
-  if (!env && e.path.endsWith('/')) return `${at}.path`;   // mask is for one file, never a folder
+  if (!env && e.path.endsWith('/')) return `${at}.path`;
   if (e.extract !== undefined && !capturingRegex(e.extract)) return `${at}.extract`;
   if (e.maskClaims !== undefined && (!e.maskClaims.length || e.maskClaims.some((c) => !c) || e.decode === undefined)) return `${at}.maskClaims`;
   if (env && e.decode !== undefined && (e.extract !== undefined || e.onExtractNoMatch === 'deny' || e.onExtractNoMatch === 'error')) return `${at}.decode`;
@@ -139,7 +116,7 @@ const CREDENTIALS = Object.freeze({
   allowPlaintextInject: isBool,
   awsPairs: { problem: (v, at) => {
     // Why: The CLI refuses a variable used in two slots and then drops the whole settings file, guards too.
-    const seen = new Set();   // one variable fills one slot, within a pair and across pairs
+    const seen = new Set();
     return listOf((e, here) => {
       const p = shapeProblem(e, AWS_PAIR, here);
       if (p) return p;
@@ -165,26 +142,17 @@ const SANDBOX_SHAPE = Object.freeze({
   credentials: CREDENTIALS,
   ignoreViolations: (v) => isPlain(v) && Object.entries(v).every(([k, x]) => k !== '__proto__' && isStrList(x)),
   enableWeakerNestedSandbox: isBool, enableWeakerNetworkIsolation: isBool, allowAppleEvents: isBool,
-  allowNestedUserNamespaces: isBool,   // 2.1.318 (D81b's schema read)
+  allowNestedUserNamespaces: isBool,
   excludedCommands: isStrList,
   ripgrep: { problem: (v, at) => shapeProblem(v, { command: (x) => typeof x === 'string', args: isStrList }, at) || (typeof v.command === 'string' ? null : at) },
   bwrapPath: (v) => typeof v === 'string', socatPath: (v) => typeof v === 'string',
 });
 
-/**
- * C1: the first part of a `sandbox` value Claude Code would reject (or that Worca does not know), as a dotted path such as
- * `sandbox.network.httpProxyPort`; null when the whole value is valid. A value that is not a plain object is `sandbox`.
- */
 export function sandboxProblem(sandbox) {
   return shapeProblem(sandbox, SANDBOX_SHAPE, 'sandbox');
 }
-/** C1: the run warning for a sandbox Worca did not carry. `who`: whose settings, in plain words. */
 export const sandboxNotCarried = (who, problem) => `Worca did not carry ${who} sandbox settings: ${problem} is not valid.`;
 
-/**
- * D81a: `over` laid on `base` by Claude Code's settings merge: scalars from `over`; lists joined, deduplicated, `base`'s
- * entries first; plain objects merged by the same rules.
- */
 export function layerSandbox(base, over) {
   const out = { ...base };
   for (const [k, v] of Object.entries(over)) {
@@ -195,33 +163,25 @@ export function layerSandbox(base, over) {
   return out;
 }
 
-// ── I1 (security review, 2026-11-04): a deny rule whose path starts with a single `/` is anchored at the folder of the
-// settings file it sits in (probe P5). Moved into Worca's --settings file it would be anchored at the staging folder, so it
-// is rewritten to the absolute `//` form of the person's config folder. Claude Code matches Windows paths in their POSIX
-// form (C:\Users\a is /c/Users/a). `~/` and `//` rules, relative ones and rules without a path keep their meaning anywhere.
 const PATH_RULE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'NotebookRead', 'Glob', 'Grep', 'LS']);
 const BACKSLASH = String.fromCharCode(92);
-/** `dir` as the CLI's absolute POSIX path (`/c/Users/a` for `C:\Users\a`) without a trailing `/`; null for a UNC or relative folder. */
 function posixDir(dir) {
   const f = String(dir).split(BACKSLASH).join('/');
-  if (f.startsWith('//')) return null;   // a network share: no `//` form names it
+  if (f.startsWith('//')) return null;
   const m = /^([A-Za-z]):(\/.*)?$/.exec(f);
   const p = m ? `/${m[1].toLowerCase()}${m[2] || '/'}` : f;
   return p.startsWith('/') ? p.replace(/\/+$/, '') : null;
 }
-/** I1: `rule` with a `/…` path (a file-tool rule) anchored at `configDir` in the `//` form; every other rule as it is. */
 export function anchoredDenyRule(rule, configDir) {
   const m = folderRule(rule);
   if (!m) return rule;
   const dir = posixDir(configDir);
   return dir === null ? rule : `${m[1]}(/${dir}${m[2]})`;
 }
-/** A file-tool rule whose path starts with a single `/` (anchored at its settings folder): its match, else null. */
 function folderRule(rule) {
   const m = /^([A-Za-z][A-Za-z0-9_]*)\(([\s\S]*)\)$/.exec(String(rule));
   return m && PATH_RULE_TOOLS.has(m[1]) && m[2].startsWith('/') && !m[2].startsWith('//') ? m : null;
 }
-/** Concern 6 (Task 5 fix review, m8): the run-log line for `n` folder-anchored rules a network config folder kept as written. */
 const unanchoredNote = (n) => `${n} of your deny rules ${n === 1 ? 'names' : 'name'} a path in your Claude Code settings folder (they start with one "/"), `
   + 'and that folder is on a network path, so Worca could not carry them as written: in this try they do not protect that folder.';
 
@@ -231,23 +191,15 @@ export const PROJECT_IGNORED_SANDBOX_KEYS = Object.freeze(['network.strictAllowl
   'allowAppleEvents', 'ripgrep', 'bwrapPath', 'socatPath']);
 // Why: Claude Code ignores a project's true here but obeys its false, so only the true may be left out.
 export const PROJECT_TRUE_IGNORED_SANDBOX_KEYS = Object.freeze(['allowUnsandboxedCommands', 'allowNestedUserNamespaces']);
-/** D81b: while user (or managed, or --settings) settings set network.strictAllowlist, the CLI leaves these out of a
- *  project's settings ("values from project settings are ignored"; for allowedDomains in strictAllowlist's own text, for the
- *  proxy ports in their `$_` rule). Review m1: not excludedCommands, whose rule (`Nt`) does not name strictAllowlist. */
 export const STRICT_ALLOWLIST_IGNORED_SANDBOX_KEYS = Object.freeze(['network.allowedDomains', 'network.httpProxyPort', 'network.socksProxyPort']);
 // Why: Inside Worca's own file the CLI does not filter a project's values: its
 // allowRead would re-open a path that a deny rule closes.
-/** Worca's own deny rules: whether one is a Read(…) rule, and whether one is a WebFetch(domain:…) rule. */
 function ownTriggers(ownDeny) {
   const rules = (Array.isArray(ownDeny) ? ownDeny : []).filter((r) => typeof r === 'string').map((r) => r.trim());
   return { readDeny: rules.some((r) => /^Read\((?!\))[\s\S]*\)$/.test(r)), domainDeny: rules.some((r) => /^WebFetch\(domain:[\s\S]+\)$/.test(r)) };
 }
-/** Concern 1: the project sandbox keys the CLI filters by Worca's own rules (ownTriggers), left out of the lay-in unsaid. */
 const ownFilteredKeys = (own) => [...(own.readDeny ? ['filesystem.allowRead', 'filesystem.allowWrite'] : []),
   ...(own.domainDeny ? ['network.httpProxyPort', 'network.socksProxyPort'] : [])];
-/** A project layer without the keys the CLI would not take from it, and its `true` for PROJECT_TRUE_IGNORED_SANDBOX_KEYS
- *  ("a false in managed, --settings or user settings holds whatever project settings say (false there still applies)").
- *  `own`: the keys the CLI reads from the project file itself under a filter Worca's own rules switch on (concern 1). */
 function projectLayer(sb, { strict, own = [] }) {
   const drop = new Set([...PROJECT_IGNORED_SANDBOX_KEYS, ...(strict ? STRICT_ALLOWLIST_IGNORED_SANDBOX_KEYS : [])]);
   const left = new Set(own);
@@ -261,7 +213,7 @@ function projectLayer(sb, { strict, own = [] }) {
       if (left.has(path)) continue;
       if (isPlain(v) && [...drop, ...left].some((d) => d.startsWith(`${path}.`))) {
         const sub = walk(v, path);
-        if (Object.keys(sub).length || !Object.keys(v).length) out[k] = sub;   // emptied by the drop: left out
+        if (Object.keys(sub).length || !Object.keys(v).length) out[k] = sub;
         continue;
       }
       out[k] = v;
@@ -280,7 +232,6 @@ const isRelativeSandboxPath = (v) => {
   return !(t === '~' || /^~[\\/]/.test(t) || t.startsWith('//') || isAbsolute(t)
     || (process.platform === 'win32' && /^%(?:USERPROFILE|APPDATA|LOCALAPPDATA)%/i.test(t)));
 };
-/** `sb` with its relative paths written against `root` (null: cannot be placed), and the entries left out. */
 function placeSandboxPaths(sb, root) {
   const base = root ? fwdSlashes(root) : null;
   const placeable = !!base && !base.startsWith('//');
@@ -319,46 +270,20 @@ function placeSandboxPaths(sb, root) {
   }
   return { sandbox: out, dropped };
 }
-/** D81b: the run-log line for what a layer left out, or null. */
 function leftOutNote(who, keys, paths) {
   const parts = [];
   if (keys.length) parts.push(`Worca did not carry these sandbox settings from ${who}: ${keys.join(', ')}. Claude Code takes them only from your own, managed or command-line settings.`);
   if (paths.length) parts.push(`Worca did not carry these sandbox paths from ${who}, as it could not tell what they point at once moved: ${paths.join(', ')}.`);
   return parts.length ? parts.join(' ') : null;
 }
-/** M7: a plain file in the checkout's own `.claude` folder (never through a link: `.claude` or the file being one). */
 function checkoutSettingsFile(cwd, name) {
   try {
-    if (!lstatSync(join(cwd, '.claude')).isDirectory()) return null;   // a symlink or junction is not a directory to lstat
+    if (!lstatSync(join(cwd, '.claude')).isDirectory()) return null;
     const p = join(cwd, '.claude', name);
     return lstatSync(p).isFile() ? p : null;
   } catch { return null; }
 }
 
-/**
- * Workflow tests 3b (D81): the person's own guards in their user settings: `permissions.deny` (non-empty strings,
- * deduplicated, at most SAFETY_DENY_MAX) and `sandbox` (a plain object). Never their allow or ask rules. Nothing from a file
- * Worca cannot read or parse. Never throws.
- * Deny rules merge across scopes, so they only ever add blocks. I1: a rule anchored at the settings folder (`/…`) is written
- * against the person's config folder (anchoredDenyRule). The sandbox does not merge: carried on the command line it would
- * outrank the project's, so (D81a) the try checkout's (`cwd`) `.claude/settings.json` and then `.claude/settings.local.json`
- * sandbox are laid over the person's (layerSandbox), keeping Claude Code's own order (local > project > user). A project or
- * local file that cannot be read or parsed adds nothing. No sandbox of the person's: none (the project's loads by itself).
- * M7: a checkout file is read only when its source is one of the spawn's `sources` (default both), and never through a link.
- * C1: every layer is checked (sandboxProblem) before it is laid on, and the result after. A person's sandbox that fails
- * carries no sandbox at all; a project or local one that fails adds nothing; a clash once laid together carries none. Each
- * gives one line in `warnings` (present only when there is one), which the runner turns into a run warning.
- * D81b: a project or local layer leaves out what the CLI takes only from the user, managed or flag tiers
- * (PROJECT_IGNORED_SANDBOX_KEYS, its `allowUnsandboxedCommands: true`, and with the person's network.strictAllowlist on
- * STRICT_ALLOWLIST_IGNORED_SANDBOX_KEYS); relative sandbox paths are written against their own root (the config folder, the
- * checkout), and those with no known root are left out. Each layer that leaves something out gives one line in `notes`.
- * M11: `userLoaded: false` (the run itself loads no user settings) carries `autoAllowBashIfSandboxed: false` under the
- * project's layers: the person's sandbox must not auto-approve Bash a normal project-only run would ask about.
- * Concern 1 (Task 5 fix review): `ownDeny` are Worca's own deny rules in the same --settings file (never the person's). A
- * Read(…) one leaves the project's filesystem.allowRead and allowWrite out of the lay-in, a WebFetch(domain:…) one its proxy
- * ports: a normal run's CLI filters those project values by the same rules, and still reads them from the project file.
- * @returns {{deny: string[], sandbox: object|null, warnings?: string[], notes?: string[]}}
- */
 export function readUserSafety({ env = process.env, home, read = readCapped, cwd = null, sources = ['project', 'local'], userLoaded = true, ownDeny = [] } = {}) {
   try {
     const file = userSettingsFile({ env, home });
@@ -371,7 +296,6 @@ export function readUserSafety({ env = process.env, home, read = readCapped, cwd
     const deny = [...new Set(kept.map((r) => anchoredDenyRule(r, configDir)))].slice(0, SAFETY_DENY_MAX);
     const warnings = [];
     const notes = [];
-    // Concern 6: a config folder with no `//` form (a network path) keeps `/…` rules as written, anchored elsewhere: said once.
     const unanchored = posixDir(configDir) === null ? kept.filter((r) => folderRule(r)).length : 0;
     if (unanchored) notes.push(unanchoredNote(unanchored));
     let sandbox = isPlain(s.sandbox) ? s.sandbox : null;

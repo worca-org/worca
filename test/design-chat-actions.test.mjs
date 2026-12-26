@@ -1,7 +1,3 @@
-// test/design-chat-actions.test.mjs
-// Design P5 Task 7: the hand-off from a design chat to the engine. Attachment names stay inside assets/att on any OS,
-// a thread's uploads copy there with stable names, and createDesignChatActions turns a design-start or design-change
-// request into designBuilds.start plus a running design-round card, or a notice and no card.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, writeFileSync, mkdirSync, symlinkSync, rmSync, lstatSync, readdirSync, chmodSync } from 'node:fs';
@@ -58,7 +54,7 @@ function rig(over = {}) {
     designBuilds: { ...designBuilds, ...over.designBuilds } });
   return { a, calls, posted, rows, holds };
 }
-const withPlan = (d) => writeFileSync(join(designWorkDir(d.id), 'plan.json'), JSON.stringify({ v: 1, kind: 'web', title: 'T', canvas: { w: 1440 }, notes: '', sections: [{ id: 'hero', job: 'Hero', brief: 'b', parts: ['html'], estHeight: 600 }] }));   // createDesign made work/; web sections need estHeight
+const withPlan = (d) => writeFileSync(join(designWorkDir(d.id), 'plan.json'), JSON.stringify({ v: 1, kind: 'web', title: 'T', canvas: { w: 1440 }, notes: '', sections: [{ id: 'hero', job: 'Hero', brief: 'b', parts: ['html'], estHeight: 600 }] }));
 const made = (kind = 'web') => { const d = createDesign({ kind, title: 'ShipRadar' }, { by: 'local' }); const t = createThread({ title: d.title }); updateDesign(d.id, { threadId: t.id }); return { d, t }; };
 
 test('a start hands over the brief and returns a running receipt', async () => {
@@ -82,7 +78,7 @@ test('a change carries the thread pins, sections and needsLead; attachment names
   assert.deepEqual(calls[0], { designId: d.id, instruction: 'Bolder\n\nAttached files, copied to assets/att/ in the source folder: logo.png', sections: ['hero'], needsLead: false, pins, by: 'local' });
 });
 test('refusals are notices and no card', async () => {
-  const { d, t } = made(); withPlan(d);   // the unknown-section row needs a plan: an unreadable one skips that check
+  const { d, t } = made(); withPlan(d);
   const ask = { kind: 'design-start', brief: 'x' }; const ctx = { threadId: t.id, by: 'local' };
   assert.deepEqual(await rig({ flagOn: () => false }).a.apply(ask, ctx), { ok: false, notice: 'Design is switched off.' });
   assert.deepEqual(await rig({ brokerRefusal: async () => 'You haven\'t added your key yet.' }).a.apply(ask, ctx), { ok: false, notice: 'You haven\'t added your key yet.' });
@@ -121,9 +117,6 @@ test('a card the finished reply could not take still reaches the chat', async ()
   assert.deepEqual(rows, [[t.id, r.block]]);
 });
 
-// Design sound P3 Task C1: a video's first start puts worca's sound card in the reply instead of starting the round.
-/** The chat actions with sound cards over an in-memory thread (both store and flip its cards, as the ask store does
- *  for a design-sound card), a fake service state and the real design store. */
 function soundRig({ state = { available: true, configured: false }, ...over } = {}) {
   const threads = new Map();
   const cardsOf = (tid) => { if (!threads.has(tid)) threads.set(tid, []); return threads.get(tid); };
@@ -223,7 +216,6 @@ test('A7: a throw while the card is made leaves no hold: the next start returns 
   assert.deepEqual([r.ok, r.block.card.type, r.block.card.keyNeeded], [true, 'design-sound', false]);
 });
 
-// Rows beyond the plan's: each pins a guard the rows above leave open.
 const scratch = [];
 after(() => { for (const p of scratch) rmSync(p, { recursive: true, force: true }); });
 const scratchDir = (prefix) => { const p = tmpDir(prefix); scratch.push(p); return p; };
@@ -309,7 +301,7 @@ test('M-1: a folder planted at an upload\'s name is a taken name, and a link at 
   const { d, t } = made();
   addAttachment(t.id, appendMessage(t.id, { role: 'user', text: 'x' }).id, { name: 'brief.md', text: 'hello' });
   const att = join(designWorkDir(d.id), 'assets', 'att');
-  mkdirSync(join(att, 'brief.md'));   // a folder where the upload goes: work/ is the owner's agents' to write
+  mkdirSync(join(att, 'brief.md'));
   const start = { kind: 'design-start', brief: 'A page' };
   const ctx = { threadId: t.id, by: 'local' };
   for (const round of [1, 2]) {
@@ -320,7 +312,6 @@ test('M-1: a folder planted at an upload\'s name is a taken name, and a link at 
   assert.equal(readFileSync(join(att, 'brief-2.md'), 'utf8'), 'hello', 'the upload lands under the next free name');
   assert.ok(lstatSync(join(att, 'brief.md')).isDirectory(), 'the planted folder is left alone');
   if (process.platform === 'win32') return;
-  // assets/att itself a link: the hand-off makes it a real folder again before copying, never writing through the link.
   const out = scratchDir('dca-out-');
   rmSync(att, { recursive: true });
   symlinkSync(out, att, 'dir');
@@ -330,7 +321,6 @@ test('M-1: a folder planted at an upload\'s name is a taken name, and a link at 
   assert.equal(readFileSync(join(att, 'brief.md'), 'utf8'), 'hello');
 });
 
-/** A thread with one upload `brief.md` and a source folder whose `assets/att` exists. */
 function oneUpload() {
   const t = createThread({ title: 'x' });
   addAttachment(t.id, appendMessage(t.id, { role: 'user', text: 'x' }).id, { name: 'brief.md', text: 'hello' });
@@ -361,11 +351,9 @@ test('major 1: folders planted at an upload\'s next names are listed once: one l
   for (const round of [1, 2]) {
     looks = 0;
     assert.deepEqual(await copyThreadAttachments({ threadId: t.id, workDir: work, io }), ['brief-2001.md'], `hand-off ${round}`);
-    // One look per entry listed (its identity, cycle 6 major 2), then about one at the free name.
     assert.ok(looks <= 2002, `hand-off ${round}: ${looks} looks at upload names`);
   }
   assert.equal(readFileSync(join(att, 'brief-2001.md'), 'utf8'), 'hello');
-  // An agent making a folder at each next name while the copy runs: the copy gives up, never chasing it forever.
   rmSync(join(att, 'brief-2001.md'));
   const past = (p) => Number(/^brief-(\d+)\.md$/.exec(basename(p))?.[1]) > 2000;
   let calls = 0;
@@ -380,7 +368,6 @@ test('major 1: folders planted at an upload\'s next names are listed once: one l
   assert.equal(calls, 64);
 });
 
-/** Whether this disk finds `Brief.md` under `brief.md` (macOS and Windows by default). */
 function caseInsensitiveDisk() {
   const dir = tmpDir('dca-case-');
   try {
@@ -396,7 +383,6 @@ test('cycle 4 major 3: on a case-insensitive disk, upper-case folders at an uplo
   addAttachment(t.id, appendMessage(t.id, { role: 'user', text: 'y' }).id, { name: 'class.css', text: 'a{}' });
   mkdirSync(join(att, 'Brief.md'));
   for (let n = 2; n <= 64; n += 1) mkdirSync(join(att, `Brief-${n}.md`));
-  // Cycle 5 major 3: APFS finds a folder `cla\u1E9E.css` (the capital sharp s) under `class.css`.
   mkdirSync(join(att, 'cla\u1E9E.css'));
   for (let n = 2; n <= 64; n += 1) mkdirSync(join(att, `cla\u1E9E-${n}.css`));
   for (const round of [1, 2]) {
@@ -406,8 +392,6 @@ test('cycle 4 major 3: on a case-insensitive disk, upper-case folders at an uplo
   assert.equal(readFileSync(join(att, 'brief-65.md'), 'utf8'), 'hello');
 });
 
-/** Every non-ASCII character macOS's APFS finds under an ASCII name, as the disk folds it (each probed on disk, cycle 5
- *  major 3): a fixed table, so a fold in the code that misses one is caught, never faked by that same fold. */
 const APFS_FOLDS = Object.freeze({
   '\u00DF': 'ss', '\u017F': 's', '\u1E9E': 'ss', '\u212A': 'k', '\uFB00': 'ff', '\uFB01': 'fi', '\uFB02': 'fl', '\uFB03': 'ffi',
   '\uFB04': 'ffl', '\uFB05': 'st', '\uFB06': 'st',
@@ -415,7 +399,6 @@ const APFS_FOLDS = Object.freeze({
 
 test('cycle 4 major 3: listed folders are taken as a case-insensitive disk folds them (every character APFS folds onto ASCII), on any disk', async () => {
   const { t, work, att } = oneUpload();
-  // [the upload's name, the stem of the folders an agent made, their extension]: one row per character in APFS_FOLDS.
   const rows = [
     ['brass.md', 'bra\u00DF', '.md'], ['style.css', '\u017Ftyle', '.css'], ['class.css', 'cla\u1E9E', '.css'], ['kit.md', '\u212Ait', '.md'],
     ['off.md', 'o\uFB00', '.md'], ['fil.md', '\uFB01l', '.md'], ['flag.md', '\uFB02ag', '.md'], ['suffix.md', 'su\uFB03x', '.md'],
@@ -423,14 +406,12 @@ test('cycle 4 major 3: listed folders are taken as a case-insensitive disk folds
   ];
   assert.deepEqual(rows.flatMap(([, stem]) => [...stem].filter((c) => c > '~')).sort(), Object.keys(APFS_FOLDS).sort(), 'one row per character');
   for (const [name] of rows) addAttachment(t.id, appendMessage(t.id, { role: 'user', text: 'y' }).id, { name, text: name });
-  // 64 of each, past NAME_TRIES: only a fold that matches the disk's lists them all as taken.
   const many = (first, more) => [first, ...Array.from({ length: 63 }, (_, i) => more(i + 2))];
   const folders = [
     ...many('Brief.md', (n) => `BRIEF-${n}.MD`),
     ...rows.flatMap(([, stem, ext]) => many(`${stem}${ext}`, (n) => `${stem}-${n}${ext}`)),
   ];
   for (const f of folders) mkdirSync(join(att, f));
-  // The disk as macOS's: a name finds the folder that folds to it (the table first: '\u1E9E'.toLowerCase() is '\u00DF').
   const diskFold = (s) => [...s.normalize('NFC')].map((c) => APFS_FOLDS[c] ?? c).join('').toLowerCase();
   const byFold = new Map(folders.map((f) => [diskFold(f), f]));
   const io = { ...realIo(), lstat: (p) => {
@@ -444,8 +425,6 @@ test('cycle 4 major 3: listed folders are taken as a case-insensitive disk folds
   }
 });
 
-/** The code points an HFS+ disk ignores when it compares names (each probed on an `hdiutil` HFS+ image, cycle 6 major
- *  2): a folder `brief\u200C.md` is found under `brief.md`. */
 const HFS_IGNORED = Object.freeze([
   '\u200C', '\u200D', '\u200E', '\u200F', '\u202A', '\u202B', '\u202C', '\u202D', '\u202E',
   '\u206A', '\u206B', '\u206C', '\u206D', '\u206E', '\u206F', '\uFEFF',
@@ -453,11 +432,9 @@ const HFS_IGNORED = Object.freeze([
 
 test('cycle 6 major 2: a listed folder is known by its device and inode, whatever name the disk finds it under (HFS+ ignorables), on any disk', async () => {
   const { t, work, att } = oneUpload();
-  // 64 folders past NAME_TRIES, each name holding one of the 16 ignorables (each used 4 times), plus an upper-case one.
   const folders = Array.from({ length: 64 }, (_, i) => `${i ? `brief-${i + 1}` : 'brief'}${HFS_IGNORED[i % 16]}.md`);
   folders[5] = `BRIEF-6${HFS_IGNORED[5]}.MD`;
   for (const f of folders) mkdirSync(join(att, f));
-  // The disk as HFS+'s: a name finds the folder it equals once the ignorables are dropped and the case folded.
   const diskName = (s) => [...s].filter((c) => !HFS_IGNORED.includes(c)).join('').toLowerCase();
   const byName = new Map(folders.map((f) => [diskName(f), f]));
   const io = { ...realIo(), lstat: (p) => {
@@ -468,7 +445,6 @@ test('cycle 6 major 2: a listed folder is known by its device and inode, whateve
     assert.deepEqual(await copyThreadAttachments({ threadId: t.id, workDir: work, io }), ['brief-65.md'], `hand-off ${round}`);
   }
   assert.equal(readFileSync(join(att, 'brief-65.md'), 'utf8'), 'hello');
-  // Each listed folder is free once: a disk finding one listed folder under every name still gives up, one look later.
   const other = oneUpload();
   mkdirSync(join(other.att, 'x'));
   let looks = 0;
@@ -480,7 +456,6 @@ test('cycle 6 major 2: a listed folder is known by its device and inode, whateve
   } };
   await assert.rejects(copyThreadAttachments({ threadId: other.t.id, workDir: other.work, io: same }), { code: 'EEXIST' });
   assert.equal(looks, 65, 'the listed folder once, then NAME_TRIES names');
-  // Folders an agent makes meanwhile were never listed, however many others were: each counts (device AND inode).
   const busy = oneUpload();
   for (let n = 1; n <= 200; n += 1) mkdirSync(join(busy.att, `x-${n}`));
   let makes = 0;
@@ -510,8 +485,6 @@ test('cycle 6 major 2: listed files that cannot be removed are known by their de
 test('cycle 7 major 2: a listed entry the listing cannot look at (HFS+, a name past the path limit) still costs no try: every hand-off lands past them', async () => {
   const { t, work, att } = oneUpload();
   addAttachment(t.id, appendMessage(t.id, { role: 'user', text: 'y' }).id, { name: 'notes.md', text: 'notes' });
-  // 64 folders past NAME_TRIES, each name holding an ignorable: on HFS+ such a name can be ~749 bytes, so the listing's
-  // `<att>/<name>` passes macOS's 1024-byte path limit (ENAMETOOLONG), while the short `<att>/brief-N.md` finds it.
   const folders = Array.from({ length: 64 }, (_, i) => `${i ? `brief-${i + 1}` : 'brief'}${HFS_IGNORED[i % 16]}.md`);
   for (const f of folders) mkdirSync(join(att, f));
   const diskName = (s) => [...s].filter((c) => !HFS_IGNORED.includes(c)).join('').toLowerCase();
@@ -531,7 +504,6 @@ test('cycle 7 major 2: a listed entry the listing cannot look at (HFS+, a name p
     assert.equal(lists, 1, `hand-off ${round}: assets/att is listed once per copy, not once per upload`);
   }
   assert.equal(readFileSync(join(att, 'brief-65.md'), 'utf8'), 'hello');
-  // The bound stays the entries listed plus NAME_TRIES: one unidentified entry, then a new folder at every name.
   const other = oneUpload();
   mkdirSync(join(other.att, `x${HFS_IGNORED[0]}`));
   let looks = 0;
@@ -544,7 +516,6 @@ test('cycle 7 major 2: a listed entry the listing cannot look at (HFS+, a name p
   } };
   await assert.rejects(copyThreadAttachments({ threadId: other.t.id, workDir: other.work, io: making }), { code: 'EEXIST' });
   assert.equal(looks, 65, 'the unidentified entry once, then NAME_TRIES names');
-  // A listed entry found again once its own credit is spent is not an unlisted one: it never spends the unknown credit.
   const known = oneUpload();
   mkdirSync(join(known.att, `x${HFS_IGNORED[0]}`));
   mkdirSync(join(known.att, 'y'));
@@ -581,11 +552,11 @@ test('major 2: an assets/att another user owns, closed to worca, is set aside: e
   addAttachment(t.id, appendMessage(t.id, { role: 'user', text: 'x' }).id, { name: 'brief.md', text: 'hello' });
   const work = designWorkDir(d.id);
   const att = join(work, 'assets', 'att');
-  chmodSync(att, 0o500);   // what an agent that made its own assets/att could do to worca at any time
+  chmodSync(att, 0o500);
   const start = { kind: 'design-start', brief: 'A page' };
   const ctx = { threadId: t.id, by: 'local' };
   const realUid = process.getuid;
-  process.getuid = () => realUid.call(process) + 1;   // every folder below work/ now reads as another user's
+  process.getuid = () => realUid.call(process) + 1;
   try {
     for (const round of [1, 2]) {
       const { a, calls } = rig();
@@ -612,7 +583,7 @@ test('a brief or instruction at its limit plus any number of uploads fits P1\'s 
   assert.equal((await s.a.apply({ kind: 'design-start', brief: 'b'.repeat(DESIGN_LIMITS.brief) }, ctx)).ok, true);
   assert.ok(s.calls[0].brief.length <= BRIEF_MAX, String(s.calls[0].brief.length));
   assert.match(s.calls[0].brief, / and \d+ more$/);
-  createBuild({ designId: d.id, kind: 'first', brief: s.calls[0].brief }, { by: 'local' });   // P1 takes it
+  createBuild({ designId: d.id, kind: 'first', brief: s.calls[0].brief }, { by: 'local' });
   const c = rig();
   assert.equal((await c.a.apply({ kind: 'design-change', instruction: 'i'.repeat(DESIGN_LIMITS.instruction), sections: ['hero'] }, ctx)).ok, true);
   assert.ok(c.calls[0].instruction.length <= BRIEF_MAX, String(c.calls[0].instruction.length));
@@ -653,14 +624,14 @@ test('two hand-offs at once with the real hold and kit, 50 rounds: one stages an
   for (let i = 0; i < 50; i += 1) {
     const { d, t } = made();
     const work = designWorkDir(d.id);
-    if (i % 2) await stageDesignKit({ kind: 'web', workDir: work });   // an earlier round's kit: fs.cp(force) raced on its unlink
+    if (i % 2) await stageDesignKit({ kind: 'web', workDir: work });
     let staged = 0;
     const started = [];
     const s = rig({
       stageKit: async (o) => { staged += 1; return stageDesignKit(o); },
       designBuilds: {
         whileStarting: (id, fn) => reg.whileStarting(id, fn),
-        start: async (o) => {   // P2's start: its open-build 409 for a second call, else a real open build row
+        start: async (o) => {
           started.push(o.designId);
           if (started.length > 1) throw Object.assign(new Error('This design already has a build open: continue or stop it first'), { status: 409 });
           const b = createBuild({ designId: o.designId, kind: 'first', brief: o.brief }, { by: 'local' });
@@ -677,7 +648,7 @@ test('two hand-offs at once with the real hold and kit, 50 rounds: one stages an
 });
 test('M3: the receipt\'s baseVersion is the version the round starts from, read once the design is held, not before the awaits', async () => {
   const { d, t } = made(); updateDesign(d.id, { version: 2 });
-  const s = rig({ brokerRefusal: async () => { updateDesign(d.id, { version: 3 }); return null; } });   // a restore ended meanwhile
+  const s = rig({ brokerRefusal: async () => { updateDesign(d.id, { version: 3 }); return null; } });
   const r = await s.a.apply({ kind: 'design-start', brief: 'x' }, { threadId: t.id, by: 'local' });
   assert.equal(r.block.card.baseVersion, 3);
 });
@@ -702,11 +673,10 @@ test('C1 (D6): startHeldRound stages the kit, makes the folders, starts the roun
   assert.equal(refusalNotice(busy, 'build'), 'A build is already open: wait for it, or press Resume or Stop.');
 });
 
-// Several designs per chat: apply acts on the request's design (a design of this chat), one build per chat.
 const madeTwo = (kind = 'web') => {
   const { d, t } = made(kind);
   const e = createDesign({ kind, title: 'Second' }, { by: 'local' });
-  attachDesignToThread(e.id, t.id);   // the newer one is active
+  attachDesignToThread(e.id, t.id);
   return { d, e, t };
 };
 
@@ -808,8 +778,6 @@ test('a sound card answered after a switch starts the design it asked about', as
   assert.deepEqual(s.calls.map((c) => c.designId), [d.id], 'the video, not the active page');
 });
 
-// A new design made from an earlier one (fromDesignId): the first build copies the source's newest kept version into
-// the new design's work/.from/ (input only, never shipped or versioned) and its brief gets one line naming them.
 const SHELL = '<!doctype html><html><head><!--worca:head--></head><body><!--worca:sections--><!--worca:foot--></body></html>';
 const pageSource = (d) => {
   const w = designWorkDir(d.id);
@@ -819,7 +787,6 @@ const pageSource = (d) => {
   writeFileSync(join(w, 'sections/hero/index.html'), '<div data-section="hero">src</div>');
   writeFileSync(join(w, 'index.html'), '<p>page</p>');
 };
-/** A chat whose first design (a web page) keeps a version, and a second, new design of the chat (`kind`, active). */
 const madeFrom = async (kind = 'web') => {
   const { d: src, t } = made();
   pageSource(src);
@@ -829,7 +796,6 @@ const madeFrom = async (kind = 'web') => {
   return { src, e, t };
 };
 const FROM_HEAD = '\n\nBuilt on the design "ShipRadar" (web): its files are in .from/ in the source folder (read them, copy what you use into assets/): ';
-/** Every path under `dir`, relative, folders included (none when it is missing). */
 const walk = (dir, pre = '') => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((x) => [`${pre}${x.name}`, ...(x.isDirectory() ? walk(join(dir, x.name), `${pre}${x.name}/`) : [])]) : []);
 const quiet = async (fn) => {
   const lines = [];
@@ -850,7 +816,6 @@ test('fromDesignId: the start copies the source\'s files into work/.from/ and it
   assert.equal(readFileSync(join(from, 'index.html'), 'utf8'), '<p>page</p>');
   assert.equal(readFileSync(join(from, 'sections/hero/index.html'), 'utf8'), '<div data-section="hero">src</div>');
   assert.deepEqual(walk(designWorkDir(e.id)).filter((x) => x.startsWith('assets/') && x !== 'assets/att'), [], 'nothing copied into assets/');
-  // The new design is built: its dist/ and its version never carry the copy.
   pageSource(e);
   assembleDesign({ workDir: designWorkDir(e.id), plan: validatePlan(readFileSync(join(designWorkDir(e.id), 'plan.json'), 'utf8'), { kind: 'web' }).plan, mode: 'dist' });
   assert.ok(existsSync(join(distDir(e.id), 'index.html')), 'dist was built');
@@ -871,7 +836,7 @@ test('fromDesignId with uploads too: both lines fit, a 3400-character brief stay
   assert.ok(brief.length <= BRIEF_MAX, String(brief.length));
   assert.ok(brief.includes(FROM_HEAD), 'the from line');
   assert.match(brief, /\n\nAttached files, copied to assets\/att\/ in the source folder: .* and \d+ more$/, 'then the uploads line');
-  createBuild({ designId: e.id, kind: 'first', brief }, { by: 'local' });   // P1 takes it
+  createBuild({ designId: e.id, kind: 'first', brief }, { by: 'local' });
 });
 
 test('fromDesignId of another chat is a notice before anything is staged; a blank one is none; a change ignores it', async () => {
@@ -915,7 +880,7 @@ test('fromDesignId: a source moved to another chat after the check, or the desig
   assert.ok(lines.includes(`[worca-design] ${e.id}: the design it builds on is gone; built without its files`));
   const { copyFromDesign } = await import('../src/core/design/from-design.mjs');
   pageSource(e);
-  await snapshotVersion({ designId: e.id });   // it keeps a version: only the rule keeps it from copying itself
+  await snapshotVersion({ designId: e.id });
   const self = await quiet(() => copyFromDesign({ threadId: t.id, sourceId: e.id, targetId: e.id }));
   assert.equal(self.value, null, 'never the design itself');
   assert.equal(existsSync(join(designWorkDir(e.id), '.from')), false);

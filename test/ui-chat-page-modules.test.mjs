@@ -1,5 +1,3 @@
-// test/ui-chat-page-modules.test.mjs — the parts of the Chat page (ui/public/chat/chat-page.mjs) on their own, over a small page and
-// stand-ins for the app: the addresses and ways into a chat, what the chat is told about the page, what its links open, the pins.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, LOST } from './helpers/fake-host.mjs';
@@ -14,7 +12,6 @@ const page = usePage({ beforeEach, afterEach });
 const toasts = () => [...page.document.querySelectorAll('.toast')].map((t) => t.textContent);
 const CHAT = 'ask_0123abcd'; const OTHER = 'ask_89abcdef';
 
-/** The route over a panel that records what it is told; `shown` is the page on screen, `side` the column. */
 function route({ shown = 'chat', runs = new Map(), side = { askSide: null, askEntryThread: null }, current = null, history = {} } = {}) {
   const said = [];
   const panel = { open: (o) => said.push(['open', o.threadId]), threadId: () => current, unreadThreadId: () => null,

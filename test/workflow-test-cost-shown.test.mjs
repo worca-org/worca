@@ -1,5 +1,3 @@
-// test/workflow-test-cost-shown.test.mjs — U-T8 fix round: the highest cost shown ("Cost so far") is kept per workflow,
-// so a page closed mid-test leaves nothing behind that grows with the number of tests.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -24,7 +22,6 @@ test('a second test of the same workflow replaces the entry and starts from its 
   const first = start('wf_costa', ex);
   assert.deepEqual([shown('wf_costa', first, 2), shown('wf_costa', first, 0.5)], [2, 2], 'the highest so far in the first test');
   assert.equal(costShownSize(), before + 1);
-  // The first page is closed and never reads the run again: the next test of the workflow takes its place.
   store.updateTestRun(first.id, { status: 'done' });
   const second = start('wf_costa', ex);
   assert.equal(shown('wf_costa', second, 0.3), 0.3, 'its own cost, not the first test\'s peak');

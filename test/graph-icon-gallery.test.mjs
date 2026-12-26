@@ -1,4 +1,3 @@
-// test/graph-icon-gallery.test.mjs — the icon picker's gallery: built-in, general and custom tiles (agent-icon plan §4.1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';

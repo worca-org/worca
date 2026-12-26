@@ -7,13 +7,11 @@ import { fileURLToPath } from 'node:url';
 const WORKER = fileURLToPath(new URL('./pac-worker.mjs', import.meta.url));
 const MAX_DNS_ROUNDS = 16;
 
-/** The first non-internal IPv4 address, which PAC scripts read as myIpAddress(). */
 export function myIpv4(ifaces = os.networkInterfaces()) {
   for (const list of Object.values(ifaces || {})) for (const a of list || []) if (a && a.family === 'IPv4' && !a.internal) return a.address;
   return '127.0.0.1';
 }
 
-/** "PROXY a:1; HTTPS b:2; DIRECT" → [{ type: 'proxy', host, port } | { type: 'direct' } | { type: 'other', value }]. */
 export function parsePacResult(text) {
   return String(text || '').split(';').map((s) => s.trim()).filter(Boolean).map((entry) => {
     const [kind, addr = ''] = entry.split(/\s+/, 2);
@@ -23,7 +21,7 @@ export function parsePacResult(text) {
       const m = /^\[?([^\]\s]+?)\]?(?::(\d{1,5}))?$/.exec(addr);
       if (m) return { type: 'proxy', host: m[1], port: m[2] ? Number(m[2]) : (k === 'HTTPS' ? 443 : 80) };
     }
-    return { type: 'other', value: entry };   // SOCKS and the like: not a proxy Worca can chain to
+    return { type: 'other', value: entry };
   });
 }
 
@@ -44,9 +42,6 @@ function runWorker(payload, { timeoutMs, execPath }) {
   });
 }
 
-/**
- * @returns {Promise<{entries: Array<object>, raw: string} | {error: string}>}
- */
 export async function evaluatePac(script, url, { dnsLookup = async (h) => { try { return (await lookup(h, { family: 4 })).address; } catch { return null; } },
   myIp = myIpv4(), timeoutMs = 4000, execPath = process.execPath } = {}) {
   const host = new URL(url).hostname;

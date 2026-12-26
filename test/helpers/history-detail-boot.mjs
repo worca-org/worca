@@ -1,7 +1,3 @@
-// test/helpers/history-detail-boot.mjs
-// The shared boot, fixtures and helpers of the History detail suites (test/ui-history-detail*.test.mjs).
-// Every test imports a fresh copy of app.js (cache-busted) and node keeps each module instance, so one
-// file of ~110 tests outgrew the default heap; each suite file runs in its own process.
 import { afterEach } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
@@ -14,12 +10,7 @@ import { MAX_FILE_SECTION_CODE_UNITS } from '../../src/shared/diff-view.mjs';
 import { MAX_HIGHLIGHT_INPUT_BYTES } from '../../ui/public/syntax-highlight.mjs';
 import { readIndexHtml } from '../../src/core/read-index-html.mjs';
 
-// A diff connects at most this many source rows per step (diff-pane.mjs takes the number from app.js);
-// app.js exports nothing, so the tests pin the number here.
 export const WINDOW = 5000;
-
-// Each test gets a fresh DOM + a fresh module import (cache-busted) so module
-// top-level state can't leak between cases.
 
 export const appPath = fileURLToPath(new URL('../../ui/public/app.js', import.meta.url));
 
@@ -28,7 +19,6 @@ export const PROJECT = '/tmp/proj';
 // Why: Each test leaves an app.js in memory: these suites in one file run out of heap, so keep them split.
 const trackDom = useDomRelease(afterEach);
 
-// `local`: localStorage items set before app.js loads (it reads some once at import, e.g. the Runs View menu).
 export async function boot({ fetchHandler, url = 'http://localhost:4317/', hljsLoader = null, hooks = null, local = null } = {}) {
   const dom = new JSDOM(readIndexHtml(), { url });
   trackDom(dom);
@@ -59,9 +49,7 @@ export async function boot({ fetchHandler, url = 'http://localhost:4317/', hljsL
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
     try {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
-    } catch {
-      /* read-only global already present — leave it */
-    }
+    } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
@@ -69,7 +57,7 @@ export async function boot({ fetchHandler, url = 'http://localhost:4317/', hljsL
   for (const [k, v] of Object.entries(local || {})) window.localStorage.setItem(k, v);
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await settle(window, 1); // let loadProjects/loadConfig settle
+  await settle(window, 1);
 
   return { window, calls, wsBox };
 }
@@ -118,8 +106,6 @@ export const RESULTS = {
   newFiles: [], changedFiles: [], keyThingsToCheck: [], nitpicks: [],
 };
 
-// Fresh object per test: setupDiscardWorktreeButton MUTATES the row it is handed
-// (`p.retainedWork = null`), so a shared const would leak across cases.
 export const retainedRow = (over = {}) => ({
   ...ROW,
   retainedWork: {
@@ -133,7 +119,6 @@ export const retainedRow = (over = {}) => ({
 });
 
 export const DAY = 86400000;
-// resetPeriod stays 'monthly' for the same reason ui-cost-paused.test.mjs:20 does.
 export const okBudget = () => ({
   pipelineLimitUsd: 5, totalLimitUsd: 50, resetPeriod: 'monthly',
   windowStartMs: Date.now() - 3 * DAY, windowEndMs: Date.now() + 4 * DAY,
@@ -148,10 +133,6 @@ export const fail = (status, body) => Promise.resolve({ ok: false, status, json:
 export const DETAIL_URL = `/api/history/${KEY}/${ROW.id}`;
 export const detailHash = `history/${KEY}/${ROW.id}`;
 
-// ARM ORDER IS LOAD-BEARING (ui-history-routing.test.mjs:119-127): the detail URL
-// is a PREFIX of the /log and /diff URLs, and `/api/history` is a prefix of the
-// POST /api/history/pr enrichment call. Most-specific first, and every history arm
-// matches with endsWith, never includes.
 export function historyArms(box) {
   return (url) => {
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
@@ -164,8 +145,6 @@ export function historyArms(box) {
   };
 }
 
-// `box` is mutable so a test can withhold the list row at boot (the deep-link
-// case) and deliver it later through a `pipelines-changed` broadcast.
 export async function bootDetail({
   rows = [ROW], detail = DETAIL, budget = okBudget(), arms = null,
   deepLink = false, hljsLoader = null, hooks = null, local = null,
@@ -183,17 +162,11 @@ export async function bootDetail({
   return ctx;
 }
 
-// A run opens on its glance; these tests predate it and read the Details tabs, which
-// used to open on Diff when the run had results. `where` names the route: '' for the
-// glance, or a Details tab.
 export async function openDetail(ctx, where = 'details/diff') {
   go(ctx.window, where ? `${detailHash}/${where}` : detailHash);
   await settle(ctx.window);
 }
 
-// The authoritative list row lands (or changes) while the detail screen is open:
-// `pipelines-changed` -> loadHistoryView({force:true}) -> paintHistory().
-// Each delivery is a change after the reload window an earlier one opened, so the list reloads at once.
 export async function deliverRows(ctx, rows) {
   ctx.box.rows = rows;
   ctx.window.__np?.resetHistoryReload?.();
@@ -203,12 +176,6 @@ export async function deliverRows(ctx, rows) {
 
 export const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 
-
-// Everything the pill row can key off, at once: persisted results (Diff badge),
-// two sub-agents (Agents badge), one clarify question (Clarify badge) — and, easy
-// to miss, a 'live-log' artifact. The shared DETAIL fixture ships `artifacts: []`
-// and the Logs tab's `visible` predicate requires a 'live-log' entry, so without
-// it only FOUR tabs render and the count assertion below is simply wrong.
 export const TABS_DETAIL = {
   ...DETAIL,
   state: {
@@ -256,9 +223,6 @@ export const diffResults = (over = {}) => ({
 
 export const diffDetail = (results) => ({ ...DETAIL, results });
 
-// `arms` runs BEFORE the shared historyArms base (bootDetail:186), so returning
-// null here falls through to the base's own 404 /diff arm. Only the /diff URL is
-// intercepted; everything else keeps the base behavior.
 export const patchArm = (body) => (url) => (
   url.endsWith('/diff') ? Promise.resolve({ ok: true, status: 200, text: async () => body }) : null
 );
@@ -271,10 +235,6 @@ export const paneOf = (doc) => doc.querySelector('#hist-detail .hd-diff-pane');
 
 export { confirmDialog, settle, proposalFor, MAX_FILE_SECTION_CODE_UNITS, MAX_HIGHLIGHT_INPUT_BYTES };
 
-// ── the History family over the one shared app of a test file (test/helpers/shared-app-boot.mjs) ──
-// Neither imports the shared boot nor app.js; they take the `app` useSharedApp returned.
-
-// boot()'s /api/projects answer, behind the test's own handler.
 export function historyFetch(fetchHandler = null) {
   return (url, opts) => {
     const mine = fetchHandler ? fetchHandler(url, opts) : null;
@@ -284,9 +244,6 @@ export function historyFetch(fetchHandler = null) {
   };
 }
 
-// page() is boot() on the shared app; detail() is bootDetail() on it. `deepLink: true` routes to the run after the
-// reset (the shared app is already loaded): a test that needs the link at load time goes to a sibling file booted with
-// useSharedApp({ url }).
 export function detailOn(app) {
   const ctxOf = () => ({ window: app.window, calls: app.calls, wsBox: app.wsBox });
   async function openPage({ fetchHandler = null, hooks = null, local = null, hljsLoader = null } = {}) {
@@ -309,7 +266,6 @@ export function detailOn(app) {
       hljsLoader, hooks, local,
     });
     ctx.box = box;
-    // after the reset, so the route's requests meet the test's answers (fresh() installs them last)
     if (deepLink) {
       go(app.window, detailHash);
       await settle(app.window);

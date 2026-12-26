@@ -1,7 +1,3 @@
-// test/orchestrator-attached-gate.test.mjs — the agreement gate for attached Requirements features on the real
-// orchestrator in mock mode: nothing runs before the person agrees to every Not-Ready feature; an all-Ready run is
-// never asked; a bad answer is refused (422) and leaves the ask open; Stop stops; a resume re-raises an open ask and
-// stays quiet once everything is agreed.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -30,12 +26,10 @@ after(async () => {
 
 const READY = { seq: 1, id: 'FEAT-1', title: 'Ready one', version: 2, ready: true, criteriaCount: 4, agreed: true };
 const DRAFT = { seq: 2, id: 'FEAT-2', title: 'Draft two', version: 1, ready: false, criteriaCount: 0, agreed: false };
-// The setup preflight reports an exec of its own before the engine starts; only graph nodes count.
 const isNode = (e) => e.status === 'start' && e.kind !== 'task' && e.nodeId !== 'preflight';
 const started = (execs) => execs.filter(isNode);
 const isAttachedAsk = (q) => q.kind === 'plan' && !!q.plan?.attached;
 
-/** A mock run carrying `attached`. `onAsk(q, orch, execs)` answers each attached ask (default: agree to every pending seq). */
 function start(attached, { onAsk, resume } = {}) {
   const dir = resume?.dir || gitDir('attgate');
   const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_default', prompt: 'demo', auto: true, claude: { mock: true },
@@ -127,7 +121,6 @@ test('the open ask is stamped on the resume point: it carries the list, agreemen
 });
 
 test('resume: an ask left open is raised again; once everything is agreed a resume does not ask', async () => {
-  // First run: pause while the ask is open.
   const first = start([DRAFT], { onAsk: (q, orch) => { orch.pause(); } });
   const r1 = await first.done;
   assert.equal(r1.status, 'paused', r1.error);

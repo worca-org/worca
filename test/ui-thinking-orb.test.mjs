@@ -1,5 +1,3 @@
-// test/ui-thinking-orb.test.mjs — the dotted sphere of an Auto run that is still deciding (ui/public/thinking-orb.mjs):
-// a destroyed orb draws no more frames and leaves nothing on the document, and the run page destroys each one it drops.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createThinkingOrb } from '../ui/public/thinking-orb.mjs';
@@ -7,7 +5,6 @@ import { proposalFor } from './helpers/auto-proposal-fixture.mjs';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
 import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 
-/** A document and a window with hand-cranked frames, a counting 2d context and the theme listeners kept by name. */
 function rig() {
   const listeners = [];
   const frames = new Map();
@@ -54,7 +51,7 @@ test('a destroyed orb has no frame waiting, hears no theme switch and leaves no 
   const drawn = r.seen.arcs;
   r.crank();
   assert.equal(r.seen.arcs, drawn);
-  orb.destroy();   // a second teardown of the same orb is harmless
+  orb.destroy();
 });
 
 const app = useSharedApp({ before, beforeEach, after });
@@ -81,7 +78,7 @@ test('an Auto run that pauses, resumes and picks its workflow keeps no orb liste
   helloRun(ctx, { runId, stepper: DECIDING });
   ctx.go(`running/${runId}/details/workflow`);
   await app.settle();
-  const drawn = orbs();   // the page shows the placeholder in more than one place
+  const drawn = orbs();
   assert.ok(drawn > 0, 'deciding: the orb is drawn');
   assert.equal(live.size, drawn, 'one listener per orb');
   for (let i = 0; i < 2; i += 1) {

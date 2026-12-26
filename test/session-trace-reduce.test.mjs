@@ -1,4 +1,3 @@
-// test/session-trace-reduce.test.mjs — the session view is a fold over the trace; incremental equals batch.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyTraceRecord, emptySummary, reduceTrace, turnRows, sessionHistory } from '../src/core/session-trace.mjs';
@@ -78,7 +77,6 @@ test('audit lines are pinned; a warn-level watchdog is a log line only; the even
   assert.deepEqual([ev.transition, ev.costUsd, ev.hostOverheadUsd, ev.costSource, ev.engine], ['cost', 0.4, 0.01, 'harness', 'claude']);
 });
 
-// ── v2: each Summary rule, TurnRow field, history kind and audit line on its own ──
 import { checkRows } from './helpers/rows.mjs';
 
 test('v2 — Summary rules', async () => {
@@ -189,7 +187,6 @@ test('v2 — the other pinned audit lines, and the event fields', async () => {
   ]);
 });
 
-// ── v3: the order rules (first open, latest turn_end and close, first watchdog), member_bound, a cost-only row, the line fallbacks ──
 test('v3 — Summary times, the watchdog order, member_bound, a cost-only row, the audit-line fallbacks and the verdict join', () => {
   const open2 = R('open', { members: [], label: 'L' });
   const te1 = R('turn_end', { turnId: 'a' }); const te2 = R('turn_end', { turnId: 'b' });
@@ -217,7 +214,6 @@ test('v3 — Summary times, the watchdog order, member_bound, a cost-only row, t
   assert.deepEqual(vr.map((r) => [r.turnId, r.verdict, r.issues]), [['v1', 'blocking', 2], ['v2', 'clean', 0]], 'a verdict joins by dispatchId, else the execution\'s latest dispatch');
 });
 
-// ── v4: the defaults, the open and mode folds, a host-only booking, purity, every event key, the separate words, the resume fallback ──
 test('v4 — the defaults, open and mode fill the summary, a host-only booking counts, the fold is pure, every event key and the last audit fallbacks', () => {
   assert.deepEqual(emptySummary({ sid: SID }), { sid: SID, label: null, mode: null, modeReason: null, engine: null, transport: null, hostEpoch: 0, hostSessionId: null,
     hostModel: null, status: 'cold', turns: 0, dispatches: 0, rotations: 0, restarts: 0, costUsd: null, hostOverheadUsd: null,
@@ -259,7 +255,6 @@ test('v4 — a new epoch drops the old host id until its own init; an older epoc
   assert.equal(applyTraceRecord(emptySummary({ sid: 's_bbbbbbbb' }), RECS[0]).sid, 's_bbbbbbbb', 'a known sid is kept');
 });
 
-// ── v5: a fourth sweep (refine cycle 4): the summary read after EACH record, the same-epoch id, a null record, sparse records ──
 test('v5 — the live summary after each record: every kind moves only its own status, counters, times, mode and reconciled', () => {
   let n = 0;
   const at = (kind, f = {}) => ({ v: 1, ts: `2026-10-28T11:00:${String(++n).padStart(2, '0')}.000Z`, seq: n, kind, runId: 'p1', sid: SID, hostEpoch: 1, hostSessionId: 'H1', ...f });

@@ -1,5 +1,3 @@
-// slice-worktree.mjs: the throwaway-index tree, the per-task change record, and the rule that
-// decides whether a finished task's work left the working tree.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -59,7 +57,7 @@ test('worktreeTree copies the index git keeps, never a file an agent linked ther
         if (o.env?.GIT_INDEX_FILE) { copies.push(readFileSync(o.env.GIT_INDEX_FILE, 'utf8')); return { ok: false, stdout: '' }; }
         return gitIn(dir)(args, o);
       };
-      let waited = false;   // a copy that waits on the pipe is let go, so the row fails instead of hanging
+      let waited = false;
       const free = setTimeout(() => { waited = true; if (what === 'a pipe') closeSync(openSync(index, fsc.O_RDWR | fsc.O_NONBLOCK)); }, 3000);
       assert.equal(await worktreeTree(git, dir), null);
       clearTimeout(free);
@@ -70,7 +68,6 @@ test('worktreeTree copies the index git keeps, never a file an agent linked ther
 });
 
 test('workLost: a path back at earlier content is lost, new content (a user edit) is not', () => {
-  // A changed x0 -> x1, then B (a later phase) changed x1 -> x2.
   const A = { worktree: { p: [['x', 'x0', 'x1']] } };
   const B = { worktree: { p: [['x', 'x1', 'x2']] } };
   const earlier = earlierContents([A, B]);
@@ -83,18 +80,15 @@ test('workLost: a path back at earlier content is lost, new content (a user edit
   assert.equal(workLost(B.worktree, earlier, at('x1')), true);
   assert.equal(workLost(A.worktree, earlier, at('u')), false, 'the user wrote something new');
   assert.equal(workLost(B.worktree, earlier, at('u')), false);
-  // A new file a `git clean` removed.
   const C = { worktree: { p: [['n', ABSENT, 'n1']] } };
   const e2 = earlierContents([C]);
   assert.equal(workLost(C.worktree, e2, new Map([['p', new Map()]])), true);
   assert.equal(workLost({}, e2, new Map()), false, 'a task that changed nothing');
-  // `git checkout .` empties an intent-to-add file instead of removing it.
   const empty = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
   assert.equal(workLost(C.worktree, e2, new Map([['p', new Map([['n', empty]])]])), true, 'a created file emptied by checkout');
   const T = { worktree: { p: [['t', 't0', 't1']] } };
   assert.equal(workLost(T.worktree, earlierContents([T]), new Map([['p', new Map([['t', empty]])]])), false,
     'a tracked file the user emptied is new content');
-  // A SHA-256 repo prints 64 zeros for an absent side.
   const D = { worktree: { p: [['d', '0'.repeat(64), 'd1']] } };
   assert.equal(workLost(D.worktree, earlierContents([D]), new Map([['p', new Map()]])), true);
 });

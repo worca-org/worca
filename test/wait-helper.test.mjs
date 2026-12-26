@@ -1,4 +1,3 @@
-// test/wait-helper.test.mjs — the suite's shared waits (test/helpers/wait.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { settle, waitFor } from './helpers/wait.mjs';
@@ -13,7 +12,6 @@ test('waitFor resolves with the first truthy value and asks no more after it', a
 
 test('waitFor awaits a predicate that returns a promise, and lets its error through at once', async () => {
   let asked = 0;
-  // A promise is truthy whatever it holds: a waitFor that did not await it would stop at the first one.
   assert.equal(await waitFor(async () => { asked += 1; return asked === 3 && 'third'; }, { step: 1 }), 'third');
   await assert.rejects(waitFor(async () => { throw new Error('no such run'); }), /^Error: no such run$/);
 });

@@ -1,9 +1,3 @@
-// src/core/ask/file-reader.mjs
-// The file reader behind Worca's read-only file tools for Codex chats (file-deps.mjs): read_file, grep, glob. Every
-// path is resolved (symlinks followed with realpath), must sit under the given roots, and must pass the deny rules a
-// Claude chat hands the CLI (deny-rules.mjs). The walkers never follow a symlink.
-// Kept apart from file-deps.mjs so that each grep worker (grep-worker.mjs) loads only this and its small imports,
-// not the Worca home's database and settings modules, which roughly doubled a worker's start.
 import { statSync, fstatSync, readdirSync, readSync, closeSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { join, isAbsolute, resolve } from 'node:path';
@@ -20,12 +14,10 @@ export const ASK_FILE_LIMITS = Object.freeze({
   grepMaxMatches: 200, grepMaxFiles: 5000, grepFileMaxBytes: 1024 * 1024, grepTimeoutMs: 10_000, globMaxResults: 1000, walkMaxEntries: 20_000, patternMaxChars: 500,
 });
 
-/** The first `max` bytes of the file at the real path `path`: throws unless what was opened is a regular file in `root`,
- *  so a folder on the way swapped for a link after `path` was checked leads nowhere, and a pipe is never waited on. */
 function readHead(path, max, root) {
   const fd = openRegularFileSync(path, { root });
   try {
-    const want = Math.min(max, fstatSync(fd).size);   // a small file never costs the whole cap
+    const want = Math.min(max, fstatSync(fd).size);
     const buf = Buffer.alloc(want);
     const n = want ? readSync(fd, buf, 0, want, 0) : 0;
     return buf.subarray(0, n);
@@ -33,20 +25,13 @@ function readHead(path, max, root) {
 }
 const isBinary = (buf) => buf.subarray(0, 8192).includes(0);
 
-// outsideText: how a refusal names what this chat can read (file-deps.mjs picks it from the roots it kept; a design
-// chat's roots are not "worktrees, attachments and memory").
-// pinned: each root's real path when the reader was first built (the grep worker gets its parent's); by default taken
-// now, at the turn's start. A root that later resolves elsewhere (renamed, a link planted in its place: Design P8, a
-// project folder any agent can rename on a hosted volume) is dropped, never followed. A root missing then (a worktree
-// not opened yet) counts once it exists.
 export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_DENY_RULES, limits = ASK_FILE_LIMITS, redact = redactAskText, signal = null,
   outsideText = "outside this chat's worktrees, attachments and memory", pinned = null } = {}) {
   const pins = Array.isArray(pinned) && pinned.length === roots.length ? pinned : roots.map(real);
   const rootReal = (i) => { const now = real(roots[i]); return now !== null && (pins[i] == null || now === pins[i]) ? now : null; };
   const rootReals = () => roots.map((_, i) => rootReal(i)).filter(Boolean);
-  /** The root a checked path is in, for the open (readHead). */
   const rootOf = (p) => rootReals().find((r) => pathInside(r, p)) ?? '';
-  const homes = [...new Set([home, realOnDisk(home)])];   // the files are looked at by their real paths, and HOME can be a link
+  const homes = [...new Set([home, realOnDisk(home)])];
   const denied = (p) => homes.reduce((hit, h) => hit || askPathDenied(p, { rules, home: h }), null);
   function check(raw, tool) {
     const want = typeof raw === 'string' ? raw.trim() : '';
@@ -65,9 +50,6 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     if (!wt) throw new AskFileError(`${tool}: this chat has no worktree yet — call open_worktree first, or pass a path`);
     return wt;
   }
-  // Depth-first, sorted, never through a symlink, pruning denied folders (a trailing /** rule matches the folder itself).
-  // Every entry visited counts against limits.walkMaxEntries, matched or not, so a pattern that matches nothing in a
-  // huge tree stops too; `seen.capped` then says the walk did not finish.
   function* walk(base, seen = { n: 0, capped: false }) {
     const st = statSync(base);
     if (st.isFile()) { yield base; return; }
@@ -94,9 +76,6 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     try { buf = readHead(p, max, root); } catch { return null; }
     return isBinary(buf) ? null : buf.toString('utf8');
   }
-  /** The file's lines as the chat may see them, one for one with the file's own, so line numbers stay true. Redacted over
-   *  the whole text and cut afterwards: a page border or the line limit can run through a secret. A private key is the one
-   *  secret whose mark takes fewer lines than it hides, so it is marked line by line. */
   function shownLines(text) {
     const own = text.replace(PEM_KEY_RE, (all, end) => (end ? all.replace(/[^\n]+/g, '<redacted>') : all));
     const shown = redact(own).split('\n');
@@ -107,7 +86,6 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     const p = check(path, 'read_file');
     const st = statSync(p);
     if (st.isDirectory()) throw new AskFileError(`read_file: ${path} is a folder — use glob to list it`);
-    // A FIFO or device inside a root would block the open (or never end): only a regular file is read.
     if (!st.isFile()) throw new AskFileError(`read_file: ${path} is not a regular file`);
     const text = readText(p, limits.readMaxBytes, rootOf(p));
     if (text === null) throw new AskFileError(`read_file: ${path} is a binary file`);
@@ -121,7 +99,6 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     return { path: p, offset: start, lines: slice.length, totalLines: lines.length, nextOffset: end < lines.length ? end + 1 : null, text: body,
       ...(cut ? { truncated: true, note: `the file is ${st.size} bytes; only its first ${limits.readMaxBytes} bytes were read (its last line may be cut)` } : {}) };
   }
-  // An image or PDF inside the roots, for a chat that views it (file-tools.mjs read_file): its size, and a reader for the body.
   function readMedia({ path, maxBytes } = {}) {
     const p = check(path, 'read_file');
     const st = statSync(p);
@@ -140,8 +117,6 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     const re = globMatcher(`${toPosix(base).replace(/\/+$/, '')}/${toPosix(pattern)}`);
     return (p) => re.test(toPosix(p));
   }
-  // The search itself: grep-worker.mjs runs it off the caller's thread (see grep below). The pattern is tested on the
-  // file's own lines; the lines it returns are redacted.
   function grepRaw({ pattern, path, glob } = {}) {
     let re;
     try { re = new RegExp(regexOf(pattern, 'grep')); } catch (err) { if (err instanceof AskFileError) throw err; throw new AskFileError(`grep: invalid regular expression: ${err.message}`); }
@@ -169,15 +144,12 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     }
     return { matches, truncated: truncated || seen.capped };
   }
-  // The pattern is the model's own regular expression, and V8's engine backtracks: `(a+)+$` can spin for hours on one
-  // line. In relay mode these tools run inside the worca server (ui/server/ask-tools.mjs askAgentRelay), so the search runs in a
-  // worker thread that is terminated after limits.grepTimeoutMs — a bad pattern costs that turn's call, never the server.
   function grep(input = {}) {
     return new Promise((done, fail) => {
       if (signal && signal.aborted) { fail(new AskFileError('grep: the turn ended')); return; }
       const worker = new Worker(new URL('./grep-worker.mjs', import.meta.url), { workerData: { roots, pinned: pins, home, rules, limits, outsideText, input } });
       let settled = false;
-      const onAbort = () => finish(fail, new AskFileError('grep: the turn ended'));   // a stopped turn stops its search
+      const onAbort = () => finish(fail, new AskFileError('grep: the turn ended'));
       const finish = (fn, v) => {
         if (settled) return;
         settled = true; clearTimeout(timer); signal?.removeEventListener('abort', onAbort); worker.terminate().catch(() => {}); fn(v);

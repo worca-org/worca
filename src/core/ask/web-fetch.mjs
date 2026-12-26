@@ -1,6 +1,3 @@
-// src/core/ask/web-fetch.mjs
-// Ask Worca's ONLY network path (docs/guardrails.md "Web access"): server-enforced web_fetch/web_search.
-// Every rule here holds regardless of what the model asks — the model only supplies a URL/query.
 import { request as httpsRequest } from 'node:https';
 import { lookup as dnsLookup } from 'node:dns';
 import { isIP, connect as netConnect } from 'node:net';
@@ -30,11 +27,7 @@ export class WebAccessError extends Error {
   constructor(message, { code = 'refused', status = null } = {}) { super(message); this.name = 'WebAccessError'; this.code = code; this.status = status; }
 }
 
-// ── URL rule ──
 const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
-// A "data run" is ≥ dataRunChars of [A-Za-z0-9+=_-] ('/' deliberately excluded: path segments are
-// judged one by one). It is allowed only when word-like: every -/_ part ≤ 20 chars and letters-only,
-// digits-only or ≤ 4 chars. Slugs/titles pass; base64, base64url, hex and tokens do not.
 const WORDY_PART = (p) => p.length <= 20 && (/^[A-Za-z]*$/.test(p) || /^\d*$/.test(p) || p.length <= 4);
 export function looksLikeData(s, runChars = WEB_LIMITS.dataRunChars) {
   const re = new RegExp(`[A-Za-z0-9+=_-]{${runChars},}`, 'g');
@@ -63,11 +56,8 @@ export function checkWebUrl(raw, allowedDomains, { redirect = false, limits = WE
   return u;
 }
 
-// ── SSRF guard ──
-/** Anything but a public address, and anything that is no address at all. */
 export const isBlockedAddress = (addr) => classifyAddress(addr) !== 'public';
 
-/** A net/https `lookup` that refuses when ANY answer is non-public — checked on the address actually dialled. */
 export function makeGuardedLookup(resolve = dnsLookup) {
   return function guardedLookup(hostname, options, callback) {
     if (typeof options === 'function') { callback = options; options = {}; }
@@ -87,10 +77,6 @@ export function makeGuardedLookup(resolve = dnsLookup) {
 }
 export const guardedLookup = makeGuardedLookup();
 
-// ── transport: GET only, decompressed body. Direct: no agent (fresh socket ⇒ lookup always
-// runs). Through HTTPS_PROXY (NO_PROXY and loopback go direct): a CONNECT tunnel, then TLS to
-// the target inside it — the proxy resolves the host, so the guarded lookup runs first as a
-// best-effort check (a private answer is refused; no answer at all is the proxy-only network). ──
 function decoded(res) {
   const enc = String(res.headers['content-encoding'] || '').trim().toLowerCase();
   const z = enc === 'gzip' || enc === 'x-gzip' ? createGunzip() : enc === 'deflate' ? createInflate() : enc === 'br' ? createBrotliDecompress() : null;
@@ -109,7 +95,6 @@ function get(url, options) {
   });
 }
 
-/** The guarded lookup's refusal, or null; rejects when `signal` aborts first (a stalled DNS never outlives the deadline). */
 function refusedByLookup(host, lookup, signal) {
   return new Promise((resolve, reject) => {
     const onAbort = () => reject(signal.reason ?? abortError());
@@ -123,7 +108,6 @@ function refusedByLookup(host, lookup, signal) {
 }
 
 const TUNNEL_HEAD_MAX = 16 * 1024;
-/** A raw socket to host:443 through an http(s):// proxy's CONNECT; the caller does TLS over it. */
 export function openTunnel(proxyUrl, host, { signal } = {}) {
   let p;
   try { p = new URL(proxyUrl); } catch { p = null; }
@@ -162,7 +146,6 @@ export function openTunnel(proxyUrl, host, { signal } = {}) {
   });
 }
 
-/** `env` and `ca` exist for tests: the proxy variables (read per call, so a runtime change applies) and an extra trusted CA. */
 export async function httpsTransport({ url, signal, lookup = guardedLookup, headers, env = process.env, ca, method = 'GET' }) {
   const host = url.hostname;
   const proxy = httpsProxyFor(host, { env });
@@ -192,12 +175,9 @@ function decodeText(buf, charset, mime) {
   try { return new TextDecoder(label || 'utf-8').decode(buf); } catch { return new TextDecoder('utf-8').decode(buf); }
 }
 
-// Failures that mean the host could not be reached at all: on a worca with no route to the
-// internet (compose.egress.yml's internal network, a firewall) every public host fails this way.
 const UNREACHABLE = new Set(['ENOTFOUND', 'EAI_AGAIN', 'EAI_FAIL', 'ECONNREFUSED', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH']);
 const noInternetHint = (host) => ` — could not reach ${host || 'the host'}. This worca may not have internet access (the operator may have locked outbound traffic down); check the host name, or ask them.`;
 
-/** `reached`: whether the host answered at all (a timeout before that is a connection timeout). */
 function wrapNetError(err, deadline, limits, { host = null, reached = false } = {}) {
   if (err instanceof WebAccessError) return err;
   if (deadline.aborted) {
@@ -236,13 +216,11 @@ export function createWebFetcher({ allowedDomains, transport = httpsTransport, l
       if (res.status < 200 || res.status >= 300) { res.destroy(); throw new WebAccessError(`HTTP ${res.status} from ${url.hostname}`, { code: 'http', status: res.status }); }
       const type = parseContentType(res.headers['content-type']);
       if (!TEXTUAL(type.mime)) { res.destroy(); throw new WebAccessError(`unsupported content type "${type.mime || 'unknown'}" — web_fetch reads HTML and text only`); }
-      // The body is cut, not refused: a long page still answers with its first part.
       const { buf, truncated: rawCut } = await readBodyCapped(res.body, limits.maxBytes, { truncate: true });
       res.destroy();
       entry.bytes = buf.length;
       const decodedText = decodeText(buf, type.charset, type.mime);
       const isHtml = type.mime === 'text/html' || type.mime === 'application/xhtml+xml';
-      // Redacted before the cut, as htmlToText does: half a secret is no longer recognised.
       const plain = isHtml ? '' : redactAskText(decodedText);
       const conv = isHtml ? await htmlToText(decodedText, url.href, { maxChars: limits.maxTextChars })
         : { title: null, text: plain.slice(0, limits.maxTextChars), truncated: plain.length > limits.maxTextChars };
@@ -253,14 +231,12 @@ export function createWebFetcher({ allowedDomains, transport = httpsTransport, l
       entry.error = redactAskText(e.message).slice(0, 300);
       throw e;
     } finally {
-      try { log(entry); } catch { /* logging never breaks a fetch */ }
+      try { log(entry); } catch {}
     }
   }
   return { fetch: fetchUrl };
 }
 
-// ── web_search: any GET JSON search API. The endpoint is user-configured, so it is not
-// allowlist-checked — but it is https-only and SSRF-guarded like every other request. ──
 const clip = (v, n) => (typeof v === 'string' ? redactAskText(v).replace(/\s+/g, ' ').trim().slice(0, n) : '');
 export function normalizeSearchResults(json, count) {
   const arrays = [json?.web?.results, json?.results, json?.items, json?.data, json?.organic, json?.webPages?.value];
@@ -314,7 +290,7 @@ export function createWebSearcher({ search, key = '', allowedDomains = [], trans
       entry.error = redactAskText(e.message).slice(0, 300);
       throw e;
     } finally {
-      try { log(entry); } catch { /* never breaks a search */ }
+      try { log(entry); } catch {}
     }
   }
   return { search: run };

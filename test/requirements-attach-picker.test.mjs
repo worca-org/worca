@@ -1,4 +1,3 @@
-// test/requirements-attach-picker.test.mjs — the multi-select attach picker, in jsdom with a real createDocumentModal.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

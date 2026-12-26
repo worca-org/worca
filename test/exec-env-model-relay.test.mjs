@@ -1,6 +1,3 @@
-// test/exec-env-model-relay.test.mjs
-// The model relay (src/core/exec-env/model-relay.mjs + sandbox-relay.mjs, plans/model-relay-design.md §3, §5):
-// sandbox-relay.mjs runs as a real child through the loopback fake's client.run; a local stub plays the upstream.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -22,7 +19,6 @@ const scratch = []; after(() => scratch.forEach((d) => rmSync(d, { recursive: tr
 const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** A stub upstream recording every request; `handler(req, res, body)` answers (default: 200 JSON). */
 async function stubUpstream(t, handler = (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); }) {
   const seen = [];
   const srv = http.createServer((req, res) => {
@@ -38,7 +34,7 @@ async function stubUpstream(t, handler = (req, res) => { res.writeHead(200, { 'c
 async function startRelay(t, opts = {}, { network } = {}) {
   const sdk = createFakeE2b({ root: tmp('worca-relay-root-') });
   const real = e2bClient(sdk, { opts: {} }, { mock: true });
-  const runs = [];   // every client.run call's options (a spy over the real client)
+  const runs = [];
   const client = { ...real, run: (b, cmd, o) => { runs.push(o); return real.run(b, cmd, o); } };
   const box = await client.create({ environment: 'worca-agent', tags: {}, timeoutMs: 60_000, ...(network ? { network } : {}) });
   const scriptPath = join(box.pathPrefix, 'worca-relay.mjs');
@@ -62,7 +58,6 @@ const relayError = async (r, status) => {
   assert.equal(j.type, 'error'); assert.match(j.error.message, /^worca-relay: /);
   return j;
 };
-/** A raw request (no URL normalisation), for path-traversal cases. */
 const rawRequest = (port, path, method = 'POST') => new Promise((resolveP, rejectP) => {
   const req = http.request({ host: '127.0.0.1', port, path, method, headers: { 'content-type': 'application/json' } }, (res) => {
     const parts = []; res.on('data', (c) => parts.push(c)); res.on('end', () => resolveP({ status: res.statusCode, body: Buffer.concat(parts).toString('utf8') }));
@@ -86,15 +81,12 @@ test('forwards a message call with the route credential and without the sandbox 
   assert.equal(s.headers['anthropic-version'], '2023-06-01');
   assert.equal(s.body.toString(), '{"model":"m"}');
   assert.ok(!JSON.stringify(s.headers).includes(id), 'the route id never reaches the upstream');
-  // The id is also accepted from the bearer header alone (no /r/<id> prefix).
   const port = new URL(baseUrl).port;
   const r2 = await post(`http://127.0.0.1:${port}/v1/messages/count_tokens`, { headers: { authorization: `Bearer ${id}`, 'content-type': 'application/json' } });
   assert.equal(r2.status, 200);
   assert.equal(up.seen[1].url, '/v1/messages/count_tokens');
 });
 
-// Egress closed (plan Task 13): the relay rides the command's stdio and the sandbox's loopback, which E2B keeps open
-// under deny-all (plans/2026-10-22-e2b-kill-egress-checks.md §2), so a model call still answers.
 test('a model call through the relay answers with the sandbox egress closed (allowOut empty)', POSIX, async (t) => {
   const up = await stubUpstream(t);
   const { relay, sdk } = await startRelay(t, {}, { network: { denyOut: ['0.0.0.0/0'] } });
@@ -297,7 +289,7 @@ test('a client hang-up mid-stream (audit 2.3): the upstream is read to its end a
   const up = await stubUpstream(t, (req, res) => {
     res.on('close', () => { if (!res.writableEnded) closedEarly++; });
     res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(START);
-    finished.then(() => res.end(TAIL));             // the usage comes last, after the hang-up
+    finished.then(() => res.end(TAIL));
   });
   const { relay } = await startRelay(t);
   const meter = createRouteMeter();
@@ -305,7 +297,7 @@ test('a client hang-up mid-stream (audit 2.3): the upstream is read to its end a
   const calls = Array.from({ length: 16 }, () => new AbortController());
   await Promise.all(calls.map(async (ac) => {
     const r = await post(`${baseUrl}/v1/messages`, { signal: ac.signal });
-    const reader = r.body.getReader(); await reader.read();   // the first event arrived: mid-stream
+    const reader = r.body.getReader(); await reader.read();
     ac.abort();
   }));
   await pause(200);
@@ -332,7 +324,7 @@ test('removeRoute resolves once the route\'s calls in flight have ended, with th
   await r.body.getReader().read();
   let settled = false;
   const done = relay.removeRoute(id).then(() => { settled = true; });
-  await relayError(await post(`${baseUrl}/v1/messages`), 403);   // no new call reaches a removed route
+  await relayError(await post(`${baseUrl}/v1/messages`), 403);
   await pause(100);
   assert.equal(settled, false, 'the call is still running');
   assert.equal(meter.take().messages, 0);
@@ -343,7 +335,7 @@ test('removeRoute resolves once the route\'s calls in flight have ended, with th
 });
 
 test('an upstream silent past the idle timeout → 504', POSIX, async (t) => {
-  const up = await stubUpstream(t, () => { /* never answers */ });
+  const up = await stubUpstream(t, () => {});
   const { relay } = await startRelay(t, { upstreamIdleMs: 150 });
   const { baseUrl } = relay.addRoute(route(up.url));
   const j = await relayError(await post(`${baseUrl}/v1/messages`), 504);
@@ -354,7 +346,7 @@ test('after the relay exits on its own, start() works again and an existing rout
   const up = await stubUpstream(t);
   const { relay, start, logs } = await startRelay(t);
   const { id } = relay.addRoute(route(up.url));
-  await relay.handle.kill();   // the process dies without stop()
+  await relay.handle.kill();
   for (let i = 0; relay.alive && i < 200; i++) await pause(10);
   assert.equal(relay.alive, false);
   assert.equal(relay.handle, null);
@@ -372,7 +364,6 @@ test('a restart on the remembered port keeps a route URL handed out before it', 
   const port = relay.port;
   await relay.handle.kill();
   for (let i = 0; relay.alive && i < 200; i++) await pause(10);
-  // a spawn's env is built before beforeSpawn restarts a dead relay: its URL must still be valid after the restart
   const late = relay.addRoute(route(up.url));
   assert.match(late.baseUrl, new RegExp(`^http://127\\.0\\.0\\.1:${port}/r/`));
   await start({ port });
@@ -394,8 +385,6 @@ test('a port that cannot be bound fails start(): no fallback to another port', P
 });
 
 test('a request from before a restart never writes into the new relay process', POSIX, async (t) => {
-  // The first upstream call ignores the abort and answers once released: its late frames carry id 1, which the
-  // restarted relay has handed to a NEW request.
   let release; const gate = new Promise((r) => { release = r; });
   let calls = 0; let staleCalled;
   const staleStarted = new Promise((r) => { staleCalled = r; });
@@ -423,7 +412,7 @@ test('a request from before a restart never writes into the new relay process', 
 test('onDrop fires when a ready relay ends without stop(), never after stop()', POSIX, async (t) => {
   let drops = 0;
   const { relay, start } = await startRelay(t, { onDrop: () => { drops++; } });
-  await relay.handle.kill();                       // the process dies on its own
+  await relay.handle.kill();
   for (let i = 0; drops < 1 && i < 200; i++) await pause(10);
   assert.equal(drops, 1);
   await start();
@@ -456,8 +445,6 @@ test('a req frame whose id is already in flight is ignored and logged once, meta
   await relay.stop();
 });
 
-/** A relay on a fake command handle: `sent` is every sendStdin text, `req(id, route)` is a request frame from the
- *  sandbox, `hold()` makes writes wait until `release()`, `fail()` makes the next write reject. */
 async function fakeRelay(opts = {}) {
   let onStdout = null; const sent = []; let gate = null; let open = null; let failNext = false;
   const handle = { wait: () => new Promise(() => {}), kill: async () => true, sendStdin: async (d) => {
@@ -488,7 +475,7 @@ test('reply frames queued during a write go out together, at most sendBatch char
     { status: 200, headers: { 'content-type': 'text/plain' } });
   const { relay, sent, req, hold, release } = await fakeRelay({ fetchImpl, sendBatch: 2000 });
   const { id } = relay.addRoute(route('http://upstream.invalid'));
-  hold();                                          // the head's write waits: every frame after it queues
+  hold();
   req(1, id);
   for (let i = 0; sent.length < 1 && i < 200; i++) await pause(5);
   await pause(30);
@@ -521,7 +508,6 @@ test('while more than sendHighWater chars wait to be written, the relay stops re
   await relay.stop();
 });
 
-/** An SSE reply: message_start, `n` 500-byte content events read one at a time, then the usage. */
 const longReply = (n) => {
   let pulled = 0;
   const filler = SSE('content_block_delta', { delta: { type: 'text_delta', text: 'a'.repeat(450) } });
@@ -537,7 +523,7 @@ test('a sandbox that stops taking frames is a hang-up after clientDrainMs: the u
   const { relay, req, hold, release } = await fakeRelay({ fetchImpl: up.fetchImpl, sendHighWater: 3000, clientDrainMs: 150 });
   const meter = createRouteMeter();
   const { id } = relay.addRoute(route('http://upstream.invalid', { meter: meter.reply }));
-  hold();                                          // the sandbox never drains the queue
+  hold();
   req(1, id);
   await pause(60);
   assert.ok(up.read() < 20, `it waits for the sandbox first (read ${up.read()})`);
@@ -582,8 +568,6 @@ test('a write to the relay that fails stops it and reports the drop; the call ge
 });
 
 test('a write to an old relay process that ends after a restart leaves the new process\'s queue alone', async () => {
-  // Two command handles: the relay before and after a restart. Each holds its writes until released and counts the
-  // sendStdin calls in flight at once.
   const mk = () => {
     const h = { sent: [], busy: 0, maxBusy: 0, gate: null, open: null };
     h.hold = () => { h.gate = new Promise((r) => { h.open = r; }); };
@@ -608,10 +592,10 @@ test('a write to an old relay process that ends after a restart leaves the new p
   await relay._lose();
   await relay.start({ client, box: {}, scriptPath: '/x/relay.mjs', port: 4999 });
   neu.hold();
-  req(1, id);                                      // the new process reuses the frame id
+  req(1, id);
   for (let i = 0; neu.sent.length < 1 && i < 200; i++) await pause(5);
-  await pause(30);                                 // the rest of the reply queues behind the held head
-  old.release();                                   // the stale write completes now
+  await pause(30);
+  old.release();
   await pause(30);
   assert.equal(neu.maxBusy, 1, 'never two sendStdin calls at once on the new process');
   neu.release();
@@ -658,8 +642,8 @@ test('a reply on one route is scrubbed of every route\'s credential: body split 
   const { relay, sent, req } = await fakeRelay({ fetchImpl });
   const { id } = relay.addRoute(route('http://a.invalid'));
   const b = relay.addRoute(route('http://b.invalid', { secrets: [OTHER] }));
-  relay.addRoute(route('http://c.invalid', { secrets: [LATER] }));   // a rotated credential, added after A
-  relay.removeRoute(b.id);   // a route that ended: its credential is still one worca holds
+  relay.addRoute(route('http://c.invalid', { secrets: [LATER] }));
+  relay.removeRoute(b.id);
   req(1, id);
   for (let i = 0; !ended(sent, 1) && i < 200; i++) await pause(5);
   status = 401;
@@ -681,7 +665,6 @@ test('stop() ends the relay: alive turns false', POSIX, async (t) => {
   assert.throws(() => relay.addRoute(route('http://127.0.0.1:1')));
 });
 
-/** An upstream that holds every call until `finish()` answers them all with 200 {}. */
 function heldUpstream() {
   const calls = [];
   const fetchImpl = (url, init) => new Promise((res, rej) => {
@@ -705,7 +688,7 @@ test('over the per-relay byte budget → 429 worca-relay, nothing forwarded; roo
   const b = relay.addRoute(route('http://upstream.invalid')).id;
   req(1, a, 'x'.repeat(600));
   await waitFor(() => up.calls.length === 1);
-  req(2, b, 'y'.repeat(600));                     // another route of the same relay shares its budget
+  req(2, b, 'y'.repeat(600));
   await waitFor(() => ended(sent, 2));
   const r = refusalOf(sent, 2);
   assert.equal(r?.status, 429); assert.equal(r.error.type, 'rate_limit_error');
@@ -783,7 +766,6 @@ test('createByteScrubber: any chunking yields the same scrubbed bytes', () => {
   const LONG = `${SECRET}-extra`; const OUTER = `pre-${SECRET}`;
   const cases = [
     { keys: [SECRET, 'short'], input: `a ${SECRET} b ${SECRET}${SECRET} € c real-cred`, want: `a ${REMOVED} b ${REMOVED}${REMOVED} € c real-cred` },
-    // Overlapping values: one is the other plus a suffix, or plus a prefix. The longer one wins whole, any chunking.
     { keys: [SECRET, LONG], input: `a ${LONG} b ${SECRET} c ${SECRET}-ext d`, want: `a ${REMOVED} b ${REMOVED} c ${REMOVED}-ext d` },
     { keys: [SECRET, OUTER], input: `a ${OUTER} b ${SECRET} c pre-x`, want: `a ${REMOVED} b ${REMOVED} c pre-x` },
   ];
@@ -800,8 +782,6 @@ test('createByteScrubber: any chunking yields the same scrubbed bytes', () => {
   const none = createByteScrubber([]);
   assert.ok(none.push(Buffer.from('xyz')).equals(Buffer.from('xyz')));
 });
-
-// ── per-route rules (Codex, Copilot and Cursor routes, relay-route.mjs engineModelRoute) ──
 
 test('a route`s own allowlist: its methods and paths only, GET without a body, refusals in its protocol`s shape', POSIX, async (t) => {
   const up = await stubUpstream(t);

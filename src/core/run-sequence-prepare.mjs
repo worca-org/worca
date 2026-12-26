@@ -1,10 +1,3 @@
-// src/core/run-sequence-prepare.mjs — the checks a run sequence passes at creation, and the staging of its plans
-// (plan 04 C3, README S16). The structure, each plan read and staged (S13), the order against `dependsOn`, and
-// workflowPlanRefusal where a member has a plan. The shared run settings are checked here, before anything is written
-// (deps.checkShared: the static checks POST /api/run makes), because a fired member's ticket skips some of them
-// (the overlay and strict tags) and a bad one would fail every member and every Retry. Nothing here knows which
-// workflow wrote a plan. Plans first (chat flow C15): `plansFirst` in place of `members` makes one member, the planning
-// run, and a Grow whose build workflow (the top-level `workflowId`) gets every check a member's workflow gets.
 import { basename } from 'node:path';
 import { planForTicket as stagePlan } from './run-plan-start.mjs';
 import { newSequenceId, removeSequenceFiles, sequenceFilesDir, SEQUENCE_LIMITS } from './run-sequences.mjs';
@@ -15,21 +8,17 @@ import { proseHead } from './ask/redact.mjs';
 
 const PR_OPEN = ['none', 'draft', 'ready'];
 const PR_MODE = ['one', 'stacked'];
-/** The run settings every member shares; `overlay` only on the members that run the shared workflow. */
 const SHARED_KEYS = ['guardrailsId', 'engine', 'execEnv', 'tags', 'labels', 'nightMode', 'mock'];
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const trimmed = (v) => (typeof v === 'string' ? v.trim() : '');
 const titleOk = (v) => { const t = trimmed(v); return t.length >= 1 && t.length <= SEQUENCE_LIMITS.title; };
 const given = (v) => v !== undefined && v !== null;
-/** A brief counts only as text that is not blank: POST /api/run refuses a blank prompt on every start (a non-string
- *  still counts, so the brief check below names it). */
 const hasBrief = (m) => given(m.prompt) && !(typeof m.prompt === 'string' && !m.prompt.trim());
 const dependsOf = (m) => (!given(m.dependsOn) ? [] : Array.isArray(m.dependsOn) ? [...m.dependsOn] : [m.dependsOn]);
 
 const PLANS_FIRST_KEYS = new Set(['workflowId', 'prompt', 'title']);
 
-/** The first refusal of a `plansFirst` input (C15), or null. */
 function plansFirstRefusal(input) {
   if (given(input.members)) return 'Give members or plansFirst, not both.';
   const pf = input.plansFirst;
@@ -44,7 +33,6 @@ function plansFirstRefusal(input) {
   return null;
 }
 
-/** The first structural refusal of the input, or null. With `plansFirst` the one-member rule lets its one member through. */
 function shapeRefusal(input) {
   if (!titleOk(input.title)) return `A run sequence needs a title of 1 to ${SEQUENCE_LIMITS.title} characters.`;
   if (given(input.plansFirst)) return plansFirstRefusal(input);
@@ -67,31 +55,16 @@ function shapeRefusal(input) {
   return null;
 }
 
-/**
- * What startRun refuses about a workflow on every fired member's ticket (no scan target, no `memoryScope`), or
- * null: the workspace scans start only from the Workspaces view, and Memory defragment needs a memory scope a sequence
- * never carries.
- */
 export function firedWorkflowRefusal(workflowId) {
   if (capabilitiesOf(workflowId).needsWorkspace) return 'the workspace scan starts from the Workspaces view';
   return validateMemoryScope({ workflowId, memoryScope: null });
 }
 
-/** The sentence for a planning workflow no step of which writes the plan index (C15): the door's, and Plan again's. */
 export function leavesNoPlansRefusal(template, workflowId) {
   const name = template && typeof template.name === 'string' && template.name ? template.name : workflowId;
   return `The workflow "${name}" leaves no plan index (plans.json), so nothing can be built from it.`;
 }
 
-/**
- * One member's stored request (C3), its plan staged under sequenceFilesDir(id, k) when it has one: the request literal
- * prepareRunSequence builds, shared with run-sequence-grow.mjs (C15). `overlay` rides only a member on the sequence's
- * own workflow (the caller decides); `sourceBranch` only member 1's (or a growth's first build run's), and with it
- * `syncBeforeStart` when the start asked for one (a branch picked under Remote: the run starts from the remote's copy).
- * `actorSource` (the identity source that named `actor`) rides only with a name, as a scheduled ticket stores it.
- * The caller removes what was staged when it refuses.
- * @returns {Promise<{ ok: true, request: object } | { ok: false, error: string }>} error = `Run {k}: …`
- */
 export async function memberRequest({ id, k, n = k, title, workflowId, member, common = {}, overlay = null, projectDir, projectKey, actor = null,
   actorSource = null, sourceBranch = null, syncBeforeStart = null }, { planForTicket = stagePlan } = {}) {
   const m = member && typeof member === 'object' ? member : {};
@@ -106,20 +79,6 @@ export async function memberRequest({ id, k, n = k, title, workflowId, member, c
   return r.ok ? { ok: true, request: r.request } : { ok: false, error: `Run ${n}: ${r.error}` };
 }
 
-/**
- * Check a sequence, mint its id and stage its plans (CC3). `deps` = { projectDirOf(key), workModeOf(projectDir),
- * currentBranch(projectDir), branchExists(projectDir, ref), readWorkflow(id), scopePrOpen(projectDir), workflowPlanRefusal,
- * planForTicket, checkShared?, runnableRefusal?, leavesPlans? }; workflowPlanRefusal and planForTicket default to plan 03's.
- * readWorkflow(id) answers the workflow as the run will use it (the live version under workflowTests, never the draft row:
- * every check below reads it), or null when it is gone.
- * leavesPlans(template) answers whether a plansFirst's planning workflow leaves a plan index (C15; absent: it does).
- * runnableRefusal(id) answers why the start would refuse a workflow (archived, a disabled plugin's, an invalid graph) as
- * { error, code }, or null; a workflow that is gone (code NOT_FOUND) answers its own sentence alone. checkShared({ shared, projectDir, workflow, workflows, askLink, actor }) answers { shared } (the checked settings
- * every member carries) or { error, status?, code?, fields? }; without it the settings are copied as sent. The first refusal answers (the route answers it 400, or its
- * status). On any refusal after the first staging the sequence's folder is removed.
- * @returns {Promise<{ ok: true, prepared: object } | { ok: false, error: string, status?: number, code?: string }>}
- *   prepared is createRunSequence's input
- */
 export async function prepareRunSequence(input, deps) {
   const inp = input && typeof input === 'object' ? input : {};
   const { workflowPlanRefusal = planRefusalOf, planForTicket = stagePlan } = deps;
@@ -139,7 +98,6 @@ export async function prepareRunSequence(input, deps) {
     ? [{ k: 1, m: { title: given(pf.title) ? pf.title : proseHead(`Plan: ${trimmed(inp.title)}`, SEQUENCE_LIMITS.title), prompt: pf.prompt },
       workflowId: pf.workflowId }]
     : inp.members.map((m, i) => ({ k: i + 1, m, workflowId: given(m.workflowId) ? m.workflowId : inp.workflowId }));
-  // Plans first: the build workflow names no member yet, and gets every check a member's workflow gets (C15).
   const workflowIds = [...members.map((x) => x.workflowId), ...(pf ? [inp.workflowId] : [])];
   const templates = new Map();
   for (const workflowId of workflowIds) {
@@ -164,11 +122,9 @@ export async function prepareRunSequence(input, deps) {
   const pr = inp.pr && typeof inp.pr === 'object' ? inp.pr : {};
   if (given(pr.open) && !PR_OPEN.includes(pr.open)) return fail(`pr.open must be one of ${PR_OPEN.join(' | ')}`);
   if (given(pr.mode) && !PR_MODE.includes(pr.mode)) return fail(`pr.mode must be one of ${PR_MODE.join(' | ')}`);
-  // Stacked would open a pull request for the planning run alone (C15).
   if (pf && pr.mode === 'stacked') return fail('Plans first opens one pull request at the end.');
 
   const sourceBranch = given(inp.sourceBranch) ? inp.sourceBranch : await deps.currentBranch(projectDir);
-  // A detached HEAD names no branch: nothing to build on, and run_sequences.source_branch is NOT NULL.
   if (!sourceBranch) return fail(`${basename(projectDir)} has no branch checked out. Name the branch to start from.`);
   const prOpen = given(pr.open) ? pr.open : await deps.scopePrOpen(projectDir);
   let shared = inp.shared && typeof inp.shared === 'object' && !Array.isArray(inp.shared) ? inp.shared : {};
@@ -176,8 +132,6 @@ export async function prepareRunSequence(input, deps) {
   const actorSource = typeof inp.actorSource === 'string' && inp.actorSource ? inp.actorSource : null;
   if (typeof deps.checkShared === 'function') {
     const askLink = inp.askThreadId && inp.askCardId ? { threadId: inp.askThreadId, cardId: inp.askCardId } : null;
-    // Every workflow a member runs, so the start gates (engine, exec env) are asked once per workflow; the shared
-    // overlay rides only the members on the sequence's own workflow.
     const workflows = [...templates.keys()].map((id) => ({ id, overlay: id === inp.workflowId }));
     const c = await deps.checkShared({ shared, projectDir, workflow: templates.get(inp.workflowId), workflows, askLink, actor });
     if (!c || c.error) {
@@ -189,7 +143,6 @@ export async function prepareRunSequence(input, deps) {
   }
   const common = Object.fromEntries(SHARED_KEYS.filter((key) => given(shared[key])).map((key) => [key, shared[key]]));
 
-  // The start's own sync choice (a branch picked under Remote): the first run's, and a growth's first build run's.
   const sync = typeof inp.syncBeforeStart === 'boolean' ? inp.syncBeforeStart : null;
   const id = newSequenceId();
   const prepared = [];

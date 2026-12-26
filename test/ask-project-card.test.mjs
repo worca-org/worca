@@ -1,7 +1,3 @@
-// test/ask-project-card.test.mjs
-// Ask Worca's project card route (ui/server.mjs, P2 Task 10) over the real server (WORCA_MOCK): decline, apply
-// create (folder + registry + the chat switched through startScopeEventTurn), apply add with Use git, and a refusal
-// at apply time that switches nothing.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -19,7 +15,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 
 let homeDir, prevHome, prevRoot, prevGit, srv, base, mod, store, projectsRoot;
-const made = [];                                                  // mkdtemp folders outside homeDir, removed in after()
+const made = [];
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const snapshot = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).json();
@@ -51,7 +47,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -103,7 +99,7 @@ test('project card route: decline, apply create (folder + registry + chat switch
       const p = j.block.card.result.project;
       assert.match(p.key, /^landing-page-[0-9a-f]{8}$/);
       assert.deepEqual({ ...p, key: 'k' }, { key: 'k', name: 'landing-page', path: join(projectsRoot, 'landing-page'),
-        displayPath: displayPath(join(projectsRoot, 'landing-page')), vcs: 'none' });   // import { displayPath } from '../src/core/projects.mjs'
+        displayPath: displayPath(join(projectsRoot, 'landing-page')), vcs: 'none' });
       assert.ok(existsSync(join(projectsRoot, 'landing-page')));
       assert.deepEqual(j.block.card.result.scope, { pinned: true, projectKey: p.key });
       assert.ok(j.turn && j.turn.assistantMessageId, 'the event turn started (the thread was idle)');
@@ -119,7 +115,7 @@ test('project card route: decline, apply create (folder + registry + chat switch
     { name: 'apply broadcasts projects-changed (every Projects list refreshes)', run: async () => {
       const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
       const frames = [];
-      ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* not JSON */ } });
+      ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
       await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
       try {
         const { threadId, cardId } = await seedCard(createCard('bcast-one'));

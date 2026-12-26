@@ -1,7 +1,3 @@
-// test/ui-run-proposal-lines.test.mjs — plan 05 (05-3, C10, C11, Δ2-Δ4): the one line a run proposal card becomes after
-// an answer. Started (the run's dot and word, View run), Declined (Undo), Superseded (See newer), Scheduled (Edit opens
-// its row on the Schedules page), Not started. The card keeps its element through every state (statesInPlace), and the panel's
-// cache rule, revealCard and openSchedules.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -27,13 +23,11 @@ const ONCE_CARD = Object.freeze({ ...SCHEDULED_CARD, schedule: { kind: 'once', r
 
 beforeEach(() => _resetChatExtensions());
 
-/** A live run as chat/run-snapshots.mjs's askRunStore hands it out: the raw run rides on `run`. */
 function liveSnap(status = 'running', extra = {}) {
   return { source: 'live', runId: RUN_ID, pipelineId: PID, title: 'Fix duplicate invites on the share sheet', status,
     terminal: status !== 'running', run: { status, active: status === 'running' ? [{ nodeId: 'n_impl' }] : [] }, ...extra };
 }
 
-/** A stub card ctx with a fake run store and a recording fetch. */
 function makeCtx(over = {}) {
   const dom = new JSDOM('<!doctype html><html><body><main id="m"></main><textarea id="composer"></textarea></body></html>', { url: 'http://localhost/' });
   const doc = dom.window.document;
@@ -83,7 +77,6 @@ async function paint(card, blockOpts = {}, over = {}) {
   return { ...t, block, made, el: made.el, line, q: (s) => made.el.querySelector(s) };
 }
 const lineWords = (c) => [c.line().dataset.line, c.q('.rpc-line-word').textContent, c.q('.rpc-line-title').textContent];
-/** How a started line's run ended or what it waits for ('' while it works): the anchor's end word. */
 const endWord = (c) => { const e = c.q('.rpc-line-end'); return e && !e.hidden ? e.textContent : ''; };
 
 test('the handle takes a state change in place (statesInPlace)', async () => {
@@ -143,19 +136,16 @@ test('until a run is known the line is starting; one GET /api/ask/runs/<id> with
   const c = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { fetch: () => answer });
   assert.deepEqual(c.rec.fetches, [`/api/ask/runs/${PID}`]);
   assert.equal(c.line().dataset.state, 'starting', 'another run\'s state is not this run');
-  // The store learns the run: a poke of it repaints the line from the store.
   c.runs.set(RUN_ID, liveSnap('running'));
   c.poke(RUN_ID, 'log');
   assert.equal(c.line().dataset.state, 'starting', 'a log poke is not a state change');
   c.poke(RUN_ID, 'state');
   assert.equal(c.line().dataset.state, 'working');
-  // A REST answer for this run.
   answer = { status: 200, body: { state: { id: PID, status: 'error' } } };
   const r = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { fetch: () => answer });
   assert.equal(endWord(r), 'Failed');
 });
 
-/** What the server says of the run (GET /api/ask/runs/:id), for a run this tab gets no frames for. */
 const runAnswer = (status) => ({ status: 200, body: { state: { id: PID, title: 'Fix duplicate invites on the share sheet', status } } });
 
 test('a started line reads its run 30s after the last read settled, until the run is finished; a failed run goes on', async () => {
@@ -172,7 +162,6 @@ test('a started line reads its run 30s after the last read settled, until the ru
   assert.equal(endWord(c), 'Failed');
   await tick(1_000);
   assert.equal(c.rec.fetches.length, 2, 'a second later it is not due');
-  // A read that failed keeps the line's words, and the line goes on: a failed run may be resumed.
   answer = { status: 503, body: {} };
   await tick(29_000);
   assert.equal(c.rec.fetches.length, 3);
@@ -213,7 +202,6 @@ test('a started line waits for a read that is out, and a run this tab has live i
   made.handle.tick();
   await settle();
   assert.equal(h.rec.fetches.length, 2, 'the 30s count from the answer');
-  // The run store has the run now: its frames keep the line current.
   h.runs.set(RUN_ID, liveSnap('running'));
   t += 60_000;
   made.handle.tick();
@@ -237,7 +225,7 @@ test('declined: Declined, Undo posts proposed and focus goes to Start', async ()
   assert.equal(undo.textContent, 'Undo');
   undo.focus();
   click(undo);
-  click(undo);   // a second press while the first is out posts nothing
+  click(undo);
   await settle();
   assert.deepEqual(c.rec.posts, [{ id: c.block.id, body: { state: 'proposed' } }]);
   c.made.handle.blockChanged({ ...c.block, state: 'proposed' });
@@ -342,7 +330,6 @@ test('statesInPlace: the card goes back and forth without a new element', async 
   assert.equal(c.q('.rpc-line-word').textContent, 'Started run');
   assert.ok(c.el.contains(c.doc.activeElement), 'the focus stays in the card');
   assert.equal(c.doc.activeElement, c.q('.rpc-line-act'));
-  // Leaving the started state ends the subscription.
   c.made.handle.blockChanged({ ...c.block, state: 'dismissed' });
   assert.equal(c.rec.unsubs, 1);
   assert.equal(c.q('.rpc-line-word').textContent, 'Declined');
@@ -352,7 +339,6 @@ test('reduced motion: no veil animation', () => {
   const css = readFileSync(new URL('../ui/public/chat/run-proposal-card.css', import.meta.url), 'utf8');
   const reduce = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
   assert.match(reduce, /\.rpc-start\[data-busy\] \.rpc-progress\{animation:none;transform:scaleX\(1\);\}/);
-  // The lines themselves never move.
   for (const rule of css.split('}').filter((r) => r.includes('.rpc-line'))) assert.doesNotMatch(rule, /animation|transition/, rule);
   assert.match(css, /\.rpc-line\{display:flex;align-items:center;gap:8px;min-height:40px;padding-inline:16px;margin:0;font-size:var\(--fs-body\);line-height:18px;\}/);
   assert.match(css, /\.rpc-line-word\{color:var\(--ink-2\);white-space:nowrap;flex-shrink:0;\}/);
@@ -361,8 +347,6 @@ test('reduced motion: no veil animation', () => {
   assert.match(css, /\.rpc-card:is\(\[data-state="dismissed"\],\[data-state="superseded"\]\)\{background:transparent;box-shadow:none;\}/);
   assert.match(css, /\.rpc-card:is\(\[data-state="dismissed"\],\[data-state="superseded"\]\) \.rpc-line-title\{color:var\(--ink-2\);font-weight:400;\}/);
 });
-
-// ---- the panel: the cache rule, routing, revealCard, openSchedules ----
 
 const CARD = {
   target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj',
@@ -386,7 +370,6 @@ function api(rec) {
   };
 }
 
-/** A live turn (ask-start, then the card): `ask-card` frames go through renderTail and its tailSignature. */
 async function openWith(card, { state = 'proposed', extra = {}, overrides = {}, rec = {} } = {}) {
   const ctx = makePanel({ fetchHandler: api(rec), ...overrides });
   ctx.storage.setItem('worca-cc.ask.thread', TID);
@@ -596,8 +579,6 @@ test('revealCard is on the panel\'s API and on cardCtx; openSchedules steps the 
   ctx.panel.destroy();
 });
 
-// Review cycle 1, issue 6: the press's hold lives in the panel by card id. A chat switch prunes and rebuilds the card
-// while its POST is out: the rebuilt card paints busy, a press posts nothing, and the late outcome reaches it.
 const TID2 = 'ask_00000002';
 function switchApi(rec) {
   const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
@@ -711,7 +692,6 @@ test('hold: an accepted start keeps its hold until the server\'s copy of the car
   await ctx.tick(); await ctx.tick();
   assert.equal(rec.runs.length, 1, 'no second POST before the flip lands');
   assert.equal(q(ctx, '.rpc-start-label').textContent, 'Starting…');
-  // The server's copy (here: the card handed back to proposed, as a cancelled ticket does) ends the hold.
   ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: { id: MID, threadId: TID, seq: 1, role: 'assistant', text: '', status: 'done', createdAt: 't',
     blocks: [{ kind: 'card', id: 'card_00000001', state: 'proposed', card: CARD }] } });
   for (let i = 0; i < 4; i += 1) await ctx.tick();
@@ -740,8 +720,6 @@ test('hold: a resync after an accepted start is the server\'s copy too (the card
   ctx.panel.destroy();
 });
 
-// Review cycle 2, major 2: a press accepted while the chat is away, and the card handed back to proposed meanwhile (an Undo
-// elsewhere, a cancelled ticket). The tab learns it on its way back: the rebuilt card takes the hold's end.
 test('hold: Decline accepted while the chat is away, Undo elsewhere, back: the card is live and a press posts', async () => {
   const rec = {};
   const ctx = await openSwitch(rec);
@@ -750,7 +728,7 @@ test('hold: Decline accepted while the chat is away, Undo elsewhere, back: the c
   await openChat(ctx, TID2);
   rec.cardAnswer(200, { ok: true });
   for (let i = 0; i < 6; i += 1) await ctx.tick();
-  rec.state = 'proposed';   // declined, then undone, while this tab showed another chat
+  rec.state = 'proposed';
   await openChat(ctx, TID);
   for (let i = 0; i < 6; i += 1) await ctx.tick();
   ctx.flush();
@@ -771,7 +749,7 @@ test('hold: Start accepted while the chat is away, the card handed back to propo
   await openChat(ctx, TID2);
   rec.runAnswer(200, { runId: RUN_ID });
   for (let i = 0; i < 6; i += 1) await ctx.tick();
-  rec.state = 'proposed';   // its ticket was cancelled: the server handed the card back
+  rec.state = 'proposed';
   await openChat(ctx, TID);
   for (let i = 0; i < 6; i += 1) await ctx.tick();
   ctx.flush();
@@ -783,21 +761,20 @@ test('hold: Start accepted while the chat is away, the card handed back to propo
   ctx.panel.destroy();
 });
 
-// Review cycle 2, minor: a refusal parked for a card that then drew its line is old news.
 test('hold: a refusal parked while away is dropped once the card draws its line; an Undo and a switch never show it', async () => {
   const rec = {};
   const ctx = await openSwitch(rec);
   q(ctx, '.rpc-start').click();
   await ctx.tick(); await ctx.tick();
   await openChat(ctx, TID2);
-  rec.runAnswer(422, { error: 'the workflow is gone' });   // parked: no card of it is shown
+  rec.runAnswer(422, { error: 'the workflow is gone' });
   for (let i = 0; i < 6; i += 1) await ctx.tick();
-  rec.state = 'dismissed';   // declined in another window
+  rec.state = 'dismissed';
   await openChat(ctx, TID);
   for (let i = 0; i < 6; i += 1) await ctx.tick();
   ctx.flush();
   assert.equal(q(ctx, '.rpc-line-word').textContent, 'Declined');
-  rec.state = 'proposed';    // Undo
+  rec.state = 'proposed';
   ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: { id: MID, threadId: TID, seq: 2, role: 'assistant', text: '', status: 'done', createdAt: 't',
     blocks: [{ kind: 'card', id: 'card_00000001', state: 'proposed', card: CARD }] } });
   for (let i = 0; i < 4; i += 1) await ctx.tick();
@@ -809,7 +786,6 @@ test('hold: a refusal parked while away is dropped once the card draws its line;
   ctx.panel.destroy();
 });
 
-// M3 review cycle 1, M11: the sequence card keeps the same panel hold (createCardHolds) as the run card.
 const SEQ_CARD = Object.freeze({
   type: 'run-sequence', title: 'Two in a row', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj',
   workflowId: 'wf_default', workflowName: 'Default', steps: ['Implementer'], sourceBranch: 'dev', pr: { open: null, mode: 'one' }, named: [],
@@ -865,7 +841,7 @@ test('sequence hold: Decline accepted while the chat is away, Undo elsewhere, ba
   await openChat(ctx, TID2);
   rec.cardAnswer(200, { ok: true });
   for (let i = 0; i < 6; i += 1) await ctx.tick();
-  rec.state = 'proposed';   // declined, then undone, while this tab showed another chat
+  rec.state = 'proposed';
   await openChat(ctx, TID);
   for (let i = 0; i < 6; i += 1) await ctx.tick();
   ctx.flush();
@@ -877,7 +853,6 @@ test('sequence hold: Decline accepted while the chat is away, Undo elsewhere, ba
   ctx.panel.destroy();
 });
 
-// Review cycle 2, major 1: the Start goes on after a chat switch, so what it reads from the open chat is read at the press.
 test('Start across a chat switch: the requirements and every attachment come from the card\'s chat, not the one opened', async () => {
   const rec = {};
   let release = null;

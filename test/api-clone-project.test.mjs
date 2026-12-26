@@ -1,10 +1,3 @@
-// test/api-clone-project.test.mjs — POST /api/projects/clone (a job: 202, then clone-changed) and
-// `worca add --clone`. Offline: refusals answer at once, and a clone of the .invalid host fails fast and
-// leaves nothing behind. A git `insteadOf` rewrite points that host at a missing local folder, so git never
-// asks DNS or the network: a CI runner's resolver or proxy answered it once with an error that read as a
-// refused credential (`auth-failed`). The successful path is unit-tested
-// in clone-project.test.mjs and verified against GitHub on a deployment; here a git
-// `insteadOf` rewrite to a local repository stands in for the host where the end of a job matters.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -37,7 +30,7 @@ before(async () => {
   const gitconfig = join(homeDir, 'gitconfig');
   await writeFile(gitconfig, `[url "${pathToFileURL(join(homeDir, 'no-such-host')).href}/"]\n\tinsteadOf = https://git.worca-test.invalid/\n`);
   prevGitGlobal = process.env.GIT_CONFIG_GLOBAL;
-  process.env.GIT_CONFIG_GLOBAL = gitconfig;   // the CLI test's child inherits it too
+  process.env.GIT_CONFIG_GLOBAL = gitconfig;
   const mod = await import('../ui/server.mjs');
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));

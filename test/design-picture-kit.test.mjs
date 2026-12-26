@@ -1,6 +1,3 @@
-// test/design-picture-kit.test.mjs — Design pictures (P2 Task B1): the picture kit command `.kit/picture.mjs` and its
-// staging. stagePictureKit puts it in `work/.kit/` for any kind; run from any folder, it asks through
-// `work/.pictures/<name>.ask.json`, waits at most 100 s for `<name>.done.json` and prints one line (SPEC D4, §5, §7).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -95,7 +92,7 @@ test('4 from another folder: the ask lands in its own work/.pictures, atomically
     assert.deepEqual(Object.keys(ask).sort(), ['at', 'name', 'prompt', 'shape', 'v']);
     assert.deepEqual([ask.v, ask.name, ask.shape, ask.prompt], [1, 'hero', 'wide', 'A quiet studio, no text'], 'quoted or loose, the same text');
     if (POSIX) assert.equal(statSync(join(pics, 'hero.ask.json')).mode & 0o777, 0o660);
-    writeDone('hero', made('hero', '2000-01-01T00:00:00.000Z', 1, 1));          // an older answer: skipped
+    writeDone('hero', made('hero', '2000-01-01T00:00:00.000Z', 1, 1));
     writeDone('hero', made('hero', ask.at));
     assert.deepEqual(await r, { code: 0, out: 'assets/made/hero.png  1536×1024\n' });
     assert.deepEqual(readdirSync(pics).filter((n) => n.endsWith('.tmp')), []);

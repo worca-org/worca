@@ -1,4 +1,3 @@
-// test/results-view-helpers.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memoryChangesRows, memoryNoteRows, memoryChanged, memoryHeadText } from '../ui/public/results-view.mjs';
@@ -33,7 +32,6 @@ test('results-view helpers: memory-change rows', async () => {
   ]);
 });
 
-// C8: the Memory tab's rows — one per note per execution, built from the same chips as memoryChangesRows.
 const EVERY_KIND = { executionId: 'x:n_impl:1', nodeId: 'n_impl', agentKey: 'implementer',
   added: [{ scope: 'global', name: 'testing' }], modified: [{ scope: 'project', name: 'conv' }], deleted: [{ scope: 'global', name: 'old' }],
   rejected: [{ scope: 'global', name: 'huge', reason: 'over the 32768-byte cap' }],

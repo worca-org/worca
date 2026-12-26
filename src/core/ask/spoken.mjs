@@ -1,17 +1,9 @@
-// Hands-free voice replies: the model opens its answer with a short version for listening,
-// `<spoken>…</spoken>`. This pure splitter takes that block out of a main assistant message as it
-// streams, so the shown/stored text never holds it and the voice controller can read it aloud.
-//
-// The marker counts only at the START of a message (after optional whitespace). A message that does not
-// begin with it passes through byte for byte. At most a marker-prefix tail is ever held back.
-
 export const SPOKEN_OPEN = '<spoken>';
 export const SPOKEN_CLOSE = '</spoken>';
 export const SPOKEN_MAX_CHARS = 600;
 
 const LEAD_WS = /^\s+/;
 
-/** Length of the longest suffix of `s` that is a proper prefix of `marker`. */
 function heldTail(s, marker) {
   for (let n = Math.min(s.length, marker.length - 1); n > 0; n--) {
     if (marker.startsWith(s.slice(s.length - n))) return n;
@@ -19,16 +11,11 @@ function heldTail(s, marker) {
   return 0;
 }
 
-/**
- * One splitter per main message. `push(chunk)` and `end()` return the increments to emit.
- * States: lead (waiting to see whether the message opens with the marker), inside (the spoken block),
- * after (dropping the whitespace right after the close), pass (all text).
- */
 export function createSpokenSplitter({ maxChars = SPOKEN_MAX_CHARS } = {}) {
   let state = 'lead';
-  let lead = '';          // lead: the raw chunks so far
-  let content = '';       // inside: everything since the opener (close not yet seen)
-  let emitted = 0;        // inside: how much of `content` went out as spoken
+  let lead = '';
+  let content = '';
+  let emitted = 0;
   let ended = false;
 
   const out = (spoken, text) => ({ spoken, text });
@@ -54,7 +41,6 @@ export function createSpokenSplitter({ maxChars = SPOKEN_MAX_CHARS } = {}) {
     }
     const keep = at === -1 ? heldTail(content, SPOKEN_CLOSE) : 0;
     if (at !== -1 || content.length - keep > maxChars) {
-      // abandon: no close within the cap — everything since the opener is text; what was spoken stays spoken
       const text = content;
       content = '';
       emitted = 0;
@@ -103,7 +89,6 @@ export function createSpokenSplitter({ maxChars = SPOKEN_MAX_CHARS } = {}) {
   return { push, end };
 }
 
-/** Whole-text split: one push + end of a fresh splitter, so it can never drift from the streamed result. */
 export function splitSpoken(raw, opts) {
   const s = createSpokenSplitter(opts);
   const a = s.push(raw);

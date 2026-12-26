@@ -1,27 +1,16 @@
-// src/core/ask/chat-action-tools.mjs
-// What the chat does on the user's word (docs/chat.md): read and change a setting, pause, resume, stop or direct a run, offer
-// a pull request, and ask for changes on a finished run. These only check: the turn's own process (turn.mjs _onChatAction)
-// acts and posts the receipt or the card.
-// No imports: the settings and the run checks come in through deps.chatActions (chat-action-deps.mjs) and deps.runChanges
-// (run-changes-deps.mjs).
-
-/** The settings and run control tools: there with deps.chatActions. */
 export function chatActionToolFamily({ deps, SCHEMA, str, parseJson, UUID_RE, AskToolError, wrapErr, pinnedScope, scopeError, resolveRow, redactDeep }) {
-  // worca Chat P2: the run a run-control tool acts on (resolveRow's id + scope; a live run id passes through). runId OR
-  // pipelineId (R9 names the pull-request tool's input {runId|pipelineId}): the tools read whichever is given.
   const CHAT_RUN_ID = SCHEMA.s('run id (8 hex) or the app\'s live run id');
   const CHAT_PIPELINE_ID = SCHEMA.s('the run\'s pipeline id (8 hex) — the same as runId for a saved run; give runId or pipelineId');
   const CHAT_RUN_REF = SCHEMA.obj({ runId: CHAT_RUN_ID, pipelineId: CHAT_PIPELINE_ID, projectKey: SCHEMA.s('scope to a project'),
     workspaceId: SCHEMA.s('scope to a workspace') });
-  // ---- worca Chat P2: the run-control tools' shared checks. A live run id (UUID) has no row the child can read: it
-  // passes through and the parent resolves it; an 8-hex id is checked against its row so the model learns why not.
+
   const CHAT_DONE = new Set(['done', 'stopped', 'error']);
   const CHAT_APPLIED = 'worca applies this right after this call: a receipt card in the chat confirms it, or a notice says why not — do not restate its values. Only your own turn\'s call is applied; a sub-agent\'s call is recorded as not applied.';
   async function chatRunOf(input, tool) {
     const runId = str(input.runId) || str(input.pipelineId);
     if (!runId) throw new AskToolError(`${tool}: runId (or pipelineId) is required`);
     if (UUID_RE.test(runId)) return { runId, row: null };
-    const row = await resolveRow({ id: runId, projectKey: input.projectKey, workspaceId: input.workspaceId }, tool);   // "<tool>: run not found"
+    const row = await resolveRow({ id: runId, projectKey: input.projectKey, workspaceId: input.workspaceId }, tool);
     return { runId: row.id, row };
   }
   const chatProjectKey = (input, scope) => str(input.projectKey) || (scope === 'project' ? ((pinnedScope() || {}).projectKey || '') : '');
@@ -55,7 +44,6 @@ export function chatActionToolFamily({ deps, SCHEMA, str, parseJson, UUID_RE, As
   ];
 
   const handlers = {
-    // ---- worca Chat P2 (act, then undo): validate only — the parent applies (turn.mjs _onChatAction).
     async list_settings(input) {
       const ca = deps.chatActions;
       const scope = str(input.scope) || 'user';
@@ -71,7 +59,7 @@ export function chatActionToolFamily({ deps, SCHEMA, str, parseJson, UUID_RE, As
       if (!Object.prototype.hasOwnProperty.call(input, 'value')) throw new AskToolError('change_setting: value is required (null = back to the default)');
       const scope = str(input.scope) || 'user';
       if (scope === 'project' && str(input.projectKey)) {
-        const err = await scopeError({ projectKey: str(input.projectKey) });   // P4: a named project outside the chat scope is refused
+        const err = await scopeError({ projectKey: str(input.projectKey) });
         if (err) return { ok: false, error: err };
       }
       const projectKey = chatProjectKey(input, scope);
@@ -92,7 +80,7 @@ export function chatActionToolFamily({ deps, SCHEMA, str, parseJson, UUID_RE, As
         if (row.archived_at) return { ok: false, error: 'the run is archived — restore it from History first' };
         if (row.status !== 'paused' && row.status !== 'interrupted') return { ok: false, error: `the run is ${row.status}; only a paused or interrupted run can be resumed` };
         const blocker = typeof ca.resumeBlocker === 'function' ? ca.resumeBlocker(row) : null;
-        if (blocker) return { ok: false, error: blocker };    // resumeBlocker words what to do (chat-action-deps.mjs)
+        if (blocker) return { ok: false, error: blocker };
       }
       return { ok: true, requested: { kind: 'resume', runId }, note: CHAT_APPLIED };
     },
@@ -119,11 +107,9 @@ export function chatActionToolFamily({ deps, SCHEMA, str, parseJson, UUID_RE, As
       if (row) {
         if (row.archived_at) return { ok: false, error: 'the run is archived' };
         if (!CHAT_DONE.has(String(row.status))) return { ok: false, error: `the run is ${row.status}; a pull request is for a finished run` };
-        if (row.target !== 'workspace') {      // a workspace run keeps its branches per member (workspace_meta)
+        if (row.target !== 'workspace') {
           const branch = parseJson(row.branch, null);
-          // 07-3 C14: a run that changed nothing keeps its feature name, but its branch was dropped at teardown.
           if (!branch || !branch.feature || branch.branchDeleted) return { ok: false, error: 'the run has no feature branch' };
-          // Merged back into its source: the work is already on the source (head == base), there is nothing to review in a PR.
           if (branch.sameAsSource === true && branch.mergeBack?.merged !== false) {
             return { ok: false, error: branch.mergeBack?.merged === true
               ? `the run's work is already on ${branch.source}: offer to push ${branch.source} instead of a pull request`
@@ -144,10 +130,7 @@ export function chatActionToolFamily({ deps, SCHEMA, str, parseJson, UUID_RE, As
   };
 }
 
-/** propose_changes: there with the chat actions, the gate and a chat that follows a run. */
 export function changesToolFamily({ deps, SCHEMA, str }) {
-  // Ask for changes on a finished run (plan 08, D4): propose_changes, listed only with the chatActions bundle, the gate
-  // and a thread that follows a run (run-changes-deps.mjs). The child checks; the PARENT posts the card.
   const runChanges = deps.runChanges && typeof deps.runChanges.check === 'function' ? deps.runChanges : null;
   const changesOn = !!deps.chatActions && !!runChanges && typeof runChanges.follows === 'function' && runChanges.follows() === true;
   const CHANGES_CARD_NOTE = 'worca puts the card in the chat right after this call, or a notice says why not. Nothing starts until the user presses its button: never say it started.';

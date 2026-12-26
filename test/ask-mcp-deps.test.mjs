@@ -1,5 +1,3 @@
-// test/ask-mcp-deps.test.mjs — the chat's MCP-server readers and the card's apply over the real store
-// (docs/mcp-servers.md "Chat").
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
@@ -151,7 +149,6 @@ test('pinnedProjects: a project pin, a workspace pin (its members), no pin; disc
   assert.deepEqual(seen, { projects: [], homeScope: true });
 });
 
-// Connectors › MCP servers' import (ui/routes/mcp-servers/servers.mjs): the chat's validator and apply, in a person's words.
 const SECRET = 'sk-live-123';
 const DSN = 'postgres://app:hunter2@db.test/shop';
 const LEAKS = [SECRET, 'hunter2', '${GITHUB_TOKEN}'];
@@ -208,7 +205,6 @@ test('previewMcpImport: the review carries the warnings and a digest, writes not
   assert.deepEqual(none.alreadyPresent.map((p) => p.name), ['dup-srv']);
   const bad = await previewMcpImport({ servers: [{ id: fixId('nope') }] }, fixIo());
   assert.deepEqual([bad.code, bad.errors], ['IMPORT_INVALID', ["a picked server is no longer in the other tools' files (cursor:user:nope); list them again"]]);
-  // A container worca reads no home configs at review time either, and the registry reads honour io.viewContext.
   let reads = 0;
   const hosted = await previewMcpImport({ projects: [{ key: 'shop', path: '/nowhere/shop' }], servers: [{ id: fixId('openai') }] },
     fixIo({ env: { WORCA_CONTAINER: '1' }, viewContext: async () => { reads += 1; return viewContext(); } }));
@@ -261,7 +257,6 @@ test('importMcpServers: a name taken between the review and the write refuses th
   const pre = await previewMcpImport({ servers: picks }, fixIo());
   assert.equal(pre.ok, true, JSON.stringify(pre));
   let batches = 0;
-  // Another writer (a second tab, the chat's card, the Add form) takes race-b after the re-validation, before the write.
   const racing = fixIo({ addMany: async (list, opts) => {
     batches += 1;
     assert.deepEqual(list.map((s) => s.name), ['race-a', 'race-b']);

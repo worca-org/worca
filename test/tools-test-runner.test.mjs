@@ -34,9 +34,6 @@ test('shards are balanced by recorded time (max/min load within one file of each
 test('unknown files get the mean weight and are still placed', () => {
   const extra = [...files, 'test/new-file.test.mjs'];
   assert.ok(planShards(extra, timings, 3).flat().includes('test/new-file.test.mjs'));
-  // Mostly-zero timings: the median is 0, the mean 3.2. Priced at the mean (3.7 with the per-file
-  // cost) the new file goes on the 6 s shard ahead of the zeros, which then split across both
-  // shards; priced at the median every zero and the new file would stack behind the 6 s file.
   const skewed = { 'test/a.test.mjs': 10, 'test/b.test.mjs': 6, 'test/c.test.mjs': 0, 'test/d.test.mjs': 0, 'test/e.test.mjs': 0 };
   assert.deepEqual(planShards([...Object.keys(skewed), 'test/new.test.mjs'], skewed, 2),
     [['test/a.test.mjs', 'test/d.test.mjs'], ['test/b.test.mjs', 'test/new.test.mjs', 'test/c.test.mjs', 'test/e.test.mjs']]);
@@ -48,7 +45,6 @@ test('tier selection: slow globs and keepFast override', () => {
   assert.deepEqual(selectFiles({ all, tier: 'slow', tiers }).sort(), ['test/git-sync.test.mjs', 'test/orchestrator-x.test.mjs']);
   assert.deepEqual(selectFiles({ all, tier: 'fast', tiers }).sort(), ['test/a.test.mjs', 'test/orchestrator-guardrails.test.mjs']);
   assert.deepEqual(selectFiles({ all, tier: 'all', tiers }).sort(), [...all].sort());
-  // Quarantine wins over tiers: a quarantined fast file and a quarantined slow-glob file leave fast, slow and all.
   const quarantined = new Set(['test/a.test.mjs', 'test/orchestrator-x.test.mjs']);
   assert.deepEqual(selectFiles({ all, tier: 'slow', tiers, quarantined }).sort(), ['test/git-sync.test.mjs']);
   assert.deepEqual(selectFiles({ all, tier: 'fast', tiers, quarantined }).sort(), ['test/orchestrator-guardrails.test.mjs']);
@@ -75,15 +71,11 @@ test('filesToRun: a temp root\'s quarantined file leaves fast, slow and all, an 
     assert.deepEqual(got.fast, ['test/f.test.mjs']);
     assert.deepEqual(got.slow, ['test/s.test.mjs']);
     assert.deepEqual(got.all, ['test/f.test.mjs', 'test/s.test.mjs']);
-    // I1: fast and slow are disjoint and, with the quarantined file, cover every test file.
     assert.deepEqual([...got.fast, ...got.slow, 'test/q.test.mjs'].sort(), ['test/f.test.mjs', 'test/q.test.mjs', 'test/s.test.mjs']);
-    // I3: an explicit list runs what it is given, quarantined or not.
     assert.deepEqual(filesToRun(root, { files: ['test/q.test.mjs'], tier: 'all' }), { files: ['test/q.test.mjs'], left: 0 });
-    // I7: a broken list never silently re-tiers.
     writeFileSync(join(root, 'test', 'quarantine.json'), '{ not json');
     assert.throws(() => filesToRun(root, { files: [], tier: 'fast' }), /not valid JSON/);
   } finally { rmSync(root, rmOpts); }
-  // main() keeps no selection of its own: it goes through the one seam.
   const src = readFileSync(join(TOOLS, 'test.mjs'), 'utf8');
   const body = src.slice(src.indexOf('async function main()'));
   assert.ok(body.includes('filesToRun(ROOT, o)'), 'main() calls filesToRun(ROOT, o)');
@@ -97,8 +89,6 @@ test('test/quarantine.json: every entry names an existing test file, spec or pro
   const tiers = JSON.parse(readFileSync(new URL('./tiers.json', import.meta.url), 'utf8'));
   const entries = readQuarantine(ROOT);
   assert.deepEqual(quarantineProblems(entries, { exists, tiers }), []);
-  // Each mutated copy of the real list yields exactly its one message. The probe paths leave the base copy first, so a
-  // real entry for one of them never adds a "listed twice".
   const withEntry = (e) => quarantineProblems([...structuredClone(entries).filter((x) => x.path !== e.path), e], { exists, tiers });
   assert.deepEqual(withEntry({ path: 'test/ui-ask-side-shell.test.mjs', exitCondition: 'x' }), ['test/ui-ask-side-shell.test.mjs: no reason']);
   assert.deepEqual(withEntry({ path: 'test/ui-ask-side-shell.test.mjs', reason: 'x' }), ['test/ui-ask-side-shell.test.mjs: no exitCondition']);
@@ -109,7 +99,7 @@ test('main() runs when tools/test.mjs is reached through a symlink (else npm tes
   const dir = tmpDir('worca-cc-runner-link-');
   try {
     const link = join(dir, 'tools');
-    symlinkSync(TOOLS, link, 'junction'); // a junction needs no admin rights on Windows; the type is ignored elsewhere
+    symlinkSync(TOOLS, link, 'junction');
     // Why: A valid shard would wipe .worca-cc-test under the suite that is running this test.
     const r = spawnSync(process.execPath, [join(link, 'test.mjs'), '--shard', '0/1'], { encoding: 'utf8' });
     assert.equal(r.status, 2, r.stdout + r.stderr);
@@ -178,7 +168,6 @@ test('--timings-out writes the run\'s own per-file seconds, spawn to exit (what 
   const dir = tmpDir('worca-cc-runner-timings-');
   try {
     const file = join(dir, 'timed.test.mjs');
-    // 400 ms of module-level setup outside any test: a shard pays it, so the recorded time must include it.
     writeFileSync(file, "import { test } from 'node:test';\nawait new Promise((r) => setTimeout(r, 400));\ntest('a', () => {});\ntest('b', () => {});\n");
     const out = join(dir, 'nested', 'shard-1.json');
     const before = readFileSync(new URL('./timings.json', import.meta.url), 'utf8');
@@ -193,8 +182,6 @@ test('--timings-out writes the run\'s own per-file seconds, spawn to exit (what 
   } finally { rmSync(dir, rmOpts); }
 });
 
-// --failures-out: a red run writes one failure record { version, tier, shard, node, files } (what a CI shard
-// uploads for the gate summary); a green run writes nothing.
 const failuresFixture = (fn) => {
   const dir = tmpDir('worca-cc-runner-failures-');
   try {
@@ -222,7 +209,6 @@ test('--failures-out lists the failing file only', () => failuresFixture(({ dir,
   assert.equal(record.files.length, 1, JSON.stringify(record.files));
   assert.ok(record.files[0].endsWith('/bad.test.mjs'), record.files[0]);
 
-  // A file that throws at import (no test of its own) fails at file level and is listed too.
   const out2 = join(dir, 'boom.json');
   const r2 = runFailures(['--failures-out', out2, f.boom, f.good]);
   assert.equal(r2.status, 1, r2.stdout + r2.stderr);
@@ -398,18 +384,16 @@ test('full-suite lock: one holder at a time, a dead holder is taken over, releas
     const other = tryFullSuiteLock(file, { pid: process.ppid, cwd: '/b', at: now });
     assert.equal(other.ok, false);
     assert.equal(other.holder.cwd, '/a');
-    releaseFullSuiteLock(file, process.ppid);                 // not the holder: no effect
+    releaseFullSuiteLock(file, process.ppid);
     assert.equal(tryFullSuiteLock(file, { pid: process.ppid, cwd: '/b', at: now }).ok, false);
     releaseFullSuiteLock(file, process.pid);
     assert.equal(tryFullSuiteLock(file, { pid: process.ppid, cwd: '/b', at: now }).ok, true);
-    writeFileSync(file, JSON.stringify({ pid: 2 ** 22 + 12345, cwd: '/dead', at: 0 }));   // no such process
+    writeFileSync(file, JSON.stringify({ pid: 2 ** 22 + 12345, cwd: '/dead', at: 0 }));
     assert.equal(tryFullSuiteLock(file, me).ok, true);
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).cwd, '/a');
-    // A live pid that took the lock longer ago than any suite may run (a pid taken again): stale too.
     writeFileSync(file, JSON.stringify({ pid: process.ppid, cwd: '/old', at: now - 3 * 3600_000 }));
     assert.equal(tryFullSuiteLock(file, me).ok, true);
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).cwd, '/a');
-    // A stale lock nobody can remove (a folder holding a file at the name) is run past, never waited on or thrown.
     const stuck = join(dir, 'stuck.lock');
     mkdirSync(stuck); writeFileSync(join(stuck, 'f'), 'x'); utimesSync(stuck, 1, 1);
     assert.deepEqual(tryFullSuiteLock(stuck, me), { ok: true });
@@ -419,7 +403,6 @@ test('full-suite lock: one holder at a time, a dead holder is taken over, releas
     assert.equal(needsFullSuiteLock(o({ shard: '1/4' }), {}), false);
     assert.equal(needsFullSuiteLock(o({}), { CI: 'true' }), false);
     assert.equal(needsFullSuiteLock(o({}), { WORCA_TEST_NO_LOCK: '1' }), false);
-    // One lock for the whole machine: a run's own TMPDIR never moves it; the override still does.
     assert.equal(fullSuiteLockFile({ TMPDIR: '/Users/u/.worca-cc/runs/r1/.scratch' }, 'darwin', 501), '/tmp/worca-cc-full-suite-501.lock');
     assert.equal(fullSuiteLockFile({}, 'linux', 1000), '/tmp/worca-cc-full-suite-1000.lock');
     assert.equal(fullSuiteLockFile({ WORCA_TEST_LOCK_FILE: '/x/l.lock' }, 'darwin'), '/x/l.lock');
@@ -457,7 +440,6 @@ test('test-run exits like node --test: a failing test or an import crash is red,
       writeFileSync(file, `import { test } from 'node:test';\n${body}\n`);
       const list = join(dir, `${name}.json`);
       writeFileSync(list, JSON.stringify({ files: [file], concurrency: 1, timingsOut: null }));
-      // NODE_TEST_CONTEXT is set inside this test file; inherited, run() would skip every file.
       const r = spawnSync(process.execPath, [join(TOOLS, 'test-run.mjs'), list],
         { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
       assert.equal(r.status, want, `${name}\n${r.stdout}${r.stderr}`);
@@ -473,9 +455,6 @@ test('every tiers.json entry matches at least one test file (a typo silently mov
   }
 });
 
-// The slow-filter lines of ci.yml's `changes` job (filter step id `filter`, its `engine` list) against tiers.json
-// "slow", entry for entry. Only "test/NAME.test.mjs" lines (globs included) are slow-tier entries; test/helpers/**,
-// test/fixtures/** and test/tiers.json are path triggers and stay out of the comparison.
 function slowFilterDrift(doc, slow) {
   const step = (doc?.jobs?.changes?.steps || []).find((s) => s.id === 'filter');
   const engine = (YAML.parse(String(step?.with?.filters || '')) || {}).engine || [];
@@ -525,27 +504,24 @@ test('parseArgs --related: takes --base, refuses --base alone and a file list, a
 test('suiteTmp: the suite gets a temp folder of its own, under TMPDIR or, for a TMPDIR inside a .worca-cc folder, under outsideRoot, sweeping our dead suites\' folders; an unwritable root, none', () => {
   const root = tmpDir('worca-cc-suite-tmp-');
   try {
-    const dead = 2 ** 22 + 12345;                                      // no such process
+    const dead = 2 ** 22 + 12345;
     for (const n of [`worca-cc-test-tmp-${dead}-aaaaaa`, `worca-cc-test-tmp-${process.pid}-live01`, 'unrelated']) mkdirSync(join(root, n));
     const victim = join(root, 'unrelated');
     writeFileSync(join(victim, 'keep'), 'x');
-    symlinkSync(victim, join(root, `worca-cc-test-tmp-${dead}-link`));   // a link at one of our names is never followed
+    symlinkSync(victim, join(root, `worca-cc-test-tmp-${dead}-link`));
     const run = '/Users/u/.worca-cc/runs/ab12/.scratch';
     const names = () => readdirSync(root).sort();
     const before = names();
-    // A dead runner's folder younger than the limit (a live suite in a sandbox with its own pids), or another user's: kept.
     const young = suiteTmp(run, { platform: 'darwin', outsideRoot: root, pid: 776 });
     const foreign = suiteTmp(run, { platform: 'darwin', outsideRoot: root, pid: 776, minAgeMs: 0, uid: -2 });
     assert.deepEqual(names(), [...before, young.slice(root.length + 1), foreign.slice(root.length + 1)].sort());
     const got = suiteTmp(run, { platform: 'darwin', outsideRoot: root, pid: 777, minAgeMs: 0 });
     assert.ok(got.startsWith(join(root, 'worca-cc-test-tmp-777-')), got);
-    // Ours, dead and old enough goes.
     assert.equal(names().includes(`worca-cc-test-tmp-${dead}-aaaaaa`), false);
     for (const n of [`worca-cc-test-tmp-${process.pid}-live01`, got.slice(root.length + 1), 'unrelated', `worca-cc-test-tmp-${dead}-link`]) assert.ok(names().includes(n), n);
     assert.equal(readFileSync(join(victim, 'keep'), 'utf8'), 'x');
     assert.ok(suiteTmp('/Users/u/.worca-cc', { platform: 'linux', outsideRoot: root }).startsWith(root));
     assert.equal(suiteTmp(run, { platform: 'darwin', outsideRoot: join(root, 'missing') }), null);
-    // Any other TMPDIR (Windows' too, even inside a .worca-cc folder): the folder goes under it, and the sweep runs there.
     const plain = join(root, 'plain');
     mkdirSync(join(plain, `worca-cc-test-tmp-${dead}-cccccc`), { recursive: true });
     const own = suiteTmp(plain, { platform: 'darwin', outsideRoot: join(root, 'missing'), pid: 779, minAgeMs: 0 });
@@ -554,7 +530,6 @@ test('suiteTmp: the suite gets a temp folder of its own, under TMPDIR or, for a 
     const winRun = join(root, '.worca-cc', 'runs');
     mkdirSync(winRun, { recursive: true });
     assert.ok(suiteTmp(winRun, { platform: 'win32', outsideRoot: join(root, 'missing') }).startsWith(winRun));
-    // Windows has no uid (null): a dead runner's folder is swept whatever lstat reports as its owner.
     mkdirSync(join(winRun, `worca-cc-test-tmp-${dead}-dddddd`));
     suiteTmp(winRun, { platform: 'win32', pid: 780, minAgeMs: 0, uid: null });
     assert.equal(readdirSync(winRun).includes(`worca-cc-test-tmp-${dead}-dddddd`), false);
@@ -565,27 +540,18 @@ test('suiteTmp: the suite gets a temp folder of its own, under TMPDIR or, for a 
 test('suiteTmp: minAgeMs 0 sweeps a dead runner\'s folder born in the same millisecond as the sweep (a birth time carries a fraction of a millisecond, the clock does not)', () => {
   const root = tmpDir('worca-cc-suite-tmp-');
   try {
-    const name = `worca-cc-test-tmp-${2 ** 22 + 12345}-bbbbbb`;   // no such process
+    const name = `worca-cc-test-tmp-${2 ** 22 + 12345}-bbbbbb`;
     mkdirSync(join(root, name));
     const born = lstatSync(join(root, name)).birthtimeMs;
-    // The clock reads half a millisecond before the birth time, as Date.now() does when it shares the folder's millisecond.
     suiteTmp('/Users/u/.worca-cc/runs/ab12/.scratch', { platform: 'darwin', outsideRoot: root, pid: 778, minAgeMs: 0, now: () => born - 0.5 });
     assert.equal(readdirSync(root).includes(name), false);
   } finally { rmSync(root, rmOpts); }
 });
 
-// ── ci.yml's `CI gate` ─────────────────────────────────────────────────────────────────────
-// One always-running job, `ci-gate`, needs every other job, so a required check always reports
-// (docs-only PRs too) and no job can slip past it. gateProblems is pure so each rule is proven on a
-// mutated copy without touching the real workflow. It returns one string per problem.
 const ALWAYS = '${{ always() }}';
-// PRs never start on labeled: a label's run would skip the gate, and a skipped gate reads as Success to the
-// required check. The full-node-matrix label takes effect from the PR's next push (or a close and reopen).
 export const CI_GROUP = "ci-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.head.repo.full_name, github.head_ref) || format('push-{0}', github.run_id) }}";
 const GATE_IF = ALWAYS;
 const PR_TYPES = ['opened', 'synchronize', 'reopened'];
-// The top-level operands of an expression (an optional ${{ }} wrapper stripped), split on && and ||
-// outside parentheses and quotes, plus the operators found between them.
 export function topLevel(expr) {
   let s = String(expr ?? '').trim();
   const w = s.match(/^\$\{\{([\s\S]*)\}\}$/);
@@ -662,7 +628,6 @@ export function gateProblems(doc) {
     const job = jobs[id] || {};
     const cond = String(job.if || '');
     if (![].concat(job.needs || []).includes('changes')) problems.push(`${id}: needs: changes is missing`);
-    // The fast tier reads pages under docs/, so it runs on a docs-only pull request too.
     if (id === 'test-fast') {
       if (!cond.includes('!cancelled()') || cond.includes('needs.changes.outputs.code'))
         problems.push('test-fast: if must hold !cancelled() and no docs-only skip (fast tests read docs/)');
@@ -672,8 +637,6 @@ export function gateProblems(doc) {
   if (jobs['test-slow'] && !String(jobs['test-slow'].if || '').includes("needs.changes.outputs.engine != 'false'"))
     problems.push("test-slow: if lost needs.changes.outputs.engine != 'false'");
 
-  // Failing test files in the gate summary: each red fast or slow shard uploads its failure record (this
-  // attempt's name only), the gate downloads this attempt's records before the verdict, and the verdict reads them.
   const ATTEMPT = 'test-failures-${{ github.run_attempt }}-';
   for (const [id, script] of [['test-fast', 'test:fast'], ['test-slow', 'test:slow']]) {
     const steps = jobs[id]?.steps;
@@ -696,7 +659,6 @@ export function gateProblems(doc) {
 }
 
 const ciDoc = () => YAML.parse(readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'));
-// Each mutation is checked against a clean real ci.yml, so a rule can't "pass" on an unrelated problem.
 const mutated = (fn) => {
   const base = ciDoc();
   assert.deepEqual(gateProblems(base), [], 'the real ci.yml is clean before the mutation');
@@ -751,7 +713,6 @@ test('ci.yml CI gate: concurrency cancels PR runs only, with a per-run push grou
   hasProblem(mutated((d) => { d.concurrency.group = 'ci-${{ github.head_ref || github.ref_name }}'; }), /^concurrency:.*run_id/, 'no run_id');
 });
 
-// ── triggers and concurrency (PR fast tier on .nvmrc only) ──
 test('ci.yml CI gate: the real ci.yml never starts on labeled, and the gate always runs', () => {
   const d = ciDoc();
   assert.deepEqual(d.on.pull_request.types, ['opened', 'synchronize', 'reopened']);
@@ -817,16 +778,13 @@ test('ci.yml CI gate: the verdict without FAILURES_DIR or BASE_QUARANTINE_ROOT i
   }
 });
 
-// ── untimed files: the stated fallback, the warning and the merger's completeness line ────────
-
-// Imported per test, so a missing export fails its own case instead of the whole file.
 const runnerExport = async (name, from = '../tools/test.mjs') => {
   const mod = await import(from);
   assert.equal(typeof mod[name], 'function', `${from.slice(3)} exports ${name}`);
   return mod[name];
 };
 const untimedNames = (n) => Array.from({ length: n }, (_, i) => `test/new${String(i + 1).padStart(2, '0')}.test.mjs`);
-const recorded = { 'test/timed-a.test.mjs': 4, 'test/timed-b.test.mjs': 2 }; // mean 3.00 s, so the stated number is checkable
+const recorded = { 'test/timed-a.test.mjs': 4, 'test/timed-b.test.mjs': 2 };
 const priced = 'is priced at the mean recorded time (3.00 s) until the weekly Refresh test timings PR measures it';
 const manyUntimed = `12 test files have no recorded timing: each ${priced}`;
 const oneUntimed = `1 test file has no recorded timing: each ${priced}`;
@@ -849,7 +807,6 @@ test('untimedWarning: all files timed returns null (a recorded 0 s counts as tim
 
 test('fallbackWeight returns the mean of the recorded values, and 1 for an empty map', async () => {
   const fallbackWeight = await runnerExport('fallbackWeight');
-  // Median 0, mean 3.2: only the mean passes.
   assert.equal(fallbackWeight({ a: 10, b: 6, c: 0, d: 0, e: 0 }), 3.2);
   assert.equal(fallbackWeight({}), 1);
 });
@@ -872,10 +829,6 @@ test('completenessLine returns "0 test files have no recorded timing" when all a
   assert.equal(completenessLine([...Object.keys(recorded), ...untimedNames(12)], recorded), manyUntimed);
 });
 
-/**
- * A throwaway repo root holding a copy of the runner and the merger: what they print and write is checked on a real run
- * over a known set of test files, never on this repo's own (its untimed count moves with every new file).
- */
 const runnerRepo = (fn, { tests, timings: base, slow = [] }) => {
   const root = tmpDir('worca-cc-runner-untimed-');
   try {
@@ -884,7 +837,7 @@ const runnerRepo = (fn, { tests, timings: base, slow = [] }) => {
     for (const n of ['test.mjs', 'test-run.mjs', 'test-handles.mjs', 'test-related.mjs', 'test-timings-merge.mjs', 'quarantine.mjs']) {
       copyFileSync(join(TOOLS, n), join(root, 'tools', n));
     }
-    symlinkSync(fileURLToPath(new URL('../src', import.meta.url)), join(root, 'src'), 'junction'); // test-related.mjs imports it
+    symlinkSync(fileURLToPath(new URL('../src', import.meta.url)), join(root, 'src'), 'junction');
     cpSync(fileURLToPath(new URL('./helpers/no-real-claude', import.meta.url)), join(root, 'test', 'helpers', 'no-real-claude'), { recursive: true });
     for (const f of tests) writeFileSync(join(root, f), "import { test } from 'node:test';\ntest('ok', () => {});\n");
     writeFileSync(join(root, 'test', 'tiers.json'), JSON.stringify({ slow, keepFast: [] }));
@@ -898,7 +851,6 @@ const runnerRepo = (fn, { tests, timings: base, slow = [] }) => {
   } finally { rmSync(root, rmOpts); }
 };
 const warningLines = (stdout) => stdout.split('\n').filter((l) => /no recorded tim/.test(l));
-// 12 new fast files beside 2 timed ones, and one untimed slow file that a fast run must not count.
 const twelveNew = {
   tests: [...Object.keys(recorded), ...untimedNames(12), 'test/slow-new.test.mjs'],
   timings: recorded,
@@ -915,7 +867,6 @@ test('every shard prints the whole tier\'s untimed count; in GitHub Actions only
   const first = node('test.mjs', ['--tier', 'fast', '--shard', '1/2'], { GITHUB_ACTIONS: 'true' });
   assert.equal(first.status, 0, first.stdout + first.stderr);
   assert.deepEqual(warningLines(first.stdout), [`::warning::${manyUntimed}`], first.stdout);
-  // CI passes the shard through the env.
   const second = node('test.mjs', ['--tier', 'fast'], { GITHUB_ACTIONS: 'true', WORCA_TEST_SHARD: '2/2' });
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.deepEqual(warningLines(second.stdout), [manyUntimed], second.stdout);
@@ -927,7 +878,6 @@ test('every shard prints the whole tier\'s untimed count; in GitHub Actions only
 
 test('no untimed warning for an explicit file list, or for a tier whose files are all timed', () => {
   runnerRepo(({ node }) => {
-    // The tier run of this root warns, so the silence for a file list is the file list's.
     assert.deepEqual(warningLines(node('test.mjs', ['--tier', 'fast']).stdout), [manyUntimed]);
     const r = node('test.mjs', ['test/new01.test.mjs']);
     assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -960,7 +910,7 @@ test('the merger adds last week\'s new files to test/timings.json, then prints t
   assert.deepEqual(read(), { 'test/new-fast.test.mjs': 7, 'test/new-slow.test.mjs': 9, 'test/timed-a.test.mjs': 4, 'test/timed-b.test.mjs': 2 });
   assert.match(full.stdout, /^0 test files have no recorded timing$/m);
 }, { tests: [...Object.keys(recorded), 'test/new-fast.test.mjs', 'test/new-slow.test.mjs'], timings: recorded, slow: ['test/new-slow.test.mjs'] }));
-// --test-name-pattern: one file, filtered by name through the same hermetic runner (tools/test-each-alone.mjs).
+
 test('parseArgs --test-name-pattern: kept with a file list; refused without one, and without a value', () => {
   assert.equal(parseArgs(['test/a.test.mjs'], {}).namePattern, null);
   const o = parseArgs(['test/a.test.mjs', '--test-name-pattern', '^a$'], {});
@@ -995,7 +945,6 @@ test('--test-name-pattern runs only the matching test of the file, as Node reads
   } finally { rmSync(dir, rmOpts); }
 });
 
-// --sum: the converted files' summed seconds from downloaded CI timing artifacts.
 test('sumTimings: rows in the order asked, the total rounded to 0.01 s', async () => {
   const { sumTimings } = await import('../tools/test-timings-merge.mjs');
   assert.equal(typeof sumTimings, 'function', 'tools/test-timings-merge.mjs exports sumTimings(measured, files)');
@@ -1022,7 +971,6 @@ test('test-timings-merge --sum: prints the table and exits 0, 1 or 2, and never 
   const dir = tmpDir('worca-cc-timings-sum-');
   const timingsFile = new URL('./timings.json', import.meta.url);
   const before = readFileSync(timingsFile);
-  // Real file names with made-up seconds: a run that merged them would change test/timings.json.
   const one = 'test/ui-one-model.test.mjs';
   const two = 'test/ui-history-shipit.test.mjs';
   try {

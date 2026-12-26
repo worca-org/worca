@@ -1,6 +1,3 @@
-// test/ui-mcp-view.test.mjs — Settings › MCP servers (spec §7): hashes, set list order and warning
-// dot, Used by × semantics, Team locks, Delete confirm, the read-only Servers view, Add server →
-// Save and test; plus the booted app's deep links.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,7 +13,6 @@ import { openTypedForm } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
@@ -96,7 +92,6 @@ function mount({ assignments = {}, over = {}, answer = async () => true, notify 
 const click = (el) => el.dispatchEvent(new doc.defaultView.Event('click', { bubbles: true }));
 const change = (el) => el.dispatchEvent(new doc.defaultView.Event('change', { bubbles: true }));
 const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
-/** A row's ⋯ (Remove and Delete live there): open it, then pick the item by its label. */
 const pickMore = (scope, label) => {
   click(scope.querySelector('.cx-more'));
   const item = [...doc.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === label);
@@ -327,7 +322,7 @@ test('a prompt or confirm answered after Back/Forward moved the page to another 
   await m.ctl.show('sets/billing');
   pickMore(m.host.querySelector('.cx-row[data-server="plugin:acme-tools/sentry"]'), 'Remove from set');
   await settle();
-  await m.ctl.show('');                                  // General paints while the confirm is up
+  await m.ctl.show('');
   answer(true);
   await settle();
   await m.ctl.show('sets/billing');
@@ -353,12 +348,12 @@ test('a prompt or confirm answered after Back/Forward moved the page to another 
 test('a save repaints under the user: the input being typed in keeps its text, caret and focus', async () => {
   const { host, ctl } = mount();
   await ctl.show('sets/billing');
-  click(host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));   // a user types only in a fold they opened
+  click(host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));
   const org = host.querySelector('[data-field="org"]');
   org.focus();
   org.value = 'acme-eu';
-  change(org);                                  // Enter: saved, and the focus stays in the field
-  org.value = 'acme-eu-2';                      // the user types on while the save lands
+  change(org);
+  org.value = 'acme-eu-2';
   await settle();
   const now = host.querySelector('[data-field="org"]');
   assert.notEqual(now, org, 'the pane was repainted');
@@ -508,7 +503,7 @@ test('a dialog closed while its action is out does no more: no write after the r
   const def = closable(mount({ over: { 'POST /api/mcp/servers/validate?edit=1': held({ ok: true, errors: [] }) } }));
   await def.ctl.show('servers');
   click(def.host.querySelector('[data-edit="manual:postgres-ro"]'));
-  while (gates.length) gates.shift()();   // the form's own check on opening
+  while (gates.length) gates.shift()();
   await leave(def, act(def, 'Save'));
   assert.deepEqual(def.writes().filter(([, p]) => !p.startsWith('/api/mcp/servers/validate')), [], 'Edit definition: closed while it is checked, so nothing is saved');
 
@@ -559,7 +554,7 @@ test('a dialog closed while its write is out: the answer closes no other dialog 
     assert.equal(typeof answer, 'function', 'the write is out');
     const next = { title: 'the next dialog', body: doc.createElement('div'), actions: [] };
     m.modal.opened = next;
-    if (then) await m.ctl.show(then);   // the person went on to another view
+    if (then) await m.ctl.show(then);
     const before = m.nav.length;
     answer();
     await going;
@@ -570,7 +565,6 @@ test('a dialog closed while its write is out: the answer closes no other dialog 
   } }))));
 });
 
-/** `key` answers only when `release()` is called. */
 const slowly = (data) => held({ ok: true, status: 200, data });
 
 test('a dialog that waits for a read stays away once the person typed in another one; with nothing typed it opens', async () => {
@@ -625,7 +619,7 @@ test('a write whose answer opens a set leaves the person on the page they went t
       await settle();
     }
     if (moves) { at.hash = '#connectors/servers'; await m.ctl.show('servers'); }
-    sets = SETS.slice(1);               // whatever the write changed: the list is another one now
+    sets = SETS.slice(1);
     release();
     await settle();
     assert.deepEqual(m.nav, moves ? [] : [row.to]);
@@ -646,7 +640,7 @@ test('a value typed or refused in a set stays when another row\'s save repaints 
   await toggle();
   assert.equal(org().value, 'acme-typo', 'typed, not sent yet');
   const sent = org();
-  change(sent);                       // sent, and another row saves before the answer
+  change(sent);
   await toggle();
   assert.notEqual(org(), sent, 'the set was painted anew');
   refuse();
@@ -677,7 +671,7 @@ test('a connector field, name or definition and its own save: what shows next is
     const m = mount({ over });
     await m.ctl.show(`sets/${TEAM}`);
     const host = () => m.host.querySelector('[data-field="host"]');
-    click(m.host.querySelector(`[data-fold="${TEAM}|policy:acme/platform/github"]`));   // a user types only in a fold they opened
+    click(m.host.querySelector(`[data-fold="${TEAM}|policy:acme/platform/github"]`));
     if (typed) {
       host().value = typed;
       change(host());
@@ -686,8 +680,6 @@ test('a connector field, name or definition and its own save: what shows next is
     }
     return { m, over, host, take: (body) => { gh.fields[0].value = body.values.host; return reply(200, { ok: true }); }, press: () => click(m.host.querySelector('[data-use-team="host"]')) };
   };
-  // The Billing set, whose saves and rereads the test answers itself: `puts` has one entry per save, `reads.fail` is the status that refuses a reread.
-  // Shop is a set with the same servers.
   const billing = async () => {
     const view = structuredClone(SET_VIEWS.billing);
     const org = view.members[0].fields.find((f) => f.key === 'org');
@@ -753,7 +745,7 @@ test('a connector field, name or definition and its own save: what shows next is
     { name: 'a save refused once another set with the same server is open: its field is not sent', run: async () => {
       const { m, org, box, enter, puts } = await billing();
       await enter('first');
-      org.value = 'first';                // Shop has that text already
+      org.value = 'first';
       await m.ctl.show('sets/shop');
       puts[0].refuse();
       await settle();
@@ -946,14 +938,14 @@ test('parseMcpParam: servers/<id> is the Servers view naming one server (a top b
 test('a value a repaint restored still saves when the user leaves the field; a change and its focusout save once', async () => {
   const { host, ctl, writes } = mount();
   await ctl.show('sets/billing');
-  click(host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));   // a user types only in a fold they opened
+  click(host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));
   const org = host.querySelector('[data-field="org"]');
   org.dispatchEvent(new doc.defaultView.FocusEvent('focusout', { bubbles: true }));
   await settle();
   assert.deepEqual(writes(), [], 'leaving a field that holds what the set holds saves nothing');
   org.focus();
-  org.value = 'acme-eu';                        // typed while another save's repaint was on its way
-  await ctl.show('sets/billing');               // that repaint keeps the text: to the browser it is no change any more
+  org.value = 'acme-eu';
+  await ctl.show('sets/billing');
   const again = host.querySelector('[data-field="org"]');
   assert.notEqual(again, org, 'the pane was repainted');
   assert.deepEqual([again.value, doc.activeElement === again], ['acme-eu', true]);
@@ -978,7 +970,6 @@ test('a value a repaint restored still saves when the user leaves the field; a c
   assert.equal(bad.writes().length, 2, 'a refused save is tried again when the user leaves the field');
 });
 
-// ── the booted app ───────────────────────────────────────────────────────────
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const html = readIndexHtml();
 class WSStub { constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; } send() {} close() {}
@@ -1059,7 +1050,6 @@ test('the Connectors page: its hashes (#connectors General, /sets/<id>, /servers
   ]);
 });
 
-// Import from other tools (ui/public/mcp-server-import.mjs, the real module): the Servers view's button and its wiring.
 const IMPORT_ROW = { id: 'cursor:user:files', tool: 'Cursor', scope: 'user', source: '~/.cursor/mcp.json', name: 'files', suggestedName: 'files',
   transport: 'stdio', command: 'npx', args: ['-y', 'files-mcp'], hasSecrets: false, inWorca: false, importable: true };
 const IMPORT_OVER = {

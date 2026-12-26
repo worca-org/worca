@@ -1,6 +1,3 @@
-// test/diff-anchor.test.mjs
-// The ONE anchor resolver behind POST …/comments and add_diff_comment. Pure: it
-// takes patch text, so no home and no DB — the test/diff-view.test.mjs shape.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveAnchor, hunkContext, patchMembers } from '../src/core/diff-anchor.mjs';
@@ -33,11 +30,6 @@ diff --git a/a.js b/a.js
 +beta
 `;
 
-// A DISTINCT fixture, not a `WS.replace(...)` of the `diff --git` line: splitPatchSections
-// takes `path` from the `+++ b/…` header (diff-view.mjs:69-71) and only falls back to the
-// `diff --git` header when `path` is still null (:85). Rewriting the header alone would leave
-// member b's section keyed on a.js, resolveAnchor would find it, and the assert.throws below
-// could never fire.
 const WS_SPLIT = `# proj-a-00000001
 diff --git a/a.js b/a.js
 --- a/a.js
@@ -105,9 +97,6 @@ test('resolveAnchor: every refusal (bad path/side/line, binary section, fraction
       bad({ path: 'src/a.js', side: 'new', line: 1, project: 'proj-a-00000001' }, /single project/);
     } },
     { name: 'resolveAnchor: binary and hunk-less sections are refused', run: () => {
-      // splitPatchSections falls back to the "diff --git" header for the path
-      // (diff-view.mjs:85), so a binary section IS in patchIndex — the refusal comes
-      // from parseFileSection's `binary` flag, not from a missing section.
       const bin = 'diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n';
       assert.throws(() => resolveAnchor(bin, { path: 'x.png', side: 'new', line: 1 }), /no textual diff/);
     } },
@@ -116,7 +105,6 @@ test('resolveAnchor: every refusal (bad path/side/line, binary section, fraction
         assert.throws(() => resolveAnchor(SIMPLE, { path: 'src/a.js', side: 'new', line }),
           /line must be a positive integer/, JSON.stringify(line));
       }
-      // Integer-valued strings and floats still resolve — only the fraction is new.
       assert.equal(resolveAnchor(SIMPLE, { path: 'src/a.js', side: 'new', line: '2' }).lineText, 'new');
       assert.equal(resolveAnchor(SIMPLE, { path: 'src/a.js', side: 'new', line: 2.0 }).lineText, 'new');
     } },
@@ -144,8 +132,6 @@ test('resolveAnchor: past the 500k parse cap early rows resolve and a tail row i
   assert.ok(big.length > 500_000, 'fixture really is over the cap');
   await checkRows([
     { name: 'resolveAnchor: a row past the 500k parse cap fails exactly as it fails to render', run: () => {
-      // The cap slices the RAW TEXT before parsing (diff-view.mjs:116-129), so the
-      // hunk survives but its tail rows are gone. Early lines still resolve.
       assert.doesNotThrow(() => resolveAnchor(big, { path: 'big.txt', side: 'new', line: 1 }));
       assert.throws(() => resolveAnchor(big, { path: 'big.txt', side: 'new', line: 59_999 }), /no new-side line/);
     } },
@@ -155,8 +141,6 @@ test('resolveAnchor: past the 500k parse cap early rows resolve and a tail row i
         assert.match(e.message, /get_run_diff can page to it/, 'and says the row may still be readable there');
         return true;
       });
-      // A line inside the parsed range that genuinely does not exist keeps the plain
-      // message — the cap is only mentioned when the cap is the reason.
       const short = `diff --git a/s.txt b/s.txt\n--- a/s.txt\n+++ b/s.txt\n@@ -1,1 +1,1 @@\n-a\n+b\n`;
       assert.throws(() => resolveAnchor(short, { path: 's.txt', side: 'new', line: 9 }),
         (e) => { assert.match(e.message, /has no new-side line 9 in this run's diff$/); return true; });
@@ -164,11 +148,6 @@ test('resolveAnchor: past the 500k parse cap early rows resolve and a tail row i
   ]);
 });
 
-// Real `git -c core.quotePath=false diff -M -l0 --no-color --no-ext-diff
-// --submodule=short --src-prefix=a/ --dst-prefix=b/` output for a file named
-// `old<TAB>secret.pem` renamed to `plain.txt`. quotePath=false does NOT stop this:
-// git C-quotes any name holding '"', '\', a tab or a control byte regardless, and
-// patches persisted before the pin (git-info.mjs:127) quote every non-ASCII name.
 const QUOTED_RENAME = `diff --git "a/old\\tsecret.pem" b/plain.txt
 similarity index 63%
 rename from "old\\tsecret.pem"
@@ -183,8 +162,6 @@ index 1781c2d..e9005ee 100644
 +CCC-edited
 `;
 
-// Both sides quoted: the section is keyed on the quoted literal, so only a caller
-// that already holds that string can name it.
 const QUOTED_BOTH = `diff --git "a/tab\\tname.pem" "b/tab\\tname.pem"
 index 04ec35a..d455f7f 100644
 --- "a/tab\\tname.pem"
@@ -197,11 +174,6 @@ index 04ec35a..d455f7f 100644
 `;
 
 test('resolveAnchor: a C-quoted path is refused — the floor cannot read it, so it fails CLOSED', () => {
-  // splitPatchSections keeps `"old\tsecret.pem"` verbatim (diff-view.mjs:72-73,
-  // 105-109), so isProtectedBasename tests the QUOTED string against `*.pem` and
-  // says no. get_run_diff has no such hole (splitUnifiedDiff un-C-quotes), and the
-  // new name is the plain, browser-listed `plain.txt` — so without this refusal a
-  // comment on old-side 2 persists `SECRET=hunter2` as its line_text.
   assert.throws(() => resolveAnchor(QUOTED_RENAME, { path: 'plain.txt', side: 'old', line: 2 }),
     (e) => {
       assert.equal(e.name, 'AnchorError');
@@ -209,11 +181,8 @@ test('resolveAnchor: a C-quoted path is refused — the floor cannot read it, so
       assert.doesNotMatch(e.message, /hunter2/, 'the refusal never echoes the row it refused');
       return true;
     });
-  // …and on the new side of the same section, which renders under an innocent name.
   assert.throws(() => resolveAnchor(QUOTED_RENAME, { path: 'plain.txt', side: 'new', line: 3 }), /git-quoted name/);
-  // Both sides quoted: refused under the quoted literal too, never resolved.
   assert.throws(() => resolveAnchor(QUOTED_BOTH, { path: '"b/tab\\tname.pem"', side: 'new', line: 2 }), /git-quoted name/);
-  // The REAL name is simply absent — the pre-existing behaviour, unchanged.
   assert.throws(() => resolveAnchor(QUOTED_BOTH, { path: 'tab\tname.pem', side: 'new', line: 2 }),
     /is not a file of this run's diff/);
 });
@@ -221,7 +190,6 @@ test('resolveAnchor: a C-quoted path is refused — the floor cannot read it, so
 test('hunkContext: `radius` rows either side, clipped at the hunk edges, with side markers', () => {
   assert.deepEqual(hunkContext(SIMPLE, { path: 'src/a.js', side: 'new', line: 2 }, 1),
     ['-old', '+new', '+added']);
-  // radius 3 around index 3 of a 5-row hunk clips to the whole hunk.
   assert.deepEqual(hunkContext(SIMPLE, { path: 'src/a.js', side: 'new', line: 3 }, 3),
     [' keep', '-old', '+new', '+added', ' line3']);
   assert.deepEqual(hunkContext('not a patch', { path: 'x', side: 'new', line: 1 }), []);
@@ -250,7 +218,6 @@ diff --git a/b.js b/b.js
     assert.doesNotMatch(e.message, /alpha-00000001/, 'and the owning member is not named either');
     return true;
   });
-  // The hint still fires for a member holding an ordinary file.
   assert.throws(() => resolveAnchor(ws, { project: 'alpha-00000001', path: 'b.js', side: 'new', line: 1 }),
     /is in: beta-00000002/);
 });

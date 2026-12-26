@@ -1,4 +1,3 @@
-// test/terminal-worktrees.test.mjs — worca-owned worktrees for a project branch (#573, D6).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -143,7 +142,7 @@ test('force removes a dirty folder; the cap evicts the least recently used clean
   writeFileSync(join(y.dir, 'wip.txt'), 'x\n');
   assert.deepEqual(await removeBranchWorktree(y.dir, { projectDirOf }), { removed: false, reason: 'dirty' });
   assert.deepEqual(await removeBranchWorktree(y.dir, { force: true, projectDirOf }), { removed: true });
-  const before = listBranchWorktrees().length;              // feat/x and main remain
+  const before = listBranchWorktrees().length;
   const { evicted } = await enforceBranchWorktreeCap({ max: before - 1, busyDirs: new Set(), projectDirOf });
   assert.equal(evicted.length, 1);
   assert.equal(listBranchWorktrees().length, before - 1);
@@ -154,14 +153,11 @@ test('a detached copy holding commits no branch reaches is never auto-removed (d
   assert.equal(m.detached, true);
   writeFileSync(join(m.dir, 'orphan.txt'), 'only-here\n');
   git(m.dir, 'add', '-A'); git(m.dir, 'commit', '-qm', 'orphan commit');
-  // release under `never`: refused, clean-dirty check alone would have let it through
   assert.deepEqual(await releaseBranchWorktree(m.dir, { keep: 'never', busyDirs: new Set(), projectDirOf }), { removed: false, reason: 'unpushed-commits' });
   assert.ok(existsSync(m.dir));
-  // the cap tries every entry, including this one, and still leaves it alone
   const { evicted } = await enforceBranchWorktreeCap({ max: 0, busyDirs: new Set(), projectDirOf });
   assert.ok(!evicted.includes(m.dir));
   assert.ok(existsSync(m.dir));
-  // the explicit Remove-folder path reports the same reason, and only an explicit force proceeds
   assert.deepEqual(await removeBranchWorktree(m.dir, { projectDirOf }), { removed: false, reason: 'unpushed-commits' });
   assert.deepEqual(await removeBranchWorktree(m.dir, { force: true, projectDirOf }), { removed: true });
   assert.equal(existsSync(m.dir), false);
@@ -171,10 +167,9 @@ test('closing and quickly reopening a branch terminal never removes the new term
   git(repo, 'branch', 'feat/z');
   const z = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/z' });
   const busy = new Set();
-  // The shell exited (nothing busy), then a new terminal opens the same branch while git works.
   const released = releaseBranchWorktree(z.dir, { keep: 'never', busyDirs: () => busy, projectDirOf });
   const again = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/z' });
-  busy.add(again.dir);                                       // its shell starts in it
+  busy.add(again.dir);
   await released;
   assert.ok(existsSync(again.dir), 'the reopened terminal\'s folder is there');
   assert.equal(git(again.dir, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), 'feat/z');

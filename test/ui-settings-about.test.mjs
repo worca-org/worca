@@ -1,11 +1,3 @@
-// test/ui-settings-about.test.mjs
-// Settings ▸ About card: version (linked to its release tag) + repo link, painted
-// from the `app` block of GET /api/settings, and the two feedback links ("Report a bug" /
-// "Suggest an improvement") that about-links.mjs repaints from `app.bugsUrl`. Plus the
-// update state from GET /api/app/version (issue #841): the Latest / Update available badge,
-// the What's new / Changes since links, the update-check switch, Check now and the sidebar marker.
-// One app per file (test/helpers/shared-app-boot.mjs); a card nothing has painted yet and the version answer the page
-// loads with are in test/ui-settings-about-first-load.test.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clockTime } from '../src/shared/format.mjs';
@@ -17,7 +9,6 @@ import { lastToast } from './helpers/feedback.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-// Fixture `app` values; deliberately not package.json's so painted and static states differ.
 const PAINTED_VERSION = '9.9.9-test';
 const PAINTED_REPO_URL = 'https://example.com/acme/widget';
 const PAINTED_REPO_TEXT = 'example.com/acme/widget';
@@ -31,8 +22,6 @@ const okBudget = () => ({
   remainingUsd: null, blocked: false,
 });
 
-// GET /api/settings as the real route answers it, `app` included. Keep `chat: {}`:
-// loadSettings hands it to paintChatSettings un-awaited, so a throw there fails the file.
 const okSettings = () => ({
   root: '', projectsRoot: '', projectsRootDefault: '/home/me', default: '/home/me',
   pipelineCostLimitUsd: null, totalCostLimitUsd: null, costLimitResetPeriod: 'monthly',
@@ -42,14 +31,12 @@ const okSettings = () => ({
 
 const settingsView = () => new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }).window.document.querySelector('.view[data-view="settings"]');
 
-// GET /api/app/version fixtures (issue #841).
 const vOutdated = () => ({ current: PAINTED_VERSION, latest: '10.0.0', status: 'outdated', enabled: true, checkedAt: '2026-10-23T00:00:00.000Z',
   links: { releaseNotes: 'https://docs.worca.dev/changelog/', whatsNew: 'https://docs.worca.dev/changelog/10.0.0/',
            compare: 'https://example.com/acme/widget/compare/worca-app-v9.9.9-test...worca-app-v10.0.0' } });
 const vLatest = () => ({ ...vOutdated(), latest: PAINTED_VERSION, status: 'up-to-date', links: { releaseNotes: 'https://docs.worca.dev/changelog/', whatsNew: '', compare: '' } });
 const vSource = () => ({ ...vLatest(), latest: null, status: 'source', checkedAt: null });
 
-// GET /api/app/update fixtures (issue #841: manual update).
 const uEligible = { canUpdate: true, reason: null, message: '', distTags: { latest: '10.0.0', rc: null }, autoRestartMin: '1.14.0', startCommand: 'worca ui', lastResult: null };
 const uShared = { ...uEligible, canUpdate: false, reason: 'shared', message: 'Updates are turned off on a shared install. Whoever runs this Worca updates it.' };
 const uNotSupervised = { ...uEligible, canUpdate: false, reason: 'not-supervised', message: 'This Worca was not started with worca ui, so it cannot restart itself. Update from a terminal:' };
@@ -57,8 +44,6 @@ const uFailed = { ...uEligible, lastResult: { state: 'failed', from: PAINTED_VER
 const uSource = { ...uEligible, canUpdate: false, reason: 'source', message: 'Run from a git checkout: update with git pull, then worca ui restart.' };
 
 const json = (b, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => b });
-/** The server. `version`: (url) => the GET /api/app/version answer, null for a refusal. `update`: the GET /api/app/update
- *  answer. `calls` gets { url, method, body } of every settings, version, update and health request. */
 const server = ({ version = () => null, update = uEligible, lost = false, scheduled = [], calls = [] } = {}) => (u, init) => {
   const method = init.method || 'GET';
   if (/\/api\/(app\/|health|settings)/.test(u)) calls.push({ url: u, method, body: init.body });
@@ -79,7 +64,6 @@ const server = ({ version = () => null, update = uEligible, lost = false, schedu
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: server() });
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
-/** The shared app with this server's answers: the window's focus makes the page ask for the version again. */
 async function boot(answers = {}) {
   const calls = [];
   await app.fresh({ fetchHandler: server({ ...answers, calls }) });
@@ -93,7 +77,6 @@ async function boot(answers = {}) {
 test('opening Settings paints the version and repo link from the server payload', async () => {
   const { $, openSettings } = await boot();
   await openSettings();
-  // None of these values is in index.html, so each line fails if paintAbout stops running.
   assert.equal($('#aboutVersion').textContent.trim(), PAINTED_VERSION, 'version painted from the payload');
   assert.equal($('#aboutVersion').getAttribute('href'), PAINTED_RELEASE_URL, 'version links to its release tag');
   assert.equal($('#aboutRepoLink').getAttribute('href'), PAINTED_REPO_URL, 'href painted from the payload');
@@ -102,8 +85,6 @@ test('opening Settings paints the version and repo link from the server payload'
   assert.equal($('#aboutRepoLink').getAttribute('rel'), 'noopener noreferrer', 'paint never drops rel');
 });
 
-// The feedback links: a table over three payloads through the pure about-links.mjs (no app.js),
-// each row on a fresh copy of the Settings markup.
 test('paintAboutInto points both feedback links at bugs.url (no doubled slash) and a missing bugsUrl leaves the static href alone', async () => {
   await checkRows([
     { name: 'paintAboutInto points both links at bugs.url from the settings payload', run: async () => {
@@ -122,9 +103,6 @@ test('paintAboutInto points both feedback links at bugs.url (no doubled slash) a
         'https://github.com/x/y/issues/new?labels=bug', 'no doubled slash');
     } },
     { name: 'a missing bugsUrl leaves the static markup href alone', run: async () => {
-      // A FRESH view per case: reusing the one the previous test repainted would assert
-      // against a value paintAboutInto had already written, which proves nothing about
-      // the static fallback.
       const view = settingsView();
       const before = view.querySelector('#aboutBugLink').getAttribute('href');
       assert.match(before, /\/issues\/new\?labels=bug$/,
@@ -283,7 +261,6 @@ test('the sidebar marker shows only while outdated and opens Settings › Genera
   ]);
 });
 
-// The pure painters (no app.js): malformed payloads never throw and always read as unknown.
 test('paintVersionStatusInto / paintUpdateMarkerInto: malformed payloads read as unknown, never throw', async () => {
   const sideFoot = () => {
     const dom = new JSDOM('<div id="side-foot"><a class="side-update" id="side-update" href="#settings" hidden aria-label="Update available" title="Update available"></a></div>');
@@ -335,7 +312,6 @@ test('paintVersionStatusInto / paintUpdateMarkerInto: malformed payloads read as
   ]);
 });
 
-// Manual update (issue #841): the Update row per eligibility, the failed callout, and the confirm → POST flow.
 test('outdated + eligible → "Update to 10.0.0" enabled, Choose version shown, no command', async () => {
   const { $, openSettings, tick } = await boot({ version: vOutdated, update: uEligible });
   await openSettings(); await tick(); await tick();

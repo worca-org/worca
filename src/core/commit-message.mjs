@@ -1,10 +1,3 @@
-// src/core/commit-message.mjs
-// The commit a run makes for its work (#1143): at teardown (run-harness `_commitWork`) and again by Apply to
-// branch (pipeline-delete `applyRetainedUnderLock`, through worktree `commitStagedWork`). Built WITHOUT a
-// model call, from run data only: a short summary (the newest plan's goal, else a cached overview narrative,
-// else the latest implementation review), the commit's own staged file stats, and a `Worca-Run: <id>` git
-// trailer. The task prompt is never read: it can hold internal notes, pasted logs or attachment text, and
-// this message rides the branch into a pull request.
 import { join } from 'node:path';
 import { readPipelineExtras } from './runs/run-record.mjs';
 import { newestPlanPath } from './runs/artifact-index.mjs';
@@ -19,14 +12,12 @@ export const SUMMARY_MAX = 600;
 export const FILE_ROWS_MAX = 20;
 
 const CONTROL = /[\x00-\x1f\x7f]/g;
-// Best first. A heading must START with the word ("1. Goal and scope"): "Task 3: Overview page" and "Non-goals" do not.
 const GOAL_HEADINGS = [/^(goals?|objectives?|purpose)\b/i, /^(summary|overview)\b/i, /^(problem|motivation)\b/i];
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const oneLine = (v) => String(v ?? '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
 const pathText = (v) => String(v ?? '').replace(CONTROL, '?');
 
-/** Words of `text` re-flowed at `width` columns. A word longer than `width` (a URL) keeps a line of its own. */
 export function wrapText(text, width = WRAP_WIDTH) {
   const out = [];
   let line = '';
@@ -38,12 +29,6 @@ export function wrapText(text, width = WRAP_WIDTH) {
   return out.join('\n');
 }
 
-/**
- * The goal of a plan, as one line of text: the first block under the best heading that names the goal
- * (GOAL_HEADINGS), else the first prose paragraph. Front matter,
- * fenced code, tables, blockquotes, HTML and rules are skipped; a list joins its items with "; ".
- * '' when nothing qualifies.
- */
 export function planGoal(markdown) {
   if (typeof markdown !== 'string' || !markdown.trim()) return '';
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
@@ -103,8 +88,6 @@ function plainLinks(s) {
   return out + s.slice(pos);
 }
 
-/** **Bold** as its text, on one line. The next closing `**` and the next line end are looked for once each, not from every
- *  opening one. */
 function plainBold(s) {
   const close = /(?<=\S)\*\*/g; const eol = /[\n\r\u2028\u2029]/g;
   const next = (re, from) => { re.lastIndex = from; return re.exec(s)?.index ?? Infinity; };
@@ -120,12 +103,6 @@ function plainBold(s) {
   return out + s.slice(pos);
 }
 
-/** `text` made safe and short for a commit body: links and bold markers dropped (`**` only: `__init__` and
- *  `2**3` are not bold), a reference after a closing keyword made inert so merging closes no issue, one line, at
- *  most SUMMARY_MAX characters (cut at a sentence end when one is past a third, else at a word, with "..."). Fails closed: ''
- *  when secret-scan.mjs finds anything in it (a credential, a broker token, an email address, an internal host,
- *  a home path), since the commit rides the branch into a pull request. A redactor is not used: the
- *  workspace-map one rewrites prose such as "Second pass: the fix" as "Second pass: *** fix". */
 export function cleanSummary(text) {
   const s = plainBold(plainLinks(String(text ?? '')))
     .replace(CONTROL, ' ')
@@ -141,12 +118,6 @@ export function cleanSummary(text) {
   return `${cut.slice(0, space > 0 ? space : SUMMARY_MAX)}...`;
 }
 
-/**
- * Parse `git diff --cached -M -z --name-status` and `… --numstat` output into the commit's file list.
- * A rename's numstat record is `a\td\t` followed by the old and new path as two NUL-separated fields.
- * @returns {{files:Array<{status:string, path:string, from?:string, added:number, removed:number, binary?:true}>,
- *           insertions:number, deletions:number}}
- */
 export function parseStagedChanges(nameStatusZ, numstatZ) {
   const counts = new Map();
   const nt = String(numstatZ ?? '').split('\0');
@@ -179,10 +150,6 @@ export function parseStagedChanges(nameStatusZ, numstatZ) {
   };
 }
 
-/**
- * What the next commit holds: the index against HEAD. `runGit(args)` runs git in the checkout and resolves
- * `{ ok, stdout }` (the harness's `_git`, worktree's own runner). Never throws: null when git fails.
- */
 export async function readStagedChanges(runGit) {
   try {
     const base = ['-c', 'core.quotePath=false', 'diff', '--cached', '--no-color', '--no-ext-diff', '-M', '-l0', '-z'];
@@ -215,12 +182,6 @@ function changesBlock(changes) {
   return `${head}\n\n${rows.join('\n')}`;
 }
 
-/**
- * The run's commit message. Paragraphs, in order, each dropped when empty: `worca: <title>`, the summary
- * wrapped at 72 columns, the staged file stats, and the `Worca-Run: <id>` trailer (always last, so git's
- * trailer parser reads it).
- * @param {{title?:string, runId?:string|null, summary?:string, changes?:ReturnType<typeof parseStagedChanges>|null}} o
- */
 export function buildRunCommitMessage({ title = '', runId = null, summary = '', changes = null } = {}) {
   const paras = [`worca: ${oneLine(title) || 'changes'}`];
   const body = wrapText(summary);
@@ -244,13 +205,6 @@ function latestWorkReviewSummary(reviews) {
   return '';
 }
 
-/**
- * The commit body's summary for one run, cleaned (cleanSummary): the newest plan's goal, else the cached
- * overview narrative (never generated here), else the latest implementation (or workspace) review summary.
- * A source cleanSummary rejects counts as absent: the next one is tried.
- * `storeRoot` is the store the plan index is relative to; `pipelineDir` the run folder. Never reads the task
- * prompt. Never throws: '' when there is nothing to say.
- */
 export async function readCommitSummary({ pipelineId = null, pipelineDir = null, storeRoot = null } = {}) {
   try {
     if (pipelineId && storeRoot) {
@@ -270,6 +224,6 @@ export async function readCommitSummary({ pipelineId = null, pipelineDir = null,
       if (review) return cleanSummary(review);
     }
   // Why: An error here would stop the commit of the work a run did.
-  } catch { /* best effort: no summary */ }
+  } catch {}
   return '';
 }

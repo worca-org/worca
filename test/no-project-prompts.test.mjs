@@ -1,4 +1,3 @@
-// test/no-project-prompts.test.mjs — P3 Task 6: what agents are told in a run without a project.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -84,7 +83,6 @@ test('the git ceiling reaches the agent on every engine: codex, copilot, goose a
     const opencode = fakeOpencode(mkdtempSync(join(host, 'opencode-')), 'ok');
     await runOpencodeProcess({ cwd: work, bin: opencode.bin, prompt: 'P', model: 'anthropic/x', scratchBase: join(host, 'scratch'), spawnEnv });
     assert.equal(opencode.env().GIT_CEILING_DIRECTORIES, join(host, 'runs', 'abcd1234'), 'opencode: its shell\'s git stops at runs/<id>');
-    // A spawn env without a ceiling (every git or folder run) adds none.
     const plain = fakeCodex(mkdtempSync(join(host, 'codex-plain-')), 'ok');
     await runCodexProcess({ cwd: work, bin: plain.bin, prompt: 'P', usageDir: host, spawnEnv: { MCPSECRET_X: 'v' } });
     assert.equal(plain.env().GIT_CEILING_DIRECTORIES, process.env.GIT_CEILING_DIRECTORIES);
@@ -129,7 +127,6 @@ test('generateClaudeMd: a sole no-project member gets the work/ intro, layout li
   assert.ok(text.includes('## Projects in this run\n\n*(none — a run without a project)*\n'), text);
   assert.doesNotMatch(text, /repos\/|git checkout|git worktree/);
   assert.doesNotMatch(text, /no CLAUDE\.md found in this project/);
-  // A git member keeps today's bytes.
   const git = generateClaudeMd({ pipelineId: 'abcd1234', members: [{ ...m, projectKey: 'site-00000001', projectName: 'site', worktreeDir: '/rr/repos/site-00000001', workMode: undefined }] }).text;
   assert.match(git, /one git checkout per project below/);
   assert.match(git, /## Project: site — repos\/site-00000001/);

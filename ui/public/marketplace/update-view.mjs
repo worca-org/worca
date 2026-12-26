@@ -1,5 +1,3 @@
-// ui/public/marketplace/update-view.mjs — the Update review sheet's pure renderers (marketplace P6, board 3.2): one card
-// per update and the footer. Pure: every function takes `doc` and returns detached DOM; no fetch, no state, no listeners.
 import { failedTitle } from '../action-errors.mjs';
 import { kindCounts, pluginIconKind, kindTile, chip } from './kinds.mjs';
 import { icon } from '../icons.mjs';
@@ -12,7 +10,6 @@ import { plural } from '../../../src/shared/text.mjs';
 const list = (v) => (Array.isArray(v) ? v : []);
 const sha7 = (sha) => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '');
 
-/** The state chip(s) of a card: what it is doing, or what its preview asks for; a stale preview adds a second. */
 function stateChips(doc, card) {
   switch (card.state) {
     case 'loading': return [chip(doc, 'off', 'Previewing…', { icon: 'spinner' })];
@@ -32,7 +29,6 @@ function stateChips(doc, card) {
   }
 }
 
-/** p.mk-mono.mk-diffstat: "<n> file(s) changed", then each present half, singular at 1 as git prints. */
 function diffstatLine(doc, ds) {
   const p = make(doc, 'p', 'mk-mono mk-diffstat', plural(ds.files, 'file changed', 'files changed'));
   if (ds.insertions != null) p.append(doc.createTextNode(', '), make(doc, 'span', 'mk-ins', plural(ds.insertions, 'insertion(+)', 'insertions(+)')));
@@ -40,7 +36,6 @@ function diffstatLine(doc, ds) {
   return p;
 }
 
-/** The fold under the commits button: commits, diffstat, What changes and — when it must be ticked — the review tick. */
 function panel(doc, card) {
   const p = card.preview;
   const box = make(doc, 'div', 'mk-upd-panel');
@@ -81,7 +76,6 @@ function panel(doc, card) {
   return box;
 }
 
-/** section.mk-upd: the plugin icon, name, version range, state chip(s) and Include; the error; commits and their fold. */
 export function renderUpdateCard(doc, card) {
   const el = make(doc, 'section', 'mk-upd');
   el.dataset.name = card.name;
@@ -120,7 +114,6 @@ export function renderUpdateCard(doc, card) {
   return el;
 }
 
-/** The footer: [the "k of n ready" meta, the "only" button, the primary]; `fs` = footState(cards). */
 export function renderUpdateFoot(doc, fs) {
   const meta = make(doc, 'span', 'mk-meta mk-upd-meta mk-foot-start', fs.meta);
   const only = make(doc, 'button', 'btn mk-upd-only', fs.only || '');

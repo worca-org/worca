@@ -1,5 +1,3 @@
-// The text of ui/server.mjs for source scans in tests (#919). Names only this one file, so tools/test-related.mjs
-// links a test that scans the server to server.mjs and nothing else.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,9 +5,6 @@ import { fileURLToPath } from 'node:url';
 export const SERVER_MJS = 'ui/server.mjs';
 const UI_DIR = path.dirname(fileURLToPath(new URL('../../ui/server.mjs', import.meta.url)));
 
-/** ui/server.mjs plus its own modules (ui/server/, by name) plus, on a split tree, every route file in
- *  ui/routes/index.mjs order (feature indexes followed). `routes: false` returns ui/server.mjs alone (its own size, e.g.
- *  for the size cap). */
 export function readServerSource(uiDir = UI_DIR, { routes: withRoutes = true } = {}) {
   const main = fs.readFileSync(path.join(uiDir, 'server.mjs'), 'utf8');
   if (!withRoutes) return main;

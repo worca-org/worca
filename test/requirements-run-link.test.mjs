@@ -1,6 +1,3 @@
-// test/requirements-run-link.test.mjs — starts go through the run handler; run events reach the feature
-// (plans/requirements-a2-design.md D6, D9, D10). The hook on its own, then ui/server.mjs in-process in mock
-// mode: a Ready feature starts a real mock run, and its first state event links the pipeline id.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -47,12 +44,12 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  if (mod) await stopAndSettle(mod._testing.ctx.runs);   // a stopped run still tears down and flushes its live log
+  if (mod) await stopAndSettle(mod._testing.ctx.runs);
   srv?.closeAllConnections?.();
   if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
   // Why: On Windows rm retries an open SQLite file for minutes: close the database first.
-  (await import('../src/core/db.mjs'))._resetForTests();   // release the sqlite handle (Windows cannot unlink an open file)
+  (await import('../src/core/db.mjs'))._resetForTests();
   await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
 });
 
@@ -70,7 +67,6 @@ const waitFor = async (pred, ms = 5000, what = 'condition') => {
   }
 };
 
-/** A feature with one stored start for `runId` (no run behind it): what the hook looks up. */
 function featureWithStart(runId) {
   const f = store.createFeature({ scopeType: 'project', scopeKey: projKey, title: 'Hook', description: 'd' }, { by: 't' });
   store.createStart({ featureSeq: f.seq, version: 1, runId, spec: f.spec, title: f.title, ready: true, failing: [] }, { by: 't' });
@@ -93,21 +89,21 @@ test('the hook: links once, notifies on a link or a status change, clears on don
   const seen = [];
   const hook = createRunEventHook({ notify: (seq) => seen.push(seq) });
   const seq = featureWithStart('run-link-1');
-  hook('run-link-1', 'state', { status: 'running' });             // no id yet: a status, so one notify
+  hook('run-link-1', 'state', { status: 'running' });
   assert.deepEqual(seen, [seq]);
   assert.equal(store.startByRunId('run-link-1').pipelineId, null);
-  hook('run-link-1', 'state', { id: 'abcd1234', status: 'running' });   // the link alone notifies
+  hook('run-link-1', 'state', { id: 'abcd1234', status: 'running' });
   assert.equal(store.startByRunId('run-link-1').pipelineId, 'abcd1234');
   assert.deepEqual(seen, [seq, seq]);
-  hook('run-link-1', 'state', { id: 'abcd1234', status: 'running' });   // nothing new
-  hook('run-link-1', 'state', { id: 'ffff0000', status: 'running' });   // never relinked
+  hook('run-link-1', 'state', { id: 'abcd1234', status: 'running' });
+  hook('run-link-1', 'state', { id: 'ffff0000', status: 'running' });
   assert.equal(store.startByRunId('run-link-1').pipelineId, 'abcd1234');
   assert.deepEqual(seen, [seq, seq]);
-  hook('run-link-1', 'state', { id: 'abcd1234', status: 'paused' });    // a status change
+  hook('run-link-1', 'state', { id: 'abcd1234', status: 'paused' });
   assert.deepEqual(seen, [seq, seq, seq]);
   hook('run-link-1', 'done', { status: 'stopped' });
   assert.deepEqual(seen, [seq, seq, seq, seq]);
-  hook('run-link-1', 'state', { id: 'abcd1234', status: 'stopped' });   // cleared on done: news again
+  hook('run-link-1', 'state', { id: 'abcd1234', status: 'stopped' });
   assert.deepEqual(seen, [seq, seq, seq, seq, seq]);
 });
 
@@ -124,7 +120,7 @@ test('the hook: first state with an id links and notifies once; done without a s
   assert.deepEqual(seen, [seq, seq]);
   const seq3 = featureWithStart('run-link-3');
   hook('run-link-3', 'error', { message: 'boom' });
-  hook('run-link-3', 'error', { message: 'boom' });   // cleared after the first: reported again
+  hook('run-link-3', 'error', { message: 'boom' });
   assert.deepEqual(seen, [seq, seq, seq3, seq3]);
 });
 
@@ -145,7 +141,7 @@ test('the hook: a throwing notify never throws out', () => {
 test('server: a Ready feature starts a mock run through the run handler; its pipeline id is linked', async () => {
   const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const frames = [];
-  ws.on('message', (d) => { try { const m = JSON.parse(String(d)); if (m.type === 'requirements-changed') frames.push(m); } catch { /* other frames */ } });
+  ws.on('message', (d) => { try { const m = JSON.parse(String(d)); if (m.type === 'requirements-changed') frames.push(m); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   try {
     const c = await call('POST', '/api/requirements', { scopeType: 'project', scopeKey: projKey, title: 'Cancel order', description: 'Before it ships' });
@@ -168,18 +164,14 @@ test('server: a Ready feature starts a mock run through the run handler; its pip
     v = (await call('GET', `/api/requirements/${seq}`)).json;
     assert.equal(v.feature.starts[0].runId, runId);
 
-    // The hook (not the view's fallback) links: read the row directly, without a GET in between.
     const pipelineId = await waitFor(() => store.startByRunId(runId).pipelineId, 10000, 'pipeline id');
     assert.match(pipelineId, /^[0-9a-f]{8}$/);
-    // The start route sends exactly one frame; any further one for this seq came from the run-event hook.
     await waitFor(() => frames.filter((f) => f.seq === seq).length >= before + 2, 10000, 'a run-event frame');
     v = (await call('GET', `/api/requirements/${seq}`)).json;
     assert.equal(v.feature.starts[0].pipelineId, pipelineId);
     assert.equal(v.feature.starts[0].run.href, `#running/${runId}`);
     assert.equal(typeof v.feature.starts[0].run.status, 'string');
 
-    // The wf_auto mock run parks on its workflow question: stop it and let the stop land, so the server can
-    // close and the temp dir can go (Windows). The stop is a status change, so the feature hears it too.
     const heard = frames.filter((f) => f.seq === seq).length;
     mod._testing.ctx.runs.get(runId).orch.stop();
     const settled = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
@@ -203,12 +195,10 @@ test('the hook: a resumed run (a new UUID, the same pipeline id) is still the fe
   hook('run-before-resume', 'state', { id: 'aced0001', status: 'running' });
   hook('run-before-resume', 'done', { status: 'paused' });
   assert.deepEqual(seen, [seq, seq]);
-  // resumeRun registers a new UUID; its first state carries the pipeline id
   hook('run-after-resume', 'state', { id: 'aced0001', status: 'running' }, 'aced0001');
   assert.deepEqual(seen, [seq, seq, seq]);
   hook('run-after-resume', 'state', { id: 'aced0001', status: 'running' }, 'aced0001');
   assert.deepEqual(seen, [seq, seq, seq], 'nothing new');
-  // done carries no id: the entry's pipeline id (wireRun's 4th argument) finds the start
   hook('run-after-resume', 'done', { status: 'done' }, 'aced0001');
   assert.deepEqual(seen, [seq, seq, seq, seq]);
   hook('run-other-resume', 'error', { message: 'x' }, null);
@@ -222,7 +212,6 @@ test('server: runSummary finds a resumed run by its pipeline id; href is the liv
     const db = (await import('../src/core/db.mjs')).getDb();
     db.prepare("INSERT INTO pipelines (id, project_key, target, title, status, phase, total_cost_usd) VALUES ('fade0001', ?, 'project', 'R', 'paused', 'test', 1.5)").run(projKey);
     db.prepare("INSERT INTO pipelines (id, project_key, workspace_key, target, title, status, phase) VALUES ('fade0002', ?, 'wsk-1', 'workspace', 'W', 'done', 'learn')").run(projKey);
-    // a resumed run: a new runs-Map UUID driving the same pipeline
     const entry = { id: 'resumed-uuid-1', orch: {}, kind: 'run', pipelineId: 'fade0001', status: 'running' };
     mod._testing.ctx.runs.set(entry.id, entry);
     try {
@@ -284,7 +273,6 @@ test('server: runSummary says waiting while the live run has a pending question'
   } finally { mod._testing.ctx.runs.delete(entry.id); }
 });
 
-/** Stops a live mock run and waits until it settled, so the server can close and the temp dir can go (Windows). */
 async function stopRun(runId) {
   mod._testing.ctx.runs.get(runId)?.orch?.stop?.();
   const done = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
@@ -303,7 +291,6 @@ test('server: a start copies the switched-on files into the run\'s pipeline unde
   await call('POST', `/api/requirements/${seq}/answers`, { roundTurnId: v.feature.pending.turnId, useRecommended: true });
   await waitFor(async () => (await call('GET', `/api/requirements/${seq}`)).json.feature.status === 'done', 8000, 'done');
   await call('POST', `/api/requirements/${seq}/assumptions`, { confirmOpen: true });
-  // A document of the scope's brief with the same display name as a feature file: the run gets "notes (2).md"
   const brief = store.beginBrief('project', projKey);
   store.saveBriefResult(brief.id, { sections: { product: 'P', users: [], terms: [], areas: [] } });
   let runId = null;
@@ -316,7 +303,6 @@ test('server: a start copies the switched-on files into the run\'s pipeline unde
     for (const a of v.feature.attachments) assert.equal((await call('PATCH', a.href, { sendWithRun: true })).status, 200);
     for (const a of v.feature.briefDocuments) assert.equal((await call('PATCH', a.href, { sendWithEveryRun: true })).status, 200);
 
-    // A start the run handler refuses (an unknown workflow) answers without a path and stores nothing
     const no = await call('POST', `/api/requirements/${seq}/start`, { workflowId: 'wf_no_such_workflow' });
     assert.ok(no.status >= 400 && no.status < 500, JSON.stringify(no.json));
     assert.doesNotMatch(JSON.stringify(no.json), /orchestrator-extras/);
@@ -327,13 +313,11 @@ test('server: a start copies the switched-on files into the run\'s pipeline unde
     runId = s.json.runId;
     assert.deepEqual(s.json.feature.starts[0].files.map((x) => [x.name, x.from]),
       [['notes.md', 'feature'], ['mock.md', 'feature'], ['spec: v2?.md', 'feature'], ['notes.md', 'brief']], 'the start row keeps the display names');
-    // createPipeline copies them into <pipeline>/extras, the copy the run's agents read
     const pdir = await waitFor(() => mod._testing.ctx.runs.get(runId)?.orch?.pipeline?.dir, 10000, 'the pipeline dir');
     await waitFor(() => { try { return readdirSync(join(pdir, 'extras')).length === PIPE.length; } catch { return false; } }, 10000, 'the pipeline extras');
     assert.deepEqual(readdirSync(join(pdir, 'extras')).sort(), PIPE);
     assert.equal(readFileSync(join(pdir, 'extras', 'notes.md'), 'utf8'), 'notes');
     assert.equal(readFileSync(join(pdir, 'extras', 'notes (2).md'), 'utf8'), 'the brief\'s notes', 'same-named files never overwrite each other');
-    // then the staged folder goes: no orchestrator-extras-<runId> is left behind
     const staged = join(tmpdir(), `orchestrator-extras-${runId}`);
     await waitFor(() => !existsSync(staged), 10000, 'the staged folder to go');
     assert.deepEqual(readdirSync(join(pdir, 'extras')).sort(), PIPE, 'the pipeline keeps its own copy');
@@ -371,7 +355,6 @@ test('server: POST /api/run never takes _extrasPaths from its body', async () =>
   } finally { await stopRun(runId); }
 });
 
-// ---- A6 D15: a run started from an exported feature is linked to the ticket the way a run started from a ticket is ----
 test('server: Start with Report back makes a plugin pipeline row; write-back reports to the ticket (mock); _reportTo from HTTP is ignored', async () => {
   const { linkPlugin } = await import('../src/core/plugin-store.mjs');
   const { createProfile, readPluginState } = await import('../src/core/plugin-config.mjs');
@@ -402,7 +385,6 @@ test('server: Start with Report back makes a plugin pipeline row; write-back rep
     const last = JSON.parse(readPluginState('jira-source', 'acme').lastReport);
     assert.deepEqual([last.id, last.status, last.inputs], ['SHOP-123', 'completed', { writeBack: 'yes' }]);
   } finally { await stopRun(runId); }
-  // a body's _reportTo from HTTP is never read: the run stays a markdown run
   const r = await call('POST', '/api/run', { projectDir: projDir, promptMarkdown: '# Hello\n\nA run.', title: 'Plain', workflowId: 'wf_auto',
     _reportTo: { plugin: 'jira-source', sourceId: 'jira', profile: 'acme', taskId: 'SHOP-1', inputs: { writeBack: 'yes' } } });
   runId = r.json.runId || r.json.id;

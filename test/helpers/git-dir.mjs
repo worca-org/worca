@@ -1,23 +1,18 @@
-// test/helpers/git-dir.mjs
 import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 import { tmpDir } from './tmp.mjs';
 
-/** A throwaway git repo with one empty commit — the shape every orchestrator
- *  suite needs (a checkpoint ref must be resolvable). Same one-liner the
- *  orchestrator-* suites inline today. */
 export function gitDir(tag = 'graph') {
   const dir = tmpDir(`worca-cc-${tag}-`);
   execSync('git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init', { cwd: dir });
   return dir;
 }
 
-// ── Templates: built once per test process, copied per caller ─────────────────────────────
-const _templates = new Map(); // key → template dir (never handed out; callers get copies)
+const _templates = new Map();
 process.on('exit', () => {
   for (const d of _templates.values()) {
-    try { rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* best effort */ }
+    try { rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch {}
   }
 });
 
@@ -43,20 +38,10 @@ function git(cwd, args) {
 
 function copyOf(src, { tag, prefix = `worca-cc-${tag}-`, into = null }) {
   const dir = into ? (mkdirSync(into, { recursive: true }), into) : tmpDir(prefix);
-  // verbatimSymlinks: the default rewrites a relative symlink to an absolute path INTO the template.
   cpSync(src, dir, { recursive: true, verbatimSymlinks: true });
   return dir;
 }
 
-/** A repo copied from a per-process template: 0 git spawns per fixture instead of 2–7.
- *  Defaults reproduce gitDir() (host default branch, identity only via -c, one empty commit).
- *  The private freshRepo() copies need
- *    templateRepo(tag, { branch: 'main', user: true, files: { 'README.md': '# hi\n' } })
- *  (init -b main, user.email/name stored in .git/config, the files committed as "init").
- *  { commit: false } = `git init` only. `prefix` replaces the default `worca-cc-<tag>-` mkdtemp prefix
- *  (a freshRepo's own prefix: the project slug derives from the basename); `into` copies into that
- *  directory instead (a member dir under a workspace root, e.g. makeWorkspace's join(root, name)).
- *  Copies are the CALLER's to remove (push them onto the file's cleanup list). */
 export function templateRepo(tag = 'repo', { commit = true, branch = null, user = false, files = null, prefix, into } = {}) {
   const key = `repo:${JSON.stringify({ commit, branch, user, files })}`;
   if (!_templates.has(key)) {
@@ -67,7 +52,6 @@ export function templateRepo(tag = 'repo', { commit = true, branch = null, user 
   return copyOf(_templates.get(key), { tag, prefix, into });
 }
 
-/** The template repo templateRepo copies: init, optional stored identity and files, optional first commit. */
 function buildRepo(t, { commit, branch, user, files }) {
   git(t, branch ? ['init', '-q', '-b', branch] : ['init', '-q']);
   if (user) { git(t, ['config', 'user.email', 't@t']); git(t, ['config', 'user.name', 't']); }
@@ -83,9 +67,6 @@ function buildRepo(t, { commit, branch, user, files }) {
   }
 }
 
-/** [templateSpelling, copySpelling] pairs: git records a path as given OR realpath'd (a relative
- *  `git clone origin.git b` stores /private/var/… on macOS while tmpdir() is /var/…), and on
- *  Windows possibly with forward slashes. Longest first, so a prefix never splits a longer form. */
 function spellingPairs(src, dir) {
   const pairs = new Map();
   for (const [s, d] of [[src, dir], [realpathSync(src), realpathSync(dir)]]) {
@@ -95,9 +76,6 @@ function spellingPairs(src, dir) {
   return [...pairs].sort((x, y) => y[0].length - x[0].length);
 }
 
-/** Git metadata files that can hold an absolute path: config (remote URLs), gitfiles (.git of a
- *  linked worktree), worktrees/<id>/gitdir, objects/info/alternates, and FETCH_HEAD (its lines
- *  name the fetched URL; git-sync's lastFetchedAt matches them against remote.origin.url). */
 const META = new Set(['config', '.git', 'gitdir', 'alternates', 'FETCH_HEAD']);
 function metaFiles(dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -108,12 +86,7 @@ function metaFiles(dir, out = []) {
   return out;
 }
 
-/** A multi-repo world (bare origin + clones, in whatever layout `build` makes under its root),
- *  built ONCE per process per `key`, then copied per caller. Absolute template paths in git
- *  metadata are rewritten to the copy; a leftover throws (a copy that fetched from or pushed
- *  into the template would corrupt every later copy silently). `key` is required: anonymous
- *  builds have no name, so keying on build.name hands two different worlds the same copy. */
-export function templateWorld(key, build /* (root) => void, runs once */, tag = 'world') {
+export function templateWorld(key, build, tag = 'world') {
   if (typeof key !== 'string' || !key) throw new TypeError('templateWorld(key, build): key must be a non-empty string');
   const k = `world:${key}`;
   if (!_templates.has(k)) {
@@ -139,8 +112,6 @@ export function templateWorld(key, build /* (root) => void, runs once */, tag = 
   return dir;
 }
 
-/** Writes `text` over the committed `file` of `dir`, of the same length, so that only the time of the index can tell git
- *  about it: git goes by size and time in this repository, the file keeps its time, and the index was written in that second. */
 export function editInTheIndexSecond(dir, file, text) {
   const at = Math.floor(Date.now() / 1000) - 3600;
   const git = (...args) => { const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); };

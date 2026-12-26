@@ -1,5 +1,3 @@
-// ui/public/marketplace/browse.mjs — the Browse tab (marketplace P3, board 1.1, 4.2; CONTRACT §5): the search and facet
-// rail, the grouped plugin tiles, the header's health, refresh and Add marketplace, and the empty states.
 import { KIND_ORDER, KINDS, chip, glyphTile, kindTile, addsSummary, secretsSummary } from './kinds.mjs';
 import { filterCatalog, groupCatalog, facetCounts, marketplaceHealth, shortDate } from './catalog.mjs';
 import { relTime, renderNeedsGit } from '../plugins-view.mjs';
@@ -10,7 +8,6 @@ import { plural } from '../../../src/shared/text.mjs';
 
 const EMPTY_URL = 'Enter a marketplace repo (https://github.com/owner/repo, owner/repo, or a local path).';
 
-/** A Browse tile: button.mk-tile[data-key]; its accessible name is its visible text (LC-P3-14). */
 export function renderTile(doc, item) {
   const tile = button(doc, null, { cls: 'mk-tile' });
   tile.dataset.key = item.key;
@@ -19,7 +16,7 @@ export function renderTile(doc, item) {
   if (item.version) {
     const dot = make(doc, 'span', null, '·');
     dot.setAttribute('aria-hidden', 'true');
-    const sha = !item.row?.version && !item.entry?.version;   // a sha standing in for a missing version: mono (SM30)
+    const sha = !item.row?.version && !item.entry?.version;
     meta.append(make(doc, 'span', sha ? 'mk-ver mk-sha' : 'mk-ver', item.version), dot);
   }
   meta.append(item.row?.linked ? chip(doc, 'n', 'linked', { icon: 'link' }) : make(doc, 'span', 'mk-tile-mkt', item.marketplace.name));
@@ -40,7 +37,6 @@ export function renderTile(doc, item) {
   return tile;
 }
 
-/** SM20: the "No marketplaces yet" block with its inline add; errors stay in the form. P7's tab reuses it. */
 export function renderNoMarketplaces(doc, { onAdd }) {
   const box = make(doc, 'div', 'mk-empty mk-empty-mkts');
   const form = make(doc, 'form', 'mk-empty-add');
@@ -68,7 +64,7 @@ export function renderNoMarketplaces(doc, { onAdd }) {
     const url = input.value.trim();
     if (!url) { fieldError(input, EMPTY_URL); return; }
     busy = true;
-    add.setAttribute('aria-disabled', 'true');   // not `disabled`: a focused Add keeps its focus
+    add.setAttribute('aria-disabled', 'true');
     add.setAttribute('aria-busy', 'true');
     let r;
     try { r = await onAdd(url, add); } catch (e) { r = { ok: false, data: { error: e.message } }; } finally {
@@ -113,8 +109,6 @@ function group(doc, g) {
   return s;
 }
 
-// Nothing to show: no plugins at all (bag tile + the corpus line), a search with no match (title + Clear search),
-// or facets that exclude everything (no title, Clear filters — LC-P3-7).
 function empty(doc, state) {
   const box = make(doc, 'div', 'mk-empty');
   const corpus = make(doc, 'p', 'mk-meta', `${plural(state.catalog.length, 'plugin')} in ${plural(state.marketplaces.length, 'marketplace')}`);
@@ -129,7 +123,6 @@ function empty(doc, state) {
   return box;
 }
 
-// The rail and grid shell, built once per panel: the search field and Hide installed survive every re-render.
 function shell(doc, panel, page) {
   const root = make(doc, 'div', 'mk-browse');
   const rail = make(doc, 'div', 'mk-rail');
@@ -184,7 +177,7 @@ function shell(doc, panel, page) {
 }
 
 function header(doc, state, el, page) {
-  if (state.loaded && !state.marketplaces.length) return;   // board 4.2: the inline add is the one action
+  if (state.loaded && !state.marketplaces.length) return;
   const { unreachable, syncedAt } = marketplaceHealth(state.marketplaces);
   if (unreachable) {
     const health = make(doc, 'a', 'badge mk-chip mk-chip-warn mk-health');
@@ -208,9 +201,8 @@ function header(doc, state, el, page) {
   el.append(refresh, add);
 }
 
-/** The Browse tab spec (CONTRACT §3.5). */
 export function browseTab({ doc }) {
-  const shells = new WeakMap();   // panel -> its rail and grid shell
+  const shells = new WeakMap();
   function render(state, panel, page) {
     if (!state.marketplaces.length) {
       if (!panel.firstElementChild?.classList.contains('mk-empty-mkts')) {
@@ -239,7 +231,6 @@ export function browseTab({ doc }) {
   return { label: 'Browse', count: (state) => state.catalog.length, header: (state, el, page) => header(doc, state, el, page), render };
 }
 
-/** The 'browse' action: reset the filters to { q: '', adds, from, hideInstalled: false }, then select Browse (SM63). */
 export function browseAction(page) {
   return ({ adds = null, from = null } = {}) => {
     page.setFilters({ q: '', adds, from, hideInstalled: false });

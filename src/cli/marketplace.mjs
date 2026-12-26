@@ -1,4 +1,3 @@
-// src/cli/marketplace.mjs — `worca marketplace add|list|refresh|remove` (docs/plugins.md).
 import process from 'node:process';
 import { argsWith, confirmPlugin } from './shared.mjs';
 
@@ -15,8 +14,6 @@ working, including updates (install provenance lives in plugins.lock.json).
 Exit codes: 0 ok, 1 failure, 2 usage/validation errors.
 `;
 
-/** `worca marketplace <verb> …` — dispatch. Seeds the builtin marketplace
- *  lazily (a no-op file write after the first time; never any git work). */
 export async function cmdMarketplace(argv, { out, c, fail }) {
   const pluginArgs = argsWith(fail);
   const verb = argv[0];
@@ -26,7 +23,7 @@ export async function cmdMarketplace(argv, { out, c, fail }) {
     return 0;
   }
   const mkt = await import('../core/marketplaces.mjs');
-  try { mkt.seedBuiltinMarketplace(); } catch { /* registry unwritable: go on without the builtin */ }
+  try { mkt.seedBuiltinMarketplace(); } catch {}
   try {
     switch (verb) {
       case 'add': {
@@ -43,7 +40,7 @@ export async function cmdMarketplace(argv, { out, c, fail }) {
       case 'list': {
         const entries = mkt.listMarketplaces();
         if (!entries.length) {
-          mkt.readMarketplaces({ toChange: true });   // a damaged list lists nothing: say that
+          mkt.readMarketplaces({ toChange: true });
           out('No marketplaces registered. Add one with `worca marketplace add <repo-url>`.');
           return 0;
         }
@@ -59,7 +56,7 @@ export async function cmdMarketplace(argv, { out, c, fail }) {
         const entries = a._[0] ? [await mkt.syncMarketplace(a._[0])] : await mkt.refreshAllMarketplaces();
         for (const m of entries) {
           const sync = m.lastSync ? `${m.lastSync.sha.slice(0, 7)} (${m.plugins.length} plugins)` : 'never synced';
-          out(`${m.name}\t${sync}${mkt.marketplaceNeedsGit(m.url) ? '\tneeds git' : ''}`);   // kept as stored until git is back
+          out(`${m.name}\t${sync}${mkt.marketplaceNeedsGit(m.url) ? '\tneeds git' : ''}`);
           for (const w of m.warnings || []) out(c('yellow', `  warning: ${w}`));
         }
         return 0;

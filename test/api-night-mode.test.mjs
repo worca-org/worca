@@ -1,7 +1,3 @@
-// test/api-night-mode.test.mjs
-// Night mode over HTTP: the per-run opt-in on POST /api/run, the run-view switch
-// POST /api/run/night, the night-decision → question-resolved mapping, the decisions
-// read route, and the settings / project config round trips.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';

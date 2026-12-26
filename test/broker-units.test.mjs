@@ -1,7 +1,3 @@
-// test/broker-units.test.mjs
-// Pure parts of the credential broker (plans/credential-broker-design.html §8.1):
-// config, slots, vault, tokens, usage, scrub, and worca's guard, billing, redaction
-// and error-class wiring.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -23,8 +19,6 @@ import { PREDEFINED_LIST_PRICES as FROM_CONFIG } from '../src/core/config.mjs';
 
 const SECRET = 'x'.repeat(40);
 const VK = randomBytes(32).toString('base64');
-
-// ── config ───────────────────────────────────────────────────────────────────
 
 test('config: single mode needs only the mode and the secret', () => {
   const { config, errors } = readBrokerConfig({ WORCA_BROKER_MODE: 'single', WORCA_BROKER_SECRET: SECRET, WORCA_BROKER_KEY_ANTHROPIC: 'sk-ant-abc123456789' });
@@ -74,8 +68,6 @@ test('config: durations and vault keys', () => {
   assert.equal(decodeVaultKey(randomBytes(32).toString('base64url')).length, 32);
 });
 
-// ── slots ────────────────────────────────────────────────────────────────────
-
 test('slots: built-ins pin their upstreams; local exists only when named', () => {
   const ids = builtinSlots().map((s) => s.id);
   assert.deepEqual(ids, ['anthropic', 'openai', 'openrouter', 'copilot']);
@@ -94,8 +86,6 @@ test('slots: upstream must be an origin, https unless private', () => {
   assert.match(upstreamIssue('http://llm.acme.dev'), /https/);
   assert.match(upstreamIssue('https://llm.acme.dev/v1'), /origin only/);
   assert.match(upstreamIssue('https://u:p@llm.acme.dev'), /credentials/);
-  // An address is judged by what it reaches: a public IPv6 or a v4-mapped public address is no private network, so a
-  // credential must not travel there in clear text; loopback and private networks of either family are.
   for (const pub of ['http://[2001:4860:4860::8888]', 'http://[::ffff:8.8.8.8]:8000', 'http://[64:ff9b::808:808]', 'http://8.8.8.8'])
     assert.match(upstreamIssue(pub) ?? '', /https/, pub);
   for (const priv of ['http://[::1]:11434', 'http://[fd00::1]:8000', 'http://[::ffff:10.0.0.2]', 'http://100.64.0.1:8000', 'http://127.0.0.1:9999'])
@@ -123,8 +113,6 @@ test('slots: the path allowlist is exact and refuses anything a normaliser could
   }
 });
 
-// ── vault ────────────────────────────────────────────────────────────────────
-
 test('vault: round trip; a row moved to another person or slot, a tampered row, or another key all fail', () => {
   const key = randomBytes(32);
   const s = seal(key, 'sk-ant-secret-value-1234', { billTo: 'ada@acme.dev', slot: 'anthropic' });
@@ -132,15 +120,13 @@ test('vault: round trip; a row moved to another person or slot, a tampered row, 
   assert.throws(() => open(key, s, { billTo: 'bob@acme.dev', slot: 'anthropic' }));
   assert.throws(() => open(key, s, { billTo: 'ada@acme.dev', slot: 'openai' }));
   assert.throws(() => open(randomBytes(32), s, { billTo: 'ada@acme.dev', slot: 'anthropic' }));
-  const flipped = Buffer.from(s.ciphertext); flipped[0] ^= 0xff; // always a change (fill(1) was a no-op 1 time in 256)
+  const flipped = Buffer.from(s.ciphertext); flipped[0] ^= 0xff;
   const tampered = { ...s, ciphertext: flipped };
   assert.throws(() => open(key, tampered, { billTo: 'ada@acme.dev', slot: 'anthropic' }));
   assert.equal(s.keyId, keyId(key));
   assert.equal(suffixOf('sk-ant-secret-value-1234'), '1234');
   assert.equal(suffixOf('short'), '');
 });
-
-// ── tokens ───────────────────────────────────────────────────────────────────
 
 test('tokens: mint stores only a hash; resolve refuses unknown, revoked and expired tokens', () => {
   const store = openStore();
@@ -187,8 +173,6 @@ test('tokens: read from x-api-key or a Bearer header', () => {
   assert.equal(tokenFromHeaders({}), null);
 });
 
-// ── usage ────────────────────────────────────────────────────────────────────
-
 test('usage: Anthropic SSE split across chunks, cumulative output from the last delta', () => {
   const tap = createUsageTap('anthropic', 'text/event-stream');
   const sse = [
@@ -198,7 +182,6 @@ test('usage: Anthropic SSE split across chunks, cumulative output from the last 
   for (let i = 0; i < sse.length; i += 7) tap.write(Buffer.from(sse.slice(i, i + 7)));
   const u = tap.end();
   assert.deepEqual([u.model, u.inputTokens, u.outputTokens, u.cacheReadTokens, u.cacheWriteTokens], ['claude-sonnet-5', 1000, 500, 200, 50]);
-  // sonnet-5: $2 in, $10 out, $0.2 cache read, $2.5 cache write per Mtok
   assert.equal(priceUsage(u).toFixed(6), ((1000 * 2 + 500 * 10 + 200 * 0.2 + 50 * 2.5) / 1e6).toFixed(6));
 });
 
@@ -209,19 +192,16 @@ test('usage: JSON bodies, OpenAI shapes, and an upstream-reported cost winning o
   const o = createUsageTap('openai', 'application/json');
   o.write(JSON.stringify({ model: 'x/y', usage: { prompt_tokens: 7, completion_tokens: 3, cost: 0.0123, prompt_tokens_details: { cached_tokens: 2 } } }));
   const u = o.end();
-  // OpenAI counts cached reads inside the input: the tap books them once, as cache reads.
   assert.deepEqual([u.inputTokens, u.outputTokens, u.cacheReadTokens], [5, 3, 2]);
   assert.equal(priceUsage(u), 0.0123);
 });
 
 test('usage: OpenAI cached input tokens are billed once, at the cache-read rate', () => {
-  // gpt-5.5: $5 in, $0.5 cache read per Mtok, so 200 fresh and 800 cached input tokens cost $0.0014.
   const chat = createUsageTap('openai', 'application/json');
   chat.write(JSON.stringify({ model: 'gpt-5.5', usage: { prompt_tokens: 1000, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 800 } } }));
   const u = chat.end();
   assert.deepEqual([u.inputTokens, u.cacheReadTokens], [200, 800]);
   assert.equal(priceUsage(u).toFixed(6), '0.001400');
-  // The Responses shape, streamed: the same rule. A cached count above the input never books a negative input.
   const responses = createUsageTap('openai', 'text/event-stream');
   responses.write(`data: ${JSON.stringify({ type: 'response.completed', response: { model: 'gpt-5.5', usage: { input_tokens: 1000, output_tokens: 10, input_tokens_details: { cached_tokens: 800 } } } })}\n\n`);
   const streamed = responses.end();
@@ -238,13 +218,10 @@ test('usage: a model with no list price is booked at the highest list rate, neve
     assert.equal(UNPRICED_RATES[f], Math.max(...allRows.map((r) => r[f])), `${f} is the highest list rate`);
   }
   assert.ok(UNPRICED_RATES.output >= 50);
-  // The probe from the security evaluation (G7): 1M in and 1M out on a model the table lacks.
   const probe = { model: 'claude-opus-4-5', inputTokens: 1e6, outputTokens: 1e6 };
   assert.equal(priceUsage(probe), UNPRICED_RATES.input + UNPRICED_RATES.output);
   assert.equal(priceUsage({ model: null, inputTokens: 1e6 }), UNPRICED_RATES.input, 'no model named: still charged');
-  // The operator's own fallback (WORCA_BROKER_UNPRICED_USD_PER_MTOK) replaces the default.
   assert.equal(priceUsage(probe, { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }), 3);
-  // OpenAI models price from the Codex table, dated ids from their base row.
   assert.deepEqual(listRatesFor('gpt-5.5'), { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 5 });
   assert.deepEqual(listRatesFor('gpt-5.5-2026-08-01'), listRatesFor('gpt-5.5'));
   assert.equal(listRatesFor('claude-sonnet-5'), PREDEFINED_LIST_PRICES['claude-sonnet-5']);
@@ -285,8 +262,6 @@ test('list prices: one table, re-exported by config.mjs', () => {
   assert.equal(listPriceFor('claude-haiku-4-5-20251001'), PREDEFINED_LIST_PRICES['claude-haiku-4-5']);
 });
 
-// ── scrub ────────────────────────────────────────────────────────────────────
-
 test('scrub: exact secrets, 12-character windows of them, and every known key shape', () => {
   const secret = 'sk-live-ABCDEFGHIJKLMNOPQRSTUV';
   const out = scrubText(`bad key ${secret}; truncated ${secret.slice(3, 20)}; masked sk-ab****wxyz; anthropic sk-ant-api03-aaaaaaaaaaaa; gh ghp_${'a'.repeat(36)}; aws AKIAABCDEFGHIJKLMNOP; token wbt_${'b'.repeat(43)}`, [secret]);
@@ -294,8 +269,6 @@ test('scrub: exact secrets, 12-character windows of them, and every known key sh
   assert.ok(out.includes(REMOVED));
   assert.equal(scrubText('nothing secret here, 12345'), 'nothing secret here, 12345');
 });
-
-// ── worca side: guard, billing, redaction, error classes ─────────────────────
 
 test('guard: every reachable credential is a finding, named by where it is, never by value', () => {
   const findings = findLocalCredentials({
@@ -346,7 +319,6 @@ test('broker errors land in the existing recovery classes, with a hint that says
   const msg = (b) => `claude exited with code 1: API Error: ${b.status} ${JSON.stringify(b.body)}`;
   assert.equal(classifyError(msg(missing)), 'auth');
   assert.match(brokerHint(msg(missing)), /key page/);
-  // What the real CLI (2.1.283) prints for the broker's 403: no 401, no authentication_error.
   const printed = 'claude exited with code 1: Failed to authenticate. API Error: 403 worca-broker: no Anthropic API key for bob@acme.dev. Add one at https://keys';
   assert.equal(classifyError(printed), 'auth');
   assert.equal(classifyError('Failed to authenticate. API Error: 403 worca-broker: token expired or revoked'), 'auth');

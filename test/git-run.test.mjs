@@ -1,5 +1,3 @@
-// test/git-run.test.mjs — runGit (src/core/git-run.mjs): the one way worca starts git for its own calls.
-// A shell script named `git` stands first on PATH, so each row decides what git does and sees what it was given.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -25,8 +23,6 @@ import { templateRepo } from './helpers/git-dir.mjs';
 const POSIX = { skip: process.platform === 'win32' ? 'the stand-in git is a shell script' : false };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** A folder with a `git` that runs `body` for every call but the guard's own config listing and warm()'s. Every call is
- *  logged. `run` passes PATH for its one call, so rows can run side by side; `first` sets it for code that takes no env. */
 function fakeGit(body) {
   const dir = tmpDir('git-run-');
   const bin = join(dir, 'bin');
@@ -46,20 +42,17 @@ ${body}
   // Why: macOS checks a new script on its first run, which can outlast a time limit: call warm() first.
   return { dir, lines, first: (fn) => withEnv({ PATH }, fn), run, warm: () => run(['warm'], { guard: false }) };
 }
-/** checkRows with every row started at once: most of a row here is waiting. */
 const checkRowsTogether = (rows) => checkRows(rows.map(({ name, run }) => {
   const done = run();
   done.catch(() => {});
   return { name, run: () => done };
 }));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-/** The pid a stand-in logged as `<word> <pid>`. */
 const logged = (g, word) => Number(g.lines().find((l) => l.startsWith(`${word} `)).split(' ')[1]);
 async function until(ok, ms) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(20)) if (ok()) return true;
   return ok();
 }
-// A git that will not end by itself for ten seconds, in steps short enough for a trap to run between them.
 const BUSY = 'i=0; while [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done';
 
 test('without git the answer is the shared "git is missing" one, and nothing is started', POSIX, async (t) => {
@@ -109,8 +102,8 @@ test('git only warns about a folder it cannot open: an answer without what is in
   const says = (why) => fakeGit(`echo "language $LANGUAGE"; echo "warning: could not open directory 'a: deep/': ${why}" >&2`);
   await withEnv({ LANGUAGE: 'de' }, () => checkRows([
     ['Too many open files', false], ['Too many open files in system', false], ['Input/output error', false],
-    ['No such file or directory', true], ['Not a directory', true],   // gone by now
-    ['Permission denied', true], ['Operation not permitted', true], ['File name too long', true], ['Filename too long', true],   // for good
+    ['No such file or directory', true], ['Not a directory', true],
+    ['Permission denied', true], ['Operation not permitted', true], ['File name too long', true], ['Filename too long', true],
   ].map(([why, ok]) => ({ name: why, run: async () => {
     const r = await says(why).run(['status', '--porcelain']);
     assert.deepEqual([r.ok, r.code, r.stdout, r.stderr.includes(why)], [ok, 0, 'language en\n', true]);
@@ -157,7 +150,6 @@ test('env adds to the process environment, fullEnv replaces it', POSIX, async ()
 test('GIT_ENV_DROP names the keys that point git at another repository; a caller drops them itself', POSIX, async () => {
   assert.deepEqual([...GIT_ENV_DROP], ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX']);
   const g = fakeGit('echo "$GIT_INDEX_FILE"');
-  // A caller's own temporary index has to reach git.
   assert.equal((await g.run(['x'], { env: { GIT_INDEX_FILE: '/tmp/own-index' } })).stdout, '/tmp/own-index\n');
 });
 
@@ -187,7 +179,6 @@ test('the guard lists the config first; guard: false skips it', POSIX, async () 
 
 test('a repository the guard refuses: the refusal is the answer and git does not run', POSIX, async () => {
   const g = fakeGit('echo ran');
-  // The listing answers with a local key that names a program git would run.
   const bin = join(g.dir, 'bin', 'git');
   writeFileSync(bin, readFileSync(bin, 'utf8').replace('echo listing >> "$LOG"; exit 0',
     () => "printf 'local\\0file:.git/config\\0remote.origin.uploadpack\\nevil\\0'; exit 0"));
@@ -211,7 +202,6 @@ test('startSignal keeps a call from starting, and leaves one that runs alone', P
 });
 
 test('past the time limit', POSIX, async () => {
-  // Room for the stand-in to set its trap on a loaded machine. No guard: its listing would share the limit.
   const past = async (body, opts) => {
     const g = fakeGit(body);
     await g.warm();
@@ -267,7 +257,7 @@ test('a slow config listing is part of the time limit', POSIX, async () => {
 
 test('calls for one repository that start together share one config listing, whatever their usual time limits', async () => {
   const dir = templateRepo('git-run', { branch: 'main', user: true, files: { 'a.txt': 'a\n' } });
-  const was = guard.setRacyMs(-60_000);   // the repository is new: its config would else count as just changed
+  const was = guard.setRacyMs(-60_000);
   try {
     guard.clearMemo();
     const before = guard.listings();
@@ -300,9 +290,7 @@ test('past maxBytes the call answers ok with what fits, and git is stopped', POS
   assert.deepEqual(await g.run(['log'], { maxBytes: 10 }), { ok: true, stdout: '0123456789', stderr: '', code: 0 }, 'exactly the limit is not past it');
 });
 
-// ── the modules that ask git through it ─────────────────────────────────────
 const plainGit = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
-/** main with one commit, and "work" with one more that main has merged. */
 function mergedRepo() {
   const dir = templateRepo('git-run', { branch: 'main', user: true, files: { 'a.txt': 'a\n' } });
   const start = plainGit(dir, 'rev-parse', 'HEAD');

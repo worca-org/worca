@@ -24,15 +24,11 @@ const FOLD = process.platform === 'win32';
 const same = (a, b) => (FOLD ? a.toLowerCase() === b.toLowerCase() : a === b);
 const ENTRY_FILE = { maxBytes: 64 * 1024 };
 
-/** The checkout around `projectDir` and its git folders, read from the files git itself goes by (gitPlace). null where they do
- *  not say it, and where the environment names another repository: git may know then. */
 function placeOf(projectDir, gitEnv) {
   if (GIT_ENV_DROP.some((k) => (gitEnv || process.env)[k])) return null;
   try { return gitPlace(projectDir); } catch { return null; }
 }
 
-/** The realpath'd git common dir of `projectDir` (what git builds the fsmonitor socket path from), or null. Git is asked only
- *  where the disk does not say it: one archive needs it many times, and so do a new run and a merge back. */
 export async function gitCommonDir(projectDir, { gitEnv = null } = {}) {
   const place = placeOf(projectDir, gitEnv);
   if (place) return place.common;
@@ -53,9 +49,6 @@ export async function branchTip(projectDir, branch, { gitEnv = null, timeout } =
   return r.ok ? r.stdout.trim() : r.code === 1 ? '' : null;
 }
 
-/** Whether the repository's config may hold settings of `branch`: not when the file does not name it. Asked to remove a section
- *  that is not there, git still writes the whole file anew, and the guard then lists the config again before every later call.
- *  A name git may write another way (a quote, a letter with an accent) counts as one that is there. */
 async function mayHaveBranchSettings(projectDir, branch, gitEnv) {
   if (!/^[\w./-]+$/.test(branch)) return true;
   const common = await gitCommonDir(projectDir, { gitEnv });
@@ -63,13 +56,10 @@ async function mayHaveBranchSettings(projectDir, branch, gitEnv) {
   return text == null || text.toLowerCase().includes(branch.toLowerCase());
 }
 
-/** Take the settings of `branch`, which is gone, out of the repository's config. */
 export async function dropBranchSettings(projectDir, branch, { gitEnv = null } = {}) {
   if (await mayHaveBranchSettings(projectDir, branch, gitEnv)) await plainGit(projectDir, ['config', '--local', '--remove-section', `branch.${branch}`], { gitEnv });
 }
 
-/** Every worktree git has registered for `projectDir`: [{ dir, branch }], `branch` null when detached. Empty when git gives
- *  no answer, unless `must`: then it throws (code NO_ANSWER). */
 async function registeredWorktrees(projectDir, { gitEnv = null, must = false } = {}) {
   const r = await plainGit(projectDir, ['worktree', 'list', '--porcelain'], { gitEnv });
   if (must) mustAnswer(r, projectDir);
@@ -87,19 +77,12 @@ const shortBranch = (ref) => ref.trim().replace(/^refs\/heads\//, '');
 // Worca would tell a person to move that repository away.
 export const holdsWorktree = (dir) => existsSync(dir) && (mayBeThere(join(dir, '.git')) || existsSync(join(dir, 'HEAD')));
 
-/** A holder's folder for a refusal a person reads, with a way out when no worktree can be seen there: nothing here drops its
- *  entry. Twice `-f`: once is not enough for a locked one. */
 export const holderText = (dir) => {
   if (holdsWorktree(dir)) return dir;
   if (existsSync(dir)) return `${dir}, a folder that has no ".git" any more (if your work is in it, run "git worktree repair" in the project; if not, move it away and try again)`;
   return `${dir}, a folder that cannot be found now (connect its disk; if you moved it, run "git worktree repair" with its new path in the project; if it is gone for good, "git worktree remove -f -f" with the old one)`;
 };
 
-/**
- * The path of the worktree that currently has `branch` checked out, or null. Used to detect the
- * "branch already in use" conflict before a reuse `worktree add` (M2). Throws (code NO_ANSWER) when git did not say:
- * a caller whose next step is git's own check may read that as null.
- */
 export async function worktreePathForBranch(projectDir, branch) {
   return (await registeredWorktrees(projectDir, { must: true })).find((w) => w.branch === branch)?.dir ?? null;
 }
@@ -114,15 +97,11 @@ async function realAsFar(p, realOf = realpath) {
   }
 }
 
-/** The ways git can have the folder `p` of Worca's own: as given, and with the links resolved, either as it stands on the disk
- *  or, like Node's own walk, in the letter case it was typed in. */
 const waysOf = (p) => Promise.all([resolve(p), realAsFar(resolve(p)), realAsFar(resolve(p), promisify(nodeRealpath))]);
 
 // Why: An unread file says nothing: taken for empty, a branch somebody still needs would be deleted.
 const unread = (err) => !!err?.syscall && !notThere(err);
 
-/** The folder the entry `id` says its worktree is in, or null: half made, or damaged, so not known to be anyone's. Throws when
- *  it cannot be read now. */
 async function entryDir(folder, id) {
   const admin = await folder.child(id);
   if (!admin) return null;
@@ -138,16 +117,10 @@ function standsIn(roots, e) {
   const holds = (dir, fold = FOLD) => roots.some((r) => pathInside(r, asGitWrites(dir), { strict: true, fold }));
   if (holds(e.dir)) return true;
   // Why: Look up only these on the disk: a person's worktree can be on one that never answers.
-  const there = holds(e.dir, true) ? respelledOnDisk(e.dir) : null;   // no other one is looked at: a person's can be on a disk that does not answer
+  const there = holds(e.dir, true) ? respelledOnDisk(e.dir) : null;
   return !!there && holds(there);
 }
 
-/** Runs `fn({ top, folder, entries, drop, letGo })` over `<common dir>/worktrees`, reached without following a link: `entries` is
- *  [{ id, dir }], `dir` the folder the entry says its worktree is in, `drop(entry)` takes one away, and `letGo(entry)` does it
- *  for a worktree that somebody else took from there (`theirs`: a person had made it). `top`: the checkout that `projectDir` is
- *  in, null when the disk does not say. Best effort: nothing when the repository has no such folder, or one that cannot be
- *  read, and never a throw. An entry that stays leaves git's own refusal for whoever needs the branch or the path.
- *  @returns {Promise<boolean>} whether `fn` saw every entry; false when some could not be read, or `fn` threw */
 async function withEntries(projectDir, gitEnv, fn) {
   const place = projectDir ? placeOf(projectDir, gitEnv) : null;
   const common = place?.common ?? (projectDir && await gitCommonDir(projectDir, { gitEnv }));
@@ -167,7 +140,7 @@ async function withEntries(projectDir, gitEnv, fn) {
     }
     await drop(e);
   };
-  const alone = (fn) => (...args) => fn(...args).catch(() => {});   // one that cannot be read now stays, and the others are not held up
+  const alone = (fn) => (...args) => fn(...args).catch(() => {});
   try {
     const entries = [];
     for (const e of await readdir(folder.at(), { withFileTypes: true })) {
@@ -175,14 +148,12 @@ async function withEntries(projectDir, gitEnv, fn) {
       if (dir) entries.push({ id: e.name, dir });
     }
     await fn({ top: place && asGitWrites(place.top), folder, entries, drop: alone(drop), letGo: alone(letGo) });
-  } catch { all = false; /* what is not known stays */ } finally { await folder.close(); }
+  } catch { all = false; } finally { await folder.close(); }
   return all;
 }
 
 // Why: Only these two codes mean gone: a disk that errors would cost a person their worktree's entry.
 const missing = (p) => lstat(p).then(() => false, (err) => err?.code === 'ENOENT' || err?.code === 'ENOTDIR');
-/** Whether the worktree is no longer in `dir`, a folder of Worca's own: no `.git` stands there. `removed`: Worca just removed
- *  it, so a link that stands there now is not it, whatever it leads to. */
 export const isGone = async (dir, { removed = false } = {}) => await missing(join(dir, '.git'))
   || (removed && await lstat(dir).then((st) => st.isSymbolicLink(), () => false));
 
@@ -197,10 +168,10 @@ async function deletedByHand(dir, entry, top) {
       const p = gitPointerIn(text);
       // Why: A relative pointer breaks once the worktree stands higher or deeper; its end still names the entry.
       return (!isAbsolute(p) && basename(dirname(p)) === 'worktrees' && basename(p) === basename(own)) || same(realFrom(at, p), own);
-    }).catch(() => false);   // none there, or its git folder is gone
+    }).catch(() => false);
     let others = false;
     for (let up = dirname(dir); ; up = dirname(up)) {
-      const inside = pathInside(top, up, { strict: true, fold: FOLD });   // one typed in other letter case counts as outside: less goes there
+      const inside = pathInside(top, up, { strict: true, fold: FOLD });
       if (inside && await missing(up)) continue;
       if ((await stat(up)).dev !== dev) return false;
       const below = relative(up, dir).split(sep).slice(1);
@@ -233,9 +204,6 @@ async function ownFolders(projectDir) {
   return { real, away };
 }
 
-/** The branches that a rebase or a bisect in the worktree of this git folder goes back to: git lists the worktree as detached
- *  meanwhile, yet keeps them. A rebase can move more than its own (`--update-refs`). Closes `admin`; none when it is null.
- *  Throws when they cannot be read now. */
 async function pausedBranches(admin) {
   if (!admin) return [];
   const read = async (state, file) => {
@@ -252,7 +220,7 @@ async function pausedBranches(admin) {
 // Why: During a rebase or bisect git lists a worktree as detached, yet it goes back to its branch.
 export async function branchHolder(projectDir, branch, { gitEnv = null } = {}) {
   gitEnv = copyEnvOr(projectDir, gitEnv);
-  const all = await registeredWorktrees(projectDir, { gitEnv });   // the repository's own folder comes first
+  const all = await registeredWorktrees(projectDir, { gitEnv });
   const common = all.length ? await gitCommonDir(projectDir, { gitEnv }) : null;
   if (!common) throw new Error('git could not say which worktrees use the branch');
   let holder = all.find((w) => w.branch === branch)?.dir ?? null;
@@ -266,22 +234,11 @@ export async function branchHolder(projectDir, branch, { gitEnv = null } = {}) {
   return holder;
 }
 
-/** Whether somebody locked the entry. Git's own lock while it makes a worktree is nobody's once the folder is gone. */
 async function isLocked(folder, id) {
   const lock = folder.at(`${id}${sep}locked`);
   return !(await missing(lock)) && (await readRegularText(lock, ENTRY_FILE).catch(() => '')).trim() !== 'initializing';
 }
 
-/**
- * Drop the registration of a worktree that is gone: the one at `dir`, and any that holds `branch`. No other.
- * At `dir`, a folder of Worca's own, a worktree is gone when the folder has no `.git` any more: git refuses to use such a
- * path again until the entry goes. One found by `branch` counts only when the whole folder is missing. In Worca's own folders
- * `among` narrows that to the worktrees at these paths. Anywhere else it is a person's: it must have been deleted by hand
- * (deletedByHand), and one in the middle of a rebase, a merge or a bisect, or with a submodule, stays (ONLY_THERE).
- * A folder that is there is never touched, and a locked registration stays, unless Worca itself removed the folder (`removed`).
- * Nothing goes while one of Worca's own folders cannot be listed. `stood`: the worktree was at `dir` until Worca removed it,
- * so nobody has moved it.
- */
 export async function forgetGoneWorktrees(projectDir, { dir = null, branch = null, among = null, removed = false, stood = false, gitEnv = null } = {}) {
   if (!projectDir || !(dir || branch)) return;
   gitEnv = copyEnvOr(projectDir, gitEnv);
@@ -293,7 +250,6 @@ export async function forgetGoneWorktrees(projectDir, { dir = null, branch = nul
   const isOurs = (e) => standsIn(own.real, e);
   await withEntries(projectDir, gitEnv, async ({ top, folder, entries, drop, letGo }) => {
     let listed = null;
-    // The entry's HEAD says it without git, but for a repository with another store for its refs.
     const holds = async (e) => {
       const head = (await readRegularText(folder.at(`${e.id}${sep}HEAD`), ENTRY_FILE).catch(() => '')).trim();
       const on = /^(?:ref:\s*refs\/heads\/(?!\.invalid$)(.+)|[0-9a-f]{40,64})$/.exec(head);
@@ -330,22 +286,10 @@ export async function forgetHalfMade(projectDir, dir, { gitEnv = null } = {}) {
   });
 }
 
-/**
- * Runs `remove`, which deletes the folder `root` of Worca's own (a checkout, a run root), and then drops the registration of
- * every worktree that stood in it before and is gone now, a locked one too: an agent, or one of its sub-agents, makes them
- * there, and nothing else would ever drop them. One that an agent deleted itself goes before `remove` runs, so that its branch
- * is free by then. One elsewhere is left alone, and so is a checkout that a person may have work in and that was gone before:
- * they may have moved it, and until it is back the entry is what makes it work.
- * @param {string|null} root  null: only `remove` runs. It may be gone already
- * @param {(string|null|undefined)[]} projectDirs  the repositories to look in; one inside `root` goes with it (the work
- *   folder of a run without a project), so git is not asked there
- * @param {() => Promise<any>} remove
- * @returns {Promise<any>} what `remove` returns
- */
 export async function removingWorktreesIn(root, projectDirs, remove, { gitEnv = null } = {}) {
   const found = [];
   const real = root && await realAsFar(resolve(root));
-  const own = real && (respelledOnDisk(real) ?? real);   // not where a link that an agent put at `root` leads: that goes, not what is there
+  const own = real && (respelledOnDisk(real) ?? real);
   const goesToo = (p) => pathInside(root, p, { fold: FOLD }) || pathInside(own, realOnDisk(p), { fold: FOLD });
   for (const projectDir of real ? new Set(projectDirs.filter((p) => p && !goesToo(p))) : []) {
     const env = copyEnvOr(projectDir, gitEnv);

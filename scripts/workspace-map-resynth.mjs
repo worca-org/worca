@@ -1,19 +1,9 @@
-// scripts/workspace-map-resynth.mjs — the `workspaceMapResynth` card, stage 1 of wf_workspace_resynth
-// (a partial re-scan after a member removal): the stored, already pruned map the run froze
-// (run-harness _freezeStoredMap → stored-map.json, plus a copy of the stored merged graph) becomes
-// workspace-map.json and the synthesis brief, exactly the outputs workspaceMapJoin writes — so synth,
-// render and finalizeWorkspaceScan run unchanged. Unlike join it NEVER degrades to an empty map:
-// finalize would save that over the stored one.
-// Feasibility (a stored map of exactly this member set) is decided BEFORE this card runs — server
-// afterMembersChanged (falls back to a full scan) and the harness freeze at start and at resume (ends
-// the run, terminal). The checks below are a last-resort guard against a hand-edited run folder: a
-// card error PAUSES the run (failure-policy node/'*'), it does not end it.
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { synthBrief, STORED_MAP_FILE } from '../src/core/workspace-map/join.mjs';
 import { outPath, readJsonInput, writeJson, writeText, workspaceOf, isObj, checkerFor } from './workspace-map-io.mjs';
 
-const GRAPH_FILE = 'workspace-graph.json';   // the name join writes and finalize's adoptGraphFile adopts
+const GRAPH_FILE = 'workspace-graph.json';
 const NO_GRAPH = { mode: 'none', file: null, nodes: 0, bridges: 0 };
 const byKey = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 

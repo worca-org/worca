@@ -1,11 +1,3 @@
-// Identity tokens from a configured issuer (docs/remote-access.md, "A sign-in service of your
-// own"). A gate in front of worca, such as the hosted platform's, signs a short-lived JWT per
-// request and sends it in `X-Worca-Identity`; worca checks it against the issuer's published keys
-// (a JWKS URL) with this host as the audience. The Cloudflare Access verifier (cf-access.mjs) is
-// separate and unchanged; one deployment uses one or the other (remote-access.mjs).
-//
-// ES256 and RS256. Keys are cached 10 min and refetched on an unknown `kid` (key rotation) at most
-// once per 30 s. node:crypto only.
 import { createPublicKey, verify } from 'node:crypto';
 
 const KEYS_TTL_MS = 600_000;
@@ -17,7 +9,6 @@ const ALGS = {
   RS256: { hash: 'RSA-SHA256', kty: 'RSA' },
 };
 
-/** "https://app.example.com/" -> "https://app.example.com" (an issuer compares exactly, minus a trailing slash). */
 export function normalizeIssuer(value) {
   return String(value || '').trim().replace(/\/+$/, '');
 }
@@ -25,11 +16,6 @@ export function normalizeIssuer(value) {
 const str = (v, max = 200) => (typeof v === 'string' && v.length <= max ? v : null);
 const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.length <= 128).slice(0, 100) : []);
 
-/**
- * @returns {(token: string) => Promise<{ email, sub, name, org, inst, teams: string[], exp: number } | null>}
- *   the identity for a valid token, null for any invalid one; rejects only when the keys cannot be
- *   loaded (the caller answers 503, not 401).
- */
 export function createIssuerVerifier({ issuer, jwksUrl, audience, fetchImpl = fetch, now = () => Date.now() }) {
   const iss = normalizeIssuer(issuer);
   if (!iss) throw new Error('createIssuerVerifier: issuer is required');
@@ -49,7 +35,7 @@ export function createIssuerVerifier({ issuer, jwksUrl, audience, fetchImpl = fe
       if (typeof k?.kid !== 'string' || (k.kty !== 'EC' && k.kty !== 'RSA')) continue;
       if (k.use && k.use !== 'sig') continue;
       // Why: One malformed key in the issuer's list would refuse every sign-in.
-      try { next.set(k.kid, { kty: k.kty, crv: k.crv ?? null, key: createPublicKey({ key: k, format: 'jwk' }) }); } catch { /* skip a malformed key */ }
+      try { next.set(k.kid, { kty: k.kty, crv: k.crv ?? null, key: createPublicKey({ key: k, format: 'jwk' }) }); } catch {}
     }
     if (!next.size) throw new Error('identity issuer keys: no usable keys');
     keys = next;
@@ -64,7 +50,7 @@ export function createIssuerVerifier({ issuer, jwksUrl, audience, fetchImpl = fe
       await inflight;
     } catch (err) {
       // Why: Throwing here too would lock everyone out in a short outage of the issuer, with good keys at hand.
-      if (!keys.size) throw err; // stale keys beat none
+      if (!keys.size) throw err;
     }
   }
 
@@ -99,8 +85,6 @@ export function createIssuerVerifier({ issuer, jwksUrl, audience, fetchImpl = fe
     if (normalizeIssuer(payload.iss) !== iss || !tokenAuds.some((a) => auds.includes(a))) return null;
     if (typeof payload.exp !== 'number' || payload.exp < t - CLOCK_SKEW_S) return null;
     if (typeof payload.nbf === 'number' && payload.nbf > t + CLOCK_SKEW_S) return null;
-    // Both required: worca attributes by email (identity.mjs), and a verified identity without one
-    // would fall back to "local".
     const email = str(payload.email);
     const sub = str(payload.sub, 128);
     if (!email || !email.includes('@') || !sub) return null;

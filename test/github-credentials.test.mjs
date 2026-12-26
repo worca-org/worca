@@ -1,6 +1,3 @@
-// test/github-credentials.test.mjs
-// src/core/github-credentials.mjs: no agent gets a GitHub credential; worca's own
-// git/gh calls get the one for their role, per call, through a credential helper.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -59,7 +56,6 @@ test('credentialEnv: role token as GH_TOKEN + github.com helper appended to GIT_
 test('git uses the role\'s token over a helper in the user\'s config (real git credential fill)', POSIX, () => {
   const dir = tmpDir('worca-ghcred-');
   const userCfg = join(dir, 'gitconfig');
-  // A user helper that would answer with another account: worca's env must win.
   writeFileSync(userCfg, '[credential "https://github.com"]\n\thelper = "!f() { echo username=someone; echo password=USER-TOKEN; }; f"\n');
   const base = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: userCfg, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
     WORCA_GH_READ_TOKEN: 'READ-TOKEN', WORCA_GH_WRITE_TOKEN: 'WRITE-TOKEN' };
@@ -69,9 +65,7 @@ test('git uses the role\'s token over a helper in the user\'s config (real git c
   assert.match(w.stdout, /^username=x-access-token$/m);
   assert.match(w.stdout, /^password=WRITE-TOKEN$/m);
   assert.match(fill(credentialEnv('read', base)).stdout, /^password=READ-TOKEN$/m);
-  // Another host is not handed the GitHub token.
   const other = spawnSync('git', ['credential', 'fill'], { env: credentialEnv('write', base), input: 'protocol=https\nhost=gitlab.com\n\n', encoding: 'utf8' });
   assert.ok(!/READ-TOKEN|WRITE-TOKEN/.test(other.stdout));
-  // Without worca's env the user's own helper answers, exactly as before.
   assert.match(fill(stripGithubCredentials(base)).stdout, /^password=USER-TOKEN$/m);
 });

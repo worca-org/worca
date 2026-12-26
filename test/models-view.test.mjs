@@ -1,6 +1,3 @@
-// test/models-view.test.mjs — pure jsdom tests for the Models-view renderers
-// (configurable-models-design.md §4.10). No app.js boot: every renderer takes
-// `doc` explicitly and returns detached DOM (guardrails-view test pattern).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -42,7 +39,7 @@ test('collect (create): id from input, partial efforts, env rows as typed; full 
   const el = renderModelEditor(null, EFFORTS, { doc });
   el.querySelector('.mv-id').value = '  my-model  ';
   el.querySelector('.mv-label').value = 'Mine';
-  el.querySelector('.mv-efforts').appendChild(makeEnvRow({ doc })); // noop guard: env rows live in .mv-env
+  el.querySelector('.mv-efforts').appendChild(makeEnvRow({ doc }));
   el.querySelector('.mv-env').appendChild(makeEnvRow({ doc }));
   const row = el.querySelector('.mv-env .mv-env-row');
   row.querySelector('.mv-env-key').value = 'ANTHROPIC_BASE_URL';
@@ -52,7 +49,6 @@ test('collect (create): id from input, partial efforts, env rows as typed; full 
   assert.equal(id, null);
   assert.deepEqual(body, { id: 'my-model', label: 'Mine', efforts: [], env: { ANTHROPIC_BASE_URL: 'https://x' }, cost: null });
 
-  // Uncheck one effort -> the subset is sent.
   el.querySelector('.mv-effort-cb[value="max"]').checked = false;
   ({ body } = collectModelEditor(el));
   assert.deepEqual(body.efforts, ['medium', 'high', 'xhigh']);
@@ -60,9 +56,8 @@ test('collect (create): id from input, partial efforts, env rows as typed; full 
 
 test('collect (edit): removed env rows become null-deletes; kept masked values are echoed', () => {
   const el = renderModelEditor(GLOBAL, EFFORTS, { doc });
-  // Remove the token row entirely; change the base URL; keep X_REF untouched.
   const rows = [...el.querySelectorAll('.mv-env-row')];
-  rows[1].remove(); // ANTHROPIC_AUTH_TOKEN
+  rows[1].remove();
   rows[0].querySelector('.mv-env-val').value = 'https://new.example';
 
   const { id, body } = collectModelEditor(el);
@@ -71,8 +66,6 @@ test('collect (edit): removed env rows become null-deletes; kept masked values a
   assert.equal(body.env.ANTHROPIC_AUTH_TOKEN, null, 'removed row -> null delete');
   assert.equal(body.env.X_REF, '${MY_VAR}', 'untouched value echoed (server keeps refs readable)');
 });
-
-// ── plugin section + export wizard (design §9.5–§9.6) ────────────────────────
 
 test('export wizard: renders picks + env policy (secret-ish defaults) and collects the POST body', () => {
   const globals = [
@@ -100,7 +93,6 @@ test('export wizard: renders picks + env policy (secret-ish defaults) and collec
     models: [{ id: 'ds-stable', env: { ANTHROPIC_BASE_URL: 'include', ANTHROPIC_AUTH_TOKEN: 'secret' } }],
   });
 
-  // Version is included only when set; mode changes flow into the body.
   el.querySelector('.mvx-version').value = '1.0.0';
   rows[1].querySelector('.mvx-mode').value = 'omit';
   const body2 = collectExportWizard(el);
@@ -180,8 +172,6 @@ test('share as plugin: a credential is flagged and defaults to "Require at insta
   assert.equal(collectExportWizard(w).models[0].env.ANTHROPIC_AUTH_TOKEN, 'omit');
 });
 
-// ── Pricing: the opt-in per-model cost override (config.mjs resolveModelCost) ──
-
 const PRICED = {
   id: 'discreetstack', label: 'DiscreetStack', efforts: EFFORTS,
   env: { ANTHROPIC_BASE_URL: '••••••e/v1' },
@@ -207,7 +197,6 @@ test('collect: each pricing mode emits its own cost shape (blank rates omitted, 
       assert.deepEqual(collectModelEditor(el).body.cost, { perMtok: { input: 0.5, cacheRead: 0.05 } },
         'blank rates are omitted (cacheWrite1h then falls back to the 5m rate), values are numbers');
 
-      // A pinned ZERO is a rate, not a blank.
       rate(el, 'output').value = '0';
       assert.deepEqual(collectModelEditor(el).body.cost.perMtok.output, 0);
     } },
@@ -245,10 +234,8 @@ test('setModelCost: loads any override into an editor (the ONE cost -> form mapp
   setModelCost(el, null);
   assert.equal(mode(el), 'cli');
   assert.equal(el.querySelector('.mv-cost-rates').hidden, true);
-  setModelCost(doc.createElement('div'), { free: true }); // never throws without the block
+  setModelCost(doc.createElement('div'), { free: true });
 });
-
-// ── Duplicate ────────────────────────────────────────────────────────────────
 
 test('deleteRefsSummary (PAN-7): one count of every job the delete clears; an override clears nothing', () => {
   const ask = (refs) => deleteRefsSummary('my-gpt', refs);
@@ -273,7 +260,6 @@ test('suggestDuplicateId: first free -copy, then numbered, case-insensitively', 
   assert.equal(suggestDuplicateId('glm-4.7', ['glm-4.7', 'glm-4.7-copy']), 'glm-4.7-copy-2');
   assert.equal(suggestDuplicateId('glm-4.7', ['GLM-4.7-COPY', 'glm-4.7-copy-2']), 'glm-4.7-copy-3',
     'ids collide case-insensitively, so the suggestion must too');
-  // Duplicating a duplicate keeps stacking rather than fighting over one name.
   assert.equal(suggestDuplicateId('glm-4.7-copy', ['glm-4.7-copy']), 'glm-4.7-copy-copy');
 });
 
@@ -319,12 +305,10 @@ test('editor: a new model picks where it runs first; a harness that cannot reach
   const el = renderModelEditor(null, EFFORTS, { doc, codexEfforts: CODEX_EFFORTS, providers });
   const conn = el.querySelector('.mv-conn');
   const harness = el.querySelector('.mv-engine').closest('.mv-field');
-  // A new entry starts on a sign-in, and the harness field asks which one.
   setModelEngine(el, 'copilot');
   assert.equal(connectionWhere(el), 'signin');
   assert.equal(harness.hidden, false, 'the sign-in asks which harness');
   assert.equal(conn.querySelector('.mv-conn-body').hidden, true);
-  // Through a provider a Copilot-harness entry is Claude Code's: the harness leaves, the efforts are Claude Code's list.
   setConnectionWhere(el, 'provider');
   assert.equal(harness.hidden, true);
   assert.equal(el.dataset.engine, 'claude');
@@ -336,17 +320,14 @@ test('editor: a new model picks where it runs first; a harness that cannot reach
   conn.querySelector('.mv-conn-model').value = 'gpt-5.5';
   applyConnectionModeIn(el);
   assert.equal(el.querySelector('.mv-conn-api').value, 'openai-responses');
-  // The id follows the provider and the upstream model until typed: gpt-5.5 itself is Codex's own sign-in.
   assert.equal(el.querySelector('.mv-id').value, 'openai-gpt-5.5');
   const { body } = collectModelEditor(el);
   assert.equal('engine' in body, false, 'stored as Claude Code\'s; its harnesses follow from the connection');
   assert.equal(body.id, 'openai-gpt-5.5');
   assert.equal(body.upstream.model, 'gpt-5.5');
-  // OpenRouter is an OpenAI-compatible endpoint: the suggested id names openai, not openrouter.
   prov.value = 'openrouter';
   applyConnectionModeIn(el);
   assert.equal(el.querySelector('.mv-id').value, 'openai-gpt-5.5');
-  // A typed id is kept.
   el.querySelector('.mv-id').value = 'my-gpt'; el.querySelector('.mv-id').dataset.auto = 'off';
   applyConnectionModeIn(el);
   assert.equal(el.querySelector('.mv-id').value, 'my-gpt');
@@ -366,7 +347,6 @@ test('editor (edit): a stored Codex endpoint model keeps codex\'s rules — its 
   const { body } = collectModelEditor(edit);
   assert.deepEqual(body.env, {});
   assert.deepEqual(body.upstream, upstream);
-  // Its efforts are Codex's, drawn after its harness: never the bridge's medium-only rule for a translated Claude model.
   assert.deepEqual(body.efforts, [], 'every Codex effort stored: the default, sent as []');
   const two = renderModelEditor({ id: 'cx-local', engine: 'codex', efforts: ['low', 'medium'], upstream }, EFFORTS, { doc, codexEfforts: CODEX_EFFORTS });
   assert.deepEqual(collectModelEditor(two).body.efforts, ['low', 'medium'], 'a stored subset is kept');
@@ -384,7 +364,6 @@ test('editor: Cursor takes no env, no endpoint, no effort and no pricing; the fi
   assert.equal(el.querySelector('.mv-cost-edit').closest('.mv-field').hidden, true, 'the whole Pricing field');
   assert.equal(el.querySelector('.mv-efforts').closest('.mv-field').hidden, true);
   const conn = el.querySelector('.mv-conn');
-  // On Cursor's sign-in it runs on Cursor alone (a new entry may still pick a provider, which makes it Claude Code's).
   assert.deepEqual(wheresFor('cursor'), ['signin']);
   assert.equal(connectionWhere(el), 'signin');
   assert.equal(conn.querySelector('.mv-conn-body').hidden, true);
@@ -415,7 +394,6 @@ test('editor: Codex\'s seven efforts — a new model starts on the four defaults
   setModelEngine(el, 'claude');
   assert.deepEqual(ticked(el), EFFORTS, 'Claude Code: every effort ticked, the default');
   assert.deepEqual(collectModelEditor(el).body.efforts, []);
-  // An entry stored without efforts reads back as the four: the editor shows them, and an untouched save keeps no list.
   const old = renderModelEditor({ id: 'cx-old', engine: 'codex', efforts: ['minimal', 'low', 'medium', 'high'] }, EFFORTS, { doc, codexEfforts: SEVEN });
   assert.deepEqual(ticked(old), ['minimal', 'low', 'medium', 'high']);
   assert.deepEqual(collectModelEditor(old).body.efforts, []);
@@ -446,7 +424,6 @@ test('editor: OpenCode takes no env and no endpoint; its efforts are the variant
   assert.equal(el.querySelector('.mv-env').closest('.mv-field').hidden, true);
   assert.equal(el.querySelector('.mv-cost-edit').closest('.mv-field').hidden, false, 'OpenCode prices its own runs; an override still applies');
   const conn = el.querySelector('.mv-conn');
-  // On OpenCode's providers it runs on OpenCode alone (a new entry may still pick a provider, which makes it Claude Code's).
   assert.deepEqual(wheresFor('opencode'), ['signin']);
   assert.equal(connectionWhere(el), 'signin');
   assert.equal(conn.querySelector('.mv-conn-body').hidden, true);
@@ -460,7 +437,6 @@ test('editor: OpenCode takes no env and no endpoint; its efforts are the variant
 test('editor: editing a Goose model offers only its own providers', () => {
   const el = renderModelEditor({ id: 'google/gemini-2.5-flash', label: 'Flash', engine: 'goose', efforts: ['high'] }, EFFORTS, { doc, codexEfforts: CODEX_EFFORTS, gooseEfforts: ['low', 'medium', 'high', 'max'] });
   assert.deepEqual(wheresFor(el.dataset.engine), ['signin']);
-  // An edit keeps its harness: a where the harness cannot reach falls back to its sign-in.
   setConnectionWhere(el, 'provider');
   assert.equal(connectionWhere(el), 'signin');
   assert.equal(el.dataset.engine, 'goose');
@@ -483,7 +459,6 @@ for (const [engine, label, efforts] of [['gemini', 'Antigravity (AGY)', ['none',
     assert.equal(el.querySelector('.mv-env').closest('.mv-field').hidden, true);
     assert.equal(el.querySelector('.mv-cost-edit').closest('.mv-field').hidden, engine !== 'qwen', "a chat's cost cap and spend use the price (hidden on non-chat engines)");
     const conn = el.querySelector('.mv-conn');
-    // On its CLI's sign-in it runs on that CLI alone.
     assert.deepEqual(wheresFor(engine), ['signin']);
     assert.equal(connectionWhere(el), 'signin');
     assert.equal(conn.querySelector('.mv-conn-body').hidden, true);
@@ -502,20 +477,15 @@ for (const [engine, label, efforts] of [['gemini', 'Antigravity (AGY)', ['none',
 
 }
 
-// ── The model form (DESIGN FRM-1…FRM-7): where it runs picks the fields; the request bodies stay today's ────────────
-
-/** GET /api/providers: Copilot signed in, OpenRouter's key set, the OpenAI-compatible row keyed with no address. */
 const P = Object.freeze({
   copilot: { connected: true }, openrouter: { keySet: true }, openai: { configured: true, keySet: true, baseUrl: '' },
   anthropic: {}, broker: { enabled: false },
 });
-/** A Copilot model as GET /api/models lists it (its efforts the full effective list). */
 const BRIDGED = Object.freeze({
   id: 'copilot-gpt-x', label: 'GPT X', efforts: [...EFFORTS],
   upstream: { provider: 'copilot', api: 'openai-responses', model: 'gpt-x', capabilities: { toolCalls: true, vision: true, maxPromptTokens: 272000 } },
 });
 const win = doc.defaultView;
-/** No ancestor of `el` is hidden. */
 const shows = (el) => { for (let n = el; n; n = n.parentElement) if (n.hidden) return false; return true; };
 const fieldNames = (ed) => [...ed.querySelectorAll('.mv-field')].filter(shows).map((f) => f.querySelector('.mv-field-label').textContent);
 const typeInto = (input, value) => { input.value = value; input.dispatchEvent(new win.Event('input', { bubbles: true })); };
@@ -595,7 +565,6 @@ test('form (FRM-4): a provider model folds Connection and Capabilities and limit
   assert.deepEqual([disc.getAttribute('aria-expanded'), body.hidden], ['true', false]);
   disc.click();
   assert.deepEqual([disc.getAttribute('aria-expanded'), body.hidden], ['false', true]);
-  // The summaries follow the fields.
   ed.querySelector('.mv-conn-cap-cb[data-cap="reasoning"]').checked = true;
   applyConnectionModeIn(ed);
   assert.equal(folds(ed)[1][1], 'Tools, vision, reasoning · 272k prompt');
@@ -634,7 +603,6 @@ test('form: the Provider select offers OpenRouter, an OpenAI-compatible endpoint
   const add = renderModelEditor(null, EFFORTS, { doc, providers: P, where: 'provider' });
   const sel = add.querySelector('select.mv-conn-provider');
   assert.deepEqual([...sel.options].map((o) => [o.value, o.textContent]), [['copilot', 'GitHub Copilot'], ['openrouter', 'OpenRouter'], ['openai', 'OpenAI-compatible'], ['anthropic', 'Anthropic-compatible']]);
-  // FRM-1: "a select with marks" — the picked provider's mark inside it, also after a pick made by code.
   const provMark = () => add.querySelector('.mv-conn-prov-row > .mdl-picksel > .mdl-mark img')?.getAttribute('src') || '';
   assert.equal(sel.parentElement.matches('.mv-conn-prov-row > .mdl-picksel'), true);
   assert.match(provMark(), /githubcopilot\.svg$/);
@@ -651,7 +619,6 @@ test('form: the Provider select offers OpenRouter, an OpenAI-compatible endpoint
   bu.value = 'https://openrouter.ai/api/v1';
   applyConnectionModeIn(add);
   assert.equal(sel.value, 'openai', 'typing a URL never moves the select');
-  // A preset OpenRouter form fills the address at render; its state word is OpenRouter's own row's.
   const preset = renderModelEditor(null, EFFORTS, { doc, providers: { ...P, openrouter: { keySet: false } }, where: 'provider', provider: 'openrouter' });
   assert.equal(preset.querySelector('.mv-conn-baseurl').value, 'https://openrouter.ai/api/v1');
   const word = preset.querySelector('.mv-conn-provider-hint');
@@ -684,10 +651,8 @@ test('form (Review Focus 2): a rename keeps what the form does not draw — head
   assert.deepEqual(body.upstream.headers, { 'X-Team': 'a' });
   assert.deepEqual(body.upstream.capabilities.reasoningEfforts, ['low', 'high']);
   assert.deepEqual(body.efforts, plain.efforts);
-  // Another upstream model is another model: what was stored for gpt-x does not follow it.
   ed.querySelector('.mv-conn-model').value = 'gpt-y';
   assert.equal('headers' in collectModelEditor(ed).body.upstream, false);
-  // Off Copilot the form draws the headers, so it decides: cleared headers stay cleared.
   const gw = renderModelEditor({ ...stored, upstream: { ...stored.upstream, provider: 'openai', api: 'openai-chat' } }, EFFORTS, { doc, providers: P });
   gw.querySelector('.mv-conn-headers').value = '';
   assert.equal('headers' in collectModelEditor(gw).body.upstream, false);
@@ -739,7 +704,7 @@ test('form: the id suggested through a provider is written with no input event, 
   const save = ed.querySelector('.mv-save');
   assert.equal(save.disabled, true, 'no id yet');
   ed.querySelector('.mv-conn-model').value = 'gpt-x';
-  applyConnectionModeIn(ed);   // models/model-dialog.mjs onModelsConnChange, on the field's change
+  applyConnectionModeIn(ed);
   assert.equal(ed.querySelector('.mv-id').value, 'copilot-gpt-x');
   assert.equal(save.disabled, false);
 });
@@ -759,7 +724,6 @@ test('form: through a provider the bridge sets the routing names, so an ANTHROPI
   assert.equal(save.disabled, false, 'on a sign-in the name is the model\'s to set');
 });
 
-/** gw-claude as GET /api/models lists it: a custom endpoint, each value masked. */
 const GW = Object.freeze({ id: 'gw-claude', label: 'GW Claude', efforts: [...EFFORTS], env: Object.freeze({ ANTHROPIC_BASE_URL: '••••••mple', ANTHROPIC_AUTH_TOKEN: '••••••9999' }) });
 const envOf = (ed) => [...ed.querySelectorAll('.mv-env-row')].map((r) => [r.querySelector('.mv-env-key').value, r.querySelector('.mv-env-val').value, r.dataset.key]);
 
@@ -780,7 +744,7 @@ test('form (M4): a new custom endpoint waits for an id and its address', () => {
   typeInto(ed.querySelector('.mv-id'), 'gw-local');
   assert.equal(save.disabled, true, 'an id alone is not enough');
   assert.deepEqual([problem.hidden, problem.textContent], [false, 'ANTHROPIC_BASE_URL needs a value']);
-  const url = ed.querySelector('.mv-env-row .mv-env-val');   // the first row: ANTHROPIC_BASE_URL
+  const url = ed.querySelector('.mv-env-row .mv-env-val');
   typeInto(url, 'http://127.0.0.1:4000');
   assert.equal(save.disabled, false);
   assert.equal(problem.hidden, true);
@@ -798,7 +762,6 @@ test('form (M4): setFormWhere out of a custom endpoint removes its two rows, so 
   const { body } = collectModelEditor(ed);
   assert.deepEqual(body.env, { ANTHROPIC_BASE_URL: null, ANTHROPIC_AUTH_TOKEN: null });
   assert.equal(body.upstream, null);
-  // Only those two: another row stays, sent as it is.
   const more = renderModelEditor({ ...GW, env: { ...GW.env, X_REF: '${MY_VAR}' } }, EFFORTS, { doc, providers: P });
   setFormWhere(more, 'provider');
   assert.deepEqual(collectModelEditor(more).body.env, { X_REF: '${MY_VAR}', ANTHROPIC_BASE_URL: null, ANTHROPIC_AUTH_TOKEN: null });
@@ -821,12 +784,10 @@ test('form (M4): setFormWhere into a custom endpoint adds the rows it lacks, and
   assert.equal(body.upstream, null);
   setFormWhere(ed, 'env');
   assert.equal(ed.querySelectorAll('.mv-env-row').length, 2, 'the same place adds nothing');
-  // A row the model already names is not added again.
   const tok = renderModelEditor({ id: 'tok', label: 'Tok', efforts: [...EFFORTS], env: { ANTHROPIC_AUTH_TOKEN: '••••••1234' } }, EFFORTS, { doc, providers: P });
   assert.equal(connectionWhere(tok), 'signin');
   setFormWhere(tok, 'env');
   assert.deepEqual(envOf(tok).map(([k]) => k), ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL']);
-  // A harness that cannot run there keeps its sign-in, and its rows.
   const cx = renderModelEditor({ id: 'cx', engine: 'codex', efforts: [], upstream: { provider: 'openai', api: 'openai-responses', model: 'q' } }, EFFORTS, { doc, providers: P, codexEfforts: CODEX_EFFORTS });
   setFormWhere(cx, 'env');
   assert.deepEqual([connectionWhere(cx), cx.querySelectorAll('.mv-env-row').length], ['signin', 0]);
@@ -865,7 +826,6 @@ test('phones: the Models header actions wrap at 760px instead of running off a 3
   assert.match(html, /<div class="mv-head-actions"(?: data-tab-only="catalogue")?>\s*<button type="button" id="models-more-btn" class="btn btn-quiet btn-icon" aria-label="More">\s*<svg[^>]*>(?:(?!<\/button>)[\s\S])*<\/svg>\s*<\/button>\s*<button type="button" id="model-create-btn"/, 'the header buttons sit in a styled group, not an inline-styled div: More (an icon), then Add model');
   const css = readStyleCss();
   assert.match(css, /\n\.mv-head-actions\{display:flex;gap:8px;flex:0 0 auto;\}/);
-  // The page head (the tab strip and these actions) wraps in models-page.css; the actions' own phone rule stays here.
   assert.match(readFileSync(new URL('../ui/public/models/models-page.css', import.meta.url), 'utf8'), /@media \(max-width:760px\)\{\.mdl-head\{flex-wrap:wrap\}\}/);
   const phone = css.match(/@media \(max-width:760px\)\{\s*\.mv-head-actions\{[^}]*\}[^@]*/);
   assert.ok(phone, 'a phone block for the Models page');

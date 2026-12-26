@@ -1,17 +1,3 @@
-// src/core/bridge/server.mjs
-// The in-process loopback bridge (model-bridge-design.md §4.1): an http
-// server on 127.0.0.1 that presents the Anthropic Messages API to the spawned
-// `claude` CLI under /m/<catalogId>/v1/... and forwards each request to the
-// entry's configured upstream. One per worca process (UI server or CLI),
-// started lazily by resolveModelEnv on the first bridged dispatch — or ahead
-// of time by startBridge() at boot — bound to an ephemeral port, unref'd so
-// an idle bridge never keeps the process alive.
-//
-// Auth to the bridge is a per-process random secret handed to the CLI as
-// ANTHROPIC_AUTH_TOKEN: the bridge holds real credentials, and loopback alone
-// would let any local process (or a sub-agent shelling out to curl) borrow
-// them. The secret is never persisted and never logged.
-
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { findBridgedEntry } from './registry.mjs';
@@ -20,10 +6,9 @@ import { estimateInputTokens } from './translate/response.mjs';
 import { bridgeErrors, PAYLOAD_CEILING_BYTES } from './errors.mjs';
 import { brokerEnabled } from '../broker-client.mjs';
 
-let state = null;   // { server, port, secret, listening: Promise<number>, log }
+let state = null;
 const ROUTE_RE = /^\/m\/([^/]+)(?:\/r\/([^/]+))?\/v1\/(messages|messages\/count_tokens|models)\/?$/;
 
-/** The bridge's per-process bearer secret (created on first use). */
 export function bridgeSecret() {
   if (!state) state = createState();
   return state.secret;
@@ -33,11 +18,6 @@ function createState() {
   return { server: null, port: 0, secret: randomBytes(32).toString('hex'), listening: null, log: null };
 }
 
-/**
- * Start the bridge if it is not running and resolve once it listens.
- * @param {{log?:(line:string)=>void, fetch?:typeof fetch}} [opts]
- * @returns {Promise<{port:number, secret:string}>}
- */
 export async function startBridge(opts = {}) {
   ensureBridgeSync(opts);
   await state.listening;
@@ -51,11 +31,11 @@ export function ensureBridgeSync({ log, fetch: f } = {}) {
   if (f) state.fetch = f;
   if (state.server) return { port: state.port, secret: state.secret };
   const server = http.createServer((req, res) => handle(req, res).catch((err) => {
-    try { if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: `bridge: ${err && err.message ? err.message : String(err)}` } })); } catch { /* gone */ }
+    try { if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: `bridge: ${err && err.message ? err.message : String(err)}` } })); } catch {}
   }));
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 70_000;
-  server.requestTimeout = 0;   // long-running streams
+  server.requestTimeout = 0;
   state.server = server;
   state.port = pickPort();
   state.listening = new Promise((resolve) => {
@@ -87,25 +67,20 @@ export function ensureBridgeSync({ log, fetch: f } = {}) {
 // Why: Not port 0: the URL is handed out before listen() ends, so a run would be sent to port 0.
 function pickPort() { return 20000 + Math.floor(Math.random() * 40000); }
 
-/** The base URL the CLI gets for a catalog id (optionally tagged with a run's execution id). */
 export function bridgeBaseUrl(catalogId, { tag } = {}) {
   const { port } = ensureBridgeSync();
   const t = tag ? `/r/${encodeURIComponent(String(tag))}` : '';
   return `http://127.0.0.1:${port}/m/${encodeURIComponent(catalogId)}${t}`;
 }
 
-/** Whether the bridge is up (listening or about to). */
 export function bridgeRunning() { return !!(state && state.server); }
 
-/** Stop the bridge (tests, shutdown). */
 export async function stopBridge() {
   if (!state || !state.server) { state = null; return; }
   const s = state.server;
   state = null;
-  await new Promise((r) => { try { s.closeAllConnections?.(); } catch { /* n/a */ } s.close(() => r()); });
+  await new Promise((r) => { try { s.closeAllConnections?.(); } catch {} s.close(() => r()); });
 }
-
-// ── request handling ─────────────────────────────────────────────────────────
 
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
@@ -129,12 +104,6 @@ function sendJson(res, status, obj, headers) {
 
 const BROKER_TOKEN_RE = /^wbt_[A-Za-z0-9_-]{43}$/;
 
-/**
- * The caller's credential: the bridge's own secret, or — with the credential broker on —
- * the spawn's broker token, which the bridge forwards to the broker (it is the broker
- * that checks it; the bridge never holds a provider key then). null = refused.
- * @returns {{brokerToken:string|null}|null}
- */
 function authorized(req) {
   const h = req.headers;
   const bearer = typeof h.authorization === 'string' && /^bearer\s+/i.test(h.authorization) ? h.authorization.replace(/^bearer\s+/i, '').trim() : '';

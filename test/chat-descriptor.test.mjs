@@ -1,6 +1,3 @@
-// test/chat-descriptor.test.mjs — the chat descriptors (engines/chat.mjs): the engines with one are the Ask engines, each
-// agrees with engine-switch.mjs on attachments, and Codex and Copilot keep the words and checks they had before the
-// descriptors existed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CHAT_ENGINES, chatDescriptor, chatDescriptors, chatCostCapRefusal, chatEngineGate } from '../src/core/engines/chat.mjs';
@@ -14,7 +11,6 @@ test('the engines with a chat descriptor are the Ask engines, in engine order', 
   assert.deepEqual([...CHAT_ENGINE_NAMES], ASK_ENGINES);
   assert.deepEqual(listEngines().filter((a) => a.chat && a.chat.lockdown()).map((a) => a.name), ASK_ENGINES.filter((e) => e !== 'claude'));
   assert.deepEqual(ASK_ENGINES, ['claude', 'codex', 'copilot', 'goose', 'opencode', 'qwen']);
-  // Cursor: wired, off — a descriptor without a lockdown, its flag unverified, not an Ask engine.
   assert.ok(chatDescriptor('cursor'));
   assert.equal(chatDescriptor('cursor').lockdown(), null);
   assert.equal(ENGINES.cursor.chat.verified, false);

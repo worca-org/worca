@@ -6,7 +6,6 @@ import { pathToFileURL } from 'node:url';
 export const PACKED_BROWSERS = Object.freeze(['chrome', 'edge', 'firefox']);
 const BUILT = /^extension\/dist\/(chrome|edge|firefox)\//;
 
-/** Problems with a packed file list (paths relative to the package root, `/`-separated); [] when it is right. */
 export function checkPackFiles(paths, { requireExtension = false } = {}) {
   const problems = [];
   for (const p of paths) {
@@ -22,7 +21,6 @@ export function checkPackFiles(paths, { requireExtension = false } = {}) {
   return problems;
 }
 
-/** The file paths from `npm pack --dry-run --json` output. */
 export function packJsonPaths(text) {
   const parsed = JSON.parse(text);
   const entry = Array.isArray(parsed) ? parsed[0] : parsed;

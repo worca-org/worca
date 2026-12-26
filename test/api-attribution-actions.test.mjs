@@ -1,7 +1,3 @@
-// test/api-attribution-actions.test.mjs — attribution step 1 through the real server, with a
-// trusted identity header standing in for a shared deployment's sign-in (identity.mjs):
-// who paused / stopped / resumed a run, comment authors, "Run now" credits the clicker, Ask
-// thread ownership, and per-person notification read state. Mock runs, no network.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -17,7 +13,7 @@ const as = (who) => (who ? { [H]: who } : {});
 let homeDir, prevHome, srv, base, runs, readPipeline;
 const req = async (method, p, body, who) => {
   const r = await fetch(`${base}${p}`, { method, headers: { 'Content-Type': 'application/json', ...as(who) }, ...(body ? { body: JSON.stringify(body) } : {}) });
-  let j = null; try { j = await r.json(); } catch { /* empty */ }
+  let j = null; try { j = await r.json(); } catch {}
   return { status: r.status, body: j };
 };
 async function until(fn, ms = 30000, what = 'condition') {
@@ -32,7 +28,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_IDENTITY_HEADER = H;
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs } } } = mod);
   ({ readPipeline } = await import('../src/core/artifacts.mjs'));
@@ -41,7 +37,7 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  for (const e of runs.values()) { try { e.orch?.stop?.(); } catch { /* over */ } }
+  for (const e of runs.values()) { try { e.orch?.stop?.(); } catch {} }
   if (srv) await new Promise((r) => srv.close(r));
   delete process.env.WORCA_MOCK;
   delete process.env.WORCA_IDENTITY_HEADER;
@@ -52,7 +48,7 @@ after(async () => {
 test('pause, resume and stop record who did it; a paused run remembers after a reload; the starter survives a resume', async () => {
   const dir = gitDir('attrib-act');
   const { addProject } = await import('../src/core/projects.mjs');
-  await addProject({ name: `attrib-act-${Date.now()}`, path: dir });   // resume maps the row back through the registry
+  await addProject({ name: `attrib-act-${Date.now()}`, path: dir });
   const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'x', mock: true }, 'ada@example.com');
   assert.equal(start.status, 200, JSON.stringify(start.body));
   const runId = start.body.runId;
@@ -92,7 +88,7 @@ test('"Run now" credits whoever clicked it; the timer firing would credit the sc
   assert.equal(now.status, 200, JSON.stringify(now.body));
   const entry = await until(() => [...runs.values()].find((r) => r.ticketId === ticketId), 30000, 'the fired run');
   assert.equal(entry.startedBy, 'grace@example.com');
-  try { entry.orch.stop(); } catch { /* over */ }
+  try { entry.orch.stop(); } catch {}
 });
 
 test('Ask threads: owned by their creator; others get 404; "delete all" deletes only your own', async () => {
@@ -113,7 +109,6 @@ test('Ask threads: owned by their creator; others get 404; "delete all" deletes 
   const cleared = (await req('DELETE', '/api/ask/threads', null, 'ada@example.com')).body;
   assert.equal(cleared.removed.threads, 1);
   assert.equal((await req('GET', `/api/ask/threads/${g.id}`, null, 'grace@example.com')).status, 200, 'Grace keeps hers');
-  // No sign-in (local / operator): one person, everything visible as before.
   assert.equal((await req('GET', `/api/ask/threads/${g.id}`)).status, 200);
 });
 

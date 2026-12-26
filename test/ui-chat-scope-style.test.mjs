@@ -1,5 +1,3 @@
-// test/ui-chat-scope-style.test.mjs — Projects, any way P4b: the Chat scope CSS block (tokens only; no amber, no edge
-// line, no chip rules: the kind chip is P1b's, SEAMS S11).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stylePart } from './helpers/style-part.mjs';

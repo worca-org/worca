@@ -1,34 +1,14 @@
-// ui/public/field.mjs — the one form-field builder (docs/design-system.md › Field): a `.field` row with its label, the
-// input, select (in `.select-wrap`) or textarea, and an optional hint. FIELD_OPTIONS' sizes equal the registry's (test/
-// ui-builders.test.mjs requires it); `hook` takes layout classes only. Errors go through `fieldError` (feedback.mjs), which
-// finds the row by its `.field` class. Pure DOM: `doc` first, textContent only.
 import { h } from './dom.mjs';
 
 const KINDS = Object.freeze(['text', 'number', 'select', 'textarea']);
 const SIZES = Object.freeze({ medium: '', 'small-input': 'input-sm', 'small-select': 'select-sm' });
 
-/** What each option accepts: the field kinds the builder makes, and the registry's sizes. */
 export const FIELD_OPTIONS = Object.freeze({ kind: KINDS, size: Object.freeze(Object.keys(SIZES)) });
 
-/** The classes the field owns; a `hook` may not name one. */
 export const FIELD_CLASSES = Object.freeze(new Set(['input', 'select', 'textarea', 'select-wrap', 'select-fit', 'input-sm', 'select-sm', 'field-invalid', 'field-clear', 'input-strong', 'select-strong', 'textarea-lg', 'hint-box']));
 
 let seq = 0;
 
-/**
- * @param {Document} doc
- * @param {object} o
- * @param {'text'|'number'|'select'|'textarea'} o.kind
- * @param {string} [o.label]      the visible label
- * @param {string} [o.ariaLabel]  names the input when there is no label
- * @param {string|number} [o.value]
- * @param {Array<string|{value: string, label: string}>} [o.options]  for a select
- * @param {string} [o.size]       medium (default) | small-input | small-select
- * @param {string} [o.hint]
- * @param {string|string[]} [o.hook]  layout classes on the row; a library class throws
- * @param {Record<string,string>} [o.data]  data-* on the input
- * @returns {{ row: HTMLDivElement, input: HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement, setHint: (text: string) => void }}
- */
 export function makeField(doc, { kind, label, ariaLabel, value, options = [], size = 'medium', hint, hook, data = {} } = {}) {
   if (!KINDS.includes(kind)) throw new RangeError(`field: unknown kind "${kind}" (${KINDS.join(', ')})`);
   if (!Object.hasOwn(SIZES, size)) throw new RangeError(`field: unknown size "${size}" (${FIELD_OPTIONS.size.join(', ')})`);
@@ -71,7 +51,6 @@ export function makeField(doc, { kind, label, ariaLabel, value, options = [], si
   } else row.append(input);
 
   let hintEl = null;
-  // aria-describedby may also carry a fieldError's id: touch only the hint's own token.
   const describe = (on) => {
     const rest = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter((t) => t && t !== `${id}-hint`);
     const all = on ? [`${id}-hint`, ...rest] : rest;

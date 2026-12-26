@@ -1,4 +1,3 @@
-// Pinpoint (#669): the pure helpers in ui/public/pinpoint-model.mjs — quotes, the tray, the diff bodies, placement.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

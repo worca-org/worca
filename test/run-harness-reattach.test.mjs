@@ -1,5 +1,3 @@
-// test/run-harness-reattach.test.mjs — a resume that cannot get every checkout back. The run ends as an error either
-// way; what must survive is the work in the checkouts that are still there, and the row's own record of the run.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -36,7 +34,6 @@ test('a resumed workspace whose 2nd checkout is gone ends in error and keeps the
     const [first, second, third] = at;
     writeFileSync(join(first.worktreeDir, 'wip.txt'), 'first\n');
     writeFileSync(join(third.worktreeDir, 'wip.txt'), 'third\n');
-    // Without its own ignore file nothing but the run's own record keeps the notes copy out of a commit.
     const rules = join(runCwd, '.claude', 'rules', 'worca');
     assert.ok(existsSync(rules), 'the pause keeps the notes copy');
     rmSync(join(rules, '.gitignore'));
@@ -73,7 +70,6 @@ test('a checkout such an end has to keep, because its commit failed, holds the w
 });
 
 test('a resumed workspace whose git checkout is gone keeps its Folder member\'s copy, with the changes nobody had listed yet', async () => {
-  // The primary is the member whose key sorts first, and its checkout is looked for before any member's.
   await checkRows([['the git member is the primary', 'worca-cc-z-'], ['the Folder member is the primary', 'worca-cc-a-']].map(([name, prefix]) => ({ name, run: async () => {
     const f = folder(prefix);
     const { id, at, resume } = await pausedWorkspace('detached', [[repo(), 'git'], [f, 'folder']]);

@@ -1,7 +1,3 @@
-// test/deck-approval-forms.test.mjs — the Presentation pipeline's two approval gates are ask forms:
-// `approve-spine` (deckNarrative) and `approve-system` (deckSystem). Gate 1 for every built-in
-// form is swept by agents-ask-forms.test.mjs; this file pins what the two gates promise the
-// user: untouched submits approve, edits reach the agent, and bad answers are refused.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, rm, writeFile } from 'node:fs/promises';

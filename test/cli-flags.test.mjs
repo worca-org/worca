@@ -1,5 +1,3 @@
-// test/cli-flags.test.mjs — `worca flags` (spec §3.3): list / on / off / reset round-trip
-// settings.json through the same setter as the API; a WORCA_FLAGS-locked key is refused.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile } from 'node:fs/promises';
@@ -11,7 +9,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { FLAGS } from '../src/shared/flags/registry.mjs';
 
-const KEY = FLAGS.find((f) => f.stage === 'experimental' && !f.default).key;   // any experimental flag does
+const KEY = FLAGS.find((f) => f.stage === 'experimental' && !f.default).key;
 const row = (state, source) => new RegExp(`^${KEY}\\t${state}\\texperimental\\t${source}$`, 'm');
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli', 'worca-cc.mjs');
 const home = useTempHome(after);
@@ -21,7 +19,6 @@ after(async () => { await rm(sandbox, { recursive: true, force: true }); });
 
 function run(args, extraEnv = {}) {
   return new Promise((res) => {
-    // settings.json lives under HOME; the child inherits NODE_TEST_CONTEXT, so it must opt in (P15).
     const env = { ...process.env, WORCA_HOME: home, HOME: sandbox, USERPROFILE: sandbox, WORCA_TEST_ALLOW_HOME_FALLBACK: '1', ...extraEnv };
     if (!('WORCA_FLAGS' in extraEnv)) delete env.WORCA_FLAGS;
     const child = spawn(process.execPath, [CLI, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -76,7 +73,6 @@ test('worca flags list / on / off / reset, and a locked key is refused', async (
       assert.equal(reset.code, 0, reset.stderr);
       assert.equal(await stored(), undefined);
       assert.equal((await run(['flags', 'reset', 'typoFlag'])).code, 2, 'nothing of that name is stored');
-      // The step at start saves first here and drops the key; a value that is neither true nor false is cleared all the same.
       await writeFile(file, JSON.stringify({ flags: { flagsDemo: 'yes', secretVault: false, typoFlag: 1 } }));
       const demo = await run(['flags', 'reset', 'flagsDemo']);
       assert.equal(demo.code, 0, demo.stderr);

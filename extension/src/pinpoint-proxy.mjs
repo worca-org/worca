@@ -1,6 +1,3 @@
-// extension/src/pinpoint-proxy.mjs — the service worker's half of Pinpoint on web pages. The page's content script
-// asks; this rebuilds the body (surface forced to "web", source = the sender frame's host, quote/context clipped to
-// src/core/pinpoint.mjs's caps) and streams POST /api/pinpoint's NDJSON back. Only for the panel's active tab.
 const ACTIONS = new Set(['explain', 'alternatives']);
 const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
 
@@ -17,10 +14,9 @@ export function sanitizePinpointBody(body, { source }) {
   };
 }
 
-/** @param {{client:{call:Function}, allowed:() => boolean}} o */
 export function servePinpointPort(port, { client, allowed }) {
   const ac = new AbortController();
-  const post = (m) => { try { port.postMessage(m); } catch { /* the page went away */ } };
+  const post = (m) => { try { port.postMessage(m); } catch {} };
   port.onDisconnect.addListener(() => ac.abort());
   port.onMessage.addListener(async (m) => {
     if (!m || m.type !== 'pinpoint') return;

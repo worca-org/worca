@@ -1,5 +1,3 @@
-// test/settings-file-mode.test.mjs — settings.json is owner-only (0600) on POSIX: written so, and tightened at
-// every CLI and server start, leftover temp copies included.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, statSync, chmodSync, rmSync } from 'node:fs';
@@ -25,7 +23,6 @@ const settings = () => import('../src/core/settings.mjs');
 const seed = (mode, file = FILE) => { mkdirSync(DIR, { recursive: true }); writeFileSync(file, '{}\n'); chmodSync(file, mode); };
 const reset = () => rmSync(DIR, { recursive: true, force: true });
 
-/** Captures console.warn lines for the duration of `fn`. */
 function warnings(fn) {
   const lines = [];
   const orig = console.warn;
@@ -91,7 +88,6 @@ test('an fs error warns once, names the code and never throws', POSIX, async () 
     assert.deepEqual(result, { changed: false, reason: 'error', code });
     assert.deepEqual(lines, [`[worca] could not make settings.json owner-only (${code}); run chmod 600 on it or fix its owner`]);
   }
-  // A failure on the temp copy alone: still one warning, no throw.
   reset(); seed(0o600); seed(0o644, TMP);
   const chmod = (p, m) => { if (p.endsWith('.tmp')) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); chmodSync(p, m); };
   const { result, lines } = warnings(() => tightenSettingsFileMode({ chmod }));

@@ -107,7 +107,7 @@ test('retireNewConversation: the flag sticks (rebind too) and only header:new re
   assert.equal(C.claimControl(stop), true);
   const t2 = store.createThread({ createdBy: 'ada@example.com' });
   assert.equal(C.rebindConversation(c.id, { askThreadId: t2.id }).headerNewOff, true);
-  C.retireNewConversation(c.id);   // idempotent
+  C.retireNewConversation(c.id);
   assert.equal(C.getConversation(c.id).headerNewOff, true);
 });
 

@@ -28,9 +28,6 @@ test('ladder: a v22 DB is stamped current and gets every new column + the wires 
   assert.deepEqual(pkOrder(db, 'config_workflow_wires'), ['project_key', 'workflow_id', 'wire_id']);
 });
 
-// The user's live DB shape: old-branch residue already present, stamped 22, with
-// config_workflow_wires in the OLD PK column order. Migrating must be a no-op on
-// what exists, must not throw on the duplicate ALTERs, and must stamp 23.
 test('gap-heal: old-branch residue migrates cleanly and is left byte-alone', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(MINIMAL_SEED);
@@ -56,7 +53,7 @@ test('gap-heal: old-branch residue migrates cleanly and is left byte-alone', () 
   assert.equal(stepCols.filter((c) => c === 'execution_id').length, 1, 'no duplicate ALTER');
   for (const c of ['exec_kind', 'agent_key', 'ended_at', 'exec_meta']) assert.ok(stepCols.includes(c), c);
   assert.ok(cols(db, 'workflows').includes('archived_at'));
-  migrate(db);                                   // idempotent: second pass is a clean no-op
+  migrate(db);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
 });
 
@@ -67,7 +64,7 @@ test('self-heal: a DB stamped current but missing a v23 column is repaired witho
   migrate(db);
   db.exec('ALTER TABLE pipelines DROP COLUMN outcome');
   db.exec('DROP TABLE config_workflow_wires');
-  migrate(db);                                   // fast path -> reconcileSchema
+  migrate(db);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'stamp untouched');
   assert.ok(cols(db, 'pipelines').includes('outcome'), 'column healed');
   assert.ok(tableNames(db).includes('config_workflow_wires'), 'table healed');

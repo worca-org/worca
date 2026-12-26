@@ -1,10 +1,3 @@
-// ui/public/workspace-map-view.mjs
-// Pure DOM renderer for the workspace page's Map tab (spec D17): coverage strip, graph (layered
-// SVG), edge table with evidence and override actions, filters, add-edge form, Regenerate
-// description. Like team-metrics-surfaces.mjs: no fetch, no listeners — app.js delegates events
-// through the class hooks .wm-confirm .wm-reject .wm-clear .wm-del .wm-add .wm-regen .wm-rescan
-// .wm-filter .wm-pair. Every repo- or agent-authored string reaches the DOM through textContent
-// or setAttribute, never markup.
 import { layoutMap, pairsOf } from '../../src/shared/workspace-map/layout.mjs';
 import { KINDS, KIND_LABELS, CONFIDENCE, EDGE_STATES } from '../../src/shared/workspace-map/schema.mjs';
 import { mapSummary } from '../../src/shared/workspace-map/summary.mjs';
@@ -23,7 +16,7 @@ const ACTIONS = {
   manual: [['wm-del', 'Delete']],
 };
 const NAME_MAX = 20;
-const ROW_MAX = 500;   // table rows painted per repaint (thousands of edges are realistic); the badge still counts all
+const ROW_MAX = 500;
 
 const str = (v) => (typeof v === 'string' ? v : '');
 const kindOf = (k) => (KINDS.includes(k) ? k : 'other');
@@ -45,13 +38,10 @@ function select(doc, { cls, name, filter, label, options, value }) {
   return wrap;
 }
 
-/** A fresh filter set: '' = no filter; pair = {from, to} | null. */
 export function emptyMapFilters() {
   return { member: '', kind: '', confidence: '', state: '', pair: null };
 }
 
-/** Effective edges narrowed by the filters (member matches either end; a manual edge has no
- *  confidence, so a confidence filter never matches it). Never throws. */
 export function filterEdges(edges, filters) {
   const f = { ...emptyMapFilters(), ...(filters && typeof filters === 'object' ? filters : {}) };
   return (Array.isArray(edges) ? edges : []).filter((e) => e && typeof e === 'object'
@@ -62,10 +52,6 @@ export function filterEdges(edges, filters) {
     && (!f.pair || (e.from === f.pair.from && e.to === f.pair.to)));
 }
 
-/** The Map tab body. data = GET /api/workspaces/:id/map ({ map, synthesis, overrides, edges,
- *  descriptionOrigin }) + { workspace } (+ { error } when the last load failed: above the last
- *  good map, or alone when there is none).
- *  filters = emptyMapFilters() shape. → a detached <div class="wm">. */
 export function renderMapTab(data, { doc = globalThis.document, filters = emptyMapFilters() } = {}) {
   const d = data && typeof data === 'object' ? data : {};
   const f = { ...emptyMapFilters(), ...(filters && typeof filters === 'object' ? filters : {}) };
@@ -73,7 +59,7 @@ export function renderMapTab(data, { doc = globalThis.document, filters = emptyM
   if (str(d.error)) root.appendChild(h(doc, 'small', 'hint err wm-error', d.error));
   const map = d.map && typeof d.map === 'object' ? d.map : null;
   if (!map) {
-    if (str(d.error)) return root;                     // unknown, not empty: no Re-scan offer
+    if (str(d.error)) return root;
     const card = h(doc, 'section', 'card wm-empty');
     card.append(h(doc, 'b', null, 'No map yet'), setRunButton(button(doc, null, { size: 'sm', cls: 'wm-rescan' }), 'Re-scan'));
     root.appendChild(card);
@@ -120,8 +106,6 @@ function renderCoverage(doc, members, f) {
     const cov = m.coverage && typeof m.coverage === 'object' ? m.coverage : {};
     const level = ['rich', 'partial', 'none'].includes(cov.level) ? cov.level : 'none';
     const failed = cov.usageStatus === 'failed';
-    // coverage.graph: null (no graphify graph), P1 { nodes, fresh }, or P7 { nodes, bytes, fresh, used }
-    // (used = at least one edge end of this member resolved to a graph symbol).
     const g = cov.graph && typeof cov.graph === 'object' ? cov.graph : null;
     const graph = !g ? ['wm-tag is-off', 'no graph']
       : g.fresh !== true ? ['wm-tag is-off', 'stale graph']
@@ -170,7 +154,7 @@ function renderGraph(doc, { map, members, edges, nameOf, f }) {
   const root = svg(doc, 'svg', {
     class: focus ? 'wm-graph has-focus' : 'wm-graph',
     // Why: role img hides everything inside from a screen reader: the focusable pairs would be lost.
-    role: 'group',                       // not 'img': an ARIA img would hide its focusable pairs
+    role: 'group',
     'aria-label': `Workspace map: ${plural(lay.nodes.length, 'project')}, ${plural(lay.edges.length, 'connection')}`,
     viewBox: `0 0 ${lay.width} ${lay.height}`,
     width: lay.width,
@@ -265,7 +249,6 @@ function renderRow(doc, e, nameOf) {
   if (str(e.label)) disp.appendChild(h(doc, 'small', 'wm-sub', e.label));
   if (str(e.detail)) disp.appendChild(h(doc, 'small', 'wm-sub', e.detail));
   const conf = h(doc, 'td');
-  // A manual edge has no confidence, whatever P1 stamped on it (v1: 'verified'; v2: null).
   if (state !== 'manual' && CONFIDENCE.includes(e.confidence)) conf.appendChild(h(doc, 'span', `badge wm-conf ${CONF_TONE[e.confidence]}`, e.confidence));
   else conf.textContent = '—';
   const st = h(doc, 'td');
@@ -355,7 +338,7 @@ function renderAddForm(doc, members) {
     const input = h(doc, 'input', 'input');
     input.type = 'text';
     input.name = name;
-    input.maxLength = 200;               // P5 refuses a longer display (MANUAL_DISPLAY_MAX) or detail (LIMITS.DETAIL_MAX)
+    input.maxLength = 200;
     input.placeholder = label;
     input.setAttribute('aria-label', label);
     form.appendChild(input);

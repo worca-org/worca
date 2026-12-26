@@ -1,7 +1,3 @@
-// test/preflight-deps.test.mjs
-// Unit tests for the npm-dependency preflight: the spec matcher, the node_modules
-// walk (including a hoisted global-install layout) and the fail-fast wrapper,
-// all against throwaway package trees — never the repo's own node_modules.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -117,8 +113,6 @@ test('preflightDeps exits 1 with the message on problems, returns quietly otherw
 });
 
 test('the CLI keeps --version and help usable on a broken install', () => {
-  // Stale node_modules or not, these two must answer: they are what gets typed
-  // first when something is wrong.
   const cli = path.join(REPO, 'src/cli/worca-cc.mjs');
   for (const args of [['--version'], ['help'], ['--help']]) {
     const r = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });

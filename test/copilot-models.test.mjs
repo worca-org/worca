@@ -1,5 +1,3 @@
-// test/copilot-models.test.mjs — Copilot's catalog models: the copilot/<id> built-ins, the sign-in rows a user adds,
-// and the wire id copilot is given.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -11,7 +9,6 @@ import { connectionLabel, effortOn } from '../src/shared/connections.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json lives under $HOME/.worca-cc: the catalog writes below go to a sandboxed HOME, never the real one.
 let sandboxHome;
 const prevEnv = {};
 before(async () => {

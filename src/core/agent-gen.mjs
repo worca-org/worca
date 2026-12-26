@@ -1,16 +1,3 @@
-// src/core/agent-gen.mjs
-// The agent-creation wizard's builder engine. An AgentGen is an EventEmitter the
-// server wires onto the WS bus (an off-pipeline generator):
-//   agentgen-progress { genId, phase, message }                       (many)
-//   agentgen-done     { genId, draft: { meta, markdown } }            (terminal)
-//   agentgen-error    { genId, message }                              (terminal)
-// run() NEVER throws. The draft is NOT saved — saving is the wizard's explicit
-// POST /api/agents. Mode A (no userMarkdown): one runClaude writes BOTH the .md
-// body and the meta JSON draft. Mode B (userMarkdown given): the body is the
-// user's verbatim; the LLM writes ONLY the meta JSON, inferred from the body +
-// the neighbors' typed input/output PORTS. Files are read back as authoritative
-// (the off-pipeline generator pattern) then normalized via normalizeMeta.
-
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -29,23 +16,12 @@ const SYSTEM_PROMPT =
   'for worca, a deterministic multi-agent pipeline. Write files exactly where asked. ' +
   'Metadata must be a single valid JSON object.';
 
-// The runner _runClaude calls. Swappable so a test sees exactly what the one claude call gets
-// (mirrors pr-description.mjs#_testing).
 let runClaudeImpl = runClaude;
 export const _testing = {
   setRunClaude(fn) { runClaudeImpl = typeof fn === 'function' ? fn : runClaude; },
   reset() { runClaudeImpl = runClaude; },
 };
 
-/**
- * Which model (and effort) Generate runs on: the stored Settings pair (settings.mjs#agentGenModel)
- * while the catalog still carries its model, else nothing — the CLI's default model, as before the
- * setting existed. An effort the model does not offer is dropped. `stale` names a stored id the
- * catalog no longer carries.
- * @param {{model:string|null, effort:string|null}} stored
- * @param {Array<{id:string, efforts?:string[]}>} models the effective catalog (listModels)
- * @returns {{model:string|null, effort:string|null, source:'settings'|'default', stale:string|null}}
- */
 export function resolveAgentGenModel(stored, models) {
   const model = stored && typeof stored.model === 'string' ? stored.model.trim() : '';
   if (!model) return { model: null, effort: null, source: 'default', stale: null };
@@ -86,7 +62,7 @@ class AgentGen extends EventEmitter {
   stop() {
     if (this.status === 'done' || this.status === 'stopped' || this.status === 'error') return;
     this.status = 'stopped';
-    try { this.abort.abort(); } catch { /* ignore */ }
+    try { this.abort.abort(); } catch {}
   }
 
   async run() {
@@ -98,19 +74,13 @@ class AgentGen extends EventEmitter {
       this._setPhase('draft', metaOnly
         ? `inferring metadata for "${this.name}" from your markdown…`
         : `drafting agent + metadata for "${this.name}"…`);
-      if (metaOnly) await writeFile(this.mdPath, this.userMarkdown, 'utf8'); // the LLM reads it
+      if (metaOnly) await writeFile(this.mdPath, this.userMarkdown, 'utf8');
       await this._runClaude(metaOnly);
       this._checkAbort();
       this._setPhase('finalize', 'validating the draft…');
-      // Authoritative read-back (the off-pipeline generator pattern).
       const markdown = metaOnly ? this.userMarkdown : await readFile(this.mdPath, 'utf8');
-      // The model's icon is coerced, never refused (nobody picked it): bare path data or an
-      // <svg> wrapper becomes a clean fragment or no icon, and an image is never its to author.
       const rawMeta = coerceDraftIcon(JSON.parse(await readFile(this.metaPath, 'utf8')));
       if (!Number.isFinite(Number(rawMeta?.order))) rawMeta.order = 99;
-      // The SAME gate the store applies on save: a draft that breaks a port rule
-      // must fail here, naming every rule, instead of 400-ing after the user has
-      // reviewed it on Step 3.
       const { errors } = validateMetaV2(rawMeta);
       if (errors.length) throw new Error(`the generator produced invalid metadata: ${errors.join('; ')}`);
       const meta = normalizeMeta(rawMeta);
@@ -152,7 +122,6 @@ class AgentGen extends EventEmitter {
     );
   }
 
-  /** The single claude call (seam: tests replace it to pin the read-back gate). */
   async _runClaude(metaOnly) {
     await runClaudeImpl({
       cwd: this.scratchDir,
@@ -162,7 +131,7 @@ class AgentGen extends EventEmitter {
       permissionMode: this.claude.permissionMode || 'acceptEdits',
       model: this.claude.model,
       effort: this.claude.effort,
-      modelEnv: resolveModelEnv(this.claude.model), // catalog routing env (design §4.8)
+      modelEnv: resolveModelEnv(this.claude.model),
       bin: this.claude.bin,
       mock: this.claude.mock,
       signal: this.abort.signal,

@@ -1,17 +1,10 @@
-// src/core/ask/source-tools.mjs
-// The chat's task source tools: which trackers are installed, find issues and tickets in one, read one.
-// No imports: the sources come in through deps.sources and their shapes through deps.taskSourceShapes (source-deps.mjs).
-
-/** The task source tools. Listed in every chat; without deps.sources each says it is unavailable. */
 export function sourceToolFamily({ deps, SCHEMA, str, AskToolError, scopeOfInput }) {
-  // ---- plugin task sources
   const sourcesOf = (tool) => {
     if (!deps.sources || !deps.taskSourceShapes) throw new AskToolError(`${tool}: task sources are unavailable`);
     return deps.sources;
   };
   const shapeTaskSources = (list) => deps.taskSourceShapes.shapeSources(list);
   const shapeTaskRow = (t, o) => deps.taskSourceShapes.shapeTask(t, o);
-  /** plugin + sourceId checked against what is installed; the profile named, or the scope's binding. */
   async function sourceRef(tool, input) {
     const src = sourcesOf(tool);
     const plugin = str(input.plugin);
@@ -37,7 +30,6 @@ export function sourceToolFamily({ deps, SCHEMA, str, AskToolError, scopeOfInput
   }
 
   const defs = [
-    // ---- plugin task sources (source-spec.mjs): issues and tickets from installed trackers.
     { name: 'list_task_sources',
       description: 'List the installed task sources (plugins that pull tasks from a tracker: GitHub Issues, Jira, …): plugin, sourceId, name, the run inputs each takes, and for a multi-profile source its profiles and the one the project (or the pinned scope) is bound to. Read-only.',
       inputSchema: SCHEMA.obj({ projectKey: SCHEMA.s('resolve profile bindings for this project'), workspaceId: SCHEMA.s('…or this workspace') }) },

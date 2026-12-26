@@ -1,7 +1,3 @@
-// test/copilot-adapter.test.mjs — the GitHub Copilot CLI engine adapter (engines/copilot.mjs): argv, the
-// deny-rule and tool plans, MCP config translation, the JSONL normalizer against real captures
-// (test/fixtures/copilot, recorded from @github/copilot 1.0.92 against a stand-in model endpoint), error
-// classification, the preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdirSync, writeFileSync, chmodSync, rmSync, existsSync, readdirSync } from 'node:fs';
@@ -37,8 +33,6 @@ function replay(name, opts = {}) {
 
 const USAGE = (input, output, cached = 0) => ({ modelMetrics: { 'gpt-5.4': { requests: { count: 1, cost: 0 }, usage: { inputTokens: input, outputTokens: output, cacheReadTokens: cached, cacheWriteTokens: 0, reasoningTokens: 0 } } } });
 
-// ── registry ─────────────────────────────────────────────────────────────────
-
 test('copilot is a run engine with its own preflight, rule plan and MCP check', () => {
   const a = getEngine('copilot');
   assert.equal(a.name, 'copilot');
@@ -60,8 +54,6 @@ test('session ids are engine-qualified; a claude or codex id is not a copilot se
   assert.equal(copilotSessionOf('codex:th-1'), null);
   assert.equal(copilotSessionOf('copilot:not-a-uuid'), null);
 });
-
-// ── argv ─────────────────────────────────────────────────────────────────────
 
 test('fresh run: JSON output, the shell and file tools allowed without asking, no auto-update, no built-in MCP, a named new session', () => {
   assert.deepEqual(buildCopilotArgs({ sessionId: 'S1', agent: 'worca-node', addDirs: ['/scratch', '/mem', '/mem'] }), [
@@ -102,15 +94,12 @@ test('read-only: no temp dir, and an empty tool list names nothing (an empty --a
   assert.ok(buildCopilotArgs({ sessionId: 'S', availableTools: ['worca_files'] }).includes('--available-tools=worca_files'));
 });
 
-// ── permission rules and tools ───────────────────────────────────────────────
-
 test('deny rules: what copilot holds, holds in part, and cannot hold', () => {
   const plan = copilotRulePlan({ deny: ['Bash', 'WebSearch', 'WebFetch', 'mcp__github__create_issue', 'mcp__slack',
     'Bash(git push:*)', 'Bash(curl)', 'Bash(gh pr create)', 'Edit(./secrets/key.pem)', 'Write',
     'Bash(rm -rf)', 'Bash(npm run *)', 'Read(./.env)', 'Edit(src/**)', 'Bash(echo $HOME)'], allow: ['Bash(ls)'] });
   assert.deepEqual(plan.enforced, ['Bash', 'WebSearch', 'WebFetch', 'mcp__github__create_issue', 'mcp__slack']);
   assert.deepEqual(plan.partial, ['Bash(git push:*)', 'Bash(curl)', 'Bash(gh pr create)', 'Edit(./secrets/key.pem)', 'Write', 'Bash(npm run *)']);
-  // A flag is not part of a copilot shell match (`shell(rm -rf)` lets `rm -rf x` run): never pretend.
   assert.deepEqual(plan.unenforced, ['Bash(rm -rf)', 'Read(./.env)', 'Edit(src/**)', 'Bash(echo $HOME)']);
   assert.deepEqual(plan.deny, ['shell', 'github(create_issue)', 'slack', 'shell(git push)', 'shell(curl:*)', 'shell(gh pr create)', 'write(secrets/key.pem)', 'write', 'shell(npm run)']);
   assert.deepEqual(plan.excluded, ['web_search', 'web_fetch']);
@@ -136,8 +125,6 @@ test('allowedTools: what a role is not granted is withheld; no list withholds no
   assert.deepEqual(full, { deny: [], excluded: [] });
 });
 
-// ── MCP ──────────────────────────────────────────────────────────────────────
-
 test('MCP: Claude Code servers in copilot shape, every tool on; a server with no command or url is not attachable', () => {
   const servers = {
     probe: { command: 'node', args: ['srv.mjs', 1], env: { TOKEN: '${MCPSECRET_A}' } },
@@ -155,8 +142,6 @@ test('MCP: Claude Code servers in copilot shape, every tool on; a server with no
   assert.deepEqual(mcpEnvRefNames(copilotMcpServers(servers)).sort(), ['MCPSECRET_A', 'MCPSECRET_B']);
 });
 
-// ── agents ───────────────────────────────────────────────────────────────────
-
 test('agent files: frontmatter plus the prompt as the body; the investigator carries the memory block, read-only tools', () => {
   const node = copilotAgentFile({ name: 'worca-node', description: 'd', prompt: 'Be terse.\n---\nstill body' });
   assert.equal(node, '---\nname: "worca-node"\ndescription: "d"\n---\n\nBe terse.\n---\nstill body\n');
@@ -165,8 +150,6 @@ test('agent files: frontmatter plus the prompt as the body; the investigator car
   assert.ok(!/model:/.test(inv), 'a Claude definition model is never handed to copilot');
   assert.match(inv, /Investigate\.\n\nMEMORY: \/mem\n$/);
 });
-
-// ── stream ───────────────────────────────────────────────────────────────────
 
 test('the init line names the model the session runs, once', () => {
   const { events } = replay('tools.jsonl', { sessionId: 'copilot:x' });
@@ -193,8 +176,6 @@ test('tools capture: text, tool rows under Claude names, results, a failing comm
   assert.match(final.sessionId, /^[0-9a-f-]{36}$/);
 });
 
-// mcp-failed.jsonl: recorded from @github/copilot 1.0.115 with a stdio server that exits before the MCP handshake. Copilot
-// reports it on the stream only (session.mcp_servers_loaded), before the first model call, and then runs without its tools.
 test('a failed MCP server: one warning with copilot\'s reason and the server\'s stderr, and the normalizer names it', () => {
   const why = 'MCP server process exited before completing the MCP initialize handshake (exit code 1); last stderr: Error: Cannot find module mcp-stdio.mjs';
   const n = createCopilotNormalizer({ sessionId: 'copilot:x' });
@@ -256,8 +237,6 @@ test('usage: the usage file summed over its models', () => {
     { input: 15, cached: 4, cacheWrite: 0, output: 3, reasoning: 1 });
   assert.equal(readCopilotUsage({}), null);
 });
-
-// ── spawn ────────────────────────────────────────────────────────────────────
 
 test('spawn: the prompt on stdin, the system prompt as the node agent, a session event first, the usage in the result', POSIX, async () => {
   const dir = tmp();
@@ -369,8 +348,6 @@ test('guardrails, tools, fan-out and MCP reach copilot; secret values reach its 
   const f = fakeCopilot(dir, { fixture: fixturePath('tools.jsonl'), envNames: ['MCPSECRET_PROBE_TOKEN', 'GH_TOKEN', 'COPILOT_AUTO_UPDATE', 'COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL'] });
   const prevGh = process.env.GH_TOKEN;
   process.env.GH_TOKEN = 'ghp_should_not_pass';
-  // Either would widen the allow list: COPILOT_ALLOW_ALL=true approves every tool and trusts the folder (its hooks and
-  // MCP servers load); the assisted-approval judge may approve a tool the list leaves out.
   process.env.COPILOT_ALLOW_ALL = 'true';
   process.env.COPILOT_ASSISTED_APPROVAL = 'true';
   try {
@@ -386,7 +363,6 @@ test('guardrails, tools, fan-out and MCP reach copilot; secret values reach its 
   assert.ok(rec.argv.includes('--allow-tool=probe') && !rec.argv.includes('--allow-all-tools'), 'the attached server is allowed by name');
   assert.equal(rec.env.COPILOT_ALLOW_ALL, null, 'a host COPILOT_ALLOW_ALL never reaches copilot');
   assert.equal(rec.env.COPILOT_ASSISTED_APPROVAL, null);
-  // WebSearch is denied by the rules; WebFetch is not in the role's tools.
   assert.ok(rec.argv.includes('--excluded-tools=web_search,web_fetch'));
   assert.ok(!rec.argv.includes('--deny-tool=shell') && !rec.argv.some((a) => a.startsWith('--available-tools')));
   assert.deepEqual(JSON.parse(rec.mcp), { mcpServers: { probe: { type: 'local', command: 'node', args: ['srv.mjs'], env: { TOKEN: '${MCPSECRET_PROBE_TOKEN}' }, tools: ['*'] } } });
@@ -449,7 +425,6 @@ test('runCopilotProcess refuses a writable folder inside Worca\'s home before it
   await assert.rejects(runCopilotProcess({ ...base, cwd: worcaHome() }), /refusing to start copilot/);
   assert.equal(existsSync(join(dir, 'record.json')), false, 'copilot never ran');
   assert.equal(existsSync(join(dir, 's')), false, 'no scratch folder was written');
-  // A read-only spawn adds no folder, so nothing is refused; the run store is allowed and brings its project/workspace store root.
   await runCopilotProcess({ ...base, sandbox: 'read-only', addDirs: [plugins] });
   const projStore = join(worcaHome(), 'store', 'k');
   const plans = join(projStore, 'plans');
@@ -480,7 +455,6 @@ test('Ask Worca on copilot: only worca\'s MCP server, no custom instructions, no
   assert.equal(rec.argv[rec.argv.indexOf('--model') + 1], 'gpt-5.4');
   assert.equal(rec.env.ASK_COMMAND_TOKEN, 'tok-1', 'the MCP child inherits copilot\'s env: the token rides it');
   assert.equal(rec.env.WORCA_TEST_SECRET_X, null, 'the rest of worca\'s env is scrubbed');
-  // Without askLockdown the token never reaches copilot's env (a pipeline node keeps it to ${VAR} references).
   const node = fakeCopilot(dir, { fixture: fixturePath('tools.jsonl'), envNames: ['ASK_COMMAND_TOKEN'] });
   await runCopilotProcess({ bin: node.bin, cwd: dir, prompt: 'hi', sandbox: 'read-only', mcpConfigPath: mcpPath, spawnEnv: { ASK_COMMAND_TOKEN: 'tok-1' },
     usageDir: join(dir, 'u'), scratchBase: join(dir, 's') });
@@ -502,7 +476,6 @@ test('a chat whose worca server failed to start stops with copilot\'s reason ins
   });
   assert.ok(!events.some((e) => e.type === 'result'), 'no answer');
   assert.ok(events.some((e) => e.type === 'stderr' && /MCP server worca failed to start/.test(e.text)));
-  // A pipeline node keeps going (its prompt does not depend on one server): the warning is in its log.
   const warned = [];
   const res = await runCopilotProcess({ bin: f.bin, cwd: dir, prompt: 'hi', sandbox: 'read-only', mcpConfigPath: mcpPath,
     usageDir: join(dir, 'u'), scratchBase: join(dir, 's'), onEvent: (e) => warned.push(e) });
@@ -555,11 +528,6 @@ test('preflight: a missing binary refuses the run; a working one passes', POSIX,
   assert.match((await copilotPreflight({ bin })).warning, /exited with code 2/);
 });
 
-// ── live (opt-in) ────────────────────────────────────────────────────────────
-
-// WORCA_COPILOT_LIVE_BIN=<copilot> node --test test/copilot-adapter.test.mjs — the real binary in BYOK mode against
-// the stand-in Responses endpoint (no GitHub sign-in needed): the system prompt reaches the model as the agent's
-// instructions, and the reply, the session and the usage come back through the adapter.
 const LIVE = process.env.WORCA_COPILOT_LIVE_BIN;
 test('live: the real copilot binary end to end', { skip: !LIVE && 'set WORCA_COPILOT_LIVE_BIN to run' }, async () => {
   const { startFakeResponses } = await import('./helpers/fake-openai-responses.mjs');
@@ -583,7 +551,6 @@ test('live: the real copilot binary end to end', { skip: !LIVE && 'set WORCA_COP
 });
 
 test('normalizer: reasoning is one thinking event ahead of the answer, never repeated by assistant.reasoning', () => {
-  // The order copilot 1.0.121 prints: the pieces, the message carrying all of it, then assistant.reasoning after it.
   const n = createCopilotNormalizer();
   const events = [
     { type: 'assistant.reasoning_delta', data: { reasoningId: 'r1', deltaContent: 'Add the two ' } },

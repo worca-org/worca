@@ -1,20 +1,8 @@
-// src/core/exec-env/relay-usage.mjs
-// What a remote spawn's model calls really used, as worca sees it (security evaluation 2026-10-21, E4). Claude Code's
-// stream-json in a sandbox is the sandbox's word: root there can write any `result` frame (cost, usage, success) to
-// the CLI's stdout. Every model reply passes through worca's half of the relay, so the relay meters the upstream's
-// own `usage` per route (one spawn), and the harness books that instead of the sandbox's figure.
 import { gunzipSync } from 'node:zlib';
 import { estimateCost, liveCostRates, modelCostConfig } from '../config.mjs';
 import { UNPRICED_RATES } from '../../broker/usage.mjs';
 import { MAX_JSON, count, emptyUsage, addInto, anthropicParser, responsesParser, chatParser, textMeter } from '../../broker/usage-meter.mjs';
 
-// ── Cursor (Connect over HTTP/1.1) ──
-// A streamed reply is a run of envelopes: 1 flag byte (bit 0 compressed, bit 1 end of stream), a 4-byte big-endian
-// length, then the message. agent.v1.AgentService/RunSSE sends AgentServerMessage protos; a turn's usage is
-// interaction_update (field 1) → turn_ended (field 14) → input (1), output (2), cache read (3), cache write (4).
-
-/** The fields of one protobuf message: [field number, wire type, value (a number, or a Buffer for LEN)]. Throws on a
- *  malformed message. */
 function protoFields(buf) {
   const out = []; let i = 0;
   const varint = () => {
@@ -40,7 +28,6 @@ function protoFields(buf) {
 const protoMessage = (fields, no) => fields.find(([n, wt]) => n === no && wt === 2)?.[2] ?? null;
 const protoNumber = (fields, no) => { const f = fields.find(([n, wt]) => n === no && wt === 0); return f ? count(f[2]) : 0; };
 
-/** The usage of an AgentServerMessage that ends a turn, or null. */
 export function cursorTurnUsage(msg) {
   try {
     const update = protoMessage(protoFields(msg), 1);
@@ -60,13 +47,13 @@ function connectMeter(commit) {
       buf = buf.length ? Buffer.concat([buf, chunk]) : Buffer.from(chunk);
       while (buf.length >= 5) {
         const flag = buf[0]; const len = buf.readUInt32BE(1);
-        if (len > MAX_JSON) { done = true; buf = Buffer.alloc(0); return; }   // not metered: no usage message is this big
+        if (len > MAX_JSON) { done = true; buf = Buffer.alloc(0); return; }
         if (buf.length < 5 + len) return;
         let msg = buf.subarray(5, 5 + len); buf = buf.subarray(5 + len);
-        if (flag & 2) continue;                       // end of stream: the JSON trailer
+        if (flag & 2) continue;
         if (flag & 1) { try { msg = gunzipSync(msg, { maxOutputLength: MAX_JSON }); } catch { continue; } }
         const usage = cursorTurnUsage(msg);
-        if (usage) commit('', usage);                 // the reply names no model: the dispatched one prices it
+        if (usage) commit('', usage);
       }
     },
     end() { done = true; buf = Buffer.alloc(0); },
@@ -76,8 +63,6 @@ function connectMeter(commit) {
 const NOT_METERED = Object.freeze({ push() {}, end() {} });
 const CURSOR_TURN_PATH = '/agent.v1.AgentService/RunSSE';
 
-/** The meter for one reply on `pathname`: by the call's API. Anthropic Messages when the path names no other API (a
- *  Claude route; count_tokens reports nothing). Other Connect calls (Cursor's dashboard and model lists) report nothing. */
 function replyMeter(pathname, commit) {
   const p = String(pathname || '');
   if (p.endsWith('/responses')) return textMeter(responsesParser(commit));
@@ -87,11 +72,6 @@ function replyMeter(pathname, commit) {
   return textMeter(anthropicParser(commit));
 }
 
-/**
- * The meter of one route: `reply(pathname)` makes the per-reply meter the relay feeds (model-relay.mjs route.meter), and
- * `take()` hands over what finished since the last take: `{ messages, byModel: { <model>: usage } }`. A message is
- * counted when it ends (message_stop, or its reply ends): a reply still streaming at a take is in the next one.
- */
 export function createRouteMeter() {
   let pending = { messages: 0, byModel: {} };
   const commit = (model, usage) => {
@@ -104,21 +84,12 @@ export function createRouteMeter() {
   };
 }
 
-/** The token totals of a take, over every model, in the result `usage` shape. */
 export function relayUsageTotal(relay) {
   const total = emptyUsage();
   for (const u of Object.values(relay?.byModel || {})) addInto(total, u);
   return total;
 }
 
-/**
- * Price what the relay measured for a spawn of `dispatched` (the node's model id, or null for the CLI default):
- * `{ costUsd, unpriced: string[] }`. The dispatched model's own cost override ({free}, {perMtok}) prices every call
- * of the spawn, as it prices the CLI's figure (config.mjs resolveModelCost); else each reply's model at its list
- * price (or its own override), else the dispatched model's rates. A model with none of those is named in `unpriced`
- * and priced at the broker's fallback, the highest list rate (audit 2.8): the sandbox picks the model a call names,
- * so an unpriced one must never book $0 or the sandbox's own claim.
- */
 export function priceRelayUsage(relay, dispatched = null) {
   const byModel = relay?.byModel || {};
   const cfg = dispatched ? modelCostConfig(dispatched) : null;

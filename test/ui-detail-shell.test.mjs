@@ -1,6 +1,3 @@
-// test/ui-detail-shell.test.mjs — the slide between a list and the page of one of its rows (ui/public/detail-shell.mjs),
-// and the four panes of the real app that use it: Projects, Workspaces, a saved run and a live run. The two run panes slide
-// only in the narrow layout; side by side they swap at once.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -48,22 +45,20 @@ const PANES = [
 const RUN_PANES = PANES.filter((p) => p.run);
 
 const $ = (sel) => app.document.querySelector(sel);
-const layout = (name) => { $('#runs-shell').dataset.layout = name; };   // jsdom lays nothing out, so the app never measures it
+const layout = (name) => { $('#runs-shell').dataset.layout = name; };
 const isAway = (node) => [node.hasAttribute('inert'), node.getAttribute('aria-hidden')];
 
-/** The pane's list, its page closed; the runs' own list with the live run in it. */
 async function showList(pane, { slide = true } = {}) {
   if (pane.run) {
     layout(slide ? 'slide' : 'split');
     app.recv({ type: 'hello', runs: [{ runId: LIVE, title: 'Live run', projectDir: PROJECT.path, status: 'running', kind: 'run', startedAt: '10:00:00', pendingQuestion: null }] });
-    app.window.localStorage.removeItem('worca-cc.runs.last');   // a bare Runs address opens the last run again
+    app.window.localStorage.removeItem('worca-cc.runs.last');
   }
   app.recv({ type: 'projects-changed' });
   app.recv({ type: 'workspaces-changed' });
   app.go(pane.list);
   await app.settle(6);
 }
-/** The page of the pane's row, opened by a click on that row. */
 async function openRow(pane) {
   const row = $(pane.row);
   assert.ok(row, 'the list has the row');
@@ -74,7 +69,6 @@ async function openRow(pane) {
 }
 const transitionEnd = (node, propertyName) => node.dispatchEvent(Object.assign(new app.window.Event('transitionend', { bubbles: true }), { propertyName }));
 
-/** Back to the list with the app's timers in the test's hand, then `run({ host, timers, go })`. */
 async function whileSliding(t, pane, run) {
   await showList(pane);
   await openRow(pane);
@@ -159,7 +153,6 @@ test('side by side a run page swaps at once: the list never goes away, and Back 
   } })));
 });
 
-/** A slide over plain nodes. `log` holds, in order, what it asked of its page. */
 function slideOver({ slider = true, slides = true, pane = false } = {}) {
   const doc = app.document;
   const make = (html) => Object.assign(doc.createElement('div'), { innerHTML: html });

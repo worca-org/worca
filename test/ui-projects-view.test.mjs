@@ -1,4 +1,3 @@
-// test/ui-projects-view.test.mjs
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -9,14 +8,12 @@ import { assertRunIcon } from './helpers/run-icon.mjs';
 import { backdropClick, dragOut, pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
 import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
-// The one fake socket of the shared app (below): a frame sent through `WSStub.last._listeners.message` reaches the app.
 const WSStub = { get last() { return { _listeners: { message: [(evt) => app.wsBox.ws.dispatch('message', evt)] } }; } };
 
 const PROJECTS = [
   { name: 'alpha', path: '/Users/me/dev/alpha', exists: true, key: 'alpha-00000001' },
   { name: 'beta', path: '/Users/me/dev/beta', exists: false, key: 'beta-00000002' },
 ];
-// Two finished alpha runs and one beta run: the Overview's RUNS / LAST RUN cards read these.
 const HISTORY = [
   { id: 'p-old', projectKey: 'alpha-00000001', projectName: 'alpha', title: 'Old run', status: 'done', startedAt: '2026-09-01T10:00:00.000Z' },
   { id: 'p-new', projectKey: 'alpha-00000001', projectName: 'alpha', title: 'Newest run', status: 'stopped', startedAt: '2026-09-10T09:30:00.000Z' },
@@ -34,9 +31,6 @@ const TM_SCOPES = {
   anyEnabled: true,
 };
 
-// The app is booted once for the file (test/helpers/shared-app-boot.mjs) and reset before each test; boot() resets it
-// with the test's fetch handler and storage, and keeps its { window } shape. window.confirm and requestAnimationFrame
-// are stubbed at load, as before.
 const defaultFetch = (u) => {
   if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: PROJECTS }) });
   if (u.includes('/api/history')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ pipelines: HISTORY, ghAvailable: false }) });
@@ -53,8 +47,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
 });
 
 async function boot({ fetchHandler, storage = {} } = {}) {
-  // The team-metrics scopes are cached for 15 s; the server's own change frame makes the test's answer the next read,
-  // as on a fresh page.
   app.recv({ type: 'team-metrics-changed' });
   await app.fresh({ ...(fetchHandler ? { fetchHandler } : {}), local: storage });
   return { window: app.window };
@@ -69,13 +61,11 @@ async function goProjects(window) {
   await tick(); await tick();
 }
 
-// Set the hash and let jsdom deliver the hashchange (it does — never dispatch it by hand here).
 async function goHash(window, hash) {
   window.location.hash = hash;
   await tick(); await tick(); await tick();
 }
 
-// The two calls above on the app's mocked timers, for a test that waits for a closed page's teardown (after its slide-out).
 function pageClock(t, window) {
   const timers = useAppTimers(t);
   return {
@@ -94,7 +84,6 @@ test('projects view un-hides and renders one row per project', async () => {
   assert.equal(rows.length, 2);
   assert.equal(rows[0].querySelector('.pl-name').textContent.trim().startsWith('alpha'), true);
   assert.equal(rows[0].querySelector('.proj-path').textContent, '/Users/me/dev/alpha');
-  // missing flag for non-existent folder
   assert.ok(rows[1].querySelector('.proj-missing'), 'beta should show a missing marker');
 });
 
@@ -125,7 +114,6 @@ test('Remove from the detail header: confirm → DELETE → back on the list wit
 });
 
 test('cancelling the Remove confirm issues no DELETE and keeps the page; the modal owns Escape, and Escape without it goes back to the list', async () => {
-  // One boot: the page stays open after the cancelled confirm, so the Escape row starts there.
   const calls = [];
   const { window } = await boot({
     fetchHandler: (u, opts) => {
@@ -260,13 +248,10 @@ test('add: Add project opens the dialog, Choose folder… picks a folder, prefil
   assert.deepEqual(posts[0], { name: 'cool-app', path: '/Users/me/dev/cool-app' });
   const items = [...doc.querySelectorAll('#projects-list .pl-item')];
   assert.equal(items.length, 3);
-  // A row with no store key has no project page: no role, no chevron.
   assert.equal(items[2].dataset.key, undefined);
   assert.equal(items[2].querySelector('.pl-row').getAttribute('role'), null, 'a keyless row is not a control');
   assert.equal(items[2].querySelector('.proj-open'), null, 'a keyless row has no chevron');
 });
-
-// ---- Agent memory fixtures (the project page's Memory tab reads these) ----
 
 const MEM = {
   scope: 'projects/alpha-00000001',
@@ -286,7 +271,6 @@ const memFetch = (u, o = {}) => {
   return null;
 };
 test('a row opens the project page by click, Enter or chevron (hash, header, focus on Back, list inert); a keyless row is inert; Back returns focus to the row', async () => {
-  // One boot; the list carries a keyless third project for the second row.
   const { window } = await boot({
     fetchHandler: (u) => (u.includes('/api/projects')
       ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [...PROJECTS, { name: 'stray', path: '/x/stray', exists: true }] }) })
@@ -308,13 +292,10 @@ test('a row opens the project page by click, Enter or chevron (hash, header, foc
       assert.equal(d.querySelector('.pd-path').textContent, '/Users/me/dev/alpha');
       assert.equal(doc.activeElement, d.querySelector('.pd-back'), 'focus lands on Back');
       assert.equal(shell.querySelector('.proj-screen-list').hasAttribute('inert'), true, 'the list is inert behind the detail');
-      // The Overview pill is lit and its section built.
       assert.equal(d.querySelector('.pd-tab.active').dataset.sec, 'overview');
-      // The path lives in the header only (with a copy button); the Overview opens on BRANCH instead.
       assert.ok(d.querySelector('.pd-meta .pd-path-copy'), 'the header path has a copy button');
       assert.equal(d.querySelector('.pd-sec[data-sec="overview"] .pd-ov-card-path'), null, 'no PATH card repeating the header');
       assert.ok(d.querySelector('.pd-sec[data-sec="overview"] .pd-ov-card-branch'), 'BRANCH card');
-      // Tile labels are sentence case; only the Key tile's value is mono (an id).
       const labels = [...d.querySelectorAll('.pd-sec[data-sec="overview"] .pd-ov-label')].map((l) => l.textContent);
       assert.deepEqual(labels.slice(0, 2), ['Branch', 'Runs']);
       assert.deepEqual(labels.filter((l) => /^[A-Z ]{3,}$/.test(l)), [], 'no capitals-only label');
@@ -322,7 +303,7 @@ test('a row opens the project page by click, Enter or chevron (hash, header, foc
       assert.equal(d.querySelector('.pd-ov-card-last').tagName, 'BUTTON', 'Last run still opens the run');
     } },
     { name: 'Enter on a focused row and the chevron button both open the page; a keyless row is inert', run: async () => {
-      await goProjects(window);                   // back on the list: the first row left alpha's page open
+      await goProjects(window);
       const rows = [...doc.querySelectorAll('#projects-list .pl-row')];
       assert.equal(rows[2].getAttribute('role'), null, 'a keyless project has no page');
       assert.equal(rows[2].querySelector('.proj-open'), null);
@@ -332,7 +313,6 @@ test('a row opens the project page by click, Enter or chevron (hash, header, foc
       assert.equal(window.location.hash, '#projects/beta-00000002');
       assert.ok(doc.querySelector('#proj-detail .pd-title .proj-missing'), 'a missing folder is badged in the title');
       assert.equal(doc.querySelector('#proj-detail .pd-new').disabled, true, 'New pipeline is off for a missing folder');
-      // Back, then the chevron of the other row.
       click(window, doc.querySelector('#proj-detail .pd-back'));
       await tick(); await tick();
       assert.equal(doc.getElementById('proj-shell').classList.contains('detail-open'), false);
@@ -366,13 +346,13 @@ test('projects-changed while a page is open: the list rebuilds and the page stay
 });
 
 test('readiness toast leaves when its project is removed in any tab', async () => {
-  const { window } = await boot();                       // empty storage: no once-only guard yet
+  const { window } = await boot();
   const doc = window.document;
   const recv = (m) => app.wsBox.ws.dispatch('message', { data: JSON.stringify(m) });
   for (const key of ['a', 'b']) recv({ type: 'readiness-added', projectKey: key, name: key, engine: 'Codex' });
   const titles = ['a is missing agent instructions for Codex', 'b is missing agent instructions for Codex'];
   assert.deepEqual(toastTitles(doc), titles);
-  recv({ type: 'projects-changed', action: 'deleted' });  // names no project: nothing to drop
+  recv({ type: 'projects-changed', action: 'deleted' });
   assert.deepEqual(toastTitles(doc), titles);
   recv({ type: 'projects-changed', action: 'created', key: 'a' });
   assert.deepEqual(toastTitles(doc), titles);
@@ -382,7 +362,6 @@ test('readiness toast leaves when its project is removed in any tab', async () =
 });
 
 test('memory deep link opens the file on the Memory tab; the Memory pill is hash-first with one scope load; the Overview pill hides (not tears down) the section', async () => {
-  // Each row boots: after the deep link the pill returns to the open file and the controller is already mounted.
   await checkRows([
     { name: '#projects/<key>/memory/<name> lands on the Memory tab with the file open; the Overview pill routes back', run: async () => {
       const { window } = await boot({ fetchHandler: memFetch });
@@ -419,7 +398,6 @@ test('memory deep link opens the file on the Memory tab; the Memory pill is hash
       assert.equal(gets.length, 1, 'exactly one GET of the scope for the pill click (jsdom delivers the one hashchange)');
       const sec = doc.querySelector('#proj-detail .pd-sec[data-sec="memory"]');
       assert.deepEqual([...sec.querySelectorAll('.mem-row')].map((r) => r.dataset.name), ['conv']);
-      // A file row routes to the file (navigate is ON here, unlike the old expander).
       click(window, sec.querySelector('.mem-row'));
       assert.equal(window.location.hash, '#projects/alpha-00000001/memory/conv');
       await tick(); await tick(); await tick();
@@ -429,9 +407,7 @@ test('memory deep link opens the file on the Memory tab; the Memory pill is hash
 });
 
 test('the project page\'s Defragment ▾ › Schedule… presets This project and the project itself; Cancel stays on the page', async () => {
-  // The built-in workflows the server lists (the dialog picks from them).
   const WFS = [{ id: 'wf_default', name: 'Default', version: 2, nodes: [], wires: [] }, { id: 'wf_memory_defrag', name: 'Memory defragment', version: 2, domain: 'shared', nodes: [], wires: [] }];
-  // New run has ANOTHER project picked (zeta): the dialog must still open on the page's own project.
   const ZETA = { name: 'zeta', path: '/Users/me/dev/zeta', exists: true, key: 'zeta-00000003' };
   const { window } = await boot({
     storage: { 'worca-cc.lastProject': 'zeta' },
@@ -523,8 +499,6 @@ test('a memory-changed frame for the open scope refetches; other scopes and a cl
 });
 
 test('a malformed escape in a memory deep link is not decoded and does not throw', async () => {
-  // memFetch answers ANY /files/<name> GET with conv's body; a 404 for everything but conv is
-  // what lets the "not found" line prove the raw (undecoded) name was asked for.
   const { window } = await boot({
     fetchHandler: (u, o = {}) => (u.includes('/api/memory/projects/alpha-00000001/files/') && !u.endsWith('/files/conv')
       ? Promise.resolve({ ok: false, status: 404, json: async () => ({ error: 'memory file not found' }) })
@@ -537,13 +511,10 @@ test('a malformed escape in a memory deep link is not decoded and does not throw
   assert.equal(sec.querySelector('.mem-editor'), null, 'no editor for a file that is not there');
 });
 
-// ---- Review majors (2026-09-14-project-detail-review-majors.md) ----
-
 const WORKFLOWS = [
   { id: 'wf_alpha', name: 'Alpha flow', version: 2, nodes: [], wires: [] },
   { id: 'wf_beta', name: 'Beta flow', version: 2, nodes: [], wires: [] },
 ];
-// /api/config keyed by the project in the query: beta's reply is SLOW, alpha's immediate.
 const cfgReply = (wf, delay) => new Promise((r) => setTimeout(() => r({
   ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [], activeWorkflowId: wf }, models: [], efforts: [] }),
 }), delay));
@@ -560,8 +531,8 @@ test('two /api/config loads in flight: the LAST project picked wins, whatever or
   const doc = window.document;
   const sel = doc.getElementById('projectSelect');
   const pick = (path) => { sel.value = path; sel.dispatchEvent(new window.Event('change', { bubbles: true })); };
-  pick('/Users/me/dev/beta');    // slow reply
-  pick('/Users/me/dev/alpha');   // fast reply — the project the user ends on
+  pick('/Users/me/dev/beta');
+  pick('/Users/me/dev/alpha');
   await new Promise((r) => setTimeout(r, 120));
   assert.equal(sel.options[sel.selectedIndex].dataset.name, 'alpha');
   assert.equal(doc.getElementById('workflowSelect').value, 'wf_alpha', 'the earlier, slower reply never painted over the later pick');
@@ -616,7 +587,6 @@ test('Back with an unsaved memory draft asks first: Cancel stays, Discard leaves
   await tick(); await tick();
   assert.equal(window.location.hash, '#projects/alpha-00000001/memory/conv', 'Cancel stays');
   assert.equal(sec.querySelector('.mem-text').value, 'unsaved\n');
-  // Escape goes through the same guard.
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   await tick();
   assert.equal(doc.getElementById('confirm-modal').classList.contains('hidden'), false, 'Escape asks too');
@@ -634,12 +604,12 @@ test('a row opened while the #projects fetch is in flight stays open: the late r
       return null;
     },
   });
-  await goProjects(window);                       // first entry paints the list
+  await goProjects(window);
   await goHash(window, 'new');
   holdNext = true;
-  await goHash(window, 'projects');               // second entry: its /api/projects is held
+  await goHash(window, 'projects');
   const doc = window.document;
-  click(window, doc.querySelector('#projects-list .pl-item[data-key="alpha-00000001"] .pl-row'));   // an in-view hop
+  click(window, doc.querySelector('#projects-list .pl-item[data-key="alpha-00000001"] .pl-row'));
   await tick(); await tick();
   assert.equal(doc.getElementById('proj-shell').classList.contains('detail-open'), true);
   release();
@@ -657,16 +627,14 @@ test('leaving Projects while its fetch is in flight mounts nothing in the hidden
     },
   });
   holdNext = true;
-  await goHash(window, 'projects/alpha-00000001/memory/conv');   // held
-  await goHash(window, 'workspaces');                            // leave before the reply
+  await goHash(window, 'projects/alpha-00000001/memory/conv');
+  await goHash(window, 'workspaces');
   release();
   await tick(); await tick(); await tick();
   const doc = window.document;
   assert.equal(doc.getElementById('proj-detail').innerHTML, '', 'nothing mounted behind the Workspaces view');
   assert.equal(doc.getElementById('proj-shell').classList.contains('detail-open'), false);
 });
-
-// ---- Project detail page (2026-09-13-project-detail-design.md) ----
 
 test('rows carry compact team chips (status only, no controls); the project page\'s Team tab has the full block: .tm-enable opens the enable dialog, toggling .tm-record PATCHes', async () => {
   const patches = [];
@@ -683,7 +651,6 @@ test('rows carry compact team chips (status only, no controls); the project page
   await goProjects(window);
   await tick(); await tick();
   const doc = window.document;
-  // The row: one .pl-team column with a metrics chip and a policy chip, expert-level, no buttons.
   const rows = [...doc.querySelectorAll('#projects-list .pl-item')];
   const alphaTeam = rows[0].querySelector('.pl-team');
   const betaTeam = rows[1].querySelector('.pl-team');
@@ -694,7 +661,6 @@ test('rows carry compact team chips (status only, no controls); the project page
   assert.ok(betaTeam.querySelector('.pl-tm .tm-dot.green'));
   assert.equal(doc.querySelector('#projects-list .tm-cell'), null, 'no cell on the list any more');
   assert.equal(doc.querySelector('#projects-list .pl-item button:not(.proj-open)'), null, 'the chevron is the only button on a row');
-  // The page: Overview carries a TEAM METRICS card that opens the Team tab; the tab carries the block.
   click(window, rows[0].querySelector('.pl-row'));
   await tick(); await tick(); await tick();
   const ov = doc.querySelector('#proj-detail .pd-sec[data-sec="overview"]');
@@ -713,7 +679,6 @@ test('rows carry compact team chips (status only, no controls); the project page
   await tick(); await tick();
   assert.equal(doc.getElementById('plugin-modal').classList.contains('hidden'), false, 'enable dialog opened');
   assert.ok(doc.querySelector('input[name="tm-where"]'), 'dialog has the "where to record" radios');
-  // The switch on beta's page.
   window.location.hash = 'projects/beta-00000002/team';
   await tick(); await tick(); await tick(); await tick();
   const onCell = doc.querySelector('#proj-detail .pd-team-metrics .tm-cell');
@@ -779,7 +744,6 @@ test('Set up team metrics: while the enable POST is out, Escape and the header C
   assert.equal(modal.classList.contains('hidden'), true, 'once it answered, Escape closes it');
 });
 
-// A Folder project in worca's projects folder: GET /api/projects marks it ownedFolder (ui/server.mjs projectsForApi).
 const OWNED = [{ ...PROJECTS[0], path: '/Users/me/.worca-cc/projects/alpha', displayPath: '~/.worca-cc/projects/alpha', vcs: 'none', ownedFolder: true }, PROJECTS[1]];
 const reply = (status, body) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
 
@@ -906,7 +870,6 @@ test('#693: a worca-made nested repository shows a "Nested repo" badge with the 
   assert.equal(doc.querySelector('#proj-detail .pd-nested-hint').hidden, true);
 });
 
-// ---- Memory › Team (team memory 1b) ----
 const TEAM_ST = (over = {}) => ({
   projectKey: 'alpha-00000001', enabled: true, branch: 'worca-memory', caps: { localMaxFiles: 50, teamMaxFiles: 50 },
   remote: { exists: true, headSha: 'abcdef1234', fetchedAt: '2026-10-17T10:00:00.000Z', lastSyncAt: null, lastError: null, lastErrorCode: null, lastErrorAt: null, hint: null, lastFetchError: null },
@@ -944,7 +907,7 @@ test('Memory › Team: the deep link opens the Team view; switching on PATCHes m
   assert.equal(modal.classList.contains('hidden'), false, 'the first switch-on raises the offer');
   const pick = modal.querySelector('.mem-seed-check[data-name="conv"]');
   assert.equal(pick.checked, false, 'nothing is ticked');
-  pick.click();   // HTMLElement.click(): jsdom toggles a checkbox only for a MouseEvent click, then fires change
+  pick.click();
   const submit = modal.querySelector('.mem-seed-submit');
   assert.equal(submit.textContent, 'Share 1 note');
   click(window, submit);
@@ -960,7 +923,7 @@ test('Memory › Team: the deep link opens the Team view; switching on PATCHes m
 
 test('Memory › Team: Both → Team PATCHes "only" with no dialog and no offer; Team → Local asks first and PATCHes null', async () => {
   const calls = [];
-  let status = TEAM_ST();   // on (Both), the offer pending with a note to share: only a switch from Local raises it
+  let status = TEAM_ST();
   const { window } = await boot({ fetchHandler: (u, o = {}) => {
     const method = (o.method || 'GET').toUpperCase();
     if (u.endsWith('/api/projects/alpha-00000001/settings') && method === 'PATCH') {
@@ -1068,9 +1031,8 @@ test('Memory › Team: Compare sends the reviewed hashes and opens again on STAL
   await compare('lint');
   assert.deepEqual(offered(), [false, false], 'the team\'s version is over the cap here; mine is blocked');
   assert.match(doc.getElementById('plugin-modal-body').textContent, /blocked by the secret check: line 4: an email address/);
-  await compare('oncall');   // the Team view still shows it held; the fresh preview says it is recorded blocked
+  await compare('oncall');
   assert.deepEqual(offered(), [false, false], 'a note recorded blocked stays here: no side can be picked');
-  // Keep mine the remote refused: the returned status records it blocked — never "waits to be pushed" (seedSummary's rule).
   reply = { ok: true, status: 200, body: { ok: true, snapshotId: null, shared: ['docs'], blocked: [], tookTeam: [], held: [], flush: { ok: false, code: 'PUSH_REJECTED', pushed: 0 },
     status: { ...status, notes: [row('build', 'shared'), ...status.notes.slice(1, 3), row('docs', 'blocked')] } } };
   await compare('docs');
@@ -1109,7 +1071,6 @@ test('Memory › Team: Undo asks first and says what it put back; Remove from te
   assert.doesNotMatch(doc.getElementById('confirm-message').textContent, /copy on this machine/, 'a team-only note has no local copy');
   click(window, doc.getElementById('confirm-cancel'));
   for (let i = 0; i < 3; i++) await tick();
-  // Share on a review that went stale meanwhile: a warning, then the review again from a fresh preview.
   click(window, sec.querySelector('.mem-team-seed'));
   for (let i = 0; i < 5; i++) await tick();
   const modal = doc.getElementById('plugin-modal');
@@ -1130,7 +1091,6 @@ test('Memory › Team: Undo asks first and says what it put back; Remove from te
   assert.ok(controls.length && controls.every((c) => !c.disabled), 'a refusal gives every control of the view back');
 });
 
-/** A held request: `replies` releases each one in order, answering `body`. */
 const holdReplies = () => {
   const replies = [];
   const held = (body) => new Promise((resolve) => replies.push(() => resolve({ ok: true, status: 200, json: async () => body })));
@@ -1163,7 +1123,6 @@ test('Memory › Team: one request at a time — while a Compare side, an Undo o
   const modal = doc.getElementById('plugin-modal');
   const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
   const controls = () => [...sec.querySelectorAll('.mem-team-host button, .mem-team-host input')];
-  // Compare: while Keep mine runs, Take team waits — and so does every control of the view behind the dialog.
   click(window, sec.querySelector('.mem-team-compare[data-name="build"]'));
   await settle();
   click(window, modal.querySelector('.mem-cmp-keep'));
@@ -1177,7 +1136,6 @@ test('Memory › Team: one request at a time — while a Compare side, an Undo o
   await settle();
   assert.equal(modal.classList.contains('hidden'), true);
   assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'build.md: your version waits to be pushed; the Team view says why'], 'its push failed: not shared yet');
-  // Undo: while it runs, a second Undo — or any other control — waits.
   click(window, sec.querySelector('.mem-team-undo'));
   click(window, doc.getElementById('confirm-ok'));
   await settle();
@@ -1187,7 +1145,6 @@ test('Memory › Team: one request at a time — while a Compare side, an Undo o
   assert.equal(doc.getElementById('confirm-modal').classList.contains('hidden'), true, 'no second Undo');
   replies.shift()();
   await settle();
-  // Remove from team: the same.
   click(window, sec.querySelector('.mem-team-remove[data-name="ana"]'));
   click(window, doc.getElementById('confirm-ok'));
   await settle();
@@ -1211,7 +1168,7 @@ test('Memory › Team: the dialog belongs to its page — leaving closes the one
     if (p === undefined) return memFetch(u, o);
     sent.push(`${method} ${p}`);
     if (p === '/seed?name=build') return memJson({ ...PREVIEW, notes: [HELD_BUILD] });
-    if (p === '/seed') return held(PREVIEW);   // the seeding dialog's preview, answered when the test says
+    if (p === '/seed') return held(PREVIEW);
     return memJson(status);
   } });
   const doc = window.document;
@@ -1219,8 +1176,6 @@ test('Memory › Team: the dialog belongs to its page — leaving closes the one
   const { settle, hop, teardown } = pageClock(t, window);
   const sec = () => doc.querySelector('.pd-sec[data-sec="memory"]');
   const writes = () => sent.filter((s) => !s.startsWith('GET '));
-  // Compare open, then the page left (browser Back): while the page slides out, Keep mine posts nothing and its other
-  // controls open nothing — then the dialog goes with its page.
   await hop('projects/alpha-00000001/memory/~team');
   const share = sec().querySelector('.mem-team-seed');
   click(window, sec().querySelector('.mem-team-compare[data-name="build"]'));
@@ -1235,8 +1190,6 @@ test('Memory › Team: the dialog belongs to its page — leaving closes the one
   await teardown();
   assert.equal(modal.classList.contains('hidden'), true, 'the dialog went with its page');
   assert.deepEqual(writes(), [], 'nothing posted');
-  // A late preview: the seeding dialog is cancelled while it loads, and another dialog takes #plugin-modal — the reply
-  // leaves that one alone.
   await hop('projects/alpha-00000001/memory/~team');
   click(window, sec().querySelector('.mem-team-seed'));
   await settle();
@@ -1247,13 +1200,10 @@ test('Memory › Team: the dialog belongs to its page — leaving closes the one
   replies.shift()();
   await settle();
   assert.equal(doc.getElementById('plugin-modal-body').firstElementChild, other, 'another dialog keeps #plugin-modal');
-  // The page leaves with that dialog still up: its teardown closes only a dialog this page opened.
   await hop('projects');
   await teardown();
   assert.deepEqual([modal.classList.contains('hidden'), doc.getElementById('plugin-modal-body').firstElementChild], [false, other], 'the page left: another dialog keeps #plugin-modal');
   modal.classList.add('hidden');
-  // A late switch-on reply: switched on, then the page left before the PATCH answered — no seeding dialog over the
-  // other page, and no preview is even fetched.
   status = TEAM_ST({ enabled: false, counts: {}, notes: [], remote: null });
   await hop('projects/alpha-00000001/memory/~team');
   await settle();
@@ -1261,7 +1211,7 @@ test('Memory › Team: the dialog belongs to its page — leaving closes the one
   await settle();
   assert.deepEqual(writes(), ['PATCH settings']);
   await hop('projects');
-  status = TEAM_ST();   // on, the offer pending, a note to share: the reply would raise the seeding dialog
+  status = TEAM_ST();
   replies.shift()();
   await settle();
   assert.equal(modal.classList.contains('hidden'), true, 'no dialog over the other page');
@@ -1270,7 +1220,7 @@ test('Memory › Team: the dialog belongs to its page — leaving closes the one
 });
 
 test('Memory › Team: a seeding dialog closed while its request runs leaves #plugin-modal alone — another dialog there stays — and the view waits; a refusal (a STALE too) then is a toast', async () => {
-  let answer = null;   // what the next held POST /seed answers
+  let answer = null;
   const replies = [];
   const status = TEAM_ST({ seed: { offer: 'done', last: { at: '2026-10-17T10:01:00.000Z', snapshotId: 's', shared: 1, tookTeam: 0, held: 0 } } });
   const { window } = await boot({ fetchHandler: (u, o = {}) => {
@@ -1291,8 +1241,7 @@ test('Memory › Team: a seeding dialog closed while its request runs leaves #pl
   const stale = 'Some notes changed since you reviewed them — review them again.';
   for (const [a, toast] of [
     [reply(502, { error: offline, code: 'FETCH_FAILED' }), ['err', 'Nothing was applied', offline]],
-    [reply(409, { error: stale, code: 'STALE', names: ['conv'] }), ['err', 'Nothing was applied', stale]],   // nothing reopened either
-    // The remote refused the share: blocked, never "pending" (seedSummary's rule).
+    [reply(409, { error: stale, code: 'STALE', names: ['conv'] }), ['err', 'Nothing was applied', stale]],
     [reply(200, { ok: true, snapshotId: 's', shared: ['conv'], blocked: [], tookTeam: [], held: [], flush: { ok: false, code: 'PUSH_REJECTED', pushed: 0 },
       status: { ...status, notes: [{ ...status.notes[0], state: 'blocked' }] } }), ['warn', '1 blocked by the secret check', 'The push failed (PUSH_REJECTED); the Team view says why.']],
     [reply(200, { ok: true, snapshotId: 's', shared: ['conv'], blocked: [], tookTeam: [], held: [], flush: { ok: true, pushed: 1 },
@@ -1305,12 +1254,12 @@ test('Memory › Team: a seeding dialog closed while its request runs leaves #pl
     click(window, modal.querySelector('.mem-seed-submit'));
     await settle();
     click(window, [...doc.querySelectorAll('#plugin-modal-actions button')].find((b) => b.textContent === 'Cancel'));
-    const other = doc.createElement('div');   // another feature's dialog opens meanwhile
+    const other = doc.createElement('div');
     doc.getElementById('plugin-modal-body').replaceChildren(other);
     modal.classList.remove('hidden');
-    click(window, sec.querySelector('.mem-team-undo'));   // the view waits for the seeding
+    click(window, sec.querySelector('.mem-team-undo'));
     assert.equal(doc.getElementById('confirm-modal').classList.contains('hidden'), true, 'no Undo while the seeding runs');
-    doc.getElementById('toasts').replaceChildren();   // at most TOAST_MAX stay: count this reply's alone
+    doc.getElementById('toasts').replaceChildren();
     replies.shift()();
     await settle();
     assert.deepEqual([modal.classList.contains('hidden'), doc.getElementById('plugin-modal-body').firstElementChild], [false, other], `${a.status}: the other dialog stays`);
@@ -1328,7 +1277,7 @@ test('Memory › Team: a refusal that lands after the page left is a toast — n
     const p = (u.match(/\/api\/memory\/team\/alpha-00000001(.*)$/) || [])[1];
     if (p === undefined) return memFetch(u, o);
     if (p === '/seed?name=build') { previews++; return memJson({ ...PREVIEW, notes: [HELD_BUILD] }); }
-    if (p === '/resolve') return new Promise((resolve, reject) => replies.push((a) => (a ? resolve(a) : reject(new TypeError('Failed to fetch')))));   // Keep mine: answered when the test says
+    if (p === '/resolve') return new Promise((resolve, reject) => replies.push((a) => (a ? resolve(a) : reject(new TypeError('Failed to fetch')))));
     return memJson(status);
   } });
   const doc = window.document;
@@ -1339,17 +1288,17 @@ test('Memory › Team: a refusal that lands after the page left is a toast — n
   const stale = 'Some notes changed since you reviewed them — review them again.';
   for (const [a, detail, title = 'Not changed'] of [
     [reply(502, { error: offline, code: 'FETCH_FAILED' }), offline],
-    [reply(409, { error: stale, code: 'STALE', names: ['build'] }), stale],   // nothing reopened either
-    [null, UNREACHABLE_DETAIL, 'It may not have been saved'],   // the connection drops
+    [reply(409, { error: stale, code: 'STALE', names: ['build'] }), stale],
+    [null, UNREACHABLE_DETAIL, 'It may not have been saved'],
   ]) {
     await hop('projects/alpha-00000001/memory/~team');
     click(window, doc.querySelector('.pd-sec[data-sec="memory"] .mem-team-compare[data-name="build"]'));
     await settle();
     click(window, modal.querySelector('.mem-cmp-keep'));
     await settle();
-    await hop('projects');   // Back while Keep mine runs: the dialog stays up while the page slides out
+    await hop('projects');
     const fetched = previews;
-    doc.getElementById('toasts').replaceChildren();   // at most TOAST_MAX stay: count this reply's alone
+    doc.getElementById('toasts').replaceChildren();
     replies.shift()(a);
     await settle();
     const toast = lastToast(doc) || {};
@@ -1401,7 +1350,7 @@ test('Memory › Team: a refetch older than a Remove from team never repaints ov
     if (u.endsWith('/api/memory/team/alpha-00000001')) {
       if (failGet) return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'team.json unreadable' }) });
       const old = status;
-      if (hold) return hold.then(() => memJson(old));   // a slow GET answers with the status of when it started
+      if (hold) return hold.then(() => memJson(old));
       return memJson(status);
     }
     return memFetch(u, o);
@@ -1414,11 +1363,11 @@ test('Memory › Team: a refetch older than a Remove from team never repaints ov
   let release;
   hold = new Promise((r) => { release = r; });
   WSStub.last._listeners.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'memory-team-changed', projectKey: 'alpha-00000001', action: 'flushed' }) }));
-  await new Promise((r) => setTimeout(r, 400));   // the frame's GET is out, held
+  await new Promise((r) => setTimeout(r, 400));
   click(window, sec.querySelector('.mem-team-remove[data-name="ana"]'));
   click(window, doc.getElementById('confirm-ok'));
   for (let i = 0; i < 5; i++) await tick();
-  const local = sec.querySelector('.mem-team-load[data-load="local"]');   // disabled while the DELETE runs; a click that slips through waits too
+  const local = sec.querySelector('.mem-team-load[data-load="local"]');
   assert.equal(local.disabled, true);
   local.disabled = false;
   click(window, local);
@@ -1440,7 +1389,7 @@ test('Memory › Team: a refetch older than a Remove from team never repaints ov
 });
 
 test('E10: the Overview line "Your team shares memory for this repository" — advanced, no dialog; Turn on is the normal switch, Not now its own POST, and the line goes', async () => {
-  let offered = [PROJECTS[0].key];   // the projects whose row carries teamMemoryOffer, as GET /api/projects marks them
+  let offered = [PROJECTS[0].key];
   const calls = [];
   const { window } = await boot({
     fetchHandler: (u, opts) => {
@@ -1463,7 +1412,6 @@ test('E10: the Overview line "Your team shares memory for this repository" — a
   });
   await goHash(window, 'projects/alpha-00000001');
   const doc = window.document;
-  // The list: a small mark on the row (Add projects closes on success; this list is what it added).
   const marks = [...doc.querySelectorAll('#projects-list .pl-item')].map((r) => [r.dataset.key, r.querySelector('.team-mem-mark')?.textContent || null]);
   assert.deepEqual(marks, [['alpha-00000001', 'team memory available'], ['beta-00000002', null]]);
   assert.equal(doc.querySelector('#projects-list .team-mem-mark').dataset.minLevel, 'advanced');
@@ -1482,7 +1430,6 @@ test('E10: the Overview line "Your team shares memory for this repository" — a
   assert.equal(line(), null, 'hidden once on');
   assert.equal(doc.querySelector('#projects-list .team-mem-mark'), null, 'and the mark with it');
   assert.equal(lastToast(doc).title, 'Team memory is on');
-  // A project the branch is on, Not now.
   offered = [PROJECTS[0].key];
   calls.length = 0;
   await projectsChanged();
@@ -1496,7 +1443,6 @@ test('E10: the Overview line "Your team shares memory for this repository" — a
 });
 
 test('a project with no runs: the header\'s New run and the Overview\'s "Start one" lead with the run icon', async () => {
-  // A project of its own: the shared app keeps the history rows earlier tests loaded.
   const gamma = { name: 'gamma', path: '/Users/me/dev/gamma', exists: true, key: 'gamma-00000003' };
   const { window } = await boot({
     fetchHandler: (u) => (u.includes('/api/projects')

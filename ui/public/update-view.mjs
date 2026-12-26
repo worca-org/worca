@@ -1,13 +1,7 @@
-// ui/public/update-view.mjs
-// Manual update, About card (issue #841). Pure models + one controller that resolves DOM by id on
-// every call (sibling modules are evaluated once per jsdom test process: never cache a node here).
 import { clockTime } from '../../src/shared/format.mjs';
 
-// Reasons where nobody here can update: the buttons stay visible but disabled, and no command is offered.
 const SHARED_REASONS = new Set(['shared', 'agent', 'mock']);
 export const manualCommand = (v) => `npm install -g @worca/app@${v} && worca ui restart`;
-// The Release notes link in the modal is the static href in index.html (the existing CHANGELOG_URL value):
-// no new link shape, and no src/core import into ui/public.
 
 export function pickerRows({ versions = [], distTags = {}, channel = 'stable', showOlder = false }) {
   return versions.filter((v) => v.channel === channel)
@@ -58,7 +52,6 @@ export function updateRowModel({ vs, info, chosen = null }) {
       return { hidden: false, primary: offer ? { label: `Update to ${offer}`, version: offer, disabled: true } : null, choose: true, note: info.message, command: null };
     }
     const target = chosen || offer;
-    // With no version to offer (up to date, nothing picked) the message must not end on "Update from a terminal:".
     const note = target ? info.message : String(info.message || '').replace(/\s*Update from a terminal:\s*$/, '');
     return { hidden: false, primary: null, choose: true, note, command: target ? manualCommand(target) : null };
   }
@@ -78,14 +71,11 @@ export async function waitForServer({ fetchImpl, bootStartedAt, sleep, now = Dat
       // Why: fetch rejects while Worca is down; if that ended the wait, the overlay would stay up for good.
       const r = await fetchImpl('/api/health', { cache: 'no-store' });
       if (r.ok) { const h = await r.json(); if (h.startedAt && h.startedAt !== bootStartedAt) return { back: true, version: h.version || null }; }
-    } catch { /* down: keep polling */ }
+    } catch {}
   }
   return { back: false };
 }
 
-// sleep uses the WINDOW's timers, never Node's global setTimeout: under jsdom, closing the window
-// (useDomRelease) clears them, so the overlay's poll loop dies with the test instead of keeping
-// `node --test` alive for the 10-minute poll window.
 export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => {}, reload = () => doc.defaultView.location.reload(),
   // Why: Node's own setTimeout would hold `node --test` open after the last test, for the whole poll.
   sleep = (ms) => new Promise((r) => doc.defaultView.setTimeout(r, ms)), guardModal = null }) {
@@ -97,7 +87,7 @@ export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => 
   async function refresh() {
     const mine = ++infoSeq;
     let next = null;
-    try { const r = await fetchImpl('/api/app/update'); if (r.ok) next = await r.json(); } catch { /* offline */ }
+    try { const r = await fetchImpl('/api/app/update'); if (r.ok) next = await r.json(); } catch {}
     if (mine === infoSeq) { info = next; paint(); }
     return info;
   }
@@ -126,7 +116,6 @@ export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => 
     back.hidden = !(r && r.state === 'installed');
     if (r?.state === 'failed') {
       $('aboutUpdateFailedTitle').textContent = `The update to ${r.to} failed. Still on ${r.from}.`;
-      // Some reasons are full sentences ('…before it finished.'): never print '..'.
       $('aboutUpdateFailedReason').textContent = `${String(r.reason || 'npm failed').replace(/\.+$/, '')}.${r.resumed != null ? ` Worca started again on ${r.from}${r.resumed ? ` and resumed ${r.resumed} run${r.resumed === 1 ? '' : 's'}` : ''}.` : ''}`;
       $('aboutUpdateFailedCmd').textContent = manualCommand(r.to);
       $('aboutUpdateOutput').textContent = r.output || '';
@@ -200,7 +189,7 @@ export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => 
     $('updateConfirmGo').dataset.version = version;
     $('updateConfirmGo').disabled = true;
     let p = null;
-    try { const r = await fetchImpl(`/api/app/update/preview?version=${encodeURIComponent(version)}`); if (r.ok) p = await r.json(); } catch { /* shown as unknown */ }
+    try { const r = await fetchImpl(`/api/app/update/preview?version=${encodeURIComponent(version)}`); if (r.ok) p = await r.json(); } catch {}
     const auto = p ? p.autoRestart : true;
     $('updateConfirmMsg').textContent = auto
       ? `Worca stops, installs @worca/app@${version} and starts again. This page reconnects by itself.`
@@ -223,9 +212,9 @@ export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => 
 
   async function runUpdate(version) {
     const win = doc.defaultView;
-    if (win.self !== win.top) { report('Open Worca in its own tab to update it.', 'err'); return; }   // never from a frame
+    if (win.self !== win.top) { report('Open Worca in its own tab to update it.', 'err'); return; }
     let bootStartedAt = null;
-    try { bootStartedAt = (await (await fetchImpl('/api/health')).json()).startedAt || null; } catch { /* keep null */ }
+    try { bootStartedAt = (await (await fetchImpl('/api/health')).json()).startedAt || null; } catch {}
     let r; let j = null;
     try {
       r = await fetchImpl('/api/app/update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version }) });
@@ -245,14 +234,13 @@ export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => 
     $('updateOverlayStep').textContent = `Installing @worca/app@${j.target}… Worca is offline until it finishes.`;
     $('updateOverlayManual').hidden = j.autoRestart;
     $('updateOverlayStartCmd').textContent = j.startCommand;
-    doc.body.classList.add('worca-updating');      // the conn banner would only repeat "can't reach the server"
+    doc.body.classList.add('worca-updating');
     // Why: Escape must not close this: Worca is down, and its return reloads the page and drops typed text.
     ov.classList.remove('hidden');
   }
 
   function showPane(name) {
     for (const p of doc.querySelectorAll('#update-modal [data-pane]')) p.hidden = p.dataset.pane !== name;
-    // The dialog's name follows the visible pane's heading (the other pane's h2 is hidden).
     $('update-modal').setAttribute('aria-labelledby', name === 'confirm' ? 'updateConfirmTitle' : 'updatePickTitle');
   }
   function closeModal() { $('update-modal')?.classList.add('hidden'); }
@@ -266,7 +254,7 @@ export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => 
     $('aboutUpdateChoose')?.addEventListener('click', () => openPicker());
     $('aboutUpdateCopy')?.addEventListener('click', (e) => copyFrom('aboutUpdateCmd', e.currentTarget));
     $('aboutUpdateFailedCopy')?.addEventListener('click', (e) => copyFrom('aboutUpdateFailedCmd', e.currentTarget));
-    $('aboutUpdateDismiss')?.addEventListener('click', async () => { try { await fetchImpl('/api/app/update/dismiss', { method: 'POST' }); } catch { /* ignore */ } refresh(); });
+    $('aboutUpdateDismiss')?.addEventListener('click', async () => { try { await fetchImpl('/api/app/update/dismiss', { method: 'POST' }); } catch {} refresh(); });
     for (const b of doc.querySelectorAll('#update-modal .seg button')) {
       b.addEventListener('click', () => { pick.channel = b.dataset.channel; pick.selected = defaultSelection(pick); renderPicker(); });
     }

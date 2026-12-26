@@ -1,15 +1,3 @@
-// src/core/design/versions.mjs
-// Design P5 Task 10 (M2, L5.6): `versions/<n>/` are plain copies of a design's work/ source, one per finished round
-// (P2's done path calls snapshotVersion before the terminal frame) and one per restore, so work/ always equals
-// `versions/<design.version>`. Their only UI is `Back to before this` on a round's receipt. Dot entries at every depth
-// are the engine's (`.kit`, `.asks`, `.crew.json`, and P8's `<section>/.ctx`, `<section>/.asks` and an engine's own
-// folder), and they and anything that is not a plain file or folder (links) are never copied; the last
-// KEEP_VERSIONS stay. Folders are replaced entry by entry, never renamed while a handle may be open (Windows).
-// work/ is the owner's agents' to write (P8): it is never walked by path. A snapshot reads it by descriptor
-// (copyTreeOut), and a restore removes and writes in it only through folders held open (inWorkFolder, removeWorkEntry,
-// placeWorkFile). What an agent makes there never stops a restore part-way: each file is renamed over its name from a
-// temp (written again when an agent removes it first), and what worca cannot remove is set aside.
-
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
@@ -27,8 +15,6 @@ const VERSION_NAME_RE = /^[1-9]\d*$/;
 
 const notAFolder = () => Object.assign(new Error('the design\'s work folder is not a folder'), { code: 'ENOTDIR' });
 
-/** Refuses a `work` that exists and is not a real folder (P8, L8.28): a restore removes every non-dot entry of work/,
- *  which through a link is another folder's contents, worca's own files included. `missing` lets a restore make it. */
 async function checkWork(work, { missing = false } = {}) {
   let st;
   try {
@@ -41,7 +27,6 @@ async function checkWork(work, { missing = false } = {}) {
   if (!st.isDirectory()) throw notAFolder();
 }
 
-/** The numbered folders of `versions/`, ascending; links and `<n>.<8 hex>.tmp` leftovers are not versions. */
 function versionNumbers(designId) {
   let entries;
   try {
@@ -53,15 +38,6 @@ function versionNumbers(designId) {
   return entries.filter((e) => e.isDirectory() && VERSION_NAME_RE.test(e.name)).map((e) => Number(e.name)).sort((a, b) => a - b);
 }
 
-/**
- * Copies work/ to `versions/<design.version + 1>` (through a new folder `<n>.<8 hex>.tmp` and a rename), sets the
- * design's version to it and drops the versions that fall out of the last KEEP_VERSIONS. Dot entries at every depth are
- * the engine's, not the source, and are skipped, as the assembler skips them (P8). A work/ that is not a real folder (a
- * link) is refused, and work/ is read by descriptor (copyTreeOut): a folder an agent swaps for a link meanwhile is
- * skipped, never followed.
- * @param {{ designId: string }} opts
- * @returns {Promise<number>} the new version
- */
 export async function snapshotVersion({ designId } = {}) {
   const design = requireDesign(designId);
   const n = design.version + 1;
@@ -74,8 +50,8 @@ export async function snapshotVersion({ designId } = {}) {
   }
   const tmp = atomicTmpName(join(root, String(n)));
   const dest = versionDir(designId, n);
-  await mkdir(tmp);   // not recursive: a name that is already taken fails the snapshot, it is never copied into
-  if (!copyTreeOut(work, [], tmp)) throw notAFolder();   // work/ went away meanwhile: never an empty version
+  await mkdir(tmp);
+  if (!copyTreeOut(work, [], tmp)) throw notAFolder();
   await rm(dest, RM);
   await rename(tmp, dest);
   updateDesign(designId, { version: n });
@@ -85,10 +61,6 @@ export async function snapshotVersion({ designId } = {}) {
   return n;
 }
 
-/**
- * Rebuilds `dist/` from the restored source as P2's done path does; no valid plan skips it, a refusal is logged.
- * @returns {boolean} true only when `dist/` was rebuilt
- */
 function rebuildDist(design, work) {
   const text = readConfined(work, 'plan.json');
   const check = text === null ? null : validatePlan(text, { kind: design.kind });
@@ -102,13 +74,6 @@ function rebuildDist(design, work) {
   }
 }
 
-/**
- * Copies the plain entries of `from` (a version's folder, worca's own) into `work/<parts...>` (P8): each folder of
- * work/ reached through the one above it held open (inWorkFolder, which replaces a link or another user's folder at a
- * level and looks again at a name filled meanwhile), whatever an agent planted at a folder's name removed or set aside
- * first (removeWorkEntry), and each file renamed over its name from a new temp (placeWorkFile, mode 0660), so nothing is
- * ever written through a link and nothing an agent makes at a name meanwhile stops the copy. `plainIn` says what to copy.
- */
 function copyVersionIn(designId, from, parts, plainIn) {
   const dirs = [];
   inWorkFolder(designId, parts, { create: true }, (base) => {
@@ -126,15 +91,6 @@ function copyVersionIn(designId, from, parts, plainIn) {
   for (const name of dirs) copyVersionIn(designId, join(from, name), [...parts, name], plainIn);
 }
 
-/**
- * A kept version's folder as a copy source (P8): `from`, and `plainIn(src)`, which answers a plain file or folder inside
- * the real `versions/<n>` checked here (its lstat), null for a link, FIFO or socket, and throws `ELOOP` for an entry
- * that resolves outside it (swapped for a link meanwhile). With a `budget {files, bytes}` it counts files only (a folder
- * always passes): a file past either cap is null and counted in `tally.skipped`; a copied one adds to `tally.files` and
- * `tally.bytes`. Synchronous, so a caller can check and copy with no await between.
- * @returns {{ from: string, plainIn: (src: string) => import('node:fs').Stats|null, tally: {files:number, bytes:number, skipped:number} }}
- *   throws with `.status = 404` when `versions/<n>` is gone
- */
 function versionReader(designId, n, budget = null) {
   const from = versionDir(designId, n);
   let st = null;
@@ -165,16 +121,6 @@ function versionReader(designId, n, budget = null) {
   return { from, plainIn, tally };
 }
 
-/**
- * Copies design `sourceId`'s newest kept version into design `targetId`'s `work/<parts...>` (a new design made from an
- * earlier one: from-design.mjs), synchronously, through the same guarded copy a restore uses (copyVersionIn): only
- * plain files and folders inside the real version folder, never a link, within `limits {files, bytes}` (the rest is
- * skipped and counted). The destination is never cleared.
- * @param {{ sourceId: string, targetId: string, parts: string[], limits: {files:number, bytes:number} }} opts
- * @returns {{ entries: string[], files: number, bytes: number, skipped: number } | null} null when the source keeps no
- *   version; `entries` are the version's top-level names copied, sorted, folders ending in `/`. Throws `ELOOP` on an
- *   entry swapped for a link, and with `.status = 404` when the version is pruned meanwhile.
- */
 export function copyLatestVersionInto({ sourceId, targetId, parts, limits } = {}) {
   const kept = versionNumbers(sourceId);
   if (!kept.length) return null;
@@ -189,21 +135,8 @@ export function copyLatestVersionInto({ sourceId, targetId, parts, limits } = {}
   return { entries: entries.sort(), files: tally.files, bytes: tally.bytes, skipped: tally.skipped };
 }
 
-/** Removes the top-level entry `name` of work/ through work/ held open, never by path (P8: rm walks by path); what
- *  worca cannot remove (an agent's 0555 folder) is set aside, never a restore stopped part-way. */
 const clearWork = (designId, name) => inWorkFolder(designId, [], {}, (w) => removeWorkEntry(designId, w, name, { aside: true }));
 
-/**
- * Puts `versions/<n>` back as work/'s source: every top-level non-dot entry of work/ is removed (or set aside), and so
- * are the stale questions (`.asks`) and crew (`.crew.json`), the kit (`.kit`) stays, then the version's entries are
- * copied in. `dist/` is rebuilt (the design is then `done`), and the result is snapshot as a new version. A work/ that
- * exists and is not a real folder (a link) is refused before anything is removed. Every entry copied must resolve inside the real
- * `versions/<n>` checked first (P8): one swapped for a link meanwhile throws `ELOOP`, its target never copied. work/
- * is removed from and written to only through folders held open (clearWork, copyVersionIn), never walked by path: an
- * agent swapping one of its folders for a link meanwhile redirects nothing.
- * @param {{ designId: string, n: number }} opts
- * @returns {Promise<{ version: number, restoredFrom: number }>} rejects with `.status = 404` when `versions/<n>` is gone
- */
 export async function restoreVersion({ designId, n } = {}) {
   const design = requireDesign(designId);
   // Why: Find the version before clearing work/: a pruned one would leave the design empty.
@@ -218,17 +151,11 @@ export async function restoreVersion({ designId, n } = {}) {
   clearWork(designId, '.asks');
   clearWork(designId, '.crew.json');
   copyVersionIn(designId, from, [], plainIn);
-  // P6: a finished page exports only when `done`; a stale dist/ must not, so `done` follows only a rebuilt one.
   if (rebuildDist(design, work)) updateDesign(designId, { status: 'done' });
   const version = await snapshotVersion({ designId });
   return { version, restoredFrom: n };
 }
 
-/**
- * The kept versions, ascending (API only, per M2).
- * @param {string} designId
- * @returns {{ n: number, createdAt: string }[]}
- */
 export function listVersions(designId) {
   return versionNumbers(designId).map((n) => ({ n, createdAt: statSync(versionDir(designId, n)).mtime.toISOString() }));
 }

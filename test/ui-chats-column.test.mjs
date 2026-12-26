@@ -1,4 +1,3 @@
-// test/ui-chats-column.test.mjs — the Chats column (issue #948 slice 2), mounted by the real panel.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
@@ -11,14 +10,11 @@ const DAY = 86400e3;
 const T = (id, o = {}) => ({ id, title: `Chat ${id}`, createdAt: iso(30 * DAY), updatedAt: iso(3600e3), totals: { costUsd: 0.4 },
   scope: null, inFlight: false, waiting: false, tracking: false, trackingRuns: 0, commands: 0, archived: false, ...o });
 const LIST = [T('ask_0000000a', { pinnedAt: iso(20 * DAY), updatedAt: iso(20 * DAY) }), T('ask_00000001', { inFlight: true }), T('ask_00000002'),
-  // 1–10 days ago fill Yesterday, Previous 7 days and Previous 30 days; the last 4 (40+ days) are Older.
   ...Array.from({ length: 14 }, (_, i) => T(`ask_1000000${i.toString(16)}`, { updatedAt: iso((i < 10 ? i + 1 : i + 30) * DAY) }))];
-// The message row shape of test/ask-panel-page.test.mjs:13.
 const msg = (threadId) => ({ id: 'askm_u0000001', threadId, seq: 1, role: 'user', text: 'hi', blocks: [], status: null, reason: null,
   model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: iso(0) });
 const ticks = async (ctx, n = 4) => { for (let i = 0; i < n; i += 1) await ctx.tick(); ctx.flush(); };
 
-// `list` may be a caller's array: splicing it changes the next answer. `cursor` makes the list answer say "more".
 function api(rec, { list = LIST, failList = false, cursor = null, totals = null } = {}) {
   return (url, opts = {}) => {
     const m = (opts.method || 'GET').toUpperCase();
@@ -28,12 +24,10 @@ function api(rec, { list = LIST, failList = false, cursor = null, totals = null 
       const busy = /ask_00000001/.test(url) && JSON.parse(opts.body).archived === true;
       return { ok: !busy, status: busy ? 409 : 200, json: async () => (busy ? { error: 'busy', code: 'CHAT_BUSY' } : { thread: {} }) };
     }
-    // #948 s3: the topic groups. GET lists rec.groups; every other group call is recorded and answers a group.
     if (url === '/api/ask/groups' && m === 'GET') return { ok: true, status: 200, json: async () => ({ groups: rec.groups || [] }) };
     if (url.startsWith('/api/ask/groups')) {
       const b = opts.body ? JSON.parse(opts.body) : undefined;
       rec.groupCalls.push(b === undefined ? [m, url] : [m, url, b]);
-      // Add to group: a test's onGroupCall moves the chats in its list (the next GET reads them); the answer carries Undo.
       const out = rec.onGroupCall ? rec.onGroupCall(m, url, b) : undefined;
       if (out) return { ok: true, status: 200, json: async () => out };
       return { ok: true, status: 200, json: async () => ({ group: { id: 'askg_00000009', name: b && b.name } }) };
@@ -68,7 +62,6 @@ const key = (doc, target, init) => target.dispatchEvent(new doc.defaultView.Keyb
 const toastTitles = (doc) => [...doc.querySelectorAll('.toast .tt')].map((n) => n.textContent);
 const listGets = (rec) => rec.calls.filter((c) => c.startsWith('GET /api/ask/threads?'));
 
-// app.js hands the page's How it works button over as chatDeps.howtoButton (how-it-works.mjs makes one per call).
 const howtoDeps = (made) => ({ chatDeps: { howtoButton: (d) => { const b = d.createElement('button'); b.className = 'page-howto'; b.textContent = '?'; made.push(b); return b; } } });
 
 test('the page\'s How it works button ends the list\'s head, after New', async () => {
@@ -204,12 +197,12 @@ test('a busy chat: ⋯ › Archive is disabled with the reason; E toasts it; bul
 test('E on an idle row archives with Undo; Undo restores; the focus lands on the row that took its place', async () => {
   const list = LIST.filter((t) => t.id !== 'ask_00000001');
   const { doc, col, rec, ctx } = await bootOn({ list });
-  const rows = () => [...col.querySelectorAll('[data-section="week"] a.runs-row')];   // inside one section: heads take focus too
+  const rows = () => [...col.querySelectorAll('[data-section="week"] a.runs-row')];
   const second = rows()[1];
   const gone = second.dataset.rowKey.slice('chat:'.length);
   const third = rows()[2].dataset.rowKey;
   second.focus();
-  list.splice(list.findIndex((t) => t.id === gone), 1);   // the next list answer leaves the archived chat out
+  list.splice(list.findIndex((t) => t.id === gone), 1);
   key(doc, second, { key: 'e' });
   await ticks(ctx, 6);
   assert.deepEqual(rec.patches, [[`/api/ask/threads/${gone}`, { archived: true }]]);
@@ -224,7 +217,6 @@ test('New chat after the list toggle carries data-ask-new-btn and starts a new c
   const { ctx, doc } = await bootOn();
   const head = doc.querySelector('.chat-head');
   const plus = head.querySelector('[data-ask-new-btn]');
-  // Ask worca beside the page: the side column's own New chat (style.css shows it only there) is the head's other one.
   assert.equal(head.querySelectorAll('[data-ask-new-btn]:not([data-ask-side-new])').length, 1);
   assert.equal(head.querySelectorAll('[data-ask-new-btn]').length, 2);
   assert.equal(plus.previousElementSibling, head.querySelector('[data-ask-threads-btn]'));
@@ -275,7 +267,7 @@ test('Chat page keys: ⌥⌘N starts a new chat through the +, ⌘\\ hides the l
 
 test('J moves to the next row and Enter opens it; exactly one Tab stop, inner controls out of the Tab order', async () => {
   const { ctx, doc, col } = await bootOn();
-  const rows = [...col.querySelectorAll('[data-section="week"] a.runs-row')];   // inside one section: heads take focus too
+  const rows = [...col.querySelectorAll('[data-section="week"] a.runs-row')];
   assert.equal([...col.querySelectorAll('a.runs-row, button.runs-sec-head')].filter((n) => n.tabIndex === 0).length, 1);
   for (const b of col.querySelectorAll('.runs-more, .runs-check')) assert.equal(b.tabIndex, -1);
   rows[0].focus();
@@ -364,7 +356,6 @@ test('ask-history-cleared: a full clear empties the column at once; a scoped cle
   const { ctx, rec, col } = await bootOn({ list, deps: { onChatsClosed: (ids) => closed.push(ids) } });
   const wait = async () => { await new Promise((r) => setTimeout(r, 300)); await ticks(ctx); };
   assert.ok(rowLink(col, 'ask_00000002'));
-  // Scoped: only the named chat goes, before the refetch answers.
   list.splice(list.findIndex((t) => t.id === 'ask_00000002'), 1);
   const before = listGets(rec).length;
   ctx.panel.pushServerFrame({ type: 'ask-history-cleared', threadIds: ['ask_00000002'] });
@@ -373,7 +364,6 @@ test('ask-history-cleared: a full clear empties the column at once; a scoped cle
   assert.ok(rowLink(col, 'ask_10000000'));
   await wait();
   assert.ok(listGets(rec).length > before);
-  // Full: every row goes with no reload.
   list.length = 0;
   ctx.panel.pushServerFrame({ type: 'ask-history-cleared' });
   ctx.flush();
@@ -416,9 +406,7 @@ test('the resize handle sits in the column and ArrowRight keeps the width under 
   assert.ok(ctx.storage.getItem('worca-cc.chats.listWidth'));
 });
 
-// ── #948 s3: topic groups ──
 const GID = 'askg_00000001';
-// T defaults scope: null, and a chat with no project adds no project to the group line, so both members name one.
 const GROUPED = [T('ask_00000003', { groupId: GID, title: 'Fix the login', scope: { projectKey: 'worka-1' } }),
   T('ask_00000004', { groupId: GID, title: 'SSO', scope: { projectKey: 'other' } }), ...LIST];
 
@@ -533,7 +521,7 @@ test('a group opened because a chat needed you stays open after the chat stops n
   const list = [T('ask_00000003', { groupId: GID, waiting: true }), T('ask_00000004', { groupId: GID }), ...LIST];
   const { col, ctx } = await bootOn({ list, groups: [{ id: GID, name: 'Release prep', count: 2 }] });
   assert.ok(col.querySelector(`.runs-item[data-row-key="cgroup:${GID}"] .runs-members`));
-  list[0] = T('ask_00000003', { groupId: GID });          // the caller's array: the next list answer reads it
+  list[0] = T('ask_00000003', { groupId: GID });
   ctx.panel.pushServerFrame({ type: 'ask-groups-changed', action: 'moved' });
   await new Promise((r) => setTimeout(r, 300));
   await ticks(ctx);
@@ -570,7 +558,7 @@ test('A11 in Chats: ⌘-click selects without opening; Shift-click adds the rang
 
 test('A11 in Chats: a touch long-press starts selecting and its click opens nothing', async (t) => {
   const { col, doc, rec, ctx } = await bootOn();
-  t.mock.timers.enable({ apis: ['setTimeout'] });   // jsdom's window timers are Node's: the 500 ms press runs on them
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   rowLink(col, 'ask_00000002').dispatchEvent(new doc.defaultView.PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
   t.mock.timers.tick(499);
   ctx.flush();
@@ -607,7 +595,6 @@ test('View: Sort by and Group by are segmented rows; a segment pick repaints and
     .querySelector('.wfv-menu-hint').textContent, '⌘ click');
 });
 
-// ── Add to group (the shared picker, group-add.mjs): focus on the moved chat, Undo, G with a selection ──
 const pickerKey = (doc, k) => key(doc, doc.querySelector('.group-picker input.gp-search'), { key: k });
 const pickerType = (doc, v) => { const q = doc.querySelector('.group-picker input.gp-search'); q.value = v; q.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true })); };
 
@@ -625,8 +612,8 @@ test('Add to group: a pick from ⋯ lands the focus on the moved chat, inside it
   const next = keys[keys.indexOf('chat:ask_00000002') + 1];
   col.querySelector('.runs-item[data-row-key="chat:ask_00000002"] .runs-more').click();
   [...doc.querySelectorAll('.wfv-menu [role="menuitem"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === 'Add to group…').click();
-  pickerKey(doc, 'ArrowDown');   // New group…
-  pickerKey(doc, 'ArrowDown');   // Release prep
+  pickerKey(doc, 'ArrowDown');
+  pickerKey(doc, 'ArrowDown');
   pickerKey(doc, 'Enter');
   await ticks(ctx, 8);
   const moved = col.querySelector(`.runs-item[data-row-key="cgroup:${GID}"] .runs-members a.runs-row[data-row-key="chat:ask_00000002"]`);
@@ -802,7 +789,6 @@ test('under View › Show › Designs the list\'s New is New design: it asks for
   assert.deepEqual(routes.at(-1), [null, { replace: false }], 'a new chat');
 });
 
-// ── Runs under chats (View › Runs › Under chats): the Runs list's rows under the chat that started them ──
 test('runs a chat started sit under it with the Runs rings; a double click folds them; a run opens its page; Separate drops them', async () => {
   const { runItemRow } = await import('../ui/public/runs-list.mjs');
   const refs = [{ runId: 'run-1', pipelineId: 'pa' }, { runId: 'run-2', pipelineId: 'pb' }];
@@ -828,7 +814,6 @@ test('runs a chat started sit under it with the Runs rings; a double click folds
   const chip = prChip(doc, { id: 'closed', icon: 'git-pull-request-closed', word: 'Closed', title: 'PR #7 closed' }, { word: false });
   assert.equal(chip.querySelector('.runs-pr-word'), null, 'its PR chip is the icon alone');
   assert.equal(chip.getAttribute('aria-label'), 'Closed');
-  // Select mode picks chats only: the chat gets a box, its runs keep their ring with none.
   col.querySelector('.runs-item[data-row-key="chat:ask_000000d1"] > .runs-pick .runs-check').click();
   await ticks(ctx);
   assert.ok(col.querySelector('.runs-list').classList.contains('is-selecting'));
@@ -866,7 +851,6 @@ test('a run under its chat repaints on runsChanged; the chat alone is the select
   } } });
   mclick(doc, rowLink(col, 'ask_000000d1'));
   await ticks(ctx);
-  // Every lit row as [key, aria-current]; no other row may carry aria-current.
   const lit = () => {
     const rows = [...col.querySelectorAll('a.runs-row.selected')];
     assert.equal(col.querySelectorAll('a.runs-row[aria-current]').length, rows.length);

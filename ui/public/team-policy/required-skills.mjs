@@ -1,17 +1,7 @@
-// ui/public/team-policy/required-skills.mjs — turning on a skill a team asks each person to have.
 import { h } from '../dom.mjs';
 import { typedSince } from '../modal-guard.mjs';
 import { renderSkillConsent } from '../team-policy-view.mjs';
 
-/**
- * A Team skill row's button (board 10). The row is read again first: one that moved on since it was painted (a new
- * policy, another tab) repaints instead of acting. A never-consented skill opens the consent dialog; Turn on posts only
- * { expectHash } — the server reads the reference from the cached policy. A click while one is in flight acts once.
- * `deps` (the app's side): { doc, scopes() → a fresh /api/policy/scopes body, api(method, path, body?) → { ok, data },
- * dialog(title, body, actions), close(), owner(button) → the dialog body the click came from or null,
- * isOpen(node) → that body is still shown, say(text) → a refusal said beside the page, repaint({ checklist }) }.
- * While the person has text typed in a dialog opened since the click (`typed()`), no dialog opens over it.
- */
 export async function handleTeamSkillClick(e, deps) {
   const t = e.target.closest('.tp-skill-act');
   if (!t) return;
@@ -20,7 +10,7 @@ export async function handleTeamSkillClick(e, deps) {
   t.dataset.busy = '1';
   const typed = typedSince(deps.doc);
   try {
-    const owner = deps.owner(t);   // read before the await: a repaint meanwhile detaches `t`
+    const owner = deps.owner(t);
     const r = ((await deps.scopes()).skillRequirements || []).find((x) => x.home === t.dataset.home && x.skillId === t.dataset.skill);
     if (!r || r.state !== t.dataset.state) { await deps.repaint({ checklist: !!owner && !typed() }); return; }
     const base = `/api/sets/teams/${encodeURIComponent(r.home)}/skills/${encodeURIComponent(r.skillId)}`;
@@ -33,7 +23,7 @@ export async function handleTeamSkillClick(e, deps) {
     const turnOn = async (from, expectHash) => {
       const res = await deps.api('POST', `${base}/turn-on`, { expectHash });
       if (!res.ok) { await failed(res, 'turn on failed'); return; }
-      if (from && deps.isOpen(from)) deps.close();   // only the dialog it came from, while that one is still shown
+      if (from && deps.isOpen(from)) deps.close();
       await deps.repaint({ checklist: false });
     };
     if (t.dataset.consent !== '1') { await turnOn(owner, r.hash); return; }

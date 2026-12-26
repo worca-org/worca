@@ -1,6 +1,3 @@
-// test/ui-newpipeline-extras.test.mjs — New-Pipeline extra files as removable
-// pills, and the @-mention autocomplete that completes attached file names in
-// the prompt textareas (mouse + ArrowUp/Down + Enter/Tab + Escape).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,7 +7,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { cardAlertOf } from './helpers/feedback.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -47,8 +43,6 @@ async function boot({ project = false } = {}) {
   return { window, posts };
 }
 
-// Simulate the OS file picker returning `names`: the FileList is read-only, so
-// override the input's `files` getter, then fire `change` like a real pick.
 function pickFiles(window, names) {
   const input = window.document.querySelector('#extras');
   const files = names.map((n) => new window.File(['x'], n, { type: 'text/plain', lastModified: 1000 }));
@@ -59,7 +53,6 @@ function pickFiles(window, names) {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 
-// A picked File the browser can no longer read (edited on disk after the pick).
 function unreadable(file) {
   const err = () => Promise.reject(new Error('NotReadableError'));
   Object.defineProperty(file, 'arrayBuffer', { value: err, configurable: true });
@@ -85,7 +78,6 @@ const submit = (window) => window.document.querySelector('#run-form')
   .dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
 const b64 = (t) => Buffer.from(t).toString('base64');
 
-// One boot serves several rows: a row that needs its own file list starts from none.
 function clearPills(window) {
   for (let x, i = 0; i < 50 && (x = window.document.querySelector('#extrasPills .extra-pill-x')); i++) x.click();
 }
@@ -103,7 +95,6 @@ test('extra files render as removable pills: picks append, a re-pick never dupli
       assert.equal(window.document.querySelector('#extrasPills').hidden, false);
       assert.match(window.document.querySelector('#extrasNote').textContent, /2 file\(s\)/);
 
-      // picking more files APPENDS; a re-pick of the same name does not duplicate
       pickFiles(window, ['notes.txt', 'spec.md']);
       assert.deepEqual(pillNames(window), ['spec.md', 'data.csv', 'notes.txt']);
     } },
@@ -133,7 +124,6 @@ test('extra files render as removable pills: picks append, a re-pick never dupli
 test('extra files are capped at 100 MB in total: a pick past it is refused with a note, a same-name re-pick counts once', async () => {
   const { window } = await boot();
   const MB = 1024 * 1024;
-  // Content-free Files with a claimed size: the cap reads File.size only.
   const pickSized = (list) => {
     const input = window.document.querySelector('#extras');
     const files = list.map(([n, size]) => {

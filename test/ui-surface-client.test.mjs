@@ -1,5 +1,3 @@
-// test/ui-surface-client.test.mjs — the chat client the Workflows dock and the Design chat share (no DOM). What each of the
-// two adds has its own file: ui-workflows-chat and ui-design-chat-client.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSurfaceChatClient, echoAttachments } from '../ui/public/chat/surface-client.mjs';
@@ -8,8 +6,6 @@ import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 const MODELS = { default: { model: 'm', effort: 'e' }, models: [] };
 const thread = (id, extra = {}) => ({ id, title: 'Chat', kind: 'mine', ...extra });
 
-/** A client over a fake server. `log` holds, in order, each request as `METHOD path` and each onThread / onChange call.
- *  `answers` maps such a line to `[status, body]` or a function giving it; `hold` is awaited before a message is answered. */
 function rig({ answers = {}, hold = null, ...options } = {}) {
   const log = [];
   const bodies = [];
@@ -45,7 +41,6 @@ test('a new chat: the model is picked before or after the thread is made, as the
   assert.deepEqual(await after.client.send('Hi'), { ok: true });
   assert.deepEqual(steps(after.log), ['create', 'thread ask_00000002', 'GET models', 'POST threads/ask_00000002/messages']);
   assert.deepEqual(after.ws, [{ type: 'subscribe', threadId: 'ask_00000002' }]);
-  // With no model to pick, the first makes no thread; the second already has one.
   const none = { 'GET models': [200, {}] };
   const noThread = rig({ pickFirst: true, answers: none });
   assert.deepEqual(await noThread.client.send('Hi'), { ok: false, error: 'No model is available for the chat.' });
@@ -79,7 +74,6 @@ test("createThread's three answers: a thread, the id of one to load, or why ther
   assert.deepEqual(await refused.client.send('Hi'), { ok: false, error: 'no room' });
   assert.equal(refused.client.threadId(), null);
   assert.equal(refused.client.busy(), false);
-  // It asks through the client's own POST, so a dropped connection there reads as one on the message.
   const cut = rig({ createThread: async (post) => { await post('/api/ask/threads', { mode: 'x' }); return {}; }, answers: { 'POST threads': [0] } });
   assert.deepEqual(await cut.client.send('Hi'), { ok: false, error: `It may not have been sent. ${UNREACHABLE_DETAIL}` });
 });

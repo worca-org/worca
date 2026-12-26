@@ -1,5 +1,3 @@
-// test/workflow-test-criteria-runner.test.mjs — D91: a try's criteria are checked after its automatic checks, once per criterion and
-// model; a reused try is checked in the criteria phase; a criterion edit never re-runs the workflow; the cost counts in the test's cap.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -24,7 +22,6 @@ after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await Promi
 
 const WF = 'wf_brief';
 const TEXT = '## Success metric\n\nCut tickets by 60% within one quarter.';
-/** The runner on a fake run handler (as test/workflow-test-runner.test.mjs), with a fake judge that costs $0.10 a call. */
 function harness(over = {}) {
   const entries = new Map();
   let n = 0;
@@ -112,7 +109,6 @@ test('P4-M5: the criteria phase says how many earlier tries it checks, and how m
   await waitDone(runner, second.id);
   assert.deepEqual(seen, [{ done: 0, of: 1 }, { done: 1, of: 1 }], 'one reused try misses a criterion (fix round 1: no line while nothing is counted)');
   assert.equal(runner.criteriaProgressOf(second.id), null, 'none once the phase is over');
-  // judgeMissing alone: a try that misses nothing is not counted.
   const judge = createCriteriaJudge({ subjectOf: async () => TEXT, contextOf: () => '', book: () => {},
     judgeCriterion: async () => ({ met: true, reason: 'r', proof: 'Cut tickets by 60%', proofFound: true, error: null, costUsd: 0, ms: 1 }) });
   const steps = [];
@@ -139,7 +135,6 @@ test('fix round 1: a test with criteria and no reused tries shows no criteria ph
   await waitDone(runner, run.id);
   assert.deepEqual(seen, [], 'both tries were checked as they ended: no "Checking your criteria on earlier tries"');
   assert.deepEqual(atPair.map((x) => x[0]), [null], 'no line while the pair is asked');
-  // judgeMissing alone, with an earlier try to check and then a pair: the progress is cleared before the pair.
   prepare("DELETE FROM wf_test_judgements WHERE purpose = 'pair'").run();
   store.updateExample(WF, ex.id, { criteria: [...store.readExample(WF, ex.id).criteria, { text: 'Explains the legal reasons' }] });
   atPair.length = 0;
@@ -173,7 +168,6 @@ test('subjectOfTry: the result, and a project try\'s diff under its heading', as
 });
 
 test('every real judge call books its spend: the default book is recordTestJudgeCost (ledger row, purpose, model, run)', async () => {
-  // No `book` override: createCriteriaJudge's own wiring must reach the ledger. A fake helperCall reports a cost (no real model call).
   const helperCall = async () => ({ text: JSON.stringify({ verdict: 'met', reason: 'r', proof: 'Cut tickets by 60%' }), costUsd: 0.25, costKind: 'billed' });
   const judge = createCriteriaJudge({ subjectOf: async () => TEXT, contextOf: () => '',
     judgeCriterion: (args) => import('../src/core/workflow-tests/judge.mjs').then((m) => m.judgeCriterion(args,
@@ -232,7 +226,6 @@ test('the cap of the test holds between the two asks of a judge: an unreadable f
   assert.equal(cellOf(out[0]), 'Not checked: this test reached its cost limit');
 });
 
-/** The words a try's cell shows for a judgement row (P4-C2). */
 const cellOf = (j) => criterionResult({ id: 'k_x', text: 'x' }, j, null).value;
 
 test('the judge spend reaches the cap partway through the criteria of a try: the second is not asked and the test stops as cap', async () => {
@@ -245,7 +238,6 @@ test('the judge spend reaches the cap partway through the criteria of a try: the
   const r = store.readTestRun(run.id);
   assert.equal(r.status, 'stopped');
   assert.equal(r.stopReason, 'cap');
-  // Fix rounds 1, 2: the criterion the cap left gets a 'cap' row (no cost), so it reads 'unchecked', never 'new', and its cell names the cap.
   const [t] = store.triesOfRun(run.id);
   const left = cs.tryJudgements([t.id]).find((j) => j.fp === cs.criterionFp('Explains the legal reasons'));
   assert.deepEqual([left && left.error, left && left.met, left && left.costUsd], ['cap', null, 0]);
@@ -408,7 +400,7 @@ test('I15: Check them on these tries holds the workflow busy, and stops at the t
   const ex = example([{ text: 'Names a success metric' }]);
   const runner = createTestRunner(h.deps);
   const first = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [ex.id], tries: 1, capUsd: 0.65 });
-  await waitDone(runner, first.id);   // the try ($0.50) and its check ($0.10)
+  await waitDone(runner, first.id);
   store.updateExample(WF, ex.id, { criteria: [...ex.criteria, { text: 'Explains the legal reasons' }, { text: 'Names the users' }] });
   const job = runner.checkCriteriaLater(store.readTestRun(first.id));
   assert.equal(runner.criteriaCheckOf(first.id), true);
@@ -466,7 +458,6 @@ test('the check has its own busy text; start, continueRun and a second press all
   assert.equal(runner.criteriaCheckingOf(WF), false);
 });
 
-/** Round 2: `n` finished tries of an example in a run, none of them checked yet. */
 function triesOf(ex, n, { mock = false } = {}) {
   const run = store.createTestRun({ workflowId: WF, kind: 'once', b: 'draft', bFp: 'f', exampleIds: [ex.id], tries: n });
   const list = [];
@@ -521,12 +512,12 @@ test('round 3: an example unknown price makes its new tries unknown, but not its
   const { list } = triesOf(a, 2);
   for (const t of list) cs.insertJudgement({ workflowId: WF, exampleId: a.id, criterionId: a.criteria[0].id, fp: cs.criterionFp('Names a success metric'),
     model: 'claude-haiku-4-5', purpose: 'try', tryId: t.id, j: { met: true, reason: 'r', proof: 'p', proofFound: true } });
-  recordTestJudgeCost({ workflowId: WF, purpose: 'try', model: 'claude-haiku-4-5', amountUsd: 0, costKind: 'unknown' });   // the price is no longer known
+  recordTestJudgeCost({ workflowId: WF, purpose: 'try', model: 'claude-haiku-4-5', amountUsd: 0, costKind: 'unknown' });
   const reused = sideCheckPlan([{ ex: a, kept: list }], 2);
   assert.deepEqual([reused.fresh, reused.withReuse], [null, 0], 'all reused and fully checked: nothing to pay, so known');
   const more = sideCheckPlan([{ ex: a, kept: list }], 3);
   assert.deepEqual([more.fresh, more.withReuse], [null, null], 'a new try needs the unknown price');
-  const fresh = triesOf(example([{ text: 'Explains the legal reasons' }]), 1);   // a kept try that still misses a check
+  const fresh = triesOf(example([{ text: 'Explains the legal reasons' }]), 1);
   assert.equal(sideCheckPlan([{ ex: store.readExample(WF, fresh.list[0].exampleId), kept: fresh.list }], 1).withReuse, null);
 });
 

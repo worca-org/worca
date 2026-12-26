@@ -1,25 +1,20 @@
-// test/ui-saved-log-tail.test.mjs — a saved run's Logs tab reads the last lines of its log first, and the whole log once,
-// the first time the person narrows, searches or copies. The step drawer shares that one read.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DETAIL, settle, openDetail, secOf, click, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 import { groupedRunningState } from './helpers/session-run-state.mjs';
 
-// The pane's line cap, read once when app.js loads: the tail the page asks for.
 const TAIL = 50;
 const app = useSharedApp({ before, beforeEach, after }, { hooks: { maxLogLines: TAIL }, fetchHandler: historyFetch() });
 const bootDetail = detailOn(app).detail;
 
 const line = (i, over = {}) => JSON.stringify({ source: 'planner', level: 'info', text: `line ${i}`, ts: '2026-10-28T10:00:00Z', ...over });
-// 70 Plan lines, then 50 Implementation lines: the last TAIL lines name one node and one source only.
 const LONG = [
   ...Array.from({ length: 70 }, (_, i) => line(i, { nodeId: 'n_plan' })),
   ...Array.from({ length: 50 }, (_, i) => line(70 + i, { source: 'implementer', level: 'warn', nodeId: 'n_impl' })),
 ];
 const SHORT = LONG.slice(-30);
 
-// The log route as the server answers it: `?tail=N` gives the last N lines and says whether the log was longer.
 function logServer(lines, { holdFull = false, failFull = 0 } = {}) {
   const s = { asked: [], release: null };
   s.arm = (url) => {
@@ -50,7 +45,7 @@ const LOGS_DETAIL = {
 
 async function openLogs(server, { tab = 'logs' } = {}) {
   const ctx = await bootDetail({ detail: LOGS_DETAIL, arms: server.arm });
-  ctx.window.document.documentElement.dataset.level = 'expert';   // the Logs tab and the step drawer are Expert
+  ctx.window.document.documentElement.dataset.level = 'expert';
   await openDetail(ctx, `details/${tab}`);
   await settle(ctx.window, 6);
   return { ...ctx, doc: ctx.window.document, sec: secOf(ctx.window.document, 'logs') };
@@ -84,7 +79,7 @@ test('a saved run opens on the last lines of its log: one request with tail, and
 test('a filter loads the whole log once, keeps the picks and an injected option; the step drawer then asks nothing', async () => {
   const server = logServer(LONG, { holdFull: true });
   const { window, doc, sec } = await openLogs(server);
-  sec.__setLogSource(['refiner']);   // a graph pick the run never logged under: injected
+  sec.__setLogSource(['refiner']);
   const source = sec.querySelector('.log-f-source');
   assert.equal(source.value, 'refiner');
   assert.deepEqual(server.asked, [`tail=${TAIL}`, 'whole']);
@@ -132,7 +127,6 @@ test('every way into the whole log loads it once: search, a select\'s focus or p
     assert.deepEqual(server.asked, [`tail=${TAIL}`, 'whole'], name);
     assert.doesNotMatch(ctx.sec.querySelector('.log').textContent, /of a longer log/, name);
   }
-  // The step drawer first, then its Open in Logs: the tab reads its tail, and the parked pick reuses the drawer's read.
   const server = logServer(LONG);
   const { window, doc } = await openLogs(server, { tab: 'workflow' });
   doc.querySelector('#hist-detail .hd-graph .node[data-node-id="n_plan"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -191,7 +185,6 @@ test('a failed whole-log read keeps the last lines, says the rest did not load, 
 });
 
 test('the axis chosen on the first lines stays when the whole log lands', async () => {
-  // Older lines name a node, the last ones only a step: the select stays on steps.
   const lines = [
     ...Array.from({ length: 70 }, (_, i) => line(i, { nodeId: 'n_plan' })),
     ...Array.from({ length: 50 }, (_, i) => line(70 + i, { stepIndex: 1 })),

@@ -57,13 +57,10 @@ test('build mode: an empty or bare href, a lone #, a link in an open shadow root
   assert.equal(click($('xe')), true, 'an empty xlink:href');
   assert.equal(click($('ar')), true, 'an area link');
   assert.equal(click($('box')), false, 'an a with no href is no link');
-  // At the window a click inside a shadow root targets its host: the link is found on the composed path.
   const shadow = $('host').attachShadow({ mode: 'open' });
   shadow.innerHTML = '<a id="in" href="/elsewhere"><b>s</b></a><a id="frag" href="#top">f</a>';
   assert.equal(click(shadow.getElementById('in').firstChild), true, 'a link inside an open shadow root');
   assert.equal(click(shadow.getElementById('frag')), false, 'a same-doc link inside a shadow root stays');
-  // An SVG link follows its animated href (SMIL set/animate), which no attribute shows. jsdom has no
-  // SVGAnimatedString, so each link is given the one a browser would hold.
   Object.defineProperty($('anim'), 'href', { value: { baseVal: '#ok', animVal: '/elsewhere' } });
   Object.defineProperty($('still'), 'href', { value: { baseVal: '#ok', animVal: '#ok' } });
   Object.defineProperty($('bareanim'), 'href', { value: { baseVal: '', animVal: '/elsewhere' } });
@@ -91,7 +88,6 @@ test('build mode: the whole path counts — a link inside a link, a use copy, a 
   const shadow = $('host').attachShadow({ mode: 'open' });
   shadow.innerHTML = '<a id="sa">s</a>';
   assert.equal(click(shadow.getElementById('sa')), true, 'an a with no href in a shadow root inside a link');
-  // A use element's copy of a link lives in a closed UA shadow tree, which the composed path never shows.
   assert.equal(click($('u')), true, 'a use copy of a link');
   assert.equal(click($('u2')), true, 'any use');
   assert.equal(click($('r')), false, 'a plain shape');
@@ -136,7 +132,6 @@ test('scroll: valid behaviour passes, anything else becomes auto', () => {
   b.send('scroll', { id: 'hero', behavior: 'evil' });
   b.send('scroll', { id: 'nope', behavior: 'auto' });
   assert.deepEqual(calls, [['hero', { behavior: 'smooth', block: 'start' }], ['hero', { behavior: 'auto', block: 'start' }]]);
-  // A section that has only a slot yet is scrolled to by its slot.
   const s = bootBridge({ html: SLOT_HERO });
   const seen = []; s.win.Element.prototype.scrollIntoView = function () { seen.push(this.getAttribute('data-worca-slot')); };
   s.send('scroll', { id: 'hero', behavior: 'auto' });
@@ -154,8 +149,6 @@ test('goto calls deck-stage in run mode only; slidechange becomes visible', () =
   bb.send('goto', { index: 1 }); assert.deepEqual(none, [], 'M9: no deck navigation before round end');
 });
 test('run doc: markup that clobbers document.addEventListener before the bridge runs stops neither ready nor visible', () => {
-  // An own property while the bridge boots, as a shell `<img name="addEventListener">` before <head> would be; removed
-  // at once, since jsdom reads document.addEventListener itself once the constructor returns.
   const DECK = '<!doctype html><html><head></head><body><deck-stage><section data-section="s1"></section></deck-stage></body></html>';
   const b = bootBridge({ mode: 'run', html: DECK, before(win) {
     Object.defineProperty(win.document, 'addEventListener', { configurable: true, value: win.document.createElement('img') });
@@ -196,7 +189,6 @@ test('pick caps a deep path at 512 and never splits a surrogate pair', () => {
   b.doc.getElementById('b').click();
   const p = b.of('picked')[0];
   assert.equal(p.path.length, 512);
-  // The `<p>` before the first div: nth-of-type counts same-tag siblings only.
   assert.ok(p.path.startsWith('[data-section="hero"] > div:nth-of-type(1) > div:nth-of-type(1)'));
   assert.equal(p.text, 'x'.repeat(199));
 });

@@ -1,8 +1,3 @@
-// test/run-harness-hooks.test.mjs
-// The engine-agnostic harness contract: a stub engine (no v1 code, no claude)
-// drives RunHarness through run() and resume() and proves the six hooks are the
-// ONLY seams — bookends, stepper stamping, the preflight key set, the
-// pre-pause point and the rehydrate bag all flow through them.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, rm } from 'node:fs/promises';
@@ -48,8 +43,6 @@ class StubEngine extends RunHarness {
   }
   async _engineRun(args) {
     this.calls.engineRun.push(args);
-    // Exactly what v1's dispatcher does on entry: honour a pause that was
-    // requested while the harness was still in preflight.
     this._checkPause();
     return 'done';
   }
@@ -66,7 +59,6 @@ class StubEngine extends RunHarness {
   }
 }
 
-/** The pipeline's audit lines, in order — the two seams S5 and S10 write here. */
 const auditOf = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id')
   .all(id).map((r) => r.text).join('\n');
 
@@ -79,8 +71,6 @@ test('the base implements _bookend and _initRunners (no engine needed)', () => {
   h.on('phase', () => assert.fail('the phase event died with the v1 engine'));
   h._bookend('preflight', 'start');
   h._bookend('preflight', 'done');
-  // A bookend is an EXECUTION row now: keyed x:<name>:1, agentKey null, kind
-  // 'cycle' — the two readers filter it by executionId, not by name.
   assert.deepEqual(execs, [
     { nodeId: 'preflight', executionId: 'x:preflight:1', kind: 'cycle', ordinal: 1, status: 'start', agentKey: null, trigger: { wireIds: [], freshPorts: [] } },
     { nodeId: 'preflight', executionId: 'x:preflight:1', kind: 'cycle', ordinal: 1, status: 'done', agentKey: null, trigger: { wireIds: [], freshPorts: [] } },
@@ -97,14 +87,14 @@ test('run(): an unresolved agent key (§9.4 message) or a topology bag missing `
     { name: '_preflightAgentKeys gates on a key SET, with the §9.4 message', run: () => {
       const h = new RunHarness({ projectDir: process.cwd() });
       h.registry = { planner: {}, reviewer: {} };
-      h._preflightAgentKeys(new Set(['planner', 'reviewer']));           // no throw
+      h._preflightAgentKeys(new Set(['planner', 'reviewer']));
       assert.throws(
         () => h._preflightAgentKeys(new Set(['planner', 'ghost'])),
         /Preflight failed: 1 workflow agent key\(s\) do not resolve:\n {2}- agent "ghost" is not installed \(removed plugin\?\)/,
       );
     } },
     { name: 'run(): a key the registry does not know fails preflight through the hook set', run: async () => {
-      _resetForTests();   // the file's beforeEach, once per former test
+      _resetForTests();
       const dir = await makeRepo();
       const orch = new StubEngine({
         projectDir: dir, prompt: 'demo', claude: { mock: true }, auto: true,
@@ -116,10 +106,9 @@ test('run(): an unresolved agent key (§9.4 message) or a topology bag missing `
       assert.equal(orch.calls.engineRun.length, 0, 'the engine never ran');
     } },
     { name: 'run(): a topology bag missing `workflow` fails AT THE SEAM, before the engine runs', run: async () => {
-      _resetForTests();   // the file's beforeEach, once per former test
+      _resetForTests();
       const dir = await makeRepo();
       const orch = new StubEngine({ projectDir: dir, prompt: 'demo', claude: { mock: true }, auto: true });
-      // Exactly what P4's first draft returned: the spec's two fields, no workflow.
       orch._resolveTopology = async () => ({ manifest: { version: 99, steps: [], feedbacks: [] }, agentKeys: new Set(['planner']) });
       const res = await orch.run();
       assert.equal(res.status, 'error');
@@ -144,7 +133,6 @@ test('run(): the topology hook stamps state.stepper, feeds the preflight gate an
   assert.deepEqual(seen.phases, ['preflight:start', 'preflight:done', 'done:done']);
   assert.deepEqual(orch.calls.engineRun, [{ resume: null }]);
   assert.equal(orch.state.steps.at(-1).key, 'x:done:1');
-  // The workflow field of the topology bag is what the audit line renders (P1-c).
   assert.match(auditOf(orch.pipeline.id), /Workflow: \*\*Stub\*\* \(wf_stub\)\./, 'the audit line comes from topology.workflow');
 });
 
@@ -192,11 +180,11 @@ test('run(): a throw AFTER createPipeline pauses on the pre-engine point with re
 test('resume(): the shell consumes the _engineRehydrate bag and never reads rp.bus', async () => {
   const dir = await makeRepo();
   const p = await createPipeline(dir, { promptText: 'demo', sourceType: 'prompt' });
-  getDb().prepare("UPDATE pipelines SET status = 'paused' WHERE id = ?").run(p.id); // a parked run, as resume() requires
+  getDb().prepare("UPDATE pipelines SET status = 'paused' WHERE id = ?").run(p.id);
   const rp = {
     version: 99, kind: 'stub-boundary', stepIndex: 0, pipelineDir: p.dir,
     stepModels: null, workflowId: 'wf_stub', guardrailsId: 'permissive', toolInstruction: '',
-    bus: { code: { baseRef: 'POISON' } }, // v1-shaped field: the shell must ignore it
+    bus: { code: { baseRef: 'POISON' } },
   };
   const row = {
     id: p.id, status: 'paused', archived_at: null, title: 'demo', started_at: new Date().toISOString(),
@@ -237,7 +225,7 @@ test('resume(): a foreign resume point is rejected by the hook, and a rehydrate 
       await assert.rejects(() => orch.resume(), /stub: unsupported resume point version 1/);
     } },
     { name: 'resume(): a rehydrate bag missing `audit` fails AT THE SEAM, before anything is rehydrated', run: async () => {
-      _resetForTests();   // the file's beforeEach, once per former test
+      _resetForTests();
       const dir = await makeRepo();
       const p = await createPipeline(dir, { promptText: 'demo', sourceType: 'prompt' });
       const orch = new StubEngine({
@@ -248,8 +236,6 @@ test('resume(): a foreign resume point is rejected by the hook, and a rehydrate 
           steps: [],
         },
       });
-      // Exactly what P4's first draft returned: the spec's §5.1 fields, no audit —
-      // which would otherwise insert an EMPTY pipeline_events row (P1-d).
       orch._engineRehydrate = () => ({ checkpointRef: null, memberWorktrees: [], plan: null });
       await assert.rejects(() => orch.resume(), /engine hook contract: _engineRehydrate/);
       assert.equal(orch.calls.engineRun.length, 0, 'the engine never ran');

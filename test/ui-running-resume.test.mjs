@@ -1,7 +1,3 @@
-// test/ui-running-resume.test.mjs — resume a live run from its page (the pane's
-// `#run-detail .rd-pause`, which reads Resume once the run is paused) for a run whose
-// whole lifetime is inside the current socket session (no page reload, so no
-// hello re-seed of pipelineId). Harness mirrors test/ui-pause-resume.test.mjs.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -58,7 +53,6 @@ async function bootLive({ resumeFails = false, baseMoved = false } = {}) {
   return { window, fetchCalls, go, settle };
 }
 
-// One boot: the same-session run r1 captures its id, then pauses and resumes.
 test('onState mirrors the pipeline id (an id-less snapshot never clobbers it) and a same-session paused run resumes via POST /api/resume {pipelineId, baseCheck}', async () => {
   const { window, fetchCalls } = await bootLive();
   const { upsertRun, onState, resumeRunFromCard, getRun } = window.__np;
@@ -68,20 +62,17 @@ test('onState mirrors the pipeline id (an id-less snapshot never clobbers it) an
       assert.equal(r.pipelineId, null);
       onState(r, { status: 'running', id: 'p1' });
       assert.equal(r.pipelineId, 'p1');
-      // An id-less snapshot (pre-createPipeline shape) must not clobber the captured id.
       onState(r, { status: 'running', id: null });
       assert.equal(r.pipelineId, 'p1');
     } },
     { name: 'resume works for a same-session run (no reload)', run: async () => {
-      // Born in THIS session (beginRun/upsertRun path) → pipelineId starts null.
       const r = upsertRun({ runId: 'r1', title: 't', projectDir: '/tmp/proj', status: 'running' });
-      onState(r, { status: 'running', id: 'p1' });   // live state snapshot carries the id
-      onState(r, { status: 'paused' });               // pause lands
+      onState(r, { status: 'running', id: 'p1' });
+      onState(r, { status: 'paused' });
       await resumeRunFromCard('r1');
       const call = fetchCalls.find((c) => c.url.includes('/api/resume'));
       assert.ok(call, 'resume must reach POST /api/resume (was: client-side "run has no pipelineId" bail)');
       assert.deepEqual(JSON.parse(call.opts.body), { pipelineId: 'p1', baseCheck: true });
-      // The old paused run is superseded by the resumed live run.
       assert.equal(getRun('r1'), undefined);
       assert.ok(getRun('r-new'));
       assert.equal(getRun('r-new').pipelineId, 'p1');
@@ -142,7 +133,6 @@ test('failed resume restores the Resume button: enabled, icon intact, error logg
   onState(r, { status: 'paused' });
   go('running/r1');
   await settle();
-  // The pane's one Pause/Resume control; paintRdHeader flips it to Resume on a paused run.
   const btn = window.document.querySelector('#run-detail .rd-pause');
   assert.ok(btn, 'the run page carries the control');
   assert.equal(btn.dataset.action, 'resume', 'a paused run offers Resume');

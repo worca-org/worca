@@ -1,9 +1,3 @@
-// v29: diff_comments.parent_id (reply threads). The ladder path (a DB stamped 28)
-// and the self-heal path (stamped current, column missing). The column is rebuilt
-// away with CREATE TABLE AS SELECT (the ask_run_links.comment_ids precedent in
-// diff-comments-schema.test.mjs) — that also drops the PK and the pipelines FK,
-// which is fine: only the column set and the parent_id FK matter here (the
-// cascade itself is pinned in the store test).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -41,12 +35,6 @@ test('ladder: a DB stamped 28 gains diff_comments.parent_id with its self-FK and
   db.close();
 });
 
-// Stamped PAST current — a DB written by a newer build, or by a divergent ladder.
-// That is the case the "stamp not rewritten" claim actually guards: the fast path
-// must heal the missing column and leave user_version alone, because re-stamping it
-// would silently DOWNGRADE the record of what the file has been through. A fixture
-// stamped AT SCHEMA_VERSION cannot show that — the assertion would then compare the
-// constant with itself and hold even if migrate() did rewrite the stamp.
 test('self-heal: a DB stamped past current, missing only parent_id, is ALTERed and never re-stamped', () => {
   const db = dbWithoutParentId(SCHEMA_VERSION + 1);
   migrate(db);

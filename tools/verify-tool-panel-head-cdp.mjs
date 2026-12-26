@@ -21,23 +21,21 @@ const freePort = () => new Promise((r) => { const s = createServer(); s.listen(0
 const near = (a, b) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= TOL;
 const fromRoot = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 
-// ---- a home of the proof's own (settings) + WORCA_HOME (the DB), set before a store is imported: it reads them as it loads
 const home = await proof.tempDir('worca-toolhead-home-');
 const WH = path.join(home, '.worca-cc');
 await mkdir(WH, { recursive: true });
 // Why: This process opens the stores too: without these variables it writes into the real Worca home.
 Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: WH, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
-// A design for the Design tab, seeded before the server starts so only one process runs the first migration.
 const { createDesign } = await fromRoot('src/core/design/store.mjs');
 const design = createDesign({ kind: 'web', title: 'Tool strip proof' });
 // Why: Never the inherited PORT: inside Worca that is the live app, and the proof would change its data.
-const port = await freePort();   // never the inherited PORT (the host app's 4317)
+const port = await freePort();
 const childEnv = { ...process.env };
 delete childEnv.FORCE_COLOR; delete childEnv.PORT;
 const cli = spawn(process.execPath, [path.join(ROOT, 'src/cli/worca-cc.mjs'), 'ui', 'start', '--mock', '--port', String(port)],
   { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
 // Why: Never SIGKILL: a killed CLI cannot stop its server, which would live on after the proof.
-proof.atEnd(async () => {   // the CLI passes the SIGTERM on and ends after its server
+proof.atEnd(async () => {
   if (cli.exitCode !== null || cli.signalCode !== null) return;
   const gone = once(cli, 'exit');
   cli.kill('SIGTERM');
@@ -47,11 +45,10 @@ let cliLog = '';
 cli.stdout.on('data', (d) => { cliLog += d; }); cli.stderr.on('data', (d) => { cliLog += d; });
 const base = `http://127.0.0.1:${port}`;
 let up = false;
-for (let i = 0; i < 200 && !up; i += 1) { try { up = (await fetch(`${base}/api/projects`)).ok; } catch { /* starting */ } if (!up) await sleep(150); }
+for (let i = 0; i < 200 && !up; i += 1) { try { up = (await fetch(`${base}/api/projects`)).ok; } catch {} if (!up) await sleep(150); }
 if (!up || /already in use/.test(cliLog)) throw new Error(`the server did not start on ${port}\n${cliLog}`);
 const api = (p, body) => fetch(`${base}${p}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', origin: base }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
 
-// ---- seed: settings, a git project, a chat pinned to it (its tools open in the project)
 await api('/api/settings', { uiLevel: 'expert' });
 await api('/api/onboarding', { welcomeSeen: true });
 const proj = realpathSync(await proof.tempDir('worca-toolhead-proj-'));
@@ -68,7 +65,6 @@ store.updateThread(chat.id, { context: { projectKey: key } });
 store.appendMessage(chat.id, { role: 'user', text: 'Open the tools beside this chat.' });
 store.appendMessage(chat.id, { role: 'assistant', status: 'done', text: 'The terminal, the browser and the files are in the panel on the right.' });
 
-// ---- chrome + cdp
 const { send } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--no-first-run', '--no-default-browser-check',
   '--use-mock-keychain', '--force-color-profile=srgb', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] }));
 const ev = async (expr) => {
@@ -76,7 +72,6 @@ const ev = async (expr) => {
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
   return r.result.value;
 };
-// Headless Chrome does not tick rAF on its own: arm a marker and force frames.
 const kick = () => send('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 16, height: 16, scale: 1 } }, 15000).catch(() => null);
 const settle = async () => {
   await ev('window.__rafHit=0;requestAnimationFrame(()=>{window.__rafHit=1;});0');
@@ -99,7 +94,6 @@ let n = 0;
 const load = async (hash, theme, w = 1440) => {
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
-  // A clean panel each time: no tab, nothing open, the default width.
   await ev(`(() => { try { localStorage.removeItem('worca-cc.tools'); } catch {} return 1; })()`);
   n += 1;
   await send('Page.navigate', { url: `${base}/?r=${n}#${hash}` });
@@ -108,7 +102,6 @@ const load = async (hash, theme, w = 1440) => {
   await settle();
   return ok;
 };
-// The panel's strip and the top bar: bottoms, and the centres of the +, maximize and hide buttons against the tab's.
 const STRIP = `(() => {
   const box = (s, root = document) => { const e = root.querySelector(s); if (!e || !e.getClientRects().length) return null;
     const r = e.getBoundingClientRect(); return { t: r.top, b: r.bottom, h: r.height, c: r.top + r.height / 2 }; };
@@ -130,7 +123,6 @@ const stripChecks = (tag, s, { maxShown = true } = {}) => {
       `${b} ${s[b] && s[b].c}, tab ${s.tab && s.tab.c}`);
   }
 };
-/** Open one kind from a page's icon strip (the chat head's by default); true once its bar shows. */
 const openKind = async (kind, barSel, ms = 15000, icons = '.chat-page:not([data-host="dock"]) .chat-tool-icons') => {
   const icon = `${icons} .tool-icon[data-tool-kind="${kind}"]`;
   const there = await until(`!!document.querySelector(${JSON.stringify(icon)}) && !document.querySelector(${JSON.stringify(icon)}).disabled`, 10000);
@@ -167,7 +159,6 @@ for (const theme of ['light', 'dark']) {
   log(`${theme}: Changes ${changes ? 'has an icon but is not measured here' : 'is turned off (no icon): .tool-changes-bar is pinned in CSS only'}`);
 }
 
-// ---- the Design tab on a design chat (#design/<id> opens the design's own chat)
 for (const theme of ['light', 'dark']) {
   const tag = `${theme} 1440, Design`;
   await load(`design/${design.id}`, theme);
@@ -182,7 +173,6 @@ for (const theme of ['light', 'dark']) {
   await shot(`${LABEL}-${theme}-design.png`);
 }
 
-// ---- beside a page with no chat head (the project page's terminal opener): the strip still meets the top bar
 {
   const tag = 'light 1440, project page';
   await load(`projects/${encodeURIComponent(key)}`, 'light');
@@ -195,13 +185,10 @@ for (const theme of ['light', 'dark']) {
   await shot(`${LABEL}-light-project.png`);
 }
 
-// ---- beside a live run page: the strip meets the top bar; the first bars keep their content size, so their line
-// stays clear of the run bar's (.rd-bar is padding-sized; a 52px first bar would end one pixel above it)
 {
   const started = await api('/api/run', { projectDir: proj, prompt: 'Tidy the readme', workflowId: 'wf_default', mock: true });
   const runId = started && started.runId;
   check('the mock run starts', !!runId, JSON.stringify(started));
-  // Its tools open once the run has a pipeline id (until then: "This run is starting"), as verify-chat-layout waits.
   let pipelineId = null;
   for (let i = 0; runId && i < 200 && !pipelineId; i += 1) {
     const r = await api(`/api/runs?projectDir=${encodeURIComponent(proj)}`).catch(() => null);
@@ -211,7 +198,7 @@ for (const theme of ['light', 'dark']) {
   check('the mock run gets a pipeline id', !!pipelineId);
   if (pipelineId) {
     await load(`running/${runId}`, 'light');
-    const RD_ICONS = '#run-detail .rd-bar-end > .tool-icons';   // the bar's end moves into the header beside the list
+    const RD_ICONS = '#run-detail .rd-bar-end > .tool-icons';
     const onPage = await until(`!!document.querySelector('#run-detail .rd .rd-bar')`, 20000);
     await until(`!!(window.__np && window.__np.getRun && window.__np.getRun(${JSON.stringify(runId)}) && window.__np.getRun(${JSON.stringify(runId)}).pipelineId)`, 20000);
     check('light 1440, run page: the run screen loads', onPage, await ev('location.hash'));
@@ -231,7 +218,6 @@ for (const theme of ['light', 'dark']) {
   }
 }
 
-// ---- the narrow full-screen sheet (below the 880px slide breakpoint: maximize is hidden there)
 {
   const tag = 'dark 800, sheet';
   await load(`chat/${chat.id}`, 'dark', 800);

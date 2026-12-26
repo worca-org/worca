@@ -1,5 +1,3 @@
-// test/ui-settings-network-proxy.test.mjs — the Settings › Network proxy card
-// (ui/public/settings-network-proxy.mjs) mounted on the real index.html markup, with a recording fetchJson.
 import { test, mock, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -22,12 +20,10 @@ const TEST_OK = { ok: false, upstream: 'proxy.acme.example:8080', results: [
 
 const tick = () => new Promise((r) => setImmediate(r));
 
-/** A fresh page and card; `answers` maps "METHOD url" to { ok, status, data }. */
 function mount(answers = {}, { onOpenSetup } = {}) {
   const dom = new JSDOM(HTML);
   const doc = dom.window.document;
   const calls = [];
-  // An answer may be a function (called, and awaited, per request).
   const fetchJson = async (url, { method = 'GET', body } = {}) => {
     calls.push({ method, url, body });
     const a = answers[`${method} ${url}`];
@@ -155,7 +151,7 @@ test('Local proxy port: filled from settings, Save sends fixedPort, an empty fie
   p.$('npSave').click();
   await tick(); await tick();
   assert.equal(p.calls.find((c) => c.method === 'PUT').body.networkProxy.fixedPort, 3128);
-  p.calls.length = 0;   // a Save still showing "Saved" takes the next press
+  p.calls.length = 0;
   p.$('npFixedPort').value = '';
   p.$('npSave').click();
   await tick(); await tick();

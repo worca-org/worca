@@ -1,20 +1,3 @@
-// test/db-migrate-v104.test.mjs — workflow tests, Part 3a (plans/workflow-tests-part3a-plan.md Task 2): an example's project
-// and start point, and what a project try records. This rung was v81 on feat/workflow-tests-part3 until dev took 79–83
-// (run_groups.name_source, requirements export, the guardrail default, automations, ask_messages.engine) and Parts 1 and 2
-// moved to 84 and 85, then v86 until dev took 84 (config_workflow_nodes.roles, test/db-migrate-v84.test.mjs) and Parts 1
-// and 2 moved to 85 and 86, then v87 until dev took 85 and 86 (the freeform chat tables, req_features.early_start_reason,
-// test/db-migrate-v85.test.mjs, and chat_conversations.header_new_off) and Parts 1 and 2 moved to 87 and 88, then v89 until
-// dev took 87 and 88 (the PR-when-done columns, test/db-migrate-v87.test.mjs, and A6.1's req_export_links.origin /
-// req_attachments.fetch_json, test/db-migrate-v88.test.mjs) and Parts 1 and 2 moved to 89 and 90, then v91 until dev took 89
-// (the Requirements 9c columns, test/db-migrate-v89.test.mjs) and Parts 1 and 2 moved to 90 and 91, then v92 until dev took
-// 90–95 (90 and 91 reserved, the Design tables and columns 92–95: test/db-migrate-v92.test.mjs to test/db-migrate-v95.test.mjs)
-// and Parts 1 and 2 moved to 96 and 97, then v98 until dev took 96–100 (req_starts.note / note_overrides, tool_tabs,
-// designs.origin_thread_id, the design chats reset, pipelines.finished_at / credit_key: test/db-migrate-v96.test.mjs to
-// test/db-migrate-v100.test.mjs) and Parts 1 and 2 moved to 101 and 102, then v103 until dev took 101
-// (ask_messages.superseded_by, test/db-migrate-v101.test.mjs) and Parts 1 and 2 moved to 102 and 103
-// (test/db-migrate-v102.test.mjs, test/db-migrate-v103.test.mjs). No DB these branches stamped before 96 has dev's Design
-// tables, none they stamped before 100 has dev's 96–100, and none has dev's 101; one this branch stamped 92 also skips dev's
-// v92 rung, so the hoisted repair must make them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,23 +7,15 @@ import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 const TRY_NEW = ['start_commit', 'disk_bytes', 'setup', 'changes'];
 const CHAT = ['chat_conversations', 'chat_controls', 'chat_deliveries', 'chat_inbound_seen'];
 
-// dev's rungs 87 (PR-when-done) and 88 (A6.1) that a DB this branch stamped 89 or below never ran. Every set below that
-// drops req_export_links puts this first (it drops a column of it).
 const DEV87_88 = 'ALTER TABLE pipelines DROP COLUMN pr_auto; ALTER TABLE workspaces DROP COLUMN settings_json; '
   + 'ALTER TABLE req_export_links DROP COLUMN origin; ALTER TABLE req_attachments DROP COLUMN fetch_json;';
-// dev's rungs 85 and 86 (the freeform chat tables, with header_new_off, and req_features.early_start_reason) that a DB this
-// branch stamped 87 or below never ran.
 const DEV85_86 = 'DROP TABLE chat_controls; DROP TABLE chat_deliveries; DROP TABLE chat_inbound_seen; DROP TABLE chat_conversations; '
   + 'ALTER TABLE req_features DROP COLUMN early_start_reason;';
-// dev's rung 84 (#990, with pipelines.review_stats, which has no rung of its own) that a DB this branch stamped 86 or below
-// never ran.
 const DEV84 = 'ALTER TABLE config_workflow_nodes DROP COLUMN roles; ALTER TABLE pipelines DROP COLUMN review_stats;';
-// dev's rungs 79–88 that a DB feat/workflow-tests-part3 stamped 81 never ran (v81 writes a row only, no DDL).
 const DEV79_88 = [DEV87_88, 'ALTER TABLE run_groups DROP COLUMN name_source;',
   'DROP TABLE req_export_setups; DROP TABLE req_export_links;',
   'DROP TABLE automation_rules; DROP TABLE automation_events; DROP TABLE automation_cursors; DROP TABLE automation_deliveries;',
   'ALTER TABLE ask_messages DROP COLUMN engine;', DEV84, DEV85_86].join(' ');
-// dev's rung 89 (Requirements 9c) that every DB these branches stamped before it took 89 never ran.
 const DEV89 = 'ALTER TABLE req_features DROP COLUMN model_json; ALTER TABLE req_briefs DROP COLUMN engine; '
   + 'ALTER TABLE req_briefs DROP COLUMN made_cost_usd; ALTER TABLE req_briefs DROP COLUMN made_cost_kind; '
   + 'ALTER TABLE req_cost_ledger DROP COLUMN engine; ALTER TABLE req_cost_ledger DROP COLUMN step; '
@@ -48,24 +23,14 @@ const DEV89 = 'ALTER TABLE req_features DROP COLUMN model_json; ALTER TABLE req_
   + 'ALTER TABLE req_cost_ledger DROP COLUMN output_tokens; ALTER TABLE req_turns DROP COLUMN engine; '
   + 'ALTER TABLE req_turns DROP COLUMN notices_json; ALTER TABLE req_helper_messages DROP COLUMN engine; '
   + 'ALTER TABLE req_helper_messages DROP COLUMN notices_json; ALTER TABLE req_attachments DROP COLUMN read_engine;';
-// dev's rungs 92–95 (Design: designs with models_json / pictures / sound_json, design_builds, design_agents, design_cost_ledger,
-// design_pictures; 90 and 91 are reserved) that a DB at dev's 91 or below, and every DB these branches stamped, never ran.
 const DEV92_95 = 'DROP TABLE IF EXISTS design_pictures; DROP TABLE IF EXISTS design_cost_ledger; DROP TABLE IF EXISTS design_agents; '
   + 'DROP TABLE IF EXISTS design_builds; DROP TABLE IF EXISTS designs;';
-// dev's rung 101 (ask_messages.superseded_by, a voice merge) that a DB at dev's 100 or below, and every DB these branches
-// stamped, never ran.
 const DEV101 = 'ALTER TABLE ask_messages DROP COLUMN superseded_by;';
-// dev's rungs 96–101 (req_starts.note / note_overrides, tool_tabs, designs.origin_thread_id, pipelines.finished_at / credit_key,
-// with the run clock pipelines.elapsed_ms / elapsed_since, which have no rung of their own; v99 is a data step; and
-// ask_messages.superseded_by) that a DB at dev's 95 or below, and every DB these branches stamped below 100, never ran. Every
-// set that drops designs puts this first.
 const DEV96_101 = 'ALTER TABLE req_starts DROP COLUMN note; ALTER TABLE req_starts DROP COLUMN note_overrides; DROP TABLE tool_tabs; '
   + 'ALTER TABLE designs DROP COLUMN origin_thread_id; ALTER TABLE pipelines DROP COLUMN finished_at; '
   + `ALTER TABLE pipelines DROP COLUMN credit_key; ALTER TABLE pipelines DROP COLUMN elapsed_ms; ALTER TABLE pipelines DROP COLUMN elapsed_since; ${DEV101}`;
-// The v105 rung (workflow tests Part 4): five tables, and wf_test_examples.criteria / judge. Put it before NO_WORKFLOW_TESTS.
 const PART4 = 'DROP TABLE wf_test_judgements; DROP TABLE wf_test_judge_answers; DROP TABLE wf_test_checker_rounds; DROP TABLE wf_test_liked; '
   + 'DROP TABLE wf_test_judge_ledger; ALTER TABLE wf_test_examples DROP COLUMN criteria; ALTER TABLE wf_test_examples DROP COLUMN judge;';
-// Every workflow-tests table and column (v102–v104), which a DB at dev's 95, 100 or 101 never had.
 const NO_WORKFLOW_TESTS = 'DROP TABLE wf_test_example_projects; DROP TABLE wf_test_run_tries; DROP TABLE wf_test_tries; DROP TABLE wf_test_runs; '
   + 'DROP TABLE wf_test_example_files; DROP TABLE wf_test_examples; ALTER TABLE pipelines DROP COLUMN is_test; '
   + 'DROP TABLE workflow_revisions; ALTER TABLE workflows DROP COLUMN live_version_no;';

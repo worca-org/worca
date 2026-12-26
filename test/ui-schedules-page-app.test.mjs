@@ -1,9 +1,3 @@
-// test/ui-schedules-page-app.test.mjs — the Schedules page in the real app (schedules page plan, 2026-12-12, Task 6):
-// app.js mounts createSchedulesView on #schedules-page, routes #schedules, the item links (#schedules/t:<id>,
-// #schedules/s:<id>) and the old tab links, lands a scheduled New run on its row, repaints after a run-groups load,
-// follows Mark all read in the sidebar badge, and hands an example card to New run (#new/schedule).
-// One boot per file (useSharedApp). The view keeps its own state across tests (the open row, the last data), so the
-// rows run in file order.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -22,7 +16,6 @@ const series = (id, o = {}) => ({ id, kind: 'recurring', title: `Series ${id}`, 
 const notice = (id, o = {}) => ({ id, scope: 'schedule', severity: 'info', kind: 'completed', scheduleId: null, ticketId: null, pipelineId: null, projectDir: '/a/svc-iam',
   title: 'A run', message: 'finished.', createdAt: iso(Date.now() - 30 * MIN), readAt: null, resolvedAt: null, unread: true, ...o });
 
-// What the server answers; each test sets its own fields (reset in beforeEach below).
 const box = {};
 const resetBox = () => Object.assign(box, { schedules: [series('sch_a')], tickets: [ticket('tk_a')], chains: [], stoppedChains: [], starts: [], feed: [], groups: [], runAnswer: null, posts: [] });
 resetBox();
@@ -55,7 +48,6 @@ function handler(url, opts = {}) {
   return null;
 }
 
-// The page's icons parse with the global DOMParser (a browser global; the shared boot copies only a few globals).
 const realDOMParser = globalThis.DOMParser;
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: handler, setup: (window) => { globalThis.DOMParser = window.DOMParser; } });
 after(() => { globalThis.DOMParser = realDOMParser; });
@@ -76,7 +68,6 @@ async function openSchedules(hash = 'schedules') {
 const dialog = () => doc().getElementById('schedule-dialog');
 const dq = (sel) => dialog()?.querySelector(sel) || null;
 const pressedIn = (sel) => [...dialog().querySelectorAll(`${sel} [aria-pressed="true"]`)].map((b) => b.dataset.preset || b.dataset.day);
-/** Set the open dialog to a one-off run tomorrow at 02:00 and confirm it (test/ui-new-schedule-first.test.mjs). */
 function pickTomorrow(window) {
   const modal = dialog();
   assert.ok(modal, 'the schedule dialog is open');
@@ -88,7 +79,6 @@ function pickTomorrow(window) {
   modal.querySelector('.sx-ns-ok').click();
 }
 
-/** New run: Schedule… first, then the task, then Schedule — the 202 answer comes from box.runAnswer. */
 async function scheduleFromNewRun(title) {
   const { window } = app;
   const d = window.document;
@@ -147,7 +137,6 @@ test('#schedules/s:<id> opens that series\' row', async () => {
   assert.equal(row.querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true', 'that row is open');
   assert.ok(row.querySelector('.sx-open'), 'its body is drawn');
   assert.equal(rowOf('s:sch_a').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'false', 'no other row opened');
-  // A ticket link opens a ticket row the same way.
   await openSchedules('schedules/t:tk_a');
   assert.equal(rowOf('t:tk_a').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true');
   assert.equal(rowOf('s:sch_b').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'false', 'the one open before closed');
@@ -162,7 +151,6 @@ test('a scheduled New run submit lands on its row, opened: a one-off by ticket, 
   assert.equal(view().classList.contains('hidden'), false);
   assert.equal(rowOf('t:tk_new').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true', 'its row is open');
 
-  // A series: the 202 names the schedule; the landing hash is the series', never the first occurrence's ticket.
   box.posts.length = 0;
   box.runAnswer = { runId: 'tk_occ', status: 'scheduled', scheduledFor: iso(Date.now() + 86_400_000), scheduleId: 'sch_new', sentence: 'Every day at 02:00' };
   box.schedules = [series('sch_a'), series('sch_new', { title: 'Nightly deps' })];
@@ -203,7 +191,6 @@ test('a pipelines-changed frame reloads the open page once, a second later (Done
     await timers.advance(1100);
     assert.equal(loads(), before + 1, 'and no more');
     assert.ok(app.calls.some((c) => c.url.startsWith('/api/schedules/history')), 'with the past starts');
-    // Off the page, a frame reloads nothing.
     app.go('new');
     await timers.settle(6);
     const off = loads();
@@ -214,7 +201,6 @@ test('a pipelines-changed frame reloads the open page once, a second later (Done
 });
 
 test('a run-groups load repaints the page\'s sequences', async () => {
-  // The sequence's waiting members are tickets the server lists; the group itself comes later, with run-groups.
   const AFTER = '9999-12-31T00:00:00.000Z';
   box.tickets = [3, 4].map((k) => ticket(`tk_s${k}`, { title: `S ${k}`, runAt: AFTER, sourceFromPrevious: true,
     after: { kind: 'ticket', id: `tk_s${k - 1}`, policy: 'hold', title: 'prev', status: 'running', pipelineId: null } }));
@@ -238,7 +224,6 @@ test('a run-groups load repaints the page\'s sequences', async () => {
 test('a line head\'s Open run in the real app: a sequence\'s run by its project key, a chain\'s by its folder', async () => {
   const AFTER = '9999-12-31T00:00:00.000Z';
   box.schedules = [];
-  // A sequence names no folder, only its project's key (no project of that key is registered here).
   box.tickets = [3, 4].map((k) => ticket(`tk_q${k}`, { title: `Q ${k}`, runAt: AFTER, sourceFromPrevious: true,
     after: { kind: 'ticket', id: `tk_q${k - 1}`, policy: 'hold', title: 'prev', status: 'running', pipelineId: null } }));
   box.groups = [{ id: 'g_q', kind: 'sequence', title: 'Rework', projectKey: 'billing-svc', planning: null, state: 'working', stop: null, members: [
@@ -255,7 +240,6 @@ test('a line head\'s Open run in the real app: a sequence\'s run by its project 
   headOpen('seq:g_q').click();
   await app.settle(4);
   assert.equal(app.window.location.hash, '#history/billing-svc/p_q2');
-  // A plain chain's head opens by the folder of its run's project (its own key names another project here).
   box.groups = [];
   box.tickets = [ticket('tk_k2', { title: 'K two', runAt: AFTER, after: { kind: 'ticket', id: 'tk_k1', policy: 'done', title: 'K one', status: 'running', pipelineId: 'p_k1' } })];
   box.chains = [{ id: 't:tk_k1', title: 'K one', members: [
@@ -269,8 +253,6 @@ test('a line head\'s Open run in the real app: a sequence\'s run by its project 
 
 test('a series\' Edit opens the dialog and a ticket\'s Change the sheet from app.js and PATCH its answer; a chained ticket keeps its After side', async () => {
   const AFTER = '9999-12-31T00:00:00.000Z';
-  // Stored run rules that differ from every default the sheet falls back to (02:00, skip, 3, run, 360): a sheet seeded
-  // with less than what is stored would PATCH the defaults over them (review cycle 1, M15).
   const RULE = { freq: 'weekly', interval: 1, weekdays: ['tu', 'th'], time: '07:45', tz, anchor: '2026-01-01', end: { type: 'never' } };
   box.schedules = [series('sch_a', { rule: RULE, overlap: 'queue', maxFailures: 0, ifMissed: 'skip', graceMin: 30 })];
   const AT = iso(Math.ceil((Date.now() + 100 * MIN) / MIN) * MIN);
@@ -321,7 +303,6 @@ test('a series\' Edit opens the dialog and a ticket\'s Change the sheet from app
   assert.equal(patches[1][0], '/api/schedules/tk_a');
   assert.deepEqual(patches[1][1], { scheduledFor: AT, ifMissed: 'skip', graceMin: 120 }, 'the stored time and run rules ride the PATCH unchanged');
 
-  // A chained ticket: the sheet opens on its After side, read from the ticket's own project.
   await openSchedules('schedules/t:tk_c2');
   act('t:tk_c2', 'change').click();
   await app.settle(6);
@@ -353,7 +334,6 @@ test('an example card opens the New schedule dialog with the task and the exampl
   assert.equal(app.window.location.hash, '#schedules', 'Cancel lands on the Schedules page');
   assert.equal(doc().getElementById('new-sched').hidden, true, 'a cancelled dialog leaves nothing pending on the form');
   assert.equal(box.posts.filter((p) => p === '/api/run').length, 0);
-  // The example is taken once: a later plain #new/schedule opens the dialog with no example.
   app.go('new/schedule');
   await app.settle(12);
   assert.equal(dq('#sx-ns-task').value, '', 'no example the second time');
@@ -361,7 +341,6 @@ test('an example card opens the New schedule dialog with the task and the exampl
   await app.settle(3);
 });
 
-/** Open New run, then an example card from the empty Schedules page. */
 async function openExample(id) {
   box.schedules = [];
   box.tickets = [];
@@ -415,7 +394,7 @@ test('the after-run example opens the dialog on After a run with the box checked
 
 test('the Runs list\'s scheduled row and the search rows link to the item', async () => {
   box.tickets = [ticket('tk_a'), ticket('tk_s', { kind: 'recurring', scheduleId: 'sch_a', title: 'Series sch_a', runAt: iso(Date.now() + 200 * MIN) })];
-  await openSchedules();   // the view's load feeds the Runs list's Scheduled rows
+  await openSchedules();
   app.go('runs');
   await app.settle(12);
   const runsRow = (key) => doc().querySelector(`a.runs-row[data-row-key="${key}"]`);
@@ -428,7 +407,7 @@ test('the Runs list\'s scheduled row and the search rows link to the item', asyn
   const input = doc().getElementById('tsearch-input');
   const pick = async (query, title) => {
     doc().body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }));
-    await app.settle(8);   // the lazy /api/schedules read lands before the query
+    await app.settle(8);
     input.value = query;
     input.dispatchEvent(new window.Event('input', { bubbles: true }));
     const o = [...doc().querySelectorAll('#tsearch-pop [role="option"]')].find((x) => x.querySelector('.tsearch-title')?.textContent === title);
@@ -445,7 +424,6 @@ test('the Runs list\'s scheduled row and the search rows link to the item', asyn
   assert.equal(rowOf('t:tk_a')?.querySelector('.sx-row-btn')?.getAttribute('aria-expanded'), 'true');
 });
 
-// PR 1923 review fixes, Task 4 (finding 9): Open run finds a live run by its pipeline first.
 test('a line head\'s Open run opens the live page of a run started by hand', async () => {
   const AFTER = '9999-12-31T00:00:00.000Z';
   box.schedules = [];
@@ -453,7 +431,6 @@ test('a line head\'s Open run opens the live page of a run started by hand', asy
   box.chains = [{ id: 't:tk_m1', title: 'M one', members: [
     { ticketId: 'tk_m1', pipelineId: 'p_m1', title: 'M one', state: 'current', projectKey: 'svc-iam', historyKey: null, workspaceId: null, projectDir: '/a/svc-iam', after: null, waitsFor: null },
     { ticketId: 'tk_m2', pipelineId: null, title: 'M two', state: 'waiting', projectKey: 'svc-iam', historyKey: null, workspaceId: null, projectDir: '/a/svc-iam', after: 1, waitsFor: null }] }];
-  // The run of that pipeline was started by hand: its run id is not the head's ticket id.
   const live = (status) => ({ runId: 'r_m1hand', pipelineId: 'p_m1', title: 'M one', projectDir: '/a/svc-iam', status, kind: 'run', startedAt: iso(Date.now() - 5 * MIN) });
   app.recv({ type: 'hello', runs: [live('running')] });
   await openSchedules();
@@ -462,7 +439,6 @@ test('a line head\'s Open run opens the live page of a run started by hand', asy
   headOpen().click();
   await app.settle(4);
   assert.equal(app.window.location.hash, '#running/r_m1hand');
-  // The run has ended: the saved page.
   app.recv({ type: 'hello', runs: [live('done')] });
   await openSchedules();
   headOpen().click();

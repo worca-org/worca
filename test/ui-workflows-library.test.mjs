@@ -1,6 +1,3 @@
-// test/ui-workflows-library.test.mjs — the Library card over plain data: the Agents / Scripts / Workflows selector,
-// folders that expand in place, the chips, the header search and its flat results, rows and their actions, highlight,
-// focus. One row opens it in the real app: only app.js knows the canvas beside it.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -41,14 +38,12 @@ async function boot(data = {}, extra = {}, { tab = 'agents' } = {}) {
   const lib = createLibrary({ doc, host: doc.getElementById('lib'), actions });
   lib.setData({ agents: AGENTS, scripts: SCRIPTS, workflows: WORKFLOWS, archived: [], placedKinds: ['task', 'end'], openId: 'wf_default', newIds: new Set(['wf_mine']), ...data });
   lib.setOpen(true);
-  if (tab) lib.open(tab);                // `tab: null`: the section the Library itself opens on (#1127: Workflows)
+  if (tab) lib.open(tab);
   return { dom, win: dom.window, doc, lib, calls, host: doc.getElementById('lib') };
 }
 const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
 const rowsOf = (host) => [...host.querySelectorAll('.wfl-item')].map((r) => r.dataset.item);
-/** The selector's tabs as [data-tab, label, count, aria-selected]. */
 const tabsOf = (host) => [...host.querySelectorAll('.wfl-seg .wfl-tab')].map((t) => [t.dataset.tab, t.querySelector('.wfl-tname').textContent, t.querySelector('.wfl-n').textContent, t.getAttribute('aria-selected')]);
-/** The folder rows on screen as [data-folder, name, count, aria-expanded]. */
 const foldersOf = (host) => [...host.querySelectorAll('.wfl-folder')].map((f) => [f.dataset.folder, f.querySelector('.wfl-fname').textContent, f.querySelector('.wfl-fn').textContent, f.getAttribute('aria-expanded')]);
 const folder = (host, key) => [...host.querySelectorAll('.wfl-folder')].find((f) => f.dataset.folder === key);
 const tagsOf = (host) => [...host.querySelectorAll('.wfl-item')].map((r) => (r.querySelector('.wfl-where') || { textContent: '' }).textContent);
@@ -61,7 +56,6 @@ const type = (s, value) => {
   return f;
 };
 
-/** The body of a selector's own rule; `media`: inside an @media whose head holds that text, else outside any. */
 const rule = (sel, media = '') => {
   const r = styleRules().find((x) => x.sel === sel && (media ? x.media.includes(media) : !x.media));
   assert.ok(r, `${sel} has a rule${media ? ` in @media ${media}` : ''}`);
@@ -346,7 +340,6 @@ test('highlight selects the section AND opens the folder holding the row, closes
 
 test('focus survives a row toggle and a folder toggle and is never looked up through a selector built from a key', async () => {
   const s = await boot();
-  // Chrome throws on `#agent:planner` (an unknown pseudo-class); jsdom does not — emulate Chrome.
   const real = s.win.Element.prototype.querySelector;
   s.host.querySelector = function (sel) {
     if (/#[^\s\]]*:/.test(sel)) throw new s.win.DOMException(`'${sel}' is not a valid selector`, 'SyntaxError');
@@ -388,7 +381,6 @@ test('folders and the selector\'s tabs are real buttons: a folder keeps the focu
 
 test('a double-click on a folder row opens it once: its second press never reaches the repainted list', async () => {
   const s = await boot();
-  // A real double-click: mousedown + click with detail 1, then again with detail 2 on whatever now sits under the pointer.
   const press = (el, detail) => {
     const down = new s.win.MouseEvent('mousedown', { bubbles: true, cancelable: true, detail });
     el.dispatchEvent(down);
@@ -400,7 +392,7 @@ test('a double-click on a folder row opens it once: its second press never reach
   assert.equal(press(folder(s.host, 'agents/coding'), 2).defaultPrevented, true, 'its mousedown moves no focus');
   assert.equal(folder(s.host, 'agents/coding').getAttribute('aria-expanded'), 'true', 'the second press never folds it back');
   s.lib.open('workflows');
-  click(folder(s.host, `workflows/${BUILTIN}`));                    // Built-in starts open: fold it (detail 0 is never swallowed)
+  click(folder(s.host, `workflows/${BUILTIN}`));
   press(folder(s.host, `workflows/${BUILTIN}`), 1);
   const down = press(s.host.querySelector('.wfl-wf[data-id="wf_default"] .wfl-main'), 2);
   assert.equal(opened(), 0, 'the second click never opens the workflow now under the pointer');
@@ -526,7 +518,7 @@ test('open(tab) and openFolder pick a section (an unknown one moves nothing); fo
   s.lib.setData({ workflows: [...WORKFLOWS, { id: 'wf_mine2', name: 'Mine too', version: 2, domain: 'coding', nodes: [], wires: [] }] });
   s.lib.openFolder(['workflows', YOURS, 'coding']);
   folder(s.host, `workflows/${YOURS}/coding`).focus();
-  s.lib.setData({ workflows: WORKFLOWS });                       // wf_mine2 went: Yours holds one domain again
+  s.lib.setData({ workflows: WORKFLOWS });
   assert.deepEqual(foldersOf(s.host).map(([k]) => k), [`workflows/${YOURS}`, `workflows/${BUILTIN}`]);
   assert.deepEqual(rowsOf(s.host), ['workflow:wf_mine', 'workflow:wf_default', 'workflow:wf_quick']);
   assert.equal(s.doc.activeElement.id, 'wfl-tab-workflows', 'focus falls to the selected tab, never <body>');
@@ -548,7 +540,7 @@ test('a placed Task / End: the focus its gone "+" or Add to canvas held goes to 
   add.focus();
   click(add);
   assert.deepEqual(s.calls.at(-1), ['addToCanvas', { kind: 'end' }]);
-  s.lib.setData({ placedKinds: ['task', 'end'] });        // app.js afterRender after the spawn
+  s.lib.setData({ placedKinds: ['task', 'end'] });
   assert.equal(s.host.querySelector('.wfl-item[data-item="flow:end"] .wfl-add'), null, 'precondition: the "+" is gone');
   assert.equal(s.doc.activeElement.dataset.focusKey, 'flow:end', 'the End row');
   s.lib.setData({ placedKinds: ['task'] });
@@ -557,7 +549,7 @@ test('a placed Task / End: the focus its gone "+" or Add to canvas held goes to 
   inline.focus();
   s.lib.setData({ placedKinds: ['task', 'end'] });
   assert.equal(s.doc.activeElement.dataset.focusKey, 'flow:end', 'the detail\'s Add to canvas falls back to its row');
-  s.lib.render('agent:nobody:View');                       // an opener whose row is gone
+  s.lib.render('agent:nobody:View');
   assert.equal(s.doc.activeElement.id, 'wfl-tab-agents', 'the selected tab');
 });
 
@@ -575,7 +567,6 @@ test('in the app: at 760px and below the canvas is fitted beside the open Librar
   const { c, v } = app.window.__gv();
   const library = app.window.__wfv.library();
   restoreAfter(t, app.window, 'innerWidth');
-  /** Where a fit puts the middle of the graph, in px from the left of a stage of that width. */
   const middle = (windowWidth, width) => {
     Object.defineProperty(app.window, 'innerWidth', { configurable: true, value: windowWidth });
     v.stage.getBoundingClientRect = () => ({ left: 0, top: 0, x: 0, y: 0, width, height: 700, right: width, bottom: 700 });
@@ -640,7 +631,7 @@ test('workflow row ⋯: Pin to Chat home / Unpin from Chat home calls togglePin 
   assert.equal(s.calls.at(-1)[1].id, 'wf_mine');
   assert.equal(s.doc.querySelector('.wfv-menu'), null, 'picking an item closes the menu');
   pinned.clear();
-  click(more);   // reopen: the label follows the state at open time
+  click(more);
   assert.deepEqual([...s.doc.querySelectorAll('.wfv-menu-item')].map((b) => b.textContent), ['Use as template', 'Export…', 'Pin to Chat home', 'Delete…']);
 });
 
@@ -678,7 +669,7 @@ test('#1127: highlight, openFolder and a search reach a workflow inside an owner
   assert.deepEqual(folderKeys(['scripts']), []);
   assert.deepEqual([folderLabel(['workflows', BUILTIN]), folderLabel(['workflows', YOURS, 'coding']), folderLabel(['agents'])], ['Built-in', 'coding', 'Agents']);
   s.lib.open('workflows');
-  click(folder(s.host, `workflows/${YOURS}`));                     // fold Yours
+  click(folder(s.host, `workflows/${YOURS}`));
   s.lib.open('agents');
   s.lib.highlight('workflow', 'wf_mine2');
   assert.equal(s.host.dataset.tab, 'workflows');
@@ -698,7 +689,6 @@ test('workflow row ⋯: Versions… when versionsEnabled says so (it opens that 
   s.lib.openFolder(['workflows', 'general']);
   click(s.host.querySelector('.wfl-wf[data-id="wf_mine"] .wfl-more'));
   const items = [...s.doc.querySelectorAll('.wfv-menu-item')];
-  // dev's #1127 menu (Use as template, Export…, Pin, Delete…) with Versions… after Pin.
   assert.deepEqual(items.map((b) => b.textContent), ['Use as template', 'Export…', 'Pin to Chat home', 'Versions…', 'Delete…']);
   click(items.find((b) => b.textContent === 'Versions…'));
   assert.deepEqual(s.calls.at(-1), ['openVersions', 'wf_mine']);

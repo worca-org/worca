@@ -1,7 +1,3 @@
-// test/ask-tools.test.mjs
-// P1/T12: the worca MCP tools (ask-worca-design.md §6.4) — pure helpers, handlers
-// over fake readers, one temp-home round trip over the real readers, and the
-// read-only source scan (§6.1).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -69,10 +65,6 @@ test('splitUnifiedDiff: per-file sections, counts, workspace member headers carr
   assert.deepEqual(splitUnifiedDiff('just text\n'), [{ path: null, oldPath: null, projectKey: null, member: false, header: false, added: 0, removed: 0, text: 'just text\n' }]);
 });
 
-// core.quotePath=true (git's default) C-quotes non-ASCII paths, and quotes each
-// side INDEPENDENTLY on a rename. Missing that shape appended the file's body to
-// the previous section: its + lines were miscounted AND it escaped the
-// protected-path filter, so a `clé.pem` leaked whole.
 const QUOTED_DIFF = [
   'diff --git a/README.md b/README.md',
   '--- a/README.md',
@@ -95,25 +87,14 @@ test('splitUnifiedDiff: C-quoted paths are unescaped, each side quoted independe
   assert.deepEqual(s.map((x) => [x.path, x.added, x.removed]), [['README.md', 2, 0], ['clé.pem', 1, 0]],
     'the quoted file starts its own section and README keeps its own counts');
   assert.equal(s.map((x) => x.text).join(''), QUOTED_DIFF, 'sections concatenate back to the input');
-  // a rename quotes only the side that needs it
   const ren = splitUnifiedDiff('diff --git a/README.md "b/ren\\303\\245med.md"\nsimilarity index 100%\nrename from README.md\nrename to "ren\\303\\245med.md"\n');
   assert.deepEqual(ren.map((x) => x.path), ['renåmed.md']);
-  // every C escape git emits: octal bytes, \t, \" and \\
   const odd = splitUnifiedDiff('diff --git "a/we\\tird \\"q\\\\z.key" "b/we\\tird \\"q\\\\z.key"\n+++ "b/we\\tird \\"q\\\\z.key"\n+x\n');
   assert.deepEqual(odd.map((x) => x.path), ['we\tird "q\\z.key']);
-  // a quoted `+++ ` line resolves the path of a section whose HEADER could not be
-  // read (headerless sections resolve nothing — see the label-precedence test below)
   assert.deepEqual(splitUnifiedDiff('diff --git !weird!\n+++ "b/caf\\303\\251.env"\n+X=1\n').map((x) => x.path), ['café.env']);
-  // git tab-terminates a ---/+++ name that contains a space, so the quotes only
-  // close before the tab; an end-anchored match left them in and never unquoted.
   assert.deepEqual(splitUnifiedDiff('diff --git !weird!\n+++ "b/caf\\303\\251 x.env"\t\n+A=1\n').map((x) => x.path), ['café x.env']);
 });
 
-// The a/ … b/ prefixes are a git SETTING, not a constant: diff.noprefix,
-// diff.mnemonicPrefix (c/ … w/), diff.srcPrefix/dstPrefix and diff.external all
-// change or drop them, and they come from the user's own ~/.gitconfig. diffPatch
-// now pins them, but patches persisted before that cannot be regenerated, so the
-// parser must fail closed rather than glue an unreadable file onto its neighbour.
 const NOPREFIX_DIFF = [
   'diff --git aaa.txt aaa.txt',
   '--- a/aaa.txt',
@@ -147,18 +128,12 @@ test('splitUnifiedDiff: every `diff --git ` line starts a section; an unreadable
       const patch = 'diff --git a/ok.md b/ok.md\n+++ b/ok.md\n@@ -0,0 +1 @@\n+fine\n'
         + 'diff --git !weird!\nBinary files differ\nDB_PASSWORD=hunter2\n';
       assert.deepEqual(splitUnifiedDiff(patch).map((x) => [x.path, x.member]), [['ok.md', false], [null, false]]);
-      // a member header is a section of its own: an unreadable body cannot ride inside it
       const ws = splitUnifiedDiff('# app-00000001\ndiff --git secrets/db.json secrets/db.json\n+++ secrets/db.json\n+DB_PASSWORD=hunter2\n');
       assert.deepEqual(ws.map((x) => [x.path, x.projectKey, x.member]), [[null, 'app-00000001', true], ['secrets/db.json', 'app-00000001', false]]);
     } },
   ]);
 });
 
-// A patch with no `diff --git ` line at all (a legacy external-diff patch, or the
-// inner patch of `diff.submodule=diff`) is ONE section, because nothing else starts
-// one. Reading its path from the first `--- `/`+++ ` label therefore names the whole
-// run after the first file, and every later file — credential files included —
-// rides inside it under that harmless name.
 const LEGACY_EXTERNAL_DIFF = [
   '--- /tmp/git-blob-1/aaa.txt',
   '+++ /tmp/git-blob-2/aaa.txt',
@@ -176,49 +151,29 @@ test('splitUnifiedDiff: header ambiguity — only a diff --git section may take 
     { name: 'splitUnifiedDiff: only a `diff --git ` section may take its path from a `--- `/`+++ ` label', run: async () => {
       assert.deepEqual(splitUnifiedDiff(LEGACY_EXTERNAL_DIFF).map((x) => x.path), [null],
         'one unattributable section — not a section named aaa.txt carrying the .env body');
-      // a relative label is no better: with no header the diff TOOL chose the shape, so
-      // the label is a claim about a file, not git's own name for the section
       assert.deepEqual(splitUnifiedDiff('--- aaa.txt\n+++ aaa.txt\n@@ -1 +1 @@\n+x\n--- .env\n+++ .env\n+A=SECRET\n')
         .map((x) => x.path), [null]);
-      // …while a real header keeps the label precedence of the tests above intact
       assert.deepEqual(splitUnifiedDiff('diff --git !weird!\n+++ "b/caf\\303\\251.env"\n+X=1\n').map((x) => x.path), ['café.env']);
     } },
     { name: 'splitUnifiedDiff: a `diff --git ` header is read only where it is unambiguous', run: async () => {
-      // rename out of a directory named `a b`: a lazy first-match read the path as
-      // `x.txt "b/we\"ird.pem"`, which matches no guardrail pattern, so the .pem leaked.
       assert.deepEqual(splitUnifiedDiff('diff --git a/a b/x.txt "b/we\\"ird.pem"\n+K=1\n').map((x) => x.path), ['we"ird.pem']);
-      // `a/<p> b/<p>`: the separator is fixed by the lengths, so the WHOLE path is read
-      // — a last-` b/` cut returned `x.txt` here, and the guardrail patterns that carry
-      // a slash (`**/secrets/**`) stopped matching.
       assert.deepEqual(splitUnifiedDiff('diff --git a/dir b/x.txt b/dir b/x.txt\n+K=1\n').map((x) => x.path), ['dir b/x.txt']);
       assert.deepEqual(splitUnifiedDiff('diff --git a/secrets/plan b/creds.json b/secrets/plan b/creds.json\n+K=1\n').map((x) => x.path),
         ['secrets/plan b/creds.json']);
-      // a rename is not two equal halves: with ` b/` inside a side the header is a
-      // guess, so it yields no path at all (the section is then dropped by get_run_diff)
       assert.deepEqual(splitUnifiedDiff('diff --git a/a b/old.pem b/plain.txt\n+K=1\n').map((x) => x.path), [null]);
-      // an ordinary rename has exactly one ` b/` — nothing else can be the separator
       assert.deepEqual(splitUnifiedDiff('diff --git a/old.txt b/new.txt\n+K=1\n').map((x) => x.path), ['new.txt']);
     } },
     { name: 'splitUnifiedDiff: the section`s own `+++ ` line wins over the ambiguous header', run: async () => {
-      // git tab-terminates a name that needs it, so `+++ ` is exact where the header
-      // is a guess. Before this, the header won whenever it parsed to anything at all.
       const p = 'diff --git a/dir b/x.txt b/dir b/x.txt\n--- a/dir b/x.txt\t\n+++ b/dir b/x.txt\t\n@@ -1 +1 @@\n+K=1\n';
       assert.deepEqual(splitUnifiedDiff(p).map((x) => x.path), ['dir b/x.txt']);
-      // …but only the b-side: the a-side is still a rename out of `old.pem`, which
-      // get_run_diff drops on the OLD name (see the rename tests below).
       assert.deepEqual(splitUnifiedDiff('diff --git a/a b/old.pem b/plain.txt\n+++ b/plain.txt\n@@ -1 +1 @@\n+K=1\n').map((x) => [x.path, x.oldPath]),
         [['plain.txt', 'a b/old.pem']]);
-      // …but only in the extended header: past the first `@@` a `+++ ` line is body
-      // content (a diff of a diff), so it can never re-point a section at a safe path.
       const body = splitUnifiedDiff('diff --git a/config/.env b/config/.env\n+++ b/config/.env\n@@ -0,0 +1,2 @@\n+++ b/harmless.md\n+K=1\n');
       assert.deepEqual(body.map((x) => [x.path, x.added]), [['config/.env', 2]], 'and both body lines count as added');
     } },
   ]);
 });
 
-// `diffPatch` passes `-M` (git-info.mjs:127), so a rename+edit of a credential file
-// is ONE section: the b-side is the harmless new name while the `-`/context lines
-// are the old file's content. The old side has to be readable to be filtered.
 test('splitUnifiedDiff: a section records its OLD path — `rename from`, then the `--- ` label, then the header a-side', () => {
   const renamed = [
     'diff --git a/config/.env b/config/env.sample',
@@ -233,31 +188,23 @@ test('splitUnifiedDiff: a section records its OLD path — `rename from`, then t
     '',
   ].join('\n');
   assert.deepEqual(splitUnifiedDiff(renamed).map((x) => [x.path, x.oldPath]), [['config/env.sample', 'config/.env']]);
-  // the header is a guess (` b/` inside a side) but the tab-terminated `--- ` label is exact
   assert.deepEqual(splitUnifiedDiff('diff --git a/a b/old.pem b/plain.txt\n--- a/a b/old.pem\t\n+++ b/plain.txt\n@@ -1 +1 @@\n K=1\n')
     .map((x) => [x.path, x.oldPath]), [['plain.txt', 'a b/old.pem']]);
-  // …and with neither, the a-side falls out of the header once the `+++ ` line pins the b-side
   assert.deepEqual(splitUnifiedDiff('diff --git a/a b/old.pem b/plain.txt\n+++ b/plain.txt\n@@ -1 +1 @@\n+K=1\n')
     .map((x) => [x.path, x.oldPath]), [['plain.txt', 'a b/old.pem']]);
-  // an unambiguous header pins both sides on its own
   assert.deepEqual(splitUnifiedDiff('diff --git a/old.txt b/new.txt\n+K=1\n').map((x) => [x.path, x.oldPath]), [['new.txt', 'old.txt']]);
   assert.deepEqual(splitUnifiedDiff('diff --git a/dir b/x.txt b/dir b/x.txt\n+K=1\n').map((x) => [x.path, x.oldPath]), [['dir b/x.txt', 'dir b/x.txt']]);
-  // each side is C-quoted independently, and `rename from` carries no a/ prefix
   assert.deepEqual(splitUnifiedDiff('diff --git "a/cl\\303\\251.pem" b/plain.txt\nrename from "cl\\303\\251.pem"\nrename to plain.txt\n+K=1\n')
     .map((x) => [x.path, x.oldPath]), [['plain.txt', 'clé.pem']]);
   assert.deepEqual(splitUnifiedDiff('diff --git a/README.md "b/ren\\303\\245med.md"\nrename from README.md\n+K=1\n')
     .map((x) => [x.path, x.oldPath]), [['renåmed.md', 'README.md']]);
-  // `--- /dev/null` is not a path: an added file keeps the header's own a-side
   assert.deepEqual(splitUnifiedDiff('diff --git a/n.txt b/n.txt\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+x\n').map((x) => x.oldPath), ['n.txt']);
-  // past the first `@@` a `--- `/`rename from ` line is body content, never a path
   const body = splitUnifiedDiff('diff --git a/a.md b/a.md\n+++ b/a.md\n@@ -1 +1 @@\n--- a/id_rsa\n+rename from id_rsa\n');
   assert.deepEqual(body.map((x) => [x.path, x.oldPath]), [['a.md', 'a.md']]);
   assert.equal(splitUnifiedDiff('just text\n')[0].oldPath, null);
 });
 
 test('splitUnifiedDiff: `+`/`-` body lines are counted even when they start `+++`/`---`', () => {
-  // only the two extended-header lines are excluded: a removed YAML front-matter
-  // `---` and an added `++i;` are real content.
   const s = splitUnifiedDiff('diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1,2 +1,2 @@\n----\n+++x\n');
   assert.deepEqual(s.map((x) => [x.path, x.added, x.removed]), [['a.md', 1, 1]]);
 });
@@ -272,7 +219,6 @@ test('isProtectedBasename: the normal-tier patterns (* prefix/suffix), slash pat
       for (const miss of ['env', 'environment.md', 'key.txt', 'rsa.pub', 'identity.ts', 'README.md', 'pem']) assert.ok(!isProtectedBasename(miss, pats), miss);
       assert.ok(isProtectedBasename('a-secret-b', ['*secret*']));
       assert.ok(!isProtectedBasename('x', []));
-      // slash-less patterns match the basename at ANY depth, as the CLI does
       assert.ok(isProtectedBasename('deploy/prod/.env.local', pats));
       assert.ok(isProtectedBasename('certs/server.pem', pats));
       assert.ok(!isProtectedBasename('.env/README.md', pats), 'a protected name as a DIRECTORY does not protect its children');
@@ -286,10 +232,8 @@ test('isProtectedBasename: the normal-tier patterns (* prefix/suffix), slash pat
       for (const miss of ['config', 'src/config.js', 'secrets.md', 'src/secretstuff/x.js', 'docs/git/config']) {
         assert.ok(!isProtectedBasename(miss, pats), miss);
       }
-      // ~/… and //… are absolute: they can never name a file inside a run diff
       assert.ok(!isProtectedBasename('.ssh/id_rsa.pub', ['~/.ssh/**']));
       assert.ok(!isProtectedBasename('etc/passwd', ['//etc/**']));
-      // a trailing-anchor pattern without the **/ prefix anchors at the repo root
       assert.ok(isProtectedBasename('secrets/x', ['secrets/**']));
       assert.ok(!isProtectedBasename('a/secrets/x', ['secrets/**']));
     } },
@@ -307,21 +251,18 @@ test('sliceBytes: pages on byte offsets at a newline, never splits a UTF-8 seque
       const p3 = sliceBytes(text, p2.nextOffset, 100);
       assert.deepEqual(p3, { text: 'line three\n', nextOffset: 29, truncated: false, totalBytes: 29 });
       assert.deepEqual(sliceBytes(text, 999, 10), { text: '', nextOffset: 29, truncated: false, totalBytes: 29 });
-      const utf = 'ééé'; // 6 bytes, no newline
+      const utf = 'ééé';
       const u = sliceBytes(utf, 0, 3);
       assert.equal(u.text, 'é', 'backs off to a character boundary');
       assert.equal(u.nextOffset, 2);
       assert.equal(sliceBytes('a'.repeat(10), 0, 4).text, 'aaaa', 'a single long line is cut raw');
     } },
     { name: 'sliceBytes: always advances — the UTF-8 back-off can never return zero progress', run: async () => {
-      // maxBytes below the width of the first character used to return nextOffset === offset,
-      // so the documented "page until truncated is false" loop never terminated.
       for (const maxBytes of [1, 2, 3]) {
         const p = sliceBytes('😀abc', 0, maxBytes);
         assert.ok(p.nextOffset > 0, `maxBytes ${maxBytes}: nextOffset ${p.nextOffset}`);
         assert.equal(p.text, '😀', 'a whole character is emitted rather than nothing');
       }
-      // and the loop as the tool describes it terminates on every window size
       for (const maxBytes of [1, 2, 3, 4, 5]) {
         let off = 0;
         let out = '';
@@ -337,7 +278,6 @@ test('sliceBytes: pages on byte offsets at a newline, never splits a UTF-8 seque
   ]);
 });
 
-// ── handlers over fake readers ───────────────────────────────────────────────
 const ROW_P = { id: '4e1f2a9b', project_key: 'demo-00000001', workspace_key: null, target: 'project', title: 'Fix login', status: 'done', phase: 'done',
   started_at: '2026-08-20T09:00:00.000Z', updated_at: '2026-08-20T10:00:00.000Z', total_cost_usd: 1.25, prompt: 'Fix the login bug',
   branch: JSON.stringify({ source: 'main', feature: 'worca-cc/fix-login-4e1f2a9b' }), workspace_meta: null, guardrails_id: 'normal', archived_at: null };
@@ -441,7 +381,6 @@ test('what a tool throws reaches the model redacted too: the class and the code 
       await assert.rejects(t.call(name, input), (e) => {
         assert.equal(e.message.includes('q0pw'), false, `${name}: ${e.message}`);
         assert.match(e.message, /https:\/\/\*\*\*@git\.example\.test/, `${name} says where the credential was`);
-        // The other two word their own error around the one they caught.
         if (name === 'list_runs') { assert.ok(e instanceof Class, `${name}: ${e.name}`); if (Class === RangeError) assert.equal(e.code, 'ENDPOINT'); }
         return true;
       });
@@ -552,7 +491,6 @@ test('call() reads deps.turnOrigin: run-event checks the allow list, any other o
 
 test('propose_changes is listed when the chat follows a run, with no perspectiveKeys, and not when it follows none; route_message and change_requirement are in no tool list', async () => {
   const seen = [];
-  // The plain bundle (run-changes-deps.mjs, plan 08 D18): its check takes the input alone.
   const runChanges = (follows, verdict) => ({ follows: () => follows, check: (...args) => { seen.push(args); return verdict; } });
   const on = { chatActions: {} };
   const names = (deps) => createAskTools({ ...fake, ...deps }).list().map((d) => d.name).filter((n) => ['propose_changes', 'route_message', 'change_requirement'].includes(n));
@@ -669,7 +607,6 @@ test('track_run: resolves an 8-hex id like get_run (pinned scope first), passes 
   const uuid = await tools.call('track_run', { id: '0f6e5d4c-1b2a-4c3d-8e9f-0a1b2c3d4e5f' });
   assert.deepEqual(uuid, { ok: true, tracked: { id: '0f6e5d4c-1b2a-4c3d-8e9f-0a1b2c3d4e5f', resolved: false } });
   assert.deepEqual(tools.list().find((d) => d.name === 'track_run').inputSchema.required, ['id']);
-  // Chat flow C18: the run's line and its card beside the chat, not the large live card.
   assert.equal(tools.list().find((d) => d.name === 'track_run').description, 'Follow a run in this chat: puts the run\'s line into your reply and its card beside the chat (where it is, who works and on what, what it waits for), kept current while the user watches. Works for running, paused and finished runs. id is the run\'s 8-hex id; the app\'s live run id also works. Call it once per run per reply, only from your own turn.');
 });
 
@@ -716,7 +653,6 @@ test('get_run_diff: a run still in flight reads its live worktree diff (live: tr
   assert.equal(reads, 2, 'a live diff moves while the run works: read again, never served from the page cache');
   const saved = await t.call('get_run_diff', { id: '4e1f2a9b' });
   assert.equal(saved.live, undefined, 'a saved patch wins; the live reader is only the fallback');
-  // Without the host's reader (the classic child), a run with no patch is still "not available".
   assert.equal((await tools.call('get_run_diff', { id: 'bbbbbbbb' })).available, false);
 });
 
@@ -748,19 +684,14 @@ test('get_run_diff: a prefix-less patch is filtered per file, not swallowed whol
 
 test('get_run_diff: a section with no resolvable path is dropped, never emitted verbatim', async () => {
   const secure = { ...fake, protectedPaths: defaultToolDeps({ threadId: 'ask_00000001' }).protectedPaths };
-  // no `diff --git` line at all (diff.external / GIT_EXTERNAL_DIFF) — the whole
-  // patch is one path:null section, and `!(s.path && isProtected…)` used to keep it.
   const external = createAskTools({ ...secure, readDiffPatch: async () => 'external diff of secrets/db.json\nDB_PASSWORD=hunter2\n' });
   const e = await external.call('get_run_diff', { id: '4e1f2a9b' });
   assert.deepEqual(e.files, []);
   assert.equal(e.text, '', 'fail closed: unattributable text is not shown');
-  // a member header still survives — it is what scopes the following sections
   const ws = createAskTools({ ...secure, readDiffPatch: async () => '# app-00000001\ndiff --git secrets/db.json secrets/db.json\n+++ secrets/db.json\n+DB_PASSWORD=hunter2\n' });
   const w = await ws.call('get_run_diff', { id: '8c3d12ab', workspaceId: 'wks-team-0000abcd' });
   assert.deepEqual(w.files, []);
   assert.equal(w.text, '# app-00000001\n');
-  // …and a MULTI-file external-diff patch cannot buy a path with its first,
-  // harmless file and ship the credential file that follows inside that section
   const legacy = createAskTools({ ...secure, readDiffPatch: async () => LEGACY_EXTERNAL_DIFF });
   const l = await legacy.call('get_run_diff', { id: '4e1f2a9b' });
   assert.deepEqual(l.files, []);
@@ -769,8 +700,6 @@ test('get_run_diff: a section with no resolvable path is dropped, never emitted 
 
 test('get_run_diff: a path containing " b/" is matched against the guardrails IN FULL', async () => {
   const secure = { ...fake, protectedPaths: defaultToolDeps({ threadId: 'ask_00000001' }).protectedPaths };
-  // `secrets/plan b/creds.json` — a last-` b/` cut parsed it as `creds.json`, which
-  // the slash-carrying secrets glob no longer matched, so the body reached the model.
   const patch = 'diff --git a/secrets/plan b/creds.json b/secrets/plan b/creds.json\n'
     + '--- /dev/null\n+++ b/secrets/plan b/creds.json\t\n@@ -0,0 +1 @@\n+DB_PASSWORD=hunter2\n'
     + 'diff --git a/docs/ok.md b/docs/ok.md\n--- a/docs/ok.md\n+++ b/docs/ok.md\n@@ -1 +1 @@\n+fine\n';
@@ -779,16 +708,12 @@ test('get_run_diff: a path containing " b/" is matched against the guardrails IN
   assert.deepEqual(r.files.map((f) => f.path), ['docs/ok.md'], 'the protected section is not listed');
   assert.ok(!r.text.includes('hunter2'), 'and its body never ships');
   assert.ok(r.text.startsWith('diff --git a/docs/ok.md'));
-  // the same path with no `+++ ` line to fall back on: the header alone still reads it
   const bare = createAskTools({ ...secure, readDiffPatch: async () => 'diff --git a/secrets/plan b/creds.json b/secrets/plan b/creds.json\n+DB_PASSWORD=hunter2\n' });
   const b = await bare.call('get_run_diff', { id: '4e1f2a9b' });
   assert.deepEqual(b.files, []);
   assert.equal(b.text, '');
 });
 
-// `diffPatch` passes `-M`, so "turn .env into an example file" — a realistic,
-// non-hostile pipeline action — is ONE section named `config/env.sample` whose
-// `-`/context lines are the real credentials. Checking only the b-side shipped them.
 const RENAME_PATCH = [
   'diff --git a/config/.env b/config/env.sample',
   'similarity index 95%',
@@ -824,8 +749,6 @@ test('get_run_diff renames: out of a credential file is dropped (old lines never
           assert.ok(!d.text.includes(secret), `${tier}: ${secret} never reaches the model`);
         }
       }
-      // the same shape with no `rename from` / `--- ` line: the a-side still falls out of
-      // the header once the `+++ ` line has pinned the b-side exactly
       const bare = createAskTools({ ...fake, protectedPaths: defaultToolDeps({ threadId: 'ask_00000001' }).protectedPaths,
         readDiffPatch: async () => 'diff --git a/a b/old.pem b/plain.txt\n+++ b/plain.txt\n@@ -1 +1 @@\n PRIVATE KEY MATERIAL\n' });
       const b = await bare.call('get_run_diff', { id: '4e1f2a9b' });
@@ -901,7 +824,6 @@ test('read_attachment as="text": converted, redacted and paged; the converter\'s
         text: expected, truncated: false, totalBytes: Buffer.byteLength(expected), nextOffset: Buffer.byteLength(expected), conversionTruncated: false,
       });
       assert.ok(!/window\.secret|color: red|<\/?(html|head|title|style|script|body|h1|p|ul|li)\b/.test(r.text), 'no script, no style, no tags');
-      // offsets refer to the converted text: paging it back together yields exactly the one-shot read
       let offset = 0; let joined = ''; let pages = 0;
       for (;;) {
         const p = await tools.call('read_attachment', { id: 'att_00000003', as: 'text', offset, maxBytes: 16 });
@@ -969,18 +891,16 @@ test('defaultToolDeps.listAttachments: thread-scoped, empty without a thread, []
       assert.equal(typeof defaultToolDeps({ threadId: 'ask_00000001' }).listAttachments, 'function');
     } },
     { name: 'defaultToolDeps.listAttachments degrades to [] on an unreadable DB — never an error the model cannot propose past', run: async () => {
-      // Same contract as the sibling pinnedScope dep and the parent path (turn.mjs): the ledger is
-      // context for the card, so a locked/corrupt store means "no attachments", not a failed tool call.
       const prev = process.env.WORCA_HOME;
       const blocked = join(tmpDir('worca-ask-deps-'), 'not-a-dir');
-      writeFileSync(blocked, 'x');            // getDb() mkdirSync's the home first: a FILE there throws
-      closeDb();                              // drop the handle opened at the temp home
+      writeFileSync(blocked, 'x');
+      closeDb();
       process.env.WORCA_HOME = blocked;
       try {
         assert.deepEqual(defaultToolDeps({ threadId: 'ask_00000001' }).listAttachments(), []);
       } finally {
         process.env.WORCA_HOME = prev;
-        closeDb();                            // the next getDb() reopens against the suite's temp home
+        closeDb();
       }
     } },
   ]);
@@ -991,7 +911,7 @@ test('chat flow C3: defaultToolDeps fails closed: an unreadable chat-app binding
   const t = createThread();
   const prev = process.env.WORCA_HOME;
   const blocked = join(tmpDir('worca-ask-verdict-'), 'not-a-dir');
-  writeFileSync(blocked, 'x');   // getDb() mkdirSync's the home first: a FILE there throws
+  writeFileSync(blocked, 'x');
   const broken = (fn) => {
     closeDb();
     process.env.WORCA_HOME = blocked;
@@ -1014,7 +934,6 @@ test('propose_run refuses commentIds from another project and says so', async ()
   });
   assert.deepEqual(await t.call('propose_run', { projectKey: 'demo-00000001', brief: 'b', commentIds: ['dc_1a2b3c4d'] }),
     { ok: false, errors: ['these diff comments are not from demo-00000001: dc_1a2b3c4d — cite comments from a run of the project this proposal targets'] });
-  // Same store, and an id the user already deleted: both pass through.
   const t2 = createAskTools({
     ...fake,
     validateProposal: async (input) => ({ ok: true, card: { projectKey: input.projectKey || null, workspaceId: null } }),
@@ -1032,7 +951,6 @@ test('get_run: carries memory only when the run has a ledger with changes', asyn
   assert.equal('memory' in b, false, 'no ledger ⇒ no key (the row-only shape is unchanged)');
 });
 
-// ── list_runs pr / get_run pr ────────────────────────────────────────────────
 const PR_URL = (o, r, n) => `https://github.com/${o}/${r}/pull/${n}`;
 function prTools({ prs = [], fixes = [], reads = {} } = {}) {
   const log = { index: 0, reads: 0 };
@@ -1156,7 +1074,6 @@ test('get_run PR urls are sanitised: control chars, scheme, credentials, query, 
   assert.equal('pr' in (await t.call('get_run', { id: 'cccccccc' })), false);
 });
 
-// ── real readers on a temp home ──────────────────────────────────────────────
 test('temp home: a seeded project run and a seeded workspace run round-trip through the real deps', async () => {
   const projectDir = tmpDir('worca-ask-tools-proj-');
   const [project] = await addProject({ name: 'demo', path: projectDir });
@@ -1189,8 +1106,6 @@ test('temp home: a seeded project run and a seeded workspace run round-trip thro
   assert.equal(run.branch, 'worca-cc/seeded');
   assert.equal(run.sourceBranch, 'main');
   assert.equal(run.hasDiff, true);
-  // Agent memory (§6): the REAL readRunMemory over the run dir's memory.json, through the ONE
-  // ledger reader artifacts.mjs exports. No file, and a ledger with no changes, both mean "no key".
   assert.equal('memory' in run, false, 'no ledger ⇒ the row-only shape is unchanged');
   await writeFile(join(seeded.dir, 'memory.json'), JSON.stringify({ mount: '/tmp/x/memory', dirs: [], baseline: {}, changes: [] }), 'utf8');
   assert.equal('memory' in (await real.call('get_run', { id: seeded.id })), false, 'an empty ledger is not a memory section');
@@ -1208,7 +1123,6 @@ test('temp home: a seeded project run and a seeded workspace run round-trip thro
   const wsDiff = await real.call('get_run_diff', { id: wsSeed.id });
   assert.equal(wsDiff.files[0].projectKey, 'team-00000001');
   assert.equal((await real.call('read_attachment', { id: att.id })).text, 'hello');
-  // HTML through the real tool-deps: the text branch carries the mime, the converter is injected
   assert.equal(typeof defaultToolDeps({ threadId: null }).htmlToText, 'function');
   const page = addAttachment(thread.id, msg.id, { name: 'page.html', mime: 'text/html', text: '<html><head><title>T</title><script>x()</script></head><body><p>Hi there</p></body></html>' });
   assert.equal(defaultToolDeps({ threadId: thread.id }).readAttachment(page.id).mime, 'text/html');
@@ -1216,7 +1130,6 @@ test('temp home: a seeded project run and a seeded workspace run round-trip thro
   assert.equal(pageText.text, 'Hi there');
   assert.equal(pageText.title, 'T');
   assert.ok((await real.call('read_attachment', { id: page.id })).text.startsWith('<html>'), 'raw stays the default');
-  // #398: a real binary row through the real tool-deps — metadata + the on-disk path
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
   const bin = addAttachment(thread.id, msg.id, { name: 'shot.png', kind: 'image', mime: 'image/png', data: png });
   const binRead = await real.call('read_attachment', { id: bin.id });
@@ -1224,20 +1137,17 @@ test('temp home: a seeded project run and a seeded workspace run round-trip thro
   assert.equal(binRead.totalBytes, png.length);
   assert.ok(binRead.path.endsWith(`${bin.id}.png`), 'path points at the stored body');
   assert.ok(!('text' in binRead));
-  // the row outliving its body (DB-only restore, external cleanup) is the clean
-  // not-found, never a path whose Read would fail ENOENT
   unlinkSync(binRead.path);
   await assert.rejects(() => real.call('read_attachment', { id: bin.id }), { message: 'read_attachment: attachment not found' }, 'a binary row without a body is not found');
   const other = createAskTools(defaultToolDeps({ threadId: otherThread.id }));
   await assert.rejects(() => other.call('read_attachment', { id: att.id }), { message: 'read_attachment: attachment not found' }, "another thread's attachment is invisible");
   await assert.rejects(() => other.call('read_attachment', { id: bin.id }), { message: 'read_attachment: attachment not found' }, "another thread's binary attachment is invisible");
-  updateThread(thread.id, { context: { pinned: true, projectKey: project.key } });   // P4: propose_run acts only in the chat's project
+  updateThread(thread.id, { context: { pinned: true, projectKey: project.key } });
   const proposal = await real.call('propose_run', { projectKey: project.key, brief: 'Add a badge' });
   assert.equal(proposal.ok, true);
   assert.equal(proposal.card.projectKey, project.key);
 });
 
-// ── run-artifact + progress tools over the real readers ──────────────────────
 test('list_run_artifacts / read_run_artifact / get_run_progress over real deps', async () => {
   const { recordArtifact, writeDecomposition, listRunArtifacts } = await import('../src/core/artifacts.mjs');
   const { writeFileSync, mkdirSync } = await import('node:fs');
@@ -1249,15 +1159,12 @@ test('list_run_artifacts / read_run_artifact / get_run_progress over real deps',
   writeFileSync(join(seeded.dir, 'extras', 'notes.txt'), 'hi');
   recordArtifact(seeded.id, 'plan', 'plan.md', { stepKey: 'exec-1', nodeId: 'planner', cycle: 0 });
   recordArtifact(seeded.id, 'extra', 'extras/notes.txt', { stepKey: 'exec-2', nodeId: 'refiner', cycle: 1 });
-  // A kit subresource: indexed so the deck viewer can serve it, but never worth a
-  // row of the model's budget — the HTTP twin drops these in SQL before the LIMIT.
   recordArtifact(seeded.id, 'deck-asset', 'deck/kit/deck-stage.js', { stepKey: 'exec-3', nodeId: 'builder', cycle: 1 });
   writeDecomposition(seeded.id, [{ ordinal: 0, tasks: [{ id: 't1', title: 'leak ghp_abcdefghijklmnopqrstuvwxyz0123456789', file: 'x', nodeId: 'n' }] }]);
 
   const thread = createThread();
   const real = createAskTools(defaultToolDeps({ threadId: thread.id }));
 
-  // list_run_artifacts: shape, filter, limit
   const listed = await real.call('list_run_artifacts', { runId: seeded.id });
   const plan = listed.artifacts.find((a) => a.relPath === 'plan.md');
   assert.ok(plan, 'plan.md listed');
@@ -1268,16 +1175,12 @@ test('list_run_artifacts / read_run_artifact / get_run_progress over real deps',
   assert.ok('createdAt' in plan);
   assert.equal((await real.call('list_run_artifacts', { runId: seeded.id, kind: 'plan' })).artifacts.length, 1);
   assert.equal((await real.call('list_run_artifacts', { runId: seeded.id, stepKey: 'exec-2' })).artifacts.length, 1);
-  // plan + extra above, plus the prompt.md row seedPipeline indexes — nothing transient
   assert.deepEqual(listed.artifacts.map((a) => a.kind).sort(), ['extra', 'plan', 'prompt'],
     'the deck-asset subresource never reaches the model, the way the HTTP twin drops it');
   const capped = await real.call('list_run_artifacts', { runId: seeded.id, limit: 1 });
   assert.equal(capped.artifacts.length, 1);
   assert.equal(capped.truncated, true);
 
-  // Rows come back oldest-first, so the row budget is spent on the OLDEST rows and
-  // the ones cut are the newest — on a presentation run, the deliverables. The
-  // model got `truncated: true` and no way past it; paging by offset is the way.
   const page1 = await real.call('list_run_artifacts', { runId: seeded.id, limit: 2 });
   assert.equal(page1.artifacts.length, 2);
   assert.equal(page1.truncated, true);
@@ -1291,7 +1194,6 @@ test('list_run_artifacts / read_run_artifact / get_run_progress over real deps',
     'paging reaches every row the uncapped list returns',
   );
 
-  // read_run_artifact: indexed read, plus refusal of unindexed / traversing paths
   const read = await real.call('read_run_artifact', { runId: seeded.id, relPath: 'plan.md' });
   assert.match(read.text, /cover feature X/);
   assert.equal(read.relPath, 'plan.md');
@@ -1300,7 +1202,6 @@ test('list_run_artifacts / read_run_artifact / get_run_progress over real deps',
   await assert.rejects(() => real.call('read_run_artifact', { runId: seeded.id, relPath: 'nope.md' }),
     { message: 'read_run_artifact: artifact not found' });
 
-  // get_run_progress: shape + free-text redaction of a task title
   const prog = await real.call('get_run_progress', { runId: seeded.id });
   assert.equal(prog.runId, seeded.id);
   assert.equal(prog.status, 'done');
@@ -1308,7 +1209,6 @@ test('list_run_artifacts / read_run_artifact / get_run_progress over real deps',
   assert.ok(prog.clarify && Array.isArray(prog.reviews) && Array.isArray(prog.stepQuestions));
   const t1 = prog.tasks.find((t) => t.id === 't1');
   assert.doesNotMatch(t1.title, /ghp_abcdefghijklmnopqrstuvwxyz0123456789/, 'task title redacted');
-  // the direction states come from the run folder's inbox
   assert.deepEqual(prog.directions, [], 'no inbox yet');
   const direction = await appendDirection(seeded.dir, { text: 'skip the docs' });
   await appendDelivery(seeded.dir, { id: direction.id, deliveredTo: 'x:n_build:1' });
@@ -1316,7 +1216,6 @@ test('list_run_artifacts / read_run_artifact / get_run_progress over real deps',
   assert.deepEqual([sent.id, sent.text, sent.state, sent.deliveredTo], [direction.id, 'skip the docs', 'delivered', 'x:n_build:1']);
 });
 
-// T12: get_run_logs / get_step_transcript / get_run_timeline over the real deps and a hand-written live-log.ndjson.
 test('get_run_logs / get_step_transcript / get_run_timeline over real deps: shapes, refusals, reasons', async () => {
   const { symlinkSync } = await import('node:fs');
   const projectDir = tmpDir('worca-ask-log-proj-');
@@ -1338,7 +1237,6 @@ test('get_run_logs / get_step_transcript / get_run_timeline over real deps: shap
   writeFileSync(join(seeded.dir, 'live-log.ndjson'), log.map((l) => JSON.stringify(l)).join('\n') + '\n');
   const real = createAskTools({ ...defaultToolDeps({ threadId: createThread().id }), ...defaultRunInspectDeps() });
 
-  // get_run_logs
   const all = await real.call('get_run_logs', { runId: seeded.id });
   assert.equal(all.available, true);
   assert.equal(all.runId, seeded.id);
@@ -1361,7 +1259,6 @@ test('get_run_logs / get_step_transcript / get_run_timeline over real deps: shap
   await assert.rejects(() => real.call('get_run_logs', {}), { message: 'get_run_logs: id is required' });
   assert.equal((await real.call('get_run_logs', { id: seeded.id, maxBytes: 5 })).truncated, true, 'id is accepted like runId, maxBytes pages');
 
-  // get_step_transcript
   const tr = await real.call('get_step_transcript', { runId: seeded.id, executionId: 'x:n_a:1' });
   assert.equal(tr.available, true);
   assert.equal(tr.executionId, 'x:n_a:1');
@@ -1376,17 +1273,14 @@ test('get_run_logs / get_step_transcript / get_run_timeline over real deps: shap
   await assert.rejects(() => real.call('get_step_transcript', { runId: seeded.id, executionId: 'x:n_a:1', tail: 1, offset: 1 }), { message: 'get_step_transcript: give tail OR offset, not both' });
   await assert.rejects(() => real.call('get_step_transcript', { runId: seeded.id }), /executionId is required/);
 
-  // get_run_timeline
   const tl = await real.call('get_run_timeline', { runId: seeded.id });
   assert.equal(tl.logAvailable, true);
   assert.equal(tl.steps.length, 4);
   assert.equal(tl.steps.find((x) => x.executionId === 'x:n_a:10').lastActivityAt, '2026-01-01T00:05:01.000Z');
   await assert.rejects(() => real.call('get_run_timeline', { runId: 'deadbeef' }), { message: 'get_run_timeline: run not found' });
 
-  // a run of another project resolves as get_run_progress does (by id, scope from projectKey)
   assert.equal((await real.call('get_run_timeline', { id: seeded.id, projectKey: seeded.key })).runId, seeded.id);
 
-  // reasons: a linked log is refused, a missing one is `no-log`, an archived run says so
   const { unlinkSync: rm1 } = await import('node:fs');
   rm1(join(seeded.dir, 'live-log.ndjson'));
   symlinkSync(join(seeded.dir, 'prompt.md'), join(seeded.dir, 'live-log.ndjson'));
@@ -1399,19 +1293,13 @@ test('get_run_logs / get_step_transcript / get_run_timeline over real deps: shap
   assert.equal((await real.call('get_run_timeline', { runId: seeded.id })).steps.length, 4, 'the stored steps are still listed');
 });
 
-// tools.mjs imports nothing: the secret-path owner's matcher (src/core/secret-paths.mjs) comes in as deps.isSecretPath,
-// and that owner itself only reads the file system.
 test('the secret-path owner the chat tools are given never writes', () => {
   const src = readFileSync(new URL('../src/core/secret-paths.mjs', import.meta.url), 'utf8');
   assert.deepEqual(src.split('\n').filter((l) => /^import /.test(l)), ["import { lstat, readdir } from 'node:fs/promises';", "import { join } from 'node:path';"]);
 });
 
-// The one repo guard for the read-only chat tool layer (§6.1): tools.mjs, every family file beside it (*-tools.mjs), the
-// list that joins them, tool-deps.mjs and every *-deps.mjs / *-proposal.mjs of the chat. Each row was a per-module source scan in that module's
-// own test file (named in the row); their mcp-stdio wiring regexes are not carried.
 const ASK_DIR = new URL('../src/core/ask/', import.meta.url);
 const DESIGN_CHAT_DIR = new URL('../src/core/design/chat/', import.meta.url);
-/** [file, text] of every file that holds chat tools: tools.mjs and one per family. */
 const toolSources = () => ['tools.mjs', ...readdirSync(ASK_DIR).filter((f) => /-tools\.mjs$/.test(f)).sort()].map((f) => [f, readFileSync(new URL(f, ASK_DIR), 'utf8')]);
 test('ask tool layer stays write-free (table-driven source scan over every file with tools, tool-deps.mjs and every *-deps.mjs / *-proposal.mjs)', async () => {
   await checkRows([
@@ -1427,7 +1315,6 @@ test('ask tool layer stays write-free (table-driven source scan over every file 
         assert.doesNotMatch(src, /metrics\/(sync|read)\.mjs|outboxDir|slugDirName|worca-metrics\//, `${f}: no metrics mechanics leak into the tool layer`);
         assert.doesNotMatch(src, /script-store|script-bench/, `${f}: the store and the bench are reachable only through deps.scripts`);
       }
-      // The list that joins the families reads the family files and nothing else.
       const list = readFileSync(new URL('tool-families.mjs', ASK_DIR), 'utf8');
       const from = [...list.matchAll(/\bfrom\s*'([^']+)'/g)].map((m) => m[1]);
       assert.ok(from.length > 10, `${from.length} imports`);
@@ -1508,10 +1395,6 @@ test('ask tool layer stays write-free (table-driven source scan over every file 
   ]);
 });
 
-// Review of PR #376: every page re-read the whole diff-patch.patch, re-split it
-// into sections and re-redacted every kept section before slicing one window —
-// a 5 MB patch at the default page was ~85 full passes. The filtered body is now
-// memoised per run for the life of the tools closure (one MCP child = one turn).
 test('get_run_diff: paging reuses the parsed/redacted patch — one read per run; a changed row stamp re-reads', async () => {
   let reads = 0;
   const t = createAskTools({ ...fake, readDiffPatch: async (row) => { reads += 1; return diffs.get(row.id) ?? null; } });
@@ -1522,13 +1405,10 @@ test('get_run_diff: paging reuses the parsed/redacted patch — one read per run
   assert.deepEqual(b.files, a.files);
   assert.ok(c.text.includes('docs/notes.md'));
   assert.ok(!c.text.includes('src/app.js'), 'the path filter still applies from the cache');
-  // the whole-body result is byte-identical to an uncached call
   const fresh = createAskTools(fake);
   assert.deepEqual(await t.call('get_run_diff', { id: '4e1f2a9b' }), await fresh.call('get_run_diff', { id: '4e1f2a9b' }));
   assert.equal(reads, 1);
 });
-
-// ── #397: the user-pinned scope ──────────────────────────────────────────────
 
 test('#397: an unscoped run id tries the pinned scope first, then falls back everywhere', async () => {
   const hits = [];
@@ -1540,13 +1420,10 @@ test('#397: an unscoped run id tries the pinned scope first, then falls back eve
   const run = await t.call('get_run', { id: '4e1f2a9b' });
   assert.equal(run.id, '4e1f2a9b');
   assert.deepEqual(hits, [['demo-00000001', '4e1f2a9b']], 'resolved inside the pin, no global search');
-  // the pin never hides a run that lives elsewhere — the global fallback still fires
   const other = await t.call('get_run', { id: 'bbbbbbbb' });
   assert.equal(other.id, 'bbbbbbbb');
-  // a workspace pin scopes to the workspace store key
   const tw = createAskTools({ ...fake, pinnedScope: () => ({ workspaceId: 'wks-team-0000abcd' }) });
   assert.equal((await tw.call('get_run', { id: '8c3d12ab' })).id, '8c3d12ab');
-  // an explicit key always wins over the pin — a wrong one still means not found
   await assert.rejects(t.call('get_run', { id: '4e1f2a9b', projectKey: 'other-00000003' }), /run not found/);
 });
 
@@ -1562,7 +1439,7 @@ test('#397/P4: propose_run takes the chat scope only when nothing is named; a ta
       assert.deepEqual((await tw.call('propose_run', { brief: 'x' })).card.echoed.workspaceId, 'wks-team-0000abcd');
     } },
     { name: '#397: a missing or failing pinnedScope dep means "nothing pinned", never an error', run: async () => {
-      const noDep = createAskTools(fake);   // the shared `fake` has no pinnedScope at all
+      const noDep = createAskTools(fake);
       const card = (await noDep.call('propose_run', { brief: 'x' })).card;
       assert.equal(card.echoed.projectKey, undefined);
       assert.equal(card.echoed.noProject, undefined, 'no chat: nothing filled');
@@ -1576,11 +1453,6 @@ test('#397/P4: propose_run takes the chat scope only when nothing is named; a ta
   ]);
 });
 
-// list_run_artifacts lists every indexed row, screenshots and PDFs included, and
-// read_run_artifact decoded all of them with readFile(…, 'utf8') — so asking for
-// a slide render charged up to 200KB of replacement-character mojibake to the
-// turn's context. The UI has a raw-bytes route for these; the tool refuses them
-// and says where the bytes are instead.
 test('read_run_artifact refuses byte kinds and still reads text kinds', async () => {
   await checkRows([
     { name: 'read_run_artifact refuses the byte kinds instead of decoding them as text', run: async () => {
@@ -1611,10 +1483,6 @@ test('read_run_artifact refuses byte kinds and still reads text kinds', async ()
   ]);
 });
 
-// tools.mjs is import-free by contract (two source scans assert it), so its byte
-// extensions are restated rather than imported. This pins the two sets together:
-// every extension the SHARED table decodes as bytes must be refused here, and
-// nothing else may be. An extension added to one side and not the other fails.
 test('isByteArtifact agrees with the shared artifact-kind table', () => {
   const exts = [
     'md', 'markdown', 'txt', 'json', 'csv', 'log', 'ndjson', 'diff', 'patch', 'html', 'htm', 'js', 'mjs', 'css',
@@ -1640,7 +1508,6 @@ test('propose_run has no shape and no assess, and pr describes no slices', async
     'when', 'every', 'until', 'count', 'overlap', 'maxFailures', 'after', 'afterPolicy', 'sourceFromPrevious', 'replaces', 'size', 'confirm'], 'the schema');
   assert.deepEqual(today.required, ['brief']);
   assert.equal(today.additionalProperties, false);
-  // Chat flow C13: the counts, refused past their limits (the tool child imports nothing: the numbers are pinned here).
   const { TASK_SIZE_LIMITS } = await import('../src/shared/task-size.mjs');
   const size = today.properties.size;
   assert.deepEqual([size.type, size.additionalProperties, size.required], ['object', false, ['parts', 'areas', 'unknowns', 'risk']]);
@@ -1676,7 +1543,7 @@ test('P3: propose_run { noProject: true } never takes the pinned scope', async (
   assert.equal('workspaceId' in (await tw.call('propose_run', { noProject: true, brief: 'x' })).card.echoed, false);
   const schema = t.list().find((d) => d.name === 'propose_run');
   assert.equal(schema.inputSchema.properties.noProject.type, 'boolean');
-  assert.match(schema.description, /Exactly one of projectKey \/ workspaceId \/ noProject: true \(a run with no project works in its own empty folder: its files are the result; no git, branch or pull request; it cannot be scheduled or chained yet\); omitting all three targets /);   // P4 Task 4 rewrites the rest of the sentence
+  assert.match(schema.description, /Exactly one of projectKey \/ workspaceId \/ noProject: true \(a run with no project works in its own empty folder: its files are the result; no git, branch or pull request; it cannot be scheduled or chained yet\); omitting all three targets /);
 });
 
 test('P3: propose_run { noProject: true } refuses known diff comments (they belong to a project); unknown ids stay tolerated', async () => {
@@ -1845,7 +1712,6 @@ test('chat flow C3: propose_run says Worca starts it by itself or makes a card, 
   assert.ok(!def.description.includes('for the user to confirm'), 'no click is assumed');
   assert.ok(def.description.includes('Returns {ok:true, card, start} or {ok:false, errors}'));
   assert.equal(def.inputSchema.properties.confirm.type, 'string');
-  // C3's sentence, then the form and where the cases live: no narrower list of its own (rule 3 holds the whole list).
   assert.equal(def.inputSchema.properties.confirm.description,
     'Say why the person must see the card before anything runs. One line, at most 120 characters, shown on the card; rule 3 says when to pass it');
   assert.ok(def.inputSchema.properties.commentIds.description.includes('once the run actually starts'));
@@ -1855,7 +1721,7 @@ test('chat flow C3: propose_run says Worca starts it by itself or makes a card, 
   assert.deepEqual(await t.call('propose_run', { projectKey: 'demo-00000001', brief: 'b' }), { ok: true, card: { brief: 'b' }, start: 'now' });
   assert.deepEqual(asked[0], { card: { brief: 'b' }, input: { projectKey: 'demo-00000001', brief: 'b' }, origin: 'person' });
   verdict = { start: 'card', code: 'outside', why: 'This chat read a web page or another outside source, so it asks first.' };
-  deps.turnOrigin = 'event';   // read at the call: mcp-stdio.mjs sets it after the tools are built
+  deps.turnOrigin = 'event';
   assert.deepEqual(await t.call('propose_run', { projectKey: 'demo-00000001', brief: 'b' }),
     { ok: true, card: { brief: 'b' }, start: 'card', why: 'This chat read a web page or another outside source, so it asks first.' });
   assert.equal(asked[1].origin, 'event');
@@ -1863,7 +1729,6 @@ test('chat flow C3: propose_run says Worca starts it by itself or makes a card, 
   assert.deepEqual(await t.call('propose_run', { projectKey: 'demo-00000001', brief: 'b' }), { ok: true, card: { brief: 'b' }, start: 'card', why: '' });
   assert.deepEqual(await t.call('propose_run', { projectKey: 'demo-00000001', brief: 'bad' }), { ok: false, errors: ['nope'] });
   assert.equal(asked.length, 3, 'a refusal asks no verdict');
-  // A verdict that throws keeps the plain answer: the parent decides anyway.
   const t2 = createAskTools({ ...deps, startVerdict: () => { throw new Error('db gone'); } });
   assert.deepEqual(await t2.call('propose_run', { projectKey: 'demo-00000001', brief: 'b' }), { ok: true, card: { brief: 'b' } });
 });

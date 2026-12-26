@@ -1,5 +1,3 @@
-// test/secret-env.test.mjs — the one reader of a secret given as NAME_FILE or NAME (src/core/secret-env.mjs). The broker,
-// the egress sidecar and Worca's clients of both read their secrets through it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, writeFileSync } from 'node:fs';
@@ -37,7 +35,7 @@ test('by default it reads the real file', { skip: process.platform === 'win32' ?
   writeFileSync(file, 'on-disk\n');
   assert.deepEqual(readSecretVar({ KEY_FILE: file }, 'KEY'), { value: 'on-disk', error: null });
   assert.deepEqual(readSecretVar({ KEY_FILE: `${file}-gone` }, 'KEY'), { value: null, error: `KEY_FILE (${file}-gone) cannot be read: ENOENT` });
-  if (process.getuid() !== 0) {   // root reads a file of any mode
+  if (process.getuid() !== 0) {
     chmodSync(file, 0);
     assert.deepEqual(readSecretVar({ KEY_FILE: file }, 'KEY'), { value: null, error: `KEY_FILE (${file}) cannot be read: EACCES` });
   }

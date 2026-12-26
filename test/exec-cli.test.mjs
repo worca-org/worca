@@ -1,4 +1,3 @@
-// test/exec-cli.test.mjs — execCli: the one execFile engine CLI probes go through.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -83,7 +82,6 @@ test('win32 pure-JS shim: execFile receives node + the entry script + the args',
   assert.equal(seen[0][2], true);
 });
 
-/** Every probe's CLI ends this way: an exec error (its message "it said so"), or 0. */
 const ends = (err, stdout = '', stderr = '') => _testing.set({ explain: () => null,
   execFile: (f, a, o, cb) => cb(err && Object.assign(new Error('it said so'), err), stdout, stderr) });
 
@@ -104,8 +102,6 @@ test('probeCli: a CLI that cannot be run is a refusal with its cause; any other 
   assert.equal((await probe()).refusal, 'cannot run agy (ENOENT): a shim it cannot start', 'the resolver knows better than the install words');
 });
 
-// What a person reads when a CLI is not there or does not answer, on every engine: how to get it, and the variable that
-// names another one. `stalled`: the check got no exit code. `exits`: what an exit code no engine knows means.
 const INSTALL = {
   codex: 'install codex, or point WORCA_CODEX_BIN at it',
   copilot: 'install the GitHub Copilot CLI (npm i -g @github/copilot), or point WORCA_COPILOT_BIN at it',

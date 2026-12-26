@@ -1,6 +1,3 @@
-// ui/public/ask/role-fold.mjs — the per-role fold of a role review (#990 slice 3): one check row per role with its
-// fixed / disputed / open counts, and a Show over its findings. The plan card and the gate card of a role-review loop
-// draw it. Moved out of ui/public/shape/role-rows.mjs (plan 08, slice 08-2); the old file re-exports both functions.
 import { roleSummaries, reviewedLine } from '../../../src/shared/review/role-review.mjs';
 import { fold, buildCheckFold } from './check-row.mjs';
 import { button, h as el } from '../dom.mjs';
@@ -11,7 +8,6 @@ function statusOf(f) {
   return { cls: '', text: 'open' };
 }
 
-/** A role's findings: a 2px severity chip, the plan section, the one-line fix, its status, and a disputed one's reason. */
 export function findingList(doc, findings, sectionFallback) {
   const list = el(doc, 'ul', 'plan-findings'); list.hidden = true;
   for (const f of findings) {
@@ -27,9 +23,6 @@ export function findingList(doc, findings, sectionFallback) {
   return list;
 }
 
-/** The folded role line (`Reviewed by N roles · K open`) and its rows; null without a review. A row gets `!` when a
- *  critical or major finding is open, and a Show folded over its findings. `node` reads that node's rounds (a code
- *  review's), else the plan's. */
 export function buildRoleFold(doc, roleReviews, { sectionFallback = 'Plan', node } = {}) {
   const scope = node === undefined ? {} : { node };
   const roles = roleSummaries(roleReviews, scope);

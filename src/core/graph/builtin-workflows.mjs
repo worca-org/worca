@@ -1,11 +1,3 @@
-// src/core/graph/builtin-workflows.mjs
-// The SHIPPING builtin workflow: wf_default as a version-2 template. This is the
-// constant the seeder writes and the V17 migration reconciles against — not a
-// test fixture. `fixtures.mjs` re-exports it as FIXTURE_DEFAULT so the engine
-// tests and the shipping default can never drift apart.
-//
-// Pure data + one pure helper — no IO, no dependency on the registry. The imports are pure shared constants: the
-// ids and names the browser knows too, and the capability table.
 import {
   AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME, LEAN_WORKFLOW_ID, LEAN_WORKFLOW_NAME,
   MEMORY_DEFRAG_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_NAME,
@@ -15,11 +7,6 @@ export {
 } from '../../shared/workflow-capabilities.mjs';
 export { WORKSPACE_SCAN_DEFAULT_MODELS } from '../factory-models.mjs';
 
-/** Recursively freeze a value and everything reachable from it, returning the
- *  same reference. A shallow `Object.freeze` is NOT enough here: it passes
- *  `Object.isFrozen(template)` while `template.nodes[0].x = 999` mutates the
- *  shipping constant silently, which is exactly what a frozen constant exists to
- *  prevent. Primitives and null pass straight through. */
 export function deepFreeze(value) {
   if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
   Object.freeze(value);
@@ -27,10 +14,6 @@ export function deepFreeze(value) {
   return value;
 }
 
-/** wf_default as a version-2 graph. w5 (refine self-loop) and w9 (review -> fix)
- *  are the loop wires; w10 lands the clean review on the End node. Refine runs ONE light
- *  cycle: a refine that still blocks (or asks for its re-check) continues with the open
- *  issues recorded instead of looping, and the code review catches what is left. */
 export const GRAPH_DEFAULT_WORKFLOW = deepFreeze({
   id: DEFAULT_WORKFLOW_ID,
   name: DEFAULT_WORKFLOW_NAME,
@@ -61,14 +44,6 @@ export const GRAPH_DEFAULT_WORKFLOW = deepFreeze({
   ],
 });
 
-/** The Lean built-in: Clarify -> a design-level Plan -> Implement -> an adversarial Review -> ONE
- *  fix pass (w9 maxCycles 2: review, fix, re-review, then the person decides). No Refine: the
- *  implementer proves the plan by building it, and the review's severity floors catch what refine
- *  used to. The planner's research lanes run on Sonnet because the planner re-reads what it builds
- *  on; the reviewer keeps the auto pick for its severity calls. Wire ids follow Default's (per-project
- *  loop budgets are keyed by wire id). Reserved like wf_memory_defrag: never a row, listed after
- *  Default, opened read-only in the composer. The id has an underscore so no NAME can slug onto it
- *  (a saved "Lean" stays wf_lean). It is NOT the fallback default (yet). */
 export const GRAPH_LEAN_WORKFLOW = deepFreeze({
   id: LEAN_WORKFLOW_ID,
   name: LEAN_WORKFLOW_NAME,
@@ -96,13 +71,8 @@ export const GRAPH_LEAN_WORKFLOW = deepFreeze({
   ],
 });
 
-/** The Auto entry's reserved id. Like wf_default it is NEVER a row: the picker
- *  lists it as a client-side constant, POST /api/run + the CLI accept it, and the
- *  orchestrator decides the real graph per run (auto-workflow spec §5). */
 export { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME };
 
-/** What readWorkflow('wf_auto') answers: an id + name and NO graph, so nothing
- *  can validate or run it as a template. `auto: true` is the discriminator. */
 export const AUTO_WORKFLOW_STUB = deepFreeze({
   id: AUTO_WORKFLOW_ID,
   name: AUTO_WORKFLOW_NAME,
@@ -113,10 +83,6 @@ export const AUTO_WORKFLOW_STUB = deepFreeze({
   updatedAt: '1970-01-01T00:00:00.000Z',
 });
 
-/** The Memory defragment workflow (agent-memory-design.md §7.2): one agent node between the
- *  task and End. Reserved like wf_default — never a row, read through readWorkflow, hidden
- *  from listWorkflows, undeletable, opened read-only in the composer. A run of it needs the
- *  `memoryScope` option (memory-sync.mjs validateMemoryScope). */
 export const GRAPH_MEMORY_DEFRAG_WORKFLOW = deepFreeze({
   id: MEMORY_DEFRAG_WORKFLOW_ID,
   name: MEMORY_DEFRAG_WORKFLOW_NAME,
@@ -126,8 +92,6 @@ export const GRAPH_MEMORY_DEFRAG_WORKFLOW = deepFreeze({
   updatedAt: '1970-01-01T00:00:00.000Z',
   nodes: [
     { id: 'n_task', kind: 'task', x: 40, y: 200, config: {} },
-    // No model pin: Models › Jobs › Helper jobs › Memory defragment, else Worca's factory default
-    // (factory-models.mjs), which resolveGraph applies at the template's position.
     { id: 'n_defrag', kind: 'agent', key: 'memoryDefragmenter', x: 320, y: 200, config: {} },
     { id: 'n_end', kind: 'end', x: 600, y: 200, config: {} },
   ],
@@ -137,22 +101,8 @@ export const GRAPH_MEMORY_DEFRAG_WORKFLOW = deepFreeze({
   ],
 });
 
-/** The Workspace scan workflow — the hybrid interconnection map (wsmap spec D5, "v3" of the scan):
- *  task -> extract (script) -> survey (agent workspaceScanner, node n_scan, fan-out) -> catalog
- *  (script) -> usage (agent workspaceUsageMapper, fan-out) -> join (script) -> synth (agent
- *  workspaceSynthesizer) -> render (script) -> End. Code extracts, verifies and joins; the agents only
- *  fill gaps, confirm uses and write prose; render writes workspace-scan.md under the member-count
- *  line budget. Every card is placeable:false — only a RESERVED workflow may carry them
- *  (workflows.mjs). Reserved like wf_memory_defrag, but NEVER listed (GET /api/workflows, the Ask
- *  catalog and the composer leave it out): only POST /api/workspaces/scan and
- *  /api/workspaces/:id/scan start it. run-harness treats it as READ-ONLY (nothing committed, every
- *  member's run branch deleted at teardown) and, on `done`, saves render's output as the
- *  workspace's description (workspace-scan-run.mjs finalizeWorkspaceScan).
- *  `version: 2` is the TEMPLATE FORMAT (resolveGraph runs version 2 only), not the scan's revision. */
 export const WORKSPACE_SCAN_WORKFLOW_ID = 'wf_workspace_scan';
 export const WORKSPACE_SCAN_WORKFLOW_NAME = 'Workspace scan';
-// The scan's agent nodes pin no model: the D15/D16 defaults (WORKSPACE_SCAN_DEFAULT_MODELS, factory-models.mjs) are
-// Worca's factory default, applied by resolveGraph at the template's position.
 export const GRAPH_WORKSPACE_SCAN_WORKFLOW = deepFreeze({
   id: WORKSPACE_SCAN_WORKFLOW_ID,
   name: WORKSPACE_SCAN_WORKFLOW_NAME,
@@ -164,7 +114,6 @@ export const GRAPH_WORKSPACE_SCAN_WORKFLOW = deepFreeze({
     { id: 'n_task', kind: 'task', x: 40, y: 200, config: {} },
     { id: 'n_extract', kind: 'script', key: 'workspaceMapExtract', x: 280, y: 200, config: {} },
     { id: 'n_scan', kind: 'agent', key: 'workspaceScanner', x: 520, y: 80, config: {} },
-    // The two-input stages wait for BOTH inputs (awaitAll): the V18 double-fire guard.
     { id: 'n_catalog', kind: 'script', key: 'workspaceMapCatalog', x: 760, y: 200, config: { awaitAll: true } },
     { id: 'n_usage', kind: 'agent', key: 'workspaceUsageMapper', x: 1000, y: 80, config: {} },
     { id: 'n_join', kind: 'script', key: 'workspaceMapJoin', x: 1240, y: 200, config: { awaitAll: true } },
@@ -187,12 +136,6 @@ export const GRAPH_WORKSPACE_SCAN_WORKFLOW = deepFreeze({
   ],
 });
 
-/** The partial re-scan after a member REMOVAL (server afterMembersChanged, rescan: 'partial'):
- *  seed (script: the stored, pruned map the run froze → workspace-map.json + the synth brief)
- *  -> synth (workspaceSynthesizer) -> render -> End. No investigator, no graphify build
- *  (codeGraph: false): one agent rewrites the overview, the missing roles and the coordination
- *  notes. A scan in every other respect (its capabilities): read-only, overrides frozen, saved
- *  by finalizeWorkspaceScan on `done` behind the same SET_CHANGED guard. Reserved, never listed. */
 export const WORKSPACE_RESYNTH_WORKFLOW_ID = 'wf_workspace_resynth';
 export const WORKSPACE_RESYNTH_WORKFLOW_NAME = 'Workspace re-synthesis';
 export const GRAPH_WORKSPACE_RESYNTH_WORKFLOW = deepFreeze({
@@ -219,12 +162,6 @@ export const GRAPH_WORKSPACE_RESYNTH_WORKFLOW = deepFreeze({
   ],
 });
 
-/** The PR fix workflow every Watch PR fix run and #620's Resolve in a pipeline start (pr-watch.mjs
- *  FIX_WORKFLOW_ID): Implementation
- *  -> Review Implementation, the blocking review looping back into the implementer. There is no
- *  planner: the task (the fix brief) feeds both plan ports. Reserved like wf_workspace_scan and NEVER
- *  listed — only the server starts it — so it runs on every home, not only one with a saved row.
- *  The id has an underscore so no NAME can slug onto it (slugify maps "_" to "-"). */
 export const PR_FIX_WORKFLOW_ID = 'wf_pr_fix';
 export const PR_FIX_WORKFLOW_NAME = 'PR fix';
 export const GRAPH_PR_FIX_WORKFLOW = deepFreeze({
@@ -232,8 +169,6 @@ export const GRAPH_PR_FIX_WORKFLOW = deepFreeze({
   name: PR_FIX_WORKFLOW_NAME,
   version: 2,
   domain: 'coding',
-  // A fix brief names the failing check or comment; the agents read the code around it, so the
-  // per-run graphify build (~30 s on this repo) would only delay the fix.
   codeGraph: false,
   createdAt: '1970-01-01T00:00:00.000Z',
   updatedAt: '1970-01-01T00:00:00.000Z',
@@ -252,11 +187,5 @@ export const GRAPH_PR_FIX_WORKFLOW = deepFreeze({
   ],
 });
 
-/** The ids no saved row may claim: writeGraphWorkflow re-mints them, listWorkflows hides them,
- *  DELETE refuses them. wf_workspace_scan and wf_pr_fix are reserved but never listed anywhere. Order is NOT
- *  significant — GET /api/workflows and the Ask catalog list the graph built-ins in their own
- *  fixed order (Default, Lean, then Memory defragment).
- *  NOTE: `ui/public/graph/composer.mjs` keeps a twin of this list as a `Set` (`.has`), not an
- *  Array (`.includes`) — the two are not interchangeable. */
 export const RESERVED_WORKFLOW_IDS = Object.freeze([GRAPH_DEFAULT_WORKFLOW.id, LEAN_WORKFLOW_ID, AUTO_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID, WORKSPACE_SCAN_WORKFLOW_ID, PR_FIX_WORKFLOW_ID, WORKSPACE_RESYNTH_WORKFLOW_ID]);
 export function isReservedWorkflowId(id) { return RESERVED_WORKFLOW_IDS.includes(id); }

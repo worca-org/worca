@@ -1,9 +1,3 @@
-// test/ui-chat-widgets-chip.test.mjs — the chip, the sheet and the head's button of a chat's widgets (plan 02 C11, C13,
-// 02-3): where the column has no room the cards fold into one strip above the message box; a press opens the same
-// aside as a sheet over the page; the chat head's Widgets button closes the column for this chat and opens it again.
-// The sheet's first focus is the first run's fold (the top row of its run card: a group has no fold button of its own),
-// else the first widget's; the chip's button wears the card button's face (widget-card.mjs paintButtonFace).
-// jsdom, a fake `fetch`, a fake `storage` and a fake panel ctx with the panel's slots (scrim, chip, head).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -23,14 +17,11 @@ const deferred = () => { let release; const p = new Promise((r) => { release = r
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 4) => { for (let i = 0; i < n; i++) await tick(); };
 
-/** A Map-backed localStorage. */
 function memStorage(seed = {}) {
   const m = new Map(Object.entries(seed));
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); }, m };
 }
 
-/** The panel's page with every slot of the widgets (C7), a fake ctx and the column mounted on it. `post(call)` answers
- *  each POST (a 200 by default); `other(url)` any GET that is neither the widgets nor the follows read. */
 function rig({ docs = {}, pageW = 1056, chatsW = 340, thread = A, host = 'page', storage = memStorage(), winW = 1440, follows = {},
   runStore = null, now = () => 1_000_000, post = () => json(200, { rev: 2 }), other = () => null } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
@@ -57,7 +48,7 @@ function rig({ docs = {}, pageW = 1056, chatsW = 340, thread = A, host = 'page',
     calls.push(call);
     if (method === 'POST') return post(call);
     const fid = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/follows$/)?.[1];
-    if (fid) return json(200, { follows: follows[fid] || [] });   // the runs the chat follows (C10): none by default
+    if (fid) return json(200, { follows: follows[fid] || [] });
     const id = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/widgets$/)?.[1];
     if (!id && other(call.url)) return other(call.url);
     return json(200, docs[id] || doc0([]));
@@ -116,7 +107,6 @@ test('chip: shows the first widget\'s mark, title and +N; named "Show widgets: B
   assert.ok(dot, 'the first widget\'s mark is the shared status dot');
   assert.equal(dot.dataset.state, 'needs-you', 'widgetMark: a row that asks outranks a done one');
   assert.deepEqual([...r.chip.children], [open], 'the button part stays empty in M2 (Δ6)');
-  // The column again: the chip hides.
   r.width.page = 1216;
   r.handle.relayout();
   assert.equal(r.page.dataset.widgets, 'column');
@@ -155,14 +145,12 @@ test('chip: a followed run counts as a card and comes first: its mark, its title
   assert.equal(r.chip.querySelector('.btn'), null, 'a group first: no button in the chip');
   r.press(open);
   assert.equal(r.sheet(), true);
-  // The group has no fold button of its own: its fold is the top row of the run's card, the run's name.
   const fold = r.column.querySelector(':scope > .chat-run-group > section.chat-run-card h3.chat-run-title > button.chat-run-fold');
   assert.ok(fold, 'the run card\'s top row');
   assert.equal(fold.querySelector('.chat-run-name').textContent, 'Team invites');
   assert.equal(r.doc.activeElement, fold, 'the first focus: the group\'s fold, before any widget\'s');
   assert.equal(r.column.querySelector('.chat-run-group-fold'), null, 'no fold button outside the card');
   r.handle.destroy();
-  // With no follow, the chip is the first widget's again, button and all.
   const r2 = rig({ docs: { [A]: doc0([GO, PLANS]) } });
   r2.handle.relayout();
   await settle();
@@ -175,7 +163,6 @@ test('chip: a followed run counts as a card and comes first: its mark, its title
 test('chip: the sheet\'s first focus is the run\'s fold even before the run\'s facts come, and while its group is folded', async () => {
   const follow = { key: 'card:card_1a2b3c4d', kind: 'run', run: 'deadbeef', liveId: null, sequence: null, title: 'Team invites',
     project: 'worca', origin: 'card', cardId: 'card_1a2b3c4d', ended: false, at: '2026-12-05T11:00:00.000Z' };
-  // The run's read never answers: the card is its top row alone, and that row is the fold.
   const read = deferred();
   const r = rig({ docs: { [A]: doc0([PLANS]) }, follows: { [A]: [follow] }, other: (url) => (url === '/api/ask/runs/deadbeef' ? read.p : null) });
   r.handle.relayout();
@@ -189,7 +176,6 @@ test('chip: the sheet\'s first focus is the run\'s fold even before the run\'s f
   assert.equal(r.doc.activeElement, card.querySelector('.chat-run-fold'), 'the fold of a card with no facts yet');
   r.handle.closeSheet();
   r.handle.destroy();
-  // A folded group: the fold is still the first focus, never a widget hidden under it or the loose card after it.
   const about = { id: 'about', title: 'About', about: { run: 'deadbeef' }, rows: [{ label: 'One' }] };
   const r2 = rig({ docs: { [A]: { ...doc0([about, PLANS]), groupFold: { 'card:card_1a2b3c4d': 'folded' } } }, follows: { [A]: [follow] },
     other: (url) => (url === '/api/ask/runs/deadbeef' ? json(404, { error: 'not found' }) : null) });
@@ -214,7 +200,6 @@ test('chip: the button\'s face is the card button\'s: its words in a span, data-
   r.handle.relayout();
   await settle();
   const btn = () => r.chip.querySelector(':scope > button.btn');
-  /** The button as it reads: its class, its state, its parts in order, its words, and whether it can be pressed. */
   const face = () => {
     const b = btn();
     return { cls: b.className, state: b.dataset.state, parts: [...b.children].map((n) => n.className.split(' ').at(-1)),
@@ -228,7 +213,6 @@ test('chip: the button\'s face is the card button\'s: its words in a span, data-
   assert.equal(r.chip.lastElementChild, first, 'after the chip\'s left part');
   assert.deepEqual(face(), { cls: 'btn btn-primary btn-pill btn-accent', state: 'ready', parts: ['chat-widget-btn-label'], label: 'Start', text: 'Start',
     off: null, busy: null }, 'ready: its own label, primary');
-  // Its press is out: three dots after the words, and it cannot be pressed again. It stays ready and primary.
   r.press(first);
   assert.deepEqual(face(), { cls: 'btn btn-primary btn-pill btn-accent', state: 'ready', parts: ['chat-widget-btn-label', 'chat-widget-btn-dots'],
     label: 'Start', text: 'Start', off: 'true', busy: 'true' }, 'busy');
@@ -240,7 +224,6 @@ test('chip: the button\'s face is the card button\'s: its words in a span, data-
   await settle();
   assert.deepEqual(face(), { cls: 'btn btn-primary btn-pill btn-accent', state: 'ready', parts: ['chat-widget-btn-label'], label: 'Start', text: 'Start',
     off: null, busy: null }, 'answered: ready again, the dots gone');
-  // The hold comes with the next signal: each held state has its words, and is no longer primary.
   const hold = async (state, rev) => {
     docs[A] = doc0([GO], { rev, holds: state ? held(state) : {} });
     r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev });
@@ -254,7 +237,6 @@ test('chip: the button\'s face is the card button\'s: its words in a span, data-
   assert.ok(btn().querySelector(':scope > .chat-widget-btn-ic svg'), 'the clock is an icon');
   assert.deepEqual(await hold('waiting', 4), { cls: 'btn btn-pill btn-soft', state: 'waiting', parts: ['chat-widget-btn-label'],
     label: 'Waiting for your answer', text: 'Waiting for your answer', off: 'true', busy: null }, 'waiting: words alone');
-  // A held button posts nothing.
   const posts = () => r.calls.filter((c) => c.method === 'POST').length;
   const before = posts();
   r.press(btn());
@@ -263,7 +245,6 @@ test('chip: the button\'s face is the card button\'s: its words in a span, data-
   assert.deepEqual(await hold(null, 5), { cls: 'btn btn-primary btn-pill btn-accent', state: 'ready', parts: ['chat-widget-btn-label'], label: 'Start', text: 'Start',
     off: null, busy: null }, 'the hold gone: ready and primary again');
   assert.equal(btn(), first, 'one button through every state');
-  // The card's own first button reads the same (one face for both), and it is drawn last in its row.
   r.width.page = 1216;
   r.handle.relayout();
   assert.equal(r.page.dataset.widgets, 'column');
@@ -331,7 +312,6 @@ test('chip: opens the sheet, focus moves in, Escape and the scrim close it and g
   assert.equal(r.doc.activeElement, firstFold, 'focus moves to the first card\'s fold button');
   assert.equal(r.toggle().getAttribute('aria-pressed'), 'true', 'the sheet shows');
 
-  // Escape on the sheet closes it and gives focus back.
   const e = r.escape(firstFold);
   assert.equal(e.defaultPrevented, true);
   assert.equal(r.sheet(), false);
@@ -341,14 +321,12 @@ test('chip: opens the sheet, focus moves in, Escape and the scrim close it and g
   assert.equal(r.doc.activeElement, open, 'focus back on what opened it');
   assert.equal(r.toggle().getAttribute('aria-pressed'), 'false');
 
-  // The scrim closes it too.
   r.press(open);
   assert.equal(r.sheet(), true);
   r.press(r.scrim);
   assert.equal(r.sheet(), false);
   assert.equal(r.doc.activeElement, open);
 
-  // An Escape the panel already handled (its onDocKeydown closed the sheet first) is not handled again.
   r.press(open);
   const other = r.doc.querySelector('.opener-elsewhere');
   const handled = new r.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -404,12 +382,10 @@ test('chip: the head\'s button closes the column for this chat and opens it agai
   assert.equal(r.sheet(), false);
   assert.equal(toggle.getAttribute('aria-pressed'), 'false');
   assert.deepEqual(JSON.parse(storage.getItem(WIDGETS_KEY)), { v: 1, closed: [A] }, 'kept per chat in the browser');
-  // Another chat keeps its own: B opens by itself.
   r.go(B);
   r.handle.relayout();
   await settle();
   assert.equal(r.page.dataset.widgets, 'column', 'B was never closed');
-  // Back on A: it stays closed, however much room there is, and a signal never opens it.
   r.go(A);
   r.handle.relayout();
   await settle();
@@ -417,18 +393,15 @@ test('chip: the head\'s button closes the column for this chat and opens it agai
   r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 5 });
   await settle();
   assert.equal(r.page.dataset.widgets, 'chip');
-  // A second mount (a reload) reads the same list.
   const r2 = rig({ docs: { [A]: doc0([BUILD]) }, pageW: 1216, storage });
   r2.handle.relayout();
   await settle();
   assert.equal(r2.page.dataset.widgets, 'chip', 'after a reload too');
   r2.handle.destroy();
-  // The head's button is the only way back: open, then the column when there is room.
   r.press(toggle);
   assert.equal(r.page.dataset.widgets, 'column');
   assert.equal(r.sheet(), false);
   assert.deepEqual(JSON.parse(storage.getItem(WIDGETS_KEY)), { v: 1, closed: [] });
-  // Closed with no room: open, then the sheet.
   r.press(toggle);
   r.width.page = 1056;
   r.handle.relayout();
@@ -437,10 +410,8 @@ test('chip: the head\'s button closes the column for this chat and opens it agai
   assert.equal(JSON.parse(storage.getItem(WIDGETS_KEY)).closed.includes(A), false, 'opened for this chat');
   assert.equal(r.page.dataset.widgets, 'chip', 'no room');
   assert.equal(r.sheet(), true, '…so the sheet');
-  // The head's button closes the sheet.
   r.press(toggle);
   assert.equal(r.sheet(), false);
-  // The chip for want of room: the head's button opens the sheet, and writes nothing.
   const before = storage.getItem(WIDGETS_KEY);
   r.press(toggle);
   assert.equal(r.sheet(), true);
@@ -479,8 +450,6 @@ test('chip: the chip\'s button and the head\'s are a .btn or a control the butto
   const allow = STRAY_SPEC.allow.join(',');
   assert.deepEqual(buttons.filter((b) => !b.classList.contains('btn') && !b.matches(allow)).map((b) => b.className), [],
     'a live audit counts no stray');
-  // The head's icon (widgets): four rounded squares, two by two, its own glyph. They carry no fill of their own: the
-  // part fills them while the button is pressed (test/ui-chat-widgets-css.test.mjs).
   assert.ok(Object.hasOwn(ICONS, 'widgets'));
   assert.equal(Object.hasOwn(ICONS, 'panel-right'), false, 'the old glyph left with its only use');
   const squares = [...ICONS.widgets.matchAll(/<rect x="(\d+)" y="(\d+)" width="7" height="7" rx="1\.6"><\/rect>/g)].map((m) => `${m[1]},${m[2]}`);
@@ -489,7 +458,6 @@ test('chip: the chip\'s button and the head\'s are a .btn or a control the butto
   assert.doesNotMatch(ICONS.widgets, /fill=/);
   assert.equal(Object.keys(ICONS).find((k) => ICONS[k] === ICONS.widgets), 'widgets', 'copies no earlier glyph');
   const keys = Object.keys(ICONS);
-  // Right after issue, and before briefcase (dev's run-page and Chat home glyphs sit between them since the merge).
   assert.equal(keys[keys.indexOf('widgets') - 1], 'issue');
   assert.ok(keys.indexOf('widgets') < keys.indexOf('briefcase'), 'between issue and briefcase');
   assert.equal(r.toggle().querySelectorAll('svg > rect').length, 4, 'the toggle draws it');

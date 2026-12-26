@@ -1,4 +1,3 @@
-// test/ui-icons.test.mjs — the one stroke icon set (ui/public/icons.mjs) and the chat home's re-export.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -11,7 +10,7 @@ test('every icon is a 2px round-capped stroke on a 24x24 box, aria-hidden', () =
     const svg = iconSvg(name, 14);
     assert.match(svg, /viewBox="0 0 24 24"[^>]*stroke-width="2"[^>]*stroke-linecap="round"[^>]*aria-hidden="true"/, name);
     assert.match(svg, /width="14" height="14"/, name);
-    assert.match(svg, /<(?:path|circle|rect) /, name);   // `more` is three filled dots
+    assert.match(svg, /<(?:path|circle|rect) /, name);
   }
 });
 

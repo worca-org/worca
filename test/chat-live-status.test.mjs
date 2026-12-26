@@ -1,5 +1,3 @@
-// test/chat-live-status.test.mjs — the live status message's words: an Ask turn frame → a plain activity (never a
-// tool argument, path or secret), and the elapsed time at a coarse step so a progress edit happens only when it moves.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { activityOf, elapsedLabel, statusText, WORKING } from '../src/core/chat/live-status.mjs';
@@ -25,7 +23,6 @@ test('activityOf: plain words per tool family; arguments never show', () => {
   assert.equal(activityOf(tool('SomethingNew', { secret: 'x' })), 'Working…');
   assert.equal(activityOf({ type: 'ask-block', block: { kind: 'agent', id: 'a1', name: 'Explore' } }), 'Working with a helper agent…');
   assert.equal(activityOf({ type: 'ask-delta', text: 'The answer is 42' }), 'Writing the answer…');
-  // Nothing to say: a finished tool row, other frames, junk.
   assert.equal(activityOf({ type: 'ask-block', block: { kind: 'tool', name: 'Read', status: 'done' } }), null);
   assert.equal(activityOf({ type: 'ask-usage' }), null);
   assert.equal(activityOf(null), null);

@@ -18,24 +18,19 @@ const proof = createProof({ checks: proofChecks(import.meta.url) });
 const { log, check } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- a home of the proof's own + the app server in process. This proof PATCHes flags and settings.json lives under
-// HOME, so the developer's real settings are never rewritten.
 const home = await proof.tempDir('worca-req-home-');
-// A mock read waits READ_MS, so "Reading N files…" can be seen; a step that checks a state while it lasts holds the
-// reads for HOLD_MS instead, and a wait for a held read to end allows AFTER_HOLD_MS.
 const READ_MS = 1500;
 const HOLD_MS = 6000;
 const AFTER_HOLD_MS = HOLD_MS + 14_000;
 const projDir = path.join(home, 'shop');
-// A start needs a git repository with one commit (the run's worktree base).
 const git = (...a) => execFileSync('git', a, { cwd: projDir, stdio: 'ignore' });
 const { mod: { _testing: { ctx: { runs } } }, base } = await startProofServer({ home,
   env: {
     WORCA_MOCK_READ_MS: String(READ_MS),
-    WORCA_MOCK_DOWNLOAD_MS: '2500',   // a mock download waits, so "Downloading…" can be seen
+    WORCA_MOCK_DOWNLOAD_MS: '2500',
     WORCA_FLAGS: undefined,
     // Why: An inherited CODEX_HOME outranks the moved HOME: the model list would be the person's own.
-    CODEX_HOME: undefined,   // the Codex model list comes from $CODEX_HOME/models_cache.json: the sandboxed HOME's, never the developer's
+    CODEX_HOME: undefined,
   },
   async seed(load) {
     await mkdir(projDir, { recursive: true });
@@ -43,9 +38,6 @@ const { mod: { _testing: { ctx: { runs } } }, base } = await startProofServer({ 
     git('commit', '--allow-empty', '-m', 'init');
     await (await load('src/core/projects.mjs')).addProject({ name: 'shop', path: projDir });
   } });
-// The brief page's GET waits for its git probes up to STALENESS_TIMEOUT_MS (they then read as "slow", not as an
-// answer), and a Create press up to BRIEF_PRESS_PROBE_MS: a wait for a brief page is longer than the server's own bound,
-// so a busy machine (the mock run just started a worktree) is not a failed check.
 const { MEMO_MS, STALENESS_TIMEOUT_MS, BRIEF_PRESS_PROBE_MS } = await import(new URL('../src/core/requirements/brief-job.mjs', import.meta.url).href);
 const BRIEF_WAIT_MS = STALENESS_TIMEOUT_MS + 10_000;
 log(`server on ${base}`);
@@ -54,7 +46,6 @@ log(`server on ${base}`);
 const cdp = await connectCdp(await launchChrome({ args: ['--headless=new', '--disable-gpu', '--use-mock-keychain', '--window-size=1400,1000'] }),
   { timeoutMs: 0 });
 
-/** A new tab on `url`, with its own session: { send, evalJs, pageErrors }. */
 async function openPage(url) {
   const { send, on } = await cdp.newTab(url);
   const pageErrors = [];
@@ -76,8 +67,6 @@ async function openPage(url) {
 const A = await openPage(`${base}/#chat`);
 const navShown = () => A.evalJs(`(() => { const b = document.querySelector('.nav button[data-nav="requirements"]'); return !!b && getComputedStyle(b).display !== 'none'; })()`);
 const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await sleep(100); } return false; };
-/** Start a feature as the person does: the Start button (`sel`) opens the run setup overlay (Auto too: the note
- *  step), then its Start run, with no note. False when the overlay or its enabled Start run never shows. */
 const startViaSetup = async (sel) => {
   await A.evalJs(`document.querySelector(${JSON.stringify(sel)}).click()`);
   const go = `document.querySelector('.req-runsetup [data-ui="runsetup-go"]')`;
@@ -88,8 +77,6 @@ const startViaSetup = async (sel) => {
 const booted = await until(async () => A.evalJs('!!window.__np && !!window.__np.flags'), 15000);
 check('the app booted (window.__np.flags exists)', booted);
 if (!booted) throw new Error('the app did not boot');
-// Not vacuous: the nav row must exist in the DOM (so "hidden" is a real computed style) and the server must
-// report the flag registered and off before "no row" counts; then give the hello frame a moment to land.
 const navExists = () => A.evalJs(`!!document.querySelector('.nav button[data-nav="requirements"]')`);
 const flagOff = () => A.evalJs(`fetch('/api/flags').then((r) => r.json()).then((d) => (d.flags || []).some((f) => f.key === 'requirements' && f.on === false))`);
 check('flag off (precondition): the nav row exists in the DOM and the server reports the flag off',
@@ -98,7 +85,7 @@ await sleep(500);
 check('flag off: no Requirements row', !(await navShown()));
 await A.evalJs(`window.__np.flags.set('requirements', true)`);
 check('flag on: the row appears without a reload', await until(navShown, 2000));
-if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c skip to their section
+if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {
   await A.evalJs(`location.hash = '#requirements/new'`);
   check('the new-feature form renders', await until(() => A.evalJs(`!!document.getElementById('req-new-title')`)));
   check('the New feature page shows Who interviews (9c): the three selects and the note under them',
@@ -139,8 +126,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       t.click(); const opened = !m.hidden && getComputedStyle(m).display !== 'none';
       m.querySelector('[role="menuitem"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       return opened && m.hidden && getComputedStyle(m).display === 'none' && document.activeElement === t; })()`));
-  // The mock leaves an assumption open, so the feature is in Decide: the Decide card, the start-before-Ready
-  // dialog (real focus handling), then Confirm the N left turns it Ready and the Ready to build card shows.
   check('Decide: the card lists the open assumptions, each with a Confirm / Reject group',
     await until(() => A.evalJs(`(() => { const c = document.querySelector('#requirements-host .req-left .req-decide');
       return !!c && c.querySelectorAll('[data-decide] [role="group"] button[aria-pressed]').length >= 2
@@ -177,14 +162,12 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     await until(() => A.evalJs(`(async () => { if (!location.hash.startsWith('#running/')) return false;
       const f = (await (await fetch('/api/requirements/${seqNo}')).json()).feature;
       return !!f.starts?.[0]?.runId && location.hash === '#running/' + f.starts[0].runId && f.earlyStartReason === null; })()`), 15000));
-  // Back to the feature: its runs card lists the run the start made.
   await A.evalJs(`location.hash = '#requirements/feature/${seqNo}'`);
   check('back on the feature: one run row links to #running/<id> of the start',
     await until(() => A.evalJs(`(async () => { const rows = [...document.querySelectorAll('#requirements-host .req-runs a.req-run-row')];
       if (rows.length !== 1 || !rows[0].getAttribute('href').startsWith('#running/')) return false;
       const f = (await (await fetch('/api/requirements/${seqNo}')).json()).feature;
       return !!f.starts?.[0]?.runId && rows[0].getAttribute('href') === '#running/' + f.starts[0].runId; })()`), 15000));
-  // A7 D12: the notes panel left the feature page; the menu's Your notes for Worca opens the brief page.
   check('the feature page has no context panel; Your notes for Worca (the menu) opens the brief page with the notes',
     await A.evalJs(`(() => { if (document.querySelector('#requirements-host .req-context')) return false;
       document.querySelector('#requirements-host [data-ui="menu-more"]').click();
@@ -193,15 +176,13 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       item.click(); return true; })()`)
     && await until(() => A.evalJs(`location.hash.startsWith('#requirements/brief/project/')
       && !!document.querySelector('#requirements-host [data-req-brief] [data-ui="notes-body"]')`), BRIEF_WAIT_MS));
-  // ---- A7: the product brief, end to end in mock mode (no model; the brief is canned).
+
   const briefHash = await A.evalJs(`location.hash.startsWith('#requirements/brief/project/') ? location.hash : null`);
   await A.evalJs(`location.hash = '#requirements'`);
   check('the list header says "Product brief: none yet · Create" for the project',
     await until(() => A.evalJs(`(() => { const g = [...document.querySelectorAll('#requirements-host .req-group')].find((x) => x.querySelector('h2')?.textContent === 'Project · shop');
       const h = g?.querySelector('.req-group-brief'); return !!h && h.textContent === 'Product brief: none yet · Create' && !!h.querySelector('a'); })()`)));
   await A.evalJs(`document.querySelector('#requirements-host .req-group-brief a').click()`);
-  // The card paints once the page's GET answers, which waits for git (BRIEF_WAIT_MS above): on a loaded machine the
-  // default 8 s wait ran out before the server's own 10 s probe did (seen on a loaded machine).
   check('the brief page (none yet) shows Give Worca a head start and Create the brief',
     await until(() => A.evalJs(`(() => { const c = document.querySelector('#requirements-host .req-brief-start');
       return location.hash.startsWith('#requirements/brief/project/') && !!c
@@ -212,8 +193,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     await until(() => A.evalJs(`(() => { const h = document.querySelector('#requirements-host');
       const keys = [...h.querySelectorAll('.req-brief-card [data-section]')].map((x) => x.getAttribute('data-section'));
       return keys.length === 4 && /Made from/.test(h.textContent); })()`), BRIEF_PRESS_PROBE_MS + 10_000));
-  // A commit to the test repo: the brief page then says the code moved on. The server remembers a repository
-  // check for MEMO_MS (brief-job.mjs), so wait that out, then reopen the page so it is read again.
   await sleep(MEMO_MS + 1000);
   writeFileSync(path.join(projDir, 'README.md'), 'orders\n');
   git('add', 'README.md'); git('commit', '-m', 'moved on');
@@ -246,9 +225,7 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   check('Add this to the brief: the brief page lists the added area and "Used by 1 feature"',
     await until(() => A.evalJs(`(() => { const t = document.querySelector('#requirements-host').textContent;
       return /Orders: Orders report/.test(t) && /Orders · checkout and order history/.test(t) && /Used by 1 feature/.test(t); })()`), BRIEF_WAIT_MS));
-  // ---- A8: files, end to end in mock mode (each mock read waits WORCA_MOCK_READ_MS). The server runs in this process
-  // and reads the variable at each read, so a step that must see a state (Reading…, Asking…) holds it for HOLD_MS: well
-  // past a normal paint. A page slower than that fails the check; it never passes without having seen the state.
+
   const holdReads = (on) => { process.env.WORCA_MOCK_READ_MS = String(on ? HOLD_MS : READ_MS); };
   const dropFiles = (sel, files) => A.evalJs(`(() => { const dt = new DataTransfer();
     for (const [n, body, type] of ${JSON.stringify(files)}) dt.items.add(new File([body], n, { type }));
@@ -318,8 +295,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       && !document.querySelector('#requirements-host .req-files .badge.blue')`), 10000));
   await A.evalJs(`document.querySelector('#requirements-host .req-skip').click()`);
   await until(() => A.evalJs(`!!document.querySelector('#requirements-host [data-ui="confirm-all"], #requirements-host .req-build')`), 15000);
-  // A file added after the interview finished is asked about in one follow-up round. Worca starts it itself when the read
-  // ends, unless it cannot (here: the feature is archived while the file is read); restored, Decide offers Ask about <file>.
   holdReads(true);
   const faqId = await A.evalJs(`(async () => {
     const up = await fetch('/api/requirements/${filesSeq}/attachments', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -337,7 +312,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     await until(async () => { const f = await featureApi(filesSeq); return (f.unaskedFiles || []).length === 0 && ['done', 'your_turn'].includes(f.status); }, 15000));
   if (await until(() => A.evalJs(`!!document.querySelector('#requirements-host .qpanel .qopt')`), 2000)) await A.evalJs(`document.querySelector('#requirements-host .req-skip').click()`);
   await until(() => A.evalJs(`!!document.querySelector('#requirements-host [data-ui="confirm-all"], #requirements-host .req-build')`), 15000);
-  // Remove (the ⋯ menu's last entry) asks first: the proof answers yes.
   await A.evalJs(`(() => { window.__confirm = window.confirm; window.confirm = () => true;
     document.querySelector('[data-ui="file-more-${faqId}"]').click(); document.querySelector('[data-ui="fmi-remove-${faqId}"]').click(); })()`);
   check('Remove deletes the file: the card and the API list the two others',
@@ -352,8 +326,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       && (await (await fetch('/api/requirements/${filesSeq}')).json()).feature.attachments.find((a) => a.id === '${firstId}').sendWithRun === true)()`)));
   check('Start with a file switched on opens the run setup overlay; its Start run starts the run', await startViaSetup('#requirements-host .req-build [data-ui="start-go"]'));
   const filesRunId = await (async () => { let id = null; await until(async () => { id = (await featureApi(filesSeq)).starts?.[0]?.runId || null; return !!id; }, 15000); return id; })();
-  // The start stages the files in the OS temp dir (orchestrator-extras-<runId>); the run's pipeline copies them into its own
-  // extras folder, and the staged folder is removed then.
   const pipelineExtras = () => { const dir = filesRunId && runs.get(filesRunId)?.orch?.pipeline?.dir; return dir ? path.join(dir, 'extras') : null; };
   const extrasNow = () => { const x = pipelineExtras(); try { return x ? readdirSync(x).sort() : []; } catch { return []; } };
   check('Start sends the switched-on file: the run\'s extras hold exactly it, under its name',
@@ -371,19 +343,13 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     await until(() => A.evalJs(`(() => { const r = document.querySelector('#requirements-host .req-docs .req-file');
       return !!r && /What Worca took from it/.test(r.textContent) && !!r.querySelector('[aria-label="Send tone.md with every run"]')
         && [...document.querySelectorAll('#requirements-host .chip')].some((c) => c.textContent === '1 document'); })()`), 2 * STALENESS_TIMEOUT_MS + 10_000));
-  // ---- A3: Feature chat (boards 22–25), in mock mode. A mock reply drafts the first option of the first question that is not the
-  // recommended one ("Support agents") and proposes the criterion "[mock] A criterion Worca suggests."; WORCA_MOCK_HELPER_MS holds a
-  // reply so Answering… and Stop can be seen. A mock proposal is always an add (stale only once its text is a criterion), so the stale card is made by
-  // storing one reword proposal straight into the store (this process serves the page) and then editing that criterion by hand.
-  /** REQ_SHOTS=<dir>: a screenshot of the viewport for a human look (nothing is written without it). */
+
   const shot = async (name) => {
     if (!SHOTS) return;
     await mkdir(SHOTS, { recursive: true });
     const { data } = await A.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
   };
-  /** The text in `sels` below WCAG AA against what is drawn under it (4.5:1; 3:1 for large text): [text, ratio, ink, ground].
-   *  A colour is read back through a canvas, so any CSS colour syntax works; a disabled control and hidden text are skipped. */
   const lowContrast = (sels) => A.evalJs(`(() => {
     const cv = document.createElement('canvas'); cv.width = 1; cv.height = 1; const cx = cv.getContext('2d', { willReadFrequently: true });
     const rgba = (c) => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0, 0, 1, 1);
@@ -413,8 +379,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     const r = await fetch('/api/requirements', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ scopeType: 'project', scopeKey: key, title: 'Cancel with Worca', description: 'Customers cancel before it ships' }) });
     return (await r.json()).feature.seq; })()`);
-  // The first-visit Welcome dialog (upstream onboarding) still sits over the page: Skip it, so the screens and the sheet's checks
-  // see the page itself.
   await A.evalJs(`fetch('/api/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ welcomeSeen: true }) })
     .then(() => { document.querySelector('#welcome-modal:not(.hidden) .ob-skip')?.click(); })`);
   await A.evalJs(`location.hash = '#requirements/feature/${helpSeq}'`);
@@ -441,7 +405,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       return on?.querySelector('.qopt-txt')?.textContent === 'Support agents' && !!chip && !chip.hidden
         && (chip.querySelector('.req-help-draft-why')?.textContent || '').startsWith("Worca's draft: [mock]")
         && document.querySelector('.req-help-msg-po .req-help-cap')?.textContent === 'Help me answer · question 1'; })()`), 10000));
-  // Where the drafted chip sits on a desktop (board 22): under the options row of its question, not beside it.
   const chipAt = await A.evalJs(`(() => { const b = document.querySelector('#requirements-host .qpanel .qblock');
     const o = b.querySelector('.qopts').getBoundingClientRect(); const c = b.querySelector('.req-help-drafted').getBoundingClientRect();
     const q = b.getBoundingClientRect();
@@ -458,7 +421,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   {
     const store = await import(new URL('../src/core/requirements/store.mjs', import.meta.url).href);
     const { normalizeHelperReply } = await import(new URL('../src/core/requirements/helper.mjs', import.meta.url).href);
-    // and an add that stays open: the 390 px sheet then has an Accept and a Reject to measure
     const { proposals } = normalizeHelperReply({ text: 'I suggest rewording R-po-1.', proposals: [{ target: 'criterion', change: 'reword', id: 'R-po-1',
       value: 'A customer can cancel until the parcel is picked up.', reason: 'The tickets ask for it.' },
     { target: 'criterion', change: 'add', id: null, value: 'A customer sees why a cancel was refused.', reason: 'Support gets these questions.' }] },
@@ -481,7 +443,7 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
         && !!c && !c.querySelector('.btn'); })()`), 10000));
   await until(() => A.evalJs(`!document.querySelector('.req-help-waiting')`), 10000);
   // Why: Held longer than the check below waits, or a slow machine finds no reply left to stop.
-  process.env.WORCA_MOCK_HELPER_MS = String(AFTER_HOLD_MS);   // held longer than the check below waits, so Stop always finds it answering
+  process.env.WORCA_MOCK_HELPER_MS = String(AFTER_HOLD_MS);
   await A.evalJs(`(() => { const ta = document.querySelector('[data-ui="helper-in"]'); ta.value = 'What edge cases am I missing?';
     ta.dispatchEvent(new Event('input')); document.querySelector('[data-ui="helper-send"]').click(); })()`);
   check('A3 card 8: Answering… with Stop while Worca answers; Send waits',
@@ -494,8 +456,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     await until(() => A.evalJs(`(() => { const s = document.querySelector('.req-help-stopped');
       return !!s && s.textContent.startsWith('You stopped this reply.') && !!s.querySelector('[data-ui="helper-retry"]')
         && [...document.querySelectorAll('.req-help-msg-po')].some((m) => m.textContent === 'What edge cases am I missing?'); })()`), 10000));
-  // Board 23: the dark theme is the tokens alone: the panel, its ink and the draft chip change; nothing turns transparent; the text of
-  // the new elements (the panel with a proposed, an accepted and a stale card, the stopped line; the draft chip; Help me answer) is AA.
   const helpColors = () => A.evalJs(`(() => { const p = document.querySelector('#requirements-host .req-help'); const chip = document.querySelector('#requirements-host .req-help-drafted');
     return { panel: getComputedStyle(p).backgroundColor, ink: getComputedStyle(p).color, chip: chip ? getComputedStyle(chip).borderTopColor : null }; })()`);
   const themeWas = await A.evalJs(`document.documentElement.dataset.theme || ''`);
@@ -509,7 +469,7 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   await A.evalJs(`document.documentElement.dataset.theme = 'dark'`);
   await until(async () => (await panelColor()) !== lightPanel);
   // Why: Without this wait the contrast check reads colours inside a transition and fails at random.
-  await until(() => A.evalJs(`document.getAnimations().length === 0`));   // the colours have finished changing
+  await until(() => A.evalJs(`document.getAnimations().length === 0`));
   const darkC = await helpColors();
   const darkLow = await lowContrast(A3_TEXT);
   await A.evalJs(`document.querySelector('.req-help-card.is-accepted').scrollIntoView({ block: 'start' })`);
@@ -522,7 +482,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       && ![lightC.panel, darkC.panel].includes('rgba(0, 0, 0, 0)'), JSON.stringify({ lightC, darkC }));
   check('A3: the text of the chat, the draft chip and Help me answer is AA in light and dark', lightLow.length === 0 && darkLow.length === 0,
     JSON.stringify({ light: lightLow, dark: darkLow }));
-  // Board 25: at 390 px the panel is a full-screen sheet with Back; Back keeps the drafts in the question card.
   await A.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await until(() => A.evalJs(`window.innerWidth === 390 && getComputedStyle(document.querySelector('#requirements-host .req-help')).position === 'fixed'`));
   const sheetNow = () => A.evalJs(`(() => { const p = document.querySelector('#requirements-host .req-help'); if (!p) return null;
@@ -538,8 +497,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   let sheet = null;
   check('A3 board 25: at 390 px Feature chat is a full-screen sheet over the page with "Back to FEAT-n" and no Close; no sideways scroll',
     await until(async () => sheetOk(sheet = await sheetNow())), JSON.stringify(sheet));
-  // A target is its hit area (style.css: a .btn-sm grows by an absolutely placed ::after, inset -9px 0): 44 px tall; an icon
-  // button 44 px wide too (the Files card's rule below).
   const helpTargets = () => A.evalJs(`(() => {
     const hit = (b) => { const r = b.getBoundingClientRect(); const cs = getComputedStyle(b); const a = getComputedStyle(b, '::after');
       let hh = r.height; let ww = r.width;
@@ -559,14 +516,12 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       && sheetTargets.some((t) => /^prop-accept-/.test(t.ui)) && sheetTargets.some((t) => /^prop-reject-/.test(t.ui)), JSON.stringify(smallHelp));
   await A.evalJs(`document.querySelector('#requirements-host .req-help-log').scrollTop = 1e6`);
   await shot('a3-board25-sheet');
-  // The composer is on screen: Send (and the composer around it) sits inside the 390 x 844 viewport, not below it.
   const sendAt = await A.evalJs(`(() => { const b = document.querySelector('#requirements-host .req-help [data-ui="helper-send"]');
     const c = document.querySelector('#requirements-host .req-help .req-help-composer'); if (!b || !c) return null;
     const r = b.getBoundingClientRect(); const k = c.getBoundingClientRect();
     return { send: [r.top, r.bottom, r.left, r.right].map(Math.round), composerBottom: Math.round(k.bottom), w: document.documentElement.clientWidth, hh: window.innerHeight }; })()`);
   check('A3 board 25: at 390 x 844 the composer and its Send are inside the screen (the log scrolls inside the sheet)',
     !!sendAt && sendAt.send[0] >= 0 && sendAt.send[1] <= sendAt.hh && sendAt.send[2] >= 0 && sendAt.send[3] <= sendAt.w && sendAt.composerBottom <= sendAt.hh, JSON.stringify(sendAt));
-  // Tab from the sheet's last control and Shift+Tab from its first never land on the page underneath (it is inert while the sheet is open).
   const tabKey = async (shift) => {
     const base = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: shift ? 8 : 0 };
     await A.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
@@ -591,7 +546,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       return !!chip && !chip.hidden && Math.round(b.querySelector('.req-help-ask').getBoundingClientRect().height) >= 44; })()`)));
   check('A3 board 25 a11y: after Back the page is live again (the feature, the app bar) and the focus is back on the opener (not lost)',
     await A.evalJs(`(() => { const live = (e) => !!e && !e.closest('[inert]'); return live(document.querySelector('#requirements-host .req-head')) && live(document.querySelector('.mbar-menu') || document.body) && document.activeElement !== document.body; })()`));
-  // Where Help me answer sits at 390 px (board 25): its own line under the question text.
   const askAt = await A.evalJs(`(() => { const b = document.querySelector('#requirements-host .qpanel .qblock');
     const t = b.querySelector('.qtext').getBoundingClientRect(); const a = b.querySelector('.req-help-ask').getBoundingClientRect();
     return { underQuestion: Math.round(a.top) >= Math.round(t.bottom), left: Math.round(a.left - b.getBoundingClientRect().left),
@@ -614,11 +568,9 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     await until(async () => { const d = await A.evalJs(`fetch('/api/requirements/${helpSeq}').then((r) => r.json())`);
       const a = (d.turns || []).filter((t) => t.kind === 'answers').at(-1);
       return !!a && (a.payload.answers.find((x) => x.id === 'who') || {}).answer === 'Support agents'; }, 15000));
-  // ---- The header menus have their panel (upstream's .menu box), and at phone width (390 px) every page fits and
-  // every menu opens inside the screen.
+
   const featureHash = `#requirements/feature/${seqNo}`;
   const MENUS = { [featureHash]: ['menu-export', 'menu-more'], [filesHash]: ['menu-export', 'menu-more'], [briefHash]: ['brief-export', 'brief-more'] };
-  /** Open one header menu, measure its list (inside [0, clientWidth], a background that is not transparent), close it. */
   const menuBox = (ui) => A.evalJs(`(() => { const t = document.querySelector('#requirements-host [data-ui="${ui}"]'); if (!t) return null;
     t.click(); const m = t.parentElement.querySelector('[role="menu"]'); if (!m || m.hidden) return null;
     const r = m.getBoundingClientRect(); const bg = getComputedStyle(m).backgroundColor; const w = document.documentElement.clientWidth;
@@ -644,8 +596,6 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       check(`390 px: ${ui} opens inside the screen with its panel`, menuOk(b), JSON.stringify(b));
     }
     if (hash === filesHash) {
-      // A target is its hit area (board 20, style.css): the control's own box, grown by an absolutely placed ::after whose
-      // negative insets reach past the padding box (a 28px button: 26 + 2 × 9). An icon button must be 44 px wide too.
       const small = await A.evalJs(`(() => { const card = document.querySelector('#requirements-host .req-files');
         const hit = (b) => { const r = b.getBoundingClientRect(); const cs = getComputedStyle(b); const a = getComputedStyle(b, '::after');
           let hh = r.height; let ww = r.width;
@@ -666,13 +616,10 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     }
   }
   await A.send('Emulation.clearDeviceMetricsOverride');
-  // The mock Auto run parks on its workflow question: stop it so the server closes and the temp dir can go.
   for (const r of runs.values()) { try { r.orch?.stop?.(); } catch {} }
   const settled = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
   await until(async () => [...runs.values()].every((r) => settled.has(String(r.status || ''))), 30000);
 }
-// A target is its hit area (board 20, style.css): the control's own box, grown by an absolutely placed ::after whose negative
-// insets reach past the padding box. Shared by the A6 section (the files section keeps its own copy).
 const HIT_FN = `const hit = (b) => { const r = b.getBoundingClientRect(); const cs = getComputedStyle(b); const a = getComputedStyle(b, '::after');
   let hh = r.height; let ww = r.width;
   if (a.content !== 'none' && a.position === 'absolute' && cs.position !== 'static') {
@@ -682,23 +629,17 @@ const HIT_FN = `const hit = (b) => { const r = b.getBoundingClientRect(); const 
   }
   return { hh, ww }; };`;
 
-// The screens, the theme, the contrast and the Tab walk: shared by the A6 and A6.1 sections.
-/** REQ_SHOTS=<dir>: a screenshot of the viewport for a human look (nothing is written without it). */
 const shot = async (name) => {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   const { data } = await A.send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
 };
-/** The theme the page shows ('' = the system's), once its colours have finished changing. */
 const setTheme = async (t) => {
   await A.evalJs(`(() => { const r = document.documentElement; if (${JSON.stringify(t)}) r.dataset.theme = ${JSON.stringify(t)}; else delete r.dataset.theme; })()`);
   await sleep(150);
   await until(() => A.evalJs(`document.getAnimations().length === 0`), 3000);
 };
-/** The text in `sels` below WCAG AA against what is drawn under it (4.5:1; 3:1 for large text): [text, ratio, ink, ground].
- *  A colour is read back through a canvas, so any CSS colour syntax works; a disabled control and hidden text are skipped.
- *  Selectors that reach no visible text are a failure too (a renamed class never passes unseen). */
 const lowContrast = (sels) => A.evalJs(`(() => {
   const cv = document.createElement('canvas'); cv.width = 1; cv.height = 1; const cx = cv.getContext('2d', { willReadFrequently: true });
   const rgba = (c) => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0, 0, 1, 1);
@@ -725,7 +666,6 @@ const lowContrast = (sels) => A.evalJs(`(() => {
   }
   if (!seen) out.push(['no visible text matched', ${JSON.stringify(sels.join(', '))}]);
   return out; })()`);
-/** lowContrast in the light and the dark theme; the page's theme is put back after. */
 const contrastBoth = async (sels, darkShot = null) => {
   const was = await A.evalJs(`document.documentElement.dataset.theme || ''`);
   await setTheme('light');
@@ -736,15 +676,13 @@ const contrastBoth = async (sels, darkShot = null) => {
   await setTheme(was);
   return { light, dark };
 };
-/** Tab (or Shift+Tab) as the keyboard sends it; where the focus is after: inside the open dialog or not. */
 const tabKey = async (shift) => {
   const k = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: shift ? 8 : 0 };
   await A.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...k });
-  await A.send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });   // answered once the page has handled the key
+  await A.send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
   return A.evalJs(`(() => { const a = document.activeElement; const d = document.querySelector('.req-dlg-wrap [role="dialog"]');
     return { inDlg: !!d && !!a && d.contains(a), el: a ? (a.getAttribute('data-ui') || a.id || a.tagName) : null }; })()`);
 };
-/** From the dialog's title (where it puts the focus): Shift+Tab, then `n` Tabs round the dialog. Every stop is inside it. */
 const tabWalk = async (n) => {
   await A.evalJs(`document.querySelector('.req-dlg-wrap [role="dialog"] h2').focus()`);
   const back = await tabKey(true);
@@ -753,10 +691,6 @@ const tabWalk = async (n) => {
   return { back, fwd, out: [back, ...fwd].filter((t) => !t.inDlg).map((t) => t.el) };
 };
 
-// ---- A6: export to a tracker (boards 26–31), in mock mode: jira-source linked with one connection; the shim's canned export
-// answers (SHOP: Shop web, Story, tickets SHOP-123, 124, …, doneStatus Done). This server runs in this process, so a Ready
-// feature is made straight in the store, and a tracker that cannot be reached is the shim's answer swapped for one op
-// (setMockSourceResponses; `{}` puts the canned answers back without restarting the ticket numbers). Runs alone with --only=a6.
 if (!ONLY_A61 && !ONLY_9C) {
   const store = await import(new URL('../src/core/requirements/store.mjs', import.meta.url).href);
   const { emptySpec } = await import(new URL('../src/core/requirements/spec.mjs', import.meta.url).href);
@@ -767,8 +701,6 @@ if (!ONLY_A61 && !ONLY_9C) {
   const { getDb } = await import(new URL('../src/core/db.mjs', import.meta.url).href);
   const unreachable = () => { const e = new Error('401 Unauthorized'); e.kind = 'auth'; throw e; };
 
-  // The first-visit Welcome dialog (upstream onboarding) may still sit over the page: Skip it, so the screens and the inert
-  // checks see the page itself.
   await A.evalJs(`fetch('/api/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ welcomeSeen: true }) })
     .then(() => { document.querySelector('#welcome-modal:not(.hidden) .ob-skip')?.click(); })`);
   await linkPlugin('jira-source', fileURLToPath(new URL('../plugins/jira-source', import.meta.url)));
@@ -810,11 +742,9 @@ if (!ONLY_A61 && !ONLY_9C) {
         && [...d.querySelectorAll('.req-export-lab')].map((x) => x.textContent).join('|') === 'worca|worca-FEAT-${f6.seq}'
         && d.querySelector('[data-ui="export-go"]').textContent === 'Create in Jira' && !d.querySelector('[data-ui="export-go"]').disabled; })()`), 15000));
   await shot('a6-board27-preview');
-  // D20: Tab and Shift+Tab go round the open dialog and never reach the page behind (inert at every width)
   const walkDesk = await tabWalk(14);
   check('A6 D20: on a desktop Tab and Shift+Tab stay inside the open preview (Shift+Tab from the title wraps to Create in Jira)',
     walkDesk.out.length === 0 && walkDesk.back.el === 'export-go', JSON.stringify({ back: walkDesk.back, fwd: walkDesk.fwd.map((t) => t.el) }));
-  // Board 30: the dark theme is the tokens alone: the card, its ink and the description box change; nothing turns transparent.
   const colors = () => A.evalJs(`(() => { const d = ${DLG}; const desc = d.querySelector('.req-export-desc');
     return { card: getComputedStyle(d).backgroundColor, ink: getComputedStyle(d).color, desc: getComputedStyle(desc).backgroundColor }; })()`);
   const themeWas = await A.evalJs(`document.documentElement.dataset.theme || ''`);
@@ -862,7 +792,6 @@ if (!ONLY_A61 && !ONLY_9C) {
   check('A6: Add comment: the dialog closes, "Commented on SHOP-123", the History card leads with it',
     await until(() => A.evalJs(`!${DLG} && document.querySelector('#requirements-host .req-export-done')?.textContent === 'Commented on SHOP-123'
       && (document.querySelector('#requirements-host .req-history li span')?.textContent || '').startsWith('Commented on SHOP-123 in Jira · ')`), 15000));
-  // Export anyway (D5), then the same preview at 390 px (board 31)
   const half = store.createFeature({ scopeType: 'project', scopeKey: projKey, title: 'Cancel part of an order', description: 'Some items only' });
   store.updateFeature(half.seq, { status: 'done', spec: { ...spec, openQuestions: ['Who pays the return shipping?'] } });
   const halfHash = `#requirements/feature/${half.seq}`;
@@ -879,7 +808,6 @@ if (!ONLY_A61 && !ONLY_9C) {
     await until(() => A.evalJs(`(${DLG}?.querySelector('.req-export-desc p')?.textContent || '') === 'Exported before Ready: The team estimates in Jira tomorrow.'`), 15000));
   await shot('a6-board27-export-anyway');
   await A.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-  // the 900 px rule has taken over: the wrap is the sheet's and the dialog is fixed to the viewport
   await until(() => A.evalJs(`(() => { const d = ${DLG}; return window.innerWidth === 390 && !!d && d.parentElement.classList.contains('req-dlg-sheet')
     && getComputedStyle(d).position === 'fixed' && Math.round(d.getBoundingClientRect().width) === document.documentElement.clientWidth; })()`), 5000);
   const sheet = await A.evalJs(`(() => { const d = ${DLG}; const r = d.getBoundingClientRect();
@@ -897,7 +825,6 @@ if (!ONLY_A61 && !ONLY_9C) {
       && sheet.more && sheet.folded && sheet.inert && sheet.noScroll, JSON.stringify(sheet));
   check('A6 board 31: the phone title reads "Export to Jira" over "FEAT-n · <title>"',
     sheet.title === 'Export to Jira' && sheet.sub === `FEAT-${half.seq} · Cancel part of an order`, JSON.stringify({ title: sheet.title, sub: sheet.sub }));
-  // 390 x 844: the sheet's buttons (Cancel, Create in Jira) are on the screen as it opens, and nothing covers them
   const sheetBtns = await A.evalJs(`(() => { const d = ${DLG}; const vw = document.documentElement.clientWidth; const vh = window.innerHeight;
     return ['export-cancel', 'export-go'].map((u) => { const b = d.querySelector('[data-ui="' + u + '"]'); const r = b.getBoundingClientRect();
       const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -923,8 +850,6 @@ if (!ONLY_A61 && !ONLY_9C) {
   await A.evalJs(`location.hash = '#runs'`);
   check('A6 D20: leaving the Requirements view closes the sheet and puts the page back (nothing left inert)',
     await until(async () => !(await A.evalJs(`!!${DLG}`)) && (await inertNow()) === inertBefore, 8000));
-  // 390 px, the other export controls: the header's ticket chip, and a state's own button in a sheet (Export again's Try
-  // again, a .btn-sm) beside the sheet's Back, Cancel and Continue
   await A.evalJs(`location.hash = ${JSON.stringify(f6Hash)}`);
   await until(() => A.evalJs(`!!document.querySelector('#requirements-host [data-ui="export-chip"]')`), 15000);
   const chipHit = await A.evalJs(`(() => { ${HIT_FN} return Math.round(hit(document.querySelector('#requirements-host [data-ui="export-chip"]')).hh); })()`);
@@ -940,9 +865,8 @@ if (!ONLY_A61 && !ONLY_9C) {
   await A.evalJs(`document.querySelector('[data-ui="again-cancel"]').click()`);
   await until(() => A.evalJs(`!${DLG}`), 5000);
   await A.send('Emulation.clearDeviceMetricsOverride');
-  await until(() => A.evalJs(`window.innerWidth > 900`), 5000);   // the desktop layout again
+  await until(() => A.evalJs(`window.innerWidth > 900`), 5000);
 
-  // Board 29 (1): Jira cannot be reached when the ticket is sent: the sentence, the note, Try again; nothing recorded.
   await A.evalJs(`location.hash = ${JSON.stringify(halfHash)}`);
   await until(() => A.evalJs(`document.querySelector('#requirements-host [data-req-feature]')?.getAttribute('data-req-feature') === '${half.seq}'`), 15000);
   await openExportMenu();
@@ -959,7 +883,6 @@ if (!ONLY_A61 && !ONLY_9C) {
         && d.querySelector('.req-export-alert-hint')?.textContent === ${JSON.stringify(NOTE)} && !d.querySelector('.req-export-alert-hint').hidden
         && go.textContent === 'Try again' && !go.disabled && !!d.querySelector('.req-export-desc h4')
         && !document.querySelector('#requirements-host [data-ui="export-chip"]'); })()`), 15000));
-  // Board 29 (1): the alert, then Cancel and Try again, then the note under them.
   const notePos = await A.evalJs(`(() => { const d = ${DLG}; const n = d.querySelector('.req-export-alert-hint').getBoundingClientRect();
     const b = d.querySelector('.req-export-foot .req-dlg-btns').getBoundingClientRect(); const a = d.querySelector('.req-export-alert').getBoundingClientRect();
     return { alertBottom: Math.round(a.bottom), buttonsTop: Math.round(b.top), buttonsBottom: Math.round(b.bottom), noteTop: Math.round(n.top) }; })()`);
@@ -973,8 +896,6 @@ if (!ONLY_A61 && !ONLY_9C) {
   const stateAA = await contrastBoth(['.req-dlg-wrap .req-export'], 'a6-board29-unreachable-dark');
   check('A6 board 29: the failure state is AA in light and dark', stateAA.light.length === 0 && stateAA.dark.length === 0, JSON.stringify(stateAA));
   setMockSourceResponses({});
-  // Try again right away, the connection fixed: a refused token means Jira made no ticket, so there is nothing to wait for
-  // (the search grace of D10 is for a create whose outcome is unknown) and the ticket is made.
   await A.evalJs(`document.querySelector('[data-ui="export-go"]').click()`);
   let retryState = null;
   check('A6 board 29 (1): Try again right after a refused token makes the ticket (no "still checking" wait): Created SHOP-124',
@@ -986,8 +907,6 @@ if (!ONLY_A61 && !ONLY_9C) {
   if (await A.evalJs(`!!${DLG}`)) await A.evalJs(`document.querySelector('[data-ui="export-cancel"]').click()`);
   await until(() => A.evalJs(`!${DLG}`), 5000);
 
-  // Board 29 (1) on a preview that LOADS (Update asks Jira for the ticket's state first): the sentence and Try again, without
-  // "The preview stays open…" (no preview is shown yet).
   await A.evalJs(`location.hash = ${JSON.stringify(f6Hash)}`);
   await until(() => A.evalJs(`document.querySelector('#requirements-host [data-req-feature]')?.getAttribute('data-req-feature') === '${f6.seq}'`), 15000);
   await openExportMenu();
@@ -1014,7 +933,6 @@ if (!ONLY_A61 && !ONLY_9C) {
   await A.evalJs(`document.querySelector('[data-ui="export-cancel"]').click()`);
   await until(() => A.evalJs(`!${DLG}`), 5000);
 
-  // Start with Report back (D15): the run's pipeline row names the ticket; write-back reports to it (the mock records it)
   check('A6 D15: Ready to build shows Report back to SHOP-123, on, naming the status the connection moves it to',
     await until(() => A.evalJs(`(() => { const sw = document.querySelector('#requirements-host [data-ui="report-card"]'); if (!sw) return false;
       return sw.checked && sw.closest('label').textContent === 'Report back to SHOP-123'
@@ -1045,18 +963,12 @@ if (!ONLY_A61 && !ONLY_9C) {
   }
   for (const r of runs.values()) { try { r.orch?.stop?.(); } catch {} }
 }
-// ---- A6.1: start from a ticket (boards 32–36), in mock mode: jira-source linked with one connection; the shim's canned import answers
-// (four tickets; SHOP-124 with six comments, one by an app, and five attachments, two of them not offered); a mock download writes a tiny
-// body after WORCA_MOCK_DOWNLOAD_MS, a mock read takes READ_MS. Runs alone with --only=a61.
+
 if (!ONLY_A6 && !ONLY_9C) {
   const { linkPlugin } = await import(new URL('../src/core/plugin-store.mjs', import.meta.url).href);
   const { createProfile } = await import(new URL('../src/core/plugin-config.mjs', import.meta.url).href);
-  try { await linkPlugin('jira-source', fileURLToPath(new URL('../plugins/jira-source', import.meta.url))); } catch { /* the A6 section linked it */ }
-  try { createProfile('jira-source', 'acme', 'acme.atlassian.net (Cloud)'); } catch { /* the A6 section made it */ }
-  // After the A6 section, SHOP-124 is a ticket A6 created and one of its features follows it, so an import of it would start
-  // unlinked (D12). This section starts a feature linked to SHOP-124: the mock tracker starts afresh (null puts the canned answers
-  // back and restarts its ticket numbers and fingerprints) and A6's feature forgets the link, as Forget the link does (A6 D12).
-  // Alone (--only=a61) there is nothing to undo.
+  try { await linkPlugin('jira-source', fileURLToPath(new URL('../plugins/jira-source', import.meta.url))); } catch {}
+  try { createProfile('jira-source', 'acme', 'acme.atlassian.net (Cloud)'); } catch {}
   const { setMockSourceResponses } = await import(new URL('../src/core/plugin-shim.mjs', import.meta.url).href);
   const { forgetLink } = await import(new URL('../src/core/requirements/export.mjs', import.meta.url).href);
   const { getDb } = await import(new URL('../src/core/db.mjs', import.meta.url).href);
@@ -1085,8 +997,6 @@ if (!ONLY_A6 && !ONLY_9C) {
   check('A6.1 board 33: Start from a ticket opens with its title focused and four recently updated tickets; every other child of <body> is inert',
     await until(async () => (await A.evalJs(`(() => { const d = ${DLG}; return !!d && d.querySelector('h2').textContent === 'Start from a ticket'
       && document.activeElement === d.querySelector('h2') && d.querySelectorAll('[role="radiogroup"] input').length === 4; })()`)) && (await othersInert()), 15000));
-  // D3: the pick opens on the export setup's project (SHOP after the A6 section) or on All projects (no setup: --only=a61). Pick SHOP
-  // in the Jira project select as a user does, so the count line below names it either way.
   check('A6.1 D3: the Jira project select offers SHOP: Shop web; picking it lists "Recently updated in SHOP"',
     await until(() => A.evalJs(`(() => { const d = ${DLG}; const p = d?.querySelector('[data-ui="pick-project"]'); const o = p && p.querySelector('option[value="SHOP"]');
       if (!o || o.textContent !== 'SHOP: Shop web') return false;
@@ -1111,7 +1021,6 @@ if (!ONLY_A6 && !ONLY_9C) {
   await shot('a61-board34-preview');
   const previewAA = await contrastBoth(['.req-dlg-wrap .req-import-preview'], 'a61-board34-preview-dark');
   check('A6.1 board 34: the preview is AA in light and dark', previewAA.light.length === 0 && previewAA.dark.length === 0, JSON.stringify(previewAA));
-  // §9 says "untick the automation comment"; D8 has it unticked already (checked above), so the proof unticks a person's comment
   await click('[data-ui="ipv-com-10235"]');
   await click('[data-ui="ipv-use"]');
   check('A6.1 board 32: Use this ticket fills the form (title, the strip, three criteria, the comments file and three attachments) and releases the page',
@@ -1148,7 +1057,6 @@ if (!ONLY_A6 && !ONLY_9C) {
   check('A6.1 board 35: History records the import',
     await until(() => A.evalJs(`/^Imported SHOP-124 from Jira · /.test(${HOST}.querySelector('.req-history li span')?.textContent || '')`), 10000));
   await shot('a61-board35-read');
-  // Export ▾ › Export to Jira… on the imported feature: not Ready yet, so A6 asks for a reason first, then the again dialog in the import's words
   await A.evalJs(`(() => { document.querySelector('#requirements-host [data-ui="menu-export"]').click(); document.querySelector('#requirements-host [data-ui="mi-export"]').click(); })()`);
   await until(() => A.evalJs(`!!document.querySelector('[data-ui="export-reason"]')`), 10000);
   await A.evalJs(`(() => { const a = document.querySelector('[data-ui="export-reason"]'); a.value = 'The team refines it in Jira.';
@@ -1160,7 +1068,6 @@ if (!ONLY_A6 && !ONLY_9C) {
   await click('[data-ui="again-cancel"]');
   await until(() => A.evalJs(`!${DLG}`), 5000);
 
-  // 390 px (board 36, D19): the preview as a full-screen sheet that fits the screen, ← New feature first, three comments then Show all, 44 px targets
   await A.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await newFeature();
   await click('#requirements-host [data-ui="import-open"]');
@@ -1198,14 +1105,9 @@ if (!ONLY_A6 && !ONLY_9C) {
     await until(async () => !(await A.evalJs(`!!${DLG}`)) && (await noneInert()), 8000));
   await A.send('Emulation.clearDeviceMetricsOverride');
 }
-// ---- 9c: choosing the harness and model (boards 1-9), in mock mode. The mock offers Claude, Codex, Copilot and (greyed for the
-// repo) Qwen Code, but the catalog has no Qwen model, so this section seeds one the way a user would: a model of the global
-// catalog that names its harness. A project of its own (git, one commit, no brief) lets a new feature start with a code look.
-// Nothing here makes a real model call. Runs alone with --only=9c.
+
 if (!ONLY_A6 && !ONLY_A61) {
   const { settingsFile, readSettings } = await import(new URL('../src/core/settings.mjs', import.meta.url).href);
-  // settingsFile() is under HOME / USERPROFILE (home.mjs defaultRoot), not WORCA_HOME: this write reaches the proof's temp home
-  // only because the top of this file points WORCA_HOME, HOME and USERPROFILE at it. Never run this section without that.
   const cur = readSettings();
   writeFileSync(settingsFile(), JSON.stringify({ ...cur, models: [...(Array.isArray(cur.models) ? cur.models : []), { id: 'qwen3-coder-plus', label: 'Qwen3 Coder Plus', engine: 'qwen' }] }, null, 2));
   const dir9c = path.join(home, 'orders9c');
@@ -1234,7 +1136,6 @@ if (!ONLY_A6 && !ONLY_A61) {
   const stacked = (root) => A.evalJs(`(() => { const f = [...${root}.querySelectorAll('.req-who-field')].filter((x) => !x.hidden).map((x) => x.getBoundingClientRect());
     return { n: f.length, stacked: f.every((r, i) => i === 0 || (r.top >= f[i - 1].bottom - 1 && Math.abs(r.left - f[0].left) < 1)), fits: document.documentElement.scrollWidth === document.documentElement.clientWidth }; })()`);
 
-  // New feature (boards 1, 2, 7)
   check('9c board 1: New feature shows Who interviews (Harness, Model, Effort) and a note under them', await newForm());
   const who = await A.evalJs(`(() => { const b = document.querySelector('${WHO}'); return { legend: b.querySelector('.req-who legend')?.textContent,
     labels: [...b.querySelectorAll('.req-who-field > label')].map((l) => l.textContent), note: b.querySelector('.req-new-note')?.textContent || '' }; })()`);
@@ -1242,7 +1143,6 @@ if (!ONLY_A6 && !ONLY_A61) {
     who.legend === 'Who interviews' && who.labels.join('|') === 'Harness|Model|Effort' && /\$|no estimate|cost unknown/i.test(who.note), JSON.stringify(who));
   const harnesses = await opts(`${WHO} .req-who-harness`);
   const harnessText = await A.evalJs(`[...document.querySelector('${WHO} .req-who-harness').options].map((o) => o.textContent).join(' | ')`);
-  // Antigravity (the gemini slot) and Cursor are not Chat engines, so neither is offered.
   check('9c D6: the harness list offers Claude, Codex and Qwen Code, and never Cursor or Antigravity',
     ['claude', 'codex', 'qwen'].every((e) => harnesses.includes(e)) && !harnesses.includes('cursor') && !harnesses.includes('gemini')
       && !/cursor|antigravity/i.test(harnessText), harnessText);
@@ -1250,8 +1150,6 @@ if (!ONLY_A6 && !ONLY_A61) {
   await setSel(`${WHO} .req-who-harness`, 'codex');
   const codexModels = await opts(`${WHO} .req-who-model`);
   const codexNow = await A.evalJs(`document.querySelector('${WHO} .req-who-model').value`);
-  // The interview's role is Everyday tasks: with no role set, Codex's default is Worca's Everyday default (GET /api/settings
-  // roleDefaults), read here so a moved default does not turn this proof red.
   const codexDefault = await A.evalJs(`fetch('/api/settings').then((r) => r.json()).then((s) => s.roleDefaults?.codex?.everyday?.model || null)`);
   check('9c board 2: changing the harness to Codex refills Model with Codex models (no Claude one) and picks its default',
     codexModels.length > 0 && codexModels.join() !== claudeModels.join() && codexModels.every((m) => !m.startsWith('claude-'))
@@ -1293,7 +1191,6 @@ if (!ONLY_A6 && !ONLY_A61) {
   check('9c: the stored choice is Codex with its default model',
     await A.evalJs(`fetch('/api/requirements/${seq9}').then((r) => r.json()).then((d) => d.feature.model?.engine === 'codex' && d.feature.model?.model === ${JSON.stringify(codexDefault)})`));
 
-  // The code look as a step (board 5, D17)
   check('9c board 5 (D17): the code look is a step row "Code look" with Show what it found',
     await until(() => A.evalJs(`(() => { const r = document.querySelector('#requirements-host .req-step-look'); return !!r && /^Code look/.test(r.querySelector('.req-round-n')?.textContent || '')
       && r.querySelector('[data-ui="look-show"]')?.textContent === 'Show what it found'; })()`), 10000));
@@ -1302,7 +1199,6 @@ if (!ONLY_A6 && !ONLY_A61) {
   check('9c board 5: Show what it found opens the card "Code look: what Worca found"',
     await until(() => A.evalJs(`(() => { const c = document.querySelector('#requirements-host .req-orient'); return !!c && c.open && c.querySelector('summary')?.textContent.startsWith('Code look: what Worca found'); })()`), 4000));
 
-  // The model button and its dialog (boards 3, 4); the confirm on Codex -> Qwen Code
   await click('#requirements-host [data-ui="model-btn"]');
   check('9c board 3: the model button opens the dialog "Model for this feature" on the feature\'s harness',
     await until(async () => (await dlgTitle()) === 'Model for this feature', 6000) && (await A.evalJs(`${DLG}.querySelector('.req-who-harness').value`)) === 'codex');
@@ -1327,7 +1223,6 @@ if (!ONLY_A6 && !ONLY_A61) {
   check('9c board 3: the model dialog is AA in light and dark', modelAA.light.length === 0 && modelAA.dark.length === 0, JSON.stringify(modelAA));
   await closeDlg('model-cancel');
 
-  // The cost button and its dialog (board 6)
   await click('#requirements-host [data-ui="cost-btn"]');
   check('9c board 6: the cost button opens "Cost of this feature": the Step / Ran on / Cost table ends with "So far" (the mock books no step)',
     await until(async () => (await dlgTitle()) === 'Cost of this feature', 6000)
@@ -1337,7 +1232,6 @@ if (!ONLY_A6 && !ONLY_A61) {
   check('9c board 6: the cost dialog is AA in light and dark', costAA.light.length === 0 && costAA.dark.length === 0, JSON.stringify(costAA));
   await closeDlg('cost-close');
 
-  // The feature page, light and dark, at 1280 and 390 px
   const pageSel = ['#requirements-host .req-head .req-chips', '#requirements-host .req-step-look'];
   const pageAA = await contrastBoth(pageSel, '9c-feature-dark');
   check('9c: the feature header (cost and model buttons) and the code look step are AA in light and dark at 1280 px', pageAA.light.length === 0 && pageAA.dark.length === 0, JSON.stringify(pageAA));
@@ -1356,7 +1250,6 @@ if (!ONLY_A6 && !ONLY_A61) {
   await closeDlg('model-cancel');
   await A.send('Emulation.setDeviceMetricsOverride', DESKTOP);
 
-  // The product brief: Who makes it (board 9), then ⋯ > Refresh the brief
   await A.evalJs(`location.hash = '#requirements/brief/project/${key9c}'`);
   check('9c board 9: the brief page (none yet) shows Who makes it with the three selects',
     await until(() => A.evalJs(`(() => { const b = document.querySelector('#requirements-host .req-brief-who'); return !!b && b.querySelector('.req-who legend')?.textContent === 'Who makes it'

@@ -1,12 +1,3 @@
-/* ---------- Top bar (#topnav) ---------- */
-/* .app is the sidebar and .main-col; the column stacks the 48px bar over .main, which stays
-   the one scroll container (flex:1;min-height:0 above), so the run pages' sticky
-   .rd-bar/.hd-bar still pin to its top. The bar is a three-slot grid: the page name on the
-   left, search in the centre (240-440px), the actions on the right. The side tracks keep a floor:
-   the right one its content (Activity + New run), the left one the 32px collapse toggle. With 0
-   floors the centre grew to 440px first and both sides spilled under the search pill, which then
-   took their presses; now the centre and the page name give way. Every tier keeps it 48px tall.
-   HOUSE RULE: no comment inside a rule body and no closing brace in a comment. */
 .main-col{flex:1;min-width:0;height:100vh;display:flex;flex-direction:column;}
 .main-row{flex:1;min-width:0;min-height:0;display:flex;position:relative;}
 .topnav{flex:none;height:var(--topnav-h);display:grid;grid-template-columns:minmax(32px,1fr) minmax(240px,440px) minmax(max-content,1fr);
@@ -20,10 +11,6 @@
 .side-toggle svg{width:20px;height:20px;flex:none;}
 .side-toggle .side-toggle-fill,.side-toggle[aria-expanded="false"] .side-toggle-line{display:none;}
 .side-toggle[aria-expanded="false"] .side-toggle-fill{display:inline;}
-/* Activity (#topnav-activity, activity-menu.mjs): an outlined pill with one badge, the amber
-   Needs-you count in the Runs badge's colours, else a neutral count of new activity. Its panel
-   hangs fixed under it (side-flyout.mjs 'down') at the sidebar popups' layer, 43: Needs you (dense
-   rows that are links), Recent (quieter lines) and a footer link. */
 .topnav-act{flex:none;white-space:nowrap;}
 .topnav-act[aria-expanded="true"]{background:var(--hover);color:var(--ink);}
 .topnav-act:has(> .topnav-badge:not([hidden])){padding-right:6px;}
@@ -58,14 +45,9 @@
   border-top:1px solid var(--line);}
 .activity-foot-link{font-size:13px;font-weight:500;color:var(--ink-2);text-decoration:none;}
 .activity-foot-link:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px;}
-/* Search or ask (.tsearch, topnav-search.mjs): a 34px pill in the centre slot with its listbox under it,
-   as wide as the pill and 360px at least. Open, the pill wears the coral line (--search-line). Open, the whole search stacks at z 41 (nothing above it makes a stacking context): over
-   the run pages' sticky bars, the terminal pane (39) and the Ask dock (40), whose open sheet would cover
-   the listbox, and under the phone drawer (42), the flyouts (43), a tour (44) and the modals (50 and up).
-   Phones fold the pill into #tsearch-open (the "Responsive nav tiers" block); #tsearch-close lives only there. */
 .tsearch{position:relative;width:100%;min-width:0;}
 .tsearch.is-open{z-index:calc(var(--z-nav) + 1);}
-.tsearch .tsearch-open,.tsearch .tsearch-close{display:none;}   /* two classes: .btn sets display later */
+.tsearch .tsearch-open,.tsearch .tsearch-close{display:none;}
 .tsearch-field{display:flex;align-items:center;gap:9px;height:34px;padding:0 5px 0 12px;border:1px solid var(--line);border-radius:var(--r-sm);
   background:var(--field);color:var(--ink-3);cursor:text;transition:border-color .15s;}
 .tsearch-field:hover{border-color:var(--hover-outline);}
@@ -75,5 +57,4 @@
   font:400 var(--fs-body) var(--sans);-webkit-appearance:none;appearance:none;}
 .tsearch-input::placeholder{color:var(--ink-2);}
 .tsearch-input::-webkit-search-cancel-button,.tsearch-input::-webkit-search-decoration{-webkit-appearance:none;}
-/* The Keyboard shortcuts sheet (keys-sheet.mjs) */
-.keys-modal .card.keys-dlg{width:min(760px,100%);}   /* beats .viewer-modal .card's 860px (0,2,0) */
+.keys-modal .card.keys-dlg{width:min(760px,100%);}

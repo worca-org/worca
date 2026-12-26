@@ -1,8 +1,3 @@
-// test/ui-run-tabs-more-shared.test.mjs — the run pages' tab line: every tab on it, "More" only for those it cannot hold
-// (initDetailTabs opts.overflow), across both pages, the interface levels, git and the kinds of run. The engine itself is
-// covered by test/ui-detail-tabs.test.mjs. These run in the real app.js, loaded once for this file
-// (test/helpers/shared-app-boot.mjs): the matrix is which tabs each page's own table, level, git and repaint paths leave
-// on the line. ui-run-tabs-more.test.mjs keeps the header's CSS and the link that opens before the first hello.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
@@ -12,14 +7,12 @@ import { checkRows } from './helpers/rows.mjs';
 import { applyLevel } from '../ui/public/ui-level.mjs';
 import { applyGit } from '../ui/public/git-gate.mjs';
 
-// openLive() and openSaved() reset the app themselves, once per page they open, so the reset before each test is off.
 const app = useSharedApp({ before, beforeEach: () => {}, after });
 const runPage = runPageOn(app);
 const { detail: savedPage } = detailOn(app);
 
 const RANK = { simple: 0, advanced: 1, expert: 2 };
 
-/** One run screen's tab row, read the way the CSS draws it (jsdom applies no stylesheet). */
 function page(window, prefix) {
   const doc = window.document;
   const host = prefix === 'rd' ? '#run-detail' : '#hist-detail';
@@ -36,7 +29,6 @@ function page(window, prefix) {
     const hint = i.querySelector('.wfv-menu-hint');
     return `${i.getAttribute('aria-checked') === 'true' ? '✓ ' : ''}${i.querySelector('.wfv-menu-l').textContent}${hint ? ` ${hint.textContent}` : ''}`;
   });
-  /** The menu's rows (open, read, close); null without More. */
   const menu = () => {
     if (!more()) return null;
     click(window, more());
@@ -63,9 +55,6 @@ const ARTIFACT_FRAMES = [
 const stateFrame = (over = {}) => ({ type: 'state', runId: 'r1', id: 'p1', status: 'running', steps: [], subAgents: [],
   sessionHosts: { s1: {} }, branch: { source: 'main', feature: 'worca-cc/dark-p1', worktreeDir: '/tmp/wt' }, ...over });
 
-/** jsdom does no layout: a width for every run-page tab and its More button, a bar as wide as the test says, and a
- *  ResizeObserver and frames the test drives, until test `t` ends. All ten tabs draw 700px; with Memory (a run that changed
- *  memory), eleven draw 775px. Every page one test opens shares them. */
 const layouts = new WeakMap();
 function fakeLayout(window, t) {
   const kept = layouts.get(t);
@@ -89,7 +78,6 @@ function fakeLayout(window, t) {
   const frames = [];
   window.requestAnimationFrame = (fn) => frames.push(fn);
   window.cancelAnimationFrame = () => {};
-  /** The bar is now `px` wide: its observer reports it, and the frame runs. */
   const resize = (bar, px) => {
     room = px;
     const watching = observers.filter((o) => o.live && o.targets.includes(bar));
@@ -102,13 +90,11 @@ function fakeLayout(window, t) {
   return fake;
 }
 
-/** The interface level and git, as the page finds them. */
 function screen(doc, { level = 'expert', git = 'on' } = {}) {
   applyLevel(level, doc);
   applyGit({ available: git === 'on' }, doc);
 }
 
-/** A live git run with two artifacts and one session, open on its page. `layout`: the test's `t`, for fakeLayout. */
 async function openLive({ level = 'expert', route = 'running/r1', hello = {}, state = {}, git = 'on', frames = ARTIFACT_FRAMES, layout = null } = {}) {
   const ctx = await runPage();
   const fake = layout ? fakeLayout(ctx.window, layout) : null;
@@ -116,7 +102,7 @@ async function openLive({ level = 'expert', route = 'running/r1', hello = {}, st
   helloRun(ctx, { runId: 'r1', pipelineId: 'p1', ...hello });
   ctx.dispatch(stateFrame(state));
   for (const a of frames) ctx.dispatch({ ...a, runId: 'r1' });
-  ctx.dispatch(stateFrame(state));                        // a full repaint: the badges read the artifacts
+  ctx.dispatch(stateFrame(state));
   ctx.go(route);
   await ctx.settle(8);
   const p = page(ctx.window, 'rd');
@@ -129,7 +115,6 @@ const SAVED = {
   artifacts: [{ kind: 'live-log', relPath: 'live-log.ndjson' }, { kind: 'plan', relPath: 'plans/plan.md' }, { kind: 'result', relPath: 'result.diff' }],
 };
 
-/** The saved twin of openLive. */
 async function openSaved({ level = 'expert', route = 'details/overview', detail = SAVED, row = ROW, git = 'on', arms = null, layout = null } = {}) {
   const ctx = await savedPage({ detail, rows: [row], arms });
   const fake = layout ? fakeLayout(ctx.window, layout) : null;
@@ -140,11 +125,9 @@ async function openSaved({ level = 'expert', route = 'details/overview', detail 
   return { ctx, ...p, resize: (px) => fake.resize(p.bar(), px) };
 }
 
-// Table order, as both pages draw it when nothing folds.
 const LIVE_ROW = ['overview', 'task', 'diff', 'artifacts', 'actions', 'workflow', 'qa', 'logs', 'sessions', 'agents'];
 const SAVED_ROW = ['overview', 'task', 'diff', 'artifacts', 'actions', 'workflow', 'clarify', 'logs', 'sessions', 'agents'];
 const without = (row, ...keys) => row.filter((k) => !keys.includes(k));
-/** Every shown tab is on the line, and there is no More. */
 function allOnLine(p, row) {
   assert.deepEqual(p.row(), row);
   assert.equal(p.more(), null);
@@ -235,7 +218,6 @@ test('a run without a project: Artifacts opens first, in its table place', async
   ]);
 });
 
-/** A menu row's name, without its count and check. */
 const names = (rows) => rows.map((r) => r.replace(/^✓ /, '').replace(/ \d+$/, ''));
 
 test('a deep link into the last tab: lit in its place when wide, drawn just before More when narrow', async (t) => {
@@ -309,7 +291,7 @@ test('a level change while the page is open: the open tab gives way and More fol
   p.resize(400, 0);
   assert.equal(p.active(), 'agents');
   assert.ok(p.more());
-  applyLevel('simple', p.doc);                            // the five Simple tabs draw 335px
+  applyLevel('simple', p.doc);
   await p.ctx.settle(6);
   assert.equal(p.active(), 'overview');
   allOnLine(p, ['overview', 'task', 'diff', 'workflow', 'qa']);
@@ -320,9 +302,6 @@ test('a level change while the page is open: the open tab gives way and More fol
   assert.equal(p.active(), 'overview');
 });
 
-// --- the width fit (tab-fold.mjs) --------------------------------------------
-
-// A 375px screen leaves the bar 311px inside the page's 32px gutters.
 const NARROW = 311;
 const PAGES = [
   { name: 'live', open: openLive, route: 'running/r1/details/logs', row: LIVE_ROW, qa: 'qa' },
@@ -335,9 +314,9 @@ test('wide: every tab on the line in table order, no More', async (t) => {
     p.resize(1200);
     allOnLine(p, row);
     assert.equal(p.menu(), null);
-    p.resize(700);                                          // exactly the tabs' width
+    p.resize(700);
     allOnLine(p, row);
-    p.resize(699);                                          // Agents gives way, and More's 60 takes Sessions too
+    p.resize(699);
     assert.deepEqual(p.row(), without(row, 'sessions', 'agents'));
   } })));
 });
@@ -374,8 +353,6 @@ test('open a folded tab from More: it joins the line, lit, and another gives way
     assert.equal(p.doc.activeElement, p.btn('artifacts'));
   } })));
 });
-
-// --- the Memory tab on the line -------------------------------------------------------------
 
 const MEMORY = { changes: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', agentKey: 'implementer',
   added: [{ scope: 'global', name: 'a' }, { scope: 'global', name: 'b' }], modified: [], deleted: [], rejected: [], failed: [] }], totals: {} };

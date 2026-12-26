@@ -1,5 +1,3 @@
-// test/mcp-catalog.test.mjs — the MCP catalog and base reconciliation (MCP registry spec
-// §4.1 plugin paths, §4.4 bases + provisional names, §4.6 disabled plugins).
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, symlinkSync, realpathSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
@@ -33,7 +31,6 @@ async function reset() {
   rmSync(join(worcaHome(), 'mcp'), { recursive: true, force: true });
 }
 
-/** An installed (non-linked) plugin: lock entry + current -> versions/<sha7>. */
 function installFixture(name, sha, opts = {}) {
   const vdir = join(pluginDir(name), 'versions', sha.slice(0, 7));
   writeMcpPlugin(vdir, { name, ...opts });
@@ -97,17 +94,17 @@ test('hand-edited manual and policy definitions are re-checked on read: invalid 
 
 test('reconcile persists missing bases only; an API bump and a linked edit get one and keep it', async () => {
   await reset();
-  installFixture('inst-tools', 'fedcba9876543210fedcba9876543210fedcba98', { range: '>=4', mcpServers: { wiki: JIRA } });   // installed on an API-4 host
-  const dir = writeMcpPlugin(join(scratch, 'bump'), { name: 'bump-tools', range: '>=4' });   // ">=4" now negotiates 5
+  installFixture('inst-tools', 'fedcba9876543210fedcba9876543210fedcba98', { range: '>=4', mcpServers: { wiki: JIRA } });
+  const dir = writeMcpPlugin(join(scratch, 'bump'), { name: 'bump-tools', range: '>=4' });
   await linkPlugin('bump-tools', dir);
-  rmSync(join(worcaHome(), 'mcp'), { recursive: true, force: true });   // as if it arrived on an API-4 host
+  rmSync(join(worcaHome(), 'mcp'), { recursive: true, force: true });
   await reconcileMcpStore();
   assert.deepEqual({ ...(await readMcpStore()).bases }, { 'plugin:bump-tools/jira': 'jira', 'plugin:inst-tools/wiki': 'wiki' });
-  writeMcpPlugin(dir, { name: 'bump-tools', range: '>=4', mcpServers: { jira: JIRA, sentry: SENTRY } });   // the author edits
+  writeMcpPlugin(dir, { name: 'bump-tools', range: '>=4', mcpServers: { jira: JIRA, sentry: SENTRY } });
   await reconcileMcpStore();
   assert.deepEqual({ ...(await readMcpStore()).bases },
     { 'plugin:bump-tools/jira': 'jira', 'plugin:bump-tools/sentry': 'sentry', 'plugin:inst-tools/wiki': 'wiki' });
-  writeMcpPlugin(dir, { name: 'bump-tools', range: '>=4', mcpServers: { sentry: SENTRY } });   // a server leaves
+  writeMcpPlugin(dir, { name: 'bump-tools', range: '>=4', mcpServers: { sentry: SENTRY } });
   await reconcileMcpStore();
   assert.equal((await readMcpStore()).bases['plugin:bump-tools/jira'], 'jira', 'a base is never reassigned');
 });
@@ -127,12 +124,11 @@ test('boot maintenance reconciles the MCP store', async () => {
   await reset();
   const dir = writeMcpPlugin(join(scratch, 'boot'), { name: 'acme-tools' });
   await linkPlugin('acme-tools', dir);
-  writeMcpPlugin(dir, { name: 'acme-tools', mcpServers: { jira: JIRA, sentry: SENTRY } });   // edited after the link
+  writeMcpPlugin(dir, { name: 'acme-tools', mcpServers: { jira: JIRA, sentry: SENTRY } });
   await bootMaintenance();
   assert.equal((await readMcpStore()).bases['plugin:acme-tools/sentry'], 'sentry');
 });
 
-/** `worca plugin <args>` in a child process on this test's home. */
 const cliRun = (...args) => new Promise((res) => {
   const c = spawn(process.execPath, [CLI, 'plugin', ...args], { env: { ...process.env, WORCA_HOME: home, WORCA_MOCK: '1' }, cwd: scratch });
   let stdout = '';
@@ -146,7 +142,7 @@ test('every `worca plugin` command reconciles first; `plugin list` counts MCP se
   await reset();
   const dir = writeMcpPlugin(join(scratch, 'cli'), { name: 'acme-tools' });
   await linkPlugin('acme-tools', dir);
-  writeMcpPlugin(dir, { name: 'acme-tools', mcpServers: { jira: JIRA, sentry: SENTRY } });   // edited after the link
+  writeMcpPlugin(dir, { name: 'acme-tools', mcpServers: { jira: JIRA, sentry: SENTRY } });
   const r = await cliRun('list');
   assert.equal(r.code, 0, r.stderr);
   assert.equal((await readMcpStore()).bases['plugin:acme-tools/sentry'], 'sentry');
@@ -157,12 +153,12 @@ test('a reconcile that cannot write never fails a `worca plugin` command or the 
   await reset();
   const dir = writeMcpPlugin(join(scratch, 'dmg'), { name: 'acme-tools' });
   await linkPlugin('acme-tools', dir);
-  writeMcpPlugin(dir, { name: 'acme-tools', mcpServers: { jira: JIRA, sentry: SENTRY } });   // sentry still lacks a base
+  writeMcpPlugin(dir, { name: 'acme-tools', mcpServers: { jira: JIRA, sentry: SENTRY } });
   mkdirSync(dirname(serversFile()), { recursive: true });
-  writeFileSync(join(dirname(serversFile()), 'secrets.json'), '{"schema":1,"sets":{},}');   // damaged: every locked write refuses
+  writeFileSync(join(dirname(serversFile()), 'secrets.json'), '{"schema":1,"sets":{},}');
   const r = await cliRun('list');
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stderr, /warning: MCP registry reconcile skipped: MCP registry file mcp\/secrets\.json is damaged/);
-  await bootMaintenance();   // logs the failure and carries on
+  await bootMaintenance();
   assert.equal((await readMcpStore()).bases['plugin:acme-tools/sentry'], undefined, 'nothing was written');
 });

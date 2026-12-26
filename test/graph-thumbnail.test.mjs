@@ -39,8 +39,6 @@ test('thumbnailSvg degrades on empty, dangling and malformed input (never throws
       assert.equal(svg.includes('NaN'), false);
     } },
     { name: 'malformed nodes/wires entries never throw and never reach the markup', run: () => {
-      // `filter(Boolean)` kept `7` and indexed an id-less node under `undefined`, so
-      // a non-object wire found a `from` and threw on `w.from.port` (thumbnail.mjs:32).
       const junk = { version: 2, nodes: [null, 7, {}, ...TPL.nodes], wires: [{}, 'junk', { id: 'w0' }, ...TPL.wires] };
       const svg = thumbnailSvg(junk, portsFn, { width: 120, height: 64 });
       assert.equal((svg.match(/<rect /g) || []).length, 3, 'only the three real cards are drawn');
@@ -52,8 +50,6 @@ test('thumbnailSvg degrades on empty, dangling and malformed input (never throws
 });
 
 test('a card astride the corridor detours in the tile, and no vertex is clipped out of it', () => {
-  // n_blk straddles the straight y=199 corridor between task and end, so the one
-  // wire has to route around it — a rounded corner (Q) is the proof.
   const detour = { version: 2,
     nodes: [{ id: 'n_task', kind: 'task', x: 60, y: 143, config: {} },
       { id: 'n_blk', kind: 'agent', key: 'planner', x: 380, y: 130, config: {} },
@@ -70,8 +66,6 @@ test('a card astride the corridor detours in the tile, and no vertex is clipped 
   }
   assert.match(svg, /<path [^>]*stroke="#B7B7BC"/, 'a plain wire is grey');
   assert.equal(d.includes('NaN'), false);
-  // Every vertex, through the tile's own <g transform>, lands inside the viewport:
-  // the fit bounds unioned the route, so a detour is never clipped away.
   const [, tx, ty, z] = svg.match(/translate\((-?[\d.]+) (-?[\d.]+)\) scale\((-?[\d.]+)\)/).map(Number);
   const nums = d.match(/-?\d+(?:\.\d+)?/g).map(Number);
   for (let i = 0; i < nums.length; i += 2) {

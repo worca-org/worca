@@ -1,11 +1,9 @@
-// test/http-body.test.mjs — readBodyCapped: a response body read up to a byte cap, stopped there, the connection let go.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { readBodyCapped } from '../src/core/http-body.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-/** A web stream of `chunks` that counts how many it handed out and whether it was cancelled. */
 function webStream(chunks) {
   const seen = { pulls: 0, cancelled: false };
   let i = 0;
@@ -20,7 +18,6 @@ function webStream(chunks) {
   return { stream, seen };
 }
 
-/** An async iterable of `chunks` that counts its pulls and whether `return()` released it. */
 function iterable(chunks) {
   const seen = { pulls: 0, returned: false };
   let i = 0;

@@ -1,8 +1,3 @@
-// test/helpers/fake-soffice.mjs — a POSIX stand-in for LibreOffice's `soffice --headless --convert-to pdf --outdir <d> <src>`.
-// It writes `<outdir>/<src base>.pdf`, counts its calls in `<dir>/calls`, and fails (`mode-fail`) or hangs (`mode-hang`)
-// when those files exist beside it. A hang waits on a child `sleep` (pid in `<dir>/hang.pid`), as soffice waits on
-// soffice.bin: only a process-GROUP kill stops that child. Marker files, not env: the converter passes a scrubbed env,
-// which each call records in `<dir>/env` (one NAME=value per line) so a test can see what reached soffice.
 import { writeFileSync, chmodSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDir } from './tmp.mjs';
@@ -24,7 +19,6 @@ b=$(basename "$src"); b=\${b%.*}
 printf '%%PDF-1.4\\n%% fake from %s\\n' "$(basename "$src")" > "$out/$b.pdf"
 `;
 
-/** → { dir, bin, calls(), mode(name|null), hangPid(), envNames(), cleanup() }. `dir` holds `soffice` (put it first on PATH for the server). */
 export function makeFakeSoffice() {
   const dir = tmpDir('worca-fake-soffice-');
   const bin = join(dir, 'soffice');

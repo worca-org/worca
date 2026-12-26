@@ -1,9 +1,3 @@
-// test/api-chat-home-pins.test.mjs — GET/PUT /api/chat-home/pins: the Chat home's pinned workflows, one ordered list
-// per person in settings.json (src/shared/home-pins.mjs, src/core/settings.mjs chatHomePinsFor).
-//
-// SANDBOX: HOME/USERPROFILE point at a temp dir and WORCA_HOME is removed, so the settings file is never the real
-// ~/.worca-cc one; WORCA_TEST_ALLOW_HOME_FALLBACK lets the settings readers see that sandboxed file (same boot as
-// test/settings-api.test.mjs).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -66,7 +60,7 @@ test('PUT rejects a non-list with 400 and writes nothing', async () => {
 
 test('per person: two signed-in people keep separate lists; the local list is untouched', async () => {
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   try {
     await put({ pins: ['wf_a'] }, { 'x-test-user': 'Ada@example.com' });
     await put({ pins: [] }, { 'x-test-user': 'bob@example.com' });

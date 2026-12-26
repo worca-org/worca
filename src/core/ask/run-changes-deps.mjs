@@ -1,5 +1,3 @@
-// src/core/ask/run-changes-deps.mjs — the plain-run bundle of propose_changes (plan 08, C5): present only when the
-// turn has a thread. The rule lives in src/core/run-changes.mjs (runChangesCheck), over the thread's run links.
 import { runChangesCheck } from '../run-changes.mjs';
 import { listRunLinks } from './store.mjs';
 import { readPrState } from '../runs/run-record.mjs';

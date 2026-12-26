@@ -1,6 +1,3 @@
-// test/step-model-slots.test.mjs — the node model chain per engine (plans/cascading-settings-design.md §4.2, §8 test 4):
-// an engine-owned node pick > the engine's step slot (project > user > team) > the template; a pick of the other
-// engine is skipped whole; resolveStepModels reads the same slots.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -103,8 +100,6 @@ test('§7: a run names each node model that came from a slot, and where the slot
   assert.deepEqual(slotSourceLines('claude', nodes, { planner: { model: 'gpt-5.5', source: 'team' } }), ['claude model "gpt-5.5" for planner from the team policy (models.claude.steps.planner)']);
 });
 
-// No silent fallbacks (#990 slice 2): a dropped pick is named once in state.warnings, the log and the audit at start;
-// the manifest keeps `wanted` and the resume point the lines, so a resume shows the same warnings without a second log line.
 function pausingRunners(getOrch, seen) {
   return {
     clarifier: okClarifier,
@@ -112,7 +107,7 @@ function pausingRunners(getOrch, seen) {
     producer: pausingOnce(getOrch, seen, { session: false }),
   };
 }
-const PLAN_DROP = 'Plan: claude-opus-5-5 is not on OpenAI Codex, runs gpt-5.6-sol';   // Worca's Deep thinking default for Codex (#1450)
+const PLAN_DROP = 'Plan: claude-opus-5-5 is not on OpenAI Codex, runs gpt-5.6-sol';
 const auditOf = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(id).map((r) => r.text);
 const warnLines = (logs, line) => logs.filter((l) => l.level === 'warn' && String(l.text || l.message || '').includes(line)).length;
 

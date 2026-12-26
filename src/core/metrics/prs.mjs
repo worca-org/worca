@@ -1,15 +1,3 @@
-// src/core/metrics/prs.mjs
-// Pull-request states for the delivery timeline (docs/team-metrics.md "Timeline"). A run record
-// is written when the run ends, before its PR exists, so the merge is joined in at read time from
-// three sources, most trusted first:
-//   1. PR event files on the worca-metrics branch (`.worca-metrics/prs/<number>.json`), written
-//      by the optional GitHub Action (docs/team-metrics-pr-events.md);
-//   2. the GitHub CLI: one batched GraphQL query per 30 branches, or for an Azure DevOps repo one
-//      REST listing of its PRs for the window (a Bitbucket repo: one query per 10 branches), cached in
-//      ~/.worca-cc/metrics/pr-cache.json (a merged PR is never asked about again);
-//   3. this machine's own pipelines table (pr_url / pr_state, no dates).
-// Every source is optional. Without gh and without the Action the page still renders; the
-// status block says which source was missing so the page can explain the gap. Never throws.
 import { execFile } from 'node:child_process';
 import { lstat, readdir, readFile, realpath, mkdir } from 'node:fs/promises';
 import { join, sep } from 'node:path';
@@ -31,19 +19,18 @@ import { stripAllForgesExcept } from '../host-credentials.mjs';
 export const PR_EVENTS_DIR = 'prs';
 export const MAX_EVENT_FILE_BYTES = 64 * 1024;
 export const GH_BATCH = 30;
-export const MAX_LOOKUPS = 600;               // per request: the page asks for the window it shows
-export const OPEN_TTL_MS = 10 * 60_000;       // an open PR (or none yet) is re-asked after this
-export const NONE_OLD_TTL_MS = 24 * 3_600_000; // …or after a day, once the run is a month old
+export const MAX_LOOKUPS = 600;
+export const OPEN_TTL_MS = 10 * 60_000;
+export const NONE_OLD_TTL_MS = 24 * 3_600_000;
 export const GH_STATUS_TTL_MS = 5 * 60_000;
 const DAY = 86_400_000;
 export const AZURE_CONCURRENCY = 4;
-export const AZURE_LOOKBACK_MS = 60 * DAY;   // a PR is looked for from 60 days before the earliest run's end
+export const AZURE_LOOKBACK_MS = 60 * DAY;
 export const AZURE_MAX_PAGES = 10;
 const AZ_STATE = { active: 'OPEN', completed: 'MERGED', abandoned: 'CLOSED' };
 const BB_STATE = { OPEN: 'OPEN', MERGED: 'MERGED', DECLINED: 'CLOSED', SUPERSEDED: 'CLOSED' };
 const STATES = new Set(['OPEN', 'MERGED', 'CLOSED']);
 
-/** Runs gh, with no secret but GitHub's own. */
 function defaultRun(cmd, args, { timeout = 30_000 } = {}) {
   return new Promise((resolve) => {
     try {
@@ -57,24 +44,19 @@ function defaultRun(cmd, args, { timeout = 30_000 } = {}) {
 
 let _run = defaultRun;
 let _now = () => Date.now();
-let _ghStatus = null;          // { state, detail, at }
+let _ghStatus = null;
 
 const isoOrNull = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null);
 const lower = (s) => String(s || '').toLowerCase();
-/** github.com slugs are exactly "owner/repo"; every other host keeps its host segment. */
 export const isGithubSlug = (slug) => typeof slug === 'string' && /^[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(slug);
 export const isAzureSlug = (slug) => typeof slug === 'string' && /^dev\.azure\.com\/[^/]+\/[^/]+\/[^/]+$/i.test(slug);
 export const isBitbucketSlug = (slug) => typeof slug === 'string' && /^bitbucket\.org\/[^/]+\/[^/]+$/i.test(slug);
-/** 'github' | 'azure' | 'bitbucket' | null — which lookup a record slug can use. */
 export const forgeOfSlug = (slug) => (isGithubSlug(slug) ? 'github' : isAzureSlug(slug) ? 'azure' : isBitbucketSlug(slug) ? 'bitbucket' : null);
-/** A Bitbucket metrics slug → its repository coordinates (Bitbucket workspace ids and repo slugs are lowercase). */
 export const bitbucketCoordsForSlug = (slug) => {
   const m = /^bitbucket\.org\/([^/]+)\/([^/]+)$/i.exec(String(slug || ''));
   return m ? { host: 'bitbucket.org', owner: m[1].toLowerCase(), repo: m[2].toLowerCase() } : null;
 };
 
-/** GitHub "…/pull/12", Azure DevOps "…/pullrequest/12" or Bitbucket "…/pull-requests/12" → { repo: <metrics slug>, number } | null.
- *  null for a Bitbucket Server PR: the timeline has no lookup for that host. */
 export function parsePrUrl(url) {
   const gh = parseGithubPrUrl(url, { lenient: true });
   if (gh) return { repo: `${gh.owner}/${gh.repo}`, number: gh.number };
@@ -85,7 +67,6 @@ export function parsePrUrl(url) {
   return null;
 }
 
-/** One PR event file (v1) → a normalised PR, or null when it is not one. */
 export function parsePrEvent(text) {
   let v;
   try { v = JSON.parse(text); } catch { return null; }
@@ -105,7 +86,6 @@ export function parsePrEvent(text) {
   };
 }
 
-/** Every PR event under a metrics worktree. Same guards as the run records (read.mjs). */
 export async function readPrEventsFromDir(dir) {
   const out = [];
   for (const p of [join(dir, METRICS_DIR), join(dir, METRICS_DIR, PR_EVENTS_DIR)]) {
@@ -130,10 +110,6 @@ export async function readPrEventsFromDir(dir) {
   return out;
 }
 
-// ---- gh ------------------------------------------------------------------------------------
-
-/** 'ok' | 'missing' (no gh on PATH) | 'unauthenticated' | 'unanswered' (gh was too slow and ended: it asks GitHub; or it could not start, and `detail` says why).
- *  Memoised for a few minutes, the last for one: each ask can hold the page for the whole time limit. */
 export async function ghStatus() {
   const now = _now();
   if (_ghStatus && now - _ghStatus.at < (_ghStatus.state === 'unanswered' ? NO_ANSWER_MS : GH_STATUS_TTL_MS)) return _ghStatus;
@@ -147,7 +123,6 @@ export async function ghStatus() {
 const gqlString = (s) => JSON.stringify(String(s));
 const PR_FIELDS = 'number url title state createdAt mergedAt closedAt headRefName baseRefName';
 
-/** One GraphQL document for up to GH_BATCH {repo, branch} lookups, aliased q0…qN. */
 export function buildBranchQuery(lookups) {
   const parts = lookups.map((l, i) => {
     const [owner, name] = l.repo.split('/');
@@ -161,11 +136,6 @@ function fromGhNode(repo, n) {
   return { repo, number: n.number, url: n.url || null, title: n.title || null, head: n.headRefName || null, base: n.baseRefName || null, state: n.state, createdAt: isoOrNull(n.createdAt), mergedAt: isoOrNull(n.mergedAt), closedAt: isoOrNull(n.closedAt), via: 'gh' };
 }
 
-/**
- * @returns {Promise<{results: Map<string, object[]>, error: string|null}>} key "repo#branch"
- *   (lower-cased repo) → PRs. A lookup GitHub could not answer (no access, unknown repo) is
- *   left out, so it is asked again next time rather than cached as "no PR".
- */
 export async function lookupBranchesViaGh(lookups) {
   const results = new Map();
   let error = null;
@@ -186,8 +156,6 @@ export async function lookupBranchesViaGh(lookups) {
   return { results, error };
 }
 
-// ---- Azure DevOps --------------------------------------------------------------------------
-
 const stripHeads = (ref) => (typeof ref === 'string' ? ref.replace(/^refs\/heads\//, '') : null);
 function fromAzurePr(slug, coords, p) {
   const state = AZ_STATE[p?.status];
@@ -198,11 +166,6 @@ function fromAzurePr(slug, coords, p) {
     closedAt: isoOrNull(p.closedDate), via: 'azure' };
 }
 
-/**
- * Azure has no batch query like GraphQL aliases: list each repo's PRs once for the window, match branches locally.
- * `truncated`: repos whose listing hit AZURE_MAX_PAGES inside the window (D22; surfaced in status, m5).
- * @returns {Promise<{results: Map<string, object[]>, error: string|null, auth: 'unauthenticated'|null, truncated: string[]}>}
- */
 export async function lookupBranchesViaAzure(lookups, { coordsFor = azureCoordsForSlug, now = _now() } = {}) {
   const byRepo = new Map();
   for (const l of lookups) {
@@ -218,34 +181,28 @@ export async function lookupBranchesViaAzure(lookups, { coordsFor = azureCoordsF
   await mapWithCap([...byRepo.values()], AZURE_CONCURRENCY, async (g) => {
     let coords;
     let listing;
-    try {                                          // everything that can throw stays inside: mapWithCap is Promise.all
+    try {
       coords = await coordsFor(g.slug);
       if (!coords) { error ||= `no Azure DevOps repository is known for ${g.slug}`; return; }
       listing = await listPullRequests(coords, { minTime: new Date(g.from - AZURE_LOOKBACK_MS).toISOString(), maxPages: AZURE_MAX_PAGES });
     } catch (e) {
       if (e.kind === 'auth') auth = 'unauthenticated';
       error ||= String(e.message || e);
-      return;                                      // not cached: asked again next time
+      return;
     }
     let unset = false;
     for (const b of g.branches) {
       const found = listing.prs
         // Why: A fork can have a branch of the same name; its pull request is not this run's.
-        .filter((p) => !p.forkSource && p.sourceRefName === `refs/heads/${b}`)   // a fork's same-named branch is not this run's
+        .filter((p) => !p.forkSource && p.sourceRefName === `refs/heads/${b}`)
         .map((p) => fromAzurePr(g.slug, coords, p)).filter(Boolean);
-      // M2: a listing cut off at AZURE_MAX_PAGES proves nothing about a branch it did not reach. Leave it unset:
-      // unknown (null) in the join, never cached as "no PR", asked again next time.
       if (found.length || listing.complete) results.set(`${lower(g.slug)}#${b}`, found);
       else unset = true;
     }
-    // n8: name the repo only when the cap actually left a branch unknown. If every branch was found inside
-    // the cap, the cut-off listing lost nothing, and a timeline notice would be noise.
     if (unset) truncated.push(g.slug);
   });
   return { results, error, auth, truncated: truncated.sort() };
 }
-
-// ---- Bitbucket Cloud ----------------------------------------------------------------------
 
 function fromBitbucketPr(slug, coords, p, merged) {
   const state = BB_STATE[p?.state];
@@ -256,12 +213,6 @@ function fromBitbucketPr(slug, coords, p, merged) {
     closedAt: state === 'OPEN' ? null : isoOrNull(p.closed_on) || merged || isoOrNull(p.updated_on), via: 'bitbucket' };
 }
 
-/**
- * Bitbucket's BBQL filters by source branch: one query per 10 branches of each repo, every state. A MERGED PR's merge
- * date costs one more read (D8) and is cached for good with it.
- * @returns {Promise<{results: Map<string, object[]>, error: string|null, auth: 'unauthenticated'|null, truncated: string[]}>}
- *   truncated: the repos whose cut-off listing left a branch unknown (the Azure n8 rule).
- */
 export async function lookupBranchesViaBitbucket(lookups, { coordsFor = bitbucketCoordsForSlug } = {}) {
   const byRepo = new Map();
   for (const l of lookups) {
@@ -274,7 +225,7 @@ export async function lookupBranchesViaBitbucket(lookups, { coordsFor = bitbucke
   let error = null;
   let auth = null;
   await mapWithCap([...byRepo.values()], AZURE_CONCURRENCY, async (g) => {
-    try {                                        // everything that can throw stays inside: mapWithCap is Promise.all
+    try {
       const coords = coordsFor(g.slug);
       if (!coords) { error ||= `no Bitbucket repository is known for ${g.slug}`; return; }
       const listing = await listPullRequestsForBranches(coords, [...g.branches]);
@@ -284,11 +235,10 @@ export async function lookupBranchesViaBitbucket(lookups, { coordsFor = bitbucke
       for (const b of g.branches) {
         const found = listing.prs.filter((p) => p?.source?.branch?.name === b)
           .map((p) => fromBitbucketPr(g.slug, coords, p, merged.get(p.id) ?? null)).filter(Boolean);
-        // A listing cut off by its page cap proves nothing about a branch it did not reach (M2): leave it unknown.
         if (found.length || listing.complete) results.set(`${lower(g.slug)}#${b}`, found);
         else unset = true;
       }
-      if (unset) truncated.push(g.slug);         // n8: name the repo only when the cap actually left a branch unknown
+      if (unset) truncated.push(g.slug);
     } catch (e) {
       if (e.kind === 'auth') auth = 'unauthenticated';
       error ||= String(e.message || e);
@@ -296,8 +246,6 @@ export async function lookupBranchesViaBitbucket(lookups, { coordsFor = bitbucke
   });
   return { results, error, auth, truncated: truncated.sort() };
 }
-
-// ---- cache ---------------------------------------------------------------------------------
 
 export function cachePath() { return join(metricsRoot(), 'pr-cache.json'); }
 
@@ -313,10 +261,9 @@ async function saveCache(cache) {
     await mkdir(metricsRoot(), { recursive: true });
     await writeFileAtomic(cachePath(), JSON.stringify(cache));
   // Why: A full disk here must not fail the whole request: the answers are already in hand.
-  } catch { /* a cache that cannot be written is only slower next time */ }
+  } catch {}
 }
 
-/** A cached answer is final once a PR merged; otherwise it is re-asked after a TTL. */
 export function cacheFresh(entry, { now = _now(), runEndedMs = null } = {}) {
   if (!entry || !Array.isArray(entry.prs) || !Number.isFinite(entry.checkedAt)) return false;
   if (entry.prs.some((p) => p.state === 'MERGED')) return true;
@@ -324,8 +271,6 @@ export function cacheFresh(entry, { now = _now(), runEndedMs = null } = {}) {
   const ttl = entry.prs.length === 0 && old ? NONE_OLD_TTL_MS : entry.prs.every((p) => p.state === 'CLOSED') && entry.prs.length ? NONE_OLD_TTL_MS : OPEN_TTL_MS;
   return now - entry.checkedAt < ttl;
 }
-
-// ---- local pipelines -----------------------------------------------------------------------
 
 function localPrs(ids) {
   const out = new Map();
@@ -340,15 +285,12 @@ function localPrs(ids) {
         out.set(row.id, { repo: parsed?.repo || null, number: row.pr_number ?? parsed?.number ?? null, url: row.pr_url, title: null, state, createdAt: null, mergedAt: null, closedAt: null, via: 'local' });
       }
     }
-  } catch { /* no DB (a CLI-less reader): skip */ }
+  } catch {}
   return out;
 }
 
-// ---- resolve -------------------------------------------------------------------------------
-
 const RANK = { OPEN: 0, CLOSED: 1, MERGED: 2 };
 const VIA_RANK = { local: 1, gh: 2, azure: 2, bitbucket: 2, action: 3 };
-/** The better of two answers for one PR: a more final state, then a more trusted source. */
 function better(a, b) {
   if (!a) return b;
   if (RANK[b.state] !== RANK[a.state]) return RANK[b.state] > RANK[a.state] ? b : a;
@@ -364,29 +306,13 @@ function sanitizeLookup(x) {
   return { id: x.id, repos, branch, pr, endedMs: Number.isFinite(endedMs) ? endedMs : null };
 }
 
-/** A sink: a metrics slug (its git worktree), or { slug, projectDir } — read where that project's branch copy lives
- *  (without git: the HTTPS snapshot, P6; the worktree a git session left until the snapshot exists). */
 const sinkDir = (sink) => (typeof sink === 'string' ? worktreePath(sink) : readableBranchDir(sink.slug, sink.projectDir ?? null));
 
-/**
- * @param {object} p
- * @param {object[]} p.runs      [{ id, repos, branch, pr, endedAt }] from prLookupFor() (shared/timeline).
- * @param {Array<string|{slug: string, projectDir: string|null}>} p.sinks  metrics slugs (or sinks) whose branch copies may hold PR events.
- * @param {boolean} [p.useGh]
- * @param {boolean} [p.useAzure]
- * @param {boolean} [p.useBitbucket]
- * @param {(slug: string) => Promise<{org,project,repo}|null>} [p.coordsFor]  Azure coordinates of a metrics slug.
- * @returns {Promise<{ prs: Object<string, object[]|null>, status: object }>} status: gh/ghDetail/ghError;
- *   azure ('unused'|'missing'|'unauthenticated'|'ok'), azureError, azureTruncated (repos whose listing hit
- *   AZURE_MAX_PAGES and left a branch unknown); bitbucket ('unused'|'missing'|'unauthenticated'|'ok'),
- *   bitbucketError, bitbucketTruncated (the same for Bitbucket); actionRepos, unsupportedRepos, checked.
- */
 export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAzure = true, useBitbucket = true, coordsFor = azureCoordsForSlug } = {}) {
   const now = _now();
   const lookups = runs.map(sanitizeLookup).filter(Boolean).slice(0, MAX_LOOKUPS);
   const status = { gh: 'unused', ghDetail: null, ghError: null, azure: 'unused', azureError: null, azureTruncated: [], bitbucket: 'unused', bitbucketError: null, bitbucketTruncated: [], actionRepos: [], unsupportedRepos: [], checked: 0 };
 
-  // 1. Action events, indexed by repo#branch and repo#number.
   const byBranch = new Map();
   const byNumber = new Map();
   const actionRepos = new Set();
@@ -404,12 +330,10 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
   }
   status.actionRepos = [...actionRepos];
 
-  // 2. Local pipelines (this machine's own runs).
   const local = localPrs(lookups.map((l) => l.id));
 
-  // 3. gh / Azure DevOps / Bitbucket, for the repo#branch pairs the Action has not answered.
   const cache = await loadCache();
-  const need = new Map();   // key → { repo, branch, endedMs, forge }
+  const need = new Map();
   const unsupported = new Set();
   for (const l of lookups) {
     if (!l.branch) continue;
@@ -466,18 +390,15 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
     }
   }
 
-  // Join per run — keep the source the cache recorded (Azure, Bitbucket), default gh for older entries (m5).
   const prs = {};
   for (const l of lookups) {
-    const found = new Map();   // repo#number → pr
+    const found = new Map();
     let known = false;
     const add = (p) => {
       if (!p) return;
       const k = `${lower(p.repo)}#${p.number ?? p.url}`;
       found.set(k, better(found.get(k), p));
     };
-    // The record's own `pr` carries no state, so on its own it proves nothing about a merge:
-    // it only helps to find the PR's event when the Action has written one.
     if (l.pr) {
       const parsed = parsePrUrl(l.pr.url);
       const repo = parsed?.repo || l.repos[0] || null;
@@ -495,8 +416,6 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
         else if (cached && Array.isArray(cached.prs)) { known = true; cached.prs.forEach((p) => add({ ...p, via: p.via || 'gh' })); }
       }
     }
-    // A PR known only from this machine's table is still a real PR, but "no PR" is only claimed
-    // when the Action, GitHub, Azure DevOps or Bitbucket actually answered for the run's branch.
     prs[l.id] = found.size ? [...found.values()] : known ? [] : null;
   }
   return { prs, status };
@@ -504,15 +423,6 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
 
 export const MAX_LISTED_EVENTS = 5000;
 
-/**
- * Every PR the Action recorded for the scope's repositories whose life overlaps [from, to): the
- * Timeline shows the ones no recorded run points at as work done outside Worca. Only the
- * Action's files can answer this — gh is asked per branch, never "list everything".
- * @param {object} p
- * @param {Array<string|{slug: string, projectDir: string|null}>} p.sinks  metrics slugs (or sinks) whose branch copies hold the events.
- * @param {string[]} p.repos  the scope's repositories (slugs); events of other repos are dropped.
- * @returns {Promise<{ prs: object[], truncated: boolean, actionRepos: string[] }>}
- */
 export async function listPrEvents({ sinks = [], repos = [], from = null, to = null } = {}) {
   const now = _now();
   const want = new Set(repos.map(lower));
@@ -541,18 +451,11 @@ export async function listPrEvents({ sinks = [], repos = [], from = null, to = n
   return { prs: out.slice(0, MAX_LISTED_EVENTS), truncated: out.length > MAX_LISTED_EVENTS, actionRepos: [...actionRepos] };
 }
 
-// ---- the GitHub Action ---------------------------------------------------------------------
-
 export const PR_WORKFLOW_PATH = '.github/workflows/worca-metrics-pr-events.yml';
 export const PR_WORKFLOW_TEMPLATE = new URL('./pr-events-workflow.yml', import.meta.url);
 
 export async function prWorkflowText() { return readFile(PR_WORKFLOW_TEMPLATE, 'utf8'); }
 
-/**
- * Write the PR-events workflow into a project (`worca metrics pr-workflow`). Never overwrites a
- * file that differs unless `force`: the team may have edited it.
- * @returns {Promise<{ path: string, status: 'created'|'updated'|'unchanged'|'differs' }>}
- */
 export async function installPrWorkflow(projectDir, { force = false } = {}) {
   const text = await prWorkflowText();
   const path = join(projectDir, ...PR_WORKFLOW_PATH.split('/'));

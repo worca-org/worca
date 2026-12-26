@@ -1,4 +1,3 @@
-// test/db-migrate-v73.test.mjs — req_starts (plans/requirements-a2-design.md §3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -30,7 +29,6 @@ test('req_starts has an index on pipeline_id (startByPipelineId), fresh and on a
   assert.ok(hasIndex(db, 'req_starts_pipeline'), 'a fresh DB');
   const plan = db.prepare("EXPLAIN QUERY PLAN SELECT * FROM req_starts WHERE pipeline_id = 'x'").all().map((r) => r.detail).join(' ');
   assert.match(plan, /req_starts_pipeline/);
-  // a dev DB that got req_starts before the index existed: the reconcile path adds it
   db.exec('DROP INDEX req_starts_pipeline');
   migrate(db);
   assert.ok(hasIndex(db, 'req_starts_pipeline'), 'reconciled on a DB stamped current');

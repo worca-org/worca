@@ -1,4 +1,3 @@
-// test/db-migrate-v71.test.mjs — v71: utility_cost_ledger (Smart run naming spend, no run behind it).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

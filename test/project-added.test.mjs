@@ -1,6 +1,3 @@
-// test/project-added.test.mjs — what runs after a project is added (src/core/project-added.mjs), the work the app and
-// `worca add` share: team metrics and team policy discovery for a Git project, then its readiness. Repositories with
-// no origin, so discovery records "no origin" without the network. In process, no CLI child, no real claude.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';

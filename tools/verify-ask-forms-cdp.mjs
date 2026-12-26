@@ -6,8 +6,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-/** A valid one-page PDF with a correct xref, built here so Chromium's viewer has
- *  something real to render (a truncated file would make the PDF check meaningless). */
 function minimalPdf() {
   const objs = [
     '<</Type/Catalog/Pages 2 0 R>>',
@@ -26,17 +24,15 @@ function minimalPdf() {
   return Buffer.from(out, 'latin1');
 }
 
-// The screenshots stay after the run: they are not under the temp home.
 const SHOTS = process.env.ASK_FORMS_SHOTS || path.join(tmpdir(), 'worca-ask-forms-shots');
 const proof = createProof({ checks: proofChecks(import.meta.url) });
 const { log, check } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- a home of the proof's own + the app server in process. It listens with its /ws: the question frame needs it.
 const proj = await proof.tempDir('worca-askforms-proj-');
 const { mod: { _testing, _testing: { ctx: { runs } } }, base } = await startProofServer({ home: await proof.tempDir('worca-askforms-home-'),
   // Why: Before HOME moves, git reads this machine's config: a signed commit could wait for a key.
-  async seed() {   // once HOME has moved: git then reads no setting of this machine
+  async seed() {
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
     }
@@ -46,7 +42,6 @@ const { mod: { _testing, _testing: { ctx: { runs } } }, base } = await startProo
   } });
 log(`server on ${base}`);
 
-// ---- Chrome. A call has no time limit.
 const { send, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--disable-gpu', '--use-mock-keychain', '--window-size=1400,1000'] }),
   { timeoutMs: 0 });
 const pageErrors = [];
@@ -59,9 +54,6 @@ const evalJs = async (expr) => {
 await send('Runtime.enable');
 await send('Page.enable');
 
-// ---- a REAL mock run, held at its clarify question, then that entry's pendingQuestion is REPLACED with the form fixture
-// and re-broadcast. The run, the card, the detail route and the file route are all the real ones; only the ask's shape
-// is substituted, because minting one is the agent's job, not this view's.
 const { ASK_FORM_FIXTURE } = await import(new URL('../test/helpers/ask-form-fixture.mjs', import.meta.url).href);
 
 const api = async (p, init) => {
@@ -75,14 +67,9 @@ const runId = started.body.runId;
 const entry = runs.get(runId);
 for (let i = 0; i < 400 && !entry.pendingQuestion; i += 1) await sleep(100);
 if (!entry.pendingQuestion) throw new Error('the mock run never reached a question');
-// The dir the file route resolves for THIS run — the route's own resolver, reached
-// through _testing so the tool and the server can never disagree on it.
 const runDir = await _testing.askFilesRunDir(runId);
 if (!runDir) throw new Error('the file route resolves no run dir for the mock run');
 
-// The snapshot the fixture's manifest names, written exactly as
-// snapshotAskFiles writes one: <runDir>/ask-files/<askId>/<index><ext>, plus the
-// manifest.json readAskFileEntry resolves an index through (`stored` + `mime`).
 const askDir = path.join(runDir, 'ask-files', ASK_FORM_FIXTURE.askId);
 await mkdir(askDir, { recursive: true });
 const PNG_1x1 = Buffer.from(
@@ -111,8 +98,6 @@ for (const theme of ['light', 'dark']) {
 
   check(`${theme}: the form mounts in the run page's question panel`,
     await evalJs(mountedJs));
-  // The check the prototype needed: `hidden` must actually hide, against an
-  // author display:flex. jsdom computes no layout, so this is the only real proof.
   check(`${theme}: EVERY hidden .af- node computes display:none under real CSS`,
     await evalJs(`(() => {
       const hidden = [...document.querySelectorAll('.af-form [hidden]')];
@@ -158,9 +143,6 @@ for (const theme of ['light', 'dark']) {
       }
       return true;
     })()`));
-  // The question this tool exists for. The frame sits in the fixture's
-  // "Report" tab: select that tab first (a hidden pane has no box), scroll the
-  // frame into view for the screenshot, then measure.
   const pdfOk = await evalJs(`(() => {
     const f = document.querySelector('[data-af-pdf="frame"]');
     if (!f) return 'no frame';
@@ -173,7 +155,7 @@ for (const theme of ['light', 'dark']) {
     return r.width > 100 && r.height > 100 ? 'sized' : 'collapsed';
   })()`);
   check(`${theme}: the PDF frame is present, unsandboxed and laid out`, pdfOk === 'sized', String(pdfOk));
-  await sleep(900);                                   // let the viewer paint before the shot
+  await sleep(900);
 
   await mkdir(SHOTS, { recursive: true });
   await send('Page.captureScreenshot', { format: 'png' })

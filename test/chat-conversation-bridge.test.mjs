@@ -8,7 +8,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import * as askStore from '../src/core/ask/store.mjs';
 import * as C from '../src/core/chat/conversations.mjs';
 
-useTempHome(after);   // the stub-deps bridge cases below bind conversations in a throwaway store
+useTempHome(after);
 
 test('stripBotMention removes only this bot\'s token and keeps everything else as typed (M2)', () => {
   assert.equal(stripBotMention('<@BOT1> what is running?', 'BOT1'), 'what is running?');
@@ -26,7 +26,6 @@ test('refusalText maps browser confirmations to Open in worca, busy to busy, res
     assert.equal(refusalText({ status: 409, body: { code, error: 'x' } }), SAY.confirmInWorca(null), code);
   }
   assert.equal(refusalText({ status: 403, body: { error: 'y', needsPolicyAck: true } }), SAY.confirmInWorca(null));
-  // With a configured worcaUrl the confirmation names this conversation's link; without one, how to get there.
   const linked = refusalText({ status: 409, body: { code: 'sync-diverged' } }, { thread: 'https://w.example/#chat/ask_0123abcd' });
   assert.match(linked, /nothing was started\. Confirm it in worca: https:\/\/w\.example\/#chat\/ask_0123abcd$/);
   assert.match(SAY.confirmInWorca(null), /Open worca in a browser and pick this conversation under Chat/);
@@ -60,7 +59,6 @@ test('followUpError reads a failed event turn from a 200 card answer only (revie
 test('parseChatMembers: id=identity pairs; bad ids and identities actorOf would refuse are skipped', () => {
   const m = parseChatMembers('123=ada@example.com,\n 456 = local , bad id=x, 789=, =y, 42=a<b>, 43=a' + String.fromCharCode(0x2028) + 'b, 44=a' + String.fromCharCode(0x85) + 'b');
   assert.deepEqual([...m], [['123', 'ada@example.com'], ['456', 'local']]);
-  // A Teams member is their Entra object id (a 36-char GUID); ids stay capped at 64.
   const t = parseChatMembers(`8a3e1f2b-1234-4cde-9abc-0123456789ab=ada@example.com, ${'x'.repeat(64)}=bob, ${'y'.repeat(65)}=eve`);
   assert.deepEqual([...t.keys()], ['8a3e1f2b-1234-4cde-9abc-0123456789ab', 'x'.repeat(64)]);
   assert.doesNotMatch(SAY.notMember, /Discord/, 'the not-member notice names no platform');
@@ -106,7 +104,7 @@ test('receipts: settle(null) only removes ⏳; fail maps to ❌; no target, a ba
   await rx.settle(T('B'), 'fail');
   await rx.ack(null); await rx.ack({ ...T('C'), messageId: '' }); await rx.settle(T('D'), 'work');
   assert.deepEqual(calls, [`A+${MARK.work}`, `A-${MARK.work}`, `B-${MARK.work}`, `B+${MARK.fail}`, `D-${MARK.work}`]);
-  await createReceipts({}).ack(T('E'));   // no react: a resolved no-op
+  await createReceipts({}).ack(T('E'));
 });
 
 test('receipts: transient failures retry a bounded number of times, permanent ones never; nothing rejects; logs once per channel and text', async () => {
@@ -153,7 +151,6 @@ test('refusal kinds: busy, gates, cost limit, turn cap and browser confirmations
   assert.equal(cardRefusal({ status: 409, body: { error: 'a turn in flight' } }).failed, false);
   assert.equal(cardRefusal({ status: 409, body: { code: 'sync-diverged' } }).failed, false);
   assert.equal(cardRefusal({ status: 400, body: { error: 'card is not proposed' } }).failed, true);
-  // Chat runs: source branch: a card Start with no branch is a question in the conversation, never a failure.
   assert.deepEqual(cardRefusal({ status: 400, body: { code: 'source-branch-required', error: 'pick a branch' } }), { text: SAY.askBranch, failed: false });
   assert.match(SAY.askBranch, /Which branch should this run start from\? Reply with its name/);
   assert.deepEqual(cardRefusal({ status: 400, body: { code: 'source-branch-fixed-missing', error: 'The fixed source branch "x" no longer exists.' } }),
@@ -162,10 +159,6 @@ test('refusal kinds: busy, gates, cost limit, turn cap and browser confirmations
   assert.equal(turnRefusalText({ ok: false, status: 403, error: 'cost limit' }), SAY.budget);
 });
 
-
-// ── a throw after the ack (plan decision 9), over stub deps and a temp store ──
-// The real-deps e2e cannot make startTurn, applyCard, scopeLabel or listMessages throw, so each post-ack catch is
-// pinned here: such a throw ends ❌ with "That did not work", or keeps ⏳ while the reply can still arrive.
 let stubSeq = 0;
 function stubBridge(ask = {}, { watch = () => {}, host = {}, config = {}, deps = {} } = {}) {
   const posts = [];
@@ -193,7 +186,7 @@ function stubBridge(ask = {}, { watch = () => {}, host = {}, config = {}, deps =
     log: (level, m) => logs.push(`${level}: ${m}`),
     watch,
     ask: {
-      createThread: ({ createdBy }) => askStore.createThread({ createdBy }),   // a binding references a real Ask thread
+      createThread: ({ createdBy }) => askStore.createThread({ createdBy }),
       deleteThread: (id) => { deleted.push(id); },
       listMessages: () => [],
       initialScope: async () => null,
@@ -206,10 +199,9 @@ function stubBridge(ask = {}, { watch = () => {}, host = {}, config = {}, deps =
     },
     ...deps,
   });
-  /** One inbound message (a mention on C1, else a reply in a bound thread); resolves its id once every reaction landed. */
   const say = async (text, chatId = 'C1', extra = {}) => {
     const messageId = `sm${++stubSeq}`;
-    const { meta: moreMeta = {}, ...fields } = extra;   // chat context: replyTo / attachments / history, meta.isGroup / link
+    const { meta: moreMeta = {}, ...fields } = extra;
     const meta = { platform: 'discord', messageId, guildId: 'G1', mentionsBot: chatId === 'C1', botId: 'BOT1', ...moreMeta };
     await bridge.handleMessage({ plugin: 'stub-chat', channelId: 'main', platform: 'discord', msg: { chatId, userId: 'U1', text, meta, ...fields } })
       .catch((err) => { logs.push(`escaped: ${err?.message || err}`); });
@@ -232,9 +224,9 @@ test('post-ack throws in a bound thread: startTurn, applyCard and listMessages e
     ['listMessages', { listMessages: () => boom('listMessages') }],
   ]) {
     const s = stubBridge();
-    await s.say('<@BOT1>');                               // a bare mention binds ST<n> with the default deps
+    await s.say('<@BOT1>');
     const th = s.threads[0];
-    const s2 = stubBridge(ask);                          // the same store binding, read by a bridge whose deps throw
+    const s2 = stubBridge(ask);
     const id = await s2.say('please answer', th);
     assert.deepEqual(s2.opsOn(id), FAILED, name);
     assert.equal(s2.failPosts(th).length, 1, name);
@@ -286,7 +278,6 @@ test('a throw while checking a started reply keeps ⏳: the reply is still on it
   assert.ok(!s2.logs.some((m) => m.startsWith('escaped')));
 });
 
-// ── chat context (discord-chat 0.4.0) ──────────────────────────────────────────────────────────────────────────────
 const FILE = { name: 'notes.md', contentType: 'text/markdown', size: 9, url: 'https://cdn.discordapp.com/a/notes.md' };
 const REPLY = { author: 'Alice', text: 'the plan', at: '2026-11-03T09:58:00.000Z', link: 'https://discord.com/channels/G1/C1/r1', attachments: [FILE] };
 const OLDER = { author: 'Bob', text: 'earlier', at: '2026-11-03T09:50:00.000Z', link: 'https://discord.com/channels/G1/C1/h1' };
@@ -368,10 +359,6 @@ test('chat context: files or a reply in a bound thread are a turn, never a typed
   assert.equal(t.calls.length, 1, 'an empty message with no context is still ignored');
 });
 
-// ── live status messages (discord-chat 0.5.0) ──────────────────────────────────────────────────────────────────────
-// A channel with liveStatus posts "⏳ Working on it…" when a turn starts, edits it with the elapsed time and the
-// activity (one edit per tick, only when the text changed, never during a 429 wait) and edits it into the reply's
-// first part. Clock and ticker are fakes: tick() runs the bridge's interval callback by hand.
 const WORKING_TEXT = '⏳ Working on it… this message will update.';
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 function liveBridge(ask = {}, { host = {}, live = true, gate = null, hold = null } = {}) {
@@ -384,14 +371,13 @@ function liveBridge(ask = {}, { host = {}, live = true, gate = null, hold = null
   const threads = [];
   const s = stubBridge({ listMessages: () => msgs.slice(), ...ask }, {
     host: {
-      // `gate(options)` returns an error to throw for that send (a 429, a deleted message, a worker that is down).
       sendMessage: async ({ chatId, message, options }) => {
         const err = gate ? gate(options || null) : null;
         if (err) throw err;
-        const wait = hold ? hold(options || null, message) : null;   // a promise: this send lands only when it settles
+        const wait = hold ? hold(options || null, message) : null;
         if (wait) await wait;
         posts.push({ chatId, message, options: options || null });
-        const n = ++stubSeq;   // ids unique across every bridge of this file (one store)
+        const n = ++stubSeq;
         if (options?.thread) { threads.push(`LT${n}`); return { ok: true, detail: { threadId: `LT${n}`, messageIds: [`LH${n}`] } }; }
         if (options?.edit) return { ok: true, detail: { messageIds: [options.edit.messageId] } };
         return { ok: true, detail: { messageIds: [`LM${n}`] } };
@@ -433,7 +419,7 @@ test('live status: posted at turn start with typing; progress edits are throttle
   L.bridge.progress(c, { type: 'ask-block', messageId: 'OTHER', block: { kind: 'tool', name: 'Bash', status: 'running', input: {} } });
   await L.tick(6000);
   assert.deepEqual(L.editsOf(id).map((p) => p.message.body[0].value), ['⏳ Working on it… · 5 s\nReading files…']);
-  await L.tick(1000);                                  // same 5 s step, same activity: no edit
+  await L.tick(1000);
   assert.equal(L.editsOf(id).length, 1);
   L.bridge.progress(c, { type: 'ask-delta', messageId: 'A1', text: 'The ans' });
   await L.tick(4000);
@@ -447,7 +433,7 @@ test('live status: a tick that fires a few ms early still shows the step it stan
   await L.say('<@BOT1> hello there');
   const id = C.listStatuses(L.conv(L.threads[0]).id)[0].platformMessageId;
   await flush();
-  await L.tick(4998);   // the interval's own clock ran ahead of the wall clock
+  await L.tick(4998);
   assert.deepEqual(L.editsOf(id).map((p) => p.message.body[0].value), ['⏳ Working on it… · 5 s']);
 });
 
@@ -492,7 +478,6 @@ test('live status: a 429 on a progress edit waits retry_after; a deleted status 
   assert.equal(M.editsOf(id).length, 0, 'no edit while retry_after runs');
   await M.tick(6000);
   assert.equal(M.editsOf(id).length, 1, 'progress resumes after retry_after');
-  // The status message was deleted on the platform: the reply is posted as a new message, exactly once.
   fail = { once: false, err: Object.assign(new Error('channel or message not found (x)'), { kind: 'plugin', permanent: true }) };
   M.bridge.progress(c, { type: 'ask-delta', messageId: 'A1', text: 'x' });
   refused = 0;
@@ -547,7 +532,6 @@ test('live status: refusals, failures and stops become the status message; never
     assert.deepEqual(C.listStatuses(c.id), [], name);
     assert.equal(L.intervals.size, 0, name);
   }
-  // A turn that ends in error or is stopped: its reply row's line goes into the status message.
   for (const [status, text, want] of [['error', '', /The reply failed: boom/], ['stopped', '', /Stopped before any reply/]]) {
     const L = liveBridge();
     await L.say('<@BOT1> hello there');
@@ -564,7 +548,7 @@ test('live status: a reply that finishes before its status knows the row still l
   let L;
   L = liveBridge({ startTurn: async () => {
     L.msgs.push(L.reply());
-    await L.bridge.reconcile(L.conv());   // the thread's own queue, mid-start
+    await L.bridge.reconcile(L.conv());
     return { ok: true, assistantMessageId: 'A1' };
   } });
   await L.say('<@BOT1> hello there');
@@ -578,7 +562,7 @@ test('live status: a reply that finishes before its status knows the row still l
 
 test('live status: a typed answer to an open question shows the status when it starts a turn; a saved answer ends it', async () => {
   const base = liveBridge();
-  await base.say('<@BOT1>');                           // a bare mention: no turn, no status
+  await base.say('<@BOT1>');
   const th = base.threads[0];
   assert.equal(base.statusPost(th), undefined);
   const T = liveBridge({ listMessages: () => [...textQuestion, ...T.msgs], applyCard: async () => ({ status: 200, body: { turn: { assistantMessageId: 'A2' } } }) });
@@ -616,7 +600,7 @@ test('live status: a progress edit still in flight lands before the final edit, 
 
 test('live status: a typed answer whose follow-up is queued waits by card id, then becomes the reply or the error', async () => {
   const base = liveBridge();
-  await base.say('<@BOT1>');                           // a bare mention: the bound thread, no turn
+  await base.say('<@BOT1>');
   const th = base.threads[0];
   for (const [d, want] of [[{ assistantMessageId: 'A3' }, 'the answer'], [{ error: 'no model available' }, SAY.answeredNoReply('no model available')]]) {
     let ready = null;
@@ -665,16 +649,13 @@ test('live status: off for a channel without it, and a plugin without typing sti
 });
 
 test('live status restart sweep: a status left working becomes Interrupted, or the finished reply; a live one is never touched', async () => {
-  // Before the restart: a turn started and its status was bound (the row is in the store).
   const A = liveBridge();
   await A.say('<@BOT1> hello there');
   const c = A.conv(A.threads[0]);
   const id = C.listStatuses(c.id)[0].platformMessageId;
-  // A worker reconnect while the turn runs: the same bridge's reconcile keeps the live status as it is.
   await A.bridge.reconcile(c);
   assert.equal(A.editsOf(id).length, 0);
   assert.equal(C.listStatuses(c.id).length, 1);
-  // A restart: a new bridge; the sweep marked the turn's row cut off with no text.
   const B = liveBridge();
   B.msgs.push(B.reply({ status: 'error', text: '', blocks: [{ kind: 'notice', text: 'interrupted by restart' }] }));
   await B.bridge.reconcile(c);
@@ -684,7 +665,6 @@ test('live status restart sweep: a status left working becomes Interrupted, or t
   await B.bridge.reconcile(c);
   assert.equal(B.posts.length, 1, 'once');
 
-  // A reply that finished before the restart is still edited into its status message.
   const D = liveBridge();
   await D.say('<@BOT1> hello again');
   const c2 = D.conv(D.threads[0]);
@@ -695,7 +675,6 @@ test('live status restart sweep: a status left working becomes Interrupted, or t
   assert.equal(E.editsOf(id2).at(-1).message.body[0].value, 'the answer');
   assert.equal(E.posts.filter((p) => !p.options).length, 0);
 
-  // A transient failure keeps the row; the next pass (the worker's reconnect) finishes it.
   const F = liveBridge({ startTurn: async () => ({ ok: true, assistantMessageId: 'A9' }) });
   await F.say('<@BOT1> third');
   const c3 = F.conv();

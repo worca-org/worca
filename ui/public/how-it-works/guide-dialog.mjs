@@ -1,22 +1,12 @@
-// The shared "How it works" dialog shell: dots, "N of M", Skip / Back / Next, the × (inline SVG),
-// arrow keys, the Tab trap, Escape, a backdrop with a grace window and focus returning to the
-// opener. Workspaces (workspace-guide.mjs) and every module explainer open through it, so they
-// look and behave alike. It paints the steps it is given; the caller decides what a close means.
 import { layoutDialog } from '../dialog-layout.mjs';
 import { button, h, svg } from '../dom.mjs';
 import { guardModal, trapTabKey } from '../modal-guard.mjs';
 
-/** A backdrop click this soon after opening is a double-click's second press on the new scrim. */
 export const BACKDROP_GRACE_MS = 450;
 
 const closeIcon = (doc) => svg(doc, 'svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor',
   'stroke-width': 2, 'stroke-linecap': 'round', 'aria-hidden': 'true' }, svg(doc, 'path', { d: 'M6 6l12 12M18 6L6 18' }));
 
-/**
- * Open a walkthrough over the current page. onClose(how) runs once, AFTER the modal is gone, the
- * guard released and focus restored: 'finish' | 'skip' | 'close' (×, Escape, backdrop) | 'tour'.
- * @returns {{ close:(how?:string)=>void, goTo:(i:number)=>void, index:()=>number, modal:HTMLElement }}
- */
 export function openGuideDialog({
   doc, id, steps, buildArt = () => [], finishLabel = 'Done', tour = null, tourPlacement = 'primary', dataset = {}, onClose = () => {},
 }) {
@@ -29,7 +19,7 @@ export function openGuideDialog({
   let closed = false;
 
   const dots = el('span', 'wg-dots');
-  dots.setAttribute('aria-hidden', 'true');                 // "N of M" says the same to a screen reader
+  dots.setAttribute('aria-hidden', 'true');
   for (const s of steps) { const d = el('span', 'wg-dot'); d.dataset.step = s.id; dots.append(d); }
   const stepOf = el('span', 'wg-step-of');
   stepOf.setAttribute('aria-live', 'polite');
@@ -55,8 +45,6 @@ export function openGuideDialog({
   modal.setAttribute('aria-modal', 'true');
   modal.setAttribute('aria-labelledby', titleId);
   modal.append(card);
-  // On the modal itself: a key typed here is handled here and goes no further, so neither
-  // modal-guard's nor the spotlight tour's nor a page's document listener also acts on it.
   modal.addEventListener('keydown', onKey);
   const openedAt = Date.now();
   const guard = guardModal(modal, {

@@ -1,6 +1,3 @@
-// The words for a cost, a duration, an age, a date and a file size, once for the app, the chat and the CLI. The tables
-// name each caller whose edges differ (what it shows for nothing, how it rounds), so a change to a shared rule shows here
-// which surface it moves.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -24,8 +21,6 @@ import { formatWhen } from '../ui/public/memory-view.mjs';
 import { runRowLabel } from '../ui/public/artifact-picker.mjs';
 
 const table = (fn, rows) => { for (const [input, want] of rows) assert.equal(fn(input), want, `${String(input)}`); };
-
-// ---- money ----
 
 test('a cost: grouped dollars, real spend under a cent never reads as free, nothing for no number', () => {
   table(fmtUsd, [[null, '$0.00'], [undefined, ''], [NaN, ''], ['x', ''], [-1, '$-1.00'], [0, '$0.00'], [0.004, '<$0.01'],
@@ -130,8 +125,6 @@ test('the Requirements page: spend and its limit are grouped alike; a range with
   assert.equal(await messageCost(0.001, 0.004), '<$0.01');
 });
 
-// ---- times of day ----
-
 test('a time of day is told on the reader\'s own clock: 24 hours or 12 by the language', () => {
   const t = Date.parse('2026-10-16T18:05:00Z');
   const said = (locale, at = t) => clockTime(at, { locale, timeZone: 'UTC' }).replace(/\s/g, ' ');
@@ -142,7 +135,7 @@ test('a time of day is told on the reader\'s own clock: 24 hours or 12 by the la
 });
 
 test('a time of day on another day leads with its weekday, further off with its date, in the reader\'s zone and in English', () => {
-  const now = Date.parse('2026-10-16T10:00:00Z');   // a Friday
+  const now = Date.parse('2026-10-16T10:00:00Z');
   const said = (iso, o) => clockTime(iso, { now, locale: 'en-GB', timeZone: 'UTC', ...o });
   assert.equal(said('2026-10-16T23:59:00Z'), '23:59');
   assert.equal(said('2026-10-17T00:00:00Z'), 'Sat 00:00');
@@ -159,7 +152,7 @@ test('a time of day on another day leads with its weekday, further off with its 
 });
 
 test('a reset or a deadline: its day leads while it is to come, and once it is over the time stands alone', () => {
-  const now = new Date(2026, 9, 16, 23, 0).getTime();   // a Friday
+  const now = new Date(2026, 9, 16, 23, 0).getTime();
   const at = (day, h) => new Date(2026, 9, day, h, 0);
   assert.equal(dueTime(at(17, 3), now), `Sat ${clockTime(at(17, 3))}`);
   assert.equal(dueTime(at(16, 23.5), now), clockTime(at(16, 23.5)));
@@ -178,8 +171,6 @@ test('a time of day follows the computer to another time zone', (t) => {
   assert.deepEqual(said, ['12:00', '21:00', '08:00']);
 });
 
-// ---- durations ----
-
 test('a duration: seconds, then minutes and seconds, then hours and minutes', () => {
   table(fmtDuration, [[null, '0s'], [undefined, ''], [NaN, ''], [-1, ''], [0, '0s'], [499, '0s'], [500, '1s'], [59_499, '59s'],
     [59_500, '1m 0s'], [130_000, '2m 10s'], [3_599_600, '1h 0m'], [3_660_000, '1h 1m']]);
@@ -190,8 +181,6 @@ test('duration per caller: the run cards read 0s for nothing, the design round c
   table(fmtElapsed, [[null, '0s'], [undefined, '0s'], [NaN, '0s'], [-5, '0s'], [1_600, '1s'], [59_900, '59s'], [3_720_000, '1h 2m']]);
   table(DEFAULT_FMT.duration, [[null, '0s'], [undefined, '0s'], [1_600, '1s'], [130_000, '2m 10s']]);
 });
-
-// ---- ages ----
 
 const NOW = Date.parse('2026-06-15T12:00:00.000Z');
 const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -236,8 +225,6 @@ test('a date as the pages print it: local time to the minute, nothing for no dat
   assert.equal(runRowLabel({ id: 'r1', title: 'Fix it', startedAt: at }), 'Fix it · r1 · 2026-01-05 07:08');
   assert.equal(runRowLabel({ id: 'r1' }), 'r1 · r1');
 });
-
-// ---- sizes ----
 
 test('a file size: bytes, whole KB, one decimal from a MB; the same words on the page and in the prompt', () => {
   for (const fn of [sizeLabel, sizeText, coreSizeLabel]) {

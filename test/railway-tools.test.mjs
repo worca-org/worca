@@ -1,6 +1,3 @@
-// test/railway-tools.test.mjs — tools/railway/worca-railway.mjs: targets, redaction, image refs,
-// argument parsing, and the secret rules (values never on a command line or in output; names-only
-// listings; --service always explicit; --yes for every change). Railway, ssh and HTTP are faked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync } from 'node:fs';
@@ -43,7 +40,6 @@ test('imageRef: versions expand, full refs validate, :latest is refused', () => 
   for (const bad of ['', 'worca', 'ghcr.io/me/worca', 'ghcr.io/me/worca:tag;rm -rf /', '$(id)']) assert.throws(() => imageRef(t, bad), /not an image reference/, bad);
 });
 
-/** A fake world: railway (api + variable + ssh config), ssh, npm, docker; records every call. */
 function world({ vars = { GH_TOKEN: SECRET, WORCA_MOCK: '1', SEALED: null, RAILWAY_X: 'y' }, image = 'ghcr.io/worca-org/worca:1.4.0', stdin = '', fetchImpl } = {}) {
   const calls = [];
   const out = [];

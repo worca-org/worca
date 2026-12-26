@@ -1,6 +1,3 @@
-// test/ui-settings-modules.test.mjs — the parts of the Settings page on a host of their own: what each card sends, what it says when
-// the server refuses or does not answer, and that two of them on one page of code keep apart. The page they make together is pinned
-// by the tests that boot the app.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, CUT_OFF, LOST } from './helpers/fake-host.mjs';
@@ -24,7 +21,6 @@ const toasts = () => [...page.document.querySelectorAll('.toast')].map((t) => t.
 const say = (node, type) => node.dispatchEvent(new page.window.Event(type, { bubbles: true }));
 const type = (id, value) => { byId(id).value = value; say(byId(id), 'input'); };
 const card = (id, save, inner, extra = '') => `<section class="card" id="${id}">${inner}<div class="card-actions">${extra}<button type="button" id="${save}">Save</button></div></section>`;
-/** The host object app.js hands over: every element of the page by its id in camel case. */
 const hostOf = (...ids) => Object.fromEntries(ids.map((id) => [id.replace(/-(\w)/g, (_, c) => c.toUpperCase()), byId(id)]));
 
 test('one card: Save waits for an edit, a refused field is marked, a lost answer never says "Not saved"', async () => {
@@ -162,7 +158,6 @@ test('Tags: what the team sets is shown locked and not sent; a rename whose answ
   assert.deepEqual(page.sent('POST'), [['/api/labels/rename', { from: 'site', to: 'web' }]]);
   assert.deepEqual([byId('labelsSettingsError').textContent, byId('labelsSettingsError').hidden], [UNREACHABLE_DETAIL, false]);
 
-  // A second card starts with no team and no tags of its own.
   const b = createTagsCard({ deps: page.deps(known()).deps });
   b.paintTagDimsSettings({ enforceTags: false });
   assert.deepEqual([byId('tagsEnforce').disabled, byId('tagsTeamNote').hidden], [false, true]);

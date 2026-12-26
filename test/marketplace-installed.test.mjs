@@ -1,4 +1,3 @@
-// test/marketplace-installed.test.mjs — the Installed tab controller against a fake page (CONTRACT §3.5) and fake deps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -105,8 +104,7 @@ test('Nothing installed yet: "Browse {n} plugins" switches tabs through page.set
 
 test('the switch acts at once; a refusal puts it back and says why', async () => {
   let answer = ok({ ok: true, enabled: false });
-  const busy = [];   // the switch's disabled state while its POST is out
-  // A browser's focus fixup drops focus from a control that turns disabled (jsdom keeps it): the fake drops it.
+  const busy = [];
   const drop = () => { sw.disabled = false; sw.blur(); sw.disabled = true; };
   const { doc, window, log } = world({ api: { 'POST /api/plugins/github-source/enable': () => { busy.push(sw.disabled); drop(); return answer; } } });
   const sw = doc.querySelector('input.mk-enable[data-name="github-source"]');
@@ -317,7 +315,6 @@ test('Leftover data: Purge opens its own danger dialog; the delete runs only fro
   let answer = no(409, { error: 'plugin is installed' });
   const { doc, log, click, page, tabs } = world({ orphans: [{ name: 'telegram-chat', dataDir: '/h/.worca-cc/plugins/telegram-chat/data' }],
     catalog: [{ name: 'telegram-chat', iconKind: 'chatChannels' }], api: { 'DELETE /api/plugins/telegram-chat/data': () => answer } });
-  // As the page does: the reload re-renders the tab, and the purged leftover (the dialog's opener) is gone.
   page.load = async (o = {}) => { log.loads.push(o); page.state = { ...page.state, orphans: [] }; tabs.installed.render(page.state, doc.getElementById('host'), page); };
   click('section.mk-leftover [data-act="purge"][data-name="telegram-chat"]');
   await settle();
@@ -396,14 +393,13 @@ test('a 409 holds the dialog until the re-read lands; the Blocked view keeps foc
   await settle();
   const p = doc.getElementById('mk-dialog');
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  p.querySelector('[data-dlg="close"] .ic').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));   // a disabled Close’s glyph
+  p.querySelector('[data-dlg="close"] .ic').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   assert.deepEqual([dialogShown(doc), p.getAttribute('aria-busy'), p.querySelector('[data-dlg="cancel"]').disabled], [true, 'true', true],
     'held while the references are re-read');
   release(ok(used));
   await settle();
   assert.equal(p.dataset.kind, 'blocked');
   assert.equal(doc.activeElement, p.querySelector('.mk-dlg-close'), 'the focused Remove left with the old foot: focus stays inside');
-  // Another dialog takes over while a 409 is re-read: the late answer never paints into it.
   const again = world({ api: {
     'GET /api/plugins/github-source': DETAIL({ taskSources: [{ id: 'github' }] }),
     'GET /api/plugins/github-source/references': () => (again.reads++ === 0 ? ok({ references: [] }) : new Promise((r) => { release = r; })),
@@ -550,7 +546,7 @@ test('a preview that lands after a sheet or dialog opened meanwhile hands nothin
   const noGit = provided.updateOne('slack-chat');
   await settle();
   const sheet = doc.createElement('div');
-  sheet.className = 'viewer-modal mk-sheet-host';      // the person opened a sheet meanwhile (a git fetch can take seconds)
+  sheet.className = 'viewer-modal mk-sheet-host';
   doc.body.append(sheet);
   release();
   await Promise.all([checking, updating, stale, noGit]);

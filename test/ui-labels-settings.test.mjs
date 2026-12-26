@@ -1,4 +1,3 @@
-// test/ui-labels-settings.test.mjs — Settings › Labels & cost tags › Labels (slice s2): the rows and their ⋯ menu.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

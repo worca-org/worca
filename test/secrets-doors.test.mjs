@@ -1,7 +1,3 @@
-// test/secrets-doors.test.mjs — the static guard for the secret vault's doors: only the stores that own a secret file
-// open it, only src/core/secrets/ loads the vault and the OS store, the readers resolve vault references, and no MCP or
-// Ask module reads a snapshot secret record's value. A source scan (comments stripped) with an explicit, reasoned
-// allowlist; fixtures prove each rule fires. Any new hit over src/ and ui/ is a finding to fix, never an entry to add.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -10,33 +6,25 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = fileURLToPath(new URL('../', import.meta.url));
 
-// Rule 1 (open): a module that names a secret file AND calls an fs API. The names come from src/core/secrets/files.mjs
-// (PROXY_LOGIN_BASENAME, VAULT_NAME_PREFIX, WRAPPED_KEY_FILE and the constants' identifiers) plus `secrets.json` (the
-// MCP and plugin secret stores).
 const SECRET_NAME_RE = /proxy-login\.json|worca-vault|secrets\.json|\b(?:PROXY_LOGIN_BASENAME|PROXY_LOGIN_FILE|VAULT_NAME_PREFIX|WRAPPED_KEY_FILE|VAULT_FILE|VAULT_LOCK_FILE)\b/;
 const FS_CALL_RE = /\b(?:readFileSync|readFile|openSync|open|createReadStream|createWriteStream|writeFileSync|writeFile|writeJsonAtomic|writeFileAtomicSync|writeFileAtomic|copyFileSync|copyFile|cpSync|cp|renameSync|rename|rmSync|unlinkSync)\b(?=\s*\()|\bfs\.promises\b/;
-/** The doors: the modules that own a secret file. */
 // Why: A new hit is a leak to fix in that module: listing its file here lets it open stored secrets unseen.
 const DOORS = ['src/core/proxy-credentials.mjs', 'src/core/plugin-config.mjs', 'src/core/mcp/store.mjs'];
 const isDoor = (file) => DOORS.includes(file) || /^src\/core\/secrets\/[^/]+\.mjs$/.test(file);
-/** Modules that name a secret file without opening it. */
 const NAMES_ONLY = Object.freeze({
   'src/core/ask/show-files.mjs': 'names the secret files to keep them out of what an agent is shown',
   'src/core/ask/command-policy.mjs': 'names the secret files to deny an agent command that reads them',
   'ui/routes/models/export-plugin.mjs': 'names data/secrets.json in the exported plugin README text',
 });
 
-// Rule 2 (vault): who may load the vault, the OS store and the store-vault module.
 const VAULT_MODULES = ['src/core/secrets/vault.mjs', 'src/core/secrets/os-store.mjs'];
-const VAULT_EXCEPTION = 'src/core/mcp/store.mjs';   // its flag-gated assertVaultLockFree import (lock order)
+const VAULT_EXCEPTION = 'src/core/mcp/store.mjs';
 const STORE_VAULT = 'src/core/secrets/store-vault.mjs';
 const STORE_VAULT_IMPORTERS = [...DOORS, 'src/core/settings.mjs', 'src/core/plugin-store.mjs'];
-// The settings store's vault glue: settings.mjs (flag-gated dynamic imports) and the Settings › Secrets route.
 const SETTINGS_VAULT = 'src/core/secrets/settings-vault.mjs';
 const SETTINGS_VAULT_IMPORTERS = ['src/core/settings.mjs', 'ui/routes/settings/secrets.mjs'];
 const SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(\s*)['"]([^'"]+)['"]/g;
 
-// Rule 3 (resolver): the point-of-use readers resolve vault references through the one sync resolver.
 const RESOLVER_CALLS = [
   { file: 'src/core/plugin-config.mjs', fn: 'readPluginConfig', call: 'resolveVaultRefSync' },
   { file: 'src/core/proxy-credentials.mjs', fn: 'readProxyLogin', call: 'resolveVaultRefSync' },
@@ -45,16 +33,12 @@ const RESOLVER_CALLS = [
   { file: 'src/core/settings.mjs', fn: 'maskStoredSecret', call: 'resolveSettingsSecretSync' },
 ];
 
-// Rule 4 (mcp-raw): a direct read of a snapshot secret record's value outside the MCP store and resolver. A heuristic
-// for that one form (`secrets[key].value`, `bag[k]?.value`), not a full taint check.
 const MCP_RAW_SCOPE = /^(?:src\/core\/mcp\/|src\/core\/ask\/|src\/core\/design\/chat\/|ui\/routes\/mcp-servers\/)/;
 const MCP_RAW_OWNERS = ['src/core/mcp/store.mjs', 'src/core/mcp/registry.mjs'];
 const MCP_RAW_RE = /\b(secrets|bag)\b[^;\n]*\]\s*\??\.\s*value\b/;
 
-/** Comments out, strings kept (a `://` in a URL is not a comment). */
 const stripComments = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
 
-/** The text of top-level function `fn` in `text`: from its declaration to the next top-level declaration. */
 function functionBody(text, fn) {
   const m = new RegExp(`^(?:export\\s+)?(?:async\\s+)?function\\s+${fn}\\s*\\(`, 'm').exec(text);
   if (!m) return null;
@@ -63,7 +47,6 @@ function functionBody(text, fn) {
   return end < 0 ? rest : rest.slice(0, end);
 }
 
-/** The rule violations in `sources` (`[{ file, text }]`, repo-relative posix paths): `[{ file, rule }]`. */
 function scanSecretDoors(sources) {
   const out = [];
   for (const { file, text: raw } of sources) {

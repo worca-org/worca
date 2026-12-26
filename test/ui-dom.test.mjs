@@ -1,6 +1,3 @@
-// test/ui-dom.test.mjs — the one DOM builder rule of the browser modules (ui/public/dom.mjs): what null, undefined, false,
-// true and 0 become as text, as an attribute and as a child, and that a setter given the value already shown writes
-// nothing (jsdom, no app).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -11,7 +8,6 @@ const { window } = new JSDOM('<!doctype html><body></body>');
 const doc = window.document;
 const { h, attrs, hx, svg, button, setText, setAttr, setHidden } = dom;
 
-/** How many DOM writes `fn` makes on `node`: a write of an equal value still counts as one. */
 function writes(node, fn) {
   const seen = new window.MutationObserver(() => {});
   seen.observe(node, { attributes: true, childList: true, characterData: true, subtree: true });
@@ -43,7 +39,6 @@ test('hx: class, text, hidden and disabled are set as properties', () => {
   assert.deepEqual([b.className, b.textContent, b.hidden, b.disabled, b.getAttribute('type')], ['btn on', 'Go', true, true, 'button']);
   assert.equal(hx(doc, 'p', { text: 0 }).textContent, '0');
   assert.equal(hx(doc, 'p', { hidden: 'yes' }).outerHTML, '<p hidden=""></p>', 'any truthy value hides');
-  // A property no attribute stands for: `disabled` on a <div> must not land as an attribute that does nothing.
   assert.equal(hx(doc, 'div', { disabled: true }).hasAttribute('disabled'), false);
 });
 

@@ -58,7 +58,6 @@ public interface BillingClient {
 }
 `,
   'java/RetrofitConfig.java': 'Retrofit r = new Retrofit.Builder().baseUrl("http://users-svc:8081/").build();\n',
-  // CRLF (Windows checkout): same keys, lines and evidence
   'go/client.go': `func f() {
     base := os.Getenv("INVENTORY_URL")
     resp, _ := http.Get(base + "/stock")
@@ -159,8 +158,6 @@ public interface IRates { [Get("/rates/{code}")] Task<Rate> Rate(string code); }
   'web/alias.ts': "export class S {\n  constructor() { const baseUrl = process.env.ORDERS_URL; this.baseUrl = baseUrl; }\n  one() { return this.http.get(`${this.baseUrl}/orders`); }\n}\n",
   'svc/withbase.py': 'import httpx\nasync def f():\n    async with httpx.AsyncClient(base_url="http://billing:8080/api") as client:\n        return await client.get("/invoices")\n',
   'php/lumen.php': "<?php\n$router->get('/profile', ['as' => 'profile', 'uses' => 'UserController@showProfile']);\n$router->get('/admin', ['middleware' => 'auth', function () { return 1; }]);\n$r = $client->get('/users', ['query' => ['page' => 1]]);\n",
-  // implementation review cycle 1: a typed axios instance in a BFF, per-function instances whose base is a config value, a with block
-  // over a parameter base, a pydantic-settings base, a CRLF blank line inside a with block, NestJS HttpService, switch labels
   'src/fix1/typed-bff.ts': "import express from 'express';\nimport axios, { AxiosInstance } from 'axios';\nconst app = express();\nconst usersApi: AxiosInstance = axios.create({ baseURL: 'http://users-svc:8080' });\napp.post('/signup', async (req, res) => { const r = await usersApi.post('/users', req.body); res.json(r.data); });\n",
   'web/fix1/perfn.js': "export function billing() { const api = axios.create({ baseURL: 'http://billing:8080' }); return api.get('/invoices'); }\nexport function users(id) { const api = axios.create({ baseURL: config.usersUrl }); return api.get(`/users/${id}`); }\n",
   'svc/fix1/param.py': 'import httpx\nclient = httpx.Client(base_url="http://orders:8080")\ndef users(base_url):\n    with httpx.Client(base_url=base_url) as client:\n        return client.get("/users")\n',
@@ -168,29 +165,20 @@ public interface IRates { [Get("/rates/{code}")] Task<Rate> Rate(string code); }
   'svc/fix1/caller.py': 'import os, httpx\nasync def a(i):\n    async with httpx.AsyncClient(base_url=os.environ["BILLING_URL"]) as client:\n\n        return await client.get(f"/invoices/{i}")\n'.replace(/\n/g, '\r\n'),
   'src/fix1/gateway.service.ts': "@Injectable()\nexport class GatewayService {\n  constructor(private readonly httpService: HttpService) {}\n  order(id: string) { return this.httpService.get(`http://orders:3000/api/orders/${id}`); }\n}\n",
   'web/fix1/switch.ts': "let api: any;\nswitch (env) {\n  case prod: api = axios.create({ baseURL: 'http://prod:1' }); break;\n  default: api = axios.create({ baseURL: 'http://dev:2' });\n}\nexport const f = () => api.get('/orders');\n",
-  // one step off each: a non-client name whose base is a plain config name (read) beside one whose base is undefined
-  // (still unknown); an injected cache service (no HTTP client); a nested type argument on a router (a route)
   'web/fix1/envbase.ts': "const orders = axios.create({ baseURL: environment.apiUrl });\nconst stub = axios.create({ baseURL: undefined });\nexport const list = () => orders.get('/orders');\nexport const none = () => stub.get('/stubs');\n",
   'src/fix1/cache.service.ts': "@Injectable()\nexport class CacheService {\n  constructor(private readonly cacheService: CacheStore) {}\n  k() { return this.cacheService.get('/k'); }\n}\n",
   'src/fix1/router-generic.ts': "import express from 'express';\nconst api = express.Router();\napi.get<Array<User>>('/users', getUsers);\n",
-  // implementation review cycle 2: a qualified switch label (`case Env.Prod:`) is no instance name
   'src/fix2/case-bff.ts': "import express from 'express';\nimport axios from 'axios';\nconst app = express();\nswitch (env) { case Env.Prod: api = axios.create({ baseURL: 'http://prod:1' }); break; }\napp.get('/me', async (req, res) => { res.json(await api.post('/charges', payload)); });\n",
   'src/fix2/case-bff-deep.ts': "import express from 'express';\nimport axios from 'axios';\nconst app = express();\nswitch (env) { case Stage.Env.PROD: api = axios.create({ baseURL: 'http://prod:1' }); break; }\napp.get('/me', async (req, res) => { res.json(await api.post('/charges', payload)); });\n",
-  // … and a base P1 reads as a public dotted host (same origin, a lowercase config path) names no target
   'web/fix2/origin.js': "const api = axios.create({ baseURL: window.location.origin });\nconst cfg = axios.create({ baseURL: config.api });\nexport const user = (id) => api.get(`/users/${id}`);\nexport const team = (id) => cfg.get(`/teams/${id}`);\n",
-  // one step off: a URL built from an origin is absolute (axios ignores the instance's baseURL for it), an internal-suffix name
-  // names its member, a relative-path constant is still prefixed by the instance's base, a templated baseURL keeps its path
   'web/fix2/abs-tpl.js': "const api = axios.create({ baseURL: 'http://billing:8080' });\nexport const f = (id) => api.get(`${window.location.origin}/users/${id}`);\n",
   'web/fix2/abs-bind.js': "const api = axios.create({ baseURL: 'http://billing:8080' });\nconst B = `${window.location.origin}/api`;\nexport const f = (id) => api.get(`${B}/users/${id}`);\n",
   'web/fix2/abs-concat.js': "const api = axios.create({ baseURL: 'http://billing:8080' });\nconst B = config.api + '/api';\nexport const f = (id) => api.get(`${B}/users/${id}`);\nexport const g = (id) => api.get(config.api + '/teams/' + id);\n",
   'web/fix2/internal.js': "const api = axios.create({ baseURL: 'http://billing:8080' });\nconst B = `${billing.internal}/api`;\nexport const f = (id) => api.get(`${B}/invoices/${id}`);\n",
   'web/fix2/rel-bind.js': "const api = axios.create({ baseURL: 'http://billing:8080' });\nconst B = '/api';\nexport const f = (id) => api.get(`${B}/invoices/${id}`);\n",
   'web/fix2/tpl-base.js': "const api = axios.create({ baseURL: `${window.location.origin}/api` });\nexport const f = (id) => api.get(`/users/${id}`);\n",
-  // implementation review cycle 3: a config KEY P1 reads as a public host (`billing.api`, `services.billing`) names no target
-  // either — Feign falls back to its service name; a positional Micronaut URL is no service id; the key's URL is absolute
   'java/fix3/FeignKey.java': '@FeignClient(name = "billing", url = "${billing.api}")\npublic interface BillingClient {\n    @GetMapping("/invoices/{id}")\n    Invoice one(@PathVariable String id);\n}\n',
   'java/fix3/FeignTplHost.java': '@FeignClient(name = "billing", url = "http://${BILLING_HOST}:8080")\npublic interface BillingClient {\n    @GetMapping("/invoices/{id}")\n    Invoice one(@PathVariable String id);\n}\n',
-  // … and a same-name templated-host binding never erases the key's `absolute` (the instance / file base would prefix it)
   'src/fix3/collide.ts': "const api = axios.create({ baseURL: 'http://users:8081' });\nexport class BillingService {\n  get(id) { const base = this.configService.get('billing.api'); return api.get(`${base}/invoices/${id}`); }\n  local() { const base = `http://localhost:${this.port}`; return base; }\n}\n",
   'kt/fix3/Collide.kt': '@Service\nclass BillingClient {\n  @Value("\\${billing.api}") lateinit var base: String\n  private val webClient = WebClient.create("http://users:8081")\n  fun get(id: String) = restTemplate.getForObject(base + "/invoices/{id}", Invoice::class.java, id)\n}\nclass LocalClient(val port: Int) {\n  private val base = "http://localhost:${port}"\n}\n',
   'web/strings.js': `export const a = () => fetch("http://billing/a)", { method: "POST" });
@@ -207,8 +195,6 @@ export const e = () => fetch("http://billing/e", { body: \`
   'src/fix3/billing.service.ts': "const api = axios.create({ baseURL: 'http://users:8081' });\nconst B = this.configService.get('billing.api');\nconst cfg = axios.create({ baseURL: this.configService.get('app.billing-service') });\nexport const a = (id) => this.http.get(`${this.configService.get('billing.api')}/invoices/${id}`);\nexport const b = (id) => api.get(`${this.configService.get('services.billing')}/receipts/${id}`);\nexport const c = (id) => api.get(`${B}/refunds/${id}`);\nexport const d = (id) => cfg.get(`/credits/${id}`);\n",
 };
 
-// A detector reads a call's arguments up to the bracket that closes it. `text(filler)` puts what it looks for after
-// `filler`: `found` when that is still inside the detector's reach, `missed` when it is not.
 const REACH = [
   ['the method of a fetch', detector, 'web/a.js', 600, (x) => `fetch("http://billing/a", { a: [${x}], method: "POST" });\n`, 'POST /a -> billing', 'GET /a -> billing'],
   ['the base of an httpx client', detector, 'svc/a.py', 300, (x) => `c = httpx.Client(base_url=pick([${x}], os.getenv("BILLING_URL")))\nc.get("/a")\n`, 'GET /a -> BILLING_URL', undefined],
@@ -233,7 +219,6 @@ before(async () => {
       'java/A.java': 'Retrofit a = new Retrofit.Builder().baseUrl("http://users-svc:8081/").build();\n',
       'java/B.java': 'Retrofit b = new Retrofit.Builder().baseUrl("http://orders-svc:8082/").build();\n',
     },
-    // two builders whose config keys both name no host: still two bases, never one whose prefix every interface takes
     twokeys: {
       'java/RetrofitConfig.java': '@Configuration\npublic class RetrofitConfig {\n  @Value("${billing.api}") private String billingBase;\n  @Value("${users.api}") private String usersBase;\n  @Bean Retrofit billing() { return new Retrofit.Builder().baseUrl(billingBase).build(); }\n  @Bean Retrofit users() { return new Retrofit.Builder().baseUrl(usersBase + "/api/").build(); }\n}\n',
       'java/BillingApi.java': 'public interface BillingApi {\n    @GET("invoices/{id}")\n    Call<Invoice> get(@Path("id") String id);\n}\n',
@@ -414,7 +399,6 @@ test('http-clients: implementation review cycle 2 — a qualified switch label i
 test('http-clients: implementation review cycle 3 — a config key P1 reads as a public host names no target; Feign falls back to its name; no receiver or file base prefixes the key\'s URL', () => {
   assert.deepEqual(rows('java/fix3/FeignKey.java'), ['GET /invoices/{id} -> billing'], 'url = "${billing.api}": the service name names the member');
   assert.deepEqual(rows('java/fix3/FeignTplHost.java'), ['GET /invoices/{id} -> billing']);
-  // the url names the host, not the name: a url that names none leaves the name a guess, like every config-key target (P4-2)
   assert.deepEqual(['java/fix3/FeignKey.java', 'java/fix3/FeignTplHost.java'].map((file) => r.facts.find((f) => f.file === file).confidence), ['heuristic', 'heuristic']);
   assert.deepEqual([rows('src/fix3/collide.ts'), rows('kt/fix3/Collide.kt')], [['GET /invoices/${id} -> base'], ['GET /invoices/{id} -> base']], 'never the instance base / WebClient base http://users:8081');
   assert.deepEqual(rows('java/fix3/MicronautKey.java'), ['GET /invoices/{id} -> -'], 'a positional URL is no service id');

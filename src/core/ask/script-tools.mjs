@@ -1,18 +1,9 @@
-// src/core/ask/script-tools.mjs
-// The chat's script tools (docs/chat.md): list and read the scripts of this machine, change one of the user's own, run one.
-// No imports: the store and the test bench come in through deps.scripts (script-deps.mjs); this file shapes the call and
-// redacts what comes back. The two tools that write or run are there while the user's switch "Create and run scripts" is on.
-
-// G6: what save_script and a draft test_script answer while the user's card (script-approval.mjs) waits.
 const SCRIPT_RUN_PENDING = 'Nothing ran yet: a card shows the user this draft\'s program, and it runs on this machine only when they press Run. Stop here; the result comes back as a [worca event]. Never say it ran.';
 const SCRIPT_KEY_RUN_PENDING = 'Nothing ran yet: this call sets a command or code param, or the script is not one the user wrote, so a card shows the user what would run, and it runs on this machine only when they press Run. Stop here; the result comes back as a [worca event]. Never say it ran.';
 const SCRIPT_SAVE_PENDING = 'Nothing was saved yet: a card shows the user the new program, and it replaces their saved script only when they press Save. Stop here; the answer comes back as a [worca event]. Never say it was saved.';
 
-/** The script tools: there with deps.scripts. */
 export function scriptToolFamily({ deps, L, SCHEMA, str, clampInt, sliceBytes, AskToolError, composerMode, pinnedScope, tagged, redactDeep, MARKS_NOTE }) {
   const objInput = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
-  // W19/§9.1: a project cwd is the project the USER pinned for this chat — never one the model
-  // names, and never a path. Everything else runs in the bench's own scratch folder.
   const scriptCwdOf = (raw) => {
     const want = str(raw) || 'scratch';
     if (want === 'scratch') return { ok: true, cwd: { kind: 'scratch' } };
@@ -86,15 +77,9 @@ export function scriptToolFamily({ deps, L, SCHEMA, str, clampInt, sliceBytes, A
     async save_script(input) {
       const s = deps.scripts;
       const key = str(input.key);
-      // Ask Worca only CHANGES the user's own scripts here: a new key is a draft_script card the user saves (clarify
-      // "save-script-role"). `read` answers null for a key no layer holds; built-in and plugin keys reach save(), which
-      // refuses them with their own words.
       if (key && typeof s.read === 'function' && !(await s.read(key))) {
         return { ok: false, errors: [`no script "${key}" — save_script only changes one of your existing scripts; a new script is a draft_script card the user saves`] };
       }
-      // The model's OWN text, on its way to disk: never redacted here (a redaction marker
-      // would become the program's source). Every refusal comes back as { ok: false, errors }.
-      // G6: only a DRY RUN here — the user's card (script-approval.mjs) writes it, behind their click.
       const out = await s.save({
         key,
         meta: input.meta,
@@ -116,11 +101,7 @@ export function scriptToolFamily({ deps, L, SCHEMA, str, clampInt, sliceBytes, A
       const timeoutSec = clampInt(input.timeoutSec, 1, L.scriptTestMaxTimeoutSec, L.scriptTestDefaultTimeoutSec);
       const draft = objInput(input.draft);
       if (draft && (!objInput(draft.meta) || typeof draft.source !== 'string')) return { ok: false, errors: ['draft must be {meta, source}'] };
-      // G6: unsaved code never runs from the model's call — the user's card runs it (script-approval.mjs).
       if (draft) return { ok: true, key, pending: true, cwd: cwd.cwd.kind, timeoutSec, note: SCRIPT_RUN_PENDING };
-      // G6 (V1): by key, only the user's own script with no command/code param set by this call runs without the
-      // card. A built-in `shell`/`js`/`py` takes its whole program as a param, and a plugin's script is its code.
-      // The bundle decides (script-deps runNeedsCard); a bundle that cannot say fails closed.
       if (typeof s.runNeedsCard !== 'function' || await s.runNeedsCard(key, objInput(input.params)) !== false) return { ok: true, key, pending: true, cwd: cwd.cwd.kind, timeoutSec, note: SCRIPT_KEY_RUN_PENDING };
       const out = await s.test({
         key,
@@ -130,8 +111,6 @@ export function scriptToolFamily({ deps, L, SCHEMA, str, clampInt, sliceBytes, A
         inputs: objInput(input.inputs),
         cwd: cwd.cwd,
         timeoutMs: timeoutSec * 1000,
-        // A saved case runs in ITS folder (bench §4.2): the bundle refuses one that names a project
-        // other than the pinned one, so the pin travels with the request.
         pinnedProjectKey: pinnedProjectKeyOf(),
       });
       if (!out.ok) return out;

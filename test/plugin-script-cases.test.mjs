@@ -1,7 +1,3 @@
-// test/plugin-script-cases.test.mjs
-// The `--run-cases` engine (spec §8.1): a plugin dir's OWN scripts, its shipped
-// cases, a scratch cwd — plus the rule that a case with NO expectation still
-// fails when the script could not run at all.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -72,9 +68,6 @@ test('a script that throws fails every case: an unchecked case (status error, di
   ]);
 });
 
-// The CLI holds each case's live bench so Ctrl+C / a CI cancel can stop the child
-// tree (the script runs in its own process group: the terminal's signal never
-// reaches it). A stopped case verified nothing, so it FAILS and ENDS the batch.
 const NAP_BODY = "export default async function () {\n  console.log('napping');\n  await new Promise((r) => setTimeout(r, 20000));\n  return { summary: 'never' };\n}\n";
 
 test('a stop fails the running case and ends the batch; onLine names the script and the case', async () => {
@@ -97,8 +90,6 @@ test('a stop fails the running case and ends the batch; onLine names the script 
 });
 
 test('a stopped case FAILS even when its expectation is one a cut-short run satisfies', async () => {
-  // `{ fired: [] }` names no verdict: a stopped run fired nothing, so evaluateExpect
-  // passes it — the row used to read ✓ and the tally "1 passed" beside exit code 2.
   const dir = pluginWithScript('napperQuiet', { body: NAP_BODY, cases: [
     { id: 'quiet', name: 'quiet', cwd: { kind: 'scratch' }, inputs: {}, expect: { fired: [] } },
   ] });

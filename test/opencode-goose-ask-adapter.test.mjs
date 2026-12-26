@@ -1,7 +1,3 @@
-// test/opencode-goose-ask-adapter.test.mjs — Chat on OpenCode and Goose at the adapter (plans/ask-on-qwen-gemini-spike.md):
-// OpenCode's chat agent and server names new per spawn, its permission, no Zen model, the spawn env by reference and the
-// names mapped back; Goose's argv without the developer builtin, its own home, the real HOME for worca's child, the
-// provider env kept, agent-CLI providers refused; the turn handles a session the CLI no longer knows.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, statSync } from 'node:fs';
@@ -81,20 +77,16 @@ test('OpenCode chat: a server alias is stable per thread (a resumed session\'s l
   const a2 = await spawn('ask_2867fe2b');
   assert.equal(a2, a1, 'the same thread names its server the same on every spawn (a resume keeps the learned alias)');
   assert.match(a1, /^worca[a-f0-9]{8}$/, 'still a name no user server can take, seeded by the thread id');
-  // The thread id alone does not give the name away: it is keyed by a secret this install made for itself, kept
-  // beside worca's data and readable by the user only.
   assert.notEqual(a1, `worca${createHash('sha256').update('ask_2867fe2b').digest('hex').slice(0, 8)}`, 'not a plain hash of the thread id');
   const keyFile = join(process.env.WORCA_HOME, '.worca-cc', 'opencode-alias.key');
   assert.match(readFileSync(keyFile, 'utf8'), /^[0-9a-f]{64}$/);
   if (process.platform !== 'win32') assert.equal(statSync(keyFile).mode & 0o777, 0o600);
-  // Another install (its own secret) names the same thread's server differently.
   const home = process.env.WORCA_HOME;
   process.env.WORCA_HOME = tmp();
   try { assert.notEqual(await spawn('ask_2867fe2b'), a1, 'another install, another name'); } finally { process.env.WORCA_HOME = home; }
   assert.equal(await spawn('ask_2867fe2b'), a1, 'back on this install: the same name again');
   const b = await spawn('ask_00000002');
   assert.notEqual(b, a1, 'a different thread gets a different alias');
-  // Without a seed (the pre-thread-seed path) it stays a fresh random alias per spawn.
   const c1 = await spawn(null);
   const c2 = await spawn(null);
   assert.notEqual(c2, c1, 'no seed: random per spawn, as before');
@@ -121,8 +113,6 @@ test('OpenCode chat: a call still made to an OLDER alias of a resumed session is
   const n = createOpencodeNormalizer({ mcpServers: ['worca1a2b3c4d'], serverNames: { worca1a2b3c4d: 'worca' } });
   const raw = n.push({ type: 'tool_use', sessionID: 'ses_x', part: { tool: 'worcam93krx_propose_run', callID: 'c1', state: { status: 'error', input: {}, error: 'No tool named "worcam93krx_propose_run" is currently available' } } });
   assert.equal(raw.find((e) => e.type === 'tool').calls[0].name, 'mcp__worca__propose_run', 'a stale alias reads as worca\'s own tool, so the turn\'s allow-list holds');
-  // Only a call that could not run is a stale alias: one that ran is another server's tool, and keeps the name the
-  // turn's allow-list trips on. So does a name that is not worca's own plus an alias suffix.
   const name = (tool, status) => createOpencodeNormalizer({ mcpServers: ['worca1a2b3c4d'], serverNames: { worca1a2b3c4d: 'worca' } })
     .push({ type: 'tool_use', sessionID: 'ses_x', part: { tool, callID: 'c1', state: { status, input: {}, ...(status === 'error' ? { error: 'x' } : {}) } } })
     .find((e) => e.type === 'tool').calls[0].name;
@@ -130,15 +120,12 @@ test('OpenCode chat: a call still made to an OLDER alias of a resumed session is
   assert.equal(name('worcam93krx_propose_run', 'running'), 'worcam93krx_propose_run', 'nor one still running');
   assert.equal(name('worcatools_delete_all', 'error'), 'worcatools_delete_all', 'a user server whose name merely starts with worca');
   assert.equal(name('worca0f9e8d7c_propose_run', 'error'), 'mcp__worca__propose_run', 'a thread-seeded alias (8 hex) of another thread');
-  // A run (no serverNames) keeps an unmapped name as OpenCode's; a user server named exactly `worca` (no suffix) is not relabelled.
   const run = createOpencodeNormalizer({ mcpServers: [] });
   assert.equal(run.push({ type: 'tool_use', sessionID: 'ses_x', part: { tool: 'spike_magic_number', callID: 'c1', state: { status: 'completed', input: {} } } }).find((e) => e.type === 'tool').calls[0].name, 'spike_magic_number');
   const exact = createOpencodeNormalizer({ mcpServers: [], serverNames: {} });
   assert.equal(exact.push({ type: 'tool_use', sessionID: 'ses_x', part: { tool: 'worca_release', callID: 'c1', state: { status: 'completed', input: {} } } }).find((e) => e.type === 'tool').calls[0].name, 'worca_release');
 });
 
-/** An env whose opencode config is only `<dir>/.config/opencode`: a runner's XDG_CONFIG_HOME or OPENCODE_CONFIG
- *  (GitHub's Ubuntu image sets XDG_CONFIG_HOME) would point the reader elsewhere. */
 const homeOnly = (dir) => ({ ...process.env, HOME: dir, XDG_CONFIG_HOME: '', OPENCODE_CONFIG: '' });
 
 test('OpenCode chat sign-in env: OpenCode 1.x names its provider blocks `provider` — read as well as 2.x `providers`', () => {
@@ -149,7 +136,6 @@ test('OpenCode chat sign-in env: OpenCode 1.x names its provider blocks `provide
     provider: { farm: { npm: '@ai-sdk/openai-compatible', options: { baseURL: 'https://f/v1', apiKey: '{env:FARM_V1_KEY}' } } },
   }));
   assert.deepEqual(opencodeProviderSignInEnv('farm/deepseek', homeOnly(dir)), ['FARM_V1_KEY']);
-  // Both keys in one file: each provider's block is read from wherever it is declared.
   writeFileSync(join(cfgDir, 'opencode.json'), JSON.stringify({
     provider: { one: { options: { apiKey: '{env:ONE_KEY}' } } },
     providers: { two: { settings: { apiKey: '{env:TWO_KEY}' } } },
@@ -162,7 +148,6 @@ test('OpenCode chat sign-in env: the model\'s provider {env:…} key rides the s
   const dir = tmp();
   const cfgDir = join(dir, '.config', 'opencode');
   mkdirSync(cfgDir, { recursive: true });
-  // A provider reads its key from a var no prefix covers (here: a farm gateway key stored in ANTHROPIC_AUTH_TOKEN).
   writeFileSync(join(cfgDir, 'opencode.jsonc'), `{
     // the user's provider blocks; a nested model setting may reference an env var too
     "provider": { "ignored": true },
@@ -185,7 +170,6 @@ test('OpenCode chat sign-in env: the model\'s provider {env:…} key rides the s
   assert.ok(allow.includes('FARM_EXTRA'));
   assert.ok(!allow.includes('OTHER_PROVIDER_KEY'), 'never another provider\'s key');
   assert.ok(!allow.includes('ANTHROPIC_AUTH_TOKEN'), 'a var no provider of this model reads never rides in');
-  // The scrub keeps exactly those names; a --standalone child (2.x) resolves the provider key from its own env.
   const prevHome = process.env.HOME;
   process.env.HOME = dir;
   process.env.FARM_KEY = 'sk-farm';

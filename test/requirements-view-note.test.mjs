@@ -1,5 +1,3 @@
-// test/requirements-view-note.test.mjs — the Requirements page's own Start goes through the run setup overlay's note step
-// (Auto included), asks before a second live run, re-sends the note after a NOT_READY, and the runs list shows each start's note.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -177,7 +175,6 @@ test('Escape while the note is checked is Cancel: the check is stopped, nothing 
   assert.equal(posts(calls, 'start').length, 0, 'nothing starts after it');
   assert.deepEqual(opened, []);
 
-  // Before the check the same note is an unsaved edit: Escape asks.
   host.querySelector('[data-ui="start-go"]').click();
   await settle();
   type(ui('runsetup-note'), 'Use the new button');
@@ -290,7 +287,7 @@ test('a start the guardrails refuse for a step\'s harness asks once; Allow ungua
   ui('runsetup-go').click(); await settle();
   assert.deepEqual([posts(calls, 'start').length, document.querySelector('.req-runsetup-msg').textContent], [1, 'Start cancelled.']);
   m.host.remove();
-  overlay()?.remove();   // a cancelled start leaves the overlay open, on the body
+  overlay()?.remove();
 });
 
 test('a harness refusal the consent cannot lift asks nothing and reads as the server says', async () => {
@@ -303,7 +300,7 @@ test('a harness refusal the consent cannot lift asks nothing and reads as the se
   ui('runsetup-go').click(); await settle();
   assert.deepEqual([asked, posts(calls, 'start').length, document.querySelector('.req-runsetup-msg').textContent, m.opened], [[], 1, hard.error, []]);
   m.host.remove();
-  overlay()?.remove();   // the refusal leaves the overlay open, on the body
+  overlay()?.remove();
 });
 test('a consented resend after a harness refusal keeps the note', async () => {
   const refusal = { error: 'Plan runs on OpenAI Codex.', code: 'engine-refused', overridable: true };
@@ -312,7 +309,7 @@ test('a consented resend after a harness refusal keeps the note', async () => {
   await m.view.show('feature/4');
   m.host.querySelector('[data-ui="start-go"]').click(); await settle();
   type(ui('runsetup-note'), 'Keep it small');
-  ui('runsetup-go').click(); await settle(16);   // note-check, the refusal, the ask, the resend
+  ui('runsetup-go').click(); await settle(16);
   const sent = posts(calls, 'start').map((c) => c.body);
   assert.deepEqual(sent, [{ workflowId: 'wf_auto', note: 'Keep it small' }, { ...sent[0], allowUnguardedEngine: true }]);
   assert.deepEqual([m.opened, overlay()], [['r9'], null]);

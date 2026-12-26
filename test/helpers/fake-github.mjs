@@ -1,6 +1,3 @@
-// test/helpers/fake-github.mjs — a fake api.github.com for P6's git-free transports. Each repository is a real bare repo
-// under a temp root, built and answered with the test machine's git, so archives are `git archive` output (what GitHub
-// serves, .gitattributes export rules included). "No git" in P6 tests is P0's test/helpers/git-off.mjs withNoGit(t).
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -12,21 +9,20 @@ const STATUS = { A: 'added', M: 'modified', D: 'removed', R: 'renamed' };
 
 export async function fakeGithub() {
   const root = tmpDir('worca-gf-fakegh-');
-  const repos = new Map();                 // lower-cased 'owner/repo' → { full, bare, protect: Set<branch> }
+  const repos = new Map();
   const calls = [];
   const once = { rate: null, fail: null, beforeRef: null };
-  const overrides = new Map();             // `${slug}@${sha}` → tar.gz Buffer
+  const overrides = new Map();
   let offline = false;
   let truncated = false;
-  let bigContents = false;                 // the contents API's answer for files of 1–100 MB: encoding "none", no content
+  let bigContents = false;
 
-  // ---- git plumbing on a bare repo (GIT_WORK_TREE = the empty root: index commands need one, none touches it) ----
   const run = (bare, args, { env, raw = false } = {}) => {
     const out = execFileSync('git', [...ID, '--git-dir', bare, ...args], { env: { ...process.env, ...env }, maxBuffer: 512 * 2 ** 20, stdio: 'pipe' });
     return raw ? out : out.toString('utf8').trim();
   };
   const tryRun = (bare, args, opts) => { try { return run(bare, args, opts); } catch { return null; } };
-  function writeTree(bare, base, entries) {          // base: a tree-ish or null; entries: [{ path, mode, content }]
+  function writeTree(bare, base, entries) {
     const env = { GIT_INDEX_FILE: join(root, `idx-${randomBytes(4).toString('hex')}`), GIT_WORK_TREE: root };
     run(bare, base ? ['read-tree', base] : ['read-tree', '--empty'], { env });
     for (const e of entries) {
@@ -45,7 +41,6 @@ export async function fakeGithub() {
   const commitTree = (bare, tree, parents, message, author = { name: 'fake', email: 'fake@github', date: '2026-10-01T00:00:00Z' }) =>
     run(bare, ['commit-tree', tree, ...parents.flatMap((x) => ['-p', x]), '-m', message],
       { env: { GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_AUTHOR_DATE: author.date } });
-  // files: path → text | { exec } | { link } | null (null removes the path)
   const entriesOf = (files) => Object.entries(files).map(([path, v]) => (v === null ? { path, remove: true } : typeof v === 'string' ? { path, mode: '100644', content: v }
     : v.exec !== undefined ? { path, mode: '100755', content: v.exec } : { path, mode: '120000', content: v.link }));
   const repoOf = (slug) => { const r = repos.get(String(slug).toLowerCase()); if (!r) throw new Error(`fake: no repo ${slug}`); return r; };
@@ -59,7 +54,6 @@ export async function fakeGithub() {
     return sha;
   }
 
-  // ---- routes (path below /repos/:owner/:repo) ----
   const reply = (status, body, type = 'application/json') => ({ status, type, body: Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)) });
   const notFound = () => reply(404, { message: 'Not Found' });
   const row = (line) => {
@@ -91,7 +85,6 @@ export async function fakeGithub() {
     });
     return reply(200, { status, commits, files });
   }
-  // GET /repos/:o/:r/commits?sha=&path=&per_page=&page= — git log <sha> [-- <path>], newest first, paged like GitHub.
   function commitList(r, q) {
     const per = Math.min(Number(q.get('per_page')) || 30, 100);
     const page = Math.max(Number(q.get('page')) || 1, 1);

@@ -1,4 +1,3 @@
-// test/session-harness-booking.test.mjs — every dollar a session turn reports lands on exactly one row, once.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -20,7 +19,6 @@ import { spec, decisions, member, mockMember } from './helpers/session-host-fake
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json lives under $HOME/.worca-cc: the caps and model overrides below must never reach a shared home.
 const home = tmpDir('worca-sess-book-home-');
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -69,7 +67,6 @@ test('two turns on one host: each row books its own share; hand-offs are an aux 
 test('Task 65 — a shared turn books every dollar on its step: no host share, no hand-off line, no hand-off count', () => {
   const o = unit();
   const r1 = o._bookSessionTurn(B('x:n_a:1', 0.5, { shared: true, hostUsage: null, hostModel: null, memberUsage: null }));
-  // A host usage handed over anyway is never split off: one conversation has no main agent.
   const r2 = o._bookSessionTurn(B('x:n_b:1', 0.8, { shared: true, memberUsage: null }));
   const [a, b] = o.state.steps;
   near(a.costUsd, 0.5);
@@ -91,10 +88,8 @@ test('v3 — a shared turn\'s own usage prices a cost override, as an ungrouped 
     near(o.state.steps[0].costUsd, 3);
     assert.deepEqual([r.costSource, r.overridden, r.hostOverheadUsd, r.reconcile], ['harness', true, 0, { ok: true, checks: [] }]);
   } finally { await removeGlobalModel('claude-opus-5-5'); }
-  // No override: Δ as it is, and no estimate check, although the usage prices far above Δ (Δ holds the investigators too).
   const r = unit()._bookSessionTurn(B('x:n_a:1', 0.5, { shared: true, hostUsage: null, hostModel: null, memberUsage: { input_tokens: 1_000_000 } }));
   assert.deepEqual([r.memberUsd, r.reconcile], [0.5, { ok: true, checks: [] }]);
-  // Sub-agents keep the check: there the member's usage is an estimate of its share.
   const s = unit()._bookSessionTurn(B('x:n_a:1', 0.5, { memberUsage: { input_tokens: 1_000_000 } }));
   assert.deepEqual(s.reconcile.checks.map((c) => [c.method, c.ok]), [['estimate', false]]);
 });
@@ -107,7 +102,6 @@ test('Task 65 — turnUsd: a result that is the turn\'s own cost is its Δ as it
   near(a.costUsd, 0.5);
   near(b.costUsd, 0.3, 'a running total would book 0 here (0.3 < 0.5)');
   assert.deepEqual([r1.deltaUsd, r2.deltaUsd, a.sessionCosts, b.sessionCosts], [0.5, 0.3, undefined, undefined]);
-  // A turnUsd that is no figure books nothing: never measured against the conversation's running total either.
   const r3 = o._bookSessionTurn(B('x:n_a:1', 0.9, { turnUsd: NaN, shared: true, hostUsage: null, memberUsage: null }));
   assert.deepEqual([r3.deltaUsd, r3.memberUsd, r3.costSource], [null, null, 'none']);
   near(a.costUsd, 0.5);
@@ -135,8 +129,8 @@ test('C9 — a cut that the harness will never restore is booked at once as an e
 
 test('C34 / M-15 — a bridged member books the upstream figure once, never again at the open-turn flush', () => {
   const o = unit();
-  recordBridgeCost({ tag: 'x:n_a:1', costUsd: 0.3 });                    // what the bridge saw upstream under the member's tag (bridge/telemetry.mjs:60)
-  const r = o._bookSessionTurn(B('x:n_a:1', 0));                         // the CLI priced the unknown id at $0
+  recordBridgeCost({ tag: 'x:n_a:1', costUsd: 0.3 });
+  const r = o._bookSessionTurn(B('x:n_a:1', 0));
   assert.equal(r.costSource, 'bridge');
   near(o.state.steps[0].costUsd, 0.3);
   o._closeOpenTurns('x:n_a:1');
@@ -145,7 +139,7 @@ test('C34 / M-15 — a bridged member books the upstream figure once, never agai
 
 test('an engine without cost books nothing: blank, never $0', () => {
   const o = unit('copilot');
-  delete o.state.steps[0].costUsd;                                       // v5: a real row starts blank, so a $0 booking would show
+  delete o.state.steps[0].costUsd;
   const r = o._bookSessionTurn({ ...B('x:n_a:1', NaN) });
   assert.equal(r.costSource, 'none');
   assert.equal(o.state.steps[0].costUsd, undefined);
@@ -157,13 +151,11 @@ test('the remaining budget is the tightest pipeline cap, or null (verify minor 4
   assert.equal(o._remainingPipelineBudgetUsd(), null, 'no pipeline id yet: nothing to meter');
   o.pipeline = { id: 'p_budget' };
   assert.equal(o._remainingPipelineBudgetUsd(), null, 'no cap set');
-  await setPipelineCostLimitUsd(5);                                     // the developer's own cap, read via pipelineCostLimitUsd (settings.mjs:651)
+  await setPipelineCostLimitUsd(5);
   o.state.totalCostUsd = 1.5;
   near(o._remainingPipelineBudgetUsd(), 3.5);
   await setPipelineCostLimitUsd(null);
 });
-
-// ── v2: the port, the result branch, the full booking shape, the team cap, the list-rate split and each part's override ──
 
 test('v2 — _sessionPort(): the Task 39 shape, each method wired to the harness', () => {
   const o = unit();
@@ -224,7 +216,7 @@ test('v2 — the booking\'s every field: Δ, the split at the resolved host mode
 
 test('v2 — a carried split with no Δ carries nothing (the cut stays pending; a blank row stays blank); Δ with a bridge figure still advances the baseline', () => {
   const o = unit();
-  delete o.state.steps[0].costUsd;                                       // a real row starts blank
+  delete o.state.steps[0].costUsd;
   const r = o._bookSessionTurn(B('x:n_b:1', NaN, { carried: { executionId: 'x:n_a:1', cutUsd: 0.07 } }));
   assert.equal(r.carried, null, 'v3: nothing carried, so the SessionHost keeps the cut for the next Δ (or books its estimate)');
   assert.equal(o.state.steps[0].costUsd, undefined, 'never $0 on the cut row');
@@ -312,8 +304,6 @@ test('v3 — the remaining budget is withheld when a turn model is booked at oth
   } finally { await setPipelineCostLimitUsd(null); }
 });
 
-// ── v4: the carried split per cut part at LIST rates; the budget's overrides; the cut estimate's fields ──
-
 test('v4 — C9: cut parts are carried oldest first, each to its own row, at LIST rates; each keeps its own override ratio', () => {
   const o = unit();
   o.state.steps.push({ key: 'x:n_c:1', executionId: 'x:n_c:1', nodeId: 'n_c', costUsd: 0 });
@@ -346,7 +336,7 @@ test('v4 — a {free} member cut on the host, then another member: the cut row b
     const port = { ...o._sessionPort(), onRecord: (sid, r) => recs.push(r) };
     mockT.resetSessions();
     const list = (model) => priceUsage(model, MOCK_MEMBER_USAGE, { ratesFor: listCostRates });
-    mockT.costFor = ({ agentType }) => list(agentType.includes('n_a') ? 'claude-opus-5-5' : 'claude-sonnet-5-5');   // the CLI meters at list
+    mockT.costFor = ({ agentType }) => list(agentType.includes('n_a') ? 'claude-opus-5-5' : 'claude-sonnet-5-5');
     mockT.behave = ({ turn }) => (turn === 1 ? 'host-error-after-member' : null);
     const hosts = createSessionHosts({ specs: [spec(['n_a', 'n_b'], { hostModel: 'claude-haiku-4-5' })], decisions: decisions(), port, transport: runMockSession });
     await hosts.hostFor('n_a').run(mockMember('x:n_a:1'), member('n_a'));
@@ -379,11 +369,8 @@ test('v4 — the remaining budget: the per-pipeline override drops the own cap, 
   } finally { await setPipelineCostLimitUsd(null); o.policyRun = undefined; }
 });
 
-// ── Task 65 v5: one conversation on the real port — a bridged member's cut, a cut at a model without a list price ──
-
 const SHARED = (port) => createSessionHosts({ specs: [spec(['n_a', 'n_b'], { mode: 'shared' })],
   decisions: decisions('shared', { requested: 'shared', reason: 'chosen in the session settings' }), port }).hosts.get(SID);
-/** A shared turn's normalized events on Claude Code: `hang` waits for the kill after the usage; else the running total `usd`. */
 const conversationTurn = ({ model, usd = null, hang = false }) => async (h) => {
   h.onEvent({ type: 'session', sessionId: 'C1', model, init: true });
   h.onEvent({ type: 'usage', phase: 'message', parentId: null, messageId: `m-${model}`, model, usage: { input_tokens: 1000, output_tokens: 500 } });
@@ -406,12 +393,12 @@ test('Task 65 v5 — a bridged member stopped mid-turn in one conversation: its 
   o.pipeline = { id: 'p_bridge_cut', dir: tmpDir('worca-sess-bridge-') };
   for (const s of o.state.steps) delete s.costUsd;
   const host = SHARED(o._sessionPort());
-  recordBridgeCost({ tag: 'x:n_a:1', costUsd: 0.02 });                  // what the upstream reported before the kill
+  recordBridgeCost({ tag: 'x:n_a:1', costUsd: 0.02 });
   host.transport = conversationTurn({ model: 'claude-opus-5-5', hang: true });
   await stopTurn(host, { systemPrompt: 'SYS', prompt: 'A', model: 'claude-opus-5-5', engine: 'claude' }, member('n_a'));
   assert.equal(host.openCut, null, 'no cut held: the next running total would carry it to the same row again');
   near(o.state.steps[0].costUsd, 0.02, 'booked at the turn, as the bridge\'s figure');
-  o._closeOpenTurns('x:n_a:1');                                          // the executor's finally, on the stopped step
+  o._closeOpenTurns('x:n_a:1');
   near(o.state.steps[0].costUsd, 0.02, 'the tag was forgotten: the open-turn flush books nothing more');
   host.transport = conversationTurn({ model: 'claude-opus-5-5', usd: 0.05 });
   await host.run({ systemPrompt: 'SYS', prompt: 'B', model: 'claude-opus-5-5', engine: 'claude' }, member('n_b'));
@@ -422,7 +409,7 @@ test('Task 65 v5 — a bridged member stopped mid-turn in one conversation: its 
 });
 
 test('Task 65 v5 — a cut at a model without a list price is booked now as its estimate, never carried out of the next step\'s Δ', async () => {
-  await addGlobalModel({ id: 'gateway-coder-1', cost: { perMtok: { input: 1, output: 2 } } });   // an operator's price, no list price
+  await addGlobalModel({ id: 'gateway-coder-1', cost: { perMtok: { input: 1, output: 2 } } });
   try {
     const o = unit();
     o.pipeline = { id: 'p_gw_cut', dir: tmpDir('worca-sess-gw-') };
@@ -448,18 +435,15 @@ test('Task 65 v5 — a shared turn whose share an override cannot price is unkno
     const r = o._bookSessionTurn(B('x:n_a:1', 0.5, { shared: true, hostUsage: null, hostModel: null, memberUsage: null }));
     assert.deepEqual([r.memberUsd, r.hostOverheadUsd, r.costSource, r.overridden], [null, null, 'harness', true]);
     assert.equal(o.state.steps[0].costUsd, undefined);
-    // Sub-agents keep the main agent's share: its spend is known whatever the member's override says.
     const s = unit()._bookSessionTurn(B('x:n_a:1', 0.5, { memberUsage: null }));
     assert.equal(s.memberUsd, null);
     assert.ok(s.hostOverheadUsd > 0, String(s.hostOverheadUsd));
   } finally { await removeGlobalModel('claude-opus-5-5'); }
 });
 
-// ── v5: a $0 carried share leaves a blank row blank; the override flags of a {free} carry, end to end ──
-
 test('v5 — a carried share of $0 (a short Δ) books nothing: the cut row stays blank (C24); a {free} share still books its real $0', () => {
   const o = unit();
-  o.state.steps.push({ key: 'x:n_c:1', executionId: 'x:n_c:1', nodeId: 'n_c' });   // blank: no booking yet
+  o.state.steps.push({ key: 'x:n_c:1', executionId: 'x:n_c:1', nodeId: 'n_c' });
   o.state.steps.push({ key: 'x:n_d:1', executionId: 'x:n_d:1', nodeId: 'n_d' });
   o._bookSessionTurn(B('x:n_a:1', 0.2));
   const parts = [{ turnId: 't:2', executionId: 'x:n_d:1', cutUsd: 0.05, cutListUsd: 0.05 }, { turnId: 't:3', executionId: 'x:n_c:1', cutUsd: 0.4, cutListUsd: 0.4 }];

@@ -1,5 +1,3 @@
-// test/ui-workspace-guide.test.mjs — FEAT-7 "How workspaces work": the module (copy, sample map,
-// navigation, close paths) in a bare jsdom, then the Workspaces page flows in a full app.js boot.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -34,8 +32,6 @@ function openBare(mode = 'learn') {
   const q = (sel) => ctx.doc.querySelector(`#workspace-guide-modal ${sel}`);
   return { ...ctx, h, closes, q };
 }
-
-// ---- part 1: the module ----
 
 test('copy: 3–4 screens covering every required point, in plain product words (R-po-2,3,4,5,8,12)', async () => {
   await checkRows([
@@ -124,7 +120,7 @@ test('every way out closes once, removes the modal and returns focus (R-po-7)', 
       assert.equal(reached, 0);
     } },
     { name: 'a backdrop click (press and release on the scrim) → close', run: () => {
-      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });   // the grace window reads only the clock
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
       try {
         const { window, doc, closes } = openBare();
         const modal = doc.getElementById('workspace-guide-modal');
@@ -158,9 +154,6 @@ test('shouldAutoOpenWorkspaceGuide: only a KNOWN unseen flag with no workspace',
   assert.equal(shouldAutoOpenWorkspaceGuide({ workspaceCount: 0 }), false);
 });
 
-// ---- part 2: the Workspaces page, full app.js boot (pattern: test/ui-workspaces.test.mjs:54-79) ----
-
-// The boot harness is shared (test/helpers/onboarding-app-boot.mjs); this adds the walkthrough's `finish`.
 async function bootApp(opts = {}) {
   const ctx = await bootShared({ trackDom, ...opts });
   const guide = ctx.guide;
@@ -278,8 +271,6 @@ test('the wizard and a workspace page offer no way to open the walkthrough (R-po
   assert.equal(doc.querySelectorAll('#ws-howto-btn').length, 1, 'one entry point, on the list screen');
   assert.ok(doc.getElementById('ws-howto-btn').closest('.ws-screen-list'));
 });
-
-// ---- part 3: the tour button and the "new" mark (D-5, D-9, I-7, A-8) ----
 
 const mark = (doc) => doc.getElementById('ws-howto-btn').querySelector('.howto-new');
 const toLastScreen = (window, doc) => {

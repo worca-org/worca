@@ -1,5 +1,3 @@
-// test/json-file.test.mjs — reading JSON that may be missing, broken or of another shape (src/core/json-file.mjs), and the
-// read that must not take a broken file for an empty one, because a write follows (src/core/json-store.mjs).
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -18,7 +16,6 @@ useTempHome(after);
 const BOM = String.fromCharCode(0xfeff);
 const ELSE = Object.freeze({ else: true });
 
-// [the text, what it holds, and which `accept` words let it through]
 const TEXTS = [
   ['{"a":1}', { a: 1 }, ['any', 'value', 'object', 'record']],
   [`${BOM}{"a":1}`, { a: 1 }, ['any', 'value', 'object', 'record']],
@@ -30,7 +27,6 @@ const TEXTS = [
   ['""', '', ['any', 'value']],
   ['null', null, ['any']],
 ];
-// Nothing to read, or no JSON: the fallback, whatever is accepted.
 const NOTHING = ['', ' ', '{', '{"a":1}}', 'undefined', `${BOM}${BOM}{}`, null, undefined, 7, true, { a: 1 }, ['{}']];
 const WORDS = ['any', 'value', 'object', 'record'];
 
@@ -112,7 +108,6 @@ test('readJsonToChange: what the file holds, an empty object for none or a blank
 
 test('readJsonToChange: the refusal says where the error is and never what stands there', () => {
   const file = join(tmpDir('worca-json-store-'), 'a.json');
-  // A missing comma, and a value without its quotes (JSON.parse quotes the text around that one, and names no line).
   for (const [text, says] of [
     ['{\n  "apiKey": "sk-secret-1"\n  "other": "sk-secret-2"\n}\n', /is not valid JSON \(line 3, column 3\)\./],
     ['{\n  "apiKey": "sk-secret-1"\n}}\n', /is not valid JSON \(line 3, column 2\)\./],

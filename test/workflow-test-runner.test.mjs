@@ -1,6 +1,3 @@
-// test/workflow-test-runner.test.mjs — D26/D27/D35–D37: the runner on a fake run handler (no engine, no server):
-// parallelism, verdicts, canned answers, the cost cap, stop and finish the rest, the quick check, refusals, a change
-// during a test, connectors and reuse. Plus uses.mjs against a real workflow and its versions.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -24,9 +21,6 @@ beforeEach(async () => {
   home = tmpDir('worca-cc-wftrun-');
   homes.push(home); _resetForTests(); process.env.WORCA_HOME = home;
 });
-// A live run holds the event loop open in the server (its engine process, its sockets). The runner's cost poll is an
-// unref'd timer, so a fake run must hold the loop the same way: with every try held and only that timer pending, Node
-// 22 ended the event loop mid-test ('Promise resolution is still pending but the event loop has already resolved').
 const holders = new Set();
 // Why: The runner's cost poll is unref'd: without this timer Node 22 ends the event loop mid-test.
 const holdLoop = () => { const h = setInterval(() => {}, 60_000); holders.add(h); return () => { clearInterval(h); holders.delete(h); }; };
@@ -35,8 +29,6 @@ after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await Promi
 
 const WF = 'wf_brief';
 const fps = {};
-/** A fake run handler: each try is an EventEmitter "orchestrator" that ends as `plan()` says; while it runs it holds
- *  the event loop open, as a real run does. */
 function harness({ plan = () => ({ status: 'done', cost: 0.5 }), refuse = null } = {}) {
   const entries = new Map();
   const started = []; const stopped = [];
@@ -349,8 +341,6 @@ test('pre-merge QA (U3): Compare calls a draft that was the same as v2 when test
   assert.equal((await compareOf('wf_same', fresh.id, { registry: {}, fingerprintOf })).title, 'Your v3 draft compared with v1');
 });
 
-// ── Review points (Tasks 3/4): pauses, detaching, an idempotent fail, restarts, errors, never --yes ──────────────
-
 test('a try paused by a drain or a cost/usage limit is stopped, not judged; the test stops; finish the rest re-makes it', async () => {
   for (const k of Object.keys(fps)) delete fps[k];
   let hold = true;
@@ -428,7 +418,6 @@ test('U-T12: what Worca asked goes in the verdict (facts.asked); a try that aske
 });
 
 test('a review loop that runs out of rounds fails "Finishes without an error", with the rounds in the sentence', async () => {
-  // The hold stands in for delivery 4, so the checker had sent it back 3 times.
   const ask = { id: 'gate-w1-4', kind: 'gate', nodeId: 'n_check', wireId: 'w1', deliveryNo: 4, holdNo: 1 };
   const h = harness({ plan: () => ({ status: 'done', cost: 0.2, ask }) });
   const runner = createTestRunner(h.deps);
@@ -528,9 +517,6 @@ test('two "Finish the rest" at once: one runs, the other is BUSY', async () => {
   assert.equal(h.started.length, 1);
 });
 
-// ── Fix 1 (review of Task 7): a pause is mapped by its real code ────────────────────────────────────────────────
-
-/** Start a one-try test, pause its try with `reason` (and `detail`), and wait for the test to end. */
 async function pauseOne(h, runner, ex, reason, detail = null) {
   const n = h.started.length;
   const r = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [ex.id], tries: 1 });
@@ -582,8 +568,6 @@ test('an error pause in the quick check fails it with the reason; nothing real i
   assert.equal(h.started.length, 1);
   assert.ok(h.stopped.includes(h.started[0].runKey));
 });
-
-// ── Fix 2: nobody pauses a hidden try; the refused details are the runner's own words ────────────────────────────
 
 test('a pause with no reason is a failed try, never a person\'s stop; in the quick check it fails the check (Fix 2)', async () => {
   for (const k of Object.keys(fps)) delete fps[k];
@@ -648,7 +632,6 @@ test('a test stopped while the quick check starts stops the quick check run too 
   assert.deepEqual([st.stopReason, st.quick], ['person', { status: 'waiting' }]);
 });
 
-// Final review M4: a test whose close failed stayed running in the store, so the workflow was BUSY until a restart.
 const CLOSE_TRIGGER = 'wft_test_close_fails';
 const failCloses = (when) => getDb().exec(`CREATE TEMP TRIGGER ${CLOSE_TRIGGER} BEFORE UPDATE OF status ON wf_test_runs
   WHEN ${when} BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
@@ -735,9 +718,6 @@ test('the try row gets its pipeline id as soon as the run\'s state names it, whi
   assert.deepEqual([t.status, t.pipelineId], ['passed', e.pipelineId], 'never overwritten');
 });
 
-// ── U-T2 (D2): a try Worca itself could not run is set aside, made again once, and never counted ─────────────────
-
-/** Wait for the `n`th start, then pause it as an error while its run is still in `stage` (null: after the setup). */
 async function pauseInSetup(h, n, stage = WORKTREE_STAGE, detail = 'git config could not be read\n  at readConfig (git.mjs:12)') {
   await until(() => h.started.length >= n);
   const e = h.entries.get(h.started[n - 1].runKey);
@@ -746,7 +726,6 @@ async function pauseInSetup(h, n, stage = WORKTREE_STAGE, detail = 'git config c
   e.end('paused');
 }
 
-/** Stub console.warn; `.lines()` is what the server log got for a set-aside try (restore it in a finally). */
 function stubWarn() {
   const orig = console.warn; const all = [];
   console.warn = (...a) => { all.push(a.join(' ')); };
@@ -876,7 +855,7 @@ test('U-T2: the answerer\'s own failure is a Worca problem: set aside and made a
     const ex = example({ tries: 1 });
     const run = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [ex.id], tries: 1 });
     await runner.idle(run.id);
-    assert.deepEqual([store.readTestRun(run.id).status, statuses(run.id), h.started.length], ['done', ['b1:failed'], 2]);   // U-T11: the made-again try's gate is a loop limit, so it fails; the point here is the set-aside and the redo
+    assert.deepEqual([store.readTestRun(run.id).status, statuses(run.id), h.started.length], ['done', ['b1:failed'], 2]);
     assert.equal(progressOf(WF, run.id).madeAgain, 1);
     assert.equal(w.lines().length, 1, 'one server log line');
     assert.match(w.lines()[0], /\(answer\)/);
@@ -999,7 +978,7 @@ test('U-T8 (F21): in mock mode the time left comes from the mock tries\' own tim
   assert.equal(typeof perTryMs(WF, { mock: true }), 'number', 'the mock tries\' own times');
   assert.equal(perTryMs(WF), null, 'a real estimate never uses mock times');
   hold = true;
-  store.updateExample(WF, ex.id, { request: 'Write another brief.' });   // nothing to reuse: both tried again
+  store.updateExample(WF, ex.id, { request: 'Write another brief.' });
   const second = await runner.start({ workflowId: WF, a: 1, b: 'draft', exampleIds: [ex.id], tries: 1 });
   await until(() => h.started.length === 6);
   assert.equal(progressOf(WF, second.id).minutesLeft, 1, '"about 1 min" from the mock tries\' times');

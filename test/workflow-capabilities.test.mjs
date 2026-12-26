@@ -1,6 +1,3 @@
-// test/workflow-capabilities.test.mjs
-// What a workflow can do is one table (src/shared/workflow-capabilities.mjs), read by the browser, the server and the
-// engine. The table cannot import the built-in graphs, so this file keeps the two in step.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -25,12 +22,10 @@ test('each built-in workflow has the capabilities its run needs, and every other
   };
   assert.deepEqual(Object.keys(expected).sort(), [...builtin.RESERVED_WORKFLOW_IDS].sort(), 'a new built-in workflow says here what it can do');
   for (const [id, caps] of Object.entries(expected)) assert.deepEqual({ ...capabilitiesOf(id) }, caps, id);
-  // A saved workflow, no id at all, and names every object carries.
   for (const id of ['wf_mine', '', undefined, null, 'constructor', '__proto__', 'toString']) assert.deepEqual({ ...capabilitiesOf(id) }, NONE, String(id));
 });
 
 test('only a string names a workflow: a request body can hold anything', () => {
-  // A list of one id reads as that id where a property name is wanted, and an object without a usable toString throws there.
   for (const id of [['wf_memory_defrag'], ['wf_auto'], { toString: 0 }, 0, true]) assert.deepEqual({ ...capabilitiesOf(id) }, NONE);
 });
 

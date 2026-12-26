@@ -1,6 +1,3 @@
-// test/ui-team-policy-skills.test.mjs — the skills parts of ui/public/team-policy-view.mjs (skills registry spec §6
-// board 10, F8): the Required skills editor field, the setup checklist's skill rows, the Turn on consent dialog and
-// its click flow. Pure renderers in jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -64,12 +61,11 @@ test('editor: + add takes "plugin/skill" (Enter too), picks the kind, refuses a 
   inp.value = 'acme-qa/qa-runbook';
   inp.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   assert.deepEqual(docFromEditor(root, { registry: REG }).fields['skills.required'], { kind: 'soft', value: [DEPLOY, QA] });
-  while (row.querySelector('.tp-chip-rm')) click(row.querySelector('.tp-chip-rm'));   // each ✕ repaints the list
+  while (row.querySelector('.tp-chip-rm')) click(row.querySelector('.tp-chip-rm'));
   assert.equal(docFromEditor(root, { registry: REG }).fields['skills.required'], undefined, 'an emptied list is left out, like plugins');
   root.remove();
 });
 
-// ---- the setup checklist's skill rows, the Sets-tab strip, the consent dialog, the click flow (Task 9) ----
 import { renderSetupChecklist, renderMcpStrip, renderSkillConsent } from '../ui/public/team-policy-view.mjs';
 import { handleTeamSkillClick } from '../ui/public/team-policy/required-skills.mjs';
 import { SKILL_HOOKS_TEXT } from '../src/core/skills-registry/texts.mjs';
@@ -151,7 +147,6 @@ test('consent dialog: plugin @ sha7, the home, files, scripts, shell blocks, all
   assert.match(el.querySelector('.confirm-message').textContent, /inline shell blocks and declared hooks are not checked by them\.$/, 'U1/U2: no guardrail claim for them');
 });
 
-/** The app's side of the click flow, recorded. `scopes` = what each fresh /api/policy/scopes read returns. */
 function fakeDeps({ rows = SKILLS, consent = { ok: true, data: CONSENT }, turnOn = { ok: true, data: { ok: true } } } = {}) {
   const calls = [];
   let open = null;
@@ -181,7 +176,7 @@ test('click flow: never consented → the consent dialog first; Turn on posts on
   assert.deepEqual(calls, [['scopes'], ['GET', `${base}/consent`, undefined], ['dialog', 'Turn on skill: deploy-checklist', ['Cancel', 'Turn on']]]);
   assert.equal(dialog().body.querySelector('pre.tp-skill-md').textContent, CONSENT.skillMd);
   const turnOn = dialog().actions.find((a) => a[0] === 'Turn on')[2];
-  turnOn(); turnOn();   // a double click posts once
+  turnOn(); turnOn();
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(calls.slice(3), [['POST', `${base}/turn-on`, { expectHash: CONSENT.hash }], ['close'], ['repaint', { checklist: false }]]);
 });
@@ -218,7 +213,7 @@ test('click flow: a Turn on that lands after the user opened another dialog neve
   try {
     await clickOn(SKILLS[0], deps);
     dialog().actions.find((a) => a[0] === 'Turn on')[2]();
-    deps.dialog('Set up for acme/platform', doc.createElement('div'));   // the user opens the checklist meanwhile
+    deps.dialog('Set up for acme/platform', doc.createElement('div'));
   } finally { release(); }
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(calls.some((c) => c[0] === 'close'), false);
@@ -233,7 +228,7 @@ test('click flow: a click while one is in flight acts once; the checklist the cl
   const list = renderSetupChecklist({ home: HOME, skills: SKILLS }, { doc });
   const b = list.querySelector('.tp-skill-act[data-state="off"]');
   const first = handleTeamSkillClick({ target: b, stopPropagation() {} }, deps);
-  const second = handleTeamSkillClick({ target: b, stopPropagation() {} }, deps);   // a double click
+  const second = handleTeamSkillClick({ target: b, stopPropagation() {} }, deps);
   release();
   await Promise.all([first, second]);
   assert.equal(calls.filter((c) => c[0] === 'POST').length, 1);
@@ -241,7 +236,6 @@ test('click flow: a click while one is in flight acts once; the checklist the cl
   const moved = fakeDeps({ rows: [] });
   doc.body.append(list);
   moved.deps.owner = (t) => (list.contains(t) ? list : null);
-  // The repaint empties the checklist while the scopes read is in flight: `owner` must be read before the await.
   moved.deps.scopes = async () => { moved.calls.push(['scopes']); list.replaceChildren(); return { skillRequirements: [] }; };
   await handleTeamSkillClick({ target: list.querySelector('.tp-skill-act[data-state="off"]'), stopPropagation() {} }, moved.deps);
   assert.deepEqual(moved.calls.at(-1), ['repaint', { checklist: true }]);

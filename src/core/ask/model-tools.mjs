@@ -1,9 +1,3 @@
-// src/core/ask/model-tools.mjs
-// The chat's model and provider tools (docs/models.md "Chat"): read the catalog and the providers, test one, list what an
-// endpoint or Copilot offers, and a card for every change.
-// No imports: the readers and the check of a change come in through deps.models (model-deps.mjs).
-
-/** The model tools: there with deps.models. */
 export function modelToolFamily({ deps, SCHEMA, str, AskToolError, wrapErr }) {
   const defs = [
     { name: 'list_models',

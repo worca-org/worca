@@ -1,5 +1,3 @@
-// The board geometry of a deck or a video stage (ui/public/design/kind-view.mjs): pure numbers from the
-// mockup's geometry, the nouns of each kind's units, and the labels a tile grid needs. No DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -53,7 +51,6 @@ test('on a tile, guides stop at the tile and a tag reads slide pixels', () => {
   assert.deepEqual(tagSize([0, 0, 108.11, 37.17], 0.178703), [605, 208]);
 });
 
-// Beyond the plan's list: Step 3's rules for the edges of the regions and the board message.
 test('beyond the plan: every arm returns every key, and a doc that is not the run doc is the build arm', () => {
   const KEYS = ['availH', 'board', 'frame', 'hudRaised', 'padB', 'rail', 'timeline', 'transport'];
   for (const kind of ['web', 'pitch', 'video']) {

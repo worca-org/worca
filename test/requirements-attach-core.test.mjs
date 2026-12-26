@@ -1,4 +1,3 @@
-// test/requirements-attach-core.test.mjs — resolveAttachments, searchFeatures, composeAttachedPrompt (FEAT-21 server core).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -12,7 +11,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-req-attach-core-');
 
-// 'shop' is never registered here, so no 'shop' feature is Ready now; `projKey` is a registered project for the Ready cases.
 let projKey; let projDir;
 before(async () => {
   const { addProject } = await import('../src/core/projects.mjs');
@@ -24,7 +22,6 @@ after(() => { if (projDir) rmSync(projDir, { recursive: true, force: true }); })
 const readySpec = (...texts) => ({ ...emptySpec(), goal: { text: 'Customers cancel', measure: 'fewer calls' },
   criteria: (texts.length ? texts : ['Cancel while unpaid', 'Refund in 3 days']).map((t, i) => ({ id: `R-po-${i + 1}`, text: t })),
   assumptions: [{ id: 'A-1', text: 'Full refund', status: 'confirmed' }] });
-/** A feature that passes all six checks in the registered project (its interview round is done). */
 function readyFeature({ title = 'Cancel order', scopeType = 'project', scopeKey = projKey, spec = readySpec() } = {}) {
   const f = createFeature({ scopeType, scopeKey, title, description: 'Before it ships' });
   appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
@@ -185,7 +182,7 @@ test('search: scope, archived, exclude, q, sort, startable', async () => {
   const foreign = make('Foreign login', 'workspace', sc); start(foreign);
   const base = { scopeType: 'project', scopeKey: sc };
   const all = (await searchFeatures({ ...base, q: '' })).features;
-  assert.deepEqual(all.map((x) => x.seq), [d.seq, b.seq, a.seq, c.seq]);   // ready (seq desc), started-not-ready, not started
+  assert.deepEqual(all.map((x) => x.seq), [d.seq, b.seq, a.seq, c.seq]);
   const row = Object.fromEntries(all.map((x) => [x.seq, x]));
   assert.equal(row[c.seq].startable, false);
   assert.equal(row[c.seq].label, 'Not Ready yet');

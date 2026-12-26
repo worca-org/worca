@@ -1,4 +1,3 @@
-// tools/readiness/report.mjs — #919 slice 3: one report object → report.json, report.md and the #919 comment.
 export const SCHEMA = 'worca-readiness/1';
 export const SECTIONS = Object.freeze([
   { id: 'verdict', title: 'Verdict' }, { id: 'dev-commit', title: 'Dev commit' }, { id: 'migration', title: 'Migration checks' },
@@ -7,7 +6,6 @@ export const SECTIONS = Object.freeze([
   { id: 'moved', title: 'Files and lines moved per feature' }, { id: 'risks', title: 'Risks and surprises' },
   { id: 'inputs', title: 'Inputs and next steps' },
 ]);
-/** Check id → section id. Every id must be present in a report. */
 export const CHECKS = Object.freeze({
   'split-check': 'migration', 'dry-run-repeatable': 'migration', equivalence: 'migration', 'docs-and-package': 'migration',
   'suite-migrated': 'suite', parity: 'parity', rollback: 'rollback', 'open-prs': 'open-prs', baseline: 'baseline', 'gh-auth': 'inputs',
@@ -21,7 +19,6 @@ const CATCH_UP = ['works', 'needs hand fix', 'not run'];
 const NO_RISKS = { note: 'not measured: no migrated tree', evidence: [{ label: 'summary', href: 'evidence/summary.txt' }] };
 const COMMIT_URL = (repo, sha) => `https://github.com/${repo}/commit/${sha}`;
 
-/** Tool-written text in a table cell. */
 export const cell = (s) => String(s ?? '').replace(/\r?\n/g, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/\|/g, '\\|');
 // Why: PR titles, branches and files are untrusted: outside a code span a mention or link goes live.
@@ -30,7 +27,6 @@ export const code = (s) => {
   return t ? `\`${t}\`` : '—';
 };
 
-/** Why split-check failed, from its detail: 'splitter-missing', 'spike-gate' or null. */
 export function verdictCause(checks) {
   const sc = checks.find((c) => c.id === 'split-check');
   if (sc?.status !== 'fail') return null;
@@ -61,7 +57,6 @@ export function validateReport(r) {
   for (const id of Object.keys(CHECKS)) if (!r.checks.some((c) => c.id === id)) p.push(`missing check ${id}`);
   for (const c of r.checks) {
     if (!(c.id in CHECKS)) p.push(`unknown check ${c.id}`);
-    // `waived` only on the parity row, under readiness --waive-crawl (docs/split-by-feature.md, The readiness command)
     if (!['pass', 'fail', 'waived'].includes(c.status) || (c.status === 'waived' && c.id !== 'parity')) p.push(`${c.id}: status must be pass or fail, not ${c.status}`);
     if (c.status === 'waived' && !(c.waived?.owner && c.waived?.reason)) p.push(`${c.id}: a waived row names its owner and reason`);
     if (!c.evidence?.length || c.evidence.some((e) => !e.href)) p.push(`${c.id}: no evidence link`);
@@ -75,14 +70,12 @@ export function validateReport(r) {
   return p;
 }
 
-/** Every relative evidence href (verdict, dev commit, rows) must name a file under OUT. `exists(href)` checks one. */
 export function missingEvidence(r, exists) {
   const hrefs = [...r.verdict.evidence, ...r.devCommit.evidence, ...(r.risks?.evidence ?? []), ...r.checks.flatMap((c) => c.evidence ?? [])].map((e) => e.href);
   return [...new Set(hrefs.filter((h) => !/^https:\/\//.test(h) && !exists(h)))].map((h) => `evidence file missing: ${h}`);
 }
 
 const links = (ev) => ev.map((e) => `[${cell(e.label)}](${e.href})`).join(' · ');
-/** A row detail; a thrown step's `error: …` carries git/gh stderr, so that part is a code span (no live mention or link). */
 const detailCell = (d) => (/^error: /.test(d ?? '') ? `error: ${code(d.slice(7))}` : cell(d));
 const rowLine = (c) => `| ${c.id} | ${c.status === 'pass' ? '✔ pass' : c.status === 'waived' ? '⚠ waived' : '✖ fail'} | ${detailCell(c.detail)} | ${links(c.evidence)} |`;
 const yesNo = (b) => (b ? 'yes' : 'no');
@@ -116,7 +109,6 @@ export function renderMarkdown(r) {
     if (s.id === 'moved') out.push('| Feature | Files | Lines |', '|---|---|---|', ...r.moved.features.map((f) => `| ${f.feature} | ${f.files.length} | ${f.lines} |`), '',
       '| Largest files on dev | Lines | Largest files after the split | Lines |', '|---|---|---|---|',
       ...(r.moved.largest.dev ?? []).map((d, i) => `| ${code(d.path)} | ${d.lines} | ${code(r.moved.largest.migrated?.[i]?.path)} | ${r.moved.largest.migrated?.[i]?.lines ?? ''} |`), '');
-    // No sizes (no migrated tree): the note alone. Sizes present: the full section, the note standing in for the deltas.
     if (s.id === 'risks') out.push(...(r.risks.serverLines == null ? [`${cell(r.risks.note)} · ${links(r.risks.evidence)}`] : [
       `The owner signs these off on #919; a go without that sign-off is not a go. · ${links(r.risks.evidence)}`, '',
       ...(r.risks.note ? [`- Accepted served deltas: ${cell(r.risks.note)}`]
@@ -134,11 +126,6 @@ export const MAX_BODY = 60000;
 export const anchor = (href) => `ev-${href.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`;
 // Why: A PR title can hold such a link: with `..` allowed, any file of this machine is read and posted.
 export const EVIDENCE_LINK = /\]\(((?:evidence|crawl|parity(?:-[a-z]+)?)\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*)\)/g;
-/** The #919 comment: the marker line, report.md with relative links turned into #ev- anchors, then one Evidence
- *  entry per distinct linked href, in link order, so every anchor has exactly one `<a id>` target.
- *  `read(href)` returns the file's text or null; `clean(s)` rewrites paths; `flag(s)` returns scan findings for one
- *  tail ([] = keep it). An omitted or missing tail keeps its anchor and says why.
- *  Returns { marker, text, omitted: [{ href, reason }] }. */
 export function commentBody(r, md, read, { clean = (s) => s, flag = () => [] } = {}) {
   const marker = `**Readiness dry run** · dev ${r.devCommit.sha.slice(0, 9)} · ${r.generatedAt}`;
   const hrefs = [...new Set([...md.matchAll(EVIDENCE_LINK)].map((m) => m[1]))];

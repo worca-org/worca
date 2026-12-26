@@ -1,7 +1,3 @@
-// test/ui-new-run-copy.test.mjs — the page that starts a run is "New run" wherever a user (or Ask
-// Worca) reads its name: the project page's button, the Ask card's hand-off, the hints and empty
-// states that point at it, the policy help and Ask's own prompt. "pipeline" as a noun stays
-// ("New pipelines are blocked until …" is about runs, not the page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -16,7 +12,6 @@ import { LEVEL_INFO } from '../ui/public/ui-level.mjs';
 
 const read = (p) => (p === INDEX_HTML ? readIndexHtml() : readFileSync(new URL(`../${p}`, import.meta.url), 'utf8'));
 
-// The Statistics model of a machine that has not run anything yet, over all time.
 const NO_RUNS_EVER = {
   range: 'all', bucket: 'day', windowStartMs: 1, windowEndMs: 5, prev: null, series: [],
   totals: { spentUsd: 0, pipelineSpendUsd: 0, ask: { spendUsd: 0, sessions: 0, turns: 0 }, workedMs: 0, humanHours: 0, savedUsd: 0,
@@ -39,7 +34,6 @@ test('every string that names the page reads "New run"', () => {
   assert.match(find('#getting-started-card .gs-settings-text').textContent, /^The Getting started checklist walks through the first nine things/);
 });
 
-// Reads the sources on purpose: a name that must not come back anywhere has no one behaviour to look at.
 test('no user-visible "New pipeline" is left in the UI, Ask\'s prompt or the policy help (comments aside)', () => {
   const files = [
     INDEX_HTML,
@@ -48,8 +42,6 @@ test('no user-visible "New pipeline" is left in the UI, Ask\'s prompt or the pol
     'src/core/policy/registry.mjs',
   ];
   assert.ok(files.length > 40, `${files.length} files`);
-  // A comment starts a line or follows code and a space (`f(); // …`); `//` or `/*` inside a string (a URL,
-  // `origin/*`) does not, so the strings around it are still read.
   const bare = (src) => src.replace(/(^|[\s;,(){}[\]])\/\*[\s\S]*?\*\//g, '$1').replace(/<!--[\s\S]*?-->/g, '')
     .replace(/(^\s*|[;,(){}[\]]\s+)\/\/.*$/gm, '$1');
   const left = files.flatMap((f) => [...bare(read(f)).matchAll(/.{0,40}\bNew[ -][Pp]ipeline(?!s)\b.{0,20}/g)].map((m) => `${f}: ${m[0].trim()}`));

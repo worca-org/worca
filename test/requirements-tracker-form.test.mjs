@@ -1,5 +1,3 @@
-// The fields the export and import dialogs share, on their own (ui/public/requirements/tracker-form.mjs): selects and labels that
-// keep what the person is doing across an answer, a ticket's text, and the state area.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';

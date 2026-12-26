@@ -1,8 +1,3 @@
-// test/skills-pipeline-run.test.mjs — skills registry design §4.3: the set-skill layer of a pipeline
-// run. Mock runs through the real dispatcher with custom runners (they receive the full _execCtx),
-// detached and legacy run roots, and sets built through the real store and library APIs under a temp
-// WORCA_HOME. `_skillRegistry` / `_skillHostFacts` are the harness seams for crafted resolver
-// results and host facts. No claude spawn anywhere (a POSIX stub answers the capability probe).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -20,9 +15,8 @@ import { WORKSPACE_SCAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID } from '../src/co
 import { _runOptsForTests as runOpts } from '../src/core/phases.mjs';
 import { renderSkillAudit } from '../src/core/run-context.mjs';
 
-useTempHome(after);   // detached run roots are the default
+useTempHome(after);
 
-/** Runners that record, at spawn time, the plugin dirs each dispatch carries and what is on disk there. */
 function runners(seen) {
   const record = (ctx) => seen.push(spawnRecord(ctx));
   return {
@@ -33,7 +27,6 @@ function runners(seen) {
 const RO = { role: 'planner', prompt: 'p', systemPrompt: '', allowedTools: ['Read'] };
 const auditOf = async (orch) => (await readPipeline(orch.projectDir, orch.state.id)).auditMarkdown;
 
-/** A crafted resolver result: `alpha` mounted in Billing (renamed), and five skips. */
 function crafted(alphaDir) {
   return {
     mounted: [{ id: 'skill:library:alpha', name: 'alpha', qualifiedName: 'billing-set:alpha', pluginName: 'billing-set', setId: 'billing', setName: 'Billing', setSlug: 'billing', dir: alphaDir, projects: [], description: 'a', plugin: null }],
@@ -121,7 +114,6 @@ test('_resolveSkills: workspace scans and memory-defrag runs get none; the input
     teams: { [m.projectKey]: { home: 'acme/platform', required: [{ plugin: 'acme', skill: 'deploy-checklist' }] } },
     optOut: ['billing|skill:library:alpha'], skillCap: 24,
   });
-  // A workspace run: the members bring their own sets (F7); the Team set is the workspace policy's.
   const [a, b] = [gitDir('skills-ws-a'), gitDir('skills-ws-b')];
   const ws = createOrchestrator({
     workspace: { id: 'wks-skills-00000001', key: 'wks-skills-00000001', name: 'shop', projects: [a, b].map((d, i) => ({ projectDir: d, projectKey: `p${i}-0000000${i}`, projectName: `p${i}` })) },
@@ -167,14 +159,12 @@ test('_resolveSkills: a resolver or mount fault leaves the run without set skill
   const base = join(orch.pipeline.dir, 'skills');
   const logs = [];
   orch.on('log', (l) => logs.push(l));
-  /** A segment that mounts: a layer, a plugin on disk, a record in state and run.json. */
   const mounts = async () => {
     orch._skillRegistry = async () => crafted(skillFolder('alpha'));
     assert.ok(await orch._resolveSkills());
     assert.ok(existsSync(join(base, 'billing-set')));
     assert.ok((await readRunManifest(orch.runRoot)).skillMount, 'a record the next segment must not keep');
   };
-  /** No layer, no mount, no record — in state, or in run.json (History reads its durable copy). */
   const none = async (why) => {
     assert.equal(orch.skillLayer, null, why);
     assert.equal(existsSync(base), false, `${why}: no stale plugin is left for a later spawn`);
@@ -192,14 +182,14 @@ test('_resolveSkills: a resolver or mount fault leaves the run without set skill
   assert.equal(await orch._resolveSkills({ reported: new Set([damaged]) }), null);
   assert.equal(logs.length, said, 'a resumed run does not repeat a fault it reported');
   await mounts();
-  orch._skillRegistry = async () => crafted(join(tmp('worca-skill-gone-'), 'alpha'));   // the catalog dir vanished
+  orch._skillRegistry = async () => crafted(join(tmp('worca-skill-gone-'), 'alpha'));
   assert.equal(await orch._resolveSkills(), null);
   await none('a mount fault');
   const prepare = `skills from sets not loaded: could not prepare ${base}`;
   assert.ok(logs.some((l) => l.level === 'warn' && l.text.startsWith(prepare)));
   assert.ok((await readRunManifest(orch.runRoot)).warnings.some((w) => w.startsWith(prepare)));
   await mounts();
-  orch._skillRegistry = async () => ({ mounted: [], plugins: [], skipped: [], sets: [] });   // the sets lost their skills
+  orch._skillRegistry = async () => ({ mounted: [], plugins: [], skipped: [], sets: [] });
   assert.equal(await orch._resolveSkills(), null);
   await none('an emptied target');
 });
@@ -207,7 +197,7 @@ test('_resolveSkills: a resolver or mount fault leaves the run without set skill
 test('_resolveSkills: the host gates apply only when a skill would load', async () => {
   const orch = createOrchestrator({ projectDir: gitDir('skills-gate'), claude: { mock: true } });
   orch.pipeline = { dir: tmp('worca-skills-pipe-') };
-  orch._skillRegistry = async () => ({ ...crafted(skillFolder('alpha')), mounted: [], plugins: [] });   // every skill skipped
+  orch._skillRegistry = async () => ({ ...crafted(skillFolder('alpha')), mounted: [], plugins: [] });
   orch._skillHostFacts = () => ({ installedPluginNames: [], sideloadDisabled: true });
   const logs = [];
   orch.on('log', (l) => logs.push(l));
@@ -227,7 +217,6 @@ test('_resolveSkills: a skill that could not be copied leaves the layer and the 
   const beta = { ...result.mounted[0], id: 'skill:library:beta', name: 'beta', qualifiedName: 'billing-set:beta', dir: join(tmp('worca-skill-gone-'), 'beta') };
   result.mounted.push(beta);
   result.plugins[0].skills = ['alpha', 'beta'];
-  // A second set whose only skill cannot be copied: its plugin is not written, listed or passed.
   result.mounted.push({ ...result.mounted[0], id: 'skill:library:gamma', name: 'gamma', qualifiedName: 'docs:gamma', pluginName: 'docs', setId: 'docs', setName: 'Docs', setSlug: 'docs', dir: join(tmp('worca-skill-gone-'), 'gamma') });
   result.plugins.push({ setId: 'docs', setName: 'Docs', pluginName: 'docs', renamedPlugin: false, skills: ['gamma'] });
   orch._skillRegistry = async () => result;
@@ -251,7 +240,6 @@ test('_resolveSkills: required Team skills that do not reach the run are off-pol
   const { dir } = await fixture(['deploy-checklist']);
   const fields = { 'skills.required': { kind: 'soft', value: [{ plugin: 'acme', skill: 'deploy-checklist' }] } };
   const result = crafted(skillFolder('alpha'));
-  // P5's skillDeviations is the rule; this pins the harness side: its input, the log lines, the persisted codes.
   const expected = [{ code: 'skill-missing:acme/deploy-checklist', level: 'warn', text: 'Required skill acme/deploy-checklist is not installed.' }];
   const calls = [];
   const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, runners: runners([]) });

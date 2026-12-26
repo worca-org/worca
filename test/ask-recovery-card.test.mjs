@@ -1,6 +1,3 @@
-// test/ask-recovery-card.test.mjs — the recovery question card (ui/public/ask/recovery-card.mjs), moved out of
-// ui/public/shape/step-card.mjs (plan 08, slice 08-2): Retry beside one give-up button, the error and the network note.
-// Cases cut from test/ui-shape-step-card.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

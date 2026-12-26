@@ -1,5 +1,3 @@
-// ui/public/house-brief-view.mjs — Settings → Project → House brief: the generated brief (read-only), its word count,
-// its sources with read times, the pinned lines, and one action row whose only button is the secondary 'Refresh now'.
 import { failedTitle } from './action-errors.mjs';
 import { notify, cardAlert } from './feedback.mjs';
 import { button, h } from './dom.mjs';
@@ -36,7 +34,6 @@ export function mountHouseBrief(host, { projectKey, fetchFn = (url, options) => 
 
   const render = (view) => {
     pinned = view.pinned || [];
-    // No sources → the empty line, even when pins exist (the brief would hold only the pins).
     const empty = !(view.sources || []).length || !view.brief;
     const trimmed = view.trimmed?.lines ? ` · ${num(view.trimmed.lines)} index lines trimmed` : '';
     summary.textContent = empty ? EMPTY : `${num(view.words)} of ${num(view.budget)} words · built ${when(view.builtAt)}${trimmed}`;
@@ -58,7 +55,6 @@ export function mountHouseBrief(host, { projectKey, fetchFn = (url, options) => 
   };
   const call = async (method, path = '', body) => {
     const view = await jsonFetch(method, `${base}${path}`, body, { fetch: fetchFn });
-    // Painting a broken answer would empty the pins on screen, and the next Pin would save that over the stored ones.
     if (!view.sources) throw new Error('The answer held no house brief. Try again.');
     return view;
   };

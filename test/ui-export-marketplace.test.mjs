@@ -1,6 +1,3 @@
-// test/ui-export-marketplace.test.mjs
-// Export… → Worca plugin → Marketplace (#717): the pure DOM helpers of ui/public/export-marketplace.mjs,
-// driven under jsdom without booting app.js (the style of test/plugins-view.test.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -26,7 +23,6 @@ test('fillMarketplaceSelect: options, kept selection, empty state', () => {
   assert.equal(s.options.length, 1);
   assert.equal(s.options[0].disabled, true);
   assert.match(s.options[0].textContent, /Add one on the Marketplace page/);
-  // a failed load is not "no marketplaces": the one disabled option says the list could not be read
   assert.equal(fillMarketplaceSelect(s, [], { doc: d, emptyText: 'Marketplaces could not be loaded' }), 0);
   assert.deepEqual([s.options.length, s.options[0].disabled, s.options[0].textContent], [1, true, 'Marketplaces could not be loaded']);
 });
@@ -40,7 +36,7 @@ test('renderMarketplaceSkipped: each registered marketplace left out, with why; 
   assert.deepEqual([...el.querySelectorAll('b')].map((b) => b.textContent), ['Local plugins', 'Enterprise']);
   assert.match(el.textContent, /Local plugins \(not a GitHub or Azure DevOps repository\)/);
   assert.match(el.textContent, /Enterprise \(ghe\.acme\.dev\/acme\/market is not in WORCA_CLONE_ALLOW\)/);
-  assert.equal(renderMarketplaceSkipped(el, [{ id: 'x', reason: 'r' }], { doc: d }), 1);  // no name: the id stands in
+  assert.equal(renderMarketplaceSkipped(el, [{ id: 'x', reason: 'r' }], { doc: d }), 1);
   assert.match(el.textContent, /x \(r\)/);
   assert.equal(renderMarketplaceSkipped(el, [], { doc: d }), 0);
   assert.equal(el.textContent, '');
@@ -60,26 +56,25 @@ test('syncMarketplaceButtons: both off while a request is in flight, and still o
   assert.deepEqual(state(), [false, false]);
   syncMarketplaceButtons({ plan, apply }, { busy: true, targets: 2 });
   assert.deepEqual(state(), [true, true]);
-  syncMarketplaceButtons({ plan, apply }, { busy: false, targets: 2 });     // the request finished: back on
+  syncMarketplaceButtons({ plan, apply }, { busy: false, targets: 2 });
   assert.deepEqual(state(), [false, false]);
   syncMarketplaceButtons({ plan, apply }, { busy: true, targets: 0 });
   assert.deepEqual(state(), [true, true]);
-  syncMarketplaceButtons({ plan, apply }, { busy: false, targets: 0 });     // finished, but nothing to send to: stay off
+  syncMarketplaceButtons({ plan, apply }, { busy: false, targets: 0 });
   assert.deepEqual(state(), [true, true]);
-  syncMarketplaceButtons({ plan, apply }, {});                               // defaults: not busy, no targets
+  syncMarketplaceButtons({ plan, apply }, {});
   assert.deepEqual(state(), [true, true]);
 });
 
 test('requestTicket / ticketIsCurrent: a Preview answer is current only for the inputs it was asked for, and not after the plan was invalidated', () => {
   const body = (over = {}) => marketplaceExportBody({ marketplaceId: 'acme', pluginName: 'default', draft: false, ...over });
   const ticket = requestTicket(3, body());
-  assert.equal(ticketIsCurrent(ticket, 3, body()), true);                                  // nothing moved: show it
-  assert.equal(ticketIsCurrent(ticket, 3, body({ pluginName: 'renamed' })), false);        // the name was typed meanwhile
-  assert.equal(ticketIsCurrent(ticket, 3, body({ marketplaceId: 'beta' })), false);        // another marketplace was picked
-  assert.equal(ticketIsCurrent(ticket, 3, body({ draft: true })), false);                  // draft was ticked
-  assert.equal(ticketIsCurrent(ticket, 3, { destination: 'plugin', pluginDir: '/x', keepVersion: false, pluginName: 'default' }), false);  // switched to Local folder
-  assert.equal(ticketIsCurrent(ticket, 4, body()), false);                                 // invalidated (an input change, a close, a reopen) even with the same body
-  // the ticket is a snapshot: mutating the body object afterwards does not make a changed dialog look current
+  assert.equal(ticketIsCurrent(ticket, 3, body()), true);
+  assert.equal(ticketIsCurrent(ticket, 3, body({ pluginName: 'renamed' })), false);
+  assert.equal(ticketIsCurrent(ticket, 3, body({ marketplaceId: 'beta' })), false);
+  assert.equal(ticketIsCurrent(ticket, 3, body({ draft: true })), false);
+  assert.equal(ticketIsCurrent(ticket, 3, { destination: 'plugin', pluginDir: '/x', keepVersion: false, pluginName: 'default' }), false);
+  assert.equal(ticketIsCurrent(ticket, 4, body()), false);
   const b = body(); const t = requestTicket(0, b); b.pluginName = 'renamed';
   assert.equal(ticketIsCurrent(t, 0, b), false);
   assert.equal(ticketIsCurrent(t, 0, body()), true);
@@ -94,7 +89,6 @@ test('marketplaceNameProblem: a typed name with no letter or digit stops the exp
   assert.match(marketplaceNameProblem({ raw: '!!!', name: '' }), /at least one letter or digit/);
   assert.equal(marketplaceNameProblem({ raw: 'My Plugin!', name: 'my-plugin' }), '');
   assert.equal(marketplaceNameProblem({ raw: '', name: '' }), '');
-  // the server's PLUGIN_NAME_RE starts with a letter: "2fa" would be a 400 after the click, so say so up front
   assert.match(marketplaceNameProblem({ raw: '2fa', name: '2fa' }), /start with a letter/);
   assert.match(marketplaceNameProblem({ raw: '2FA flow', name: '2fa-flow' }), /start with a letter/);
   assert.equal(marketplaceNameProblem({ raw: 'fa2', name: 'fa2' }), '');
@@ -116,11 +110,9 @@ test('marketplaceDoneView: PR link, version, fork; "No changes" without a PR', (
   assert.equal(none.lines.some(([k]) => k === 'Pull request'), false);
   const same = marketplaceDoneView({ ...RES, status: 'up-to-date', prUrl: 'https://github.com/acme/market/pull/9', index: { present: true, added: true } }, { doc: d });
   assert.match(same.title, /^No changes: the open pull request already has/);
-  // nothing was pushed: no "N changed" / version-bump claim, but the PR link and branch stay
   assert.equal(same.lines.some(([k]) => k === 'Files' || k === 'Version'), false);
   assert.equal(same.lines.some(([k]) => k === 'Pull request'), true);
   assert.equal(same.lines.some(([k]) => k === 'Branch'), true);
-  // a hand-authored plugin without a version (D18): never "vnull" / "null (new)"
   const unv = marketplaceDoneView({ ...RES, status: 'opened', prUrl: 'https://github.com/acme/market/pull/9', oldVersion: null, newVersion: null, versionText: 'unversioned (unchanged)' }, { doc: d });
   assert.equal(unv.title, 'PR created for plugin "shared-flow"');
   assert.deepEqual(unv.lines.find(([k]) => k === 'Version'), ['Version', 'unversioned (unchanged)']);
@@ -129,7 +121,6 @@ test('marketplaceDoneView: PR link, version, fork; "No changes" without a PR', (
 
 test('marketplaceDoneView: only an http(s) PR URL becomes a link; anything else is shown as plain text', () => {
   const d = doc();
-  // exportShowDone's rendering: a string goes in as text, a Node is appended
   const render = (v) => { const dd = d.createElement('dd'); if (typeof v === 'string') dd.textContent = v; else dd.appendChild(v); return dd; };
   const pr = (prUrl) => marketplaceDoneView({ ...RES, status: 'opened', prUrl }, { doc: d }).lines.find(([k]) => k === 'Pull request')[1];
   for (const bad of ['javascript:alert(1)', 'data:text/html,hi', 'ftp://x/y', '//evil.example/pull/1', ' https://padded.example/1']) {
@@ -142,7 +133,6 @@ test('marketplaceDoneView: only an http(s) PR URL becomes a link; anything else 
     assert.ok(a, `${good} is a link`);
     assert.deepEqual([a.getAttribute('href'), a.textContent, a.getAttribute('target'), a.getAttribute('rel')], [good, good, '_blank', 'noopener']);
   }
-  // up-to-date reuses the same line
   const same = marketplaceDoneView({ ...RES, status: 'up-to-date', prUrl: 'javascript:alert(1)' }, { doc: d }).lines.find(([k]) => k === 'Pull request')[1];
   assert.equal(render(same).querySelector('a'), null);
   assert.equal(render(same).textContent, 'javascript:alert(1)');

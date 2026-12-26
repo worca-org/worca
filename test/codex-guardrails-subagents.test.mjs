@@ -1,6 +1,3 @@
-// test/codex-guardrails-subagents.test.mjs — what a Codex spawn holds of worca's guardrails (command rules in a
-// worca-managed CODEX_HOME), worca's investigator as a codex agent role, the Codex fan-out and skills prompts,
-// the skills mount folder and the memory block intro on an engine that does not load `.claude/rules`.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, lstatSync, readlinkSync, rmSync, realpathSync, symlinkSync, statSync } from 'node:fs';
@@ -25,7 +22,6 @@ after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true });
 const tmp = () => { const d = realpathSync(tmpDir('codex-g-')); dirs.push(d); return d; };
 
 test('codexRulePlan: a bare Bash and WebSearch are held, command prefixes only in part; paths and globs are not', () => {
-  // WebFetch is held here only because the same rules turn off both ways codex fetches a page (its shell, its web search).
   const p = codexRulePlan({ deny: ['Bash(git push)', 'Bash(git push:*)', 'Bash(npm run *)', 'Bash', 'WebSearch', 'WebFetch', 'Read(.env*)', 'Edit(*.pem)', 'Bash(rm *foo*)', 'Bash(echo "x")'], allow: ['Bash(ls:*)'] });
   assert.deepEqual(p.prefixes, [['git', 'push'], ['npm', 'run']]);
   assert.equal(p.shellOff, true);
@@ -35,7 +31,6 @@ test('codexRulePlan: a bare Bash and WebSearch are held, command prefixes only i
   assert.deepEqual(p.partial, ['Bash(git push)', 'Bash(git push:*)', 'Bash(npm run *)']);
   assert.deepEqual(unenforcedRules({ deny: ['Bash(curl:*)'] }), []);
   assert.deepEqual(partialRules({ deny: ['Bash(curl:*)'] }), ['Bash(curl:*)']);
-  // Without both, nothing stops `curl` or a web search from fetching: WebFetch is not held.
   assert.deepEqual(unenforcedRules({ deny: ['WebFetch'] }), ['WebFetch']);
   assert.deepEqual(unenforcedRules({ deny: ['WebFetch', 'WebSearch'] }), ['WebFetch'], 'the shell still fetches');
   assert.deepEqual(unenforcedRules({ deny: ['WebFetch', 'Bash'] }), ['WebFetch'], 'web search still fetches');
@@ -123,8 +118,6 @@ test('bringCodexThreadHome: a thread written under another home is linked in, on
 });
 
 test('guardedCodexHome: runs starting together never leave the rules file empty or partial', POSIX, async () => {
-  // Each worker calls guardedCodexHome on the same fresh homes at once (a barrier per home), then reads the
-  // rules file: it must always hold the whole rule set, never a truncated write of another run.
   const base = tmp(); const user = tmp();
   const rules = `${'prefix_rule(pattern=["git","push"], decision="forbidden")\n'.repeat(4000)}`;
   const workers = 6; const rounds = 30;
@@ -164,16 +157,13 @@ test('writableRootsInWorcaHome: only the run store and a run\'s own folder may b
   const ok = [join(home, 'store', 'proj-1', 'plans'), join(home, 'store', 'proj-1', 'pipelines', 'p1'), join(home, 'store', 'proj-1', 'pipelines', 'p1', 'memory'),
     join(home, 'store', 'workspaces', 'ws-1', 'reviews'), join(home, 'runs', 'p1'), join(home, 'runs', 'p1', 'repos', 'a'), join(out, 'mem')];
   assert.deepEqual(writableRootsInWorcaHome({ cwd: join(home, 'runs', 'p1'), roots: ok, home }), []);
-  // The home itself, its state folders, the store or runs folder as a whole, and anything that holds the home.
   const bad = [home, join(home, 'plugins', 'x'), join(home, 'mcp'), join(home, 'policy'), join(home, 'engines', 'codex'),
     join(home, 'store'), join(home, 'runs'), dirname(home), join(home, 'store', '..', 'scripts')];
   assert.deepEqual(writableRootsInWorcaHome({ roots: bad, home }), bad);
   assert.deepEqual(writableRootsInWorcaHome({ cwd: dirname(home), roots: [], home }), [dirname(home)], 'a cwd holding the home is writable too');
   assert.deepEqual(writableRootsInWorcaHome({ cwd: join(home, 'tmp', 'job'), roots: [], home }), [], 'a cwd inside the home is the job\'s own');
-  // Through a link: the real path decides.
   const link = join(out, 'link'); symlinkSync(home, link);
   assert.deepEqual(writableRootsInWorcaHome({ roots: [join(link, 'plugins'), join(link, 'store', 'proj-1', 'plans')], home }), [join(link, 'plugins')]);
-  // Typed in another spelling: the folder on the disk decides.
   const { disk, typed } = respelledTmpDir('worca-codex-typed-');
   mkdirSync(join(disk, '.worca-cc', 'plugins'), { recursive: true });
   for (const { how, path } of typed) for (const [at, own] of [[path, disk], [disk, path]]) {
@@ -192,7 +182,6 @@ test('runCodexProcess refuses a writable root inside Worca\'s home before it spa
   await assert.rejects(() => runCodexProcess({ cwd: dir, bin: fake.bin, prompt: 'P', usageDir: dir, writableDirs: [worcaHome()] }), /refusing to start codex/);
   assert.equal(fake.args(), null, 'codex never ran');
   assert.equal(existsSync(join(worcaHome(), 'engines', 'codex', 'homes')), false, 'no guarded home was written');
-  // A read-only spawn gets no writable roots, so nothing is refused; the store is allowed.
   await runCodexProcess({ cwd: dir, bin: fake.bin, prompt: 'P', usageDir: dir, sandbox: 'read-only', addDirs: [plugins] });
   await runCodexProcess({ cwd: dir, bin: fake.bin, prompt: 'P', usageDir: dir, writableDirs: [join(worcaHome(), 'store', 'k', 'plans')] });
   assert.ok(fake.args().includes(join(worcaHome(), 'store', 'k', 'plans')));
@@ -287,7 +276,6 @@ test('skills mount where the engine reads them: codex gets .agents/skills, plus 
     assert.equal(out.records.find((r) => r.path.endsWith('mine')).mount, 'symlink');
     assert.equal(out.warnings.some((w) => /WRITE-THROUGH/.test(w)), false, 'the write-through warning is the skillMount setting\'s');
   }
-  // Agents under their own user cannot read the server's home: there (and on Windows) the run context asks for copies.
   const copied = join(tmp(), '.agents', 'skills');
   await assembleSkills({ target: copied, members: [], homeDir: home, rel: skillsRelFor('codex'), linkUserSkills: false });
   assert.equal(lstatSync(join(copied, 'mine')).isSymbolicLink(), false);

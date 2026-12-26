@@ -1,4 +1,3 @@
-// ui/public/mcp-servers/member-fields.mjs — field inputs for one membership (Add server; values and secrets of a set).
 import { h } from '../dom.mjs';
 import { addVaultNote } from '../settings/secret-vault-note.mjs';
 
@@ -12,10 +11,10 @@ export function fieldInputs(doc, fields) {
     inp.dataset.input = f.key;
     inp.dataset.secret = f.secret ? '1' : '';
     // Why: A prefilled default is saved with the set, so a later change of the default never reaches it.
-    inp.value = '';   // empty keeps the definition's default, so a later default change still reaches this set
+    inp.value = '';
     inp.placeholder = f.secret ? '' : (f.default || '');
     inp.autocomplete = 'off';
-    if (f.secret) addVaultNote(inp);   // "Stored in the secret vault." while it takes saves
+    if (f.secret) addVaultNote(inp);
     inp.setAttribute('aria-label', f.label);
     row.appendChild(inp);
     if (f.secret) {
@@ -29,7 +28,6 @@ export function fieldInputs(doc, fields) {
   }
   return root;
 }
-/** Inputs → `{ values, secrets }`; an empty secret keeps what is stored. */
 export function collectFieldInputs(root) {
   const values = {};
   const secrets = {};

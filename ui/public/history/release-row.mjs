@@ -1,5 +1,3 @@
-// ui/public/history/release-row.mjs (moved out of ui/public/shape/, plan 08 slice 08-2) — Shaper s4: "Add a release" → "Release v1.12.0 · draft after merge · Edit".
-// One component for the Ship card (chat, group page, Plans) and the single-run Ship it dialog.
 import { isReleaseVersion } from '../../../src/shared/release-version.mjs';
 import { icon } from '../icons.mjs';
 import { h as make } from '../dom.mjs';
@@ -8,7 +6,6 @@ const SOURCE = (h) => (h && h.from === 'tag' ? `Last tag ${h.lastTag} + minor`
   : h && h.from === 'package' ? `From package.json ${h.packageVersion}`
     : 'No tag or package.json version: type one');
 
-/** → { el, setHint(hint), added(), check() → { ok:true, value:{version}|null } | { ok:false } } */
 export function renderReleaseRow(doc, hint = null) {
   const h = (tag, cls, text) => make(doc, tag, cls, text);
   const el = h('div', 'release-row');
@@ -47,9 +44,7 @@ export function renderReleaseRow(doc, hint = null) {
   paint();
   return {
     el,
-    /** The hint arrives after the dialog opened (GET /api/pr/remotes): only an untouched row takes it. */
     setHint(next) { if (!open) { cur = next || null; } },
-    /** A release was asked for. A confirmed version is no field any more, so the dialog's close guard asks here. */
     added: () => open,
     check() {
       if (!open) return { ok: true, value: null };

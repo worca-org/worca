@@ -1,8 +1,3 @@
-// test/api-design-engine.test.mjs
-// Design P8 Task 2: `POST /api/design` resolves and gates the engine before the design exists, and stores it. Consent
-// comes only from a person naming the engine (L8.25): a settings change cannot move a design, a design-start chat tool
-// cannot carry it, and a design with no stored engine meets the gate again at start (L8.2).
-
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -100,12 +95,10 @@ test('M3 (L8.31): a bridged role model whose provider lost its key stops a new d
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   const rehydrate = DesignBuild.rehydrate;
   try {
-    // A paused build of a stored-claude design, made while every model could be reached.
     const made = (await post({ kind: 'web' })).body.design;
     const { buildId } = await mod._testing.ctx.designBuilds.start({ designId: made.id, brief: 'MOCK_SECTIONS=2 MOCK_FAIL_SECTION=hero', by: 'local' });
     await mod._testing.ctx.designBuilds.settled();
     assert.equal(getBuild(buildId).status, 'paused');
-    // Then the Claude lead and builder roles move to a bridged catalog model, and its provider loses its key.
     await settings.updateProvider('openai', { apiKey: 'sk-design-test', baseUrl: 'https://gateway.example.com/v1' });
     await settings.addGlobalModel({ id: 'gw-bridged', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-x', apiKey: '${WORCA_DESIGN_TEST_UNSET_KEY}' } });
     await settings.setModelRoles({ claude: { deep: { model: 'gw-bridged' }, everyday: { model: 'gw-bridged' } } });
@@ -150,7 +143,6 @@ test('signed out + empty roles: Continue of a paused build refuses 409 model-rol
   const { getBuild } = await import('../src/core/design/store.mjs');
   const rehydrate = DesignBuild.rehydrate;
   try {
-    // A paused build, made while Claude Code was signed in.
     const made = (await post({ kind: 'web' })).body.design;
     const { buildId } = await mod._testing.ctx.designBuilds.start({ designId: made.id, brief: 'MOCK_SECTIONS=2 MOCK_FAIL_SECTION=hero', by: 'local' });
     await mod._testing.ctx.designBuilds.settled();

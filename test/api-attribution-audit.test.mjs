@@ -1,8 +1,3 @@
-// test/api-attribution-audit.test.mjs — attribution step 3 through the real server, with a
-// trusted identity header standing in for a shared sign-in (identity.mjs): who did each human
-// action lands in the run's audit timeline (text + the pipeline_events.actor column), who
-// answered a question is stored with the answer, the audit markdown names the starter, and
-// Ask frames reach only their thread owner's sockets. Mock runs, git/gh faked, no network.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -19,7 +14,7 @@ const as = (who) => (who ? { [H]: who } : {});
 let homeDir, prevHome, srv, base, runs, mod, readPipeline, getDb, gitInfo;
 const req = async (method, p, body, who) => {
   const r = await fetch(`${base}${p}`, { method, headers: { 'Content-Type': 'application/json', ...as(who) }, ...(body ? { body: JSON.stringify(body) } : {}) });
-  let j = null; try { j = await r.json(); } catch { /* empty */ }
+  let j = null; try { j = await r.json(); } catch {}
   return { status: r.status, body: j };
 };
 async function until(fn, ms = 30000, what = 'condition') {
@@ -36,7 +31,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_IDENTITY_HEADER = H;
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs } } } = mod);
   ({ readPipeline } = await import('../src/core/artifacts.mjs'));
@@ -48,7 +43,7 @@ before(async () => {
 });
 after(async () => {
   gitInfo?.reset();
-  for (const e of runs.values()) { try { e.orch?.stop?.(); } catch { /* over */ } }
+  for (const e of runs.values()) { try { e.orch?.stop?.(); } catch {} }
   if (srv) await new Promise((r) => srv.close(r));
   delete process.env.WORCA_MOCK;
   delete process.env.WORCA_IDENTITY_HEADER;
@@ -56,7 +51,6 @@ after(async () => {
   await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-/** Answer whatever the run is waiting on, as `who`. */
 async function answerPending(entry, who) {
   const pq = await until(() => entry.pendingQuestion, 30000, 'a pending question');
   let payload;
@@ -77,7 +71,6 @@ test('the audit timeline names who answered, paused, resumed (past the cost limi
   const e = runs.get(start.body.runId);
   const pid = (await until(() => e.orch?.state?.id, 30000, 'a pipeline row')) && e.orch.state.id;
 
-  // The markdown export names the starter in its header.
   const md = (await readPipeline(dir, pid)).auditMarkdown;
   assert.match(md, /- \*\*started by\*\*: ada@example\.com\n/);
 
@@ -155,7 +148,6 @@ test('Ask frames reach only the thread owner on a shared sign-in; others and the
   const t = await req('POST', '/api/ask/threads', {}, 'ada@example.com');
   assert.ok(t.status === 200 || t.status === 201, JSON.stringify(t.body));
   const threadId = t.body.thread?.id || t.body.id;
-  // The WebSocket endpoint lives on the module's own server (srv is a bare app listener).
   if (!mod.server.listening) await new Promise((r) => mod.server.listen(0, '127.0.0.1', r));
   const wsPort = mod.server.address().port;
   const open = (who) => new Promise((resolve, reject) => {
@@ -179,8 +171,6 @@ test('Ask frames reach only the thread owner on a shared sign-in; others and the
   await new Promise((r) => mod.server.close(r));
 });
 
-// ── pipeline_events.meta: since 08-11 the audit writers store no record beside the line (the old Shaper's D7 is gone);
-// since 08-12a a fresh home has no meta column at all, and a meta option is still ignored ──
 const metaRows = (pid) => getDb().prepare('SELECT text, actor FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid).map((r) => ({ ...r }));
 const RECORD = { v: 1, kind: 'decision', by: 'you', source: 'stop', run: 2, qid: 'gate-1' };
 async function auditRig() {

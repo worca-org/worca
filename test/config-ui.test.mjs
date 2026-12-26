@@ -1,4 +1,3 @@
-// test/config-ui.test.mjs
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -15,8 +13,6 @@ const html = readIndexHtml();
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-// Minimal app boot (mirrors test/ui-settings.test.mjs) so the settings-field
-// tests below can exercise the real load/save round trip, not just the markup.
 async function boot({ fetchHandler } = {}) {
   const dom = trackDom(new JSDOM(html, { url: 'http://localhost:4317/' }));
   const { window } = dom;
@@ -29,7 +25,7 @@ async function boot({ fetchHandler } = {}) {
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only global */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -37,16 +33,12 @@ async function boot({ fetchHandler } = {}) {
   return { window };
 }
 
-// Drive the settings view: hashchange is what calls loadSettings() (app.js:7919).
 async function openSettings(window) {
   window.location.hash = 'settings';
   window.dispatchEvent(new window.Event('hashchange'));
   await tick();
 }
 
-// ---------------------------------------------------------------------------
-// Phase 6 (§5.1): the `projectsRoot` settings field, beside the Worca CC root.
-// ---------------------------------------------------------------------------
 test('settings view reflects a stored projectsRoot, and an unset one stays blank with the fallback only as placeholder', async () => {
   await checkRows([
     { name: 'settings view renders the field and reflects the server projectsRoot + default', run: async () => {
@@ -61,9 +53,6 @@ test('settings view reflects a stored projectsRoot, and an unset one stays blank
       assert.equal(input.value, '/home/me/code', 'the persisted projectsRoot loaded into the field');
       assert.equal(input.placeholder, '/home/me', 'the blank-field fallback shown as the placeholder');
     } },
-    // The pinned hint promises "Leave blank to use your home folder", so an unset
-    // key MUST reach the user as an empty field — the API reports the RAW setting,
-    // never the effective one (which is never '').
     { name: 'an unset projectsRoot leaves the field blank, with the fallback only as placeholder', run: async () => {
       const { window } = await boot({
         fetchHandler: (url) => (url.includes('/api/settings')
@@ -78,9 +67,6 @@ test('settings view reflects a stored projectsRoot, and an unset one stays blank
   ]);
 });
 
-// With WORCA_PROJECTS_ROOT exported and nothing persisted, the server reports
-// projectsRoot:'' + the env path as the fallback. The field must sit blank, and
-// a Save must not promote the env value into settings.json.
 test('an env-only projectsRoot sits blank and a Save does not promote it', async () => {
   let posted = null;
   const state = { root: '', projectsRoot: '', projectsRootDefault: '/env/projects', default: '/home/me' };
@@ -111,7 +97,6 @@ test('Save POSTs projectsRoot; a blank field clears the key; Reset clears both',
     fetchHandler: (url, opts) => {
       if (!url.includes('/api/settings')) return null;
       if ((opts.method || 'GET').toUpperCase() === 'POST') {
-        // Raw echo, like the real route: what you POST is what comes back.
         posted = JSON.parse(opts.body);
         return Promise.resolve({ ok: true, status: 200, json: async () => ({ root: posted.root, projectsRoot: posted.projectsRoot, projectsRootDefault: '/home/me', default: '/home/me' }) });
       }
@@ -169,8 +154,6 @@ test('the picker fills the field from the native dialog, falling back to /api/fs
   assert.equal(doc.querySelector('#settingsProjectsRoot').value, '/srv/projects', 'native pick fills the field');
   assert.ok(doc.querySelector('#folder-browser').classList.contains('hidden'), 'no fallback modal on a native pick');
 
-  // No native dialog -> the in-app /api/fs/dirs browser, whose Select must land
-  // in the projects-root field (not the add-project path field).
   pick = { status: 'unsupported' };
   click(doc.querySelector('#settingsProjectsRootBrowse'));
   await tick(); await tick(); await tick();

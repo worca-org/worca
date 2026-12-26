@@ -1,6 +1,3 @@
-// test/ui-chat-run-controls.test.mjs — worca Chat P3 inside the real app shell: the run snapshot the chat card reads
-// (askRunStore), the run controls the Chat page hands the card (window.__np.chatRunControls), and the registered card going
-// live from WS frames. Boots app.js through test/helpers/run-page-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
@@ -21,10 +18,8 @@ const MANIFEST = { version: 2, template: { id: 'wf_review', name: 'Review only' 
     { id: 'n_end', kind: 'end', key: null, x: 0, y: 0, label: 'End', color: '', ports: { inputs: [{ id: 'result', type: 'any' }], outputs: [], await: false } }],
   wires: [{ id: 'w1', from: { node: 'n_plan', port: 'out' }, to: { node: 'n_rev', port: 'task' }, loop: false },
     { id: 'w2', from: { node: 'n_rev', port: 'out' }, to: { node: 'n_end', port: 'result' }, loop: false }] } };
-/** The line inside a progress card (chat flow plan C18: a run in the chat is one line). */
 const lineIn = (el) => el.querySelector('.rpc-line[data-line="started"]');
 const OLD_CARD = '.chat-rc, .ask-rc';
-/** A run question card (chat/run-question-card.mjs) for one question of the run, over the app's store and controls. */
 const questionCard = (ctx, id, { questionId, kind = 'questions', step = 'Planner' }) => buildRunQuestionCard(
   { kind: 'card', id, state: 'proposed', card: { type: 'run-question', run: PID, runId: RUN_ID, questionId, step, questionKind: kind, summary: 'A question' } },
   { doc: ctx.window.document, win: ctx.window, runStore: ctx.window.__np.askRunStore, announce: () => {} }, ctx.window.__np.chatRunControls);
@@ -108,7 +103,6 @@ test('chat run controls: pause, resume (never leaving the page) and stop go thro
   ]);
 });
 
-// A form ask (test/ui-ask-form-panel.test.mjs's): the renderer that marks 422 errors in place.
 const ASK = { type: 'question', runId: RUN_ID, id: 'questions-x:n_plan:2-r1', askId: 'questions-x_n_plan_2-r1', kind: 'form', agent: 'planner', nodeId: 'n_plan', surface: 'any',
   form: 'review-mockups', version: 1, title: 'Review mockups', data: { summary: 'Two directions.' },
   layout: [{ widget: 'markdown', bind: 'data.summary' }, { widget: 'select', field: 'verdict', label: 'Verdict' },
@@ -140,7 +134,7 @@ test('chat question parity: the card host renders the run page body, a 422 marks
       assert.equal(panel.classList.contains('hidden'), false);
     } },
     { name: 'an unrelated frame and a repaint keep the picked choice (no rebuild)', run: async () => {
-      panel.querySelectorAll('.af-choice')[1].dispatchEvent(new ctx.window.Event('click', { bubbles: true }));   // "changes": reveals notes
+      panel.querySelectorAll('.af-choice')[1].dispatchEvent(new ctx.window.Event('click', { bubbles: true }));
       ctx.dispatch({ type: 'log', runId: 'another-run', source: 'x', level: 'info', text: 'noise', ts: Date.now() });
       await ctx.settle();
       controls.paintQuestion(ref, host);
@@ -203,7 +197,6 @@ test('chat question parity across a resume: the same question re-asked by the ne
   controls.paintQuestion(ref, host);
   const panel = host.querySelector('.qpanel');
   assert.equal(panel.dataset.qrun, RUN_ID);
-  // A new lineage of the same pipeline (a resume elsewhere) asks the same question; the old one sent no frame.
   ctx.dispatch({ type: 'run-created', runId: 'run-chat-2', title: 'Fix login', projectDir: '/tmp/p', kind: 'run', status: 'starting', startedAt: '2026-10-11T10:05:00.000Z' });
   ctx.dispatch(STATE({ runId: 'run-chat-2' }));
   ctx.dispatch({ ...ASK, runId: 'run-chat-2' });
@@ -264,12 +257,11 @@ test('chat run controls: a resume of a pipeline this tab already runs posts noth
       const ctx = await bootApp();
       await ctx.settle();
       const modal = ctx.window.document.getElementById('stop-modal');
-      // a pipeline no earlier test resumed: the shared app keeps the lineage a resume answer gave it
       ctx.window.__np.chatRunControls.stop({ pipelineId: 'beef0006', title: 'Old run', branch: 'worca/old', status: 'paused' }, () => {});
       assert.equal(modal.classList.contains('hidden'), false);
       assert.equal(modal.querySelector('.stop-ident-title').textContent, 'Old run');
       assert.equal(modal.dataset.pipelineId, 'beef0006');
-      modal.querySelector('.stop-cancel').click();   // the shared app's reset closes dialogs, and #stop-modal is none
+      modal.querySelector('.stop-cancel').click();
     } },
     { name: 'stop of a paused run this tab holds: stopRun finishes it locally (no frame), and the caller\'s onStopped runs (the card itself: the registered-card test below)', run: async () => {
       const ctx = await bootApp({ fetchHandler: (url) => (url === '/api/stop' ? Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) }) : null) });
@@ -395,8 +387,6 @@ test('the registered line follows a stop from another surface (the run page) and
   ]);
 });
 
-// INDEX R8 / lead call 6: P2's notices and Ask's prompt send a resume that needs the user (its own cost limit) to the
-// card's Resume. The card has no cost banner, so its Resume asks the banner's "Continue without cap?" and resends.
 const costCapped = () => {
   let n = 0;
   return (url) => (url === '/api/resume' ? Promise.resolve((n += 1) === 1
@@ -407,7 +397,6 @@ const confirmShown = async (doc) => {
   for (let i = 0; i < 50 && doc.getElementById('confirm-modal').classList.contains('hidden'); i++) await new Promise((r) => setTimeout(r, 20));
   return !doc.getElementById('confirm-modal').classList.contains('hidden');
 };
-// The two paused runs Resume can meet: one this tab holds, and a saved one it knows only from a REST card.
 const HELD_PAUSED = [(ctx) => helloRun(ctx, { runId: 'r-cap', pipelineId: 'cafe0002', status: 'paused', pauseReason: 'cost_pipeline' }), { runId: 'r-cap', pipelineId: 'cafe0002' }];
 const SAVED_PAUSED = [() => {}, { pipelineId: 'cafe0003', title: 'Old', projectDir: '/tmp/p', status: 'paused' }];
 
@@ -467,8 +456,6 @@ test('the run page\'s own Resume is unchanged: no costConfirm, so a run past its
   assert.equal(doc.getElementById('toasts').textContent.includes('Could not resume'), true);
 });
 
-// The saved run's own Resume (History, no costConfirm) on the same 403: its cost banner holds the override, so the
-// flow asks nothing and shows its toast — the resumePipeline guard's twin of the run page's test above.
 test('the saved run\'s own Resume is unchanged too: no costConfirm, so a 403 needsOverride gets the flow\'s toast, not "Continue without cap?"', async () => {
   const capped = costCapped();
   const ctx = await bootApp({ fetchHandler: (url) => {
@@ -530,12 +517,11 @@ test('two run question cards for one question in one chat: an answer from one bu
   await ctx.settle();
   assert.equal(ctx.calls.filter((c) => c.url === '/api/answer').length, 1);
   assert.equal(B.el.querySelector('.btn-primary').disabled, true, 'the other card\'s panel is busy too');
-  ctx.dispatch({ type: 'question-resolved', runId: RUN_ID, id: 'q-1' });   // before the 200, as answerRun broadcasts it
+  ctx.dispatch({ type: 'question-resolved', runId: RUN_ID, id: 'q-1' });
   for (const r of waits) r({ ok: true, status: 200, json: async () => ({ ok: true }) });
   await ctx.settle(6);
   A.dispose();
   B.dispose();
-  // The next question: one card goes away; the other's panel still gets the run page's 422 marks.
   ctx.dispatch(ASK);
   await ctx.settle();
   const C = questionCard(ctx, 'card_0000000c', { questionId: ASK.id, kind: 'form' });
@@ -556,7 +542,7 @@ test('a line for a run another process drives (REST only, no live model here) sh
     ? Promise.resolve({ ok: true, status: 200, json: async () => ({ state: { id: PID, title: 'Fix login', projectDir: '/tmp/p', projectKey: 'proj-00000001', status: 'running', stepper: MANIFEST, steps: [], active: [] }, live: null, extras: null }) })
     : null) });
   ctx.wsBox.ws.dispatch('open', {});
-  ctx.dispatch({ type: 'hello', runs: [] });   // this server runs nothing: a CLI run, or another worca's
+  ctx.dispatch({ type: 'hello', runs: [] });
   await ctx.settle();
   const doc = ctx.window.document;
   const built = chatCardBuilder('progress')({ kind: 'card', id: 'card_000000c1', state: 'tracked', card: { type: 'progress', pipelineId: PID, runId: PID, projectKey: 'proj-00000001', title: 'Fix login' } },
@@ -567,7 +553,6 @@ test('a line for a run another process drives (REST only, no live model here) sh
   const modal = doc.getElementById('stop-modal');
   const stop = line.querySelector('.rpc-line-stop');
   assert.equal(ctx.calls.filter((c) => c.url === `/api/ask/runs/${PID}`).length, 1, 'read from the server');
-  // Never a button that does nothing: POST /api/stop stops only this server's live run or a paused row.
   assert.equal(stop.hidden, true, 'no Stop this server cannot honour');
   helloRun(ctx, { runId: RUN_ID, pipelineId: PID, title: 'Fix login' });
   ctx.dispatch(STATE());

@@ -1,5 +1,3 @@
-// ui/public/chat/ask-changes.mjs — Shaper s5: the one-line "Ask for changes" field on finished run, feature, Ship and PR
-// cards. onSend(text) posts it (POST /api/ask/threads/:id/changes); a failure keeps the text and shows the reason.
 import { failedTitle, failureText, lostAnswer } from '../action-errors.mjs';
 
 const errorOf = (e) => String((e && e.body && e.body.error) || (e && e.message) || e || 'Something went wrong');

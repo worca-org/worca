@@ -1,5 +1,3 @@
-// test/ask-bridge-client.test.mjs — the chat child's loopback bridge to the Worca server, which the command, tab, proxy
-// and security tools share: when there is one, what a call sends, and what a refusal says.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loopbackBridge } from '../src/core/ask/bridge-client.mjs';
@@ -11,7 +9,6 @@ import { securityBridge } from '../src/core/ask/security-deps.mjs';
 const BRIDGE_URL = 'http://127.0.0.1:4317/api/ask/x';
 const NAMES = { cfgVar: 'X_CFG', tokenVar: 'X_TOKEN', header: 'x-worca-ask-x' };
 const env = (cfg, token = 'tok') => ({ X_CFG: typeof cfg === 'string' ? cfg : JSON.stringify(cfg), X_TOKEN: token });
-/** A fetch that answers `answer` and keeps every request it saw. */
 function fakeFetch(answer = { ok: true, json: async () => ({ result: 'done' }) }) {
   const seen = [];
   return { seen, fetchImpl: async (url, o) => { seen.push({ url, method: o.method, headers: o.headers, body: JSON.parse(o.body) }); return answer; } };
@@ -44,7 +41,6 @@ test('a call posts the operation with its fields, the token in the named header 
   const headers = { 'content-type': 'application/json', 'x-worca-ask-x': 'tok' };
   assert.deepEqual(seen, [
     { url: BRIDGE_URL, method: 'POST', headers, body: { op: 'status' } },
-    // A field named like the operation never replaces it.
     { url: BRIDGE_URL, method: 'POST', headers, body: { op: 'run', input: { id: 1 } } },
   ]);
 });
@@ -63,7 +59,6 @@ test('each tool family reads its own variables and sends its own header', async 
       call: (o) => defaultCommandDeps(o).commands?.read({ id: 1 }) },
     tabs: { env: { WORCA_ASK_TABS: cfg, ASK_TABS_TOKEN: 't' }, header: ['x-worca-ask-tabs', 't'], body: { op: 'open', input: { id: 1 } },
       call: (o) => defaultTabDeps(o).tabs?.open({ id: 1 }) },
-    // The proxy tools hand their input over; the server is asked by name only and never sees it.
     'proxy status': { env: { WORCA_ASK_PROXY: cfg, ASK_PROXY_TOKEN: 'p' }, header: ['x-worca-ask-proxy', 'p'], body: { op: 'status' },
       call: (o) => defaultProxyDeps(o).proxy.status?.({ password: 'pw' }) },
     'proxy test': { env: { WORCA_ASK_PROXY: cfg, ASK_PROXY_TOKEN: 'p' }, header: ['x-worca-ask-proxy', 'p'], body: { op: 'test' },

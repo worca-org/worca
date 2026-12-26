@@ -1,5 +1,3 @@
-// ui/public/models/jobs-controller.mjs — the Models page's Jobs tab: which model does each of Worca's own jobs, one harness at a time,
-// as a draft until Save.
 import { jsonResult, refusalText } from '../http.mjs';
 import { withButton } from '../feedback.mjs';
 import { applyEngineLocks, setEngineLocks } from '../engine-locks.mjs';
@@ -11,56 +9,38 @@ import { flagOn, onFlagChange } from '../flags.mjs';
 import { reportStatus } from '../page-util.mjs';
 import { markFound } from '../shell/jump-to.mjs';
 
-// ---- Models › Jobs: which model does which job. jobs-model.mjs builds the view model from the last
-// reads and the draft, jobs-view.mjs draws it into #jobs-root, model-picker.mjs is every pick's menu. One draft holds
-// the edits of every harness; Save sends what differs in one POST /api/settings.
-
-/** One GET of the tab: its JSON object ({} when the body is no object), or null when the read failed or threw. */
 async function jobsRead(url) {
   const { ok, data } = await jsonResult('GET', url);
   if (!ok) return null;
   return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
 }
 
-/** A role tile's or a job row's view model by setting id, else null. */
 const jobsRow = (vm, id) => vm.roles.find((r) => r.id === id) || vm.sections.flatMap((s) => s.rows).find((r) => r.id === id) || null;
 
-// The tab's controls a draw makes anew: a repaint hands the keyboard back to the same one, told apart by its row's
-// setting id, its card and its harness.
 const JOBS_FOCUS_CLASSES = ['mdl-hx-t', 'mdl-default-btn', 'mdl-tile', 'mdl-pick', 'mdl-job-test', 'mdl-job-clear', 'mdl-override', 'mdl-show-all', 'mdl-discard', 'mdl-save'];
 const jobsFocusSig = (n) => JSON.stringify([n.closest('[data-setting]')?.dataset.setting || '', n.closest('[data-section]')?.dataset.section || '', n.dataset.engine || '']);
-/** The focused control of the tab as { cls, sig }, or null when the focus is elsewhere. */
 function jobsFocus(root) {
   const a = document.activeElement;
   if (!a || !a.classList || !root.contains(a)) return null;
   const cls = JOBS_FOCUS_CLASSES.find((c) => a.classList.contains(c));
   return cls ? { cls, sig: jobsFocusSig(a) } : null;
 }
-/** Focus the new twin of `f`; a row's clear or Test that is gone hands it to the row's picker. */
 function restoreJobsFocus(root, f) {
   if (!f) return;
   const twin = (cls) => [...root.querySelectorAll(`.${cls}`)].find((n) => jobsFocusSig(n) === f.sig);
   const next = twin(f.cls) || twin('mdl-pick');
   if (!next || document.activeElement === next) return;
-  try { next.focus({ preventScroll: true }); } catch { /* detached */ }
+  try { next.focus({ preventScroll: true }); } catch {}
 }
 
 export function createJobsController({ host: el, deps }) {
   const { syncRunEngine, addEngineLocks, currentModelsTab, testModelRow, setDefaultRunEngine } = deps;
 
-  // The number of the newest Jobs tab read (loadJobs): an older read writes no settings and draws nothing.
   let jobsLoadSeq = 0;
-  let jobsNewest = { seq: 0, done: null };     // the newest load, for the callers it overtook
-  // The 3 s clears of the Jobs blocks an address flashed, by block id: a repaint draws a new block with the same id.
+  let jobsNewest = { seq: 0, done: null };
   const jobsFoundTimers = new Map();
-  const life = new window.AbortController();   // ends with destroy()
+  const life = new window.AbortController();
 
-  /** Reads the Jobs tab: GET /api/settings and /api/config (no project) and, with `engines`, GET /api/engines (the
-   *  readiness preflight: on a show only, never from a broadcast), together. The newest call wins: an older one writes
-   *  no settings and draws nothing. A failed settings or config read draws nothing new and leaves `loaded` as it was; a
-   *  body without steps, models or engines reads as empty. The draft is kept: what is saved changes underneath it.
-   *  Never rejects, and never writes #models-jobs-msg (loadSettings' load error lives there). A call a newer one
-   *  overtook ends with that one: only then is the tab drawn, and a caller goes on to reveal a block of it. */
   function loadJobs(opts) {
     const done = readJobsTab(opts);
     jobsNewest = { seq: jobsLoadSeq, done };
@@ -70,8 +50,6 @@ export function createJobsController({ host: el, deps }) {
     const seq = ++jobsLoadSeq;
     const j = deps.mvState.jobs;
     const [settings, cfg, eng] = await Promise.all([jobsRead('/api/settings'), jobsRead('/api/config'), engines ? jobsRead('/api/engines') : null]);
-    // The readiness rows and the broker's locks are kept from whichever read brought them; a body without the list
-    // keeps both (the locks the boot learned from /api/engine-locks too).
     const rows = Array.isArray(eng?.engines) ? eng.engines : null;
     if (rows) {
       j.engines = rows;
@@ -80,7 +58,7 @@ export function createJobsController({ host: el, deps }) {
     if (seq !== jobsLoadSeq) {
       if (rows) repaintJobs();
       // Why: After a save the newest load is still this one: waiting for its own promise never ends.
-      if (jobsNewest.seq > seq) await jobsNewest.done;   // a save counts up too, with no read to wait for
+      if (jobsNewest.seq > seq) await jobsNewest.done;
       return;
     }
     if (!settings || !cfg) return;
@@ -89,14 +67,12 @@ export function createJobsController({ host: el, deps }) {
       catalog: Array.isArray(cfg.models) ? cfg.models : [],
       steps: Array.isArray(cfg.steps) ? cfg.steps.filter((s) => s && typeof s.key === 'string').map((s) => ({ key: s.key, label: s.label })) : [],
     };
-    // The first read opens the tab on the default harness, unless a "Used by" press already named one.
     if (j.engine === null) j.engine = (typeof settings.runEngine === 'string' && settings.runEngine) || 'claude';
     syncRunEngine(settings);
     j.loaded = true;
     renderJobsTab();
   }
 
-  /** What buildJobs reads: the last reads, the broker's locks, the flags and the ids GET /api/models marks testable. */
   function jobsData() {
     const j = deps.mvState.jobs;
     const d = deps.mvState.data || {};
@@ -111,8 +87,6 @@ export function createJobsController({ host: el, deps }) {
     };
   }
 
-  /** The view model and its data. Below Expert the tab shows the default harness; a locked one gives way to Claude Code
-   *  (the harness tiles press the first unlocked tile). */
   function jobsModel() {
     const j = deps.mvState.jobs;
     const data = jobsData();
@@ -122,9 +96,6 @@ export function createJobsController({ host: el, deps }) {
     return { data, vm: buildJobs(data, j.draft, { engine, showAll: j.showAll, revealed: j.revealed }) };
   }
 
-  /** Draws the tab into #jobs-root from the last reads and the draft. Keeps the scroll, the focused control and the
-   *  flash of the block an address opened (the new block takes it over by id). While a Save is out the Save it draws is
-   *  busy ("Saving…", off), as withButton draws it. Fetches nothing. */
   function renderJobsTab() {
     const root = el.jobsRoot;
     if (!root) return;
@@ -149,13 +120,9 @@ export function createJobsController({ host: el, deps }) {
     for (const [n, top] of scrolled) n.scrollTop = top;
   }
 
-  /** Redraws the tab while it shows (a flag, the interface level). Fetches nothing; off the tab it does nothing. */
   function repaintJobs() {
     if (deps.mvState.jobs.loaded && currentModelsTab() === 'jobs') renderJobsTab();
   }
-  /** Scrolls to and flashes (markFound) the block `rest` names (the part of a '<part>/<harness>' address), its first
-   *  enabled button focused. An unknown word or a block that is not drawn (Design with its flag off) reveals nothing;
-   *  the address stays as typed. The flash ends after 3 s on whichever block holds its id then, as a repaint draws a new one. */
   function revealJobsPart(rest) {
     const part = Object.hasOwn(deps.JOBS_PART_OF, rest) ? deps.JOBS_PART_OF[rest] : '';
     const block = part ? document.getElementById(`jobs-${part}`) : null;
@@ -169,7 +136,6 @@ export function createJobsController({ host: el, deps }) {
     }, 3000));
   }
 
-  /** Opens the picker of a role tile or a job row with that row's value and rules; a pick goes into the draft. */
   function openJobPicker(anchor) {
     const id = anchor.closest('[data-setting]')?.dataset.setting || '';
     const { data, vm } = jobsModel();
@@ -180,8 +146,6 @@ export function createJobsController({ host: el, deps }) {
       onPick: (value) => { deps.mvState.jobs.draft[id] = value; renderJobsTab(); } });
   }
 
-  /** "Override a step" / "Override a helper job": a pick shows that row (nothing is stored until its own pick) and
-   *  opens its picker. */
   function openJobsOverride(anchor) {
     const key = anchor.closest('[data-section]')?.dataset.section || '';
     const section = jobsModel().vm.sections.find((s) => s.key === key);
@@ -194,15 +158,11 @@ export function createJobsController({ host: el, deps }) {
     } });
   }
 
-  /** Save: what differs from what is saved, in one POST /api/settings; its answer is what is saved now. A refusal keeps
-   *  the draft and says why on the Jobs line. The tab can repaint while the POST is out (a pick, the save's own
-   *  settings-changed): Save stays busy and a press on it sends nothing; a pick made meanwhile stays in the draft, as only
-   *  the ids still holding the value sent leave it, and only the rows revealed before the save fold again. */
   async function saveJobs(btn) {
     const j = deps.mvState.jobs;
     if (j.saving) return;
     const body = jobsSaveBody(j.draft, jobsSaved(j.settings || {}));
-    if (!Object.keys(body).length) return;   // an empty body would mean "nothing"; the bar shows only with changes
+    if (!Object.keys(body).length) return;
     const sent = { ...j.draft };
     const shown = new Set(j.revealed);
     j.saving = true;
@@ -214,10 +174,9 @@ export function createJobsController({ host: el, deps }) {
       }, { busy: 'Saving…', done: 'Saved' });
     } finally { j.saving = false; }
     if (r.skipped) return;
-    // A refusal redraws too: a Save drawn while the POST was out is busy until then.
     if (!r.ok) { reportStatus(el.modelsJobsMsg, 'form-msg', r.error, 'err-inline'); renderJobsTab(); return; }
     if (r.data && typeof r.data === 'object' && !Array.isArray(r.data)) {
-      ++jobsLoadSeq;   // a read sent before this answer is older than it: it draws nothing
+      ++jobsLoadSeq;
       j.settings = r.data;
     }
     const changed = new Set(jobsDirty(j.draft, sent));
@@ -228,8 +187,6 @@ export function createJobsController({ host: el, deps }) {
     renderJobsTab();
   }
 
-  /** The tab's clicks (one delegate on #jobs-root): the harness tiles, Default for new runs, the role tiles and row
-   *  pickers, a row's Test and clear, Override, Show all, and the save bar. */
   async function onJobsClick(ev) {
     const t = ev.target.closest('button');
     const root = el.jobsRoot;
@@ -239,7 +196,6 @@ export function createJobsController({ host: el, deps }) {
     const id = t.closest('[data-setting]')?.dataset.setting || '';
     const section = t.closest('[data-section]')?.dataset.section || '';
     if (is('mdl-hx-t')) {
-      // The tile's own listener already moved aria-pressed; the draft stays.
       if (t.dataset.engine) { j.engine = t.dataset.engine; renderJobsTab(); }
     } else if (is('mdl-default-btn')) {
       const engine = jobsModel().vm.engine;
@@ -252,20 +208,15 @@ export function createJobsController({ host: el, deps }) {
     else if (is('mdl-discard')) {
       j.draft = {};
       j.revealed.clear();
-      // A refused Save's line goes with the draft it was about (loadSettings' load error stays).
       if (!el.modelsJobsMsg?.textContent.startsWith('Could not load settings: ')) reportStatus(el.modelsJobsMsg, 'form-msg', '');
       renderJobsTab();
     }
     else if (is('mdl-save')) await saveJobs(t);
   }
 
-  /** The listeners of the page, put on once by app.js. */
   function wire() {
     document.addEventListener('worca:level', () => repaintJobs(), { signal: life.signal });
-    // The requirements flag flips: GET /api/settings carries the interview's stored pair and its default only while it
-    // is on, so the tab reads again.
     const offs = [onFlagChange('requirements', () => { if (deps.mvState.jobs.loaded) void loadJobs({ engines: false }); }),
-      // The design flag flips: the Design card comes or goes.
       onFlagChange('design', () => repaintJobs())];
     life.signal.addEventListener('abort', () => { for (const off of offs) off(); });
     el.jobsRoot?.addEventListener('click', (ev) => { void onJobsClick(ev); });

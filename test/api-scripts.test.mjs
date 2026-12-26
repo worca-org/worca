@@ -1,4 +1,3 @@
-// test/api-scripts.test.mjs — GET /api/scripts + /api/scripts/:key (spec §8.4).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -15,13 +14,11 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   _resetForTests();
-  // A user-layer script beside the built-ins.
   const user = join(homeDir, '.worca-cc', 'scripts');
   await mkdir(user, { recursive: true });
   await writeFile(join(user, 'lint.mjs'), 'export default async () => ({ summary: "lint" });\n');
   await writeFile(join(user, 'lint.meta.json'), JSON.stringify({ key: 'lint', metaVersion: 2, displayName: 'Lint', runtime: 'node', file: 'lint.mjs',
     inputs: [{ id: 'done', type: 'void', required: false }], outputs: [{ id: 'log', type: 'md', filename: 'lint-cycle{cycle}.md' }] }));
-  // A user-layer script that collides with an agent key is dropped (D16).
   await writeFile(join(user, 'reviewer.meta.json'), JSON.stringify({ key: 'reviewer', metaVersion: 2, runtime: 'shell', command: 'true', inputs: [], outputs: [] }));
   const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
@@ -68,7 +65,6 @@ test('GET /api/scripts/:key returns the meta plus the source; unknown and malfor
   assert.equal((await fetch(`${base}/api/scripts/..%2Fx`)).status, 404);
 });
 
-// ── the write half (workbench spec §3.4) ────────────────────────────────────
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(b) });
 const put = (p, b) => fetch(`${base}${p}`, { method: 'PUT', headers: JSONH, body: JSON.stringify(b) });
@@ -151,8 +147,6 @@ test('the store`s error codes map to HTTP through agentErrorStatus', async () =>
   const builtin = await post('/api/scripts', { meta: { ...NEW_META, key: 'shell', runtime: 'shell', command: 'x' }, source: '' });
   assert.equal(builtin.status, 409);
   assert.match((await builtin.json()).error, /built-in script/);
-  // `planner`, not `reviewer`: this file's fixture already wrote a reviewer
-  // sidecar in the user layer, which would answer with the DUPLICATE sentence.
   const agentKey = await post('/api/scripts', { meta: { ...NEW_META, key: 'planner' }, source: NEW_SRC });
   assert.equal(agentKey.status, 409);
   assert.match((await agentKey.json()).error, /is an agent key/);
@@ -169,8 +163,6 @@ test('the store`s error codes map to HTTP through agentErrorStatus', async () =>
 });
 
 test('every :key route guards the key shape with a 404 (no traversal reaches the store)', async () => {
-  // The last four PASS the key regex: the registry is a plain object, so an unguarded lookup finds
-  // Object.prototype — a 200, and a WRITE on the PUT routes, where the contract says 404.
   for (const p of ['/api/scripts/..%2Fx', '/api/scripts/a.b', '/api/scripts/constructor', '/api/scripts/toString',
     '/api/scripts/valueOf', '/api/scripts/hasOwnProperty']) {
     assert.equal((await fetch(`${base}${p}`)).status, 404);
@@ -182,7 +174,6 @@ test('every :key route guards the key shape with a 404 (no traversal reaches the
 });
 
 test('a reserved key is refused, so a literal /api/scripts segment can never shadow a script', async () => {
-  // POST succeeded before the fix, and GET /api/scripts/runtimes then answered with the runtime probe.
   const r = await post('/api/scripts', { meta: { ...NEW_META, key: 'runtimes' }, source: NEW_SRC });
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /reserved script key/);
@@ -190,8 +181,6 @@ test('a reserved key is refused, so a literal /api/scripts segment can never sha
 });
 
 test('an fs failure never returns the absolute home path to the page', async () => {
-  // A directory where the program file belongs: `rename` over it fails with a code
-  // outside the store's vocabulary, and its message carries the whole path.
   await mkdir(join(homeDir, '.worca-cc', 'scripts', 'blocked.mjs'), { recursive: true });
   const r = await post('/api/scripts', { meta: { ...NEW_META, key: 'blocked' }, source: NEW_SRC });
   assert.equal(r.status, 500);
@@ -211,7 +200,6 @@ test('a maximal legal case set saves: 32 cases x 256 KiB fits the cases route (t
   await del('/api/scripts/bigcases');
 });
 
-// ── python availability on the wire (workbench spec §7, W4, W17) ─────────────
 test('no interpreter: runtimes says why, and every python meta on the list is stamped', async () => {
   const fake = join(homeDir, 'not-a-python');
   const prev = process.env.WORCA_PYTHON;

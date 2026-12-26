@@ -1,6 +1,3 @@
-// test/ui-artifact-browser.test.mjs — the artifact folder browser over plain data (no app.js): step folders in run
-// order with "Run" last, cycle and burst subfolders, open state across live updates, the header search and its flat
-// results, keyboard, focus, the open/download callbacks — and the P5 stylesheet section's own rules.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -89,7 +86,7 @@ test('open state survives live updates; an unchanged list does not repaint; a cy
 test('the header search lists every match flat with where it lives; Escape clears, then folds; the page never sees it', () => {
   const s = boot();
   let seen = 0;
-  s.doc.addEventListener('keydown', () => { seen += 1; }, true);   // like the run pages' capture-phase Escape handlers
+  s.doc.addEventListener('keydown', () => { seen += 1; }, true);
   tap(s.host.querySelector('.afb-sbtn'));
   assert.ok(s.host.querySelector('.afb-head').classList.contains('is-searching'));
   assert.equal(s.doc.activeElement, s.host.querySelector('.afb-filter'));
@@ -206,12 +203,8 @@ test('the P5 stylesheet section: plain backgrounds, no left-edge accents, focus 
     'full screen fits an image to the screen (the stage is a flex column: unfitted, it stretches to the width, uncapped)');
   assert.doesNotMatch(sec, /\.apv\.is-full \.apv-stage\.kind-image img,/, 'never an uncapped full-screen image');
   assert.match(sec, /prefers-reduced-motion/);
-  // U2: a file with no preview opens FULL SCREEN with its facts — the info view fills the window, card or not.
   assert.ok(sec.includes('.apv:is(.is-full,.is-info) .apv-card{width:100vw;max-width:none;height:100vh;max-height:none;'),
     'the info view and full screen fill the window');
-  // Keyboard scrolling: the focus sits on .apv-body (the Tab stop), and a browser scrolls the focused box and its
-  // ancestors, never a box inside it — so no popup rule but .apv-body may scroll, or a long code line, a wide diff
-  // or a tall csv is out of a keyboard user's reach.
   const scrollers = [...sec.matchAll(/([^{}]*\.apv[^{}]*)\{([^}]*)\}/g)]
     .filter(([, , body]) => /overflow(-[xy])?\s*:\s*(auto|scroll)/.test(body)).map(([, sel]) => sel.trim());
   assert.deepEqual(scrollers, ['.apv-body'], 'one scroller in the popup');
@@ -221,8 +214,6 @@ test('the P5 stylesheet section: plain backgrounds, no left-edge accents, focus 
   assert.ok(sec.includes('.afb-stem{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre;}'), 'a stem ending in a space keeps it ("CON .txt")');
   assert.ok(sec.includes('@media (max-width:480px){.apv-head{flex-wrap:wrap;'), 'a phone-width header wraps: the whole file name and its step · cycle · size stay readable');
 });
-
-// ── refine cycle 2: behaviours the browser claims that the rows above did not pin ──
 
 test('Strings: the count says "1 file"; a row\'s cycle chip shows only in a one-cycle step and only from cycle 2', () => {
   const one = boot({ list: [A('plans/plan.md', 'n_plan', 1)] });
@@ -261,7 +252,7 @@ test('a browser dropped while its search field has the focus lets go of its wind
   const removed = [];
   const orig = s.win.removeEventListener.bind(s.win);
   s.win.removeEventListener = (t, fn, o) => { removed.push(t); return orig(t, fn, o); };
-  s.host.remove();                                          // a screen swap: no destroy(), and no blur for a removed node
+  s.host.remove();
   s.win.dispatchEvent(new s.win.KeyboardEvent('keydown', { key: 'a' }));
   assert.deepEqual(removed, ['keydown']);
 });
@@ -287,12 +278,12 @@ test('a repaint that removes the focused row\'s folders hands focus up the chain
   const opts = [];
   const focus = s.win.HTMLElement.prototype.focus;
   s.win.HTMLElement.prototype.focus = function (o) { opts.push(o); return focus.call(this, o); };
-  s.b.update([...LIST(), ...six.slice(1)]);              // s0 gone, five left: no burst folder, the shots sit in their step
+  s.b.update([...LIST(), ...six.slice(1)]);
   assert.equal(s.doc.activeElement.dataset.focusKey, 'd:n:n_impl', 'the step folder, up the chain');
   assert.ok(opts.length > 0 && opts.every((o) => o && o.preventScroll === true), 'a live repaint never scrolls the page to the focus');
   s.win.HTMLElement.prototype.focus = focus;
   folderEl(s.host, 'n:__run__').focus();
-  s.b.update(LIST().filter((a) => a.nodeId));            // no unattributed file: no "Run" folder
+  s.b.update(LIST().filter((a) => a.nodeId));
   assert.ok(s.host.contains(s.doc.activeElement), 'never <body>');
   assert.equal(s.doc.activeElement.dataset.folder, 'n:n_plan', 'the first row');
 });
@@ -358,7 +349,7 @@ test('a step that starts its second cycle keeps the burst folder the reader open
   const s = boot({ list: [...base, ...shots] });
   tap(folderEl(s.host, 'n:n_impl/c1/k:deck-shot'));
   row(s.host, 's3.png').focus();
-  s.b.update([...base, ...shots.map((a, i) => (i === 0 ? { ...a, cycle: 2 } : a))]);   // the audit rewrites one shot
+  s.b.update([...base, ...shots.map((a, i) => (i === 0 ? { ...a, cycle: 2 } : a))]);
   assert.equal(folderEl(s.host, 'n:n_impl/c1').getAttribute('aria-expanded'), 'true', 'no longer the latest, but it holds a folder the reader opened');
   assert.equal(folderEl(s.host, 'n:n_impl/c1/k:deck-shot').getAttribute('aria-expanded'), 'true', 'the opened burst folder is still open');
   assert.equal(folderEl(s.host, 'n:n_impl/c2').getAttribute('aria-expanded'), 'true', 'the new cycle is the latest');
@@ -371,11 +362,11 @@ test('a focused row the repaint moves keeps the focus where its file now sits; m
   const five = Array.from({ length: 5 }, (_, i) => A(`shots/s${i}.png`, 'n_impl', 1, { kind: 'deck-shot' }));
   const s = boot({ list: [...LIST(), ...five] });
   row(s.host, 's2.png').focus();
-  s.b.update([...LIST(), ...five, A('shots/s5.png', 'n_impl', 1, { kind: 'deck-shot' })]);   // the 6th: a closed burst folder
+  s.b.update([...LIST(), ...five, A('shots/s5.png', 'n_impl', 1, { kind: 'deck-shot' })]);
   assert.equal(s.doc.activeElement, folderEl(s.host, 'n:n_impl/c1/k:deck-shot'), 'the folder that now holds it');
   tap(folderEl(s.host, 'n:n_impl/c1/k:deck-shot'));
   row(s.host, 's2.png').focus();
-  s.b.update([...LIST(), ...five]);                                                          // five again: out of the folder
+  s.b.update([...LIST(), ...five]);
   assert.equal(s.doc.activeElement, row(s.host, 's2.png'), 'the row itself, where it sits now');
 });
 
@@ -388,12 +379,11 @@ test('a row reads its whole name to a screen reader: the stem and extension span
   assert.equal(second.querySelector('.sr-only').textContent, 'Résumé plan.md');
 });
 
-// ── refine cycle 4 ──
 test('a focused row whose path another step also holds keeps the focus in its own step when its cycle folder closes', () => {
   const base = [A('notes/plan.md', 'n_plan', 1), A('notes/plan.md', 'n_impl', 1)];
   const s = boot({ list: base });
   [...s.host.querySelectorAll('.afb-main')].find((m) => m.dataset.focusKey === 'f:n:n_plan/c1|notes/plan.md').focus();
-  s.b.update([...base, A('notes/other.md', 'n_plan', 2)]);         // n_plan's second cycle: its Cycle 1 closes
+  s.b.update([...base, A('notes/other.md', 'n_plan', 2)]);
   assert.equal(s.doc.activeElement.dataset.focusKey, 'd:n:n_plan/c1', 'its own step\'s folder, never the other step\'s plan.md');
 });
 
@@ -408,9 +398,9 @@ test('a focused row that moves into a burst folder of its own step goes there, t
 
 test('a focused row whose cycle closes keeps the focus on THAT cycle, though an open cycle of the step holds the same path', () => {
   const s = boot({ list: [A('out/plan.md', 'n_impl', 1), A('out/plan.md', 'n_impl', 2)] });
-  tap(folderEl(s.host, 'n:n_impl/c1'));                                            // the reader opens Cycle 1 too
+  tap(folderEl(s.host, 'n:n_impl/c1'));
   [...s.host.querySelectorAll('.afb-main')].find((m) => m.dataset.focusKey === 'f:n:n_impl/c2|out/plan.md').focus();
-  s.b.update([A('out/plan.md', 'n_impl', 1), A('out/plan.md', 'n_impl', 2), A('out/notes.md', 'n_impl', 3)]);   // Cycle 2 closes
+  s.b.update([A('out/plan.md', 'n_impl', 1), A('out/plan.md', 'n_impl', 2), A('out/notes.md', 'n_impl', 3)]);
   assert.equal(s.doc.activeElement, folderEl(s.host, 'n:n_impl/c2'), 'Cycle 2\'s folder, never Cycle 1\'s copy');
 });
 

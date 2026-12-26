@@ -1,10 +1,7 @@
-// test/ask-turn-bridges.test.mjs — the bridges one chat turn opens to this process (the tool relay, or the terminal, the
-// proxy and the tabs): what is opened, and that whatever was opened is always closed again, once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTurnBridges } from '../src/core/ask/turn.mjs';
 
-/** Bridge deps that write down each open and each dispose; `over` replaces one opener. */
 function rig(over = {}) {
   const log = [];
   const opener = (name) => (args) => { log.push(['open', name, args]); return { name, dispose: () => log.push(['close', name]) }; };

@@ -22,22 +22,18 @@ const writeLog = (verdict) => writeFileSync(path.join(SHOTS, 'run-line-measure.j
 writeLog('incomplete');
 const home = await proof.tempDir('worca-runline-home-');
 const { base, load } = await startProofServer({ home, env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' } });
-// The fixtures are node-only (/test is not served): the runs are built here and handed to the page as JSON.
 const { pipeline, at, moment, chain, ledger, shipped, fixerFirst } = await load('test/helpers/run-line-fixtures.mjs');
 const post = async (url, body) => {
   const r = await fetch(`${base}${url}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`POST ${url}: HTTP ${r.status} ${await r.text()}`);
 };
-// The Welcome dialog is aria-modal: up, it would hide the bar from the accessibility tree.
 await post('/api/onboarding', { welcomeSeen: true });
 
-// ---- the states: [name, the canvas sheet its shots answer, runLine's input]
 const act = (...ids) => ids.map((executionId) => ({ nodeId: executionId.split(':')[1], executionId }));
 const NESTED = ['Plan', 'Plan Review', 'Decompose', 'Implementation', 'Review Implementation', 'Verifier'];
-// Promo's labels: the default "Step N" labels would fit at 1150px.
 const PROMO = ['Promo: setup', 'Promo: explore', 'Promo: voices', 'Promo: script', 'Promo: voice', 'Promo: narrate', 'Promo: capture',
   'Promo: mascot', 'Promo: scenes', 'Promo: review', 'Promo: render'];
-const LONG = 'Implement the bubble longest step name, cut with an ellipsis';   // 60 characters
+const LONG = 'Implement the bubble longest step name, cut with an ellipsis';
 if (LONG.length !== 60) throw new Error(`the long name is ${LONG.length} characters`);
 const promo = { stepper: shipped('wf_promo_video'), status: 'running', steps: ledger([{ node: 'n_setup' },
   { node: 'n_explore', status: 'start' }, { node: 'n_voices' }, { node: 'n_voice', status: 'start' }]), active: act('x:n_voice:1', 'x:n_explore:1') };
@@ -59,7 +55,6 @@ const STATES = [
 ];
 const INPUTS = Object.fromEntries(STATES.map(([name, , input]) => [name, input]));
 
-// ---- chrome + cdp
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1250,900', '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }), { timeoutMs: 30_000 });
 const errors = []; const loaded = [];
@@ -76,7 +71,6 @@ async function waitFor(expr, what, ms = 10000) {
   check(false, `waiting for ${what}`);
   return false;
 }
-/** One media call names the scheme and the motion together: each call replaces the whole feature list. */
 async function setMedia(theme, motion = 'no-preference') {
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme },
     { name: 'prefers-reduced-motion', value: motion }] });
@@ -102,7 +96,6 @@ await setMedia('light');
 }
 await waitFor('!!document.body && !!document.querySelector("main, .app")', 'the app shell', 20000);
 
-// ---- the overlay: one run screen per width, over the app, with /style.css applied; the modules as the server serves them.
 const SETUP = `(async () => {
   document.getElementById('welcome-modal')?.remove();
   const { runLine } = await import('/src/shared/run-line.mjs');
@@ -126,7 +119,6 @@ const SETUP = `(async () => {
 })()`;
 check(await ev(SETUP), 'the overlay is mounted with the two modules');
 
-/** A fresh host in each run screen (or the one of width \`only\`), painted with state \`name\`: each first paint is still. */
 const PAINT = (name, only = 0, hostStyle = '') => `(() => {
   const { runLine, paintRunLine, inputs } = window.__rl;
   const line = runLine(inputs[${JSON.stringify(name)}]);
@@ -142,14 +134,12 @@ const PAINT = (name, only = 0, hostStyle = '') => `(() => {
   return { n: line.steps.length, parked: line.parked.length, cur: line.cur, full: line.full,
     text: line.steps.map((s) => s.text) };
 })()`;
-/** Repaints the existing host of width \`w\` with state \`name\` (a change, not a still paint). */
 const REPAINT = (name, w) => `(() => {
   const { runLine, paintRunLine, inputs } = window.__rl;
   paintRunLine(document.querySelector('#rl-proof > .rd[data-w="${w}"] > .rl-host'), runLine(inputs[${JSON.stringify(name)}]));
   return true;
 })()`;
 const SETTLED = `[...document.querySelectorAll('#rl-proof .rl')].every((rl) => !rl.classList.contains('is-still'))`;
-/** Every host's geometry as Chrome lays it out. */
 const MEASURE = `(() => [...document.querySelectorAll('#rl-proof > .rd')].map((rd) => {
   const rl = rd.querySelector('.rl');
   const box = (e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; };
@@ -162,8 +152,6 @@ const MEASURE = `(() => [...document.querySelectorAll('#rl-proof > .rd')].map((r
     arrow: { on: rl.querySelector('.rl-arrow').classList.contains('is-on'), box: box(rl.querySelector('.rl-arrow')) },
     foot: !rl.querySelector('.rl-foot').hidden };
 }))()`;
-/** Under the dark theme, every colour under each bar: a neutral grey, transparent, or a status base (alpha aside). Chrome
- *  reads a token as rgb()/rgba() and every color-mix() as color(srgb r g b / a), with 0-1 floats: both are parsed. */
 const COLOURS = `(() => {
   const BASES = [[239, 166, 60], [230, 150, 42], [138, 150, 163], [231, 106, 90], [91, 174, 91], [140, 127, 214]];
   const parse = (v) => {
@@ -203,11 +191,10 @@ async function shot(sheet, name, w, theme) {
   const pad = 12;
   const clip = { x: Math.max(0, r[0] - pad), y: Math.max(0, r[1] - pad), width: r[2] + 2 * pad, height: r[3] + 2 * pad, scale: 1 };
   const { data } = await cdp('Page.captureScreenshot', { format: 'png', clip });
-  const file = `${sheet}-${name}-${w}-${theme}.png`;   // pipeline-m3-1150-light.png, variants-paused-…, sizes-long-…
+  const file = `${sheet}-${name}-${w}-${theme}.png`;
   await writeFile(path.join(SHOTS, file), Buffer.from(data, 'base64'));
   results.shots.push(file);
 }
-/** C13.4 and the rest of what a host must show, as Chrome lays it out. */
 function checkHost(state, theme, info, m) {
   const where = `${state} ${theme} ${m.w}px`;
   const inZone = (b, z) => b[0] >= z[0] - 0.5 && b[2] <= z[2] + 0.5;
@@ -234,7 +221,6 @@ function checkHost(state, theme, info, m) {
   }
 }
 
-// ---- every state, every width, both themes
 for (const theme of THEMES) {
   await setMedia(theme);
   for (const [state, sheet] of STATES) {
@@ -260,7 +246,6 @@ for (const theme of THEMES) {
 }
 await setMedia('light');
 
-// ---- a host made at display: none, then shown at 1150: names, not overlapping.
 await ev(PAINT('m3', WIDE, 'display:none'));
 await sleep(300);
 await ev(`(() => { document.querySelector('#rl-proof > .rd[data-w="${WIDE}"] > .rl-host').style.display = ''; return true; })()`);
@@ -273,7 +258,6 @@ await sleep(400);
     `a host made at display: none, shown at ${WIDE}px: names on, none overlapping (${m.names})`);
 }
 
-// ---- the run screen resized 1150 → 700 → 1150: the zone ends at the height it started with.
 await ev(PAINT('m3', WIDE));
 await sleep(500);
 {
@@ -289,7 +273,6 @@ await sleep(500);
   check(start === 84 && mid === 52 && end === start, `the run screen ${WIDE} → ${RESIZED} → ${WIDE}px: zone ${start} → ${mid} → ${end}px`);
 }
 
-// ---- the glide (running): paused at its start, the new bubble stands k × W / n left of its resting place.
 for (const [from, to, k] of [['m1', 'm2', 1], ['m1', 'm3', 2]]) {
   await ev(PAINT(from, WIDE));
   await sleep(300);
@@ -317,8 +300,6 @@ for (const [from, to, k] of [['m1', 'm2', 1], ['m1', 'm3', 2]]) {
     `the glide ${from} → ${to}: rl-in-l starts ${k} × W / n left of the resting place (${JSON.stringify(g)})`);
 }
 
-// ---- a glide never replays: a CSS animation starts over when its run screen is shown again, so the glide's classes go
-// once it has run, and a glide painted while the screen was hidden lands still when it shows.
 const GLIDING = `(() => { const rl = document.querySelector('#rl-proof > .rd[data-w="${WIDE}"] .rl');
   return { cls: [...rl.querySelectorAll('.rl-pill')].map((p) => p.className).filter((c) => /\\b(in|out)-[lr]\\b/.test(c)),
     anims: rl.getAnimations({ subtree: true }).map((a) => a.animationName).filter((a) => /^rl-(in|out|fade)-/.test(a)) }; })()`;
@@ -349,7 +330,6 @@ await waitFor(SETTLED, 'm1: the still paint released', 5000);
   check(!hidden.cls.length && !hidden.anims.length, `a glide painted while its run screen was hidden never plays on show (${JSON.stringify(hidden)})`);
 }
 
-// ---- the still paint, released two frames later: the running bubble's halo runs.
 await ev(PAINT('m1', WIDE));
 {
   const still = await ev(`document.querySelector('#rl-proof > .rd[data-w="${WIDE}"] .rl').classList.contains('is-still')`);
@@ -359,7 +339,6 @@ await ev(PAINT('m1', WIDE));
   check(still && halo.includes('running'), `a still paint: is-still first, then gone and the halo running (${still}, ${JSON.stringify(halo)})`);
 }
 
-// ---- the hover slots: every dot's centre is its step's slot, with its title; the bubbles' centres their own pills.
 for (const state of ['m3', 'm5', 'also']) {
   const info = await ev(PAINT(state));
   await sleep(300);
@@ -385,7 +364,6 @@ for (const state of ['m3', 'm5', 'also']) {
   }
 }
 
-// ---- the accessibility tree: the group by its name, the list with one item per step.
 {
   await ev(PAINT('m3', WIDE));
   await sleep(300);
@@ -397,7 +375,6 @@ for (const state of ['m3', 'm5', 'also']) {
     `the accessibility tree: a group "Run progress" and a list of 4 items (${group?.role?.value} "${group?.name?.value}", ${items})`);
 }
 
-// ---- reduced motion: nothing under the bar runs, a glide included.
 await setMedia('light', 'reduce');
 await ev(PAINT('m1', WIDE));
 await sleep(300);

@@ -1,9 +1,3 @@
-// test/plugin-validate-ask-forms.test.mjs
-// `worca plugin validate` over a plugin that ships agent ask forms (spec §10):
-// every shipped form goes through the SAME gate 1 the registry and the agent
-// store apply. A bad form is a WARNING (the host already degrades to generic
-// questions) and an ERROR under --strict, which is the author's gate. A plugin
-// that declares forms without negotiating API 4 is warned about by name.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -69,9 +63,6 @@ test('clean cases validate strict with no problems (valid form at API 4, no ask 
       assert.equal(v.ok, true);
     } })),
     { name: `${NO_ASK}: a non-object ask`, run: () => {
-      // Level is deliberately NOT pinned here: if P2's meta gate also rejects a
-      // non-object `ask`, that is an error there and a warning here \u2014 what matters
-      // is that the author gets exactly ONE line naming `ask`, never a cascade.
       const v = validatePluginDir(plugin('yes please'));
       const lines = v.problems.map((p) => p.message).filter((m) => m.includes('helper.meta.json') && m.includes('ask'));
       assert.equal(lines.length, 1, v.problems.map((p) => `${p.level}: ${p.message}`).join('\n'));
@@ -80,8 +71,6 @@ test('clean cases validate strict with no problems (valid form at API 4, no ask 
 });
 
 test('every failed rule is reported, not just the first', () => {
-  // Verified against the executed gate 1: this def yields THREE errors —
-  // layout#1 unknown-widget, layout#2 unknown-field, answer.verdict unreachable.
   const bad = {
     ...GOOD_FORM,
     layout: [{ widget: 'grid', bind: 'data.summary' }, { widget: 'select', field: 'nosuch', label: 'X' }],

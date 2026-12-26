@@ -1,11 +1,3 @@
-// src/core/bridge/provider-ops.mjs
-// The operations the Providers tab and `worca models …` share
-// (model-bridge-design.md §8.1, §8.4, §9): sign-in sessions for the Copilot
-// device flow, sign-out, the provider state payload (never a token), the
-// Copilot models list for import, the import itself, and a connection test
-// for the key-based providers. Import contract: settings.mjs + the bridge's
-// own modules; config.mjs imports NOTHING from here (the bridge is below it).
-
 import {
   providerConfig, allProviders, updateProvider, resolveProviderSecret, providerSecretSet,
   clearCopilotSignIn,
@@ -36,9 +28,6 @@ import { agyModels, collapseAgyModels } from '../engines/gemini.mjs';
 
 export { copilotCatalogId };
 
-// ── credential broker (docs/credential-broker.md) ────────────────────────────
-
-/** With the broker on, provider keys and sign-ins live on its key page, never in worca. The Error, or null when the broker is off. */
 export function brokerRefusal(what) {
   if (!brokerEnabled()) return null;
   const keyPage = cachedBrokerInfo()?.publicUrl;
@@ -46,10 +35,6 @@ export function brokerRefusal(what) {
 }
 function refuseWithBroker(what) { const err = brokerRefusal(what); if (err) throw err; }
 
-/**
- * Run `fn(token)` with a short-lived broker token for `slot`, billed to the person behind
- * the current request (billing.mjs), revoked afterwards. Model discovery and imports use it.
- */
 async function withAuxBrokerToken(slot, fn) {
   const info = await brokerInfo();
   let billTo = resolveBillTo(null);
@@ -60,35 +45,26 @@ async function withAuxBrokerToken(slot, fn) {
   try { return await fn(minted.token); } finally { revokeSpawnToken(minted.spawnId); }
 }
 
-/** A broker refusal's own words (`worca-broker: …`), else a generic status line. */
 async function brokerFailure(res, what) {
   try {
     const j = await res.json();
     const m = j?.error?.message;
     if (typeof m === 'string' && m) return m;
-  } catch { /* not JSON */ }
+  } catch {}
   return `${what} answered ${res.status}`;
 }
 import { isOpenRouter } from './openrouter.mjs';
 import { isMaskedEcho } from '../../shared/is.mjs';
 
-/** OpenRouter's API base: the OpenRouter row's own address (providers.openrouter), where a key of that row goes. */
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 
-// ── Copilot sign-in sessions (in memory; a device code lives ~15 min) ────────
-const sessions = new Map();   // deviceCode -> { startedAt, expiresAt, interval, lastPoll }
+const sessions = new Map();
 const SESSION_TTL_MS = 20 * 60 * 1000;
 
 function sweepSessions(now = Date.now()) {
   for (const [k, s] of sessions) if (s.expiresAt < now) sessions.delete(k);
 }
 
-/**
- * Begin a Copilot sign-in (the device flow).
- * The GitHub host (github.com or the GHE.com tenant) is resolved once and bound to the session;
- * a ghe-com config without a valid host refuses with NO_HOST before any request.
- * @returns {Promise<{deviceCode, userCode, verificationUri, interval, expiresIn, host}>}
- */
 export async function beginCopilotLogin({ fetch: f } = {}) {
   refuseWithBroker('sign in to GitHub Copilot');
   const enterpriseHost = copilotAccountHost(providerConfig('copilot'));
@@ -98,11 +74,6 @@ export async function beginCopilotLogin({ fetch: f } = {}) {
   return flow;
 }
 
-/**
- * One poll of a sign-in session. On approval the GitHub token and login are
- * stored and the session ends.
- * @returns {Promise<{pending:true, interval?:number}|{ok:true, login:string}|{error:string}>}
- */
 export async function pollCopilotLogin(deviceCode, { fetch: f } = {}) {
   sweepSessions();
   const s = sessions.get(deviceCode);
@@ -114,17 +85,13 @@ export async function pollCopilotLogin(deviceCode, { fetch: f } = {}) {
   if (r.error) return { error: r.error };
   let login = '';
   try { login = await githubLogin(r.token, { fetch: f, enterpriseHost: eh }); } catch { login = ''; }
-  // Prove the account has Copilot before storing: a token without Copilot
-  // access would only fail later, mid-run.
   try {
     await copilotToken(r.token, { fetch: f, force: true, enterpriseHost: eh });
   } catch (err) {
-    // Nothing is stored on a refusal; the token was never kept, so it is not a "stored token" that "failed".
     if (err && err.code === 'AUTH') return { error: copilotRefusalText({ host: eh || 'github.com', status: err.status, login, github: err.github, via: 'sign-in' }) };
     return { error: err && err.code === 'EXCHANGE' ? `signed in as ${login || 'GitHub user'}, but the account has no Copilot access: ${err.message}` : (err.message || String(err)) };
   }
   try {
-    // Re-checks the host where the token is committed: the person may have changed it since the sign-in began.
     await updateProvider('copilot', { githubToken: r.token, ...(login ? { login } : {}) }, { expectCopilotHost: eh });
   } catch (err) {
     return { error: err && err.message ? err.message : String(err) };
@@ -132,7 +99,6 @@ export async function pollCopilotLogin(deviceCode, { fetch: f } = {}) {
   return { ok: true, login };
 }
 
-/** Sign out of Copilot: forget the token, drop the cached exchange. `agreedSignOut`: see settings.mjs updateProvider. */
 export async function copilotLogout({ agreedSignOut } = {}) {
   const cfg = providerConfig('copilot');
   const tok = resolveProviderSecret(cfg.githubToken, process.env, 'providers.copilot.githubToken');
@@ -140,21 +106,13 @@ export async function copilotLogout({ agreedSignOut } = {}) {
   if (tok) invalidateCopilotToken(tok, { enterpriseHost: safeAccountHost(cfg) });
 }
 
-/** The config's token-cache host: null for github.com and for a ghe-com block without a usable host (never throws). */
 function safeAccountHost(cfg) {
   const h = copilotBlockHost(cfg);
   return h === 'github.com' ? null : h;
 }
 
-// ── state payloads (never a secret) ──────────────────────────────────────────
-
 const secretSource = (v) => (!v ? null : modelEnvRef(v) ? 'env' : 'stored');
 
-/**
- * The Providers tab payload (§9). `quota` is fetched only when asked — it is
- * a network call to GitHub — and is null when the account exposes none.
- * @param {{quota?:boolean, fetch?:typeof fetch}} [opts]
- */
 export async function providersState({ quota = false, fetch: f, person = resolveBillTo(null) } = {}) {
   const all = allProviders();
   const c = all.copilot;
@@ -186,16 +144,10 @@ export async function providersState({ quota = false, fetch: f, person = resolve
       maxConcurrent: p.maxConcurrent,
     };
   };
-  // With the credential broker on, keys and the Copilot sign-in are per person on its key page:
-  // each provider's state is the viewer's own slot there, not worca's (empty) settings.
   const broker = brokerEnabled() ? await brokerProviders(all, person) : { enabled: false };
   return { copilot, openrouter: openRouterState(), openai: keyed('openai'), anthropic: keyed('anthropic'), speech: { ...speechState(), cacheBytes: speechCacheBytes() }, images: imagesState(), sound: soundState(), broker };
 }
 
-/**
- * The OpenRouter row's state. `keySet` means the key resolves (this row has no `configured`); the key's text is the
- * row's own, else the OpenAI-compatible row's while it lends its key (`legacyKey`). Never a raw key.
- */
 function openRouterState() {
   const { key: k, text } = openRouterAccount();
   const { maxConcurrent, order, sort, allowFallbacks } = openRouterConfig();
@@ -209,11 +161,6 @@ function openRouterState() {
   };
 }
 
-/**
- * The Providers tab's view of the broker: which slot each provider spends from and the viewer's
- * state in it — {slot, state:'set'|'missing'|'invalid'|'operator'|'keyless'|'none', suffix?, error?}.
- * Never throws: an unreachable broker leaves the states out and says why.
- */
 async function brokerProviders(all, person) {
   const info = cachedBrokerInfo() || await brokerInfo().catch(() => null);
   const out = { enabled: true, keyPage: info?.publicUrl || null, mode: info?.mode || null, providers: {} };
@@ -223,7 +170,6 @@ async function brokerProviders(all, person) {
       const s = slots.find((x) => x.auth === 'copilot');
       return s ? { slot: s.id } : { state: 'none', error: 'the credential broker has no GitHub Copilot slot' };
     }
-    // OpenRouter is not in `all`: its row always spends from the slot for its own address.
     const r = name === 'openrouter'
       ? routeUpstream({ provider: 'openai', baseUrl: OPENROUTER_BASE_URL }, { slots })
       : routeUpstream({ provider: name, baseUrl: all[name].baseUrl || null }, { slots });
@@ -247,17 +193,12 @@ async function brokerProviders(all, person) {
   return out;
 }
 
-/** A copy of `patch` without the `keys` that come back masked ("keep"): deleted, because an undefined key clears the
- *  stored one. */
 function dropMaskedKeys(patch, keys) {
   const p = { ...patch };
   for (const k of keys) if (isMaskedEcho(p[k])) delete p[k];
   return p;
 }
 
-/** Save `patch` to a stored block with one key, `apiKey`, through its setter `update`: a masked echo is dropped, and
- *  with the credential broker on a real key is refused (`what` names it), because worca then stores no keys at all.
- *  Anything but an object goes to the setter as it is, which refuses it in the block's own words. */
 async function patchKeyedBlock(patch, update, what) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return update(patch);
   const p = dropMaskedKeys(patch, ['apiKey']);
@@ -265,60 +206,41 @@ async function patchKeyedBlock(patch, update, what) {
   return update(p);
 }
 
-/**
- * Patch a provider from the UI/CLI; masked key echoes are dropped ("keep"). A copilot patch may carry
- * `agreedSignOut`, which is not stored: the sign-in this write may drop (settings.mjs updateProvider).
- */
 export async function patchProvider(name, patch = {}) {
   if (!UPSTREAM_PROVIDERS.includes(name)) throw new Error(`unknown provider ${JSON.stringify(name)}`);
   const p = dropMaskedKeys(patch, ['apiKey', 'githubToken']);
-  // Credential broker: keys are per person, on the key page; worca stores none.
   if (brokerEnabled() && ['apiKey', 'githubToken'].some((k) => typeof p[k] === 'string' && p[k].trim())) refuseWithBroker('store a provider key');
   if (name !== 'copilot') return updateProvider(name, p);
   const { agreedSignOut, ...fields } = p;
   const was = providerConfig('copilot');
   const out = await updateProvider(name, fields, { agreedSignOut });
-  // A host change signs out (settings drops the token): evict the exchanged token it held. Memory only —
-  // the cache is keyed by host, so it could never be reused on the new one.
   const oldTok = resolveProviderSecret(was.githubToken, process.env, 'providers.copilot.githubToken');
   if (oldTok && !out.githubToken) invalidateCopilotToken(oldTok, { enterpriseHost: safeAccountHost(was) });
   return out;
 }
 
-/** Downloaded in-browser speech models on disk; null where there is no worca home (tests). */
 function speechCacheBytes() {
   try { return speechAssetStore().size(); } catch { return null; }
 }
 
-/** Patch the speech block from the UI (docs/speech.md): masked key echoes are dropped ("keep"). */
 export async function patchSpeech(patch = {}) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('speech patch must be an object');
   const p = {};
   for (const [kind, side] of Object.entries(patch)) {
     p[kind] = side && typeof side === 'object' && !Array.isArray(side) ? dropMaskedKeys(side, ['apiKey']) : side;
   }
-  // Credential broker: worca stores no keys at all (same rule as patchProvider).
   if (brokerEnabled() && Object.values(p).some((s) => s && typeof s.apiKey === 'string' && s.apiKey.trim())) refuseWithBroker('store a speech key');
   return updateSpeech(p);
 }
 
-/** Patch the images block from the UI (Design pictures): masked key echoes are dropped ("keep"). */
 export async function patchImages(patch = {}) {
   return patchKeyedBlock(patch, updateImages, 'store an image service key');
 }
 
-/** Patch the sound block from the UI (Design sound): masked key echoes are dropped ("keep"). */
 export async function patchSound(patch = {}) {
   return patchKeyedBlock(patch, updateSound, 'store a sound key');
 }
 
-/**
- * Where the OpenRouter row's own calls go and with which key: its state, its Test and the free-request counter.
- * While the row holds no key text and the OpenAI-compatible row points at openrouter.ai, that row's own base (a
- * regional `https://eu.openrouter.ai/api/v1` included) and its key, under openRouterKeyFor's origin rule; else
- * OPENROUTER_BASE_URL. `text` is the key as written (literal or ${VAR}), '' when there is none.
- * @returns {{ base: string, key: { value: string, source: string }, text: string }}
- */
 export function openRouterAccount() {
   const cfg = { openrouter: openRouterConfig(), openai: providerConfig('openai') };
   const own = typeof cfg.openrouter.apiKey === 'string' && cfg.openrouter.apiKey.trim() !== '';
@@ -329,18 +251,13 @@ export function openRouterAccount() {
   return { base, key, text };
 }
 
-/** Patch the OpenRouter row (providers.openrouter) from the UI/CLI: masked key echoes are dropped ("keep"). */
 export async function patchOpenRouter(patch = {}) {
   return patchKeyedBlock(patch, updateOpenRouter, 'store a provider key');
 }
 
-// ── Copilot models: list for import, import ─────────────────────────────────
-
-/** Copilot's models for the import sheet, each with `inCatalog` (§8.4). */
 export async function copilotModelsForImport({ fetch: f } = {}) {
   let list;
   if (brokerEnabled()) {
-    // The signed-in person's Copilot, through the broker (their GitHub sign-in lives there).
     const route = routeUpstream({ provider: 'copilot' }, { slots: (await brokerInfo()).slots || [] });
     if (route.error) throw new Error(route.error);
     list = await withAuxBrokerToken(route.slot, async (token) => {
@@ -361,15 +278,6 @@ export async function copilotModelsForImport({ fetch: f } = {}) {
     .sort((a, b) => (Number(b.pickerEnabled) - Number(a.pickerEnabled)) || a.name.localeCompare(b.name));
 }
 
-/**
- * Import Copilot models into the catalog (§8.4). A new id gets the full
- * import shape; an existing `copilot-*` id has its api, upstream model and
- * capabilities refreshed, and its efforts widened only when they are the old
- * importer's automatic medium-only default — a user-edited label, efforts or
- * pricing is never overwritten.
- * @param {string[]} ids  Copilot model ids (not catalog ids)
- * @returns {Promise<{created:string[], updated:string[], skipped:string[]}>}
- */
 export async function importCopilotModels(ids, { fetch: f } = {}) {
   const wanted = new Set((Array.isArray(ids) ? ids : []).map((s) => String(s)));
   if (!wanted.size) throw new Error('pick at least one model to import');
@@ -384,10 +292,6 @@ export async function importCopilotModels(ids, { fetch: f } = {}) {
       const current = listGlobalModels().find((x) => x.id.toLowerCase() === entry.id.toLowerCase());
       if (!current || !current.upstream || current.upstream.provider !== 'copilot') { skipped.push(id); continue; }
       const patch = { upstream: { ...current.upstream, api: entry.upstream.api, model: entry.upstream.model, capabilities: entry.upstream.capabilities } };
-      // Before Copilot listed effort levels, a translated model the id regex missed
-      // was stored non-reasoning and trimmed to medium. Widen exactly that automatic
-      // default — never a list the user chose: a reasoning entry pinned to medium
-      // stays, and an Anthropic entry was never trimmed, so its medium is the user's.
       const autoMediumOnly = current.upstream.api !== 'anthropic' && entry.upstream.api !== 'anthropic'
         && Array.isArray(current.efforts) && current.efforts.length === 1 && current.efforts[0] === 'medium'
         && !(current.upstream.capabilities && current.upstream.capabilities.reasoning === true);
@@ -405,25 +309,12 @@ export async function importCopilotModels(ids, { fetch: f } = {}) {
   return { created, updated, skipped };
 }
 
-// ── OpenAI-compatible endpoints: discovery, import ──────────────────────────
-
-/** The provider's own base URL when the caller names none, trailing slash trimmed. */
 function endpointBase(baseUrl) {
   const b = String(baseUrl || '').trim() || providerConfig('openai').baseUrl || '';
   if (!isUpstreamBaseUrl(b)) throw new Error('baseUrl must be an http(s) URL with no query or fragment');
   return b.replace(/\/+$/, '');
 }
 
-/**
- * What an OpenAI-compatible endpoint serves, each row with `catalogId` and `inCatalog` (§8.4's
- * Copilot import, for a server you run: llama.cpp, Ollama, LM Studio, vLLM, a gateway).
- * `apiKey` is the endpoint's own key (a `${VAR}` reference or a literal), for an endpoint that is not the provider's
- * (Gemini, Qwen next to OpenRouter): it is used for the listing and stored on every imported entry. Without one, the
- * provider's key goes along only when the endpoint is on the provider's own host (registry.mjs providerKeyFor), and an
- * OpenRouter endpoint is listed with the OpenRouter row's key chain (openRouterKeyFor), which no entry stores.
- * `providerApiKey` / `providerBaseUrl`: the provider values a setup apply is about to store (default: the stored ones).
- * @param {{baseUrl?:string, apiKey?:string, providerApiKey?:string, providerBaseUrl?:string, fetch?:typeof fetch}} [opts]
- */
 export async function endpointModelsForImport({ baseUrl, apiKey: entryKey = '', providerApiKey, providerBaseUrl, fetch: f } = {}) {
   const stored = providerConfig('openai');
   const p = { ...stored, baseUrl: providerBaseUrl ?? stored.baseUrl, apiKey: providerApiKey !== undefined ? providerApiKey : stored.apiKey };
@@ -435,13 +326,9 @@ export async function endpointModelsForImport({ baseUrl, apiKey: entryKey = '', 
   const route = brokerEnabled() ? routeUpstream({ provider: 'openai', baseUrl: base }, { slots: (await brokerInfo()).slots || [] }) : null;
   if (route && route.error) throw new Error(route.error);
   if (route && route.slot) {
-    // An endpoint behind a broker slot is asked with the clicking person's key; the listing
-    // then names the REAL base URL, so the imported entries point at it.
     out = await withAuxBrokerToken(route.slot, (token) => listEndpointModels(`${slotBaseUrl(route.slot)}${route.prefix}`, { apiKey: token, fetch: f, realBaseUrl: base }));
     out = { ...out, baseUrl: base };
   } else {
-    // Keyless local endpoints are reached directly, as without the broker. OpenRouter is listed with the key its
-    // calls carry (registry.mjs openRouterKeyFor; `p` keeps the setup overlay); that key is never stored on an entry.
     const key = brokerEnabled() ? '' : ownKey ? resolveProviderSecret(ownKey, process.env, null)
       : isOpenRouterBaseUrl(base) ? openRouterKeyFor({ provider: 'openai', baseUrl: base }, { openrouter: openRouterConfig(), openai: p }).value
         : providerKeyFor({ baseUrl: base }, p);
@@ -461,25 +348,12 @@ export async function endpointModelsForImport({ baseUrl, apiKey: entryKey = '', 
 
 const trimUrl = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
 
-/**
- * The catalog entry that already imports `upstreamId` from this endpoint, whatever its id says.
- * Ids are derived (and their prefix changed: a remote endpoint's models were `local-…`), so a
- * re-import matches on what the entry POINTS AT — the openai provider, this upstream id, and this
- * base URL (its own, or the provider's when it carries none) — and refreshes the entry the user
- * already has instead of adding a twin under the new id.
- */
 function existingEndpointEntry(upstreamId, baseUrl, providerBaseUrl, models = listGlobalModels()) {
   const want = trimUrl(baseUrl);
   return models.find((x) => x.upstream && x.upstream.provider === 'openai'
     && x.upstream.model === upstreamId && trimUrl(x.upstream.baseUrl || providerBaseUrl) === want) || null;
 }
 
-/**
- * The one rule for where an endpoint model lands in the catalog: the entry that already imports it (whatever its
- * id), else an entry with the derived id, else the new entry. The listing's `catalogId`, the import and setup's
- * pending roles all come from here, so they cannot drift.
- * @returns {{entry:object, current:object|null, catalogId:string}}
- */
 function endpointImportTarget(m, { server, baseUrl, providerBaseUrl = '', apiKey = '' }, models = listGlobalModels()) {
   const entry = catalogEntryForEndpointModel(m, { server, baseUrl, providerBaseUrl, apiKey });
   const current = existingEndpointEntry(m.id, baseUrl, providerBaseUrl, models)
@@ -487,12 +361,6 @@ function endpointImportTarget(m, { server, baseUrl, providerBaseUrl = '', apiKey
   return { entry, current, catalogId: current ? current.id : entry.id };
 }
 
-/**
- * Import endpoint models into the catalog. A new id gets the full entry; an existing one keeps the
- * label, efforts and pricing you edited and only has its upstream refreshed.
- * @param {string[]} ids  model ids as the endpoint reports them (not catalog ids)
- * @returns {Promise<{created:string[], updated:string[], skipped:Array<{id:string, why:string}>, server:string, baseUrl:string}>}
- */
 export async function importEndpointModels(ids, { baseUrl, apiKey = '', fetch: f } = {}) {
   const wanted = new Set((Array.isArray(ids) ? ids : []).map((s) => String(s)));
   if (!wanted.size) throw new Error('pick at least one model to import');
@@ -520,18 +388,9 @@ export async function importEndpointModels(ids, { baseUrl, apiKey = '', fetch: f
 
 const stripUserinfo = (s) => String(s).replace(/(\/\/)[^/\s:@]+(?::[^/\s@]*)?@/g, '$1');
 
-/**
- * Setup apply, phase 1 (D20): the catalog ids this apply's planned imports will create, so a role may name one
- * before it exists. Copilot ids follow copilotCatalogId; endpoint ids come from the read-only listing (the
- * import's own rule). Ids already in the catalog are not pending. Never throws: an endpoint it cannot list
- * yields no openai ids and `unreachable` says why (no credentials in it).
- * @param {{copilot?:string[]|null, openai?:{ids:string[], baseUrl?:string, apiKey?:string, providerBaseUrl?:string}|null}} imports
- * @returns {Promise<{pending:Array<{id:string, harnesses:string[], from:string}>, unreachable:string|null}>}
- */
 export async function pendingImportIds({ copilot = null, openai = null } = {}, { endpointModels = endpointModelsForImport } = {}) {
   const have = new Set(listGlobalModels().map((m) => m.id.toLowerCase()));
   const pending = [];
-  // The entry importCopilotModels writes has upstream.provider 'copilot' and no engine: bridged, Claude Code only.
   const copilotHarnesses = harnessesOf({ upstream: { provider: 'copilot' } });
   for (const id of copilot || []) {
     const catalogId = copilotCatalogId(id);
@@ -554,15 +413,6 @@ export async function pendingImportIds({ copilot = null, openai = null } = {}, {
   return { pending, unreachable };
 }
 
-// ── OpenCode: what your installed opencode can run, for Add model ───────────
-// Unlike Copilot or an OpenAI-compatible endpoint, there is no server to ask:
-// the models live in the clicking machine's own opencode (its configured
-// providers, its `opencode auth`), so the list is the CLI's, like the local
-// endpoint's. A model is added as `{ id: provider/model, engine: 'opencode' }`
-// — the same id `opencode run -m` takes — with nothing to pin from the CLI, so
-// a re-import of an existing entry is a no-op, never a refresh.
-
-/** The models `opencode models` lists, each with `inCatalog` (the Add-model sheet marks the ones already there). */
 export async function opencodeModelsForImport() {
   const ids = await opencodeModelIds();
   const have = new Set(listGlobalModels().map((m) => m.id.toLowerCase()));
@@ -573,20 +423,10 @@ export async function opencodeModelsForImport() {
   });
 }
 
-/** The catalog entry for an OpenCode model: id `provider/model`, the maker's short name labelled after its harness. */
 function catalogEntryForOpencodeModel(m) {
   return { id: m.id, label: `${m.name} (OpenCode)`, engine: 'opencode' };
 }
 
-/**
- * Import OpenCode models into the catalog (§8.4's Copilot import, for the models your opencode runs). A new id is
- * added as its own sign-in engine's entry (no upstream, no env); an id already in the catalog is skipped — an
- * OpenCode entry has nothing to refresh, and one under another engine's id is refused. One the catalogue will not
- * take is skipped with its reason: the rest are still imported, and what was imported is still reported.
- * @param {string[]} ids  `opencode models` ids (provider/model)
- * @param {{add?: (entry: object) => Promise<unknown>}} [deps]  the catalogue write (tests)
- * @returns {Promise<{created:string[], updated:string[], skipped:Array<{id:string, why:string}>}>}
- */
 export async function importOpencodeModels(ids, { add = addGlobalModel } = {}) {
   const wanted = new Set((Array.isArray(ids) ? ids : []).map((s) => String(s).trim()).filter(Boolean));
   if (!wanted.size) throw new Error('pick at least one model to import');
@@ -600,7 +440,7 @@ export async function importOpencodeModels(ids, { add = addGlobalModel } = {}) {
     const current = m.inCatalog ? listGlobalModels().find((x) => x.id.toLowerCase() === entry.id.toLowerCase()) : null;
     if (current) {
       if (current.engine !== 'opencode') skipped.push({ id, why: `"${current.id}" already exists and is not an OpenCode model` });
-      continue;   // an OpenCode entry already in the catalog: nothing to refresh, so no "updated" either
+      continue;
     }
     try {
       await add(entry);
@@ -612,8 +452,6 @@ export async function importOpencodeModels(ids, { add = addGlobalModel } = {}) {
   return { created, updated: [], skipped };
 }
 
-// ── Antigravity (AGY): models from `agy models` ─────────────────────────────
-
 function agyVendorOf(id) {
   const lc = String(id || '').toLowerCase();
   if (lc.startsWith('claude-')) return 'Anthropic';
@@ -622,9 +460,6 @@ function agyVendorOf(id) {
   return 'Antigravity';
 }
 
-/** The models `agy models` lists, one row per base model (collapseAgyModels) with the efforts agy lists for it.
- *  `inCatalog`: the base id is in the catalogue; `variantsInCatalog`: the listed variant ids the catalogue still holds
- *  (the Catalogue's Merge turns them into the base entry). */
 export async function geminiModelsForImport({ listModels: list = agyModels } = {}) {
   const rows = collapseAgyModels(await list());
   const have = new Set(listGlobalModels().map((m) => m.id.toLowerCase()));
@@ -646,19 +481,12 @@ function catalogEntryForGeminiModel(m) {
   return entry;
 }
 
-/**
- * Import Antigravity (`agy models`) entries into the catalog under the `gemini` engine slot.
- * @param {string[]} ids base ids (an old effort-suffixed id is still accepted and imported as listed)
- * @param {{add?: (entry: object) => Promise<unknown>, listModels?: () => Promise<Array<{id:string, name:string}>>}} [deps]
- * @returns {Promise<{created:string[], updated:string[], skipped:Array<{id:string, why:string}>}>}
- */
 export async function importGeminiModels(ids, { add = addGlobalModel, listModels: list = agyModels } = {}) {
   const wanted = new Set((Array.isArray(ids) ? ids : []).map((s) => String(s).trim()).filter(Boolean));
   if (!wanted.size) throw new Error('pick at least one model to import');
   const listed = await list();
   const rows = await geminiModelsForImport({ listModels: async () => listed });
   const byId = new Map(rows.map((m) => [m.id, m]));
-  // A script that still names a variant id gets that variant as listed.
   const raw = new Map(listed.map((m) => [m.id, m]));
   const have = new Set(listGlobalModels().map((m) => m.id.toLowerCase()));
   const created = []; const skipped = [];
@@ -685,17 +513,8 @@ export async function importGeminiModels(ids, { add = addGlobalModel, listModels
   return { created, updated: [], skipped };
 }
 
-// ── OpenRouter: the key's own limits ────────────────────────────────────────
-
 const finiteOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
-/**
- * What OpenRouter says about the key (GET {base}/key): credit limit and what is left, spend, the
- * free-model daily allowance and the rate limit. The `label` is dropped — OpenRouter builds it from
- * the key itself (`sk-or-v1-abc…xyz`). Never throws: null when there is no key or no answer.
- * @returns {Promise<null|{limit:number|null, limitRemaining:number|null, usage:number|null, usageDaily:number|null,
- *   isFreeTier:boolean, freeDaily:{used:number,limit:number,remaining:number}|null, rateLimit:object|null}>}
- */
 export async function openRouterKeyInfo(baseUrl, apiKey, { fetch: f = globalThis.fetch, timeoutMs = 10_000 } = {}) {
   if (!apiKey) return null;
   try {
@@ -715,13 +534,11 @@ export async function openRouterKeyInfo(baseUrl, apiKey, { fetch: f = globalThis
       freeDaily: fd && typeof fd === 'object' && finiteOrNull(fd.limit) !== null
         ? { used: finiteOrNull(fd.used) ?? 0, limit: fd.limit, remaining: finiteOrNull(fd.remaining) ?? Math.max(0, fd.limit - (finiteOrNull(fd.used) ?? 0)) }
         : null,
-      // OpenRouter answers `requests: -1` for a key with no request-rate limit of its own.
       rateLimit: rl && typeof rl === 'object' && finiteOrNull(rl.requests) > 0 ? { requests: rl.requests, interval: String(rl.interval || '') } : null,
     };
   } catch { return null; }
 }
 
-/** One line for the OpenRouter row (Models › Providers) and `worca models test`. Pure. */
 export function formatOpenRouterKeyInfo(info) {
   if (!info) return '';
   const bits = [];
@@ -738,14 +555,6 @@ export function formatOpenRouterKeyInfo(info) {
   return bits.join(' · ');
 }
 
-// ── key-based providers: connection test ────────────────────────────────────
-
-/**
- * OpenRouter's connection test, for its own row and for the OpenAI-compatible row pointed at it: GET {base}/models
- * with the key, then {base}/key. OpenRouter lists its models without a key, so a reachable list proves nothing about
- * the key: its /key does, and says what the key may still spend. A key it rejects fails the test. Never throws.
- * @returns {Promise<{ok:true, models?:number, openrouter:object, detail:string}|{ok:false, message:string}>}
- */
 async function testOpenRouterKey(base, key, f) {
   if (!key) return { ok: false, message: 'no API key configured; OpenRouter lists models without one, but every call needs it' };
   try {
@@ -762,20 +571,7 @@ async function testOpenRouterKey(base, key, f) {
   }
 }
 
-/**
- * A cheap reachability + auth check for openai / anthropic / openrouter (§8.1): GET the models list with the
- * configured key. Never throws.
- *
- * `baseUrl` / `apiKey` test values that are NOT stored yet — what the user has typed into the
- * Providers tab. Testing the stored ones instead made the button lie: type a local llama.cpp URL,
- * press Test, and the answer was "no API key configured", because it had tested api.openai.com.
- * A masked echo (••…) means "keep what is stored" exactly as a save does. `openrouter` takes no
- * `baseUrl`: a typed key is its row's own and goes to OPENROUTER_BASE_URL; otherwise openRouterAccount
- * decides address and key.
- * @returns {Promise<{ok:true, models?:number}|{ok:false, message:string}>}
- */
 export async function testProviderConnection(name, { fetch: f = globalThis.fetch, baseUrl = '', apiKey } = {}) {
-  // Credential broker: keys are per person and tested where they are saved.
   if (brokerEnabled()) {
     const keyPage = cachedBrokerInfo()?.publicUrl;
     return { ok: false, message: `keys are held by the credential broker: test yours on the key page${keyPage ? ` (${keyPage})` : ''}` };

@@ -1,6 +1,3 @@
-// test/models-providers-tab.test.mjs — the Models page's Providers tab (models/providers-tab.mjs): two headed cards of
-// fold rows; each head is a button (caret, mark, name, one summary line, state word) over today's row body; open state,
-// the credential broker's note and class, an empty payload, and the narrow layout in the CSS bundle.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -13,7 +10,6 @@ const doms = [];
 afterEach(() => { for (const d of doms.splice(0)) d.window.close(); });
 const docOf = () => { const d = new JSDOM('<!doctype html><body></body>'); doms.push(d); return d.window.document; };
 
-/** GET /api/providers with all eight blocks: Copilot signed in (business), images on OpenAI, the broker off. */
 const P = Object.freeze({
   copilot: { connected: true, login: 'octo', accountType: 'business', maxConcurrent: 4, tokenSource: 'stored', tokenRef: null, quota: { used: 12, entitlement: 300, unlimited: false, resetDate: '2026-10-01' } },
   openrouter: { keySet: true, keySource: 'stored', keyRef: null, keyMasked: '••••••1234', legacyKey: false, maxConcurrent: 8, order: ['anthropic'], sort: 'price', allowFallbacks: true },
@@ -37,7 +33,6 @@ const GLYPHS = { speech: 'mic', images: 'image', sound: 'wave' };
 
 const cardsOf = (root) => [...root.querySelectorAll(':scope > section.card.drows.mv-providers.mv-providers-split')];
 const rowOf = (root, name) => [...root.querySelectorAll('.mv-pv-card[data-row]')].find((r) => r.dataset.row === name);
-/** Whether row `name` is unfolded; the head's aria-expanded and the body's hidden always agree. */
 const isOpen = (root, name) => {
   const row = rowOf(root, name);
   const open = row.querySelector(':scope > .mdl-fold').getAttribute('aria-expanded') === 'true';
@@ -77,7 +72,6 @@ test('two headed cards hold the seven rows, each a folded button head over its r
     assert.ok(body.querySelector(`:scope > .mv-pv-row[data-provider="${name}"]`), name);
     assert.equal(head.querySelector('a, input, button'), null, `${name}: nothing interactive inside the head button`);
   }
-  // The first four wear their brand mark (the name is in the head, so no alt text); the last three a neutral glyph.
   for (const name of CARD_ROWS[0]) assert.equal(rowOf(root, name).querySelector('.mdl-fold > .mdl-mark.lg > img').getAttribute('alt'), '', name);
   for (const [name, key] of Object.entries(GLYPHS)) {
     assert.equal(rowOf(root, name).querySelector('.mdl-fold > .mdl-mark.lg.blank .ic svg').innerHTML, ICONS[key], name);
@@ -92,7 +86,6 @@ test('the head reads the name, one summary line and the state word; counts decid
   const st = head.querySelector(':scope > .mdl-st');
   assert.deepEqual([...st.classList], ['mdl-st', 'ok']);
   assert.equal(st.textContent, 'Connected');
-  // OpenRouter with no key: "Needs key" once models use it, else "No key".
   const word = (counts) => {
     const s = rowOf(renderProvidersTab({}, { doc, counts }), 'openrouter').querySelector('.mdl-fold > .mdl-st');
     return [s.className, s.textContent];
@@ -118,7 +111,6 @@ test('open, toggleProviderRow and an active sign-in decide which rows are unfold
   assert.equal(toggleProviderRow(root, 'sound'), true);
   assert.equal(isOpen(root, 'sound'), true);
   assert.equal(toggleProviderRow(root, 'nope'), false);
-  // The Copilot device flow in flight keeps its row open, so the code stays in sight.
   const signedOut = { ...P, copilot: { connected: false, accountType: 'individual', maxConcurrent: 4 } };
   const signIn = { userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device', status: 'pending', error: null };
   const flowing = renderProvidersTab(signedOut, { doc, signIn });
@@ -147,11 +139,9 @@ test('broker mode: both cards carry the broker class and the first opens with th
   assert.ok(st.classList.contains('need'));
   assert.equal(st.textContent, 'Add your key on the key page');
   assert.ok(openai.querySelector('.mdl-fold-body .mv-pv-broker a.mv-broker-pill'));
-  // No key page yet: the note stays, without a link.
   const bare = cardsOf(renderProvidersTab({ ...P, broker: { enabled: true, providers: {} } }, { doc }))[0].firstElementChild;
   assert.ok(bare.matches('p.mv-broker-note'));
   assert.equal(bare.querySelector('a'), null);
-  // The broker off: no class, no note.
   for (const card of cardsOf(renderProvidersTab(P, { doc }))) {
     assert.equal(card.classList.contains('mv-providers--broker'), false);
     assert.equal(card.querySelector('.mv-broker-note'), null);
@@ -179,8 +169,6 @@ test('the CSS: narrow heads wrap and bodies lose their indent; the summary ellip
   assert.ok(rules.some((r) => /prefers-reduced-motion/.test(r.media) && /\.mdl-fold-caret/.test(r.sel) && /transition:none/.test(r.body)), 'no turn under reduced motion');
 });
 
-// VIS-4: a long state word (`Token ${GITHUB_COPILOT_TOKEN} not set`) never widens a narrow card. Without one
-// shrinkable column the grid's auto track took the head's min-content and pushed every row past the card's edge.
 test('the CSS: a card keeps one shrinkable column, a narrow state wraps on its own line, the head and body keep their layout', () => {
   const rules = cssRules(readStyleCss());
   const wide = (sel) => rules.filter((r) => r.sel === sel && !r.media).map((r) => r.body).join('');

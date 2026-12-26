@@ -1,9 +1,3 @@
-// test/ui-onboarding-shell.test.mjs
-// The Getting-started wiring in app.js on a first visit: the pill mounted (not shipped) under the CTA, the one-time
-// welcome, the setup assistant of a fresh install and the one-time role-defaults notice. The page does each of these once
-// per load, so every test here loads the app itself; what a page past its welcome does (Hide, Show again, the guides) is
-// in test/ui-onboarding-shell-shared.test.mjs. That every guide's hops ring a control that exists is
-// test/ui-guide-hops.test.mjs's job.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -14,8 +8,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs). That
-// also clears the poll of a guide a failed assertion left mid-tour, so it cannot cascade.
 const trackDom = useDomRelease(afterEach);
 
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -24,8 +16,6 @@ const html = readIndexHtml();
 const appPath = join(root, 'app.js');
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
-/** Wait for a page condition (a guide re-lights on a tick, or on its 500 ms poll) — bounded,
- *  so a loaded machine cannot fail a step that has merely not painted yet. */
 const until = async (fn, ms = 3000) => {
   const t0 = Date.now();
   for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) return fn(); await new Promise((r) => setTimeout(r, 20)); }
@@ -59,22 +49,18 @@ async function boot({ onboarding = status(['claude']), width = null, holdOnboard
         posts.push(b);
         current = { ...current, ...b };
       }
-      // holdOnboarding: a promise the GET waits on (the async onboarding load lands after the user acted).
       return init.method !== 'POST' && holdOnboarding ? holdOnboarding.then(() => json(current)) : json(current);
     }
-    // settings: what GET /api/settings answers (#1450's one-time notice reads modelRoles and roleDefaults).
     if (settings && url.includes('/api/settings') && init.method !== 'POST') return json(settings);
     if (url.includes('/api/projects')) return json({ projects: [] });
-    // catalog: the models GET /api/config lists (a fresh install has Claude Code's built-ins, which the guide's Models gate needs).
     if (catalog && url.includes('/api/config')) return json({ config: { steps: {}, customModels: [] }, models: catalog, efforts: [] });
-    // The setup assistant's load (a fresh boot opens it): minimal answers, so it paints its Check step.
     if (url.includes('/api/setup/detect')) return json({ checks: [{ id: 'claude', label: 'Claude Code', state: 'ok', line: 'Signed in.' }] });
     if (url.includes('/api/proxy/status')) return json({ settings: { enabled: false }, login: null, state: 'off' });
     if (url.includes('/api/providers')) return json({ copilot: { connected: false }, openai: { configured: false }, anthropic: { configured: false }, broker: { enabled: false } });
     return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   window.localStorage.clear();
@@ -82,8 +68,6 @@ async function boot({ onboarding = status(['claude']), width = null, holdOnboard
   await settle();
   return { window, doc: window.document, posts, urls };
 }
-
-// ---- app.js wiring ----
 
 test('boot: the pill mounts at the top of the sidebar and routes to the page (where the shelf paints), the welcome shows once', async () => {
   const { doc, window, posts } = await boot();
@@ -109,7 +93,6 @@ test('boot: the pill mounts at the top of the sidebar and routes to the page (wh
 });
 
 test('welcome: shows once; Skip or a door posts {welcomeSeen:true}; never shown when seen, and marked seen when everything is done', async () => {
-  // Each row boots as many times as it needs (one boot per onboarding status).
   await checkRows([
     { name: 'welcome: Skip marks it seen and never returns; a door marks it seen and starts that guide (navigating to its view)', run: async () => {
       let { doc, window, posts } = await boot();
@@ -122,13 +105,11 @@ test('welcome: shows once; Skip or a door posts {welcomeSeen:true}; never shown 
       click(window, doc.querySelector('#welcome-modal [data-door="project"]'));
       await settle();
       assert.deepEqual(posts, [{ welcomeSeen: true }]);
-      // Getting to Projects is the FIRST hop: the sidebar entry is ringed, the view stays.
       assert.equal(doc.querySelector('.view[data-view="chat"]').classList.contains('hidden'), false, 'no auto-navigation');
       let layer = doc.querySelector('.guide-layer.spotlight');
       assert.ok(layer, 'a spotlight is up');
       assert.ok(layer.dataset.target.startsWith('.nav button[data-nav="projects"]'), layer.dataset.target);
       assert.ok(!layer.dataset.target.includes('topnav'), 'there is no compact twin any more');
-      // The user's own click on that entry routes, and the guide re-lights the next control.
       click(window, doc.querySelector('.nav button[data-nav="projects"]'));
       await settle();
       assert.equal(doc.querySelector('.view[data-view="projects"]').classList.contains('hidden'), false);
@@ -159,7 +140,6 @@ test('welcome at 375px: the nav drawer is closed behind it (F-21)', async () => 
   assert.equal(doc.body.classList.contains('nav-open'), false);
   assert.equal(doc.querySelector('.main').hasAttribute('inert'), false);
   const css = readStyleCss();
-  // The .dlg card selector beats `.viewer-modal .card`'s 86vh, so the phone allowance takes effect.
   assert.match(css, /@media \(max-width:760px\)\{\s*\.viewer-modal \.card\.dlg\.ob-welcome\{max-height:calc\(100dvh - 24px\)/);
 });
 
@@ -199,9 +179,7 @@ test('first start: a fresh install opens the setup assistant before the welcome;
   ]);
 });
 
-// ---- #1450: the one-time notice about Worca's role defaults ----
 const ROLE_DEFAULTS = { claude: { deep: { model: 'claude-opus-5-5' }, everyday: { model: 'claude-sonnet-5-5' }, quick: { model: 'claude-haiku-5-5' } } };
-// The notice's warn toast (#toasts), or null.
 const noticeToast = (doc) => [...doc.querySelectorAll('#toasts .toast.warn')]
   .find((t) => t.querySelector('.tt')?.textContent === 'Steps now run on Worca’s defaults') || null;
 
@@ -234,7 +212,6 @@ test('role-defaults notice: a warn toast shown once with an empty role (never ov
   assert.equal(noticeToast(welcome.doc), null, 'the welcome is up: no notice over it');
 });
 
-// Claude Code's built-in models, as a fresh install's catalog lists them.
 const BUILT_IN = [{ id: 'claude-opus-5-5', label: 'Opus 5.5', custom: false }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', custom: false }, { id: 'claude-haiku-5-5', label: 'Haiku 5.5', custom: false }];
 
 test('fresh install: open -> setup done -> Finish -> Chat, and at most 2 modal dialogs were ever opened before it (R-po-3)', async () => {
@@ -247,7 +224,6 @@ test('fresh install: open -> setup done -> Finish -> Chat, and at most 2 modal d
   watch();
   try {
     assert.ok(doc.getElementById('setup-modal'), 'the assistant is up');
-    // Walk the guide to its Finish: every step's primary (Start, Continue, Apply or Finish), up to the ready screen's Finish.
     for (let i = 0; i < 12 && !doc.querySelector('#setup-modal .sg-finish'); i++) {
       const next = await until(() => doc.querySelector('#setup-modal .sg-primary:not([disabled])'), 1500);
       if (!next) break;
@@ -263,7 +239,6 @@ test('fresh install: open -> setup done -> Finish -> Chat, and at most 2 modal d
     assert.equal(doc.getElementById('setup-modal'), null, 'the assistant closed');
     assert.equal(window.location.hash, '#chat', 'and it went to Chat');
     assert.ok(opened.size <= 2, `${opened.size} modal dialogs were opened: ${[...opened].map((n) => n.id || n.className).join(', ')}`);
-    // The ready screen was the welcome: #welcome-modal never opens after it (D-11, R-po-3), not even on the #chat route.
     assert.ok(doc.getElementById('welcome-modal')?.classList.contains('hidden') ?? true, 'the first-run welcome stays closed');
   } finally { observer.disconnect(); }
 });

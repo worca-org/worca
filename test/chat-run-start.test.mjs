@@ -1,6 +1,3 @@
-// test/chat-run-start.test.mjs — chat flow C2: the verdict that decides whether Worca starts a proposal the chat made
-// by itself or posts its card for the person (D3), the tools whose answer is text from outside, the chat's mark, and
-// what a card needs from the person. Pure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -11,9 +8,7 @@ import { RUN_EVENT_TOOLS_REFUSED, RUN_EVENT_TOOLS_ALLOWED } from '../src/core/as
 
 const OUTSIDE_WHY = 'This chat read a web page or another outside source, so it asks first.';
 const LIMIT_WHY = 'Several runs were started from this chat already, so this one asks first.';
-/** A card that needs nothing from the person: one project with its folder. */
 const OK_CARD = Object.freeze({ brief: 'Add roles', workflowId: 'wf_default', projectKey: 'shop-1a2b3c4d', projectDir: '/p/shop' });
-/** Every later row of C2's table also true: the row under test must win (first match). */
 const ALL_LATER = { channel: true, origin: 'event', confirm: 'Deletes data', readOutside: true,
   card: { ...OK_CARD, warnings: ['w'] }, tries: 9, triesThisHour: 99 };
 const verdict = (over = {}) => runStartVerdict({ mode: 'auto', origin: 'person', card: OK_CARD, ...over });
@@ -56,9 +51,7 @@ test('row 4: confirm gives a card with the chat\'s words, trimmed, at most 120 c
   const long = `${'x'.repeat(119)}yz${'q'.repeat(20)}`;
   assert.deepEqual(verdict({ confirm: long }), { start: 'card', code: 'confirm', why: long.slice(0, 120) });
   assert.equal(verdict({ confirm: long }).why.length, 120);
-  // A blank one is still a non-empty string: the card asks, with no extra line.
   assert.deepEqual(verdict({ confirm: '   ' }), { start: 'card', code: 'confirm', why: '' });
-  // Not a string, or empty: no confirm.
   for (const confirm of ['', null, undefined, 5, { text: 'x' }]) assert.deepEqual(verdict({ confirm }), { start: 'now' }, String(confirm));
 });
 
@@ -118,8 +111,6 @@ test('toolReadsOutside: the seven tools that answer with another server\'s text 
   }
 });
 
-/** The refused tools a woken turn cannot call that this plan judges inside (they act, write, or read the person's own
- *  project, memory, comments, branch list or git history), and open_tab, judged by its input. */
 const REFUSED_JUDGED_INSIDE = ['change_setting', 'pause_run', 'resume_run', 'send_direction', 'pause_schedule', 'resume_schedule',
   'skip_next_run', 'mark_schedule_activity_read', 'set_away_now', 'set_run_away_mode', 'push_team_metrics', 'remember', 'forget',
   'save_script', 'add_diff_comment', 'reply_to_diff_comment', 'resolve_diff_comment', 'delete_diff_comment', 'track_run', 'git',
@@ -136,7 +127,6 @@ test('every tool a woken turn refuses is judged: in OUTSIDE_TOOLS, in the judged
     if (outside.has(name)) assert.equal(toolReadsOutside(`mcp__worca__${name}`, {}), true, name);
     if (inside.has(name)) assert.equal(toolReadsOutside(`mcp__worca__${name}`, {}), false, name);
   }
-  // The judged lists name real refused tools only, and every outside tool is a real tool.
   for (const name of [...inside, ...REFUSED_BY_INPUT]) assert.ok(RUN_EVENT_TOOLS_REFUSED.includes(name), name);
   for (const name of OUTSIDE_TOOLS) assert.ok(RUN_EVENT_TOOLS_REFUSED.includes(name) || RUN_EVENT_TOOLS_ALLOWED.includes(name), name);
 });
@@ -155,7 +145,7 @@ test('threadReadOutside: a marked chat, an old reply\'s web_fetch, an old open_t
   const inside = [
     { role: 'assistant', blocks: [toolBlock('mcp__worca__grep', { pattern: 'x' }), toolBlock('Read', { file_path: '/p/a' }),
       toolBlock('mcp__worca__open_tab', { kind: 'files', path: 'a.md' }), { kind: 'card', id: 'card_1', state: 'proposed', card: {} }] },
-    { role: 'assistant', blocks: { kind: 'tool', name: 'mcp__worca__web_fetch' } },   // not an array: skipped, never thrown on
+    { role: 'assistant', blocks: { kind: 'tool', name: 'mcp__worca__web_fetch' } },
     { role: 'user', blocks: null },
   ];
   assert.equal(threadReadOutside({ readOutside: null }, inside), false);
@@ -199,7 +189,6 @@ test('runReaderIds: a run reader\'s one id; show_files\' runs, from files and ru
     attachmentIds: ['att_1'],
   }), ['f1', 'a1', '7']);
   assert.deepEqual(runReaderIds('mcp__worca__show_files', { runArtifacts: [{ runId: 'a1', relPath: 'p' }] }), ['a1']);
-  // show_files takes any truthy id through String() then trims it: an array id ['x'] or [['x']] reads the run 'x'.
   assert.deepEqual(runReaderIds('mcp__worca__show_files', { files: [{ path: 'plan.md', runId: ['abcd1234'] }] }), ['abcd1234']);
   assert.deepEqual(runReaderIds('mcp__worca__show_files', { runArtifacts: [{ runId: [[' abcd1234 ']], relPath: 'p' }] }), ['abcd1234']);
   assert.deepEqual(runReaderIds('mcp__worca__show_files', { runArtifacts: [{ runId: 0, relPath: 'p' }, { runId: false }, { runId: null }] }), [], 'a falsy id names no run');
@@ -234,7 +223,6 @@ test('runRowFromOutside: a rerun or a round of an outside run counts, through it
   assert.equal(runRowFromOutside(round, rows([github])), true, 'a round (stored JSON)');
   assert.equal(runRowFromOutside({ ...round, branch: { roundOf: { pipelineId: 'g', round: 2 } } }, rows([github])), true, 'a round (object)');
   assert.equal(runRowFromOutside({ ...round, branch: 'feat/x' }, rows([github])), false, 'a branch that is not JSON');
-  // A conflict fix of a Watch PR round: its roundOf names round 1 (the person's run), its resolves names the round.
   const watchRound = { id: 'w', source_type: 'prompt', started_by: 'pr-watch', branch: JSON.stringify({ roundOf: { pipelineId: 'o' } }) };
   const origin = { id: 'o', source_type: 'prompt' };
   const resolve = { id: 'x', source_type: 'prompt', branch: JSON.stringify({ roundOf: { pipelineId: 'o' }, resolves: { runId: 'w', member: null } }) };
@@ -243,7 +231,6 @@ test('runRowFromOutside: a rerun or a round of an outside run counts, through it
   assert.equal(runRowFromOutside(resolve, rows([{ ...watchRound, started_by: null }, origin])), false, 'a conflict fix of the person\'s round');
   assert.equal(runRowFromOutside({ ...resolve, branch: { resolves: { runId: '' } } }, rows([watchRound])), false, 'an empty resolves');
   assert.equal(runRowFromOutside({ ...round, branch: '[1,2]' }, rows([github])), false, 'JSON that is not an object');
-  // A chain: r -> c1 -> c2 -> c3 -> c4 (plugin) is 4 lookups; one more link is past the bound.
   const chain = (n) => {
     const list = [];
     for (let i = 1; i < n; i += 1) list.push({ id: `c${i}`, source_type: 'prompt', rerun_of: `c${i + 1}` });
@@ -252,10 +239,8 @@ test('runRowFromOutside: a rerun or a round of an outside run counts, through it
   };
   assert.equal(runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'c1' }, chain(4)), true, '4 links');
   assert.equal(runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'c1' }, chain(5)), false, '5 links');
-  // A mixed chain: a rerun of a round of a tracker run.
   const mixed = rows([{ id: 'm1', source_type: 'prompt', branch: JSON.stringify({ roundOf: { pipelineId: 'm2' } }) }, { id: 'm2', source_type: 'azure' }]);
   assert.equal(runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'm1' }, mixed), true, 'a rerun of a round');
-  // A cycle stops on the visited set.
   const a = { id: 'a', source_type: 'prompt', rerun_of: 'b' };
   const b = { id: 'b', source_type: 'prompt', rerun_of: 'a' };
   let calls = 0;
@@ -280,7 +265,6 @@ test('threadReadOutside: a stored run read counts through the injected lookup', 
   const asked = [];
   assert.equal(threadReadOutside({ readOutside: null }, twice, { runFromOutside: (id) => { asked.push(id); return false; } }), false);
   assert.deepEqual(asked, ['t2'], 'one lookup per id');
-  // show_files copies a run's files for read_attachment: each run it names is judged.
   const shown = [{ role: 'assistant', blocks: [toolBlock('mcp__worca__show_files', { files: [{ path: 'a', runId: 's1' }], runArtifacts: [{ runId: 's2', relPath: 'p' }] })] }];
   const shownAsked = [];
   assert.equal(threadReadOutside({ readOutside: null }, shown, { runFromOutside: (id) => { shownAsked.push(id); return id === 's2'; } }), true);
@@ -288,7 +272,6 @@ test('threadReadOutside: a stored run read counts through the injected lookup', 
   assert.equal(threadReadOutside({ readOutside: null }, shown, { runFromOutside: () => false }), false);
   const arrayId = [{ role: 'assistant', blocks: [toolBlock('mcp__worca__show_files', { files: [{ path: 'plan.md', runId: ['abcd1234'] }] })] }];
   assert.equal(threadReadOutside({ readOutside: null }, arrayId, { runFromOutside: (id) => id === 'abcd1234' }), true, 'an array runId');
-  // A run read or copy whose stored input was cut names no run: it counts; any other cut input stays as it was.
   const cut = { _truncated: true, preview: '{"files":[' };
   for (const tool of ['get_run', 'read_run_artifact', 'show_files']) {
     const msgs = [{ role: 'assistant', blocks: [toolBlock(`mcp__worca__${tool}`, cut)] }];
@@ -318,7 +301,6 @@ test('cardNeedsPerson: warning, schedule (once, repeating, after a run), folder,
   assert.equal(cardNeedsPerson({ type: 'run-sequence', projectKey: 'shop-1a2b3c4d', projectDir: '/p/shop', members: [] }), null);
   assert.equal(cardNeedsPerson({ target: 'workspace', workspaceId: 'ws_1' }), null);
   assert.equal(cardNeedsPerson({ target: 'none', brief: 'x' }), null);
-  // First match: a warning wins over a schedule, a schedule over a folder.
   assert.deepEqual(cardNeedsPerson({ warnings: ['w'], schedule: { kind: 'once', runAt: 'x' } }), { code: 'warning' });
   assert.deepEqual(cardNeedsPerson({ projectKey: 'k', schedule: { kind: 'once', runAt: 'x' } }), { code: 'schedule' });
 });

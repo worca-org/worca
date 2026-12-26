@@ -1,7 +1,3 @@
-// test/ui-run-artifacts-shared.test.mjs — a run's files on the run page, the saved run and the pop-up viewer, in the real
-// app: the Artifacts tab, its seeding from the server, and every way to open or save a file. The pure parts
-// (ui/public/artifacts/render.mjs) are covered by artifact-view, artifact-viewer-kind and ui-artifact-view-media. The app loads once for this
-// file (test/helpers/shared-app-boot.mjs); ui-run-artifacts.test.mjs keeps the two tests that need a window of their own.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
@@ -12,7 +8,6 @@ const PROJECT = '/tmp/proj';
 
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
-// boot() resets the app itself, once per test or per row, so the reset before each test is off.
 const app = useSharedApp({ before, beforeEach: () => {}, after }, {
   fetchHandler: (url) => (url.includes('/api/projects') ? ok({ projects: [{ name: 'proj', path: PROJECT, exists: true }] }) : null),
 });
@@ -21,7 +16,6 @@ async function boot({ fetchHandler, hooks } = {}) {
   await app.fresh({ ...(fetchHandler ? { fetchHandler } : {}), ...(hooks ? { hooks } : {}) });
   return { window: app.window, calls: app.calls, recv: app.recv };
 }
-// A node of the test's own on the page, gone after the test.
 const onBody = (t, node) => { app.document.body.append(node); t.after(() => node.remove()); return node; };
 
 async function settle(window, n = 6) { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); }
@@ -31,8 +25,6 @@ const secOf = (window, key) => window.document.querySelector(`#run-detail .rd-se
 const tabOf = (window, key) => window.document.querySelector(`#run-detail .rd-tab[data-sec="${key}"]`);
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 
-// A v1 manifest whose two agent cells fix the run's node order (plan → implement),
-// so the run-level Artifacts view orders its groups by the step ledger.
 const STEPPER = () => ({ version: 1, steps: [
   { kind: 'agents', nodes: [{ id: 'plan', key: 'plan', uiPhase: 'plan', label: 'Plan' }] },
   { kind: 'agents', nodes: [{ id: 'implement', key: 'implement', uiPhase: 'implement', label: 'Implementer' }] },
@@ -45,11 +37,6 @@ const SUBS = () => ([
   { id: 'a1', label: 'Explore repo', nodeId: 'implement', cycle: 1, status: 'running' },
 ]);
 
-// A realistic r.artifacts set: two attributed nodes across kinds + one legacy
-// (nodeId == null) that must fall into the run-level bucket. The 'questions' event
-// is emitted live but its scratch file is deleted once answered, so it is a
-// transient marker (like 'live-log'/'pipeline') that the Artifacts tab must drop —
-// only the three durable artifacts below are displayable.
 const ARTIFACTS = [
   { type: 'artifact', kind: 'plan', path: 'plans/plan.md', nodeId: 'plan', executionId: 'plan#1', cycle: 1 },
   { type: 'artifact', kind: 'questions', path: 'questions.json', nodeId: 'plan', executionId: 'plan#1', cycle: 1 },
@@ -57,8 +44,6 @@ const ARTIFACTS = [
   { type: 'artifact', kind: 'prompt', path: 'prompt.md', nodeId: null, executionId: null, cycle: null },
 ];
 
-// Seed one live run + open its detail, then frame the artifact events so
-// r.artifacts is populated before any tab that reads it is activated.
 async function openRunWithArtifacts(ctx, over = {}) {
   frame(ctx, { type: 'run-created', runId: 'r1', title: 'Add dark mode', projectDir: PROJECT, status: 'running', startedAt: '2026-08-19T10:00:00Z', kind: 'run' });
   frame(ctx, {
@@ -78,7 +63,6 @@ test('the Running detail Artifacts tab badge counts displayable artifacts and th
     { name: 'the Running detail exposes an Artifacts tab whose badge tracks r.artifacts', run: async () => {
       const ctx = await boot();
       await openRunWithArtifacts(ctx);
-      // A state frame forces a full detail repaint so rdPaintTabBadges runs.
       frame(ctx, { type: 'state', runId: 'r1', id: 'p1', status: 'running', phase: 'implement', cycle: 1, stepper: STEPPER(), steps: STEPS(), subAgents: SUBS() });
       await settle(ctx.window);
       const tab = tabOf(ctx.window, 'artifacts');
@@ -94,7 +78,6 @@ test('the Running detail Artifacts tab badge counts displayable artifacts and th
       await settle(ctx.window);
       const sec = secOf(ctx.window, 'artifacts');
       const folders = [...sec.querySelectorAll('.afb-folder.is-step')];
-      // plan + implement (ordered by the step ledger), then the legacy "Run" folder last — all open.
       assert.deepEqual(folders.map((f) => f.querySelector('.afb-fname').textContent), ['Plan', 'Implementer', 'Run']);
       assert.ok(folders.every((f) => f.getAttribute('aria-expanded') === 'true'), 'step folders start open');
       const names = [...sec.querySelectorAll('.afb-file .afb-name')].map((n) => n.textContent);
@@ -136,7 +119,6 @@ test('clicking an artifact row fetches it by pipeline id and mounts the typed vi
       assert.ok(view, 'the diff viewer is mounted');
       assert.ok(view.querySelector('.artifact-diff-line.add'), 'a +line is coloured as an addition');
       assert.ok(view.querySelector('.artifact-diff-line.del'), 'a -line is coloured as a deletion');
-      // Read-only: a selection dragged out of the diff does not close it; a real outside click does.
       const apv = ctx.window.document.querySelector('.apv');
       dragOut(ctx.window, view, apv);
       assert.ok(apv.isConnected, 'a selection dragged out keeps the popup');
@@ -150,7 +132,6 @@ test('clicking an artifact row fetches it by pipeline id and mounts the typed vi
           if (url.includes('/api/runs/p1/artifact?rel=')) return ok({ rel: 'plans/plan.md', text: MD });
           return null;
         },
-        // The SAME hook the Ask panel uses; artifactViewerDeps reads it at call time.
         hooks: { askMarkdown: () => Promise.resolve({
           marked: { parse: (s) => `<h1>${s.split('\n')[0].replace(/^#\s*/, '')}</h1><p>hello</p>` },
           createDOMPurify: (win) => ({
@@ -174,9 +155,6 @@ test('clicking an artifact row fetches it by pipeline id and mounts the typed vi
 });
 
 test('renderMarkdown hardens untrusted content: strips stray classes, neutralizes inputs', async () => {
-  // The DOMPurify stub is a passthrough, so this exercises renderMarkdown's OWN
-  // post-sanitize pass (untrusted artifact content must not borrow app styles or
-  // ship live form controls).
   const ctx = await boot({
     fetchHandler: (url) => (url.includes('/api/runs/p1/artifact?rel=') ? ok({ rel: 'plans/plan.md', text: '#x' }) : null),
     hooks: { askMarkdown: () => Promise.resolve({
@@ -204,7 +182,7 @@ test('renderMarkdown hardens untrusted content: strips stray classes, neutralize
 
 test('the Agents tab shows its agent cards with no artifacts button, and asks for no artifact list', async () => {
   const ctx = await boot();
-  await openRunWithArtifacts(ctx);                       // both nodes have attributed files
+  await openRunWithArtifacts(ctx);
   click(ctx.window, tabOf(ctx.window, 'agents'));
   await settle(ctx.window);
   const sec = secOf(ctx.window, 'agents');
@@ -216,7 +194,6 @@ test('the Agents tab shows its agent cards with no artifacts button, and asks fo
     'the Artifacts tab is the one place that lists a run\'s files');
 });
 
-// One extra artifact event, attributed to the implement node like the fixtures above.
 const shot = (ctx, n) => frame(ctx, {
   type: 'artifact', runId: 'r1', kind: 'deck-shot', path: `shots/s${String(n).padStart(2, '0')}.png`,
   nodeId: 'implement', executionId: 'implement#1', cycle: 1,
@@ -254,8 +231,6 @@ test('a burst of one kind sits in its own closed folder, the badge counts its fi
       assert.equal(tabOf(ctx.window, 'artifacts').querySelector('.rd-tab-badge').textContent, '9');
     } },
     { name: 'an open folder survives a live repaint that changes the list', run: async () => {
-      // buildRdArtifacts paints on every state frame. The browser is built once per section and updated in place, so
-      // a folder the reader opened stays open while the run keeps adding files to it.
       const ctx = await boot();
       await openRunWithArtifacts(ctx);
       for (let i = 1; i <= 6; i++) shot(ctx, i);
@@ -281,9 +256,6 @@ test('a burst of one kind sits in its own closed folder, the badge counts its fi
 test('an indexed subresource is never offered as a browsable row', async () => {
   const ctx = await boot();
   await openRunWithArtifacts(ctx);
-  // deck.html's kit script: it MUST stay indexed (the raw route resolves `rel`
-  // only among indexed rows, so the deck preview 404s without it) and MUST NOT
-  // be listed — that pair is the whole point of the deck-asset kind.
   frame(ctx, { type: 'artifact', runId: 'r1', kind: 'deck-asset', path: 'deck/deck-stage.js', nodeId: 'implement', executionId: 'implement#1', cycle: 1 });
   click(ctx.window, tabOf(ctx.window, 'artifacts'));
   await settle(ctx.window);
@@ -321,10 +293,6 @@ test('the History Artifacts tab notes a truncated list and adds no note to a com
   ]);
 });
 
-// r.artifacts is built only from live WS events and the state snapshot carries
-// none, so a browser reload mid-run left the live Artifacts tab empty while the
-// server held the full attributed list. It now seeds from the same route History
-// uses, and skips what a live event already delivered.
 test('the live Artifacts tab seeds itself from the server after a reload', async () => {
   const ctx = await boot({
     fetchHandler: (url) => (url.includes('/api/runs/p1/artifacts')
@@ -334,7 +302,6 @@ test('the live Artifacts tab seeds itself from the server after a reload', async
       ], truncated: false })
       : null),
   });
-  // A run with NO live artifact events — exactly the post-reload state.
   frame(ctx, { type: 'run-created', runId: 'r1', title: 'Deck', projectDir: PROJECT, status: 'running', startedAt: '2026-09-19T10:00:00Z', kind: 'run' });
   frame(ctx, { type: 'state', runId: 'r1', id: 'p1', status: 'running', phase: 'implement', cycle: 1, stepper: STEPPER(), steps: STEPS(), subAgents: SUBS() });
   go(ctx.window, 'running/r1');
@@ -347,12 +314,6 @@ test('the live Artifacts tab seeds itself from the server after a reload', async
   assert.ok(names.includes('plan.md'), names.join(','));
 });
 
-// The WS artifact event carries the ABSOLUTE filesystem path (run-harness
-// `_artifact` emits `{kind, path}` straight from the path it was given) while the
-// server route returns a run-relative `relPath`. Comparing them directly matched
-// nothing, so hydration appended a second copy of everything already on screen.
-// This fixture frames absolute paths BECAUSE production does — the earlier
-// version framed relative ones and therefore could not see the bug.
 test('hydration does not duplicate what a live event already delivered', async () => {
   const ctx = await boot({
     fetchHandler: (url) => (url.includes('/api/runs/p1/artifacts')
@@ -366,7 +327,6 @@ test('hydration does not duplicate what a live event already delivered', async (
   frame(ctx, { type: 'state', runId: 'r1', id: 'p1', status: 'running', phase: 'implement', cycle: 1, stepper: STEPPER(), steps: STEPS(), subAgents: SUBS() });
   go(ctx.window, 'running/r1');
   await settle(ctx.window);
-  // Exactly what the engine emits: absolute paths under the run folder.
   frame(ctx, { type: 'artifact', runId: 'r1', kind: 'plan', path: '/Users/x/.worca-cc/store/p-1/plans/plan.md', nodeId: 'plan', executionId: 'plan#1', cycle: 1 });
   frame(ctx, { type: 'artifact', runId: 'r1', kind: 'result', path: '/Users/x/.worca-cc/store/p-1/pipelines/r-1/result.diff', nodeId: 'implement', executionId: 'implement#1', cycle: 1 });
 
@@ -390,7 +350,6 @@ test('a live event for an already-hydrated file replaces it rather than doubling
   await settle(ctx.window);
   click(ctx.window, tabOf(ctx.window, 'artifacts'));
   await settle(ctx.window, 14);
-  // The builder rewrites deck.html on the next fix cycle; it is re-indexed and re-emitted.
   frame(ctx, { type: 'artifact', runId: 'r1', kind: 'deck', path: '/Users/x/.worca-cc/store/p-1/pipelines/r-1/deck/deck.html', nodeId: 'implement', executionId: 'implement#3', cycle: 3 });
   await settle(ctx.window, 6);
 
@@ -398,8 +357,6 @@ test('a live event for an already-hydrated file replaces it rather than doubling
   assert.equal(names.filter((n) => n === 'deck.html').length, 1, names.join(','));
 });
 
-// .hidden{display:none} does not UNLOAD an iframe: a framed deck keeps its timers and its narration playing. The
-// popup removes its node on close, and focus goes back to what opened it.
 test('closing the viewer unloads what it was holding and hands focus back', async (t) => {
   const ctx = await boot({
     fetchHandler: (url) => (url.includes('/api/runs/p1/artifact?rel=') ? ok({ rel: 'plan.md', text: '# hi' }) : null),
@@ -417,10 +374,6 @@ test('closing the viewer unloads what it was holding and hands focus back', asyn
   assert.equal(doc.activeElement, opener, 'focus is back on the opener');
 });
 
-// The hydration flag was set BEFORE the fetch resolved, so a single failed
-// request (a server hiccup while the tab was opening) disabled seeding for the
-// life of the page — and after a reload mid-run there are no prior WS events
-// either, so the tab read "(no artifacts recorded)" with the badge gone.
 test('a failed hydration is retried the next time the tab is opened', async () => {
   let attempt = 0;
   const ctx = await boot({
@@ -436,11 +389,10 @@ test('a failed hydration is retried the next time the tab is opened', async () =
   go(ctx.window, 'running/r1');
   await settle(ctx.window);
 
-  click(ctx.window, tabOf(ctx.window, 'artifacts'));      // attempt 1 — fails
+  click(ctx.window, tabOf(ctx.window, 'artifacts'));
   await settle(ctx.window, 14);
   assert.equal(secOf(ctx.window, 'artifacts').querySelectorAll('.afb-file').length, 0);
 
-  // A state frame repaints the open detail, which is where seeding is retried.
   frame(ctx, { type: 'state', runId: 'r1', id: 'p1', status: 'running', phase: 'implement', cycle: 1, stepper: STEPPER(), steps: STEPS(), subAgents: SUBS() });
   await settle(ctx.window, 14);
   assert.ok(attempt >= 2, 'the failure did not disable seeding');
@@ -448,10 +400,6 @@ test('a failed hydration is retried the next time the tab is opened', async () =
   assert.ok(names.includes('plan.md'), names.join(','));
 });
 
-// sameArtifactFile must match in ONE direction only — absolute path ends with
-// relative row — exactly as the server resolves. Testing both ways made a
-// root-level `index.html` equal `deck/index.html`, so hydration skipped one and
-// the live dedupe overwrote the other: one of the two files became unreachable.
 test('two files whose basenames collide across directories stay distinct', async () => {
   const ctx = await boot({
     fetchHandler: (url) => (url.includes('/api/runs/p1/artifacts')
@@ -473,10 +421,6 @@ test('two files whose basenames collide across directories stay distinct', async
     `both index.html files must be listed: ${names.join(',')}`);
 });
 
-// Before the first state event a run carries only its launcher UUID, and the
-// route 404s on that — while the failure path clears the memo, so `paint` (which
-// runs on every state frame, from a tab visible from the first one) re-issued a
-// dead GET each time. No pipeline row yet simply means nothing to seed.
 test('hydration does not poll before the run has a pipeline id', async () => {
   let calls = 0;
   const ctx = await boot({
@@ -486,7 +430,6 @@ test('hydration does not poll before the run has a pipeline id', async () => {
       return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
     },
   });
-  // A run created but not yet carrying a pipeline id.
   frame(ctx, { type: 'run-created', runId: 'r1', title: 'x', projectDir: PROJECT, status: 'running', startedAt: '2026-09-19T10:00:00Z', kind: 'run' });
   go(ctx.window, 'running/r1');
   await settle(ctx.window);
@@ -500,18 +443,12 @@ test('hydration does not poll before the run has a pipeline id', async () => {
   assert.equal(calls, 0, 'no request is made until a pipeline row exists');
 });
 
-// The Artifacts tab seeds from GET /api/runs/:id/artifacts, whose rows carry a
-// byte size the live WS event does not. The dedupe replaced the hydrated row
-// WHOLESALE with the event-built one, so the size chip vanished the moment a file
-// was rewritten — and the tab's hydration skips any row a live event already
-// delivered, so it never came back for the life of the page.
 test('a live artifact event keeps the byte size the hydrated row already carried', async () => {
   const ctx = await boot();
   const np = ctx.window.__np;
   const r = np.upsertRun({ runId: 'r1', title: 't', projectDir: PROJECT, status: 'running' });
   r.artifacts = [{ kind: 'deck', relPath: 'deck/deck.md', nodeId: 'builder', stepKey: 'build#1', cycle: 1, bytes: 4096 }];
 
-  // The builder rewrites the file on its next fix cycle; the re-index re-emits it.
   np.onArtifact(r, { kind: 'deck', path: '/abs/run/deck/deck.md', nodeId: 'builder', executionId: 'build#2', cycle: 2 });
 
   assert.equal(r.artifacts.length, 1, 'still one row for the file');
@@ -520,10 +457,6 @@ test('a live artifact event keeps the byte size the hydrated row already carried
   assert.equal(r.artifacts[0].bytes, 4096, 'the size survives the overwrite');
 });
 
-// The notice announced that the list was short and stopped there. Rows come back
-// oldest-first, so what it was hiding is the NEWEST — deck.pdf, the closing review
-// — and the tab offered no way to reach them, while the Ask tool could already
-// page to them with nextOffset. Same notice, now a control.
 test('the History Artifacts truncation notice loads the next page instead of dead-ending', async () => {
   const asked = [];
   const row = (kind, relPath) => ({ kind, relPath, nodeId: 'implement', stepKey: 'implement#1', cycle: 1 });
@@ -554,11 +487,6 @@ test('the History Artifacts truncation notice loads the next page instead of dea
   assert.equal(sec.querySelector('.artifact-truncated'), null, 'and the control goes once the last page lands');
 });
 
-// resolveIndexedArtifactFileForRow sorts suffix candidates by length precisely
-// because basenames collide across directories. The two client-side dedupes took
-// the FIRST suffix hit instead, so a live event for `<run>/deck/index.html`
-// matched the root `index.html` row as well — merging two different files into
-// one row and leaving the other unreachable.
 test('a live artifact event binds to the closest-matching row, not the first suffix hit', async () => {
   const ctx = await boot();
   const np = ctx.window.__np;
@@ -579,12 +507,6 @@ test('a live artifact event binds to the closest-matching row, not the first suf
   assert.equal(nested.cycle, 2, 'the nested file took the new attribution');
 });
 
-// The route caps at 200 and returns {truncated, nextOffset}; hydration read only
-// `artifacts` and dropped both. Rows are oldest-first, so on a run that indexes
-// past the cap — a three-deck presentation run does — the LIVE Artifacts tab, the
-// one actually being watched, seeded the 200 oldest and silently omitted the
-// newest: deck.pdf, the standalone, the closing review. History already pages
-// here; the live surface did not.
 test('hydration pages past the route cap so the newest rows are seeded too', async () => {
   const asked = [];
   const row = (kind, relPath) => ({ kind, relPath, nodeId: 'implement', stepKey: 'implement#1', cycle: 1 });
@@ -607,12 +529,6 @@ test('hydration pages past the route cap so the newest rows are seeded too', asy
   assert.ok(names.includes('deck.pdf'), `the newest page is seeded: ${names.join(',')}`);
 });
 
-// forgetMissingArtifacts exists because the audit deletes and recreates shots/
-// every cycle, so a cut slide leaves an index row for a file that is gone. The
-// prune emitted nothing, and the client list is append-only — so the browser kept
-// rendering the pruned row and clicking it 404s from a route that resolves only
-// among indexed rows. That is the exact failure the prune exists to prevent,
-// left standing on the live surface.
 test('a pruned artifact is removed from the live list instead of 404ing on click', async () => {
   const ctx = await boot();
   await openRunWithArtifacts(ctx);
@@ -622,7 +538,6 @@ test('a pruned artifact is removed from the live list instead of 404ing on click
   let names = [...secOf(ctx.window, 'artifacts').querySelectorAll('.afb-name')].map((n) => n.textContent);
   assert.ok(names.includes('s43.png'), 'the shot is listed to begin with');
 
-  // The fix cycle cuts that slide; the engine prunes the row.
   frame(ctx, { type: 'artifact-gone', runId: 'r1', paths: ['/abs/run/shots/s43.png'] });
   await settle(ctx.window);
   names = [...secOf(ctx.window, 'artifacts').querySelectorAll('.afb-name')].map((n) => n.textContent);
@@ -633,9 +548,6 @@ test('a pruned artifact is removed from the live list instead of 404ing on click
 test('a raw-artifact error (404/415/413) is said inside the popup; a raw artifact that is there still mounts its media element', async () => {
   await checkRows([
     { name: 'a raw-artifact error is shown, not rendered as a blank frame', run: async () => {
-      // The byte kinds frame the raw URL in an <iframe>/<embed>/<img>/<audio>/<video>. The route answers 404 when the
-      // file went between listing and click (routine on a live run: the audit clears shots/ every cycle), as a JSON
-      // body that would render as a blank frame or a broken image. The viewer probes first and says why.
       const ctx = await boot({
         fetchHandler: (url) => (url.includes('/artifact-raw/')
           ? Promise.resolve({ ok: false, status: 404, json: async () => ({ error: 'artifact not found' }) })
@@ -676,10 +588,6 @@ test('a raw-artifact error (404/415/413) is said inside the popup; a raw artifac
   ]);
 });
 
-// A later page failing threw away every row already in hand: readPage returned
-// null and that null propagated as the value of the whole recursive chain, so a
-// run whose first 200 rows had arrived rendered "(no artifacts recorded)" because
-// page 2 hit a transient error.
 test('hydration keeps the pages it already has when a later one fails', async () => {
   const row = (kind, relPath) => ({ kind, relPath, nodeId: 'implement', stepKey: 'implement#1', cycle: 1 });
   const ctx = await boot({
@@ -700,9 +608,6 @@ test('hydration keeps the pages it already has when a later one fails', async ()
 test('a failed "load next page" (HTTP error or thrown fetch) keeps the rows and still flags the list as partial', async () => {
   await checkRows([
     { name: 'a failed "load next page" keeps saying the list is partial', run: async () => {
-      // A failed "Load the next page" left `body` null, so the truncation notice was
-      // NOT re-added — and a partial list with no notice reads as the whole run, which
-      // is the one failure the notice exists to prevent.
       const row = (kind, relPath) => ({ kind, relPath, nodeId: 'implement', stepKey: 'implement#1', cycle: 1 });
       const ctx = await boot({
         fetchHandler: (url) => {
@@ -742,12 +647,6 @@ test('a failed "load next page" (HTTP error or thrown fetch) keeps the rows and 
   ]);
 });
 
-// The `!body` branch only fires for a NON-OK HTTP response. A THROWN failure —
-// the server restarting, the browser going offline, res.json() on a malformed
-// body — fell through to the trailing .catch, which re-rendered with no notice at
-// all: "(no artifacts recorded)" for a run that has artifacts on page 0, and on a
-// later page the accumulated rows with the truncation notice DROPPED, so a
-// partial list reads as the whole run.
 test('a thrown fetch failure is reported, not silently rendered as an empty run', async () => {
   const ctx = await boot({
     fetchHandler: (url) => (url.includes('/api/runs/p1/artifacts')
@@ -760,10 +659,6 @@ test('a thrown fetch failure is reported, not silently rendered as an empty run'
   assert.doesNotMatch(sec.textContent, /No artifacts/, 'and does not claim the run has none');
 });
 
-// Stopping at the page ceiling is correct; memoising that as a COMPLETE walk is
-// not. `Promise.resolve(false)` is permanent, so a run indexing past the ceiling
-// lost its newest artifacts from the live tab for the life of the page, with no
-// way to ask again.
 test('hitting the hydration page ceiling stays retryable', async () => {
   let asked = 0;
   const ctx = await boot({
@@ -781,14 +676,9 @@ test('hitting the hydration page ceiling stays retryable', async () => {
   click(ctx.window, tabOf(ctx.window, 'artifacts'));
   await settle(ctx.window, 40);
   const afterFirst = asked;
-  // Bounded, and bounded LOW: each page costs the route 200 synchronous statSyncs,
-  // so the pager must not undo the per-request cap it is paging under. The exact
-  // ceiling is a tuning constant; that it stops well short of runaway is the point.
   assert.ok(afterFirst > 1 && afterFirst <= 12, `the walk stops at the ceiling: ${afterFirst}`);
   const note = secOf(ctx.window, 'artifacts').querySelector('.artifact-truncated');
   assert.ok(note, 'and the tab says the list is short rather than passing it off as the run');
-  // The flag is never cleared and r.artifacts keeps growing from live events, so a
-  // count here drifts past what was actually fetched.
   frame(ctx, { type: 'artifact', runId: 'r1', kind: 'deck', path: '/abs/run/deck/late.html', nodeId: 'implement', executionId: 'implement#1', cycle: 2 });
   frame(ctx, { type: 'state', runId: 'r1', id: 'p1', status: 'running', phase: 'implement', cycle: 1, stepper: STEPPER(), steps: STEPS(), subAgents: SUBS() });
   await settle(ctx.window, 10);
@@ -796,18 +686,11 @@ test('hitting the hydration page ceiling stays retryable', async () => {
   assert.ok(after, 'the notice survives');
   assert.doesNotMatch(after.textContent, /\d/, `no drifting count: ${after.textContent}`);
 
-  // ...and it must NOT re-walk on every frame: this pane repaints per state event,
-  // and 25 requests a frame is exactly the cost the design here rules out.
   frame(ctx, { type: 'state', runId: 'r1', id: 'p1', status: 'running', phase: 'implement', cycle: 1, stepper: STEPPER(), steps: STEPS(), subAgents: SUBS() });
   await settle(ctx.window, 40);
   assert.equal(asked, afterFirst, 'a repaint does not re-walk the whole cap');
 });
 
-// An incomplete walk was left unmemoised, and this pane repaints on every state
-// frame — so a run whose page 2 fails transiently re-walked FROM OFFSET 0 on each
-// frame: a fresh 200-row request (200 blocking statSyncs on the server) per frame,
-// where the design here budgets one cheap GET. Resuming from the cursor where the
-// walk stopped keeps the retry but costs one page, not the whole prefix again.
 test('a failed page is retried from its cursor, not from the beginning', async () => {
   const asked = [];
   const row = (relPath) => ({ kind: 'plan', relPath, nodeId: 'implement', stepKey: 'implement#1', cycle: 1 });
@@ -834,11 +717,6 @@ test('a failed page is retried from its cursor, not from the beginning', async (
     `the retry resumes at the cursor, never re-reading page 1: ${asked.join(' ')} (first walk was ${firstWalk})`);
 });
 
-// A pruned path must take EVERY row for that file, not just the closest match.
-// The engine drops the superseded row when a file is re-kinded (deck -> deck-asset),
-// and onArtifact's dedupe is kind-scoped — so the client kept the old row beside
-// the new one and listed the same file twice, with the per-node badge counting it
-// twice too.
 test('a prune removes every row for the file, whatever kind it was listed under', async () => {
   const ctx = await boot();
   const np = ctx.window.__np;
@@ -855,8 +733,6 @@ test('a prune removes every row for the file, whatever kind it was listed under'
   assert.deepEqual(rels, ['deck/deck.html'], `both rows for the file go: ${rels.join(',')}`);
 });
 
-// Every run-page opener lands in ONE popup viewer. The run pages' capture-phase Escape handlers send the
-// detail back to its list; while the popup is open, Escape is the popup's.
 test('the popup viewer owns Escape over the Running detail, and every opener reaches it', async (t) => {
   await checkRows([
     { name: 'Escape closes the popup and leaves the Running detail where it was', run: async () => {
@@ -864,8 +740,6 @@ test('the popup viewer owns Escape over the Running detail, and every opener rea
         fetchHandler: (url) => (url.includes('/api/runs/p1/artifact?rel=') ? ok({ rel: 'plans/plan.md', text: '# plan' }) : null),
       });
       await openRunWithArtifacts(ctx);
-      // Details mode: there the page's own capture-phase Escape arm steps back to the glance (#running/r1). A tab click
-      // in jsdom's split layout stays on the glance, where that arm does nothing and this row could not fail.
       go(ctx.window, 'running/r1/details/artifacts');
       await settle(ctx.window);
       const doc = ctx.window.document;
@@ -996,7 +870,7 @@ test('an empty Artifacts tab says "No artifacts yet" on a live run and "No artif
 test('step folders follow the run\'s step order, labelled from the latest state frame — not the first file to land or the first frame', async () => {
   const ctx = await boot();
   frame(ctx, { type: 'run-created', runId: 'r1', title: 'Add dark mode', projectDir: PROJECT, status: 'running', startedAt: '2026-08-19T10:00:00Z', kind: 'run' });
-  frame(ctx, { type: 'state', runId: 'r1', id: 'p1', status: 'running', phase: 'plan', cycle: 1 });   // no stepper yet
+  frame(ctx, { type: 'state', runId: 'r1', id: 'p1', status: 'running', phase: 'plan', cycle: 1 });
   go(ctx.window, 'running/r1');
   await settle(ctx.window);
   frame(ctx, { type: 'artifact', runId: 'r1', kind: 'result', path: 'result.diff', nodeId: 'implement', executionId: 'implement#1', cycle: 1 });
@@ -1061,7 +935,7 @@ test('a section something cleared gets a fresh browser on its next paint (a buil
   const sec = ctx.window.document.createElement('div');
   ctx.window.__np.buildHdArtifacts(sec, { id: 'p1' }, { state: {} });
   await settle(ctx.window, 12);
-  ctx.window.__np.buildHdArtifacts(sec, { id: 'p1' }, { state: {} });     // clears the section first
+  ctx.window.__np.buildHdArtifacts(sec, { id: 'p1' }, { state: {} });
   await settle(ctx.window, 12);
   assert.equal(sec.querySelectorAll('.afb-file').length, 1);
   assert.doesNotMatch(sec.textContent, /Loading artifacts/);
@@ -1114,14 +988,12 @@ test('the History pager never takes the focus on its first page, nor from a read
   const first = sec.querySelector('.artifact-truncated');
   first.focus();
   click(ctx.window, first);
-  other.focus();                                    // the reader moves on before the page arrives
+  other.focus();
   await settle(ctx.window, 12);
   assert.ok(sec.querySelector('.artifact-truncated') !== first, 'the page arrived');
   assert.equal(doc.activeElement, other, 'their focus stays where they put it');
 });
 
-// The Chat's openArtifact is the popup viewer too: an artifact chip in the Chat opens the same viewer as the run pages
-// instead of navigating to the run's Artifacts tab.
 test('the Chat opens an artifact in the same popup viewer (chatDeps.openArtifact)', async () => {
   const asked = [];
   const ctx = await boot({
@@ -1143,7 +1015,6 @@ test('the Chat opens an artifact in the same popup viewer (chatDeps.openArtifact
   assert.equal(v.querySelector('.apv-title').textContent, 'plan.md');
   assert.equal(v.querySelector('.apv-meta').textContent, 'plan · cycle 1 · 2.0 KB', 'no stepper here: the node id');
   assert.equal(ctx.window.location.hash, hash, 'no navigation to the run page');
-  // A run card's ref (artifactRef) carries nodeLabel(nodeId) from its snapshot: the step reads as the run names it.
   deps.openArtifact({ runId: 'p1', pipelineId: 'p1', nodeLabel: (id) => (id === 'plan' ? 'Planner' : id) },
     { kind: 'plan', relPath: 'plans/plan.md', nodeId: 'plan', cycle: 1, bytes: 2048 });
   await settle(ctx.window, 10);

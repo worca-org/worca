@@ -1,6 +1,3 @@
-// test/skills-registry-import-git.test.mjs — a git URL pinned to a commit (skills registry design §2a F5, §5):
-// shallow fetch from a local bare repo over file:// (no network), the folder pick, ref pinning, refusals before
-// git runs, the fetchGit seam, nothing left behind on failure.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
@@ -21,7 +18,6 @@ const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@example.c
 const stages = () => (existsSync(stagesDir()) ? readdirSync(stagesDir()) : []);
 const rejects = (p, status, re) => assert.rejects(p, (e) => e instanceof SkillLibraryError && e.status === status && re.test(e.message));
 
-/** A work repo published to a bare repo → { url (file://), bare, work, push(files, msg) → sha, first }. */
 function repo(name, files) {
   const work = mkdtempSync(join(root, `${name}-`));
   git(work, 'init', '-q', '-b', 'main');
@@ -73,7 +69,7 @@ test('no folder given: the root when it holds a SKILL.md, else the only one; sev
     && e.candidates.join() === 'skills/other,skills/release-notes');
   await rejects(stageImport({ kind: 'git', url: multi.url, subdir: 'skills' }), 400, /no SKILL.md in folder "skills" of/);
   const odd = repo('odd', { '-odd/SKILL.md': skillMd('odd') });
-  await rejects(stageImport({ kind: 'git', url: odd.url }), 400, /^no SKILL.md in a folder Worca can import in file:.* at [0-9a-f]{7}$/); // never picked: an update could not name it
+  await rejects(stageImport({ kind: 'git', url: odd.url }), 400, /^no SKILL.md in a folder Worca can import in file:.* at [0-9a-f]{7}$/);
   odd.push({ 'good/SKILL.md': skillMd('good') }, 'two');
   await assert.rejects(stageImport({ kind: 'git', url: odd.url }), (e) => e.status === 400 && /: good$/.test(e.message) && e.candidates.join() === 'good',
     'only folders the subdir check accepts are offered');
@@ -174,14 +170,11 @@ test('a typed folder, or a URL, over its length cap is refused before any patter
 test('a git folder over the limits is refused from the tree, before anything is extracted', async () => {
   const files = { 'many/SKILL.md': skillMd('many'), 'huge/SKILL.md': skillMd('huge'), 'huge/blob.bin': Buffer.alloc(SKILL_LIMITS.totalBytes + 1) };
   for (let i = 0; i < SKILL_LIMITS.files; i++) files[`many/f${i}.txt`] = 'x\n';
-  // four files 260 folders deep: 1040 folders (one shared tree object would keep such a repository tiny); three, and
-  // 250 links: 1030 links and folders; 1001 submodules, which git archive writes as empty folders
   files['deep/SKILL.md'] = skillMd('deep');
   for (let c = 0; c < 4; c++) files[`deep/c${c}/${'a/'.repeat(260)}f`] = 'x\n';
   files['linked/SKILL.md'] = skillMd('linked');
   for (let c = 0; c < 3; c++) files[`linked/c${c}/${'a/'.repeat(260)}f`] = 'x\n';
   files['subs/SKILL.md'] = skillMd('subs');
-  // under the bound: 702 folders, 100 files in the deepest one (each folder counts once, however many files it holds)
   files['okdeep/SKILL.md'] = skillMd('okdeep');
   files[`okdeep/c1/${'a/'.repeat(350)}f`] = 'x\n';
   for (let i = 0; i < 100; i++) files[`okdeep/c0/${'a/'.repeat(350)}f${i}`] = 'x\n';
@@ -204,14 +197,13 @@ test('a git folder over the limits is refused from the tree, before anything is 
   assert.deepEqual([ok.inspection.problems, ok.inspection.files.length], [[], 102]);
 });
 
-/** A bare repo whose trees are written entry by entry (names as raw bytes) → { mktree(rows), md(name), subs(names), publish(tree) → url }. */
 function rawRepo(name) {
   const bare = join(mkdtempSync(join(root, `${name}-`)), 'r.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', bare);
   const entry = ([mode, type, sha, n]) => Buffer.concat([Buffer.from(`${mode} ${type} ${sha}\t`), Buffer.from(n), Buffer.from([0])]);
   const mktree = (rows) => execFileSync('git', ['--git-dir', bare, 'mktree', '-z', '--missing'], { input: Buffer.concat(rows.map(entry)) }).toString().trim();
   const md = (n) => execFileSync('git', ['--git-dir', bare, 'hash-object', '-w', '--stdin'], { input: skillMd(n) }).toString().trim();
-  const subs = (names) => names.map((n) => ['160000', 'commit', '1'.repeat(40), n]); // submodule commits need not exist
+  const subs = (names) => names.map((n) => ['160000', 'commit', '1'.repeat(40), n]);
   const publish = (tree) => {
     git(root, '--git-dir', bare, 'update-ref', 'refs/heads/main', git(root, '--git-dir', bare, 'commit-tree', tree, '-m', name));
     return pathToFileURL(bare).href;
@@ -221,10 +213,8 @@ function rawRepo(name) {
 
 test('a git folder is counted by the bytes of its names: names that are not UTF-8 never read as one folder', async () => {
   const { mktree, md, subs, publish } = rawRepo('bytes');
-  // 1001 submodules named by two bytes that are not UTF-8: decoded as text, every name reads U+FFFD U+FFFD
   const bytes = mktree([['100644', 'blob', md('bytes'), 'SKILL.md'],
     ...subs(Array.from({ length: 1001 }, (_, i) => Buffer.from([0x80 + (i >> 7), 0x80 + (i & 0x7f)])))]);
-  // 1000 submodules, at the bound, in a folder named outside ASCII (its entries are cut off by its bytes, not its letters)
   const naive = `na${String.fromCodePoint(0xef)}ve`;
   const full = mktree([['100644', 'blob', md('naive'), 'SKILL.md'], ...subs(Array.from({ length: 1000 }, (_, i) => `m${i}`))]);
   const url = publish(mktree([['040000', 'tree', bytes, 'bytes'], ['040000', 'tree', full, naive]]));
@@ -235,14 +225,10 @@ test('a git folder is counted by the bytes of its names: names that are not UTF-
   assert.deepEqual([ok.name, ok.inspection.problems], ['naive', []]);
 });
 
-// git on macOS (core.precomposeunicode, which git init turns on there) reads a decomposed (NFD) folder name given as a
-// path as its composed (NFC) twin. A twin's entries, cut off by the decomposed name's longer bytes, would all read as one
-// folder, and git archive would extract the twin.
 const nfd = `e${String.fromCodePoint(0x301)}`.repeat(3);
 const twinRepo = (withTwin = true) => {
   const { mktree, md, subs, publish } = rawRepo(withTwin ? 'twin' : 'nfd');
   const skill = mktree([['100644', 'blob', md('nfd'), 'SKILL.md']]);
-  // 1001 submodules whose names differ only in the three bytes the decomposed name is longer by
   const twin = () => mktree(subs(Array.from({ length: 1001 }, (_, i) => `${i.toString(36).padStart(3, '0')}T`)));
   return publish(mktree([['040000', 'tree', skill, nfd], ...(withTwin ? [['040000', 'tree', twin(), nfd.normalize('NFC')]] : [])]));
 };
@@ -260,7 +246,7 @@ test('a folder named in decomposed Unicode is fetched by its own bytes, never as
 test('a git listing outside the picked folder is refused before anything is extracted, whatever git matched', { skip: process.platform !== 'darwin' && 'git precomposes paths only on macOS' }, async () => {
   const url = twinRepo();
   const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.precomposeunicode', GIT_CONFIG_VALUE_0: 'true' };
-  Object.assign(process.env, env); // outranks the scratch repo's own config: git reads the composed twin again
+  Object.assign(process.env, env);
   try {
     await rejects(stageImport({ kind: 'git', url }), 400, /^git: folder ".+" lists files of another folder/);
   } finally {

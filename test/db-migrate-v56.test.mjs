@@ -4,7 +4,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
 import { FRESH, shape } from './helpers/db-shape.mjs';
 
-// dev ships v55 (the Architecture seed): a DB stamped there gets the PR watch tables at v56.
 test('v56 migration creates PR watch tables on a v55 DB and cascades watch history', () => {
   const db = new DatabaseSync(':memory:');
   migrate(db);

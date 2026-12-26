@@ -1,9 +1,3 @@
-// test/channel-host.test.mjs — persistent channel-worker supervisor
-// (chat-connectivity-design.md §4.4). Real-spawn tests install a fixture chat
-// plugin under the temp WORCA_HOME and exercise the whole path: discovery ->
-// hello via stdin -> ready/status -> send RPC -> state-delta persistence ->
-// inbound fan-in -> crash/backoff restart -> shutdown. Mock-mode hooks mirror
-// setMockSourceResponses.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
@@ -32,8 +26,6 @@ after(() => clearInterval(keepLoopAlive));
 const NAME = 'fixture-chat';
 const SCHEMA = [{ key: 'token', type: 'text', label: 'Token', secret: true, required: true }];
 
-// Fixture worker: every branch of the protocol, driven by magic chatIds.
-// Backtick-free so it embeds as a plain string.
 const WORKER = [
   'export function createChannelWorker(ctx) {',
   '  return {',
@@ -51,10 +43,7 @@ const WORKER = [
   "      if (chatId === 'STATE') { await ctx.state.set('cursor', 41 + 1); return { ok: true }; }",
   "      if (chatId === 'EMIT') { ctx.emitMessage({ chatId: '77', userId: 'u9', text: '/status', meta: { platform: ctx.platform } }); return { ok: true }; }",
   "      if (chatId === 'DEGRADE') { ctx.setStatus('degraded', 'partial outage'); return { ok: true }; }",
-  // raw stdout write bypasses ctx.log's 8KB clamp -> genuine oversize protocol line
   "      if (chatId === 'HUGE') { process.stdout.write(JSON.stringify({ type: 'log', level: 'info', msg: 'x'.repeat(2 * 1024 * 1024) }) + String.fromCharCode(10)); return { ok: true }; }",
-  // oversize state VALUE: encodeFrame throws inside the child, so the delta never
-  // reaches the pipe -- the child must say so instead of dropping it silently.
   "      if (chatId === 'BIGSTATE') { await ctx.state.set('big', 'x'.repeat(2 * 1024 * 1024)); return { ok: true }; }",
   '      return { ok: true };',
   '    },',
@@ -123,7 +112,7 @@ test('discoverChannels: enabled + configured -> spawnable entry; missing config 
   assert.equal(entry.platform, 'testchat');
   assert.equal(entry.apiVersion, 2, 'negotiated from >=2 <3');
   assert.deepEqual(entry.missingConfig, []);
-  await writePluginConfig(NAME, SCHEMA, { token: null }); // clear the secret
+  await writePluginConfig(NAME, SCHEMA, { token: null });
   assert.deepEqual(discoverChannels()[0].missingConfig, ['token']);
   await writePluginConfig(NAME, SCHEMA, { token: 'sekret' });
 });
@@ -139,7 +128,6 @@ test('full worker lifecycle: hello -> ready -> send RPC -> errors -> state -> in
   assert.equal(row.identity, 'fixture-bot');
   assert.equal(row.platform, 'testchat');
 
-  // secrets in worker logs are redacted before reaching the host logger
   const startLog = await waitFor(() => seen.logs.find((l) => /starting with token/.test(l.msg)), { label: 'start log' });
   assert.doesNotMatch(startLog.msg, /sekret/);
   const longLog = await waitFor(() => seen.logs.find((l) => /xxxx/.test(l.msg)), { label: 'a long line' });
@@ -151,7 +139,6 @@ test('full worker lifecycle: hello -> ready -> send RPC -> errors -> state -> in
   });
   assert.equal(ok.ok, true);
 
-  // worker-thrown kinds surface as PluginOpError with retryAfterMs, redacted
   await assert.rejects(
     host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'FAIL', message: { title: null, body: [], severity: 'info' } }),
     (err) => {
@@ -163,30 +150,24 @@ test('full worker lifecycle: hello -> ready -> send RPC -> errors -> state -> in
     },
   );
 
-  // a platform refusal the worker marks permanent reaches the caller as permanent; an unmarked plugin error does not
-  // (a 5xx or a worker bug must be retried, never dropped), and a network error never is.
   const asks = (chatId) => host.sendMessage({ plugin: NAME, channelId: 'main', chatId, message: { title: null, body: [], severity: 'info' } });
   await assert.rejects(asks('REFUSED'), (err) => err.kind === 'plugin' && err.permanent === true);
   await assert.rejects(asks('PLUGINERR'), (err) => err.kind === 'plugin' && err.permanent !== true);
   await assert.rejects(asks('FAIL'), (err) => err.kind === 'rate-limit' && err.permanent !== true);
 
-  // state-delta persisted host-side via writePluginState
   await host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'STATE', message: { title: null, body: [], severity: 'info' } });
   await waitFor(() => readPluginState(NAME).cursor === 42, { label: 'state persisted' });
 
-  // inbound frames reach onInbound with plugin/channel tags
   await host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'EMIT', message: { title: null, body: [], severity: 'info' } });
   const inbound = await waitFor(() => seen.inbound[0], { label: 'inbound message' });
   assert.equal(inbound.plugin, NAME);
   assert.equal(inbound.channelId, 'main');
   assert.deepEqual(inbound.msg, { chatId: '77', userId: 'u9', text: '/status', meta: { platform: 'testchat' } });
 
-  // status frames fan out on transitions
   await host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'DEGRADE', message: { title: null, body: [], severity: 'info' } });
   await waitFor(() => host.status()[0].state === 'degraded', { label: 'degraded status' });
   assert.ok(seen.status.some((s) => s.state === 'degraded' && s.detail === 'partial outage'));
 
-  // webhook RPC round-trip (Teams path)
   const res = await host.handleWebhook({
     plugin: NAME, channelId: 'main', method: 'POST', path: '/api/ingress/teams',
     headers: { authorization: 'Bearer good' }, bodyB64: Buffer.from('{"a":1}').toString('base64'),
@@ -198,11 +179,9 @@ test('full worker lifecycle: hello -> ready -> send RPC -> errors -> state -> in
   });
   assert.equal(bad.statusCode, 401);
 
-  // deliveries ring records outcomes
   const withDeliveries = host.status()[0];
   assert.ok(withDeliveries.deliveries.some((d) => d.ok === false && d.errorKind === 'rate-limit'));
 
-  // an oversize state-delta warns instead of vanishing (and stays unpersisted)
   await host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'BIGSTATE', message: MSG });
   await waitFor(
     () => seen.logs.some((l) => l.level === 'warn' && /exceeds the 1 MiB frame cap/.test(l.msg)),
@@ -221,7 +200,6 @@ test('crash -> backoff restart; oversize frame -> protocol violation restart', a
   after(() => host.stop());
   await waitFor(() => host.status()[0]?.state === 'connected', { label: 'initial connect' });
 
-  // worker process.exit(3) mid-send: RPC rejects, then backoff (1s) respawns
   await assert.rejects(
     host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'CRASH', message: { title: null, body: [], severity: 'info' }, timeoutMs: 5000 }),
     (err) => err instanceof PluginOpError,
@@ -230,7 +208,6 @@ test('crash -> backoff restart; oversize frame -> protocol violation restart', a
   await waitFor(() => host.status()[0]?.state === 'connected', { label: 'restart after backoff' });
   assert.ok(seen.logs.some((l) => /restart in \d+ms/.test(l.msg)));
 
-  // oversize worker frame: killed + restarted, violation logged
   await host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'HUGE', message: { title: null, body: [], severity: 'info' } }).catch(() => {});
   await waitFor(() => seen.logs.some((l) => /oversize frame/.test(l.msg)), { label: 'oversize log' });
   await waitFor(() => host.status()[0]?.state === 'connected', { label: 'restart after violation' });
@@ -280,8 +257,6 @@ test('checkChannel: one-shot --check runs the module validateConfig offline', as
   await writePluginConfig(NAME, SCHEMA, { token: 'sekret' });
 });
 
-// Proxy fixture: fetches the URLs its token lists (JSON), in order, and reports
-// each outcome. A send stores them in the state; --check returns them.
 const PROXY_WORKER = [
   'async function probe(token) {',
   '  const out = [];',
@@ -303,7 +278,6 @@ const PROXY_WORKER = [
 
 test('real worker and --check child: with the proxy variables set, fetch() goes through the proxy; loopback and NO_PROXY go direct', async () => {
   const net = await startProxyNet();
-  // HTTP_PROXY too: a loopback http fetch would reach the proxy if the child did not bypass it.
   const restore = setProxyEnv({ https_proxy: net.proxyUrl, HTTP_PROXY: net.proxyUrl, NO_PROXY: NO_PROXY_HOST });
   await installFixture({ worker: PROXY_WORKER, config: { token: JSON.stringify(net.targets) } });
   const { host, seen } = collectingHost();
@@ -358,7 +332,6 @@ test('a proxy URL with credentials never reaches a worker or the --check child: 
   const net = await startProxyNet();
   const restore = setProxyEnv({ HTTPS_PROXY: net.proxyUrl.replace('://', '://user:s3cret@'), NO_PROXY: NO_PROXY_HOST });
   await installFixture({ worker: PROXY_WORKER, config: { token: JSON.stringify(net.targets.slice(0, 1)) } });
-  // The CLI's --check host logs nowhere, so the warning goes to the process's stderr, never a logger.
   const stderr = t.mock.method(console, 'error', () => {});
   const assertWarnedOnce = () => {
     const warned = stderr.mock.calls.map((c) => String(c.arguments[0]));
@@ -437,11 +410,6 @@ test('WORCA_MOCK=1: no spawn, instant connected, hooks drive both directions', a
   }
 });
 
-// Shared fake-proc harness — T2 and T4 reuse it; define ONCE at the top of the
-// new test section. The host wraps proc.stdout in readline (createInterface at
-// channel-host.mjs:236), so stdout/stderr MUST be real streams (PassThrough) —
-// a bare EventEmitter throws `input.resume is not a function`. kill() must emit
-// 'exit', or host.stop() waits the full 5 s SHUTDOWN_GRACE_MS per worker.
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
 
@@ -466,8 +434,6 @@ function makeFakeProc({ backpressure = false, spawnFailed = false } = {}) {
   return p;
 }
 
-/** Fake-spawn host over the discovery fixture (installFixture() registers
- *  fixture-chat/main). Returns {host, spawned, logs}. */
 async function makeFakeHost({ backoffMs = [10, 10, 10, 10], healthyAfterMs, procOpts } = {}) {
   await installFixture();
   const spawned = [];
@@ -481,9 +447,8 @@ async function makeFakeHost({ backoffMs = [10, 10, 10, 10], healthyAfterMs, proc
   return { host, spawned, logs };
 }
 const endWorkers = (spawned) => { for (const p of spawned) if (!p.killed && p.exitCode === null) p.emit('exit', 0, null); };
-const MSG = { title: null, body: [], severity: 'info' }; // minimal valid NormalizedMessage (T4 reuses it)
+const MSG = { title: null, body: [], severity: 'info' };
 
-// Worker frames go in via p.stdout.write(line) — the host wraps it in readline.
 const frameLine = (obj) => JSON.stringify(obj) + '\n';
 
 test('out of file handles: the worker is started again later, and --check answers with the error', async () => {
@@ -530,7 +495,6 @@ test('ready frame: flips a fresh worker to connected, but not one that reported 
 });
 
 test('a connect-then-crash worker escalates backoff instead of looping at the floor', async () => {
-  // Assert on the logged restart delays — deterministic; timestamp spreads are flaky.
   const { host, spawned, logs } = await makeFakeHost({ backoffMs: [10, 40, 40, 40] });
   host.start();
   for (let i = 0; i < 3; i++) {
@@ -538,7 +502,7 @@ test('a connect-then-crash worker escalates backoff instead of looping at the fl
     p.stdout.write(frameLine({ type: 'ready', identity: '@bot' }));
     await new Promise((r) => setTimeout(r, 5));
     p.emit('exit', 1, null);
-    await new Promise((r) => setTimeout(r, 60)); // let the restart timer fire
+    await new Promise((r) => setTimeout(r, 60));
   }
   const delays = logs.map((l) => /restart in (\d+)ms/.exec(l.msg)).filter(Boolean).map((m) => Number(m[1]));
   assert.deepEqual(delays.slice(0, 3), [10, 40, 40], 'ready must not reset the failure counter');
@@ -547,15 +511,13 @@ test('a connect-then-crash worker escalates backoff instead of looping at the fl
 });
 
 test('a masked ready must not buy HEALTHY_AFTER_MS forgiveness', async () => {
-  // status:disconnected → ready (masked) → outlive _healthyAfterMs → crash twice:
-  // the second restart must escalate (forgiveness would keep it at the floor).
   const { host, spawned, logs } = await makeFakeHost({ backoffMs: [10, 40, 40, 40], healthyAfterMs: 15 });
   host.start();
   for (let i = 0; i < 2; i++) {
     const p = spawned[i];
     p.stdout.write(frameLine({ type: 'status', state: 'disconnected', detail: 'auth failed' }));
     p.stdout.write(frameLine({ type: 'ready', identity: null }));
-    await new Promise((r) => setTimeout(r, 30)); // > healthyAfterMs while "masked"
+    await new Promise((r) => setTimeout(r, 30));
     p.emit('exit', 1, null);
     await new Promise((r) => setTimeout(r, 60));
   }
@@ -570,10 +532,8 @@ test('a spawn "error" event never throws out of the host and schedules recovery'
   host.start();
   assert.equal(spawned.length, 1);
   spawned[0].emit('error', Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' }));
-  // Read the badge SYNCHRONOUSLY: the 10ms-backoff respawn calls
-  // setStatus('connecting', null), which wipes the detail again.
   assert.match(host.status()[0].detail || '', /EMFILE/, 'spawn error text reaches the badge detail');
-  await new Promise((r) => setTimeout(r, 50)); // > 10ms backoff → respawn happened
+  await new Promise((r) => setTimeout(r, 50));
   assert.ok(spawned.length >= 2, 'error event routed into the restart path');
   assert.notEqual(host.status()[0].state, 'connected');
   endWorkers(spawned);
@@ -586,19 +546,17 @@ test('a timed-out RPC frame is dequeued — a later drain cannot deliver it', as
   const p = spawned[0];
   p.stdout.write(frameLine({ type: 'ready', identity: '@bot' }));
   await new Promise((r) => setTimeout(r, 20));
-  const before = p.stdin.written.length; // hello (+ possibly a ping) already queued/written
+  const before = p.stdin.written.length;
   await assert.rejects(
     () => host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'A', message: MSG, timeoutMs: 30 }),
     (e) => e.kind === 'timeout');
   const second = host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'B', message: MSG, timeoutMs: 5000 });
-  p.stdin.write = function (chunk) { this.written.push(String(chunk)); return true; }; // lift backpressure
+  p.stdin.write = function (chunk) { this.written.push(String(chunk)); return true; };
   p.stdin.emit('drain');
   await new Promise((r) => setTimeout(r, 20));
   const flushed = p.stdin.written.slice(before).join('');
   assert.ok(!flushed.includes('"chatId":"A"'), 'timed-out frame must not be delivered later');
   assert.ok(flushed.includes('"chatId":"B"'), 'live frames still flush');
-  // Answer the B frame by finding it explicitly — do NOT take the last flushed
-  // line: a ping frame flushed after B would strand the awaited RPC.
   const bFrame = flushed.trim().split('\n').map((l) => JSON.parse(l)).find((f) => f.chatId === 'B');
   p.stdout.write(frameLine({ type: 'send-result', id: bFrame.id, ok: true }));
   await second;
@@ -606,9 +564,6 @@ test('a timed-out RPC frame is dequeued — a later drain cannot deliver it', as
   await host.stop();
 });
 
-// Two channels on the SAME plugin: writePluginsLock OVERWRITES, so a second
-// plugin would evict the first. Both channels share SCHEMA, so installFixture's
-// single config write leaves neither row `unconfigured`.
 async function installFixtureTwoChannels() {
   await installFixture();
   const cur = pluginCurrentDir(NAME);
@@ -654,8 +609,6 @@ test('start(): a {plugin, channelId} filter spawns only that channel; no filter 
   ]);
 });
 
-// G12: on a container with a plugin user, chat workers and the --check child run as that user
-// (sudo -u worca-plugin, its own HOME, own process group), never as worca.
 test('workers and --check spawn as the container plugin user when there is one', async () => {
   await installFixture();
   const calls = [];
@@ -687,8 +640,6 @@ test('workers and --check spawn as the container plugin user when there is one',
   }
 });
 
-// Freeform chat (v2 interactive): the real child forwards send options, returns the worker's detail,
-// emits interactions and answers interaction-reply; a non-interactive channel never sees options or controls.
 const INTERACTIVE_WORKER = [
   'export function createChannelWorker(ctx) {',
   '  const seen = [];',
@@ -771,7 +722,7 @@ test('react: reaches an interactive worker; refusals keep permanent / retryAfter
   await assert.rejects(host.react({ ...target, messageId: 'BUSY' }), (e) => e.kind === 'rate-limit' && e.retryAfterMs === 700 && e.permanent !== true);
   await host.stop();
 
-  await installFixture();            // the plain fixture worker has no react()
+  await installFixture();
   interactive();
   host = createChannelHost({ logger: () => {} });
   host.start();
@@ -779,7 +730,7 @@ test('react: reaches an interactive worker; refusals keep permanent / retryAfter
   await assert.rejects(host.react(target), (e) => e.permanent === true && /cannot add reactions/.test(e.message));
   await host.stop();
 
-  await installFixture();            // not interactive
+  await installFixture();
   host = createChannelHost({ logger: () => {} });
   host.start();
   await waitFor(() => host.status()[0]?.state === 'connected', { label: 'worker connected' });
@@ -808,7 +759,7 @@ test('typing: reaches an interactive worker; a refusal keeps permanent; a worker
   await assert.rejects(host.typing({ ...target, chatId: 'GONE' }), (e) => e instanceof PluginOpError && e.permanent === true && /not found/.test(e.message));
   await host.stop();
 
-  await installFixture();            // the plain fixture worker has no typing()
+  await installFixture();
   interactive();
   host = createChannelHost({ logger: () => {} });
   host.start();
@@ -816,7 +767,7 @@ test('typing: reaches an interactive worker; a refusal keeps permanent; a worker
   await assert.rejects(host.typing(target), (e) => e.permanent === true && /cannot show typing/.test(e.message));
   await host.stop();
 
-  await installFixture();            // not interactive
+  await installFixture();
   host = createChannelHost({ logger: () => {} });
   host.start();
   await waitFor(() => host.status()[0]?.state === 'connected', { label: 'worker connected' });
@@ -824,8 +775,6 @@ test('typing: reaches an interactive worker; a refusal keeps permanent; a worker
   await host.stop();
 });
 
-// Chat context (discord-chat 0.4.0): the child copies replyTo/history/attachments, drops a refused or oversize context
-// but still delivers the message, and answers the host's history() RPC.
 const CONTEXT_WORKER = [
   'export function createChannelWorker(ctx) {',
   "  const q = { author: 'Alice', text: 'quoted', at: '2026-11-03T09:58:00.000Z', link: 'https://discord.com/channels/G1/C1/r1' };",
@@ -884,7 +833,7 @@ test('chat context: replyTo/history/attachments cross the child; a refused or ov
   await assert.rejects(host.history({ plugin: NAME, channelId: 'main', chatId: 'JUNK', before: 'm1', limit: 5 }), (e) => e.kind === 'protocol');
   await host.stop();
 
-  await installFixture({ worker: INTERACTIVE_WORKER });   // interactive, but its worker has no history()
+  await installFixture({ worker: INTERACTIVE_WORKER });
   interactive(null);
   host = createChannelHost({ logger: () => {} });
   host.start();
@@ -894,7 +843,7 @@ test('chat context: replyTo/history/attachments cross the child; a refused or ov
     (e) => e.permanent === true && /cannot read channel history/.test(e.message));
   await host.stop();
 
-  await installFixture();                                  // not interactive
+  await installFixture();
   host = createChannelHost({ logger: () => {} });
   host.start();
   await waitFor(() => host.status()[0]?.state === 'connected', { label: 'worker connected' });
@@ -924,16 +873,16 @@ test('worker file fetch (fake spawn): chunks assembled in order; the host cuts a
 
   pr = ask();
   f = await lastFile();
-  chunk(f.id, 0, '123456'); chunk(f.id, 1, '7890X');            // 11 bytes > 10: settled at once
+  chunk(f.id, 0, '123456'); chunk(f.id, 1, '7890X');
   assert.deepEqual(await pr, { tooBig: true });
-  chunk(f.id, 2, 'late'); result(f.id, { ok: true, detail: { bytes: 15, chunks: 3 } });   // dropped: nothing pending
+  chunk(f.id, 2, 'late'); result(f.id, { ok: true, detail: { bytes: 15, chunks: 3 } });
 
   pr = ask();
   f = await lastFile();
   chunk(f.id, 1, 'b');
   await assert.rejects(pr, (e) => e.kind === 'protocol' && /out of order/.test(e.message));
 
-  for (const detail of [{ bytes: 5, chunks: 1 }, { bytes: 2, chunks: 2 }]) {   // the byte count, then the chunk count disagrees
+  for (const detail of [{ bytes: 5, chunks: 1 }, { bytes: 2, chunks: 2 }]) {
     pr = ask();
     f = await lastFile();
     chunk(f.id, 0, 'ab');
@@ -941,14 +890,12 @@ test('worker file fetch (fake spawn): chunks assembled in order; the host cuts a
     await assert.rejects(pr, (e) => e.kind === 'protocol' && /incomplete file/.test(e.message), JSON.stringify(detail));
   }
 
-  // The worker's own send-result cannot pose as a host verdict on its chunks: top-level `tooBig` / `bad` are ignored.
   pr = ask();
   f = await lastFile();
   chunk(f.id, 0, 'ab');
   result(f.id, { ok: true, tooBig: true, bad: 'sekret text the host never logs', detail: { bytes: 2, chunks: 1 } });
   assert.deepEqual(await pr, { buf: Buffer.from('ab'), contentType: null });
 
-  // A file-chunk naming another RPC's id (a send) is ignored: that RPC still settles on its own send-result.
   const sent = host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'A', message: MSG, timeoutMs: 2000 });
   await new Promise((r) => setTimeout(r, 10));
   const s = JSON.parse(p.stdin.written.filter((l) => l.includes('"type":"send"')).at(-1));
@@ -967,7 +914,7 @@ test('worker file fetch (fake spawn): chunks assembled in order; the host cuts a
   assert.deepEqual(await pr, { tooBig: true });
 
   const t0 = Date.now();
-  await assert.rejects(ask(), (e) => e.kind === 'timeout');      // nobody answers: the host's own deadline
+  await assert.rejects(ask(), (e) => e.kind === 'timeout');
   assert.ok(Date.now() - t0 < 4000);
 
   const before = p.stdin.written.length;
@@ -999,7 +946,7 @@ test('worker file fetch (real child): 1.3 MB crosses as 3 chunks; the child refu
   await installFixture({ worker: FILE_WORKER });
   let host = createChannelHost({ logger: () => {} });
   const ask = (ref, maxBytes = 2 * 1024 * 1024) => host.fetchFile({ plugin: NAME, channelId: 'main', ref, maxBytes, timeoutMs: 5000 });
-  try {   // a red row must not leave a real child running: the file would never exit
+  try {
     host.start();
     await waitFor(() => host.status()[0]?.state === 'connected', { label: 'worker connected' });
     const big = await ask('L'.repeat(24));
@@ -1011,7 +958,7 @@ test('worker file fetch (real child): 1.3 MB crosses as 3 chunks; the child refu
     assert.deepEqual(await ask('S'.repeat(24)), { buf: Buffer.from('# hi'), contentType: null });
   } finally { await host.stop(); }
 
-  await installFixture();                                  // the plain fixture worker has no fetchFile()
+  await installFixture();
   host = createChannelHost({ logger: () => {} });
   try {
     host.start();
@@ -1038,7 +985,6 @@ test('a worker that dies says why: the error of a crash, not Node\'s version lin
 });
 
 test('a token that two chunks of stderr share is masked whole, wherever it is split', async () => {
-  // Joined at run time: GitHub's push protection refuses a commit with a token-shaped literal.
   const token = ['xoxb', '1234567890', 'ABCDEFGHIJKLMNOPQRSTUVWX'].join('-');
   const said = `Error: invalid_auth for ${token}\n`;
   for (let at = 1; at < said.length; at++) {
@@ -1059,7 +1005,6 @@ test('a token at the place where a long stderr is cut is masked before the cut',
   const end = ` was refused\n    at x.mjs:1:1 {\n  body: '`;
   const { host, spawned } = await makeFakeHost({ backoffMs: [60_000, 60_000, 60_000, 60_000] });
   host.start();
-  // The last 32,000 characters begin in the middle of the token.
   spawned[0].stderr.write(`Error: ${token}${end}${'x'.repeat(32_000 - 16 - end.length - 4)}'\n}\n`);
   await new Promise((r) => setImmediate(r));
   spawned[0].emit('exit', 1, null);

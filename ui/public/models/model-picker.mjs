@@ -1,12 +1,3 @@
-// ui/public/models/model-picker.mjs — the one model and effort picker every pick on the Jobs tab uses (models-menu P6,
-// DESIGN JOB-3…JOB-5, CAT-8), drawn and worked as the Chat composer's picker (ask-panel.mjs openPopover / menuItem,
-// design/model-pills.mjs): the clear item, the harness's short list (one per family, your own, the picked one), Effort ›
-// and More models ›, each sub-pane redrawn in place with a back row. A value is { model?, effort? } or null (nothing
-// stored). The data half (splitForPicker, pickerItems, applyPick, pickLabel, modelName) is pure and loads under node;
-// only openModelPicker touches a document, the one it is given. The button that opens it is the caller's: it wears
-// .mdl-pick (span.mdl-pick-text, span.mdl-pick-eff, a chevron icon; .inherit when the row follows something) and gets
-// aria-expanded from here while its menu is open. The open/close lifecycle (one open picker per document, Escape,
-// outside press and focus, scroll and resize, the anchor leaving the document) is open-picker.mjs's.
 import { modelGroups, effortsOn, HARNESS_EFFORTS } from '../../../src/shared/connections.mjs';
 import { CLI_DECIDES, isCliDecides } from '../../../src/shared/model-roles.mjs';
 import { displayName } from './catalogue-model.mjs';
@@ -22,37 +13,19 @@ const modelOf = (value) => (value && typeof value === 'object' ? str(value.model
 const effortOf = (value) => (value && typeof value === 'object' ? str(value.effort) : '');
 const rowsOf = (catalog) => (Array.isArray(catalog) ? catalog : []).filter((m) => m && typeof m.id === 'string' && m.id);
 const harnessEfforts = (engine) => [...(HARNESS_EFFORTS[engine || 'claude'] || [])];
-/** A value with only the keys it holds; neither → null. */
 const shape = (model, effort) => (model || effort ? { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : null);
-/** /api/config rows carry `upstreamModel`, not `upstream`: what displayName and the mark's vendor lookup read. */
 const withUpstream = (m) => ({ ...m, upstream: m.upstream || (m.upstreamModel ? { model: m.upstreamModel } : undefined) });
 const missingText = (id) => `${id} (not in the catalog)`;
 
-/** The /api/config row's name: displayName with upstream filled from upstreamModel. */
 export function modelName(m) {
   if (!m || typeof m !== 'object') return '';
   return displayName(withUpstream(m));
 }
 
-/** The short list and the rest, for one harness: model-family.mjs's split with a signed-out model kept as a disabled row. */
 export function splitForPicker(catalog, engine, current = '') {
   return splitModels(rowsOf(catalog), { current, engine: engine || 'claude', blocked: 'row' });
 }
 
-/** One pane's rows. pane: 'main' | 'effort' | 'more'.
- *  Item = { kind: 'item'|'head'|'sep', label, hint?, tick: boolean, disabled: boolean, next?, back?, model?, act? }
- *  (tick and disabled always present, false when not set); act: { type: 'clear' } | { type: 'model', id } |
- *  { type: 'effort', effort } | { type: 'pane', pane }.
- *  main: the clear item (label = clearLabel, ticked when value has no model and no effort), the "Let <tool> decide"
- *    item when decideLabel is given (act cli, ticked when the value isCliDecides), a separator, the primary
- *    models (under a 'head' per connection when modelGroups gives more than one group), a separator, "Effort" (next;
- *    hint = the effort or "Model default"; disabled when there is no model and !allowEffortOnly; disabled with hint
- *    "not supported" when modelOnly or when the effort list below is empty), and "More models" (next) when rest is
- *    not empty.
- *  effort: back row "Effort", a separator, "Model default" (ticked when no effort), then the model's efforts
- *    (effortsOn), or HARNESS_EFFORTS[engine] when no model is picked or the id is not in the catalogue.
- *  more: back row "Models", a separator, the rest (grouped the same way; blocked ones disabled with their hint).
- *  A current id the catalogue does not have is listed first among the primary as "<id> (not in the catalog)". */
 export function pickerItems({ catalog, engine, value = null, clearLabel, decideLabel = '', modelOnly = false, allowEffortOnly = false, effortRow = true, pane = 'main' }) {
   const rows = rowsOf(catalog);
   const model = modelOf(value);
@@ -83,16 +56,13 @@ export function pickerItems({ catalog, engine, value = null, clearLabel, decideL
   const split = splitForPicker(rows, engine, model);
   if (pane === 'more') return [back('Models'), sep(), ...byConnection(split.rest)];
   const decides = isCliDecides(value);
-  // No clearLabel: the caller's value is never empty (the setup guide's "One model for everything").
   const out = str(clearLabel) ? [item(str(clearLabel), { tick: !decides && !model && !effort, act: { type: 'clear' } })] : [];
-  // #1450 "Let Claude Code decide": a role tile on Claude Code or Codex only (the caller passes decideLabel).
   if (str(decideLabel)) out.push(item(str(decideLabel), { tick: decides, act: { type: 'cli' } }));
   if (out.length) out.push(sep());
   if (model && !entry) out.push(item(missingText(model), { tick: true, act: { type: 'model', id: model } }));
   out.push(...byConnection(split.primary));
   if (effortRow || split.rest.length) out.push(sep());
   const unsupported = modelOnly || !efforts.length;
-  // effortRow false: the caller shows the effort itself, beside the model.
   if (effortRow) out.push(item('Effort', {
     next: true,
     hint: unsupported ? 'not supported' : effort || 'Model default',
@@ -103,11 +73,6 @@ export function pickerItems({ catalog, engine, value = null, clearLabel, decideL
   return out;
 }
 
-/** What a pick turns the value into. model: keeps the effort when the new model has it (effortsOn), else drops it;
- *  when modelOnly, never an effort; the stored id the catalogue lost, picked again, keeps its effort. effort: sets it
- *  ('' = model default, the key is dropped); with no model, only when allowEffortOnly (else the value is unchanged; a
- *  modelOnly value never takes one either). clear: null. A pane act leaves the value as it is. A result with neither
- *  key is null. */
 export function applyPick(value, act, { catalog, engine, modelOnly = false, allowEffortOnly = false } = {}) {
   const model = modelOf(value);
   const effort = effortOf(value);
@@ -117,7 +82,6 @@ export function applyPick(value, act, { catalog, engine, modelOnly = false, allo
   if (type === 'model' && str(act.id)) {
     if (modelOnly || !effort) return shape(act.id, '');
     const entry = rowsOf(catalog).find((m) => m.id === act.id);
-    // The ticked "<id> (not in the catalog)" row picked again: nothing to check the effort against, so it stays.
     if (!entry && act.id === model) return shape(model, effort);
     return shape(act.id, entry && effortsOn(entry, engine).includes(effort) ? effort : '');
   }
@@ -128,9 +92,6 @@ export function applyPick(value, act, { catalog, engine, modelOnly = false, allo
   return value;
 }
 
-/** The button's content for a value: { model: Entry|null, text, effort, missing } where text is modelName of the
- *  model, or "<id> (not in the catalog)" (missing: true); null value → { model: null, text: '', effort: '', missing: false }.
- *  An effort-only value has no model and no text, only its effort. */
 export function pickLabel(value, catalog) {
   const model = modelOf(value);
   const effort = effortOf(value);
@@ -139,9 +100,6 @@ export function pickLabel(value, catalog) {
   return entry ? { model: entry, text: modelName(entry), effort, missing: false } : { model: null, text: missingText(model), effort, missing: true };
 }
 
-// ---- the open menu ---------------------------------------------------------------------------------------------------
-
-/** Why a disabled item is off, for its title. */
 function offTitle(item, { model, modelOnly }) {
   if (item.model) return str(item.model.signInMessage) || 'Its provider is not set up yet. Set it up on the Providers tab.';
   if (item.hint === 'not supported') {
@@ -151,7 +109,6 @@ function offTitle(item, { model, modelOnly }) {
   return 'Pick a model to change the effort.';
 }
 
-/** One pickerItems row as the Chat grammar draws it. */
 function itemNode(doc, item, ctx, onAct) {
   if (item.kind === 'sep') {
     const d = make(doc, 'div', 'ask-pop-divider');
@@ -183,20 +140,10 @@ function itemNode(doc, item, ctx, onAct) {
     b.disabled = true;
     b.title = offTitle(item, ctx);
   }
-  // A synthetic click reaches a disabled button too (jsdom, app code): it does nothing.
   b.addEventListener('click', () => { if (!b.disabled) onAct(act); });
   return b;
 }
 
-/** Opens the menu at `anchor` (one open picker per document; a second call on the same anchor closes it instead —
- *  a toggle, as ask-panel's openPopover does — and another anchor's menu closes first). Appended to body, placed below
- *  the anchor with placeFlyout (again when the page scrolls or the window resizes), focus on the ticked item, else the
- *  first enabled one. Arrow keys (wrapping), Home, End move among enabled items; Enter/Space pick. A model, an effort
- *  or the clear item removes the menu, focuses the anchor, THEN calls onPick(newValue) (as openMenu does: a repaint
- *  inside onPick can then restore focus by data-setting); pane rows re-draw in place and focus the new pane's first
- *  enabled item. Escape (open-picker.mjs: a window capture listener, stopImmediatePropagation) removes it and focuses the anchor; a
- *  pointerdown outside it and the anchor, or focus moving outside both, removes it without moving focus. The anchor's
- *  aria-expanded follows. → { close() } (a no-op once closed) */
 export function openModelPicker({ doc, win, anchor, catalog, engine, value, clearLabel, decideLabel = '', modelOnly = false, allowEffortOnly = false, effortRow = true, onPick }) {
   const view = win || doc.defaultView;
   const opts = { catalog, engine, value: value ?? null, clearLabel, decideLabel, modelOnly: !!modelOnly, allowEffortOnly: !!allowEffortOnly, effortRow };
@@ -209,7 +156,7 @@ export function openModelPicker({ doc, win, anchor, catalog, engine, value, clea
     if (!b) return;
     for (const x of root.querySelectorAll('[role="menuitem"]')) x.tabIndex = -1;
     b.tabIndex = 0;
-    try { b.focus(); } catch { /* detached */ }
+    try { b.focus(); } catch {}
   };
   const place = () => placeFlyout(root, anchor, { mode: 'below', win: view });
   let shell = null;

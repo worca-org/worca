@@ -1,8 +1,3 @@
-// test/design-export.test.mjs — Design P6 Task 2: the export stem (one safe name on every OS), the standalone page
-// (no bridge, local refs inlined, what was left out comes back), the zip of dist/ (one top folder, forward slashes,
-// UTF-8 names, links skipped, the writer awaited, an abort stops it), the finished-round rule and the problems header.
-// Design P7 Task 12: `exportHtml` is async; a deck goes through the kit's bundler, whose failures and a missing kit file
-// are 422 refusals.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -24,7 +19,6 @@ import { exportStem } from '../src/shared/design-names.mjs';
 
 useTempHome(after);
 const DECK = { v: 1, kind: 'pitch', title: 'T', canvas: { w: 1920, h: 1080 }, notes: '', sections: [{ id: 's1', job: 'One', brief: 'b', parts: ['html'] }] };
-/** A done pitch: its kit staged (empty files, as design-export-pdf's `deck()`), `dist/` assembled. */
 function seedPitch() {
   const d = createDesign({ kind: 'pitch', title: 'Seed deck' }, { by: 'local' }); const w = designWorkDir(d.id);
   const put = (rel, t) => { mkdirSync(dirname(join(w, rel)), { recursive: true }); writeFileSync(join(w, rel), t); };
@@ -34,7 +28,6 @@ function seedPitch() {
   assembleDesign({ workDir: w, plan: DECK, mode: 'dist' });
   return updateDesign(d.id, { status: 'done' });
 }
-/** Runs `fn` with console.error captured; returns what it logged. */
 async function logged(fn) {
   const lines = []; const was = console.error; console.error = (...a) => { lines.push(a.join(' ')); };
   try { await fn(); } finally { console.error = was; }

@@ -1,5 +1,3 @@
-// test/metrics-prune.test.mjs
-// removeProject prunes the metrics worktree that belonged to the removed project (§5.10).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
@@ -18,7 +16,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 const skip = process.platform === 'win32' ? 'pre-receive hooks / sh not portable to win32' : false;
 
 const root = tmpDir('worca-metrics-prune-');
-useGitSandbox(before, after);   // FIRST: pins HOME / USERPROFILE / GIT_CONFIG_GLOBAL (§5.12)
+useGitSandbox(before, after);
 useTempHome(after);
 after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -46,8 +44,6 @@ test('removeProject still removes the metrics worktree when the clone directory 
   const wt = worktreePath('payments-api');
   assert.ok(existsSync(wt), 'the metrics worktree exists before removal');
 
-  // Do NOT realpathSync `clone` here: this exercises safeReal's longest-existing-prefix walk
-  // against the macOS /var vs /private/var alias git wrote into the worktree's `gitdir:` line.
   rmSync(clone, { recursive: true, force: true });
   assert.equal(existsSync(clone), false);
 
@@ -57,12 +53,12 @@ test('removeProject still removes the metrics worktree when the clone directory 
 });
 
 test('the same for a clone in a folder with an accent as Finder writes it, added by the spelling a person types', { skip: process.platform !== 'darwin' && 'only macOS has two spellings of one name' }, async () => {
-  const clone = cloneAs(root, 'Mu\u0308ller', makeOrigin(root, 'accent-api'), 'accent-api');   // decomposed
+  const clone = cloneAs(root, 'Mu\u0308ller', makeOrigin(root, 'accent-api'), 'accent-api');
   await addProject({ name: 'accent-api', path: clone.normalize('NFC') });
   await enableTeamMetrics(clone, { mode: 'here' });
   const wt = worktreePath('accent-api');
   assert.ok(existsSync(wt), 'the metrics worktree exists before removal');
-  rmSync(dirname(clone), { recursive: true });   // with the accented folder: what is left on the disk cannot say which spelling it had
+  rmSync(dirname(clone), { recursive: true });
   await removeProject('accent-api');
   assert.equal(existsSync(wt), false);
 });
@@ -81,14 +77,11 @@ test('removeProject returns after its prune wait under a held slug lock, and the
     await removeProject('gateway', { pruneWaitMs: 200 });
     const elapsedMs = Date.now() - startedAt;
     assert.ok(elapsedMs >= 190 && elapsedMs < 5000, `removeProject should return after its 200 ms prune wait under a held lock, took ${elapsedMs}ms`);
-    // The lock was held the whole time: the prune could not have run yet.
     assert.ok(existsSync(wt), 'the worktree is untouched while the slug lock is held');
   } finally {
     await release();
   }
 
-  // Once the lock is free, the background prune (kicked off by the earlier removeProject call)
-  // completes on its own.
   const deadline = Date.now() + 5_000;
   while (existsSync(wt) && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 100));
@@ -111,18 +104,16 @@ test("removeProject also drops the slug's outbox, so a removed project's queue d
   assert.ok(!(await listOutboxSlugs()).includes('invoicing-api'),
     'the background tick can no longer find this slug, so it stops scheduling a doomed NO_LOCAL_PROJECT flush');
 
-  // sweepOutboxRetention must not error or resurrect anything for the now-absent slug.
   await assert.doesNotReject(sweepOutboxRetention());
 });
 
 test('removeProject keeps the outbox when another local checkout of the same slug can still push it (cycle-2 regression)', { skip }, async () => {
   const bare = makeOrigin(root, 'catalog-svc');
-  // Same trailing path segment on both clones so the local-path slug fallback (§4.3) agrees.
   const cloneA = cloneAs(root, 'machineE', bare, 'catalog-svc');
   const cloneB = cloneAs(root, 'machineF', bare, 'catalog-svc');
   await addProject({ name: 'catalog-a', path: cloneA });
   await addProject({ name: 'catalog-b', path: cloneB });
-  await enableTeamMetrics(cloneA, { mode: 'here' }); // clone A owns the worktree
+  await enableTeamMetrics(cloneA, { mode: 'here' });
   const slug = 'catalog-svc';
   const file = await writeOutbox(slug, makeRecord({ id: 'runQ0001' }));
   assert.deepEqual(await listOutbox(slug), [file], 'a record is queued before removal');
@@ -134,7 +125,6 @@ test('removeProject keeps the outbox when another local checkout of the same slu
     'the outbox survives: clone B is still a local checkout of this slug and can push it');
   assert.equal(readRunLedger('runQ0001').state, 'not-enabled', 'the still-pushable record is not marked skipped');
 
-  // The next tick finds clone B as the owner (registered project + matching slug) and flushes fine.
   const res = await flushSlug(slug, { sleep: async () => {} });
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual(await listOutbox(slug), []);

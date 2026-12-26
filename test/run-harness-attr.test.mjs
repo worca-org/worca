@@ -1,4 +1,3 @@
-// test/run-harness-attr.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -45,22 +44,19 @@ test('_log, _artifact and _ask echo executionId/wireId attribution only when giv
 });
 
 test('_ask freezes EVERY running execution, and never resurrects one that ended mid-prompt', async () => {
-  const orch = createOrchestrator({ projectDir: process.cwd() });   // interactive: the ask parks
+  const orch = createOrchestrator({ projectDir: process.cwd() });
   const t0 = Date.now() - 50;
   orch.state.steps.push(
     { key: 'x:n_a:1', phase: 'a', cycle: 1, status: 'start', activeMs: 0, runningSince: t0 },
     { key: 'x:n_b:1', phase: 'b', cycle: 1, status: 'start', activeMs: 0, runningSince: t0 },
   );
   const [a, b] = orch.state.steps;
-  // _ask runs synchronously up to `await new Promise(...)`, whose executor installs
-  // pendingQuestion — so by the time this returns a promise, the freeze has happened
-  // and answer() is safe (the setImmediate rule is only for a listener on `question`).
   const pending = orch._ask({ id: 'q-both', kind: 'gate', issues: [] });
   assert.equal(a.runningSince, null, 'A frozen');
   assert.equal(b.runningSince, null, 'B frozen too — not just the first row found');
   assert.ok(a.activeMs > 0 && b.activeMs > 0, 'both clocks folded their elapsed run');
 
-  b.status = 'done';                       // B ended while the prompt was open; A did not
+  b.status = 'done';
   assert.equal(orch.answer('q-both', { decision: 'continue' }), true);
   await pending;
 

@@ -1,6 +1,3 @@
-// test/schedules-view-notify.test.mjs — #555 §7.1: the Schedules page reports a series action's result through
-// `deps.notify` (an ok toast titled by the action, an err toast on failure), or in the opened row's note for the two
-// actions the row itself answers (Run now, Skip next).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -45,7 +42,6 @@ function mount({ routes = {} } = {}) {
   return { view, toasts, msgEl, calls, host };
 }
 const row = (host, key) => [...host.querySelectorAll('.sx-row[data-key]')].find((r) => r.dataset.key === key);
-/** Open a row once; later lookups re-read it (each repaint rebuilds it, open). */
 const open = (host, key) => row(host, key).querySelector('.sx-row-btn').click();
 const act = (host, key, name) => row(host, key).querySelector(`.sx-acts [data-act="${name}"]`);
 const note = (host, key) => row(host, key).querySelector('.sx-note')?.textContent ?? '';

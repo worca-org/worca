@@ -1,8 +1,3 @@
-// test/cli-forms-unit.test.mjs — the CLI's kind:'form' asker (src/cli/forms.mjs) driven
-// in-process with a scripted `question`: field order, `when`, defaults, review-lists,
-// every input class, the per-field re-prompts and the whole-form re-offer. Each ask is
-// built by the producer itself (prepareFormAsk, gate 2) plus the wire envelope's
-// `agent`. test/cli-forms.test.mjs keeps three end-to-end runs over a real stdin pipe.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -14,7 +9,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const scratch = tmpDir('worca-cc-cliform-unit-');
 after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 
-/** The wire envelope the CLI's question handler hands to askForm. */
 async function askOf(formId, def, data) {
   const r = await prepareFormAsk({ agentMeta: { ask: { forms: { [formId]: def } } }, payload: { form: formId, data },
     cwd: scratch, pipelineDir: scratch, askId: `questions-x:n_asker:1-r1-${formId}` });
@@ -22,7 +16,6 @@ async function askOf(formId, def, data) {
   return { id: 'questions-x:n_asker:1-r1', kind: 'form', agent: 'Form Asker', ...r.ask };
 }
 
-/** Run askForm over a script of { cue, send }: each prompt must match its cue, IN ORDER. */
 async function drive(ask, script) {
   const lines = [];
   const prompts = [];
@@ -60,8 +53,8 @@ const REVIEW_FORM = {
 
 test('the projection prints first; Enter accepts the default and `when` DROPS the hidden field', async () => {
   const r = await drive(await askOf('review-mockups', REVIEW_FORM, REVIEW_FORM.example), [
-    { cue: /^Choose \[number or value, Enter = approve\]/, send: '' },   // Enter -> 'approve'
-    { cue: /^Choose \[number or value\]/, send: '1' },                  // picked by ORDINAL -> 'a'
+    { cue: /^Choose \[number or value, Enter = approve\]/, send: '' },
+    { cue: /^Choose \[number or value\]/, send: '1' },
   ]);
   assert.deepEqual(r.answer, { values: { verdict: 'approve', picked: 'a' } });
   assert.equal(r.prompts.length, 2, 'a `when`-hidden field is never prompted');
@@ -73,9 +66,9 @@ test('the projection prints first; Enter accepts the default and `when` DROPS th
 
 test('`when` reveals the gated field once its condition holds, in layout order', async () => {
   const r = await drive(await askOf('review-mockups', REVIEW_FORM, REVIEW_FORM.example), [
-    { cue: /^Choose \[number or value, Enter = approve\]/, send: '2' },  // verdict -> changes
-    { cue: /^Choose \[number or value\]/, send: 'b' },                  // picked by VALUE
-    { cue: /^Your answer/, send: 'tighten the spacing' },               // notes, revealed by `when`
+    { cue: /^Choose \[number or value, Enter = approve\]/, send: '2' },
+    { cue: /^Choose \[number or value\]/, send: 'b' },
+    { cue: /^Your answer/, send: 'tighten the spacing' },
   ]);
   assert.deepEqual(r.answer, { values: { verdict: 'changes', picked: 'b', notes: 'tighten the spacing' } });
   const notesAt = r.lines.indexOf('3. What should change? {notes}');
@@ -97,17 +90,15 @@ test('a review-list prompts per item and collects one row each', async () => {
     example: { steps: [{ id: 's1', title: 'Core' }, { id: 's2', title: 'Engine' }] },
   };
   const r = await drive(await askOf('review-plan', STEPS_FORM, STEPS_FORM.example), [
-    { cue: /^ {2}Choose \[number or value, Enter = keep\]/, send: '1' },   // s1 verdict
-    { cue: /^ {2}Your answer/, send: '' },                                 // s1 note (optional)
-    { cue: /^ {2}Choose \[number or value, Enter = keep\]/, send: '2' },   // s2 verdict -> drop
-    { cue: /^ {2}Your answer/, send: 'too risky' },                        // s2 note
+    { cue: /^ {2}Choose \[number or value, Enter = keep\]/, send: '1' },
+    { cue: /^ {2}Your answer/, send: '' },
+    { cue: /^ {2}Choose \[number or value, Enter = keep\]/, send: '2' },
+    { cue: /^ {2}Your answer/, send: 'too risky' },
   ]);
   assert.match(r.text, /^Per-step verdict \*$/m);
   assert.deepEqual(r.answer, { values: { steps: [{ id: 's1', verdict: 'keep' }, { id: 's2', verdict: 'drop', note: 'too risky' }] } });
 });
 
-// A confirm card: one gate question, and a review-list with labelled verdicts that only a
-// reader who says something is wrong ever needs to see.
 const CONFIRM_FORM = {
   version: 1, title: 'Did we read your repo right?',
   data: { type: 'object', required: ['tasks'], properties: {
@@ -136,9 +127,9 @@ test('a `when`-gated review-list: "yes" never prints its rows or a raw value; "c
   assert.doesNotMatch(yes.text, /\b(confirm|remove|correct)\b|looksRight=/, 'no raw values and no condition notes');
 
   const fix = await drive(ask, [
-    { cue: /^Choose \[number or value, Enter = Yes, looks right\]/, send: '2' },   // -> correct
-    { cue: /^ {2}Choose \[number or value, Enter = Keep\]/, send: '' },            // t1 -> confirm
-    { cue: /^ {2}Choose \[number or value, Enter = Keep\]/, send: 'Drop it' },     // t2 -> remove, by label
+    { cue: /^Choose \[number or value, Enter = Yes, looks right\]/, send: '2' },
+    { cue: /^ {2}Choose \[number or value, Enter = Keep\]/, send: '' },
+    { cue: /^ {2}Choose \[number or value, Enter = Keep\]/, send: 'Drop it' },
   ]);
   assert.deepEqual(fix.answer, { values: { looksRight: 'correct', tasks: [{ id: 't1', verdict: 'confirm' }, { id: 't2', verdict: 'remove' }] } });
   assert.match(fix.text, /^- t1: Release: Every Friday$/m);
@@ -148,11 +139,6 @@ test('a `when`-gated review-list: "yes" never prints its rows or a raw value; "c
   assert.doesNotMatch(fix.text, /\b(confirm|remove)\b|only when/, 'labels, never raw verdicts');
 });
 
-// Every input class the review form does not prompt, plus all four re-ask paths: a
-// validate() refusal (9 > maximum), a coerceInput refusal ("abc"), Enter on a REQUIRED
-// field with no default, and the whole-form re-offer collectAnswer forces — a rank naming
-// one item twice is admitted by coerceInput (unlisted items are appended) and refused by
-// collectAnswer with `unique`, so askForm re-asks from the first offending field.
 const RICH_FORM = {
   version: 1, title: 'Rich widgets',
   data: { type: 'object', required: ['images'], properties: {
@@ -181,22 +167,21 @@ const ORDER = /^Order \[comma-separated numbers or ids\]/;
 
 test('rank, multiselect, toggle, number and suggest; per-field re-prompts and the whole-form re-offer', async () => {
   const r = await drive(await askOf('rich', RICH_FORM, RICH_FORM.example), [
-    { cue: ORDER, send: 'a,a' },                                            // admitted here, refused by collectAnswer
+    { cue: ORDER, send: 'a,a' },
     { cue: /^Choose \[numbers or values, comma-separated\]/, send: '1,3' },
-    { cue: /^Choose \[y\/n, Enter = false\]/, send: '' },                   // Enter -> false
-    { cue: /^Enter a number \[Enter = 2\]/, send: '9' },                    // validate: Maximum is 5
-    { cue: /^Enter a number \[Enter = 2\]/, send: 'abc' },                  // coerce: not a number
+    { cue: /^Choose \[y\/n, Enter = false\]/, send: '' },
+    { cue: /^Enter a number \[Enter = 2\]/, send: '9' },
+    { cue: /^Enter a number \[Enter = 2\]/, send: 'abc' },
     { cue: /^Enter a number \[Enter = 2\]/, send: '4' },
-    { cue: /^Choose \[number, value or your own text\]/, send: 'Everything' }, // free text on a suggest select
-    { cue: /^Choose \[number or value\]/, send: '' },                       // required, no default
+    { cue: /^Choose \[number, value or your own text\]/, send: 'Everything' },
+    { cue: /^Choose \[number or value\]/, send: '' },
     { cue: /^Choose \[number or value\]/, send: 'b' },
-    // pass 2: collectAnswer refused the duplicate rank, so EVERY field is re-asked
     { cue: ORDER, send: '2,1' },
-    { cue: /^Choose \[numbers or values, comma-separated\]/, send: '' },    // optional, dropped
+    { cue: /^Choose \[numbers or values, comma-separated\]/, send: '' },
     { cue: /^Choose \[y\/n, Enter = false\]/, send: 'y' },
-    { cue: /^Enter a number \[Enter = 2\]/, send: '' },                     // Enter -> 2
-    { cue: /^Choose \[number, value or your own text\]/, send: '2' },       // ordinal -> 'Web and CLI'
-    { cue: /^Choose \[number or value\]/, send: '1' },                      // ordinal -> 'a'
+    { cue: /^Enter a number \[Enter = 2\]/, send: '' },
+    { cue: /^Choose \[number, value or your own text\]/, send: '2' },
+    { cue: /^Choose \[number or value\]/, send: '1' },
   ]);
   assert.equal(r.prompts.length, 15);
   assert.match(r.text, /count: Maximum is 5\./, 'a validate() refusal names the field (formatFormErrors)');

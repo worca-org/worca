@@ -1,5 +1,3 @@
-// test/exec-env-docker-image.test.mjs — the Local sandbox (Docker) image (docker/local-sandbox/sandbox.Dockerfile and
-// backends/docker-image.mjs): pinned, single stage, the sandbox user made here, no sudo at all, and shipped in the package.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

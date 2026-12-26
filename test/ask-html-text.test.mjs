@@ -1,5 +1,3 @@
-// test/ask-html-text.test.mjs
-// Untrusted HTML → readable text for web_fetch (docs/guardrails.md "Web access").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { htmlToText } from '../src/core/ask/html-text.mjs';

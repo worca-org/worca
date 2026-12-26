@@ -1,4 +1,3 @@
-// test/attach-run-artifacts.test.mjs — tools/attach-run-artifacts.mjs against the real schema (getDb() in a temp WORCA_HOME).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';

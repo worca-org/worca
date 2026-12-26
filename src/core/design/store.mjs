@@ -1,8 +1,3 @@
-// src/core/design/store.mjs
-// Design storage (SPEC C-1, C-9): designs, their builds and agents, and each design's library folder. The only module
-// that touches the design tables, except the spend ledger (cost-budget.mjs). A design has no spending limit of its own
-// (M13): its spend is read from design_cost_ledger, and a delete never touches that ledger, so deleting never lowers
-// spend.
 import { existsSync, rmSync } from 'node:fs';
 import { getDb, prepare, tx } from '../db.mjs';
 import { roundUsd } from '../cost-budget.mjs';
@@ -20,29 +15,22 @@ import { isObj } from '../../shared/is.mjs';
 
 export { CONTINUABLE_BUILD_STATUSES, OPEN_BUILD_STATUSES };
 
-/** C-5 `design-build.status`. */
 export const BUILD_STATUSES = Object.freeze(['planning', 'building', 'integrating', 'paused', 'done', 'stopped', 'error', 'interrupted']);
-/** C-5 `design-agent.status`. */
 export const AGENT_STATUSES = Object.freeze(['starting', 'thinking', 'writing', 'reading', 'waiting', 'retrying', 'done', 'stopped', 'error', 'interrupted']);
-/** `designs.status` is `empty` until a first build, then mirrors its current build (L1.20). */
 export const DESIGN_STATUSES = Object.freeze(['empty', ...BUILD_STATUSES]);
 export const BUILD_KINDS = Object.freeze(['first', 'change']);
 export const AGENT_ROLES = Object.freeze(['lead', 'builder']);
-/** An agent in one of these has ended: the status sets `ended_at` when it is unset. */
 export const TERMINAL_AGENT_STATUSES = Object.freeze(['done', 'stopped', 'error', 'interrupted']);
 export const DEFAULT_TITLE = 'Untitled design';
 export const TITLE_MAX = 120;
-/** L1.9. */
 export const BRIEF_MAX = 4000;
 export const JOB_MAX = 24;
 
 const iso = () => new Date().toISOString();
 // Why: On Windows a virus scanner can hold a file for a moment, so a delete without retries fails.
 const RM_OPTS = Object.freeze({ recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-/** Placeholders for `status IN (…)`, bound with `...OPEN_BUILD_STATUSES`. */
 const OPEN_IN = OPEN_BUILD_STATUSES.map(() => '?').join(', ');
 
-/** Each row with its spend: one GROUP BY over the ledger, joined by design id. */
 const SELECT_DESIGNS = `SELECT d.*, COALESCE(l.spend, 0) AS spend FROM designs d
   LEFT JOIN (SELECT design_id, SUM(amount_usd) AS spend FROM design_cost_ledger GROUP BY design_id) l
   ON l.design_id = d.id`;
@@ -58,11 +46,9 @@ function toDesign(r) {
   };
 }
 
-/** The design's own agents' picks: `{lead?, builder?}`, each `{model, effort?}`. */
 export const DESIGN_MODEL_ROLES = Object.freeze(['lead', 'builder']);
 const MODEL_ID_MAX = 200;
 
-/** A stored models_json as `{lead?, builder?}`; anything unreadable is no pick (`{}`), never a throw. */
 function readModels(text) {
   if (typeof text !== 'string' || !text) return {};
   let v;
@@ -77,8 +63,6 @@ function readModels(text) {
   return out;
 }
 
-/** `{lead?, builder?}` with each pick `{model, effort?}` (null or absent = no pick), as stored text or null for none.
- *  The shape only: the routes check the model runs on the design's engine. */
 function cleanModels(v) {
   if (v == null) return null;
   if (!isObj(v)) throw new DesignError('BAD_REQUEST', 'models must be { lead, builder }');
@@ -96,13 +80,9 @@ function cleanModels(v) {
   return Object.keys(out).length ? JSON.stringify(out) : null;
 }
 
-/** The twin of P1's VOICE_ID_RE in `ui/routes/sound/sound.mjs`, which src/ does not import from. */
 const VOICE_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const VOICE_NAME_MAX = 80;
 
-/** The design's sound choice (D2), checked: `{on: false}` or `{on: true, voice: {id, name}, music: {kind, text?}}`,
- *  keys in that order. `text` is kept for `custom` only; unknown keys are dropped at every level; a missing or wrong
- *  value of a known key throws `sound: <what>`. */
 function checkSound(v) {
   const no = (what) => new DesignError('BAD_REQUEST', `sound: ${what}`);
   if (!isObj(v)) throw no('must be { on, voice, music } or null');
@@ -121,18 +101,15 @@ function checkSound(v) {
   return { on: true, voice: { id: voice.id, name }, music: { kind: 'custom', text } };
 }
 
-/** A stored sound_json as the checked choice; anything unreadable or off the rule is no choice (null), never a throw. */
 function readSound(text) {
   if (typeof text !== 'string' || !text) return null;
   try { return checkSound(JSON.parse(text)); } catch { return null; }
 }
 
-/** The sound choice as stored text, or null for none (not asked yet). */
 function cleanSound(v) {
   return v == null ? null : JSON.stringify(checkSound(v));
 }
 
-/** One line, whitespace collapsed; blank is DEFAULT_TITLE; longer than TITLE_MAX is refused, never truncated. */
 function cleanTitle(v) {
   if (v == null) return DEFAULT_TITLE;
   if (typeof v !== 'string') throw new DesignError('BAD_REQUEST', 'title must be text');
@@ -149,21 +126,18 @@ function cleanKind(v) {
   return v;
 }
 
-/** Build fast as a boolean; absent means the default of a new design (DESIGN_FAST_DEFAULT: on). */
 function cleanFast(v) {
   if (v === undefined) return DESIGN_FAST_DEFAULT;
   if (typeof v !== 'boolean') throw new DesignError('BAD_REQUEST', 'fast must be true or false');
   return v;
 }
 
-/** The Pictures switch as a boolean; absent means the default of a new design (DESIGN_PICTURES_DEFAULT: on, D7). */
 function cleanPictures(v) {
   if (v === undefined) return DESIGN_PICTURES_DEFAULT;
   if (typeof v !== 'boolean') throw new DesignError('BAD_REQUEST', 'pictures must be true or false');
   return v;
 }
 
-/** An optional reference (project key, chat thread, engine name): trimmed text, or null when absent or blank. */
 function cleanRef(v, field) {
   if (v == null) return null;
   if (typeof v !== 'string') throw new DesignError('BAD_REQUEST', `${field} must be text`);
@@ -190,7 +164,6 @@ function cleanVersion(v) {
   return v;
 }
 
-/** A design id no row and no folder holds yet, so a failed insert can only ever remove its own folder. */
 function freshDesignId() {
   for (let i = 0; i < 5; i += 1) {
     const id = newDesignId();
@@ -219,7 +192,7 @@ export function createDesign({ kind, title, fast, pictures, projectKey, threadId
         VALUES (?, ?, ?, ?, ?, ?, ?, 'empty', NULL, 0, ?, ?, ?, ?, ?, ?)`)
       .run(id, t, k, f ? 1 : 0, pk, th, en, by ?? null, ts, ts, m, pi ? 1 : 0, oth);
   } catch (err) {
-    try { rmSync(designDir(id), RM_OPTS); } catch { /* the original error is the one worth reporting */ }
+    try { rmSync(designDir(id), RM_OPTS); } catch {}
     throw err;
   }
   return requireDesign(id);
@@ -236,20 +209,17 @@ export function requireDesign(id) {
   return d;
 }
 
-/** Newest first. `visibleTo` keeps that person's designs and unowned ones (shared deployments). */
 export function listDesigns({ visibleTo = null } = {}) {
   const where = visibleTo ? ' WHERE (d.created_by IS NULL OR d.created_by = ?)' : '';
   const args = visibleTo ? [visibleTo] : [];
   return prepare(`${SELECT_DESIGNS}${where} ORDER BY d.updated_at DESC, d.id`).all(...args).map(toDesign);
 }
 
-/** The designs a plain chat asked for (`origin_thread_id`), newest first; not the design chat's own (`thread_id`). */
 export function listDesignsByOrigin(threadId) {
   if (typeof threadId !== 'string' || !threadId) return [];
   return prepare(`${SELECT_DESIGNS} WHERE d.origin_thread_id = ? ORDER BY d.updated_at DESC, d.id`).all(threadId).map(toDesign);
 }
 
-/** Patchable fields; anything else in a patch is ignored. None holds a spending limit (M13). */
 const PATCH = Object.freeze({
   title: ['title', cleanTitle],
   fast: ['fast', (v) => (cleanFast(v) ? 1 : 0)],
@@ -278,12 +248,6 @@ export function updateDesign(id, patch = {}) {
   return requireDesign(id);
 }
 
-/**
- * Remove a design's folder, then its rows (agents, builds, picture rows, design) in one transaction. The folder goes
- * first: when it cannot be removed the rows stay, so a retry works. A link inside the folder is removed, never followed.
- * The cost ledger is never touched. An unknown (or malformed) id returns false. A design with an open build (`paused`
- * included) is refused with `CONFLICT` before the folder is touched (L1.18).
- */
 export function deleteDesign(id) {
   if (typeof id !== 'string' || !DESIGN_ID_RE.test(id)) return false;
   if (prepare(`SELECT 1 FROM design_builds WHERE design_id = ? AND status IN (${OPEN_IN})`).get(id, ...OPEN_BUILD_STATUSES)) {
@@ -301,10 +265,6 @@ export function deleteDesign(id) {
     return Number(prepare('DELETE FROM designs WHERE id = ?').run(id).changes) > 0;
   });
 }
-
-// Builds and agents (C-9 design_builds, design_agents). A build is one round of a design; an agent is one process of a
-// build. Every write below runs as one statement or inside one tx() that uses prepare() only, never another store
-// function that opens its own tx() (tx() is not re-entrant).
 
 const given = (patch, key) => Object.hasOwn(patch, key) && patch[key] !== undefined;
 
@@ -336,7 +296,6 @@ function cleanOneOf(v, list, field) {
   return v;
 }
 
-/** Trimmed; blank or longer than BRIEF_MAX is refused, never truncated (L1.9). */
 function cleanBrief(v) {
   if (typeof v !== 'string') throw new DesignError('BAD_REQUEST', 'brief must be text');
   const s = v.trim();
@@ -345,7 +304,6 @@ function cleanBrief(v) {
   return s;
 }
 
-/** An agent's label on the stage: 1 to JOB_MAX characters on one line. */
 function cleanJob(v) {
   if (typeof v !== 'string') throw new DesignError('BAD_REQUEST', 'job must be text');
   const s = v.trim();
@@ -387,7 +345,6 @@ function cleanEndedAt(v) {
   return v;
 }
 
-/** `started_at` is NOT NULL: a time, never null (a Continue shifts it forward by the pause, L2.11). */
 function cleanStartedAt(v) {
   if (typeof v !== 'string' || !Number.isFinite(Date.parse(v))) {
     throw new DesignError('BAD_REQUEST', 'startedAt must be a time');
@@ -414,7 +371,6 @@ function cleanText(v, field) {
   return v;
 }
 
-/** Columns and cleaners for a patch: each given key becomes one `col = ?`; unknown keys are ignored. */
 function patchSets(spec, patch) {
   const sets = [];
   const vals = [];
@@ -426,7 +382,6 @@ function patchSets(spec, patch) {
   return { sets, vals };
 }
 
-/** A fresh id for `table`, called inside the caller's tx(): a clash is retried, never overwritten. */
 function freshRowId(table, make) {
   for (let i = 0; i < 5; i += 1) {
     const id = make();
@@ -435,11 +390,6 @@ function freshRowId(table, make) {
   throw new DesignError('IO', `could not pick a free id in ${table}`);
 }
 
-/**
- * Start a design's next round. One open build per design (L1.18): `CONFLICT` while its current build is open, and
- * `paused` counts as open. `fast` defaults to the design's; the build keeps that value from the start of the round,
- * while the live choice is `Design.fast` (M7).
- */
 export function createBuild({ designId, kind, brief, fast } = {}, { by = null } = {}) {
   const k = cleanOneOf(kind, BUILD_KINDS, 'kind');
   const b = cleanBrief(brief);
@@ -471,7 +421,6 @@ export function getBuild(id) {
   return toBuild(prepare('SELECT * FROM design_builds WHERE id = ?').get(id));
 }
 
-/** The design's highest round, or null before its first build. */
 export function latestBuild(designId) {
   if (typeof designId !== 'string') return null;
   return toBuild(prepare('SELECT * FROM design_builds WHERE design_id = ? ORDER BY round DESC LIMIT 1').get(designId));
@@ -482,13 +431,11 @@ export function listBuilds(designId) {
   return prepare('SELECT * FROM design_builds WHERE design_id = ? ORDER BY round ASC').all(designId).map(toBuild);
 }
 
-/** Every open build across designs, for boot recovery. */
 export function listOpenBuilds() {
   return prepare(`SELECT * FROM design_builds WHERE status IN (${OPEN_IN}) ORDER BY started_at, id`)
     .all(...OPEN_BUILD_STATUSES).map(toBuild);
 }
 
-/** Patchable build fields; anything else in a patch is ignored (L1.33). There is no `fast` key (M7). */
 const BUILD_PATCH = Object.freeze({
   status: ['status', (v) => cleanOneOf(v, BUILD_STATUSES, 'status')],
   reason: ['reason', (v) => cleanRef(v, 'reason')],
@@ -500,11 +447,6 @@ const BUILD_PATCH = Object.freeze({
   endedAt: ['ended_at', cleanEndedAt],
 });
 
-/**
- * A status outside OPEN_BUILD_STATUSES sets `ended_at` when it is unset, unless the patch carries `endedAt`: a given
- * one, null included, is written as is (a resumed build reopens that way). A status on the design's current build also
- * writes `designs.status` (L1.20); on any other build the design is left alone.
- */
 export function updateBuild(id, patch = {}) {
   const { sets, vals } = patchSets(BUILD_PATCH, patch);
   const status = given(patch, 'status') ? patch.status : null;
@@ -524,7 +466,6 @@ export function updateBuild(id, patch = {}) {
   return getBuild(id);
 }
 
-/** One process of a build; the build's `agentsTotal` counts it in the same tx(). */
 export function createAgent({ buildId, role, sectionId, job, engine, model, effort, status } = {}) {
   const r = cleanOneOf(role, AGENT_ROLES, 'role');
   const sec = cleanSectionId(sectionId);
@@ -554,13 +495,11 @@ export function getAgent(id) {
   return toAgent(prepare('SELECT * FROM design_agents WHERE id = ?').get(id));
 }
 
-/** A build's agents in the order they were created. */
 export function listAgents(buildId) {
   if (typeof buildId !== 'string') return [];
   return prepare('SELECT * FROM design_agents WHERE build_id = ? ORDER BY rowid').all(buildId).map(toAgent);
 }
 
-/** Patchable agent fields; anything else in a patch is ignored (L1.33). `job` lets a later round reuse the lead row. */
 const AGENT_PATCH = Object.freeze({
   job: ['job', cleanJob],
   status: ['status', (v) => cleanOneOf(v, AGENT_STATUSES, 'status')],
@@ -575,7 +514,6 @@ const AGENT_PATCH = Object.freeze({
   error: ['error', (v) => cleanText(v, 'error')],
 });
 
-/** A terminal status sets `ended_at` when it is unset; a given `endedAt`, null included, wins. One statement. */
 export function updateAgent(id, patch = {}) {
   const { sets, vals } = patchSets(AGENT_PATCH, patch);
   if (given(patch, 'status') && TERMINAL_AGENT_STATUSES.includes(patch.status) && !given(patch, 'endedAt')) {
@@ -590,19 +528,13 @@ export function updateAgent(id, patch = {}) {
   return agent;
 }
 
-/** Every design with an agent whose cost is unknown: its total reads `cost unknown`, never `$0` (P6, C-9). */
 export function designsWithUnknownCost() {
   return new Set(prepare(`SELECT DISTINCT b.design_id FROM design_agents a JOIN design_builds b ON a.build_id = b.id
     WHERE a.cost_known = 0`).all().map((r) => r.design_id));
 }
 
-// Pictures (D10 design_pictures): one row per picture ask, written once when the ask ends. A remake under the same name
-// adds a row; the rows go with the design.
-
-/** A row's state: `making` is a frame only, never a row. */
 export const PICTURE_STATES = Object.freeze(['made', 'failed']);
 const PICTURE_REASON_MAX = 300;
-/** A made picture's file in the design's `work/`: forward slashes on every system, its own name, one of three types. */
 const MADE_FILE_RE = /^assets\/made\/(.+)\.(?:png|jpg|webp)$/;
 
 const wholeFrom = (v, min) => Number.isSafeInteger(v) && v >= min;
@@ -623,11 +555,6 @@ function cleanPictureSide(v, field) {
   return v;
 }
 
-/**
- * Record one picture ask as it ended. Every field is checked, and nothing is written when one is refused
- * (`BAD_REQUEST`): a `made` row carries its file (`assets/made/<name>.<png|jpg|webp>`, its own name), `w` and `h`; a
- * `failed` row has no file. A failed row may still carry what the service answered and cost.
- */
 export function addPicture({
   designId, buildId, round, name, shape, prompt, model = null, state, file = null, w = null, h = null, costUsd = null,
   ms = null, reason = null,
@@ -661,14 +588,11 @@ export function addPicture({
   return getPicture(designId, Number(lastInsertRowid));
 }
 
-/** A design's picture rows, oldest first (by round, then as written); `[]` for a bad id. */
 export function listPictures(designId) {
   if (typeof designId !== 'string' || !DESIGN_ID_RE.test(designId)) return [];
   return prepare('SELECT * FROM design_pictures WHERE design_id = ? ORDER BY round, id').all(designId).map(toPicture);
 }
 
-/** One of the design's picture rows; null for a bad design id, an id that is not a whole number from 1, or another
- *  design's row. */
 export function getPicture(designId, id) {
   if (typeof designId !== 'string' || !DESIGN_ID_RE.test(designId) || !wholeFrom(id, 1)) return null;
   return toPicture(prepare('SELECT * FROM design_pictures WHERE design_id = ? AND id = ?').get(designId, id));

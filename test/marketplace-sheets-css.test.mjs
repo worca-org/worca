@@ -1,5 +1,3 @@
-// test/marketplace-sheets-css.test.mjs — P6's style block: every mk- class the P6 renderers emit has a rule (P3/P4's
-// shared ones included), [hidden] panels stay hidden, the block sits right after P5's (SM56/SM69), tokens only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -13,7 +11,6 @@ import { stylePart } from './helpers/style-part.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const css = readStyleCss();
-// JS / test hooks that need no rule of their own.
 const HOOKS = new Set(['mk-include', 'mk-reviewed', 'mk-upd-err', 'mk-disc-n', 'mk-upd-meta', 'mk-upd-only', 'mk-upd-go',
   'mk-manage-enable', 'mk-review-update', 'mk-health-run', 'mk-remove', 'mk-upd-when', 'mk-head-err', 'mk-sec-err', 'mk-src-sha']);
 const DETAIL_GH = { ...DETAIL, webUrl: 'https://github.com/x' };

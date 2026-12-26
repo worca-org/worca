@@ -1,23 +1,7 @@
-// Pure helpers for the per-member PRs of a WORKSPACE run: which members exist
-// (state.projects x state.branches), which repo a PR route acts on, the rollup that
-// the pipelines row's single pr_* columns carry (stats count a run once), and the
-// marker-delimited "related PRs" block cross-linked into every sibling PR body.
-// Leaf module: no imports, so the run store and the server can both use it.
-
-/** Files a member changed. `'D'` rows already count inside filesChanged (results.mjs bucketFiles). */
 export const changedFileCount = (s) => (s ? (s.filesNew | 0) + (s.filesChanged | 0) : 0);
 
-/** A branch record's feature branch, or null when it has none or it was dropped at teardown as unchanged (branchDeleted,
- *  07-3 C14). The record keeps a dropped name, and a later run may reuse it: every reader that acts BY NAME (archive's
- *  delete, a PR lookup, Publish, a PR push) reads the name through here, so it never acts on another run's branch. */
 export const liveFeature = (br) => (br && typeof br === 'object' && !br.branchDeleted && typeof br.feature === 'string' && br.feature) || null;
 
-/**
- * The run's members as { memberKey, name, projectDir, feature, source, workMode }, in
- * state.projects order. projectDir is the member's REAL repo dir (run-harness
- * resolves it before the worktree), which is where its feature branch is kept.
- * workMode is 'folder' only for a Folder member (state.projects[i].workMode), else 'git'.
- */
 export function workspaceMembers(state) {
   const branches = state && state.branches && typeof state.branches === 'object' ? state.branches : {};
   const projects = Array.isArray(state?.projects) ? state.projects : [];
@@ -36,7 +20,6 @@ export function workspaceMembers(state) {
     });
 }
 
-/** The repo one PR route call acts on for a workspace run. Never throws. */
 export function memberPrTarget(state, memberKey) {
   const key = typeof memberKey === 'string' ? memberKey.trim() : '';
   if (!key) return { ok: false, error: 'memberKey is required for a workspace run' };
@@ -48,12 +31,6 @@ export function memberPrTarget(state, memberKey) {
 
 const upper = (s) => String(s || '').toUpperCase();
 
-/**
- * One PR standing for the whole run (the pipelines row's pr_* columns): MERGED as
- * soon as ANY member PR is merged, else OPEN as soon as any is open; url/number of
- * the first merged (else first open) member in key order. Null when none is live.
- * @param {Record<string,{url:string,number?:number|null,state?:string}>} prs
- */
 export function rollupMemberPrs(prs) {
   const live = Object.keys(prs || {}).sort()
     .map((k) => prs[k])
@@ -67,7 +44,6 @@ export function rollupMemberPrs(prs) {
 export const RELATED_PRS_START = '<!-- worca:related-prs -->';
 export const RELATED_PRS_END = '<!-- /worca:related-prs -->';
 
-/** The sibling list written into each member PR's body. */
 export function relatedPrsBlock({ workspaceName = null, siblings = [] } = {}) {
   const head = workspaceName
     ? `**Related pull requests** (same worca workspace run in *${workspaceName}*):`
@@ -76,7 +52,6 @@ export function relatedPrsBlock({ workspaceName = null, siblings = [] } = {}) {
   return [RELATED_PRS_START, head, ...lines, RELATED_PRS_END].join('\n');
 }
 
-/** Replace the body's related block (or append one); text outside the markers is kept. */
 export function withRelatedPrsBlock(body, block) {
   const text = String(body ?? '');
   const i = text.indexOf(RELATED_PRS_START);
@@ -89,11 +64,6 @@ export function withRelatedPrsBlock(body, block) {
 
 const DRAFT_REFUSED = /draft/i;
 
-/**
- * Create a PR through `create(args)`; when a draft is refused (the forge's error names drafts) retry it ready for review.
- * `onDraftFallback({ memberKey, error })` runs once the ready PR exists; the result carries `fellBack: true`.
- * A call that did not ask for a draft is never retried.
- */
 export async function createPrWithDraftRetry(create, args, onDraftFallback = null) {
   const out = await create(args);
   if (out.ok || !args.draft || !DRAFT_REFUSED.test(out.error || '')) return out;
@@ -103,7 +73,6 @@ export async function createPrWithDraftRetry(create, args, onDraftFallback = nul
   return { ...retry, fellBack: true };
 }
 
-/** How many commits a run's branch adds, 0 when the branch is gone. Throws when they cannot be counted, which is not "no work". */
 export async function runCommits({ projectDir, source, feature }, { branchExists, commitsAhead }) {
   const there = await branchExists(projectDir, feature);
   if (there === false) return 0;
@@ -112,13 +81,6 @@ export async function runCommits({ projectDir, source, feature }, { branchExists
   return n;
 }
 
-/**
- * A workspace run's PRs: one per member whose branch has commits (a member the planner left untouched gets none), each
- * on its own base, Watch PR on each (enabled by `actor`), then the PRs cross-linked. Only the issue's own repository's PR
- * closes the issue. `draft` opens them as drafts (a refused draft retries ready: `onDraftFallback({ memberKey, error })`).
- * Every I/O call is in `deps`. → { ok, url, prs, fellBack, existed (every PR was already there), newDraft (some PR is a new draft) } with `url` that PR's (else the first), or { ok:false, error }
- * when no member changed or none opened.
- */
 export async function openWorkspaceRunPrs(pipelineId, state, { draft = true, actor = 'automation', onDraftFallback = null } = {}, deps) {
   const prs = []; let changed = 0;
   for (const m of deps.prStateMembers(state)) {

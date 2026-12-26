@@ -1,5 +1,3 @@
-// test/requirements-attach-routes.test.mjs — GET /api/requirements/search and POST /api/requirements/attach/resolve (FEAT-21 routes)
-// on a bare express app with the requirements routes, behind the `requirements` flag.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';

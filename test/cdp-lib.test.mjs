@@ -1,6 +1,3 @@
-// test/cdp-lib.test.mjs — the browser proofs' shared harness (tools/lib/cdp.mjs), without a browser: a small script stands
-// in for Chrome and a fixture tree for the server. The proofs run in child processes here because their exit code is the
-// verdict CI reads, and because the harness sets HOME for its whole process.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -15,11 +12,10 @@ import { arg, connectCdp, launchChrome, proofChecks } from '../tools/lib/cdp.mjs
 const LIB = new URL('../tools/lib/cdp.mjs', import.meta.url).href;
 const WS = pathToFileURL(fileURLToPath(new URL('../node_modules/ws/wrapper.mjs', import.meta.url))).href;
 const scratch = tmpDir('cdp-lib-');
-process.env.TMPDIR = scratch;   // the harness makes its folders here, so they go with this one
+process.env.TMPDIR = scratch;
 const put = (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); return file; };
 
 let n = 0;
-/** Runs `body` as a proof of its own; answers its exit code, its output and the last line it printed. */
 function runProof(body, { args = [], env = {} } = {}) {
   const file = put(join(scratch, `proof-${n += 1}.mjs`), `import { connectCdp, createProof, launchChrome, startProofServer } from ${JSON.stringify(LIB)};\n${body}\n`);
   return new Promise((resolve) => {
@@ -50,8 +46,6 @@ test('proofChecks: a proof reads its own floor from tools/proofs.json; a proof t
   assert.equal(proofChecks(new URL('../tools/verify-schedules-cdp.mjs', import.meta.url).href), one.checks);
   assert.throws(() => proofChecks(new URL('../tools/verify-nothing-cdp.mjs', import.meta.url).href), /tools\/verify-nothing-cdp\.mjs is not in tools\/proofs\.json/);
 });
-
-// ── the verdict ─────────────────────────────────────────────────────────────────────────────
 
 const TWO_OK = `const proof = createProof({ checks: 2 });
 proof.check('one', true); proof.check('two', 1);`;
@@ -136,10 +130,6 @@ await new Promise((r) => setTimeout(r, 60000));`);
   assert.match(r.out, /^cleaned\nFAIL the proof was stopped by SIGTERM \(/m);
 });
 
-// ── the server ──────────────────────────────────────────────────────────────────────────────
-
-/** A tree whose server records the environment it was imported in and never answers /held, beside a database module that
- *  tells of its closes. */
 const tree = join(scratch, 'tree');
 put(join(tree, 'src/core/db.mjs'), `export const log = [];
 export function closeDb() { log.push('closed with ' + process.env.WORCA_HOME); console.log('database closed'); }\n`);
@@ -150,7 +140,6 @@ export const { seeded } = globalThis;
 export { log };
 export const server = http.createServer((q, s) => { if (q.url !== '/held') s.end('the fixture'); });\n`);
 
-/** Runs a proof that starts the fixture server; the object its body fills in \`out\` comes back. */
 async function serve(options, body = '', env = {}) {
   const r = await runProof(`const proof = createProof();
 const home = await proof.tempDir('cdp-lib-home-');
@@ -215,10 +204,6 @@ test('startProofServer: without a home it refuses, so no proof writes into the r
   assert.match(r.last, /needs a home folder/);
 });
 
-// ── Chrome ──────────────────────────────────────────────────────────────────────────────────
-
-// A stand-in for Chrome: it records its arguments and environment, writes DevToolsActivePort like the real one does for
-// port 0, lists one page, opens tabs, and answers DevTools calls over a WebSocket.
 const FAKE = put(join(scratch, 'fake-chrome.mjs'), `#!${process.execPath}
 import http from 'node:http';
 import { writeFileSync } from 'node:fs';
@@ -247,7 +232,7 @@ server.listen(Number(of('--remote-debugging-port')), '127.0.0.1', () => {
 });
 `);
 chmodSync(FAKE, 0o755);
-const posix = { skip: process.platform === 'win32' };   // the stand-in is a script with a #! line
+const posix = { skip: process.platform === 'win32' };
 const chromeLog = join(scratch, 'chrome.json');
 const FAKE_ENV = { ...process.env, CHROME_BIN: FAKE, FAKE_LOG: chromeLog, CDP_PORT: '', CHROME_NO_SANDBOX: '' };
 const launch = async (t, o) => { const c = await launchChrome(o); t.after(() => c.close()); return c; };

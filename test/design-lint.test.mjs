@@ -1,5 +1,3 @@
-// test/design-lint.test.mjs
-// Plan Task 12: lintDesign over sections, scope and references, and its scanHtml and scanCss helpers.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -21,7 +19,6 @@ function world(files) {
 
 const plan = (kind = 'web', ids = ['hero']) => ({ v: 1, kind, title: 'T', canvas: { w: 1440 }, notes: '', sections: ids.map((id) => ({ id, job: id, brief: 'b', parts: ['html', 'css'], estHeight: 100 })) });
 const OK_HTML = '<section data-section="hero"><h1>x</h1></section>'; const OK_CSS = '[data-section="hero"] h1{color:red}';
-// The two files the reference rows point at are on disk, so only `missing-file` rows name one that is not.
 const lint = (html = OK_HTML, css = OK_CSS, extra = {}, p = plan()) => lintDesign({ workDir: world({ 'shell.html': SHELL, 'sections/hero/index.html': html, 'sections/hero/style.css': css, 'assets/a.png': 'png', 'assets/x.woff2': 'font', ...extra }), plan: p });
 const rules = (r) => r.findings.map((f) => f.rule);
 
@@ -122,7 +119,6 @@ test('shell slots: allowed in the shell; unknown, duplicate and malformed are er
     [`<div data-worca-slot></div>${H}${P}`, ['shell-slot-malformed']],
     [`<div data-worca-slot="hero">x</div>${P}`, ['shell-marker', 'shell-slot-malformed']],
     [`<div class="x" data-worca-slot="hero"></div>${P}`, ['shell-slot-attrs']],
-    // A commented-out slot is no slot, but its data-worca- text is still refused, as all such text outside a parsed attribute is.
     [`<!-- <div data-worca-slot="ghost"></div> -->${H}${P}`, ['reserved-attr']],
     [`<b data-worca-bridge></b>${H}${P}`, ['reserved-attr']],
     [`<b data-worca-css="x"></b>${H}${P}`, ['reserved-attr']],
@@ -223,47 +219,30 @@ test('a <![CDATA[ anywhere fails the file: a browser ends it at its first > outs
   assert.match(shell.findings[0].message, /CDATA/);
 });
 
-// Each row is markup where htmlparser2's tree builder leaves a browser's, so text one of them reads as markup the other
-// reads as text. In each, a browser (Chrome 156, parse5) builds the live <img> or <input>, which loads the remote URL,
-// while htmlparser2 never sees it. The remote-only IMG carries no reserved attribute, so the raw-text backstop cannot
-// catch these: only `unread` can.
 const IMG = '<img src="https://x.dev/a.png">';
 const INPUT = '<input type="image" src="https://x.dev/a.png">';
 const DIVERGES = [
-  // start-tag and end-tag breakouts: a browser has left svg/math, so the CDATA is a bogus comment there
   ['cdata', `<svg><p><![CDATA[>${IMG}]]></svg>`], ['cdata', `<svg><div><![CDATA[>${IMG}]]></div></svg>`],
   ['cdata', `<math><b><![CDATA[>${IMG}]]></b></math>`], ['cdata', `<svg><font color=red><![CDATA[>${IMG}]]></font></svg>`],
   ['cdata', `<svg></p><![CDATA[>${IMG}]]></svg>`], ['cdata', `<svg></br><![CDATA[>${IMG}]]></svg>`],
-  // integration points htmlparser2 matches by name in any namespace (annotation-xml always)
   ['rawtext', `<math><annotation-xml><style>${IMG}</style></annotation-xml></math>`], ['rawtext', `<math><desc><style>${IMG}</style></desc></math>`],
   ['rawtext', `<math><title><style>${IMG}</style></title></math>`], ['rawtext', `<svg><mtext><style>${IMG}</style></mtext></svg>`],
-  // self-closed integration points htmlparser2 never closes
   ['rawtext', `<svg><desc/><style>${IMG}</style></svg>`], ['rawtext', `<svg><title/><style>${IMG}</style></svg>`],
   ['rawtext', `<svg><foreignObject/><style>${IMG}</style></svg>`], ['rawtext', `<math><mi/><style>${IMG}</style></math>`],
   ['rawtext', `<math><annotation-xml/><style>${IMG}</style></math>`],
-  // every raw-text name: htmlparser2 reads its body as text, a browser in svg as markup
   ...['script', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext'].map((name) => ['rawtext', `<svg><desc/><${name}>${IMG}</${name}></svg>`]),
-  // end tags htmlparser2 pops past svg with, where a browser ignores them and stays inside
   ['rawtext', `<div><svg><desc></div></desc><style>${IMG}</style></svg></div>`],
   ['rawtext', `<svg><foreignObject><div></svg></div></foreignObject><style>${IMG}</style>`],
-  // breakouts: a browser's raw text ends at </style, where htmlparser2 is inside a comment
   ['rawtext', `<svg><p><style><!--</style>${IMG}-->`], ['rawtext', `<svg><p><style>x</svg><!--</style>${IMG}-->`],
   ['rawtext', `<svg><p><noscript><!--</noscript>${IMG}-->`],
-  // the old select parser ignores a raw-text start tag and reads its body as markup
   ...['style', 'title', 'xmp', 'noembed'].map((name) => ['rawtext', `<select><${name}>${INPUT}</${name}></select>`]),
-  // noscript is raw text while scripts run
   ['rawtext', `<noscript><style></noscript>${IMG}</style>`], ['rawtext', `<noscript><b title="</noscript>${IMG}">`], ['rawtext', `<noscript><!--</noscript>${IMG}-->`],
-  // a script's <!-- <script> escape: a browser's script runs past the first </script>
   ['rawtext', `<script><!--<script></script><!--</script>${IMG}-->`], ['rawtext', `<script><!--<SCRIPT/></script><!--</script>${IMG}-->`],
-  // only </title followed by space, / or > ends it; a plaintext never ends in htmlparser2; template's column-group mode
   ['rawtext', `<svg><desc/><title>a</titlex>${IMG}</title></svg>`], ['rawtext', `<svg><desc/><plaintext></plaintext>${IMG}</svg>`],
   ['rawtext', `<template><col><style></template>${IMG}</style>`],
-  // only an end tag ends it: a <!title> is a bogus comment, and htmlparser2 reads the integration point's title as text
   ['rawtext', `<math><annotation-xml><title><!title>${IMG}</title></annotation-xml></math>`],
-  // htmlparser2 ends an end tag at its first >, a browser reads its attributes
   ['endtag', `</p a="><!--">${IMG}-->`], ['endtag', `</p a="><style>">${IMG}</style>`], ['endtag', `<style></style a="><style>">${IMG}</style>`],
   ['endtag', `<b></b a='><style>'>${IMG}</style>`],
-  // htmlparser2 reads U+001C as < and U+000F as / in a raw-text end tag
   ['control', `<style><\x0Fstyle><!--</style>${IMG}-->`], ['control', `<style>\x1C/style><!--</style>${IMG}-->`],
 ];
 const SHOWN = { cdata: /CDATA/, rawtext: /raw-text/, endtag: /end tag/, control: /control character/ };
@@ -274,7 +253,6 @@ test('M10: markup htmlparser2 and a browser read differently fails the file, bef
     const r = lint(`<section data-section="hero">${inner}</section>`);
     assert.deepEqual([r.findings.map((f) => [f.rule, f.severity]), r.ok], [[['section-root', 'error']], false]);
     assert.match(r.findings[0].message, SHOWN[why]);
-    // A <plaintext> takes the markers after it too, so only the first finding is this one.
     const shell = lint(OK_HTML, OK_CSS, { 'shell.html': SHELL.replace('<main>', `${inner}<main>`) });
     assert.deepEqual([shell.findings[0].rule, shell.ok], ['shell-marker', false], 'the shell, the same');
     assert.match(shell.findings[0].message, SHOWN[why]);
@@ -287,8 +265,6 @@ test('M10: raw-text bodies a browser reads as htmlparser2 does stay clean', asyn
     '<svg><title>Logo</title></svg>', '<svg><style>.a{fill:red}</style></svg>', '<svg><title>a &lt; b</TITLE ></svg>', '<svg><desc>d</desc><title>x</title><path d="M0"/></svg>',
     '<style>[data-section="hero"]::after{content:"<"}</style>', '<script>if (a < b) go();</script><svg></svg>', '<script><!-- go() --></script>',
     '<script>var a = "<!--";</script>', '<noscript>Turn scripts on</noscript>', '<select><option>x</option></select><p>y</p>', '<textarea>a < b</textarea><math></math>',
-    // the fail-closed guards' clean side: two scripts in a row, any case of </script, a style comment, a bogus end
-    // tag, an optgroup a </select> closes, and every character that may end a raw-text end tag
     '<script>a()</script><script>b()</script>', '<script>a()</SCRIPT><!-- <script> -->', '<style>/* <!-- <script> */</style>', '<i></ "b"></i>',
     '<select><optgroup label="a"><option>x</select>', ...['\t', '\n', '\f', '\r', '/'].map((c) => `<svg><title>a</title${c}></svg>`),
   ].map((inner) => ({ name: inner, run: () => {
@@ -299,7 +275,6 @@ test('M10: raw-text bodies a browser reads as htmlparser2 does stay clean', asyn
 
 test('M10: data-worca- text that is not an attribute lint read is an error, in sections and the shell', async () => {
   await checkRows([
-    // a browser builds a second svg <form> with the attribute; htmlparser2 drops it as a nested form
     '<svg><form><form data-worca-bridge></form></form></svg>', '<p>data-worca-bridge</p>', '<!-- data-worca-slot -->', '<i title="DATA-WORCA-x"></i>',
   ].map((inner) => ({ name: inner, run: () => {
     const r = lint(`<section data-section="hero">${inner}</section>`);
@@ -318,7 +293,6 @@ test('M10 end to end: a shell and a section hiding live, bridge-marked images fa
   const shell = SHELL.replace('<main>', `<svg><desc/><style>${MARKED}</style></svg><main>`);
   const workDir = world({ 'shell.html': shell, 'sections/hero/index.html': `<section data-section="hero"><math><mi/><style>${MARKED}</style></math></section>`, 'sections/hero/style.css': OK_CSS });
   const r = lintDesign({ workDir, plan: plan() });
-  // The shell's second shell-marker: htmlparser2 closes the <desc/> at </svg>, so the markers after it are misplaced too.
   assert.deepEqual([r.findings.map((f) => [f.rule, f.file]), r.ok], [[['section-root', 'sections/hero/index.html'], ['reserved-attr', 'sections/hero/index.html'],
     ['shell-marker', 'shell.html'], ['shell-marker', 'shell.html'], ['reserved-attr', 'shell.html']], false]);
   for (const mode of ['run', 'dist', 'standalone']) assert.throws(() => assembleDesign({ workDir, plan: plan(), mode }), (e) => e.code === 'BAD_SHELL' && /raw-text/.test(e.message), mode);
@@ -337,8 +311,6 @@ test('lint and assembly judge the same plan sections: a section with a non-strin
 });
 
 test('M10 across files: a marker or slot where a browser reads the fill in another context fails the shell', async () => {
-  // Each section is clean alone: its <style> hides the img from htmlparser2. Filled inside svg, math, select or
-  // template, a browser reads that style as markup (Chrome 156 loads the img for the svg rows).
   const files = { 'sections/hero/index.html': `<section data-section="hero"><style>${IMG}</style></section>`, 'sections/hero/style.css': OK_CSS, 'tokens.css': `[data-section="hero"]{top:0}/*${IMG}*/` };
   const page = (head, body) => `<!doctype html><html><head>${head}</head><body>${body}<!--worca:foot--></body></html>`;
   const M = '<!--worca:sections-->';
@@ -368,9 +340,7 @@ test('M10 across files: a section must end between tags with every svg, math, se
     '<section data-section="hero">x</section><!--', '<section data-section="hero"><style>x', '<section data-section="hero">x</section><img src="assets/a.png',
     '<section data-section="hero"><select></section>', '<section data-section="hero"><svg></section>', '<section data-section="hero"><template></section>',
     '<section data-section="hero">x</section><svg>',
-    // a trailing <: the probe's own < makes it text, while a browser starts a tag with what follows it in the page
     '<section data-section="hero">x</section><', '<section data-section="hero">x<',
-    // closed by </svg>, not by its own end tag: lint cannot follow which elements a browser still holds open
     '<section data-section="hero"><svg><path d="M0"></svg></section>',
   ].map((html) => ({ name: html, run: () => {
     assert.equal(scanHtml(html).unread, 'unclosed');
@@ -380,12 +350,9 @@ test('M10 across files: a section must end between tags with every svg, math, se
   } })));
   assert.equal(scanHtml('<section data-section="hero">x</section><noscript>').unread, 'rawtext', 'a noscript with no end tag runs into the next section');
   assert.deepEqual(rules(lint('<section data-section="hero"><svg viewBox="0 0 1 1"><path d="M0"/><g><rect/></g></svg><select><option>a<option>b</select><p>x</section>')), []);
-  // Joined, the comment section a leaves open runs into b and ends inside b's style: a browser loads the img.
   const two = lintDesign({ workDir: world({ 'shell.html': SHELL, 'sections/hero/index.html': '<section data-section="hero">x</section><!--', 'sections/hero/style.css': OK_CSS,
     'sections/pricing/index.html': `<section data-section="pricing"><style>-->${IMG}</style></section>`, 'sections/pricing/style.css': '[data-section="pricing"]{top:0}' }), plan: plan('web', ['hero', 'pricing']) });
   assert.deepEqual(two.findings.map((f) => [f.rule, f.section]), [['section-root', 'hero']]);
-  // Joined, a section's trailing < and the text the shell has after the marker or slot are one live element (Chrome
-  // 156 fetched and ran the script).
   const page = (body) => SHELL.replace('<main><!--worca:sections--></main>', body);
   for (const [html, shell] of [
     ['<section data-section="hero"><h1>Hi</h1></section><', page('<main><!--worca:sections-->script src="https://x.dev/a.js"></script></main>')],
@@ -395,8 +362,6 @@ test('M10 across files: a section must end between tags with every svg, math, se
     assert.deepEqual([r.findings.map((f) => [f.rule, f.section]), r.ok], [[['section-root', 'hero']], false], html);
     assert.match(r.findings[0].message, /end the file between tags/);
   }
-  // The shell side: a bare < right before a marker or slot joins with what fills it, or, when the fill is empty (no
-  // script for the foot, no CSS for the head, a section with no html for its slot), with the shell text after it.
   for (const [shell, named] of [
     [SHELL.replace('<!--worca:foot-->', '<<!--worca:foot-->script src="https://x.dev/a.js"></script>'), /<!--worca:foot-->/],
     [SHELL.replace('<!--worca:head-->', '<<!--worca:head-->link rel="stylesheet" href="https://x.dev/a.css">'), /<!--worca:head-->/],
@@ -417,7 +382,6 @@ test('m6 and element names: img and image read src, srcset, href and xlink:href,
   await checkRows([
     ['<svg><image src="https://x.dev/a.png"/></svg>', ['external-url']], ['<svg><image href="https://x.dev/a.png"/></svg>', ['external-url']],
     ['<img href="https://x.dev/a.png">', ['external-url']], ['<img xlink:href="//x.dev/a.png">', ['external-url']], ['<svg><image srcset="https://x.dev/a.png 2x"/></svg>', ['external-url']],
-    // a browser leaves svg at <p> and makes the image an img; htmlparser2 names it img inside desc
     ['<svg><p><image src="https://x.dev/a.png"></svg>', ['section-root', 'external-url']], ['<svg><desc/><image href="https://x.dev/a.png"/></svg>', ['section-root', 'external-url']],
   ].map(([inner, want]) => ({ name: inner, run: () => assert.deepEqual(rules(lint(`<section data-section="hero">${inner}</section>`)), want) })));
 });
@@ -428,7 +392,6 @@ test('m6: a <base> and an svg <script href> load from where they point', async (
     ['<svg><script href="https://x.dev/a.js"></script></svg>', ['external-url']], ['<svg><script xlink:href="//x.dev/a.js"></script></svg>', ['external-url']],
     ['<img src="&#1;https://x.dev/a.png">', ['external-url']], ['<img srcset="&#x1f;//x.dev/a.png 1x">', ['external-url']],
     ['<img src="&#1; &#1;https://x.dev/a.png">', ['external-url']],
-    // an HTML script's src, which the svg entry for script must keep
     ['<script src="https://x.dev/a.js"></script>', ['external-url']], ['<script src="../../x.js"></script>', ['escapes-work']],
   ].map(([inner, want]) => ({ name: inner, run: () => assert.deepEqual(rules(lint(`<section data-section="hero">${inner}</section>`)), want) })));
 });
@@ -451,8 +414,6 @@ test('nesting past HTML_MAX_DEPTH fails the file, and agent-written files cost l
   const bigShell = lint(OK_HTML, OK_CSS, { 'shell.html': SHELL.replace('</body>', `${long}</body>`) });
   assert.deepEqual(rules(bigShell), ['shell-marker']);
   assert.match(bigShell.findings[0].message, /longer than 8 MiB/);
-  // About 1 MiB each: a nest of divs in a section, and open slots in the shell. Both cost seconds of CPU when the
-  // parser's stack or the open-slot list grows with the file.
   const files = { 'shell.html': SHELL.replace('</main>', `</main>${'<div data-worca-slot="hero">'.repeat(40_000)}`), 'sections/hero/index.html': `<section data-section="hero">${deep(200_000)}</section>`,
     'sections/hero/style.css': OK_CSS, '.crew.json': JSON.stringify([{ id: 'hero', status: 'done', summary: '' }]) };
   const workDir = world(files);
@@ -463,8 +424,6 @@ test('nesting past HTML_MAX_DEPTH fails the file, and agent-written files cost l
   const used = process.cpuUsage(cpu);
   assert.ok(used.user + used.system < 3e6, `took ${Math.round((used.user + used.system) / 1000)} ms of CPU`);
   assert.equal(r.ok, false);
-  // Interior spaces in a URL, in an attribute and in a stylesheet: a regex trimming both edges retries every run of
-  // them, so 80k spaces cost 2 s of CPU.
   const spaced = `a${' '.repeat(200_000)}b`;
   const before = process.cpuUsage();
   const urls = lint(`<section data-section="hero"><img src="${spaced}"></section>`, `[data-section="hero"]{background:url("${spaced}")}`);
@@ -542,7 +501,6 @@ test('missing-file: a loaded reference to a file that is not in work/, in a sect
   assert.equal(one.ok, false);
   assert.deepEqual(one.findings.map((f) => [f.rule, f.severity, f.section, f.file]), [['missing-file', 'error', 'hero', 'sections/hero/index.html']]);
   assert.match(one.findings[0].message, /^"assets\/att\/clarify\.png" is not a file in this design/);
-  // The file on disk clears it, wherever in work/ it is; a folder or a link out of work/ does not.
   assert.deepEqual(rules(lint('<section data-section="hero"><img src="assets/att/clarify.png"></section>', OK_CSS, { 'assets/att/clarify.png': 'png' })), []);
   assert.deepEqual(rules(lint('<section data-section="hero"><img src="assets/project/logo.svg"><img src="assets/web/a.jpg"></section>', OK_CSS, { 'assets/project/logo.svg': '<svg/>', 'assets/web/a.jpg': 'jpg' })), []);
   const linked = world({ 'shell.html': SHELL, 'sections/hero/index.html': '<section data-section="hero"><img src="assets/out.png"></section>', 'sections/hero/style.css': OK_CSS });
@@ -550,11 +508,9 @@ test('missing-file: a loaded reference to a file that is not in work/, in a sect
   mkdirSync(join(linked, 'assets'));
   symlinkSync(join(linked, '..', 'out.png'), join(linked, 'assets', 'out.png'));
   assert.deepEqual(rules(lintDesign({ workDir: linked, plan: plan() })), ['missing-file'], 'a link out of work/ loads nothing in an export');
-  // Global files and the shell are the lead's own, and are checked the same way.
   assert.deepEqual(lint(OK_HTML, OK_CSS, { 'global.css': 'body{background:url(assets/bg.png)}' }).findings.map((f) => [f.rule, f.section, f.file]), [['missing-file', null, 'global.css']]);
   assert.deepEqual(lint(OK_HTML, OK_CSS, { 'shell.html': SHELL.replace('<main>', '<main><img src="assets/project/logo.svg">') }).findings.map((f) => [f.rule, f.section, f.file]), [['missing-file', null, 'shell.html']]);
   assert.deepEqual(rules(lint(OK_HTML, OK_CSS, { 'shell.html': SHELL.replace('</head>', '<link rel="stylesheet" href="tokens.css"></head>'), 'tokens.css': ':root{--a:1}' })), []);
-  // No work/ folder at all says nothing about files: every part is already missing.
   assert.ok(!rules(lintDesign({ workDir: join(tmpdir(), 'no-such-design-work'), plan: plan() })).includes('missing-file'));
 });
 
@@ -593,7 +549,6 @@ test('a document: the Look source line of brand.md, heading ids and order, no gl
   const noMarker = run({ 'shell.html': SHELL.replace('<!--worca:sections-->', '<div data-worca-slot="intro"></div>') });
   assert.ok(noMarker.findings.some((f) => f.rule === 'shell-marker' && /exactly once, found 0/.test(f.message)), 'a document needs the marker');
 
-  // Plan order, then global files (look-source with them), then the shell.
   const order = run({ 'brand.md': '', 'global.js': 'x', 'sections/intro/index.html': '<section data-section="intro"><p>x</p></section>', 'shell.html': SHELL.replace('<main>', '<main><div data-worca-slot="intro"></div>') });
   assert.deepEqual(rules(order), ['doc-no-heading', 'look-source', 'doc-script', 'shell-slot-kind']);
 });

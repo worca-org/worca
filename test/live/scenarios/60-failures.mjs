@@ -1,8 +1,3 @@
-// test/live/scenarios/60-failures.mjs
-// Failure paths on the Claude harness: what a user sees when the model id is
-// wrong, the endpoint refuses the credential, the CLI is signed out, worca's MCP
-// registry is damaged, or a Codex model id lands on a Claude run. Each must end
-// fast and readably — never a hang, never a silent fallback.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { SUBTRACT_TASK, checkCalcRun, checkRunDone } from '../lib/checks.mjs';
@@ -11,7 +6,6 @@ import { fakeGateway, flagOf, implementOnly, nodeTaps, retargetTapHome, waitTerm
 const FAST_MS = 3 * 60 * 1000;
 const NOOP_PROMPT = 'Reply with the single word OK. Do not use any tool and do not modify any file.';
 
-/** Everything a user could read about why the run stopped. */
 function why(res, run) {
   return [res?.stdout?.slice(-1500), res?.stderr?.slice(-800), run?.pauseReason, JSON.stringify(run?.pauseDetail ?? '')].filter(Boolean).join(' ‖ ');
 }
@@ -107,7 +101,6 @@ export default [
     title: 'a Codex model id (gpt-5.5) on a Claude run: refused or a clear error, never a silent fallback (R3)',
     tier: 'core', models: ['gpt-5.5'], diff: true,
     async run(t) {
-      // CLI path.
       const r = await implementOnly(t, NOOP_PROMPT, { timeoutMs: 10 * 60 * 1000 });
       const taps = nodeTaps(t.sb);
       const used = taps.map((tp) => ({ argv: flagOf(tp, '--model'), init: tp.wire?.mainInit?.model || null }));
@@ -116,7 +109,6 @@ export default [
       t.check('CLI: no silent fallback (a done run whose nodes ran on another model)', !silent, JSON.stringify(used));
       t.check('CLI: refused, errored, or really ran gpt-5.5 as asked', r.res.code !== 0 || r.run?.status !== 'done' || used.every((u) => u.argv === 'gpt-5.5'), JSON.stringify(used));
 
-      // Server path: a defragment run is the one start that takes a model pair (checkStartPair).
       const srv = await t.sb.server();
       try {
         await registerProject(srv, r.proj);

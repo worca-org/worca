@@ -1,7 +1,3 @@
-// test/ask-overview.test.mjs — a chat's Overview facts (issue 1064, src/core/ask/overview.mjs): the runs it started (not
-// the ones it only follows, not the PR watch's fix runs, plus the runs its recurring schedules fired), their PRs and the
-// applied PR cards, the files it showed and saved, and the followed run's branch. Injected readers; a mkdtemp folder for
-// the output walk.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, utimesSync, rmSync, realpathSync } from 'node:fs';
@@ -29,8 +25,8 @@ function deps(over = {}) {
   const links = [
     { threadId: TID, runId: 'r-1', pipelineId: 'aaaa0001', cardId: 'card_1', status: 'done' },
     { threadId: TID, runId: 'r-2', pipelineId: 'aaaa0002', cardId: 'card_2', status: 'done' },
-    { threadId: TID, runId: 'r-3', pipelineId: 'aaaa0003', cardId: null, status: 'done' },          // track_run: followed only
-    { threadId: TID, runId: 'r-5', pipelineId: 'aaaa0005', cardId: 'card_fix', status: 'done' },    // a PR watch fix run
+    { threadId: TID, runId: 'r-3', pipelineId: 'aaaa0003', cardId: null, status: 'done' },
+    { threadId: TID, runId: 'r-5', pipelineId: 'aaaa0005', cardId: 'card_fix', status: 'done' },
   ];
   const prs = { aaaa0001: { url: 'https://github.com/o/r/pull/7', number: 7, state: 'OPEN', draft: true }, aaaa0004: { url: 'https://github.com/o/w/pull/2', number: 2, state: 'MERGED' } };
   return {
@@ -92,7 +88,7 @@ test('artifacts: shown copies + out files, newest first, limit 50 + total', asyn
   const o = await buildThreadOverview(TID, deps({ outDir: () => dir }));
   assert.deepEqual(o.artifacts, [
     { source: 'out', path: 'report.md', name: 'report.md', bytes: 1, at: '2026-10-09T00:00:00.000Z' },
-    { source: 'shown', attId: 'att_1', name: 'plan.md', bytes: 10, kind: 'markdown', mime: 'Markdown', at: '2026-10-05T00:00:00.000Z' },   // the card kind, not the storage kind
+    { source: 'shown', attId: 'att_1', name: 'plan.md', bytes: 10, kind: 'markdown', mime: 'Markdown', at: '2026-10-05T00:00:00.000Z' },
     { source: 'out', path: 'sub/b.txt', name: 'b.txt', bytes: 2, at: '2026-10-01T00:00:00.000Z' },
   ], 'an upload and an unsourced screenshot are not artifacts');
   assert.equal(o.artifactsTotal, 3);
@@ -122,8 +118,6 @@ test('artifacts: a shown copy carries the card kind (pdf, office, svg, csv, html
   assert.deepEqual(o.artifacts.map((a) => a.mime), stored.map((a) => a.mime), 'the mime is the stored one');
 });
 
-/** An out folder reached through a symlinked PARENT (never a link itself: listOutFiles lists nothing then), holding a
- *  shown file, a never-shown one, a same-named copy shown from elsewhere and a shown file in a sub-folder. */
 function dedupeFixture() {
   const real = realpathSync(tmp());
   const link = join(tmp(), 'parent-link');
@@ -207,11 +201,7 @@ test('listOutFiles skips links, dot-folders, caps; a missing folder is []', asyn
   assert.deepEqual(await listOutFiles(join(dir, 'link-dir')), [], 'the folder itself a link: nothing');
 });
 
-// ── Overview › Runs: auto-fix runs nested under their parent, and the Mentioned group (direction dccb697a4) ─────────
 const watchRound = (origin, round) => JSON.stringify({ source: 'dev', feature: `feat/${origin}`, roundOf: { pipelineId: origin, round, by: 'watch', kinds: ['ci'] } });
-/** aaaa0001 started (PR 7) with two watch rounds; aaaa0002 started; a legacy fix card naming its origin aaaa0002; a
- *  legacy fix card with only the PR url of aaaa0001; a fix round of aaaa0006 (not started here) linked by its card; a
- *  user-asked round of aaaa0001 (no `by`), which is NOT an auto-fix; a fix whose parent row is gone. */
 function fixDeps(over = {}) {
   const rows = new Map([
     ['aaaa0001', row('aaaa0001', { total_cost_usd: 1.5 })],
@@ -225,7 +215,7 @@ function fixDeps(over = {}) {
     ['bbbb0006', row('bbbb0006', { branch: JSON.stringify({ roundOf: { pipelineId: 'aaaa0001', round: 4 } }), started_at: '2026-10-04T00:00:00.000Z' })],
     ['bbbb0007', row('bbbb0007', { branch: watchRound('cccc0001', 2) })],
     ['bbbb0008', row('bbbb0008', { branch: JSON.stringify({ roundOf: { pipelineId: 'aaaa0002', round: 2 } }) })],
-    ['bbbb0009', row('bbbb0009', { branch: watchRound('aaaa0001', 5), deleted_at: '2026-10-10T00:00:00.000Z' })],   // a deleted fix round
+    ['bbbb0009', row('bbbb0009', { branch: watchRound('aaaa0001', 5), deleted_at: '2026-10-10T00:00:00.000Z' })],
   ]);
   const fixCards = { card_f3: { originPipelineId: 'aaaa0002', prUrl: 'https://github.com/o/r/pull/8' }, card_f4: { prUrl: 'https://github.com/o/r/pull/7' }, card_f5: { prUrl: 'https://github.com/o/x/pull/1' }, card_f7: { originPipelineId: 'cccc0001' } };
   return deps({
@@ -236,8 +226,8 @@ function fixDeps(over = {}) {
       { threadId: TID, runId: 'r-f4', pipelineId: 'bbbb0004', cardId: 'card_f4' },
       { threadId: TID, runId: 'r-f5', pipelineId: 'bbbb0005', cardId: 'card_f5' },
       { threadId: TID, runId: 'r-f7', pipelineId: 'bbbb0007', cardId: 'card_f7' },
-      { threadId: TID, runId: 'r-r2', pipelineId: 'bbbb0002', cardId: 'card_r2' },     // a run card, yet the row is a watch round
-      { threadId: TID, runId: 'r-8', pipelineId: 'bbbb0008', cardId: 'card_8' },       // a round the person started here
+      { threadId: TID, runId: 'r-r2', pipelineId: 'bbbb0002', cardId: 'card_r2' },
+      { threadId: TID, runId: 'r-8', pipelineId: 'bbbb0008', cardId: 'card_8' },
     ],
     isPrFix: (l) => Object.hasOwn(fixCards, l.cardId),
     prFixOf: (l) => fixCards[l.cardId] || null,
@@ -254,7 +244,7 @@ function fixDeps(over = {}) {
       }
       return out;
     },
-    listMessages: () => [{ id: 'm1', role: 'assistant', text: 'The watch is on it: bbbb0001, and bbbb0003 before.', blocks: [] }],   // fixes named in a reply
+    listMessages: () => [{ id: 'm1', role: 'assistant', text: 'The watch is on it: bbbb0001, and bbbb0003 before.', blocks: [] }],
     followedRunOf: () => null,
     ...over,
   });
@@ -349,10 +339,10 @@ test('mentioned: cap 50, newest first, one row per pipeline id', async () => {
 test('mentioned: a deleted run is never listed, whether a reply names it or a tracked link points to it; a live one beside it is', async () => {
   const rows = new Map([
     ['aaaa0001', row('aaaa0001')],
-    ['aaaa0003', row('aaaa0003', { deleted_at: '2026-10-10T00:00:00.000Z' })],   // tracked, deleted
-    ['aaaa0005', row('aaaa0005')],                                              // tracked, live
-    ['aaaa0006', row('aaaa0006', { deleted_at: '2026-10-10T00:00:00.000Z' })],   // named in a reply, deleted
-    ['aaaa0007', row('aaaa0007')],                                              // named in a reply, live
+    ['aaaa0003', row('aaaa0003', { deleted_at: '2026-10-10T00:00:00.000Z' })],
+    ['aaaa0005', row('aaaa0005')],
+    ['aaaa0006', row('aaaa0006', { deleted_at: '2026-10-10T00:00:00.000Z' })],
+    ['aaaa0007', row('aaaa0007')],
   ]);
   const o = await buildThreadOverview(TID, deps({
     listRunLinks: () => [{ threadId: TID, runId: 'r-1', pipelineId: 'aaaa0001', cardId: 'card_1' },
@@ -383,7 +373,7 @@ test('mentioned: a run only followed here still gets its watch fix rounds, read 
 });
 
 test('mentioned: a started run past the 50 cap never moves to Mentioned, even when tracked and named in a reply', async () => {
-  const ids = Array.from({ length: 51 }, (_, i) => `d${String(i).padStart(7, '0')}`);   // d0000000 is the oldest
+  const ids = Array.from({ length: 51 }, (_, i) => `d${String(i).padStart(7, '0')}`);
   const o = await buildThreadOverview(TID, deps({
     listRunLinks: () => [...ids.map((p, i) => ({ threadId: TID, runId: `r${i}`, pipelineId: p, cardId: 'c' })), { threadId: TID, runId: 'rt', pipelineId: ids[0], cardId: null }],
     isPrFix: () => false, scheduleRunIds: () => [], followedRunOf: () => null, readPrState: () => null,
@@ -402,7 +392,6 @@ test('namedRunIds: run links, bare #history, 8-hex ids in assistant text, outsid
     { role: 'user', text: 'aaaa0007' },
     { role: 'assistant', text: 'aaaa0003 [b](https://x.test/aaaa0008) [aaaa0009](https://x.test/p)' },
   ]), ['aaaa0001', 'aaaa0002', 'aaaa0003'], 'a link\'s label is not a run (the browser chips none)');
-  // A link whose target never ends hides none that comes after it, also one that starts in that target.
   assert.deepEqual(namedRunIds([
     { role: 'assistant', text: '[x](a[y](b[b c](#history/p/aaaa0011) [x](a[y]( #history/p/aaaa0012) [x](a [d](#history/p/aaaa0013 "t") [x](<#history/p/aaaa0014>)' },
   ]), ['aaaa0011', 'aaaa0012', 'aaaa0013', 'aaaa0014']);

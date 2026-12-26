@@ -1,6 +1,3 @@
-// test/secrets-owner-home.test.mjs — settings.json lives under the OS home, its vault references in ONE Worca home's
-// vault. Another Worca home never writes a reference there, a root change cannot strand the keys, and a process that
-// started before the first key was vaulted still reads it. In process over the file-backed OS-store fake.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -42,7 +39,7 @@ function fresh() {
   writeFakeState(state, { state: 'available' });
   Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: home, WORCA_TEST_OS_STORE: state });
   _resetSettingsVaultForTests();
-  clearSettingsVaultReader();   // each case is a new process as far as the resolver goes
+  clearSettingsVaultReader();
   return { dir, home };
 }
 const item = (value, extra = {}) => ({ value, current: '', field: FIELD, vaulted: true, allowRef: false, ...extra });
@@ -53,7 +50,6 @@ test('a save from another Worca home keeps the value in settings.json, never a r
   process.env.WORCA_HOME = join(c.dir, 'other');
   const { values, recheck } = await sealSecrets([item(KEY)]);
   assert.deepEqual(values, [KEY]);
-  // The plain write is allowed even while the owning install's references are in the file.
   recheck({ providers: { anthropic: { apiKey: newVaultRef() } } });
 });
 
@@ -74,7 +70,7 @@ test('the owning home still vaults', async () => {
 
 async function vaulted() {
   const c = fresh();
-  delete process.env.WORCA_HOME;   // the owning home follows settings.root
+  delete process.env.WORCA_HOME;
   const { values } = await sealSecrets([item(KEY)]);
   await writeSettingsKeys({ providers: { openai: { apiKey: values[0] } } });
   return c;
@@ -90,8 +86,8 @@ test('a root change is refused while the current folder\'s vault holds a setting
   });
   assert.equal(getWorcaRoot(), '');
   assert.equal(existsSync(join(c.dir, 'moved', '.worca-cc')), false);
-  await setWorcaRoot('');                       // no change of folder: allowed
-  await setWorcaRoot(c.home);                   // the same folder spelled out: allowed
+  await setWorcaRoot('');
+  await setWorcaRoot(c.home);
 });
 
 for (const [what, ownVault] of [['no vault', false], ['a vault of its own', true]]) {
@@ -125,8 +121,8 @@ test('a key sealed while the root changes is not written: its folder no longer o
   delete process.env.WORCA_HOME;
   const { values, recheck } = await sealSecrets([item(KEY)]);
   assert.ok(isVaultRef(values[0]));
-  recheck(readSettings());                      // the root unchanged: the write goes ahead
-  await setWorcaRoot(join(c.dir, 'moved'));     // no reference in the file yet: allowed
+  recheck(readSettings());
+  await setWorcaRoot(join(c.dir, 'moved'));
   assert.throws(() => recheck(readSettings()), (err) => {
     assert.equal(err.code, 'VAULT_UNREACHABLE');
     assert.match(err.message, /root folder changed.*Save it again/);
@@ -145,7 +141,7 @@ test('another Worca home reads nothing for the owning home\'s references (the st
   const c = fresh();
   const { values } = await sealSecrets([item(KEY)]);
   _resetSettingsVaultForTests();
-  clearSettingsVaultReader();   // the other install is another process: it holds no key of this home
+  clearSettingsVaultReader();
   process.env.WORCA_HOME = join(c.dir, 'other');
   await startSecretVault({ reason: 'cli', deployment: 'local', log: () => {} });
   assert.equal(resolveProviderSecret(values[0], process.env, FIELD), '');

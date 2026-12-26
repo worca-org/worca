@@ -1,9 +1,3 @@
-// test/broker-secret-seal.test.mjs
-// The credential broker's shared secret (WORCA_BROKER_SECRET) never stays where an agent can
-// reach it (docs/credential-broker.md "Limits and accepted risks"): the server moves it out of
-// process.env before anything spawns, so no child that starts from process.env (a script tool,
-// an MCP server, a terminal, a git hook) inherits it; and a multi-mode worca refuses to start
-// while agents run as worca itself, where they could read it from worca's process.
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -20,7 +14,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const SECRET = 's'.repeat(40);
 let server; let url; let mode = 'single'; let githubSlot = false;
 const auth = [];
-// The boot check refuses model credentials agents can reach: the shell running the tests may hold one (OPENAI_API_KEY).
 const KEYS = ['WORCA_BROKER_URL', 'WORCA_BROKER_SECRET', 'WORCA_BROKER_SECRET_FILE', 'HOME', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_AGENT_ISOLATION',
   ...MODEL_CREDENTIAL_ENV_KEYS];
 const SAVED = {};
@@ -65,11 +58,10 @@ afterEach(() => {
 test('seal: the secret leaves process.env, and worca still signs its broker calls with it', async () => {
   sealBrokerSecret();
   assert.equal(process.env.WORCA_BROKER_SECRET, undefined);
-  // A child that starts from the server's env (a script tool with env scrub off) gets no secret.
   assert.equal(scriptBaseEnv({ envScrub: false }).WORCA_BROKER_SECRET, undefined);
   await brokerInfo({ force: true });
   await mintSpawnToken({ billTo: 'local', slots: ['anthropic'] });
-  resetBrokerClient();   // forgetting the cached config does not forget the secret
+  resetBrokerClient();
   await brokerInfo({ force: true });
   assert.deepEqual(auth, Array(3).fill(`Bearer ${SECRET}`));
 });
@@ -127,14 +119,14 @@ test('X2: WORCA_BROKER_SECRET_FILE is read once and both variables leave process
   const file = join(home, 'broker-secret');
   writeFileSync(file, `${SECRET}\n`, { mode: 0o600 });
   process.env.WORCA_BROKER_SECRET_FILE = file;
-  process.env.WORCA_BROKER_SECRET = 'y'.repeat(40);   // the file wins, as brokerConfig reads it
+  process.env.WORCA_BROKER_SECRET = 'y'.repeat(40);
   sealBrokerSecret();
   assert.equal(process.env.WORCA_BROKER_SECRET_FILE, undefined);
   assert.equal(process.env.WORCA_BROKER_SECRET, undefined);
   const child = scriptBaseEnv({ envScrub: false });
   assert.equal(child.WORCA_BROKER_SECRET_FILE, undefined, 'a script, terminal or hook never learns the path');
   assert.equal(child.WORCA_BROKER_SECRET, undefined);
-  rmSync(file);   // read once: gone from disk, worca still signs with it
+  rmSync(file);
   await brokerInfo({ force: true });
   assert.deepEqual(auth, [`Bearer ${SECRET}`]);
 });
@@ -149,7 +141,7 @@ test('a secret file that is empty or cannot be read says which file and why, sea
     assert.deepEqual(brokerConfig({ WORCA_BROKER_URL: url, WORCA_BROKER_SECRET_FILE: file, WORCA_BROKER_SECRET: SECRET }),
       { url, secret: null, error: message }, 'the caller\'s env');
     process.env.WORCA_BROKER_SECRET_FILE = file;
-    process.env.WORCA_BROKER_SECRET = SECRET;   // never used instead of the file
+    process.env.WORCA_BROKER_SECRET = SECRET;
     _resetSecretFiles();
     sealBrokerSecret();
     assert.equal(process.env.WORCA_BROKER_SECRET_FILE, undefined);
@@ -160,7 +152,6 @@ test('a secret file that is empty or cannot be read says which file and why, sea
     assert.equal(sealedSecretFileMode(), null);
   }
   assert.deepEqual(auth, [], 'nothing was sent to the broker');
-  // A good file afterwards replaces the failed one, and is recorded with its mode.
   writeFileSync(file, SECRET, { mode: 0o600 });
   process.env.WORCA_BROKER_SECRET_FILE = file;
   sealBrokerSecret();

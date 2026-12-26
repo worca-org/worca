@@ -1,40 +1,3 @@
-// test/helpers/shared-app-boot.mjs
-// One boot of the real web app (ui/public/app.js) per test FILE, reset before each test.
-//
-// A UI suite that imports app.js under a fresh `?b=` URL in every test pays a JSDOM window, ~270 module imports and
-// the app's start-up per test. useSharedApp() boots once in before(), resets the one window in beforeEach(), and
-// releases it in after(). Nothing in ui/public changes: app.js exports nothing, so its private state (the `runs` Map,
-// the first-hello latch, History's boot latch) outlives a reset. A converted test therefore uses its own ids
-// (`app.uid()`), and a test that needs different load-time state (a deep-link url, storage or a hook app.js reads at
-// import, the answer to a request it sends only at import) lives in a sibling file booted with those options.
-//
-// The reset (fresh()), in this order:
-//   1. drain the previous test's queued work;
-//   2. reinstall the recording fetch and the boot globals, and clear the intervals started after the boot (the app's
-//      import-time intervals, its 1 s tick, are kept);
-//   3. a hello from a "restarted server" (a new bootId) that lists every run id the file's frames named as paused,
-//      then the archive frame that evicts parked copies: the earlier tests' runs leave the app's run list; then the
-//      History reload window that frame (or an earlier test) opened is dropped;
-//   4. close open pop-ups with Escape, as a person does, so the app forgets them too (one that stays open fails the
-//      reset: the page's own keys stand down under it, and a test would pass for that reason), then remove other open
-//      dialogs, menus, toasts and card alerts (never the app's host elements);
-//   5. storage cleared, then the file seed, then the test's;
-//   6. the boot flags and level back, through the app's own channels (applyFlags, applyLevel), then the test's;
-//   7. window.__worcaTestHooks = { ...file hooks, ...test hooks };
-//   8. the route: the test's hash, else `resetHash`;
-//   9. fetch answers through the test's handler, then the file's, then the default; `calls` is emptied.
-//
-// importCount() counts real loads of ui/public/app.js in this process, through any helper, by a module resolve hook;
-// after() fails the file unless it is exactly 1.
-//
-// Limits a converted file works within:
-//   - app.js is loaded with require() (require(esm)), so nothing in its import graph may use top-level await
-//     (ERR_REQUIRE_ASYNC_MODULE), and a converted file runs no top-level await before its first test(.
-//   - step 3 evicts only the runs a socket frame named; a run seen only in a fetch reply (a History row) stays, so
-//     each test gives its runs their own ids (app.uid()).
-//   - step 2 clears every interval started after the boot, including one the app keeps in a guard variable
-//     (`if (!timer) timer = setInterval(…)`); such an interval does not restart in a later test.
-//   - the default body mirrors test/helpers/run-page-boot.mjs.
 import { createRequire, registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
@@ -49,17 +12,15 @@ import { dialogOpen } from '../../ui/public/modal-guard.mjs';
 const appPath = fileURLToPath(new URL('../../ui/public/app.js', import.meta.url));
 const require = createRequire(import.meta.url);
 
-// Every distinct resolved URL of app.js (each cache-busting query is a new module instance).
 const appLoads = new Set();
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const r = nextResolve(specifier, context);
-    try { if (new URL(r.url).pathname.endsWith('/ui/public/app.js')) appLoads.add(r.url); } catch { /* not a URL */ }
+    try { if (new URL(r.url).pathname.endsWith('/ui/public/app.js')) appLoads.add(r.url); } catch {}
     return r;
   },
 });
 
-// Intervals started after the boot, cleared by each reset. Wrapped at load, so a test file's own wrapper sits on top.
 const lateIntervals = new Set();
 let recordIntervals = false;
 const startInterval = globalThis.setInterval;
@@ -77,21 +38,11 @@ const OVERLAYS = 'body > .wfv-menu, #toasts > .toast, .card-alert';
 
 let claimed = false;
 
-/**
- * Put `obj[key]` back as it was (its own property, or none) when test `t` ends. A test that patches the one shared
- * window (a prototype method, navigator.clipboard, a window seam such as __prMergeRecheckMs) calls this first, so the
- * patch never reaches a later test of the file.
- */
 export function restoreAfter(t, obj, key) {
   const had = Object.getOwnPropertyDescriptor(obj, key);
   t.after(() => { if (had) Object.defineProperty(obj, key, had); else delete obj[key]; });
 }
 
-/**
- * Boot app.js once for this test file and reset it before each test.
- * @param {{ before: Function, beforeEach: Function, after: Function }} hooks  the node:test hooks
- * @param {object} [options]  load-time inputs (see the contract in the header)
- */
 export function useSharedApp(hooks, options = {}) {
   if (claimed) throw new Error('useSharedApp: one shared app per test file');
   claimed = true;
@@ -101,7 +52,7 @@ export function useSharedApp(hooks, options = {}) {
   } = options;
 
   const calls = [];
-  const runIds = new Set();   // every run id a server frame of this file named (reset step 3 drops their parked copies)
+  const runIds = new Set();
   const noteRunIds = (data) => {
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
@@ -130,8 +81,6 @@ export function useSharedApp(hooks, options = {}) {
     document: null,
     calls,
     wsBox: null,
-    // A test's list change stands for one that comes after the History reload window an earlier frame opened, so it
-    // reloads at once as the test expects; a test of the window itself sends on wsBox.ws directly.
     recv(msg) {
       if (msg?.type === 'pipelines-changed') app.window?.__np?.resetHistoryReload?.();
       app.wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
@@ -151,7 +100,7 @@ export function useSharedApp(hooks, options = {}) {
     const { window } = app;
     window.fetch = recordingFetch;
     for (const k of GLOBALS) {
-      try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+      try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
     }
     globalThis.window = window;
     globalThis.document = window.document;
@@ -172,20 +121,15 @@ export function useSharedApp(hooks, options = {}) {
     const { window, document } = app;
     // Why: Work the last test queued may start an interval, so let it run before the intervals are cleared.
     await app.settle(3);
-    // 2. the recording fetch and the boot globals back; intervals started since the boot cleared
     handler = fetchHandler;
     copyGlobals();
     for (const h of lateIntervals) clearInterval(h);
     lateIntervals.clear();
-    // 3. a restarted server's hello parks every run the earlier tests named (paused: not a finish, so no missed-finish
-    // handling), then the archive frame that evicts parked copies takes them out of the app's run list
     const seen = [...runIds];
     app.recv({ type: 'hello', runs: seen.map((runId) => ({ runId, status: 'paused', kind: 'run' })), bootId: `shared-app-boot-${++resets}` });
     if (seen.length) app.recv({ type: 'pipelines-changed', removedRunIds: seen });
     await app.settle(3);
-    // the History reload window that frame (or the previous test's) opened ends here, so it never reloads into this test
     window.__np?.resetHistoryReload?.();
-    // 4. overlays: Escape closes the pop-up on top; a changed form asks first, and its changes are discarded
     for (let i = 0; i < 8 && dialogOpen(document); i += 1) {
       document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       await app.settle(1);
@@ -193,31 +137,26 @@ export function useSharedApp(hooks, options = {}) {
       await app.settle(1);
     }
     for (const d of document.querySelectorAll('dialog[open]')) {
-      try { d.close(); } catch { /* not a dialog jsdom can close */ }
+      try { d.close(); } catch {}
       d.removeAttribute('open');
     }
     const stuck = document.querySelector('.viewer-modal:not(.hidden)');
     if (stuck) throw new Error(`useSharedApp: Escape does not close the open pop-up ${stuck.id || stuck.className}; close it at the end of its test`);
     for (const el of document.querySelectorAll(OVERLAYS)) el.remove();
-    // 5. storage
     window.localStorage.clear();
     window.sessionStorage.clear();
     seed(window.localStorage, local);
     seed(window.sessionStorage, session);
     seed(window.localStorage, perTest.local);
     seed(window.sessionStorage, perTest.session);
-    // 6. flags and level, through the app's own channels so listeners repaint
     applyFlags(bootFlags, document);
     if (perTest.flags) applyFlags(perTest.flags, document);
     const nextLevel = perTest.level ?? level ?? bootLevel;
     if (nextLevel != null) applyLevel(nextLevel, document);
     else delete document.documentElement.dataset.level;
-    // 7. hooks
     setHooks(perTest.hooks);
-    // 8. the route
     app.go(perTest.hash ?? resetHash);
     await app.settle(3);
-    // 9. the test's fetch handler, and a clean record
     handler = perTest.fetchHandler ?? fetchHandler;
     calls.length = 0;
     return app;
@@ -241,9 +180,6 @@ export function useSharedApp(hooks, options = {}) {
     seed(window.sessionStorage, session);
     if (setup) setup(window);
 
-    // Loaded synchronously (require of an ES module with no top-level await): node:test starts a file's root before()
-    // hooks together, without awaiting one before the next, so a test file's own before() sees the app as the import
-    // left it only if the import is done before this hook's first await. One load per process, so no cache-busting.
     require(appPath);
     await settle(app.window, 1);
     app.wsBox.ws?.dispatch('open', {});
@@ -256,12 +192,11 @@ export function useSharedApp(hooks, options = {}) {
 
   hooks.beforeEach(() => fresh());
 
-  // The file's verdict on its boots: any other app.js load (bootApp, a local boot) fails the file.
   hooks.after(() => {
     recordIntervals = false;
     for (const h of lateIntervals) clearInterval(h);
     lateIntervals.clear();
-    if (!booted) return;   // before() failed and said why; a count would only add noise
+    if (!booted) return;
     const n = appLoads.size;
     if (n !== 1) throw new Error(`useSharedApp: app.js was imported ${n} times in this file; expected 1`);
   });

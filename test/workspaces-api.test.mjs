@@ -1,19 +1,3 @@
-// test/workspaces-api.test.mjs
-// Integration coverage for the Milestone 2 server surface in ui/server.mjs:
-// workspace CRUD routes, the POST /api/run workspace target (mutual-exclusion +
-// member resolution/sort + the D2 no-isValidSourceRef divergence), the
-// ?workspaceId= list/detail/delete arms, summarizeRuns' kind discriminator, and
-// single-project regression guards.
-//
-// A *fully executing* workspace run needs the M3 multi-worktree orchestrator, so
-// these tests scope to the server contract only: validation, status mapping,
-// {runId} return, and the registry entry the route creates (mock mode). They do
-// NOT await a multi-project run to completion (deferred to M3).
-//
-// Sandboxing mirrors api-workflows.test.mjs: WORCA_HOME points at a temp dir
-// and WORCA_MOCK=1 keeps /api/run offline. The outer useTempHome(after) guards
-// against an async store write landing in ~ after this file's teardown.
-
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -32,25 +16,6 @@ import { noProjectWorkDir, projectKey } from '../src/core/store.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// ── Robust temp-repo teardown (fixes a full-suite-only ENOTEMPTY flake) ──────
-// The run-returns-200 workspace test POSTs a workspace run; the route fires
-// orch.run() fire-and-forget. A workspace run creates a per-member worktree under
-// <member>/.git/worktrees/<id>, and run()'s finally tears it down with
-// `git worktree remove` that runs with ignoreAbort:true (orchestrator._commitWork
-// / removeWorktree) — i.e. it deliberately OUTLIVES orch.stop(). So after stop()
-// a git child can still be mutating <member>/.git when after() begins the
-// recursive rm of created[], and the final `rmdir .git` loses the race ->
-// ENOTEMPTY. It only surfaces under full-suite event-loop load (the teardown git
-// finishes promptly when this file runs alone). Two layers, defense-in-depth:
-//   (1) drainWorktrees(): after stopping, wait (bounded) for each run's launch
-//       promise (orch.run() settles only after its teardown git) and for git lock
-//       files to clear, so the teardown `worktree remove` is done before we touch
-//       the dir. Not for .git/worktrees to empty: a run that finished keeps its
-//       worktree, so that wait always ran to its bound and held the file 4 s;
-//   (2) rmWithRetry(): a bounded ENOTEMPTY/EBUSY retry on the recursive rm, so a
-//       teardown git that lands in the residual window can't fail cleanup.
-
-/** True while a member repo still holds a git lock. */
 function gitBusy(dir) {
   try {
     if (!existsSync(join(dir, '.git'))) return false;
@@ -59,11 +24,10 @@ function gitBusy(dir) {
     }
     return false;
   } catch {
-    return false; // a dir vanishing mid-check is not "busy"
+    return false;
   }
 }
 
-/** Wait (bounded) for the runs to settle and in-flight teardown git to release every member repo. */
 async function drainWorktrees(launches, dirs, { timeoutMs = 4000, stepMs = 25 } = {}) {
   const deadline = Date.now() + timeoutMs;
   await Promise.race([Promise.allSettled(launches), delay(timeoutMs, undefined, { ref: false })]);
@@ -73,7 +37,6 @@ async function drainWorktrees(launches, dirs, { timeoutMs = 4000, stepMs = 25 } 
   }
 }
 
-/** Recursive rm that retries on ENOTEMPTY/EBUSY (late git writes into .git). */
 async function rmWithRetry(dir, { attempts = 12, stepMs = 25 } = {}) {
   for (let i = 0; ; i++) {
     try {
@@ -94,19 +57,6 @@ async function rmWithRetry(dir, { attempts = 12, stepMs = 25 } = {}) {
 // Why: Runs outlive the after() below: without this, late writes land in the WORCA_HOME the shell exported.
 useTempHome(after);
 
-// CONTAINMENT (test-leak guard). The run-returns-200 workspace test POSTs a
-// workspace run that fires orch.run() in the background. The orchestrator now
-// consumes the workspace and creates one worktree PER MEMBER under each member's
-// own <member>/.git/worktrees/<id> (mock mode short-circuits the graph build +
-// claude spawn, NOT worktree setup) — the members are the freshRepo() dirs in
-// created[]. As a belt for the scalar primary/cwd resolution, we ALSO chdir the
-// whole file's process into a throwaway git repo for the duration (node runs each
-// test FILE in its own process and tests within this file run sequentially, so a
-// process-wide chdir is safe and isolated); any worktree resolved against cwd
-// lands inside the sandbox and dies with the rm in after(). All other paths in
-// this file are absolute, so chdir is otherwise inert. The defensive after()
-// stops every registered orch, then drains the in-flight (ignoreAbort) teardown
-// git before removing the member repos + sandbox (see drainWorktrees/rmWithRetry).
 const origCwd = process.cwd();
 let cwdSandbox = null;
 
@@ -115,7 +65,6 @@ const JSONH = { 'Content-Type': 'application/json' };
 const created = [];
 
 before(async () => {
-  // A throwaway git repo to absorb any orch.run() worktree (see CONTAINMENT).
   cwdSandbox = tmpDir('worca-cc-wsapi-cwd-');
   const g = (a) => spawnSync('git', a, { cwd: cwdSandbox });
   g(['init', '-q', '-b', 'main']);
@@ -130,9 +79,9 @@ before(async () => {
   homeDir = tmpDir('worca-cc-wsapi-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  _resetForTests(); // reopen the DB singleton against THIS home before any /api/workspaces call
-  process.env.WORCA_MOCK = '1'; // keep /api/run offline
-  const mod = await import('../ui/server.mjs'); // imported => no port bind
+  _resetForTests();
+  process.env.WORCA_MOCK = '1';
+  const mod = await import('../ui/server.mjs');
   runs = mod._testing.ctx.runs;
   summarizeRuns = mod._testing.summarizeRuns;
   testing = mod._testing;
@@ -143,11 +92,9 @@ before(async () => {
 
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
-  // Defensive: abort every still-registered orch so no background worktree
-  // creation outlives this file (belt to the chdir-sandbox suspenders).
   const launches = [...runs.values()].map((r) => r.launch).filter(Boolean);
   for (const r of runs.values()) {
-    try { r.orch && typeof r.orch.stop === 'function' && r.orch.stop(); } catch { /* best-effort */ }
+    try { r.orch && typeof r.orch.stop === 'function' && r.orch.stop(); } catch {}
   }
   runs.clear();
   // Why: Stopped runs still have git writing in these folders: without this wait their removal flakes.
@@ -155,25 +102,19 @@ after(async () => {
   await drainWorktrees(launches, [...created, cwdSandbox].filter(Boolean));
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
-  _resetForTests(); // next file reopens the DB singleton clean
-  // Restore cwd BEFORE removing the sandbox so the rm cannot fail on a cwd that
-  // is being deleted; the sandbox (with any worktree inside it) goes with it.
+  _resetForTests();
   process.chdir(origCwd);
-  // rmWithRetry absorbs any teardown git that lands in the residual window after
-  // the drain (bounded ENOTEMPTY/EBUSY retry) so cleanup is resilient regardless.
   if (cwdSandbox) await rmWithRetry(cwdSandbox);
   await rmWithRetry(homeDir);
   await Promise.all(created.map((d) => rmWithRetry(d)));
 });
 
-/** A real git repo so the server's per-member isGitRepo resolution passes. */
 function freshRepo(prefix = 'worca-cc-wsapi-repo-') {
   const dir = templateRepo('wsapi-repo', { branch: 'main', user: true, files: { 'README.md': '# hi\n' }, prefix });
   created.push(dir);
   return dir;
 }
 
-/** A plain (non-git) directory. */
 async function freshDir(prefix = 'worca-cc-wsapi-plain-') {
   const dir = tmpDir(prefix);
   created.push(dir);
@@ -185,19 +126,12 @@ const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH,
 const patch = (p, body) => fetch(`${base}${p}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify(body) });
 const del = (p) => fetch(`${base}${p}`, { method: 'DELETE' });
 const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: JSONH, body: JSON.stringify(body) });
-// A pick-less workspace's add/remove auto-rescan answers { rescan: { needsModel: true } } by
-// design (the page asks the user). Tests about the auto re-scan itself give the fresh workspace a
-// saved pick first — exactly what the prompted page does — so the re-scan starts silently.
 const savePick = async (wsId) => {
   const r = await put(`/api/workspaces/${wsId}/scan-models`, {
     workspaceScan: { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'opus', agentEffort: 'xhigh' },
   });
   assert.equal(r.status, 200, `PUT /scan-models: ${(await r.json()).error || r.status}`);
 };
-
-// ───────────────────────────────────────────────────────────────────────────
-// Workspace CRUD
-// ───────────────────────────────────────────────────────────────────────────
 
 test('POST /api/workspaces creates -> 201 with the annotated workspace; then it lists', async () => {
   const a = await freshRepo();
@@ -208,7 +142,6 @@ test('POST /api/workspaces creates -> 201 with the annotated workspace; then it 
   assert.match(workspace.id, /^wks-create-ws-[0-9a-f]{8}$/);
   assert.equal(workspace.name, 'Create WS');
   assert.equal(workspace.description, 'desc');
-  // Read-model carries derived fields.
   assert.ok(Array.isArray(workspace.projectKeys) && workspace.projectKeys.length === 2);
   assert.deepEqual(workspace.exists, [true, true]);
 
@@ -245,7 +178,6 @@ test('POST /api/workspaces refusals: 400 for <2 paths / a non-git member, 409 fo
     } },
     { name: 'POST /api/workspaces duplicate project set (D1) -> 409', run: async () => {
       assert.equal((await post('/api/workspaces', { name: 'SetOne', projectPaths: [b, c] })).status, 201);
-      // Different name, same set -> DUPLICATE_SET -> 409.
       const r = await post('/api/workspaces', { name: 'SetTwo', projectPaths: [c, b] });
       assert.equal(r.status, 409);
     } },
@@ -262,9 +194,7 @@ test('GET /api/workspaces/:id returns detail; unknown, malformed and traversing 
       assert.equal(r.status, 200);
       assert.equal((await r.json()).workspace.name, 'Detail WS');
 
-      // Unknown but well-formed id -> 404.
       assert.equal((await get('/api/workspaces/wks-nope-00000000')).status, 404);
-      // Malformed id (fails WORKSPACE_ID_RE) -> 404 (stale bookmark reads as not-found).
       assert.equal((await get('/api/workspaces/not-a-ws-id')).status, 404);
     } },
     { name: 'GET /api/workspaces/:id rejects a traversing/malformed id -> 404', run: async () => {
@@ -281,18 +211,15 @@ test('PATCH /api/workspaces/:id updates description and name; id is STABLE acros
   const { workspace } = await (await post('/api/workspaces', { name: 'Before', projectPaths: [a, b] })).json();
   const origId = workspace.id;
 
-  // Description-only patch.
   let r = await patch(`/api/workspaces/${origId}`, { description: 'new text' });
   assert.equal(r.status, 200);
   assert.equal((await r.json()).workspace.description, 'new text');
 
-  // Rename: id must NOT change (D1).
   r = await patch(`/api/workspaces/${origId}`, { name: 'After Rename' });
   assert.equal(r.status, 200);
   const renamed = (await r.json()).workspace;
   assert.equal(renamed.name, 'After Rename');
   assert.equal(renamed.id, origId, 'rename never recomputes the id');
-  // The old id still resolves (the store dir/key is unchanged).
   assert.equal((await get(`/api/workspaces/${origId}`)).status, 200);
 });
 
@@ -307,11 +234,9 @@ test('PATCH /api/workspaces/:id refusals: projectPaths/projectKeys 400, clashing
     { name: 'PATCH /api/workspaces/:id rejects projectPaths in the body -> 400 (immutability)', run: async () => {
       let r = await patch(`/api/workspaces/${workspace.id}`, { projectPaths: [a, b, c] });
       assert.equal(r.status, 400, 'projectPaths in PATCH body is rejected');
-      // projectKeys is likewise a derived field and must be rejected.
       r = await patch(`/api/workspaces/${workspace.id}`, { projectKeys: ['x', 'y'] });
       assert.equal(r.status, 400);
 
-      // The set is unchanged on disk.
       const got = (await (await get(`/api/workspaces/${workspace.id}`)).json()).workspace;
       assert.equal(got.projectPaths.length, 2);
     } },
@@ -339,7 +264,6 @@ test('DELETE /api/workspaces/:id: 409 while a live run/scan owns it, then {ok:tr
       assert.ok(Array.isArray(body.warnings));
       assert.equal((await get(`/api/workspaces/${workspace.id}`)).status, 404, 'gone after delete');
 
-      // Unknown / malformed id -> 404.
       assert.equal((await del('/api/workspaces/wks-nope-00000000')).status, 404);
       assert.equal((await del('/api/workspaces/not-a-ws-id')).status, 404);
     } },
@@ -348,8 +272,6 @@ test('DELETE /api/workspaces/:id: 409 while a live run/scan owns it, then {ok:tr
       const b = await freshRepo();
       const { workspace } = await (await post('/api/workspaces', { name: 'Busy', projectPaths: [a, b] })).json();
 
-      // Simulate a live workspace run/scan for this id in the runs Map. 'pausing'
-      // (mid-graceful-pause, orchestrator still persisting into the store) is live too.
       for (const status of ['running', 'pausing']) {
         runs.set('live-ws-1', { id: 'live-ws-1', workspaceId: workspace.id, status });
         const r = await del(`/api/workspaces/${workspace.id}`);
@@ -357,7 +279,6 @@ test('DELETE /api/workspaces/:id: 409 while a live run/scan owns it, then {ok:tr
       }
       runs.delete('live-ws-1');
 
-      // After the live entry clears, deletion proceeds.
       assert.equal((await del(`/api/workspaces/${workspace.id}`)).status, 200);
     } },
   ]);
@@ -422,14 +343,12 @@ test('POST /api/workspaces/:id/members is 409 while a run owns the workspace (a 
     const r = await post(`/api/workspaces/${workspace.id}/members`, { add: [c] });
     assert.equal(r.status, 409, `status=${o.status} blocks a membership change`);
   }
-  // A paused ordinary run holds the target no more than it does for a re-scan or a delete.
   runs.set('live-ws-m', { id: 'live-ws-m', kind: 'workspace-run', workspaceId: workspace.id, status: 'paused', orch: { workflowId: 'wf_default' } });
   try {
     assert.equal((await post(`/api/workspaces/${workspace.id}/members`, { add: [c] })).status, 200);
   } finally { runs.delete('live-ws-m'); }
 });
 
-/** Poll until `fn` returns a truthy value (bounded). */
 async function until(fn, ms = 15000) {
   const t0 = Date.now();
   for (;;) {
@@ -440,11 +359,10 @@ async function until(fn, ms = 15000) {
   }
 }
 
-/** Stop and forget every run of a workspace the test started (mock scans included). */
 function stopRunsOf(workspaceId) {
   for (const [id, r] of runs) {
     if (r.workspaceId !== workspaceId) continue;
-    try { r.orch && typeof r.orch.stop === 'function' && r.orch.stop(); } catch { /* best-effort */ }
+    try { r.orch && typeof r.orch.stop === 'function' && r.orch.stop(); } catch {}
     runs.delete(id);
   }
 }
@@ -507,12 +425,12 @@ test('POST /api/workspaces/:id/members is 409 while ANOTHER process (the CLI) ru
   const row = (id, ownerPid) => seedPipelineRow({ id, projectKey: workspace.projectKeys[0], workspaceKey: workspace.id, target: 'workspace',
     status: 'running', startedAt: now, ownerPid, ownerHost: hostname(), heartbeatAt: now });
   try {
-    row('c1100001', process.ppid);   // alive, and not this server
+    row('c1100001', process.ppid);
     const r = await post(`/api/workspaces/${workspace.id}/members`, { add: [c] });
     assert.equal(r.status, 409, 'a run the in-process runs map cannot see still owns the workspace');
     assert.match((await r.json()).error, /run or scan owns it/);
     getDb().prepare("DELETE FROM pipelines WHERE id = 'c1100001'").run();
-    row('c1100002', 2 ** 22 + 12345);   // a pid no process holds: the CLI crashed mid-run
+    row('c1100002', 2 ** 22 + 12345);
     const ok = await post(`/api/workspaces/${workspace.id}/members`, { add: [c] });
     assert.equal(ok.status, 200, 'a dead owner\'s row is reconciled, not obeyed');
     stopRunsOf(workspace.id);
@@ -530,8 +448,6 @@ test('the workspace list and detail name the automatic re-scan run while it owns
     const listed = (await (await get('/api/workspaces')).json()).workspaces.find((w) => w.id === workspace.id);
     assert.deepEqual(listed.rescan, { runId: 'auto-scan-r', pipelineId: 'abcd1234', paused: false });
     assert.deepEqual((await (await get(`/api/workspaces/${workspace.id}`)).json()).workspace.rescan, listed.rescan);
-    // A paused automatic re-scan still owns the workspace (it resumes into it); a reloaded page
-    // must show it paused, not spinning — its rescan-paused frame went out before the reload.
     Object.assign(runs.get('auto-scan-r'), { status: 'paused', orch: { workflowId: 'wf_workspace_scan' } });
     assert.deepEqual((await (await get(`/api/workspaces/${workspace.id}`)).json()).workspace.rescan,
       { runId: 'auto-scan-r', pipelineId: 'abcd1234', paused: true });
@@ -544,7 +460,6 @@ test('a member change the scan cannot read skips the re-scan with the reason, an
   const a = await freshRepo();
   const b = await freshRepo();
   const { workspace } = await (await post('/api/workspaces', { name: 'Unscannable', projectPaths: [a, b] })).json();
-  // A repository with no commit yet: createWorkspace accepts it, a scan never reads it (scan D5).
   const empty = await freshDir();
   spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: empty });
   const r = await post(`/api/workspaces/${workspace.id}/members`, { add: [empty] });
@@ -554,21 +469,18 @@ test('a member change the scan cannot read skips the re-scan with the reason, an
   assert.match(body.rescan.skipped, /read-only workspace scan/);
 });
 
-/** A 3-member workspace with a stored map (a → b over sampleMap's 3 edges; c in the map with no
- *  edges; with `spare` a fourth, d, as c) and one manual a → b edge. The map is stamped NOW: the server recommends with the real
- *  clock, and a map over 30 days old turns any member with edges into R4's "full". */
 async function mappedWorkspace(name, { extraEdge = null, spare = false } = {}) {
   const { saveWorkspaceScanResult, addWorkspaceManualEdge } = await import('../src/core/workspaces.mjs');
   const { sampleMap } = await import('./helpers/wsmap-stored.mjs');
   const [a, b, c] = [await freshRepo(), await freshRepo(), await freshRepo()];
   const d = spare ? await freshRepo() : null;
   const { workspace: ws } = await (await post('/api/workspaces', { name, projectPaths: [a, b, c, d].filter(Boolean) })).json();
-  await savePick(ws.id);   // the re-scans these tests start must not stop at needsModel
+  await savePick(ws.id);
   const k = (p) => ws.projectKeys[ws.projectPaths.indexOf(p)];
   const s = sampleMap({ keys: [k(a), k(b)], names: ['a', 'b'], name });
   s.map.members.push({ ...s.map.members[0], key: k(c), name: 'c', aliases: [] });
   if (d) s.map.members.push({ ...s.map.members[0], key: k(d), name: 'd', aliases: [] });
-  s.map.scannedAt = new Date().toISOString();   // never sampleMap's fixed date (see the doc comment)
+  s.map.scannedAt = new Date().toISOString();
   await saveWorkspaceScanResult(ws.id, { map: s.map, synthesis: s.synthesis });
   await addWorkspaceManualEdge(ws.id, { from: k(a), to: k(b), kind: 'http', display: 'zz-keep-a-b' });
   if (extraEdge === 'c-uses-a') await addWorkspaceManualEdge(ws.id, { from: k(c), to: k(a), kind: 'http', display: 'zz-c-uses-a' });
@@ -576,8 +488,6 @@ async function mappedWorkspace(name, { extraEdge = null, spare = false } = {}) {
 }
 const liveRunsOf = (id) => [...runs.values()].filter((e) => e.workspaceId === id && e.autoRescan && !['done', 'stopped', 'error'].includes(String(e.status).toLowerCase()));
 
-/** Sends a member change and goes on as soon as the new set of `size` projects is stored: its re-scan is only starting then.
- *  → { answer: the response, still to come } */
 async function changing(id, body, size) {
   const { readWorkspace } = await import('../src/core/workspaces.mjs');
   const answer = post(`/api/workspaces/${id}/members`, body);
@@ -689,7 +599,7 @@ test('remove with rescan: partial runs wf_workspace_resynth and saves through fi
   assert.equal(got.map.scannedAt, before.scannedAt, 'a partial re-scan keeps the scan date');
   assert.ok(got.map.resynthesizedAt);
   assert.deepEqual(got.overrides.manual.map((m) => m.display), ['zz-keep-a-b'], 'reviews of the members left survive');
-  const runDir = entry.orch.pipeline && entry.orch.pipeline.dir;   // entry.orch IS the harness (GraphOrchestrator extends RunHarness)
+  const runDir = entry.orch.pipeline && entry.orch.pipeline.dir;
   assert.ok(runDir, 'the run has a folder');
   assert.equal(existsSync(join(runDir, 'stored-map.json')), true, 'the harness froze the stored map');
   stopRunsOf(ws.id);
@@ -699,7 +609,7 @@ test('partial is never left paused: unavailable → recommended full + 400 on re
   const { ws, a } = await mappedWorkspace('Uncovered');
   testing.setAutoRescan(false);
   try { assert.equal((await post(`/api/workspaces/${ws.id}/members`, { add: [await freshRepo()] })).status, 200); }
-  finally { testing.setAutoRescan(true); }                     // the add's scan never ran: the map lacks the new member
+  finally { testing.setAutoRescan(true); }
   const rec = (await (await get(`/api/workspaces/${ws.id}/members/remove-impact?path=${encodeURIComponent(a)}`)).json()).recommendation;
   assert.equal(rec.level, 'full');
   assert.equal(rec.partialAvailable, false);
@@ -720,18 +630,15 @@ test('partial is never left paused: unavailable → recommended full + 400 on re
     return s === 'error' || s === 'paused' ? s : null;
   }, 30000);
   assert.equal(ended, 'error', 'a partial re-scan that cannot run ends; it never sits paused owning the workspace');
-  // The freeze runs AFTER the workspace fields are set, so the persisted error row names its workspace.
   assert.equal(endedState && endedState.target, 'workspace');
   assert.equal(endedState && endedState.workspaceId, ws.id);
 
-  // Layer 1: afterMembersChanged re-checks at launch — a partial asked for over an uncovered map starts a FULL scan.
   const out = await testing.afterMembersChanged(cur, [], { rescan: 'partial' });
   assert.equal(out.mode, 'full');
   assert.match(out.note, /partial re-scan could not run/);
   assert.equal(runs.get(out.runId).orch.workflowId, 'wf_workspace_scan');
   stopRunsOf(ws.id);
 
-  // The ended resynth owns nothing: Re-scan is not refused.
   const rescan = await post(`/api/workspaces/${ws.id}/scan`, {});
   assert.notEqual(rescan.status, 409, `Re-scan is not refused: ${await rescan.clone().text()}`);
   stopRunsOf(ws.id);
@@ -741,7 +648,7 @@ test('remove with rescan: none over a map that misses a member says so on the pr
   const { ws, a } = await mappedWorkspace('Short');
   testing.setAutoRescan(false);
   try { assert.equal((await post(`/api/workspaces/${ws.id}/members`, { add: [await freshRepo()] })).status, 200); }
-  finally { testing.setAutoRescan(true); }                     // the add's scan never ran: the map lacks the new member
+  finally { testing.setAutoRescan(true); }
   const body = await (await post(`/api/workspaces/${ws.id}/members`, { remove: a, rescan: 'none' })).json();
   assert.equal(body.recommendation.level, 'full');
   assert.equal(body.rescan.mode, 'none', 'the pick stands');
@@ -790,7 +697,7 @@ test('a chained run that starts from the previous run\'s branches still fires af
     request: { workspaceId: workspace.id, prompt: 'next step', mock: true } });
   const out = await testing.fireTicket(getTicket(t.id, { withRequest: true }));
   assert.deepEqual(out, { ok: true }, 'the new member starts from its default branch instead of failing the ticket');
-  for (const r of runs.values()) if (r.workspaceId === workspace.id && r.orch && r.kind !== 'scan') { try { r.orch.stop(); } catch { /* best-effort */ } }
+  for (const r of runs.values()) if (r.workspaceId === workspace.id && r.orch && r.kind !== 'scan') { try { r.orch.stop(); } catch {} }
 });
 
 test('a chained run still fires when a member\'s branch was dropped as unchanged (it starts from its source)', async () => {
@@ -800,8 +707,7 @@ test('a chained run still fires when a member\'s branch was dropped as unchanged
   const a = await freshRepo();
   const b = await freshRepo();
   const { workspace } = await (await post('/api/workspaces', { name: 'Dropped', projectPaths: [a, b] })).json();
-  spawnSync('git', ['branch', 'worca/prev-kept'], { cwd: a });   // a changed: its branch exists
-  // b changed nothing: teardown deleted 'worca/prev-dropped', so it does NOT exist in git.
+  spawnSync('git', ['branch', 'worca/prev-kept'], { cwd: a });
   seedPipelineRow({
     id: 'c0ffee02', projectKey: projectKey(a), workspaceKey: workspace.id, target: 'workspace', status: 'done',
     startedAt: new Date().toISOString(),
@@ -815,12 +721,8 @@ test('a chained run still fires when a member\'s branch was dropped as unchanged
     request: { workspaceId: workspace.id, prompt: 'next step', mock: true } });
   const out = await testing.fireTicket(getTicket(t.id, { withRequest: true }));
   assert.deepEqual(out, { ok: true }, 'the dropped member starts from main instead of failing the ticket');
-  for (const r of runs.values()) if (r.workspaceId === workspace.id && r.orch && r.kind !== 'scan') { try { r.orch.stop(); } catch { /* best-effort */ } }
+  for (const r of runs.values()) if (r.workspaceId === workspace.id && r.orch && r.kind !== 'scan') { try { r.orch.stop(); } catch {} }
 });
-
-// ───────────────────────────────────────────────────────────────────────────
-// POST /api/run — workspace target (§2.6)
-// ───────────────────────────────────────────────────────────────────────────
 
 test('POST /api/run workspace target validation: both/neither/no prompt -> 400, malformed/unknown workspaceId -> 404', async () => {
   const a = await freshRepo();
@@ -851,7 +753,6 @@ test('POST /api/run on a workspace with a vanished or de-gitted member -> 400', 
       const a = await freshRepo();
       const b = await freshRepo();
       const { workspace } = await (await post('/api/workspaces', { name: 'Vanish Run', projectPaths: [a, b] })).json();
-      // Remove a member after creation; the run target requires the full set.
       await rm(b, { recursive: true, force: true });
       const r = await post('/api/run', { workspaceId: workspace.id, prompt: 'x', mock: true });
       assert.equal(r.status, 400);
@@ -861,9 +762,6 @@ test('POST /api/run on a workspace with a vanished or de-gitted member -> 400', 
       const a = await freshRepo();
       const b = await freshRepo();
       const { workspace } = await (await post('/api/workspaces', { name: 'DeGit Run', projectPaths: [a, b] })).json();
-      // The member dir still exists, but its .git is gone (createWorkspace enforced
-      // isGitRepo; this only bites a member that BECAME a non-repo). The run target
-      // must reject it with a clean 400, not a mid-run worktree error event.
       await rm(join(b, '.git'), { recursive: true, force: true });
       const r = await post('/api/run', { workspaceId: workspace.id, prompt: 'x', mock: true });
       assert.equal(r.status, 400);
@@ -885,9 +783,6 @@ test('POST /api/run on a valid workspace returns {runId}, registers a workspace-
   const a = await freshRepo();
   const b = await freshRepo();
   const { workspace } = await (await post('/api/workspaces', { name: 'Valid Run', projectPaths: [a, b] })).json();
-  // A source ref that does not exist in any member is NOT rejected (the
-  // orchestrator resolves each member's default branch at run time). This is the
-  // single intentional divergence from the single-project line-320 guard.
   const r = await post('/api/run', { workspaceId: workspace.id, prompt: 'demo task', mock: true, sourceBranch: 'no-such-branch' });
   const { runId } = await r.json();
   await checkRows([
@@ -899,8 +794,6 @@ test('POST /api/run on a valid workspace returns {runId}, registers a workspace-
       assert.equal(r.status, 200);
       assert.match(runId, /[0-9a-f-]{8,}/);
 
-      // The route registered a workspace-run entry tagged with the workspace id and a
-      // primary projectDir = projects[0].projectDir (lowest projectKey).
       const entry = runs.get(runId);
       assert.ok(entry, 'run is registered in the runs Map');
       assert.equal(entry.workspaceId, workspace.id);
@@ -909,17 +802,10 @@ test('POST /api/run on a valid workspace returns {runId}, registers a workspace-
   ]);
 });
 
-// ───────────────────────────────────────────────────────────────────────────
-// summarizeRuns kind discriminator (the WS hello snapshot payload)
-// ───────────────────────────────────────────────────────────────────────────
-
 test('summarizeRuns carries a kind discriminator + workspaceId (no scanId)', async () => {
   runs.clear();
-  // A single-project run entry (as POST /api/run registers it).
   runs.set('r-proj', { id: 'r-proj', projectDir: '/x/proj', title: 't', status: 'running', startedAt: 'now', kind: 'run' });
-  // A workspace run entry.
   runs.set('r-ws', { id: 'r-ws', projectDir: '/x/prim', title: 't', status: 'running', startedAt: 'now', kind: 'workspace-run', workspaceId: 'wks-x-00000000' });
-  // A legacy entry with no kind defaults to 'run'.
   runs.set('r-legacy', { id: 'r-legacy', projectDir: '/x/legacy', title: 't', status: 'running', startedAt: 'now' });
 
   const byId = Object.fromEntries(summarizeRuns().map((r) => [r.runId, r]));
@@ -928,32 +814,15 @@ test('summarizeRuns carries a kind discriminator + workspaceId (no scanId)', asy
   assert.equal(byId['r-ws'].kind, 'workspace-run');
   assert.equal(byId['r-ws'].workspaceId, 'wks-x-00000000');
   assert.equal(byId['r-legacy'].kind, 'run', 'entries without a kind default to "run"');
-  // The off-pipeline scan and its scanId are retired: a scan is a workspace-run now.
   assert.ok(!('scanId' in byId['r-proj']));
   runs.clear();
 });
 
-// ───────────────────────────────────────────────────────────────────────────
-// ?workspaceId= list / detail / delete (route through the M1 ws-store helpers)
-// ───────────────────────────────────────────────────────────────────────────
-
-/** Seed a workspace + a finished pipeline in its store namespace through the
- *  PRODUCTION writers. Phase 3.6/3.7: the list (listWorkspacePipelines) + detail
- *  (readWorkspacePipeline) read the DB; seedWorkspacePipeline -> createPipeline +
- *  writeState inserts the workspace pipelines row, writes the REAL run dir (prompt.md
- *  + workspace-description.md) under store/workspaces/<id>/pipelines, AND writes the
- *  workspace store_meta. The run id is MINTED (A15(3)) — capture it; createPipeline's
- *  dir basename ends in -<id> so runDirIndex/lookupPipelineRow resolve it. Phase 3.13:
- *  the delete is INDEX-BASED, so we add the shared plans/reviews markdown on the FS +
- *  recordArtifact (store-root-relative) — that is what deletePipeline unlinks. */
 async function seedWorkspaceWithPipeline(name) {
   const a = await freshRepo();
   const b = await freshRepo();
   const { workspace } = await (await post('/api/workspaces', { name, projectPaths: [a, b] })).json();
   const wsRoot = join(homeDir, '.worca-cc', 'store', 'workspaces', workspace.id);
-  // Production-writer seed: createPipeline mints the id + writes the run dir, writeState
-  // persists the workspace row. projects[] (index-aligned with the workspace) supplies
-  // the workspace superset. The returned dir IS the on-disk run dir (ends in -<id>).
   const projects = workspace.projectKeys.map((k, i) => ({
     projectKey: k, projectDir: workspace.projectPaths[i], projectName: 'm',
   }));
@@ -962,15 +831,10 @@ async function seedWorkspaceWithPipeline(name) {
     baseName: 'ws-feature', datePrefix: '04-06-26',
     startedAt: '2026-06-04T00:00:00Z',
   }, projects);
-  // Pin the ws store_meta (createPipeline wrote one already) so name + projectPaths
-  // (the primaryDir / projectDir the list+detail routes resolve) are deterministic.
   writeStoreMeta(workspace.id, 'workspace', {
     key: workspace.id, id: workspace.id, name,
     projectKeys: workspace.projectKeys, projectPaths: workspace.projectPaths,
   });
-  // Shared markdown on the FS + indexed so the index-based delete (3.13) unlinks it.
-  // createPipeline does NOT write plan/review md (only the orchestrator does), so add
-  // them here at the paths the delete asserts, keyed on the MINTED run id.
   await mkdir(join(wsRoot, 'plans'), { recursive: true });
   await mkdir(join(wsRoot, 'reviews'), { recursive: true });
   await writeFile(join(wsRoot, 'plans', '04-06-26-ws-feature.md'), '# p', 'utf8');
@@ -990,7 +854,6 @@ test('GET /api/runs?workspaceId= lists stored and live workspace pipelines (othe
       assert.ok(Array.isArray(j.pipelines));
       assert.ok(j.pipelines.some((p) => p.id === runId), 'lists the seeded workspace pipeline');
 
-      // Malformed / unknown workspaceId -> 404.
       assert.equal((await get('/api/runs?workspaceId=not-a-ws-id')).status, 404);
       assert.equal((await get('/api/runs?workspaceId=wks-nope-00000000')).status, 404);
     } },
@@ -999,7 +862,6 @@ test('GET /api/runs?workspaceId= lists stored and live workspace pipelines (othe
         id: 'live-ws-2', pipelineId: null, projectDir: workspace.projectPaths[0],
         title: 'live', status: 'running', workspaceId: workspace.id, kind: 'workspace-run',
       });
-      // A live run for ANOTHER workspace must not leak in.
       runs.set('live-other', { id: 'live-other', title: 'other', status: 'running', workspaceId: 'wks-other-00000000', kind: 'workspace-run' });
 
       const j = await (await get(`/api/runs?workspaceId=${encodeURIComponent(workspace.id)}`)).json();
@@ -1017,9 +879,7 @@ test('GET /api/workspaces/:id/runs/:runId returns detail; unknown -> 404; bad ke
   assert.equal(r.status, 200);
   assert.equal((await r.json()).state.title, 'WS feature');
 
-  // Unknown run id under a known workspace -> 404.
   assert.equal((await get(`/api/workspaces/${workspace.id}/runs/nope`)).status, 404);
-  // Malformed workspace id -> 404 (no path-traversal surface; key validated).
   assert.equal((await get(`/api/workspaces/not-a-ws-id/runs/${runId}`)).status, 404);
   assert.equal((await get(`/api/workspaces/wks-nope-00000000/runs/${runId}`)).status, 404);
 });
@@ -1049,10 +909,6 @@ test('DELETE /api/runs/:id?workspaceId= is 409 while the workspace pipeline is l
   runs.clear();
 });
 
-// ───────────────────────────────────────────────────────────────────────────
-// Single-project regression (byte-identical behavior when no workspaceId)
-// ───────────────────────────────────────────────────────────────────────────
-
 test('GET /api/runs and DELETE /api/runs/:id 400 without projectDir/workspaceId', async () => {
   await checkRows([
     { name: 'regression: GET /api/runs?projectDir= still 400s without projectDir/workspaceId', run: async () => {
@@ -1066,7 +922,6 @@ test('GET /api/runs and DELETE /api/runs/:id 400 without projectDir/workspaceId'
   ]);
 });
 
-// test/workspaces-api.test.mjs — append (imports gain `projectKey` from '../src/core/store.mjs' and `basename` from 'node:path')
 function freshFolder() {
   const dir = tmpDir('worca-cc-wsapi-folder-');
   writeFileSync(join(dir, 'notes.txt'), 'n\n');
@@ -1074,8 +929,6 @@ function freshFolder() {
   return dir;
 }
 
-/** A mock run parks at wf_default's clarify gate (humanInLoop:false too): answer each question as auto mode would until
- *  the run settles (entry.settled: the harness's finally — teardown included — has run). */
 async function settle(runId, ms = 120000) {
   const entry = testing.liveRunEntry(runId);
   const answered = new Set();
@@ -1129,7 +982,7 @@ test('POST /api/workspaces/metrics-scan lists a Folder member as one that cannot
 test('POST /api/run on a workspace whose Folder member is over the copy limits: 413 FOLDER_TOO_BIG before any row exists', async () => {
   const a = await freshRepo();
   const f = freshFolder();
-  for (const n of ['n1.txt', 'n2.txt']) writeFileSync(join(f, n), 'n\n');          // 3 files with notes.txt
+  for (const n of ['n1.txt', 'n2.txt']) writeFileSync(join(f, n), 'n\n');
   assert.equal((await post('/api/projects', { name: 'WS Big Notes', path: f })).status, 200);
   const cr = await post('/api/workspaces', { name: 'Folder Too Big', projectPaths: [a, f] });
   assert.equal(cr.status, 201);
@@ -1171,8 +1024,6 @@ test('POST /api/workspaces/:id/members never discovers a Folder member\'s origin
   const inner = join(outer, 'notes');
   await mkdir(inner);
   writeFileSync(join(inner, 'n.txt'), 'n\n');
-  // A registered Folder project inside a repository (POST /api/projects refuses NESTED_IN_REPO): its `git remote -v`
-  // would answer for the outer repository and cache that as the folder's team-metrics and team-policy home.
   getDb().prepare("INSERT INTO projects (key, name, path, created_at, vcs) VALUES (?, 'WS Nested Notes', ?, ?, 'none')")
     .run(projectKey(inner), inner, new Date().toISOString());
   const { workspace } = await (await post('/api/workspaces', { name: 'Discover', projectPaths: [a, b] })).json();
@@ -1181,7 +1032,6 @@ test('POST /api/workspaces/:id/members never discovers a Folder member\'s origin
     const r = await post(`/api/workspaces/${workspace.id}/members`, { add: [d, inner] });
     assert.equal(r.status, 200, await r.clone().text());
   } finally { testing.setAutoRescan(true); }
-  // Discovery is fire-and-forget: wait for the Git member's two answers, then a little longer for any other.
   const kd = projectKey(d);
   for (const t0 = Date.now(); !(readTeamMetricsPrefs(kd) && readTeamPolicyPrefs(kd));) {
     if (Date.now() - t0 > 10000) assert.fail('the Git member was never discovered');
@@ -1222,8 +1072,8 @@ test('POST /api/run on a workspace refreshes a stale git answer before it decide
   const b = await freshRepo();
   const { workspace } = await (await post('/api/workspaces', { name: 'Stale Git', projectPaths: [a, b] })).json();
   const saved = process.env.WORCA_GIT;
-  delete process.env.WORCA_GIT;                                         // the stored answer, not the runner's WORCA_GIT=1
-  gitCap.set({ available: false, checkedAt: 0 });                       // "missing", probed long ago
+  delete process.env.WORCA_GIT;
+  gitCap.set({ available: false, checkedAt: 0 });
   let n = 0;
   gitCap.useProbe(async () => { n += 1; return { available: true, path: '/g', version: '2', reason: 'ok', checkedAt: Date.now() }; });
   let r;
@@ -1255,7 +1105,7 @@ test('GET / POST /api/workspaces/:id/sync never runs git in a Folder member (nes
   const other = join(outerParent, 'other'); g(outerParent, 'clone', '-q', bare, other);
   writeFileSync(join(other, 'up.txt'), 'u\n'); g(other, 'add', '-A'); g(other, 'commit', '-q', '-m', 'up'); g(other, 'push', '-q', 'origin', 'main');
   const head0 = g(outer, 'rev-parse', 'HEAD');
-  const inner = join(outer, 'notes');   // a legacy registered Folder project inside a repository (POST /api/projects refuses it now)
+  const inner = join(outer, 'notes');
   getDb().prepare("INSERT INTO projects (key, name, path, created_at, vcs) VALUES (?, 'WS Sync Nested Notes', ?, ?, 'none')")
     .run(projectKey(inner), inner, new Date().toISOString());
   for (const paths of [[a, f], [a, inner]]) {
@@ -1270,10 +1120,6 @@ test('GET / POST /api/workspaces/:id/sync never runs git in a Folder member (nes
   }
   assert.equal(g(outer, 'rev-parse', 'HEAD'), head0, 'the enclosing repository moved');
 });
-
-// ───────────────────────────────────────────────────────────────────────────
-// Import candidates: the creation wizard's Add… / paste box
-// ───────────────────────────────────────────────────────────────────────────
 
 test('POST /api/workspaces/import-candidates refusals: 400 without a path, for a non-array paths, a non-string text, past 100 paths', async () => {
   await checkRows([

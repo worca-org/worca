@@ -1,4 +1,3 @@
-// test/no-project-identity.test.mjs — P3: the one reserved store key for runs without a project.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, sep } from 'node:path';
@@ -25,9 +24,9 @@ test('a run work folder maps to the reserved key; its neighbours keep their own 
   const work = noProjectWorkDir('abcd1234');
   assert.equal(work, join(worcaHome(), 'runs', 'abcd1234', 'work'));
   assert.equal(isNoProjectWorkDir(work), true);
-  assert.equal(isNoProjectWorkDir(`${work}${sep}..${sep}work`), true, 'resolved, not string-compared');   // join() would normalize the .. away
+  assert.equal(isNoProjectWorkDir(`${work}${sep}..${sep}work`), true, 'resolved, not string-compared');
   assert.equal(projectKey(work), NO_PROJECT_KEY);
-  const upper = process.platform === 'win32' ? [] : [join(worcaHome(), 'runs', 'ABCD1234', 'work')];   // NTFS folds case (below)
+  const upper = process.platform === 'win32' ? [] : [join(worcaHome(), 'runs', 'ABCD1234', 'work')];
   for (const d of [join(worcaHome(), 'runs', 'abcd1234'), ...upper,
     join(worcaHome(), 'runs', 'abcd1234', 'repos', 'x'), join(home, 'elsewhere', 'runs', 'abcd1234', 'work')]) {
     assert.equal(isNoProjectWorkDir(d), false, d);
@@ -52,7 +51,7 @@ test('runProjectDir: the reserved key resolves to the row\'s own work folder and
 
 test('a run work folder can never be added as a project', async () => {
   await assert.rejects(addProject({ name: 'Work', path: noProjectWorkDir('abcd1234') }), { message: 'this folder belongs to a run without a project' });
-  mkdirSync(noProjectWorkDir('abcd1234'), { recursive: true });   // an existing work folder (no .git) inside a git work tree
+  mkdirSync(noProjectWorkDir('abcd1234'), { recursive: true });
   mkdirSync(join(home, '.git'));
   assert.throws(() => insertProject({ name: 'Work', path: noProjectWorkDir('abcd1234') }, { gitOn: false }), { message: 'this folder belongs to a run without a project' });
   assert.equal(countProjects(), 0);

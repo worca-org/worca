@@ -1,17 +1,3 @@
-// src/core/graph/build-plan-workflow.mjs
-// The shipped Build a plan workflow (plan 03 C8, README S15). Seeded by schema V113 as a v2 row (INSERT OR IGNORE), so
-// a user who edits or deletes it keeps their choice; refreshed on later bumps only while the stored shape is one worca
-// shipped (BUILD_PLAN_SHIPPED_FINGERPRINTS), exactly like the Presentation seed.
-//
-//   Task (seeds the plan store) ─plan─▶ Decompose ─tasks─▶ implementer ─done─▶ reviewer ─pass─▶ End
-//        ├──────────────────────────plan──────────────────────▲                  ▲  └─review (≤3)─▶ implementer.fix
-//        └──────────────────────────plan─────────────────────────────────────────┘
-//
-// The Task step's `planStoreSeed` is what makes it take a plan (src/shared/graph/takes-plan.mjs): the task document IS
-// the plan, so there is no planner. The decomposer starts from the tasks the plan lists and hands each to its own
-// implementer, wired as the Provided Plan seed wires its own. The first shape's five wires keep their ids (w6 and w7
-// are the decompose step's): a loop budget is stored by wire id (a project's config_workflow_wires, a run's overlay),
-// so the review loop stays w4. No code outside this file and its seed lines names it.
 import { deepFreeze } from './builtin-workflows.mjs';
 
 export const BUILD_PLAN_WORKFLOW_ID = 'wf_build_plan';
@@ -41,11 +27,6 @@ export const GRAPH_BUILD_PLAN_WORKFLOW = deepFreeze({
   ],
 });
 
-/** Every shape this workflow has been SHIPPED as before the current one, newest last. When the shape changes, append
- *  the OUTGOING fingerprint here and bump SCHEMA_VERSION (the procedure is the one presentation-workflow.mjs
- *  documents): an install still holding an unedited older shape is refreshed on the bump, an edited or deleted one is
- *  left alone. */
 export const BUILD_PLAN_SHIPPED_FINGERPRINTS = Object.freeze([
-  // The first shape (plan 03 C8): task → implementer ⇄ reviewer → End, with no decompose step.
   'n_end,n_impl,n_review,n_task|w1,w2,w3,w4,w5',
 ]);

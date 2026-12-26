@@ -1,6 +1,3 @@
-// test/ui-scripts-view.test.mjs — the Scripts page's list half (scripts-workbench §5.1):
-// the pure renderers, the controller against a fake api, and one booted-app pass for
-// the rail entry, the route and the no-prose rule.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,7 +12,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -60,7 +56,7 @@ function fakeApi(over = {}) {
 function mountCtl(over = {}, apiOver = {}) {
   const host = doc.createElement('div');
   const msgEl = doc.createElement('div');
-  doc.body.replaceChildren(host, msgEl);   // focus()/activeElement only work on an ATTACHED node
+  doc.body.replaceChildren(host, msgEl);
   const nav = [];
   const asked = [];
   const api = fakeApi(apiOver);
@@ -239,7 +235,7 @@ test('the controller: a Delete, Duplicate or Save answered after the person open
   await checkRows([
     ['remove', '.script-delete', ok({ ok: true })],
     ['duplicate', '.script-duplicate', ok({ meta: { key: 'copy' } })],
-    ['writeCases', '.script-save', ok({ cases: [] })],   // a new script's Save writes its test cases, then opens its page
+    ['writeCases', '.script-save', ok({ cases: [] })],
   ].flatMap((row) => [true, false].map((leaves) => [...row, leaves])).map(([call, press, answer, leaves]) => ({ name: `${call}${leaves ? ', left' : ''}`, run: async () => {
     const [late, release] = held(answer);
     const { host, nav, ctl } = mountCtl({}, { [call]: late });
@@ -266,7 +262,6 @@ test('the controller: while another script loads, Save, Delete and Duplicate act
     field.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
   };
   const writes = (api) => api.calls.filter(([call]) => ['create', 'update', 'remove', 'duplicate'].includes(call));
-  /** A page whose read of `other` waits for release(). */
   const page = (over = {}, apiOver = {}) => {
     const [late, release] = held(nodeScript('other'));
     return { ...mountCtl(over, { read: async (key) => (key === 'other' ? late() : nodeScript(key)), ...apiOver }), release };
@@ -587,7 +582,7 @@ test('the controller: a Delete answered while its own script still shows, painte
   await ctl.route('runTests');
   host.querySelector('.script-delete').click();
   await tick(); await tick();
-  host.querySelector('.wz-step-pill[data-step="1"]').click();   // the runtime picker takes the page's place
+  host.querySelector('.wz-step-pill[data-step="1"]').click();
   await tick();
   assert.equal(host.querySelector('.script-delete'), null);
   release();
@@ -622,13 +617,11 @@ test('the controller: onChanged refetches, onFrame is inert, destroy empties the
   ctl.onChanged();
   await tick(); await tick();
   assert.equal(api.calls.filter((c) => c[0] === 'list').length, 2);
-  ctl.onFrame({ type: 'scriptbench-line', benchId: 'bench_1', text: 'x' });   // no throw
+  ctl.onFrame({ type: 'scriptbench-line', benchId: 'bench_1', text: 'x' });
   assert.equal(ctl.isDirty(), false);
   ctl.destroy();
   assert.equal(host.children.length, 0);
 });
-
-// ---- the booted app: the rail entry, the route, the frames ------------------
 
 class WSStub {
   constructor() { this.readyState = 1; this.sent = []; this._l = {}; WSStub.last = this; }
@@ -668,7 +661,6 @@ async function boot({ scripts = SCRIPTS } = {}) {
     window.dispatchEvent(new window.Event('hashchange'));
     for (let i = 0; i < 4; i += 1) await tick();
   };
-  // #workflows/scripts only opens the Library: the sheet mounts the Scripts controller.
   await go('workflows/scripts/new');
   return { window, go, seen };
 }
@@ -703,7 +695,6 @@ test('a host WITH python: the list drops the chip, and the reason is the probe`s
   assert.equal(card.querySelector('.script-runtime').textContent, 'python', 'the runtime chip stays either way');
   const missing = buildScriptCard(SCRIPTS[2], { doc, runtimes: RUNTIMES, caseState: new Map() });
   assert.equal(missing.querySelector('.script-warn').textContent, 'python not found');
-  // The whole list, both ways: no other card ever grows or loses a chip.
   const pane = renderScriptsList(SCRIPTS, { doc, runtimes: withPython, caseState: new Map() });
   assert.equal(pane.querySelectorAll('.script-warn').length, 0);
   assert.equal(renderScriptsList(SCRIPTS, { doc, runtimes: RUNTIMES, caseState: new Map() }).querySelectorAll('.script-warn').length, 1);
@@ -763,11 +754,10 @@ test('a saved script whose test cases did not go through says why, and not that 
 test('openDraft paints the draft even when a later route() supersedes its own (a scripts-changed frame during the runtimes probe)', async () => {
   const held = [];
   let calls = 0;
-  // The first two probes hang until released (the draft's own route, then the frame's); later ones answer at once.
   const s = await mountCtl({}, { runtimes: () => (++calls <= 2 ? new Promise((r) => held.push(() => r(ok(RUNTIMES)))) : Promise.resolve(ok(RUNTIMES))) });
   const opened = s.ctl.openDraft({ meta: { key: 'runLint', displayName: 'Run lint', runtime: 'shell', inputs: [], outputs: [] }, source: 'npm run lint', cases: [] });
-  s.ctl.onChanged();                                  // the frame: a second route() while the first awaits its probe
-  held[0]();                                          // the superseded route answers first and paints nothing
+  s.ctl.onChanged();
+  held[0]();
   await tick(); await tick();
   held[1]();
   await opened;

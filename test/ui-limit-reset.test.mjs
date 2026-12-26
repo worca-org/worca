@@ -1,8 +1,3 @@
-// test/ui-limit-reset.test.mjs — the usage-limit pause notice in the UI: the run page's Overview
-// banner (states A–D), the "Resume at" button and its split-menu item, Cancel, the History
-// detail's notice, the minute countdown tick, the Runs-list row note and the Settings checkbox.
-// Harness: the REAL index.html + app.js booted once for the file (test/helpers/shared-app-boot.mjs), with the URL-armed
-// fetch router of test/ui-resume-at.test.mjs; the History case opens through test/helpers/history-detail-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -14,16 +9,14 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const PROJECT = '/tmp/proj-limit-reset';
 
-const hhmm = (ms) => clockTime(ms, { now: Date.now() });   // on this computer's own clock, 12 or 24 hours
+const hhmm = (ms) => clockTime(ms, { now: Date.now() });
 const MIN = 60_000;
 const DETAIL_TEXT = 'Claude hit its session limit';
 
-/** Mutable server state the fetch router reads. */
 function makeServer() {
   return { tickets: [], settings: { resumeAfterUsageLimit: false }, resumeStatus: 200, posts: [], deletes: [] };
 }
 
-// The fetch router over the test's server state (boot() swaps it in); the file's answers, at the boot and after.
 let server = makeServer();
 const json = (body, status = 200) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
 function route(url, opts = {}) {
@@ -54,7 +47,6 @@ function route(url, opts = {}) {
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: route });
 const bootDetail = detailOn(app).detail;
 
-// The one shared app, reset to the test's UI level and server state.
 async function boot({ level, server: state = makeServer() } = {}) {
   server = state;
   await app.fresh(level ? { level } : {});
@@ -62,7 +54,6 @@ async function boot({ level, server: state = makeServer() } = {}) {
   return { window: app.window, doc: app.document, recv: app.recv, settle, go: app.go, fetchCalls: app.calls, server };
 }
 
-/** A usage-limit-paused run is open on its run page. */
 async function pausedCard(ctx, { limitResetAt, reason = 'usage_limit', detail = DETAIL_TEXT } = {}) {
   const { doc, recv, settle, go } = ctx;
   go('runs');
@@ -77,7 +68,6 @@ async function pausedCard(ctx, { limitResetAt, reason = 'usage_limit', detail = 
   return page;
 }
 
-// Run page restyle run 07: the notice is the Progress card's row that needs you, case 4 (and the saved page's too).
 const NOTICE = '.rov-lead > .rov-need[data-need="usage-limit"]';
 const copyOf = (page) => page.querySelector(`${NOTICE} .rov-need-text`);
 const iso = (ms) => new Date(ms).toISOString();
@@ -149,7 +139,6 @@ test('C: a schedules-changed frame moves an open page B→C; Cancel deletes the 
   assert.ok(page.querySelector(`${NOTICE} .limit-resume`));
 });
 
-/** Browsers blur a focused button the moment it becomes disabled; jsdom does not. Mimic the browser. */
 function blurOnDisable(btn) {
   const proto = Object.getPrototypeOf(btn);
   const desc = Object.getOwnPropertyDescriptor(proto, 'disabled') || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(proto), 'disabled');
@@ -160,8 +149,6 @@ function blurOnDisable(btn) {
   });
 }
 
-/** The notice lives on Details › Overview, hidden while the run page shows its glance; a hidden
- *  button takes no focus (jsdom 30, as browsers), so the keyboard tests open the Overview first. */
 async function onOverview(ctx) {
   ctx.go('running/r1/details/overview');
   await ctx.settle(8);
@@ -202,7 +189,6 @@ test('keyboard: a later repaint (the schedules-changed frame after the request) 
   await ctx.settle(8);
   const cancel = page.querySelector(`${NOTICE} .limit-cancel`);
   assert.equal(ctx.doc.activeElement, cancel);
-  // The server's broadcast arrives after the POST resolved: schedulesView reloads and the notice repaints.
   ctx.recv({ type: 'schedules-changed' });
   await ctx.settle(10);
   const rebuilt = page.querySelector(`${NOTICE} .limit-cancel`);
@@ -221,7 +207,7 @@ test('B′: a reset more than the margin past reads "It reset at" with no button
 
 test('run rows: a limit that has just reset is not said to reset', async () => {
   const ctx = await boot({ level: 'simple' });
-  await pausedCard(ctx, { limitResetAt: iso(Date.now() - 2 * MIN) });   // the resume waits some minutes more
+  await pausedCard(ctx, { limitResetAt: iso(Date.now() - 2 * MIN) });
   ctx.go('runs');
   await ctx.settle(8);
   const sub = ctx.doc.querySelector('a.runs-row .runs-row-sub').textContent;
@@ -248,7 +234,6 @@ test('D: a firing ticket reads "resuming…"', async () => {
   assert.match(copyOf(page).textContent, /resuming…/);
 });
 
-// The notice, the button and the menu item at one UI level.
 async function noticeAtLevel(level) {
   const ctx = await boot({ level });
   const reset = Date.now() + 2 * 60 * MIN;
@@ -318,7 +303,7 @@ test('countdown: one 60s interval while B is painted, cleared once the run resum
   globalThis.clearInterval = (id) => { cleared.add(id); return clear(id); };
   try {
     const ctx = await boot({ level: 'simple' });
-    const boottime = new Set(made);                    // the budget poller also ticks every 60s
+    const boottime = new Set(made);
     await pausedCard(ctx, { limitResetAt: iso(Date.now() + 2 * 60 * MIN) });
     const mine = made.filter((id) => !boottime.has(id));
     assert.equal(mine.length, 1, 'exactly one minute interval while B is painted');
@@ -379,7 +364,6 @@ test('settings: #budgetLimitResume paints from GET, Save posts resumeAfterUsageL
   assert.equal(saved.settings.resumeAfterUsageLimit, false);
 });
 
-// The same opt-in boolean pattern, on Settings › Runs › Pull requests.
 test('settings: #prAutoDescribe paints from GET, Save posts autoGeneratePrDescription alone', async () => {
   const server = makeServer();
   server.settings = { autoGeneratePrDescription: false };
@@ -399,8 +383,6 @@ test('settings: #prAutoDescribe paints from GET, Save posts autoGeneratePrDescri
   assert.deepEqual(saved.settings, { autoGeneratePrDescription: true });
 });
 
-// Run page restyle run 07: on the saved page the minute tick and the schedules frames repaint through paintHdLive, whose
-// end repaints the row that needs you (no head paint comes with them).
 test('History: a schedules-changed frame moves the saved row B→C', async () => {
   server = makeServer();
   const reset = Date.now() + 2 * 60 * MIN;

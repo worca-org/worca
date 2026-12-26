@@ -1,4 +1,3 @@
-// test/tab-tools.test.mjs — what the chat's tab tools do and refuse (issue 1064 slice 3).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -16,7 +15,6 @@ const THREADS = { [WS]: { owner: '', projectKey: null, workspaceId: 'wks-1' }, [
 const PNG = Buffer.from('\x89PNG fake');
 let shotOut = { note: null, painted: true, png: PNG, width: 1280, height: 800, title: 'T', text: 'page text', console: ['TypeError: x'] };
 let web = { enabled: true, allowedDomains: ['docs.example.com'] };
-/** A fake resolver: no test reaches the real DNS. rebind.example.com has one private answer among public ones. */
 const RESOLVE = async (h) => {
   if (h === 'rebind.example.com') return [{ address: '93.184.216.34' }, { address: '127.0.0.1' }];
   if (h === 'nxdomain.example.com') throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
@@ -37,7 +35,6 @@ before(async () => {
     thread: (id) => THREADS[id] || null,
     workspaceMembers: async (id) => ({ 'wks-1': ['app-1', 'api-2'], 'wks-empty': [] })[id] || [],
     web: () => web,
-    // 4400: in the Actions range; 3000: only "All local ports" lets it in, so only for an address the person chose.
     previewRefusal: async (port, { model = false } = {}) => { refusals.push({ port, model });
       return port === 4400 || (port === 3000 && !model) ? null : `Port ${port} is outside the ports Worca previews`; },
     previewBase: async (port) => ({ origin: 'http://127.0.0.1:4317', prefix: `/preview/${port}/tok/`, done: () => { revoked += 1; } }),
@@ -167,7 +164,7 @@ const fileCalls = [];
 const fileTarget = async (threadId, { path, line, endLine, member }) => {
   fileCalls.push({ threadId, path, member });
   const f = FILE_ROWS[path];
-  if (!f) throw new lib.TabToolError(`open_tab: ${path} is not in this chat's project`, 'NOT_FOUND');   // lib: the module before() imports
+  if (!f) throw new lib.TabToolError(`open_tab: ${path} is not in this chat's project`, 'NOT_FOUND');
   if (line != null && (f.type === 'dir' || line > f.lines)) throw new lib.TabToolError('open_tab: bad line', 'BAD_LINE');
   return { path, type: f.type, ...(line ? { line } : {}), ...(endLine ? { endLine } : {}), root: null, ...(member ? { member } : {}) };
 };
@@ -193,32 +190,26 @@ test('open_tab: an open file or address is brought forward, not opened twice; it
 });
 
 test('open_tab: a project-scope Files tab of the same path is NOT the chat\'s file (a new chat tab opens)', async () => {
-  // THREADS gains `[DEDUPE]: { owner: '', projectKey: 'app-3' }` with `const DEDUPE = 'ask_0000eeee';` (NOT ask_0000dddd:
-  // the file's read row uses that as the gone chat; a fresh project keeps the other project-scope fixtures untouched).
-  // The web policy fake allows docs.example.com (line ~84).
   mirror.replace('', 'project:app-3', [{ id: 'tab_proj1', kind: 'files', target: { path: 'src/a.js' }, at: 1 }]);
   const r = await tools.open(DEDUPE, { kind: 'files', path: 'src/a.js' }, { turn: 'T5' });
   assert.notEqual(r.tabId, 'tab_proj1');
   assert.equal(r.focused, undefined);
   assert.equal(mirror.list('', `chat:${DEDUPE}`).length, 1);
   mirror.replace('', 'project:app-3', [{ id: 'tab_proj2', kind: 'browser', url: 'https://docs.example.com/', at: 2 }]);
-  // an address in the project scope IS the same page: brought forward
   const b = await tools.open(DEDUPE, { kind: 'browser', url: 'https://docs.example.com/' }, { turn: 'T5' });
   assert.deepEqual([b.tabId, b.focused], ['tab_proj2', true]);
 });
 
 test('open_tab: at most 3 per turn (refusals free); a new turn starts again; endTurn forgets', async () => {
-  // its own chat (THREADS gains `[CAP]: { owner: '', projectKey: 'app-4' }`, `const CAP = 'ask_0000ffff';`): the five
-  // opens below must not meet the 8-pending limit together with the other rows' tabs of ask_0000aaaa
   const T = 'T3';
-  const base = tools.openCounts();   // the earlier rows' turns (T1, T2, T5) were never ended
+  const base = tools.openCounts();
   await refuses(tools.open(CAP, { kind: 'files', path: 'nope.js' }, { turn: T }), 'NOT_FOUND');
   for (const k of ['files', 'files', 'terminal']) await tools.open(CAP, { kind: k }, { turn: T });
   await refuses(tools.open(CAP, { kind: 'files' }, { turn: T }), 'TOO_MANY');
   assert.equal((await tools.open(CAP, { kind: 'files' }, { turn: 'T4' })).ok, true);
   tools.endTurn(T);
   assert.equal((await tools.open(CAP, { kind: 'files' }, { turn: T })).ok, true);
-  assert.equal(tools.openCounts(), base + 2);   // T3 again and T4
+  assert.equal(tools.openCounts(), base + 2);
 });
 
 test('headerTabs: a mirrored files tab with a target lists its path and line', () => {
@@ -252,7 +243,7 @@ test('model-chosen addresses keep to the Actions range: open_tab and captures of
   assert.deepEqual(refusals.at(-1), { port: 3000, model: true });
   const id = (await tools.open(CHAT, { kind: 'browser', url: 'http://localhost:4400/mine' })).tabId;
   const rows = mirror.list('', `chat:${CHAT}`).map((t) => (t.id === id ? { ...t, url: 'http://localhost:3000/x' } : t));
-  mirror.replace('', `chat:${CHAT}`, rows);   // the person moved the assistant's tab to another port: it stays the assistant's
+  mirror.replace('', `chat:${CHAT}`, rows);
   await refuses(tools.screenshot(CHAT, { tabId: id }), 'PREVIEW_REFUSED');
   assert.deepEqual(refusals.at(-1), { port: 3000, model: true });
   assert.match(lib.modelPortRefusal(3000, { low: 4400, high: 4499 }), /Port 3000 .*4400–4499.*Ask the user to open it/);

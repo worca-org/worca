@@ -1,17 +1,3 @@
-// scripts/promo-common.mjs — what the three promo video script cards share (promoVoices,
-// promoNarrate, promoRender): the setup answers, the pipeline-dir layout, and the ElevenLabs
-// key and origin readers. The ElevenLabs transport and the timing helpers that replace afinfo
-// (an MP3 frame counter, word timing from the TTS alignment or estimated from the pace) live in
-// src/core/elevenlabs.mjs; this file imports and re-exports them.
-//
-// The ElevenLabs key is read from the ENVIRONMENT only (`ELEVENLABS_API_KEY`: the engine
-// puts a key typed into the setup form there for script children, held in memory; otherwise
-// it is the user's own variable). It travels in the `xi-api-key` header to the ElevenLabs
-// API and nowhere else, and every message that could echo it goes through redactKey().
-//
-// Its one worca import is src/core/elevenlabs.mjs, which imports only pure Node modules (a
-// script child runs with WORCA_HOME stripped). The kit tools (assets/promo-kit/tools/*.mjs) are
-// loaded lazily, at call time, so a card that never needs one never depends on it.
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ELEVEN_BASE } from '../src/core/elevenlabs.mjs';
@@ -34,7 +20,6 @@ export const DEFAULT_SETUP = Object.freeze({
   mascotAmount: 40, narrated: false, voiceGender: 'either', music: true,
 });
 
-/** The kit's SFX names (assets/promo-kit/film/kit.js `F.SFX`) when the kit cannot be read. */
 export const FALLBACK_SFX = Object.freeze(['whoosh', 'whoosh-short', 'swoosh-up', 'swish-down', 'pop', 'pop-high', 'bubble',
   'click', 'tap', 'type', 'boing', 'thud', 'squash', 'ding', 'success', 'sparkle', 'stamp', 'slide', 'zip', 'tick', 'step',
   'hop', 'land', 'snore', 'alarm', 'scratch', 'drumroll', 'confetti', 'lock', 'buzz', 'cash', 'chime', 'rise', 'impact',
@@ -43,12 +28,9 @@ export const FALLBACK_SFX = Object.freeze(['whoosh', 'whoosh-short', 'swoosh-up'
 export const KIT_DIR_URL = new URL('../assets/promo-kit/', import.meta.url);
 export const KIT_JS_URL = new URL('film/kit.js', KIT_DIR_URL);
 
-/** One kit tool module, imported at call time (`find-tools`, `init-film`, `mix`, …). */
 export async function loadKitTool(name) {
   return import(new URL(`tools/${name}.mjs`, KIT_DIR_URL).href);
 }
-
-// ── files ───────────────────────────────────────────────────────────────────────
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
@@ -57,7 +39,6 @@ export function readJson(path) {
   try { return JSON.parse(readFileSync(path, 'utf8').replace(/^﻿/, '')); } catch { return null; }
 }
 
-/** Write JSON atomically (tmp + rename), creating the folder. */
 export function writeJson(path, value) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
@@ -70,7 +51,6 @@ export function writeText(path, text) {
   writeFileSync(path, text, 'utf8');
 }
 
-/** The pipeline-dir layout the lanes agreed on (`P/promo/…`). */
 export function promoPaths(pipelineDir) {
   const promo = join(pipelineDir, 'promo');
   return {
@@ -89,14 +69,10 @@ export function promoPaths(pipelineDir) {
     music: join(promo, 'audio', 'music'),
     sfx: join(promo, 'audio', 'sfx'),
     videoMd: join(promo, 'video.md'),
-    // Indexed run artifacts: an `extraFiles` glob is ONE directory under the pipeline dir,
-    // so the deliverables live at P/video/, not under P/promo/.
     video: join(pipelineDir, 'video'),
   };
 }
 
-/** The values of a form answers file: the `{form, version, values}` wrapper, a flat object, or a
- *  clarifier question list (`{questions: [{id, answer}]}`). null when there is nothing usable. */
 export function answerValues(doc) {
   if (!isObject(doc)) return null;
   if (isObject(doc.values)) return doc.values;
@@ -120,7 +96,6 @@ const bool = (v, dflt) => {
   return dflt;
 };
 
-/** '30 s' | '60' | '2.5 min' | 90 → the nearest of 30/60/90/150 seconds. */
 export function parseLength(value) {
   if (value === undefined || value === null || value === '') return null;
   const s = String(value).trim().toLowerCase();
@@ -130,7 +105,6 @@ export function parseLength(value) {
   return LENGTHS.reduce((best, x) => (Math.abs(x - secs) < Math.abs(best - secs) ? x : best), LENGTHS[0]);
 }
 
-/** Normalize setup values (any of the accepted shapes) onto DEFAULT_SETUP. Pure. */
 export function normalizeSetup(values) {
   const v = isObject(values) ? values : {};
   const out = { ...DEFAULT_SETUP };
@@ -149,10 +123,6 @@ export function normalizeSetup(values) {
   return out;
 }
 
-/**
- * The setup answers: a bound answers input (`answersPath`) first, then the setup form's port
- * file `P/promo-setup.json`, then the agent's `P/promo/setup.json`; defaults when none reads.
- */
 export function readSetup(pipelineDir, { answersPath = null } = {}) {
   const p = promoPaths(pipelineDir || '.');
   for (const file of [answersPath, p.setupPort, p.setupFile]) {
@@ -163,7 +133,6 @@ export function readSetup(pipelineDir, { answersPath = null } = {}) {
   return { ...DEFAULT_SETUP };
 }
 
-/** The kit's SFX names, read from kit.js `F.SFX = [...]`; FALLBACK_SFX when absent. */
 export function kitSfxNames(kitJsPath = KIT_JS_URL) {
   try {
     const src = readFileSync(kitJsPath, 'utf8');
@@ -172,13 +141,10 @@ export function kitSfxNames(kitJsPath = KIT_JS_URL) {
       const names = [...m[1].matchAll(/['"]([a-z0-9][a-z0-9-]*)['"]/g)].map((x) => x[1]);
       if (names.length) return [...new Set(names)];
     }
-  } catch { /* the kit is not there: the built-in list */ }
+  } catch {}
   return [...FALLBACK_SFX];
 }
 
-// ── the key and the address ──────────────────────────────────────────────────────
-
-/** The key from the environment, '' when there is none. */
 export function elevenKey(env = process.env) {
   const v = env?.[KEY_ENV];
   return typeof v === 'string' ? v.trim() : '';
@@ -189,10 +155,8 @@ export function elevenBase(env = process.env) {
   return (typeof v === 'string' && /^https?:\/\//.test(v.trim()) ? v.trim() : ELEVEN_BASE).replace(/\/+$/, '');
 }
 
-/** A voice id as a file name. */
 export const safeId = (id) => String(id || '').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'voice';
 
-/** A card's report, written to every md output port the card allocated (they may share a file). */
 export function writeReport(outputs, ports, text) {
   const seen = new Set();
   for (const id of ports) {
@@ -203,7 +167,6 @@ export function writeReport(outputs, ports, text) {
   }
 }
 
-/** True when a file exists and is not empty. */
 export const present = (p) => {
   try { return existsSync(p) && statSync(p).size > 0; } catch { return false; }
 };

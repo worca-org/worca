@@ -1,7 +1,3 @@
-// test/pr-rest.test.mjs
-// What the REST pull request adapters (Azure DevOps, Bitbucket Cloud, Bitbucket Server) answer when their host refuses,
-// limits, times out or answers nonsense: one table per adapter, with the exact words, kind and limit window. Then the
-// order one request keeps (credential, URL check, limit window, headers), and the limit the git-free GitHub client notes.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as az from '../src/core/pr/azure.mjs';
@@ -22,7 +18,6 @@ const res = (status, body = {}, headers = {}) => ({ status, ok: status >= 200 &&
   headers: { get: (k) => headers[k.toLowerCase()] ?? null },
   json: async () => (typeof body === 'function' ? body() : body), text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
 const rejection = async (p) => { try { await p; } catch (e) { return e; } throw new assert.AssertionError({ message: 'nothing was refused' }); };
-/** The parts of a refusal its readers use, without the ones it does not carry. */
 const seen = (e) => Object.fromEntries(['name', 'kind', 'status', 'message', 'body', 'host', 'resource', 'retryAt']
   .filter((k) => e[k] !== undefined).map((k) => [k, e[k]]));
 
@@ -50,7 +45,6 @@ const each = (rows) => checkRows(ADAPTERS.flatMap((a) => rows(a).map((r) => ({ .
 
 const realFetch = globalThis.fetch;
 const LIMITS_DIR = tmpDir('worca-pr-rest-');
-/** No limit window on file, in a folder no other test file reads. */
 const noWindows = () => { limits.useDir(LIMITS_DIR); limits.clear(); };
 afterEach(() => {
   for (const a of ADAPTERS) a.pr._testing.reset();
@@ -58,7 +52,6 @@ afterEach(() => {
   limits.reset();
   globalThis.fetch = realFetch;
 });
-/** Script `a`'s fetch, with no limit window on file and the clock at NOW. Returns the calls. */
 function script(a, answer) {
   const calls = [];
   a.pr._testing.setFetch(async (url, init = {}) => { calls.push({ url: String(url), ...init }); return answer(String(url), init); });
@@ -79,7 +72,7 @@ test('a refused, limited, unreachable or unreadable host: the same kind for ever
       ['403', res(403, a.said('no right')), server
         ? { name: 'Error', kind: 'auth', status: 403, message: 'Bitbucket Server refused the token (403)' }
         : { name: 'Error', kind: 'auth', status: 403, message: `${a.name} 403: no right`, body: a.said('no right') }],
-      ['404', res(404, a.said('gone')), server ? null   // a lookup reads it as "no pull request"
+      ['404', res(404, a.said('gone')), server ? null
         : { name: 'Error', kind: 'failed', status: 404, message: `${a.name} 404: gone`, body: a.said('gone') }],
       ['500', res(500, a.said('boom')), { name: 'Error', kind: 'failed', status: 500, message: `${a.name} 500: boom`, body: a.said('boom') }],
       ['502 with a page for a body', res(502, NO_JSON), { name: 'Error', kind: 'failed', status: 502, message: `${a.name} 502`, body: null }],
@@ -264,7 +257,6 @@ test('Bitbucket follows its own redirects by hand: the token stays on its origin
 
 test('an open limit window holds a read, never a write or a read inside one', async () => {
   const held = (a) => { noteLimited(a.key, { resetAt: NOW + 10 * MIN }); };
-  // Each create reads the open pull request of the branch pair: Azure DevOps after its 409, the others first.
   const open = { [AZ.name]: { value: [{ pullRequestId: 9, status: 'active' }] },
     [BB.name]: { values: [{ id: 9, state: 'OPEN', source: { repository: { full_name: 'acme/api' } } }] },
     [BBS.name]: { values: [{ id: 9, state: 'OPEN', fromRef: { id: 'refs/heads/feat/x' }, toRef: { id: 'refs/heads/main' } }], isLastPage: true } };
@@ -372,7 +364,6 @@ const NO_GH = { GH_TOKEN: undefined, GITHUB_TOKEN: undefined, WORCA_GH_READ_TOKE
 test('the git-free GitHub client notes a rate limit of its token for every reader of github.com, and only that', async () => {
   const CORE = { host: 'github.com', resource: 'core' };
   const answer = (status, headers = {}, message = 'x') => async () => new Response(JSON.stringify({ message }), { status, headers });
-  /** One refused read: its code, how often the network was asked, the window on file after it. */
   const read = async ({ anonymous = false, network = async () => { throw new Error('the network was asked'); }, fetchImpl, override = null }) => {
     githubTesting.reset();
     noWindows();

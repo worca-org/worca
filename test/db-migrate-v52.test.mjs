@@ -1,7 +1,3 @@
-// test/db-migrate-v52.test.mjs
-// v52: per-member PRs of a workspace run. The table arrives through INCREMENTAL_TABLES
-// and the step backfills the one PR the old single-repo path could have recorded on a
-// workspace row (always the primary member = the row's project_key).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,13 +19,10 @@ test('the ladder from 43 backfills workspace rows only, idempotently', () => {
     { pipeline_id: 'w1', member_key: 'alpha-00000001', pr_url: 'https://github.com/o/a/pull/3', pr_number: 3, pr_state: 'MERGED' },
   ]);
   db.exec('PRAGMA user_version = 43');
-  migrate(db);                                              // re-entering the step is harmless
+  migrate(db);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pipeline_member_prs').get().n, 1);
 });
 
-// M1 (v2 review): the backfill reads BASE columns (project_key, target) that the gap
-// repair never adds. The hand-seeded fixture a dozen suites use (db-migrate-v29.test.mjs:18-20)
-// must still migrate — a throw here rolls the whole BEGIN IMMEDIATE ladder back.
 test('a minimal hand-seeded pipelines(id) DB migrates past v52 without throwing', () => {
   const db = new DatabaseSync(':memory:');
   db.exec('CREATE TABLE pipelines (id TEXT PRIMARY KEY); CREATE TABLE workflows (id TEXT PRIMARY KEY, name TEXT);');

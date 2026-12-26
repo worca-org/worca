@@ -1,7 +1,3 @@
-// test/api-preview.test.mjs — the Browser tab's server surface (issue 1064), local mode: minting a preview token,
-// the /preview/ proxy behind the HTTP gates (Host, never Origin), its refusals (ports outside the set, Worca's own port,
-// unknown tokens, another Host), a WebSocket upgrade through it (dev-server HMR), and the dev server offer: "Use this"
-// saves a project Action that starts in a run's checkout and opens through the proxy.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -25,7 +21,6 @@ let homeDir, srv, port, base, repo, key, runId, upstream, upstreamPort;
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: JSONH, body: JSON.stringify(body) });
 const getJson = async (p) => (await fetch(`${base}${p}`)).json();
-/** fetch() drops a caller-set Host and Origin: this sends them as given and answers the body as text. */
 function raw(method, path, headers = {}, body) {
   return new Promise((resolve, reject) => {
     const r = http.request({ host: '127.0.0.1', port, path, method, headers: { host: `127.0.0.1:${port}`, ...headers } }, (res) => {
@@ -60,7 +55,6 @@ async function waitFor(pred, timeoutMs = 20000) {
     await new Promise((r) => setTimeout(r, 25));
   }
 }
-/** A dev server: an HTML page with root-relative assets, a page that refuses framing, and an echo WebSocket. */
 const DEV_SERVER = `import http from 'node:http';
 import { createHash } from 'node:crypto';
 const srv = http.createServer((q, s) => {
@@ -92,7 +86,6 @@ before(async () => {
   getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`).run(join(worcaHome(), 'runs', s.id, 'repos', s.key), s.id);
   ({ id: runId, key } = s);
 
-  // A dev server Worca did not start, on a port outside the default range: only a widened range lets it in.
   upstream = http.createServer((q, s2) => { s2.writeHead(200, { 'content-type': 'text/plain' }); s2.end('hand-started'); });
   await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
   upstreamPort = upstream.address().port;
@@ -184,7 +177,7 @@ test('the proxy: a minted token opens the port; any other token, Host or address
 });
 
 test('agent isolation: a possible agent on this box mints nothing, reaches no preview, and saves no dev server', async () => withQuietPort(async (p) => {
-  const { base: prefix } = await (await post('/api/preview/sessions', { port: p })).json();   // a live token, minted first
+  const { base: prefix } = await (await post('/api/preview/sessions', { port: p })).json();
   process.env.WORCA_AGENT_USER = 'worca-agent';
   process.env.WORCA_AGENT_HOME = homeDir;
   try {
@@ -215,8 +208,6 @@ test('the dev server offer: Use this saves a project Action that starts, opens t
   assert.deepEqual(await getJson(`/api/projects/${key}/dev-server`), { suggestion: null, reason: 'HAS_SERVICE' });
   assert.equal((await post(`/api/projects/${key}/dev-server`, {})).status, 409);
 
-  // Its own corner of the Actions range: another test file starts services from 4400 in a parallel process, and a
-  // port both probe free at the same moment would answer this test from that file's server.
   assert.equal((await post('/api/settings', { actions: { portLow: 4470, portHigh: 4489 } })).status, 200);
   assert.equal((await post(`/api/runs/${runId}/checkout?projectKey=${key}`, {})).status, 200);
   const started = await waitFor(async () => {
@@ -249,7 +240,6 @@ test('the dev server offer: Use this saves a project Action that starts, opens t
   const other = new WebSocket(`ws://127.0.0.1:${port}/elsewhere`, { headers: { host: `127.0.0.1:${port}` } });
   await assert.rejects(new Promise((resolve, reject) => { other.once('open', resolve); other.once('error', reject); }), /400/);
 
-  // A running instance's port stays allowed when the range no longer holds it.
   assert.equal((await post('/api/settings', { actions: { portLow: upstreamPort, portHigh: upstreamPort, previewPorts: 'range' } })).status, 200);
   try {
     assert.equal((await post('/api/preview/sessions', { port: p })).status, 201);
@@ -271,7 +261,6 @@ test('the dev server offer: nothing to offer without a dev or start script', asy
 });
 
 test('Use this on a script that needs its dependencies: it sets the setup command, and a checkout made before runs it first', async () => {
-  // The dev server is a package binary (node_modules/.bin, not in git): a run's checkout has none until setup installs it.
   const files = { 'tools/serve/package.json': JSON.stringify({ name: 'serve-dev', version: '1.0.0', bin: { 'serve-dev': 'cli.mjs' } }),
     'tools/serve/cli.mjs': '#!/usr/bin/env node\nimport http from "node:http";\n'
       + 'http.createServer((q, s) => { s.writeHead(200, { "content-type": "text/plain" }); s.end("dev-ok"); }).listen(Number(process.env.PORT), "127.0.0.1");\n',
@@ -285,13 +274,12 @@ test('Use this on a script that needs its dependencies: it sets the setup comman
   git(dir, ['branch', 'worca-cc/p']);
   const s = await seedPipeline(dir, { status: 'done', branch: { source: 'main', feature: 'worca-cc/p', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
   getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`).run(join(worcaHome(), 'runs', s.id, 'repos', s.key), s.id);
-  // Checked out while the project had no setup command: its setup state is "none".
   assert.equal((await post(`/api/runs/${s.id}/checkout?projectKey=${s.key}`, {})).status, 200);
   await waitFor(async () => (await getJson(`/api/runs/${s.id}/actions?projectKey=${s.key}`)).members[0].checkout?.setup?.status === 'none');
   assert.equal((await getJson(`/api/projects/${s.key}/dev-server`)).suggestion.setup, 'npm install');
   const saved = await (await post(`/api/projects/${s.key}/dev-server`, {})).json();
   assert.equal(saved.config.setup, 'npm install', 'the project had none: Use this sets it');
-  assert.equal((await post('/api/settings', { actions: { portLow: 4490, portHigh: 4499 } })).status, 200);   // see above
+  assert.equal((await post('/api/settings', { actions: { portLow: 4490, portHigh: 4499 } })).status, 200);
   try {
     const r = await post(`/api/runs/${s.id}/actions/dev/start?projectKey=${s.key}`, {});
     const body = await r.json();
@@ -352,9 +340,9 @@ test('a token minted for a dev server is refused once another Worca answers on i
     assert.equal((await raw('GET', prefix, { origin: 'null' })).text, 'quiet', 'a dev server: served');
     quiet.closeAllConnections();
     await new Promise((r) => quiet.close(r));
-    await new Promise((r) => fake.listen(p, '127.0.0.1', r));   // the dev server went; a Worca took its port
+    await new Promise((r) => fake.listen(p, '127.0.0.1', r));
     assert.equal((await post('/api/preview/sessions', { port: p })).status, 409, 'a fresh mint is refused');
-    (await import('../ui/server.mjs'))._testing.ctx.previewProxy.forget(p);   // as if the host cache (PREVIEW_LIMITS.hostCacheMs) ran out
+    (await import('../ui/server.mjs'))._testing.ctx.previewProxy.forget(p);
     seen.length = 0;
     const old = await raw('POST', `${prefix}api/settings`, { origin: 'null', 'content-type': 'application/json' }, '{}');
     assert.equal(old.status, 409);
@@ -368,7 +356,7 @@ test('a token minted for a dev server is refused once another Worca answers on i
 
   const v6 = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'application/json' }); s.end(JSON.stringify({ name: '@worca/app' })); });
   const bound = await new Promise((r) => { v6.once('error', () => r(false)); v6.listen(0, '::1', () => r(true)); });
-  if (!bound) return;   // no IPv6 loopback on this host
+  if (!bound) return;
   const p6 = v6.address().port;
   try {
     assert.equal((await post('/api/settings', { actions: { portLow: p6, portHigh: p6 } })).status, 200);

@@ -1,5 +1,3 @@
-// The Task tab's plan section (ui/public/run-plan-view.mjs, plan 03 C11): the plan a run was given, where it came
-// from, and the way to open the run's own copy.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -8,7 +6,6 @@ import { openDetail, DETAIL, secOf, click, detailOn, historyFetch } from './help
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
-// One boot of app.js for the file (test/helpers/shared-app-boot.mjs), reset before each test.
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const bootApp = runPageOn(app);
 const bootDetail = detailOn(app).detail;
@@ -68,14 +65,11 @@ test('a run source without its title reads its id; no plan or a bad ref is no se
   assert.equal(runPlanModel(undefined), null);
   assert.equal(runPlanModel({ from: 'text', name: 'plan.md' }), null, 'no sha256: no copy to open');
   assert.equal(renderRunPlan(doc(), null, {}), null);
-  // Agent-free but stored text: a title is text, never markup.
   const sec = renderRunPlan(doc(), runPlanModel({ ...REF, from: 'run', run: '3f9a1c2e', path: 'x.md',
     source: { id: '3f9a1c2e', key: 'k', title: '<img src=x onerror=alert(1)>', exists: true } }), {});
   assert.equal(sec.querySelector('img'), null);
   assert.equal(sec.querySelector('a').textContent, '<img src=x onerror=alert(1)>');
 });
-
-// ---- the Task tab's two feeders: the saved row (run-page/task-tab.mjs buildHdTask) and the live run (live-tabs.mjs buildRdTask) -------------
 
 const PLAN_REF = { ...REF, from: 'run', run: '3f9a1c2e', path: 'p1t1-plan.md',
   source: { id: '3f9a1c2e', key: 'shop-1234abcd', title: 'Plan the billing page', exists: true } };
@@ -97,7 +91,6 @@ test('the saved run: the plan is first in the Task tab, a plan-only run says not
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
   assert.ok(ctx.calls.slice(before).some((c) => c.url.includes('extras/worca-plan-ab12cd34.md')), ctx.calls.slice(before).map((c) => c.url).join(', '));
 
-  // A run with no plan keeps its words.
   const plain = await bootDetail({ detail: { ...DETAIL, state: { ...DETAIL.state, prompt: '' } } });
   await openDetail(plain, 'details/task');
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));

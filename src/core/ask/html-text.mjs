@@ -1,11 +1,3 @@
-// src/core/ask/html-text.mjs
-// Untrusted HTML → readable markdown-ish text for web_fetch (docs/guardrails.md "Web access"). htmlparser2's
-// streaming tokenizer: no DOM, no scripts, no CSS, no recursion. Hostile input is bounded by a
-// depth cap, O(1) output bookkeeping, and a parse-time budget checked between input chunks
-// (htmlparser2's own tag stack is O(depth) per tag, so deep nesting is quadratic inside it).
-// It yields to the event loop after every chunk: in relay mode (docs/credential-broker.md) this
-// runs on the worca server's main thread, and one heavy page must not stall everyone else. The
-// budget counts only time spent parsing, so a busy server does not cut pages short.
 import { Parser } from 'htmlparser2';
 import { redactAskText } from './redact.mjs';
 
@@ -17,7 +9,6 @@ const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 const MAX_DEPTH = 256;
 const CHUNK = 8192;
 const LINK_TEXT_MAX = 400;
-/** Read past `maxChars`, so that a secret the cut runs through is whole when the text is redacted. */
 const MASK_ROOM = 4096;
 
 function safeHref(href, baseUrl) {
@@ -36,7 +27,7 @@ export async function htmlToText(html, baseUrl = null, { maxChars = 100_000, sco
   let skipDepth = 0; let scopeDepth = 0; let preDepth = 0;
   const stack = []; const lists = []; const links = [];
   const visible = () => skipDepth === 0 && (!scoped || scopeDepth > 0);
-  const append = (s) => {                       // O(|s|): tracks the trailing-newline count without reading `out`
+  const append = (s) => {
     if (!s) return;
     if (out.length + s.length > maxChars) cut = true;
     if (out.length + s.length > maxChars + MASK_ROOM) { s = s.slice(0, maxChars + MASK_ROOM - out.length); full = true; }
@@ -69,7 +60,7 @@ export async function htmlToText(html, baseUrl = null, { maxChars = 100_000, sco
     onopentag(name, attrs) {
       if (name === 'title' && !titleSeen && !stack.some((e) => e.name === 'svg' || e.name === 'math')) inTitle += 1;
       if (VOID.has(name)) { if (name === 'br') block(1); else if (name === 'hr') block(2); return; }
-      if (stack.length >= MAX_DEPTH) return;     // deeper nesting is flattened (formatting only)
+      if (stack.length >= MAX_DEPTH) return;
       const e = { name, skip: skipDepth > 0 || SKIP.has(name), scope: false, link: null, text: '' };
       stack.push(e);
       if (e.skip) { skipDepth += 1; return; }
@@ -86,7 +77,7 @@ export async function htmlToText(html, baseUrl = null, { maxChars = 100_000, sco
       if (inTitle) { if (title.length < 1000) title += t; return; }
       if (preDepth) { emit(t); return; }
       const flat = t.replace(/\s+/g, ' ');
-      emit(nl > 0 || !started ? flat.replace(/^ /, '') : flat);  // no stray space at a line start
+      emit(nl > 0 || !started ? flat.replace(/^ /, '') : flat);
     },
     onclosetag(name) {
       if (name === 'title' && inTitle) { inTitle -= 1; titleSeen = true; }
@@ -105,7 +96,7 @@ export async function htmlToText(html, baseUrl = null, { maxChars = 100_000, sco
     if (spent > budgetMs) { cut = true; break; }
   }
   parser.end();
-  full = false;                                   // closing fences/blocks of still-open elements get through
+  full = false;
   while (stack.length) close(stack.pop());
   // Why: Without the lookbehind a page with one long run of spaces blocks the whole server for seconds.
   const clean = redactAskText(out.replace(CONTROL, '').replace(/(?<![ \t])[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim());

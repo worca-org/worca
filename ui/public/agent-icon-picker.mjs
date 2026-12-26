@@ -1,9 +1,3 @@
-// ui/public/agent-icon-picker.mjs — the Agents form's icon picker (agent-icon plan §4.5): a live preview, a searchable
-// gallery (a "Default icon" tile that clears the choice, the built-in agents' icons, a general set, the shared custom
-// icons), "Upload image" and "Paste markup". Plain DOM, no framework: text goes in through textContent, only vetted SVG fragments through
-// innerHTML, and an image only ever as an <img> whose `src` passed `isIconImageUrl` — never as markup, never filtered
-// or recoloured. The picker owns three snapshot-visible hidden inputs (.agent-f-icon, .agent-f-iconimage,
-// .agent-f-iconstaged); every other control carries `aip-transient` so the form's unsaved-changes snapshot skips it.
 import { agentIconOf } from './graph/view.mjs';
 import { button, h as make } from './dom.mjs';
 import { icon, strokeSvg } from './icons.mjs';
@@ -25,10 +19,8 @@ const MSG_REMOVE_LOST = 'The icon may not have been removed. Check the gallery o
 
 const trim = (v) => (typeof v === 'string' ? v.trim() : '');
 const UNKNOWN_NAME = 'Custom icon';
-/** One key per picture, so a selection finds the name its gallery entry had. */
 const pictureKey = (v) => (v.image !== undefined ? `img:${v.image}` : v.iconImage ? `img:${v.iconImage}` : `svg:${trim(v.svg !== undefined ? v.svg : v.icon)}`);
 
-/** Redraws PNG bytes to fit `edge`×`edge` (aspect kept, never enlarged) and returns the new PNG's bytes. */
 async function shrinkPng(win, bytes, edge) {
   const bitmap = await win.createImageBitmap(new win.Blob([bytes], { type: 'image/png' }));
   const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
@@ -45,7 +37,6 @@ async function shrinkPng(win, bytes, edge) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-/** A gallery entry as the picker holds it: the store's `{kind:'glyph'|'image', svg|dataUrl}` becomes `{svg|image}`. */
 function normaliseCustom(e) {
   const out = { id: e.id, name: e.name };
   if (typeof e.svg === 'string') out.svg = e.svg;
@@ -63,23 +54,22 @@ export function createAgentIconPicker({
   doc, value = {}, getColor, agents = [], fetchImpl = (...a) => globalThis.fetch(...a), confirm, onChange, shrink,
 } = {}) {
   const win = doc.defaultView;
-  const shrinkImage = shrink || ((bytes, edge) => shrinkPng(win, bytes, edge));   // a seam: jsdom has no canvas
+  const shrinkImage = shrink || ((bytes, edge) => shrinkPng(win, bytes, edge));
   const askConfirm = confirm || (async ({ message }) => win.confirm(message));
   let sel = { icon: typeof value.icon === 'string' ? value.icon : '', iconImage: typeof value.iconImage === 'string' ? value.iconImage : '' };
   let selectedId = null;
   let custom = [];
-  const seenNames = new Map();  // an icon's gallery name, kept once its entry leaves the gallery (removed meanwhile)
+  const seenNames = new Map();
   let query = '';
   let color = trim(typeof getColor === 'function' ? getColor() : '') || 'amber';
-  let draft = null;           // null | { kind:'glyph', svg } | { kind:'image', fileName, mime, dataUrl } | { kind:'broken' }
+  let draft = null;
   let busy = false;
   let loadToken = 0;
-  let readToken = 0;          // bumped by every action that supersedes a pending file read
+  let readToken = 0;
   let destroyed = false;
   const readers = new Set();
   const listeners = [];
 
-  // ── tiny DOM helpers ───────────────────────────────────────────────────────
   const h = (tag, cls, txt) => make(doc, tag, cls, txt);
   const on = (target, type, fn, capture = false) => {
     target.addEventListener(type, fn, capture);
@@ -93,15 +83,14 @@ export function createAgentIconPicker({
   const glyphSvg = (body) => {
     const s = strokeSvg(doc, []);
     // Why: A stored icon can be another person's markup with a script in it: only agentIconOf output here.
-    s.innerHTML = body;                                  // agentIconOf output: sanitised, or the shipped placeholder
+    s.innerHTML = body;
     return s;
   };
 
-  /** The tile for what `agentIconOf` says to draw: a tinted glyph, or an untinted <img> fitted inside. */
   function pictureTile(pic) {
     if (pic.kind === 'image') {
       const t = h('span', 'wfl-ic is-img');
-      const img = doc.createElement('img');             // never markup: the URL passed isIconImageUrl
+      const img = doc.createElement('img');
       img.src = pic.src;
       img.alt = '';
       t.appendChild(img);
@@ -117,13 +106,11 @@ export function createAgentIconPicker({
     icon: entry.svg || '', iconImage: entry.image || '', origin: trusted ? 'builtin' : 'user',
   });
 
-  // ── layout ─────────────────────────────────────────────────────────────────
   const root = h('div', 'aip-root');
   const iconInput = hiddenInput('agent-f-icon');
   const imageInput = hiddenInput('agent-f-iconimage');
   const stagedInput = hiddenInput('agent-f-iconstaged');
 
-  // The preview is the trigger: the gallery and its controls stay in a popover until it is clicked.
   const previewBox = h('button', 'aip-preview aip-transient');
   previewBox.type = 'button';
   previewBox.setAttribute('aria-haspopup', 'true');
@@ -139,7 +126,7 @@ export function createAgentIconPicker({
   const searchInput = h('input', 'aip-search-input input');
   searchInput.type = 'search';
   searchInput.placeholder = 'Search icons';
-  searchInput.setAttribute('aria-label', 'Search icons');   // the placeholder says it; no visible label
+  searchInput.setAttribute('aria-label', 'Search icons');
   searchWrap.append(searchInput);
 
   const gallery = h('div', 'aip-gallery');
@@ -174,7 +161,7 @@ export function createAgentIconPicker({
   const addBtn = button(doc, 'Add to gallery', { size: 'sm', variant: 'primary', cls: 'aip-add' });
   const cancelBtn = button(doc, 'Cancel', { size: 'sm', cls: 'aip-cancel' });
   const stageActions = h('div', 'aip-stage-actions');
-  stageActions.append(cancelBtn, addBtn);                 // Cancel, then the primary, on the right
+  stageActions.append(cancelBtn, addBtn);
   stage.append(nameInput, stageActions);
 
   const statusLine = h('p', 'aip-status');
@@ -182,17 +169,14 @@ export function createAgentIconPicker({
 
   const panel = h('div', 'aip-panel');
   panel.hidden = true;
-  panel.append(searchWrap, gallery, actions, pasteWrap, stage, statusLine);   // a message sits with the control it is about
+  panel.append(searchWrap, gallery, actions, pasteWrap, stage, statusLine);
 
   root.append(iconInput, imageInput, stagedInput, head, panel);
 
-  // ── state → DOM ────────────────────────────────────────────────────────────
-  /** Every message is a refusal or a failure (red), except the duplicate note. Cleared by the next action and on close. */
   const say = (msg) => {
     statusLine.textContent = msg || '';
     statusLine.classList.toggle('is-err', Boolean(msg) && msg !== MSG_DUPLICATE);
   };
-  /** Clears the last action's message; a failed gallery load stays until a reload succeeds. */
   const unsay = () => { if (statusLine.textContent !== MSG_LOAD_FAILED) say(''); };
   const hasSelection = () => Boolean(sel.icon || sel.iconImage);
   const staged = () => draft && draft.kind !== 'broken';
@@ -203,7 +187,6 @@ export function createAgentIconPicker({
   const matches = (entry) => (entry.image !== undefined
     ? Boolean(sel.iconImage) && sel.iconImage === entry.image
     : !sel.iconImage && Boolean(sel.icon) && trim(entry.svg) === trim(sel.icon));
-  /** The one gallery entry that is "the" selection: the picked id while it still matches, else the first match. */
   function selectedEntry(entries) {
     const picked = entries.find((e) => e.id === selectedId);
     return picked && matches(picked) ? picked : entries.find(matches) || null;
@@ -226,7 +209,7 @@ export function createAgentIconPicker({
       name = entry ? entry.name : selectionName();
     } else {
       pic = agentIconOf({});
-      name = 'Default icon';                             // the placeholder every surface draws for an unset icon
+      name = 'Default icon';
     }
     previewTile.appendChild(pictureTile(pic));
     previewName.textContent = name;
@@ -254,7 +237,7 @@ export function createAgentIconPicker({
 
   function renderGallery(entries) {
     gallery.textContent = '';
-    if (!trim(query)) {                                  // the placeholder: picking it clears the stored icon
+    if (!trim(query)) {
       const cell = h('div', 'aip-cell');
       const b = h('button', 'aip-tile aip-default');
       b.type = 'button';
@@ -294,7 +277,7 @@ export function createAgentIconPicker({
     imageInput.value = sel.iconImage;
     stagedInput.value = staged() ? '1' : '';
     stage.hidden = !staged();
-    if (staged()) setOpen(true);                         // a staged icon keeps its Add/Cancel in view
+    if (staged()) setOpen(true);
     renderPreview(entries);
     renderGallery(entries);
   }
@@ -326,8 +309,8 @@ export function createAgentIconPicker({
   }
 
   function setOpen(open) {
-    if (!open && staged()) return;                       // only Add or Cancel leaves a staged icon
-    if (open === panel.hidden) unsay();                  // opening or closing starts without the last message
+    if (!open && staged()) return;
+    if (open === panel.hidden) unsay();
     panel.hidden = !open;
     previewBox.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
@@ -342,7 +325,6 @@ export function createAgentIconPicker({
     notify();
   }
 
-  // ── the shared gallery ─────────────────────────────────────────────────────
   async function reload() {
     const token = ++loadToken;
     let list = null;
@@ -383,7 +365,7 @@ export function createAgentIconPicker({
     const body = draft.kind === 'glyph'
       ? { name: named.name, markup: draft.svg }
       : { name: named.name, fileName: draft.fileName, mime: draft.mime, dataBase64: draft.dataUrl.slice(draft.dataUrl.indexOf(',') + 1) };
-    const sent = draft;                                  // a Cancel, paste or pick meanwhile makes this stale
+    const sent = draft;
     const sentRead = readToken;
     const current = () => draft === sent && readToken === sentRead;
     busy = true;
@@ -401,7 +383,7 @@ export function createAgentIconPicker({
       if (!raw || typeof raw.id !== 'string') { if (current()) say(MSG_ADD_FAILED); return; }
       if (current()) {
         const entry = raw.kind === 'builtin' || raw.kind === 'general' ? { id: raw.id, name: raw.name, svg: raw.svg } : normaliseCustom(raw);
-        choose(entry, { keepOpen: Boolean(data.duplicate) });   // a duplicate stays open: the note and the pressed tile show which
+        choose(entry, { keepOpen: Boolean(data.duplicate) });
         if (data.duplicate) say(MSG_DUPLICATE);
       }
       await reload();
@@ -433,10 +415,9 @@ export function createAgentIconPicker({
     }
     if (destroyed) return;
     say('');
-    await reload();                                      // the form's own selection is left as it is
+    await reload();
   }
 
-  // ── upload and paste ───────────────────────────────────────────────────────
   function stageImage(file, bytes) {
     const checked = checkIconFile({ bytes });
     if (!checked.ok) { say(checked.message); return; }
@@ -449,8 +430,6 @@ export function createAgentIconPicker({
     render();
   }
 
-  /** A PNG bigger than the tile needs is redrawn to ICON_IMAGE_EDGE first; an SVG is taken as it is (100 KB cap). The
-   *  original is checked first, so an animated PNG or a renamed JPEG is refused before any redraw could hide it. */
   async function prepareImage(file, bytes, mine) {
     const original = checkIconFile({ bytes, maxBytes: ICON_SOURCE_MAX_BYTES });
     if (!original.ok) { say(original.message); return; }
@@ -463,14 +442,14 @@ export function createAgentIconPicker({
       if (!small) { say(MSG_UNREADABLE_FILE); return; }
       bytes = small;
     }
-    stageImage(file, bytes);                             // re-checks against the stored cap
+    stageImage(file, bytes);
   }
 
   function onFileChosen() {
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
-    try { fileInput.value = ''; } catch { /* a file input can only be reset to '' */ }
-    const mine = ++readToken;                            // every pick, even a refused one, supersedes an older read
+    try { fileInput.value = ''; } catch {}
+    const mine = ++readToken;
     if (file.size > ICON_SOURCE_MAX_BYTES) { say(MSG_SOURCE_TOO_BIG); return; }
     const reader = new win.FileReader();
     readers.add(reader);
@@ -507,7 +486,6 @@ export function createAgentIconPicker({
     render();
   }
 
-  // ── events ─────────────────────────────────────────────────────────────────
   on(gallery, 'click', (ev) => {
     const target = ev.target && ev.target.closest ? ev.target : null;
     if (!target) return;
@@ -533,8 +511,6 @@ export function createAgentIconPicker({
     setOpen(panel.hidden);
     if (!panel.hidden) searchInput.focus();
   });
-  // As the shared menu (workflows/menu.mjs): a capture-phase press, so an editor or the canvas stopping it cannot keep
-  // the popover open, and focus leaving the picker (Tab) closes it too.
   const closeOutside = (ev) => { if (!panel.hidden && !root.contains(ev.target)) setOpen(false); };
   on(doc, 'pointerdown', closeOutside, true);
   on(doc, 'focusin', closeOutside);
@@ -573,7 +549,7 @@ export function createAgentIconPicker({
     open() { setOpen(true); },
     destroy() {
       destroyed = true;
-      for (const r of readers) { try { r.abort(); } catch { /* already done */ } }
+      for (const r of readers) { try { r.abort(); } catch {} }
       readers.clear();
       for (const off of listeners.splice(0)) off();
     },

@@ -1,4 +1,3 @@
-// test/session-gate.test.mjs — the run says, at start, how each session will run and why.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -15,7 +14,6 @@ import { HOST_MAIN_THREAD_GUARD, HOST_GUARD_CONTEXT_FIELD, SESSION_SHARED_RUNTIM
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// C34's endpoint check reads the user's models: settings.json lives under $HOME/.worca-cc (as test/cost-cumulative-result.test.mjs).
 const home = tmpDir('worca-sess-gate-home-');
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -41,10 +39,8 @@ function gateFor({ engine = 'claude', mode, mock = true, settings = {}, pins = {
 test('mock claude, flag on: sub-agents, with the tool-union and after-the-fact lines; no inherit line without an explicit hostModel', async () => {
   const o = gateFor();
   const lines = await o._sessionGate();
-  // #1450: with no model anywhere, Implementation runs on Worca's Everyday default, and the main agent with it.
   assert.deepEqual(o._sessionDecisions.get(SID), { mode: 'subagents', requested: 'subagents', reason: 'ok', firstMemberModel: 'claude-sonnet-5-5' });
   assert.equal(lines[0], `session ${SID}: sub-agents on Claude Code (2 steps: Implementation, Review Implementation; main agent the first step's model)`);
-  // v3 — compared to the spike-gated constants Task 53 sets (each side is pinned by the _sessionConstsForTest rows below).
   assert.equal(lines.includes(`session ${SID}: the main agent holds the union of its steps' tool grants`), HOST_TOOLS_MODE === 'union');
   assert.equal(lines.includes(`session ${SID}: the main agent's own tool calls are stopped after the fact, not refused`),
     HOST_TOOLS_MODE === 'union' && !(HOST_MAIN_THREAD_GUARD && HOST_GUARD_CONTEXT_FIELD));
@@ -77,7 +73,6 @@ test('M-11 — a real Claude Code CLI without --forward-subagent-text runs separ
 });
 
 test('shared opt-in', async () => {
-  // v4 — compared to SESSION_SHARED_RUNTIME, which Task 65 turns on with the shared runtime (both sides pinned below).
   assert.deepEqual(await gateFor({ mode: 'shared' })._sessionGate(), [SESSION_SHARED_RUNTIME
     ? `session ${SID}: one conversation on Claude Code (2 steps: Implementation, Review Implementation)`
     : `session ${SID}: separate sessions: one conversation is not available yet`]);
@@ -93,7 +88,7 @@ test('v4 — shared before its runtime exists runs separate, on every engine and
   const off = { mode: 'separate', requested: 'shared', reason: 'one conversation is not available yet', firstMemberModel: 'claude-sonnet-5-5' };
   for (const over of [{}, { mock: false }, { engine: 'gemini' }]) {
     const { lines, d } = await gate(over, { sharedRuntime: false });
-    assert.deepEqual(d, over.engine === 'gemini' ? { ...off, firstMemberModel: null } : off, JSON.stringify(over));   // #1450: gemini decides its own model
+    assert.deepEqual(d, over.engine === 'gemini' ? { ...off, firstMemberModel: null } : off, JSON.stringify(over));
     assert.deepEqual(lines, [`session ${SID}: separate sessions: one conversation is not available yet`]);
   }
   const on = await gate({}, { sharedRuntime: true });
@@ -110,7 +105,7 @@ test('no session: no line, no probe', async () => {
   const reg = loadAgentRegistry();
   o._adoptResolvedGraph(resolvedFromManifest(buildGraphManifest(structuredClone(SEED_TEMPLATES[0]), reg), reg));
   let probes = 0;
-  o._claudeCaps = async () => { probes += 1; return { version: '2.1.308', forwardSubagentText: true }; };   // v3: counted (the gate swallows a throw)
+  o._claudeCaps = async () => { probes += 1; return { version: '2.1.308', forwardSubagentText: true }; };
   assert.deepEqual(await o._sessionGate(), []);
   assert.equal(probes, 0, 'a run without a session never probes');
 });
@@ -187,7 +182,6 @@ test('v2 — a fresh run audits the gate\'s lines (the call beside the engine ga
   const o = createOrchestrator({ projectDir: gitDir('sessgate'), workflowId: 'wf_sess_gate', prompt: 'demo', auto: true, claude: { mock: true } });
   assert.equal((await o.run()).status, 'done');
   const audit = (await readPipeline(o.projectDir, o.state.id)).auditMarkdown;
-  // v4 — exactly once: a non-Auto fresh run calls the gate beside the engine gate only (the Auto call needs an adopted graph).
   assert.equal(audit.split(`session ${SID}: sub-agents on Claude Code (2 steps: Implementation, Review Implementation; main agent the first step's model)`).length - 1, 1, audit);
 });
 
@@ -230,7 +224,7 @@ test('v3 — a fresh Auto run that reuses a workflow with a session resolves it 
   const { readPipeline } = await import('../src/core/artifacts.mjs');
   const { normalizeShape, assembleShape } = await import('../src/shared/graph/assemble.mjs');
   const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
-  const SHAPE = { name: 'Session twin', taskKind: 'prompt', stages: [{ agent: 'planner' }, { agent: 'reviewer' }] };   // no seed has this topology
+  const SHAPE = { name: 'Session twin', taskKind: 'prompt', stages: [{ agent: 'planner' }, { agent: 'reviewer' }] };
   const built = assembleShape(normalizeShape(SHAPE), { registry: REG, humanInLoop: false });
   const t = structuredClone(built.template);
   for (const n of t.nodes) if (n.kind === 'agent') n.config = { ...(n.config || {}), session: SID };
@@ -245,7 +239,7 @@ test('v3 — a fresh Auto run that reuses a workflow with a session resolves it 
   assert.deepEqual(o._sessionSpecs.map((s) => s.sid), [SID], 'the gate saw the adopted graph, not the empty bootstrap');
   const audit = (await readPipeline(o.projectDir, o.state.id)).auditMarkdown;
   const line = `session ${SID}: sub-agents on Claude Code (2 steps: Plan, Review Implementation; main agent the first step's model)`;
-  assert.equal(audit.split(line).length - 1, 1, audit);   // audited once: the bootstrap call resolved nothing
+  assert.equal(audit.split(line).length - 1, 1, audit);
 });
 
 test('a session whose members sit on two harnesses runs separately; one wholly on Codex is a Codex session', async () => {

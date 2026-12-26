@@ -1,4 +1,3 @@
-// test/split-verify.test.mjs — tools/split-verify.mjs in-process with fakes: rows a–l, the table, the gaps and the exit codes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -42,7 +41,7 @@ function fakes({ hashes = ['f'.repeat(40), 'f'.repeat(40)], skip = null, shots =
       text = args[1] === skip ? `${args[1]}: SKIP — no Firefox found\n` : 'passed\n';
       if (args[1] === 'e2e:firefox-smoke' && smokeFails) code = 1;
       const json = o.env?.PLAYWRIGHT_JSON_OUTPUT_NAME;
-      if (json) { put(json, JSON.stringify(pwReport(o.cwd?.endsWith('before') ? 'unexpected' : e2eAfter))); code = 1; }   // dev's darwin baselines: fails on both trees
+      if (json) { put(json, JSON.stringify(pwReport(o.cwd?.endsWith('before') ? 'unexpected' : e2eAfter))); code = 1; }
     }
     else if (line.includes('tools/readiness.mjs')) { const o2 = at('--out');
       put(join(o2, 'report.json'), JSON.stringify({ verdict: { value: 'go', failing: [] } })); put(join(o2, 'report.md'), '# go\n'); }
@@ -56,7 +55,6 @@ function fakes({ hashes = ['f'.repeat(40), 'f'.repeat(40)], skip = null, shots =
     register: () => REGISTER, scripts: () => ({ 'e2e:extension': PW_SCRIPT, 'e2e:extension:update-linux': 'y', 'e2e:firefox-smoke': 'node tools/firefox-smoke.mjs' }) } };
 }
 const out = () => join(tmpDir('split-verify-'), 'out');
-// a real root: g and h build extension/dist into it, and h copies that build into the split tree
 const go = (f, extra = {}) => {
   f.root = tmpDir('split-verify-root-');
   const build = f.deps.buildExtension;
@@ -85,7 +83,7 @@ test('all green: rows a–l in order, one table, pass; readiness gets --dev-ref 
 test('a failing split tree fails d–f and h–k and the run still reaches l: it stops at nothing', async () => {
   const f = fakes({ splitThrows: true }); const r = await go(f);
   const byId = Object.fromEntries(r.rows.map((x) => [x.id, x]));
-  for (const id of ['d', 'e', 'f', 'h', 'i', 'j', 'k']) assert.equal(byId[id].ok, false, id);    // g packs this checkout, not the split
+  for (const id of ['d', 'e', 'f', 'h', 'i', 'j', 'k']) assert.equal(byId[id].ok, false, id);
   assert.equal(byId.g.ok, true); assert.equal(byId.l.ok, true); assert.equal(r.pass, false);
 });
 
@@ -236,7 +234,6 @@ test('--only reruns the named rows, carries the rest, and refuses another HEAD',
   assert.ok(!f2.calls.some((c) => c.includes('tools/test.mjs')), 'd and k are carried: no suite');
   assert.ok(existsSync(join(first.out, 'prev-1', 'crawl', 'report.json')), 'the old crawl is kept aside');
   assert.match(readFileSync(join(first.out, 'split-verify.md'), 'utf8'), /\| d\. suite-split \| pass \(earlier\) \|/);
-  // row i is carried, so its notLocal entry is carried too (the go/no-go reads it)
   const f3 = fakes(); f3.root = f.root; const ci = await go(f3, { firefoxInCi: true });
   await runVerify({ root: f.root, out: ci.out, only: new Set(['e']), prev: JSON.parse(readFileSync(join(ci.out, 'split-verify.json'), 'utf8')), log: () => {}, deps: fakes().deps });
   assert.deepEqual(JSON.parse(readFileSync(join(ci.out, 'split-verify.json'), 'utf8')).notLocal.map((x) => x.row), ['i']);

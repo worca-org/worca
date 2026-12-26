@@ -15,7 +15,6 @@ const REG = {
 const portsFn = portsFnFor(REG);
 const n = (id, key) => ({ id, kind: 'agent', key, x: 0, y: 0, config: {} });
 const w = (id, fn, fp, tn, tp) => ({ id, from: { node: fn, port: fp }, to: { node: tn, port: tp } });
-// planner -> reviewer -> planner (blocking review), plus a task source and an end sink.
 const LOOPY = {
   version: 2,
   nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} }, n('n_plan', 'planner'),
@@ -75,9 +74,6 @@ test('classifyLoops never crashes: dangling endpoints, unknown keys, malformed e
       assert.deepEqual(classifyLoops(null, portsFn).launchOrder, []);
     } },
     { name: 'malformed nodes/wires entries never crash the walk', run: () => {
-      // A node with no id used to be indexed under the key `undefined`, so a wire
-      // with a missing `from`/`to` passed the `byId.has(...)` filter and the next
-      // dereference threw (loops.mjs:75).
       const tpl = { version: 2, nodes: [null, {}, 7, n('n_x', 'planner')], wires: [{}, 'junk', { id: 'w1' }] };
       const r = classifyLoops(tpl, portsFn);
       assert.equal(r.loopWireIds.size, 0);

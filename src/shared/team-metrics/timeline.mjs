@@ -1,20 +1,12 @@
-// src/shared/team-metrics/timeline.mjs
-// Delivery timeline (Team metrics → Timeline). PURE: no I/O, no node: imports — the browser
-// builds work items from the same records the Overview aggregates, joined with the PR states
-// the server resolves (src/core/metrics/prs.mjs). A work item is every run on one ticket, or
-// on one branch when the runs carry no ticket; "shipped" means its pull request merged.
-
 import { lowName, personLabelOf, personOf, unionFind } from './people.mjs';
 
 const DAY = 86_400_000;
-/** An open pull request older than this needs attention (someone has to review it). */
 export const REVIEW_WAIT_DAYS = 2;
 const PR_RANK = { OPEN: 0, CLOSED: 1, MERGED: 2 };
 
 const ms = (iso) => { const v = typeof iso === 'string' ? Date.parse(iso) : NaN; return Number.isFinite(v) ? v : null; };
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
-/** Where a record's pull requests live: its project, or the workspace members it touched. */
 export function recordRepos(r) {
   const t = r?.target;
   if (t?.kind === 'workspace') {
@@ -24,17 +16,12 @@ export function recordRepos(r) {
   return typeof t?.project === 'string' && t.project ? [t.project] : [];
 }
 
-/** The project a work item is filed under: the project, or the workspace's name. */
 export function recordProjectLabel(r) {
   const t = r?.target;
   if (t?.kind === 'workspace') return t.workspace || 'Workspace';
   return t?.project || 'Unknown project';
 }
 
-/**
- * Runs on the same ticket form one work item; without a ticket, runs on the same branch do
- * (a resume or a follow-up on the branch); otherwise the run stands alone.
- */
 export function workItemKey(r) {
   const src = r?.source;
   if (src && (src.url || src.ref)) return src.url ? `src:${src.url}` : `src:${recordProjectLabel(r)}:${src.type || ''}:${src.ref}`;
@@ -43,7 +30,6 @@ export function workItemKey(r) {
   return `run:${r?.id}`;
 }
 
-/** The lookups the server needs to resolve a record's pull requests. */
 export function prLookupFor(r) {
   const pr = r?.pr && (r.pr.url || Number.isInteger(r.pr.number)) ? { url: typeof r.pr.url === 'string' ? r.pr.url : null, number: Number.isInteger(r.pr.number) ? r.pr.number : null } : null;
   return { id: r.id, repos: recordRepos(r), branch: typeof r?.git?.branch === 'string' && r.git.branch ? r.git.branch : null, pr, endedAt: typeof r?.endedAt === 'string' ? r.endedAt : null };
@@ -69,23 +55,9 @@ function normPr(p) {
   };
 }
 
-/**
- * People across runs and pull requests. A person is keyed by `actorKey` (a hash of the git email,
- * the same on every host and machine); keys that carry the same git name (case and spacing aside)
- * are one person with several emails. An item without a key joins the person whose name or GitHub
- * login it carries, else stands under its name. The label is the name seen most often.
- * @param {object[]} items  the items to group (e.g. the ones on screen).
- * @param {object} [opts]
- * @param {object[]} [opts.known]  items to learn name/login → key from (the whole scope), so an
- *   item on screen joins its person even when the item that carries the key is off screen.
- * @returns {{ key: string, label: string, items: object[] }[]} sorted by label, "Unattributed" last.
- */
 export function groupByPerson(items, { known = items } = {}) {
-  // Union-find over person keys and git names: a key and the git name it carries are one person,
-  // so two keys (two emails) with the same name join. Logins never join keys: a PR's login is who
-  // opened it, which need not be who wrote its commits.
   const { find, union, has } = unionFind();
-  const loginKey = new Map();   // lower(login) → key, for key-less items only
+  const loginKey = new Map();
   for (const it of known) {
     if (!it.actorKey) continue;
     const gitName = it.actor && it.actor !== it.login ? lowName(it.actor) : null;
@@ -106,7 +78,6 @@ export function groupByPerson(items, { known = items } = {}) {
     const shown = it.actor ? String(it.actorName || it.actor).trim().replace(/\s+/g, ' ') : '';
     if (shown) g.names.set(shown, (g.names.get(shown) || 0) + (it.login && it.actor === it.login ? 0.5 : 1));
   }
-  // Most frequent spelling; on a tie, a capitalised one ("Denislav Prinov" over "denislav prinov").
   const allLower = (s) => (s === s.toLowerCase() ? 1 : 0);
   const out = [...groups.values()].map((g) => ({
     key: g.key,
@@ -118,15 +89,6 @@ export function groupByPerson(items, { known = items } = {}) {
 
 const RUN_RESULTS = new Set(['done', 'failed', 'stopped']);
 
-/**
- * @param {object[]} records  RunRecord v1 rows (already scoped).
- * @param {object} [opts]
- * @param {Object<string, object[]|null>} [opts.prs]  run id → its pull requests; `[]` = looked up,
- *   none; null/absent = unknown (not looked up, or no way to look it up).
- * @param {object[]} [opts.outside]  PR events of the scope (GET /api/team-metrics/pr-events); the
- *   ones no run points at become work items of their own (`kind: 'pr'`, no runs).
- * @param {number} [opts.now]
- */
 export function buildWorkItems(records, { prs = {}, outside = [], now = Date.now() } = {}) {
   const groups = new Map();
   for (const r of records || []) {
@@ -155,7 +117,6 @@ export function buildWorkItems(records, { prs = {}, outside = [], now = Date.now
     });
     const last = rs[rs.length - 1];
     const lastRun = runs[runs.length - 1];
-    // Pull requests: one per repo#number across the runs, keeping the most final state seen.
     let prKnown = false;
     const byKey = new Map();
     for (const r of rs) {
@@ -182,9 +143,7 @@ export function buildWorkItems(records, { prs = {}, outside = [], now = Date.now
       ticket: src ? { type: src.type || null, ref: src.ref || null, url: src.url || null, title: src.title || null } : null,
       branch: last?.git?.branch || null,
       actor: actors[0] || null,
-      // The known display name of a `HASH@shared` primary actor (never stored on the branch).
       actorName: runs.find((x) => x.actor === actors[0] && x.actorName)?.actorName || null,
-      // The primary actor's key (their runs first); older records carry none.
       actorKey: (runs.find((x) => x.actor === actors[0] && x.actorKey) || runs.find((x) => x.actorKey))?.actorKey || null,
       login: null,
       actors,
@@ -213,8 +172,6 @@ export function buildWorkItems(records, { prs = {}, outside = [], now = Date.now
     }
     items.push(item);
   }
-  // Pull requests no recorded run points at (by number, or by the run's branch): work done
-  // outside Worca, shown so the Timeline covers the whole team's delivery.
   const lower = (s) => String(s || '').toLowerCase();
   const runBranches = new Set();
   for (const r of records || []) {
@@ -235,7 +192,6 @@ export function buildWorkItems(records, { prs = {}, outside = [], now = Date.now
       project: lower(p.repo),
       ticket: null,
       branch: typeof ev.head === 'string' ? ev.head : null,
-      // The git author of most of its commits (as for runs), else the host login.
       actor: p.authorName || p.author,
       actorKey: p.authorKey,
       login: p.author,
@@ -255,7 +211,6 @@ export function buildWorkItems(records, { prs = {}, outside = [], now = Date.now
   return items.sort((a, b) => a.first - b.first);
 }
 
-/** Status from the item's pull requests; false when it has none (the runs decide then). */
 function applyPrStatus(item, pulls, now) {
   const open = pulls.filter((p) => p.state === 'OPEN');
   const merged = pulls.filter((p) => p.state === 'MERGED');
@@ -297,20 +252,11 @@ function median(values) {
   return xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2;
 }
 
-/**
- * The summary strip for one calendar window [startMs, endMs).
- * - shipped: merged inside the window; completed: finished `done` inside the window (the
- *   fallback when no merge data is available at all);
- * - inReview: a pull request open at the window's end (or now, for the current window);
- * - attention: visible items that need someone now.
- */
 export function summarizeWindow(items, { startMs, endMs, now = Date.now() }) {
   const inWin = (t) => isNum(t) && t >= startMs && t < endMs;
   const visible = items.filter((it) => it.first < endMs && it.end >= startMs);
   const shipped = items.filter((it) => it.status === 'shipped' && inWin(it.mergedAt ?? it.lastEnd));
   const cut = Math.min(endMs, now);
-  // A PR is "in review" from its creation until it merges or closes; one that merged or closed on
-  // an unknown date is never counted (it would otherwise stay in review forever).
   const openUntil = (it) => (it.prs.some((p) => p.state === 'OPEN') ? Infinity : it.mergedAt ?? it.closedAt);
   const inReview = cut < startMs ? [] : items.filter((it) => it.prOpenAt != null && it.prOpenAt <= cut && openUntil(it) != null && openUntil(it) > cut);
   const attention = visible.filter((it) => it.status === 'attention');

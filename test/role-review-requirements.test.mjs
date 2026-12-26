@@ -1,8 +1,3 @@
-// test/role-review-requirements.test.mjs — the engine's role-review capabilities around requirements, used by
-// HAND-BUILT workflows that are not Shaper: a requirements role-review target with declared roles and no checklist
-// provider, a diff review with the coverage provider, and a plan review with a requirements input whose reviewers get
-// the requirement-concern block. Plain runs: no `shape`, and no plan approval (the engine has none since 08-10).
-// Mock engine; the test edits no engine file.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -35,9 +30,6 @@ after(async () => {
 const w = (id, from, to, config) => ({ id, from: { node: from[0], port: from[1] }, to: { node: to[0], port: to[1] }, ...(config ? { config } : {}) });
 const at = { x: 0, y: 0 };
 
-// Built on kept agents (plan 08, 08-12a removed the requirements agents): the Planner writes the file under review, a
-// Plan reviewer runs the role review on the requirements target (its ports come from the target, not the agent), and
-// the Refiner is the sink.
 const REQUIREMENTS_GRAPH = {
   id: 'wf_req_review', name: 'Requirements review', version: 2, domain: 'coding',
   nodes: [
@@ -136,9 +128,6 @@ test('diff target: an uncovered R-* is a blocking finding, no Shaper, no engine 
   assert.ok(orch._graphSnapshot.tokens['n_end.result'], 'round 2 routes pass to End');
 });
 
-// Shaper requirements s3 (D1-D6): a hand-built, non-Shaper plan review with a requirements input gives its reviewers the
-// requirement-concern block, with no workflow-specific code. A finding naming an agreed requirement is a concern, not a
-// blocking finding; with no plan approval nothing asks about it.
 const HANDBUILT_PROMPT = '# Demo\n\n- **R-po-1** People see the chart\n- **R-ops-1** Turning the flag off removes it\n';
 const handbuilt = (id, { requirements = true } = {}) => ({
   id, name: `Hand-built ${id}`, version: 2, domain: 'coding',
@@ -241,8 +230,6 @@ test('guard: the concern code path names no workflow', () => {
   assert.match(body(read('../src/core/graph/executor.mjs'), 'roleBriefFor'), /requirementConcernBlock/);
 });
 
-// The requirements checklist provider (src/shared/review/role-review.mjs), moved here from the old Shaper's
-// shape-requirements.test.mjs (plan 08, 08-12a): the provider, its items and briefs stay. Pure.
 const MD = '- **R-po-1** Export\n- **R-sec-1** Members only\n- **R-sec-2** No secrets\n- **R-ops-1** Rolls back';
 
 test('the provider is registered and its roles exclude Project fit and the Devil\'s advocate', () => {

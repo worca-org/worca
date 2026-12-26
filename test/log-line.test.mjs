@@ -1,6 +1,3 @@
-// test/log-line.test.mjs
-// Pure, DOM-free unit test of the log-line presentation helpers (mirrors
-// composer-ui): className, clipboard serialization, and cycle separators.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -9,7 +6,6 @@ import {
 } from '../src/shared/log-line.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// A fixed local wall-clock instant, so the expected hh:mm:ss is timezone-proof.
 const TS = new Date(2026, 7, 17, 14, 5, 9).toISOString();
 
 test('log-line helpers: class names, hh:mm:ss + "<ts> [source] text", serializeLog joins/skips holes', async () => {
@@ -58,12 +54,10 @@ test('log-line helpers: class names, hh:mm:ss + "<ts> [source] text", serializeL
   ]);
 });
 
-// ── clipboard serialization ─────────────────────────────────────────────────
-
 test('serializeLog draws the same cycle rules the pane renders', () => {
   const text = serializeLog([
     { ts: TS, source: 'reviewer', text: 'blocking issue', cycle: 1 },
-    { ts: TS, source: 'artifact', text: 'review: r.md' },            // cycle-less boundary notice
+    { ts: TS, source: 'artifact', text: 'review: r.md' },
     { ts: TS, source: 'implementer', text: 'fixing', cycle: 2 },
   ]);
   assert.deepEqual(text.split('\n'), [
@@ -74,11 +68,6 @@ test('serializeLog draws the same cycle rules the pane renders', () => {
   ]);
 });
 
-// ── cycle separators ────────────────────────────────────────────────────────
-// v2 `cycle` is the PER-NODE ordinal, so the cursor is a per-node map, not one
-// scalar: a rule is drawn only when a node's own ordinal EXCEEDS the highest it
-// has already rendered. The map also carries the reader past cycle-less notices
-// (artifact events, git/orchestrator lines) that land exactly at a boundary.
 const seps = (recs) => { const st = newCycleState(); return recs.map((r) => cycleSeparatorBefore(st, r)); };
 
 test('cycleSeparatorBefore: single-node sequences (rerun, same cycle, first record, cycle-less, boundary notice, string coercion)', async () => {
@@ -111,10 +100,7 @@ test('cycleSeparatorBefore: single-node sequences (rerun, same cycle, first reco
   ]);
 });
 
-// ── MIN-37: the ordinal is per NODE ─────────────────────────────────────────
 test('MIN-37: interleaved concurrent nodes at different ordinals draw NO separator', () => {
-  // R-P6b's case: a loop re-fired n_impl (ordinal 2) while the parallel n_test
-  // is still on its first execution. Zero rewinds happened between these lines.
   const lines = [
     { source: 'implementer', text: 'patching a.js', nodeId: 'n_impl', executionId: 'x:n_impl:2', cycle: 2 },
     { source: 'tester', text: 'running suite', nodeId: 'n_test', executionId: 'x:n_test:1', cycle: 1 },
@@ -127,8 +113,6 @@ test('MIN-37: interleaved concurrent nodes at different ordinals draw NO separat
 });
 
 test('MIN-37: a node re-running gets exactly one rule, and a later node at ordinal 1 gets none', () => {
-  // The shipped seed shape: the refiner self-loop re-fires, then the
-  // implementer starts its FIRST execution.
   const lines = [
     { ts: TS, source: 'refiner', text: 'refining', nodeId: 'n_refine', cycle: 1 },
     { ts: TS, source: 'refiner', text: 'refining again', nodeId: 'n_refine', cycle: 2 },
@@ -146,8 +130,6 @@ test('MIN-37: a node re-running gets exactly one rule, and a later node at ordin
 test('MIN-37: a lower ordinal never draws a rule; nodes keep independent ordinals', async () => {
   await checkRows([
     { name: 'MIN-37: a LOWER ordinal for the same node never draws a rule', run: () => {
-      // A rewind only ever moves forward. An out-of-order record (a History replay
-      // seeding a pane the live socket is already feeding) must not invent one.
       assert.deepEqual(seps([{ nodeId: 'a', cycle: 1 }, { nodeId: 'a', cycle: 3 }, { nodeId: 'a', cycle: 2 }, { nodeId: 'a', cycle: 4 }]),
         [null, 'Cycle 3', null, 'Cycle 4']);
     } },
@@ -160,8 +142,6 @@ test('MIN-37: a lower ordinal never draws a rule; nodes keep independent ordinal
     } },
   ]);
 });
-
-// ── NDJSON projection ───────────────────────────────────────────────────────
 
 test('projectLogRecord: keeps attribution axes, omits absent ones, preserves artifact path/kind', async () => {
   await checkRows([

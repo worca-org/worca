@@ -1,6 +1,3 @@
-// src/core/exec-env/sweep.mjs
-// Orphan sandboxes, per backend: tagged with this worca instance's tag but owned by no resumable run.
-// Paused/interrupted runs keep theirs (they expire on their own provider timeout, or reconnect).
 import { getDb } from '../db.mjs';
 import { worcaHome } from '../projects.mjs';
 import { mockEnabled } from '../claude-runner.mjs';
@@ -19,7 +16,6 @@ export async function sweepOrphans({ client, instance, keepRun, dryRun = false, 
   }
   return { killed, kept };
 }
-/** e2b compat (test/exec-env-sweep.test.mjs). */
 export const sweepOrphanSandboxes = ({ sdk, conn, ...rest }) => sweepOrphans({ client: e2bClient(sdk, conn), ...rest });
 export const countRunningSandboxes = (sdk, conn) => e2bClient(sdk, conn).countRunning();
 
@@ -29,7 +25,6 @@ export function keepRunFromDb(runId) {
   return !!row && !ENDED_SET.has(row.status);
 }
 
-/** bootMaintenance (every backend) + `worca e2b sweep`. A no-op when the backend is not configured (never in mock). */
 export async function sweepBackend(backend, { dryRun = false, all = false, env = process.env, timeoutMs = 30_000 } = {}) {
   if (mockEnabled() || !backend.configured(env)) return { skipped: true, killed: [], kept: [] };
   const work = (async () => sweepOrphans({ client: await backend.open({ env }), instance: instanceTag(worcaHome()), keepRun: keepRunFromDb, dryRun, all }))();

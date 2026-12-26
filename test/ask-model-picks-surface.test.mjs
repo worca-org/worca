@@ -1,5 +1,3 @@
-// test/ask-model-picks-surface.test.mjs — what the Ask chat sees to pick per-agent models: the Models section of its
-// system prompt (catalog facts, Ask only), rule 18's picking policy, list_models' facts and propose_run's `nodes`.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -86,7 +84,6 @@ test('list_models: every model, built-ins included, carries vendor, tier, price,
   assert.deepEqual(pick(models.find((m) => m.id === 'claude-sonnet-4-6[1m]')), { vendor: 'anthropic', tier: 'strong', price: { input: 3, output: 15 }, free: false, context: 1_000_000 });
   assert.deepEqual(pick(models.find((m) => m.id === 'gpt-5.5')), { vendor: 'openai', tier: 'top', price: { input: 5, output: 30 }, free: false, context: 200_000 });
   for (const m of models) for (const k of ['vendor', 'tier', 'price', 'free', 'context']) assert.ok(k in m, `${m.id}.${k}`);
-  // A Copilot import (pinned Free only for recording): list_models says how it bills, never "free".
   const { factFields } = await import('../src/core/ask/model-deps.mjs');
   const [copilot] = modelFacts([{ id: 'copilot-claude-opus-4.5', label: 'Claude Opus 4.5 (Copilot)', efforts: [], harnesses: ['claude'], bridged: 'copilot',
     connection: { kind: 'provider', provider: 'copilot', api: 'anthropic', codex: false, prefer: 'claude' } }], { costOf: () => ({ free: true }) });
@@ -114,7 +111,6 @@ test('propose_run takes nodes: per-node { model, effort?, subagentModel?, reason
 test('rule 18 bars a model the Models section marks not ready (the run fails at that agent); list_models says a priced Copilot entry keeps its cost', () => {
   const sub = ASK_SYSTEM_RULES.slice(ASK_SYSTEM_RULES.indexOf('\n   - Pick from the Models section'), ASK_SYSTEM_RULES.indexOf('\n19. People:'));
   assert.ok(sub.includes('Never a model the Models section marks not ready (its provider is not set up: the run fails at that agent) unless the user asks for it.'));
-  // The section really prints the words the rule names, for a model whose provider is not set up.
   const p = buildSystemPrompt({ projects: [], workspaces: [], workflows: [], models: modelFacts([
     { id: 'copilot-claude-opus-4.5', label: 'Opus (Copilot)', efforts: ['high'], harnesses: ['claude'], bridged: 'copilot', needsSignIn: true,
       connection: { kind: 'provider', provider: 'copilot', api: 'anthropic', codex: false, prefer: 'claude' } }]) });

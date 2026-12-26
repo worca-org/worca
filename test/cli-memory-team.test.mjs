@@ -1,4 +1,3 @@
-// test/cli-memory-team.test.mjs — `worca memory team status|on|off|sync|rm|resolve` against a real bare origin.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -109,7 +108,7 @@ test('a refused push: sync and status print the remote\'s reason, not the addres
     assert.ok(s.out.includes(`push failed (PUSH_REJECTED): ${reason}`), s.out);
     const st = await runCli(['memory', 'team', 'status', '--project', dir]);
     assert.ok(st.out.includes(`last push failed: ${reason}`), st.out);
-    rejectAllPushes(bare, '');   // no word of its own: git's line about the branch is the reason
+    rejectAllPushes(bare, '');
     assert.match((await runCli(['memory', 'team', 'sync', '--project', dir])).out, /push failed \(PUSH_REJECTED\): ! \[remote rejected\] .*pre-receive hook declined/);
     assert.match((await runCli(['memory', 'team', 'status', '--project', dir])).out, /last push failed: ! \[remote rejected\] /);
   } finally {

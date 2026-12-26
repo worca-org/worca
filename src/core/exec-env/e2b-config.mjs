@@ -1,7 +1,3 @@
-// src/core/exec-env/e2b-config.mjs
-// Pure policy for the e2b execution environment: connection, preflight, request timeouts. No SDK
-// import here (./e2b-sdk.mjs loads it lazily). The backend-neutral policy lives in ./policy.mjs;
-// its names are re-exported here so existing imports keep working.
 import { engineCredential, redactKey, remotePreflight } from './policy.mjs';
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
 import { bypassesProxy } from '../env-proxy.mjs';
@@ -12,16 +8,15 @@ export { SANDBOX_TIMEOUT_MS, HEARTBEAT_MS, AGENT_COMMAND_TIMEOUT_MS, SHELL_COMMA
 export const E2B_SDK_VERSION = '2.56.0';
 export const E2B_DEFAULT_TEMPLATE = 'worca-agent';
 export const MIN_NODE_FOR_E2B = [22, 19, 0];
-export const CONTROL_REQUEST_TIMEOUT_MS = 30_000;      // create/connect/list/kill/getInfo/setTimeout
-export const STATUS_REQUEST_TIMEOUT_MS = 5_000;       // the live status (GET /api/exec-envs/status): one cheap list
-export const FILE_REQUEST_TIMEOUT_MS = 10 * 60_000;    // bundle/overlay uploads over the SSH tunnel
+export const CONTROL_REQUEST_TIMEOUT_MS = 30_000;
+export const STATUS_REQUEST_TIMEOUT_MS = 5_000;
+export const FILE_REQUEST_TIMEOUT_MS = 10 * 60_000;
 export const DEFAULT_E2B_MAX_SANDBOXES = 4;
 export const DEFAULT_E2B_MAX_WAIT_MIN = 240;
 
 // Why: The SDK ignores the proxy that fetch uses: without this, E2B is reached past the company proxy.
 export function e2bProxy(env = process.env) {
   const domain = env.E2B_DOMAIN || 'e2b.app';
-  // An entry's :port in NO_PROXY counts only for that port, so each host goes with the port its URL dials.
   const target = (url) => {
     try { const u = new URL(url); return { host: u.hostname, port: Number(u.port) || (u.protocol === 'http:' ? 80 : 443) }; } catch { return null; }
   };
@@ -33,8 +28,6 @@ export function e2bProxy(env = process.env) {
   return targets.some((t) => !t?.host || bypassesProxy(t.host, t.port, env)) ? null : proxy;
 }
 
-/** SDK connection options from the server's env (never logged whole: `proxy` can carry a login). No global
- *  requestTimeoutMs: it would also cap file uploads; each call passes its own. */
 export function e2bConnection(env = process.env) {
   const opts = {};
   if (env.E2B_API_KEY) opts.apiKey = env.E2B_API_KEY;
@@ -51,9 +44,6 @@ const verAtLeast = (v, min) => {
   return true;
 };
 
-/** Run-start checks for an e2b run. Sync (the server's 409 path calls it). The credential the relay signs the run
- *  engine's calls with (policy.mjs engineCredential) must be in the server's env; `needsSignIn: false` skips it (a codex
- *  run whose every model is on its own endpoint, which carries its own key: the harness's _codexNeedsSignIn). */
 export function e2bPreflight({ engine, isWorkspace, workMode = 'git', mock = false, env = process.env, platform = process.platform,
   nodeVersion = process.versions.node, sdkInstalled = () => true, brokerOn = false, runRootMode = 'detached', needsSignIn = true } = {}) {
   const errors = remotePreflight({ title: 'E2B', engine, isWorkspace, workMode, runRootMode, platform }); const warnings = [];
@@ -61,15 +51,12 @@ export function e2bPreflight({ engine, isWorkspace, workMode = 'git', mock = fal
   if (!mock) {
     if (!env.E2B_API_KEY) errors.push("E2B_API_KEY is not set in the worca server's environment.");
     if (String(env.E2B_DEBUG || '').toLowerCase() === 'true') errors.push('E2B_DEBUG=true makes the e2b SDK fake every sandbox; unset it.');
-    // The credential never enters the sandbox: the model relay adds it on the server. With the broker on, the broker
-    // holds Claude's keys (and the run start refuses the other engines).
     if (needsSignIn && REMOTE_ENGINES.includes(name) && !(name === 'claude' && brokerOn)) {
       const cred = engineCredential(name, env);
       if (cred.problem) errors.push(cred.problem);
     }
     if (!verAtLeast(nodeVersion, MIN_NODE_FOR_E2B)) errors.push(`The e2b SDK needs Node 22.19 or newer (this server runs ${nodeVersion}).`);
     else if (!sdkInstalled()) errors.push(`The optional "e2b" package is not installed. Run: npm install e2b@${E2B_SDK_VERSION} (in the worca install directory).`);
-    // E2B Cloud is a deliberate choice: the run's code and history leave this machine for a third party (docs/e2b.md).
     if (!env.E2B_API_URL && !env.E2B_DOMAIN) {
       if (env.WORCA_E2B_CLOUD === '1') warnings.push('E2B_API_URL is not set and WORCA_E2B_CLOUD=1: runs go to E2B Cloud (api.e2b.app).');
       else errors.push("E2B_API_URL is not set, so runs would go to E2B Cloud. Set E2B_API_URL to your E2B server, or set WORCA_E2B_CLOUD=1 in the worca server's environment to use E2B Cloud.");

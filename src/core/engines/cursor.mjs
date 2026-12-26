@@ -1,43 +1,3 @@
-// src/core/engines/cursor.mjs
-// The Cursor CLI adapter: `cursor-agent -p --output-format stream-json` argv, the stream normalized into worca's
-// event vocabulary (no cost: Cursor bills by subscription and reports none), error classes, the run-start preflight,
-// the guardrail rule plan written to `<cwd>/.cursor/cli.json`, MCP servers written to `<cwd>/.cursor/mcp.json`, and
-// the spawn path on the shared turn runner (engines/turn.mjs).
-//
-// Facts this module builds on. NONE IS VERIFIED: the Cursor CLI was not installed where this adapter was written and
-// no capture exists (test/fixtures/cursor is hand-written). Each line is a lead from Cursor's CLI docs. Check it
-// against a real cursor-agent, then replace "unverified" with the version it held on.
-// - unverified: the binary is `cursor-agent` (newer builds may also install it as `agent`). WORCA_CURSOR_BIN overrides.
-//   `/usr/local/bin/cursor` is the EDITOR launcher, never this binary.
-// - unverified: headless mode is `-p`/`--print` with `--output-format stream-json`, one JSON object per line.
-// - unverified: `--model <id>` picks the model; with none, Cursor runs its account default.
-// - unverified: `--resume <chatId>` continues a chat; the chat id is the stream's `session_id`.
-// - unverified: `--force` lets commands run without approval unless a deny rule matches; `--approve-mcps` approves
-//   MCP servers without a prompt — possibly also the user's own ~/.cursor/mcp.json servers, which worca never saw.
-// - unverified: `cursor-agent status` reports the sign-in; `cursor-agent login` signs in; CURSOR_API_KEY in the
-//   environment authenticates instead.
-// - unverified: the stream is `system`/`init` (with `session_id`, `model`), `user`, `assistant` (message.content text
-//   blocks, one per message between tool calls), `tool_call` `started`/`completed` pairs keyed by `call_id` whose
-//   `tool_call` holds one `<kind>ToolCall` key (or `function`), and one final `result` (`is_error`, `result` text).
-// - unverified: the model's reasoning streams as `thinking` lines, `delta` ones carrying the next piece in `text`, then
-//   one `completed`; worca joins the pieces into one Thinking row.
-// - unverified: no usage cost is reported (`cost` is false: cost shows as unknown, never $0.00); a `usage` object on
-//   `result` is passed on as tokens when present.
-// - unverified: permissions come from `<cwd>/.cursor/cli.json` `permissions.{allow,deny}` with `Shell(cmd)` (matched
-//   on the command's first word), `Read(glob)` and `Write(glob)` tokens, deny winning, merged with the user's
-//   ~/.cursor/cli-config.json; MCP servers from `<cwd>/.cursor/mcp.json` (`mcpServers`, `${env:NAME}` expanded from
-//   the process env). No flag is known that makes Cursor ignore the user-level files (codex has --ignore-user-config),
-//   nor one that reads the project rules from outside the cwd, so the agent can edit them: each spawn puts worca's copy
-//   back when it ends (restoreCursorProjectFiles, G14). With --force, approval is deny-list only.
-// - unverified: the prompt is the last positional argument (no stdin mode is relied on); the agent can read a file
-//   outside its cwd when told to (the long-prompt staging relies on it).
-// - seen on cursor-agent 2026.11.11-b912975 (a real ~/.cursor, no spawn traced): Cursor HAS hooks. ~/.cursor/hooks.json
-//   holds user commands for beforeSubmitPrompt, preToolUse, postToolUse, postToolUseFailure, beforeShellExecution,
-//   beforeMCPExecution, afterAgentResponse and stop. worca neither writes nor reads them (`hookTelemetry` stays false),
-//   and no flag is known that turns the user's hooks off, so they may run on every spawn (and ~/.cursor/skills load).
-// - assumed absent (capability false): a system-prompt flag, an effort flag, a per-spawn tool allowlist, sub-agents,
-//   a skills folder worca can fill, a turn or spend cap, and any switch that turns the shell or file tools off — so
-//   an Ask chat (CURSOR_ASK_LOCKDOWN) and a read-only spawn refuse.
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { probeCli } from './exec-cli.mjs';
 import { CURSOR_CLI } from './cli-specs.mjs';
@@ -55,36 +15,24 @@ export { excludeLine } from './project-files.mjs';
 import { sandboxMcpConfig } from '../exec-env/policy.mjs';
 import { CURSOR_CLI_CONFIG } from '../exec-env/relay-route.mjs';
 
-/** Read at call time (not import time), so a test or a server child can point it at a fake after import. */
 export const cursorDefaultBin = () => process.env.WORCA_CURSOR_BIN || 'cursor-agent';
 export const CURSOR_SESSION_PREFIX = 'cursor:';
 
-/** The Cursor chat in a stored session id, or null when the id is not Cursor's. */
 export const cursorChatOf = (sessionId) => storedSessionOf(CURSOR_SESSION_PREFIX, sessionId);
 
 const CURSOR_FALSE = new Set(['systemPromptFlag', 'allowedTools', 'effort', 'cost', 'subagents', 'hookTelemetry', 'skills', 'subagentSystemPrompt', 'turnBudget']);
 export const cursorCapabilities = Object.freeze(Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, !CURSOR_FALSE.has(k)])));
 
-/** Ask Worca on Cursor: the flags that would leave Cursor no shell and no disk tools. null = no such flags are known,
- *  and Ask stays off Cursor (model-env.mjs ASK_ENGINES; ask/models.mjs, ask/turn.mjs). The chat descriptor below is
- *  wired so that verifying one is the only step left (plans/ask-on-qwen-gemini-spike.md › Cursor). */
 export const CURSOR_ASK_LOCKDOWN = null;
 
-/** What the gate and the run log say about the rules Cursor holds (all of them only in part). */
 export const CURSOR_RULE_TERMS = Object.freeze({
   kind: 'permission-file rules',
   reach: 'worca writes them to .cursor/cli.json, but has not verified how the Cursor CLI matches them, and the agent\'s shell can still reach what a Read or Write rule names',
 });
 
-/** The instruction files the Cursor CLI reads at the project root, alongside its rules
- *  (cursor.com/docs/cli/using#rules). */
 export const CURSOR_INSTRUCTION_FILES = Object.freeze(['AGENTS.md', 'CLAUDE.md']);
-/** Project rules: `.mdc` files only; Cursor ignores a plain `.md` there (cursor.com/docs/rules). */
 export const CURSOR_INSTRUCTION_GLOBS = Object.freeze(['.cursor/rules/**/*.mdc']);
 
-// ── permission rules ─────────────────────────────────────────────────────────
-
-/** `Bash(curl)`, `Bash(curl:*)`, `Bash(curl *)` -> 'curl'; null for anything Cursor's first-word Shell token cannot say. */
 function shellWord(rule) {
   const m = /^Bash\((.+)\)$/.exec(rule);
   if (!m) return null;
@@ -103,11 +51,6 @@ const cursorPath = (body, win) => {
   return sep(rel.startsWith('**/') ? rel : `**/${rel}`);
 };
 
-/**
- * What Cursor can be told of a run's DENY rules (allow / ask are never lifted). Every rule it is told is `partial`
- * (CURSOR_RULE_TERMS): the gate refuses those unless --allow-unguarded-engine, and the spawn still writes them.
- * @returns {{deny:string[], partial:string[], unenforced:string[]}}
- */
 export function cursorRulePlan(permissionRules, { platform = process.platform } = {}) {
   const win = platform === 'win32';
   const out = { deny: [], partial: [], unenforced: [] };
@@ -128,19 +71,11 @@ export function cursorRulePlan(permissionRules, { platform = process.platform } 
 export function unenforcedRules(permissionRules) { return cursorRulePlan(permissionRules).unenforced; }
 export function partialRules(permissionRules) { return cursorRulePlan(permissionRules).partial; }
 
-// ── MCP ──────────────────────────────────────────────────────────────────────
-
 const ENV_REF_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
-/** Every string inside `v` with `${VAR}` rewritten to Cursor's `${env:VAR}` (arrays and plain objects walked). */
 const envRefs = (v) => (typeof v === 'string' ? v.replace(ENV_REF_RE, (_, n) => `\${env:${n}}`)
   : Array.isArray(v) ? v.map(envRefs)
   : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, envRefs(x)]))
   : v);
-/** An --mcp-config `mcpServers` map as Cursor's `.cursor/mcp.json`: `${VAR}` references become `${env:VAR}` in every
- *  string (the registry puts secret refs into stdio args and env, and into a remote server's url and headers:
- *  mcp/registry.mjs), so no secret value is ever written to disk (the values ride the cursor-agent process env). The
- *  registry refuses literal `${` text that is not a ref ('unsafe-text'), so the rewrite touches only refs. Each server
- *  keeps its own `env` block, so two registry copies of one server do not clash (codex needs scopeLauncherEnv; Cursor not). */
 export function cursorMcpDocument(servers) {
   const mcpServers = {};
   for (const [name, srv] of Object.entries(servers && typeof servers === 'object' ? servers : {})) {
@@ -149,19 +84,12 @@ export function cursorMcpDocument(servers) {
   return { mcpServers };
 }
 
-// ── the run checkout's .cursor files (engines/project-files.mjs) ─────────────
-
-/** True when `abs` is absent (nothing to protect) or holds exactly what worca last wrote there. */
 export const cursorOwns = (abs) => projectFileOwned('cursor', abs);
-/** Make `cwd`'s Cursor project files match `files` (engines/project-files.mjs writeProjectFiles). */
 export const writeCursorProjectFiles = (cwd, files, opts) => writeProjectFiles('cursor', cwd, files, opts);
 
 // Why: The agent can edit its own deny rules in .cursor/cli.json: left so, the next spawn would run without them.
 export const restoreCursorProjectFiles = (cwd, files, opts) => restoreProjectFiles('cursor', cwd, files, opts);
 
-// ── argv ─────────────────────────────────────────────────────────────────────
-
-/** `cursor-agent -p --output-format stream-json --force [--approve-mcps] [--model M] [--resume C] <prompt>`. */
 export function buildCursorArgs({ prompt = '', model, resumeChatId, approveMcps = false } = {}) {
   // Why: With --force Cursor runs every command that no deny rule matches, and asks nobody.
   const args = ['-p', '--output-format', 'stream-json', '--force'];
@@ -175,12 +103,9 @@ export function buildCursorArgs({ prompt = '', model, resumeChatId, approveMcps 
 // Why: Linux refuses to start a program with one argument over 128 KiB, whatever the total limit is.
 export const CURSOR_ARGV_LIMIT = process.platform === 'win32' ? ARGV_INLINE_LIMIT : 100_000;
 
-// ── stream ───────────────────────────────────────────────────────────────────
-
 const str = (v) => (typeof v === 'string' ? v : '');
 const TOOL_NAMES = Object.freeze({ shell: 'Bash', read: 'Read', write: 'Write', edit: 'Edit', delete: 'Edit', grep: 'Grep', glob: 'Glob', ls: 'LS' });
 
-/** One `tool_call` object -> { name, input, result } in Claude's tool vocabulary where one fits. */
 function toolOf(tc) {
   const [key, body] = Object.entries(tc && typeof tc === 'object' ? tc : {})[0] || [];
   if (!key) return { name: 'tool', input: {}, result: null };
@@ -197,7 +122,6 @@ function toolOf(tc) {
   return { name: TOOL_NAMES[kind] || kind, input: a, result: body?.result ?? null };
 }
 
-/** A tool result's text: stdout, content, a written path, else JSON; an `error`/`rejected`/failed shell is an error. */
 function resultOf(r) {
   if (!r || typeof r !== 'object') return { isError: false, text: '' };
   const ok = r.success;
@@ -210,18 +134,12 @@ function resultOf(r) {
   return { isError: true, text: typeof bad === 'string' ? bad : str(bad?.message) || str(bad?.reason) || JSON.stringify(bad ?? r) };
 }
 
-/**
- * stream-json lines in, normalized events out (src/core/engines/events.mjs). push(line|object) returns the events
- * for that line; finish() returns { text, error, sessionId } for the run. `error` is set by an `is_error` result, or by
- * the last top-level `error` when no result arrived.
- */
 export function createCursorNormalizer({ model } = {}) {
   const texts = [];
   const started = new Set();
   let sessionId = null; let failed = null; let lastError = null; let resulted = false;
-  let thought = '';   // the reasoning streamed since its last `completed`
+  let thought = '';
 
-  // The reasoning so far as one event (any other line, or its `completed`, ends it).
   const flushThought = () => {
     const t = thought; thought = '';
     return t.trim() ? [{ type: 'thinking', text: t, parentId: null }] : [];
@@ -278,35 +196,28 @@ export function createCursorNormalizer({ model } = {}) {
       case 'result': {
         resulted = true;
         if (evt.is_error || evt.subtype === 'error') { failed = str(evt.result) || str(evt.error?.message) || lastError || 'cursor run failed'; return []; }
-        // Only the Claude-style token keys worca's cost overrides read (resolveModelCost), and only numbers: an
-        // unverified Cursor usage shape must not be misread as tokens (codex converts its own: claudeStyleUsage).
         const u = evt.usage && typeof evt.usage === 'object' ? evt.usage : {};
         const usage = Object.fromEntries(['input_tokens', 'output_tokens'].filter((k) => Number.isFinite(u[k])).map((k) => [k, u[k]]));
         return [{ type: 'result', text: str(evt.result) || texts.join('\n'), isError: false, ...(Object.keys(usage).length ? { usage } : {}) }];
       }
       default:
-        return [];   // user echo, partial deltas: nothing worca reads
+        return [];
     }
   }
   const error = () => failed || (resulted ? null : lastError);
   return { push, finish: () => ({ text: texts.join('\n'), error: error(), sessionId }) };
 }
 
-// ── errors and auth ──────────────────────────────────────────────────────────
-
-/** Cursor's own failure words for the shared classifier. */
 const CURSOR_ERRORS = Object.freeze({
   auth: /\b40[13]\b|unauthori[sz]ed|not (?:logged|signed) in|authentication (?:required|failed)|cursor-agent login|invalid api key|CURSOR_API_KEY/i,
   usageLimit: /hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit/i,
 });
 
-/** @returns {'auth'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyCursorError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
   return classifyEngineError(String((err && err.message) || err || ''), CURSOR_ERRORS);
 }
 
-/** `cursor-agent status` output -> true / false / null (unknown). */
 export function parseCursorStatus({ code, stdout = '', stderr = '' } = {}) {
   const all = `${stdout}\n${stderr}`;
   if (/not (?:logged|signed) in|not authenticated|logged out|unauthenticated/i.test(all)) return false;
@@ -317,8 +228,6 @@ export function parseCursorStatus({ code, stdout = '', stderr = '' } = {}) {
 
 export const CURSOR_SIGNED_OUT_HINT = 'run `cursor-agent login`, or set CURSOR_API_KEY in worca\'s environment';
 
-/** The run-start check (engines/index.mjs `preflight`). Never rejects: {refusal} | {warning} | {}. A CURSOR_API_KEY
- *  in worca's environment stands in for the login; the binary must still run. */
 export async function cursorPreflight({ bin = cursorDefaultBin(), timeoutMs = 10000, env = process.env } = {}) {
   const r = await probeCli(CURSOR_CLI, bin, ['status'], { timeout: timeoutMs, env: { ...process.env, ...env } });
   if (r.refusal) return r;
@@ -329,31 +238,16 @@ export async function cursorPreflight({ bin = cursorDefaultBin(), timeoutMs = 10
   return signedIn === null ? { warning: `could not tell whether ${bin} is signed in (\`${bin} status\` said nothing recognizable)` } : {};
 }
 
-// ── spawn ────────────────────────────────────────────────────────────────────
-
-/** Cursor's answer to `--resume <unknown chat>` (unverified wording). */
 export const CURSOR_RESUME_NOT_FOUND_RE = /(?:chat|conversation|session)[^.\n]*not found|no (?:chat|conversation|session) (?:found|with id)/i;
 
-/**
- * Run one Cursor turn. Same resolved value and rejection contract as the Claude adapter: {text, exitCode}; an Error
- * with `errorClass` on failure. Options Cursor has no lever for (allowedTools, effort, agents, maxBudgetUsd,
- * writableDirs, addDirs — Cursor has no sandbox) are ignored; the run start logs each as a degradation. `maxTurns`
- * caps the main agent's tool calls, counted as codex counts them.
- */
 export async function runCursorProcess({
   cwd = process.cwd(), systemPrompt = '', prompt = '', model, onEvent, signal,
   bin = cursorDefaultBin(), resumeSessionId, sandbox, askLockdown, envScrub, envAllowlist, asAgent,
   mcpConfigPath, spawnEnv: runSpawnEnv, redactValues, maxTurns, permissionRules, noGit = false, tryGuard = null, execEnv,
 } = {}) {
-  // A remote run (exec-env, e2b): the template's cursor-agent, its calls through worca's model relay, which signs them
-  // with an access token worca exchanges for the server's CURSOR_API_KEY (neither enters the sandbox); no host guard;
-  // the run's url MCP servers only; the .cursor files written here as always (every ownership check holds), then
-  // mirrored into the sandbox checkout (the harness keeps them out of the sync tree, syncEngineFiles out of its git).
   const remote = execEnv?.remote ? execEnv : null;
   const files = {};
   const syncFiles = () => remote.syncEngineFiles(Object.keys(files).map((rel) => join(cwd, rel)));
-  // G14: what the agent changed in worca's .cursor files during a spawn is put back before the next one (or a retry).
-  // A remote spawn changed the sandbox's mirror, not this checkout: worca's copy is mirrored there again.
   const restore = async (emit) => {
     let changed;
     try { changed = restoreCursorProjectFiles(cwd, files, { git: !noGit }); } catch (err) {
@@ -378,7 +272,6 @@ export async function runCursorProcess({
     mergeError: (err, final) => (err.stream === 'err' ? `${bin}: ${final.error}; ${err.message}` : null),
     afterAttempt: ({ emit }) => restore(emit),
     prepare: async ({ emit, defer }) => {
-      // The checkout's .cursor files: deny rules and MCP servers (D3). Written before the spawn; a tracked file throws.
       const rules = cursorRulePlan(permissionRules);
       if (rules.deny.length) files['.cursor/cli.json'] = `${JSON.stringify({ permissions: { deny: rules.deny } }, null, 2)}\n`;
       let servers = null;
@@ -393,13 +286,8 @@ export async function runCursorProcess({
       if (remote && bin !== 'cursor-agent') emit({ type: 'stderr', stream: 'err', text: `[worca] cursor: ${bin} (this machine's binary) is ignored; the ${remote.label} runs its own pinned cursor-agent` });
       const exe = remote ? 'cursor-agent' : bin;
       const guardOn = hostGuardEnabled() && !remote;
-      // CURSOR_API_KEY (and any CURSOR_ var) survives scrub; the run env carries the MCP servers' ${env:…} values, and a
-      // workflow test's try its outward guard (stand-ins first on PATH, git with no sign-in).
       const { env } = composeSpawnEnv({ envScrub, envAllowlist, prefixes: ['CURSOR_'], runEnv: cleanRunEnv(runSpawnEnv) ?? undefined, hostPid: guardOn ? process.pid : null,
         ...(tryGuard ? { tryGuard } : {}) });
-      // In a sandbox only the kept MCP servers' ${env:…} values ride along (the run env holds every registry secret).
-      // The relay route and the template's cursor-agent come first, then its config dir (CURSOR_CONFIG_DIR: the HTTP/1.1
-      // agent stream the relay can carry) and the .cursor files: a refusal leaves nothing in the sandbox.
       let childEnv = env;
       let route = null;
       if (remote) {
@@ -411,7 +299,6 @@ export async function runCursorProcess({
         await syncFiles();
       }
       const sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : systemPrompt;
-      // No system-prompt flag (capability false): the system prompt is folded into the prompt.
       const full = foldSystemPrompt(sys, prompt);
       let stagedDir = null;
       let positional = full;
@@ -438,15 +325,8 @@ export async function runCursorProcess({
   }, { bin, signal, onEvent, redactValues, resumeSessionId, askLockdown });
 }
 
-// ── chat ─────────────────────────────────────────────────────────────────────
-
-/** Why the chat self-test cannot run on cursor-agent: it has no option worca knows that points it at another model
- *  endpoint, and its sign-in is Cursor's own. */
 export const CURSOR_NO_SELF_TEST = 'cursor-agent has no setting worca knows that points it at a local model endpoint, so worca cannot prove a lockdown on it';
 
-/** Cursor's chat descriptor (engines/chat-descriptor.mjs): wired, off. Chat on Cursor needs a lockdown verified on the
- *  real binary (CURSOR_ASK_LOCKDOWN) and a self-test that can run; neither exists yet, so engine-switch.mjs marks its
- *  chat `verified: false` and engines/chat.mjs leaves it out of the chat engines. */
 export const cursorChat = makeChatDescriptor({
   engine: 'cursor',
   lockdown: () => CURSOR_ASK_LOCKDOWN,

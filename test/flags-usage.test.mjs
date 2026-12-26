@@ -1,6 +1,3 @@
-// test/flags-usage.test.mjs — the flag usage scan (D11). Every data-flag="…", flagOn('…'),
-// flagEnabled('…'), requireFlag('…') and onFlagChange('…') key in ui/** and src/** is in the
-// registry, and every registry key is used somewhere (a forgotten flag fails here).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -10,7 +7,7 @@ import { FLAGS, FLAG_KEY_RE } from '../src/shared/flags/registry.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SCAN = ['ui/public', 'ui/routes', 'ui/server', 'src'];
-const SCAN_FILES = ['ui/server.mjs'];   // the server checks flagEnabled('…') itself
+const SCAN_FILES = ['ui/server.mjs'];
 const EXT = /\.(mjs|js|html)$/;
 const PATTERNS = [
   /\bdata-flag="([^"]*)"/g,
@@ -26,7 +23,7 @@ function walk(dir, out = []) {
 }
 
 function scanFlagUses(files) {
-  const uses = new Map();   // key -> [file:line]
+  const uses = new Map();
   for (const f of files) {
     const lines = readFileSync(f, 'utf8').split('\n');
     lines.forEach((line, i) => {

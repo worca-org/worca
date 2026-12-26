@@ -1,5 +1,3 @@
-// src/core/exec-env/shell.mjs
-/** POSIX single-quote a word for `bash -c` inside the sandbox. */
 export function shq(s) { return `'${String(s).replaceAll("'", `'\\''`)}'`; }
 export function shellJoin(words) { return words.map(shq).join(' '); }
 

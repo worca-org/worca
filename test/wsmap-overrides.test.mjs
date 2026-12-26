@@ -1,4 +1,3 @@
-// test/wsmap-overrides.test.mjs — edge overrides, manual edges, effective edges, summary (wsmap P1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

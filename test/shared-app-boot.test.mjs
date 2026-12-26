@@ -1,7 +1,3 @@
-// test/shared-app-boot.test.mjs — the contract of test/helpers/shared-app-boot.mjs, against the real app: one boot of
-// ui/public/app.js per test file, a reset before each test that leaves nothing of the previous one, and the refusals.
-// Each test passes alone; the "leaves state behind" / "starts clean" pair also pins the beforeEach reset when the
-// file runs whole.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -18,8 +14,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { sleep, waitFor } from './helpers/wait.mjs';
 import { FLAGS } from '../src/shared/flags/registry.mjs';
 
-// Records every interval of this process, wrapped before the helper wraps the same global, so a test can tell the
-// app's import-time 1 s tick from one a test started.
 const timers = { phase: 'boot', made: [] };
 const nativeSetInterval = globalThis.setInterval;
 globalThis.setInterval = function (fn, ms, ...rest) {
@@ -34,7 +28,7 @@ const PROJECTS = { projects: [{ name: 'shared', path: '/tmp/shared', exists: tru
 const MEDIA = { matches: false, media: 'stub', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} };
 let setupWindow = null;
 
-const KEY = FLAGS.find((f) => f.stage === 'experimental' && !f.default).key;   // any experimental flag does
+const KEY = FLAGS.find((f) => f.stage === 'experimental' && !f.default).key;
 const app = useSharedApp({ before, beforeEach, after }, {
   url: 'http://localhost:4399/',
   local: { 'shared-boot.local': 'file' },
@@ -53,7 +47,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   },
 });
 
-// Registered after the helper's before(), so it sees the app as the boot left it.
 let booted = null;
 before(() => {
   timers.phase = 'booted';
@@ -72,7 +65,6 @@ const add = (tag, attrs = {}, parent = app.document.body) => {
 };
 const urls = () => app.calls.map((c) => c.url);
 
-// ── one boot per file ───────────────────────────────────────────────────────
 test('the app is booted once: one window, one calls array and one app.js import for the whole file', async () => {
   assert.equal(app.window, booted.window);
   assert.equal(app.document, booted.window.document);
@@ -104,7 +96,6 @@ test('calls records url and opts; the default fetch answers 200 with an empty ap
   assert.equal(app.calls.find((c) => c.url === '/api/with-opts').opts.method, 'POST');
 });
 
-// ── the reset between tests ─────────────────────────────────────────────────
 const leftover = { ticks: 0, interval: false };
 
 test('reset between tests: this test leaves state behind', async () => {
@@ -169,7 +160,7 @@ test('a reset clears intervals started after the boot and keeps the app\'s own 1
   const seen = ticks;
   await app.fresh();
   const appTicks = fired();
-  await waitFor(() => fired() > appTicks);   // the import-time tick still fires after resets
+  await waitFor(() => fired() > appTicks);
   assert.equal(ticks, seen, 'the test interval is cleared');
 });
 
@@ -274,7 +265,6 @@ test('a per-test fetch handler is gone in the next test', async () => {
   assert.equal(testHandler.urls.length, seen);
 });
 
-// ── server frames ───────────────────────────────────────────────────────────
 test('a frame sent after a reset reaches the app, by recv() and by dispatch()', async () => {
   await app.fresh();
   const first = app.uid();
@@ -330,7 +320,6 @@ test('uid() is unique within the file', () => {
   assert.notEqual(app.uid('p'), p);
 });
 
-// ── refusals ────────────────────────────────────────────────────────────────
 test('fresh() refuses a load-time key, naming it', async () => {
   for (const key of ['url', 'html', 'setup', 'matchMedia', 'innerWidth', 'resetHash']) {
     await assert.rejects(app.fresh({ [key]: 'x' }),
@@ -348,7 +337,6 @@ test('a second useSharedApp in one file throws', () => {
     { message: 'useSharedApp: one shared app per test file' });
 });
 
-// ── child runs: what only a whole file can show ─────────────────────────────
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const url = (rel) => JSON.stringify(pathToFileURL(join(ROOT, rel)).href);
 

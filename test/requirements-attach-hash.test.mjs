@@ -1,4 +1,3 @@
-// test/requirements-attach-hash.test.mjs
 import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -132,7 +131,7 @@ describe('hash-search', async () => {
   test('keys: once the caret has left the token the popover closes and the key goes to the page', async () => {
     const { hs, store } = await setup({ text: 'fix #ab' });
     assert.ok(popup());
-    textarea.setSelectionRange(2, 2);   // the caret moved with no input event
+    textarea.setSelectionRange(2, 2);
     const enter = key('Enter');
     assert.equal(hs.handleKey(enter), false);
     assert.equal(enter.defaultPrevented, false);

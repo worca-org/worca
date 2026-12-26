@@ -1,5 +1,3 @@
-// test/ui-house-brief-view.test.mjs — Settings → Project → House brief card: one primary-free action row with
-// 'Refresh now' as secondary; corners only --r-xs/--r-sm; pins PUT; refresh POSTs; empty and error states.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clockTime } from '../src/shared/format.mjs';
@@ -103,7 +101,6 @@ test('a read failure shows a card alert', async () => {
 
 test('CSS: no radius outside --r-xs/--r-sm/--r-card, tokens defined, dividers 1px, colours only tokens', () => {
   const css = readStyleCss().replace(/\/\*[\s\S]*?\*\//g, '');
-  // D11: defined once, in :root, with the UI/UX review's values (decided 2026-10-19: xs 4px, sm 6px).
   assert.equal((css.match(/--r-xs:\s*4px;/g) || []).length, 1);
   assert.equal((css.match(/--r-sm:\s*6px;/g) || []).length, 1);
   assert.match(/(?:^|\})\s*:root\s*\{([^{}]*)\}/m.exec(css)?.[1] || '', /--r-xs:\s*4px;[\s\S]*--r-sm:\s*6px;|--r-sm:\s*6px;[\s\S]*--r-xs:\s*4px;/);

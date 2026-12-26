@@ -1,12 +1,3 @@
-// test/helpers/os-store-fake.mjs — the OS key store fake for the secret vault tests. It ships nowhere (`test/` is
-// not in package.json `files`); src/core/secrets/os-store.mjs imports it only under the test switch plus the
-// node:test runner marker. One core, two backings: memory (createFakeOsStore) and a 0600 state file plus an
-// append-only `.calls` JSONL (fileFakeOsStore), so a spawned process can reach the same fake. The call log
-// records `{ op, pid }` only, never key bytes. The fake is keyed by OS item, like a real store: each store is bound
-// to one item (`{ service, account }`, default account `default`), and one state file can hold many items. `probe`
-// round-trips random bytes on its own probe item (default account `default-probe`); `failProbe` (FAIL_PROBE_MODES)
-// makes it fail one way, and `keyReadBack: { differsFromCall: n }` (default 2) makes getKey return one other key from
-// its n-th call on (counted over every getKey of the state, any item, any process).
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -21,7 +12,6 @@ export const FAIL_PROBE_MODES = ['set-locked', 'set-denied', 'timeout', 'wrong-v
 // Why: Only for a store that hangs: one that answers takes longer on a busy machine, and the run would fail.
 export const HUNG_STORE = Object.freeze({ WORCA_TEST_STORE_TIMEOUT_MS: '300' });
 
-/** How long such a run may take: more on a busy machine, never as long as the product's own store limit. */
 export const hungBudget = (ms) => Math.min(loadBudget(ms), STORE_TIMEOUT_MS - 1000);
 
 const OTHER_KEY = Buffer.alloc(32, 0x5a);
@@ -30,25 +20,19 @@ const never = () => new Promise(() => {});
 const storeError = (code) => Object.assign(new Error(`fake OS store: ${code}`), { code });
 const copy = (k) => (k ? Buffer.from(k) : null);
 
-/**
- * The shared answer logic. `backing` gives `load() → { state, key, failSetKey, failProbe, keyReadBack, probe }`,
- * `saveKey(key)`, `dropKey()`, `saveProbe(bytes|null)`, `log(op)`, `getKeyCalls()` and `late(land)` (hold a 'late' setKey until
- * released).
- */
 function fakeCore(backing) {
   return {
     kind: 'fake',
     async getKey() {
       backing.log('getKey');
       const { state, key, delayMs, keyReadBack } = backing.load();
-      if (delayMs) await new Promise((r) => setTimeout(r, delayMs));   // a slow store: answers after delayMs
+      if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
       if (state === 'unavailable' || state === 'locked') throw storeError(state);
       if (state === 'never-answers') return never();
       if (state === 'different-key') return copy(OTHER_KEY);
       if (keyReadBack && backing.getKeyCalls() >= (keyReadBack.differsFromCall ?? 2)) return copy(READ_BACK_KEY);
       return copy(key);
     },
-    // Write random bytes to the probe item, read them back, compare, delete (also after a failed read).
     async probe() {
       backing.log('probe');
       const { state, failProbe } = backing.load();
@@ -67,7 +51,6 @@ function fakeCore(backing) {
       if (failure) throw failure;
       return undefined;
     },
-    // Remove the bound item; true when one was there. A locked or unavailable state refuses.
     async deleteKey() {
       backing.log('deleteKey');
       const { state, key } = backing.load();
@@ -83,11 +66,10 @@ function fakeCore(backing) {
       if (failSetKey === 'locked') throw storeError('locked');
       if (failSetKey === 'never-answers') return never();
       if (failSetKey === 'drop') return undefined;
-      // 'late': this one call lands only when the test calls landLate() (memory only), create-only as ever.
       if (failSetKey === 'late') return backing.late(() => { if (backing.load().key) throw storeError('exists'); backing.saveKey(copy(key)); });
       if (state === 'unavailable' || state === 'locked') throw storeError(state);
       if (state === 'never-answers') return never();
-      if (held) throw storeError('exists'); // create-only: an existing item is never overwritten
+      if (held) throw storeError('exists');
       backing.saveKey(copy(key));
       return undefined;
     },
@@ -102,10 +84,6 @@ function checkState(state) {
 export const DEFAULT_ITEM = Object.freeze({ service: 'worca-cc', account: 'default' });
 const accountOf = (item) => (typeof item === 'string' ? item : (item ?? DEFAULT_ITEM).account);
 
-/**
- * In memory, bound to `item`. `calls` is the live call log; `setState` enters a state (item-missing drops the bound
- * item). The legacy `key` option sets the bound item's key.
- */
 export function createFakeOsStore({ item = DEFAULT_ITEM, probeItem, state = 'available', key = null, failSetKey = null, failProbe = null,
   keyReadBack = null } = {}) {
   const account = accountOf(item);
@@ -126,7 +104,6 @@ export function createFakeOsStore({ item = DEFAULT_ITEM, probeItem, state = 'ava
   });
   return Object.assign(store, {
     calls,
-    /** Land every held 'late' setKey now. */
     async landLate() { for (const f of pending.splice(0)) f(); await Promise.resolve(); },
     setState(s) { mem.state = checkState(s); if (s === 'item-missing') mem.items.delete(account); },
     peekKey: (other = account) => copy(mem.items.get(accountOf(other)) ?? null),
@@ -161,10 +138,6 @@ function checkFailProbe(mode) {
   return mode;
 }
 
-/**
- * Write the file-backed fake's state (0600). `items` maps account → key; the legacy `key` sets `item`'s key (default
- * account `default`). Entering item-missing clears every item. `delayMs` makes every getKey answer after that long.
- */
 export function writeFakeState(statePath, { state = 'available', key = null, item = DEFAULT_ITEM, items = {}, failSetKey = null, delayMs = 0,
   failProbe = null, keyReadBack = null } = {}) {
   const all = { ...items };
@@ -172,32 +145,24 @@ export function writeFakeState(statePath, { state = 'available', key = null, ite
   saveState(statePath, { state, items: state === 'item-missing' ? {} : all, failSetKey, delayMs, failProbe, keyReadBack });
 }
 
-/** The key the state file holds for `item`, or null. */
 export function peekKey(statePath, item = DEFAULT_ITEM) {
   return readState(statePath).items[accountOf(item)] ?? null;
 }
 
-/** The accounts the state file holds, sorted. */
 export function fakeAccounts(statePath) {
   return Object.keys(readState(statePath).items).sort();
 }
 
-/** Remove `item` from the state file (a lost OS item). */
 export function dropItem(statePath, item) {
   const st = readState(statePath);
   delete st.items[accountOf(item)];
   saveState(statePath, st);
 }
 
-/**
- * The file-backed fake, bound to `item` (and `probeItem` for probe, default `ACCOUNT-probe`): every call re-reads the
- * state file, so other processes see the same store.
- */
 export function fileFakeOsStore(statePath, { item = DEFAULT_ITEM, probeItem } = {}) {
   const account = accountOf(item);
   const probeAccount = probeItem ? accountOf(probeItem) : `${account}-probe`;
   mkdirSync(dirname(statePath), { recursive: true });
-  // An optional `label` in the state file names the fake as a real store would be named (the UI screenshots).
   const label = readState(statePath).label;
   const core = fakeCore({
     load: () => {
@@ -219,7 +184,6 @@ export function fileFakeOsStore(statePath, { item = DEFAULT_ITEM, probeItem } = 
   if (label) core.label = label;
   return core;
 }
-/** The file-backed fake's calls, `[]` when no `.calls` file exists. */
 export function readFakeCalls(statePath) {
   let raw;
   try { raw = readFileSync(`${statePath}.calls`, 'utf8'); } catch (err) {

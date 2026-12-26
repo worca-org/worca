@@ -1,13 +1,3 @@
-// test/api-scripts-bench.test.mjs
-// The bench's server surface (workbench spec §4.2–§4.3): POST /api/scripts/bench
-// is fire-and-forget like POST /api/agents/generate — it registers a
-// kind:'scriptbench' entry in the SAME runs Map, wires the scriptbench-* family
-// onto the WS bus, and answers {benchId}. Also pinned here: ?benchId= replay,
-// the idempotent stop, the output route (whose path comes from the stored
-// RESULT, never from the URL), the `scripts-changed` broadcast every mutation
-// sends, and the boot sweep.
-// The script fixture is written straight into the user layer and runs for real
-// through process.execPath (no sleep/true/false: Windows CI).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
@@ -55,8 +45,6 @@ export default async function ({ params, outputs }) {
   runs = mod._testing.ctx.runs;
   ({ bootMaintenance } = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx));
   ({ benchRoot } = await import('../src/core/script-bench.mjs'));
-  // Listen on the MODULE's server: that is the one the WebSocketServer is
-  // attached to (path:'/ws'); a fresh http.createServer(app) would 404 on /ws.
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
@@ -66,7 +54,7 @@ export default async function ({ params, outputs }) {
 
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
-  for (const r of runs.values()) { try { r.orch?.stop?.(); } catch { /* best-effort */ } }
+  for (const r of runs.values()) { try { r.orch?.stop?.(); } catch {} }
   runs.clear();
   _resetForTests();
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
@@ -77,7 +65,7 @@ const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH,
 function openWs(query = '') {
   const ws = new WebSocket(`${wsBase}${query}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -95,7 +83,6 @@ function waitFor(pred, timeoutMs = 20000) {
 }
 
 test('POST /api/scripts/bench -> {benchId}; the entry streams lines and one done with a monotonic seq, and never shows up as a run', async () => {
-  // One bench run feeds both rows.
   const { ws, msgs, opened } = openWs();
   await opened;
   const r = await post('/api/scripts/bench', { key: 'echoes', params: { tag: 'alpha' }, inputs: { done: { fired: true } } });
@@ -122,7 +109,6 @@ test('POST /api/scripts/bench -> {benchId}; the entry streams lines and one done
         await waitFor(() => msgs.some((m) => m.type === 'scriptbench-done' && m.benchId === benchId));
         const seqs = msgs.filter((m) => m.benchId === benchId).map((m) => m.seq);
         assert.ok(seqs.length >= 2 && seqs.every((n, i) => Number.isInteger(n) && (i === 0 || n > seqs[i - 1])), `monotonic: ${seqs}`);
-        // W15: the hello snapshot lists RUNS. A bench shares the runs Map for the replay plumbing only.
         const fresh = openWs();
         await fresh.opened;
         await waitFor(() => fresh.msgs.some((m) => m.type === 'hello'));
@@ -165,8 +151,6 @@ test('GET /api/scripts/bench/:benchId/output/:port reads the path from the store
 test('the output route STREAMS the file: a 2 GiB output is 200 + Content-Length, not a phantom 404', async () => {
   const { benchId } = await (await post('/api/scripts/bench', { key: 'echoes', params: { tag: 'huge' } })).json();
   await waitFor(() => ['done', 'error'].includes(runs.get(benchId).status));
-  // readFile(path, 'utf8') threw ERR_FS_FILE_TOO_LARGE here and the catch answered
-  // "output not found"; below 2 GiB it buffered the whole file into one string.
   const res = await fetch(`${base}/api/scripts/bench/${benchId}/output/log`);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-length'), '2147483648');
@@ -191,7 +175,7 @@ test('the output route closes a file it cannot size, and one that is empty', asy
   let sized = false;
   const files = watchOpens((f) => f === file, (fh) => {
     const stat = fh.stat.bind(fh);
-    let looks = 0;   // the first is the open's own check
+    let looks = 0;
     fh.stat = async () => {
       if (!sized && (looks += 1) > 1) throw Object.assign(new Error('EIO: i/o error, fstat'), { code: 'EIO' });
       return stat();
@@ -219,7 +203,6 @@ test('POST /api/scripts/bench: a bad key shape is 404; an unknown key is a WS er
   const ev = msgs.find((m) => m.type === 'scriptbench-error' && m.benchId === benchId);
   assert.equal(ev.message, 'script not found: ghost');
   assert.equal(runs.get(benchId).status, 'error');
-  // A prototype key passes the key regex; the registry is a plain object. It is still NOT a script.
   const proto = await (await post('/api/scripts/bench', { key: 'constructor' })).json();
   await waitFor(() => msgs.some((m) => m.type === 'scriptbench-error' && m.benchId === proto.benchId));
   assert.equal(msgs.find((m) => m.type === 'scriptbench-error' && m.benchId === proto.benchId).message, 'script not found: constructor');

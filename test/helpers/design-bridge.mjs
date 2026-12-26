@@ -1,8 +1,3 @@
-// jsdom harness for the Design preview bridge (src/core/design/preview/bridge.js).
-//
-// The bridge is a classic script: it is read as text and evaluated, never imported (package.json is
-// "type": "module", so Node would load it as ESM). `bootBridge` builds a frame doc around it with a
-// fake parent, a fake clock and layout stubs; `pureHelpers` runs it with only `module` defined.
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
@@ -10,7 +5,6 @@ import { JSDOM } from 'jsdom';
 
 export const BRIDGE_SRC = readFileSync(new URL('../../src/core/design/preview/bridge.js', import.meta.url), 'utf8');
 const MORPHDOM_SRC = readFileSync(createRequire(import.meta.url).resolve('morphdom/dist/morphdom-umd.min.js'), 'utf8');
-// jsdom's own way to fire an event: trusted, as a browser's window `load` is (a test's `new Event` is not).
 const { fireAnEvent } = createRequire(import.meta.url)('jsdom/lib/jsdom/living/helpers/events.js');
 
 const page = (body) => `<!doctype html><html><head></head><body>${body}</body></html>`;
@@ -20,16 +14,12 @@ export const SLOTS = page('<header>H</header><div data-worca-slot="hero"></div><
 export const FINISHED_HERO = page('<section data-section="hero"><h1>a</h1></section>');
 export const BAND = page('<header>H</header><div class="row"><div data-worca-slot="a"></div><div data-worca-slot="b"></div></div><main><div data-worca-slot="c"></div><!--worca:sections--></main><footer>F</footer>');
 
-/** The bridge's pure helpers, from a context that holds only `module`. */
 export function pureHelpers() {
   const module = { exports: {} };
   vm.runInNewContext(BRIDGE_SRC, { module });
   return module.exports;
 }
 
-// `n` numbers from a comma-separated attribute; a missing one reads 0. Number() keeps NaN and
-// out-of-range values, so the bridge's own clamps are what a test sees. Read through Element.prototype, so a
-// test that overrides a form's own getAttribute (as its named controls would) still lays it out.
 function attrNumbers(el, name, n) {
   const win = el?.ownerDocument?.defaultView;
   const raw = win && el instanceof win.Element ? win.Element.prototype.getAttribute.call(el, name) : null;
@@ -37,10 +27,6 @@ function attrNumbers(el, name, n) {
   return Array.from({ length: n }, (_, i) => (i < parts.length ? parts[i] : 0));
 }
 
-// setTimeout/clearTimeout, requestAnimationFrame/cancelAnimationFrame and performance.now on one fake
-// clock. tick(ms) runs the timers due by now + ms in (due, id) order, never animation frames; frame() runs
-// the animation-frame callbacks queued before the call. maxPending is the most setTimeout timers ever
-// pending at once.
 function fakeClock() {
   const timers = new Map();
   const frames = new Map();
@@ -86,16 +72,6 @@ function fakeClock() {
   return { clock, install };
 }
 
-/**
- * Boot the bridge in a jsdom frame doc at /design-preview/TOK/<mode>/<hash>.
- * `before(win)` runs once the stubs are in place, just before morphdom and the bridge load: the bridge takes the Node
- * and Element members it calls from the prototypes at boot, so a test stubs one there, never on an element.
- * `load()` fires the window's trusted `load`, as a browser does at the doc's end: a readyState pinned to anything but
- * 'complete' keeps jsdom from firing its own.
- * @returns {{win, doc, sent: Array<{m, o}>, send: Function, of: Function, clock: {tick, frame, maxPending},
- *   animated: Array<{el, keyframes, options}>, observed: Set<Element>, writesSeenAtRead: number[], load: Function,
- *   close: Function}}
- */
 export function bootBridge({ mode = 'build', nonce = 'n1', hash, html = EMPTY, morphdom, animate = false,
   reducedMotion = false, trackWrites = false, resizeObserver = false, before } = {}) {
   const dom = new JSDOM(html, {
@@ -105,12 +81,8 @@ export function bootBridge({ mode = 'build', nonce = 'n1', hash, html = EMPTY, m
   const win = dom.window;
   const doc = win.document;
 
-  // jsdom fires DOMContentLoaded a microtask after the constructor; pinning readyState lets the
-  // bridge post `ready` at once, so synchronous tests see it. On the prototype: the bridge reads it there.
   Object.defineProperty(win.Document.prototype, 'readyState', { configurable: true, get: () => 'interactive' });
 
-  // The bridge posts from the window's realm; a structured clone gives the test plain Node objects,
-  // as a real postMessage would give the receiving realm's.
   const sent = [];
   const parent = { postMessage(m, o) { sent.push({ m: structuredClone(m), o }); } };
   win.parent = parent;
@@ -153,9 +125,6 @@ export function bootBridge({ mode = 'build', nonce = 'n1', hash, html = EMPTY, m
     win.matchMedia = (media) => ({ matches: true, media: String(media), addEventListener() {}, removeEventListener() {} });
   }
 
-  // jsdom has no scrollIntoView, so the bridge's feature guard sees none until a test assigns one to
-  // Element.prototype. The bridge's options then reach that stub structured-cloned, as plain Node
-  // objects, the way `sent` hands over messages.
   let scrollIntoView;
   Object.defineProperty(win.Element.prototype, 'scrollIntoView', {
     configurable: true,
@@ -194,15 +163,10 @@ export function bootBridge({ mode = 'build', nonce = 'n1', hash, html = EMPTY, m
   return { win, doc, sent, send, of, clock, animated, observed, writesSeenAtRead, load, close };
 }
 
-// A form's named controls override its own members ([LegacyOverrideBuiltIns]): `<input name="getAttribute">` makes
-// `form.getAttribute` that input while it is in the form, and a control elsewhere with `form=` reaches it too. jsdom
-// has no such override, so each one is an own getter here. hasAttribute, localName, attributes, parentNode and nodeType
-// are left out: jsdom's own selector engine reads those off the element.
 export const FORM_MEMBERS = ['getAttribute', 'setAttribute', 'getBoundingClientRect', 'querySelectorAll', 'closest', 'parentElement',
   'isConnected', 'remove', 'replaceWith', 'firstChild', 'nextSibling', 'lastElementChild', 'previousElementSibling',
   'namespaceURI', 'outerHTML', 'textContent', 'insertBefore', 'appendChild', 'isEqualNode', 'scrollWidth', 'scrollHeight',
   'clientWidth', 'clientHeight'];
-/** Gives `form` those overrides, for its first `input`. */
 export function overrideByControl(form, names = FORM_MEMBERS) {
   const win = form.ownerDocument.defaultView;
   const control = form.querySelector('input');
@@ -214,12 +178,6 @@ export function overrideByControl(form, names = FORM_MEMBERS) {
   }
   return form;
 }
-/**
- * The same override for forms a test cannot reach before the bridge does (a live apply makes them): on
- * HTMLFormElement.prototype, each of `names` reads the form's `<input name="<member>">` while it holds one. Call it from
- * `bootBridge`'s `before`. The control is found with getElementsByTagName, never a selector, since jsdom's selector
- * engine reads these members back off the form.
- */
 export function overrideOnFormPrototype(win, names) {
   for (const name of names) {
     const desc = Object.getOwnPropertyDescriptor(win.Element.prototype, name) ?? Object.getOwnPropertyDescriptor(win.Node.prototype, name);

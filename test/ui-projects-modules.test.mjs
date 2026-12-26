@@ -1,6 +1,3 @@
-// test/ui-projects-modules.test.mjs — the parts of the Projects page on a host of their own: which answer wins, what a refused or
-// lost request leaves behind, what stops with the page, and that two of them in one window keep apart. The page they make together
-// is pinned by the tests that boot the app.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, LOST } from './helpers/fake-host.mjs';
@@ -17,10 +14,8 @@ import { basenameOf, createProjectsView } from '../ui/public/projects/projects-p
 const page = usePage({ beforeEach, afterEach });
 const byId = (id) => page.document.getElementById(id);
 const toasts = () => [...page.document.querySelectorAll('.toast')].map((t) => t.textContent);
-/** An answer that waits: `[route, release]`. */
 function held(body) { let release; const gate = new Promise((r) => { release = r; }); return [async () => { await gate; return body; }, release]; }
 const later = (ms) => new Promise((r) => setTimeout(r, ms));
-/** A host made of `name:tag` words (a plain div without a tag), put into `box`. */
 function hostOf(box, words) {
   const made = {};
   for (const word of words.trim().split(/\s+/)) {
@@ -34,8 +29,6 @@ function hostOf(box, words) {
 const modalBox = (id) => { page.document.body.insertAdjacentHTML('beforeend', `<div id="${id}" class="viewer-modal hidden"><div class="card"></div></div>`); return byId(id); };
 const PROJECT = { key: 'api-1', name: 'api', path: '/w/api', exists: true, vcs: 'git', readiness: { level: 'ready' } };
 const projState = (extra = {}) => ({ projects: [{ ...PROJECT }], workspaces: [], syncChips: {}, runTarget: 'project', ...extra });
-
-// ---- the folder browser -------------------------------------------------------
 
 function folderBrowser() {
   const modal = modalBox('folder-browser');
@@ -78,8 +71,6 @@ test('the folder browser: a listing that never came keeps the folders on screen 
   page.click(a.host.folderSelect);
   assert.deepEqual(got, ['/home'], 'Select answers with the folder shown, not the one that failed');
 });
-
-// ---- several folders at once ----------------------------------------------------
 
 function bulkAdd(state) {
   const modal = modalBox('project-bulk-modal');
@@ -126,8 +117,6 @@ test('several folders: closing while the answer is out keeps the list the server
   assert.deepEqual([state.projects.map((p) => p.name), b.host.projBulkList.children.length], [['ui'], 1]);
   assert.deepEqual([a.host.projBulkList.children.length, a.host.projectBulkModal.classList.contains('hidden')], [2, false], 'the next choice in the same window stays as it was');
 });
-
-// ---- Add project, Use git, Clone --------------------------------------------------
 
 test('a picked folder: no answer of the native dialog falls back to Worca\'s own; one goes to the form, several to the review', async () => {
   page.answers['POST /api/fs/pick-folder'] = LOST;
@@ -227,8 +216,6 @@ test('Clone: only the job this dialog started counts; hidden, its end is told on
   a.box.destroy();
 });
 
-// ---- origin and sync ------------------------------------------------------------
-
 function syncBar(state, extra = {}) {
   const d = page.deps({ state, projectByKey: (k) => state.projects.find((p) => p.key === k) || null, projDetail: null, OUTCOME_ICONS: {}, wsTableOpen: new Map(), ...extra });
   return { ...d, bar: createSyncBar({ host: { projectsSyncAll: byId('sync-all') }, deps: d.deps }) };
@@ -297,8 +284,6 @@ test('Sync all of one workspace: the ones that failed are counted, the others ar
   assert.deepEqual([wsShortName('Shop api', 'Shop'), wsShortName('Shop', 'Shop')], ['api', 'Shop']);
 });
 
-// ---- readiness --------------------------------------------------------------------
-
 const REPORT = { level: 'ready', counts: { mustFix: 0, shouldFix: 0 }, tools: [], checks: [] };
 function readiness(state, extra = {}) {
   const d = page.deps({ state, router: { currentShownView: 'projects' }, projectByKey: (k) => state.projects.find((p) => p.key === k) || null, projDetail: null, ...extra });
@@ -353,8 +338,6 @@ test('readiness: an open report closes when the address changes, and no longer a
     assert.equal(listens.length, 0);
   } finally { Object.assign(page.window, { addEventListener: add, removeEventListener: off }); }
 });
-
-// ---- one project's page -------------------------------------------------------------
 
 test('a project address: the key, the tab and what is under it; an old tab name is sent on', () => {
   assert.deepEqual(parseProjParam(''), null);
@@ -419,7 +402,6 @@ test('removing a project: no answer keeps it on the list; a folder of Worca\'s o
 test('a project the team shares notes for: turning them on, or not now, whose answer was lost is said and can be pressed again', async () => {
   const state = projState();
   state.projects[0].teamMemoryOffer = true;
-  // The stand-in builds the Overview alone, as the tab bar does for the tab that shows.
   const { box } = projectPage(state, {
     memoryApi: (method, url, body) => mcpApi(method, url, body),
     initDetailTabs: (screen, tabs, p) => { const sec = screen.appendChild(page.document.createElement('section')); tabs[0].build(sec, p.key); },
@@ -438,8 +420,6 @@ test('a project the team shares notes for: turning them on, or not now, whose an
   }
   assert.doesNotMatch(said(), /still off|Not dismissed/);
 });
-
-// ---- the page --------------------------------------------------------------------
 
 function projectsView(state, extra = {}) {
   const box = page.document.body.appendChild(page.document.createElement('div'));

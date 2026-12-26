@@ -1,24 +1,15 @@
-// src/core/automation-github.mjs — GitHub calls of Git event automations that are more than one request: the labels a
-// triage round changes, and the pictures of an issue (docs/git-automations.md "Comment and labels", "Pictures in issues").
-// `ghApi` is injected (src/core/git-info.mjs), so tests run without GitHub.
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { downloadIssueImages } from './automation-images.mjs';
 import { isBotComment, isOwnComment, isTrustedCommenter, postedCommentIds } from './automations.mjs';
 
-/** How many of an issue's newest comments its pictures are read from. */
 const PICTURE_COMMENTS = 50;
 import { readEgressPolicy, decide as egressDecide } from './egress-proxy.mjs';
 
 const FULL = 'application/vnd.github.full+json';
 const LAST_PAGE_RE = /[?&]page=(\d+)[^>]*>;\s*rel="last"/;
 
-/**
- * The newest `want` items of a paged, oldest-first list (an issue's comments): the first page, and when there are more,
- * the last page plus the one before it while the last holds fewer than `want`. → { ok, items } (oldest first) | the
- * failed ghApi answer.
- */
 export async function newestItems(ghApi, { repo, path, accept, want = 30, perPage = 100 }) {
   const base = `${path}${path.includes('?') ? '&' : '?'}per_page=${perPage}`;
   const ask = (p) => ghApi({ repo, path: p, ...(accept ? { accept } : {}) });
@@ -37,20 +28,16 @@ export async function newestItems(ghApi, { repo, path, accept, want = 30, perPag
   return { ok: true, items: items.slice(-want) };
 }
 
-/** removeLabel, labelExists and createLabel for the automation host. */
 export function githubLabelOps(ghApi) {
   return {
-    // A triage round's exclusive label groups; a label the issue no longer has is fine.
     removeLabel: async ({ repo, number, label }) => {
       const r = await ghApi({ role: 'write', repo, method: 'DELETE', path: `repos/${repo}/issues/${Number(number)}/labels/${encodeURIComponent(label)}` });
       return r.ok || r.status === 404 ? { ok: true } : r;
     },
-    // Does the repository have this label? One request per label, so any number of labels is checked exactly.
     labelExists: async ({ repo, name }) => {
       const r = await ghApi({ repo, path: `repos/${repo}/labels/${encodeURIComponent(name)}` });
       return r.ok ? { ok: true, exists: true } : r.status === 404 ? { ok: true, exists: false } : r;
     },
-    // A mapped label the repository lacks (needs a credential that may manage labels); one that exists already is fine.
     createLabel: async ({ repo, name }) => {
       const r = await ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/labels`, body: { name, color: 'ededed' } });
       return r.ok || r.status === 422 ? { ok: true } : r;
@@ -58,13 +45,6 @@ export function githubLabelOps(ghApi) {
   };
 }
 
-/**
- * Where an issue's pictures may come from, under the same trust gate as starting a run: the issue body when its author
- * is trusted (or a maintainer's trigger label let it in: `issueTrusted`) and comments by trusted commenters. Never
- * Worca's own comments: Worca uploads no pictures, so one there was echoed from someone else's text. Pictures anywhere
- * else are never downloaded; each such comment is listed as skipped.
- * → { sources: [{ from, html }], skipped: [{ from, why }] }
- */
 export function pictureSources({ issue = null, comments = [], filter = {}, ownLogins = [], issueTrusted = false } = {}) {
   const sources = []; const skipped = [];
   const hasPicture = (html) => /<img\b/i.test(String(html || ''));
@@ -83,12 +63,6 @@ export function pictureSources({ issue = null, comments = [], filter = {}, ownLo
   return { sources, skipped };
 }
 
-/**
- * The pictures of an issue and its trusted comments, downloaded for a run: read with GitHub's `full` media type (a
- * private repository's attachment links are signed for minutes only), fetched at once (automation-images.mjs limits,
- * `allowHost`: by default the instance's outbound policy, WORCA_EGRESS_*) and written to a temp folder the run's start copies them from.
- * → ({ repo, number, filter, ownLogins, issueTrusted }) → { files: [{ name, path, sha256, from }], skipped, cleanup }
- */
 export function createGithubIssuePictures({ ghApi, fetch: doFetch = globalThis.fetch, tmp = tmpdir,
   allowHost = (host) => egressDecide(host, readEgressPolicy(process.env)).ok } = {}) {
   const none = (skipped = []) => ({ files: [], skipped, cleanup: () => {} });
@@ -98,7 +72,7 @@ export function createGithubIssuePictures({ ghApi, fetch: doFetch = globalThis.f
     const c = await newestItems(ghApi, { repo, path: `repos/${repo}/issues/${Number(number)}/comments`, accept: FULL, want: PICTURE_COMMENTS });
     const posted = postedCommentIds(repo, (c.ok ? c.items : []).map((x) => x?.id));
     // Why: Worca can post as a trusted person, and its comment can quote an outsider's picture.
-    const comments = (c.ok ? c.items : []).filter((x) => !(x?.id != null && posted.has(String(x.id))));   // Worca's own: no pictures
+    const comments = (c.ok ? c.items : []).filter((x) => !(x?.id != null && posted.has(String(x.id))));
     const picked = pictureSources({ issue: issue.json, comments, filter, ownLogins, issueTrusted });
     const got = await downloadIssueImages(picked.sources, { fetch: doFetch, allowHost });
     const skipped = [...picked.skipped, ...got.skipped];

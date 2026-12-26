@@ -1,8 +1,3 @@
-// test/ui-setup-guide-apply.test.mjs
-// ui/public/setup-assistant/step-review.mjs and screen-apply.mjs — the setup guide's Review step and its Applying and
-// Ready screens in jsdom (boards 12–14, 20, 44, 46–49, 51–53, 55, 56): the review rows and their marks, the role-test
-// switch, the apply rows and their foots, the ready screen and Finish per entry, and Share. Ported from the old dialog's
-// rows (test/ui-setup-assistant.test.mjs, line numbers in each name's comment) with the new markup.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -24,18 +19,13 @@ const readyDeps = (result) => ({ finishSetup: async () => result });
 const reviewRows = (h) => h.$$('.sg-review tbody tr');
 const applyRows = (h) => h.$$('ul.sg-apply li.sg-row');
 const frame = (h, extra) => h.handle.onFrame({ type: 'setup-apply', id: 'stp_1', ...extra });
-/** The foot's primary buttons (exactly one on every screen). */
 const primaries = (h) => h.$$('.sg-foot .btn-primary');
-/** A re-run's change, applied, then the job's done frame: Ready once finishSetup answered. */
 async function applyToReady(h) {
   await applyLimit(h);
   frame(h, { done: true, ok: true });
   await h.settle();
 }
 
-// ── Review ──
-
-// :944
 test('re-run: saved values in the fields, only changed rows on Review, nothing changed offers Finish', async () => {
   const h = await open({ entry: 'rerun' });
   try {
@@ -64,7 +54,6 @@ test('re-run: saved values in the fields, only changed rows on Review, nothing c
   } finally { h.close(); }
 });
 
-// :965
 test('fix: nothing changed on Review offers Finish, which posts nothing and closes without an apply', async () => {
   const h = await open({ entry: 'fix', step: 'network' });
   try {
@@ -80,7 +69,6 @@ test('fix: nothing changed on Review offers Finish, which posts nothing and clos
   } finally { h.close(); }
 });
 
-// :979
 test('a first start with nothing to apply ends on Finish, without a POST', async () => {
   const h = await open();
   try {
@@ -99,7 +87,6 @@ test('a first start with nothing to apply ends on Finish, without a POST', async
   } finally { h.close(); }
 });
 
-// :1034
 test('the role-test switch sits on Review, only with changed roles, and its value rides the apply body', async () => {
   const h = await open({ entry: 'rerun', routes: APPLY });
   try {
@@ -107,7 +94,7 @@ test('the role-test switch sits on Review, only with changed roles, and its valu
     assert.equal(h.$('.sg-test-roles'), null, 'not on the Roles step');
     await h.nav('review');
     assert.equal(h.$('.sg-test-roles'), null, 'no changed roles: no tests to run, no switch');
-    h.state().answers.models.askModel = { model: 'claude-haiku-5-5' };   // a Chat model alone is not tested
+    h.state().answers.models.askModel = { model: 'claude-haiku-5-5' };
     await h.nav('review');
     assert.equal(h.$('.sg-test-roles'), null);
     h.state().answers.models.modelRoles.claude = { deep: { model: 'claude-opus-5-5' } };
@@ -142,7 +129,7 @@ test('Review: Saved marks: the Network row after its save on Continue, and the M
         assert.equal(rows[0].querySelector('.badge.amber'), null);
         assert.match(rows[0].querySelector('.sg-review-value').textContent, /Corporate proxy, proxy\.acme\.example:3128/);
         assert.equal(h.next().textContent, 'Finish');
-        await h.nav('network');                                         // changed again after its save: Changed, never Saved
+        await h.nav('network');
         await h.type('network.networkProxy.port', '3129');
         await h.nav('review');
         const again = h.$('.sg-review tr[data-step="network"]');
@@ -177,7 +164,6 @@ test('Review: Saved marks: the Network row after its save on Continue, and the M
   ]);
 });
 
-// :2477
 test('AC-5.7: entry team opens on Review, lists only changed rows and writes nothing before Apply', async () => {
   const team = { file: { found: false }, homes: [{ home: 'acme/gateway', hash: 'bbbb', unmapped: [], values: { work: { totalCostLimitUsd: 40 } }, keys: ['work.totalCostLimitUsd'] }] };
   const h = await open({ entry: 'team', step: 'review', teamHome: 'acme/gateway', team, routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: [] }, 202) } });
@@ -187,7 +173,7 @@ test('AC-5.7: entry team opens on Review, lists only changed rows and writes not
     assert.equal(rows[0].querySelector('.badge.amber').textContent, 'Changed');
     assert.equal(rows[0].querySelector('.badge.team').textContent, 'Team');
     assert.equal(h.next().textContent, 'Apply');
-    assert.deepEqual(h.writes(), []);                 // no POST /api/settings, no POST /api/setup/apply
+    assert.deepEqual(h.writes(), []);
     await h.click('.sg-primary');
     assert.deepEqual(h.writes().map((w) => w.url), ['/api/setup/apply']);
     assert.deepEqual(h.writes()[0].body.work, { totalCostLimitUsd: 40 });
@@ -195,7 +181,6 @@ test('AC-5.7: entry team opens on Review, lists only changed rows and writes not
   } finally { h.close(); }
 });
 
-// :2494
 test('AC-5.7: entry team with nothing differing says it already matches and offers an enabled Finish', async () => {
   const team = { file: { found: false }, homes: [{ home: 'acme/gateway', hash: 'cccc', unmapped: [], values: { work: { pipelineCostLimitUsd: 5 } }, keys: ['work.pipelineCostLimitUsd'] }] };
   const h = await open({ entry: 'team', step: 'review', teamHome: 'acme/gateway', team });
@@ -210,7 +195,6 @@ test('AC-5.7: entry team with nothing differing says it already matches and offe
   } finally { h.close(); }
 });
 
-// :2535
 test('entry team with a vanished home says so and offers an enabled Finish', async () => {
   const h = await open({ entry: 'team', step: 'review', teamHome: 'acme/gone', team: TEAM_NONE });
   try {
@@ -222,9 +206,6 @@ test('entry team with a vanished home says so and offers an enabled Finish', asy
   } finally { h.close(); }
 });
 
-// ── Applying ──
-
-// :696
 test('Applying rows: one per step, a spinner on the first unfinished one, frames fill them; Retry / Back to review / Close; ok goes to Ready', async () => {
   await checkRows([
     { name: 'three steps, running then waiting; a frame marks Done and moves the spinner; done ok → Ready → Finish', run: async () => {
@@ -358,7 +339,6 @@ test('Applying rows: one per step, a spinner on the first unfinished one, frames
   ]);
 });
 
-// :902
 test('a 400 field error returns to its step, marks the input and shows the server line', async () => {
   const h = await open({ entry: 'rerun', routes: { '/api/setup/apply': reply({ field: 'work.pipelineCostLimitUsd', error: 'x' }, 400) } });
   try {
@@ -375,7 +355,6 @@ test('a 400 field error returns to its step, marks the input and shows the serve
   } finally { h.close(); }
 });
 
-// :917 part 2
 test('rejected requests: a rejected apply clears busy and says Worca is unreachable', async () => {
   const h = await open({ entry: 'rerun', routes: { '/api/setup/apply': () => { throw new Error('down'); } } });
   try {
@@ -447,10 +426,7 @@ test('a refused row keeps Applying with its line and Continue; finishSetup was a
   } finally { g.close(); }
 });
 
-// ── Ready ──
-
 const ROLE_STEPS = [{ id: 'role-test.claude.deep', label: 'Deep thinking · Claude' }, { id: 'role-test.claude.everyday', label: 'Everyday tasks · Claude' }];
-/** A re-run whose Apply sets two Claude Code roles and tests them; Deep thinking does not answer. */
 async function roleTestFails(h) {
   h.state().answers.models.modelRoles.claude = { deep: { model: 'claude-opus-5-5' }, everyday: { model: 'claude-haiku-5-5' } };
   await h.nav('review');
@@ -488,8 +464,6 @@ test('only role tests failed: Ready reads Almost ready with Try again and Pick a
   } finally { h.close(); }
 });
 
-// Review M1: Try again opens Applying at once, so no Ready button (Back, Finish, another Try again) is live while the
-// request is out; a second press posts nothing.
 test('Try again: Applying opens at once with only Working…; a second press posts no second apply; a refused retry goes back to Ready with its line', async () => {
   const held = deferred();
   const h = await open({ entry: 'rerun', deps: readyDeps(READY), routes: { '/api/setup/apply': (_o, n) => (n === 2 ? held.promise : reply({ id: `stp_${n}`, steps: ROLE_STEPS }, 202)) } });
@@ -504,7 +478,7 @@ test('Try again: Applying opens at once with only Working…; a second press pos
     assert.ok(h.$$('.sg-nav-step').every((b) => b.disabled), 'the nav is locked too');
     assert.equal(h.$('.sg-try-again'), null);
     assert.equal(h.$('ul.sg-apply'), null, 'a fresh job: none of the finished job\'s rows');
-    again.dispatchEvent(new h.window.Event('click')); await settle();   // the old button, pressed again
+    again.dispatchEvent(new h.window.Event('click')); await settle();
     assert.equal(h.applies().length, 2, 'one retry POST');
     held.resolve(reply({ id: 'stp_2', steps: ROLE_STEPS.slice(0, 1) }, 202)); await settle();
     assert.equal(h.step(), 'apply');
@@ -514,8 +488,6 @@ test('Try again: Applying opens at once with only Working…; a second press pos
     assert.equal(h.step(), 'ready');
     assert.equal(h.title(), 'Worca is ready');
   } finally { h.close(); }
-  // A retry the server refuses (or that never reaches it) goes back to Ready with its line (review cycle 2, issue 4): the
-  // setup is done, so Finish still closes it as done and applied, and Try again is there again.
   const g = await open({ entry: 'rerun', deps: readyDeps(READY), routes: { '/api/setup/apply': (_o, n) => (n === 2 ? reply({ error: 'boom' }, 500) : reply({ id: `stp_${n}`, steps: ROLE_STEPS }, 202)) } });
   try {
     await roleTestFails(g);
@@ -537,7 +509,6 @@ test('Try again: Applying opens at once with only Working…; a second press pos
   } finally { g.close(); }
 });
 
-// The apply POST is a write in flight: Escape neither closes nor asks to discard until it answers (review minor).
 test('Escape while the apply POST is out does nothing', async () => {
   const held = deferred();
   const h = await open({ entry: 'rerun', deps: readyDeps(READY), routes: { '/api/setup/apply': () => held.promise } });
@@ -552,8 +523,6 @@ test('Escape while the apply POST is out does nothing', async () => {
   } finally { h.close(); }
 });
 
-// Review cycle 2, issue 1: the Review body keeps its Change buttons while the Apply POST is out; they do nothing until it
-// answers (a step change there would leave the 202 to pull the person off it, or a refusal on the wrong step).
 test('Change on Review while the apply POST is out does nothing; the 202 opens Applying', async () => {
   const held = deferred();
   const h = await open({ entry: 'rerun', deps: readyDeps(READY), routes: { '/api/setup/apply': () => held.promise } });
@@ -570,8 +539,6 @@ test('Change on Review while the apply POST is out does nothing; the 202 opens A
   } finally { h.close(); }
 });
 
-// Review cycle 2, issue 5: only role tests failed: while finishSetup is asked, Applying reads its own title, never
-// "Setup stopped" (the setup is done).
 test('only role tests failed: no Setup stopped title while finishSetup is being asked', async () => {
   const held = deferred();
   const h = await open({ entry: 'rerun', deps: { finishSetup: () => held.promise }, routes: { '/api/setup/apply': (_o, n) => reply({ id: `stp_${n}`, steps: ROLE_STEPS }, 202) } });
@@ -586,7 +553,6 @@ test('only role tests failed: no Setup stopped title while finishSetup is being 
   } finally { h.close(); }
 });
 
-// Applying and Ready are past discarding (review M5): after a real Apply, Escape on Ready closes with no ask.
 test('Escape on the ready screen after an Apply closes as later and asks nothing', async () => {
   const h = await open({ entry: 'rerun', deps: readyDeps(READY), routes: APPLY });
   try {
@@ -599,7 +565,6 @@ test('Escape on the ready screen after an Apply closes as later and asks nothing
   } finally { h.close(); }
 });
 
-// Pictures are set up on Roles, under its three choices (its form is in test/ui-setup-guide-roles.test.mjs); Ready has none.
 test('Pictures: Set up opens its form on Roles; Ready shows no Pictures row', async () => {
   const h = await open({ entry: 'first', deps: readyDeps(READY), routes: APPLY });
   try {
@@ -613,10 +578,8 @@ test('Pictures: Set up opens its form on Roles; Ready shows no Pictures row', as
   } finally { h.close(); }
 });
 
-// The ready screen never asks the old level endpoint (the level rides the Apply body).
 const levelCalls = (h) => h.log.filter((r) => String(r.url).includes('/api/worca-level'));
 
-// :2675
 test('the ready screen: a first start with a provider: Worca is ready, Open Settings, Finish → next #chat; no Share', async () => {
   const h = await open({ entry: 'first', deps: readyDeps(READY), routes: APPLY });
   try {
@@ -657,7 +620,6 @@ test('the ready screen: Smart run names turned on adds the chip Smart run names:
   } finally { off.close(); }
 });
 
-// :2690
 test('the ready screen: a re-run: Finish with Share after an Apply, no next', async () => {
   const h = await open({ entry: 'rerun', proxy: PROXY_ON, deps: readyDeps(READY), routes: APPLY });
   try {
@@ -671,7 +633,6 @@ test('the ready screen: a re-run: Finish with Share after an Apply, no next', as
   } finally { h.close(); }
 });
 
-// :2701
 test('the ready screen: a missing provider: Setup saved, the sign-in line, Share, Finish → #chat on a first start', async () => {
   const h = await open({ entry: 'first', deps: readyDeps(NO_PROVIDER), routes: APPLY });
   try {
@@ -686,7 +647,6 @@ test('the ready screen: a missing provider: Setup saved, the sign-in line, Share
   } finally { h.close(); }
 });
 
-// :2713
 test('finishSetup null → plain ready screen', async () => {
   const h = await open({ entry: 'rerun', deps: readyDeps(null) });
   try {
@@ -698,7 +658,6 @@ test('finishSetup null → plain ready screen', async () => {
   } finally { h.close(); }
 });
 
-// :2723
 test('Finish with nothing to apply also shows the ready screen', async () => {
   let calls = 0;
   const h = await open({ entry: 'first', deps: { finishSetup: async () => { calls++; return NO_PROVIDER; } } });
@@ -712,7 +671,6 @@ test('Finish with nothing to apply also shows the ready screen', async () => {
   } finally { h.close(); }
 });
 
-// :2736
 test('Escape on the ready screen: closes as later, nothing else opens', async () => {
   const h = await open({ entry: 'first', deps: readyDeps(READY) });
   try {
@@ -727,7 +685,6 @@ test('Escape on the ready screen: closes as later, nothing else opens', async ()
   } finally { h.close(); }
 });
 
-// :2749
 test('Escape while the ready screen is still being asked reports finishing', async () => {
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -752,23 +709,22 @@ test('Share as team setup downloads the draft as team-setup.json; it is disabled
     h.window.URL.createObjectURL = () => 'blob:x'; h.window.URL.revokeObjectURL = (u) => { revoked.push(u); };
     await h.click('.sg-share');
     assert.equal(h.status().textContent, 'Preparing the team setup…');
-    assert.equal(h.$('.sg-share').disabled, true);           // a double click cannot download twice
-    t.mock.timers.enable({ apis: ['setTimeout'] });   // jsdom's window timers are Node's; settle() runs on setImmediate
+    assert.equal(h.$('.sg-share').disabled, true);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     held.resolve(reply({ doc: { schema: 1, fields: {} }, text: '{"schema":1}\n', warnings: ['models.roles.deep: a custom model — left out'] }));
     await settle();
     assert.deepEqual(clicks, ['team-setup.json']);
     assert.equal(h.status().textContent, 'Saved team-setup.json. It has no network settings, model sources or keys. Left out: Deep thinking (a custom model).');
     assert.equal(h.$('.sg-share').disabled, false);
-    assert.equal(h.window.document.activeElement, h.$('.sg-share'));      // focus survives the foot repaint
+    assert.equal(h.window.document.activeElement, h.$('.sg-share'));
     assert.equal(h.status().getAttribute('role'), 'status');
     assert.equal(h.log.filter((r) => r.url === '/api/setup/team/draft').length, 1);
-    assert.deepEqual(revoked, []);            // not at once: Firefox can cancel a download whose URL is revoked at once
+    assert.deepEqual(revoked, []);
     t.mock.timers.tick(1000);
     assert.deepEqual(revoked, ['blob:x']);
   } finally { t.mock.timers.reset(); h.close(); }
 });
 
-// :2588
 test('Share: a failed draft shows the server error in the err class', async () => {
   const h = await open({ entry: 'rerun', routes: { ...APPLY, '/api/setup/team/draft': reply({ error: 'Worca could not prepare the team setup. Try again.' }, 500) } });
   try {
@@ -830,14 +786,12 @@ test('Review, Applying and Ready CSS: the review rows, the apply rows on Applyin
   const css = readStyleCss();
   assert.match(css, /\.setup-card \.sg-review\{[^}]*border:1px solid var\(--line\);[^}]*border-radius:var\(--r-md\);/);
   assert.match(css, /\.setup-card \.sg-review-empty\{[^}]*border:1px dashed var\(--line-2\);/);
-  // Network's inline save rows are ul.sg-apply too: the Applying look is scoped to the Applying body.
   assert.match(css, /\.setup-card \.sg-body\[data-step="apply"\] \.sg-apply\{/);
   assert.doesNotMatch(css, /\.setup-card \.sg-apply\{/);
   assert.match(css, /\.setup-card \.sg-ready-card\{[^}]*border:1px solid var\(--line\);/);
   assert.match(css, /\.setup-card \.sg-ready-missing\{/);
 });
 
-// Review M5: the Pictures row (on Roles) for a configured image service: its model and the service, with Change; off by default.
 test('Roles: configured Pictures read the model and the service, with Change', async () => {
   const providers = { ...PROVIDERS, images: { configured: true, service: 'xai', model: 'grok-imagine-image-2.0' } };
   const h = await open({ entry: 'rerun', providers, deps: readyDeps(READY), routes: APPLY });
@@ -848,7 +802,6 @@ test('Roles: configured Pictures read the model and the service, with Change', a
     assert.equal(pictures.querySelector('.badge.grey'), null);
     assert.equal(pictures.querySelector('.sg-pic-open').textContent, 'Change');
   } finally { h.close(); }
-  // No model saved: the service's own model.
   const g = await open({ entry: 'rerun', providers: { ...PROVIDERS, images: { configured: true, service: 'openai' } }, deps: readyDeps(READY), routes: APPLY });
   try {
     await g.nav('roles');

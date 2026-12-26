@@ -1,18 +1,10 @@
-// test/ui-jump-to.test.mjs — landing on one place of a page (ui/public/shell/jump-to.mjs): the place stays where the jump
-// brought it while the rest of the page loads, until the person takes over. jsdom has no layout, so a small page model
-// gives the boxes their positions, scrolls, and reports sizes the way a browser does. In Chrome itself:
-// tools/verify-settings-links-cdp.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { jumpTo, markFound, wentOn } from '../ui/public/shell/jump-to.mjs';
 
 const VIEW = 600;
-const TOP = 40;   // where the box begins on the screen
-/** A page of three blocks (`above`, `place`, `below`) in a scrolled box. `grow(id, by)` is a part that loaded; `arrive()`
- *  ends a smooth scroll and lets some frames pass, `almost()` stops a pixel before its end, `stall()` leaves it standing
- *  on the way; `scroll(top)` is a scroll nobody announced. A page that shrinks can move by itself: a browser tells of that
- *  scroll before the new sizes (`first`) or after them. */
+const TOP = 40;
 function page({ above = 1000, place = 200, below = 2000, hash = '#settings/general/place' } = {}) {
   const dom = new JSDOM('<!doctype html><body><button id="opener">x</button><div id="menu"></div><div id="box" style="overflow-y:auto"><section id="view" class="view"><div id="above"></div><div id="place"></div><div id="below"></div></section></div></body>',
     { url: `http://localhost/${hash}` });
@@ -22,10 +14,10 @@ function page({ above = 1000, place = 200, below = 2000, hash = '#settings/gener
   const box = $('box');
   const size = { above, place, below };
   const total = () => size.above + size.place + size.below;
-  const observers = [];   // told of a size only while something is watched
+  const observers = [];
   const watched = () => new Set(observers.flatMap((o) => [...o.on]));
-  let fresh = false;    // a browser reports every watched size once by itself, a frame after the watch starts
-  let to = null;        // where the smooth scroll under way ends
+  let fresh = false;
+  let to = null;
   let glides = 0;
   let frames = [];
   window.requestAnimationFrame = (fn) => frames.push(fn);
@@ -40,7 +32,7 @@ function page({ above = 1000, place = 200, below = 2000, hash = '#settings/gener
   const clamp = (v) => Math.max(0, Math.min(v, max()));
   const offset = () => size.above;
   let at = 0;
-  Object.defineProperty(box, 'scrollTop', { get: () => at, set: (v) => { at = clamp(v); } });   // a smooth scroll under way goes on, as in Chrome
+  Object.defineProperty(box, 'scrollTop', { get: () => at, set: (v) => { at = clamp(v); } });
   Object.defineProperty(box, 'scrollHeight', { get: total });
   Object.defineProperty(box, 'clientHeight', { get: () => VIEW });
   box.getBoundingClientRect = () => ({ top: TOP });
@@ -68,9 +60,7 @@ function page({ above = 1000, place = 200, below = 2000, hash = '#settings/gener
       sized();
       if (!first) say('scroll');
     },
-    /** A repaint: the page is empty for a moment, which ends a scroll under way at its top; then the block is there again. */
     redraw() { const next = doc.createElement('div'); next.id = 'place'; $('place').replaceWith(next); lay(next); at = 0; to = null; say('scroll'); sized(); },
-    /** The block is drawn anew and the page's position written back, so nothing but the block itself is another one. */
     swap() { const next = doc.createElement('div'); next.id = 'place'; $('place').replaceWith(next); lay(next); sized(); },
     scroll(top) { at = clamp(top); to = null; say('scroll'); },
     act: (type) => doc.body.dispatchEvent(new window.Event(type, { bubbles: true })),
@@ -205,7 +195,7 @@ test('every block beside the place is watched, so a swap of two sizes is seen to
 
 test('a box on the way up that scrolls only sideways is passed over', () => {
   const p = page();
-  p.$('view').style.overflowY = 'auto';   // what a browser computes for the other axis of `overflow-x: auto`
+  p.$('view').style.overflowY = 'auto';
   jumpTo(() => p.place);
   p.arrive();
   p.grow('above', 200);

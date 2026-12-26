@@ -1,6 +1,3 @@
-// test/ui-stacking-layers.test.mjs — what the stylesheet says in one place only: the stacking layers (the --z-* tokens),
-// the box and the place of a popup (.menu, .pop), the row classes, the colours of highlighted code, the grabbing
-// cursor of a graph and the keyframes of an animation; and that a dark tick has --on-ink's colour.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -20,10 +17,9 @@ import { createArtifactBrowser } from '../ui/public/artifacts/browser.mjs';
 import { createOverview } from '../ui/public/tool-overview.mjs';
 
 const RULES = styleRules();
-const ROOT = RULES.find((r) => r.sel === ':root').body;   // the token block
+const ROOT = RULES.find((r) => r.sel === ':root').body;
 const bodyOf = (sel) => RULES.filter((r) => r.sel === sel && !r.media).map((r) => r.body).join(';');
 
-// --- the layers ------------------------------------------------------------------------------------------------------
 const LAYERS = [...ROOT.matchAll(/(--z-[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], Number(m[2])]);
 
 test('the eight layers go up, each ten or more over the one before, so a step of 1 to 9 stays under the next', () => {
@@ -45,7 +41,6 @@ test('a z-index is a small number inside its own box, or a layer with a step of 
   assert.deepEqual(all.filter((d) => !ok(d.value)).map((d) => `${d.where}: ${d.value}`), []);
 });
 
-// --- one popup box, one row ------------------------------------------------------------------------------------------
 const trackDom = useDomRelease(afterEach);
 function page() {
   const { window } = trackDom(new JSDOM('<!doctype html><body><button id="a" type="button">Open</button><div id="host"></div></body>',
@@ -89,7 +84,6 @@ test('a work item\'s card on the timeline has the place of a popup and its own b
 test('Pinpoint\'s More rows are menu rows', async () => {
   const { window, doc, host } = page();
   const box = (left, right) => ({ left, right, width: right - left, top: 0, bottom: 40, height: 40, x: left, y: 0 });
-  // jsdom lays nothing out. A surface this narrow keeps four actions in the bar and puts the others under More.
   window.Element.prototype.getBoundingClientRect = () => box(0, 300);
   window.Range.prototype.getClientRects = () => [box(20, 80)];
   host.textContent = 'The middleware fails open.';
@@ -124,7 +118,6 @@ test('an Overview row is a row button when it opens something, and plain text wh
   ov.unmount();
 });
 
-// --- one rule for three hosts ----------------------------------------------------------------------------------------
 test('the editor, the diff and the artifact viewer share every colour of highlighted code', () => {
   const rules = RULES.filter((r) => r.sel.includes('.hljs-'));
   assert.ok(rules.length >= 6, 'the colours were read');
@@ -144,13 +137,12 @@ test('every animation names keyframes the sheet has: one shared by two files mus
   assert.deepEqual(all.filter(({ one }) => !one.split(/\s+/).some((word) => word === 'none' || known.has(word))).map(({ sel, one }) => `${sel}: ${one}`), []);
 });
 
-// --- the tick --------------------------------------------------------------------------------------------------------
 test('a dark tick and dash have the colour --on-ink has in the dark, a light one its light colour', () => {
   const [, light, dark] = /--on-ink:light-dark\((#[0-9a-f]{3,6}),(#[0-9a-f]{3,6})\)/i.exec(ROOT);
   const long = (hex) => (hex.length === 4 ? hex.replace(/[0-9a-f]/gi, '$&$&') : hex).toLowerCase();
   let seen = 0;
   for (const r of RULES) {
-    if (r.media.includes('@media print')) continue;   // paper is white in both themes
+    if (r.media.includes('@media print')) continue;
     const isDark = r.sel.includes('[data-theme="dark"]') || r.media.includes('prefers-color-scheme:dark');
     for (const m of r.body.matchAll(/--tick(?:-dash)?:url\("[^"]*?stroke='%23([0-9a-f]+)'/gi)) {
       seen += 1;

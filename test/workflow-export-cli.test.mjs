@@ -1,4 +1,3 @@
-// test/workflow-export-cli.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -46,7 +45,6 @@ test('workflow export --dry-run writes nothing and shows a plan', async () => {
   const r = await run(['workflow', 'export', 'wf_default', '--target', dest, '--dry-run']);
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /create\t.*SKILL\.md/);
-  // dry-run: nothing wrote
   const r2 = await run(['workflow', 'export', 'wf_default', '--target', dest, '--dry-run']);
   assert.doesNotMatch(r2.stdout, /wrote\t/);
 });
@@ -56,7 +54,6 @@ test('workflow export --on-conflict=overwrite writes the tree; re-export is all 
   const r = await run(['workflow', 'export', 'wf_default', '--target', dest, '--on-conflict=overwrite']);
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /wrote\t.*SKILL\.md/);
-  // Idempotent re-export: everything is no-op (plan) and nothing new is written.
   const r2 = await run(['workflow', 'export', 'wf_default', '--target', dest, '--on-conflict=overwrite']);
   assert.equal(r2.code, 0, r2.stderr);
   assert.match(r2.stdout, /no-op\t.*SKILL\.md/);

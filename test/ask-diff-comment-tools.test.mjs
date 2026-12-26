@@ -1,6 +1,3 @@
-// test/ask-diff-comment-tools.test.mjs
-// The four comment tools: shape + validation + the fail-closed read filter over the
-// real bundle on a temp home.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -61,7 +58,6 @@ test('add_diff_comment: author ask, anchor validated, line_text captured and lis
       const listed = await tools.call('list_diff_comments', { id: run.id });
       assert.equal(listed.comments.length, 1);
       assert.equal(listed.comments[0].lineText, 'added');
-      // radius 3 around index 3 of a 5-row hunk clips to the whole hunk.
       assert.deepEqual(listed.comments[0].context, [' keep', '-old', '+new', '+added', ' line3']);
       assert.equal(listed.comments[0].projectKey, null, 'always present so anchors round-trip');
       assert.equal(listed.patchAvailable, true);
@@ -86,8 +82,6 @@ test('add_diff_comment: author ask, anchor validated, line_text captured and lis
 test('list_diff_comments: status filter, path filter, and a comment on a NOW-protected file is omitted', async () => {
   const { tools, run } = await realTools();
   const keep = await tools.call('add_diff_comment', { id: run.id, path: 'src/a.js', side: 'new', line: 2, body: 'keep' });
-  // ok.txt is innocent under the secure preset, so this write succeeds; a NARROWED
-  // tool bundle then proves the READ filter is the authority.
   addDiffComment({ storeKey: run.key, pipelineId: run.id, patchText: PATCH,
     path: 'ok.txt', side: 'new', line: 1, body: 'later-protected', author: 'user' });
   assert.equal((await tools.call('list_diff_comments', { id: run.id })).comments.length, 2, 'both visible today');
@@ -96,15 +90,10 @@ test('list_diff_comments: status filter, path filter, and a comment on a NOW-pro
     protectedPaths: [...GUARDRAIL_PRESETS.secure.protectedPaths, 'ok.txt'],
   });
   assert.deepEqual((await narrowed.call('list_diff_comments', { id: run.id })).comments.map((c) => c.body), ['keep']);
-  // The read filter is not list-only: resolve_diff_comment echoes path and line_text
-  // too, so it re-checks as well (D5, "the read is the authority"). Without this a
-  // comment created before the preset grew stays echoable by id.
   const hidden = listDiffComments(run.key, run.id).find((c) => c.path === 'ok.txt');
   await assert.rejects(() => narrowed.call('resolve_diff_comment', { commentId: hidden.id }),
     { message: 'resolve_diff_comment: comment not found' }, 'a now-protected comment is not echoable by id');
   assert.equal(getDiffComment(hidden.id).resolved, false, 'and it was not mutated either');
-  // The schema is advisory (mcp-stdio validates only that `arguments` is an object),
-  // so a non-boolean must be refused rather than coerced to "resolve".
   await assert.rejects(() => tools.call('resolve_diff_comment', { commentId: keep.comment.id, resolved: 'false' }),
     { message: 'resolve_diff_comment: resolved must be true or false' });
   assert.equal((await tools.call('list_diff_comments', { id: run.id, status: 'resolved' })).comments.length, 0);
@@ -129,7 +118,6 @@ test('resolve_diff_comment toggles; delete_diff_comment is permanent; unknown id
   assert.equal((await tools.call('resolve_diff_comment', { commentId: c.id })).comment.resolved, true);
   assert.equal((await tools.call('resolve_diff_comment', { commentId: c.id, resolved: false })).comment.resolved, false);
   const gone = await tools.call('delete_diff_comment', { commentId: c.id });
-  // The `comment` echo carries the run the poke needs — the shape is FINAL here.
   assert.deepEqual(gone, { ok: true, commentId: c.id, comment: { runId: run.id, storeKey: run.key } });
   assert.equal(getDiffComment(c.id), null);
   await assert.rejects(() => tools.call('delete_diff_comment', { commentId: c.id }),
@@ -154,10 +142,6 @@ test('list_diff_comments: a patch-less run still lists, just without context', a
   assert.equal(out.comments[0].context, undefined, 'context is omitted, never faked');
 });
 
-// A row persisted BEFORE Task 2's anchor fix keeps its quoted old_path, and the
-// read filter re-tests that literal — so `"a/old\tsecret.pem"` sails past `*.pem`
-// and the model gets line_text + context for a file get_run_diff refuses to show.
-// Simulated with a raw UPDATE because add_diff_comment can no longer create one.
 test('the read filter unquotes, so a legacy C-quoted path is still refused', async () => {
   const { tools, run } = await realTools();
   const c = (await tools.call('add_diff_comment',
@@ -175,8 +159,6 @@ test('the read filter unquotes, so a legacy C-quoted path is still refused', asy
 
 test('delete_diff_comment applies the SAME protected-path guard as resolve, and never touches a user comment', async () => {
   const { tools, run } = await realTools();
-  // m1: innocent under today's preset, so the write succeeds; a NARROWED bundle
-  // then proves delete re-checks at read time exactly as list and resolve do.
   const doomed = addDiffComment({ storeKey: run.key, pipelineId: run.id, patchText: PATCH,
     path: 'ok.txt', side: 'new', line: 1, body: 'later-protected', author: 'ask' });
   const narrowed = createAskTools({
@@ -187,13 +169,9 @@ test('delete_diff_comment applies the SAME protected-path guard as resolve, and 
     { message: 'delete_diff_comment: comment not found' },
     'a comment the guard hides is not destroyable by id either');
   assert.ok(getDiffComment(doomed.id), 'and the row is still there');
-  // Same text as resolve's refusal: the guard must not become an existence oracle.
   await assert.rejects(() => narrowed.call('delete_diff_comment', { commentId: 'dc_00000000' }),
     { message: 'delete_diff_comment: comment not found' });
 
-  // M4: the user's own notes are not the model's to destroy — injected text in a
-  // diff or a run prompt reaches the model, and this is the only capability that
-  // was irreversible. The user still deletes them from the Diff tab.
   const mine = addDiffComment({ storeKey: run.key, pipelineId: run.id, patchText: PATCH,
     path: 'src/a.js', side: 'new', line: 2, body: 'my note', author: 'user' });
   await assert.rejects(() => tools.call('delete_diff_comment', { commentId: mine.id }),
@@ -202,7 +180,6 @@ test('delete_diff_comment applies the SAME protected-path guard as resolve, and 
   assert.equal((await tools.call('resolve_diff_comment', { commentId: mine.id })).comment.resolved, true,
     'resolve is still allowed on a user comment — that is the 90% case');
 
-  // Ask's own comment still deletes, with the response shape unchanged.
   const ok = (await tools.call('add_diff_comment', { id: run.id, path: 'src/a.js', side: 'new', line: 3, body: 'x' })).comment;
   assert.deepEqual(await tools.call('delete_diff_comment', { commentId: ok.id }),
     { ok: true, commentId: ok.id, comment: { runId: run.id, storeKey: run.key } });
@@ -224,12 +201,7 @@ test('list_diff_comments hands the protected filter DOWN, so a guarded row never
   });
   const out = await narrowed.call('list_diff_comments', { id: run.id });
   assert.deepEqual(out.comments.map((c) => c.body), ['keep'], 'the guarded row is still omitted');
-  // The BEHAVIOUR m6 is about: the bundle never even builds a context for the row
-  // it is going to drop. Asserted at the bundle's own seam, not by spying on the
-  // call, because the wasted parse is invisible from the tool's output.
   assert.equal(opts.keep({ path: 'ok.txt', oldPath: null }), false, 'the caller\'s guard reached the bundle');
-  // The bundle itself drops before it maps, so no context object is ever built
-  // for the row it drops.
   const rows = real.comments.list(run.key, run.id, { patchText: PATCH, keep: (c) => c.path !== 'ok.txt' });
   assert.deepEqual(rows.map((r) => r.path), ['src/a.js']);
   assert.ok(Array.isArray(rows[0].context) && rows[0].context.length, 'the kept row still gets its context');
@@ -244,7 +216,6 @@ test('reply_to_diff_comment: replies as "ask" under a root, nests in list_diff_c
   assert.equal(r.comment.body, 'on it');
   assert.equal(r.comment.runId, run.id, 'the reducer poke reads this');
   assert.equal(r.comment.storeKey, run.key);
-  // The user answers through REST; the model sees it nested, never top-level.
   addDiffCommentReply({ parentId: root.id, body: 'thanks', author: 'user' });
   const listed = await tools.call('list_diff_comments', { id: run.id });
   assert.deepEqual(listed.comments.map((c) => c.id), [root.id], 'roots only at the top');
@@ -253,10 +224,6 @@ test('reply_to_diff_comment: replies as "ask" under a root, nests in list_diff_c
   assert.ok(Array.isArray(listed.comments[0].context) && listed.comments[0].context.length,
     'the root keeps its hunk context');
   assert.ok(!('context' in listed.comments[0].replies[0]), 'and a reply carries none');
-  // Where the roots-only skip can actually FAIL. shapeComment emits no `context`
-  // key at all, so the tool-level assertion above holds whatever comment-deps does;
-  // the BUNDLE's rows are where the whole-patch parse per reply would show up
-  // (comment-deps.mjs's COST NOTE is what the skip exists for).
   const rows = defaultCommentDeps().comments.list(run.key, run.id, { patchText: PATCH });
   const rootRow = rows.find((c) => c.id === root.id);
   const replyRow = rows.find((c) => c.parentId === root.id);
@@ -272,7 +239,6 @@ test('reply_to_diff_comment: replies as "ask" under a root, nests in list_diff_c
     { message: 'reply_to_diff_comment: comment not found' });
   await assert.rejects(() => tools.call('resolve_diff_comment', { commentId: r.comment.id }),
     { message: /resolve_diff_comment: replies cannot be resolved/ }, 'a reply id is refused, not crashed');
-  // The read filter (D5) covers the parent: a guarded thread takes no reply by id.
   const hidden = addDiffComment({ storeKey: run.key, pipelineId: run.id, patchText: PATCH,
     path: 'ok.txt', side: 'new', line: 1, body: 'later-protected', author: 'user' });
   const narrowed = createAskTools({
@@ -282,15 +248,10 @@ test('reply_to_diff_comment: replies as "ask" under a root, nests in list_diff_c
   await assert.rejects(() => narrowed.call('reply_to_diff_comment', { commentId: hidden.id, body: 'x' }),
     { message: 'reply_to_diff_comment: comment not found' });
   assert.equal(listDiffComments(run.key, run.id).filter((c) => c.parentId === hidden.id).length, 0, 'and nothing was written');
-  // Ask deletes only what it wrote — a reply included.
   assert.deepEqual(await tools.call('delete_diff_comment', { commentId: r.comment.id }),
     { ok: true, commentId: r.comment.id, comment: { runId: run.id, storeKey: run.key } });
 });
 
-// The on-delete cascade (db.mjs, diff_comments.parent_id) means a ROOT delete takes
-// every reply under it. The author check reads only the row it was handed, so an
-// ask-authored root would have destroyed the USER's replies — the exact opposite of
-// the "own notes and nothing else" invariant the guard is written for.
 test('delete_diff_comment refuses an ask ROOT that carries a reply the user wrote, and deletes one whose replies are all its own', async () => {
   const { tools, run } = await realTools();
   const root = (await tools.call('add_diff_comment',
@@ -303,12 +264,9 @@ test('delete_diff_comment refuses an ask ROOT that carries a reply the user wrot
   assert.ok(getDiffComment(theirs.id), 'and so is the user\'s reply');
   assert.ok(getDiffComment(ours.id), 'nothing at all was deleted');
 
-  // Its own reply still goes, which is what the refusal points the model at.
   await tools.call('delete_diff_comment', { commentId: ours.id });
   assert.equal(getDiffComment(ours.id), null);
 
-  // A thread whose replies are ALL ask-authored still deletes: the cascade then
-  // removes only rows the model wrote.
   const mine = (await tools.call('add_diff_comment',
     { id: run.id, path: 'src/a.js', side: 'new', line: 2, body: 'ask root 2' })).comment;
   const kid = (await tools.call('reply_to_diff_comment', { commentId: mine.id, body: 'own reply' })).comment;
@@ -317,7 +275,6 @@ test('delete_diff_comment refuses an ask ROOT that carries a reply the user wrot
   assert.equal(getDiffComment(mine.id), null);
   assert.equal(getDiffComment(kid.id), null, 'the cascade took its own reply with it');
 
-  // A user-authored root is still refused on authorship, before the reply check.
   const userRoot = addDiffComment({ storeKey: run.key, pipelineId: run.id, patchText: PATCH,
     path: 'src/a.js', side: 'new', line: 1, body: 'their note', author: 'user' });
   await assert.rejects(() => tools.call('delete_diff_comment', { commentId: userRoot.id }),

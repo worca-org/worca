@@ -1,4 +1,3 @@
-// test/ui-run-sessions-tray.test.mjs — the monitor tray is live and opens the session's log.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -19,9 +18,9 @@ test('a header click calls onSessionClick with the sid; the aria label carries t
   const dom = new JSDOM('<!doctype html><body><div id="h" style="width:800px;height:400px"></div></body>');
   const doc = dom.window.document;
   const clicks = [];
-  const STATE = (await import('./helpers/session-run-state.mjs')).groupedRunningState();   // a manifest with one session, Review active, turn 5
+  const STATE = (await import('./helpers/session-run-state.mjs')).groupedRunningState();
   const host = mountRunGraph(doc.getElementById('h'), { doc, mode: 'monitor', onSessionClick: (sid) => clicks.push(sid), sessionVerified: { claude: true }, sessionsOn: true });
-  host.update('run1', STATE.stepper, decorFromState(STATE, { live: true, now: 0, sessionVerified: { claude: true } }));   // update(runId, stepper, decor), run-hosts.mjs:309
+  host.update('run1', STATE.stepper, decorFromState(STATE, { live: true, now: 0, sessionVerified: { claude: true } }));
   const head = doc.querySelector('.gv-sess-head');
   assert.equal(head.getAttribute('role'), 'group');
   assert.match(head.getAttribute('aria-label'), /^One session: Implementation, Review\. running Review, turn 5$/);
@@ -29,10 +28,9 @@ test('a header click calls onSessionClick with the sid; the aria label carries t
   assert.deepEqual(clicks, ['s_aaaaaaaa']);
 });
 
-// ── v2: keyboard, hosts without the callback, the view options, and the app's wiring ──
 const OPEN = { claude: true };
 // Why: `after`, never afterEach: a release after each test also stops the shared app's timers.
-const trackDom = useDomRelease(after);   // this file's own windows, released at its end: never the shared app's per test
+const trackDom = useDomRelease(after);
 function mount(opts = {}, state = groupedRunningState(), decorOpts = {}) {
   const dom = trackDom(new JSDOM('<!doctype html><body><div class="run-flow-wrap"><div id="h"></div></div></body>'));
   const doc = dom.window.document;
@@ -60,7 +58,7 @@ test('v2 — a host without the callback, a card host with one, and a run withou
   const head = t.doc.querySelector('.gv-sess-head');
   assert.equal(head.hasAttribute('tabindex'), false);
   assert.equal(t.doc.getElementById('h').classList.contains('gv-sess-links'), false);
-  head.dispatchEvent(new t.dom.window.MouseEvent('click', { bubbles: true }));   // nothing to call, nothing thrown
+  head.dispatchEvent(new t.dom.window.MouseEvent('click', { bubbles: true }));
   const clicks = [];
   const card = mount({ mode: 'card', onSessionClick: (sid) => clicks.push(sid) });
   card.update();
@@ -100,13 +98,11 @@ test('v2 — the run page: state frames carry sessionHosts, the monitor wires th
   const decor = np.runDecorFor(r, 'monitor');
   np.paintGraphFor(host, r.stepper, decor, []);
   assert.ok(host.classList.contains('gv-sess-links'), 'paintGraphFor passes onSessionClick');
-  host.querySelector('.gv-sess-head').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));   // never throws
-  // Task 60: the header opens the whole session, whichever member runs now (it used to pick one member's log).
+  host.querySelector('.gv-sess-head').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   const T = { session: SID, sessionMembers: ['n_impl', 'n_review'], label: 'One session · Implementation + Review' };
   assert.deepEqual(np.openSessionLog(host, decor, SID), T, 'the member running now: the whole session');
   const queued = { ...decor, run: { ...decor.run, steps: [...st.steps, { key: 'x:n_impl:2', executionId: 'x:n_impl:2', nodeId: 'n_impl', ordinal: 2, status: 'running', queued: true }] } };
   assert.deepEqual(np.openSessionLog(host, queued, SID), T, 'a member queued: the whole session');
-  // A fix loop: Implementation cycle 2 failed after Review cycle 1; nothing runs now.
   const loop = { ...decor, run: { ...decor.run, steps: [...st.steps.slice(0, 2), { ...st.steps[2], status: 'done' }, { key: 'x:n_impl:2', executionId: 'x:n_impl:2', nodeId: 'n_impl', ordinal: 2, status: 'error' }] },
     sessions: { [SID]: { ...decor.sessions[SID], current: null } } };
   assert.deepEqual(np.openSessionLog(host, loop, SID), T, 'nothing running: the whole session');
@@ -117,7 +113,6 @@ test('v2 — the run page: state frames carry sessionHosts, the monitor wires th
   assert.equal(np.openSessionLog(host, decor, 's_zzzzzzzz'), null);
 });
 
-// ── v3: a header with nothing to open is inert; Space never scrolls; a ×N member; the click opens the drawer ──
 test('v3 — a session whose members never ran is no tab stop and takes no click; Space is kept from the page', () => {
   const clicks = [];
   const st = groupedRunningState();
@@ -129,7 +124,7 @@ test('v3 — a session whose members never ran is no tab stop and takes no click
   head.dispatchEvent(new t.dom.window.MouseEvent('click', { bubbles: true }));
   head.dispatchEvent(new t.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   assert.deepEqual(clicks, []);
-  t.update(decorFromState(groupedRunningState(), { live: true, now: 0, sessionVerified: OPEN }));   // the members ran
+  t.update(decorFromState(groupedRunningState(), { live: true, now: 0, sessionVerified: OPEN }));
   assert.equal(head.getAttribute('tabindex'), '0', 'the same header becomes a tab stop');
   const space = new t.dom.window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
   head.dispatchEvent(space);
@@ -167,7 +162,6 @@ test('v3 — the run page: a header click opens the drawer on the whole session 
   assert.ok([...drawer.querySelectorAll('.log-line')].some((n) => n.textContent.includes('slice t2 line')), 'a slice\'s own line is in the session\'s log');
 });
 
-// ── v4: History links a header only where it can open a log ──
 test('v4 — History: the tray header is a tab stop only when the run saved a log (its cards are inert without one)', async () => {
   const st = groupedRunningState();
   const steps = st.steps.map((r) => ({ ...r, status: 'done' }));
@@ -179,7 +173,7 @@ test('v4 — History: the tray header is a tab stop only when the run saved a lo
     assert.ok(head, 'the tray painted');
     assert.equal(head.getAttribute('tabindex'), tab, artifacts.length ? 'a saved log: the header opens it' : 'no saved log: nothing to open');
     assert.equal(!!head.closest('.gv-sess-links'), links);
-    ctx.window.location.hash = 'history';   // close the run: the next case opens the same one on the one shared app
+    ctx.window.location.hash = 'history';
     ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
     await settleHd(ctx.window);
   }

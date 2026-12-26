@@ -1,5 +1,3 @@
-// test/workflow-test-shell-step.test.mjs — workflow tests 3a (D55, D57): one command through the OS shell, with a time
-// limit and the end of its output.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

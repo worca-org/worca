@@ -1,4 +1,3 @@
-// test/db-migrate-v83.test.mjs — ask_messages.engine (issue #943, a chat that switches engines).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

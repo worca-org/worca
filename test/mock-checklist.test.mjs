@@ -1,6 +1,3 @@
-// test/mock-checklist.test.mjs — the mock engine under Shape it first slice 3 (spec D7, C10): the planner writes a
-// checklist per Perspectives prefix, the reviewer reports the plan's items, and a prompt or plan without items gives
-// the output it always did.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile } from 'node:fs/promises';
@@ -14,7 +11,6 @@ const scratch = [];
 const tmp = async () => { const d = tmpDir('worca-mock-cl-'); scratch.push(d); return d; };
 after(async () => { for (const d of scratch) await rm(d, { recursive: true, force: true }); });
 
-// The checklist lines a Perspectives block asked for (its builder left with the old Shaper, plan 08 08-12a).
 const BLOCK = '## Perspectives\n\n- Architect: `R-arch-1`, `R-arch-2`, …\n- QA: `R-qa-1`, `R-qa-2`, …\n\n';
 const markers = (o) => Object.entries(o).map(([k, v]) => `${k}: ${v}`).join('\n');
 
@@ -56,8 +52,6 @@ test('the reviewer reports the plan\'s items: cycle 1 [unmet, met], cycle 2 [met
   assert.equal(Object.hasOwn(await review(1, bare), 'checklist'), false);
 });
 
-// ── role reviews (spec §3): the plan reviewer's role mode and the refiner's `addressed` ──
-
 test('the plan reviewer in role mode writes one checklist entry per MOCK_CHECKLIST id, and every issue has section and fix', async () => {
   const dir = await tmp();
   const json = join(dir, 'role-ux-plan-review-cycle1.json');
@@ -94,8 +88,6 @@ test('the refiner fed MOCK_FINDINGS lists that file\'s finding ids in `addressed
   await run({});
   assert.equal('addressed' in JSON.parse(await readFile(json, 'utf8')), false);
 });
-
-// ── dispositions (#990 slice 3): the sink answers in the file the findings' `Dispositions file:` line names ──
 
 const FINDINGS = (disp) => '# Role reviews — round 1\n\n## UX\n\n- **ux-1-1** [critical] Rollout: x — fix: y\n\n## QA\n\n'
   + '- **qa-1-1** [minor] Rollout: t — fix: f\n- **qa-1-2** [minor] t — fix: f\n\n## Dispositions\n\nAnswer every id.\n\n'

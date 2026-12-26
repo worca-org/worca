@@ -1,6 +1,3 @@
-// test/readiness-styles.test.mjs — the project-list readiness chip (.pl-rd), its flyout and the settings card in
-// ui/public/style.css: base chip, count disc, tone variants on the design tokens (no raw hex), popover, settings card.
-// The readiness rules live in the projects stylesheets; their blocks are read from those part files themselves.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -13,10 +10,9 @@ const bare = strip(css);
 const part = (path) => strip(readFileSync(new URL(`../ui/public/${path}`, import.meta.url), 'utf8'));
 const listPart = part('projects/readiness.css');
 const settingsPart = part('projects/project-settings.css');
-// The readiness block of each part: from its first rule to the end of the file (both blocks close their part).
 const blockFrom = (text, first) => {
   const at = text.indexOf(first);
-  assert.ok(at >= 0, `${first} starts the readiness block`);   // -1 would slice one character, and every check below would pass on it
+  assert.ok(at >= 0, `${first} starts the readiness block`);
   return text.slice(at);
 };
 const readinessBlocks = [blockFrom(listPart, '.pl-rd{'), blockFrom(settingsPart, '.rs-set-head{')];

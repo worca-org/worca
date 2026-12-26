@@ -1,5 +1,3 @@
-// test/pr-watch-azure.test.mjs — the Azure DevOps adapter behind Watch PR (#619). Every REST call goes
-// through pr/azure.mjs's injectable fetch, so nothing here reaches dev.azure.com.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as az from '../src/core/pr/azure.mjs';
@@ -74,7 +72,6 @@ const evaluations = [
   evaluation(5, 'rejected', { type: { id: STATUS }, settings: { statusGenre: 'sec', statusName: 'scan' } }),
   evaluation(6, 'rejected', { type: { id: MIN_REVIEWERS, displayName: 'Minimum reviewers' } }),
 ];
-/** The base head (`base-live`) results: definition 41's newest build there, and the commit's statuses. */
 function snapshotRoutes({ pr = prBody(), evals = evaluations, prStatuses = statuses, baseBuilds = [], baseStatuses = [], behindCount = 0 } = {}) {
   return [
     { match: /\/pullRequests\/12\?api-version=7\.1$/, reply: res(200, pr) },
@@ -102,7 +99,6 @@ test('forgeOfPrUrl is the Watch gate: every forge with a watch client is named (
   const prev = process.env.WORCA_BB_SERVER_HOSTS; process.env.WORCA_BB_SERVER_HOSTS = 'bbs.example.com';
   try { assert.equal(forgeOfPrUrl('https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7'), 'bitbucket-server', 'a Server PR on an allow-listed host'); }
   finally { if (prev === undefined) delete process.env.WORCA_BB_SERVER_HOSTS; else process.env.WORCA_BB_SERVER_HOSTS = prev; }
-  // Not watchable: an unknown host's Server URL (not allow-listed), a GHE host, GitLab, nothing.
   assert.equal(forgeOfPrUrl('https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7'), null, 'Server host not allow-listed here');
   for (const bad of ['https://ghe.corp/acme/app/pull/7', 'https://gitlab.com/a/b/-/merge_requests/1', null]) assert.equal(forgeOfPrUrl(bad), null, String(bad));
 });
@@ -122,7 +118,7 @@ test('snapshot: PR facts, live base, policy checks, statuses, unresolved threads
     ['check', 901, false, 'SUCCESS'],
     ['status', 'No build', true, 'ERROR'],
     ['status', 'sec/scan', true, 'FAILURE'],
-    ['status', 'ci/lint', false, 'FAILURE'],     // the newest of its two posts; sec/scan is covered by its policy
+    ['status', 'ci/lint', false, 'FAILURE'],
   ]);
   assert.equal(contexts[0].detailsUrl, 'https://dev.azure.com/acme/My%20Project/_build/results?buildId=900');
 
@@ -163,7 +159,6 @@ test('the base head: a check failing there too is skipped, one still running the
   assert.deepEqual(t.failures.map((f) => f.name || f.context), ['No build']);
   assert.match(buildFixTask({ pr: failingOnBase, triggers: t }), /Also failing on the base branch `main`, not this PR's to fix; leave them alone: PR build, sec\/scan\./);
 
-  // An older build of the definition on the base is not the base head's result.
   const running = await settledSnapshot({ baseBuilds: [
     { def: 41, sourceVersion: 'base-live', status: 'inProgress' },
     { def: 41, sourceVersion: 'base-older', status: 'completed', result: 'failed' },
@@ -194,7 +189,6 @@ test('base reads are best effort: no Build (Read) still answers, with every fail
   const snap = await az.prWatchSnapshot({ prUrl: PR, env: ENV });
   assert.equal(snap.ok, true, snap.error);
   assert.deepEqual([snap.pr.baseSha, snap.pr.behindBy, snap.pr.baseFailing, snap.pr.baseSettled], ['base-old', 0, [], true]);
-  // A rate limit is not swallowed: the whole read backs off.
   const limited = snapshotRoutes();
   limited.unshift({ match: /\/diffs\//, reply: res(429, {}) });
   az._testing.setFetch(fakeFetch(limited));
@@ -288,7 +282,6 @@ test('git-info dispatches by the PR URL: Azure logs are redacted and tail-capped
   assert.equal(shapes.ok, true, shapes.error);
   assert.ok(!shapes.text.includes(npm.slice(4)), shapes.text);
   assert.match(shapes.text, /npm publish with npm_\*\*\*\nthe failing assertion$/);
-  // The last 20 characters of the token would be the first of the tail.
   az._testing.setFetch(fakeFetch([
     { match: /\/timeline\?/, reply: res(200, { records: [{ type: 'Task', result: 'failed', name: 'T', log: { id: 3 } }] }) },
     { match: /\/logs\/3\?/, reply: res(200, null, `npm publish with ${npm}\n${'y'.repeat(PR_WATCH_LOG_BYTES - 1 - 20)}`) },
@@ -312,7 +305,7 @@ test('the PR card: Azure policies and votes become GitHub\'s merge verdict, base
   let r = await verdict({ evals: evaluations });
   assert.equal(r.mergeable, 'MERGEABLE');
   assert.equal(r.base, 'main');
-  assert.deepEqual([r.status.tone, r.status.label], ['bad', 'Changes requested']);   // a rejecting vote
+  assert.deepEqual([r.status.tone, r.status.label], ['bad', 'Changes requested']);
 
   r = await verdict({ pr: prBody(noVotes), evals: [...passing, evaluation(6, 'queued', { type: { id: MIN_REVIEWERS } })] });
   assert.deepEqual([r.status.tone, r.status.label, r.status.detail], ['wait', 'Review required', 'Check passed']);

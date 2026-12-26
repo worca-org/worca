@@ -40,7 +40,7 @@ test('a service worker that dies mid-stream errors the answer instead of ending 
     queueMicrotask(() => {
       b.postMessage({ type: 'head', ok: true });
       b.postMessage({ type: 'chunk', text: `${JSON.stringify({ type: 'delta', text: 'Hal' })}\n` });
-      queueMicrotask(() => b.disconnect());   // no `end`
+      queueMicrotask(() => b.disconnect());
     });
     return a;
   });

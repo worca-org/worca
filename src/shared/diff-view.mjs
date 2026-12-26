@@ -1,19 +1,5 @@
-// src/shared/diff-view.mjs — pure unified-diff parsing: the browser's Diff tab renders what it
-// reads, and the server checks a comment's place with it (src/core/diff-anchor.mjs). DOM-free, so
-// node:test can exercise it without jsdom. Input is the persisted diff-patch.patch artifact;
-// workspace runs concatenate per-member patches, each prefixed with a
-// "# <projectKey>" comment line (the run harness's _buildResults).
-
-// The ONLY cap here: it bounds parsing work and is the only point where rows
-// are lost (and said so via `truncated`). Bounding the DOM is the renderer's
-// job (ui/public/diff-pane.mjs connects rows in windows), so a 6,000-line lockfile hunk parses
-// in full and stays one click away instead of silently disappearing.
 export const MAX_FILE_SECTION_CODE_UNITS = 500_000;
 
-// `[^\n]` rather than `.`: git copies the function-context line verbatim, and
-// `.` excludes CR, U+2028 and U+2029 — a header such as
-// `@@ -5,7 +5,7 @@ function f(sep = "\u2028") {` would otherwise lose its range,
-// blanking both gutters and disabling highlighting for the hunk.
 const HUNK_RANGE_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: [^\n]*)?$/;
 
 export function hunkRange(header) {
@@ -31,9 +17,6 @@ export function hunkRange(header) {
   return { oldStart, oldCount, newStart, newCount };
 }
 
-// One cheap pass: split the patch into per-file sections. Lines outside any
-// "diff --git" section are ignored, EXCEPT "# <key>" markers, which set the
-// project context for the sections that follow (workspace patches).
 export function splitPatchSections(text) {
   const out = [];
   const lines = String(text || '').split('\n');
@@ -52,9 +35,6 @@ export function splitPatchSections(text) {
       cur = { project, path: null, oldPath: null, header: line, rawLines: [line] };
       continue;
     }
-    // A marker either introduces the first section or terminates the current one.
-    // It can never collide with hunk content: adds start '+', deletes '-',
-    // context ' ', and "\ No newline" starts '\'.
     if (/^# \S/.test(line)) {
       flush();
       project = line.slice(2).trim();
@@ -77,11 +57,6 @@ export function splitPatchSections(text) {
   }
   flush();
   for (const s of out) {
-    // Deleted files carry "+++ /dev/null" and new files "--- /dev/null"; mirror
-    // the surviving side. Binary and mode-only sections have NEITHER header, so
-    // fall back to the "diff --git a/X b/X" line — without this they keep
-    // path === null, drop out of patchIndex, and always render "(no textual
-    // diff for this file)" even when results lists them.
     if (!s.path) s.path = s.oldPath || pathFromHeader(s.header);
     if (!s.oldPath) s.oldPath = s.path;
     delete s.header;
@@ -89,9 +64,6 @@ export function splitPatchSections(text) {
   return out;
 }
 
-// "diff --git a/src/x.js b/src/x.js" -> "src/x.js". Split at the LAST " b/" so a
-// path that itself contains " b/" still resolves. null when the shape is unusual
-// (e.g. a C-quoted path — see the DESCOPED note on sectionKey).
 function pathFromHeader(header) {
   const rest = String(header || '').slice('diff --git '.length);
   const i = rest.lastIndexOf(' b/');
@@ -100,27 +72,20 @@ function pathFromHeader(header) {
   return newSide || null;
 }
 
-// "a/src/x.js" -> "src/x.js"; "/dev/null" and "" -> null. Git terminates names
-// with a tab when they need it, so cut at the first tab.
 function stripSide(s) {
   const t = String(s || '').split('\t')[0].trim();
   if (!t || t === '/dev/null') return null;
   return t.replace(/^[ab]\//, '');
 }
 
-// Parse ONE section's hunks. Lazy per selected file — never called for the whole
-// patch up front.
 export function parseFileSection(raw, { maxCodeUnits = MAX_FILE_SECTION_CODE_UNITS } = {}) {
   let text = String(raw || '');
   let truncated = false;
   if (text.length > maxCodeUnits) {
     const cut = text.lastIndexOf('\n', maxCodeUnits);
     if (cut > 0) {
-      text = text.slice(0, cut);                    // snapped to a line boundary
+      text = text.slice(0, cut);
     } else {
-      // One line longer than the whole cap: there is no newline to snap to, so
-      // cut mid-line and drop a trailing LONE HIGH SURROGATE (a '\n' can never
-      // sit inside a pair, which is why the snapped path needs no such guard).
       text = text.slice(0, maxCodeUnits);
       const last = text.charCodeAt(text.length - 1);
       if (last >= 0xd800 && last <= 0xdbff) text = text.slice(0, -1);
@@ -134,10 +99,6 @@ export function parseFileSection(raw, { maxCodeUnits = MAX_FILE_SECTION_CODE_UNI
   let oldRemaining = 0;
   let newRemaining = 0;
   const rows = text.split('\n');
-  // A \n-terminated section yields a trailing '' from split (and the workspace
-  // '\n\n' member join leaves extras at each seam); without the pop each becomes
-  // a phantom empty context line. A GENUINE empty context line is the row ' '
-  // (one space), never '', so popping every trailing '' is safe.
   while (rows.length && rows[rows.length - 1] === '') rows.pop();
   for (const line of rows) {
     const structuralLine = line.endsWith('\r') ? line.slice(0, -1) : line;
@@ -163,8 +124,8 @@ export function parseFileSection(raw, { maxCodeUnits = MAX_FILE_SECTION_CODE_UNI
       res.hunks.push(hunk);
       continue;
     }
-    if (!hunk) continue; // still in the header block
-    if (line.startsWith('\\')) continue; // "\ No newline at end of file"
+    if (!hunk) continue;
+    if (line.startsWith('\\')) continue;
 
     const kind = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : 'ctx';
     const source = kind === 'ctx'
@@ -184,15 +145,6 @@ export function parseFileSection(raw, { maxCodeUnits = MAX_FILE_SECTION_CODE_UNI
   return res;
 }
 
-// DESCOPED, by design: git C-quotes unusual paths (non-ASCII / control chars /
-// '"' / '\') as `--- "a/caf\303\251.md"`; those sections keep the quoted string
-// as their path and won't match results paths, so the pane shows "(no textual
-// diff for this file)" — graceful. A future unquoteGitPath() can lift this.
-// The separator is NUL, not a space: a space would make
-// sectionKey('a-11111111', 'x y.js') collide with sectionKey(null, 'a-11111111 x y.js').
-// Unreachable in practice (a workspace patch always emits its marker before the
-// first section, so no section in one has project === null) — but free to fix,
-// and no test asserts the key's literal text.
 export function sectionKey(project, path) {
   return project ? `${project}\u0000${path}` : String(path || '');
 }

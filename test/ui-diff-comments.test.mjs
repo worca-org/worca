@@ -1,21 +1,13 @@
-// test/ui-diff-comments.test.mjs — comments on the lines of a saved run's diff, in the real app.js loaded once for this
-// file (test/helpers/shared-app-boot.mjs). The markdown renderer is picked when app.js loads, so rendered bodies are in
-// ui-diff-comments-markdown.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { detailOn, openDetail, go, settle, click, ok, fail, KEY, ROW, DETAIL, diffDetail } from './helpers/history-detail-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// The Diff tab's size knobs, read when app.js loads: a 50-row window and a 2,000-code-unit parse cap, so the window and
-// cap cases need only 60 rows. No other fixture of this file reaches either.
 const WIN = 50;
 const app = useSharedApp({ before, beforeEach: () => {}, after }, { hooks: { diffWindowLines: WIN, maxSectionCodeUnits: 2000 } });
 const { detail: savedPage } = detailOn(app);
 
-/** The saved run's data on a reset app, not open yet. The last test's page is left first: a hello, which the reset
- *  sends, re-reads the comments of an open Diff tab. `pokes`: the test sends comment frames of its own, so the 250 ms
- *  window an earlier test's frame opened (COMMENT_POKE_MS) ends first, or the first of them would wait for it. */
 async function savedRun({ pokes = false, ...options } = {}) {
   go(app.window, '');
   await settle(app.window);
@@ -24,9 +16,6 @@ async function savedRun({ pokes = false, ...options } = {}) {
   return savedPage(options);
 }
 
-// Arm order is load-bearing: the detail URL is a PREFIX of /log, /diff and
-// /comments, so match on the full suffix, most specific first. Returning null
-// falls through to historyArms.
 function armsFor(box) {
   return (url, opts) => {
     const method = opts.method || 'GET';
@@ -36,8 +25,6 @@ function armsFor(box) {
     if (url.endsWith('/comments') && method === 'POST') { box.calls.push(['POST', url, opts.body]); return ok({ comment: {} }); }
     if (url.endsWith('/comments') && box.cutOff) return Promise.resolve({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } });
     if (url.endsWith('/comments')) return ok({ comments: box.comments, patchAvailable: box.patchAvailable });
-    // The Ask panel mounts with the app and openSheet() hits its thread endpoints.
-    // Answer them blandly so the hand-off case does not depend on the chat API.
     if (url.includes('/api/ask/threads') && method === 'POST') return ok({ thread: { id: 'ask_00000001', title: null } });
     if (url.includes('/api/ask/')) return ok({ threads: [], thread: { id: 'ask_00000001', title: null }, messages: [], runLinks: [], attachments: [], worktrees: [], inFlight: null });
     if (url.endsWith('/diff')) return Promise.resolve({ ok: true, status: 200, text: async () => box.patch });
@@ -45,10 +32,6 @@ function armsFor(box) {
   };
 }
 
-// `results` must be non-null or there is no Diff tab at all (the guard is
-// `if (!results)` — falsy, so `{}` would NOT take the empty branch, but it would
-// produce no file rows either). `changedFiles` is what diffFileRows turns into
-// the file list, so it has to name the fixture's paths.
 const cmtResults = (files) => ({
   summary: { filesNew: 0, filesChanged: files.length, filesDeleted: 0, linesAdded: 2, linesRemoved: 1, blockingIssues: 0, nitpicks: 0 },
   newFiles: [], changedFiles: files, keyThingsToCheck: [], nitpicks: [],
@@ -57,7 +40,6 @@ const A_JS = [{ path: 'src/a.js', status: 'M', added: 2, removed: 1 }];
 const BIG_JS = [{ path: 'big.js', status: 'M', added: 60, removed: 0 }];
 const BIN_FILES = [{ path: 'logo.png', status: 'M', binary: true }];
 
-// Rows: ctx(old 1/new 1) del(old 2) add(new 2) add(new 3) ctx(old 3/new 4).
 const CMT_PATCH = `diff --git a/src/a.js b/src/a.js
 --- a/src/a.js
 +++ b/src/a.js
@@ -70,18 +52,11 @@ const CMT_PATCH = `diff --git a/src/a.js b/src/a.js
 `;
 const BIN_PATCH = 'diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n';
 
-// 60 rows x 48 code units = 2 880 > the 2 000-code-unit cap this file sets.
-// The cap slices the RAW section text BEFORE parsing, so the tail rows never become
-// DOM and `truncated` is set. ~40 rows survive — under the 50-row window, so
-// there is no show-more row to confuse this case.
 const capPatch = () => {
   const lines = Array.from({ length: 60 }, (_, i) => `+${String(i + 1).padStart(5, '0')} ${'x'.repeat(40)}`).join('\n');
   return `diff --git a/big.js b/big.js\n--- a/big.js\n+++ b/big.js\n@@ -0,0 +1,60 @@\n${lines}\n`;
 };
 
-// The 60-row fixture the WINDOWING cases share: one hunk, no truncation, so the
-// 50-row window really does leave row 55 out of the DOM until "Show more"
-// is clicked.
 const bigPatch = () => {
   const lines = Array.from({ length: 60 }, (_, i) => `+line ${i + 1}`).join('\n');
   return `diff --git a/big.js b/big.js\n--- a/big.js\n+++ b/big.js\n@@ -0,0 +1,60 @@\n${lines}\n`;
@@ -95,10 +70,6 @@ const hover = (window, row) => row.dispatchEvent(new window.MouseEvent('mouseove
 const keydown = (window, node, key, init = {}) => node.dispatchEvent(
   new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
 
-/** The one open page every project-run case uses. `box` stays mutable so a poke can
- *  change the comment set between renders. 8 ticks, not 3: buildHdDiff paints the
- *  file list from `results` first and repaints after the SECOND fetch
- *  (ensureComments) lands, so a synthetic row appears one round trip late. */
 async function bootComments({ patch = CMT_PATCH, files = A_JS, comments = [], patchAvailable = true, arms = null, pokes = false } = {}) {
   const box = { patch, comments, patchAvailable, calls: [] };
   const base = armsFor(box);
@@ -117,9 +88,6 @@ const WS_KEY = 'workspaces/wks-team-0000abcd';
 const WS_ROW = { ...ROW, projectKey: WS_KEY, target: 'workspace', workspaceName: 'Team', projectName: 'team' };
 const WS_URL = `/api/workspaces/wks-team-0000abcd/runs/${ROW.id}`;
 const WS_HASH = `history/${WS_KEY}/${ROW.id}/details/diff`;
-// The '# <key>' marker is what makes splitPatchSections stamp `project` on the
-// section, and results.perProject is what makes diffFileRows stamp it on the
-// file row. Both are needed, and they must agree.
 const WS_PATCH = `# team-00000001\n${CMT_PATCH}`;
 const wsResults = () => ({
   summary: { filesNew: 0, filesChanged: 1, filesDeleted: 0, linesAdded: 2, linesRemoved: 1, blockingIssues: 0, nitpicks: 0 },
@@ -127,10 +95,6 @@ const wsResults = () => ({
   perProject: { 'team-00000001': { newFiles: [], changedFiles: [{ path: 'src/a.js', status: 'M', added: 2, removed: 1 }] } },
 });
 
-// The Ask arms, duplicated from test/ui-ask-integration.test.mjs:15-39 as the
-// house convention prescribes (a shared harness is never introduced). The
-// workspace case needs them because it drives the panel end to end and reads the
-// posted `context` straight off the wire (that suite's :231 is the precedent).
 const TID = 'ask_00000001';
 const MID = 'askm_00000001';
 
@@ -169,7 +133,7 @@ async function bootWsComments() {
       const a = askArms(url, opts);
       if (a) return Promise.resolve(a);
       if (url.endsWith(`${WS_URL}/diff`)) return Promise.resolve({ ok: true, status: 200, text: async () => WS_PATCH });
-      if (url.endsWith(WS_URL)) return ok(b.detail);   // AFTER the two suffixes above
+      if (url.endsWith(WS_URL)) return ok(b.detail);
       return null;
     },
   });
@@ -210,15 +174,13 @@ test('a fast double Cmd+Enter posts exactly once, for a comment and for a reply'
   const { window } = ctx;
   const doc = window.document;
   await checkRows([
-    // save.disabled gates the BUTTON; the Cmd+Enter listener sits on `wrap` and never
-    // looked at it, so an impatient second press posted the same body twice.
     { name: 'a fast double Cmd+Enter posts exactly once', run: async () => {
       hover(window, doc.querySelector('.hd-dl-row[data-new="2"]'));
       click(window, doc.querySelector('.hd-cmt-add'));
       const ta = doc.querySelector('.hd-cmt-input');
       ta.value = 'only once';
       keydown(window, ta, 'Enter', { metaKey: true });
-      keydown(window, ta, 'Enter', { metaKey: true });   // still in flight
+      keydown(window, ta, 'Enter', { metaKey: true });
       await settle(window, 8);
       assert.equal(ctx.cbox.calls.filter((c) => c[0] === 'POST').length, 1, 'one POST, not two');
     } },
@@ -235,8 +197,6 @@ test('a fast double Cmd+Enter posts exactly once, for a comment and for a reply'
 });
 
 test('the + button refuses to arm on a row with no number on either side', async () => {
-  // An unparseable @@ header leaves every row with oldNo === newNo === null, and
-  // diffRow stamps data-old/-new as '' — not anchorable, so no affordance.
   const broken = 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ nonsense @@\n+one\n';
   const ctx = await bootComments({ patch: broken });
   const { window } = ctx;
@@ -261,11 +221,6 @@ test('Cancel and Esc close the composer without POSTing or leaving Details; Esc 
       assert.equal(doc.querySelector('.hd-cmt-input'), null, 'the composer closed');
       assert.equal(ctx.cbox.calls.length, 0, 'Cancel never POSTs');
     } },
-    // THE regression test for the Escape guard / D20. The handler that would navigate
-    // away is registered on `document` in the CAPTURE phase, so the event must be
-    // dispatched on the TEXTAREA and allowed to bubble — dispatching on `document`
-    // would make `e.target` the document and the `.hd-cmt-composer` guard would
-    // (correctly) not match.
     { name: 'Esc closes the composer and does NOT leave the detail screen', run: async () => {
       hover(window, doc.querySelector('.hd-dl-row[data-new="2"]'));
       click(window, doc.querySelector('.hd-cmt-add'));
@@ -281,8 +236,6 @@ test('Cancel and Esc close the composer without POSTing or leaving Details; Esc 
       assert.equal(ctx.cbox.calls.length, 0, 'Esc never POSTs');
     } },
     { name: 'Esc with no composer open still steps back to the list (the guard is scoped)', run: async () => {
-      // One level: there is no glance to step back to; Escape goes to #runs in the slide layout only
-      // (side by side the list is already there). Pin the slide layout so the guard's scope is observable.
       const shell = window.document.getElementById('runs-shell');
       const layout = shell.dataset.layout;
       t.after(() => { if (layout === undefined) delete shell.dataset.layout; else shell.dataset.layout = layout; });
@@ -376,16 +329,12 @@ test('Delete confirms via confirmModal (naming replies on a root) and only then 
       click(window, doc.querySelector('[data-comment-id="dc_00000003"] .hd-cmt-delete'));
       await settle(window);
       assert.equal(doc.querySelector('#confirm-title').textContent, 'Delete this reply?');
-      // Leave nothing open for the next row.
       click(window, doc.querySelector('#confirm-cancel'));
       await settle(window);
     } },
     { name: 'Delete confirms via confirmModal and only then DELETEs', run: async () => {
       click(window, doc.querySelector('.hd-cmt-delete'));
       await settle(window);
-      // confirmModal's real options are {title, message, confirmLabel, cancelLabel,
-      // checkbox, danger}. `body`/`confirmText` do not exist and would render an EMPTY
-      // modal — that is exactly what this assertion catches.
       assert.equal(doc.querySelector('#confirm-modal').classList.contains('hidden'), false, 'the modal is up');
       assert.equal(doc.querySelector('#confirm-title').textContent, 'Delete this comment?');
       assert.match(doc.querySelector('#confirm-message').textContent, /cannot be recovered/);
@@ -393,7 +342,7 @@ test('Delete confirms via confirmModal (naming replies on a root) and only then 
       assert.ok(doc.querySelector('#confirm-ok').classList.contains('danger'));
       assert.equal(ctx.cbox.calls.length, 0, 'nothing is sent before the user confirms');
       ctx.cbox.comments = [];
-      doc.querySelector('#confirm-ok').click();      // the ui-history-detail.test.mjs precedent
+      doc.querySelector('#confirm-ok').click();
       await settle(window, 8);
       assert.deepEqual(ctx.cbox.calls.map((c) => c[0]), ['DELETE']);
       assert.equal(doc.querySelector('[data-comment-id="dc_00000001"]'), null, 'gone after the repaint');
@@ -439,8 +388,6 @@ test('comments whose anchor cannot render are never lost: past the 500k cap (det
         comments: [cmt({ path: 'logo.png', line: 1, lineText: '', body: 'wrong asset' })] });
       const doc = ctx.window.document;
       const body = doc.querySelector('.hd-diff-body');
-      // splitPatchSections still gives a binary section a path (from the diff --git
-      // header), so it IS in patchIndex; the refusal comes from parseFileSection().binary.
       assert.equal(body.querySelector('.hd-diff-note').textContent, '(no textual diff for this file)');
       assert.equal(body.querySelectorAll('.hd-cmt-detached [data-comment-id]').length, 1);
       hover(ctx.window, body);
@@ -467,9 +414,6 @@ test('comments whose anchor cannot render are never lost: past the 500k cap (det
 });
 
 test('patchAvailable:false disables the + button but keeps Resolve, Delete and Ask in Chat', async () => {
-  // The /diff arm still serves a patch, so rows render; only the comments
-  // endpoint reports the artifact gone. canCreate() is driven solely by
-  // patchAvailable, which is the whole point of the flag.
   const ctx = await bootComments({ patchAvailable: false, comments: [cmt()] });
   const { window } = ctx;
   const doc = window.document;
@@ -509,7 +453,7 @@ test('a reload whose answer cannot be read keeps the cards it has', async () => 
 test('a poke never re-fetches /diff and never resets the window cursor', async () => {
   const ctx = await bootComments({ pokes: true, patch: bigPatch(), files: BIG_JS });
   const doc = ctx.window.document;
-  click(ctx.window, doc.querySelector('.hd-dl-more-btn'));      // expand to window 2
+  click(ctx.window, doc.querySelector('.hd-dl-more-btn'));
   await settle(ctx.window, 8);
   const expanded = doc.querySelectorAll('.hd-dl-row').length;
   assert.ok(expanded > WIN, 'precondition: two windows are connected');
@@ -560,10 +504,6 @@ test('workspace runs POST the member project from the rendered section', async (
 });
 
 test('Ask in Chat on a card appends the exact reference (and the reply count) and sends nothing', async () => {
-  // askPanel is a module-local `let` with no test seam, so this reads the mounted
-  // panel's real textarea — the test/ui-ask-integration.test.mjs precedent — rather
-  // than spying on appendToComposer, which nothing can reach. One page: two plain
-  // roots for the stacking row, and a third root (dc_00000005) carrying two replies.
   const ctx = await bootComments({ comments: [
     cmt(),
     cmt({ id: 'dc_00000002', line: 3, lineText: 'added', body: 'and this one' }),
@@ -583,7 +523,7 @@ test('Ask in Chat on a card appends the exact reference (and the reply count) an
       const ta = doc.querySelector('#ask-side .ask-input');
       assert.ok(ta, 'the Ask panel is mounted by the app boot');
       assert.equal(ta.value, '[diff comment dc_00000001 — src/a.js:2 (new), run fcec04e8] "please add a test"', 'the run rides along: Chat has no run of its own');
-      await openDetail(ctx);                                            // back to the Diff tab for the next comment
+      await openDetail(ctx);
       await settle(window, 8);
       click(window, doc.querySelector('[data-comment-id="dc_00000002"] .hd-cmt-ask'));
       await settle(window, 6);
@@ -623,15 +563,9 @@ test('replies render on a rail under their root; Reply opens one titled composer
       assert.deepEqual(rows.map((r) => r.className), ['hd-cmt-reply-row ask', 'hd-cmt-reply-row user']);
       assert.deepEqual(rows.map((r) => r.querySelector('.hd-cmt-card.reply .hd-cmt-body').textContent), ['first reply', 'second reply']);
       assert.deepEqual(rows.map((r) => r.querySelector('.hd-cmt-author').textContent), ['Worca', 'You']);
-      // Rooted at `doc`, not at rows[0]: nwsapi (jsdom's selector engine) drops an
-      // element-rooted `A > B + C` when an earlier element OUTSIDE the context already
-      // matches the tail compound — a real engine returns the node either way.
       assert.ok(doc.querySelector('[data-comment-id="dc_00000003"] .hd-cmt-head > .hd-cmt-mark + .hd-cmt-author'),
         'the mark sits inline, left of the name');
       assert.equal(rows[1].querySelector('.hd-cmt-mark'), null, 'the user has no picture');
-      // The rail is drawn by CSS off the rows themselves (style.css draws
-      // the ::before elbow), so the column must hold reply rows and NOTHING else — a
-      // node/dot element emitted onto it would double the rail's geometry.
       const col = thread.querySelector(':scope > .hd-cmt-replies');
       assert.ok([...col.children].every((n) => n.matches('.hd-cmt-reply-row')), 'only reply rows sit on the rail');
       assert.equal(col.children.length, rows.length, 'and every child is one of the rows counted above');
@@ -649,7 +583,7 @@ test('replies render on a rail under their root; Reply opens one titled composer
       assert.equal(doc.querySelector('.hd-diff-file .hd-cmt-badge').textContent, '2', 'two threads, not four comments');
     } },
     { name: 'Reply opens one titled composer per thread (from the root or the last reply); Cmd+Enter POSTs to /replies and closes it', run: async () => {
-      click(window, doc.querySelector('[data-comment-id="dc_00000004"] .hd-cmt-reply'));   // the last reply's button
+      click(window, doc.querySelector('[data-comment-id="dc_00000004"] .hd-cmt-reply'));
       const first = doc.querySelector('[data-thread-id="dc_00000001"]');
       assert.equal(first.dataset.draft, '1');
       const row = first.querySelector(':scope > .hd-cmt-replies > .hd-cmt-reply-row.composing');
@@ -661,7 +595,7 @@ test('replies render on a rail under their root; Reply opens one titled composer
       const ta = composer.querySelector('.hd-cmt-input');
       assert.equal(ta.placeholder, 'Reply…');
       assert.equal(composer.querySelector('.hd-cmt-save').textContent, 'Reply');
-      click(window, doc.querySelector('[data-comment-id="dc_00000002"] .hd-cmt-reply'));   // a root's button
+      click(window, doc.querySelector('[data-comment-id="dc_00000002"] .hd-cmt-reply'));
       assert.equal(doc.querySelectorAll('.hd-cmt-composer').length, 1, 'opening a second closes the first');
       assert.equal(first.dataset.draft, undefined);
       const second = doc.querySelector('[data-thread-id="dc_00000002"]');
@@ -711,8 +645,6 @@ test('a reply draft on a DETACHED thread survives its row entering the window, a
   assert.ok(detached, 'precondition: the row is outside the first window, so the thread starts detached');
   click(window, detached.querySelector('.hd-cmt-reply'));
   doc.querySelector('.hd-cmt-composer.reply .hd-cmt-input').value = 'half-written';
-  // "Show more" connects row 55, so attachComments would re-home this thread —
-  // and used to delete the detached copy, composer and all (D13).
   click(window, doc.querySelector('.hd-dl-more-btn'));
   await settle(window, 8);
   assert.equal(doc.querySelector('.hd-cmt-composer.reply .hd-cmt-input').value, 'half-written',
@@ -737,8 +669,6 @@ const SECRET_PATCH = `${CMT_PATCH}diff --git a/config/.env b/config/.env
 -A=1
 +A=2
 `;
-// `protectedPaths` is what the server computes with protectedSectionKeys(); a
-// single-project run keys sections by the bare path.
 const guardedArms = (box) => (url, opts) => {
   if (url.endsWith('/comments') && (opts.method || 'GET') === 'GET') {
     return ok({ comments: box.comments, patchAvailable: true, protectedPaths: box.protectedPaths });
@@ -782,7 +712,7 @@ test('a failed comment load disarms the +, the next poke re-arms it, and re-armi
   const box = { patch: CMT_PATCH, comments: [], patchAvailable: true, calls: [], fail: true };
   const arms = (url, opts) => {
     if (url.endsWith('/comments') && (opts.method || 'GET') === 'GET' && box.fail) {
-      box.fail = false;                     // one blip, then the endpoint recovers
+      box.fail = false;
       return fail(500, { error: 'boom' });
     }
     return armsFor(box)(url, opts);
@@ -804,8 +734,6 @@ test('a failed comment load disarms the +, the next poke re-arms it, and re-armi
       assert.ok(doc.querySelector('[data-comment-id="dc_00000001"]'), 'and the card arrived too');
     } },
     { name: 're-arming is idempotent: one + button, one composer', run: async () => {
-      // Past COMMENT_POKE_MS: the row above poked, so without the wait this poke is
-      // coalesced into a trailing pass that lands after the asserts.
       await new Promise((r) => setTimeout(r, 400));
       box.comments = [cmt(), cmt({ id: 'dc_00000002', line: 3, lineText: 'added', body: 'second' })];
       ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'diff-comments-changed', storeKey: KEY, pipelineId: ROW.id }) });
@@ -818,11 +746,8 @@ test('a failed comment load disarms the +, the next poke re-arms it, and re-armi
   ]);
 });
 
-// The ONE case in this suite that has to outwait real time (COMMENT_POKE_MS).
 test('a burst of pokes collapses into two passes, not one per frame', async () => {
   const ctx = await bootComments({ pokes: true });
-  // The open Diff tab's pokeOpenDiffTab is the coalesced consumer (the list's
-  // comment-count poll is gone with the History cards).
   const cmtCalls = () => ctx.calls.filter((c) => c.url.endsWith('/comments')).length;
   const m0 = cmtCalls();
   const frame = JSON.stringify({ type: 'diff-comments-changed', storeKey: KEY, pipelineId: ROW.id });
@@ -833,7 +758,7 @@ test('a burst of pokes collapses into two passes, not one per frame', async () =
   const lateTail = Date.now() - t0 >= 250;
   const lead = cmtCalls() - m0;
   assert.ok(lead === 1 || (lateTail && lead === 2), `the leading frame runs immediately; the other 19 are queued (got ${lead}, ${Date.now() - t0}ms elapsed)`);
-  await new Promise((r) => setTimeout(r, 400));    // past COMMENT_POKE_MS
+  await new Promise((r) => setTimeout(r, 400));
   assert.equal(cmtCalls() - m0, 2, 'the whole tail collapsed into ONE trailing pass');
 });
 
@@ -841,7 +766,6 @@ test('a hello after a socket drop replays the poke the open Diff tab missed', as
   const ctx = await bootComments({ pokes: true });
   const { window } = ctx;
   const before = ctx.calls.filter((c) => c.url.endsWith('/comments')).length;
-  // The mutation happens while the socket is down, so no frame is ever delivered.
   ctx.cbox.comments = [cmt({ author: 'ask', body: 'written during the drop' })];
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'hello', runs: [] }) });
   await settle(window, 8);
@@ -851,26 +775,21 @@ test('a hello after a socket drop replays the poke the open Diff tab missed', as
     'and the missed card is on screen without a re-select');
 });
 
-// Moved from the removed Chat run panel's test (C14): leaving the saved run page drops its poke target
-// (closeHistDetail resets hdCommentState), so a later hello reads no comments for a run nobody shows.
 test('a saved run page left for another page leaves no diff-comment poke target: a later hello fetches no comments for it', async () => {
   const ctx = await bootComments();
   const { window } = ctx;
   const comments = () => ctx.calls.filter((c) => c.url.endsWith('/comments')).length;
   assert.ok(comments() >= 1, 'the Diff tab loaded its comments');
-  go(window, 'new');                                 // not #runs: side by side it restores the remembered run
+  go(window, 'new');
   await settle(window, 6);
   const before = comments();
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'hello', runs: [] }) });
-  await new Promise((r) => setTimeout(r, 400));     // past COMMENT_POKE_MS
+  await new Promise((r) => setTimeout(r, 400));
   await settle(window, 6);
   assert.equal(comments(), before);
 });
 
 test('two comments on one context row, or old/new on the same number, keep list order and their own blocks', async () => {
-  // One CMT_PATCH boot, all four comments in server order (path, line, rowid). The
-  // "line3" row is old 3 / new 4 — one DOM row carrying BOTH numbers, which is the
-  // only shape that can produce two blocks under a single row; "keep" is old 1 / new 1.
   const ctx = await bootComments({ comments: [
     cmt({ id: 'dc_00000001', side: 'old', line: 1, lineText: 'keep', body: 'removed-side note' }),
     cmt({ id: 'dc_00000002', side: 'new', line: 1, lineText: 'keep', body: 'added-side note' }),

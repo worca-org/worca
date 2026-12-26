@@ -1,13 +1,3 @@
-// test/script-bench.test.mjs
-// The bench (workbench spec §4): it builds a SYNTHETIC execution context and
-// calls the very runner a pipeline run uses, so "passes in the bench" and
-// "works in a run" cannot drift. What is pinned here: the ctx shape (bench:true,
-// cycle 1, the bench's own dirs), bound/unbound/void inputs, the param check
-// failing with the RUN's sentence, clean/blocking/error/timeout/stop results,
-// unsaved drafts (file written beside the real one, removed on success AND on a
-// throw, a built-in draft refused), `mock` ignored, expectation diffs, Run all
-// with stop, the 2-global/1-per-key caps and the 24 h sweep.
-// Child fixtures are `process.execPath` only — never sleep/true/false (Windows).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, utimesSync } from 'node:fs';
@@ -28,7 +18,7 @@ const scratch = [];
 const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
 
-const NODE = JSON.stringify(process.execPath);            // quoted for sh and cmd alike
+const NODE = JSON.stringify(process.execPath);
 const PORTS = {
   inputs: [{ id: 'done', type: 'void', required: false }, { id: 'plan', type: 'md', required: false },
     { id: 'facts', type: 'json', required: false }],
@@ -38,7 +28,6 @@ const PORTS = {
   verdict: { filename: 'bench-{cycle}.json' },
 };
 
-/** A real one-script registry over a temp layer dir (the loader stamps the paths). */
 function layer(key, meta, source) {
   const dir = tmp('worca-bench-layer-');
   if (source !== undefined) writeFileSync(join(dir, meta.file), source);
@@ -57,7 +46,6 @@ test('buildBenchCtx: the synthetic run — bench:true, cycle 1, the bench`s own 
   const dirs = { base: '/b', pipeline: join('/b', 'pipeline'), in: join('/b', 'in'), cwd: join('/b', 'cwd') };
   const ports = {
     inputs: PORTS.inputs,
-    // A `store:'project'` port must NOT reach a project's plans dir from a bench.
     outputs: [...PORTS.outputs, { id: 'plan', type: 'md', when: 'always', filename: '{base}-plan.md', store: 'project' }],
     verdict: PORTS.verdict,
   };
@@ -217,9 +205,6 @@ test('params are the run`s: defaults merged, unknown and mistyped values fail wi
 });
 
 test('an unsaved draft runs beside the real file and the draft file is removed — on success AND on a throw', async () => {
-  // `layer()` scans its temp dir as the BUILT-IN layer, so stamp the origin a real
-  // user script carries: only the user layer is writable, and a draft of a built-in
-  // is refused three assertions below.
   const registry = nodeScript('export default async function () { return { summary: "saved", outputs: { log: { value: "s" } } }; }\n');
   registry.bench1.origin = 'user';
   const dir = userScriptsDir();
@@ -238,19 +223,14 @@ test('an unsaved draft runs beside the real file and the draft file is removed �
   assert.equal(bad.draft, true);
   assert.deepEqual(draftsLeft(), [], 'removed on the throw path too');
 
-  // A draft of a built-in or a plugin script is refused: duplicate it first.
   const builtin = { bench1: { ...registry.bench1, origin: 'builtin' } };
   await assert.rejects(runBenchOnce({ key: 'bench1', draft }, { registry: builtin, agentKeys: [] }),
     (e) => e.code === 'BAD_REQUEST' && e.message === 'cannot bench a draft of "bench1": it is a built-in script; duplicate it first');
   const plugin = { bench1: { ...registry.bench1, origin: 'plugin:acme' } };
   await assert.rejects(runBenchOnce({ key: 'bench1', draft }, { registry: plugin, agentKeys: [] }),
     (e) => e.code === 'BAD_REQUEST' && e.message === 'cannot bench a draft of "bench1": it belongs to plugin "acme"; duplicate it first');
-  // A draft whose meta does not validate fails with the sidecar validator's own sentences.
   await assert.rejects(runBenchOnce({ key: 'bench1', draft: { meta: { metaVersion: 2, runtime: 'perl' }, source: 'x' } }, { registry, agentKeys: [] }),
     (e) => e.code === 'BAD_REQUEST' && /runtime must be one of node, shell/.test(e.message));
-  // The store refuses a win32 program with no POSIX twin (applyFileRules). Without
-  // the same refusal here the draft wrote an EMPTY `.sh` on POSIX, ran it, ignored
-  // the sidecar's `command` and reported the whole thing `clean`.
   const winOnly = { meta: { metaVersion: 2, displayName: 'S', runtime: 'shell', command: `${NODE} -e "console.log(1)"`,
     inputs: [], outputs: PORTS.outputs, verdict: PORTS.verdict }, source: '', sourceWin32: 'echo win' };
   await assert.rejects(runBenchOnce({ key: 'winOnly', draft: winOnly }, { registry, agentKeys: [] }),
@@ -276,7 +256,6 @@ test('caps: 2 across the server, 1 per key', async () => {
   await assert.rejects(runBenchOnce({ key: 'bench3' }, { registry: { ...third }, agentKeys: [] }),
     (e) => e.code === 'BUSY' && e.message === 'at most 2 bench runs at once; wait for one to finish');
   assert.deepEqual(await Promise.all([pa, pb]), ['done', 'done']);
-  // The slots are released: the same key runs again immediately.
   assert.equal((await runBenchOnce({ key: 'bench1' }, deps)).status, 'clean');
 });
 
@@ -381,20 +360,14 @@ test('a prototype key is NOT a script, and a draft cannot take a key the store w
     'a brand-new key benches, and the form`s null keys are stripped before the validator sees them');
   await assert.rejects(runBenchOnce({ key: 'new', draft }, { registry, agentKeys: [] }),
     (e) => e.code === 'BAD_REQUEST' && /reserved script key/.test(e.message));
-  // The store matches the reserved list in ANY case (express routes literal segments
-  // case-blind, so `Runtimes` would answer with the runtime probe) — so must a draft.
   await assert.rejects(runBenchOnce({ key: 'Runtimes', draft }, { registry, agentKeys: [] }),
     (e) => e.code === 'BAD_REQUEST' && e.message === '"Runtimes" is a reserved script key; pick another name');
   await assert.rejects(runBenchOnce({ key: 'reviewer', draft }, { registry, agentKeys: ['reviewer'] }),
     (e) => e.code === 'BAD_REQUEST' && /is an agent key/.test(e.message));
-  // C29's second half: a Windows device stem is refused on Save in ANY case, so a
-  // draft under one must not bench green either (`con.mjs` IS the console there).
   for (const key of ['con', 'NUL', 'com1', 'LPT9', 'aux']) {
     await assert.rejects(runBenchOnce({ key, draft }, { registry, agentKeys: [] }),
       (e) => e.code === 'BAD_REQUEST' && e.message === `"${key}" is a reserved device name on Windows; pick another key`);
   }
-  // C23: keys are unique case-INSENSITIVELY, so `Bench1` beside `bench1` is a
-  // DUPLICATE on Save — it must not bench green either.
   await assert.rejects(runBenchOnce({ key: 'Bench1', draft }, { registry, agentKeys: [] }),
     (e) => e.code === 'BAD_REQUEST' && e.message === 'a script "bench1" already exists; script keys differ only in case, '
       + 'and one file holds both on macOS and Windows');
@@ -403,10 +376,6 @@ test('a prototype key is NOT a script, and a draft cannot take a key the store w
 });
 
 test('a huge output is read back BOUNDED: the real byte count and 256 KiB of head, never the whole file', async () => {
-  // 2 GiB, sparse (no disk): readFile() — what readOutputs used — throws
-  // ERR_FS_FILE_TOO_LARGE past 2 GiB and reported the output as empty, and below
-  // that it buffered the entire file to keep 256 KiB of it (600 MB of output
-  // spiked the host by half a gigabyte).
   const registry = nodeScript(`
 import { openSync, ftruncateSync, closeSync } from 'node:fs';
 export default async function ({ outputs }) {
@@ -422,8 +391,6 @@ export default async function ({ outputs }) {
   assert.equal(r.outputs.log.truncated, true);
   assert.equal(r.outputs.log.text.length, BENCH_INLINE_BYTES);
 
-  // The cap is a BYTE cap, so it can fall inside a character: the head must end at
-  // the last COMPLETE code point, never on a U+FFFD the file does not contain.
   const split = nodeScript(`
 import { writeFileSync } from 'node:fs';
 export default async function ({ outputs }) {
@@ -440,10 +407,6 @@ export default async function ({ outputs }) {
 });
 
 test('a WHOLE output keeps its last byte and its BOM: stream mode is for the CUT read only', async () => {
-  // The same defect C35 fixed in the store's program read. Stream mode holds a
-  // partial trailing sequence back, which is right for the 256 KiB cut and wrong
-  // for a complete file: a 4-byte latin-1 `café` came back `caf` with
-  // truncated:false, while the streamed output route returned all four bytes.
   const registry = nodeScript(`
 import { writeFileSync } from 'node:fs';
 export default async function ({ outputs }) {

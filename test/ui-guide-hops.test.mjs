@@ -1,32 +1,26 @@
-// test/ui-guide-hops.test.mjs — every stop of a getting-started tour rings a control that is on the page.
-// The tours live in app.js. A stop whose control never shows gives up after a few seconds, so a renamed selector would
-// end its tour with no error. The first test paints each page the tours cross, asks the app there which stops it would
-// make (window.__np.gsHops), and looks each stop's controls up in the page.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 import { styleRules, zIndexOf } from './helpers/css-rules.mjs';
 import { GETTING_STARTED_STEPS } from '../ui/public/getting-started.mjs';
 
-const TOURS = GETTING_STARTED_STEPS.map((s) => s.id).filter((id) => id !== 'claude');   // that tile opens the harness setup
+const TOURS = GETTING_STARTED_STEPS.map((s) => s.id).filter((id) => id !== 'claude');
 const PAIR = [
   { key: 'alpha-00000001', name: 'alpha', path: '/a/alpha', exists: true, vcs: 'git' },
   { key: 'beta-00000002', name: 'beta', path: '/a/beta', exists: true, vcs: 'git' },
 ];
 const GRAPH = { version: 2, domain: 'coding', wires: [],
   nodes: [{ id: 'n_task', kind: 'task', x: 60, y: 200, config: {} }, { id: 'n_end', kind: 'end', x: 960, y: 200, config: {} }] };
-// The built-in ones span two domains, so the Library puts Default two folders deep.
 const WORKFLOWS = [{ ...GRAPH, id: 'wf_default', name: 'Default' }, { ...GRAPH, id: 'wf_memory_defrag', name: 'Memory defragment', domain: 'general' }, { ...GRAPH, id: 'wf_mine', name: 'Mine' }];
 const AGENTS = [{ key: 'planner', displayName: 'Plan', origin: 'builtin', domain: 'coding', color: 'blue', metaVersion: 2,
   inputs: [{ id: 'task', type: 'md', required: true }], outputs: [{ id: 'plan', type: 'md', when: 'always' }] }];
-// alpha can set up metrics and a policy; its team policy page has an empty document someone may edit.
 const TEAM = { ...PAIR[0], slug: 'acme/alpha', hasOrigin: true, origin: 'github.com/acme/alpha' };
 const POLICY = { scope: { kind: 'project', id: TEAM.key, name: 'alpha', path: TEAM.path }, rows: [], local: {}, deviations: [], requirements: [], blockedPlugins: [], registry: [], canPublish: true,
   policy: { home: TEAM.slug, homeKey: TEAM.key, sha: '3f2a1bc0', delegated: false, from: TEAM.slug, warnings: [], checkedAt: '2026-10-12T10:00:00.000Z', caps: null, workspaceRun: false,
     doc: { schema: 1, title: '', notes: '', fields: {}, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } } } };
 
-const box = { projects: [], team: {} };   // what the server answers now; `team`: more on alpha's team rows
-let phone = false;                        // the window is a phone's
+const box = { projects: [], team: {} };
+let phone = false;
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const app = useSharedApp({ before, beforeEach, after }, {
   matchMedia: (query) => ({ media: query, get matches() { return phone && query.includes('max-width'); }, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
@@ -57,15 +51,12 @@ const shown = (node) => !!node && !node.closest('[hidden], .hidden');
 
 test('every stop of every tour rings a control the page shows, and lifts what would keep it under the tour\'s shade', async () => {
   const unseen = new Map(); const seen = new Set(); const unlifted = new Set(); const trapped = new Set();
-  /** Every stop the tours would make on the page as it is now (`tour`: what a tour noted on the way here). */
   const look = (tour = {}) => {
     for (const step of TOURS) {
       for (const hop of app.window.__np.gsHops(step, { passed: new Set(), ...tour }).filter(Boolean)) {
         for (const sel of [hop.target].flat()) {
           const node = $(sel);
           if (shown(node)) { seen.add(sel); unseen.delete(sel); } else if (!seen.has(sel)) unseen.set(sel, `${step} › ${hop.id}`);
-          // Each of these is a stacking context under the shade: a ringed control inside one stays under it, and Chrome
-          // then gives the click to the shade. (The Library is one on a narrow window only, where it is an overlay.)
           for (let up = node?.closest('.wfv-float, .wfv-stage, .wfl'); up; up = up.parentElement.closest('.wfv-float, .wfv-stage, .wfl')) {
             const at = `${step} › ${hop.id} in .${up.classList[0]}`;
             trapped.add(at);
@@ -76,7 +67,6 @@ test('every stop of every tour rings a control the page shows, and lifts what wo
     }
   };
 
-  // No project yet: each tour that needs one first walks the Add project dialog, in each of its three ways.
   await setProjects([]);
   await show('projects');
   look();
@@ -87,7 +77,6 @@ test('every stop of every tour rings a control the page shows, and lifts what wo
   await setProjects(PAIR);
   for (const hash of ['projects', 'new', 'chat', 'workspaces', 'workspace-create']) { await show(hash); look(); }
 
-  // The Workflows page: the Library, each folder on Default's path folded, and a search that hides the folders.
   await show('workflows');
   if (!shown($('#wfv-library'))) await press('#wfv-lib-toggle');
   await press('#wfl-tab-workflows');
@@ -109,7 +98,6 @@ test('every stop of every tour rings a control the page shows, and lifts what wo
   look();
   await press('#wfl-close');
 
-  // A run: its row, its page, and a question it waits on.
   const runId = app.uid();
   app.recv({ type: 'hello', runs: [{ runId, title: 'Demo run', status: 'running', projectDir: PAIR[0].path, kind: 'run' }] });
   await show('runs');
@@ -120,7 +108,6 @@ test('every stop of every tour rings a control the page shows, and lifts what wo
   await app.settle(12);
   look();
 
-  // A project's Team tab: both setups and their dialogs, with git and without, then a project with nothing to set up.
   await show(`projects/${TEAM.key}`);
   look();
   for (const team of [{}, { needsGit: true, slug: 'gitlab.com/acme/alpha', origin: 'gitlab.com/acme/alpha' }, { hasOrigin: false, slug: null, origin: null }]) {
@@ -142,7 +129,7 @@ test('every stop of every tour rings a control the page shows, and lifts what wo
 
   assert.deepEqual([...unseen].map(([sel, by]) => `${by}: ${sel}`), []);
   assert.deepEqual([...unlifted], []);
-  assert.ok(trapped.size >= 7, `the walk met ${[...trapped].join(', ')}`);   // the Library's toggle, tab, folder and row, the canvas, the chat, Back
+  assert.ok(trapped.size >= 7, `the walk met ${[...trapped].join(', ')}`);
 });
 
 test('the Workflows page\'s bars and stage are the stacking contexts those stops lift', () => {
@@ -153,11 +140,10 @@ test('the Workflows page\'s bars and stage are the stacking contexts those stops
   assert.match(body('.wfv-stage'), /isolation:\s*isolate/);
 });
 
-/** Start the Create a workspace tour from its tile, and read what it rings. */
 async function startTour(t, { level }) {
   await app.fresh({ level });
   await setProjects(PAIR);
-  restoreAfter(t, app.window.Element.prototype, 'getBoundingClientRect');   // jsdom lays nothing out, and only a control with a box is ringed
+  restoreAfter(t, app.window.Element.prototype, 'getBoundingClientRect');
   app.window.Element.prototype.getBoundingClientRect = function () { const n = shown(this) ? 20 : 0; return { x: 10, y: 10, top: 10, left: 10, width: n, height: n, right: 10 + n, bottom: 10 + n }; };
   t.after(async () => { app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape' })); await app.settle(6); });
   await show('getting-started');

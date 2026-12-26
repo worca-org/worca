@@ -1,4 +1,3 @@
-// test/db-migrate-v84.test.mjs — config_workflow_nodes.roles: a project's per-role model picks for a role-review node.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

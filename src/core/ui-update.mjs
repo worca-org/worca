@@ -1,7 +1,3 @@
-// src/core/ui-update.mjs
-// The update handoff between ui/server.mjs (asks, drains, exits UPDATE_EXIT_CODE) and the `worca ui`
-// supervisor (installs, restarts). The record format is a cross-version contract: a parent of one
-// version reads what a server of another wrote. Only ever ADD fields.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join, dirname } from 'node:path';
@@ -16,11 +12,10 @@ import { redactTail } from './ask/redact.mjs';
 const execFileP = promisify(execFile);
 export const UPDATE_EXIT_CODE = 75;
 export const SUPERVISOR_ENV = 'WORCA_UI_SUPERVISOR';
-export const DRY_RUN_ENV = 'WORCA_UPDATE_DRY_RUN';      // manual testing: the supervisor skips npm, the server skips the npm checks
+export const DRY_RUN_ENV = 'WORCA_UPDATE_DRY_RUN';
 const OUTPUT_TAIL = 4000;
 const SAFE_VERSION = /^[0-9A-Za-z.-]+$/;
 
-/** The server was started by a `worca ui` supervisor: the flag holds the PARENT's pid (an inherited copy does not match). */
 export function supervisorMatches(env = process.env, ppid = process.ppid) {
   const v = String(env[SUPERVISOR_ENV] || '').trim();
   return /^\d+$/.test(v) && Number(v) === ppid;
@@ -67,9 +62,6 @@ export function summarizeNpmFailure(output = '', err = null) {
   return `npm failed${err?.message ? `: ${String(err.message).split('\n')[0]}` : ''}`;
 }
 
-// Windows: npm is npm.cmd, which needs a shell (execFile of a .cmd → EINVAL); runNpm starts npm's
-// npm-cli.js with node instead, or one command line (npm-command.mjs), same as plugin-store's runSetup.
-// Every argument is a literal or a canonical version (SAFE_VERSION).
 export async function runNpmInstall(version, { exec = execFileP, platform = process.platform, signal, timeoutMs = 10 * 60_000, env, execPath, exists } = {}) {
   const args = npmInstallArgs(version);
   try {

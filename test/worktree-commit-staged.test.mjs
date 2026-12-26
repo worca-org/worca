@@ -1,6 +1,3 @@
-// test/worktree-commit-staged.test.mjs — Apply to branch's commit: the teardown commit (run-harness
-// _commitWork) again — the memory mount excluded and unstaged, the repo identity then a local one, and
-// the hook bypass ONLY when asked (detached runs, as at teardown).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, realpath, rename, symlink, writeFile, mkdir, rm, chmod } from 'node:fs/promises';
@@ -118,7 +115,7 @@ test('an engine config file that the project tracks in other letter case is no u
   const { worktreeDir: dir } = await createWorktree({ projectDir: repo, pipelineId: 'cscase', sourceBranch: 'main', featureBranch: 'worca-cc/case' });
   assert.deepEqual(await withUncommittedWork([dir]), []);
   await mkdir(join(dir, '.cursor'), { recursive: true });
-  await writeFile(join(dir, '.cursor', 'mcp.json'), 'the agent\'s\n');   // the tracked one, or a second one where the disk tells them apart
+  await writeFile(join(dir, '.cursor', 'mcp.json'), 'the agent\'s\n');
   assert.deepEqual(await withUncommittedWork([dir]), [dir]);
 });
 
@@ -185,7 +182,7 @@ test('unresolved conflicts are refused before anything is staged or committed', 
   g(['switch', '-q', wt.branch]);
   await writeFile(join(wt.worktreeDir, 'README.md'), 'mine\n');
   g(['-c', 'commit.gpgsign=false', 'commit', '-qam', 'mine']);
-  g(['merge', '--no-edit', 'other']);                         // stops with a conflict in README.md
+  g(['merge', '--no-edit', 'other']);
   const unresolved = () => g(['diff', '--name-only', '--diff-filter=U']).stdout.trim();
   assert.equal(unresolved(), 'README.md');
   const r = await commitStagedWork(wt.worktreeDir, { message: 'm', branch: wt.branch });

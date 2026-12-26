@@ -1,7 +1,3 @@
-// test/ui-topnav-search.test.mjs — the top bar's "Search or ask" combobox (ui/public/topnav-search.mjs) over
-// the markup index.html ships: ⌘K / Ctrl+K and its guards, Escape and outside presses, the listbox (groups,
-// "No matches", the Ask row), the arrow keys and Enter, hover, what each row does, the lazy sources (once per
-// open), the combobox ARIA, the phone's open / close buttons and the platform's shortcut label.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,7 +8,6 @@ import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { ruleBody as ruleBodyIn, zIndexOf } from './helpers/css-rules.mjs';
 
-// The search exactly as index.html ships it (the `.topnav-c` slot's content).
 const html = readIndexHtml();
 const MARKUP = new JSDOM(html).window.document.querySelector('.topnav-c').innerHTML;
 const PAGE = `<!doctype html><body><button type="button" id="before">Before</button>
@@ -157,7 +152,7 @@ test('Escape closes and restores focus, and no later handler sees it; an outside
     { name: 'Escape in the input: closed, focus back, consumed before a page handler', run: () => {
       const { $, doc, key, search } = setup();
       let leaked = 0;
-      doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') leaked += 1; }, true);   // a page arm added later (app.js)
+      doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') leaked += 1; }, true);
       $('before').focus();
       key(null, 'k', { metaKey: true });
       const e = key($('tsearch-input'), 'Escape');
@@ -292,7 +287,6 @@ test('keys: ↓/↑ move the active option (wrapping, never onto a label), Enter
       const esc = key(input, 'Escape', { isComposing: true });
       assert.equal(esc.defaultPrevented, false);
       assert.equal(search.isOpen(), true, 'no close');
-      // WebKit ends the composition before the committing keydown, which then reads isComposing false, keyCode 229.
       const commit = key(input, 'Enter', { keyCode: 229 });
       assert.equal(commit.keyCode, 229);
       assert.equal(commit.defaultPrevented, false);
@@ -430,8 +424,6 @@ test('the shortcut chip reads ⌘K on a Mac and Ctrl K elsewhere', () => {
   assert.equal(setup({ platform: 'Linux x86_64' }).doc.querySelector('.tsearch-kbd').textContent, 'Ctrl K');
 });
 
-// The look is pinned in the stylesheet (jsdom has no layout): the house ruleBody idiom reads the FIRST
-// rule written exactly as `selector {…}`; the phone rules are read from the "Responsive nav tiers" block.
 const css = readStyleCss();
 const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
@@ -444,7 +436,6 @@ test('the look: a 34px field with a 1px border and no ring at rest (A2), the ope
   assert.doesNotMatch(field, /box-shadow/);
   assert.match(ruleBody('.tsearch.is-open .tsearch-field'), /border-color:var\(--search-line\);/);
   assert.doesNotMatch(ruleBody('.tsearch.is-open .tsearch-field'), /box-shadow/);
-  // Both buttons are .btn, whose later display:inline-flex would beat a one-class hide rule: two classes win.
   assert.equal(ruleBody('.tsearch .tsearch-open,.tsearch .tsearch-close'), 'display:none;', 'desktop: no phone buttons');
   assert.equal(ruleBody('.tsearch-kbd:empty'), 'display:none;', 'no empty chip before the script names the chord');
   const pop = ruleBody('.tsearch-pop');
@@ -469,7 +460,6 @@ test('stacking: open, the whole search sits over the terminal pane, under the ph
     assert.ok(body, `${selector} is styled`);
     return zIndexOf(body);
   };
-  // .topnav, .main-col and .app make no stacking context, so .tsearch.is-open competes in the root one.
   for (const sel of ['.app', '.main-col', '.topnav']) assert.doesNotMatch(ruleBody(sel), /z-index|transform|filter|opacity|isolation|contain/, `${sel} adds no stacking context`);
   assert.match(ruleBody('.tsearch'), /position:relative;/);
   const open = z('.tsearch.is-open');

@@ -1,6 +1,3 @@
-// test/ask-follow.test.mjs
-// attachRunFollower over a bare EventEmitter (spec §6.1 row): exact notices, no
-// flooding, first-sight pipeline id, done-skips-on-error, detach semantics.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -45,10 +42,8 @@ test('follower progress: pipeline id on first sight, exec START names the agent,
       orch.emit('exec', { nodeId: 'n_impl', executionId: 'x:n_impl:1', agentKey: 'implementer', ordinal: 1, status: 'start' });
       assert.equal(posts.length, 0);
       assert.deepEqual(patches, [{ phase: 'implementer', status: 'running' }]);
-      // A terminal exec is not a status change — only a START names the live agent.
       orch.emit('exec', { nodeId: 'n_impl', executionId: 'x:n_impl:1', agentKey: 'implementer', ordinal: 1, status: 'done' });
       assert.equal(patches.length, 1, 'only the start patched');
-      // A flow card has no agentKey: the nodeId names it.
       orch.emit('exec', { nodeId: 'n_or', executionId: 'x:n_or:1', agentKey: null, ordinal: 1, status: 'start' });
       assert.deepEqual(patches[1], { phase: 'n_or', status: 'running' });
     } },
@@ -56,10 +51,10 @@ test('follower progress: pipeline id on first sight, exec START names the agent,
       const { orch, posts } = harness();
       orch.emit('state', { id: 'a1b2c3d4', status: 'running', title: 'Fix login' });
       orch.emit('question', { id: 'q1', kind: 'clarify' });
-      orch.emit('question', { id: 'q1', kind: 'clarify' });   // duplicate id — dropped
+      orch.emit('question', { id: 'q1', kind: 'clarify' });
       orch.emit('question', { id: 'q2', kind: 'gate' });
       orch.emit('question', { id: 'q3', kind: 'recovery' });
-      orch.emit('question', { id: 'q4', kind: 'clarify' });   // over the cap — dropped
+      orch.emit('question', { id: 'q4', kind: 'clarify' });
       assert.equal(posts.length, 3);
       assert.equal(posts[0].kind, 'question');
       assert.equal(posts[0].text, 'Run "Fix login" is waiting for your answer (clarify)');
@@ -97,8 +92,6 @@ test('error-then-done and a lone done{error}: one failed message at most (from t
       }
     } },
     { name: 'a lone done{status:error} (no preceding error event) posts nothing', run: () => {
-      // The interlock itself: without a prior `error` (which self-detaches), the
-      // done handler must still skip the message for status 'error'.
       const { orch, posts, patches, detached } = harness();
       orch.emit('done', { status: 'error' });
       assert.equal(posts.length, 0, 'the failure notice belongs to the `error` event alone (done-skips-on-error)');
@@ -165,8 +158,6 @@ test('follower robustness: throwing sinks never break the emitter; manual detach
       assert.equal(posts.length, 0);
     } },
     { name: 'the detach latch stops late events even when the emitter keeps its listeners', run: async () => {
-      // A foreign / already-torn-down orchestrator whose removeListener no-ops:
-      // only the `detached` latch inside guard() can stop the flood.
       const orch = new EventEmitter();
       orch.getState = () => ({});
       orch.removeListener = () => orch;
@@ -184,9 +175,6 @@ test('follower robustness: throwing sinks never break the emitter; manual detach
   ]);
 });
 
-// Review of PR #376: done{status:'paused'} was treated as terminal — "Run
-// finished … · paused" — and resumeRun never re-attached a follower, so a
-// paused-then-resumed card run never reported its real outcome.
 test('done{paused} (with and without reason:error): one paused notice, never "finished", card stays paused, detached', async () => {
   await checkRows([
     { name: 'done{paused}: one "paused" notice (never "finished"), status paused, then detached for the resumed lineage', run: () => {
@@ -213,7 +201,6 @@ test('done{paused} (with and without reason:error): one paused notice, never "fi
       assert.deepEqual(patches, [{ status: 'paused' }], 'no cardFailed: the run is parked, not dead');
       assert.equal(follower.detached, true);
       assert.equal(detached(), 1);
-      // The detail can quote a tool's output: the chat model reads this notice on its next turn.
       const h = harness();
       h.orch.emit('done', { status: 'paused', reason: 'error', detail: 'git push failed: https://bot:Sup3rSecretPw@git.example.test/x' });
       assert.match(h.posts[0].text, /git push failed: https:\/\/\*\*\*@git\.example\.test\/x · resume/);
@@ -221,13 +208,6 @@ test('done{paused} (with and without reason:error): one paused notice, never "fi
   ]);
 });
 
-// The `state` handler mirrors LIVE progress, and a terminal status is not
-// progress — it is the run ending. The thread's terminal NOTICE is posted by the
-// `done` handler, which the orchestrator emits only after _persist, appendAudit,
-// _buildResults (git) and _reportToSource (the task-source write-back). Mirroring
-// a terminal status from `state` therefore published "this run finished" to
-// ask_run_links while the message saying so was still several awaits away, so a
-// consumer that stops reading once the link is terminal never saw one.
 test('state: done/stopped/error/paused are withheld from the state handler; the done handler supplies status + notice together', async () => {
   await checkRows([
     { name: 'state: a terminal status is left to the done handler, so the status and its notice land together', run: () => {
@@ -244,10 +224,6 @@ test('state: done/stopped/error/paused are withheld from the state handler; the 
       assert.equal(posts[0].kind, 'done');
     } },
     { name: 'state: stopped/error/paused are withheld too — each has a done event behind it', run: () => {
-      // Same rule for every terminal value the orchestrator can stamp: stop() sets
-      // 'stopped' synchronously and the run loop then unwinds into the async stopped
-      // path that emits `done`, and _completePaused stamps 'paused' before its own
-      // done{status:'paused'} — so in both cases the authoritative event is still coming.
       for (const status of ['stopped', 'error', 'paused']) {
         const { orch, patches } = harness();
         orch.emit('state', { id: 'a1b2c3d4', status: 'running' });
@@ -259,8 +235,6 @@ test('state: done/stopped/error/paused are withheld from the state handler; the 
   ]);
 });
 
-// Plan 06 (C2): the follower's event sink. onEvent sees every question once (past the three-notice cap) and the run's
-// end with who ended it; the notices themselves are unchanged (the six tests above).
 function sink(extra = {}) {
   const events = [];
   const h = harness({ onEvent: (ev) => events.push(ev), ...extra });

@@ -1,4 +1,3 @@
-// test/extension-pairing.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
@@ -31,21 +30,21 @@ test('route kinds: pairing, token allowlist, everything else refused (cards, hea
   assert.equal(extensionRouteKind('POST', '/api/extension/pair'), 'pair');
   assert.equal(extensionRouteKind('POST', '/api/ask/threads/t_123/messages'), 'token');
   assert.equal(extensionRouteKind('GET', '/api/projects'), 'token');
-  assert.equal(extensionRouteKind('POST', '/api/ask/threads/t_123/cards/c_1'), null);   // M2: act-then-undo actions stay in the full UI
-  assert.equal(extensionRouteKind('GET', '/api/health'), null);                         // m7: no fingerprint body
-  assert.equal(extensionRouteKind('HEAD', '/api/ask/threads'), null);                   // s2: method-exact
-  assert.equal(extensionRouteKind('GET', '/api/ask/commands/status'), null);            // s2
-  assert.equal(extensionRouteKind('GET', '/api/Ask/threads'), null);                    // case-sensitive
+  assert.equal(extensionRouteKind('POST', '/api/ask/threads/t_123/cards/c_1'), null);
+  assert.equal(extensionRouteKind('GET', '/api/health'), null);
+  assert.equal(extensionRouteKind('HEAD', '/api/ask/threads'), null);
+  assert.equal(extensionRouteKind('GET', '/api/ask/commands/status'), null);
+  assert.equal(extensionRouteKind('GET', '/api/Ask/threads'), null);
   assert.equal(extensionRouteKind('POST', '/api/projects'), null);
   assert.equal(extensionRouteKind('GET', '/api/settings'), null);
-  assert.equal(extensionRouteKind('GET', '/api/extension/install'), null);   // UI-only: never on the token allowlist
+  assert.equal(extensionRouteKind('GET', '/api/extension/install'), null);
   assert.equal(extensionRouteKind('POST', '/api/run'), null);
   assert.equal(extensionRouteKind('GET', '/api/ask/threads/%2e%2e/messages'), null);
-  assert.equal(extensionRouteKind('GET', '/api/ask/threads/t_123/attachments/att_1'), null);   // v5: the sidebar never reads attachments
-  assert.equal(extensionRouteKind('GET', '/api/extension/actions/match'), 'token');             // D7: one origin → at most one run
+  assert.equal(extensionRouteKind('GET', '/api/ask/threads/t_123/attachments/att_1'), null);
+  assert.equal(extensionRouteKind('GET', '/api/extension/actions/match'), 'token');
   assert.equal(extensionRouteKind('POST', '/api/extension/actions/match'), null);
-  assert.equal(extensionRouteKind('GET', '/api/actions/running'), null);                        // the instance list stays off
-  assert.equal(extensionRouteKind('POST', '/api/ask/refs/resolve'), null);                     // chips run worca's GitHub / Azure lookups: full UI only
+  assert.equal(extensionRouteKind('GET', '/api/actions/running'), null);
+  assert.equal(extensionRouteKind('POST', '/api/ask/refs/resolve'), null);
 });
 
 test('decide: non-extension origins pass to S1; non-loopback Host passes to S1; remote mode refuses', () => {
@@ -70,8 +69,6 @@ test('decide: preflight only for allowlisted routes; token required on token rou
   assert.equal(head.code, 'extension-route');
 });
 
-// Chrome drops Origin from an extension's GET to a host it holds a grant for (activeTab on Worca's own tab): the
-// extension's X-Worca-Extension header then names it, with exactly the rules an Origin gets.
 test('decide: no Origin + X-Worca-Extension is decided as that extension origin (allowlist, token, Host, remote mode)', () => {
   const verify = (o, t) => (o === CHROME && t === `${TOKEN_PREFIX}good` ? { id: 'ext_1' } : null);
   const opts = { remoteMode: false, verify };
@@ -83,10 +80,8 @@ test('decide: no Origin + X-Worca-Extension is decided as that extension origin 
   assert.equal(decideExtensionRequest(req('GET', '/api/settings', x({ authorization: `Bearer ${TOKEN_PREFIX}good` })), opts).code, 'extension-route');
   assert.equal(decideExtensionRequest(req('GET', '/api/ask/threads', x({ host: 'evil.example' })), opts).kind, 'pass');
   assert.equal(decideExtensionRequest(req('GET', '/api/extension/hello', x()), { remoteMode: true, verify }).code, 'extension-remote-mode');
-  // Another extension's token does not open the route for this one.
   const other = 'chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba';
   assert.equal(decideExtensionRequest(req('GET', '/api/ask/threads', { 'x-worca-extension': other, authorization: `Bearer ${TOKEN_PREFIX}good` }), opts).code, 'extension-unpaired');
-  // A header that is not an extension origin is no extension at all: S1 decides, as before.
   assert.equal(decideExtensionRequest(req('GET', '/api/extension/hello', { 'x-worca-extension': 'http://127.0.0.1:4317' }), opts).kind, 'pass');
 });
 
@@ -121,12 +116,12 @@ test('request → approve → poll delivers the token once; the store keeps only
   const got = p.poll(r.requestId, { origin: CHROME, pollKey: r.pollKey });
   assert.equal(got.body.status, 'approved');
   assert.ok(got.body.token.startsWith(TOKEN_PREFIX));
-  assert.equal(p.poll(r.requestId, { origin: CHROME, pollKey: r.pollKey }).status, 404);   // once
+  assert.equal(p.poll(r.requestId, { origin: CHROME, pollKey: r.pollKey }).status, 404);
   const raw = readFileSync(file, 'utf8');
   assert.ok(!raw.includes(got.body.token));
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(p.verify(CHROME, got.body.token).id, got.body.id);
-  assert.equal(p.verify(FIREFOX, got.body.token), null);           // bound to its origin
+  assert.equal(p.verify(FIREFOX, got.body.token), null);
   assert.equal(p.verify(CHROME, `${TOKEN_PREFIX}nope`), null);
 });
 
@@ -140,13 +135,13 @@ test('deny, expiry, re-pair rotation, revoke', () => {
   assert.equal(p.poll(b.requestId, { origin: CHROME, pollKey: b.pollKey }).status, 410);
   assert.equal(p.resolve(b.requestId, 'approve').ok, false);
   const c = p.request({ origin: CHROME, name: 'C', browser: 'chrome' });
-  assert.deepEqual(p.resolve(c.requestId, 'approve').replaced, []);   // first pairing: nothing replaced
+  assert.deepEqual(p.resolve(c.requestId, 'approve').replaced, []);
   const first = p.poll(c.requestId, { origin: CHROME, pollKey: c.pollKey }).body;
   const tok1 = first.token;
   const d = p.request({ origin: CHROME, name: 'C', browser: 'chrome' });
-  assert.deepEqual(p.resolve(d.requestId, 'approve').replaced, [first.id]);   // the server closes these sockets (review m3)
+  assert.deepEqual(p.resolve(d.requestId, 'approve').replaced, [first.id]);
   const tok2 = p.poll(d.requestId, { origin: CHROME, pollKey: d.pollKey }).body;
-  assert.equal(p.verify(CHROME, tok1), null);                         // rotated
+  assert.equal(p.verify(CHROME, tok1), null);
   assert.equal(p.list().paired.length, 1);
   assert.ok(p.revoke(tok2.id));
   assert.equal(p.verify(CHROME, tok2.token), null);
@@ -159,7 +154,7 @@ test('caps: one pending per origin (replaced), at most PAIR_MAX_PENDING, rate li
   assert.equal(p.poll(first.requestId, { origin: CHROME, pollKey: first.pollKey }).status, 404);
   for (let i = 1; i < PAIR_MAX_PENDING; i++) assert.ok(p.request({ origin: `moz-extension://aaaaaaaa-0000-0000-0000-00000000000${i}`, browser: 'firefox' }).ok);
   assert.equal(p.request({ origin: FIREFOX, browser: 'firefox' }).code, 'extension-pair-busy');
-  for (let i = 0; i < 12; i++) assert.equal(p.request({ origin: FIREFOX, browser: 'firefox' }).code, 'extension-pair-busy');   // v6: busy burns no rate slot
+  for (let i = 0; i < 12; i++) assert.equal(p.request({ origin: FIREFOX, browser: 'firefox' }).code, 'extension-pair-busy');
   const { p: q } = store();
   for (let i = 0; i < 10; i++) q.request({ origin: CHROME, browser: 'chrome' });
   assert.equal(q.request({ origin: CHROME, browser: 'chrome' }).code, 'extension-pair-rate');
@@ -178,6 +173,6 @@ test('a re-request reports the pending ids it replaced; names lose bidi/zero-wid
   const a = p.request({ origin: CHROME, name: 'A', browser: 'chrome' });
   assert.deepEqual(a.replacedRequestIds, []);
   const b = p.request({ origin: CHROME, name: 'Wo‮rca​', browser: 'chrome' });
-  assert.deepEqual(b.replacedRequestIds, [a.requestId]);   // the pair route broadcasts extension-pairings-changed for each
+  assert.deepEqual(b.replacedRequestIds, [a.requestId]);
   assert.equal(b.public.name, 'Wo rca');
 });

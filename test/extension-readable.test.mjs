@@ -1,4 +1,3 @@
-// test/extension-readable.test.mjs — the reader view behind page-text.md (jsdom).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

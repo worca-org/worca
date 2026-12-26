@@ -1,5 +1,3 @@
-// test/limit-notice.test.mjs
-// The usage-limit pause notice's model (states A–D). Every case passes `now` explicitly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { limitNoun, resumeTicketOf, limitNotice, countdownText } from '../ui/public/limit-notice.mjs';

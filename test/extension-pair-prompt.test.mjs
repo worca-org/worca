@@ -1,10 +1,3 @@
-// test/extension-pair-prompt.test.mjs — the browser-extension pair prompt in app.js (docs/browser-extension.md):
-// pairing requests from the server (WS `hello.extensionPairs`, `extension-pair-request`) run through ONE queue on
-// the shared confirm modal, Cancel is focused, a confirm opened over the prompt never counts as its answer, and a
-// request resolved elsewhere (`extension-pairings-changed`) closes the prompt without answering it.
-//
-// The 250 ms "modal free" poll and the prompt's watch timer keep the process alive while a confirm is open, so every
-// test closes its modals. Run under `timeout 60` while red.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -37,7 +30,6 @@ async function until(fn, what, ms = 2000) {
 async function boot({ approve = { status: 200, body: {} }, framed = false } = {}) {
   const dom = trackDom(new JSDOM(html, { url: 'http://localhost:4317/' }));
   const { window } = dom;
-  // jsdom's `top` is unforgeable; `self` is replaceable, so a framed shell is `self !== top`.
   if (framed) window.self = {};
   window.Element.prototype.scrollIntoView = function () {};
   const wsBox = { ws: null };
@@ -62,7 +54,7 @@ async function boot({ approve = { status: 200, body: {} }, framed = false } = {}
     return reply(200, { config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   window.localStorage.clear();
@@ -80,7 +72,6 @@ async function boot({ approve = { status: 200, body: {} }, framed = false } = {}
   const pairPosts = () => calls.filter((c) => c.method === 'POST' && c.url.includes('/api/extension/pair/')).map((c) => c.url.replace(/^.*\/api\/extension\/pair\//, ''));
   const deletes = () => calls.filter((c) => c.method === 'DELETE').map((c) => c.url);
   const pairOpen = (code) => isOpen() && title() === 'Connect a browser extension?' && strong() === code;
-  // confirmModal is module-private: open "another confirm" the way a person does, from the Settings card's Revoke.
   const openRevoke = async () => {
     if (!doc.querySelector('#extensionPairingsHost [data-revoke]')) {
       window.location.hash = 'settings';
@@ -204,8 +195,8 @@ test('10: the shared modal hidden under the open prompt (a covering fields dialo
   const t = await boot();
   t.recv({ type: 'extension-pair-request', request: REQ_A() });
   await until(() => t.pairOpen('482 913'), 'the pair prompt');
-  await t.openRevoke();   // the cover: modalGen moves, as a promptModal's opening does
-  t.doc.getElementById('confirm-modal').classList.add('hidden');   // what a fields dialog's Enter leaves behind
+  await t.openRevoke();
+  t.doc.getElementById('confirm-modal').classList.add('hidden');
   await until(() => t.pairOpen('482 913'), 'the pair prompt again', 1000);
   assert.deepEqual(t.pairPosts(), []);
   assert.deepEqual(t.deletes(), [], 'the hidden cover was resolved as Cancel');

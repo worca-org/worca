@@ -1,24 +1,3 @@
-// src/cli/args.mjs
-// The flag parser subcommands share. Not node:util parseArgs: that one refuses a value that starts with a dash, drops a
-// bare `--` and words its errors differently from what each command prints today.
-
-/**
- * Positionals (in order, under `_`) plus the declared flags, keyed without their two dashes. `--k v` and `--k=v` are the
- * same, the last value wins, and a value may start with a dash. A lone `-` is a positional (stdin).
- *
- * Errors go to `onError`, so each caller keeps its own words and exit code. When it returns instead of throwing, the
- * parse goes on: an unknown flag is left out, and a flag whose value is missing keeps its key with `undefined`.
- *
- * A bool flag takes no value: `--clear=false` is an error of the kind `inline`, and the switch stays off, because turning
- * it on would do the opposite of what was typed. A caller whose switches always counted, whatever stood after the `=`,
- * answers `true` to keep that.
- * @param {string[]} argv
- * @param {{value?: string[], bool?: string[], repeat?: string[], strict?: boolean}} flags  `repeat` keeps every occurrence,
- *   as an array. `strict`: a word that starts with `--` is the next flag, so the flag before it is `missing` its value
- *   (`--k=--v` still gives one).
- * @param {(error: {kind: 'unknown'|'missing'|'inline', flag: string, word: string}) => (boolean|void)} onError
- *   `flag` is the flag alone, `word` the whole word as typed
- */
 export function flagArgs(argv, { value = [], bool = [], repeat = [], strict = false }, onError) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -48,13 +27,6 @@ export function flagArgs(argv, { value = [], bool = [], repeat = [], strict = fa
   return out;
 }
 
-/**
- * The words with each `--k=v` of the named flags as two words, `--k` and `v`. For a command that hands the words it does
- * not know on to another program and so walks them itself; from a bare `--` on they are that program's, and stay.
- * @param {string[]} argv
- * @param {string[]} flags
- * @returns {string[]}
- */
 export function splitInline(argv, flags) {
   const end = argv.indexOf('--');
   const own = end === -1 ? argv : argv.slice(0, end);

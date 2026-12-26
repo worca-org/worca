@@ -1,5 +1,3 @@
-// test/db-migrate-v94.test.mjs — Design pictures: designs.pictures (the design's Pictures switch, on for old rows) and
-// design_pictures (one row per picture ask, D10). First written as v91; dev's run cost cap took 91.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

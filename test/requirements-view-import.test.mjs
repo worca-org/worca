@@ -1,5 +1,3 @@
-// test/requirements-view-import.test.mjs — New feature › From a ticket… in jsdom with a fake API (plans/requirements-a61-design.md §7,
-// D1, D3–D9, D12, D19; boards 32–34, 36). No server, no tracker. People are made-up names.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -16,7 +14,6 @@ const settle = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
 after(() => window.close());
 const { createRequirementsView } = await import('../ui/public/requirements-view.mjs');
 
-/** Routes: `METHOD url` → a value, or (body) => value (may be a promise); a value { __status, body } answers that status. */
 function fakeApi(routes) {
   const calls = [];
   globalThis.fetch = async (url, opts = {}) => {
@@ -185,7 +182,6 @@ test('CSS: the pick\'s rules sit inside the Requirements block, use tokens only,
   assert.match(css, /\.req-import-ticket:has\(input:checked\)\{border-color:var\(--ink\)\}/);
 });
 
-// ---- Task 11 review fixes (fix round 1) ----
 const TWO_CONNS = { sources: [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', profiles: [ACME, { id: 'beta', label: 'jira.beta.test (Data Center)' }] }],
   defaultConnection: CONN, defaultProject: null };
 const radios = () => [...dlg().querySelectorAll('[role="radiogroup"] input')].map((r) => r.value);
@@ -304,7 +300,6 @@ test('CSS: the Describe it label row matches the other field labels (8px below, 
   assert.match(label, /(?:^|;)font-size:var\(--fs-body\)(?:;|$)/);
 });
 
-// ---- Task 12: the preview (board 34), and Use this ticket ----
 const toPreview = async (m) => { q('import-open', m.host).click(); await settle(); await typeSearch('cancel'); q('pick-SHOP-124').click(); q('pick-continue').click(); await settle(); };
 
 test('board 34: Continue opens Start from SHOP-124: its title focused; the description as text; criteria renumbered; ticks; reasons; notices; Back keeps the search', async () => {
@@ -331,7 +326,6 @@ test('board 34: Continue opens Start from SHOP-124: its title focused; the descr
   q('ipv-crit-0').click();
   assert.deepEqual([...dl.querySelectorAll('.req-import-code')].map((c) => c.textContent), ['', 'R-po-1', 'R-po-2']);
   assert.ok(text(dl).includes('Ticked criteria start the spec as R-po-1 to R-po-2, kept as your own edits and marked “from SHOP-124”. Unticked ones are left out; they stay in Jira.'));
-  // Copy Q1 (user, 2026-10-28): with none ticked the hint would be false, so it hides; one tick shows it again
   const hint = q('ipv-hint-crit');
   assert.equal(hint.hidden, false);
   q('ipv-crit-1').click();
@@ -381,7 +375,6 @@ test("CSS: the preview's rules sit inside the Requirements block", () => {
   }
 });
 
-// ---- Task 11 re-review fixes (in Task 12) ----
 test('Show more does not take the focus from the search box when its page answers while the user types', async () => {
   let page = null;
   const m = await openNew(ROUTES({ [`POST ${IMP}/search`]: (b) => (b.cursor ? new Promise((r) => { page = () => r({ tickets: [TICKETS[3]] }); })
@@ -495,7 +488,6 @@ test('in the preview a 502 puts "Nothing was changed." before Try again, as the 
 });
 
 const KB = (id, name, bytes, extra = {}) => ({ id, name, kind: 'text', mime: 'text/plain', bytes, refused: null, picked: true, capped: null, ...extra });
-// Task 12's fix round describes an attachment by its kind and size (req-ipv-ameta-<id>) at all times; a cap line is appended last
 const describedBy = (el) => (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
 const lastLine = (el) => { const ids = describedBy(el); return ids.length ? text(document.getElementById(ids[ids.length - 1])) : null; };
 
@@ -526,7 +518,6 @@ test('D9 (board 36, 6): a tick that would pass 10 files or 100 MB is disabled wi
   h2.view.destroy();
 });
 
-/** Puts files on the New feature form (name, bytes) through its file input, as a pick would; sizes are faked, no memory is spent. */
 const formFiles = (specs) => {
   const input = document.getElementById('req-new-files-input');
   const files = specs.map(([name, bytes]) => { const f = new window.File(['x'], name, { type: 'application/pdf' }); Object.defineProperty(f, 'size', { value: bytes }); return f; });
@@ -534,7 +525,6 @@ const formFiles = (specs) => {
   input.dispatchEvent(new window.Event('change'));
 };
 const MB = 1024 * 1024;
-/** Opens the preview over `over` (its attachments get one more, unticked: the probe), with the form already holding `form` files. */
 const capCase = async (form, over, probe = KB('99', 'probe.pdf', 1, { picked: false })) => {
   const m = await openNew(ROUTES({ [`POST ${IMP}/preview`]: () => PREVIEW({ comments: [], ...over, attachments: [...(over.attachments || []), probe] }) }));
   formFiles(form);
@@ -547,7 +537,7 @@ const smalls = (n) => Array.from({ length: n }, (_, i) => [`form-${i}.pdf`, 1024
 
 test("D9 caps: the form's own files count toward 10 files (10 cap one more, 9 do not)", async () => {
   const ten = await capCase(smalls(10), {});
-  assert.deepEqual([ten.probe.disabled, ten.line()], [true, FILES_LINE]);   // kills: dropping form.count
+  assert.deepEqual([ten.probe.disabled, ten.line()], [true, FILES_LINE]);
   ten.m.view.destroy();
   const nine = await capCase(smalls(9), {});
   assert.equal(nine.probe.disabled, false, 'the tenth file still fits');
@@ -557,24 +547,24 @@ test("D9 caps: the form's own files count toward 10 files (10 cap one more, 9 do
 test('D9 caps: the description file counts toward 10 files, and toward 100 MB', async () => {
   const nine = Array.from({ length: 9 }, (_, i) => KB(`5${i}`, `n-${i}.md`, 1024));
   const files = await capCase([], { attachments: nine, descriptionFile: { name: 'SHOP-124 description.md', bytes: 100 } });
-  assert.deepEqual([files.probe.disabled, files.line()], [true, FILES_LINE]);   // kills: dropping the description file's count
+  assert.deepEqual([files.probe.disabled, files.line()], [true, FILES_LINE]);
   files.m.view.destroy();
   const none = await capCase([], { attachments: nine });
   assert.equal(none.probe.disabled, false, 'without a description file there is room');
   none.m.view.destroy();
   const three = [KB('60', 'a.pdf', 24 * MB), KB('61', 'b.pdf', 24 * MB), KB('62', 'c.pdf', 24 * MB)];
   const bytes = await capCase([], { attachments: three, descriptionFile: { name: 'SHOP-124 description.md', bytes: 24 * MB } }, KB('99', 'probe.pdf', 5 * MB, { picked: false }));
-  assert.deepEqual([bytes.probe.disabled, bytes.line()], [true, BYTES_LINE]);   // kills: dropping the description file's bytes
+  assert.deepEqual([bytes.probe.disabled, bytes.line()], [true, BYTES_LINE]);
   bytes.m.view.destroy();
 });
 
 test("D9 caps: the form's files and the picked comments count toward 100 MB; exactly 100 MB is allowed, one byte more is capped", async () => {
   const four = [['a.pdf', 24 * MB], ['b.pdf', 24 * MB], ['c.pdf', 24 * MB], ['d.pdf', 24 * MB]];
   const over = await capCase(four, {}, KB('99', 'probe.pdf', 5 * MB, { picked: false }));
-  assert.deepEqual([over.probe.disabled, over.line()], [true, BYTES_LINE]);   // kills: dropping form.bytes
+  assert.deepEqual([over.probe.disabled, over.line()], [true, BYTES_LINE]);
   over.m.view.destroy();
   const exact = await capCase(four, {}, KB('99', 'probe.pdf', 4 * MB, { picked: false }));
-  assert.equal(exact.probe.disabled, false, 'a total of exactly 100 MB is allowed');   // kills: > changed to >= on bytes
+  assert.equal(exact.probe.disabled, false, 'a total of exactly 100 MB is allowed');
   exact.m.view.destroy();
   const plus = await capCase(four, {}, KB('99', 'probe.pdf', 4 * MB + 1, { picked: false }));
   assert.deepEqual([plus.probe.disabled, plus.line()], [true, BYTES_LINE], 'one byte more is capped');
@@ -582,7 +572,7 @@ test("D9 caps: the form's files and the picked comments count toward 100 MB; exa
   const three = [KB('60', 'a.pdf', 24 * MB), KB('61', 'b.pdf', 24 * MB), KB('62', 'c.pdf', 24 * MB)];
   const com = { id: 'c1', author: 'Ann Example', authorKind: 'person', created: '2026-10-21T09:30:00.000Z', when: '21 Oct', body: 'Big', bytes: 24 * MB, picked: true };
   const comments = await capCase([], { attachments: three, comments: [com] }, KB('99', 'probe.pdf', 5 * MB, { picked: false }));
-  assert.deepEqual([comments.probe.disabled, comments.line()], [true, BYTES_LINE]);   // kills: dropping the comments' bytes
+  assert.deepEqual([comments.probe.disabled, comments.line()], [true, BYTES_LINE]);
   q('ipv-com-c1').click();
   assert.equal(comments.probe.disabled, false, 'unticking the comment gives its bytes back');
   comments.m.view.destroy();
@@ -721,11 +711,8 @@ test('CSS (board 36): at 900 px and narrower one column, author and date only, t
   }
   const media = block.indexOf('@media (max-width:900px)');
   assert.ok(media > 0 && block.indexOf('.req-import-showall{display:none}') < media, 'Show all is hidden outside the media query');
-  // a long file name, author or criterion shrinks and wraps inside the card instead of widening it; the hint stays inside
-  // the name does not grow, so a short name keeps its size hint right after it (board 34)
   for (const rule of ['.req-import-aname{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}', '.req-import-check{min-width:0;overflow-wrap:anywhere}',
     '.req-import-cby{overflow-wrap:anywhere}', '.req-import-check > .hint{flex:none;max-width:45%}']) assert.ok(css.includes(rule), rule);
-  // the two ::after tap areas (13 px each) touch, never overlap: 26 px between rows; the section's 6 px gap + 20 px margin above Show all
   assert.ok(css.includes('.req-import-list{gap:26px}') && block.includes('margin-top:20px'));
   assert.ok(!/min-height:44px/.test(block));
 });
@@ -786,7 +773,6 @@ test('Start the interview sends the ticket with the picks; the page it opens nam
     descriptionFile: false });
   assert.deepEqual([post.body.title, post.body.attachments], ['Partial cancel for multi-item orders', undefined]);
   assert.deepEqual(m.routed, ['feature/8']);
-  // the feature page's fixture has every field A6's view tests' feature() has, so the page paints and the carried line stays
   fakeApi({ ...BASE, 'GET /api/requirements/8': { feature: { seq: 8, id: 'FEAT-8', scopeType: 'project', scopeKey: 'shop-1', title: 'Partial cancel for multi-item orders',
     status: 'looking', rounds: 0, costUsd: 0, busy: true, orientation: null, pending: null, lastError: null, state: 'looking',
     spec: { goal: { text: '', measure: '' }, actors: [], flow: [], edgeCases: [], rules: [], outOfScope: [], criteria: [], assumptions: [], openQuestions: [], edited: {} },
@@ -873,7 +859,6 @@ test("a create the server refuses over the files' caps (400) says so in the form
   m.view.destroy();
 });
 
-// ---- Task 14 fix round 1 ----
 const featurePage8 = () => fakeApi({ ...BASE, 'GET /api/requirements/8': { feature: { seq: 8, id: 'FEAT-8', scopeType: 'project', scopeKey: 'shop-1', title: 'Partial cancel for multi-item orders',
   status: 'looking', rounds: 0, costUsd: 0, busy: true, orientation: null, pending: null, lastError: null, state: 'looking',
   spec: { goal: { text: '', measure: '' }, actors: [], flow: [], edgeCases: [], rules: [], outOfScope: [], criteria: [], assumptions: [], openQuestions: [], edited: {} },
@@ -927,21 +912,18 @@ test('Start: a 404 with gone shows the gone sentence, not the flag message; the 
   assert.equal(text(fail.children[0]), GONE_S);
   assert.equal(fail.children.length, 2);
   assert.equal(m.calls.filter((c) => c.method === 'POST' && c.url === '/api/requirements')[0].body.fromTicket.descriptionFile, true);
-  // Use this ticket clears it
   q('import-change', m.host).click(); await settle(); q('pick-continue').click(); await settle(); q('ipv-use').click(); await settle();
   assert.equal(fail.children.length, 0, 'cleared on Use this ticket');
   goBtn(m).click();
   await settle();
   assert.equal(fail.children.length, 0, "a 404 without gone is the page's own message, not the form alert");
   assert.notEqual(m.msgEl.textContent, '');
-  // Stop using clears it
   n = 0;
   goBtn(m).click();
   await settle();
   assert.equal(fail.children.length, 2);
   q('import-stop', m.host).click();
   assert.equal(fail.children.length, 0, 'cleared on Stop using');
-  // a reason on a notOnTicket line
   n = 2;
   await fillFrom(m);
   goBtn(m).click();

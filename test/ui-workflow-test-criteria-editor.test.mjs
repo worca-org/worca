@@ -1,4 +1,3 @@
-// test/ui-workflow-test-criteria-editor.test.mjs — boards 2 and 32: the criteria rows, their trust lines, Switch, Checked with.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -87,12 +86,10 @@ test('a new criterion: "Confirm 4 results" opens Check the checker; without it (
 test('tests-app.mjs reads the models and the trust when the editor opens, and hands them to the editor with the confirm link (Task 22)', () => {
   const ctl = readFileSync(new URL('../ui/public/workflows/tests-app.mjs', import.meta.url), 'utf8');
   assert.match(ctl, /wftCall\('GET', `\$\{wftBase\(id\)\}\/judge-models`\)/);
-  // Pre-merge QA: read together with the editor's other reads (ui-workflow-test-open-example.test.mjs checks they go out at once).
   assert.match(ctl, /exampleId != null \? wftCall\('GET', `\$\{wftBase\(id\)\}\/examples\/\$\{exampleId\}\/criteria`\) : null/);
   assert.match(ctl, /judgeModels: wft\.judgeModels, criteriaTrust: wft\.criteriaTrust \|\| \{\},[\s\S]{0,600}?onConfirmCriterion: \(c\) => wftConfirmCriterion\(session\.exampleId, c/);
 });
 
-// P4-M2 (approved 2026-11-20, boards 50–52): the states board 2 did not draw.
 const PAYING = { models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', pays: 'Claude sign-in' },
   { id: 'claude-opus-5-5-vx', label: 'Opus 5.5', pays: 'Google Vertex AI, set where Worca runs' },
   { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', pays: 'Claude sign-in' }, { id: 'claude-haiku-4-5', label: 'Haiku 4.5', pays: 'Claude sign-in' }],

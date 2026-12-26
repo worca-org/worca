@@ -1,6 +1,3 @@
-// test/exec-env-backend-plugin.test.mjs — a second backend plugs in with no harness change (plans/e2b-execution-design.md §17),
-// and per-project environments reach a run (§18): fallback order, the stale-build warning, never blocking.
-// In-process mock runs on test/helpers/loopback-backend.mjs (no e2b fake): the setup mirrors test/exec-env-pipeline.test.mjs.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -26,7 +23,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'remote execution is POSIX-only' : false, timeout: 180_000 };
 useTempHome(after, 'worca-loopback-plugin-home-');
-// Settings live under $HOME/.worca-cc: never the developer's real file.
 const userHome = tmpDir('worca-loopback-plugin-user-');
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
 const realGitConfig = join(process.env.HOME || '', '.gitconfig');
@@ -47,7 +43,6 @@ function freshRepo() {
   return dir;
 }
 const rowOf = (id) => getDb().prepare('SELECT id, status, outcome, branch, resume_point FROM pipelines WHERE id = ?').get(id);
-/** Answer every ask one tick after it opens (_ask installs pendingQuestion after emitting). */
 function answerAll(orch) {
   orch.on('question', (q) => setImmediate(() => {
     const payload = q.kind === 'gate' ? { decision: 'continue' }
@@ -68,7 +63,6 @@ async function runOn(repo, extra = {}) {
   const r = await orch.run();
   return { r, orch, logs, row: rowOf(orch.state.id) };
 }
-/** The workspace orchestrator of test/exec-env-pipeline.test.mjs's preflight test, on another backend. */
 const wsOrch = (execEnv) => createOrchestrator({ prompt: 'x', claude: { mock: true }, execEnv,
   workspace: { id: 'wks-a-12345678', key: 'wks-a-12345678', name: 'A', projects: [
     { projectDir: freshRepo(), projectKey: 'r1', projectName: 'r1', branch: { source: 'main' } },
@@ -86,7 +80,6 @@ test('a loopback run: one box, code home, outcome and log channel name the backe
   assert.equal(JSON.parse(row.outcome).execEnv, 'loopback');
   assert.ok(logs.some((l) => l.source === 'loopback' && /agents and scripts run in Loopback box lb\d+ \(image loopback-base from the default, loopback\)/.test(l.text)));
   assert.equal(existsSync(join(worcaHome(), 'tmp', 'loopback', row.id)), false);
-  // the mock implementer wrote src/feature.mjs INSIDE the box; it reached the local branch commit
   assert.match(execFileSync('git', ['-C', repo, 'show', `${JSON.parse(row.branch).feature}:src/feature.mjs`], { encoding: 'utf8' }), /\S/);
 });
 
@@ -107,8 +100,8 @@ test('a stale build warns and still runs on the recorded image; nothing is rebui
   const repo = freshRepo(); const key = projectKey(repo);
   const spec = setProjectEnvSpec(key, { tools: [{ name: 'node', version: '24.21.0' }] });
   recordProjectBuild(key, 'loopback', { name: `loopback-${key}`, id: 't', buildId: 'b', specHash: spec.hash, baseVersion: 'loopback-base@1' });
-  setProjectEnvSpec(key, { tools: [{ name: 'node', version: '24.22.0' }] });   // spec changed after the build
-  lb.setBase('loopback-base@2');                                                // and the base moved
+  setProjectEnvSpec(key, { tools: [{ name: 'node', version: '24.22.0' }] });
+  lb.setBase('loopback-base@2');
   const from = lb.events.length;
   const { r, logs } = await runOn(repo);
   lb.setBase('loopback-base@1');
@@ -128,7 +121,7 @@ test('a lost box fails the run cleanly through the generic classifyError', POSIX
   orch.on('state', (st) => {
     if (!removed && orch.execEnv && (st.steps || []).some((s) => s.status === 'done')) {
       removed = true;
-      void lb.client.remove(orch.execEnv.sandboxId);   // the next box call raises LoopbackGoneError -> 'gone'
+      void lb.client.remove(orch.execEnv.sandboxId);
     }
   });
   const r = await orch.run();
@@ -145,7 +138,6 @@ test('the generic guards apply to a second backend: workspace runs are refused a
 });
 
 test('a remote run checks this machine`s CLI only for helper jobs that run on it, and a failure warns instead of refusing', async () => {
-  // A nonexistent bin: a check that should not run fails loudly here, and never starts this machine's real CLI.
   const mk = (execEnv, engine = 'codex') => createOrchestrator({ projectDir: freshRepo(), prompt: 'x', execEnv,
     claude: { engine, bin: `/nonexistent/worca-test/${engine}` } });
   await assert.rejects(mk('local')._engineChecks(() => true), /codex/);
@@ -154,16 +146,13 @@ test('a remote run checks this machine`s CLI only for helper jobs that run on it
     assert.equal(await orch._engineChecks(() => true, opts), null, 'never refused');
     return logs.filter((l) => l.level === 'warn').map((l) => l.text);
   };
-  // Codex and Copilot keep their helper jobs on the run engine (helperEngineFor), and those run this machine's CLI.
   for (const engine of ['codex', 'copilot']) {
     const w = await warnings(mk('loopback', engine));
     assert.equal(w.length, 1, `${engine}: ${JSON.stringify(w)}`);
     assert.match(w[0], new RegExp(`^engine ${engine}: cannot run /nonexistent/worca-test/${engine} \\(ENOENT\\).*`
       + `the title, overview, PR description, Auto classifier and Away decider jobs run on this machine's ${engine}`));
   }
-  // The server's early check is quiet: run() checks again and warns then.
   assert.deepEqual(await warnings(mk('loopback'), { quiet: true }), []);
-  // Cursor hands its helper jobs to Claude: this machine's cursor-agent is not involved at all.
   assert.deepEqual(await warnings(mk('loopback', 'cursor')), []);
 });
 
@@ -174,11 +163,7 @@ test('Cursor`s engine files are not overlaid at sandbox start, and stay out of s
   orch.injectedPaths = { [key]: [{ path: '.cursor/cli.json', kind: 'engineConfig' }, { path: '.cursor/mcp.json', kind: 'engineConfig' },
     { path: 'CLAUDE.md', kind: 'claudeMdSection' }, { path: '.claude/rules/worca', kind: 'memory' }] };
   const opts = orch._execEnvOpts({}, { name: 'tpl', rebuild: null });
-  // Today's value: the sandbox clone's info/exclude line (syncEngineFiles) keeps worca's own files out of the patch; a
-  // syncExcludes entry would also drop an agent's edit to a .cursor/mcp.json the project tracks (Step 4's test).
   assert.deepEqual(opts.syncExcludes, ['.claude/rules/worca']);
-  // Not overlaid at start: syncEngineFiles is the only thing that puts (and removes) them in the sandbox, so an
-  // upload at start never bypasses its record and its exclude lines.
   assert.deepEqual(opts.injected, ['CLAUDE.md', '.claude/rules/worca']);
 });
 

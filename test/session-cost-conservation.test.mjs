@@ -1,4 +1,3 @@
-// test/session-cost-conservation.test.mjs — X2: never double-counted, never dropped, never on the wrong step, never $0 when unknown.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -22,11 +21,10 @@ before(async () => {
   for (const id of ['n_plan', 'n_impl', 'n_review']) t.nodes.find((n) => n.id === id).config.session = SID;
   t.sessions = { [SID]: { hostModel: 'claude-haiku-4-5' } };
   await writeGraphWorkflow({ ...t, id: 'wf_cons', name: 'Cons' });
-  await writeGraphWorkflow({ ...t, sessions: { [SID]: { mode: 'shared' } }, id: 'wf_cons_shared', name: 'Cons shared' });   // Task 65
+  await writeGraphWorkflow({ ...t, sessions: { [SID]: { mode: 'shared' } }, id: 'wf_cons_shared', name: 'Cons shared' });
 });
-beforeEach(() => { mockT.resetSessions(); mockT.behave = null; mockT.restoreCutCost = true; mockT.costFor = null; mockT.onTurn = null; mockT.onMemberStart = null; });   // priced spend: cut estimates are exact (Task 38)
-const rowUsd = (s) => s.costUsd || 0;                                  // _recordCost adds an aux booking to costUsd too (run-harness.mjs:8036)
-// Rows are rounded to $0.0001 per booking (roundUsd, run-harness.mjs:274); the trace keeps full precision.
+beforeEach(() => { mockT.resetSessions(); mockT.behave = null; mockT.restoreCutCost = true; mockT.costFor = null; mockT.onTurn = null; mockT.onMemberStart = null; });
+const rowUsd = (s) => s.costUsd || 0;
 const nearRow = (a, b, what, n = 10) => assert.ok(Math.abs(a - b) <= 1e-4 * n + 1e-12, `${what}: ${a} vs ${b}`);
 async function conserve(st) {
   const { records } = await readTrace(tracePath(st.pipelineDir, SID));
@@ -34,7 +32,7 @@ async function conserve(st) {
   const costs = records.filter((r) => r.kind === 'cost');
   const booked = costs.reduce((a, r) => a + (r.memberUsd || 0) + (r.hostOverheadUsd || 0), 0);
   const deltas = records.filter((r) => r.kind === 'turn_end').reduce((a, r) => a + (r.deltaUsd || 0), 0);
-  const cutEstimates = costs.filter((r) => r.cut).reduce((a, r) => a + (r.memberUsd || 0), 0);   // a cut no later Δ can carry (rotate, restart, engine switch)
+  const cutEstimates = costs.filter((r) => r.cut).reduce((a, r) => a + (r.memberUsd || 0), 0);
   const members = st.steps.filter((s) => s.session?.sid === SID);
   near(booked, truth, 'Σ booked vs the harness truth'); near(deltas + cutEstimates, truth, 'Σ Δ + uncarried cuts');
   nearRow(members.reduce((a, s) => a + rowUsd(s), 0), truth, 'Σ member rows', 2 * costs.length);
@@ -48,7 +46,6 @@ async function conserve(st) {
 const run = async (behave, { engine } = {}) => {
   mockT.behave = behave;
   const o = createOrchestrator({ projectDir: gitDir(`cons-${Math.random().toString(36).slice(2, 7)}`), workflowId: 'wf_cons', prompt: 'demo', auto: true,
-    // Another engine cannot enforce the Normal set's rules, the default a fresh install runs on.
     ...(engine ? { guardrailsId: 'permissive' } : {}), claude: { mock: true, ...(engine ? { engine } : {}) } });
   assert.equal((await o.run()).status, 'done');
   return o.getState();
@@ -80,8 +77,6 @@ test('REVIEW FOCUS 3 / C12 — the main agent dies after Implementation finished
   assert.equal(carried.executionId, 'x:n_impl:1');
 });
 
-// v2 (correction 13): the review that ends the run is cycle 2 — the mock reviewer's cycle-1 major sends the loop back to
-// Implementation, whose turn carries cycle 1's dollars (the row below). Every assertion of the master row stands.
 test('verify major 1 — C12 on the LAST member: no later turn carries Review\'s dollars, so close() books them as an estimate on Review', { timeout: 120000 }, async () => {
   const st = await run(({ agentType }) => (agentType === 'worca-x-n_review-2-a1' ? 'host-error-after-member' : null));
   const { records, costs } = await conserve(st);
@@ -91,7 +86,6 @@ test('verify major 1 — C12 on the LAST member: no later turn carries Review\'s
   assert.equal(costs.filter((r) => r.carriedBy).length, 0, 'nothing carried it');
   const close = records.at(-1);
   assert.equal(close.kind, 'close');
-  // v4: close() booked it, right before its own record (a cut booked at the turn sits before that turn's verdict instead).
   assert.equal(records.at(-2), costs.find((r) => r.cut), 'booked by close(), right before the close record');
 });
 
@@ -130,7 +124,6 @@ test('vanished after a cut: the carry is dropped with the epoch, and the cut is 
   const cut = records.filter((r) => r.kind === 'cost' && r.cut);
   assert.equal(cut.length, 1);
   assert.equal(cut[0].costSource, 'estimate');
-  // the vanished host's carried 0.05 never reached a result, so truth excludes nothing the trace claims: Σ booked ≥ Σ Δ by exactly the estimate
   const deltas = records.filter((r) => r.kind === 'turn_end').reduce((a, r) => a + (r.deltaUsd || 0), 0);
   const booked = records.filter((r) => r.kind === 'cost').reduce((a, r) => a + (r.memberUsd || 0) + (r.hostOverheadUsd || 0), 0);
   near(booked - deltas, cut[0].memberUsd, 'the estimate is the only booking outside a Δ');
@@ -158,14 +151,14 @@ test('crash and resume', { timeout: 120000 }, async () => {
 test('an engine switch on resume: both epochs conserve', { timeout: 120000 }, async () => {
   const { orch, id } = await pauseMidTurn({ workflowId: 'wf_cons', nodeId: 'n_impl' });
   mockT.behave = null;
-  const o2 = resumeOf(orch, id, { mock: true, engine: 'codex', allowUnguardedEngine: true });   // the run pinned the Normal set
+  const o2 = resumeOf(orch, id, { mock: true, engine: 'codex', allowUnguardedEngine: true });
   assert.equal((await o2.resume()).status, 'done');
   await conserve(o2.getState());
 });
 
 test('C34 — a bridged member: the upstream figure is booked once, on its row', { timeout: 120000 }, async () => {
-  const execOf = (agentType) => agentType.replace(/^worca-/, '').replace(/-a\d+$/, '').replaceAll('-', ':');   // worca-x-n_impl-1-a1 → x:n_impl:1
-  mockT.onTurn = ({ agentType }) => recordBridgeCost({ tag: execOf(agentType), costUsd: 0.2 });   // the bridge saw 0.2 upstream per turn, under the member's tag
+  const execOf = (agentType) => agentType.replace(/^worca-/, '').replace(/-a\d+$/, '').replaceAll('-', ':');
+  mockT.onTurn = ({ agentType }) => recordBridgeCost({ tag: execOf(agentType), costUsd: 0.2 });
   const st = await run(null);
   mockT.onTurn = null;
   const { records } = await readTrace(tracePath(st.pipelineDir, SID));
@@ -200,7 +193,7 @@ test('v3 — Copilot: blank means null, not $0 (every hosted member row, every c
 });
 
 test('shared mode: one conversation conserves, all of it the steps\' (no hand-off overhead)', { timeout: 120000 }, async () => {
-  mockT.costFor = ({ turn }) => 0.01 * turn;                        // the master row's spend would be $0: every member pins no model
+  mockT.costFor = ({ turn }) => 0.01 * turn;
   const o = createOrchestrator({ projectDir: gitDir('cons-shared'), workflowId: 'wf_cons_shared', prompt: 'demo', auto: true, claude: { mock: true } });
   assert.equal((await o.run()).status, 'done');
   const st = o.getState();
@@ -230,6 +223,6 @@ test('v3 — correction 14 is the mock transport\'s only: a real CLI\'s host rea
   assert.equal(real.limits.cutCostRestored, HOST_CUT_COST_RESTORED);
   const mock = createSessionHosts({ specs: [spec()], decisions: decisions(), port: fakePort({ mock: true }) }).hosts.values().next().value;
   assert.equal(mock.limits.cutCostRestored, false);
-  mockT.restoreCutCost = null;                         // the mock's own reading: only an explicit false loses the spend
+  mockT.restoreCutCost = null;
   assert.equal(createSessionHosts({ specs: [spec()], decisions: decisions(), port: fakePort({ mock: true }) }).hosts.values().next().value.limits.cutCostRestored, true);
 });

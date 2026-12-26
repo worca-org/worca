@@ -1,4 +1,3 @@
-// tools/parity/timing.mjs — #919 slice 2: boot and page-load timings, interleaved, median of N, 10% budget.
 import { startTarget } from './launch.mjs';
 
 export const BUDGET_PCT = 10;
@@ -23,11 +22,10 @@ export async function measureBoot(specA, specB, runs = RUNS, log = () => {}) {
   return { a, b };
 }
 
-/** Navigation start → the boot marker (window.__np.getRun), interleaved over two pages already on their servers. */
 export async function measurePageLoad(pageA, urlA, pageB, urlB, runs = RUNS) {
   const one = async (page, url) => {
     // Why: A goto that changes only the hash loads nothing: without this the old document is timed.
-    await page.goto('about:blank');   // a fresh document every sample: a hash-only goto is same-document, no load at all
+    await page.goto('about:blank');
     await page.goto(url, { waitUntil: 'commit' });
     await page.waitForFunction(() => !!(window.__np && window.__np.getRun));
     return page.evaluate(() => Math.round(performance.now()));

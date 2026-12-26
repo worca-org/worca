@@ -1,5 +1,3 @@
-// test/run-harness-lost-member.test.mjs — what a run's results and diff say of a project whose checkout or Folder copy is
-// gone when the run ends: what the pause saved, marked as carried over, and never counted as measured again.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -49,7 +47,6 @@ test('a project whose checkout is gone keeps what the pause saved of it, in the 
     } })));
 });
 
-/** Which projects of the run History offers a pull request for. */
 async function affectedOf(run, results) {
   const row = findPipelineRowById(run.id);
   return [...await memberChangeFacts(row, membersOfRow(row), results)].filter(([, f]) => f.affected).map(([k]) => k);

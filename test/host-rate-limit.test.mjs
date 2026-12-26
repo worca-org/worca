@@ -1,7 +1,3 @@
-// test/host-rate-limit.test.mjs
-// The host limit windows every Worca process shares (src/core/host-rate-limit.mjs) and the gate git-info's read-only
-// gh calls and ghApi GETs pass. gh is never spawned: git-info's test runner answers, and the windows live in a temp
-// dir (useDir, after setRunner, which suspends the store).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, existsSync, writeFileSync } from 'node:fs';
@@ -144,7 +140,6 @@ test('probeGhReset', async () => {
   ]);
 });
 
-/** A gh runner that records argv and answers `rate_limit` with a spent graphql quota resetting in 20 min. */
 function gh(answer, calls = []) {
   return (cmd, args) => {
     if (cmd !== 'gh') return ok('');

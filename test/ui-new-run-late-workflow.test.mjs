@@ -1,5 +1,3 @@
-// test/ui-new-run-late-workflow.test.mjs — the New run form while a newly picked workflow is still loading: the agent rows of the one
-// before stand meanwhile, and what is changed or saved there goes to the workflow and the project they belong to, never to the picked one.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -7,7 +5,7 @@ import { held } from './helpers/fake-host.mjs';
 import { waitFor } from './helpers/wait.mjs';
 
 const DIR = '/repos/shop';
-const OTHER = '/repos/docs';   // its workflow is flow B
+const OTHER = '/repos/docs';
 const AGENTS = [{ key: 'planner', displayName: 'Plan', fanOut: false }, { key: 'reviewer', displayName: 'Review', fanOut: false }];
 const workflow = (id, name) => ({ id, name, steps: [[{ id: `${id}_plan`, key: 'planner' }], [{ id: `${id}_review`, key: 'reviewer' }]], feedbacks: [{ id: `${id}_loop`, from: `${id}_review`, to: `${id}_plan` }] });
 const FLOWS = { wf_a: workflow('wf_a', 'Flow A'), wf_b: workflow('wf_b', 'Flow B') };
@@ -15,9 +13,9 @@ const PRESET = { id: 'rp_0a1b2c3d', name: 'Careful', scope: { kind: 'global', re
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
 let writes = [];
-let late = {};   // workflow id -> how it answers instead
-let docsConfig = null;   // how the stored setup of /repos/docs is read, when not at once
-let noConfig = null;     // the same without a project, as for a workspace
+let late = {};
+let docsConfig = null;
+let noConfig = null;
 const app = useSharedApp({ before, beforeEach, after }, { setup: (window) => { for (const k of ['HTMLInputElement', 'HTMLSelectElement']) globalThis[k] = window[k]; }, fetchHandler: (url, opts) => {
   const method = opts.method || 'GET';
   const path = url.replace(/^https?:\/\/[^/]+/, '');
@@ -30,7 +28,6 @@ const app = useSharedApp({ before, beforeEach, after }, { setup: (window) => { f
   if (path === '/api/workflows') return ok({ workflows: Object.values(FLOWS).map(({ id, name }) => ({ id, name })) });
   const id = path.match(/^\/api\/workflows\/(wf_[ab])\?/)?.[1];
   if (id) return late[id] ? late[id]() : ok(FLOWS[id]);
-  // What the project has set for both, so Reset and Save as workflow defaults are offered.
   if (noConfig && method === 'GET' && path === '/api/config') return noConfig();
   if (docsConfig && method === 'GET' && path.startsWith('/api/config') && path.includes('docs')) return docsConfig();
   if (path.startsWith('/api/config')) return ok({ config: { steps: {}, customModels: [], activeWorkflowId: `${path} ${opts.body}`.includes('docs') ? 'wf_b' : 'wf_a', workflows: { wf_a: { nodes: { wf_a_plan: { fanOut: true } } }, wf_b: { nodes: { wf_b_plan: { fanOut: true } } } } }, models: [], efforts: [] });
@@ -41,18 +38,15 @@ const pick = (sel, value) => { $(sel).value = value; $(sel).dispatchEvent(new ap
 const rowIds = () => [...app.document.querySelectorAll('#agents-rows .agent-row')].map((r) => r.dataset.nodeId);
 const to = (method, start) => writes.filter(([m, path]) => m === method && path.startsWith(start));
 
-/** The form opened again: it forgets the workflows it had read. */
 const reopen = async () => { app.go('#runs'); await app.settle(); app.go('#new'); await app.settle(20); };
-/** The form on the project, with flow A on screen. */
 async function formOnA() {
   late = {}; docsConfig = noConfig = null;
   await app.fresh({ hash: '#new' });
   await reopen();
   $('#target-seg button[data-target="project"]').click();
-  pick('#projectSelect', DIR); await app.settle(20);   // its config, then the pickers
+  pick('#projectSelect', DIR); await app.settle(20);
   await waitFor(() => rowIds()[0] === 'wf_a_plan');
 }
-/** Pick `id` while the answer for it waits: the returned function lets it in. */
 async function pickLate(id) {
   const [answer, release] = held({ ok: true, status: 200, json: async () => FLOWS[id] });
   late[id] = answer;
@@ -125,7 +119,6 @@ test('after another project is picked, the rows of the one before write to their
   writes = [];
   $('#agentsReset').click(); await app.settle();
   $('#agentsPromote').click(); await app.settle();
-  // `writes` leaves the shop project out of a path, and only that one.
   assert.deepEqual(to('DELETE', '/api/config').map(([, path]) => path), ['/api/config/workflow?workflowId=wf_a', '/api/config/workflow?workflowId=wf_a']);
   release(); await app.settle(20);
   assert.equal(rowIds()[0], 'wf_b_plan');

@@ -1,24 +1,3 @@
-// src/core/graph/dataflow.mjs
-// The single-owner dataflow loop of the v2 graph engine: the token store, the
-// drain/launch walk, per-wire loop budgets and their human gates, End completion
-// and the resume-v2 snapshot.
-//
-// Shape of a pass: publishing routes tokens IMMEDIATELY (per-wire delivery counting
-// and gate checks happen AT DELIVERY), but FIRING happens only in the drain loop. A
-// pass walks `loops.launchOrder` ONCE; a node ready at its slot fires AT that slot —
-// keyed nodes (agents, scripts) as an async `execute` under their pool's semaphore, flow nodes inline,
-// whose publishes route immediately and may make LATER slots ready within the same
-// pass. Earlier slots are never revisited mid-pass; passes repeat until a pass fires
-// nothing. The execution sequence is therefore the order of `execute` CALLS, and it
-// is deterministic.
-//
-// EVERY node's execution is routed through the injected `execute` — flow kinds
-// inline and outside the semaphore, agent kinds under it. The scheduler never
-// reads an agent key and does no IO.
-//
-// `rerunPending` coalescing is structural: a node that is already running is skipped
-// in the walk, and readiness is re-evaluated after every completion, so readiness
-// reached while running re-fires exactly once and never queues.
 import { FLOW_KINDS, KEYED_KINDS, DEFAULT_MAX_CYCLES, AWAIT_PORT } from '../../shared/graph/constants.mjs';
 import { classifyLoops } from '../../shared/graph/loops.mjs';
 import { firedOutputs, resolveOrOutType } from '../../shared/graph/ports.mjs';
@@ -26,21 +5,10 @@ import { blockingIssues, hasBlocking, isStopped, normalizeSeverity } from '../..
 import { roleReviewOf } from '../../shared/graph/role-review-step.mjs';
 import { isAbort } from '../async-util.mjs';
 
-/** Execution statuses that need no re-invocation on restore. */
 const TERMINAL = new Set(['done', 'error', 'skipped']);
-/** The reserved synthesized gate input: bound for readiness, never a payload, never a mode. */
 const AWAIT_ID = AWAIT_PORT.id;
-/** The §3 completion warning for a run that quiesced without reaching End (A8: ONE literal). */
 export const QUIESCENCE_WARNING = 'finished at quiescence: End not reached';
 
-/**
- * The SECOND warning line a quiesced run gets when an output fired into nothing —
- * "finished at quiescence" alone never says WHY. A separate entry, never a longer
- * QUIESCENCE_WARNING: `ui/public/graph/run-decor.mjs` re-derives the base string
- * client-side (`warnings.includes(QUIESCENCE_WARNING)`), so widening it would paint
- * the banner twice.
- * @param {string[]} ids sorted '<nodeId>.<portId>' list
- */
 export const quiescenceDeadEnd = (ids) =>
   `dead-ended output${ids.length === 1 ? '' : 's'}: ${ids.join(', ')}: fired with no wire`;
 
@@ -48,32 +16,17 @@ function defaultMaxParallel() {
   const n = Number(process.env.WORCA_MAX_PARALLEL);
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 4;
 }
-/** D7: scripts have their own, smaller pool — they burn CPU, not tokens. */
 function defaultMaxParallelScripts() {
   const n = Number(process.env.WORCA_MAX_PARALLEL_SCRIPTS);
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 2;
 }
 
-/** Non-interactive default: gates continue, clarify asks answer empty (v1 `_ask` auto). */
 const defaultAsk = async (ask) => (ask?.kind === 'gate' ? 'continue' : []);
 
-/**
- * The execution id of one composite sub-execution: the parent's id plus the manifest
- * task id (`x:n_impl:1:p1t1`). Deterministic on purpose — a resumed composite
- * re-mints the SAME ids, so its ledger entries overwrite rather than accumulate.
- * @param {string} parentExecutionId
- * @param {string} taskId
- */
 export function sliceExecutionId(parentExecutionId, taskId) {
   return `${parentExecutionId}:${taskId}`;
 }
 
-/**
- * Settle with the promise, or reject with the signal's reason the moment it aborts.
- * The scheduler never WAITS on an executor that ignores its signal: fail-fast and
- * abort resolve the run while stalled work is still pending (the top-level path has
- * the same property through `finish`). `AbortSignal.any`'s reason is an AbortError.
- */
 function raceAbort(promise, signal) {
   if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise((resolve, reject) => {
@@ -86,22 +39,6 @@ function raceAbort(promise, signal) {
   });
 }
 
-/**
- * Build a scheduler over a resolved v2 template.
- *
- * @param {object} opts
- * @param {object} opts.template   v2 template `{ nodes, wires }`
- * @param {(node:object) => ({inputs?:Array, outputs?:Array, verdict?:object}|undefined)} opts.portsFn
- * @param {{loopWireIds:Set<string>, loopInputs:Set<string>, launchOrder:string[]}} [opts.loops]
- * @param {(args:object) => Promise<object>} opts.execute
- * @param {(name:'exec'|'token'|'gate', payload:object) => void} [opts.onEvent]
- * @param {(snapshot:object) => void} [opts.onSnapshot]
- * @param {(gate:{wireId,fromNode,toNode,askId}|null) => void} [opts.onGate]
- * @param {(ask:object) => Promise<any>} [opts.onAsk]
- * @param {number} [opts.maxParallel]
- * @param {number} [opts.maxParallelScripts]
- * @param {(line:string, attrs?:object) => void} [opts.log]
- */
 export function createScheduler(opts) {
   const {
     template,
@@ -115,13 +52,8 @@ export function createScheduler(opts) {
     maxParallel = defaultMaxParallel(),
     maxParallelScripts = defaultMaxParallelScripts(),
     log = () => {},
-    // A resumed fan-out skipped a decomposition task that had already finished: ({ nodeId, taskId, title, executionId }).
     onSliceSkip = () => {},
-    // Whether a finished decomposition task's work is still in the working tree (its restored row): false runs it again.
     sliceWorkKept = async () => true,
-    // 4.1: how long a failure or a stop waits for still-running executions to settle before the
-    // run resolves (the harness tears the worktree down right after). The spawn's SIGTERM→SIGKILL
-    // grace plus a margin; an execution that ignores its signal is abandoned after it.
     settleGraceMs = 7000,
   } = opts || {};
 
@@ -136,8 +68,6 @@ export function createScheduler(opts) {
     ? loops.launchOrder.filter((id) => nodeById.has(id))
     : nodes.map((n) => n.id);
 
-  // Static wiring indexes. `wiredIn` is keyed by BARE port id per node; `outWires`
-  // fans a fired output out to its wires.
   const wiredIn = new Map(nodes.map((n) => [n.id, new Map()]));
   const outWires = new Map();
   for (const w of wires) {
@@ -147,31 +77,25 @@ export function createScheduler(opts) {
     outWires.get(key).push(w);
   }
 
-  // --- run state -----------------------------------------------------------
   let seq = 0;
-  const tokens = new Map();       // '<node>.<inputPort>'  -> delivered token
-  const outputs = new Map();      // '<node>.<outputPort>' -> latched token
-  const consumed = new Map();     // nodeId -> Map(port -> seq), recorded at bind
-  const ordinals = new Map();     // nodeId -> executions started
-  const wireState = new Map();    // loop wireId -> { deliveries, allowance }
-  const deadEnds = new Set();     // '<nodeId>.<portId>' outputs that fired with no wire
-  // E2: loops that were forced past their budget with blocking issues still open, by source node.
-  // A later clean verdict from the same node closes its entry. Rides the snapshot and getState.
+  const tokens = new Map();
+  const outputs = new Map();
+  const consumed = new Map();
+  const ordinals = new Map();
+  const wireState = new Map();
+  const deadEnds = new Set();
   const openIssues = new Map();
-  const execs = new Map();        // executionId -> ledger entry
-  const held = new Map();         // wireId -> { wireId, nodeId, executionId, token, issues, askId }
-  const outstanding = new Set();  // wireIds with an un-withdrawn ask in flight
-  const running = new Map();      // nodeId -> executionId
+  const execs = new Map();
+  const held = new Map();
+  const outstanding = new Set();
+  const running = new Map();
   const completions = [];
   const warnings = [];
-  // E9: per execution, the notable paths it touched outside its checkout (exec-manifest.mjs scopeRecord). Kept apart
-  // from `warnings`: the run page folds them into one quiet line instead of a banner per spawn.
   const scopeNotices = [];
   const controller = new AbortController();
   let ended = null;
-  // The reviewer ended the run: { nodeId, executionId, reason }. Latched by publish(); run() resolves 'stopped'.
   let stopped = null;
-  let gate = null;                // the CURRENT gate for state.gate (P4 stamps it)
+  let gate = null;
   let failure = null;
   let pauseRequested = false;
   let abortRequested = false;
@@ -180,14 +104,13 @@ export function createScheduler(opts) {
   function initialAllowance(id) {
     const raw = Number(wireById.get(id)?.config?.maxCycles ?? DEFAULT_MAX_CYCLES);
     const maxCycles = Number.isFinite(raw) && raw >= 1 ? raw : DEFAULT_MAX_CYCLES;
-    return maxCycles - 1;                                              // A1: allowance = maxCycles − 1
+    return maxCycles - 1;
   }
 
   for (const id of loopWireIds) {
     wireState.set(id, { deliveries: 0, allowance: initialAllowance(id) });
   }
 
-  // --- wake plumbing -------------------------------------------------------
   let signalled = false;
   let waiter = null;
   function wake() {
@@ -200,12 +123,6 @@ export function createScheduler(opts) {
     signalled = false;
   }
 
-  // --- the two semaphores ---------------------------------------------------
-  // Agents and scripts are counted APART (D7): the agent pool caps LLM spend and
-  // rate-limit exposure, the script pool caps CPU. Each is a counting semaphore
-  // with a FIFO waiter queue. The drain walk POLLS a pool before launching a node;
-  // composite slices AWAIT the agent pool (they launch from inside a running
-  // execution). The composite SHELL holds no slot.
   const pools = {
     agent: { active: 0, max: maxParallel, queue: [] },
     script: { active: 0, max: maxParallelScripts, queue: [] },
@@ -220,23 +137,16 @@ export function createScheduler(opts) {
     const p = pools[pool];
     const next = p.queue.shift();
     // Why: The waiter takes over this slot; lowering the count here would start more agents than the cap.
-    if (next) { next(); return; }             // handed straight over: the count is unchanged
+    if (next) { next(); return; }
     p.active -= 1;
-    wake();                                   // a freed slot may unblock a queued launch
+    wake();
   }
 
-  // --- small helpers -------------------------------------------------------
-  /** This scheduler's 1-arg ports lookup (the shared `portsOf(portsFn, node)` is 2-arg). */
   const portsOfNode = (node) => (typeof portsFn === 'function' ? portsFn(node) : null) || {};
-  const isFlow = (node) => FLOW_KINDS.includes(node.kind);   // FLOW_KINDS is a frozen ARRAY (P1)
-  /** Spec §3: a role-review node is composite on EVERY firing, the round-2 loop re-fire included. */
+  const isFlow = (node) => FLOW_KINDS.includes(node.kind);
   const isRoleReview = (node) => !isFlow(node) && roleReviewOf(node?.config) !== null;
   const spentOf = (nodeId) => consumed.get(nodeId) || new Map();
 
-  /** A port is a loop input when the classification says so OR its meta declares it.
-   *  Both halves are load-bearing: `or.out -> agent.fix` is an ALWAYS-sourced wire
-   *  (never a classified loop wire) into a `loop:true` port, and only the meta half
-   *  excuses it from the first-run barrier. */
   const isLoopPort = (nodeId, port) => Boolean(port?.loop) || loopInputs.has(`${nodeId}.${port?.id}`);
 
   function makeToken({ type, path = null, value = null, meta = null, sourceExecutionId = null, forced = false }) {
@@ -244,7 +154,6 @@ export function createScheduler(opts) {
     return { seq, type, path, value, meta, firedAt: Date.now(), sourceExecutionId, forced };
   }
 
-  /** The payload half of a token, materialized only where it exists. */
   function payloadOf(token) {
     const out = { seq: token.seq, type: token.type };
     if (token.path != null) out.path = token.path;
@@ -261,11 +170,9 @@ export function createScheduler(opts) {
       kind: entry.kind,
       ordinal: entry.ordinal,
       status,
-      agentKey: node.kind === 'agent' ? (node.key ?? null) : null,   // agents only (D17)
-      key: KEYED_KINDS.includes(node.kind) ? (node.key ?? null) : null,   // every keyed kind; flow rows carry none
+      agentKey: node.kind === 'agent' ? (node.key ?? null) : null,
+      key: KEYED_KINDS.includes(node.kind) ? (node.key ?? null) : null,
       trigger: entry.trigger,
-      // Composite sub-executions carry their slice identity; the UI collapses them
-      // under the node and labels them by title (A9: taskIndex/taskTotal ride along).
       ...(entry.kind === 'task'
         ? { phase: entry.phase, taskId: entry.taskId, title: entry.title, parentExecutionId: entry.parentExecutionId,
           taskIndex: entry.taskIndex, taskTotal: entry.taskTotal }
@@ -288,14 +195,6 @@ export function createScheduler(opts) {
     });
   }
 
-  // --- binding -------------------------------------------------------------
-
-  /**
-   * Latch this execution's inputs. Every input holding a token is bound (a
-   * re-execution binds latched values for its non-triggering inputs) and spent in
-   * `consumed`; the OR card binds ONLY the freshest fresh input, so the older fresh
-   * tokens are spent at that same bind without being bound.
-   */
   function bindFor(node) {
     const inputs = portsOfNode(node).inputs || [];
     const spent = spentOf(node.id);
@@ -317,7 +216,7 @@ export function createScheduler(opts) {
 
     const bindings = {};
     for (const p of bound) {
-      if (p.port === AWAIT_ID) continue;             // consumed for the barrier, payload discarded
+      if (p.port === AWAIT_ID) continue;
       bindings[p.port] = payloadOf(p.token);
     }
     const fresh = present.filter((p) => p.fresh);
@@ -326,8 +225,6 @@ export function createScheduler(opts) {
       present,
       trigger: {
         wireIds: fresh.map((p) => wiredIn.get(node.id)?.get(p.port)).filter(Boolean),
-        // A3: only a FRESH port selects the mode. `await` never does — it is a barrier,
-        // not a payload, so it is never listed (first executions and re-fires alike).
         freshPorts: fresh.filter((p) => p.port !== AWAIT_ID).map((p) => p.port),
       },
     };
@@ -339,12 +236,10 @@ export function createScheduler(opts) {
     for (const p of present) spent.set(p.port, p.token.seq);
   }
 
-  // --- launching -----------------------------------------------------------
-
   function startExecution(node) {
     const ordinal = (ordinals.get(node.id) || 0) + 1;
     const executionId = `x:${node.id}:${ordinal}`;
-    const b = bindFor(node);                 // reads `consumed` — bind BEFORE the bump
+    const b = bindFor(node);
     ordinals.set(node.id, ordinal);
     commitBind(node, b.present);
     const entry = {
@@ -376,7 +271,6 @@ export function createScheduler(opts) {
     };
   }
 
-  /** Flow cards run inline at their slot so their publishes reach later slots. */
   async function fireFlow(node) {
     const h = startExecution(node);
     let res = null;
@@ -385,7 +279,6 @@ export function createScheduler(opts) {
     settle(h, res, err);
   }
 
-  /** Agent nodes take a semaphore slot; `execute` is called AT the slot. */
   function fireAgent(node) {
     const h = startExecution(node);
     if (!h.composite) pools[poolOf(node)].active += 1;
@@ -397,19 +290,10 @@ export function createScheduler(opts) {
     );
   }
 
-  /** Run one started execution: the composite driver, or the plain injected call. */
   function invoke(h) {
     return h.composite ? runComposite(h) : execute(h.args);
   }
 
-  /**
-   * The FRESH `expands` input that makes this firing COMPOSITE, or null.
-   *
-   * A3, parity-mandatory: a fresh LOOP input wins outright — a fix-cycle re-fire runs
-   * ONE ordinary execution on the combined diff, which is v1's `!bus.review` arm of
-   * the same guard. A latched expands token never fans out again either, because only
-   * FRESH ports are considered.
-   */
   function expandsTrigger(node, b) {
     if (isFlow(node)) return null;
     const inputs = portsOfNode(node).inputs || [];
@@ -419,35 +303,15 @@ export function createScheduler(opts) {
     return port ? port.id : null;
   }
 
-  /**
-   * Drive ONE composite execution. Phases run in order, each phase's tasks in
-   * parallel under the semaphore, and the single value returned here is what the node
-   * PUBLISHES — so its outputs fire exactly once, after the last phase, never once
-   * per task. Pause/abort is checked at every phase boundary.
-   */
   async function runComposite(h) {
-    const portId = h.entry.expandsPort ?? null;       // null: a role-review fan-out (no expands input)
+    const portId = h.entry.expandsPort ?? null;
     const expanded = await execute({ ...h.args, composite: 'expand', expandsPort: portId });
-    // A pause raised INSIDE the expansion (the adapter converted a throw) settles the
-    // shell row here, with its expands binding intact. Falling through to
-    // runUnexpanded would strip `expandsPort`/the binding from the very entry the
-    // resume re-invokes, so the node would re-run once as a plain execution and the
-    // decomposition would never be re-read.
     if (expanded?.paused === true) return { paused: true };
     const phases = Array.isArray(expanded?.phases) ? expanded.phases : [];
-    // A role review with every role skipped still publishes its findings: never a plain execution.
     if (!phases.length) {
       return portId ? runUnexpanded(h, portId) : await execute({ ...h.args, composite: 'finish', expandsPort: null, phases });
     }
 
-    // A halted run returns WITHOUT `finish`: nothing is staged and no phase is falsely
-    // marked done. A PAUSE answers `{ paused: true }` so the shell row stays
-    // non-terminal and the resume re-runs the fan-out (finished tasks skipped); any other halt (End,
-    // abort, failure) answers `{ skipped: true }` — the base spec's Completion
-    // paragraph puts "anything cut off by the End drain" in `skipped`. The old
-    // `{ outputs: {} }` was read as a SUCCESSFUL completion: the ledger row said
-    // `done` although finish() never ran, and an empty (path:null) token latched
-    // into the snapshot and animated in the monitor.
     const bail = (paused) => (paused || pauseRequested ? { paused: true } : { skipped: true });
     for (const ph of phases) {
       if (halted()) return bail(false);
@@ -457,12 +321,6 @@ export function createScheduler(opts) {
     return await execute({ ...h.args, composite: 'finish', expandsPort: portId, phases });
   }
 
-  /**
-   * Nothing to fan out. Strip the expands binding — so the consumer neither sees the
-   * manifest as an input nor renders its slice directive (A3) — and run the ONE
-   * ordinary execution the firing would have been. The entry is mutated in place
-   * because it is the ledger row a resume would re-invoke from.
-   */
   async function runUnexpanded(h, portId) {
     const { node, entry } = h;
     const wireId = wiredIn.get(node.id)?.get(portId);
@@ -473,30 +331,21 @@ export function createScheduler(opts) {
     };
     delete entry.expandsPort;
     // Why: settle() frees the slot of a plain execution only; a slot never freed can end the run too early.
-    h.composite = false;                    // … so settle() frees the slot taken here
+    h.composite = false;
     await takeSlot('agent');
     h.args = argsFor(node, entry);
     return await execute(h.args);
   }
 
-  /**
-   * One phase: every task launched together, each awaiting its own semaphore slot.
-   * The FIRST genuine (non-abort) failure aborts its siblings immediately through the
-   * phase-local controller and fails the whole composite — v1's abort-on-first-
-   * failure, kept. Returns `{ paused }` — true when any slice answered `{ paused: true }`.
-   */
   async function runPhase(h, portId, ph) {
     const tasks = Array.isArray(ph.tasks) ? ph.tasks : [];
     const phaseAbort = new AbortController();
     let firstError = null;
     const opened = await execute({ ...h.args, composite: 'phase', phase: ph.ordinal, phaseStatus: 'running' });
-    if (opened?.paused === true) return { paused: true };   // the phase bookkeeping paused the run: no slice launches
+    if (opened?.paused === true) return { paused: true };
 
     const results = await Promise.allSettled(tasks.map((task, index) =>
       runSlice(h, portId, ph, task, index, phaseAbort).catch((err) => {
-        // The slice already aborted its phase-mates (see runSlice); record the FIRST
-        // genuine failure as the composite's error.
-        // An abort is a sibling cancelled by a phase-mate's failure, or the whole run going down: never the first failure.
         if (!firstError && !isAbort(err)) firstError = { task, err };
         throw err;
       })));
@@ -510,30 +359,14 @@ export function createScheduler(opts) {
       );
     }
     const paused = results.some((r) => r.status === 'fulfilled' && r.value?.paused === true);
-    // A halted or paused run leaves the phase RUNNING: the resume re-runs the composite
-    // (its finished tasks skipped), and a phase that never finished must not read as done.
     if (paused || halted()) return { paused };
     await execute({ ...h.args, composite: 'phase', phase: ph.ordinal, phaseStatus: 'done' });
     return { paused: false };
   }
 
-  /**
-   * One task sub-execution: the consumer node with its expands input rebound to this
-   * task's own markdown file, still FRESH so the slice directive renders, and its
-   * phase-mates listed in `slice.siblings` (the shared-working-tree block). Recorded
-   * `kind:'task'` under the SAME node — it publishes nothing; `finish` does that.
-   * The adapter's `{ paused: true }` / `{ error }` answers are honored exactly as
-   * `settle` honors them for a top-level execution.
-   */
   async function runSlice(h, portId, ph, task, index, phaseAbort) {
     const { node, entry } = h;
     const executionId = sliceExecutionId(entry.executionId, task.id);
-    // A resume re-runs the fan-out, but a decomposition task that finished in the earlier attempt
-    // (before a pause, a failure or a crash) is not run again: its row came back `done` from the
-    // snapshot and its work is in the working tree. Only when its task file is unchanged (the digest
-    // the adapter stamped on expand): a re-written decomposition re-runs it. A row without a digest
-    // predates the check and re-runs too. And only while its work is still there (sliceWorkKept): a
-    // `git checkout .` during the pause takes unstaged edits away, and then the task runs again.
     const prior = execs.get(executionId);
     if (portId && prior?.status === 'done' && task.digest && prior.digest === task.digest && await sliceWorkKept(prior)) {
       onSliceSkip({ nodeId: node.id, taskId: task.id, title: task.title ?? null, executionId });
@@ -541,9 +374,6 @@ export function createScheduler(opts) {
     }
     const signal = AbortSignal.any([controller.signal, phaseAbort.signal]);
     await takeSlot('agent');
-    // A slot handed over AFTER the phase (or the run) aborted: never launch. The slice
-    // gets no ledger row (it never started) and rejects with the abort reason, so it
-    // is not counted as the phase's failure.
     if (signal.aborted) { freeSlot('agent'); throw signal.reason; }
     const sub = {
       executionId,
@@ -556,9 +386,9 @@ export function createScheduler(opts) {
       taskId: task.id,
       title: task.title || task.id,
       parentExecutionId: entry.executionId,
-      taskIndex: index + 1,                                   // 1-based within its phase (the CLI's "task 3/7")
+      taskIndex: index + 1,
       taskTotal: (Array.isArray(ph.tasks) ? ph.tasks : []).length,
-      digest: task.digest ?? null,                            // the task file's content at expand (the resume skip)
+      digest: task.digest ?? null,
       bindings: portId
         ? { ...entry.bindings, [portId]: { seq: entry.bindings[portId]?.seq, type: 'md', path: task.path ?? null } }
         : { ...entry.bindings },
@@ -571,7 +401,7 @@ export function createScheduler(opts) {
       node: { ...node },
       signal,
       kind: 'task',
-      parentExecutionId: sub.parentExecutionId,   // the adapter's ledger row + exec_meta read these three
+      parentExecutionId: sub.parentExecutionId,
       taskIndex: sub.taskIndex,
       taskTotal: sub.taskTotal,
       slice: {
@@ -591,7 +421,6 @@ export function createScheduler(opts) {
       if (res?.error) throw (res.error instanceof Error ? res.error : new Error(String(res.error)));
       sub.status = res?.paused === true ? 'paused' : 'done';
       if (res?.sessionId) sub.sessionId = res.sessionId;
-      // What the task changed in the working tree (the adapter's record, read back by sliceWorkKept on resume).
       if (sub.status === 'done' && res && 'worktree' in res) sub.worktree = res.worktree;
       emitExec(node, sub, sub.status);
       // Why: Without this snapshot, a crash during the fan-out makes the resume run finished tasks again.
@@ -601,9 +430,6 @@ export function createScheduler(opts) {
       sub.status = 'error';
       sub.error = String(err?.message || err);
       emitExec(node, sub, 'error', { error: sub.error });
-      // Fail-fast: the FIRST genuine failure aborts its phase-mates HERE — before the
-      // slot is handed on in `finally` — so a queued sibling wakes up already aborted
-      // and never launches.
       if (!isAbort(err)) phaseAbort.abort();
       throw err;
     } finally {
@@ -620,12 +446,6 @@ export function createScheduler(opts) {
     else completeExecution(h, res || {});
   }
 
-  /**
-   * The execution was CUT SHORT by a terminal run condition (the End drain, an abort,
-   * a sibling's failure) rather than completing. TERMINAL, so a resume never re-invokes
-   * it, but it publishes NOTHING — no token event, no latched payload, and no `done`
-   * in the ledger for work that did not happen.
-   */
   function skippedExecution(h) {
     const { node, entry } = h;
     entry.status = 'skipped';
@@ -636,9 +456,6 @@ export function createScheduler(opts) {
   function completeExecution(h, res) {
     const { node, entry } = h;
     entry.status = 'done';
-    // An execution may report NON-FATAL problems (a verifier that never wrote its
-    // verdict, MAJ-10). The scheduler owns `warnings` and the injected `log`, so
-    // they ride the execution result rather than a second channel.
     for (const w of Array.isArray(res?.warnings) ? res.warnings : []) {
       const text = String(w || '');
       if (!text) continue;
@@ -664,30 +481,18 @@ export function createScheduler(opts) {
     entry.error = String(err?.message || err);
     emitExec(node, entry, 'error', { error: entry.error });
     failure = err;
-    controller.abort();                       // fail-fast aborts everything in flight
+    controller.abort();
     snap();
   }
 
-  /**
-   * A pause cancelled this execution (or, for a composite shell, one of its slices).
-   * The row stays NON-TERMINAL and nothing is published, so `reattach` re-invokes it
-   * with the recorded args on resume.
-   */
   function pausedExecution(h) {
     const { node, entry } = h;
     entry.status = 'paused';
     emitExec(node, entry, 'paused');
-    // The EXECUTION paused the run (the adapter's ask-then-resume path, or its pause
-    // abort): treat it exactly like pause() — nothing else launches and run() resolves
-    // 'paused' once the in-flight work drains — instead of quiescing to a false 'done'.
     pauseRequested = true;
     snap();
   }
 
-  // --- publishing / routing ------------------------------------------------
-
-  /** End's result is derived from the token the SCHEDULER bound, never from the
-   *  execution's (informational) return value. Shape per A7: {type, path?, value?}. */
   function boundResult(entry) {
     const bound = Object.values(entry.bindings)[0] || {};
     const result = { type: bound.type ?? 'void' };
@@ -704,15 +509,15 @@ export function createScheduler(opts) {
         seq: Object.values(entry.bindings)[0]?.seq ?? null,
         result: boundResult(entry),
       };
-      withdrawGates();                        // no run() may block on a pending ask now
-      return;                                 // zero outputs — the publish step fires no token
+      withdrawGates();
+      return;
     }
     const verdict = res?.verdict ?? null;
-    if (isStopped(verdict) && !abortRequested && !failure) {   // a user's Stop or a failure in flight is not the reviewer's stop
+    if (isStopped(verdict) && !abortRequested && !failure) {
       stopped = { nodeId: node.id, executionId: entry.executionId, reason: verdict.stopped.reason };
       withdrawGates();
       wake();
-      return;                                 // a stop routes nothing: no token, no fix cycle, no End
+      return;
     }
     if (verdict && !hasBlocking(verdict)) openIssues.delete(node.id);
     for (const port of firedOutputs(portsOfNode(node).outputs || [], verdict)) {
@@ -732,9 +537,6 @@ export function createScheduler(opts) {
     : port.type);
 
   function payloadFor(node, port, entry, res) {
-    // The OR valve re-emits the token IT bound — payload AND provenance (an A4
-    // forced token keeps its flag and its open issues through the valve); the AND
-    // card is a pure synchronizer and emits void.
     if (node.kind === 'or') {
       const bound = Object.values(entry.bindings)[0] || {};
       return { path: bound.path ?? null, value: bound.value ?? null, meta: bound.meta ?? null, forced: !!bound.forced };
@@ -745,19 +547,9 @@ export function createScheduler(opts) {
     return { path: null, value: null };
   }
 
-  /**
-   * Deliver a token along every wire out of a fired port. Loop-wire deliveries are
-   * counted and gated HERE, per wire — before, and independently of, any downstream
-   * bind. During the End drain nothing is routed at all: the token is recorded
-   * (latched + evented) and accounting/gates are skipped.
-   */
   function route(node, port, token, verdict, executionId) {
     if (ended) return;
     const outs = outWires.get(`${node.id}.${port.id}`) || [];
-    // An output that fires with no wire is a DEAD END: its token has nowhere to go.
-    // Legal (a conditional branch may be deliberately unwired — wf_no-clarify's
-    // n_webui.review is v1 parity), but it is the one structural fact that explains
-    // a run finishing at quiescence, so the warning names it.
     if (!outs.length) deadEnds.add(`${node.id}.${port.id}`);
     for (const w of outs) {
       const st = wireState.get(w.id);
@@ -773,9 +565,6 @@ export function createScheduler(opts) {
     }
   }
 
-  // --- gates ---------------------------------------------------------------
-
-  /** The current gate descriptor for `state.gate` — the FIRST hold, or null. */
   function syncGate() {
     const first = held.values().next().value || null;
     const w = first ? wireById.get(first.wireId) : null;
@@ -795,15 +584,10 @@ export function createScheduler(opts) {
       nodeId: entry.nodeId,
       executionId: entry.executionId,
       issues: entry.issues,
-      // The CYCLE this hold stands in for, and WHICH hold it is. Both ride the
-      // payload because the id is opaque: a re-held wire suffixes `-h<holdNo>`,
-      // so anything parsing a trailing number off the id reads the hold ordinal
-      // as the cycle (src/cli/render.mjs formatGateHeader).
       deliveryNo: entry.deliveryNo,
       holdNo: entry.holdNo,
     })).then(
       (answer) => resolveGate(entry.wireId, answer),
-      // Never a silent continue (2.1): a failed gate ask fails the run.
       (err) => failGate(entry, err instanceof Error ? err : new Error(String(err))),
     );
   }
@@ -816,25 +600,12 @@ export function createScheduler(opts) {
     wake();
   }
 
-  /** Past the allowance: HOLD the token and ask the human. "Open issues" = the
-   *  critical/major findings that caused the block; they ride the ask and, on
-   *  continue, the forced token's meta. A wire that is ALREADY held keeps its first
-   *  hold — a later over-budget token on the same wire is dropped, so one ask never
-   *  answers for a token it was not raised about.
-   *
-   *  The ask id is UNIQUE PER HOLD. resolveGate('continue') advances neither
-   *  counter, so the next blocking token on the same spent wire holds again with the
-   *  same deliveryNo; minting the same id twice let a retried/duplicated answer
-   *  resolve a hold the user never saw (run-harness.answer matches by id), and made
-   *  the two holds indistinguishable in the audit trail. `st.holds` is monotonic per
-   *  wire and rides the snapshot with the rest of the wire state, so a resume keeps
-   *  counting. The first hold keeps the original `gate-<wireId>-<deliveryNo>`. */
   function holdAt(wire, token, verdict, node, executionId) {
     // Why: Keep the first hold: replacing it would apply the answer to findings the person never saw.
     if (held.has(wire.id)) return;
     const st = wireState.get(wire.id);
-    const deliveryNo = st.deliveries + 1;           // the delivery this hold stands in for
-    const holdNo = (st.holds = (st.holds || 0) + 1); // which hold on THIS wire (1-based)
+    const deliveryNo = st.deliveries + 1;
+    const holdNo = (st.holds = (st.holds || 0) + 1);
     const issues = blockingIssues(verdict);
     const askId = holdNo > 1
       ? `gate-${wire.id}-${deliveryNo}-h${holdNo}`
@@ -849,8 +620,6 @@ export function createScheduler(opts) {
     askGate(entry);
   }
 
-  /** Spec §3 "at most 2 rounds, then the person decides": a spent wire set to onExhausted:'clean' fires the source's
-   *  clean outputs (forceClean, the gate's "continue" path) carrying the open issues — no ask, no hold. */
   function exhaustClean(wire, token, verdict, node, executionId) {
     const issues = blockingIssues(verdict);
     onEvent('gate', { wireId: wire.id, nodeId: node.id, executionId, issues, status: 'exhausted' });
@@ -858,8 +627,8 @@ export function createScheduler(opts) {
   }
 
   function resolveGate(wireId, answer) {
-    if (settled) return;                      // the run already resolved: the resume re-asks this hold (P3-36)
-    if (!outstanding.has(wireId)) return;     // withdrawn by End (or already answered) — a no-op
+    if (settled) return;
+    if (!outstanding.has(wireId)) return;
     outstanding.delete(wireId);
     const entry = held.get(wireId);
     held.delete(wireId);
@@ -888,12 +657,6 @@ export function createScheduler(opts) {
     wake();
   }
 
-  /**
-   * A4: on "continue" the held blocking token is discarded and each of the SOURCE
-   * node's clean outputs force-fires — payload = the held token's path/value when
-   * the port types match, else the clean port's latched payload, else null;
-   * `forced` + the open issues in meta either way.
-   */
   function forceClean(entry) {
     const node = nodeById.get(entry.nodeId);
     if (!node) return;
@@ -924,14 +687,11 @@ export function createScheduler(opts) {
     }
   }
 
-  /** End reached: stop awaiting every outstanding ask and drop the held state. */
   function withdrawGates() {
     held.clear();
     outstanding.clear();
     syncGate();
   }
-
-  // --- snapshot ------------------------------------------------------------
 
   function snapshotObject() {
     // Why: Several wires can hold at once; a hold left out here is never asked again after a resume.
@@ -954,15 +714,10 @@ export function createScheduler(opts) {
       consumed: Object.fromEntries([...consumed].map(([id, m]) => [id, Object.fromEntries(m)])),
       ordinals: Object.fromEntries(ordinals),
       wires: Object.fromEntries([...wireState].map(([id, st]) => [id, { ...st }])),
-      // Scheduler-local like `wires`: a run that paused AFTER an output dead-ended
-      // and quiesces only after the resume must still be able to say WHY.
       deadEnds: [...deadEnds].sort(),
       ...(openIssues.size ? { openIssues: [...openIssues.values()].map((o) => ({ ...o, titles: [...o.titles] })) } : {}),
       ended: ended ? { ...ended, result: { ...ended.result } } : null,
       stopped: stopped ? { ...stopped } : null,
-      // The FULL ledger entry is serialized (bindings + trigger included): reattach
-      // re-invokes `execute` with the RECORDED args, and recomputing them from
-      // `consumed` + `tokens` would silently change what a resumed execution works on.
       execs: [...execs.values()].map((e) => ({ ...e })),
       gates,
       asks,
@@ -989,19 +744,8 @@ export function createScheduler(opts) {
     // Why: A run paused by an older Worca has only `gate`; ignoring it loses the open question on resume.
     const gates = Array.isArray(s.gates) ? s.gates : (s.gate ? [s.gate] : []);
     if (!ended && !stopped) for (const g of gates) held.set(g.wireId, { ...g });
-    // A point written before approval stops were removed may still carry `approvals` / `approvalRounds`: ignored.
   }
 
-  /**
-   * Restore a snapshot and re-invoke `execute` once per NON-TERMINAL execution with
-   * exactly the recorded arguments — the injected execute decides re-attach vs
-   * re-run. Call BEFORE `run()`.
-   *
-   * A composite's slices are re-invoked BY their shell, not from here: the shell
-   * re-runs the fan-out and re-mints the same ids, so those stale rows are overwritten
-   * in place — except a decomposition slice that finished with an unchanged task file,
-   * which runSlice skips.
-   */
   function reattach(snapshot) {
     restore(snapshot);
     for (const entry of [...execs.values()]) {
@@ -1010,7 +754,6 @@ export function createScheduler(opts) {
       const node = nodeById.get(entry.nodeId);
       if (!node) continue;
       running.set(node.id, entry.executionId);
-      // A resumed role-review shell re-runs its fan-out, not a plain execution (it never sets entry.expandsPort).
       const h = { node, entry, args: argsFor(node, entry), composite: !!entry.expandsPort || isRoleReview(node) };
       if (!isFlow(node) && !h.composite) pools[poolOf(node)].active += 1;
       let p;
@@ -1020,8 +763,6 @@ export function createScheduler(opts) {
         (err) => { completions.push({ h, res: null, err }); wake(); },
       );
     }
-    // A gate restored without an End re-raises its ask — otherwise the held token has
-    // nobody to answer for it and the run would deadlock.
     for (const entry of [...held.values()]) {
       if (outstanding.has(entry.wireId)) continue;
       outstanding.add(entry.wireId);
@@ -1030,16 +771,6 @@ export function createScheduler(opts) {
     syncGate();
   }
 
-  // --- readiness -----------------------------------------------------------
-
-  /**
-   * Amendment f, §3 "Firing rule". Flow kinds first (Task fires once; End/AND/
-   * Combine all-fresh every execution; OR any-fresh), then the agent rules: the
-   * first-run barrier over wired non-loop inputs (the synthesized `await` port
-   * included), then any-fresh (default) or awaitAll.
-   */
-  // Said ONCE per node: isReady runs on every scheduling pass, and a held node is
-  // re-examined on each of them.
   const gateHeldSaid = new Set();
   function noteGateHold(nodeId) {
     if (gateHeldSaid.has(nodeId)) return;
@@ -1065,7 +796,7 @@ export function createScheduler(opts) {
     if (isFlow(node)) {
       switch (node.kind) {
         case 'task':
-          return !everRan;                                  // zero inputs; fires once at t0
+          return !everRan;
         case 'end':
         case 'and':
         case 'combine':
@@ -1073,51 +804,24 @@ export function createScheduler(opts) {
         case 'or':
           return inputs.some((inp) => isFresh(inp.id));
         default:
-          return false;                                     // unknown kind (V3)
+          return false;
       }
     }
 
     if (!everRan) {
       for (const inp of inputs) {
         if (!wired.has(inp.id)) {
-          // V9 blocks this at save; stay defensively un-ready rather than firing a
-          // node whose required payload can never arrive. Loop inputs are exempt.
           if (inp.required && !isLoopPort(node.id, inp)) return false;
           continue;
         }
-        if (isLoopPort(node.id, inp)) continue;             // excused from the barrier
+        if (isLoopPort(node.id, inp)) continue;
         if (!tokens.get(`${node.id}.${inp.id}`)) return false;
       }
       return true;
     }
 
-    // A node whose `await` gate is wired RE-fires only when the GATE is fresh. The
-    // first-run barrier above already covers `await`, but re-firing was plain
-    // any-fresh — so a gated node also re-fired on a fresh payload, and the
-    // presentation graph has exactly that shape: `n_export` is gated on
-    // `n_review.pass` and also takes `built` straight from `n_build`, the target
-    // of the fix loop. Once the export had run and reported a blocking finding,
-    // the builder's next `built` fired it again — concurrently with the audit, on
-    // a deck nothing had re-checked, and its `pass` then ended the run with the
-    // audit still in flight. A fresh LOOP token still re-fires either way: the
-    // loop path is the whole point of a loop input.
-    //
-    // COMPATIBILITY: this narrows re-firing for EVERY saved graph, not just the
-    // shipped one, and there is no version gate on it — a stored graph in which a
-    // node has `await` wired from one branch and also takes a payload from inside
-    // a fix loop used to re-run on that fresh payload and now keeps its first-cycle
-    // output until the gate itself re-opens. That is the intended reading of a gate
-    // (an `await` that has not re-fired has not re-opened), and the alternative is
-    // the concurrency bug described above; but it is a real behaviour change to
-    // graphs nobody re-saved, with no signal in the Composer that a wire has
-    // stopped re-firing. Wire the gate from inside the loop to restore the old
-    // behaviour for such a graph.
     if (wired.has(AWAIT_ID) && !isFresh(AWAIT_ID)) {
       const viaLoop = inputs.some((inp) => isLoopPort(node.id, inp) && isFresh(inp.id));
-      // SAY SO when this rule is what held the node back. Without a line here the
-      // only symptom of the narrowing is a downstream consumer quietly reading a
-      // first-cycle artifact for the rest of the run — and for a graph built in the
-      // Composer before this rule, nothing else signals that a wire stopped firing.
       if (!viaLoop && everRan && inputs.some((inp) => inp.id !== AWAIT_ID && isFresh(inp.id))) {
         noteGateHold(node.id);
       }
@@ -1143,12 +847,12 @@ export function createScheduler(opts) {
       let fired = false;
       for (const nodeId of order) {
         // Why: A flow card can end or stop the run mid-pass; without this, agents still start afterwards.
-        if (halted()) return;                 // pause/abort/End checked at every launch decision
+        if (halted()) return;
         const node = nodeById.get(nodeId);
         if (!node || running.has(nodeId) || !isReady(node)) continue;
         if (isFlow(node)) { await fireFlow(node); fired = true; continue; }
         const pool = pools[poolOf(node)];
-        if (pool.active >= pool.max) continue;   // capped: retried once a slot frees
+        if (pool.active >= pool.max) continue;
         fireAgent(node);
         fired = true;
       }
@@ -1168,7 +872,7 @@ export function createScheduler(opts) {
         log(detail);
       }
     }
-    snap();                                   // one final snapshot at run resolution
+    snap();
     return result;
   }
 
@@ -1197,13 +901,11 @@ export function createScheduler(opts) {
       if (stopped) { await settleRunning(); return finish('stopped'); }
       if (!halted()) await drainPasses();
       if (failure || abortRequested) { await settleRunning(); return finish('error'); }
-      // Anything that landed while the pass ran — a completion, or a gate answer
-      // that delivered its held token — gets its own pass before quiescence.
       if (completions.length || signalled) { signalled = false; continue; }
       if (running.size === 0) {
         if (ended) return finish('done');
         if (pauseRequested) return finish('paused');
-        if (held.size === 0 && outstanding.size === 0) return finish('done');   // quiescence
+        if (held.size === 0 && outstanding.size === 0) return finish('done');
       }
       await waitForChange();
     }
@@ -1218,7 +920,6 @@ export function createScheduler(opts) {
       return {
         active: [...running].map(([nodeId, executionId]) => ({ nodeId, executionId })),
         executions: [...execs.values()].map((e) => ({ ...e })),
-        // Latched OUTPUT tokens (what a wire carries), keyed '<node>.<outputPort>'.
         tokens: Object.fromEntries([...outputs].map(([k, t]) => [
           k, { seq: t.seq, type: t.type, path: t.path ?? null, firedAt: t.firedAt },
         ])),

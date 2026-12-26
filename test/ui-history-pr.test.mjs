@@ -1,9 +1,3 @@
-// test/ui-history-pr.test.mjs — a finished run's branch and PR, now that the list card is gone.
-// The Runs row says where the PR stands in its word (the glance headline, D12); the branch
-// row lives in the saved run's Details header (D14). The card's Create PR / View PR buttons
-// are gone; the pane's .hd-pr / .hd-pr-link are covered in test/ui-history-shipit.test.mjs.
-// The real app.js is loaded once for this file (test/helpers/shared-app-boot.mjs); boot() resets it. The app keeps the
-// PR and push facts it learned about a run id, so every run a test opens has an id of its own.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -19,13 +13,11 @@ async function boot({ fetchHandler }) {
   return {
     window,
     showRuns: () => app.go('runs'),
-    // The saved run's Details (its header carries the branch row).
     showDetails: (p) => app.go(`history/${p.projectKey}/${p.id}/details`),
     settle: (n = 4) => app.settle(n),
   };
 }
 const runs = (pipelines, ghAvailable, prHosts = null) => Promise.resolve({ ok: true, status: 200,
-  // copied per answer: the app writes PR facts into the rows it is handed
   json: async () => ({ pipelines: structuredClone(pipelines), live: [], ghAvailable, ...(prHosts ? { prHosts } : {}) }) });
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
@@ -35,8 +27,6 @@ const SURVIVED = {
   projectName: 'Proj', projectKey: 'proj-0000abcd', projectDir: '/x/proj',
 };
 
-// Minimal detail payload for a row, per readPipelineByKey: 8 keys, `results`/`overview`
-// null. Its state's branch mirrors the row's (no `source` for a legacy entry).
 const detailOf = (p) => ({
   state: {
     id: p.id, title: p.title, status: p.status, startedAt: p.startedAt,
@@ -46,18 +36,12 @@ const detailOf = (p) => ({
   results: null, overview: null, clarify: { questions: [], answers: [] },
   reviews: [], stepQuestions: [], artifacts: [], auditMarkdown: '',
 });
-// MOST-SPECIFIC FIRST: the keyed detail URL `/api/history/proj-0000abcd/p1` STARTS WITH
-// `/api/history/pr` (the key begins "pro"), so every arm matches with endsWith.
 const armsFor = (rows, ghAvailable = true, prHosts = null) => (url) => {
   if (url.endsWith('/api/history/pr')) return ok({ ok: true });
   for (const p of rows) if (url.endsWith(`/api/history/${p.projectKey}/${p.id}`)) return ok(detailOf(p));
   if (url.endsWith('/api/history')) return runs(rows, ghAvailable, prHosts);
   return null;
 };
-
-// ---------------------------------------------------------------------------
-// The branch row (the saved run's Details header; the list row has none, D14)
-// ---------------------------------------------------------------------------
 
 test('branch row: source -> destination when known, destination only for legacy entries, hidden without a feature branch', async () => {
   await checkRows([
@@ -90,7 +74,6 @@ test('branch row: source -> destination when known, destination only for legacy 
       ctx.showDetails(NOBRANCH);
       await ctx.settle();
       const doc = ctx.window.document;
-      // The template ships the branch row hidden: prove the header painted this run first.
       assert.equal(doc.querySelector('#hist-detail .hd-title').textContent, 'Feat', 'the saved run\'s header painted');
       assert.equal(doc.querySelector('#hist-detail .hd-branch-copy').hidden, true);
       assert.equal(doc.querySelector('#hist-detail .hd-base').hidden, true);
@@ -98,22 +81,14 @@ test('branch row: source -> destination when known, destination only for legacy 
   ]);
 });
 
-// ---------------------------------------------------------------------------
-// The PR in the row's word (the glance headline: done + pr state)
-// ---------------------------------------------------------------------------
-
 const DONE = { ...SURVIVED, status: 'done' };
-// The row's state as the run model says it (data-state, the dot) and its PR chip's one word, if any.
 const stateOf = (row) => row.dataset.state;
 const chipOf = (row) => row.querySelector('.runs-pr-word')?.textContent || '';
 
 test('PR states: OPEN is In review (links to the saved run), MERGED is Merged (even with the branch gone), CLOSED never Merged/In review', async () => {
   const OPEN = { ...DONE, id: 'po', pr: { state: 'OPEN', url: 'https://gh/x/pull/8', number: 8 } };
   const MERGED = { ...DONE, id: 'pm', pr: { state: 'MERGED', url: 'https://gh/x/pull/9', number: 9 } };
-  // A closed PR (the history-pr enrichment sends one when the branch has no open or merged
-  // PR, for the row's PR glyph): the row must not claim the work landed.
   const CLOSED = { ...DONE, id: 'pc', pr: { state: 'CLOSED', url: 'https://gh/x/pull/1', number: 1 } };
-  // The cited case: PR merged, the lookup is by remote head name, not local branch.
   const MERGED_GONE = {
     ...DONE, id: 'pmg', survived: false,
     pr: { state: 'MERGED', url: 'https://gh/x/pull/2', number: 2 },
@@ -133,9 +108,6 @@ test('PR states: OPEN is In review (links to the saved run), MERGED is Merged (e
       assert.equal(chipOf(row), 'Ready', 'the chip says the PR\'s own state');
       assert.equal(row.getAttribute('href'), `#history/${OPEN.projectKey}/po`, 'the row opens the run, not GitHub');
     } },
-    // A workspace run never offers Create PR from the list — the Runs list shows only a
-    // word, and PR eligibility (members vs primary-only) is asserted for the saved-run
-    // detail screen in ui-history-shipit.test.mjs.
     { name: 'merged PR: the row is Merged', run: () => {
       assert.equal(stateOf(rowFor(MERGED)), 'merged');
       assert.equal(chipOf(rowFor(MERGED)), 'Merged');
@@ -150,8 +122,6 @@ test('PR states: OPEN is In review (links to the saved run), MERGED is Merged (e
   ]);
 });
 
-// No PR yet: the list reads the run model (runs redesign §2.1), "Ready to ship" whatever PR host is configured.
-// (The glance headline still says "Finished" when no host can open a PR: test/ui-run-glance.test.mjs.)
 test('a run with no PR reads "Ready to ship" in the list, with or without a PR host', async () => {
   const READY = { ...DONE, pr: null, checks: 0, files: 3 };
   const wordWith = async (id, ghAvailable, prHosts) => {
@@ -169,25 +139,17 @@ test('a run with no PR reads "Ready to ship" in the list, with or without a PR h
   ]);
 });
 
-// The two merge-pill re-check tests moved to test/ui-history-shipit.test.mjs:
-// the pill is detail-only now (`.hd .hist-merge`), and the PR is opened from the
-// detail screen's ship-it modal rather than from the list card.
-
 const SAME_MEMBER = { projectKey: DONE.projectKey, source: 'main', branch: 'worca-cc/feat-ps' };
-// pr: null = "gh answered: no PR yet". DONE has no `pr` key, and paintHdPr returns early on
-// pr === undefined (app.js:18309), which would make every "no Create PR" assertion below vacuous.
 const SAME_MERGED = { ...DONE, id: 'ps', pr: null, branch: 'worca-cc/feat-ps', survived: false, sameAsSource: true,
   mergeBack: { merged: true, members: [{ ...SAME_MEMBER, merged: true, kind: null, reason: null, sha: 'a'.repeat(40) }] } };
 const SAME_NOT = { ...SAME_MERGED, id: 'pn2', survived: true,
   mergeBack: { merged: false, members: [{ ...SAME_MEMBER, merged: false, kind: 'dirty', reason: 'main is checked out in /x/proj with 2 uncommitted change(s)', sha: null }] } };
 const sameArms = (rows, pushes) => (url, opts) => {
   if (url.endsWith('/api/push')) { pushes.push(JSON.parse(opts.body)); return ok({ ok: true, remote: 'origin', branch: 'main' }); }
-  // A publish status painted before the merge back deleted the branch: the page must not trust it.
   if (url.includes('/publish?')) return ok({ ok: true, members: [{ memberKey: null, name: null, branch: 'worca-cc/feat-ps', remote: null, state: 'unpublished', published: null }] });
   return armsFor(rows)(url);
 };
 
-/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
 const pageStateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
   return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 test('same-branch, merged back: Push replaces Create PR and posts /api/push; the header arrow points into the source', async () => {
@@ -199,27 +161,23 @@ test('same-branch, merged back: Push replaces Create PR and posts /api/push; the
   assert.equal(doc.querySelector('#hist-detail .hd-pr').hidden, true);
   const push = doc.querySelector('#hist-detail .hd-push');
   assert.equal(push.hidden, false);
-  // A short label (a long branch must not widen the button); the branch is in the tooltip.
   assert.equal(push.textContent, 'Push');
   assert.equal(push.title, 'Push to main');
-  // The hidden branch was fast-forwarded into main and deleted: never offer its name, Publish or a copy.
   assert.equal(doc.querySelector('#hist-detail .hd-base').textContent, 'Merged into main');
   assert.equal(doc.querySelector('#hist-detail .hd-branch-copy').hidden, true);
   assert.equal(doc.querySelector('#hist-detail .hd-publish').hidden, true);
   assert.equal(doc.querySelector('#hist-detail .hd-glance .rd-route .rd-route-name').textContent, 'main', 'the route\'s source row');
   const cta = doc.querySelector('#hist-detail .rd-bar-result .rd-pr-slot [data-rd-cta]');
   assert.ok(cta, 'the card head offers Push');
-  // PR controls (design system): Push is a primary .btn led by arrow-up, and the head says the header's words.
   assert.equal(cta.textContent, 'Push');
   assert.equal(cta.title, 'Push to main');
   assert.ok(cta.classList.contains('btn-primary'), cta.className);
   for (const b of [push, cta]) assert.equal(b.querySelector(':scope > .ic svg').innerHTML, ICONS['arrow-up'], b.className);
-  // Slice 3: the head's Push shares the header's flow (pushSourceFlow) and shows its outcome.
   assert.equal(pageStateOf(doc.querySelector('#hist-detail .hd-glance')).text, 'Ready to ship', 'the tracker\'s Push path says where the work is');
   cta.click();
   await ctx.settle();
   assert.deepEqual(pushes[0], { projectKey: DONE.projectKey, projectDir: DONE.projectDir, id: 'ps' });
-  for (const b of [push, cta]) {   // the header's button shows the same outcome
+  for (const b of [push, cta]) {
     assert.equal(b.textContent.trim(), 'Pushed to origin', b.className);
     assert.equal(b.disabled, true, b.className);
   }
@@ -254,7 +212,6 @@ test('same-branch, merged back: a failed push keeps the label short, the error i
     assert.match(b.title, /non-fast-forward/, b.className);
     assert.equal(b.disabled, false, b.className);
   }
-  // Visible text too (touch has no tooltip): a Push failed toast with the error.
   const toast = [...doc.querySelectorAll('.toast.err')].find((t) => /Push failed/.test(t.textContent));
   assert.ok(toast, 'a visible Push failed toast');
   assert.match(toast.textContent, /non-fast-forward/);
@@ -267,7 +224,6 @@ test('same-branch, merged back: a failed push keeps the label short, the error i
   assert.equal(cta().title, `${LONG} is on origin`);
 });
 
-// The push state comes from the server (record.push, refs only), so a reload keeps what a click showed.
 test('same-branch, merged back: the record\'s push state paints both buttons (pushed, ahead, unpushed, diverged)', async () => {
   const paint = async (push) => {
     const row = { ...SAME_MERGED, id: `pp-${push ? push.state : 'none'}`, ...(push ? { push } : {}) };
@@ -316,22 +272,17 @@ test('same-branch, not merged back: no Push; Create PR lands the work from its o
   await ctx.settle();
   const doc = ctx.window.document;
   assert.equal(doc.querySelector('#hist-detail .hd-push').hidden, true);
-  // The merge back was refused, so the work is on its own branch: a PR is how it lands (M6).
   assert.equal(doc.querySelector('#hist-detail .hd-pr').hidden, false, 'Create PR for a run that did not merge back');
   assert.equal(doc.querySelector('#hist-detail .hd-base').textContent, 'main →', 'the work did not flow into main');
-  // Slice 3 (D12): no merge-back banner; the head's How to merge opens the commands in the viewer.
   assert.equal(doc.querySelector('#hist-detail .merge-back-banner'), null);
   const glance = doc.querySelector('#hist-detail .hd-glance');
   assert.equal(pageStateOf(glance).text, 'Needs you · not merged back into main');
-  // The card's main column says nothing about a worktree; the Overview's side column
-  // (.rd-sheet-nav) carries the WORKTREE row on its own.
   assert.doesNotMatch(glance.querySelector('.rd-sheet-main').textContent, /worktree/i);
   glance.querySelector('.rd-head-acts [data-head="how-to-merge"]').click();
   assert.equal(doc.getElementById('viewer-title').textContent, 'How to merge');
   const text = doc.getElementById('viewer').textContent;
   assert.match(text, /uncommitted change/);
   assert.match(text, new RegExp(`^${DONE.projectName}: `, 'm'), 'the project by its name, not its store key');
-  // Chained (a failed switch stops the rest), in the project dir, fast-forward only.
   assert.ok(text.split('\n').includes(
     "cd '/x/proj' && git switch 'main' && git merge --ff-only --no-overwrite-ignore 'worca-cc/feat-ps' && git branch -d 'worca-cc/feat-ps'"), text);
   assert.match(text, /Commit or stash your changes/);

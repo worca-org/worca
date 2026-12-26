@@ -1,8 +1,3 @@
-// test/artifacts-pr-state.test.mjs
-// Phase 3.6 — withPr enrichment is unchanged (still shells out via git-info), now
-// fed DB rows. Fixtures seed pipelines rows via the production writers (seedPipeline
-// -> createPipeline + writeState) + store_meta instead of state.json + meta.json.
-// seedPipeline mints the id; look up by the RETURNED id (A15(3)).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -20,7 +15,7 @@ let home, prevHome, repo;
 before(async () => {
   home = tmpDir('worca-cc-prs-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
-  _resetForTests(); // open the DB under this temp home
+  _resetForTests();
   repo = tmpDir('worca-cc-prs-repo-');
 });
 after(async () => {
@@ -32,8 +27,6 @@ after(async () => {
 });
 beforeEach(() => gitInfo.reset());
 
-// Fake runner: gh present, branch survives, and a PR (state/url, plus the draft and
-// mergeability fields when given) exists for the head. Every `gh pr …` argv lands in `prCalls`.
 function stubGh({ state = 'OPEN', url = 'https://gh/x/pull/5', number = 5, ...more } = {}, prCalls = []) {
   gitInfo.setRunner((cmd, args) => {
     if (cmd === 'gh' && args[0] === '--version') return Promise.resolve({ ok: true, stdout: 'gh 2.x', stderr: '', code: 0 });
@@ -45,8 +38,6 @@ function stubGh({ state = 'OPEN', url = 'https://gh/x/pull/5', number = 5, ...mo
   });
 }
 
-// Seed one finished pipeline (branch points at worca-cc/feat-1) via the production
-// writers and return its MINTED id for lookups (A15(3)).
 async function seed() {
   const { id } = await seedPipeline(repo, {
     title: 'Feat', status: 'done', startedAt: '2026-06-01T00:00:00Z',
@@ -65,7 +56,7 @@ test('withPr: live state when on, absent (no gh) when off, null when gh is missi
       assert.deepEqual(row.pr, { state: 'MERGED', url: 'https://gh/x/pull/5', number: 5, isDraft: false, mergeable: 'UNKNOWN' });
     } },
     { name: 'withPr defaults off: no pr field, no gh call', run: async () => {
-      gitInfo.reset(); // the beforeEach this row had as its own test
+      gitInfo.reset();
       const { listPipelines } = await import('../src/core/artifacts.mjs');
       let ghCalled = false;
       gitInfo.setRunner((cmd) => {
@@ -78,7 +69,7 @@ test('withPr: live state when on, absent (no gh) when off, null when gh is missi
       assert.equal(ghCalled, false);
     } },
     { name: 'withPr:true yields pr=null when gh is unavailable or the PR is closed', run: async () => {
-      gitInfo.reset(); // the beforeEach this row had as its own test
+      gitInfo.reset();
       await checkRows([
         { name: 'withPr:true but gh unavailable -> pr is null, never throws', run: async () => {
           const { listPipelines } = await import('../src/core/artifacts.mjs');
@@ -91,7 +82,7 @@ test('withPr: live state when on, absent (no gh) when off, null when gh is missi
           assert.equal(row.pr, null);
         } },
         { name: 'withPr:true with only a closed PR -> pr is null (button re-appears)', run: async () => {
-          gitInfo.reset(); // the beforeEach this row had as its own test
+          gitInfo.reset();
           const { listPipelines } = await import('../src/core/artifacts.mjs');
           stubGh({ state: 'CLOSED', url: 'https://gh/x/pull/6', number: 6 });
           const id = await seed();
@@ -112,8 +103,6 @@ test('enrichPipelinesPr batches {projectKey,id,pr} with a final done; one empty 
       stubGh({ state: 'OPEN', url: 'https://gh/x/pull/7', number: 7, isDraft: false, mergeable: 'CONFLICTING' }, prCalls);
       const idA = await seed();
       await seed();
-      // listAllPipelines derives each row's projectDir from the store_meta row; pin it
-      // to the literal `repo` so the rows are PR-enrich targets.
       writeStoreMeta(projectKey(repo), 'project', { key: projectKey(repo), path: repo, name: 'Repo' });
       const collected = [];
       let finalDone = null;
@@ -130,7 +119,7 @@ test('enrichPipelinesPr batches {projectKey,id,pr} with a final done; one empty 
       assert.equal(finalDone, true, 'the final batch flags done=true');
     } },
     { name: 'enrichPipelinesPr sends a closed-only PR (the Runs list draws it) but never records it', run: async () => {
-      gitInfo.reset(); // the beforeEach this row had as its own test
+      gitInfo.reset();
       const { enrichPipelinesPr, readPrState } = await import('../src/core/artifacts.mjs');
       stubGh({ state: 'CLOSED', url: 'https://gh/x/pull/8', number: 8 });
       const id = await seed();
@@ -153,7 +142,7 @@ test('enrichPipelinesPr batches {projectKey,id,pr} with a final done; one empty 
       assert.equal(readPrState(id).url, 'https://gh/x/pull/9');
     } },
     { name: 'enrichPipelinesPr with gh unavailable emits exactly one empty final batch', run: async () => {
-      gitInfo.reset(); // the beforeEach this row had as its own test
+      gitInfo.reset();
       const { enrichPipelinesPr } = await import('../src/core/artifacts.mjs');
       gitInfo.setRunner((cmd, args) =>
         Promise.resolve(cmd === 'gh' && args[0] === '--version'
@@ -168,7 +157,6 @@ test('enrichPipelinesPr batches {projectKey,id,pr} with a final done; one empty 
   ]);
 });
 
-// Quota stub: gh is present, but every `gh pr …` call fails as an exhausted GraphQL quota does.
 function stubQuota() {
   gitInfo.setRunner((cmd, args) => {
     if (cmd === 'gh' && args[0] === '--version') return Promise.resolve({ ok: true, stdout: 'gh 2.x', stderr: '', code: 0 });
@@ -178,7 +166,6 @@ function stubQuota() {
   });
 }
 
-// gh answers: the recorded PR reads CLOSED and the branch has no PR, so the lookup worked and found none.
 function stubClosedView(url, number) {
   gitInfo.setRunner((cmd, args) => {
     if (cmd === 'gh' && args[0] === '--version') return Promise.resolve({ ok: true, stdout: 'gh 2.x', stderr: '', code: 0 });
@@ -230,7 +217,6 @@ test('enrichPipelinesPr: a failed lookup never clears a known PR', async () => {
       stubClosedView(url, 5);
       const it = itemOf(await run(), id);
       assert.ok(it);
-      // includeClosed: the recorded PR, now closed, is the last resort — a known answer, never stale.
       assert.equal(it.pr?.state ?? null, 'CLOSED');
       assert.equal('stale' in it.pr, false);
       const fresh = await seed();
@@ -280,13 +266,6 @@ test('withPr: a failed lookup keeps the stored PR, stale', async () => {
   ]);
 });
 
-// ── The shared PR-status read under the list and run paths (#1727) ──────────
-
-/**
- * A scripted gh/git for runs on `repo`, with both stores in a temp dir. `gh.calls` records every `gh pr|api` argv;
- * `gh.fail` makes every one fail ('limit' or 'down'); branches in `gh.unpushed` have no remote-tracking ref.
- * `gh.refReads` records every `git for-each-ref` argv: one branch's remote refs, or a listing's read of every ref.
- */
 async function stored() {
   const gh = { calls: [], fail: null, unpushed: new Set(), list: [], refReads: [] };
   const ok = (v) => ({ ok: true, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '', code: 0 });
@@ -299,7 +278,6 @@ async function stored() {
         const branch = args[2].slice('refs/remotes/*/'.length);
         return ok(gh.unpushed.has(branch) ? '' : `refs/remotes/origin/${branch}\n`);
       }
-      // Every ref: each seeded run's branch, a workspace run's members included.
       const rows = getDb().prepare('SELECT branch, workspace_meta FROM pipelines').all();
       const features = new Set(rows.flatMap((r) => [...`${r.branch} ${r.workspace_meta}`.matchAll(/"feature":"([^"]+)"/g)].map((m) => m[1])));
       return ok([...features].filter((f) => !gh.unpushed.has(f)).map((f) => `refs/heads/${f} a1\nrefs/remotes/origin/${f} a1\n`).join(''));
@@ -448,7 +426,7 @@ test('the stored PR read under enrich and GET /api/runs rows', async () => {
     { name: 'MERGED never reads OPEN again', run: withStore(async (gh) => {
       const { id } = await seedOn();
       gh.list = [{ number: 5, state: 'OPEN', url }];
-      await refresh();                                  // the store holds OPEN
+      await refresh();
       persistPrState(id, { url, number: 5, state: 'MERGED' });
       const item = await refresh();
       assert.equal(item(id).pr.state, 'MERGED');

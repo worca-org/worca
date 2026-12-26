@@ -1,5 +1,3 @@
-// test/workflow-live-version-auto.test.mjs — I2: Auto and Ask match a saved twin against what that workflow RUNS
-// (readRunnableWorkflow, the version in use), and an Auto run records the version it used (D8).
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -33,7 +31,6 @@ const S = (agent, extra = {}) => ({ agent, ...extra });
 const TWIN = { name: 'Versioned twin', taskKind: 'prompt', stages: [S('planner'), S('reviewer')] };
 const REG = () => loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
 
-/** wf_twin: v1 (in use) has TWIN's topology; the draft has grown a step, so only v1 is a twin of TWIN. */
 async function versionedTwin() {
   const built = assembleShape(normalizeShape(TWIN), { registry: REG(), humanInLoop: false });
   await writeGraphWorkflow({ ...built.template, id: 'wf_twin', name: 'Twin', domain: 'coding' });

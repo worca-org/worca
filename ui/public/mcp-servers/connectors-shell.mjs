@@ -1,13 +1,9 @@
-// ui/public/mcp-servers/connectors-shell.mjs — the Connectors page's frame: the tab strip, the list toolbar and its pure
-// filters, the load-error and empty states, and the arrow-key move shared by the rail and the row lists.
-// Layout hooks use the shared Marketplace / Models classes; the page-only ones carry the `cx-` prefix.
 import { icon } from '../icons.mjs';
 import { glyphTile } from '../marketplace/kinds.mjs';
 import { h } from '../dom.mjs';
 
 export const CX_TABS = [['sets', 'Sets', 'connectors'], ['servers', 'Servers', 'connectors/servers'], ['skills', 'Skills', 'connectors/skills']];
 
-/** nav.tabs.mk-tabs > a.tab.mk-tab[href] with a count each; a count not loaded yet is `hidden`. */
 export function renderTabs(doc, { view, counts = {} }) {
   const nav = h(doc, 'nav', 'tabs mk-tabs');
   nav.setAttribute('aria-label', 'Connectors sections');
@@ -24,8 +20,6 @@ export function renderTabs(doc, { view, counts = {} }) {
   return nav;
 }
 
-/** div.mk-head: the tabs, then the tab's own actions, then `howto` (the page's How it works button) in the slot
- *  span Marketplace's head ends in. */
 export function renderHead(doc, { tabs, actions = [], howto = null }) {
   const head = h(doc, 'div', 'mk-head');
   const acts = h(doc, 'div', 'mk-head-actions');
@@ -39,7 +33,6 @@ export function renderHead(doc, { tabs, actions = [], howto = null }) {
   return head;
 }
 
-// ── filters (pure) ──────────────────────────────────────────────────────────────────────────────────
 const has = (text, q) => String(text || '').toLowerCase().includes(q);
 const matchesQ = (q, ...texts) => !q || texts.some((t) => has(t, q.trim().toLowerCase()));
 
@@ -62,7 +55,6 @@ export function serverChipCounts(servers, { q = '', source = '' } = {}) {
   return Object.fromEntries(Object.entries(serverChip).map(([k, f]) => [k, base.filter(f).length]));
 }
 
-/** A skill that needs a look: invalid, declares hooks, has an update, reads plugin-root files, or its plugin is off (D3). */
 export const skillNeedsAttention = (x) => x.valid === false || !!(x.frontmatter && (x.frontmatter.hooks || x.frontmatter.pluginRootRefs))
   || !!x.updateAvailable || x.pluginEnabled === false;
 const skillChip = {
@@ -84,13 +76,11 @@ export function skillChipCounts(skills, { q = '', source = '' } = {}) {
   return Object.fromEntries(Object.entries(skillChip).map(([k, f]) => [k, base.filter(f).length]));
 }
 
-/** "All sources" then each distinct key, sorted. */
 export function sourceOptions(rows, keyOf) {
   const keys = [...new Set(rows.map(keyOf).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   return [{ value: '', label: 'All sources' }, ...keys.map((k) => ({ value: k, label: k }))];
 }
 
-// ── the toolbar (Models Catalogue grammar) ──────────────────────────────────────────────────────────
 const CHIPS = {
   servers: [['all', 'All'], ['in-set', 'In a set'], ['no-set', 'Not in a set'], ['needs-setup', 'Needs setup']],
   skills: [['all', 'All'], ['imported', 'Imported'], ['plugins', 'From plugins'], ['attention', 'Needs attention']],
@@ -127,7 +117,6 @@ export function renderToolbar(doc, { kind, filters, counts = {}, sources = [] })
   return bar;
 }
 
-// ── states ──────────────────────────────────────────────────────────────────────────────────────────
 export function renderLoadError(doc, { what, cause, retryAct = 'retry' }) {
   const box = h(doc, 'div', 'empty-line is-err');
   box.setAttribute('role', 'alert');
@@ -141,7 +130,6 @@ export function renderLoadError(doc, { what, cause, retryAct = 'retry' }) {
   return box;
 }
 
-/** The empty state of a whole tab. */
 export function renderEmpty(doc, { title, line, action = null, glyph = 'plug', tone = 'mcp' }) {
   const box = h(doc, 'div', 'mk-empty');
   box.append(glyphTile(doc, glyph, tone, { size: 'lg' }), h(doc, 'p', 'mk-empty-title', title), h(doc, 'p', 'mk-meta', line));
@@ -149,14 +137,12 @@ export function renderEmpty(doc, { title, line, action = null, glyph = 'plug', t
   return box;
 }
 
-/** The empty state of a section (or of a filtered list). */
 export function emptyLine(doc, text, button = null) {
   const p = h(doc, 'p', 'empty-line', text);
   if (button) p.append(' ', button);
   return p;
 }
 
-/** ArrowUp/ArrowDown/Home/End over `items`: the element to focus, clamped at both ends; null for any other key. */
 export function moveInList(e, items, current) {
   if (!items.length) return null;
   const at = items.indexOf(current);

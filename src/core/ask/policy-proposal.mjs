@@ -1,14 +1,3 @@
-// src/core/ask/policy-proposal.mjs
-// The ONE validator behind mcp__worca__propose_policy_change, the pure document edit it proposes,
-// and the event/notice text of the policy card. Pure: every reader is injected (policy-deps.mjs
-// binds the real ones), so the MCP child validates for the model's self-correction and the parent
-// turn re-validates authoritatively (the metrics-proposal.mjs split). Nothing here writes —
-// applying a card is the server's business (ui/server/card-kinds.mjs), behind the user's click.
-//
-// Why a card at all (docs/team-policy.md "Chat"): every kind pushes to a shared branch or
-// changes what a whole team's runs start from. Outward-facing and read by teammates — never a
-// direct tool. Continuing past a team cap is deliberately NOT a kind: that override carries a
-// person's reason and stays on the pause banner.
 import { ASK_LIMITS } from './limits.mjs';
 import { holdsHidingMark } from './mask-guard.mjs';
 import { FIELDS, fieldMeta, normalizeEntry, normalizePolicyDoc, KINDS } from '../policy/registry.mjs';
@@ -67,7 +56,6 @@ export const POLICY_ERRORS = Object.freeze({
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 
-/** One entry as a single line: "soft $25.00 · pause · reason required". */
 export function describeEntry(key, entry) {
   if (!entry) return null;
   const meta = fieldMeta(key);
@@ -79,10 +67,6 @@ export function describeEntry(key, entry) {
   return bits.join(' · ');
 }
 
-/**
- * Normalise the model's edit ops against the CURRENT document. Returns {ops} or {errors}.
- * ops: { set:[{key, block, entry}], unset:[{key, block}], title?, notes? } — entries validated.
- */
 export function normalizeEditOps(raw, doc) {
   const errors = [];
   const set = Array.isArray(raw.set) ? raw.set : raw.set == null ? [] : null;
@@ -113,7 +97,6 @@ export function normalizeEditOps(raw, doc) {
       else { errors.push(POLICY_ERRORS.kindRequired(key, meta.kinds)); return; }
     }
     if (!KINDS.includes(kind)) { errors.push(`${key}: kind must be one of ${meta.kinds.join(' | ')}`); return; }
-    // Attributes not given keep the current entry's (raising a cap keeps its onBreach / reason rule).
     const rawEntry = { kind, value: op.value };
     for (const a of meta.attrs || []) {
       if (op[a] !== undefined && op[a] !== null) rawEntry[a] = op[a];
@@ -151,7 +134,6 @@ export function normalizeEditOps(raw, doc) {
   return { ops };
 }
 
-/** Apply normalised ops to a document (a copy). Pure; the publisher re-validates the result. */
 export function applyEditOps(doc, ops) {
   const next = clone(doc) || {};
   next.fields = isObj(next.fields) ? next.fields : {};
@@ -164,11 +146,9 @@ export function applyEditOps(doc, ops) {
   return next;
 }
 
-/** Human lines for the card: one per changed field (before → after), title and notes last. */
 export function describeChanges(doc, next) {
   const out = [];
   for (const block of ['fields', 'workspaceRuns']) {
-    // Registry order, like the editor and the branch file.
     const keys = FIELDS.map((f) => f.key).filter((k) => doc?.[block]?.[k] || next?.[block]?.[k]);
     for (const key of keys) {
       const a = doc?.[block]?.[key] || null;
@@ -185,12 +165,6 @@ export function describeChanges(doc, next) {
   return out;
 }
 
-/**
- * @param {{listProjects:() => Promise<Array<{key,name,path}>>, readWorkspace:(id) => Promise<object|null>,
- *          projectKeyOf:(path) => string, projectStatus:(p) => Promise<object>,
- *          scopePolicy:(scope) => Promise<{meta, r, canPublish:boolean}>,
- *          followersOf?:(home) => Promise<string[]>}} readers
- */
 export function createPolicyChangeValidator({ listProjects, readWorkspace, projectKeyOf, projectStatus, scopePolicy, followersOf = null }) {
   const nameOf = (p) => clip(p.name || p.key, 120);
   const findProject = async (key) => (await listProjects()).find((x) => x && x.key === key) || null;
@@ -234,7 +208,6 @@ export function createPolicyChangeValidator({ listProjects, readWorkspace, proje
       if (sameMetricsSlug(st.slug, delegateTo)) return { ok: false, errors: [POLICY_ERRORS.followSelf(card.projectName)] };
       if (st.present && !st.delegateTo) return { ok: false, errors: [POLICY_ERRORS.carriesNotMarker(card.projectName)] };
       if (st.present && sameMetricsSlug(st.delegateTo, delegateTo)) return { ok: false, errors: [POLICY_ERRORS.alreadyFollows(card.projectName, delegateTo)] };
-      // The core follows only a project registered HERE that carries a policy itself (no chains).
       let target = null;
       for (const q of await listProjects()) {
         if (!q || q.key === p.key) continue;
@@ -301,7 +274,6 @@ export function createPolicyChangeValidator({ listProjects, readWorkspace, proje
       return { ok: true, card };
     }
 
-    // workspace_home / route_members
     if (!workspaceId) return { ok: false, errors: [POLICY_ERRORS.workspaceRequired(kind)] };
     const ws = await readWorkspace(workspaceId);
     if (!ws) return { ok: false, errors: [POLICY_ERRORS.unknownWorkspace(clip(workspaceId, 120))] };
@@ -335,7 +307,6 @@ export function createPolicyChangeValidator({ listProjects, readWorkspace, proje
       ];
       return { ok: true, card };
     }
-    // route_members
     const { r } = await scopePolicy({ kind: 'workspace', id: ws.id });
     if (!r || !r.ok) return { ok: false, errors: [POLICY_ERRORS.noHome(card.workspaceName)] };
     const home = members.find((x) => x.key === homeKey) || null;
@@ -350,8 +321,6 @@ export function createPolicyChangeValidator({ listProjects, readWorkspace, proje
   };
 }
 
-/** The chat's scope as the target of a change that names none, for the kinds that fit it.
- *  The tool (policy-tools.mjs) and the turn that mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
 export function pin(input, pinnedScope) {
   const inp = isObj(input) ? input : {};
   if (str(inp.projectKey) || str(inp.workspaceId)) return inp;
@@ -361,8 +330,6 @@ export function pin(input, pinnedScope) {
   return inp;
 }
 
-/** `[worca event] …` — the synthetic turn's prompt after the user acted on a policy card. */
 export const policyEventPrompt = (answer) => cardEventPrompt('policy', answer, { summary: 160, error: 200, detail: 300 });
 
-/** The user-row notice above the event turn. */
 export const policyNoticeText = (answer) => cardNoticeText(answer, { summary: 120 });

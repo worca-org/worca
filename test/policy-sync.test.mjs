@@ -1,7 +1,3 @@
-// test/policy-sync.test.mjs
-// The worca-policy branch end to end against real bare origins (src/core/policy/sync.mjs):
-// enable here / follow, discovery cache, the resolver (own, followed, chains refused), publish
-// (commit + push, unchanged, rejected verbatim), statuses, workspace home + routing.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, existsSync, writeFileSync } from 'node:fs';
@@ -23,7 +19,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'pre-receive hooks / sh not portable to win32' : false;
 const root = tmpDir('worca-policy-sync-');
-useGitSandbox(before, after);   // FIRST: pins HOME / USERPROFILE / GIT_CONFIG_GLOBAL
+useGitSandbox(before, after);
 useTempHome(after);
 after(() => rmSync(root, { recursive: true, force: true }));
 afterEach(() => { teamGit.reset(); policyEvents.removeAllListeners('changed'); });
@@ -63,7 +59,6 @@ test('enable here: orphan branch with README + an EMPTY policy, worktree, cache;
   const res = await resolveProjectPolicy(gw);
   assert.equal(res.ok, true); assert.equal(res.home, 'gateway'); assert.equal(res.delegated, false); assert.equal(res.homeDir, gw);
   assert.ok(events.includes('created'));
-  // A second enable joins.
   assert.equal((await enableTeamPolicy(gw, { mode: 'here' })).action, 'joined');
 });
 
@@ -72,7 +67,7 @@ test('enable is refused without an origin remote; follow refuses self, unknown a
   await assert.rejects(enableTeamPolicy(dir, {}), { code: 'NO_ORIGIN' });
   await assert.rejects(enableTeamPolicy(billing, { mode: 'follow', delegateTo: 'billing' }), { code: 'DELEGATE_INVALID' });
   await assert.rejects(enableTeamPolicy(billing, { mode: 'follow', delegateTo: 'nowhere/x' }), { code: 'DELEGATE_INVALID' });
-  await assert.rejects(enableTeamPolicy(billing, { mode: 'follow', delegateTo: 'edge' }), { code: 'DELEGATE_INVALID' }); // edge carries no policy
+  await assert.rejects(enableTeamPolicy(billing, { mode: 'follow', delegateTo: 'edge' }), { code: 'DELEGATE_INVALID' });
   await assert.rejects(enableTeamPolicy(billing, { mode: 'nope' }), { code: 'BAD_REQUEST' });
 });
 
@@ -92,7 +87,6 @@ test('publish: validates strictly, commits one file, discovery sees the new head
   assert.equal(doc.updatedBy, 'm dev'); assert.ok(doc.updatedAt);
   const prefs = readTeamPolicyPrefs(projectKey(gw));
   assert.equal(prefs.headSha, out.sha); assert.equal(prefs.doc.fields['cost.totalLimitUsd'].value, 150);
-  // Publishing the same document again commits nothing.
   const again = await publishPolicy(gw, prefs.doc);
   assert.equal(again.unchanged, true);
   assert.equal(git(gwBare, 'rev-list', '--count', POLICY_BRANCH), '2');
@@ -110,13 +104,12 @@ test('follow: a marker branch on billing; the resolver returns the home doc; bil
   const s = await projectPolicyStatus({ key: projectKey(billing), name: 'billing', path: billing, exists: true });
   assert.equal(s.delegateState, 'ok'); assert.equal(s.home, 'gateway'); assert.equal(s.homeKey, projectKey(gw)); assert.equal(s.caps.pipeline.value, 10); assert.equal(s.fieldCount, 4);
   const twice = join(root, 'M', 'gateway');
-  if (existsSync(twice)) {   // where letter case does not count: an older Worca let the folder be registered twice
+  if (existsSync(twice)) {
     getDb().prepare("INSERT INTO projects (key, name, path, created_at) VALUES ('gateway-00000002', 'GATEWAY 2', ?, '2001-01-01')").run(twice);
     const own = await projectPolicyStatus({ key: projectKey(gw), name: 'gateway', path: gw, exists: true });
     getDb().prepare("DELETE FROM projects WHERE key = 'gateway-00000002'").run();
     assert.equal(own.homeKey, projectKey(gw), 'the project with just the path of the home');
   }
-  // No chains: edge may not follow billing.
   await assert.rejects(enableTeamPolicy(edge, { mode: 'follow', delegateTo: 'billing' }), { code: 'DELEGATE_INVALID' });
 });
 
@@ -157,10 +150,9 @@ test('publish against a protected branch: PUSH_REJECTED, stderr verbatim, the ri
 
 test('discovery: TTL-gated, offline keeps the verdict, a moved head refetches and emits updated', { skip }, async () => {
   const before = readTeamPolicyPrefs(projectKey(gw));
-  const cached = await discoverPolicy(gw);            // within TTL: no git
+  const cached = await discoverPolicy(gw);
   assert.equal(cached.checkedAt, before.checkedAt);
   const events = []; policyEvents.on('changed', (e) => events.push(e.action));
-  // Simulate a teammate's publish: push a new commit on the branch from another clone.
   const other = cloneAs(root, 'other', gwBare, 'gateway');
   git(other, 'fetch', '-q', 'origin', POLICY_BRANCH); git(other, 'checkout', '-q', '--detach', `origin/${POLICY_BRANCH}`);
   const doc = policyOn(gwBare); doc.fields['cost.pipelineLimitUsd'].value = 12;
@@ -169,7 +161,6 @@ test('discovery: TTL-gated, offline keeps the verdict, a moved head refetches an
   const fresh = await discoverPolicy(gw, { force: true });
   assert.equal(fresh.doc.fields['cost.pipelineLimitUsd'].value, 12);
   assert.ok(events.includes('updated'));
-  // Offline: the ls-remote fails; verdict and checkedAt are kept, the error is noted.
   teamGit.setGit(async (cwd, args) => (args[0] === 'ls-remote' ? { ok: false, code: 128, stdout: '', stderr: 'fatal: unable to access' } : teamGit.defaultGit(cwd, args)));
   const off = await discoverPolicy(gw, { force: true });
   assert.equal(off.present, true); assert.equal(off.checkedAt, fresh.checkedAt); assert.match(off.lastDiscoveryError, /unable to access/);
@@ -193,9 +184,8 @@ test('workspace: home pointer, resolve through a following member, autoPolicyHom
   const ws = await createWorkspace({ name: 'IoT Platform', projectPaths: [gw, billing, edge] });
   assert.equal(ws.policyProject, null);
   assert.deepEqual(await resolveWorkspacePolicy(ws.id), { ok: false, reason: 'no-home' });
-  // Every resolving member (gw own, billing follows gw) shares one home → auto-pick.
   assert.equal(await autoPolicyHome(ws), gw);
-  await updateWorkspace(ws.id, { policyProject: billing });   // a FOLLOWING member is a valid home
+  await updateWorkspace(ws.id, { policyProject: billing });
   const r = await resolveWorkspacePolicy(ws.id);
   assert.equal(r.ok, true); assert.equal(r.home, 'gateway'); assert.equal(r.delegated, true); assert.equal(r.workspace.id, ws.id);
   const st = await workspacePolicyStatus(await readWorkspace(ws.id));
@@ -212,18 +202,15 @@ test('workspace: home pointer, resolve through a following member, autoPolicyHom
   const gwHome = scopes.homes.find((h) => h.slug === 'gateway');
   assert.ok(gwHome, 'gateway is a home (the earlier hand-edited fixtures are homes of their own)');
   assert.deepEqual([...gwHome.usedBy].sort(), ['billing', 'edge', 'gateway']);
-  // Not a member → BAD_REQUEST from the workspace store; a stale home → home-stale.
   await assert.rejects(updateWorkspace(ws.id, { policyProject: '/nope' }), { code: 'BAD_REQUEST' });
   writeTeamPolicyPrefs(projectKey(billing), { delegateTo: 'gateway', present: true, docKnown: true, doc: { schema: 1, fields: {}, delegateTo: 'gateway' } });
 });
 
 test('discovery: a head cached by a build that did not know a field is read again once this build knows it', { skip }, async () => {
-  // MCP registry spec §11.1: a teammate on an older Worca caches the doc with `mcp.required` dropped as an unknown field;
-  // after the upgrade the same head must be read again, or the field stays lost until the team's next publish.
   const key = projectKey(gw);
   const now = await discoverPolicy(gw, { force: true });
   assert.equal(now.doc.fields['cost.totalLimitUsd'].value, 150);
-  const { 'cost.totalLimitUsd': _dropped, ...fields } = now.doc.fields;   // eslint-disable-line no-unused-vars
+  const { 'cost.totalLimitUsd': _dropped, ...fields } = now.doc.fields;
   writeTeamPolicyPrefs(key, { doc: { ...now.doc, fields }, warnings: ['unknown field cost.totalLimitUsd', 'unknown field future.field'] });
   const events = []; policyEvents.on('changed', (e) => events.push(e.action));
   const fresh = await discoverPolicy(gw, { force: true });
@@ -231,7 +218,6 @@ test('discovery: a head cached by a build that did not know a field is read agai
   assert.equal(fresh.doc.fields['cost.totalLimitUsd'].value, 150, 'the known field is back without a new publish');
   assert.deepEqual(fresh.warnings, []);
   assert.deepEqual(events, ['updated'], 'the open policy views repaint (team-policy-changed)');
-  // A field this build does not know either is no reason to read again (no loop); a workspaceRuns field it knows is.
   writeTeamPolicyPrefs(key, { warnings: ['unknown field future.field'] });
   const calls = [];
   teamGit.setGit(async (cwd, args) => { calls.push(args[0]); return teamGit.defaultGit(cwd, args); });
@@ -254,7 +240,7 @@ test('an old-spelling self-reference is DELEGATE_SELF (red today: DELEGATE_UNKNO
 test('workspace card: a member following the home under its old Azure slug reads follows-home (cycle-3 M1)', async () => {
   const h = tmpDir('worca-policy-wsh-');
   const m = tmpDir('worca-policy-wsm-');
-  git(h, 'init', '-q'); git(m, 'init', '-q');       // checkNewMembers (workspaces.mjs) needs git work trees
+  git(h, 'init', '-q'); git(m, 'init', '-q');
   const now = new Date().toISOString();
   writeTeamPolicyPrefs(projectKey(h), { present: true, hasOrigin: true, docKnown: true, slug: 'dev.azure.com/acme/shop/shop', delegateTo: null,
     doc: { schema: 1, fields: {} }, checkedAt: now });

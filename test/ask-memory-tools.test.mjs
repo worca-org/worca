@@ -1,6 +1,3 @@
-// test/ask-memory-tools.test.mjs — the four memory tools over fake deps (scope matrix, modes, errors),
-// the real bundle on a temp home (agent-memory-design.md §9.1, B3, B24). The read-only source scans are
-// rows of ask-tools' write-free guard.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { existsSync, writeFileSync } from 'node:fs';
@@ -59,8 +56,6 @@ test('P4 scope resolution: a write\'s explicit projectKey must be the chat\'s pr
   assert.equal(pinned.calls[0][1], 'projects/demo-00000001/a');
   const page = fakeTools({ pin: null });
   await assert.rejects(() => page.tools.call('remember', { scope: 'project', name: 'a', body: 'A' }), { name: 'AskToolError', message: `remember: ${scopeRefusalText(null)}` });
-  // I2-#6: a project removed from the registry after it was pinned (or after the page moved on)
-  // must not create a scope for a project that no longer exists — the explicit path already checked.
   const stale = fakeTools({ pin: { projectKey: 'ghost-00000009' } });
   await assert.rejects(() => stale.tools.call('remember', { scope: 'project', name: 'a', body: 'A' }),
     { name: 'AskToolError', message: 'remember: project "ghost-00000009" is no longer registered — use list_projects' });
@@ -84,7 +79,6 @@ test('remember: replace vs append, description/paths kept when omitted, paths as
   assert.equal(r.created, false); assert.equal(r.mode, 'append');
   assert.deepEqual(calls.at(-1)[2], { body: 'Also no emoji.', description: undefined, paths: undefined, mode: 'append' }, 'omitted meta is passed as undefined: the bundle keeps the existing values');
   assert.equal(store.get('global/style').body, 'Terse.\n\nAlso no emoji.\n');
-  // Models commonly send JSON null for an optional field: null means "omitted", never "clear".
   await tools.call('remember', { scope: 'global', name: 'style', body: 'Still terse.', mode: 'append', description: null, paths: null });
   assert.deepEqual(calls.at(-1)[2], { body: 'Still terse.', description: undefined, paths: undefined, mode: 'append' }, 'null meta is treated as omitted');
   await tools.call('remember', { scope: 'global', name: 'style', body: 'x', paths: ['a/**', ' b '] });
@@ -116,7 +110,6 @@ test('list_memory / read_memory / forget over the fake store: B24 shapes, every 
   const f = await tools.call('read_memory', { scope: 'global', name: 'testing' });
   assert.deepEqual(f, { scope: 'global', projectKey: null, name: 'testing', description: 'How tests run', paths: ['test/**'], source: 'ask:t', updated: 'U', body: 'npm ci.\n' },
     'B24: the parsed meta + body, and NO `text` — the model never needs the fence twice');
-  // B24/I2-#4: a credential that leaked into a memory body or hook never reaches the transcript.
   store.set('global/secrets', { description: `token ghp_${'a'.repeat(24)} in the hook`, paths: [], body: `Use ghp_${'b'.repeat(24)} for CI.\n` });
   const red = await tools.call('read_memory', { scope: 'global', name: 'secrets' });
   assert.equal(red.body, 'Use ghp_<redacted> for CI.\n');
@@ -162,13 +155,11 @@ test('the REAL memory bundle: remember/forget through the store (ask: source, sn
     } },
     { name: 'the REAL bundle: No project (even with a stale page projectDir) has no project memory to default to; contextProjectKey is gone; a pinned workspace still needs a member key', run: async () => {
       const p = (await addProject({ name: 'pagemem', path: gitDir('pagemem') })).find((x) => x.name === 'pagemem');
-      // What ask-panel.mjs sends on the New / Running / Projects pages: a projectDir, no projectKey.
       const page = createThread();
       updateThread(page.id, { context: { view: 'new', projectDir: p.path, pinned: false } });
       const tools = createAskTools({ ...defaultToolDeps({ threadId: page.id }), ...defaultMemoryDeps({ threadId: page.id }) });
       await assert.rejects(() => tools.call('remember', { scope: 'project', name: 'pagefollow', body: 'From the page.\n' }), { message: `remember: ${scopeRefusalText(null)}` });
       assert.equal('contextProjectKey' in defaultMemoryDeps({ threadId: page.id }).memory, false);
-      // MCP registry §9.1: the generic dropdown fallback is not the page's project — memory never defaults to it.
       const fallback = createThread();
       updateThread(fallback.id, { context: { view: 'settings', projectDir: p.path, projectSource: 'fallback', pinned: false } });
       const fbTools = createAskTools({ ...defaultToolDeps({ threadId: fallback.id }), ...defaultMemoryDeps({ threadId: fallback.id }) });
@@ -262,7 +253,6 @@ test('remember, the REAL bundle: a credential read_memory hid is never replaced 
       await writeMemory(memoryRoot(), projectScope(p.key), 'person', text('p2', 'Rotated 2026-12-20.'), { source: 'user' });
       await assert.rejects(tools.call('remember', { ...at, name: 'person', body: before }), /redacted value .*changed since you read it.*read_memory/);
       assert.equal((await saved('person')).body, text('p2', 'Rotated 2026-12-20.'));
-      // Renamed, and its login changed on the Memory page meanwhile: the note as it reads now is saved whole.
       await tools.call('remember', { ...at, name: 'person-2', body: (await tools.call('read_memory', { ...at, name: 'person' })).body });
       assert.equal((await saved('person-2')).body, text('p2', 'Rotated 2026-12-20.'));
     } },
@@ -275,15 +265,12 @@ test('remember, the REAL bundle: a credential read_memory hid is never replaced 
         for (let i = 0; i < edits; i++) await tools.call('remember', { ...at, name, body: `${seen}Checked ${i}.\n` });
         const now = `${text('l4ter', 'In use since 2024.')}Rotated.\n`;
         await theirs(name, now);
-        // The chat still holds its first read, and changes another line of it.
         await assert.rejects(tools.call('remember', { ...at, name, body: seen.replace('2024', '2023') }), /redacted value .*changed since you read it.*read_memory/);
         assert.equal((await saved(name)).body, now, name);
-        // Read again, the same change goes in, with the new login.
         const fresh = (await tools.call('read_memory', { ...at, name })).body;
         await tools.call('remember', { ...at, name, body: fresh.replace('2024', '2023') });
         assert.equal((await saved(name)).body, now.replace('2024', '2023'));
       }
-      // Another note of the scope is not somebody else's change: the chat's own older text of this one still goes back.
       await tools.call('remember', { ...at, name: 'own', body: text('1st', 'A.') });
       const first = (await tools.call('read_memory', { ...at, name: 'own' })).body;
       await tools.call('remember', { ...at, name: 'own', body: text('2nd', 'B.') });
@@ -310,7 +297,6 @@ test('remember, the REAL bundle: a credential read_memory hid is never replaced 
       await tools.call('forget', { ...at, name: 'old' });
       await tools.call('remember', { ...at, name: 'new', body: seen });
       assert.equal((await saved('new')).body, 'Login: amqp://svc:q0pw@mq/one\n');
-      // A section moved to a note of its own after it was cut from the first one.
       await tools.call('remember', { ...at, name: 'new', body: 'No login here.\n' });
       await tools.call('remember', { ...at, name: 'split', body: seen });
       assert.equal((await saved('split')).body, 'Login: amqp://svc:q0pw@mq/one\n');
@@ -320,7 +306,6 @@ test('remember, the REAL bundle: a credential read_memory hid is never replaced 
       await removeMemory(memoryRoot(), projectScope(p.key), 'theirs', { source: 'user' });
       await assert.rejects(tools.call('remember', { ...at, name: 'mine', body: theirs }), /redacted value .*changed or removed/);
       assert.equal(await saved('mine'), null);
-      // A sandbox run's held note is not Chat's to know about: the refusal reads as if there had never been one.
       await writeMemory(memoryRoot(), projectScope(p.key), 'held', 'Login: amqp://svc:h3ld@mq/three\n', { source: 'sandbox:pl_1' });
       await removeMemory(memoryRoot(), projectScope(p.key), 'held', { source: 'user' });
       const { redactTagged } = await import('../src/core/ask/mark-tags.mjs');
@@ -347,7 +332,6 @@ test('remember, the REAL bundle: a credential read_memory hid is never replaced 
       assert.equal((await saved('db')).body, text('0ldpw', 'In use since 2025.\nAsk Ana.'), 'its own text edited');
       await tools.call('remember', { ...at, name: 'db', body: fresh });
       assert.equal((await saved('db')).body, text('n3wpw', 'Rotated 2026-12-20.'));
-      // Renamed (db-new → live), rotated by the person there, renamed back: the login of the note that is there counts.
       await tools.call('remember', { ...at, name: 'live', body: fresh });
       await tools.call('forget', { ...at, name: 'db-new' });
       await writeMemory(memoryRoot(), projectScope(p.key), 'live', text('n3wer', 'Rotated 2026-12-21.'), { source: 'user' });
@@ -406,7 +390,7 @@ test('team memory, the REAL bundle: the Ask mount carries an opted-in project\'s
   const { readdirSync } = await import('node:fs');
   const p = (await addProject({ name: 'teamask', path: gitDir('teamask') })).find((x) => x.name === 'teamask');
   writeProjectSettings({ projectKey: p.key }, { 'memory.team': true });
-  const at = new Date().toISOString();   // a fresh snapshot: the turn's background refresh does not fetch
+  const at = new Date().toISOString();
   const entry = (name, body) => team.noteEntry(name, teamNoteText({ name, description: `About ${name}`, paths: [], updated: at }, body, { author: 'Ana' }));
   team.writeSnapshot(p.key, { schema: 1, branch: 'worca-memory', headSha: 'f'.repeat(40), fetchedAt: at, missing: false,
     notes: { deploy: entry('deploy', 'Migrate first.'), style: entry('style', 'Team style.') } });
@@ -415,14 +399,12 @@ test('team memory, the REAL bundle: the Ask mount carries an opted-in project\'s
   const teamDir = join(base, '.claude', 'rules', 'worca', 'team');
   assert.deepEqual(readdirSync(teamDir), ['deploy.md'], 'style is shadowed by the local note');
   const th = createThread();
-  updateThread(th.id, { context: { pinned: true, projectKey: p.key } });   // P4: writes go to the chat's own project
+  updateThread(th.id, { context: { pinned: true, projectKey: p.key } });
   const tools = createAskTools({ ...defaultToolDeps({ threadId: th.id }), ...defaultMemoryDeps({ threadId: th.id }) });
   const listed = await tools.call('list_memory', { scope: 'project', projectKey: p.key });
   assert.deepEqual(listed.project.team.map((t) => [t.name, t.author, t.shadowed]), [['deploy', 'Ana', false], ['style', 'Ana', true]]);
   const read = await tools.call('read_memory', { scope: 'project', projectKey: p.key, name: 'deploy' });
   assert.deepEqual([read.layer, read.readOnly, read.author], ['team', true, 'Ana']);
-  // remember on a team-only note changes THAT note (D2): append adds under the team's body, an omitted hook keeps the
-  // team's — the write replaces the team version for everyone, so it must never drop the teammate's text.
   await tools.call('remember', { scope: 'project', projectKey: p.key, name: 'deploy', mode: 'append', body: 'Also warm the cache.' });
   const changed = await readMemory(memoryRoot(), projectScope(p.key), 'deploy');
   assert.match(changed.body, /Migrate first\.\n\nAlso warm the cache\./);
@@ -440,12 +422,12 @@ test('team memory, the REAL bundle: remember of a teammate\'s note keeps a hook 
   const p = (await addProject({ name: 'teamhook', path: gitDir('teamhook') })).find((x) => x.name === 'teamhook');
   writeProjectSettings({ projectKey: p.key }, { 'memory.team': true });
   const at = new Date().toISOString();
-  const hook = `Read before deploying: ${'the staging pipeline needs a manual approval, '.repeat(4)}end.`;   // a teammate's cap is higher
+  const hook = `Read before deploying: ${'the staging pipeline needs a manual approval, '.repeat(4)}end.`;
   assert.ok(hook.length > 160);
   team.writeSnapshot(p.key, { schema: 1, branch: 'worca-memory', headSha: 'f'.repeat(40), fetchedAt: at, missing: false, deleted: [],
     notes: { longhook: team.noteEntry('longhook', teamNoteText({ name: 'longhook', description: hook, paths: [], updated: at }, 'Team body.', { author: 'Ana' })) } });
   const th = createThread();
-  updateThread(th.id, { context: { pinned: true, projectKey: p.key } });   // P4: writes go to the chat's own project
+  updateThread(th.id, { context: { pinned: true, projectKey: p.key } });
   const tools = createAskTools({ ...defaultToolDeps({ threadId: th.id }), ...defaultMemoryDeps({ threadId: th.id }) });
   await tools.call('remember', { scope: 'project', projectKey: p.key, name: 'longhook', mode: 'append', body: 'Also warm the cache.' });
   const changed = await readMemory(memoryRoot(), projectScope(p.key), 'longhook');
@@ -510,7 +492,6 @@ test('remember, the REAL bundle: a note another process saves between the read a
   const tools = createAskTools({ ...defaultToolDeps({ threadId: createThread().id }), ...defaultMemoryDeps({ threadId: createThread().id }) });
   const file = join(memoryRoot(), 'global', 'raced.md');
   const theirs = '---\nname: raced\n---\nTheir line.\n';
-  // The snapshot copy stands between the two: the other process saves right after it.
   const during = async (fn) => {
     const real = fs.promises.cp;
     let left = 1;

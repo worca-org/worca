@@ -1,7 +1,3 @@
-// v60: seed AND refresh the shipped Promo video workflow (wf_promo_video) as a v2 row — the V41
-// (Presentation) / V55 (Architecture) shape for a third shipped graph. A fresh DB and a DB stamped at
-// v59 both gain it; an archived row or a user's own live row holding the id is never resurrected or
-// rewritten; a user-edited seed is left alone by the refresh that runs on every later bump.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

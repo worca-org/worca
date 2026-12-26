@@ -1,4 +1,3 @@
-// test/wsmap-render.test.mjs — the generated description under a hard line budget (wsmap P1, spec §6.7).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -85,7 +84,6 @@ test('nothing mapped: zero edges, every member none — the description still st
 
 function bigMap(nMembers, nEdges) {
   const keys = Array.from({ length: nMembers }, (_, i) => `member-${String(i).padStart(3, '0')}`);
-  // Edge i joins member (i mod n) to the member (1 + ⌊i/n⌋ mod (n-1)) places later: distinct pairs.
   const edges = Array.from({ length: nEdges }, (_, i) => {
     const a = i % nMembers;
     const b = (a + 1 + (Math.floor(i / nMembers) % (nMembers - 1))) % nMembers;
@@ -138,7 +136,6 @@ test('a member key, an edge kind or an evidence line with newlines never adds li
     assert.ok(countLines(text) <= budget, `budget ${budget}: got ${countLines(text)} lines`);
     assert.ok(!/\n# /.test(text.slice(1)), 'no second heading');
   }
-  // A corrupt map_json: a prototype-named kind is just a word, an object in `order` is no label.
   const odd = { ...map, edges: [edge('b', key, 'constructor', 'other:y', 'y')], order: [[JSON.parse('{"toString":null}'), 'b']] };
   const text = renderWorkspaceDescription({ name: 'W', map: odd, budget: 300 });
   assert.ok(text.includes(': constructor; y') && !text.includes('native code'), text);
@@ -166,8 +163,6 @@ test('an escaped tag, a tag glued to a bare URL and a note that starts with inli
   const synthesis = { version: 1, overview: 'Escaped \\\\<style> and www.x.io<textarea> stay text.',
     coordination: ['`shared-lib` must release before `web`.', '```js', 'see https://x.io/search/<title> b'], orderNotes: '' };
   const text = renderWorkspaceDescription({ name: 'Shop', map, synthesis, budget: 300 });
-  // An even run of backslashes (none included) before a tag opener leaves the tag live; the page sanitizer then drops
-  // every later section with it. A bare URL swallows a backslash, so inside one the opener is an entity.
   assert.equal(/(^|[^\\])(\\\\)*<[A-Za-z!?/]/m.test(text), false, text);
   const lines = text.split('\n');
   assert.ok(lines.includes('- web (`web`): repo: "A drop-in \\<textarea> replacement"'), 'an escaped tag gains no second backslash');
@@ -192,7 +187,7 @@ test('a note, name or overview shaped like a rule, a list or a link definition s
   const synthesis = { version: 1, overview: '[x]: https://example.test', coordination: ['---', '--', '- -', '* * *', '+ plus', '-5% latency', '3.0 API', '| a | b |'], orderNotes: '___' };
   const lines = renderWorkspaceDescription({ name: 'Shop', map, synthesis, budget: 300 }).split('\n');
   for (const want of ['\\[x]: https://example.test', '- \\---', '- \\--', '- \\- -', '- \\* * *', '- \\+ plus', '\\___',
-    '- -5% latency', '- 3.0 API', '- | a | b |']) assert.ok(lines.includes(want), want); // the last three: no block start, left as written
+    '- -5% latency', '- 3.0 API', '- | a | b |']) assert.ok(lines.includes(want), want);
   assert.ok(lines.some((l) => l.startsWith('- 1\\. Web (`web`)')), 'a numbered name opens no nested list');
   const odd = { ...map, edges: [JSON.parse('{"id":"x_000000000009","from":"web","to":"billing-api","kind":"http","display":{"toString":null},"evidence":{"from":[{"file":{"toString":null},"line":7}]}}')] };
   assert.doesNotThrow(() => renderWorkspaceDescription({ name: 'Shop', map: odd, budget: 300 }));
@@ -206,7 +201,7 @@ test('a tag written mid-line in any field is escaped: the page sanitizer never d
     coordination: ['web sets the page <title> from billing data.', 'Keep the <!-- build marker.', '[ ] ship billing first'], orderNotes: '[a\\]b]: https://example.test' };
   for (const budget of [60, 300]) {
     const text = renderWorkspaceDescription({ name: 'Shop <textarea>', map, synthesis, budget, graphLine: 'Cross-project graph: /g.json — graphify query "<question>"' });
-    const body = text.split('\n').slice(0, -1).join('\n'); // the graph line is code-written and kept as is
+    const body = text.split('\n').slice(0, -1).join('\n');
     assert.equal(/(^|[^\\])<[A-Za-z!?/]/m.test(body), false, `budget ${budget}: an unescaped tag opener`);
     assert.ok(body.includes('a < b stays'), 'a lone < stays as written');
     assert.ok(text.endsWith('graphify query "<question>"'));

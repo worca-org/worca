@@ -1,5 +1,3 @@
-// test/chat-scroll-pin.test.mjs — the transcript's pin to the bottom on a ctx of its own: who may leave the bottom, what follows a
-// growing reply, and which listeners go. The panel around it is pinned by the ask-panel tests.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';
@@ -7,7 +5,6 @@ import { createScrollPin } from '../ui/public/chat/scroll-pin.mjs';
 
 const page = usePage({ beforeEach, afterEach });
 
-/** A transcript of `height` px in a 100px window, scrolled to its end. jsdom lays nothing out: the numbers are the test's. */
 function rig({ height = 500, st = {} } = {}) {
   page.body('<div id="t" tabindex="0"><button id="b">x</button><textarea id="f"></textarea></div><button id="jump" hidden></button><button id="out"></button>');
   const t = page.$('#t'); const box = { height, writes: 0 }; let top = height - 100;
@@ -18,7 +15,6 @@ function rig({ height = 500, st = {} } = {}) {
   const state = { open: true, pinned: true, restoreTop: null, scrollSeen: top, moments: { paintCurrent: () => { painted += 1; } }, ...st };
   const { deps } = page.deps({ doc: page.document, win: page.window, now: () => clock.now, st: state, el: { transcript: t, jump: page.$('#jump') } });
   const pin = createScrollPin(deps);
-  /** The browser moved the transcript to `v` and says so. */
   const scrolled = (v) => { top = v; pin.updatePinFromScroll(); };
   return { pin, t, box, clock, st: state, jump: page.$('#jump'), scrolled, painted: () => painted };
 }

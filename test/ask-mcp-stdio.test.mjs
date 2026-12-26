@@ -1,7 +1,3 @@
-// test/ask-mcp-stdio.test.mjs
-// P1/T13: the hand-rolled MCP stdio server (ask-worca-design.md §6.4, D11):
-// unit tests over a fake tool set, then the REAL child spawned against a temp
-// home with seeded rows. stdout must carry nothing but JSON-RPC lines.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -105,7 +101,6 @@ test('tools/list, tools/call success, tool errors as isError text, crashes logge
   assert.deepEqual(m[8], { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
 });
 
-// ── the real child against the temp home ────────────────────────────────────
 function rpc(child, msg) { child.stdin.write(`${JSON.stringify(msg)}\n`); }
 function runChild(args, lines, { env = {} } = {}) {
   return new Promise((resolve, reject) => {
@@ -147,8 +142,7 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
     { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'list_memory', arguments: {} } },
     { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'get_run_logs', arguments: { runId: seeded.id } } },
   ];
-  // argv wins over env: env points at a bogus base, argv at the real one
-  const r = await runChild(['--home', home, '--thread', thread.id], calls, { env: { WORCA_HOME: '/nonexistent/base', WORCA_ASK_THREAD_ID: other.id, WORCA_ASK_WEB: '', WORCA_ASK_COMMANDS: '', ASK_COMMAND_TOKEN: '', WORCA_ASK_TABS: '', ASK_TABS_TOKEN: '', WORCA_ASK_WIDGETS: '', WORCA_ASK_TURN: '' } });   // a shell's WORCA_ASK_WEB / command or tab bridge / widget switch must not grow the pin
+  const r = await runChild(['--home', home, '--thread', thread.id], calls, { env: { WORCA_HOME: '/nonexistent/base', WORCA_ASK_THREAD_ID: other.id, WORCA_ASK_WEB: '', WORCA_ASK_COMMANDS: '', ASK_COMMAND_TOKEN: '', WORCA_ASK_TABS: '', ASK_TABS_TOKEN: '', WORCA_ASK_WIDGETS: '', WORCA_ASK_TURN: '' } });
   assert.equal(r.code, 0, `exit 0 (stderr: ${r.err})`);
   const msgs = r.out.split('\n').filter(Boolean).map((l) => JSON.parse(l));
   assert.deepEqual(msgs.map((m) => m.id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
@@ -181,7 +175,6 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
   assert.equal(diff.available, true);
   assert.deepEqual(diff.files, [{ path: 'a.txt', added: 1, removed: 0 }]);
   assert.equal(JSON.parse(msgs[5].result.content[0].text).text, 'attached text', 'argv thread wins over the env thread');
-  // P4: the chat's project fills list_memory's project scope (I2-#9: pin the value)
   assert.deepEqual(JSON.parse(msgs[10].result.content[0].text), { global: [], project: { projectKey: project.key, files: [] } });
   const proposal = JSON.parse(msgs[6].result.content[0].text);
   assert.equal(proposal.ok, true);

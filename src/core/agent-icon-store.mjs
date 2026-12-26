@@ -1,9 +1,3 @@
-// src/core/agent-icon-store.mjs
-// The one installation-wide gallery of custom agent icons: <worcaHome()>/agent-icons/index.json.
-// Agents are user-layer and installation-wide (no project concept), so "shared" means everyone who
-// reaches this server. Built-in and general icons are never stored here. The server is the
-// authority on what an icon may be: it decodes the upload itself and runs the shared validators.
-// Removing an icon never edits an agent sidecar: an agent that uses it keeps drawing it.
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { loadAgentRegistry, vetIconImage } from './agent-registry.mjs';
@@ -25,9 +19,7 @@ const refusal = (r) => err(r.message, r.code);
 const indexFile = () => join(worcaHome(), 'agent-icons', 'index.json');
 
 const entriesIn = ({ icons }) => (Array.isArray(icons) ? icons.filter((e) => e && typeof e === 'object') : []);
-/** The stored entries as written (any shape), or [] for a missing / unreadable / malformed file. */
 const readEntries = () => entriesIn(readJsonFileSync(indexFile(), {}, { accept: 'record' }));
-/** The same for a change: throws while the file is there and cannot be read (json-store.mjs). */
 const entriesToChange = () => entriesIn(readJsonToChange(indexFile(), { holds: (v) => Array.isArray(v.icons ?? []) }));
 
 const writeEntries = (icons) => writeJsonAtomic(indexFile(), { version: 1, icons });
@@ -35,12 +27,10 @@ const writeEntries = (icons) => writeJsonAtomic(indexFile(), { version: 1, icons
 const isUsable = (e) => ICON_ID_RE.test(String(e.id))
   && (e.kind === 'image' ? Boolean(vetIconImage(e.dataUrl)) : e.kind === 'glyph' && Boolean(sanitizeIcon(e.svg)));
 
-/** Custom icons only, in the order they were added. Never throws. */
 export function listIcons() {
   return readEntries().filter(isUsable);
 }
 
-/** One read-modify-write at a time: two simultaneous adds of the same icon cannot both pass the dedup. */
 let queue = Promise.resolve();
 function serialised(task) {
   const run = queue.then(task);
@@ -55,7 +45,6 @@ function decodeBase64(raw) {
   return new Uint8Array(Buffer.from(raw, 'base64'));
 }
 
-/** The validated { kind, svg | dataUrl } of an add request, or a thrown refusal. */
 function vetContent({ markup, file }) {
   if (typeof markup === 'string' && markup.trim()) {
     const r = checkPastedMarkup(markup);
@@ -71,7 +60,6 @@ function vetContent({ markup, file }) {
   throw refusal(checkPastedMarkup(''));
 }
 
-/** The general or built-in icon whose drawing equals this glyph, as a gallery-shaped entry, or null. */
 function sharedGlyph(svg) {
   const general = GENERAL_ICONS.find((g) => g.svg === svg);
   if (general) return { source: 'general', icon: { id: `gen:${general.name}`, name: general.name, kind: 'general', svg: general.svg } };
@@ -83,11 +71,6 @@ function sharedGlyph(svg) {
   return null;
 }
 
-/**
- * @param {{name:string, markup?:string, file?:{fileName?:string, mime?:string, dataBase64:string}, addedBy?:string}} req
- * @returns {Promise<{entry:object, duplicate:boolean, source:'custom'|'builtin'|'general'}>}
- * Throws err(message, code) for a refusal; a refusal changes nothing.
- */
 export function addIcon({ name, markup, file, addedBy } = {}) {
   return serialised(() => {
     const content = vetContent({ markup, file });
@@ -112,7 +95,6 @@ export function addIcon({ name, markup, file, addedBy } = {}) {
   });
 }
 
-/** Removes a custom icon from the shared gallery; any agent using it is left as it is. */
 export function removeIcon(id) {
   return serialised(() => {
     if (typeof id === 'string' && (id.startsWith('agent:') || id.startsWith('gen:'))) {
@@ -126,7 +108,6 @@ export function removeIcon(id) {
   });
 }
 
-/** How many of these agents draw this icon (as their glyph or their image). */
 export function usageOf(entry, agents) {
   const content = canonicalIconContent(entry);
   if (!content) return 0;

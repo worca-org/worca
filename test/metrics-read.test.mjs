@@ -1,11 +1,10 @@
-// test/metrics-read.test.mjs
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { rmSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { makeOrigin, cloneAs, useGitSandbox } from './helpers/metrics-git.mjs';   // `git` is unused here
+import { makeOrigin, cloneAs, useGitSandbox } from './helpers/metrics-git.mjs';
 import { addProject, listProjects } from '../src/core/projects.mjs';
 import { createWorkspace, updateWorkspace } from '../src/core/workspaces.mjs';
 import {
@@ -22,8 +21,6 @@ const skip = process.platform === 'win32';
 const root = tmpDir('worca-metrics-read-');
 useTempHome(after);
 
-// This suite drives REAL git (clone, commit, push, fetch, reset --hard, worktree add) through
-// flushSlug/readScope. Registered FIRST — see useGitSandbox in §5.12.
 useGitSandbox(before, after);
 after(() => rmSync(root, { recursive: true, force: true }));
 afterEach(() => { readTesting.reset(); syncTesting.reset(); teamGit.reset(); });
@@ -42,8 +39,6 @@ test('fetchDecision: implicit ≤ 1/60 s, refresh forces once per 60 s', () => {
   assert.equal(parseScopeParam('project:nope'), null);
   assert.deepEqual(parseScopeParam('workspace:wks-iot-0123abcd'), { kind: 'workspace', id: 'wks-iot-0123abcd' });
   assert.equal(fetchDecision('s', { now: 0 }).fetch, true);
-  // Offline: a forced fetch at t=0 failed. A second Refresh within 60 s is limited AND fetches nothing
-  // (the failed-fetch TTL applies to throttled refreshes too).
   noteFetch('off', { forced: true, ok: false, now: 0 });
   const again = fetchDecision('off', { refresh: true, now: 1_000 });
   assert.deepEqual([again.limited, again.fetch], [true, false]);
@@ -68,7 +63,6 @@ test('workspace scope groups by name across two homes (split choice tolerated)',
   await enableTeamMetrics(gw, { mode: 'here' }); await enableTeamMetrics(dr, { mode: 'here' });
   const ws = await createWorkspace({ name: 'IoT Platform', projectPaths: [gw, dr] });
   await updateWorkspace(ws.id, { metricsProject: gw });
-  // Teammate 1 recorded into gateway, teammate 2 chose device-registry as home; one is another workspace's run.
   await writeOutbox('gateway', makeRecord({ id: 'w1', kind: 'workspace', workspace: 'IoT Platform', touched: ['gateway'] }));
   await writeOutbox('device-registry', makeRecord({ id: 'w2', kind: 'workspace', workspace: 'iot platform', touched: ['device-registry'] }));
   await writeOutbox('device-registry', makeRecord({ id: 'w3', kind: 'workspace', workspace: 'Other WS' }));
@@ -77,8 +71,7 @@ test('workspace scope groups by name across two homes (split choice tolerated)',
   const r = await readScope({ kind: 'workspace', id: ws.id });
   assert.deepEqual(r.records.map((x) => x.id).sort(), ['w1', 'w2']);
   assert.deepEqual(r.sinks.sort(), ['device-registry', 'gateway']);
-  // The viewer's git identity is read where a run records it (the first Git member), not from the metrics home.
-  const first = projectKey(gw) < projectKey(dr) ? gw : dr;   // a run's members are in project-key order
+  const first = projectKey(gw) < projectKey(dr) ? gw : dr;
   const other = first === gw ? dr : gw;
   assert.equal(r.identityProjectDir, first);
   await updateWorkspace(ws.id, { metricsProject: other });
@@ -121,10 +114,10 @@ test('refresh=1 is rate limited to one forced fetch per 60 s', { skip }, async (
     return teamGit.defaultGit(cwd, args, opts);
   });
   const p = (await listProjects()).find((x) => x.name === 'gateway');
-  await readScope({ kind: 'project', id: p.key });                       // implicit fetch #1
+  await readScope({ kind: 'project', id: p.key });
   const before = fetches;
-  const a = await readScope({ kind: 'project', id: p.key }, { refresh: true }); // forced fetch
-  const b = await readScope({ kind: 'project', id: p.key }, { refresh: true }); // limited
+  const a = await readScope({ kind: 'project', id: p.key }, { refresh: true });
+  const b = await readScope({ kind: 'project', id: p.key }, { refresh: true });
   assert.equal(a.refresh.limited, false); assert.equal(b.refresh.limited, true);
   assert.ok(b.refresh.retryInMs > 0);
   t += 60_001;
@@ -141,7 +134,7 @@ test('defer: no worktree → "pending" now and the clone afterwards; a due fetch
   await enableTeamMetrics(dir, { mode: 'here' });
   await writeOutbox('deferred', makeRecord({ id: 'd1', kind: 'project', project: 'deferred' }));
   await flushSlug('deferred');
-  rmSync(worktreePath('deferred'), { recursive: true, force: true });   // as on a machine that only ever pushed
+  rmSync(worktreePath('deferred'), { recursive: true, force: true });
   const events = [];
   const onChanged = (e) => { if (e.slug === 'deferred') events.push(e); };
   metricsEvents.on('changed', onChanged);
@@ -163,7 +156,6 @@ test('defer: no worktree → "pending" now and the clone afterwards; a due fetch
     await readTesting.settleDeferred();
     assert.deepEqual(events.slice(1).map((e) => [e.action, e.updated]), [['fetched', false]], 'nothing new on origin: still one event, not updated');
 
-    // Offline: the deferred fetch fails; the event says so and the next deferred read carries the stderr.
     teamGit.setGit(async (cwd, args, opts) => (args[0] === 'fetch' ? { ok: false, stdout: '', stderr: 'fatal: unable to access origin: offline' } : teamGit.defaultGit(cwd, args, opts)));
     t += 60_001;
     const fourth = await readScope(scope, { defer: true });
@@ -183,7 +175,7 @@ test('a project whose cached slug is the old Azure short form is found by the ca
   const bare = makeOrigin(root, 'az-short');
   const dir = cloneAs(root, 'm3', bare, 'az-short');
   await addProject({ name: 'az-short', path: dir });
-  writeTeamMetricsPrefs(projectKey(dir), { slug: 'dev.azure.com/acme/shop' });      // what older code cached for …/acme/_git/Shop
+  writeTeamMetricsPrefs(projectKey(dir), { slug: 'dev.azure.com/acme/shop' });
   assert.equal((await findLocalProjectBySlug('dev.azure.com/acme/shop/shop'))?.name, 'az-short');
   assert.equal((await findLocalRepoBySlug('dev.azure.com/acme/shop/shop'))?.name, 'az-short');
   assert.equal((await findLocalProjectBySlug('dev.azure.com/acme/shop'))?.name, 'az-short', 'and by the old slug (leftover outbox)');

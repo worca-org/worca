@@ -12,7 +12,7 @@ const MAP = loadMap(ROOT, JSON.stringify({ version: 1, docless: { 'run-groups': 
   { name: 'mcp-servers', doc: 'docs/mcp-servers.md', routes: ['/api/mcp/'], css: [], html: [] }] }));
 const wrap = (mid) => "import express from 'express';\nimport { getDb } from '../src/core/db.mjs';\nconst app = express();\nlet DRAIN = false;\n"
   + "app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));\n" + mid + "app.use((req, res, next) => {\n  if (req.path.startsWith('/api/') || req.path.startsWith('/ws')) return next();\n  res.end();\n});\nfunction late() {}\nconst LATE = 1;\n";
-const all = (plan) => [...plan.group.keys()].sort((a, b) => a - b);   // source order, as packFiles gives it
+const all = (plan) => [...plan.group.keys()].sort((a, b) => a - b);
 
 test('a route and its single-user helper move together; imports are re-relativized; the file shape is fixed', () => {
   const src = wrap("// list runs\nfunction rows() { return getDb().prepare('x').all(); }\napp.get('/api/runs', (q, s) => s.json(rows()));\n");
@@ -58,11 +58,10 @@ test('a mid-region app.use is a barrier: routes above and below it register in d
   assert.equal(plan.barriers.length, 1);
   assert.deepEqual([...new Set(plan.group.values())].sort(), ['mcp-servers#0', 'mcp-servers#1']);
   const files = packFiles(plan, MAP);
-  assert.deepEqual(files.map((f) => [f.name, f.segment]), [['mcp-servers/preview', 0], ['mcp-servers/servers', 1]]);   // named by content, not segment
+  assert.deepEqual(files.map((f) => [f.name, f.segment]), [['mcp-servers/preview', 0], ['mcp-servers/servers', 1]]);
 });
 
 test('a move that would swap two overlapping routes keeps the earlier one central', () => {
-  // runs (lines 6, 8) registers before run-groups (line 7), so moving all three would put /:id before /groups
   const plan = planRoutes(wrap("app.get('/api/runs/a', a);\napp.get('/api/runs/groups', b);\napp.get('/api/runs/:id', c);\n"), MAP);
   const flips = orderFlips(plan, packFiles(plan, MAP));
   assert.deepEqual([...flips.keys()].map((i) => plan.body[i].loc.start.line), [7]);
@@ -84,8 +83,7 @@ test('registration order: features by their first statement per segment, areas i
   assert.match(idx.get('ui/routes/index.mjs'), /^ {2}Object\.freeze\(\[\.\.\.m_mcp_servers\.SEGMENTS\[1\], \.\.\.m_runs\.SEGMENTS\[1\]\]\),/m);
   assert.match(idx.get('ui/routes/runs/index.mjs'), /^import \* as m_runs_runs from '\.\/runs\.mjs';$/m);
   assert.match(idx.get('ui/routes/runs/index.mjs'), /^ {2}Object\.freeze\(\[m_runs_runs\]\),/m);
-  assert.match(idx.get('ui/routes/runs/index.mjs'), /^ {2}Object\.freeze\(\[m_runs_x\]\),/m);   // the index, not the name, records the segment
-  // orderFlips checks this same order: the files it reads are packFiles' own, already in registrationOrder
+  assert.match(idx.get('ui/routes/runs/index.mjs'), /^ {2}Object\.freeze\(\[m_runs_x\]\),/m);
   assert.equal(orderFlips(plan, files).size, 0);
 });
 

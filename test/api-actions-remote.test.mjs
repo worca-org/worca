@@ -1,8 +1,3 @@
-// test/api-actions-remote.test.mjs — the Actions gate in remote mode (issue #529, D4).
-// A separate file because REMOTE_MODE is fixed when ui/server.mjs is imported. Remote access
-// is on (WORCA_ALLOWED_HOSTS + Cloudflare Access with a local JWKS, as api-remote-access.test.mjs).
-// fetch() drops a caller-set Host header, so requests that must look remote go through
-// http.request with the public Host; an in-container request is a loopback peer + Host 127.0.0.1.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -25,7 +20,6 @@ const NODE = `"${process.execPath}"`;
 const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
 let homeDir, repo, srv, port, key, id, SRV, RUN;
 
-/** A request through the public Host with a valid Access token (a signed-in person). */
 function remote(method, path, body) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((res, rej) => {
@@ -42,7 +36,6 @@ function remote(method, path, body) {
     r.end();
   });
 }
-/** A remote request whose answer may be a page (the preview proxy): the body as text. `jwt: false`: no Access token. */
 function remoteRaw(method, path, { headers = {}, jwt = true } = {}) {
   return new Promise((res, rej) => {
     const r = http.request({ host: '127.0.0.1', port, path, method, headers: {
@@ -56,7 +49,6 @@ function remoteRaw(method, path, { headers = {}, jwt = true } = {}) {
     r.end();
   });
 }
-/** A remote WebSocket upgrade: resolves 'open' or rejects with the HTTP status the server answered. */
 function remoteWs(path, { jwt = true } = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { host: PUBLIC, origin: 'null',
     ...(jwt ? { 'cf-access-jwt-assertion': signAccessJwt(accessKey) } : {}) } });
@@ -75,7 +67,6 @@ async function withQuietPort(fn) {
     await new Promise((r) => quiet.close(r));
   }
 }
-/** An in-container request: loopback peer and Host 127.0.0.1 (no identity needed). */
 async function local(method, path, body) {
   const r = await realFetch(`http://127.0.0.1:${port}${path}`, { method,
     headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -199,7 +190,7 @@ test('remote mode: the Browser tab\'s preview is refused while actions are off, 
   assert.equal(mint.status, 403);
   assert.equal(mint.body.code, 'ACTIONS_DISABLED');
   await withQuietPort(async (p) => {
-    process.env.WORCA_ACTIONS_REMOTE = '1';   // a token minted while actions were on: the gate, not the token, refuses
+    process.env.WORCA_ACTIONS_REMOTE = '1';
     const { base } = (await remote('POST', '/api/preview/sessions', { port: p })).body;
     delete process.env.WORCA_ACTIONS_REMOTE;
     const page = await remoteRaw('GET', base, { headers: { origin: 'null' } });
@@ -234,7 +225,7 @@ test('hosted: Preview ports is enforced to the Actions range — a stored "all" 
   await new Promise((r) => outside.listen(0, '127.0.0.1', r));
   const p = outside.address().port;
   try {
-    await setActionsSettings({ previewPorts: 'all' });            // planted directly, as an old file or another tool could
+    await setActionsSettings({ previewPorts: 'all' });
     const mint = await remote('POST', '/api/preview/sessions', { port: p });
     assert.equal(mint.status, 403, 'any loopback port on a hosted server is an SSRF into its own services');
     assert.equal(mint.body.code, 'PORT_NOT_ALLOWED');
@@ -270,12 +261,10 @@ test('WORCA_ACTIONS_REMOTE=1 + agent isolation: in-container callers are refused
     assert.equal(inSettings.status, 403);
     assert.equal(inSettings.body.code, 'AGENT_CALLER_BLOCKED');
     assert.equal((await remote('GET', '/api/settings')).body.actions.editor, '');
-    // the config was not replaced by the refused PUT
     assert.equal((await remote('GET', `/api/projects/${key}/actions`)).body.config.actions[0].id, 'run');
 
     const person = await remote('POST', startPath(), {});
     assert.equal(person.status, 200);
-    // G1: a possible agent gets no API at all, so it cannot stop a person's service either.
     const inStop = await local('POST', `/api/runs/${id}/actions/run/stop?projectKey=${key}`, {});
     assert.deepEqual([inStop.status, inStop.body.code], [403, 'AGENT_CALLER_BLOCKED']);
     assert.equal((await remote('POST', `/api/runs/${id}/actions/run/stop?projectKey=${key}`, {})).status, 200);

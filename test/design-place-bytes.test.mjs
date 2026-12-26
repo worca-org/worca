@@ -1,6 +1,3 @@
-// test/design-place-bytes.test.mjs — Design pictures (P2 Task B3a): placeWorkBytes, placeWorkFile's contract with a
-// buffer for a source. A new dot temp in the held folder is renamed over the name, so a file is replaced whole (a new
-// inode; an open reader keeps the old bytes), never truncated in place nor written through a link (SPEC D16, §8 item 2).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -44,7 +41,6 @@ test('3 a name that is not one part is refused before anything is written; place
   }
   assert.equal(existsSync(join(designWorkDir(D), 'x.bin')), false, 'nothing written above assets/');
   assert.deepEqual(readdirSync(A).filter((n) => n.endsWith('.tmp')), []);
-  // A folder opens for reading on POSIX, so fstat's check is what refuses it (Windows refuses the open itself).
   if (POSIX) {
     assert.throws(() => inWorkFolder(D, ['assets'], {}, (base) => placeWorkFile(D, base, 'd.bin', tmp())), { code: 'EINVAL' });
     assert.equal(existsSync(join(A, 'd.bin')), false);

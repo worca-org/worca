@@ -1,4 +1,3 @@
-// test/graph-session-run.test.mjs — a whole run with one session, offline: the seam, rows, events, trace, kill switch.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -63,7 +62,7 @@ test('C36 — the kill switch is a hard bypass: no host, no trace, no sid, ungro
 
 test('M-4 — a managed --plugin-dir refusal inside a host drops the skills and retries, exactly as ungrouped', { timeout: 120000 }, async () => {
   mockT.behave = ({ hostOpts }) => (hostOpts.pluginDirs?.length ? 'sideload-refused' : null);
-  const { dir } = await skillSetFixture();                                 // a project whose run mounts one set plugin (test/skills-pipeline-sideload.test.mjs)
+  const { dir } = await skillSetFixture();
   const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_sess_run', prompt: 'demo', auto: true, claude: { mock: true } });
   assert.equal((await orch.run()).status, 'done');
   assert.deepEqual(orch.skillLayer.pluginDirs, [], 'onSkillSideloadRefused ran');
@@ -74,7 +73,6 @@ test('M-4 — a managed --plugin-dir refusal inside a host drops the skills and 
 test('the seam: with ctx.sessionHost the executor hands its runOpts to the host and never calls runClaude', async () => {
   let called = null; execT.runClaude = () => { throw new Error('runClaude must not run'); };
   try {
-    // The step writes its outputs, as a real member does: the executor refuses a step that publishes nothing (#1058 E8).
     let cur = null;
     const writeOutputs = () => { for (const o of Object.values(cur.outputs || {})) { mkdirSync(dirname(o.path), { recursive: true }); writeFileSync(o.path, '# out\n'); } };
     const host = { mode: 'subagents', run: async (opts, member) => { called = { opts, member }; writeOutputs(); return { text: 'R', exitCode: 0 }; } };
@@ -85,7 +83,6 @@ test('the seam: with ctx.sessionHost the executor hands its runOpts to the host 
     assert.equal(called.member.executionId, ctx.executionId);
     assert.match(called.member.label, / · cycle \d+$/);
     assert.equal(typeof called.opts.prompt, 'string');
-    // v2 — memberInfo(full): every field, C26 reads model and effort (null when the node pins none).
     assert.deepEqual(called.member, { nodeId: 'n_planner', executionId: 'x:n_planner:1', ordinal: 1, label: 'Plan · cycle 1', model: null, effort: null, fanOut: true });
     const base = await agentCtx('implementer');
     const pinned = cur = { ...base, node: { ...base.node, fanOut: false }, ordinal: 2, claudeOpts: { mock: true, model: 'claude-sonnet-4-6', effort: 'high' }, sessionHost: host, sessionMode: 'subagents' };
@@ -166,7 +163,6 @@ test('v2 — C30: a session degraded by repeated no-dispatch turns runs its retr
     assert.deepEqual(deg.map((r) => [r.from, r.to, r.reason]), [['subagents', 'separate', 'the main agent did not dispatch']]);
     assert.ok(plain.some((o) => /MOCK_ROLE: implementer/.test(o.prompt)), 'the retry ran plain, through executor._testing.runClaude');
     assert.equal(st.sessionHosts[SID].mode, 'separate');
-    // v3 — the exec events name the LIVE mode (modeOf): Implementation started in the session, Review ran after the degrade.
     assert.equal(execs.find((e) => e.nodeId === 'n_impl').sessionMode, 'subagents');
     const rev = execs.filter((e) => e.nodeId === 'n_review');
     assert.ok(rev.length && rev.every((e) => e.sid === SID && e.sessionMode === 'separate'), JSON.stringify(rev.map((e) => e.sessionMode)));
@@ -184,13 +180,9 @@ test('v3 — memberInfo\'s fallbacks: the node key, then the node id, then "Agen
 test('v4 — a failure that pauses the run while a member\'s host turn is in flight: the turn is cut at once and held, as a pause cuts an ungrouped step', { timeout: 120000 }, async () => {
   mockT.behave = ({ agentType }) => (agentType.startsWith('worca-x-n_impl-1-') ? 'hang' : null);
   const orch = createOrchestrator({ projectDir: gitDir('sessfailcut'), workflowId: 'wf_sess_run', prompt: 'demo', auto: true, claude: { mock: true } });
-  // A non-terminal failure while the member works: an ask the night fallback refuses aborts the scheduler (_schedulerAsk).
-  // "At once" is timed from the failure, not from the run's start: the steps before the member take seconds of their own
-  // on a loaded machine, and a clock started with the run spent its 10 s there.
   let timer;
   let stillRunning;
   const cut = new Promise((r) => { stillRunning = r; });
-  // A run that never reaches the member is stopped too, before the test's own timeout leaves it running.
   const never = setTimeout(() => stillRunning({ status: 'still running' }), 90000);
   mockT.onMemberStart = ({ agentType }) => {
     if (!agentType.startsWith('worca-x-n_impl-1-')) return;
@@ -205,7 +197,6 @@ test('v4 — a failure that pauses the run while a member\'s host turn is in fli
   } finally { clearTimeout(timer); clearTimeout(never); mockT.onMemberStart = null; }
   assert.equal(res.status, 'paused', 'the run pauses at once, as the ungrouped run does');
   const st = orch.getState();
-  // The failure's own reason, as ungrouped; a plain AbortError would re-pause the run with the detail 'aborted'.
   assert.deepEqual([st.pauseReason, st.pauseDetail], ['error', 'a graph execution failed']);
   assert.equal(st.steps.find((s) => s.key === 'x:n_impl:1').status, 'paused', 'the cut member is resumable');
   const { records } = await readTrace(tracePath(st.pipelineDir, SID));

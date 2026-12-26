@@ -1,4 +1,3 @@
-// test/error-text.test.mjs — the one way server and browser code turn a thrown value into text.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -72,7 +71,7 @@ test('gitReasonLine: the line of a failed git command that says why, not the one
 test('unreadableFile: the file git add may not read, its reason and the way out; nothing for another failure', () => {
   const text = 'error: open("a "b.txt"): Permission denied. Make this file readable or delete it in /co, then try again.';
   const git = 'warning: LF will be replaced by CRLF\nerror: open("a "b.txt"): Permission denied\nerror: unable to index file \'a "b.txt\'\nfatal: adding files failed\n';
-  for (const said of [git, text]) assert.deepEqual(unreadableFile(said, '/co'), { file: 'a "b.txt', text });   // its own words too, as a record keeps them
+  for (const said of [git, text]) assert.deepEqual(unreadableFile(said, '/co'), { file: 'a "b.txt', text });
   for (const said of ['fatal: Unable to create \'/co/.git/index.lock\': Permission denied', 'error: open("a"): Input/output error', '', null]) assert.equal(unreadableFile(said, '/co'), null);
 });
 

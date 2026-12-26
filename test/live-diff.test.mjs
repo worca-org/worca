@@ -1,5 +1,3 @@
-// test/live-diff.test.mjs — the in-flight diff behind GET /api/runs/:id/live-diff
-// (run-harness.mjs#liveDiff + git-info untrackedFiles/untrackedPatch).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir } from 'node:fs/promises';
@@ -21,8 +19,6 @@ before(async () => {
   await writeFile(join(repo, '.gitignore'), 'ignored.log\n');
   git(['add', '-A']); git(['commit', '-qm', 'base']);
   base = git(['rev-parse', 'HEAD']).stdout.trim();
-  // An agent at work: one edit, two created files nobody staged, one ignored file,
-  // and one file under an injected (excluded) mount.
   await writeFile(join(repo, 'keep.txt'), 'one\ntwo\n');
   await writeFile(join(repo, 'fresh.js'), 'a\nb\nc\n');
   await mkdir(join(repo, 'src'));
@@ -70,7 +66,6 @@ test('liveDiff merges tracked edits with unstaged new files and never touches th
   assert.match(out.patch, /b\/src\/deep\.js/);
   assert.doesNotMatch(out.patch, /worca\/m\.md/);
   assert.equal(out.untrackedCapped, false);
-  // read-only: nothing was staged
   assert.equal(git(['diff', '--cached', '--name-only']).stdout.trim(), '');
 });
 
@@ -93,16 +88,14 @@ test('liveDiff returns null before setup and a per-project shape for a workspace
 
 test('_reconcileDiffBases: a re-attached member moves to its recorded start; a non-ancestor, pending or base-less record is left alone', async () => {
   const h = fakeHarness({ isWorkspace: true, dirs: { a: repo, b: repo } });
-  // An EMPTY commit: HEAD moves past `base` (so the two differ) without changing any tree, so the
-  // file's other tests — which diff `base` against the working tree — are unaffected.
   git(['commit', '-q', '--allow-empty', '-m', 'later']);
   const head = git(['rev-parse', 'HEAD']).stdout.trim();
   h.members = [{ projectKey: 'a' }, { projectKey: 'b' }];
-  h.pipeline = null;                                   // no audit sink: the audit is best-effort
+  h.pipeline = null;
   h._log = () => {};
   h.state = { branches: {
     a: { worktreeDir: repo, baseSha: base },
-    b: { worktreeDir: repo, baseSha: '0'.repeat(40) },    // not in the checkout's history
+    b: { worktreeDir: repo, baseSha: '0'.repeat(40) },
   } };
   h.checkpointRefs = { a: head, b: head };
   await h._reconcileDiffBases();
@@ -112,13 +105,10 @@ test('_reconcileDiffBases: a re-attached member moves to its recorded start; a n
   assert.deepEqual(h.state.checkpointRefs, { a: base, b: head });
   const pending = fakeHarness({ dirs: { a: repo } });
   pending.members = [{ projectKey: 'a' }]; pending.pipeline = null; pending._log = () => {};
-  pending.state = { branches: { a: { source: 'main', baseSha: base } } };   // no worktreeDir: a pending record
+  pending.state = { branches: { a: { source: 'main', baseSha: base } } };
   pending.checkpointRefs = { a: head };
   await pending._reconcileDiffBases();
   assert.equal(pending.checkpointRefs.a, head);
-  // No persisted base (a legacy resume point with checkpointRef: null): today the diff is skipped.
-  // Adopting baseSha here could diff the enclosing project checkout, so nothing changes, and the
-  // state is not re-mirrored (stays exactly as it was).
   const baseless = fakeHarness({ dirs: { a: repo } });
   baseless.members = [{ projectKey: 'a' }]; baseless.pipeline = null; baseless._log = () => {};
   baseless.state = { branches: { a: { worktreeDir: repo, baseSha: base } } };
@@ -128,8 +118,6 @@ test('_reconcileDiffBases: a re-attached member moves to its recorded start; a n
   assert.deepEqual(baseless.checkpointRefs, {});
   assert.equal(baseless.checkpointRef, 'ref-from-hook', 'an untouched run keeps its scalar');
   assert.equal(baseless.state.checkpointRefs, undefined, 'nothing changed → no re-mirror');
-  // A conflict run's member (its record carries mergeIn): its base is a synthetic auto-merge commit, never an
-  // ancestor of HEAD; _refreshMergeBases owns it, so reconcile keeps it and writes nothing.
   const synthetic = git(['commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-p', base, '-m', 'worca: auto-merge diff base']).stdout.trim();
   const merging = fakeHarness({ dirs: { a: repo } });
   merging.members = [{ projectKey: 'a' }]; merging._log = () => {};
@@ -141,7 +129,6 @@ test('_reconcileDiffBases: a re-attached member moves to its recorded start; a n
   assert.equal(merging.checkpointRefs.a, synthetic, 'a mergeIn member keeps its moved base');
   assert.equal(merging.checkpointRef, synthetic);
   assert.equal(merging.state.checkpointRefs, undefined, 'nothing corrected → no re-mirror');
-  // Any member set up since base merges are measured (its record carries startHead) is _refreshMergeBases' too.
   const started = fakeHarness({ dirs: { a: repo } });
   started.members = [{ projectKey: 'a' }]; started._log = () => {};
   started.pipeline = null;

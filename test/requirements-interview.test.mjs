@@ -1,4 +1,3 @@
-// test/requirements-interview.test.mjs — orientation + rounds with a fake runner; never a real claude (design §4, D7-D9, D13).
 import { test, after, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -28,9 +27,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 beforeEach(() => {
   delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK;
-  setContext('project', 'shop-1234abcd', { lookAtCode: true });   // tests that turn the look off never leak it
-  // A definite sign-in: a real probe under the temp HOME reads 'signed-out' wherever a claude binary is installed, which
-  // turns the Everyday default into a refusal.
+  setContext('project', 'shop-1234abcd', { lookAtCode: true });
   _setRoleAuthForTests('signed-in', Date.now() + 3_600_000);
 });
 after(() => _resetRoleAuthForTests());
@@ -42,7 +39,6 @@ const ROUND1 = { spec: { goal: { text: 'Cancel before shipping', measure: 'fewer
 const ROUND2 = { spec: { actors: ['Customer'] }, criteria: [{ id: 'R-po-1', text: 'A customer can cancel an unpaid order' }],
   assumptions: [{ id: null, text: 'Refunds are full' }], questions: [], done: true, note: 'Done.' };
 
-/** A fake runner: answers the queued replies in order, records every call, books $0.10 per call. */
 function fakeRunner(replies) {
   const calls = [];
   const runClaudeImpl = async (opts) => {
@@ -67,8 +63,8 @@ function deps(runner, extra = {}) {
     openLook: async () => ({ cwd: repoDir, close: async () => { closed.push('look'); } }),
     openWorkspaceLook: async () => null,
     onChange: () => {},
-    interviewSlot: () => ({}),   // nothing stored: the default pair
-    userSignIn: () => false,   // the hermetic branch unless a test says otherwise (never the real user settings)
+    interviewSlot: () => ({}),
+    userSignIn: () => false,
     ...extra,
   };
 }
@@ -230,7 +226,6 @@ test('budget: at the limit the round is refused as an error turn; the answers st
   assert.equal(getFeature(f.seq).rounds, 1);
 });
 
-// ── fix round 1 ──────────────────────────────────────────────────────────────
 const off = () => setContext('project', 'shop-1234abcd', { lookAtCode: false });
 const spent = () => requirementsWindowedSpendUsd(0);
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} !== ${b}`);
@@ -241,7 +236,7 @@ test('a call that throws after it cost money still books it, with the earlier at
   const before = spent();
   const r = fakeRunner(['not json', new Error('CLI died')]);
   const run = r.runClaudeImpl;
-  r.runClaudeImpl = async (opts) => {   // the throwing attempt emitted a result before dying
+  r.runClaudeImpl = async (opts) => {
     if (r.calls.length === 1) opts.onEvent?.({ type: 'result', raw: { type: 'result' }, costUsd: 0.1 });
     return run(opts);
   };
@@ -312,7 +307,6 @@ test('a job that finishes after the feature was archived leaves it archived', as
   release();
   await p;
   assert.equal(getFeature(f.seq).status, 'archived');
-  // a failing job does not un-archive either
   const f2 = newFeature();
   let boom;
   const gate2 = new Promise((res) => { boom = res; });
@@ -381,7 +375,6 @@ test('a job that finds the feature archived before its model call makes no call'
   let entered;
   const inModels = new Promise((res) => { entered = res; });
   const { modelForJob } = await import('../src/core/model-roles.mjs');
-  // The interview's model pick is the await before the call (interview-model.mjs): hold it there.
   const d = deps(r, { pickModel: async (...a) => { entered(); await gate; return modelForJob(...a); } });
   const p = startOrientation(f.seq, {}, d);
   await inModels;
@@ -390,7 +383,6 @@ test('a job that finds the feature archived before its model call makes no call'
   await p;
   assert.equal(r.calls.length, 0);
   assert.equal(getFeature(f.seq).status, 'archived');
-  // the same before the orientation call
   setContext('project', 'shop-1234abcd', { lookAtCode: true });
   const f2 = newFeature();
   let release2;
@@ -497,7 +489,7 @@ test('recoverInterrupted: an interrupted look on a done feature rests at done, a
   await startOrientation(f.seq, {}, deps(fakeRunner([ROUND2])));
   await settled(f.seq);
   assert.equal(getFeature(f.seq).status, 'done');
-  updateFeature(f.seq, { status: 'looking' });          // "Look again" cut short by a restart
+  updateFeature(f.seq, { status: 'looking' });
   assert.ok(recoverInterrupted() >= 1);
   assert.equal(getFeature(f.seq).status, 'done');
   const last = listTurns(f.seq).at(-1);
@@ -564,8 +556,6 @@ test('a round whose questions are all invalid is retried, then an error turn', a
   assert.equal(getFeature(f.seq).rounds, 0);
 });
 
-
-// ── follow-up rounds ─────────────────────────────────────────────────────────
 async function doneAfterSix() {
   process.env.WORCA_MOCK = '1';
   off();
@@ -662,7 +652,6 @@ test('follow-up: refused (CONFLICT) while a round\'s questions are waiting; noth
   assert.equal(isBusy(f.seq), false);
 });
 
-// ── A7: the product brief (plans/requirements-a7-design.md D10, D11) ─────────────────────────────────────
 const BSCOPE = 'shopb-0000beef';
 function savedBrief() {
   const now = getBrief('project', BSCOPE);
@@ -676,7 +665,6 @@ function savedBrief() {
 }
 const briefOn = () => setContext('project', BSCOPE, { lookAtCode: true });
 const newBriefFeature = () => createFeature({ scopeType: 'project', scopeKey: BSCOPE, title: 'Gift message', description: 'A note on an order' });
-/** deps for the brief's scope, recording frames (the status at each), budget checks and look checkouts. */
 function briefDeps(runner, extra = {}) {
   const seen = { frames: [], budget: 0, opened: 0 };
   const d = deps(runner, {
@@ -694,7 +682,7 @@ test('brief: a new feature skips its own look: no looking status or frame, no lo
   briefOn();
   const b = savedBrief();
   const f = newBriefFeature();
-  updateFeature(f.seq, { status: 'your_turn' });   // any status: the skip writes none
+  updateFeature(f.seq, { status: 'your_turn' });
   const r = fakeRunner([ROUND1]);
   const { d, seen } = briefDeps(r);
   await startOrientation(f.seq, { by: 'po' }, d);
@@ -784,7 +772,6 @@ test('Look closer: the explicit look carries the brief, asks for what it does no
   assert.equal(g.orientation.summary, 'Orders have no note yet.');
   assert.equal(g.orientation.area, 'Orders');
   assert.equal(g.orientation.skipped, null);
-  // stamped with the scope it was made for and the brief it was made against (Add this to the brief checks both)
   assert.equal(g.orientation.scopeType, 'project');
   assert.equal(g.orientation.scopeKey, BSCOPE);
   assert.equal(g.orientation.briefId, b.id);
@@ -894,8 +881,6 @@ test('a look without a brief never stores an area, even when the reply names one
   assert.equal('area' in o, false);
 });
 
-// ── the one call path (A1.1 Task 1): the options written out, so every change is deliberate ──
-// Task 3: A2's options plus Worca's own system prompt (replace mode) and the hermetic flags.
 test('interviewCallOptions: a look is A2\'s options, replace mode and the hermetic flags', () => {
   assert.deepEqual(interviewCallOptions('look', { cwd: '/c', prompt: 'P', model: 'm1', effort: 'medium' }), {
     cwd: '/c', systemPrompt: ORIENTATION_SYSTEM_PROMPT, systemPromptMode: 'replace', prompt: 'P', model: 'm1', modelEnv: undefined,
@@ -1013,7 +998,6 @@ test('callModel: sends the built options plus signal and onEvent, and books the 
   assert.deepEqual(rest, interviewCallOptions('round', { cwd: '/c', prompt: 'P', model: 'm1' }));
 });
 
-// ── A1.1 Task 3: Worca's own system prompt, and no user plugins in a call ──
 test('both calls replace the system prompt and are hermetic; the look keeps its tools and names its directory', async () => {
   const f = newFeature();
   const r = fakeRunner([{ summary: 'Orders have a status.', files: [] }, ROUND1]);
@@ -1063,7 +1047,6 @@ test('deps.userSignIn true: no settingSources on either call, still replace mode
   assert.deepEqual(r2.calls[0].settingSources, ['project']);
 });
 
-/** A temp home whose .claude/settings.json holds `body` (a string is written as is; undefined writes nothing). */
 function signInHome(body) {
   const home = tmpDir('req-signin-');
   if (body !== undefined) {
@@ -1130,7 +1113,7 @@ test('the default userSignIn reads the user settings per call and logs the keep 
     const f = newFeature();
     const r = fakeRunner([{ summary: 'x', files: [] }, ROUND1]);
     const d = deps(r);
-    delete d.userSignIn;   // the module default
+    delete d.userSignIn;
     await startOrientation(f.seq, {}, d);
     await settled(f.seq);
     assert.equal(r.calls.length, 2);
@@ -1143,7 +1126,6 @@ test('the default userSignIn reads the user settings per call and logs the keep 
   }
 });
 
-// ── the interview's model and effort (A1.1 Task 5, D2) ──
 async function runBoth(slot, extra = {}) {
   const f = newFeature();
   const r = fakeRunner([{ summary: 'Orders.', files: [] }, ROUND1]);
@@ -1156,7 +1138,6 @@ test('interview model: nothing stored -> the Everyday default and medium effort 
   const { r } = await runBoth(() => ({}));
   assert.equal(r.calls.length, 2);
   for (const c of r.calls) { assert.equal(c.model, 'claude-sonnet-5-5'); assert.equal(c.effort, 'medium'); }
-  // The unset production call is A2's options byte for byte (plus Task 3's replace mode and hermetic flags).
   const strip = ({ onEvent, signal, cwd, prompt, ...rest }) => rest;
   const a2 = (kind) => { const { cwd, prompt, ...rest } = interviewCallOptions(kind, { cwd: '/c', prompt: 'P', model: 'claude-sonnet-5-5', effort: 'medium' }); return rest; };
   assert.deepEqual(strip(r.calls[0]), a2('look'));
@@ -1196,9 +1177,7 @@ test('interviewModel: the resolved pair and its source', async () => {
   assert.deepEqual(await at({ model: 'CLAUDE-SONNET-5' }), { model: 'claude-sonnet-5', effort: 'medium', source: 'settings', refusal: null });
   assert.deepEqual(await at({ effort: 'max' }), { model: 'claude-sonnet-5-5', effort: 'max', source: 'settings', refusal: null });
   assert.deepEqual(await at({ model: 'gone' }), { model: 'claude-sonnet-5-5', effort: 'medium', source: 'default', refusal: null });
-  // a lost stored model keeps its stored effort on the role's model (still a setting)
   assert.deepEqual(await at({ model: 'gone', effort: 'high' }), { model: 'claude-sonnet-5-5', effort: 'high', source: 'settings', refusal: null });
-  // a failing catalog read: the stored model counts
   assert.deepEqual(await at({ model: 'x-model' }, async () => { throw new Error('no catalog'); }), { model: 'x-model', effort: 'medium', source: 'settings', refusal: null });
 });
 
@@ -1206,8 +1185,6 @@ test('interviewModel: a stored id matching case-insensitively comes back as the 
   const im = await interviewModel({ interviewSlot: () => ({ model: 'CLAUDE-SONNET-5' }), listModels: async () => [{ id: 'claude-sonnet-5' }] });
   assert.equal(im.model, 'claude-sonnet-5');
 });
-
-// ── the final review: spend booked in one transaction, one deadline for a look ──
 
 test('a look books its cost on the feature and the ledger together: a ledger write that fails leaves both untouched', async () => {
   setContext('project', 'shop-1234abcd', { lookAtCode: true });
@@ -1237,14 +1214,12 @@ test('a look has one deadline: the call gets only the time the checkout left', a
   const round = fakeRunner([ROUND1]);
   let calls = 0;
   const d = deps({
-    // the look's call hangs until its timer aborts it; round 1 then answers as usual
     runClaudeImpl: (opts) => (calls++ ? round.runClaudeImpl(opts) : new Promise((_res, rej) => {
       opts.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })));
       entered();
     })),
   }, {
     openLook: () => new Promise((res) => { release = () => res({ cwd: repoDir, close: async () => {} }); }),
-    // A known sign-in: the ticks below outlive its memo, and round 1's pick would then wait on a real auth probe.
     pickModel: async (job, ctx) => (await import('../src/core/model-roles.mjs')).modelForJob(job, { ...ctx, claudeAuth: 'signed-in' }),
   });
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
@@ -1252,7 +1227,7 @@ test('a look has one deadline: the call gets only the time the checkout left', a
   try {
     const p = startOrientation(f.seq, {}, d).then(() => settled(f.seq)).then(() => { done = true; });
     for (let i = 0; i < 50 && !release; i += 1) await new Promise((r) => setImmediate(r));
-    mock.timers.tick(100_000);   // the checkout takes 100 s of the look's time
+    mock.timers.tick(100_000);
     release();
     await inCall;
     mock.timers.tick(REPO_LOOK_TIMEOUT_MS - 100_000 + 1);
@@ -1280,10 +1255,7 @@ test('A8: readGuard, when given at all, is an absolute path: an empty or relativ
   assert.equal(interviewCallOptions('look', { cwd: '/c', prompt: 'P', model: 'm1', tools: ['Read'], readGuard: join(tmpdir(), 'a.pdf') }).readGuard, join(tmpdir(), 'a.pdf'));
 });
 
-// ── A8: files in the interview (plans/requirements-a8-design.md D2, D5, D6) ─────────────────
 const upload = (name, text) => { const data = Buffer.from(text); return { name, kind: 'text', mime: 'text/markdown', data, text, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') }; };
-/** Replies per call: a file read gets its summary, a round the round reply. Like the real runner, a guarded call (a Read-form
- *  read) returns the guard's decisions: none, since the fake stream shows no tool call. */
 function fileRunner({ summary = 'Refunds within 14 days.', round = ROUND1 } = {}) {
   const calls = [];
   const runClaudeImpl = async (opts) => {
@@ -1393,7 +1365,7 @@ test('A8 D6: the scope\'s documents ride inside <product_brief>, after its secti
     await startOrientation(f.seq, {}, deps(r));
     const round = r.calls.find((c) => c.systemPrompt !== ATTACHMENT_SYSTEM_PROMPT);
     assert.match(round.prompt, /- Orders \(partly\): checkout and history\.\n\nDocuments:\nglossary\.pdf: Terms\.\n<\/product_brief>/);
-  } finally { deleteAttachmentRow(d0.id); }   // the later A7 tests read this brief without documents
+  } finally { deleteAttachmentRow(d0.id); }
 });
 
 test('A8 D6: Look closer reads the brief\'s documents inside <product_brief>; without documents its prompt is unchanged', async () => {
@@ -1417,7 +1389,6 @@ test('A8 D6: Look closer reads the brief\'s documents inside <product_brief>; wi
   assert.equal(r.calls[1].prompt, r.calls[0].prompt.replace('\n</product_brief>', '\n\nDocuments:\nglossary.pdf: Terms.\n</product_brief>'));
 });
 
-/** A feature whose interview has finished (looked at, its last round done, status done). */
 function doneFeature() {
   const f = newFeature();
   appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
@@ -1448,10 +1419,10 @@ test('A8 D8: when the follow-up cannot start, the file stays unasked, Ready fail
   const f = doneFeature();
   let blocked = false;
   const d = deps(looking, { budget: () => ({ blocked }) });
-  startOrientation(f.seq, { thenRound: false }, d);      // busy: a look runs
+  startOrientation(f.seq, { thenRound: false }, d);
   addAttachments({ type: 'feature', id: f.seq }, [upload('late.md', 'late')], {}, d);
   await readsSettled({ type: 'feature', id: f.seq });
-  blocked = true;   // and when the look ends, the spending limit is reached
+  blocked = true;
   gate.open();
   await settled(f.seq);
   assert.equal(isBusy(f.seq), false);
@@ -1492,7 +1463,7 @@ test('A8 D8: a file still being read when a round runs is not asked by it; it ge
   const data = Buffer.from('%PDF-1.7\nscan\n');
   const [a] = addAttachments({ type: 'feature', id: f.seq },
     [{ name: 'scan.pdf', kind: 'binary', mime: 'application/pdf', data, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') }], {}, deps(held));
-  await finishInterview(f.seq, {}, deps(held));   // the final round runs while scan.pdf is still being read
+  await finishInterview(f.seq, {}, deps(held));
   const last = listTurns(f.seq).filter((t) => t.kind === 'round').at(-1);
   assert.equal((last.payload.files || []).includes(a.id), false);
   assert.deepEqual(unaskedFiles(listAttachments('feature', f.seq), listTurns(f.seq)), [a.id]);
@@ -1506,7 +1477,7 @@ test('A8 D8: a file still being read when a round runs is not asked by it; it ge
 
 test('A8: a file turn after an error never hides it from Try again; a failed files follow-up retries with its files', async () => {
   const f = doneFeature();
-  updateFeature(f.seq, { status: 'your_turn' });   // mid-interview while it is read: no automatic follow-up starts
+  updateFeature(f.seq, { status: 'your_turn' });
   const [a] = addAttachments({ type: 'feature', id: f.seq }, [upload('again.md', 'again')], {}, deps(fileRunner(), { mockEnabled: () => true }));
   await readsSettled({ type: 'feature', id: f.seq });
   assert.equal(listTurns(f.seq).some((t) => t.kind === 'followup'), false);
@@ -1520,7 +1491,6 @@ test('A8: a file turn after an error never hides it from Try again; a failed fil
 });
 
 const FOLLOW_DONE = { spec: {}, questions: [], done: true, note: 'Nothing more about the files.' };
-/** Resolves once `ok()` holds (checked every few milliseconds, at most 2 seconds). */
 async function until(ok) {
   for (let i = 0; i < 400 && !ok(); i += 1) await new Promise((res) => setTimeout(res, 5));
   assert.ok(ok(), 'the condition never held');
@@ -1565,7 +1535,7 @@ test('A8 D8: the budget and an archive keep Worca\'s follow-up from starting; a 
   assert.equal(maybeFollowUpFiles(f.seq, deps(r)), false);
   updateFeature(f.seq, { status: 'done' });
   assert.equal(listTurns(f.seq).some((t) => t.kind === 'followup'), false);
-  removeAttachment({ type: 'feature', id: f.seq }, lost.id, {}, deps(r));   // nothing is left to read: the follow-up starts
+  removeAttachment({ type: 'feature', id: f.seq }, lost.id, {}, deps(r));
   await settled(f.seq);
   assert.deepEqual(listTurns(f.seq).find((t) => t.kind === 'followup').payload, { assumptions: [], files: [kept.id] });
   assert.deepEqual(listTurns(f.seq).filter((t) => t.kind === 'round').at(-1).payload.files, [kept.id]);
@@ -1585,10 +1555,9 @@ test('A8 D8: a brief document starts no follow-up round for the scope\'s finishe
     assert.equal(listTurns(f.seq).some((t) => t.kind === 'followup' || t.kind === 'file'), false);
     assert.equal(maybeFollowUpFiles(f.seq, deps(r)), false);
     assert.equal(readiness(getFeature(f.seq), { turns: listTurns(f.seq), files: listAttachments('feature', f.seq) }).checks.find((c) => c.key === 'interview').ok, true);
-  } finally { deleteAttachmentRow(doc.id); }   // the later tests read this brief without documents
+  } finally { deleteAttachmentRow(doc.id); }
 });
 
-// ── D8: a start on its way, carried files only, a job's end ─────────────────
 test('A8 D8: no follow-up round while a start is on its way: a read ending inside it starts nothing, and followUp waits', async () => {
   let openRead;
   let openStart;
@@ -1651,13 +1620,13 @@ test('A8 D8: a read that ends while a look runs gets its follow-up once the look
   const r = fileRunner({ round: FOLLOW_DONE });
   const looking = { ...r, runClaudeImpl: async (o) => { if (o.systemPrompt === ORIENTATION_SYSTEM_PROMPT) await gate; return r.runClaudeImpl(o); } };
   const f = doneFeature();
-  startOrientation(f.seq, { thenRound: false }, deps(looking));      // busy: a look runs
+  startOrientation(f.seq, { thenRound: false }, deps(looking));
   const [a] = addAttachments({ type: 'feature', id: f.seq }, [upload('meanwhile.md', 'meanwhile')], {}, deps(looking));
   await readsSettled({ type: 'feature', id: f.seq });
   assert.equal(listTurns(f.seq).some((t) => t.kind === 'followup'), false, 'busy when the read ended');
   open();
-  await settled(f.seq);   // the look
-  await settled(f.seq);   // the follow-up its end started
+  await settled(f.seq);
+  await settled(f.seq);
   assert.equal(isBusy(f.seq), false, 'and nothing after it');
   assert.deepEqual(listTurns(f.seq).filter((t) => t.kind === 'followup').map((t) => t.payload.files), [[a.id]]);
   assert.deepEqual(listTurns(f.seq).filter((t) => t.kind === 'round').at(-1).payload.files, [a.id]);
@@ -1674,7 +1643,7 @@ test('A3 D11: a held helper slot counts toward MAX_JOBS; its release wakes a cre
   const f = newFeature();
   addAttachments({ type: 'feature', id: f.seq }, [upload('held.md', 'held')], {}, deps(held));
   const job = startOrientation(f.seq, {}, deps(held, { round1WaitMs: 60_000 }));
-  await new Promise((res) => setTimeout(res, 30));   // the create waits for its read, outside MAX_JOBS
+  await new Promise((res) => setTimeout(res, 30));
   const releases = Array.from({ length: MAX_JOBS }, () => holdSlot());
   assert.throws(() => holdSlot(), (e) => e.code === 'BUSY');
   assert.throws(() => assertCapacity(), (e) => e.code === 'BUSY');
@@ -1684,7 +1653,7 @@ test('A3 D11: a held helper slot counts toward MAX_JOBS; its release wakes a cre
   const rounds = () => r.calls.filter((c) => c.systemPrompt !== ATTACHMENT_SYSTEM_PROMPT).length;
   assert.equal(rounds(), 0, 'round 1 waits: every slot is held');
   releases[0]();
-  releases[0]();   // a second call frees nothing more
+  releases[0]();
   await job;
   assert.equal(rounds(), 1, 'the release woke it');
   for (const free of releases.slice(1)) free();

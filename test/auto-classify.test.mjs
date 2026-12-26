@@ -16,7 +16,6 @@ const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: 
 const MODELS = [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'max'] }, { id: 'claude-sonnet-5', label: 'Sonnet 5', efforts: ['medium', 'high'] }];
 const reply = (shape) => `Here you go:\n\`\`\`json\n${JSON.stringify(shape)}\n\`\`\`\n`;
 const GOOD = { name: 'Plan and build', taskKind: 'prompt', reasoning: 'r', stages: [{ agent: 'planner', model: 'Claude-Opus-5-5', effort: 'high' }, { agent: 'implementer' }, { agent: 'reviewer' }] };
-/** A scripted runClaude: one reply per call, records prompts, reports a cost + usage. */
 function fakeRun(replies, { costUsd = 0.01 } = {}) {
   const calls = [];
   const run = async (o) => {
@@ -33,8 +32,6 @@ function fakeRun(replies, { costUsd = 0.01 } = {}) {
 const base = (over = {}) => ({ taskText: 'Build the thing', models: MODELS, registry: REG, model: 'claude-sonnet-5', cwd: process.cwd(), ...over });
 
 test('agentVocabulary: placeable project agents in registry order; sidecar + frontmatter both labelled; tools folded; body never read', () => {
-  // domain 'coding' keeps the coding agents and the 'shared'/'general' ones
-  // (domainOk in classify.mjs); the seven presentation agents are filtered out.
   const v = agentVocabulary(REG, { domain: 'coding' });
   assert.deepEqual(v.map((a) => a.key), ['clarify', 'planner', 'refiner', 'decomposer', 'implementer', 'reviewer', 'manualTestsChecklist', 'manualWebUiTesting', 'planReviewer', 'memoryDefragmenter',
     'testWriter']);
@@ -77,15 +74,12 @@ test('agentVocabulary: derived/identical blurbs do not repeat, a missing .md lea
   assert.equal(all.find((a) => a.key === 'nomd').displayName, 'N!', 'card text is cleaned');
   assert.equal(all.find((a) => a.key === 'nomd').purpose, 'blurb withcontrols');
   assert.deepEqual(all.find((a) => a.key === 'nomd').requiresSkills, ['seo']);
-  // All four fixture entries carry order:1, so agentVocabulary's code-unit tiebreak on the key orders them.
   assert.deepEqual(agentVocabulary(reg, { domain: 'coding' }).map((a) => a.key), ['coding', 'shared'], 'an explicit other domain (marketing) is not offered to a coding run');
   assert.equal(summarizeTools(['Read', 'mcp__srv__a', 'mcp__srv__b']), 'Read; srv MCP (2 tools: a, b)');
   assert.equal(summarizeTools([]), '');
 });
 
 test('the prompts carry the cards, the recipes, the models, the HITL rule, the fingerprint, extras, feedback and the capped task', () => {
-  // The run classifies with domain 'coding' (orchestrator _autoRound): coding + shared + general cards. The
-  // other domains' builtins (presentation, architecture, video) would overflow the card budget on their own.
   const CODING = agentVocabulary(REG, { domain: 'coding' });
   const sys = buildClassifierSystemPrompt({ agents: CODING, models: [...MODELS, { id: 'claude-hidden-9', efforts: ['medium'], hidden: true }], humanInLoop: false });
   for (const s of ['```json', 'manualWebUiTesting', 'Recipes', 'claude-opus-5-5', 'medium/high/max', 'NO human is in the loop',
@@ -93,9 +87,6 @@ test('the prompts carry the cards, the recipes, the models, the HITL rule, the f
     'purpose: ', 'role (agent file): ', 'hints: ', 'tools: ', 'Drives the RUNNING web UI', 'plugin_playwright_playwright MCP (14 tools',
     'flags are the engine', 'builtin · coding']) assert.ok(sys.includes(s), s);
   assert.ok(!sys.includes('claude-hidden-9'), 'a hidden catalog model is never offered');
-  // The sizing directive sits right under the opening line, before the schema: the
-  // objective is the smallest workflow that still does the work properly, every stage
-  // beyond the minimum is named in the reasoning, and size/signals are never inflated.
   const head = sys.slice(0, sys.indexOf('## Shape'));
   assert.ok(head.startsWith('You design a worca workflow for ONE software task.'), 'the opening line is unchanged');
   for (const s of ['the SMALLEST workflow that still does the work properly', 'each stage must be justified by the task',
@@ -106,7 +97,6 @@ test('the prompts carry the cards, the recipes, the models, the HITL rule, the f
   assert.ok(!/worca-cc-[a-z-]+\.md/.test(sys), 'no file names or paths in the prompt');
   const sysOn = buildClassifierSystemPrompt({ agents: CODING, models: MODELS, humanInLoop: true });
   assert.ok(sysOn.includes('A human is in the loop') && !sysOn.includes('NO human is in the loop'));
-  // Budget degradation is deterministic: hints go first, then roles; cards never truncate mid-line.
   const cards = CODING;
   const full = renderAgentCards(cards);
   const noHints = renderAgentCards(cards, { maxChars: full.length - 1 });
@@ -250,8 +240,6 @@ test('repoLook: an empty reply retries with a "reply now" nudge (and the nudge i
 });
 
 test('repoLook: the hard turn cap (an error_max_turns result frame, then the runner rejects with an empty stderr) is ONE failed attempt: retried once with the nudge, billed, and fatal the second time', async () => {
-  // What runReal does on `--max-turns` (claude-runner.mjs:782-786 + :849-867): the frame is emitted, then the
-  // child exits 1 with NOTHING on stderr — the rejection message carries no "max turns" text to match on.
   const capped = (o) => {
     o.onEvent?.({ type: 'result', costUsd: 0.01, raw: { type: 'result', subtype: 'error_max_turns', is_error: true, terminal_reason: 'max_turns', total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 5 } } });
     throw new Error('claude exited with code 1: no stderr');
@@ -362,7 +350,6 @@ test('on codex the classifier runs on codex: read-only, its repo look through wo
   assert.equal(o.sandbox, 'read-only');
   assert.equal(o.modelEnv, undefined);
   assert.equal(o.maxTurns, 10, 'the adapter caps the look\'s tool calls');
-  // The file tools serve the checkout (the cwd) and nothing else; the config is gone once the call ends.
   const srv = cfg.mcpServers.worca_files;
   assert.ok(srv.args.some((a) => a.endsWith('codex-files-mcp.mjs')));
   assert.deepEqual(srv.args.slice(-2), ['--root', process.cwd()]);
@@ -422,7 +409,7 @@ test('on Claude the classifier spawn is unchanged: no engine, no sandbox', async
 test('a pause or stop during the second attempt keeps the first attempt\'s billed reply on the AbortError', async () => {
   const ctrl = new AbortController();
   const two = fakeRun(['no shape here', (o) => {
-    setImmediate(() => ctrl.abort());                                   // the run is paused mid attempt 2
+    setImmediate(() => ctrl.abort());
     return new Promise((_r, rej) => o.signal.addEventListener('abort', () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); }));
   }]);
   const err = await classifyTask(base({ signal: ctrl.signal }), { run: two.run }).catch((e) => e);
@@ -459,7 +446,6 @@ test('givenPlan: the recipe Implement + review the plan with no spawn', async ()
   assert.deepEqual(r.warnings, []);
   assert.equal(r.raw, '');
   assert.equal(r.model, 'claude-sonnet-5');
-  // Before the mock arm: a mock run given a plan gets the same recipe, not the heuristics' pick for a short text.
   const m = await classifyTask(base({ givenPlan: true, mock: true, taskText: 'tiny' }), { run });
   assert.equal(m.shape.taskKind, 'plan-complete-detailed');
   assert.equal(spawned, 0);
@@ -467,7 +453,6 @@ test('givenPlan: the recipe Implement + review the plan with no spawn', async ()
   g.stages.push({ agent: 'planner' });
   assert.equal(givenPlanShape().stages.length, 2, 'a fresh copy every call');
   assert.equal(RECIPE_SHAPES.find((x) => x.id === 'plan-complete-detailed').shape.reasoning, undefined, 'the recipe itself is untouched');
-  // givenPlan false is today's path: the classifier runs.
   const { run: run2, calls } = fakeRun([reply(GOOD)]);
   const r2 = await classifyTask(base({ givenPlan: false }), { run: run2 });
   assert.equal(calls.length, 1);

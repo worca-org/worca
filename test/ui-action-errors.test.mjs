@@ -1,4 +1,3 @@
-// test/ui-action-errors.test.mjs — runs redesign §5a.2: one failed-action text (title, detail, next step).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { actionError, bareReason, failedTitle, failureText, httpError, lostAnswer, UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
@@ -14,7 +13,6 @@ test('a change without an answer: neither the title nor the detail says that not
   assert.equal(actionError('archive the selected runs', e).title, 'No answer from Worca', 'no words of its own: still no "Could not"');
   assert.equal(actionError('archive the selected runs', httpError({ status: 409 }, { error: 'Busy' }), { lost }).title, 'Could not archive the selected runs');
   assert.equal(actionError('load the tags', readLost, { lost }).title, 'Could not load the tags', 'a read changes nothing');
-  // Only the answer may be lost, or an earlier part of the same save is stored: "Nothing was changed" could be false.
   assert.equal(UNREACHABLE_DETAIL, "Worca's server could not be reached. Once the connection is back, check what was changed before you try again.");
   assert.equal(actionError('load the tags', readLost).detail, "Worca's server could not be reached. Try again once the connection is back.");
 });

@@ -1,13 +1,3 @@
-// test/wsmap-crafted-input-linear.test.mjs
-// Crafted repository files stalled extract, whose detectors are synchronous (nothing pre-empts one): a go.mod
-// `replace` line of many `=>` (each one a split point of both tokens), a Rails routes line with a long blank run
-// after `do` or `scope` or a run of `only: [` / `except: [` / `via: [` (each scanned to the end of the line), a
-// kafkajs call name made of `kafka` runs (two unbounded `\w*`), an annotation path the annotation does not hold
-// verbatim (Micronaut's RFC 6570 `{?x}` stripped), searched to the end of the file once per annotation, and YAML
-// merges of aliases that cost no visit, and a compose file whose services all re-read one long aliased value. The first row of each construct is sized so the quadratic form takes ≥ 5×
-// its bound and the linear one ≥ 5× less (most rows ≥ 10×); the rows after it hold the construct at 1 MiB, the
-// per-file read cap (2 s). Every row is timed in CPU time (process.cpuUsage): a loaded machine (the full suite, CI)
-// cannot inflate it the way it inflates wall time.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectorById } from '../src/core/workspace-map/detectors/index.mjs';
@@ -15,7 +5,7 @@ import { detectorById } from '../src/core/workspace-map/detectors/index.mjs';
 const KB = 1024;
 const MB = 1024 * KB;
 const fill = (unit, n) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
-const js = (s) => `${'// ok\n'.repeat(700)}${s}`; // short first lines: no bundle, so the file is read
+const js = (s) => `${'// ok\n'.repeat(700)}${s}`;
 const member = { key: 'm', name: 'm', dir: '/w/m', projectDir: '/w/m' };
 
 // Why: Wall time grows on a loaded machine and would break the bounds, so rows are timed in CPU time.
@@ -29,7 +19,6 @@ function run(id, rel, text, members = [member]) {
   const c = process.cpuUsage(c0);
   return { ms: (c.user + c.system) / 1000, facts: [...(r?.facts || []), ...(f?.facts || [])] };
 }
-/** [label, detector id, rel, text, bound ms of CPU], in order: a row over its bound fails the test at once. */
 function linear(rows) {
   for (const [label, id, rel, text, bound] of rows) {
     const { ms } = run(id, rel, text);
@@ -91,7 +80,6 @@ test('messaging: a kafkajs call name made of `kafka` runs is read in linear time
   ]);
 });
 
-// 1 MiB: 2 000 annotations whose path (`/a/b`, once `{?x}` is stripped) is not in their text, then text full of near misses.
 const micronaut = (client) => {
   const head = client ? '@Client("http://x")\npublic interface A {\n' : '@Controller("/c")\npublic class A {\n';
   const body = head + (client ? '@Get("/a{?x}/b") String f();\n' : '@Get("/a{?x}/b") void f() {}\n').repeat(2000);
@@ -120,9 +108,6 @@ function linearCpu(rows) {
     assert.equal(r?.unresolved?.[0]?.reason, 'parse error: yaml too large', `${label}: the cut is reported`);
   }
 }
-// A map merging a 200-key map 500 times (100 000 entries a walk) and `n` paths, channels or operations that each alias it:
-// a walk with a fresh budget per call costs 100 000 entries each (~22 s CPU for 4 000); one budget per file stops at
-// MAX_NODES (≤ 0.15 s).
 const merged = (head, section, line, n) => `${head}x-a: &a {${Array.from({ length: 200 }, (_, i) => `k${i.toString(36)}: 0`).join(', ')}}\n`
   + `x-b: &b {<<: [${Array(500).fill('*a').join(', ')}]}\n${section}${Array.from({ length: n }, (_, i) => line(i.toString(36))).join('')}`;
 
@@ -179,7 +164,6 @@ test('deploy-compose: one long build context aliased by every service is read in
   ]);
 });
 
-// Each per-service or per-workload value cap (4 096 characters), pinned by what it drops, deterministically (no timing).
 const peer = { key: 'peer', name: 'peer', dir: '/w/peer', projectDir: '/w/peer' };
 const LONG_VALUE = 'a'.repeat(4097);
 const short = (v) => (v.length > 64 ? 'LONG' : v);
@@ -200,11 +184,9 @@ test('deploy-compose: a build context, dockerfile, image, alias name, depends_on
     ['env name (map)', `  web:\n    build: .\n    environment: {"${LONG_VALUE}_URL": "http://peer:8080/v1"}\n`, { aliases: [['web', null]], facts: [] }],
     ['env name (list)', `  web:\n    build: .\n    environment: ["${LONG_VALUE}_URL=http://peer:8080/v1"]\n`, { aliases: [['web', null]], facts: [] }],
   ]) assert.deepEqual(compose(svc), want, label);
-  // at 4 096 characters every value is still read: ghcr.io/ + 4 081 + /peer:1
   assert.deepEqual(compose(`  web:\n    image: "ghcr.io/${'a'.repeat(4096 - 15)}/peer:1"\n`).aliases, [['web', 'peer']], 'an image of 4 096 characters');
 });
 
-/** deploy-k8s over one manifest of member m (beside a member peer): aliases and fact keys (a long value as LONG), and CPU time. */
 function k8s(text) {
   const d = detectorById('deploy-k8s');
   const ctx = { member, members: [member, peer], files: ['deploy/app.yaml', 'src/app.js'], state: {} };
@@ -219,7 +201,7 @@ const deployment = (name, image, env = '') => `apiVersion: apps/v1\nkind: Deploy
 test('deploy-k8s: a workload name, image, Ingress host, Service name or env name over 4 096 characters is not read', () => {
   for (const [label, text, want] of [
     ['workload name', deployment(LONG_VALUE, 'ghcr.io/acme/m:1'), []],
-    ['image', deployment('web', `ghcr.io/${LONG_VALUE}/peer:1`), []], // an image-less document: nobody's
+    ['image', deployment('web', `ghcr.io/${LONG_VALUE}/peer:1`), []],
     ['ingress host', deployment('web', 'ghcr.io/acme/m:1') + `---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata: {name: ing}\nspec: {rules: [{host: "${LONG_VALUE}.example.com", http: {paths: [{backend: {service: {name: web}}}]}}]}\n`, [['web', null]]],
     ['service name', `apiVersion: v1\nkind: Service\nmetadata: {name: "${LONG_VALUE}"}\nspec: {selector: {app: web}}\n`, []],
   ]) assert.deepEqual(k8s(text).aliases, want, label);

@@ -1,6 +1,3 @@
-// tools/demo/extension-video/lib/capture.mjs — CDP screencast → ffmpeg (MP4, H.264) or, without ffmpeg, Playwright's
-// own recordVideo (WebM). Frames carry their own timestamps, so idle stretches keep their real length. With ffmpeg the
-// page is screencast at `scale`× device pixels and the virtual camera (lib/camera.mjs) crops it before the downscale.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,22 +5,18 @@ import { cameraFilter, sendcmdScript } from './camera.mjs';
 
 export function hasFfmpeg(bin = 'ffmpeg') { return spawnSync(bin, ['-version'], { stdio: 'ignore' }).status === 0; }
 
-/** ffconcat text: each frame shown until the next frame's timestamp; the last one for `tailS` seconds. */
 export function concatList(frames, tailS = 0.5) {
   const lines = ['ffconcat version 1.0'];
   frames.forEach((f, i) => {
     const next = frames[i + 1];
     lines.push(`file '${f.file}'`, `duration ${(next ? Math.max(next.t - f.t, 0.001) : tailS).toFixed(4)}`);
   });
-  lines.push(`file '${frames.at(-1).file}'`);   // ffconcat needs the last file repeated for its duration to apply
+  lines.push(`file '${frames.at(-1).file}'`);
   return `${lines.join('\n')}\n`;
 }
 
-/** How long the last frame stays up: until the screencast stopped (`endT`, epoch s), at least 0.5 s. The screencast
- *  sends no frame while nothing changes, so a fixed tail would cut a static outro card short. */
 export function tailSeconds(frames, endT) { return Math.max(0.5, endT - frames.at(-1).t); }
 
-/** `cameraCmds`: a sendcmd file from lib/camera.mjs; the virtual camera then crops each frame before the downscale. */
 export function encodeArgs({ list, out, fps = 30, width, height, cameraCmds = null }) {
   const view = cameraCmds ? cameraFilter(cameraCmds, { width, height }) : `scale=${width}:${height}:flags=lanczos`;
   return ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list,
@@ -47,7 +40,6 @@ export async function fitWindow(page, { width, height }) {
   } finally { await cdp.detach().catch(() => {}); }
 }
 
-/** `scale`: device pixels per CSS pixel (the window runs with --force-device-scale-factor). */
 export async function startScreencast(page, dir, { width, height }, scale = 1) {
   mkdirSync(dir, { recursive: true });
   const cdp = await page.context().newCDPSession(page);
@@ -61,14 +53,12 @@ export async function startScreencast(page, dir, { width, height }, scale = 1) {
   });
   await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 92, maxWidth: width * scale, maxHeight: height * scale, everyNthFrame: 1 });
   let stopped = false;
-  // endT: when recording ended (epoch s, like the frame timestamps), for tailSeconds.
-  return { frames, endT: null, async stop() {   // idempotent: record.mjs also calls it from `finally`
+  return { frames, endT: null, async stop() {
     if (!stopped) { stopped = true; this.endT = Date.now() / 1000; await cdp.send('Page.stopScreencast').catch(() => {}); await cdp.detach().catch(() => {}); }
     return frames;
   } };
 }
 
-/** `camera`: { keys, scale } from the script's createCamera; its moves become one crop command per moving frame. */
 export function encodeMp4(frames, { dir, out, width, height, fps = 30, camera = null, tailS = 0.5 }) {
   const list = join(dir, 'frames.ffconcat');
   writeFileSync(list, concatList(frames, tailS));
@@ -83,7 +73,6 @@ export function encodeMp4(frames, { dir, out, width, height, fps = 30, camera = 
   return out;
 }
 
-/** {durationS, width, height} via ffprobe, or null when ffprobe is missing. */
 export function probe(file) {
   const r = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', file], { encoding: 'utf8' });
   if (r.status !== 0) return null;

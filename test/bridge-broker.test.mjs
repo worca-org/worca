@@ -1,10 +1,3 @@
-// test/bridge-broker.test.mjs
-// Bridged models through the credential broker (plans/credential-broker-design.html §5.2,
-// §5.3): the CLI (a plain HTTP client here) presents its spawn token to worca's bridge,
-// the bridge translates and forwards to the model's broker slot, and the broker adds the
-// key — an OpenAI key, or a Copilot token it exchanges from the stored GitHub sign-in.
-// worca holds neither. Also: model→slot routing, discovery and imports through the
-// broker, and the Providers operations that move to the key page. Sandboxes HOME + WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -39,7 +32,6 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   _resetForTests();
 
-  // One fake for every provider: OpenAI chat + models, GitHub's token exchange, Copilot's API.
   fake = http.createServer(async (req, res) => {
     const text = await readBody(req);
     seen.push({ method: req.method, url: req.url, headers: { ...req.headers }, body: text });
@@ -181,7 +173,7 @@ test('provider keys, tests and the Copilot sign-in move to the key page', async 
   assert.equal(t.ok, false);
   assert.match(t.message, /key page/);
   await assert.rejects(() => patchProvider('openai', { apiKey: 'sk-new-key-000000' }), /key page/);
-  await patchProvider('openai', { maxConcurrent: 3 });   // non-secret settings still save
+  await patchProvider('openai', { maxConcurrent: 3 });
   await assert.rejects(() => beginCopilotLogin(), /key page/);
 });
 
@@ -198,7 +190,6 @@ test('the guard accepts remote endpoints a slot pins, and flags secret headers a
   assert.match(f, /"bad": upstream\.baseUrl other\.example has no credential slot/);
   assert.match(f, /"bad": upstream\.headers X-Api-Key/);
   assert.ok(!/X-Title/.test(f));
-  // A public address written as an IPv6 literal is a remote endpoint like any other; a private network's is not.
   const byAddress = findLocalCredentials({
     models: [
       { id: 'v6pub', upstream: { provider: 'openai', baseUrl: 'http://[2606:4700::1111]:8000/v1' } },

@@ -1,5 +1,3 @@
-// test/pr-auto-resolve.test.mjs — "open a PR when a run finishes": the body check, the resolution order
-// (run > project / workspace > team policy > none) with its sources, the exempt kinds and the outcome writer.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -38,7 +36,6 @@ const D = (value) => ({ kind: 'default', value });
 test('project: run > project > team (fields) > none, each with its source', async () => {
   clearPolicy(proj);
   assert.deepEqual(await resolveRunPr({ projectDir: proj }), { open: 'none', scope: 'project', source: { open: 'default' } });
-  // Plan 08 (Δ70): a policy that still names pr.slices sets pr.open all the same (the old key is unknown and dropped).
   policy(proj, { 'pr.open': D('ready'), 'pr.slices': D('one') });
   let r = await resolveRunPr({ projectDir: proj });
   assert.deepEqual(r, { open: 'ready', scope: 'project', source: { open: 'team' } });
@@ -70,7 +67,7 @@ test('workspace: run > workspace > team workspaceRuns > team fields > none, each
 
 test('stale or missing policy home → no team layer, never a throw', async () => {
   const third = repo('prauto-c');
-  const ws = await createWorkspace({ name: 'PR auto ws stale', projectPaths: [other, third] });   // no policy home
+  const ws = await createWorkspace({ name: 'PR auto ws stale', projectPaths: [other, third] });
   assert.deepEqual(await scopePrSetting({ workspaceId: ws.id }), { scope: 'workspace', open: { value: 'none', source: 'default' } });
   assert.deepEqual(await scopePrSetting({ workspaceId: 'wks-gone-00000000' }), { scope: 'workspace', open: { value: 'none', source: 'default' } });
   assert.deepEqual(await scopePrSetting({}), { scope: 'none', open: { value: 'none', source: 'default' } });
@@ -88,7 +85,6 @@ test('checkRunPrBody refusals (each message)', () => {
   assert.deepEqual(checkRunPrBody(undefined), { ok: true, pr: null });
   assert.deepEqual(checkRunPrBody(null), { ok: true, pr: null });
   assert.deepEqual(checkRunPrBody({ open: 'draft' }), { ok: true, pr: { open: 'draft' } });
-  // Plan 08 (Δ70): a stored request from before keeps its old slices key; it is not read, and nothing refuses it.
   assert.deepEqual(checkRunPrBody({ open: 'draft', slices: 'one' }), { ok: true, pr: { open: 'draft' } });
   assert.deepEqual(checkRunPrBody({ slices: 'both' }), { ok: true, pr: null });
   assert.deepEqual(checkRunPrBody({}), { ok: true, pr: null });
@@ -121,7 +117,6 @@ test('setRunPrOutcome: a non-final outcome is replaced, a final one is written o
   const plain = await createPipeline(proj, { prompt: 'y', title: 'y' });
   assert.equal(setRunPrOutcome(plain.id, { status: 'opened', final: true, at: 't' }), false, 'no row value, no outcome');
   assert.equal(readRunPrAuto(plain.id), null);
-  // The run header's view: the saved decision, read-only; null before v86 or for an unknown run.
   assert.deepEqual(prAutoView(id), { ...readRunPrAuto(id), readOnly: true });
   assert.equal(prAutoView(plain.id), null);
   assert.equal(prAutoView('00000000'), null);

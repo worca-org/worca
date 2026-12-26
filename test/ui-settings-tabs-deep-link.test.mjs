@@ -1,5 +1,3 @@
-// test/ui-settings-tabs-deep-link.test.mjs — the case of test/ui-settings-tabs.test.mjs that needs the app LOADED on a
-// legacy address: the app reads its address once, so it has a file and a boot of its own.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -11,7 +9,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: (u) => (u.includes('/api/guardrails') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ guardrails: GSETS }) }) : null),
 });
 
-// Read here, before the first reset routes the app away from the address it loaded on.
 let loaded = null;
 before(async () => {
   await app.settle(3);

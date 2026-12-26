@@ -1,7 +1,3 @@
-// test/design-api.test.mjs
-// The Design REST routes (P2 Task 18, SPEC C-8) on a bare Express app, over a real build registry and the mock engine.
-// One temp home for the file: earlier tests leave designs and settled builds behind, so every lookup goes by id.
-
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,7 +29,6 @@ after(async () => {
 });
 useDesignEnv(after);
 
-/** `mock: true` keeps every spawn on the mock even while a test deletes `WORCA_MOCK`. */
 const REG_DEPS = Object.freeze({ mock: true, staggerMs: 0, retryDelayMs: 0 });
 const frames = [];
 function registry(opts = {}) {
@@ -43,8 +38,6 @@ function registry(opts = {}) {
 }
 const designBuilds = registry();
 
-/** A bare app with these deps; `call(method, path, body, headers)` -> `{status, json}`. No body sends no content-type,
- *  so Express leaves `req.body` undefined, as for a real request with no JSON body. */
 async function mkApp(deps) {
   const app = express();
   app.use(express.json());
@@ -239,7 +232,6 @@ test('bad ids and other people answer 404, on every route', async () => {
     await designBuilds.settled();
     const agentId = listAgents(ab)[0].id;
     const AB = `/api/design/${a.id}/builds/${ab}`;
-    // Each of these would answer something other than 404 if the owner check were gone (200, 409, 422 or 400).
     for (const [method, path, body] of [
       ['GET', `/api/design/${a.id}`],
       ['PATCH', `/api/design/${a.id}`, { title: 'Bob was here' }],
@@ -248,15 +240,11 @@ test('bad ids and other people answer 404, on every route', async () => {
       ['POST', `${AB}/answer`, {}],
       ['POST', `${AB}/continue`, { sections: 'x' }],
       ['POST', `/api/design/${a.id}/versions/abc/restore`, {}],
-      // The pictures: the list would answer 200 [], a picture its own 'picture not found'.
       ['GET', `/api/design/${a.id}/pictures`],
       ['GET', `/api/design/${a.id}/pictures/1`],
-      // The sound: its state would answer 200, a file its own 'sound file not found', the ask 400 (Alice's is a web design).
       ['GET', `/api/design/${a.id}/sound`],
       ['GET', `/api/design/${a.id}/sound/files/voice-open.wav`],
       ['POST', `/api/design/${a.id}/sound/ask`, {}],
-      // P6's two routes, outside DESIGN_ROUTES: the export of Alice's finished design would answer 200, and the
-      // thumbnail its own 404 words; the loop asserts the owner check's 'design not found' body.
       ['POST', `/api/design/${a.id}/export`, { format: 'html' }],
       ['GET', `/api/design/${a.id}/thumb`],
       ['DELETE', `/api/design/${a.id}`],
@@ -307,7 +295,6 @@ test('stop: idempotent, on a live build, a paused one and a finished one; anothe
   assert.deepEqual((await call('POST', `/api/design/${f.id}/builds/${fb}/stop`, {})).json, { ok: true });
   assert.equal(getBuild(fb).status, 'done');
 
-  // Stop of a paused build is awaited: a refusal while closing it answers its status, never {ok:true}.
   const refusing = Object.create(designBuilds, { stopBuild: { value: async () => { throw new DesignRefusal(500, 'could not close the build'); } } });
   const r = await (await mkApp({ designBuilds: refusing }))('POST', `/api/design/${f.id}/builds/${fb}/stop`, {});
   assert.deepEqual([r.status, r.json], [500, { error: 'could not close the build' }]);
@@ -345,7 +332,6 @@ test('answer: 200, 409, 422', async () => {
   assert.equal(getBuild(buildId).status, 'done');
   assert.equal((await call('POST', url, { askId: q.askId, answers: [{ id: 'q1', value: 'a' }] })).status, 409, 'a finished build');
 
-  // Paused by a drain while the question waits (L2.29): the build is not in memory, so the answer is 409 (L2.25).
   const p = await make();
   const { buildId: pb } = await designBuilds.start({ designId: p.id, brief: 'MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero', by: 'local' });
   const pq = await waitForFrame(frames, (f) => f.type === 'design-question' && f.buildId === pb);
@@ -387,7 +373,6 @@ test('continue: 202 with sections or with no body; 409, 422, 403, 503, credentia
   assert.equal(getBuild(two.buildId).status, 'done');
   assert.equal(getBuild(two.buildId).sections.every((s) => s.status === 'done'), true);
 
-  // With the mock on, a refusing credential gate is never asked.
   const asked = [];
   const gated = await mkApp({ designBuilds, brokerStartRefusal: async (req, models) => { asked.push(models); return 'no key'; } });
   const three = await failed();
@@ -395,7 +380,6 @@ test('continue: 202 with sections or with no body; 409, 422, 403, 503, credentia
   assert.deepEqual(asked, []);
   await designBuilds.settled();
 
-  // worca's total limit, and a drain.
   const four = await failed();
   const blocked = await mkApp({ designBuilds: registry({ deps: { budgetStatus: () => ({ blocked: true }) } }) });
   assert.deepEqual(await blocked('POST', four.url, {}), { status: 403, json: { error: 'total cost limit reached' } });
@@ -403,7 +387,6 @@ test('continue: 202 with sections or with no body; 409, 422, 403, 503, credentia
   assert.equal((await drained('POST', four.url, {})).status, 503);
   assert.equal(getBuild(four.buildId).status, 'paused');
 
-  // The mock off (mockEnabled reads the env): the gate refuses before anything starts.
   const spawns = [];
   const live = registry({ deps: { mock: false, runClaude: async (o) => { spawns.push(o); throw new Error('no live Claude in tests'); } } });
   const credential = await mkApp({ designBuilds: live, brokerStartRefusal: async (req, models) => { asked.push(models); return 'no key'; } });
@@ -420,7 +403,6 @@ test('continue: 202 with sections or with no body; 409, 422, 403, 503, credentia
   assert.deepEqual([spawns.length, live.get(four.buildId), getBuild(four.buildId).status], [0, null, 'paused']);
   await call('POST', `/api/design/${four.d.id}/builds/${four.buildId}/stop`, {});
 
-  // `by` is the person asking: their Continue is billed to them.
   const billed = [];
   const billing = registry({ deps: { runClaude: (o) => { billed.push(currentBillTo()); return runClaude({ ...o, mock: true }); } } });
   const billApp = await mkApp({ designBuilds: billing });
@@ -478,7 +460,7 @@ test('restore: 400 on a bad n, 409 while a build runs or is paused, delegates to
     },
   };
   const v = await mkApp({ designBuilds, versions });
-  for (const n of ['abc', '0', '01', '-1', '1.5', '1e3', '9'.repeat(400)]) {   // the last one passes the pattern but is no safe integer
+  for (const n of ['abc', '0', '01', '-1', '1.5', '1e3', '9'.repeat(400)]) {
     assert.deepEqual(await v('POST', `/api/design/${d.id}/versions/${n}/restore`, {}), { status: 400, json: { error: 'version must be a whole number' } }, n);
   }
   assert.deepEqual(await v('POST', `/api/design/${d.id}/versions/3/restore`, {}), { status: 200, json: { ok: true } });
@@ -516,7 +498,7 @@ test('P5: a restore holds the design: a second restore, a Continue and a Delete 
     if (n === 7) throw Object.assign(new Error(leak), { code: 'EEXIST' });
     entries += 1;
     // Why: A second restore that waited on the gate would hang this test instead of failing it.
-    if (entries > 1) return { version: 5, restoredFrom: n };   // never parks a second one: an unheld route fails, not hangs
+    if (entries > 1) return { version: 5, restoredFrom: n };
     entered(); await gate; return { version: 4, restoredFrom: n };
   } } });
   const first = v('POST', `/api/design/${d.id}/versions/1/restore`, {});
@@ -537,7 +519,7 @@ test('P5: a restore holds the design: a second restore, a Continue and a Delete 
 test('P5: a chat hand-off holds the design against a Delete (409); a Delete before the hold leaves no folder, kit or upload copy behind', async () => {
   const dropped = []; const threads = [];
   const del = await mkApp({ designBuilds, dropGrants: (id) => { dropped.push(id); }, deleteThread: async (t) => { threads.push(t); } });
-  const withChat = () => {   // a Delete keeps the chat (a stale deleteThread fake is never called): the upload stays readable
+  const withChat = () => {
     const d = newDesign(); const t = createThread({ title: d.title });
     updateDesign(d.id, { threadId: t.id });
     addAttachment(t.id, appendMessage(t.id, { role: 'user', text: 'x' }).id, { name: 'logo.png', kind: 'image', mime: 'image/png', data: Buffer.from('private upload') });
@@ -594,7 +576,6 @@ test('M10: delete answers 409 on CONFLICT under an open build; after a stop it r
   assert.equal(getDesign(d.id), null);
   assert.equal(getBuild(buildId), null);
   assert.ok(prepare('SELECT COUNT(*) n FROM design_cost_ledger WHERE design_id = ?').get(d.id).n > 0);
-  // The chat stays (docs/design.md "Deleting"): a stale deleteThread dep is never called.
   assert.deepEqual([dropped, threads], [[d.id], []], 'deleting a design keeps its chat');
   const plain = newDesign();
   assert.equal((await del('DELETE', `/api/design/${plain.id}`)).status, 200);
@@ -619,8 +600,6 @@ test('GET /:id: build.costKnown is a boolean, false after a MOCK_NO_COST build',
   assert.equal(priced.build.costKnown, true);
   assert.equal(priced.build.id, pb);
 
-  // A section's `todo`, `unbuiltAdd` and a grown scene's `regrow` never leave the engine (L2.35); an invalid plan.json
-  // reads as null.
   updateBuild(pb, { sections: getBuild(pb).sections.map((s) => ({ ...s, todo: { stage: 'touch', brief: 'b' }, unbuiltAdd: true, regrow: { from: 4, to: 12.8, rework: true } })) });
   writeFileSync(join(designWorkDir(p.id), 'plan.json'), '{"not":"a plan"}');
   const after = (await call('GET', `/api/design/${p.id}`)).json;

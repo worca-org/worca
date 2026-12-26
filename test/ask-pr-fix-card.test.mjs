@@ -1,5 +1,3 @@
-// test/ask-pr-fix-card.test.mjs — PR watch fix runs in the Ask chat (askPrFixRun): a fix run is a round of the PR's run,
-// so the chats holding the PR's applied pull-request card get round-changed, and the outcome lands on the round's marker.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -14,7 +12,7 @@ useTempHome(after);
 let mod, srv, base;
 const tmpDirs = [];
 before(async () => {
-  mod = await import('../ui/server.mjs');                 // dynamic: after useTempHome()
+  mod = await import('../ui/server.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `127.0.0.1:${srv.address().port}`;
@@ -44,12 +42,11 @@ const ended = (runId, outcome, over = {}) => ({ phase: 'ended', watch: { prUrl: 
 const fixCards = (threadId) => listMessages(threadId).flatMap((m) => (m.blocks || []).filter((b) => b && b.kind === 'card' && b.card && b.card.fix).map((b) => ({ m, b })));
 function openWs() {
   const ws = new WebSocket(`ws://${base}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  const msgs = []; ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  const msgs = []; ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   return { ws, msgs, opened: new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); }) };
 }
 const until = async (pred, ms = 5000) => { const t0 = Date.now(); while (!pred()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 15)); } };
 
-// ── Shaper s5 (D20–D22): a fix run is a round of the PR's run — no card, row or link of its own ──
 const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
 const { roundsOf } = await import('../src/core/run-rounds.mjs');
 

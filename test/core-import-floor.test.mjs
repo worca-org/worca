@@ -1,4 +1,3 @@
-// The storage floor of src/core: the modules everything else stands on load without the modules that stand on them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -34,7 +33,7 @@ test('the settings and the project registry hand on the same answers, not copies
 test('the root is read fresh, and a settings file of an odd shape reads as no root', (t) => {
   const { HOME, WORCA_SETTINGS_FILE } = process.env;
   t.after(() => { for (const [k, v] of Object.entries({ HOME, WORCA_SETTINGS_FILE })) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
-  delete process.env.WORCA_SETTINGS_FILE;   // it outranks HOME, and this test writes the file
+  delete process.env.WORCA_SETTINGS_FILE;
   process.env.HOME = tmpDir('worca-cc-floor-');
   assert.equal(home.getWorcaRoot(), '', 'no file');
   mkdirSync(dirname(home.settingsFile()), { recursive: true });

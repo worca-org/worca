@@ -1,6 +1,3 @@
-// test/ask-mcp.test.mjs — Ask Worca's side of the MCP registry (spec §9.1–9.4) over injected readers:
-// the targets in play, one resolve per turn or preview, the prompt section's input, the preview body
-// and the turn-end worktree notice. The resolver itself is faked: its own rules are tested with it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { askTargetsInPlay, resolveAskMcp, askMcpPromptInput, askMcpJoinNotice, ASK_MCP_COPY_CAP } from '../src/core/ask/mcp.mjs';
@@ -61,7 +58,7 @@ const RESULT = () => ({
 
 test('resolveAskMcp: surface ask, cap 12, no taken names, the chat\'s choices, teams from the cache per target (ws:<id> for a workspace), MCP_TIMEOUT 60000', async () => {
   const calls = []; const teamCalls = [];
-  const deps = { ...readers([wt('docs-00000003')]),   // docs is no member of the workspace: its own target and Team set
+  const deps = { ...readers([wt('docs-00000003')]),
     cachedTeamFor: (target) => { teamCalls.push(target); return target.projectKey === 'docs-00000003' ? { home: 'acme/platform', required: [{ name: 'github' }] } : null; },
     resolveRegistry: async (opts) => { calls.push(opts); return RESULT(); } };
   const off = { sets: ['billing'], members: [] };
@@ -103,7 +100,7 @@ test('askMcpPromptInput: target names and routes, project names for keys, skip t
     targets: [{ name: 'billing', route: 'pinned' }, { name: 'checkout', route: 'worktree' }],
     copies: [{ name: 'jira', description: 'Jira', setName: 'General', projects: [] }, { name: 'sentry_billing', description: 'Sentry', setName: 'Billing', projects: ['billing'] }],
     skipped: [{ copy: 'jira_billing', setName: 'Billing', reason: 'API token not set' }],
-    noGeneral: ['billing'],                    // checkout: shop includes General, so a workspace run does too
+    noGeneral: ['billing'],
     generalCopies: ['jira'],
   });
   assert.equal(await askMcpPromptInput({ targets, result: { ...result, copies: [] } }, snapDeps), null, 'no copies ⇒ no section');
@@ -112,7 +109,7 @@ test('askMcpPromptInput: target names and routes, project names for keys, skip t
 });
 
 test('askMcpJoinNotice (D17): names the copies a new worktree brings, per project; nothing when no worktree target joined or it brings no copy', async () => {
-  const shared = { name: 'linear_platform', projects: ['billing-00000001', 'shop-00000002'] };   // a set both projects use: already running
+  const shared = { name: 'linear_platform', projects: ['billing-00000001', 'shop-00000002'] };
   const before = { targets: [{ kind: 'project', key: 'billing-00000001', name: 'billing', route: 'pinned', rank: 0 }], result: { ...RESULT(), copies: [shared, { name: 'sentry_billing', projects: ['billing-00000001'] }] } };
   const after = { ...RESULT(), copies: [
     shared, { name: 'postgres-ro_shop', projects: ['shop-00000002'] }, { name: 'sentry_billing', projects: ['billing-00000001'] }, { name: 'sentry_shop', projects: ['shop-00000002'] },

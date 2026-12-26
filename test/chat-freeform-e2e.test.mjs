@@ -1,5 +1,3 @@
-// test/chat-freeform-e2e.test.mjs — freeform chat end to end through the REAL server wiring under WORCA_MOCK=1.
-// The cases share state in file order (TH1 from case 2, TH2 from case 7, …): always run the whole file.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
@@ -25,9 +23,9 @@ useTempHome(after);
 
 const NAME = 'fixture-chat';
 const NAME2 = 'fixture-plain';
-const NAME3 = 'fixture-live';   // case 35: an interactive channel that declares capabilities.liveStatus
-const NAME4 = 'fixture-slack';   // case 36: platform slack, files by worker ref (mock behavior.file)
-const NAME5 = 'fixture-teams';   // case 37: platform teams
+const NAME3 = 'fixture-live';
+const NAME4 = 'fixture-slack';
+const NAME5 = 'fixture-teams';
 const PNG_BYTES = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]);
 const SCHEMA = ['botToken', 'allowedChatIds', 'allowedUserIds', 'freeformChat', 'chatMembers', 'worcaUrl', 'historyOnStart']
   .map((key) => ({ key, type: 'text', label: key, secret: key === 'botToken', required: key === 'botToken' }));
@@ -49,8 +47,8 @@ let threadIdFor = () => 'TH1';
 let sendHook = null;
 const posts = [];
 let reactHook = null;
-const rxLog = [];   // every own-reaction call the mock worker accepted, with the post count at that moment
-const typingLog = [];   // case 35: every typing start/stop the mock worker accepted
+const rxLog = [];
+const typingLog = [];
 const behavior = {
   send: async (chatId, message, options) => {
     if (sendHook) { const r = await sendHook(chatId, message, options); if (r !== undefined) return r; }
@@ -80,8 +78,6 @@ before(async () => {
       capabilities: { inbound: true, outbound: true, interactive: true }, attachmentHosts: ['cdn.discordapp.com', 'media.discordapp.net'] }],
   }));
   writeFileSync(join(cur, 'channel', 'worker.mjs'), 'export function createChannelWorker() { return { start() {}, stop() {}, send() {} }; }');
-  // Case 18: a second, NON-interactive chat plugin (freeform configured on, so the server's interactive gate is what
-  // keeps the bridge away from it).
   const cur2 = pluginCurrentDir(NAME2);
   mkdirSync(join(cur2, 'channel'), { recursive: true });
   writeFileSync(join(cur2, 'worca-cc-plugin.json'), JSON.stringify({
@@ -103,14 +99,12 @@ before(async () => {
     mkdirSync(join(c, 'channel'), { recursive: true });
     writeFileSync(join(c, 'worca-cc-plugin.json'), JSON.stringify({
       name, engines: { 'worca-cc-api': '>=2 <3' },
-      // No liveStatus: case 35 owns the status flow; these cases pin the file path only.
       chatChannels: [{ id: 'main', platform, module: './channel/worker.mjs', configSchema: SCHEMA,
         capabilities: { inbound: true, outbound: true, interactive: true } }],
     }));
     writeFileSync(join(c, 'channel', 'worker.mjs'), 'export function createChannelWorker() { return { start() {}, stop() {}, send() {} }; }');
   }
   const lockRow = { repoUrl: 'https://example.test/f.git', subdir: '', pinnedSha: 'a'.repeat(40), version: null, enabled: true, installedAt: '2026-08-12T00:00:00.000Z' };
-  // Case 31: the in-tree task-source fixture (mock mode serves its getTask without spawning it; ask-schedules does the same).
   const curSrc = pluginCurrentDir('mock-source');
   mkdirSync(curSrc, { recursive: true });
   writeFileSync(join(curSrc, 'worca-cc-plugin.json'), readFileSync(new URL('./fixtures/plugins/mock-source/worca-cc-plugin.json', import.meta.url)));
@@ -134,13 +128,13 @@ before(async () => {
   gitInit(projectDir);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });
-  await setCurrentSourceBranch(projectDir);   // branchless chat cards on git repos keep today's path (Auto (HEAD))
+  await setCurrentSourceBranch(projectDir);
   projectKey = (await listProjects()).find((p) => p.path === projectDir).key;
 });
 
 after(async () => {
-  for (const [, job] of _testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of _testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
+  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch {} }
   mod._testing.ctx.runs.clear();
   await channelHost?.stop();
   await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
@@ -179,7 +173,6 @@ const binding = (chatId = 'TH1') => findConversation({ plugin: NAME, channelId: 
 const ask = async () => import('../src/core/ask/store.mjs');
 const idle = (threadId) => waitFor(() => !_testing.askJobs.get(threadId) || _testing.askJobs.get(threadId).status !== 'running');
 const writeCfg = (patch) => writePluginConfig(NAME, SCHEMA, { ...CFG, ...patch });
-/** The bot's reactions now on a message (replays its PUT/DELETE calls in order). */
 const marksOn = (messageId) => { const s = new Set(); for (const r of rxLog) if (r.messageId === messageId) { if (r.on) s.add(r.emoji); else s.delete(r.emoji); } return [...s].sort(); };
 const opsOn = (messageId) => rxLog.filter((r) => r.messageId === messageId).map((r) => `${r.on ? '+' : '-'}${r.emoji}`);
 const opAt = (messageId, emoji) => rxLog.find((r) => r.messageId === messageId && r.on && r.emoji === emoji)?.at ?? -1;
@@ -189,7 +182,6 @@ export const H = { NAME, SCHEMA, CFG, posts, say, click, textOf, fromWorcaPosts,
   rxLog, setReactHook: (fn) => { reactHook = fn; },
   setThreadId: (fn) => { threadIdFor = fn; }, setSendHook: (fn) => { sendHook = fn; }, clearMockInteractionReplies, conversationForThread, getDb };
 
-// 1: plain chatter in an allowed channel starts nothing; a slash command still answers.
 test('1. chatter ignored, command unchanged', async () => {
   _testing.chatBridge.resetRateLimits();
   const before = posts.length;
@@ -201,7 +193,6 @@ test('1. chatter ignored, command unchanged', async () => {
   assert.match(textOf(posts.at(-1)), /Worca chat commands/);
 });
 
-// 2: a bot mention opens a platform thread, binds it to a new Ask thread for the mapped identity, and replies there.
 test('2. mention starts a bound thread + reply', async () => {
   _testing.chatBridge.resetRateLimits();
   const mid = say('<@BOT1> what is running?', { chatId: 'C1', mention: true });
@@ -223,7 +214,6 @@ test('2. mention starts a bound thread + reply', async () => {
   assert.ok(getDb().prepare("SELECT 1 FROM chat_deliveries WHERE ask_message_id = ? AND part = 'chat'").get(user.id));
 });
 
-// 1b (runs after 2: it needs the bound thread): a slash command typed in the thread acts for the parent chat, no turn.
 test('1b. command inside a bound thread acts for the parent chat', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -242,7 +232,6 @@ test('1b. command inside a bound thread acts for the parent chat', async () => {
   assert.ok(!_testing.askJobs.get(b.askThreadId) || _testing.askJobs.get(b.askThreadId).status !== 'running');
 });
 
-// 2c: a failed thread creation is always reported (never throttled) and leaves no Ask thread or binding.
 test('2c. thread-creation failures are never throttled', async () => {
   _testing.chatBridge.resetRateLimits();
   const threads0 = countOf('ask_threads');
@@ -262,13 +251,12 @@ test('2c. thread-creation failures are never throttled', async () => {
   } finally { H.setSendHook(null); }
 });
 
-// 2d: a binding write that fails (the platform returns a thread id that is already bound) leaves no orphan Ask thread and warns the parent chat once.
 test('2d. binding write fails: one warning, no orphan thread', async () => {
   _testing.chatBridge.resetRateLimits();
   const b0 = binding();
   const threads0 = countOf('ask_threads');
   const convs0 = countOf('chat_conversations');
-  H.setThreadId(() => 'TH1');   // TH1 is bound since case 2: UNIQUE(plugin, channel_id, chat_id) refuses the insert
+  H.setThreadId(() => 'TH1');
   try {
     const before = posts.length;
     const warnsInC1 = () => posts.slice(before).filter((p) => p.chatId === 'C1' && !p.options);
@@ -284,7 +272,6 @@ test('2d. binding write fails: one warning, no orphan thread', async () => {
   } finally { H.setThreadId(() => 'TH1'); }
 });
 
-// 3: multi-turn history keeps one session; a browser message is echoed once "(from worca)"; page context is stripped.
 test('3. multi-turn history, from-worca echo, page context stripped', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -312,11 +299,6 @@ test('3. multi-turn history, from-worca echo, page context stripped', async () =
   assert.deepEqual(Object.keys(getThread(b.askThreadId).context).sort(), ['pinned', 'timeZone']);
 });
 
-// ── helpers ─────────────────────────────────────────────────────────────────
-// Posts and refs: postsMatching(chat, re) = every post (edits too) in a chat whose text matches; newPostsIn(chat) =
-// the chat's posts that are not edits; refOnPost(post, label) = a control ref on that one post; latestRefIn(label, chat)
-// = the newest ref with that label in that chat (refOf in the harness searches every chat).
-// Rows: cardBlocks(thread) = every card block in a thread; userRowCount(thread) = its user rows.
 const cardBlocks = (threadId) => askStore.listMessages(threadId).flatMap((m) => (m.blocks || []).filter((b) => b && b.kind === 'card'));
 const lastCard = (threadId, pred = () => true) => cardBlocks(threadId).filter(pred).at(-1) || null;
 const userRowCount = (threadId) => askStore.listMessages(threadId).filter((m) => m.role === 'user').length;
@@ -339,7 +321,6 @@ const replyTo = (iid) => waitFor(() => replies().find((r) => r.interactionId ===
 const controlsOf = (p) => (p?.message?.controls || []).map((c) => c.label || c.placeholder);
 const deliveredId = (cardId) => getDb().prepare('SELECT platform_message_id AS id FROM chat_deliveries WHERE part = ?').get(`card:${cardId}`)?.id || null;
 const cardRefs = (cardId) => new Set(getDb().prepare('SELECT ref FROM chat_controls WHERE card_id = ?').all(cardId).map((r) => r.ref));
-/** The newest post showing this card: a post carrying one of its refs, or an edit of its delivered message. */
 function cardPost(cardId) {
   const refs = cardRefs(cardId); const mid = deliveredId(cardId);
   for (const p of posts.slice().reverse()) {
@@ -361,7 +342,7 @@ function autoAnswerRun(runId) {
       const payload = (pq.kind === 'clarify' || pq.kind === 'questions')
         ? { answers: (pq.questions || []).map((q) => ({ id: q.id, choice: (q.options || []).find((o) => o && o.trim()) || 'auto' })) }
         : { decision: 'continue' };
-      try { await fetch(`${base}/api/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ runId, id: pq.id, payload }) }); } catch { /* run gone */ }
+      try { await fetch(`${base}/api/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ runId, id: pq.id, payload }) }); } catch {}
     }
     if (!stopped) { const t = setTimeout(tick, 25); t.unref?.(); }
   };
@@ -369,7 +350,6 @@ function autoAnswerRun(runId) {
   return () => { stopped = true; };
 }
 let seedSeq = 0;
-/** A run card built by the REAL validator, appended to the thread, delivered by reconcile. */
 async function seedCard(conv, input) {
   const { validateProposal } = await import('../src/core/ask/proposal.mjs');
   const cardId = `card_${String(++seedSeq).padStart(4, '0')}ab0${seedSeq}`.slice(0, 13);
@@ -386,7 +366,6 @@ async function openConversation(threadId) {
 }
 let case6StartRef = null;
 
-// 3b: a chat message un-archives an archived bound thread.
 test('3b. a chat message un-archives the thread', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -400,7 +379,6 @@ test('3b. a chat message un-archives the thread', async () => {
   assert.equal(askStore.getThread(b.askThreadId).archivedAt ?? null, null);
 });
 
-// 4: the same platform message delivered twice runs one turn and gets no "still replying".
 test('4. duplicate delivery → one turn', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -417,7 +395,6 @@ test('4. duplicate delivery → one turn', async () => {
   assert.equal(posts.slice(before).filter((p) => textOf(p).includes('[mock] dup message')).length, 1);
 });
 
-// 5: a non-member is told once per chat, starts nothing, is ignored in a bound thread, and cannot press its buttons.
 test('5. unauthorized', async () => {
   _testing.chatBridge.resetRateLimits();
   const threads0 = countOf('ask_threads');
@@ -448,7 +425,6 @@ test('5. unauthorized', async () => {
   assert.match(replies()[0].text, /^Only <@U1> can act/);
 });
 
-// 5b: a sender outside allowedUserIds is ignored silently, both at the mention and in the thread.
 test('5b. allowedUserIds applies, silently', async () => {
   _testing.chatBridge.resetRateLimits();
   await writeCfg({ allowedUserIds: 'U7' });
@@ -470,10 +446,9 @@ test('5b. allowedUserIds applies, silently', async () => {
     click(refOf('Stop'));
     await waitFor(() => replies().length);
     assert.match(replies()[0].text, /not set up for worca chat/);
-  } finally { await writeCfg({ allowedUserIds: null }); }   // writePluginConfig MERGES: only null clears a key
+  } finally { await writeCfg({ allowedUserIds: null }); }
 });
 
-// 5c: freeform off: only the owner is told; strangers and non-allowed senders get nothing; no turn.
 test('5c. freeform off: only the owner is told', async () => {
   _testing.chatBridge.resetRateLimits();
   await writeCfg({ freeformChat: 'off' });
@@ -485,8 +460,6 @@ test('5c. freeform off: only the owner is told', async () => {
     await seen(say('hi', { userId: 'U9' }));
     await settle(50);
     assert.equal(posts.length, before);
-    // A sender outside Allowed user IDs first (the off notice is throttled per chat/user/reason, so asking the
-    // owner second would hide a refusal() that answers 'off' before 'not-sender').
     await writeCfg({ freeformChat: 'off', allowedUserIds: 'U7' });
     await seen(say('hi again'));
     await settle(50);
@@ -499,10 +472,9 @@ test('5c. freeform off: only the owner is told', async () => {
     assert.equal(posts.length, before + 1);
     assert.match(textOf(posts.at(-1)), /turned off/);
     assert.equal(userRowCount(b.askThreadId), u0);
-  } finally { await writeCfg({ allowedUserIds: null }); }   // writePluginConfig MERGES: only null clears a key
+  } finally { await writeCfg({ allowedUserIds: null }); }
 });
 
-// 6: the header Scope select pins a project; a proposal card's Start run starts the run as the bound identity; status notices follow.
 test('6. header scope pin, proposal, Start run, status notices', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -528,9 +500,8 @@ test('6. header scope pin, proposal, Start run, status notices', async () => {
   assert.ok(started.runId);
   const pid = await waitFor(() => mod._testing.ctx.runs.get(started.runId)?.pipelineId);
   const pipelineRow = await waitFor(() => getDb().prepare('SELECT started_by FROM pipelines WHERE id = ?').get(pid));
-  assert.equal(pipelineRow.started_by, 'ada@example.com');   // the bound identity starts the run
+  assert.equal(pipelineRow.started_by, 'ada@example.com');
   assert.equal(mod._testing.ctx.runs.size, runsBefore + 1);
-  // Plan 05 (D8, 05-3): no "Run started" system row; the card's own edit below says it.
   assert.ok(!listMessages(b.askThreadId).some((m) => m.role === 'system' && /^Run started: /.test(m.text)));
   const mid = deliveredId(blk.id);
   const edit = await waitFor(() => posts.filter((p) => p.options?.edit?.messageId === mid && /Run started/.test(textOf(p))).at(-1));
@@ -540,7 +511,6 @@ test('6. header scope pin, proposal, Start run, status notices', async () => {
   assert.equal(postsMatching('TH1', /Run started: /).length, 0, 'no "Run started" row reaches the channel');
 });
 
-// 6b: a No-project card from the real validator starts a no-project run in its own thread (TH3).
 test('6b. No-project Start via the real validator', async () => {
   _testing.chatBridge.resetRateLimits();
   const b3 = await openConversation('TH3');
@@ -562,10 +532,9 @@ test('6b. No-project Start via the real validator', async () => {
   assert.equal(entry.projectKey, NO_PROJECT_KEY);
   assert.equal(entry.workMode, 'none');
   assert.equal(entry.projectDir, noProjectWorkDir(entry.pipelineId));
-  try { entry.orch?.stop?.(); } catch { /* reap */ }
+  try { entry.orch?.stop?.(); } catch {}
 });
 
-// 6c: a sameAsSource card records the source-branch run, not the card's feature branch.
 test('6c. sameAsSource Start records the source-branch run', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -578,15 +547,13 @@ test('6c. sameAsSource Start records the source-branch run', async () => {
   const c = await cardOf(b.askThreadId, cardId);
   assert.equal(c.state, 'started');
   const pid = await waitFor(() => mod._testing.ctx.runs.get(c.runId)?.pipelineId);
-  // The row first holds only what the run was told (`start`); the set-up replaces it with the branch the run works on.
   const row = await waitFor(() => { const r = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(pid); return r?.branch && JSON.parse(r.branch).source ? r : null; });
   const branch = JSON.parse(row.branch);
   assert.equal(branch.sameAsSource, true, row.branch);
   assert.notEqual(branch.feature, v.card.featureBranch);
-  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
+  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch {}
 });
 
-// 7: replayed, forged and cross-thread (TH2) refs answer stale and change nothing; a duplicate interaction id acts once.
 test('7. replay / stale / forged / cross-thread / duplicate interaction id', async () => {
   _testing.chatBridge.resetRateLimits();
   const stale = 'This control is no longer valid. Use the newest message.';
@@ -615,7 +582,6 @@ test('7. replay / stale / forged / cross-thread / duplicate interaction id', asy
   assert.equal((await cardOf(binding().askThreadId, cardId)).state, 'dismissed');
 });
 
-// 7b: a card flipped in the store with no broadcast: its unused Start ref still answers stale and starts no run.
 test('7b. card flipped in the store (no broadcast), unused Start ref → stale, no run', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -631,7 +597,6 @@ test('7b. card flipped in the store (no broadcast), unused Start ref → stale, 
   assert.equal((await cardOf(b.askThreadId, cardId)).state, 'dismissed');
 });
 
-// 8: a Start refused (project folder gone) releases its claim; the same ref starts once the folder is back.
 test('8. a refused Start releases its claim: folder gone, then back', async () => {
   _testing.chatBridge.resetRateLimits();
   const { renameSync } = await import('node:fs');
@@ -649,10 +614,9 @@ test('8. a refused Start releases its claim: folder gone, then back', async () =
   assert.match((await replyTo(i2)).text, /^Done/);
   const c = await cardOf(b.askThreadId, cardId);
   assert.equal(c.state, 'started');
-  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
+  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch {}
 });
 
-// 9: Not now dismisses the card and starts no event turn.
 test('9. Not now dismisses with no event turn', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -669,14 +633,13 @@ test('9. Not now dismisses with no event turn', async () => {
   assert.equal(_testing.askJobs.get(b.askThreadId)?.status === 'running', false);
 });
 
-// 10: Request changes sends a turn, can be used again, and leaves the original card startable.
 test('10. Request changes: a turn, reusable, original card still startable', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
   await idle(b.askThreadId);
   const { listMessages } = await ask();
   const before = cardBlocks(b.askThreadId).length;
-  const echoed = fromWorcaPosts().length;   // case 3's browser message is the one from-worca post in TH1
+  const echoed = fromWorcaPosts().length;
   say('propose a run to tidy the docs');
   const orig = await waitFor(() => listMessages(b.askThreadId).flatMap((m) => m.blocks || []).find((x) => x && x.kind === 'card' && /tidy the docs/.test(x.card?.brief || '')));
   await idle(b.askThreadId);
@@ -701,11 +664,10 @@ test('10. Request changes: a turn, reusable, original card still startable', asy
   assert.match((await replyTo(i3)).text, /^Done/);
   const c = await cardOf(b.askThreadId, orig.id);
   assert.equal(c.state, 'started');
-  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
+  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch {}
   assert.equal(fromWorcaPosts().length, echoed);
 });
 
-// 11: a bounded-choice question renders a select; picking answers the card and the reply follows.
 test('11. bounded choice', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -727,7 +689,6 @@ test('11. bounded choice', async () => {
   await idle(b.askThreadId);
 });
 
-// 12: a text question is answered through the Answer modal, and by a plain reply (no ordinary turn).
 test('12. text answer, both paths', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -746,7 +707,6 @@ test('12. text answer, both paths', async () => {
   assert.equal(a1.card.answerText, 'tests first');
   await waitFor(() => newPostsIn().some((p) => textOf(p).includes('Got it: text "tests first"')));
   await idle(b.askThreadId);
-  // plain reply path
   say('MOCK_TEXT_Q');
   await waitFor(() => { const c = lastCard(b.askThreadId, (x) => x.card?.type === 'question' && x.card.answer === 'text'); return c && c.id !== card.id && c; });
   await idle(b.askThreadId);
@@ -758,12 +718,10 @@ test('12. text answer, both paths', async () => {
   assert.equal(askStore.findCard(b.askThreadId, card2.id).block.card.answerText, 'docs please');
   await waitFor(() => newPostsIn().some((p) => textOf(p).includes('Got it: text "docs please"')));
   await idle(b.askThreadId);
-  // no ordinary turn: no user row whose text is the typed message; only the synthetic event row was added
   assert.equal(askStore.listMessages(b.askThreadId).filter((m) => m.role === 'user' && m.text === 'docs please').length, typed);
   assert.equal(userRowCount(b.askThreadId), users + 1);
 });
 
-// 12b: an answer saved while the budget is blocked: the card is answered, the follow-up refusal is posted.
 test('12b. answered, follow-up refused', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -785,7 +743,6 @@ test('12b. answered, follow-up refused', async () => {
   } finally { await unblockBudget(); }
 });
 
-// 12c: the same, answered by a plain reply.
 test('12c. plain-reply answer, follow-up refused', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -804,7 +761,6 @@ test('12c. plain-reply answer, follow-up refused', async () => {
   } finally { await unblockBudget(); }
 });
 
-// 13: Scope pins and unpins per thread; a new thread (TH5) starts unscoped and its proposals do not take TH1's project.
 test('13. scope isolation', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -824,7 +780,6 @@ test('13. scope isolation', async () => {
   n = replies().length;
   click(latestRefIn('Scope'), { kind: 'select', values: ['p:gone'] });
   assert.equal(await replyAfter(n), 'That did not work: unknown scope');
-  // A switch that fails on the disk says so without the path of the file.
   const db = getDb();
   const prepare = db.prepare;
   db.prepare = function (sql) {
@@ -836,7 +791,6 @@ test('13. scope isolation', async () => {
     click(latestRefIn('Scope'), { kind: 'select', values: [`p:${projectKey}`] });
     assert.equal(await replyAfter(n), 'That did not work: the data could not be read or saved (ENOSPC)');
   } finally { delete db.prepare; }
-  // pin TH1 again; open TH5 (no /use) → No project
   n = replies().length;
   click(latestRefIn('Scope'), { kind: 'select', values: [`p:${projectKey}`] });
   await replyAfter(n);
@@ -849,7 +803,7 @@ test('13. scope isolation', async () => {
     const hdr2 = posts.filter((p) => p.options?.edit?.messageId === b2.headerMessageId).at(-1);
     assert.match(textOf(hdr2), /scope: \*\*No project\*\*/);
     const isProposal = (x) => x.card && x.card.type === undefined;
-    const proposals0 = cardBlocks(b.askThreadId).filter(isProposal).length;   // cases 6-10 left proposals in TH1
+    const proposals0 = cardBlocks(b.askThreadId).filter(isProposal).length;
     say('propose a run to fix the login bug');
     await waitFor(() => cardBlocks(b.askThreadId).filter(isProposal).length > proposals0);
     await idle(b.askThreadId);
@@ -863,20 +817,16 @@ test('13. scope isolation', async () => {
   } finally { H.setThreadId(() => 'TH1'); }
 });
 
-// 14: Stop ends a running reply; New conversation rebinds TH1 to a fresh Ask thread (same scope) and old refs go stale.
 test('14. stop and new conversation', async (t) => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
   await idle(b.askThreadId);
-  // an open card whose ref must go stale after New conversation
-  // (a choice card, not a text one: an open TEXT question would take the next message as its answer, D5)
   say('MOCK_CHOICE before stop');
   const before = cardBlocks(b.askThreadId).length;
   await waitFor(() => cardBlocks(b.askThreadId).length > before);
   await idle(b.askThreadId);
   const oldCard = lastCard(b.askThreadId, (x) => x.card?.type === 'question');
   const oldRef = await waitFor(() => latestRefIn('Pick one'));
-  // The turn is held once its words are out: Stop always meets a reply half way.
   const hold = holdMockTurn(t, (f) => isTextDelta(f) && f.event.delta.text !== '[mock] ');
   try {
     const prevT = _testing.askJobs.get(b.askThreadId)?.turn;
@@ -893,9 +843,6 @@ test('14. stop and new conversation', async (t) => {
     const p = await waitFor(() => newPostsIn().slice().reverse().find((x) => /_Stopped\._$|^_Stopped before any reply\._$/.test(textOf(x))));
     assert.ok(textOf(p).endsWith('_Stopped._') || textOf(p) === '_Stopped before any reply._', textOf(p));
   } finally { hold.dispose(); }
-  // the open text card of the old thread would otherwise swallow later messages: it is in the OLD thread after rebind
-  // TH1 switched scope in cases 6 and 13: New conversation is gone (case 22 pins the rules). Turn it back on in the
-  // store only so this case can still pin the rebind on TH1, which every later case relies on.
   const hdr0 = posts.filter((p) => p.options?.edit?.messageId === b.headerMessageId).at(-1);
   assert.ok(!controlsOf(hdr0).includes('New conversation'), controlsOf(hdr0).join());
   getDb().prepare('UPDATE chat_conversations SET header_new_off = 0 WHERE id = ?').run(b.id);
@@ -908,7 +855,6 @@ test('14. stop and new conversation', async (t) => {
   assert.notEqual(nb.askThreadId, oldThread);
   assert.ok(askStore.getThread(oldThread));
   assert.ok(newPostsIn().some((x) => textOf(x).includes('**New conversation**')));
-  // the new thread keeps the scope and its replies are delivered (watch)
   assert.equal(askStore.getThread(nb.askThreadId).context?.projectKey, askStore.getThread(oldThread).context?.projectKey);
   assert.equal(askStore.getThread(nb.askThreadId).context?.projectKey, projectKey);
   say('after new');
@@ -920,7 +866,6 @@ test('14. stop and new conversation', async (t) => {
   assert.equal(askStore.findCard(oldThread, oldCard.id).block.state, 'proposed');
 });
 
-// 15: a blocked budget answers with the limit notice and records nothing.
 test('15. budget blocked', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -938,7 +883,6 @@ test('15. budget blocked', async () => {
   } finally { await unblockBudget(); }
 });
 
-// 16: bound threads run without agent mode; a script-approval card offers only Open in worca and is refused from chat.
 test('16. terminal policy', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -957,7 +901,6 @@ test('16. terminal policy', async () => {
   assert.equal(r.body.code, 'CHAT_REMOTE_REFUSED');
 });
 
-// 16b: a bound turn starts with agentMode false.
 test('16b. bound turn runs without agent mode', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -972,7 +915,6 @@ test('16b. bound turn runs without agent mode', async () => {
   } finally { delete process.env.WORCA_MOCK_SLOW_MS; }
 });
 
-// 16c: a bound turn never takes queued person commands.
 test('16c. a bound turn never takes person commands', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -989,7 +931,6 @@ test('16c. a bound turn never takes person commands', async () => {
   } finally { _testing.askCommands.takePersonCommands = orig; }
 });
 
-// 17: reconcile is single-flight, re-posts a lost delivery, edits an answered card, and runs again on reconnect.
 test('17. restart recovery / partial failure', async () => {
   _testing.chatBridge.resetRateLimits();
   const { validateQuestion } = await import('../src/core/ask/question-card.mjs');
@@ -1017,7 +958,6 @@ test('17. restart recovery / partial failure', async () => {
   const mine = posts.slice(before);
   assert.equal(mine.filter((p) => textOf(p).includes('Seeded reply seventeen')).length, 1, 'text part');
   assert.equal(mine.filter((p) => textOf(p).includes('Which branch seventeen?')).length, 1, 'card part');
-  // A deleted delivery row is re-posted.
   getDb().prepare('DELETE FROM chat_deliveries WHERE ask_message_id = ? AND part = ?').run(m.id, `card:${cardId}`);
   const b2 = posts.length;
   await _testing.chatBridge.reconcile(b);
@@ -1025,14 +965,12 @@ test('17. restart recovery / partial failure', async () => {
   assert.equal(posts.at(-1).options, null);
   assert.match(textOf(posts.at(-1)), /Which branch seventeen\?/);
   const row = getDb().prepare('SELECT platform_message_id FROM chat_deliveries WHERE ask_message_id = ? AND part = ?').get(m.id, `card:${cardId}`);
-  // Answered in worca → the card post is edited, not re-posted.
   store.setMessageBlocks(m.id, [{ ...block, state: 'answered', card: { ...q.card, choice: 'dev' } }]);
   const b3 = posts.length;
   await _testing.chatBridge.reconcile(b);
   assert.equal(posts.length, b3 + 1);
   assert.equal(posts.at(-1).options?.edit?.messageId, row.platform_message_id);
   assert.match(textOf(posts.at(-1)), /Answered: dev/);
-  // Restart: a worker that (re)connects reconciles its conversations (onStatus 'connected').
   getDb().prepare('DELETE FROM chat_deliveries WHERE ask_message_id = ? AND part = ?').run(m.id, 'text:0');
   const b4 = posts.length;
   await channelHost.reloadPlugin(NAME);
@@ -1041,7 +979,6 @@ test('17. restart recovery / partial failure', async () => {
   assert.equal(posts.slice(b4).length, 1);
 });
 
-// 17b: a part that can never be delivered must not block the parts after it (review M1).
 test('17b. permanent send failure: deleted card message is re-posted, later replies still arrive', async () => {
   _testing.chatBridge.resetRateLimits();
   const { validateQuestion } = await import('../src/core/ask/question-card.mjs');
@@ -1055,7 +992,6 @@ test('17b. permanent send failure: deleted card message is re-posted, later repl
   await _testing.chatBridge.reconcile(b);
   const row = getDb().prepare('SELECT platform_message_id FROM chat_deliveries WHERE ask_message_id = ? AND part = ?').get(m.id, 'card:card_00001702');
   assert.ok(row?.platform_message_id);
-  // Someone deletes the card message in Discord: every edit of it is now a 404 from the worker (kind 'plugin').
   const gone = (id) => Object.assign(new Error(`channel or message not found (${id})`), { kind: 'plugin', permanent: true });
   H.setSendHook(async (chatId, message, options) => {
     if (options?.edit?.messageId === row.platform_message_id) throw gone(chatId);
@@ -1071,12 +1007,10 @@ test('17b. permanent send failure: deleted card message is re-posted, later repl
     assert.ok(card, 'the card is posted again as a new message');
     assert.equal(card.options, null);
     assert.ok(mine.some((p) => textOf(p).includes('Reply after the deleted card')), 'a later reply still arrives');
-    // Nothing is retried on the next pass.
     const after = posts.length;
     await _testing.chatBridge.reconcile(b);
     assert.equal(posts.length, after);
   } finally { H.setSendHook(null); }
-  // A permanent failure that is not a 404 (403) is recorded and skipped, not retried forever and not blocking.
   store.appendMessage(b.askThreadId, { role: 'assistant', status: 'done', text: 'Forbidden seventeen-b', blocks: [] });
   store.appendMessage(b.askThreadId, { role: 'assistant', status: 'done', text: 'After forbidden seventeen-b', blocks: [] });
   let forbidden = 0;
@@ -1091,7 +1025,6 @@ test('17b. permanent send failure: deleted card message is re-posted, later repl
     await _testing.chatBridge.reconcile(b);
     assert.equal(forbidden, 1, 'the refused part is not retried');
   } finally { H.setSendHook(null); }
-  // A failure that is not marked permanent (a Discord 5xx outage) is never recorded as delivered: the next pass retries it.
   store.appendMessage(b.askThreadId, { role: 'assistant', status: 'done', text: 'Outage seventeen-b', blocks: [] });
   let outage = true;
   H.setSendHook(async (chatId, message) => {
@@ -1105,7 +1038,6 @@ test('17b. permanent send failure: deleted card message is re-posted, later repl
     await _testing.chatBridge.reconcile(b);
     assert.ok(posts.slice(before).some((p) => textOf(p).includes('Outage seventeen-b')), 'delivered once the outage ends');
   } finally { H.setSendHook(null); }
-  // A card post the platform refuses for good leaves no live ref behind: its controls were never shown.
   const q2 = validateQuestion({ answer: 'choice', question: 'Which branch seventeen-b2?', options: [{ id: 'main', label: 'main' }, { id: 'dev', label: 'dev' }] });
   assert.ok(q2.ok);
   store.appendMessage(b.askThreadId, { role: 'assistant', status: 'done', text: 'Seeded reply seventeen-b2', blocks: [{ kind: 'card', id: 'card_00001703', state: 'proposed', card: q2.card }] });
@@ -1120,7 +1052,6 @@ test('17b. permanent send failure: deleted card message is re-posted, later repl
   } finally { H.setSendHook(null); }
 });
 
-// 18: a non-interactive chat plugin keeps commands, gets no freeform thread, refuses edits, and gets controls as text.
 test('18. non-interactive channel compatibility', async () => {
   _testing.chatBridge.resetRateLimits();
   const entry = channelHost.list().find((e) => e.plugin === NAME2);
@@ -1135,7 +1066,7 @@ test('18. non-interactive channel compatibility', async () => {
   const convs0 = countOf('chat_conversations');
   const b2 = posts.length;
   inject('<@BOT1> hello there', 'p-2', true);
-  inject('/help', 'p-3');                        // same chat queue: its reply proves the mention was handled
+  inject('/help', 'p-3');
   await waitFor(() => posts.slice(b2).some((p) => /Worca chat commands/.test(textOf(p))));
   await settle(50);
   assert.equal(posts.slice(b2).length, 1, JSON.stringify(posts.slice(b2).map(textOf)));
@@ -1143,7 +1074,6 @@ test('18. non-interactive channel compatibility', async () => {
   assert.equal(countOf('chat_conversations'), convs0);
   await assert.rejects(channelHost.sendMessage({ plugin: NAME2, channelId: 'main', chatId: 'P1',
     message: { title: null, severity: 'info', body: [{ kind: 'markdown', value: 'x' }] }, options: { edit: { messageId: 'x' } } }), /not interactive/);
-  // A notification with controls reaches it as text: links stay as link segments, buttons vanish.
   const b3 = posts.length;
   await channelHost.sendMessage({ plugin: NAME2, channelId: 'main', chatId: 'P1', message: { title: 'Run finished', severity: 'info',
     body: [{ kind: 'markdown', value: 'done' }], controls: [{ kind: 'button', ref: 'r'.repeat(24), label: 'Go', style: 'primary' }, { kind: 'link', label: 'Open in worca', url: 'https://worca.example/#running/x' }] } });
@@ -1152,14 +1082,12 @@ test('18. non-interactive channel compatibility', async () => {
   assert.ok(n.message.body.some((s) => s.kind === 'link' && s.href === 'https://worca.example/#running/x'));
 });
 
-// 19: a burst past the per-user bucket is told to slow down and starts no turn.
 test('19. rate limit', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
   await idle(b.askThreadId);
   for (let i = 0; i < 6; i++) say(`burst ${i}`);
   await waitFor(() => userRowCount(b.askThreadId) >= 0 && posts.length > 0);
-  // let the queue drain the six
   await settle(300);
   await idle(b.askThreadId);
   await settle(100);
@@ -1172,7 +1100,6 @@ test('19. rate limit', async () => {
   assert.equal(userRowCount(b.askThreadId), u);
 });
 
-// 20: a thread on an engine the credential broker cannot serve refuses the turn with an Open in worca hint (TH4).
 test('20. credential broker engine gate', async () => {
   _testing.chatBridge.resetRateLimits();
   H.setThreadId(() => 'TH4');
@@ -1195,7 +1122,6 @@ test('20. credential broker engine gate', async () => {
   } finally { delete process.env.WORCA_BROKER_URL; H.setThreadId(() => 'TH1'); }
 });
 
-// 21: a chat turn carries the same signed-in / reader identity as a browser turn would.
 test('21. turn identity parity', async () => {
   _testing.chatBridge.resetRateLimits();
   delete process.env.WORCA_IDENTITY_HEADER;
@@ -1229,8 +1155,6 @@ test('21. turn identity parity', async () => {
   }
 });
 
-// Source pin: the bridge's startTurn keeps the send route's credential gate (equivalent in
-// mock mode, so pinned by source) and takes its turn identity from chatTurnIdentity.
 test('bridge startTurn calls askCredentialGate and chatTurnIdentity', () => {
   const src = readServerSource();
   const start = src.indexOf('startTurn: async ({ threadId, text, actor, onUserRow, inbound = null })');
@@ -1242,9 +1166,6 @@ test('bridge startTurn calls askCredentialGate and chatTurnIdentity', () => {
   assert.doesNotMatch(block, /askViewer\(|askSignedIn\(/);
 });
 
-// 22: header rules on a fresh thread (TH7): a failed scope switch leaves the header as it was; ANY successful pick (here
-// a re-pick of the current scope) removes New conversation for good, its old ref answers stale and starts nothing, and
-// later refreshes never bring it back.
 test('22. header: a failed switch keeps New conversation; a successful pick removes it for good', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = await openConversation('TH7');
@@ -1272,12 +1193,11 @@ test('22. header: a failed switch keeps New conversation; a successful pick remo
   n = replies().length;
   click(latestRefIn('Scope', 'TH7'), { chatId: 'TH7', kind: 'select', values: [`p:${projectKey}`] });
   assert.equal(await replyAfter(n), 'Scope: demo');
-  await _testing.chatBridge.refreshHeader(binding('TH7'));   // a later refresh (reconnect, restart) keeps it off
+  await _testing.chatBridge.refreshHeader(binding('TH7'));
   const kinds = controlsOf(header()).map((k) => (k.startsWith('Scope') ? 'Scope' : k));
   assert.deepEqual(kinds, ['Scope', 'Stop', 'Open in worca']);
 });
 
-// 23: a thread reply gets ⏳ when accepted and ✅ only after its reply was posted.
 test('23. reactions: ⏳ on an accepted reply, ✅ only after its answer is posted', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -1291,7 +1211,6 @@ test('23. reactions: ⏳ on an accepted reply, ✅ only after its answer is post
   assert.ok(rxLog.filter((r) => r.messageId === id).every((r) => r.chatId === 'TH1'));
 });
 
-// 24: the mention that opens a thread is marked in the PARENT channel; a bare mention ends ✅ once the header is up.
 test('24. reactions: a bare mention ends ✅ once its thread header is up', async () => {
   _testing.chatBridge.resetRateLimits();
   H.setThreadId(() => 'TH8');
@@ -1305,7 +1224,6 @@ test('24. reactions: a bare mention ends ✅ once its thread header is up', asyn
   assert.ok(opened >= 0 && opAt(id, MARK.ok) > opened);
 });
 
-// 25: refusals clear ⏳ and add nothing; a stopped reply ends ⏹️; a failed turn ends ❌.
 test('25. reactions: busy and budget refusals clear ⏳; Stop ends ⏹️; a failed turn ends ❌', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -1342,7 +1260,6 @@ test('25. reactions: busy and budget refusals clear ⏳; Stop ends ⏹️; a fai
   } finally { await unblockBudget(); }
 });
 
-// 26: a reply refused for good ends ❌, never ✅; a transient delivery failure keeps ⏳ until a later pass delivers it.
 test('26. reactions: a refused reply ends ❌; a transient failure keeps ⏳ until the retry delivers it', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -1368,15 +1285,13 @@ test('26. reactions: a refused reply ends ❌; a transient failure keeps ⏳ unt
     await idle(b.askThreadId);
     await settle(150);
     assert.deepEqual(marksOn(id), [MARK.work], 'still processing: the reply is not delivered yet');
-    await _testing.chatBridge.reconcile(binding());   // the next trigger (a frame, a reconnect) retries the part
+    await _testing.chatBridge.reconcile(binding());
     await waitFor(() => marksOn(id).includes(MARK.ok));
     assert.deepEqual(marksOn(id), [MARK.ok]);
     assert.equal(posts.filter((p) => textOf(p).includes('[mock] flaky once')).length, 1);
   } finally { H.setSendHook(null); }
 });
 
-// 27: a reply carrying an approval card or a question completes its message; a typed answer ends ✅ with the
-// follow-up reply, or ❌ when the follow-up could not start (clarify answer).
 test('27. reactions: cards complete their message; a typed answer waits for its follow-up', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -1405,35 +1320,31 @@ test('27. reactions: cards complete their message; a typed answer waits for its 
   } finally { await unblockBudget(); }
 });
 
-// 28: commands are marked once the router accepted them; unknown commands, filtered chats, chatter, non-owners and
-// replayed events get no mark and no second action.
 test('28. reactions: commands marked after acceptance; ignored and replayed messages get none', async () => {
   _testing.chatBridge.resetRateLimits();
   const before = posts.length;
-  const ok = say('/help', { chatId: 'C1' });          // info reply: always ✅ (/status here answers a warning, cases 6-13 left runs)
+  const ok = say('/help', { chatId: 'C1' });
   await waitFor(() => marksOn(ok).includes(MARK.ok));
   assert.deepEqual(opsOn(ok), [`+${MARK.work}`, `-${MARK.work}`, `+${MARK.ok}`]);
   assert.ok(opAt(ok, MARK.ok) > before, 'after the reply');
-  // A command typed in the bound thread is routed for the PARENT chat, but its mark belongs on the thread message:
-  // marksOn filters by message id only, so the chat id is asserted on every call.
   const inThread = say('/help');
   await waitFor(() => marksOn(inThread).includes(MARK.ok));
   assert.deepEqual(opsOn(inThread), [`+${MARK.work}`, `-${MARK.work}`, `+${MARK.ok}`]);
   assert.ok(rxLog.filter((r) => r.messageId === inThread).every((r) => r.chatId === 'TH1'), 'marked in the thread, never on C1');
-  const warned = say('/status zzzzzz', { chatId: 'C1' });   // the router's own refusal (a warning): ⏳ removed, no final mark
+  const warned = say('/status zzzzzz', { chatId: 'C1' });
   await waitFor(() => opsOn(warned).length === 2);
   await settle(50);
   assert.deepEqual(opsOn(warned), [`+${MARK.work}`, `-${MARK.work}`]);
   H.setSendHook(async (chatId, message) => { if (chatId === 'C1' && JSON.stringify(message.body).includes('Worca chat commands')) throw Object.assign(new Error('Missing Access'), { kind: 'plugin', permanent: true }); return undefined; });
   try {
-    const lost = say('/help', { chatId: 'C1' });   // the answer could not be posted: ❌
+    const lost = say('/help', { chatId: 'C1' });
     await waitFor(() => marksOn(lost).includes(MARK.fail));
     assert.deepEqual(opsOn(lost), [`+${MARK.work}`, `-${MARK.work}`, `+${MARK.fail}`]);
   } finally { H.setSendHook(null); }
   const unknown = say('/frobnicate', { chatId: 'C1' });
   await waitFor(() => posts.slice(before).some((p) => /Unknown command/.test(textOf(p))));
   const n = posts.length;
-  say('/help', { chatId: 'C1', id: ok });            // a gateway replay of the same message
+  say('/help', { chatId: 'C1', id: ok });
   const chatter = say('hello again all', { chatId: 'C1' });
   const offList = say('/status', { chatId: 'C9' });
   const notOwner = say('me too', { userId: 'U2' });
@@ -1452,7 +1363,6 @@ test('28. reactions: commands marked after acceptance; ignored and replayed mess
   assert.equal(userRowCount(b.askThreadId), u0 + 1, 'one paid turn');
 });
 
-// 29: a reaction call the platform refuses never blocks the reply, never repeats the turn, and is not retried.
 test('29. reactions: a refused reaction call changes nothing else', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -1464,7 +1374,7 @@ test('29. reactions: a refused reaction call changes nothing else', async () => 
     const id = say('no reactions allowed');
     await waitFor(() => posts.some((p) => p.chatId === 'TH1' && textOf(p).includes('[mock] no reactions allowed')));
     await idle(b.askThreadId);
-    await waitFor(() => calls >= 3);   // ⏳ add, ⏳ remove, ✅ add: one try each
+    await waitFor(() => calls >= 3);
     await settle(150);
     assert.equal(calls, 3);
     assert.equal(userRowCount(b.askThreadId), u0 + 1);
@@ -1472,8 +1382,6 @@ test('29. reactions: a refused reaction call changes nothing else', async () => 
   } finally { H.setReactHook(null); }
 });
 
-// 30: New conversation while a reply is pending: that reply never reaches the rebound thread, so its ⏳ is removed and
-// no final mark is added (dropWaits).
 test('30. reactions: New conversation drops a pending reply\'s ⏳ without a mark', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -1494,9 +1402,6 @@ test('30. reactions: New conversation drops a pending reply\'s ⏳ without a mar
   } finally { delete process.env.WORCA_MOCK_SLOW_MS; }
 });
 
-// 31: an issue-backed proposal (a task source, no brief) gets the native buttons and starts from chat with the browser's
-// source body, through the same run-start service; a typed "ok" is not approval; the bound thread's prompt says what
-// Discord shows; a non-owner, a replayed interaction and a second click on the spent ref start nothing.
 test('31. task-source proposal: Start run from chat starts the issue run; "ok" starts nothing', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -1528,18 +1433,15 @@ test('31. task-source proposal: Start run from chat starts the issue run; "ok" s
   const ref0 = JSON.parse(row.source_ref);
   assert.deepEqual({ plugin: ref0.plugin, sourceId: ref0.sourceId, taskId: ref0.taskId }, { plugin: 'mock-source', sourceId: 'mock', taskId: 'MOCK-31' });
   assert.equal(row.started_by, 'ada@example.com', 'the bound identity starts it');
-  click(ref, { id: i1 });                                  // a replayed interaction
-  const i2 = click(ref);                                   // a second click on the spent ref
+  click(ref, { id: i1 });
+  const i2 = click(ref);
   assert.equal((await replyTo(i2)).text, SAY.stale);
   await settle(150);
   assert.equal(replies().filter((r) => r.interactionId === i1).length, 1);
   assert.equal(mod._testing.ctx.runs.size, n + 1, 'one run');
-  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
+  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch {}
 });
 
-// 32: a typed answer that arrives while another reply runs: its follow-up is queued (turn {deferred:true}). The ✅
-// waits for THAT follow-up, which the server names when the queue starts it; a queued follow-up that cannot start ends
-// ❌ (clarify answer). Nothing is matched by row order.
 test('32. reactions: a queued answer settles on its own follow-up, or ❌ when it cannot start', async () => {
   _testing.chatBridge.resetRateLimits();
   const b = binding();
@@ -1575,7 +1477,7 @@ test('32. reactions: a queued answer settles on its own follow-up, or ❌ when i
     await waitFor(() => askStore.findCard(b.askThreadId, q2.id).block.state === 'answered');
     const notices = () => newPostsIn().filter((p) => textOf(p).includes('Chat could not reply to an event:')).length;
     const n0 = notices();
-    await blockBudget();   // the queued follow-up starts after the running turn and is refused
+    await blockBudget();
     try {
       await waitFor(() => marksOn(lId).includes(MARK.fail));
       assert.deepEqual(opsOn(lId), [`+${MARK.work}`, `-${MARK.work}`, `+${MARK.fail}`]);
@@ -1585,9 +1487,6 @@ test('32. reactions: a queued answer settles on its own follow-up, or ❌ when i
   await idle(b.askThreadId);
 });
 
-// 33: New conversation clicked while a mention's first turn is starting (the mention runs on the parent channel's
-// queue, the click on the thread's): the turn's reply goes to the old Ask thread and never reaches this thread, so the
-// mention ends with ⏳ removed and no mark, as in case 30, never a ⏳ left for good.
 test('33. reactions: New conversation during a mention\'s turn start drops its ⏳ without a mark', async () => {
   _testing.chatBridge.resetRateLimits();
   H.setThreadId(() => 'TH9');
@@ -1597,10 +1496,10 @@ test('33. reactions: New conversation during a mention\'s turn start drops its �
     if (clicked || chatId !== 'TH9' || !options?.edit) return undefined;
     const ref = (message.controls || []).find((k) => k.label === 'New conversation')?.ref;
     if (!ref) return undefined;
-    first = binding('TH9').askThreadId;   // the Ask thread the mention's turn is about to start on
+    first = binding('TH9').askThreadId;
     const n = replies().length;
     clicked = click(ref, { chatId: 'TH9' });
-    assert.equal(await replyAfter(n), 'Started a new conversation.');   // rebound before the mention's turn starts
+    assert.equal(await replyAfter(n), 'Started a new conversation.');
     return undefined;
   });
   let id;
@@ -1615,9 +1514,6 @@ test('33. reactions: New conversation during a mention\'s turn start drops its �
   assert.deepEqual(opsOn(id), [`+${MARK.work}`, `-${MARK.work}`]);
 });
 
-// 34: discord-chat 0.4.0 chat context. A reply that mentions the bot starts a conversation with the replied-to message
-// quoted apart from the person's words, its file saved as an Ask attachment downloaded from the plugin's CDN host only
-// (an off-host file is listed by name and never fetched), and — with the opt-in on — the channel history read once.
 test('34. chat context: reply-to-start with a file, history on start, off-host file listed', async () => {
   _testing.chatBridge.resetRateLimits();
   H.setThreadId(() => 'TH34');
@@ -1677,16 +1573,11 @@ test('34. chat context: reply-to-start with a file, history on start, off-host f
   await idle(binding('TH34').askThreadId);
 });
 
-// 35 (live status, discord-chat 0.5.0): on a channel that declares liveStatus, a slow turn posts "⏳ Working on it…" in
-// its new thread at once with the typing indicator on, the reply is edited INTO that message, typing stops, the
-// mention goes ✅, and the status row is gone. The other fixture channels (no liveStatus) never post one (cases 1-34).
 test('35. live status: a slow turn shows a working message that becomes the answer', async () => {
   _testing.chatBridge.resetRateLimits();
   const { listStatuses } = await import('../src/core/chat/conversations.mjs');
   const askStore = await ask();
   H.setThreadId(() => 'LTH1');
-  // Hold the turn after its first text delta past one status tick (5 s): the server forwards the turn's ask-delta to
-  // the bridge, so that tick's edit names the activity.
   const mock = await import('../src/core/engines/mock.mjs');
   let held = false;
   mock._testing.holdFrame = (f) => {

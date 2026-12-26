@@ -1,5 +1,3 @@
-// test/ui-new-run-plan.test.mjs — New run's Plan source (plan 03 C11): the pane ui/public/new-run/plan-pane.mjs on its
-// own (jsdom), then the form around it in the real app (the source button, the prefill, the submit).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,7 +7,7 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 // Why: `after`, never afterEach: a release after each test also stops the shared app's timers.
-const trackDom = useDomRelease(after);   // the pane tests' own windows, released at the file's end: never the shared app's
+const trackDom = useDomRelease(after);
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 10) => { for (let i = 0; i < n; i++) await tick(); };
 
@@ -44,7 +42,6 @@ function makePane({ arts = () => ARTS } = {}) {
 
 test('the pane gives each of the three forms, and the request apart', async () => {
   const { pane, q, mode, type } = makePane();
-  // Its parts, as C11 names them.
   assert.deepEqual([...pane.el.querySelectorAll('[data-plan-src]')].map((b) => b.textContent), ['From a run', 'From the project', 'Paste']);
   assert.equal(q('[data-plan-file]').placeholder, 'plans/billing-page.md');
   assert.equal(q('[data-plan-request]').placeholder, 'Anything to add to the plan, such as what to leave out');
@@ -52,7 +49,6 @@ test('the pane gives each of the three forms, and the request apart', async () =
   assert.match(pane.el.textContent, /Run id/);
   assert.match(pane.el.textContent, /Path in the project/);
 
-  // From a run: the id, the file picked from its list, the attached files ticked.
   type('[data-plan-run]', '3f9a1c2e');
   await settle();
   q('[data-plan-path]').value = 'p1t1-plan.md';
@@ -62,7 +58,6 @@ test('the pane gives each of the three forms, and the request apart', async () =
   q('input[type="checkbox"][value="team-accounts.fig"]').checked = false;
   assert.deepEqual(pane.value(), { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } }, 'no files ticked: no files key');
 
-  // From the project: the path as typed.
   mode('file');
   assert.equal(q('[data-plan-part="file"]').hidden, false);
   assert.equal(q('[data-plan-part="run"]').hidden, true);
@@ -70,12 +65,10 @@ test('the pane gives each of the three forms, and the request apart', async () =
   assert.deepEqual(pane.value(), { file: 'plans/billing-page.md' });
   assert.equal(q('[data-plan-src="file"]').getAttribute('aria-pressed'), 'true');
 
-  // Paste: the text itself.
   mode('text');
   type('[data-plan-text]', '# Billing page\nBuild it.');
   assert.deepEqual(pane.value(), { text: '# Billing page\nBuild it.' });
 
-  // The request is never part of the plan.
   type('[data-plan-request]', '  Leave out the invoices. ');
   assert.equal(pane.request(), 'Leave out the invoices.');
   assert.deepEqual(pane.value(), { text: '# Billing page\nBuild it.' });
@@ -84,13 +77,11 @@ test('the pane gives each of the three forms, and the request apart', async () =
 
 test('a path outside the project, an empty paste and a wrong run id stop Start with the C1 text', async () => {
   const { pane, mode, type } = makePane();
-  // A run id that is not 8 hex characters.
   type('[data-plan-run]', '3f9a1c2');
   assert.equal(pane.error(), RUN_PLAN_ERRORS.artifactShape);
   assert.equal(pane.value(), null);
   type('[data-plan-run]', '3F9A1C2Z');
   assert.equal(pane.error(), RUN_PLAN_ERRORS.artifactShape);
-  // A good id with no file picked yet.
   type('[data-plan-run]', 'deadbeef');
   assert.equal(pane.error(), RUN_PLAN_ERRORS.artifactShape);
 
@@ -211,15 +202,11 @@ test('a late list for an earlier run id changes nothing and calls nothing', asyn
   assert.deepEqual([...q('[data-plan-path]').options].filter((o) => o.value).map((o) => o.value), ['p1t1-plan.md', 'review/cycle1.md']);
 });
 
-// ---- the form around the pane (the real app) -------------------------------------------------------------------
-
 const PROJECTS = [{ name: 'shop', path: '/a/shop', exists: true, key: 'shop-1234abcd' }];
 const TAKES = { id: 'wf_build_plan', name: 'Build a plan', version: 2, nodes: [{ id: 'n_task', kind: 'task', config: { planStoreSeed: true } }, { id: 'n_impl', kind: 'agent', key: 'implementer' }], wires: [] };
 const PLANS = { id: 'wf_lean', name: 'Lean', version: 2, nodes: [{ id: 'n_task', kind: 'task', config: {} }, { id: 'n_plan', kind: 'agent', key: 'planner' }], wires: [] };
 
-// One boot of app.js for the file (test/helpers/shared-app-boot.mjs), reset before each test; each test opens New run.
 const json = (body, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => body });
-// The file's answers (the app loads its projects and workflows at boot); each test records its own posts.
 const formApi = (u) => {
   if (u.includes('/api/projects')) return json({ projects: PROJECTS });
   if (u.includes('/api/workflows/wf_build_plan')) return json(TAKES);
@@ -242,7 +229,6 @@ async function openForm({ attached = null, flags = '', arts = null } = {}) {
     ...(attached ? { session: { 'worca-cc.attach.newrun': JSON.stringify({ items: attached, scope: {} }) } } : {}),
     ...(flags ? { flags: Object.fromEntries(flags.split(/\s+/).map((k) => [k, true])) } : {}),
   });
-  // The one form outlives each test: back to the Prompt source, as a freshly loaded form starts.
   app.document.querySelector('#source-seg button[data-src="prompt"]').click();
   await settle();
   return { window: app.window, doc: app.document, posts };
@@ -288,7 +274,6 @@ test('New run: Plan is a third source; the pane shows, the request rides as prom
   assert.equal('promptMarkdown' in body, false);
   assert.equal(body.workflowId, 'wf_build_plan');
 
-  // A start clears the task; Reuse last puts the plan back.
   assert.equal(pane.querySelector('[data-plan-file]').value, '');
   ctx.doc.querySelector('#reuse-task-btn').click();
   await settle();
@@ -318,7 +303,6 @@ test('New run: a workflow that writes its own plan is named under the picker and
   const ctx = await openForm();
   await pickProject(ctx);
   await pickWorkflow(ctx, 'wf_lean');
-  // A refused Start first: it clears the form's field errors, and the note under the picker is not one of them.
   ctx.doc.querySelector('#title').value = '';
   await submit(ctx);
   assert.equal(ctx.posts.length, 0);
@@ -366,7 +350,6 @@ test('a prefill with plan and prompt: the Plan source, the plan set, the request
   assert.equal(body.prompt, 'Leave out the invoices.');
   assert.equal(body.title, 'Billing page');
 
-  // A later prefill with no plan goes back to Prompt and lets the source field hide again.
   ctx.window.__np.openNewPipeline({ target: 'project', projectDir: '/a/shop', prompt: 'Fix it', title: 'Fix' });
   await settle(30);
   assert.equal(pane.classList.contains('hidden'), true);
@@ -408,7 +391,6 @@ test('an older workflow check never paints over a newer one', async () => {
   assert.equal(ctx.doc.querySelector('#start-btn').disabled, false);
 });
 
-// A prefilled plan that brings notes.md, with an attached notes.md: the pill follows what the run's list says.
 async function prefilledNotes(listAnswer) {
   let release;
   const held = new Promise((r) => { release = r; });

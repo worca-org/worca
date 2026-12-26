@@ -1,5 +1,3 @@
-// test/run-manifest.test.mjs — writeRunManifest: the run root is the run's agents' to write, so what they plant beside
-// run.json must never decide where the manifest's bytes go.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -38,7 +36,6 @@ test('a link an agent plants at run.json.tmp, or at run.json itself, is never wr
   }
 });
 
-/** A private file of Worca's, as JSON an agent must never get to read through one of its own folders. */
 function privateFile() {
   const file = join(tmpDir('worca-run-manifest-private-'), 'credentials.json');
   writeFileSync(file, JSON.stringify({ apiToken: 'canary' }));
@@ -65,7 +62,7 @@ test('a pipe planted at run.json is no manifest, answered at once', LINKS, async
     assert.equal(await Promise.race([copyRunManifestTo(root, tmpDir('worca-run-manifest-pipe-')), stuck]), false);
   } finally {
     clearTimeout(timer);
-    closeSync(openSync(file, constants.O_RDWR | constants.O_NONBLOCK));   // lets a reader stuck on the pipe go
+    closeSync(openSync(file, constants.O_RDWR | constants.O_NONBLOCK));
   }
 });
 
@@ -84,7 +81,6 @@ test('what is kept of a run root never holds the target of a planted link', LINK
   await warnsOf(async () => { assert.equal(await copyRunManifestTo(root, pipelineDir), false); });
   assert.ok(!existsSync(join(pipelineDir, 'run.json')), 'neither the text nor the link');
 
-  // Strays: a file and a folder an agent left outside repos/, each with a link in it.
   symlinkSync(secret, join(root, 'notes.json'));
   mkdirSync(join(root, 'scratch'));
   writeFileSync(join(root, 'scratch', 'mine.md'), 'kept');
@@ -119,7 +115,6 @@ test('the copy of run.json and a rescued CLAUDE.md section are never written thr
   assert.equal(readFileSync(victim, 'utf8'), 'mine');
 });
 
-/** A folder of Worca's with a file an agent wants to replace, and a pipeline folder with a link to it planted at `at`. */
 function plantedFolder(at) {
   const home = tmpDir('worca-run-manifest-home-');
   writeFileSync(join(home, 'settings.json'), 'mine');
@@ -183,7 +178,6 @@ test('what a stray folder holds that cannot be kept is named, and the rest of it
   assert.match(warnings.find((w) => w.includes('`here`')), /kept as the link it is \(to `.*repos\/x`\), not what it points at/);
 });
 
-/** Run fn with console.warn captured; answers the lines it printed. */
 async function warnsOf(fn) {
   const lines = [];
   const orig = console.warn;
@@ -195,14 +189,13 @@ async function warnsOf(fn) {
 test('a manifest that cannot be written answers false and never throws', async () => {
   _resetManifestWarnsForTests();
   const dir = tmpDir('worca-run-manifest-');
-  mkdirSync(join(dir, 'run.json'));   // a folder sits where the file goes
+  mkdirSync(join(dir, 'run.json'));
   const warned = await warnsOf(async () => {
     assert.equal(await writeRunManifest(dir, {}), false);
     assert.equal(await writeRunManifest(dir, {}), false);
     assert.equal(await writeRunManifest('', {}), false);
   });
   assert.deepEqual(readdirSync(dir), ['run.json'], 'the temp file is removed');
-  // run.json drives resume, the boot sweep and Archive: a lost write leaves one line, and a broken root cannot flood the log.
   assert.equal(warned.length, 1, warned.join('\n'));
   assert.match(warned[0], new RegExp(`^\\[run-manifest\\] run\\.json write dropped \\(${dir.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\): \\S`));
 });
@@ -212,7 +205,7 @@ test('a manifest copy that cannot land answers false and warns once; a run root 
   const root = join(tmpDir('worca-run-manifest-'), 'run00003');
   assert.equal(await writeRunManifest(root, { pipelineId: 'run00003' }), true);
   const pipelineDir = tmpDir('worca-run-manifest-pipe-');
-  mkdirSync(join(pipelineDir, 'run.json'));   // a folder sits where the copy goes
+  mkdirSync(join(pipelineDir, 'run.json'));
   const warned = await warnsOf(async () => {
     assert.equal(await copyRunManifestTo(root, pipelineDir), false);
     assert.equal(await copyRunManifestTo(root, pipelineDir), false);
@@ -235,7 +228,7 @@ test('a rescued script keeps its mode; a project\'s own link at CLAUDE.md is fol
   const pipelineDir = tmpDir('worca-run-manifest-pipe-');
   writeFileSync(join(src, 'section.md'), 'as Worca wrote it\n');
   for (const [at, run] of [[join(src, 'skill'), 'exit 0\n'], [join(root, 'skill'), 'exit 1\n']]) { mkdirSync(at); writeFileSync(join(at, 'run.sh'), run, { mode: 0o755 }); }
-  writeFileSync(join(src, 'skill', 'empty'), '');            // the size of a pipe: the bytes are compared
+  writeFileSync(join(src, 'skill', 'empty'), '');
   execFileSync('mkfifo', [join(root, 'skill', 'empty')]);
   mkdirSync(join(root, 'docs'));
   writeFileSync(join(root, 'docs', 'agents.md'), `${claudeMdFenceBegin('run00006')}\nedited by the agent\n${CLAUDE_MD_FENCE_END}\n`);
@@ -255,7 +248,7 @@ test('a rescued script keeps its mode; a project\'s own link at CLAUDE.md is fol
     assert.match(warnings[1], /modified the worca-cc CLAUDE\.md section/);
   } finally {
     clearTimeout(timer);
-    for (const p of [join(root, 'skill', 'empty'), join(root, 'PIPE.md')]) closeSync(openSync(p, constants.O_RDWR | constants.O_NONBLOCK));   // lets a reader that did wait go
+    for (const p of [join(root, 'skill', 'empty'), join(root, 'PIPE.md')]) closeSync(openSync(p, constants.O_RDWR | constants.O_NONBLOCK));
   }
   const kept = join(pipelineDir, 'stray', 'runRoot');
   assert.equal(lstatSync(join(kept, 'skill', 'run.sh')).mode & 0o777, 0o755);
@@ -285,7 +278,7 @@ test('warnings added at the same moment, beside other updates of the manifest, a
   const said = await Promise.all([
     appendRunManifestWarnings(root, ['a']),
     updateRunManifest(root, { mcpStatus: { github: 'failed' } }),
-    appendRunManifestWarnings(join(root, '.'), ['b', 'c']),          // the same run root, spelled another way
+    appendRunManifestWarnings(join(root, '.'), ['b', 'c']),
     updateRunManifest(root, { readiness: 'ok' }),
     appendRunManifestWarnings(root, ['d'], { skillMount: { layer: 'x' } }),
   ]);
@@ -308,7 +301,7 @@ test('nothing new writes nothing; a key given as undefined goes, and only a key 
   assert.equal(await appendRunManifestWarnings(root, []), true);
   assert.equal(await appendRunManifestWarnings(root, [], { skillMount: undefined }), true);
   assert.equal(existsSync(file), false, 'no manifest is made for nothing');
-  writeFileSync(file, '{"skillMount":{"a":1},"pipelineId":"run00009","warnings":["w"]}');   // not the bytes a write would leave
+  writeFileSync(file, '{"skillMount":{"a":1},"pipelineId":"run00009","warnings":["w"]}');
   const id = lstatSync(file).ino;
   const before = readFileSync(file, 'utf8');
   for (const [lines, patch] of [[[], undefined], [['w'], {}], [['w'], { other: undefined }], [[], { skillMount: { a: 1 } }]]) {
@@ -352,9 +345,6 @@ test('an update that cannot be written answers false and holds the next one up f
   assert.ok(warned.length <= 1, warned.join('\n'));
 });
 
-// ── what the run harness writes through ──────────────────────────────────────
-
-/** A harness at `runRoot` that never ran. */
 function harnessAt(runRoot) {
   const orch = createOrchestrator({ projectDir: tmpDir('worca-run-manifest-project-'), workflowId: 'wf_default', prompt: 'x', claude: { mock: true } });
   Object.assign(orch, { runRoot, _log: () => {} });

@@ -1,5 +1,3 @@
-// test/ui-history-modules.test.mjs — the parts of a saved run on a host of their own: what each does with what it is handed, and
-// that two of them on one page of code keep apart. The page they make together is pinned by the tests that boot the app.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, LOST } from './helpers/fake-host.mjs';
@@ -241,7 +239,6 @@ test('the head of a saved run reads the live run of this tab, unless History alr
   assert.deepEqual(head.hdShownStatus({ status: 'running' }, 'paused'), { status: 'running' });
   assert.deepEqual(head.hdShownStatus({ status: 'paused' }, 'stopped'), { status: 'stopped' });
   assert.deepEqual(head.hdShownStatus({ status: 'paused', resumePending: true }, 'paused'), { status: 'paused', resumePending: true });
-  // #1659: which copy an ended row beats is one rule for every view (run-status.mjs endedByRow), not a page's own list.
   const bare = createDetailHead(page.deps({ HD_RESUMABLE: new Set() }));
   assert.deepEqual(bare.hdShownStatus({ status: 'paused' }, 'stopped'), { status: 'stopped' });
   assert.deepEqual(bare.hdShownStatus({ status: 'interrupted' }, 'done'), { status: 'done' });
@@ -294,7 +291,7 @@ test('Archive on the run page: the server hears that the person was told; one it
   const d = page.deps({ confirmModal: async (x) => { asked.push(x.message); said.push([/(deleted|deletes them) for good/.test(x.message), x.focus]); return answer; }, historyCache });
   const { archiveRunFlow } = createSavedActions({ host: {}, deps: d.deps });
   let gone = 0;
-  const press = (rec, run = { status: 'done' }) => {   // a run that was archived leaves its page, and its button with it
+  const press = (rec, run = { status: 'done' }) => {
     page.body('<div id="toasts"></div><button id="b"><span class="hd-btn-label">Archive</span></button>');
     return archiveRunFlow({ btn: page.$('#b'), rec, run, onGone: () => { gone += 1; } });
   };
@@ -308,7 +305,7 @@ test('Archive on the run page: the server hears that the person was told; one it
   await press({ ...REC, id: 'p1' }, { status: 'interrupted' });
   assert.equal(said.at(-1)[1], 'cancel', 'so is a run that could still resume');
 
-  historyCache.historyAll = [];   // the list has not heard of the run's end
+  historyCache.historyAll = [];
   const why = 'Changes in /r/repos/k1 were never committed. Archive deletes them for good.';
   const refused = { status: 409, body: { error: why, code: 'UNAPPLIED_CHANGES', lost: ['uncommitted'] } };
   for (const [name, last, want] of [['it asks again with the loss named', {}, 1], ['once: a second refusal is an error', refused, 0]]) {
@@ -319,7 +316,6 @@ test('Archive on the run page: the server hears that the person was told; one it
     assert.ok(asked.at(-1).includes(`\n\n${why}`), 'in the words of the server, which knows what it is');
   }
   assert.equal(page.$('#b').disabled, false);
-  // The list knew of the Folder changes, and the checkout holds work too: the yes to the first is not one to the second.
   historyCache.historyAll = [{ ...REC, status: 'done', unappliedCopy: true }];
   said.length = 0; page.calls.length = 0;
   page.answers['DELETE /api/runs/p1'] = (call) => (call.url.includes('uncommitted=1') ? {} : refused);

@@ -1,4 +1,3 @@
-// test/parity-flows.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PAGES, FLOWS, chromePath, chromeArgs, CRAWL_CHROME_ARGS, DONE_WORDS, FlowError, flowError } from '../tools/parity/flows.mjs';

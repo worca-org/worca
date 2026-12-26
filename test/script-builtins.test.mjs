@@ -1,8 +1,3 @@
-// test/script-builtins.test.mjs
-// The v1 built-in script cards (spec §12): their sidecars normalize, never
-// collide with an agent key (D16), and each one runs for real through the
-// runtime — js-inline via the node harness, git-diff on a temp repo, shell with
-// a command param. Offline by construction.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -25,7 +20,6 @@ const REG = loadScriptRegistry({ scriptsDir: DEFAULT_SCRIPTS_DIR, userScriptsDir
 const PROBE = await probePython();
 const pySkip = PROBE.ok ? false : `no python on this host: ${PROBE.reason}`;
 
-/** A runner ctx over a temp pipeline dir for a built-in with CONFIG ports (shell, js) or sidecar ports (gitDiff). */
 function ctxFor(key, { params = {}, ports: configPorts, cwd = tmp('worca-bi-cwd-'), checkpointRef = null, extra = {} } = {}) {
   const meta = REG[key];
   const pipelineDir = tmp('worca-bi-pipe-');
@@ -116,16 +110,13 @@ test('gitDiff: a fenced diff against the checkpoint ref (or the ref param), --st
 });
 
 test('gitDiff on a workspace run: each member diffs against ITS OWN checkpoint, an explicit ref still wins for all', async () => {
-  // gitDir makes ONE empty commit with a fixed identity and message, so two gitDir repos made in the
-  // same second share the SAME sha — a per-repo commit with a distinct message makes each base a
-  // commit that exists in its own repository only (otherwise the bug is invisible).
   const mk = (tag, file) => {
     const repo = gitDir(tag);
     scratch.push(repo);
     execSync(`git -c user.email=t@t -c user.name=t commit -q --allow-empty -m ${tag}`, { cwd: repo });
     const base = execSync('git rev-parse HEAD', { cwd: repo, encoding: 'utf8' }).trim();
     writeFileSync(join(repo, file), `${file}\n`);
-    execSync('git add -N .', { cwd: repo });           // intent-to-add: a plain `git diff <base>` lists the new file
+    execSync('git add -N .', { cwd: repo });
     return { repo, base };
   };
   const a = mk('bi-diff-ws-a', 'a-new.txt');
@@ -135,14 +126,12 @@ test('gitDiff on a workspace run: each member diffs against ITS OWN checkpoint, 
   const events = [];
   const extra = { runRoot: tmp('worca-bi-root-'), workspace: { kind: 'metadata', projects: [{ projectKey: 'api' }, { projectKey: 'web' }] }, repos,
     onEvent: (e) => events.push(e) };
-  const ctx = ctxFor('gitDiff', { cwd: a.repo, checkpointRef: a.base, extra });   // the scalar is the PRIMARY's base only
+  const ctx = ctxFor('gitDiff', { cwd: a.repo, checkpointRef: a.base, extra });
   await runScriptExecution(ctx);
-  // The script's log('warn') never lands in r.warnings: the runner emits it as a `[warn] …` text event.
   const warns = events.map((e) => String(e?.text ?? '')).filter((t) => t.startsWith('[warn]'));
   assert.deepEqual(warns, [], 'no member was diffed against another repo\'s commit');
   const md = readFileSync(ctx.outputs.diff.path, 'utf8');
   const sectionOf = (key) => (md.split(/^## /m).find((s) => s.startsWith(`${key}\n`)) || '');
-  // The RED signal: today `web` is diffed against a.base (not a commit in web's repo) → "(no changes)".
   assert.match(sectionOf('web'), /b-new\.txt/, 'web lists its own new file');
   assert.match(sectionOf('api'), /a-new\.txt/);
   assert.match(sectionOf('web'), new RegExp(`^web\\n\\nBase: \`${b.base}\`\\n`));
@@ -156,11 +145,6 @@ test('gitDiff on a workspace run: each member diffs against ITS OWN checkpoint, 
 
 test('shell: the command param runs in the cwd with the WORCA_* env; exit 1 fires the synthesized blocking verdict', async () => {
   const cwd = tmp('worca-bi-cwd-');
-  // Compare REAL paths (v2, measured on macOS 2026-09-18): os.tmpdir() is /var/folders/… there, a symlink to
-  // /private/var/…, and a child's process.cwd() reports the resolved side — a plain === prints CWD_BAD on every Mac.
-  // v3 S2: the exit switch must not be a substring of the command ITSELF. v2 tested `.includes('exit 1')` — but that
-  // literal is part of this very text, so WORCA_PARAM_COMMAND always contained it and BOTH runs exited 1. `endsWith('#fail')`
-  // is true only for the second command: `#fail` is a comment to sh, and an ignored extra argv to node under cmd.exe.
   const cmd = `${JSON.stringify(process.execPath)} -e "const f=require('fs');console.log(f.realpathSync(process.cwd())===f.realpathSync(process.env.WORCA_CWD)?'CWD_OK':'CWD_BAD');process.exit(Number(process.env.WORCA_PARAM_COMMAND.endsWith('#fail')))"`;
   const ok = await runScriptExecution(ctxFor('shell', { cwd, params: { command: cmd } }));
   assert.equal(ok.exitCode, 0);
@@ -241,8 +225,6 @@ test('py: the card program parses under the python 3.8 grammar, whatever interpr
 });
 
 test('py: a shared workflow placing the py card shows its source in the D18 import receipt', () => {
-  // The gate is keyed on the PARAM TYPE (command / code), not on a list of card keys — pinned here so a new
-  // inline card can never become a way around "these commands run on this machine with worca's privileges".
   const source = 'def main(api):\n    return {}\n';
   const graph = { nodes: [{ id: 'n_py', kind: 'script', key: 'py', config: { params: { source } } }] };
   assert.deepEqual(listScriptNodes(graph, REG),
@@ -254,7 +236,7 @@ test('gitDiff: a json wire on the params port picks the ref at run time, and the
   writeFileSync(join(repo, 'a.txt'), 'hello\n');
   execSync('git add a.txt && git -c user.email=t@t -c user.name=t commit -q -m add', { cwd: repo });
   writeFileSync(join(repo, 'a.txt'), 'hello world\n');
-  const ctx = ctxFor('gitDiff', { cwd: repo, params: { ref: 'HEAD~1' } });        // the card says HEAD~1 (a.txt is all new there); the wire says otherwise
+  const ctx = ctxFor('gitDiff', { cwd: repo, params: { ref: 'HEAD~1' } });
   ctx.script.paramsPort = true;
   ctx.ports = { ...ctx.ports, inputs: [...ctx.ports.inputs, { id: 'params', type: 'json', required: false, engine: 'params' }] };
   ctx.bindings = { params: { seq: 1, type: 'json', value: { ref: 'HEAD' } } };
@@ -262,7 +244,6 @@ test('gitDiff: a json wire on the params port picks the ref at run time, and the
   const md = readFileSync(ctx.outputs.diff.path, 'utf8');
   assert.match(md, /^# Diff against HEAD(?: \(since merge-base\))?\n/);
   assert.match(md, /-hello\n\+hello world/, 'against HEAD the line is a change; against the card\'s HEAD~1 it would be a new file');
-  // A wired value is untrusted: `--output=<path>` is a git OPTION, and git runs with worca's privileges.
   const leak = join(tmp('worca-bi-leak-'), 'leak.txt');
   ctx.bindings = { params: { seq: 2, type: 'json', value: { ref: `--output=${leak}` } } };
   await assert.rejects(runScriptExecution(ctx), /must not start with "-"/);
@@ -273,7 +254,6 @@ test('gitDiff on a workspace run: a Folder member gets its changes file, never a
   const repo = gitDir('bi-diff-wsf-a');
   scratch.push(repo);
   const base = execSync('git rev-parse HEAD', { cwd: repo, encoding: 'utf8' }).trim();
-  // A Folder member's copy inside some other repository (a worca home inside a dotfiles repo): git there would diff THAT one.
   const outer = gitDir('bi-diff-wsf-outer');
   scratch.push(outer);
   writeFileSync(join(outer, 'tracked.txt'), 'outer\n');

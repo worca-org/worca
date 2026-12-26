@@ -1,7 +1,3 @@
-// test/cli-models-gemini-qwen.test.mjs
-// `worca models import gemini|qwen` (docs/models.md › Gemini and Qwen models): the openai provider at Google's or
-// Alibaba's endpoint, with a key of its own (default ${GEMINI_API_KEY} / ${DASHSCOPE_API_KEY}) stored on each entry.
-// With OpenRouter on the provider card, its key never reaches either host. Sandboxes HOME (settings.json) + WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

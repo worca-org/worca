@@ -1,4 +1,3 @@
-// test/ui-history-graph-log-link.test.mjs
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,20 +6,7 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
-
-// Behavior tests for the History DETAIL run-graph -> Logs tab link: clicking a
-// workflow node activates the Logs tab and narrows its `source` filter to that
-// node's agent.
-//
-// boot()/settle()/go() are a deliberate local copy of
-// test/ui-history-detail.test.mjs:25-93 — the suites do not import each other.
-//
-// Each test gets a fresh DOM + a fresh module import (cache-busted) so module
-// top-level state can't leak between cases. ONE boot per test, or per checkRows
-// row run one after the other: two boots alive at once in one case would rebind
-// globalThis.window under the first context's handlers.
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
@@ -30,12 +16,6 @@ async function boot({ fetchHandler } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
 
-  // jsdom does not implement scrollIntoView, and the graph link calls it on the
-  // Logs panel. That is the ONLY jsdom gap this screen hits: navigator.clipboard
-  // is needed only by a .log-copy CLICK (app.js:9041-9043 -> copyLogToClipboard),
-  // which no test here performs, so it is deliberately not stubbed — the same
-  // split test/ui-history-detail.test.mjs makes (stub at :30, clipboard per-case
-  // at :1655 / :1667).
   window.Element.prototype.scrollIntoView = function () {};
 
   const wsBox = { ws: null };
@@ -67,15 +47,13 @@ async function boot({ fetchHandler } = {}) {
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
     try {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
-    } catch {
-      /* read-only global already present — leave it */
-    }
+    } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0)); // let loadProjects/loadConfig settle
+  await new Promise((r) => setTimeout(r, 0));
 
   return { window, wsBox };
 }
@@ -89,8 +67,6 @@ function go(window, hash) {
   window.dispatchEvent(new window.Event('hashchange'));
 }
 
-// --- fixtures ---------------------------------------------------------------
-
 const KEY = 'proj-alpha-abcd1234';
 const ID = 'fcec04e8';
 const DETAIL_URL = `/api/history/${KEY}/${ID}`;
@@ -103,10 +79,6 @@ const ROW = {
   pauseReason: null, retainedWork: null,
 };
 
-// A server-built manifest: bookends + one solo cell + one PARALLEL cell, so the
-// two-nodes-one-step case is covered by construction. Node shape mirrors
-// buildStepperManifest (src/core/workflows.mjs:479-489), which is the ONLY
-// vintage that carries `key`.
 const STEPPER = {
   version: 1,
   steps: [
@@ -121,26 +93,6 @@ const STEPPER = {
   feedbacks: [],
 };
 
-
-
-// SCOPE BOUNDARY. buildRunGraph is the SHARED builder: the live Running card
-// (app.js:10805, and the mid-run manifest swap at :777) renders the exact markup
-// asserted here. The stamp must be pure data — every interactive attribute is
-// added later, and only by wireHdGraphLogLinks on the History detail. If this
-// test ever goes red, the live card has silently grown behavior it was never
-// meant to have.
-
-// --- detail-screen harness --------------------------------------------------
-
-// The persisted NDJSON the Logs tab fetches. Covers: a source with NO stepIndex
-// and no cycle (preflight — orchestrator.mjs:518 logs it with no attr, which is
-// the ONLY preflight log line in the codebase), a parallel pair sharing a step,
-// and a sub-agent line whose source is "role ▸ label" (U+25B8) — which must ride
-// along with its parent's filter. No "── Cycle N ──" separator is drawn here:
-// cycleSeparatorBefore returns null while prevCycle is still null (log-line.mjs:83)
-// and appendLogRec carries prevCycle past the cycle-less preflight record, so the
-// first cycled line never gets a leading rule and every later line stays at
-// cycle 1. srcTexts therefore reads as a clean list.
 const LOG_NDJSON = [
   { ts: '2026-08-18T10:00:00Z', source: 'preflight', level: 'info', text: 'Detected tool: graphify' },
   { ts: '2026-08-18T10:00:01Z', source: 'planner', level: 'info', text: 'planning the work', stepIndex: 0, cycle: 1 },
@@ -149,11 +101,6 @@ const LOG_NDJSON = [
   { ts: '2026-08-18T10:00:04Z', source: 'reviewer', level: 'warn', text: 'one nitpick', stepIndex: 1, cycle: 1 },
 ].map((r) => JSON.stringify(r)).join('\n');
 
-// The 8 keys the real /api/history/:key/:id payload carries
-// (test/ui-history-detail.test.mjs:104-113, matching src/core/artifacts.mjs).
-// `artifacts` entries are {kind, relPath} — the field name the server actually
-// emits; only `kind` is read by the Logs tab's visibility predicate
-// (app.js:9987), but the fixture must not misrepresent the payload.
 const DETAIL = {
   state: {
     id: ID, title: ROW.title, status: 'done', startedAt: ROW.startedAt,
@@ -163,7 +110,7 @@ const DETAIL = {
   },
   results: null, overview: null, clarify: { questions: [], answers: [] },
   reviews: [], stepQuestions: [],
-  artifacts: [{ kind: 'live-log', relPath: 'live-log.ndjson' }],   // <- what makes the Logs tab visible
+  artifacts: [{ kind: 'live-log', relPath: 'live-log.ndjson' }],
   auditMarkdown: '# saved',
 };
 
@@ -179,13 +126,6 @@ const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => 
 const okText = (body) => Promise.resolve({ ok: true, status: 200, text: async () => body });
 const fail = (status, body) => Promise.resolve({ ok: false, status, json: async () => body });
 
-// ARM ORDER IS LOAD-BEARING (ui-history-detail.test.mjs:164-167): the detail URL
-// is a PREFIX of the /log and /diff URLs, and `/api/history` is a prefix of the
-// POST /api/history/pr enrichment call — and `.includes('/api/history/pr')` is
-// TRUE for this project key, because it starts with "pr". Most-specific first,
-// and every history arm matches with endsWith, never includes.
-// The /log arm returns TEXT (NDJSON), never json — loadLiveLogs calls res.text()
-// (app.js:8996), which is why the shared ok()/fail() helpers cannot serve it.
 function historyArms(box) {
   return (url) => {
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
@@ -198,8 +138,6 @@ function historyArms(box) {
   };
 }
 
-// `arms` runs BEFORE the shared base, the same precedence bootDetail uses
-// (test/ui-history-detail.test.mjs:186), so a case can override one endpoint.
 async function openDetail({ detail = DETAIL, log = LOG_NDJSON, arms = null } = {}) {
   const box = { detail, log };
   const base = historyArms(box);
@@ -219,27 +157,21 @@ async function openLogsTab(window) {
   return $(window, '#hist-detail .hd-sec[data-sec="logs"]');
 }
 
-// --- Task 2 -----------------------------------------------------------------
-
 test('__setLogSource picks the first candidate the run actually logged under, and keeps sub-agent lines', async () => {
   const ctx = await openDetail();
   const sec = await openLogsTab(ctx.window);
 
-  // Legacy spelling first, real one second: the dropdown decides.
   sec.__setLogSource(['implement', 'implementer']);
 
   assert.equal(sec.querySelector('.log-f-source').value, 'implementer');
   assert.deepEqual(srcTexts(sec), ['[implementer]', '[implementer ▸ research auth]']);
 });
 
-// Design Contract 3 has no toggle, so re-clicking a node is ROUTINE. Testing
-// membership against the run's facets (which never learn about an injection)
-// instead of the select's own options appends a duplicate <option> every time.
 test('__setLogSource injects an option for a source never logged under, exactly once on re-apply', async () => {
   const ctx = await openDetail();
   const sec = await openLogsTab(ctx.window);
   const sel = sec.querySelector('.log-f-source');
-  const before = sel.options.length;   // read before the first injection: every re-apply below must leave it at +1
+  const before = sel.options.length;
   await checkRows([
     { name: '__setLogSource injects an option for a source the run never logged under', run: () => {
       sec.__setLogSource(['refiner']);
@@ -260,15 +192,6 @@ test('__setLogSource injects an option for a source never logged under, exactly 
   ]);
 });
 
-// The drain lives INSIDE the try on purpose. This is what that buys: a failed
-// fetch leaves the slot intact, the catch clears panel.dataset.loaded so the tab
-// re-arms (app.js:9048), and the retry honors the intent that started it all.
-// The intent is parked BY HAND here: a node click is what parks it in
-// production, but this case must be satisfiable by THIS task, so it exercises the
-// setter contract alone. The failure row needs its own /log arm (first attempt
-// 500), so each row opens its own detail screen, one after the other.
-// Same one-failure-then-success shape — and the same
-// overview -> logs re-activation — as test/ui-history-detail.test.mjs:1524-1551.
 test('a source intent parked before the log fetch resolves is applied on paint and survives a failed fetch for the retry', async () => {
   await checkRows([
     { name: 'a source intent parked BEFORE the fetch resolves is applied once the panel paints', run: async () => {
@@ -306,7 +229,7 @@ test('a source intent parked before the log fetch resolves is applied on paint a
       assert.deepEqual(sec.__pendingLogSource, ['planner'], 'the intent survives the failure');
 
       click(w, $(w, '#hist-detail .hd-tab[data-sec="overview"]'));
-      click(w, $(w, '#hist-detail .hd-tab[data-sec="logs"]'));   // re-activate -> retry
+      click(w, $(w, '#hist-detail .hd-tab[data-sec="logs"]'));
       await settle(w, 4);
 
       assert.equal(attempts, 2, 'switching back re-issued the fetch');
@@ -316,27 +239,3 @@ test('a source intent parked before the log fetch resolves is applied on paint a
     } },
   ]);
 });
-
-// --- Task 3 -----------------------------------------------------------------
-
-
-// A real pointer never lands on the .run-node div itself — e.target is always a
-// descendant (.nmeta b, .nic svg, .nstat). This is the ONLY case that exercises
-// the delegated closest() walk, i.e. the path every real click takes.
-
-
-
-
-
-// THE RISKIEST INFERENCE IN THE WHOLE DESIGN, end-to-end. A run that predates
-// state.stepper renders CLIENT_DEFAULT_STEPPER, whose `implement` node knows
-// only its uiPhase — but the lines that run wrote carry the agent ROLE,
-// `implementer`. Nothing detects the vintage: logSourceCandidates offers BOTH
-// spellings and the log's own dropdown arbitrates. Tasks 1 and 2 each cover one
-// half of that; only this test proves the halves meet.
-
-// The stylesheet has no runtime here (jsdom loads no external CSS), so its two
-// load-bearing properties — SCOPE and SPECIFICITY — are asserted as text, the
-// same way test/ui-run-flow-css.test.mjs locks this file.
-
-// --- Task 4 -----------------------------------------------------------------

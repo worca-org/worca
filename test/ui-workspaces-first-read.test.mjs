@@ -1,6 +1,3 @@
-// test/ui-workspaces-first-read.test.mjs — what the Workspaces pages read once in the app's life: the markdown bundle,
-// asked for as the app loads, and the browser's own copy of the metrics scopes, read before the first answer. The rest
-// of the pages is in ui-workspaces.test.mjs, on an app that has no bundle and has the scopes already.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -19,7 +16,6 @@ const TM_SCOPES = {
   projects: [],
   workspaces: [
     { id: 'wks-alpha-00000001', name: 'Alpha WS', projectPaths: WS[0].projectPaths, home: { state: 'ok', slug: 'acme/gateway', runs: 12 },
-      // The route button only renders for a member with no worca-metrics branch (the API always sends members).
       members: [{ path: WS[0].projectPaths[0], slug: 'acme/gateway', state: 'home', reason: null }, { path: WS[0].projectPaths[1], slug: 'acme/console', state: 'not-recording', reason: 'no worca-metrics branch' }],
       counts: { recordsHere: 1, routed: 0, notRecording: 1 } },
     { id: 'wks-beta-00000002', name: 'Beta WS', projectPaths: WS[1].projectPaths, home: { state: 'unset' }, members: [], counts: {} },
@@ -28,7 +24,6 @@ const TM_SCOPES = {
   anyEnabled: true,
 };
 
-// The real pinned packages, the way the Ask panel loads them in the browser.
 const realMarkdown = async () => ({ marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default });
 
 const answer = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
@@ -40,7 +35,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
     if (r) return r;
     if (u.includes('/api/projects')) return answer({ projects: PROJECTS });
     if (u.endsWith('/api/workspaces') || u.includes('/api/workspaces?')) return answer({ workspaces: structuredClone(server.workspaces) });
-    // No answer to keep: only the test of the browser's copy gives the page its first one.
     if (u.includes('/api/team-metrics/scopes')) return Promise.reject(new TypeError('Failed to fetch'));
     return answer({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   },
@@ -56,7 +50,6 @@ async function boot({ fetchHandler = null, workspaces = WS } = {}) {
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 const settle = (n = 6) => app.settle(n);
 const rowOf = (doc, id) => [...doc.querySelectorAll('#ws-list .ws-item')].find((c) => c.dataset.workspaceId === id);
-// Open a page: set the hash and let jsdom deliver the hashchange.
 async function open(window, id) {
   window.location.hash = `workspaces/${id}`;
   await settle();
@@ -119,7 +112,6 @@ test('the description renders as sanitized markdown (raw HTML stripped, empty is
       const view = doc.querySelector('#ws-detail .ws-desc-view');
       assert.equal(view.querySelector('h1').textContent, 'Draft', 'the saved description re-renders');
       assert.equal(view.querySelector('b'), null);
-      // Re-opening the editor starts on Text again.
       click(window, doc.querySelector('#ws-detail .ws-edit'));
       assert.equal(doc.querySelector('#ws-detail .ws-desc-input').hidden, false);
     } },

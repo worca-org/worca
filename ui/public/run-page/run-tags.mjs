@@ -1,4 +1,3 @@
-// ui/public/run-page/run-tags.mjs — the tag line in a run's head, and the tag picker it opens.
 import { tagGroups, tagLineModel } from '../../../src/shared/tag-groups.mjs';
 import { actionError } from '../action-errors.mjs';
 import { notify } from '../feedback.mjs';
@@ -12,8 +11,7 @@ import { jsonFetch } from '../http.mjs';
 export function createRunTags({ deps }) {
   const { runs, scheduleRunsPaint, historyCache, historyRowsEdited, loadAllTagDims, applyLabelsLocally } = deps;
 
-  // s2 (D11): the run target's dimensions, fetched once per project dir for the page session.
-  const runTagDimsCache = new Map();   // projectDir → dims[] once answered, else { waiting: Set of repaint callbacks }
+  const runTagDimsCache = new Map();
 
   function runRequiredKeys(projectDir, onLoad) {
     if (!projectDir) return [];
@@ -26,19 +24,17 @@ export function createRunTags({ deps }) {
       .then((r) => (r.ok ? r.json() : null)).catch(() => null)
       .then((info) => {
         runTagDimsCache.set(projectDir, Array.isArray(info?.dims) ? info.dims : []);
-        for (const fn of pending.waiting) { try { fn(); } catch { /* a closed page */ } }
+        for (const fn of pending.waiting) { try { fn(); } catch {} }
       });
     return [];
   }
 
-  /** The run's tags a change confirmed by the server, patched into this tab at once (the History rows and the live entries). */
   function applyTagsLocally(id, tags) {
     for (const p of [...(historyCache.historyAll || []), ...(historyCache.historyArchived || [])]) if (p && p.id === id) p.tags = tags;
     for (const r of runs.values()) if (r.pipelineId === id) r.tags = tags;
     historyRowsEdited(); scheduleRunsPaint();
   }
 
-  /** The run's dimensions: the cache entry when answered, else one fetch (a workspace run has no project: the machine-wide list). */
   async function runDimsFor(projectDir, workspace) {
     if (workspace || !projectDir) return loadAllTagDims();
     const got = runTagDimsCache.get(projectDir);
@@ -49,10 +45,6 @@ export function createRunTags({ deps }) {
     return dims;
   }
 
-  /**
-   * The tag line under a run page's state line (both pages: same templates). `screen` holds the line; get() answers the
-   * run's current { tags, labels }; patch(p) stores a confirmed change on that source.
-   */
   function paintRunTagLine(screen, { pipelineId, projectDir, workspace, get, patch }) {
     const host = screen && screen.querySelector('.tag-line');
     if (!host) return;

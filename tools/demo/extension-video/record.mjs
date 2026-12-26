@@ -17,7 +17,6 @@ import { createCamera } from './lib/camera.mjs';
 import * as script from './lib/script.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
-/** MP4: the page renders at 2× device pixels, so the camera's zoomed crops downscale to the output instead of upscaling. */
 const CAPTURE_SCALE = 2;
 
 export async function main(argv = process.argv.slice(2)) {
@@ -34,14 +33,11 @@ export async function main(argv = process.argv.slice(2)) {
     const port = await freePort();
     log(`demo Worca on 127.0.0.1:${port} (home ${join(work, 'home')})`);
     mkdirSync(join(work, 'home'), { recursive: true });
-    // WORCA_EXT_BASE_URL '' on purpose: a tester's own value must not override the demo port.
     const { out: extDir } = await buildOne('chrome', { demo: true, dist: join(work, 'ext'), env: { ...process.env, WORCA_EXT_PORT: String(port), WORCA_EXT_BASE_URL: '' } });
     host = await startHost({ home: join(work, 'home'), port, scenario: join(HERE, 'scenario.json'), log });
     log(`sample app on ${host.appUrl}`);
     if (!host.actionStarted) log('WARN the Dev server Action did not start: the scope will be pinned by hand');
     ctx = await chromium.launchPersistentContext(join(work, 'profile'), {
-      // viewport null + fitWindow: an emulated viewport is NOT what the window shows (see fitWindow). The device scale
-      // factor changes only device pixels: innerWidth/innerHeight and every input coordinate stay in CSS px.
       channel: 'chromium', headless: !o.headed, viewport: null, colorScheme: 'light',
       args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--hide-scrollbars', `--window-size=${o.size.width},${o.size.height}`,
         `--force-device-scale-factor=${scale}`],
@@ -58,7 +54,7 @@ export async function main(argv = process.argv.slice(2)) {
     await page.goto(host.appUrl);
     await page.evaluate(() => document.fonts.ready);
     const stage = await installStage(page);
-    await stage.card(script.INTRO);                                   // title card first: the video opens on it
+    await stage.card(script.INTRO);
     rec = mp4 ? await startScreencast(page, join(work, 'frames'), o.size, scale) : null;
     const tab = await sw.evaluate(async (url) => (await chrome.tabs.query({ url })).map((t) => ({ id: t.id, windowId: t.windowId }))[0], page.url());
     if (!tab) throw new Error(`the extension cannot see the app tab (${page.url()}): is http://localhost/* in the demo manifest?`);
@@ -71,7 +67,6 @@ export async function main(argv = process.argv.slice(2)) {
       await sw.evaluate((b) => globalThis.__worcaTest.setCaptureSource(async () => `data:image/png;base64,${b}`), png);
     };
     const human = createHuman(page, stage);
-    // The WebM fallback has no post step, so it records without the camera (the whole stage throughout).
     const camera = createCamera(stage, { frame: o.size, enabled: mp4 });
     const env = { page, side, stage: { ...stage, slideSidebarIn: () => slideSidebarIn(page) }, human, command, setCapture, host, camera };
     await script.run(env);
@@ -90,7 +85,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.log(`\nDemo video: ${outFile}${p ? `\n  ${p.width}×${p.height}, ${p.durationS.toFixed(1)} s` : ''}`);
     return outFile;
   } finally {
-    if (rec) await rec.stop().catch(() => {});   // an aborted run must not leave the screencast writing frames
+    if (rec) await rec.stop().catch(() => {});
     if (ctx) await ctx.close().catch(() => {});
     if (host) await host.stop().catch(() => {});
     if (!o.keep) rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); else log(`kept ${work}`);

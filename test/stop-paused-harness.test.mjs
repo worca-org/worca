@@ -1,9 +1,3 @@
-// test/stop-paused-harness.test.mjs — RunHarness.stopPaused on a REAL paused run: the row
-// reads stopped with no resume point, the saved totals and step ledger survive the write-back,
-// the work in the worktree is committed onto the kept branch and the worktree is removed,
-// exactly one done(stopped) and never a `running` state; a lost claim touches nothing; an
-// interrupted run is refused; a worktree deleted by hand does not block the stop; a resume and
-// a stop never both win, and a stop or pause mailed while a resume rehydrates is executed.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
@@ -20,7 +14,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { withDiskError, withUnopenable } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
-// The harness reads the control poll period when it takes ownership: poll every 25 ms here, not every 1 s.
 const prevControlCheckMs = process.env.WORCA_CONTROL_CHECK_MS;
 process.env.WORCA_CONTROL_CHECK_MS = '25';
 after(() => {
@@ -36,8 +29,6 @@ function gitDir() {
   return dir;
 }
 
-/** A real paused run whose producer wrote `wip.txt` into its worktree before the pause. `skill`: the project has one of its
- *  person's own, never committed, which the run mounts. */
 async function pausedRun({ skill = false } = {}) {
   const dir = gitDir();
   if (skill) {
@@ -69,7 +60,6 @@ async function pausedRun({ skill = false } = {}) {
 }
 
 async function stopper(dir, id) {
-  // mock: a mock run records no team metrics (no sink discovery) — hermetic and fast.
   const o = await createOrchestratorFor({ projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(id) });
   const events = [];
   const logs = [];
@@ -85,8 +75,6 @@ const audit = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pi
 
 test('stopPaused settles a paused run for real: row, totals, steps, branch, worktree, events', async () => {
   const { dir, id, wt, feature, orig } = await pausedRun();
-  // A spend the stop must write back unchanged (the upsert rewrites total_cost_usd AND every step
-  // row from state). I2: the total is the sum of the step costs, so the spend sits on a step too.
   getDb().prepare('UPDATE pipeline_steps SET cost_usd = 1.25 WHERE rowid = (SELECT MIN(rowid) FROM pipeline_steps WHERE pipeline_id = ?)').run(id);
   getDb().prepare('UPDATE pipelines SET total_cost_usd = 1.25 WHERE id = ?').run(id);
   const steps = stepCount(id);
@@ -115,7 +103,6 @@ test('stopPaused settles a paused run for real: row, totals, steps, branch, work
   const kept = execFileSync('git', ['show', `${feature}:wip.txt`], { cwd: dir, encoding: 'utf8' });
   assert.equal(kept, 'half done\n', 'the work so far is committed onto the kept branch');
   assert.match(audit(id), /Pipeline \*\*stopped\*\* by ada@example\.com\./);
-  // The harness that paused the run can still write late (its title outlives a pause): the row is no longer its own.
   const before = rowOf(id);
   await orig._persist();
   assert.deepEqual(rowOf(id), before, 'a late write from the paused harness leaves the stopped row alone');
@@ -124,7 +111,7 @@ test('stopPaused settles a paused run for real: row, totals, steps, branch, work
 test('a lost claim touches nothing: a second stop of the same run throws NOT_PAUSED', async () => {
   const { dir, id } = await pausedRun();
   const first = await stopper(dir, id);
-  const second = await stopper(dir, id);         // read while still paused: a stale snapshot
+  const second = await stopper(dir, id);
   await first.o.stopPaused('ada');
   await assert.rejects(second.o.stopPaused('grace'), (e) => e.code === 'NOT_PAUSED');
   assert.deepEqual(second.events, [], 'the loser emitted nothing');
@@ -140,7 +127,6 @@ test('a worktree deleted by hand does not block the stop', async () => {
   assert.equal(res.status, 'stopped');
   assert.equal(rowOf(id).status, 'stopped');
   assert.equal(events.at(-1), 'done:stopped');
-  // The non-strict re-attach handles it (warns, skips), not the last-resort catch.
   assert.ok(logs.some((t) => /worktree missing: .* nothing to commit or remove/.test(t)), `logs: ${logs.join(' | ')}`);
   assert.ok(!logs.some((t) => /could not be fully restored/.test(t)), 'the re-attach did not throw');
   assert.match(readFileSync(join(o.pipeline.dir, 'live-log.ndjson'), 'utf8'), /worktree missing/, 'the stop writes into the run log');
@@ -169,7 +155,6 @@ test('run.json cannot be read for a moment: a stop does not commit what it does 
 
 test('run.json cannot be read for a moment: a resume leaves the run paused, and the next one finishes it without the person\'s skill on the branch', async () => {
   const { dir, id, wt, feature } = await pausedRun({ skill: true });
-  // Every time, and then only once the run is going again: what it mounted before must be known when it mounts anew.
   for (const fine of [0, 1]) {
     const { o } = await stopper(dir, id);
     let read = 0;
@@ -184,8 +169,6 @@ test('run.json cannot be read for a moment: a resume leaves the run paused, and 
   assert.deepEqual(onBranch(dir, feature).filter((f) => f === 'wip.txt' || f.startsWith('.claude')), ['wip.txt']);
 });
 
-// A resume and a stop of one paused run in two processes (`worca resume` vs a UI Stop): the stop
-// lands while the resume is mid-rehydration. Exactly one of them may win, whichever await it hits.
 for (const hook of ['_engineRehydrate', '_resolvePolicy']) {
   test(`a stop that lands while resume() awaits ${hook}: exactly one of them wins`, async () => {
     const { dir, id } = await pausedRun();
@@ -215,16 +198,12 @@ for (const hook of ['_engineRehydrate', '_resolvePolicy']) {
   });
 }
 
-// A `worca stop` / `worca pause` from a terminal while a resume is rehydrating: the row already reads
-// running (claimForResume), so the CLI mails a command. The run must execute it once it is running —
-// never drop it as stale when it takes ownership, never consume it as a no-op before then.
 for (const action of ['stop', 'pause']) {
   test(`a ${action} mailed while resume() rehydrates is executed once the run is running`, async () => {
     const { dir, id } = await pausedRun();
     const resumer = await createOrchestratorFor({
       projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(id),
       runners: {
-        // Alive until stopped or paused (4 s at most), so the command has a running run to act on.
         producer: (ctx) => new Promise((res, rej) => {
           const t = setTimeout(() => res({ status: 'ok', summary: 'ok' }), 4000);
           const onAbort = () => { clearTimeout(t); const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
@@ -240,7 +219,7 @@ for (const action of ['stop', 'pause']) {
       seen.status = rowOf(id).status;
       seen.beating = !!resumer._heartbeatTimer;
       enqueuePipelineCommand(id, action, { by: 'grace' });
-      await new Promise((r) => setTimeout(r, 2.5 * controlCheckIntervalMs()));   // the poller ticks meanwhile
+      await new Promise((r) => setTimeout(r, 2.5 * controlCheckIntervalMs()));
       return orig(...a);
     };
     const res = await resumer.resume();
@@ -253,8 +232,7 @@ for (const action of ['stop', 'pause']) {
 
 test('a booking that lands after the stop read the run is kept: the stop re-reads the row it claimed', async () => {
   const { dir, id } = await pausedRun();
-  const { o } = await stopper(dir, id);              // the snapshot is read here, before the booking
-  // A cost the paused harness books after that (its title call outlives a pause), on a step (I2).
+  const { o } = await stopper(dir, id);
   getDb().prepare('UPDATE pipeline_steps SET cost_usd = 0.3 WHERE rowid = (SELECT MIN(rowid) FROM pipeline_steps WHERE pipeline_id = ?)').run(id);
   getDb().prepare('UPDATE pipelines SET total_cost_usd = 0.3 WHERE id = ?').run(id);
   await o.stopPaused('ada');
@@ -299,7 +277,6 @@ test('a resume that comes second loses the claim: it rejects with RESUME_CLAIM_L
   assert.equal(row.owner_pid, 4242);
 });
 
-// test/stop-paused-harness.test.mjs — folder cases (new). okVerifier / stopper / rowOf exist in the file.
 const branchOf = (id) => JSON.parse(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(id).branch);
 const folderDirs = [];
 after(() => { for (const d of folderDirs) rmSync(d, { recursive: true, force: true }); });
@@ -326,7 +303,7 @@ const spy = (o) => { const calls = []; const real = o._git.bind(o); o._git = (a,
 
 test('folder: stopPaused settles without git — changes.json lists the work, the copy waits for Apply, the folder is untouched', async () => {
   const { dir, id, copy } = await pausedFolderRun();
-  getDb().prepare("UPDATE pipelines SET branch = json_set(branch, '$.changes', json(?)) WHERE id = ?").run(JSON.stringify({ state: 'pending', counts: { added: 9, modified: 0, deleted: 0 } }), id);   // a pre-pause scan's record
+  getDb().prepare("UPDATE pipelines SET branch = json_set(branch, '$.changes', json(?)) WHERE id = ?").run(JSON.stringify({ state: 'pending', counts: { added: 9, modified: 0, deleted: 0 } }), id);
   const { o } = await stopper(dir, id);
   const calls = spy(o);
   assert.equal((await o.stopPaused('ada@example.com')).status, 'stopped');

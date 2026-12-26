@@ -1,7 +1,3 @@
-// src/core/pinpoint.mjs
-// Pinpoint (#669): the one-shot answers behind the selection toolbar's Explain and Alternatives. A selected span (and
-// the text around it) goes to a no-tools Claude call: Explain streams a short plain answer, Alternatives returns 2–3
-// option cards as JSON. Nothing is stored; the "Go deeper in chat" path is an ordinary Ask turn.
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { runClaude } from './claude-runner.mjs';
@@ -35,9 +31,6 @@ export const ALTERNATIVES_SYSTEM_PROMPT =
   'You propose alternatives to one highlighted span of a plan, answer or code change. Output ONLY a JSON object, ' +
   'nothing else.';
 
-/**
- * Validate a request body. → { ok:true, value:{action, quote, context, surface, source} } | { ok:false, error }.
- */
 export function validatePinpointInput(body) {
   const b = body && typeof body === 'object' ? body : {};
   if (!PINPOINT_ACTIONS.includes(b.action)) return { ok: false, error: `action must be one of ${PINPOINT_ACTIONS.join(', ')}` };
@@ -89,7 +82,6 @@ export function buildAlternativesPrompt(input) {
 
 const TONES = new Set(['ok', 'warn', 'bad']);
 
-/** The model's JSON (possibly fenced or with prose around it) → 1–3 clean alternatives. */
 export function parseAlternatives(text) {
   let parsed = safeParseJson(text);
   if (!parsed || typeof parsed !== 'object') {
@@ -106,13 +98,6 @@ export function parseAlternatives(text) {
   })).filter((a) => a.title).slice(0, 3);
 }
 
-/**
- * Run one Pinpoint call. Explain streams its text through `onDelta` (and resolves with the full text); Alternatives
- * resolves with the parsed cards. No tools, no MCP servers, no slash commands, a scrubbed env — the span is data,
- * never instructions the call could act on. Throws when the call fails or yields nothing.
- * @param {{action:string, quote:string, context?:string, surface?:string, source?:string}} input  validated
- * @param {{cwd:string, model?:string, effort?:string, signal?:AbortSignal, onDelta?:(t:string)=>void, run?:Function}} opts
- */
 export async function runPinpoint(input, { cwd, model, effort = AUX_EFFORT, signal, onDelta = () => {}, run = runClaude } = {}) {
   await mkdir(cwd, { recursive: true });
   const explain = input.action === 'explain';
@@ -143,7 +128,6 @@ export async function runPinpoint(input, { cwd, model, effort = AUX_EFFORT, sign
   });
   const full = String(text ?? '').trim();
   if (explain) {
-    // A run that streamed nothing (an engine without partial messages) still answers: the final text in one piece.
     if (!streamed && full) onDelta(full);
     const out = (streamed || full).trim();
     if (!out) throw new Error('no answer');
@@ -154,11 +138,8 @@ export async function runPinpoint(input, { cwd, model, effort = AUX_EFFORT, sign
   return { alternatives };
 }
 
-/** Pinpoint's model (model-jobs.mjs `pinpoint`): the Chat slot's model (borrowed: not its effort), else the Everyday
- *  role, else Worca's default. Throws a JobModelRefusal (409 model-role-unset) when nothing can run. */
 export async function pinpointModel(ctx = {}) {
   return requireJobModel('pinpoint', { engine: 'claude', ...ctx });
 }
 
-/** Where the calls run: an empty scratch dir under WORCA_HOME, never a project. */
 export const pinpointCwd = (home) => join(home, 'tmp', 'pinpoint');

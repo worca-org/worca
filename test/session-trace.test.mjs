@@ -1,4 +1,3 @@
-// test/session-trace.test.mjs — the session trace: append-only, ordered, prompt-free, resumable, tamper-evident.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, appendFileSync } from 'node:fs';
@@ -44,7 +43,7 @@ test('a reopened trace continues seq; a torn last line is skipped and counted', 
   const a = createSessionTrace({ pipelineDir: d, sid: SID, runId: 'p1' });
   a.append('resume', { hostEpoch: 1, hostSessionId: 'H', after: 'pause' });
   await a.close();
-  appendFileSync(tracePath(d, SID), '{"v":1,"kind":"turn_st');          // a crash mid-append
+  appendFileSync(tracePath(d, SID), '{"v":1,"kind":"turn_st');
   const b = createSessionTrace({ pipelineDir: d, sid: SID, runId: 'p1' });
   assert.equal(b.lastSeq(), 1);
   b.append('pause', { hostEpoch: 1, hostSessionId: 'H', turnId: null, dispatchId: null, reason: 'manual' });
@@ -73,7 +72,6 @@ test('append never throws; a bad sid is refused at the path', () => {
   assert.throws(() => tracePath('/x', '../../etc'), /session id/);
 });
 
-// ── v2 ──
 import { TRACE_VERSION, TRACE_FILE, parseTrace } from '../src/core/session-trace.mjs';
 import { writeFileSync } from 'node:fs';
 import { checkRows } from './helpers/rows.mjs';
@@ -134,7 +132,7 @@ test('v2 — append: forbidden keys go at any depth (counted), stamped keys cann
   const { records, invalid } = readTraceSync(t.path);
   assert.deepEqual([records.length, invalid], [1, 0]);
   assert.deepEqual(records[0], rec);
-  const nan = t.append('turn_end', { turnId: 't', deltaUsd: NaN, cumulativeUsd: Infinity, hostModel: undefined, durationMs: 5 });   // v3
+  const nan = t.append('turn_end', { turnId: 't', deltaUsd: NaN, cumulativeUsd: Infinity, hostModel: undefined, durationMs: 5 });
   assert.deepEqual([nan.deltaUsd, nan.cumulativeUsd, 'hostModel' in nan, nan.durationMs], [null, null, false, 5], 'the record as the file holds it');
   await t.flush();
   assert.deepEqual(readTraceSync(t.path).records[1], nan);
@@ -153,7 +151,7 @@ test('v2 — writes keep seq order; a missing file reads empty; a failed write n
   assert.deepEqual(readTraceSync(join(d, 'nope.ndjson')), { records: [], torn: 0, invalid: 0, seqGaps: 0 });
   const file = join(d, 'a-file');
   writeFileSync(file, 'x');
-  const bad = createSessionTrace({ pipelineDir: file, sid: SID, runId: 'p1' });   // sessions/ cannot be made under a file
+  const bad = createSessionTrace({ pipelineDir: file, sid: SID, runId: 'p1' });
   assert.equal(bad.append('resume', { after: 'x' }).seq, 1);
   await bad.flush();
   assert.equal(bad.writeErrors(), 1);
@@ -166,7 +164,6 @@ test('v2 — parseTrace counts torn, invalid and gaps; tracePath refuses anythin
   for (const bad of ['s_ABCDEFGH', 's_abc', 7, null]) assert.throws(() => tracePath('/x', bad), /session id/);
 });
 
-// ── v3 ──
 test('v3 — a reopen continues after the LAST record with a seq; a read error other than a missing file is thrown', async () => {
   const d = dir();
   const a = createSessionTrace({ pipelineDir: d, sid: SID, runId: 'p1' });
@@ -181,7 +178,6 @@ test('v3 — a reopen continues after the LAST record with a seq; a read error o
   assert.deepEqual([lr.runId.length, lr.hostEpoch.length, lr.hostSessionId.length, traceRecordProblems(lr)], [200, 200, 200, []], 'the stamped ids are cut too');
 });
 
-// ── v4 ──
 test('v4 — a torn tail costs one newline; ts is a full ISO stamp; a failed append spends no seq; a seq below 1 is no reopen point; the common ids are not drops', async () => {
   const d = dir();
   const a = createSessionTrace({ pipelineDir: d, sid: SID, runId: 'p1' });
@@ -230,7 +226,6 @@ test('v4 — a write that fails after a torn tail keeps the newline for the next
   assert.deepEqual([records.map((r) => [r.seq, r.after]), torn, seqGaps], [[[1, 'a'], [3, 'c']], 1, 1]);
 });
 
-// ── v5: a fourth sweep (refine cycle 4), operator mutants over every line of the writer ──
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -240,7 +235,7 @@ test('v5 — a last record that lost only its newline is still the reopen point;
   const t1 = createSessionTrace({ pipelineDir: d, sid: SID, runId: 'p1' });
   t1.append('open', {}); t1.append('mode', {});
   await t1.flush();
-  writeFileSync(p, readFileSync(p, 'utf8').replace(/\n$/, ''));       // a crash cut exactly the last newline
+  writeFileSync(p, readFileSync(p, 'utf8').replace(/\n$/, ''));
   const t2 = createSessionTrace({ pipelineDir: d, sid: SID, runId: 'p1' });
   assert.equal(t2.lastSeq(), 2, 'the last line still parses, so seq continues after it');
   t2.append('pause', {});
@@ -282,7 +277,6 @@ test('v5 — seqGaps: the first record follows seq 0; a forged line never become
   assert.equal(createSessionTrace({ pipelineDir: d, sid: SID }).lastSeq(), 9, 'the master\'s rule: after the last PARSEABLE line, even a forged one (the reader still counts it invalid)');
 });
 
-// ── impl review, cycle 1: hostile shapes in the agent-writable pipeline dir ──
 import { spawnSync } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -314,8 +308,8 @@ test('review 2 — a write that lands a fragment and then fails sets the torn ta
     const fh = await real(...args);
     const write = fh.writeFile.bind(fh);
     fh.writeFile = async (data) => {
-      if (!/"kind":"turn_start","runId":"torn"/.test(data)) return write(data);   // another row's trace may still be flushing
-      await write(data.slice(0, 40));                             // ENOSPC after part of the line landed
+      if (!/"kind":"turn_start","runId":"torn"/.test(data)) return write(data);
+      await write(data.slice(0, 40));
       throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
     };
     return fh;
@@ -342,7 +336,6 @@ test('a pipe planted where a trace belongs never stops the process: the writer s
   const p = tracePath(d, SID);
   mkdirSync(dirname(p), { recursive: true });
   assert.equal(spawnSync('mkfifo', [p]).status, 0);
-  // The writer reads synchronously, so a blocked read would hold this process too: a child with a deadline does it.
   const code = `import { createSessionTrace, readTrace, readTraceSync } from ${JSON.stringify(new URL('../src/core/session-trace.mjs', import.meta.url).href)};
     const p = ${JSON.stringify(p)};
     const out = [createSessionTrace({ pipelineDir: ${JSON.stringify(d)}, sid: '${SID}', runId: 'p1' }).lastSeq()];

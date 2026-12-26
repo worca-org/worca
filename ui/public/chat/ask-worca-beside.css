@@ -1,8 +1,3 @@
-/* ── Ask worca beside the page: the header toggle (#topnav-ask) and the side column (aside#ask-side, ask-side.mjs)
-   that docks the ONE Chat page beside main.main. Above 1080px it pushes the page (the toasts move with it); 761-1080px
-   it covers the main column; up to 760px it is full width under the 48px bar. The button drops its label up to 1200px
-   and beside the terminal pane, where the label would squeeze the page's title in the bar. Tokens only; the tier
-   blocks stay below the base rules. HOUSE RULE: no comment inside a rule body and no closing brace in a comment. ── */
 .topnav-ask{flex:none;white-space:nowrap;position:relative;}
 .topnav-ask[hidden]{display:none;}
 .topnav-ask[aria-expanded="true"]{background:var(--hover);color:var(--ink);}
@@ -55,25 +50,11 @@ body.term-open .topnav-ask-dot{top:4px;right:4px;}
 .ask-scope-btn.is-compact > .ask-scope-label{display:none;}
 .ask-mcp-btn[hidden]{display:none;}
 
-/* `overflow-anchor:auto` is the UA default, stated here on purpose: it is the
-   only thing that keeps the text being read still while the activity block above
-   it grows a tool row mid-turn, and a later `overflow-anchor:none` anywhere up
-   the chain would silently switch it off. */
 .ask-transcript{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
   padding:18px 20px 8px;overflow-anchor:auto;}
-/* .ask-transcript is only the scrollport; every message lands in this column
-   (transcript.mjs renderTranscript), which carries the stack + gap and the cap. */
 .ask-transcript-col{width:100%;max-width:var(--ask-col-max);margin-inline:auto;display:flex;flex-direction:column;gap:16px;}
 .ask-msg{display:flex;flex-direction:column;gap:6px;}
-/* The entry rise is OPT-IN, per message. A live row is patched in place, but a
-   structural flush (ask-start, ask-done, a new message) still rebuilds the whole
-   column — so an `animation` on the bare `.ask-msg` replayed the 10px rise and
-   the fade on every message already on screen. transcript.mjs stamps the
-   attribute from its ledger of rows the transcript has shown before, and on
-   nothing else. */
 .ask-msg[data-ask-enter]{animation:wr-rise .2s cubic-bezier(.2,.7,.3,1) both;}
-/* #959: in the conversation the ROW rises (data-ask-enter, transcript.mjs's ledger), never the card in it: a card's
-   own rise replayed on every rebuild, a switch back included. */
 .chat-convo .ask-msg .ask-card{animation:none;}
 .ask-user-bubble{align-self:flex-end;max-width:78%;padding:10px 14px;border-radius:var(--r-card) var(--r-card) var(--r-sm) var(--r-card);
   background:var(--field);color:var(--ink);font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;}
@@ -84,8 +65,6 @@ body.term-open .topnav-ask-dot{top:4px;right:4px;}
 .ask-attachment-thumb{max-width:180px;max-height:130px;border-radius:var(--r-sm);border:1px solid var(--line);display:block;}
 
 .ask-activity{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0;}
-/* One line, `Done · 7.4s · 19.8k ctx · $0.05`, the chevron last when there are rows to open: a button then
-   (a div when there is nothing to open), so the UA's button look is reset here. */
 .ask-activity-head{display:inline-block;max-width:100%;padding:0;border:0;border-radius:var(--r-sm);background:none;
   font:inherit;font-size:12px;line-height:1.5;color:var(--ink-3);text-align:left;}
 button.ask-activity-head{cursor:pointer;}
@@ -93,7 +72,6 @@ button.ask-activity-head:hover .ask-activity-label,button.ask-activity-head:hove
 .ask-activity-head:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .ask-activity-chev{display:inline-block;margin-left:6px;font-size:13px;line-height:1;color:var(--ink-2);transition:transform .15s;}
 .ask-activity-head[aria-expanded="true"] .ask-activity-chev{transform:rotate(90deg);}
-/* The open body: a rounded inset panel holding the tool rows, then the sub-agents. */
 .ask-activity-body{align-self:stretch;display:flex;flex-direction:column;gap:6px;min-width:0;padding:10px 14px;
   border-radius:var(--r-sm);background:var(--field);}
 .ask-dot{width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:var(--seq);}

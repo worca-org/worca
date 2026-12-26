@@ -1,6 +1,3 @@
-// ui/routes/settings/security.mjs — feature "settings": GET /api/security/posture, the instance's security posture as
-// this server process sees it (src/core/security-posture.mjs). Read-only; it never calls docker. Settings › General ›
-// Security and the setup assistant's "Where agents run" read it.
 import { securityPosture } from '../../../src/core/security-posture.mjs';
 import { describeExecEnvs } from '../../../src/core/exec-env/index.mjs';
 import { currentSpecHash } from '../../../src/core/exec-env/box-image.mjs';
@@ -24,7 +21,6 @@ export async function secretVaultFacts() {
   return { vaultOn, container, ...(settingsKeys === false ? { settingsKeys } : {}) };
 }
 
-/** The posture payload; `proxyStatus` and `vaultFacts` are injectable for tests. */
 export async function postureNow(ctx, { env = process.env, remoteMode = ctx.REMOTE_MODE, proxyStatus = () => ctx.proxyHost.status(), vaultFacts = secretVaultFacts } = {}) {
   let proxy = null;
   try { proxy = await proxyStatus(); } catch { proxy = null; }

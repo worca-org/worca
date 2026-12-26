@@ -1,9 +1,5 @@
-// extension/src/worca-client.mjs — the extension's only door to worca (sidebar + service worker; never a content
-// script). Local-only (docs/browser-extension.md): http on a loopback host.
 import { BUILD_BASE_URL } from './build-flags.mjs';
 
-// The address a fresh install tries: the build's (tools/build-extension.mjs, WORCA_EXT_PORT / WORCA_EXT_BASE_URL, for
-// testing), else worca's default port. An address saved in Connection settings always wins over it.
 export const DEFAULT_BASE_URL = BUILD_BASE_URL || 'http://127.0.0.1:4317';
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
@@ -18,14 +14,10 @@ export function normalizeBaseUrl(raw) {
   return `${u.protocol}//${u.host}`;
 }
 
-/** The extension's own origin ("chrome-extension://<id>", "moz-extension://<uuid>"): runtime.getURL('') minus its slash. */
 export function selfOriginOf(runtime) {
   try { const u = runtime && typeof runtime.getURL === 'function' ? String(runtime.getURL('')) : ''; return u ? u.replace(/\/$/, '') : null; } catch { return null; }
 }
 
-/** @param {{fetch:Function, getConfig:() => Promise<{baseUrl:string, token:string|null}>, selfOrigin?:string|null}} o
- *  selfOrigin: sent as X-Worca-Extension on every call. Chrome sends no Origin on an extension's GET to a host the
- *  extension holds a grant for (activeTab on the tab showing Worca); the server then reads this header instead. */
 export function createWorcaClient({ fetch: f, getConfig, selfOrigin = null }) {
   async function call(path, { method = 'GET', body, auth = true, signal, raw = false, headers: extra = {} } = {}) {
     const { baseUrl: rawBase, token } = await getConfig();

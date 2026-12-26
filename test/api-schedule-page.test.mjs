@@ -1,5 +1,3 @@
-// test/api-schedule-page.test.mjs — the Schedules page's server reads over HTTP: past starts
-// (GET /api/schedules/history) and each series' Last run on GET /api/schedules.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -8,7 +6,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after); // outer isolation: the server module keeps its DB open
+useTempHome(after);
 
 const MIN = 60_000;
 const HOUR = 3600_000;
@@ -21,11 +19,9 @@ let homeDir, prevHome, srv, base, mod, getDb, S;
 const JSONH = { 'Content-Type': 'application/json' };
 const call = (method, p, b) => fetch(`${base}${p}`, { method, headers: JSONH, ...(b === undefined ? {} : { body: JSON.stringify(b) }) });
 const post = (p, b) => call('POST', p, b ?? {});
-/** { status, body }: every body is read, so no socket stays busy at `srv.close()`. */
 const getRes = async (p) => { const r = await fetch(`${base}${p}`); return { status: r.status, body: await r.json() }; };
 const get = async (p) => (await getRes(p)).body;
 
-/** A one-off due at `at`, fired as run `pid` (a pipelines row with `status`). */
 function firedAt(at, { pid, status = 'done', title = null, ...row } = {}) {
   const t = S.createTicket({ projectDir: DIR, title, runAtMs: at, request: REQ, now: at - HOUR });
   seedPipelineRow({ id: pid, status, startedAt: iso(at), updatedAt: iso(at), ...row });
@@ -38,7 +34,7 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  mod = await import('../ui/server.mjs'); // imported => no port bind, no scheduler timer
+  mod = await import('../ui/server.mjs');
   ({ getDb } = await import('../src/core/db.mjs'));
   S = await import('../src/core/scheduler.mjs');
   srv = appServer(mod.app);
@@ -68,14 +64,12 @@ test('GET /api/schedules/history answers starts and is not captured by /api/sche
   assert.equal(r.body.starts[0].durationMs, 5000);
   assert.equal(r.body.starts[1].outcome, 'error');
   assert.equal(r.body.starts.some((s) => s.ticketId === waiting.id), false);
-  // limit, from and to reach the read.
   assert.deepEqual((await get('/api/schedules/history?limit=1')).starts.map((s) => s.ticketId), [newer.id]);
   assert.deepEqual((await get('/api/schedules/history?limit=1&offset=1')).starts.map((s) => s.ticketId), [older.id]);
   assert.deepEqual((await get('/api/schedules/history?offset=0')).starts.map((s) => s.ticketId), [newer.id, older.id]);
   const fromTo = `from=${encodeURIComponent(iso(now - 3 * HOUR))}&to=${encodeURIComponent(iso(now - 2 * HOUR))}`;
   assert.deepEqual((await get(`/api/schedules/history?${fromTo}`)).starts.map((s) => s.ticketId), [older.id]);
   assert.deepEqual((await get(`/api/schedules/history?from=${encodeURIComponent(iso(now - 2 * HOUR))}`)).starts.map((s) => s.ticketId), [newer.id]);
-  // An item read by id still works beside it.
   const one = await getRes(`/api/schedules/${waiting.id}`);
   assert.equal(one.status, 200);
   assert.equal(one.body.item.id, waiting.id);
@@ -102,7 +96,6 @@ test('history refuses a bad limit, offset, from or to with 400', async () => {
   await bad('from=2026-12-01T00:00:00', 'invalid from');
   await bad('to=2026-13-45T00:00:00Z', 'invalid to');
   await bad('to=', 'invalid to');
-  // A limit above the cap is clamped, not refused.
   assert.equal((await getRes('/api/schedules/history?limit=100000')).status, 200);
 });
 
@@ -115,10 +108,8 @@ test('GET /api/schedules: schedules carry lastRun; chains are unchanged; stopped
   S.markTicketFired(occ.id, { pipelineId: 'pl-ran', now: now - 2 * HOUR });
   const missed = S.createTicket({ scheduleId: ran.id, projectDir: DIR, runAtMs: now - HOUR, request: REQ, now: now - 3 * HOUR });
   getDb().prepare("UPDATE scheduled_runs SET status = 'missed' WHERE id = ?").run(missed.id);
-  // A chain, so `chains` is not empty.
   seedPipelineRow({ id: 'pl-chain', status: 'running', title: 'First', startedAt: iso(now - 10 * MIN) });
   S.createTicket({ projectDir: DIR, title: 'Second', after: { kind: 'pipeline', id: 'pl-chain' }, sourceFromPrevious: true, request: REQ, now });
-  // A plain chain that stopped: in stoppedChains only.
   const stopped = await stoppedChain('pl-stop');
 
   const r = await getRes('/api/schedules');
@@ -128,10 +119,8 @@ test('GET /api/schedules: schedules carry lastRun; chains are unchanged; stopped
   assert.deepEqual(rows.get(ran.id).lastRun, { at: iso(now - 2 * HOUR), outcome: 'finished', durationMs: 4200, pipelineId: 'pl-ran' });
   assert.equal(rows.get(fresh.id).lastRun, null);
   assert.ok(r.body.schedules.every((s) => 'lastRun' in s));
-  // The rest of a row is as it was.
   assert.equal(rows.get(ran.id).title, 'Nightly');
   assert.equal(rows.get(ran.id).kind, 'recurring');
-  // `chains` is exactly what the scheduler's chain read gives.
   assert.ok(r.body.chains.length >= 1);
   assert.equal(JSON.stringify(r.body.chains), JSON.stringify(S.runChains({ isLive: mod._testing.ctx.liveProbe, keepDone: true })));
   assert.equal(r.body.chains.some((c) => c.id === stopped.chainId), false);
@@ -140,9 +129,6 @@ test('GET /api/schedules: schedules carry lastRun; chains are unchanged; stopped
   assert.equal(JSON.stringify(r.body.stoppedChains), JSON.stringify(S.runChains({ isLive: mod._testing.ctx.liveProbe, stoppedOnly: true })));
 });
 
-// ── Task 2: a plain chain that stopped, its two bulk actions, resolving one notice ──
-
-/** A stand-in open tab: every frame the server broadcasts lands in `frames`. */
 function listen() {
   const frames = [];
   const ws = { OPEN: 1, readyState: 1, send: (t) => frames.push(JSON.parse(t)) };
@@ -150,7 +136,6 @@ function listen() {
   return { frames, changed: () => frames.filter((f) => /-changed$/.test(f.type)).map((f) => [f.type, f.action]), close: () => mod._testing.sockets.delete(ws) };
 }
 const status = (id) => S.getTicket(id).status;
-/** run 1 (`pid`) ended with an error; tickets 2 and 3 after it were missed, each with an open missed notice. */
 async function stoppedChain(pid, { hold = false } = {}) {
   const { addNotification } = await import('../src/core/notifications.mjs');
   const now = Date.now();
@@ -203,7 +188,6 @@ test('cancel-waiting cancels the scheduled and missed members only', async () =>
   assert.equal(status(t3.id), 'canceled');
   assert.equal(status(t4.id), 'canceled');
   assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get('pl-c1').status, 'done');
-  // A stopped chain is found too; nothing left to cancel answers 0.
   const { chainId, t2: s2, t3: s3 } = await stoppedChain('pl-c9');
   assert.deepEqual(await (await post('/api/schedules/chains/cancel-waiting', { chainId })).json(), { canceled: 2 });
   assert.equal(status(s2.id), 'canceled');
@@ -231,7 +215,6 @@ test('cancel-waiting: 404 for an unknown chain, 409 for a sequence member, 400 f
   await bad({ chainId: `p:${'a'.repeat(81)}` }, 400, 'invalid chainId');
   await bad({ chainId: ' p:pl-held' }, 400, 'invalid chainId');
   await bad({ chainId, force: true }, 400, 'unknown field "force"');
-  // The same checks guard start-anyway.
   const r = await post('/api/schedules/chains/start-anyway', { chainId, x: 1 });
   assert.equal(r.status, 400);
   assert.deepEqual(await r.json(), { error: 'unknown field "x"' });
@@ -247,7 +230,6 @@ test('cancel-waiting: a second call while the first runs answers busy', async ()
   let release;
   const held = new Promise((r) => { release = r; });
   let calls = 0;
-  // Only the first call is held: a second one that got past the guard would answer at once (and fail the row).
   page.chainVerbs.cancelWaitingMembers = async (...a) => { calls += 1; if (calls === 1) await held; return real(...a); };
   try {
     const first = post('/api/schedules/chains/cancel-waiting', { chainId });
@@ -255,7 +237,6 @@ test('cancel-waiting: a second call while the first runs answers busy', async ()
     const second = await post('/api/schedules/chains/cancel-waiting', { chainId });
     assert.equal(second.status, 409);
     assert.deepEqual(await second.json(), { error: 'This row of runs is busy. Try again in a moment.' });
-    // Start anyway on the same chain waits its turn too.
     const third = await post('/api/schedules/chains/start-anyway', { chainId });
     assert.equal(third.status, 409);
     assert.deepEqual(await third.json(), { error: 'This row of runs is busy. Try again in a moment.' });
@@ -267,12 +248,10 @@ test('cancel-waiting: a second call while the first runs answers busy', async ()
   } finally { release(); page.chainVerbs.cancelWaitingMembers = real; }
   assert.equal(status(t2.id), 'canceled');
   assert.equal(status(t3.id), 'canceled');
-  // Free again once it answered.
   assert.deepEqual(await (await post('/api/schedules/chains/cancel-waiting', { chainId })).json(), { error: 'That row of runs is gone. Reload the page.' });
 });
 
 test('start-anyway re-arms the members after N, resolves their notices and answers what run-now answers', async () => {
-  // The verb: run-now is asked FIRST, with nothing written yet; once it started N, the members after N wait again.
   const { startChainAnyway } = await import('../src/core/schedule-chains.mjs');
   const a = await stoppedChain('pl-arm');
   const seen = [];
@@ -286,7 +265,6 @@ test('start-anyway re-arms the members after N, resolves their notices and answe
   assert.ok(notice(a.n3.id).resolved_at, 'and its missed notice is resolved');
   assert.deepEqual(S.getTicket(a.t3.id).after, { kind: 'ticket', id: a.t2.id, policy: 'done' }, 'on its own predecessor');
   assert.equal(notice(a.n2.id).resolved_at, null, 'N\'s own notice is left to run-now');
-  // A later member that is not missed (still scheduled: the cascade had not reached it) is left as it is.
   getDb().exec('DELETE FROM scheduled_runs; DELETE FROM notifications; DELETE FROM pipelines;');
   const b = await stoppedChain('pl-arm2');
   const t4 = S.createTicket({ projectDir: DIR, title: 'Fourth', after: { kind: 'ticket', id: b.t3.id }, sourceFromPrevious: true, request: REQ, now: Date.now() });
@@ -296,7 +274,6 @@ test('start-anyway re-arms the members after N, resolves their notices and answe
   assert.equal(status(t4.id), 'scheduled');
   assert.equal(S.getTicket(t4.id).updatedBy, null, 'never touched');
 
-  // A refusal or a failed fire re-arms nothing: the members after N stay missed with their notices open.
   for (const answer of [{ status: 409, body: { error: 'Start ‘First’ first, or change its source branch' } }, { status: 200, body: { status: 'failed', failReason: 'x' } }]) {
     getDb().exec('DELETE FROM scheduled_runs; DELETE FROM notifications; DELETE FROM pipelines;');
     const c = await stoppedChain('pl-no');
@@ -306,8 +283,6 @@ test('start-anyway re-arms the members after N, resolves their notices and answe
     assert.equal(S.getTicket(c.t3.id).updatedBy, null, JSON.stringify(answer));
   }
 
-  // Over HTTP: the answer is the run-now answer for N (here its fire fails: the first run's branch is gone), and a
-  // failed fire leaves the members after it as they were.
   getDb().exec('DELETE FROM scheduled_runs; DELETE FROM notifications; DELETE FROM pipelines;');
   const { chainId, t2, t3, n3 } = await stoppedChain('pl-any');
   const tab = listen();
@@ -326,7 +301,6 @@ test('start-anyway re-arms the members after N, resolves their notices and answe
 });
 
 test('start-anyway: run-now refuses N (its source run never ran) and nothing is written or sent', async () => {
-  // A -> B -> C -> D, all tickets on the previous run's branch; A was canceled, so the cascade missed B, C and D.
   const now = Date.now();
   const { addNotification } = await import('../src/core/notifications.mjs');
   const a = S.createTicket({ projectDir: DIR, title: 'A', runAtMs: now + HOUR, request: REQ, now: now - HOUR });
@@ -350,7 +324,6 @@ test('start-anyway: run-now refuses N (its source run never ran) and nothing is 
 });
 
 test('start-anyway re-arms only the members after N on its own branch of a fork', async () => {
-  // Root (error) forks: A -> A2 and B -> B2, every ticket missed by the cascade. N is A (the first missed in order).
   const { startChainAnyway } = await import('../src/core/schedule-chains.mjs');
   const now = Date.now();
   seedPipelineRow({ id: 'pl-fork', title: 'Root', status: 'error', startedAt: iso(now - HOUR), updatedAt: iso(now - 30 * MIN), branch: { source: 'main', feature: 'worca/root' } });
@@ -371,7 +344,6 @@ test('start-anyway re-arms only the members after N on its own branch of a fork'
 
 test('cancel-waiting: the count the confirm named must still wait, else 409 and nothing canceled', async () => {
   const { chainId, t2, t3 } = await stoppedChain('pl-count');
-  // One more run joins the row after the confirm opened on "Cancel the 2 that wait".
   const t4 = S.createTicket({ projectDir: DIR, title: 'Fourth', after: { kind: 'ticket', id: t3.id }, sourceFromPrevious: true, request: REQ, now: Date.now() });
   const tab = listen();
   try {
@@ -386,7 +358,6 @@ test('cancel-waiting: the count the confirm named must still wait, else 409 and 
     assert.equal(r.status, 400, JSON.stringify(expect));
     assert.deepEqual(await r.json(), { error: 'invalid expect' });
   }
-  // start-anyway takes no count.
   const r2 = await post('/api/schedules/chains/start-anyway', { chainId, expect: 3 });
   assert.equal(r2.status, 400);
   assert.deepEqual(await r2.json(), { error: 'unknown field "expect"' });
@@ -396,7 +367,6 @@ test('cancel-waiting: the count the confirm named must still wait, else 409 and 
 test('start-anyway: 409 when nothing is missed; 404 for an unknown chain', async () => {
   const answer = async (chainId) => { const r = await post('/api/schedules/chains/start-anyway', { chainId }); return { status: r.status, body: await r.json() }; };
   assert.deepEqual(await answer('p:nope'), { status: 404, body: { error: 'That row of runs is gone. Reload the page.' } });
-  // An open chain with no missed member: nothing to start, and nothing changes.
   const now = Date.now();
   seedPipelineRow({ id: 'pl-live', title: 'Live', status: 'running', startedAt: iso(now - MIN) });
   const w = S.createTicket({ projectDir: DIR, title: 'Next', after: { kind: 'pipeline', id: 'pl-live' }, sourceFromPrevious: true, request: REQ, now });
@@ -406,11 +376,9 @@ test('start-anyway: 409 when nothing is missed; 404 for an unknown chain', async
     assert.deepEqual(tab.changed(), [], 'a refusal sends no frame');
   } finally { tab.close(); }
   assert.equal(status(w.id), 'scheduled');
-  // A stopped chain whose members were all canceled since is gone.
   const { chainId, t2, t3 } = await stoppedChain('pl-none');
   getDb().prepare("UPDATE scheduled_runs SET status = 'canceled' WHERE id IN (?, ?)").run(t2.id, t3.id);
   assert.deepEqual(await answer(chainId), { status: 404, body: { error: 'That row of runs is gone. Reload the page.' } });
-  // A held member: the sequence refusal, and nothing re-armed or started.
   const h = await stoppedChain('pl-hold', { hold: true });
   const { SEQUENCE_TICKET_REFUSAL } = await import('../src/core/run-sequences.mjs');
   assert.deepEqual(await answer(h.chainId), { status: 409, body: { error: SEQUENCE_TICKET_REFUSAL } });
@@ -437,14 +405,11 @@ test('POST /api/notifications/:id/resolve resolves and marks read once; 404 for 
   assert.ok(row.readAt);
   assert.equal(row.unread, false);
   assert.equal(unreadCount('schedule'), 0, 'the badge drops');
-  // Once only: a second resolve changes nothing, stamps stay.
   assert.deepEqual(await answer(n.id), { status: 200, body: { ok: true, resolved: 0 } });
   assert.equal((await get('/api/notifications')).notifications.find((x) => x.id === n.id).resolvedAt, row.resolvedAt);
-  // An info row is never a problem to resolve; its read stamp from creation is kept.
   assert.deepEqual(await answer(info.id), { status: 200, body: { ok: true, resolved: 0 } });
   assert.equal(notice(info.id).resolved_at, null);
   assert.equal(notice(info.id).read_at, info.readAt);
-  // A problem read before keeps its read time; only resolved_at is new.
   const early = addNotification({ kind: 'missed', ticketId: 'tk-y', message: 'was missed' });
   getDb().prepare("UPDATE notifications SET read_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(early.id);
   assert.deepEqual(await answer(early.id), { status: 200, body: { ok: true, resolved: 1 } });
@@ -470,7 +435,6 @@ test('POST /api/notifications/resolve resolves the open problems among its ids, 
     }
     assert.deepEqual(tab.changed(), [], 'a refusal sends no frame');
     assert.equal(notice(a.id).resolved_at, null, 'a refusal writes nothing');
-    // The same id twice counts once; an info row, a resolved row and an id with no row change nothing and are no error.
     assert.deepEqual(await answer({ ids: [a.id, b.id, a.id, info.id, done.id, done.id + 1000] }), { status: 200, body: { ok: true, resolved: 2 } });
     assert.deepEqual(tab.changed(), [['notifications-changed', null]]);
   } finally { tab.close(); }
@@ -480,27 +444,22 @@ test('POST /api/notifications/resolve resolves the open problems among its ids, 
   assert.equal(notice(info.id).read_at, info.readAt);
   assert.equal(notice(done.id).resolved_at, '2026-01-01T00:00:00.000Z');
   assert.equal(unreadCount('schedule'), 1);
-  // 500 ids is the most one request takes.
   assert.deepEqual(await answer({ ids: Array.from({ length: 500 }, (_, i) => keep.id + i) }), { status: 200, body: { ok: true, resolved: 1 } });
 });
 
 test('start-anyway: a 200 that did not start N (skipped) re-arms nothing; neither does a member behind a canceled one', async () => {
   const { startChainAnyway } = await import('../src/core/schedule-chains.mjs');
-  // Run-now answers 200 with the ticket's own status: `skipped` when a fire-time rule refused it, or a resume ticket's
-  // run is no longer paused. N did not start, so nothing after it may wait for it.
   const skipped = { status: 200, body: { runId: 'x', status: 'skipped', failReason: 'the run is now "done"' } };
   const a = await stoppedChain('pl-skip');
   assert.deepEqual(await startChainAnyway(a.chainId, { by: 'ada', runNow: async () => skipped }), skipped);
   assert.equal(status(a.t3.id), 'missed');
   assert.equal(notice(a.n3.id).resolved_at, null);
   assert.equal(S.getTicket(a.t3.id).updatedBy, null);
-  // A run-now that leaves N still about to fire (scheduled: a --wait terminal holds it) re-arms as a fired one does.
   getDb().exec('DELETE FROM scheduled_runs; DELETE FROM notifications; DELETE FROM pipelines;');
   const w = await stoppedChain('pl-held-wait');
   await startChainAnyway(w.chainId, { by: 'ada', runNow: async () => ({ status: 200, body: { status: 'scheduled' } }) });
   assert.equal(status(w.t3.id), 'scheduled');
 
-  // N (missed) -> C (canceled) -> D (missed): D can never follow N through C.
   getDb().exec('DELETE FROM scheduled_runs; DELETE FROM notifications; DELETE FROM pipelines;');
   const { addNotification } = await import('../src/core/notifications.mjs');
   const b = await stoppedChain('pl-thru');
@@ -536,7 +495,6 @@ test('a row that extends a FINISHED run sequence: both chain actions act on its 
   const { createRunSequence, SEQUENCE_TICKET_REFUSAL } = await import('../src/core/run-sequences.mjs');
   const { startChainAnyway } = await import('../src/core/schedule-chains.mjs');
   const now = Date.now();
-  // A sequence of two that ran and finished; Q runs after its last run, P after Q.
   const seq = createRunSequence({ id: 'seq_0d0d0d0d0d01', title: 'Seq', projectDir: DIR, projectKey: 'sched-page', sourceBranch: 'main',
     members: [{ title: 'S1', request: REQ, dependsOn: [] }, { title: 'S2', request: REQ, dependsOn: [1] }], now: now - 3 * HOUR });
   const [s1, s2] = getDb().prepare('SELECT ticket_id FROM run_sequence_members WHERE sequence_id = ? ORDER BY position').all(seq.id).map((x) => x.ticket_id);
@@ -549,27 +507,23 @@ test('a row that extends a FINISHED run sequence: both chain actions act on its 
   const p = S.createTicket({ projectDir: DIR, title: 'P', after: { kind: 'ticket', id: q.id }, sourceFromPrevious: true, request: REQ, now: now - HOUR + 2 });
   const chain = S.runChains({ keepDone: true }).find((c) => c.members.some((m) => m.ticketId === q.id));
   assert.ok(chain, 'one row holds the sequence run, Q and P');
-  // Cancel the 2 that wait: the plain members, never the sequence's.
   const r = await post('/api/schedules/chains/cancel-waiting', { chainId: chain.id, expect: 2 });
   assert.deepEqual({ status: r.status, body: await r.json() }, { status: 200, body: { canceled: 2 } });
   assert.equal(status(q.id), 'canceled');
   assert.equal(status(p.id), 'canceled');
   assert.equal(status(s1), 'fired');
   assert.equal(status(s2), 'fired');
-  // Stopped there (Q and P missed): Start run 2 anyway starts Q.
   getDb().prepare("UPDATE scheduled_runs SET status = 'missed' WHERE id IN (?, ?)").run(q.id, p.id);
   const asked = [];
   const out = await startChainAnyway(chain.id, { by: 'ada', runNow: async (id) => { asked.push(id); return { status: 200, body: { status: 'fired' } }; } });
   assert.deepEqual(out, { status: 200, body: { status: 'fired' } });
   assert.deepEqual(asked, [q.id]);
   assert.equal(status(p.id), 'scheduled');
-  // While the sequence still goes, the row is its sequence's to answer.
   getDb().prepare("UPDATE pipelines SET status = 'running' WHERE id = 'pl-seq2'").run();
   getDb().prepare("UPDATE scheduled_runs SET status = 'missed' WHERE id IN (?, ?)").run(q.id, p.id);
   const r2 = await post('/api/schedules/chains/cancel-waiting', { chainId: chain.id });
   assert.deepEqual({ status: r2.status, body: await r2.json() }, { status: 409, body: { error: SEQUENCE_TICKET_REFUSAL } });
   assert.equal(status(q.id), 'missed');
-  // Finished again, with S2 skipped and its ticket left missed: that ticket is the sequence's, never counted or touched.
   getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = 'pl-seq2'").run();
   getDb().prepare('UPDATE run_sequence_members SET skipped_at = ? WHERE ticket_id = ?').run(iso(now), s2);
   getDb().prepare("UPDATE scheduled_runs SET status = 'missed' WHERE id = ?").run(s2);

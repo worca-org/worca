@@ -1,7 +1,3 @@
-// test/ask-web-tools.test.mjs
-// The Ask MCP child's web bundle (web-deps.mjs) and the web_fetch/web_search tools (docs/guardrails.md "Web access"):
-// hidden unless the parent handed WORCA_ASK_WEB to the child, results framed as untrusted DATA,
-// every refusal enforced server-side before any connection.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -14,7 +10,6 @@ import { defaultWebDeps, parseWebEnv } from '../src/core/ask/web-deps.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 
-// A reader-only bundle shaped like test/ask-tools.test.mjs's `fake` (module-private there).
 const fake = {
   buildCatalog: async () => ({ projects: [], workspaces: [], workflows: [] }),
   listAllPipelines: async () => [],

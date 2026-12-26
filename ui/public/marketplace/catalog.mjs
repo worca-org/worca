@@ -1,12 +1,9 @@
-// ui/public/marketplace/catalog.mjs — the Browse catalogue model (CONTRACT §3.4): one item per snapshot plugin,
-// its filters, groups, facet counts and the header's marketplace health. Pure: data in, data out.
 import { KIND_ORDER, KINDS, MIX, NONE, kindCounts, pluginIconKind } from './kinds.mjs';
 import { githubWebUrl } from '../../../src/shared/plugin-access.mjs';
 
 const list = (v) => (Array.isArray(v) ? v : []);
 const sha7 = (sha) => (typeof sha === 'string' && sha ? sha.slice(0, 7) : null);
 
-/** The secret keys a snapshot entry asks for, deduped: task source and chat channel secrets, then model secrets. */
 function secretsOf(inv) {
   return [...new Set([
     ...list(inv?.taskSources).flatMap((s) => list(s?.secrets)),
@@ -15,7 +12,6 @@ function secretsOf(inv) {
   ].filter((k) => typeof k === 'string' && k))];
 }
 
-/** CatalogItem[] in the API's marketplace order, then snapshot order. `plugins` = the GET /api/plugins rows. */
 export function buildCatalog(marketplaces, plugins) {
   const rows = new Map(list(plugins).map((r) => [r?.name, r]));
   return list(marketplaces).flatMap((m) => list(m?.plugins).filter((p) => typeof p?.name === 'string').map((p) => {
@@ -41,7 +37,6 @@ export function buildCatalog(marketplaces, plugins) {
   }));
 }
 
-/** Search (name or description, case-insensitive, trimmed), Adds (a mixed plugin counts), From, Hide installed. */
 export function filterCatalog(items, { q = '', adds = null, from = null, hideInstalled = false } = {}) {
   const needle = String(q ?? '').trim().toLowerCase();
   return list(items).filter((i) => (!needle || i.name.toLowerCase().includes(needle) || i.description.toLowerCase().includes(needle))
@@ -50,7 +45,6 @@ export function filterCatalog(items, { q = '', adds = null, from = null, hideIns
     && (!hideInstalled || !i.installed));
 }
 
-/** The Browse groups: the kinds in KIND_ORDER, then Mixed, then Other; empty groups dropped, item order kept. */
 export function groupCatalog(items) {
   const title = (key) => KINDS[key]?.many ?? (key === 'mix' ? MIX.many : NONE.many);
   return [...KIND_ORDER, 'mix', 'none']
@@ -58,7 +52,6 @@ export function groupCatalog(items) {
     .filter((g) => g.items.length);
 }
 
-/** The facet rail's counts: all items, items per kind (a mixed plugin counts in each of its kinds), per marketplace. */
 export function facetCounts(items) {
   const kinds = Object.fromEntries(KIND_ORDER.map((k) => [k, 0]));
   const from = {};
@@ -69,7 +62,6 @@ export function facetCounts(items) {
   return { all: list(items).length, kinds, from };
 }
 
-/** The header line (SM4): marketplaces whose lastError is set, and the oldest snapshot time. */
 export function marketplaceHealth(marketplaces) {
   const ms = list(marketplaces);
   const times = ms.map((m) => m?.lastSync?.at).filter((at) => typeof at === 'string' && !Number.isNaN(Date.parse(at)));
@@ -79,14 +71,12 @@ export function marketplaceHealth(marketplaces) {
   };
 }
 
-/** 'Sep 3' this year, 'Sep 3, 2025' another year, '' when not a date. */
 export function shortDate(iso, now = Date.now()) {
   const d = new Date(typeof iso === 'string' ? iso : NaN);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' } : {}) });
 }
 
-/** A snapshot note without its manifest path prefix (SM5). */
 export function noteText(note) {
   return String(note ?? '').replace(/^.*?worca-cc-plugin\.json: /, '');
 }

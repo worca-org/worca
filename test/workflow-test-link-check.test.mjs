@@ -1,4 +1,3 @@
-// test/workflow-test-link-check.test.mjs — "Links work" (plans/workflow-tests-part4-plan.md D93, P4-Q9), with a fake transport.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkLinks, linkState, linkCarriesData, linkUrlOk, linkDefaults, LINKS_MAX } from '../src/core/workflow-tests/link-check.mjs';
@@ -35,7 +34,6 @@ test('a link works on 2xx (or 401, 403, 429) after at most 3 redirects; http is 
 test('C1: IP-address hosts and ports other than 443 are refused on every hop, and never dialled', async () => {
   const s = site({ 'https://a.example/to-ip': { status: 301, location: 'https://127.0.0.1/' },
     'https://a.example/to-port': { status: 302, location: 'https://a.example:8443/' }, 'https://a.example/ok': { status: 200 } });
-  // 2130706433 is 127.0.0.1 written as one number: the URL parser turns it into the address, so the same rule refuses it.
   for (const raw of ['https://127.0.0.1/', 'https://[::1]/', 'https://10.0.0.1/', 'https://169.254.169.254/latest/meta-data/',
     'https://2130706433/', 'https://a.example:8443/', 'http://a.example:8080/']) {
     assert.equal(await linkState(raw, { transport: s.transport }), 'broken', raw);
@@ -160,7 +158,6 @@ test('I12: a TLS failure or a reset on the first hop is not the workflow\'s faul
 
 test('P4-Q9: two minutes is a hard cap per check; a link cut off by it is not checked, never broken', async () => {
   const answer = (status, headers = {}) => Promise.resolve({ status, headers, destroy: () => {} });
-  // A host that never answers and ignores the signal: the cap must hold all the same.
   const hang = (seen) => ({ url }) => {
     seen.push(url.href);
     if (url.hostname === 'ok.example') return answer(200);
@@ -185,8 +182,6 @@ test('P4-Q9: two minutes is a hard cap per check; a link cut off by it is not ch
 
 test('the default transport is Ask\'s httpsTransport, and its guarded lookup refuses a private address before any socket', async () => {
   assert.equal(linkDefaults.transport, httpsTransport, 'link-check opens links through Ask\'s transport');
-  // Behaviour, not source text: with no lookup passed, localhost (resolved by the OS, never by network DNS, and direct even
-  // behind a proxy) is refused before any socket. If the guard were unwired this would dial 127.0.0.1:443 locally and fail.
   await assert.rejects(httpsTransport({ url: new URL('https://localhost/'), env: {}, headers: {} }),
     (e) => e.code === 'EWORCA_BLOCKED', 'whose default lookup is the guarded one');
   const calls = [];

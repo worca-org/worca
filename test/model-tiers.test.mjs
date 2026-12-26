@@ -1,5 +1,3 @@
-// test/model-tiers.test.mjs — the picking facts of every catalog model (src/core/model-tiers.mjs): vendor, price tier,
-// list price, free, ready, prompt window, engines and efforts — one pure source for Ask and the Auto classifier.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

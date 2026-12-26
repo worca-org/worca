@@ -1,10 +1,3 @@
-// test/ui-budget-indicator.test.mjs
-// Always-visible spend: the ring around the account avatar and the account menu's spend
-// card, the New-view creation gate, click-through to #stats, and the countdown tick
-// (idle recompute vs. rolled-over refetch). Boots the REAL app.js against the
-// REAL index.html under jsdom (harness from test/ui-stats.test.mjs) with the
-// dispatchable WebSocket stub from test/ui-history-cache.test.mjs so
-// `budget-changed` frames can be pushed into the running client.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,7 +10,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -26,7 +18,6 @@ const PROJECT = '/tmp/proj';
 const HOUR = 3600000;
 const DAY = 86400000;
 
-// $41.23 of a $50 monthly cap = 82% -> unblocked, but past BUDGET_WARN_AT.
 const okBudget = () => ({
   pipelineLimitUsd: null, totalLimitUsd: 50, resetPeriod: 'monthly',
   windowStartMs: Date.now() - 3 * DAY, windowEndMs: Date.now() + 4 * DAY,
@@ -35,7 +26,6 @@ const okBudget = () => ({
 });
 const blockedBudget = () => ({ ...okBudget(), windowSpendUsd: 52.13, remainingUsd: 0, blocked: true });
 
-// /api/stats echoes the same budget object back under .budget (server contract).
 const statsFixture = (budget) => ({
   range: 'month', bucket: 'day',
   windowStartMs: Date.now() - 3 * DAY, windowEndMs: Date.now() + 4 * DAY,
@@ -57,12 +47,6 @@ async function boot({ budget = okBudget(), tickMs, idleRefetchMs, free = null } 
     addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
     dispatch(type, evt) { (this._listeners[type] || []).forEach((fn) => fn(evt)); }
   };
-  // Mutable so a test can swap the server's answer mid-run and re-drive the
-  // client with a `budget-changed` frame.
-  // `runResponse` lets a test hold POST /api/run open and drive events into the
-  // in-flight window between "Start disabled" and the response landing.
-  // `budgetGate` does the same for one GET /api/budget: a held fetch is what a
-  // second refresh request has to coalesce behind.
   const box = { budget, free, runResponse: null, budgetGate: null };
   const counts = { budget: 0, stats: 0 };
   const statsCalls = [];
@@ -72,16 +56,12 @@ async function boot({ budget = okBudget(), tickMs, idleRefetchMs, free = null } 
       return box.runResponse
         || Promise.resolve({ ok: true, status: 200, json: async () => ({ runId: 'run-1' }) });
     }
-    // box.free: the OpenRouter free-request status (null: OpenRouter is off).
     if (u.includes('/api/openrouter/free-daily')) return Promise.resolve({ ok: true, status: 200, json: async () => box.free || { enabled: false } });
     if (u.includes('/api/budget')) {
       counts.budget += 1;
-      // The server answers with the budget as it was when the request arrived —
-      // snapshot it here so a held response cannot silently report a LATER
-      // server state than the one it was issued against.
       const snap = box.budget;
       const gate = box.budgetGate;
-      box.budgetGate = null;                     // one-shot: gates the next fetch only
+      box.budgetGate = null;
       const res = { ok: true, status: 200, json: async () => snap };
       return gate ? gate.then(() => res) : Promise.resolve(res);
     }
@@ -101,18 +81,11 @@ async function boot({ budget = okBudget(), tickMs, idleRefetchMs, free = null } 
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
-  // The tick seams are read ONCE inside startBudgetTick() at boot, so they have
-  // to be on `window` between JSDOM creation and the cache-busted app.js import.
   if (tickMs != null) window.__budgetTickMs = tickMs;
   if (idleRefetchMs != null) window.__budgetIdleRefetchMs = idleRefetchMs;
-  // app.js starts its budget tick at import time against the REAL global
-  // setInterval (jsdom's is never installed on globalThis here). Capture the
-  // ids so a fast-tick suite can stop its own timer: a leaked one repaints —
-  // and, now that an idle tab re-verifies, refetches — into whatever document
-  // and fetch stub happen to be global by the time the next suite runs.
   const timers = [];
   const realSetInterval = globalThis.setInterval;
   globalThis.setInterval = (...a) => { const t = realSetInterval(...a); timers.push(t); return t; };
@@ -135,7 +108,6 @@ async function boot({ budget = okBudget(), tickMs, idleRefetchMs, free = null } 
   return { window, box, counts, statsCalls, wsBox, tick, wait, pushBudgetChanged, showView, stopTimers };
 }
 
-// The spend card in the menu (data-spend none | ok | warn | over, its mini ring's arc): spend is never an avatar ring.
 const card = (doc) => doc.querySelector('#acct-spend .spend-card');
 const ring = (doc) => { const c = card(doc); return [c.dataset.spend, c.querySelector('.mini-ring .arc')?.getAttribute('stroke-dasharray') ?? null]; };
 const avatar = (doc) => { const b = doc.getElementById('side-acct'); return { spend: b.dataset.spend, s: b.dataset.usageS, l: b.dataset.usageL, label: b.getAttribute('aria-label'), title: b.getAttribute('title') }; };
@@ -202,12 +174,12 @@ test('spend ring and card: boot paints them (warn band), budget-changed repaints
       const runsPaneShown = () => !doc.querySelector('[data-view="settings"]').classList.contains('hidden')
         && !doc.querySelector('.settings-pane[data-tab="runs"]').classList.contains('hidden');
       assert.ok(runsPaneShown(), 'Settings › Runs is open');
-      doc.getElementById('side-acct').click();               // again, from the page it already opened
+      doc.getElementById('side-acct').click();
       card(doc).querySelector('.mc-btn').click();
       await tick();
       assert.equal(window.location.hash, '#settings/runs/budget');
       assert.ok(runsPaneShown(), 'the same hash routes too (no hashchange: showView directly)');
-      for (let i = 0; i < 4; i++) await tick();             // showView reloads Settings, then focuses the card
+      for (let i = 0; i < 4; i++) await tick();
       assert.ok(doc.getElementById('budget-settings-card').contains(doc.activeElement),
         'and lands on the budget card again (the pane alone was already showing, so it proves nothing)');
       ctx.box.budget = okBudget();
@@ -216,10 +188,6 @@ test('spend ring and card: boot paints them (warn band), budget-changed repaints
   ]);
 });
 
-// Starting a run broadcasts pipelines-changed (and, on a cost pause,
-// budget-changed) — both repaint the budget. applyBudgetToNewView writes
-// start.disabled unconditionally, so a repaint landing inside the submit's own
-// in-flight window re-enabled Start and a fast second click double-submitted.
 test('a budget repaint mid-submit must not re-enable #start-btn', async () => {
   const ctx = await boot();
   const doc = ctx.window.document;
@@ -249,11 +217,6 @@ test('a run finishing and an ask-done frame both refetch the budget (creation ga
   const ctx = await boot();
   await checkRows([
     { name: 'a run finishing refetches the budget so the final delta lands without a reload', run: async () => {
-      // A non-cost `done` broadcasts nothing (the server emits budget-changed only for
-      // cost pauses, and pipelines-changed only on archive), and the slow tick refetches
-      // only while runs are live — so the LAST spend delta, and a `blocked` flip it
-      // causes, went unseen until a reload: Start stayed enabled and the click hit the
-      // raw 403 instead of the pre-emptive gate.
       const doc = ctx.window.document;
       assert.equal(doc.querySelector('#start-btn').disabled, false, 'unblocked boot leaves Start enabled');
 
@@ -280,10 +243,6 @@ test('a run finishing and an ask-done frame both refetch the budget (creation ga
   ]);
 });
 
-// refreshBudget used to DROP any refresh asked for while one was in flight. Two
-// broadcasts close together (a total limit set, then cleared) therefore left the
-// FIRST, older snapshot latched in budgetState.budget — the spend card kept
-// saying "new runs blocked" and Start stayed disabled until a reload.
 test('a refresh asked for mid-flight runs a trailing fetch and the newer snapshot wins', async () => {
   const ctx = await boot();
   const doc = ctx.window.document;
@@ -292,11 +251,9 @@ test('a refresh asked for mid-flight runs a trailing fetch and the newer snapsho
   let releaseBudget;
   ctx.box.budgetGate = new Promise((r) => { releaseBudget = r; });
   ctx.box.budget = blockedBudget();
-  await ctx.pushBudgetChanged();               // fetch #1: held, carries `blocked`
+  await ctx.pushBudgetChanged();
   assert.equal(ctx.counts.budget, before + 1, 'the first refresh is in flight');
 
-  // The limit is cleared server-side while that fetch hangs; every request made
-  // inside the in-flight window collapses into ONE trailing fetch.
   ctx.box.budget = okBudget();
   await ctx.pushBudgetChanged();
   await ctx.pushBudgetChanged();
@@ -315,18 +272,11 @@ test('a refresh asked for mid-flight runs a trailing fetch and the newer snapsho
   assert.deepEqual(cardRows(doc)[1], ['Spent', '$41.23', 'warn']);
 });
 
-// The tick suites run last and each stops its own interval: a fast tick that
-// outlives its test repaints — and, on the slow idle cadence, refetches — into
-// whatever document and fetch stub are global by then, which would make a later
-// suite's DOM and /api/budget call count nonsense.
 test('idle tick recomputes the countdown from windowEndMs without fetching', async () => {
   const ctx = await boot({
     tickMs: 5,
-    // msUntilReset is deliberately stale-huge; windowEndMs is the real anchor.
     budget: { ...okBudget(), msUntilReset: 999 * DAY, windowEndMs: Date.now() + 2 * HOUR },
   });
-  // The sidebar card no longer renders the countdown; the Settings readout is
-  // the tick recompute's rendered observable now.
   await ctx.showView('settings');
   const before = ctx.counts.budget;
   await ctx.wait(20);
@@ -349,10 +299,6 @@ test('tick past windowEndMs refetches (rolled-over window must not stay blocked)
     'once the boundary passes the client must re-derive spend/blocked server-side');
 });
 
-// An idle tab saw no `budget-changed` for a limit cleared elsewhere and the tick
-// only refetched while runs were live or past windowEndMs — so whatever snapshot
-// the tab last saw outlived the truth until a reload. The slow idle cadence
-// re-verifies it.
 test('an idle tab refetches on the slow cadence and clears a stale blocked snapshot', async () => {
   const ctx = await boot({
     tickMs: 5,
@@ -364,7 +310,7 @@ test('an idle tab refetches on the slow cadence and clears a stale blocked snaps
   const before = ctx.counts.budget;
 
   ctx.box.budget = { ...okBudget(), windowEndMs: Date.now() + 2 * HOUR, msUntilReset: 2 * HOUR };
-  await ctx.wait(60);                            // no live runs, window not rolled over
+  await ctx.wait(60);
   ctx.stopTimers();
 
   assert.ok(ctx.counts.budget > before,
@@ -378,7 +324,7 @@ test('an idle tab refetches on the slow cadence and clears a stale blocked snaps
 test('the spend card re-rendered under the keyboard keeps focus on its button', async () => {
   const ctx = await boot();
   const doc = ctx.window.document;
-  doc.getElementById('side-acct').click();                 // a keyboard open (detail 0): focus lands on Details
+  doc.getElementById('side-acct').click();
   assert.equal(doc.activeElement, card(doc).querySelector('.mc-btn'));
   ctx.box.budget = { ...okBudget(), windowSpendUsd: 42 };
   await ctx.pushBudgetChanged();
@@ -409,13 +355,12 @@ test('the open account menu is placed again when its spend card changes height (
   const doc = ctx.window.document;
   const acct = doc.getElementById('side-acct');
   const menu = doc.getElementById('acct-menu');
-  // jsdom lays nothing out: the corner near the foot of its 768px window, the menu as tall as its cards.
   acct.getBoundingClientRect = () => ({ left: 10, top: 700, width: 200, height: 46, right: 210, bottom: 746, x: 10, y: 700 });
   let h = 200;
   Object.defineProperty(menu, 'offsetHeight', { configurable: true, get: () => h });
   acct.click();
   assert.equal(menu.style.top, '494px', 'opened upward: 700 - 200 - 6');
-  h = 260;                                                    // the blocked note makes the card taller
+  h = 260;
   ctx.box.budget = blockedBudget();
   await ctx.pushBudgetChanged();
   assert.equal(menu.style.top, '434px', 'placed again, so it still ends 6px above the corner');

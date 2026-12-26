@@ -1,4 +1,3 @@
-// test/marketplace-marketplaces-view.test.mjs — P7: the Marketplaces tab's pure parts (board 4.1, F11).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -11,11 +10,10 @@ import { stylePart } from './helpers/style-part.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const NOW = Date.parse('2026-10-20T12:00:00Z');
-// A calendar day is the viewer's local day (noon UTC is the next day east of UTC+12): 'Aug 1' / 'Sep 3' in UTC (CI).
 const day = (iso) => shortDate(iso, NOW);
 const kids = (n) => [...n.children].map((c) => c.textContent);
 const actions = (card) => [...card.querySelector('.mk-mkt-actions').children].map((c) => c.className);
-const byId = (root, id) => root.querySelector(`[id="${id}"]`);   // marketplace ids hold dots
+const byId = (root, id) => root.querySelector(`[id="${id}"]`);
 
 test('helpers: display url, local path, web url, Synced text, notes', async () => {
   await checkRows([
@@ -167,10 +165,7 @@ test('the P7 CSS block sits after P6\'s and uses tokens only (SM56, SM69, the ch
   const block = css.slice(start, stylePart('settings/away-screensaver.css').end);
   assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b|rgba?\(|box-shadow|text-transform|border-left|\bwhite\b(?!-)|\bblack\b(?!-)|isolation:isolate|\b298\b|76px/i);
   assert.deepEqual([...block.matchAll(/font-size:([^;}]+)/g)].map((m) => m[1]).filter((v) => !v.startsWith('var(--fs-')), []);
-  // .badge is nowrap and never shrinks: at 390px a long "Can't reach · …" or branch chip ran past the card (cycle 4).
-  // Its 18px one-line box kept a wrapped text printing over the lines around it (cycle 5, 290–390px): the box grows.
   assert.ok(block.includes('\n.mk-mkt-health > .mk-chip, .mk-mkt-url > .mk-chip{flex:0 1 auto;min-width:0;height:auto;min-height:18px;padding-block:2px;line-height:14px;align-items:flex-start;text-wrap-mode:wrap;overflow-wrap:anywhere;}'));
   assert.ok(block.includes('\n.mk-mkt-health > .mk-chip > .ic, .mk-mkt-url > .mk-chip > .ic{flex:none;margin-top:1px;}'));
-  // At 290px Browse · Needs git · ⋯ ran past the card: the actions wrap, ⋯ stays inside (cycle 5).
   assert.ok(block.includes('\n.mk-mkt-actions{margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px;}'));
 });

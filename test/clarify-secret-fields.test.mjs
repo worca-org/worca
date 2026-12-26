@@ -1,8 +1,3 @@
-// test/clarify-secret-fields.test.mjs
-// A `secret` text field through the REAL clarifier executor: whatever the human types (or the
-// environment supplies unattended), the answers PORT FILE, the returned values and every
-// persisted row carry a marker — the value lives only in runCtx.secretEnv, in memory, for the
-// script children of this run.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -70,7 +65,6 @@ test('a typed key: the port file and returned values carry a marker; the key liv
     } });
     const out = await runClarifierExecution(ctx);
 
-    // what the surface was told: the variable is set, never its value
     noSecret('the broadcast ask', seen[0].layout, seen[0].answerSchema, seen[0].autoValues);
     assert.equal(seen[0].layout.find((i) => i.field === 'apiKey').envSet, true);
 

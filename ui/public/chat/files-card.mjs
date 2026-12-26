@@ -1,8 +1,3 @@
-// ui/public/chat/files-card.mjs — the chat files card (type 'files', minted by turn.mjs from a show_files result):
-// image tiles in a grid, every other file as a row with its kind and size; each file has Download and, for a copy
-// with a known original, Show in folder. Any tile or row opens the artifact
-// viewer (artifacts/viewer.mjs) on the card's files: ←/→, click-to-zoom, Full screen, Download. Display only — no
-// Apply/Decline. The bytes come from GET /api/ask/threads/:id/attachments/:attId: no path ever reaches the browser.
 import { registerChatCard } from './extensions.mjs';
 import { registerFileRenderer, fileRendererFor, filePreviewOf } from './file-renderers.mjs';
 import { langForPath } from '../syntax-highlight.mjs';
@@ -17,20 +12,15 @@ export function attachmentUrl(threadId, attId) {
   return `/api/ask/threads/${encodeURIComponent(threadId)}/attachments/${encodeURIComponent(attId)}`;
 }
 
-/** Card items → the viewer's list. relPath is `<attId>/<name>`: the viewer titles a file by its base name, and the
- *  urls below read the attachment id back out of the first segment (the viewer's info view and tooltip show the full
- *  relPath, id included — accepted). previewKind pins the kind the server sniffed. */
 export function filesForViewer(items) {
   return items.map((it) => ({ relPath: `${it.attId}/${it.name}`, bytes: it.bytes, previewKind: filePreviewOf(it) }));
 }
 
-/** The viewer's urls contract ({text, raw, download}) over the attachment route. */
 export function fileViewerUrls(threadId) {
   const at = (rel) => attachmentUrl(threadId, String(rel).split('/')[0]);
   return { raw: at, download: at, text: (rel) => `${at(rel)}?as=text`, pdf: (rel) => `${at(rel)}?as=pdf` };
 }
 
-/** The run artifacts browser's glyphs (artifacts/browser.mjs): the same icon buttons on a card's files. */
 const GLYPH = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 19h14"/>',
   folder: '<path d="M3.5 6.5A1.5 1.5 0 0 1 5 5h4.6l2 2.5H19a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>',
@@ -39,17 +29,13 @@ const GLYPH = {
 };
 function glyph(doc, body) {
   const s = strokeSvg(doc, []);
-  s.innerHTML = body;                                       // repo-shipped glyphs only
+  s.innerHTML = body;
   return s;
 }
 
-/** A file's icon buttons: Open in panel, or Quick look when the click itself opens the panel (`quick`: the pop-up at
- *  this file); Show in folder (a show_files copy with a `source`, once ctx.revealInfo says this worca can open a folder
- *  here) and Download. Show in folder starts hidden, so a hosted worca never shows it. */
 function fileActions(doc, item, href, ctx, tid, quick = null) {
   const box = make(doc, 'span', 'ask-filescard-acts');
   if (quick) {
-    // The name opens the panel (issue 1064, "Open chat links in the panel" on): the small icon is the pop-up.
     const qb = make(doc, 'button', 'btn btn-sm btn-quiet btn-icon ask-filescard-ib ask-filescard-quick');
     qb.type = 'button';
     qb.title = 'Quick look';
@@ -58,7 +44,6 @@ function fileActions(doc, item, href, ctx, tid, quick = null) {
     qb.addEventListener('click', (e) => { e.stopPropagation(); quick(); });
     box.appendChild(qb);
   } else if (tid && item.attId && typeof ctx.openInPanel === 'function') {
-    // Open in panel (issue 1064 §2): the chat's stored copy in a Files tab of the chat; the tab says it is a copy.
     const pb = make(doc, 'button', 'btn btn-sm btn-quiet btn-icon ask-filescard-ib ask-filescard-panel');
     pb.type = 'button';
     pb.title = 'Open in panel';
@@ -94,7 +79,6 @@ function fileActions(doc, item, href, ctx, tid, quick = null) {
   return box;
 }
 
-/** An image tile: <img> only — an SVG drawn this way never runs a script. width/height reserve the aspect. */
 function imageThumb(item, ctx) {
   const img = make(ctx.doc, 'img', 'ask-filescard-img');
   img.src = ctx.url(item);
@@ -116,7 +100,7 @@ export function registerBuiltinFileRenderers() {
   registerFileRenderer('json', { label: 'JSON', preview: 'json' });
   registerFileRenderer('diff', { label: 'Diff', preview: 'diff' });
   registerFileRenderer('csv', { label: 'Table', preview: 'csv' });
-  registerFileRenderer('html', { label: 'HTML source', preview: 'code' });            // highlighted source, never a frame
+  registerFileRenderer('html', { label: 'HTML source', preview: 'code' });
   registerFileRenderer('text', { label: 'Text', preview: (item) => (langForPath(item.name) ? 'code' : 'text') });
 }
 
@@ -133,7 +117,6 @@ function fileRow(doc, item, r, href, onOpen, ctx, tid, { toPanel = false, quick 
   return row;
 }
 
-/** build(block, ctx) for registerChatCard. */
 export function buildFilesCard(block, ctx) {
   const doc = ctx.doc;
   const card = (block && block.card) || {};
@@ -148,9 +131,6 @@ export function buildFilesCard(block, ctx) {
   head.append(make(doc, 'span', 'ask-mcard-title', title), make(doc, 'span', 'ask-mcard-kind', 'Files'));
   root.appendChild(head);
   const open = (index) => { if (tid && typeof ctx.openFiles === 'function') ctx.openFiles({ threadId: tid, items, index }); };
-  // Issue 1064: with "Open chat links in the panel" on (on unless the setting is explicitly off), a file that is not an
-  // image opens its copy in a Files tab of the chat (fileCardAction). Read when the card is built (which icon shows) and
-  // again on every click (where it goes); the panel rebuilds the files cards when the setting changes.
   const panelOk = (item) => !!tid && !!item.attId && typeof ctx.openInPanel === 'function';
   const routeOf = (item) => (panelOk(item)
     ? fileCardAction({ preview: filePreviewOf(item), enabled: !(typeof ctx.linksInPanel === 'function' && ctx.linksInPanel() === false) })
@@ -169,7 +149,6 @@ export function buildFilesCard(block, ctx) {
       b.setAttribute('aria-label', `Open ${item.name}`);
       b.appendChild(tile);
       b.addEventListener('click', () => activate(item, index));
-      // The tile and its icon buttons are siblings: a button never sits inside another button.
       const cell = make(doc, 'div', 'ask-filescard-tile');
       cell.appendChild(b);
       const acts = fileActions(doc, item, url(item), ctx, tid);
@@ -191,7 +170,6 @@ export function buildFilesCard(block, ctx) {
   return { el: root };
 }
 
-/** Register the built-in renderers and the card. chat-page.mjs calls it above createAskPanel, beside registerChatActionCards. */
 export function registerFilesCard() {
   registerBuiltinFileRenderers();
   registerChatCard(FILES_CARD_TYPE, buildFilesCard);

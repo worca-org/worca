@@ -1,15 +1,3 @@
-// test/run-root-teardown.test.mjs
-// Phase 1 (run-root plumbing): _teardownRunRoot — the ONLY owner of normal-path
-// teardown, wired into BOTH terminal finallys. Covers the normative per-member
-// order (rescue → strip-section → commit → remove-injected → remove-worktree), the
-// run-root-level triple (§8.20 rescue → §8.11 stray scan → §5.2 run.json copy →
-// §8.13 guarded rm), the pause exemption, and detached partial-setup containment.
-//
-// MODE PINNING (§6 intro): every test here pins process.env.WORCA_RUN_ROOT.
-//
-// The Phase-1 fixture HAND-WRITES `injectedPaths` entries into run.json: the schema
-// field formally lands with Phase 3's assembly, but readRunManifest is shape-tolerant
-// JSON, so the teardown/rescue machinery is fully testable now.
 import { realpathSync } from 'node:fs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,10 +51,9 @@ after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true,
 async function tmp(prefix = 'worca-cc-rrt-') {
   const dir = tmpDir(prefix);
   created.push(dir);
-  return realpath(dir);   // macOS /var -> /private/var, matching git's own reports
+  return realpath(dir);
 }
 
-/** Files under `dir`: `{ 'a/b': 'text' }`. */
 async function writeFiles(dir, files) {
   for (const [rel, text] of Object.entries(files)) {
     await mkdir(dirname(join(dir, rel)), { recursive: true });
@@ -82,7 +69,6 @@ function branchList(dir) {
   return spawnSync('git', ['-C', dir, 'branch', '--format=%(refname:short)'])
     .stdout.toString().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
 }
-/** Files in the tip commit of `branch`. */
 function treeOf(dir, branch) {
   return spawnSync('git', ['-C', dir, 'ls-tree', '-r', '--name-only', branch])
     .stdout.toString().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -92,9 +78,6 @@ function showFile(dir, branch, path) {
   return r.status === 0 ? r.stdout.toString() : null;
 }
 
-// Phase 3's assembleRunContext reads the §5.1 ROOT layer, whose default is the
-// developer's real home. Pin it at an empty dir so these orchestrator-driven tests
-// stay hermetic (and so a stray ~/CLAUDE.md can never change an assertion).
 const HERMETIC_PROJECTS_ROOT = tmpDir('worca-cc-rrt-proot-');
 after(() => rmSync(HERMETIC_PROJECTS_ROOT, { recursive: true, force: true }));
 
@@ -124,10 +107,6 @@ function workspaceOpts(dirs, { branch = { source: 'main' } } = {}) {
   };
 }
 
-// ── the run root is destroyed on completion, kept on pause ───────────────────
-
-// One detached default run that also plants strays at the run root (§8.11 stray scan):
-// an agent writing at cwd instead of repos/<key>.
 test('detached: a completed run removes <worcaHome>/runs/<id>, copies run.json to the pipeline dir first, and rescues an unexpected run-root file to stray/ with a warning', async () => {
   const repo = await freshRepo();
   await withMode('detached', async () => {
@@ -146,7 +125,6 @@ test('detached: a completed run removes <worcaHome>/runs/<id>, copies run.json t
       const runRoot = join(worcaHome(), 'runs', s.id);
       if (!existsSync(runRoot)) return;
       planted = true;
-      // An agent writing at cwd instead of repos/<key>.
       writeFileSync(join(runRoot, 'oops-notes.md'), '# valuable notes\n');
       mkdirSync(join(runRoot, 'scratch'), { recursive: true });
       writeFileSync(join(runRoot, 'scratch', 'deep.txt'), 'deep\n');
@@ -159,7 +137,6 @@ test('detached: a completed run removes <worcaHome>/runs/<id>, copies run.json t
         assert.equal(res.status, 'done', JSON.stringify(res));
         assert.ok(liveRunRoot, 'a run root existed during the run');
         assert.ok(existsSync(liveRunRoot) === false, `run root must be gone: ${liveRunRoot}`);
-        // The branch survives and carries the mock agent's work.
         const feature = orch.getState().branch.feature;
         assert.ok(branchList(repo).includes(feature), 'the feature branch is KEPT');
         assert.ok(treeOf(repo, feature).includes('src/feature.mjs'), 'the agent work was committed');
@@ -183,7 +160,6 @@ test('detached: a completed run removes <worcaHome>/runs/<id>, copies run.json t
         assert.equal(await readFile(join(pdir, 'stray', 'scratch', 'deep.txt'), 'utf8'), 'deep\n');
         assert.ok(warnings.some((w) => /oops-notes\.md/.test(w) && /run root/.test(w)),
           `a loud warning names the stray: ${JSON.stringify(warnings)}`);
-        // The durable ledger carries it too (run.json copied out before removal).
         const manifest = JSON.parse(await readFile(join(pdir, 'run.json'), 'utf8'));
         assert.ok((manifest.warnings || []).some((w) => /oops-notes\.md/.test(w)),
           'the warning is in run.json.warnings');
@@ -204,8 +180,6 @@ test('detached: a completed run removes <worcaHome>/runs/<id>, copies run.json t
   });
 });
 
-// Keep policy (issue #529, D10): settingsFile() lives under HOME, so repoint HOME/USERPROFILE at a
-// temp dir for the test; otherwise it would rewrite the developer's real settings.json.
 test('detached + keep on-success: a finished run keeps its checkout, protected and recorded', async () => {
   const repo = await freshRepo();
   const prevHome = process.env.HOME;
@@ -224,7 +198,6 @@ test('detached + keep on-success: a finished run keeps its checkout, protected a
       const runRoot = join(worcaHome(), 'runs', st.id);
       assert.ok(existsSync(join(runRoot, 'repos', checkoutNameIn(key, repo))), 'the checkout is re-created at runs/<id>/repos/<key>');
       assert.equal((await readRunManifest(runRoot))?.retain?.reason, 'checkout');
-      // A later persist of the in-memory state must not erase the targeted checkout stamp.
       await orch._persist();
       const entry = (await listPipelines(repo)).find((e) => e.id === st.id);
       assert.equal(entry?.checkout?.members[0].policy, 'on-success');
@@ -238,7 +211,6 @@ test('detached + keep on-success: a finished run keeps its checkout, protected a
 
 test('detached: a failed teardown commit retains the worktree + run root and persists the reason', async () => {
   const repo = await freshRepo();
-  // G22: a literal secret the WORCA_MCP_SECRETS=warn screen lets through lands in <runRoot>/mcp.json.
   await writeFile(join(repo, '.mcp.json'), JSON.stringify({ mcpServers: { db: { command: 'node', args: ['/abs/db.js'], env: { DB_TOKEN: 'literal-secret' } } } }));
   const prevMode = process.env.WORCA_MCP_SECRETS;
   process.env.WORCA_MCP_SECRETS = 'warn';
@@ -281,9 +253,6 @@ test('detached: a failed teardown commit retains the worktree + run root and per
   });
 });
 
-// Phase 3 addition: the generated context files are part of the run root, so they go
-// with it — and they are NOT strays (RUN_ROOT_KNOWN_SET whitelists all of them), so
-// the §8.11 scan must stay silent about them.
 test('a Cursor run\'s .cursor config at a workspace run root is a known entry, not a stray', async () => {
   assert.ok(RUN_ROOT_KNOWN_SET.has('.cursor'));
   const runRoot = tmpDir('worca-cc-cursor-root-');
@@ -324,16 +293,13 @@ test('detached: the generated CLAUDE.md / mcp.json / skill mount are removed WIT
     assert.ok(live, 'the generated CLAUDE.md existed during the run');
     assert.ok(live.mcp, 'so did the merged mcp.json');
     assert.ok(!existsSync(live.runRoot), 'the whole run root — context files included — is gone');
-    // The generated files are in the known set, so nothing was "rescued" as a stray.
     const pdir = orch.getState().pipelineDir;
     for (const f of ['CLAUDE.md', 'mcp.json']) {
       assert.ok(!existsSync(join(pdir, 'stray', f)), `${f} is a KNOWN run-root entry, not a stray`);
       assert.ok(!warnings.some((w) => w.includes(`unexpected entry \`${f}\``)), `no stray warning for ${f}`);
     }
-    // The single-mode skill mount lived in the worktree and left no trace in the commit.
     const tree = treeOf(repo, orch.getState().branch.feature);
     assert.ok(!tree.some((p) => p.startsWith('.claude/skills/')), `the mount is not committed: ${tree.join(',')}`);
-    // The durable manifest copy survives with the context fields (§5.2 ledger).
     const manifest = JSON.parse(await readFile(join(pdir, 'run.json'), 'utf8'));
     assert.deepEqual(manifest.injectedSkillNames, ['deploy']);
     assert.deepEqual(manifest.mcpServerNames, ['db']);
@@ -358,11 +324,9 @@ test('detached: a PAUSED run keeps its run root whole; the resumed run that comp
     const id = orch1.state.id;
     const runRoot = join(worcaHome(), 'runs', id);
     assert.ok(existsSync(runRoot), 'paused: run root kept');
-    // §8.13 pause exemption: the run root stays WHOLE.
     assert.ok(existsSync(join(runRoot, 'run.json')), 'the live manifest is still there');
     assert.ok(existsSync(orch1.getState().branch.worktreeDir), 'the checkout we resume into survives');
 
-    // Restart simulation: a brand-new instance built ONLY from the DB.
     const saved = readPipelineForResume(id);
     const orch2 = createOrchestrator({
       projectDir: dir, auto: true, claude: { mock: true }, runners: mkRunners(), resume: saved,
@@ -377,8 +341,6 @@ test('detached: a PAUSED run keeps its run root whole; the resumed run that comp
   });
 });
 
-// An unexpected throw inside the teardown (between the commit and the merge-back) skips the merge-back and the
-// cleanup. The run must still end, and the log must say so: work that was not merged back leaves a trace.
 test('a teardown that throws: run, resume and stopping a paused run all still end, each with a worktree warn', async () => {
   const dir = await freshRepo();
   const boom = async () => { throw new Error('git exploded mid-merge\nsecond line'); };
@@ -438,9 +400,6 @@ test('a teardown that throws: run, resume and stopping a paused run all still en
   });
 });
 
-// Phase 3 (§5.2): the resume path re-assembles, IDEMPOTENTLY, from the persisted
-// skillResolutions map — it never re-runs collectRequiredSkills/validateSkills. A
-// deleted CLAUDE.md / mcp.json / skill mount therefore self-heals byte-identically.
 test('detached resume: assembleRunContext re-runs and SELF-HEALS the deleted context files', async () => {
   const dir = await freshRepo();
   await writeFile(join(dir, 'CLAUDE.md'), '# memory\nRESUME-TOKEN\n');
@@ -469,7 +428,6 @@ test('detached resume: assembleRunContext re-runs and SELF-HEALS the deleted con
       mcp: await readFile(join(runRoot, 'mcp.json'), 'utf8'),
     };
     assert.match(before.md, /RESUME-TOKEN/);
-    // Wipe everything the assembly owns, as a crash mid-write would.
     await rm(join(runRoot, 'CLAUDE.md'), { force: true });
     await rm(join(runRoot, 'mcp.json'), { force: true });
     await rm(join(wt, '.claude', 'skills', 'deploy'), { recursive: true, force: true });
@@ -501,13 +459,6 @@ test('detached resume: assembleRunContext re-runs and SELF-HEALS the deleted con
   });
 });
 
-// ── the normative per-member order, driven by a hand-written injectedPaths set ──
-
-/**
- * Plant a mounted skill, a linkPaths symlink, and a fenced CLAUDE.md section into a
- * live worktree, and record all three in run.json exactly as Phase 3's assembly
- * will. Returns the recorded source paths so the rescue can be asserted.
- */
 async function plantInjected({ runRoot, worktreeDir, key, pipelineId, realSkillDir }) {
   const skillRel = join('.claude', 'skills', 'deploy');
   await mkdir(join(worktreeDir, skillRel), { recursive: true });
@@ -516,7 +467,6 @@ async function plantInjected({ runRoot, worktreeDir, key, pipelineId, realSkillD
   const linkRel = '.env';
   await writeFile(join(worktreeDir, linkRel), 'SECRET=1\n');
 
-  // The tracked CLAUDE.md variant: a real tracked file plus a worca-cc fence.
   const claudeRel = 'CLAUDE.md';
   const fenceBody = 'generated worca-cc context\n';
   await writeFile(
@@ -526,10 +476,6 @@ async function plantInjected({ runRoot, worktreeDir, key, pipelineId, realSkillD
   const sectionSource = join(realSkillDir, 'section.md');
   await writeFile(sectionSource, fenceBody);
 
-  // MERGE, never replace: from Phase 3 on, assembleRunContext owns
-  // injectedPaths[<key>] (its skill mounts), and these fixtures add the two kinds
-  // assembly does not produce yet (`link` from §8.1 linkPaths and the §4.1 V3
-  // `claudeMdSection` fallback, whose teardown machinery landed in Phase 1).
   const cur = (await readRunManifest(runRoot))?.injectedPaths || {};
   await updateRunManifest(runRoot, {
     injectedPaths: {
@@ -545,13 +491,6 @@ async function plantInjected({ runRoot, worktreeDir, key, pipelineId, realSkillD
   return { skillRel, linkRel, claudeRel, fenceBody };
 }
 
-/**
- * Plant the fixture AFTER Phase 3's assembly has run — `orch.runContext` is set only
- * by _assembleContext, and run() emits `state` again at step 5 (right before
- * _dispatch), so this latches on the first post-assembly emit. Planting on the
- * earlier _setupRunRoot emit would be silently clobbered by the assembly's own
- * injectedPaths write.
- */
 function plantAfterAssembly(orch, build) {
   let planted = null;
   orch.on('state', (s) => {
@@ -579,12 +518,10 @@ test('detached: the worktrees an agent made in its checkout and beside it go wit
 
 test('detached: per-member order — mounts/fence never reach the commit and are gone before removeWorktree', async () => {
   const repo = await freshRepo();
-  // The recorded `source` tree the rescue byte-compares against.
   const real = await tmp('worca-cc-rrt-real-');
   await mkdir(join(real, 'deploy'), { recursive: true });
   await writeFile(join(real, 'deploy', 'SKILL.md'), 'original skill body\n');
   await writeFile(join(real, '.env'), 'SECRET=1\n');
-  // The worktree must TRACK CLAUDE.md for the fence variant to be the real case.
   await writeFile(join(repo, 'CLAUDE.md'), '# project memory\n');
   spawnSync('git', ['-C', repo, 'add', '-A']);
   spawnSync('git', ['-C', repo, 'commit', '-qm', 'add memory']);
@@ -601,10 +538,7 @@ test('detached: per-member order — mounts/fence never reach the commit and are
         runRoot, worktreeDir: s.branch.worktreeDir, key: projectKey(repo),
         pipelineId: s.id, realSkillDir: real,
       }).then(async (info) => {
-        // Phase 3 owns this field (assembleRunContext's return); the fixture
-        // re-reads the MERGED manifest set, exactly as resume() rehydrates it.
         orch.injectedPaths = (await readRunManifest(runRoot)).injectedPaths;
-        // An honest agent edit that MUST survive.
         await writeFile(join(s.branch.worktreeDir, 'agent.txt'), 'real work\n');
         return info;
       });
@@ -616,23 +550,17 @@ test('detached: per-member order — mounts/fence never reach the commit and are
 
     const feature = orch.getState().branch.feature;
     const tree = treeOf(repo, feature);
-    // (3) the commit excludes every injected path…
     assert.ok(!tree.some((p) => p.startsWith('.claude/')), `no mount in the commit: ${tree.join(',')}`);
     assert.ok(!tree.some((p) => p.startsWith('.claude/rules/worca/')), 'the memory mount is excluded too');
     assert.ok(!tree.includes('.env'), 'no linkPaths entry in the commit');
-    // …and the fenced block never reaches it, while the tracked file itself does.
     assert.ok(tree.includes('CLAUDE.md'), 'the tracked CLAUDE.md is still committed');
     const committedMemory = showFile(repo, feature, 'CLAUDE.md');
     assert.doesNotMatch(committedMemory, /worca-cc:context:begin/, 'the fence was stripped BEFORE the commit');
     assert.doesNotMatch(committedMemory, /generated worca-cc context/, 'the generated body is not committed');
     assert.match(committedMemory, /# project memory/, 'the user content is untouched');
-    // …the agent's honest work IS committed.
     assert.equal(showFile(repo, feature, 'agent.txt'), 'real work\n');
-    // (4)+(5) the checkout (and hence every injected path in it) is gone.
     assert.ok(!existsSync(seenWorktree), 'the checkout was removed after the injected paths');
     assert.ok(!existsSync(join(worcaHome(), 'runs', orch.getState().id)), 'the run root is gone');
-    // The run root is gone: read the DURABLE manifest copy for the memory record the boot sweep
-    // and pipeline-delete need. plantInjected MERGES, so the entry registered at step 3f survives.
     const durable = JSON.parse(await readFile(join(orch.getState().pipelineDir, 'run.json'), 'utf8'));
     assert.ok(durable.injectedPaths[projectKey(repo)].some((e) => e.kind === 'memory'), 'run.json carries the memory record for the sweep / pipeline-delete');
   });
@@ -657,10 +585,8 @@ test('detached: §8.20 — a MODIFIED mounted skill is rescued with a warning na
       return plantInjected({ runRoot, worktreeDir: wt, key: projectKey(repo), pipelineId: s.id, realSkillDir: real })
         .then(async (info) => {
           orch.injectedPaths = (await readRunManifest(runRoot)).injectedPaths;
-          // The agent "improves the deploy skill" — an edit to a DISPOSABLE copy.
           await writeFile(join(wt, info.skillRel, 'SKILL.md'), 'IMPROVED skill body\n');
           await writeFile(join(wt, info.skillRel, 'extra.md'), 'a brand new file\n');
-          // A write-through link edit must NOT be rescued (exempt by design).
           await writeFile(join(wt, info.linkRel), 'SECRET=2\n');
           return info;
         });
@@ -679,17 +605,13 @@ test('detached: §8.20 — a MODIFIED mounted skill is rescued with a warning na
     assert.match(named, /stray/, 'the warning names the rescue destination');
     assert.match(named, new RegExp(real.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
       'the warning names the real source path so the operator can apply it');
-    // run.json.warnings carries it durably.
     const manifest = JSON.parse(await readFile(join(pdir, 'run.json'), 'utf8'));
     assert.ok((manifest.warnings || []).some((w) => /deploy/.test(w)), 'durable in run.json.warnings');
-    // The write-through link was NOT rescued.
     assert.ok(!existsSync(join(pdir, 'stray', projectKey(repo), info.linkRel)),
       'kind:link is exempt — it is write-through by design');
   });
 });
 
-// The checkout stands in folders the agent can write in, and what Worca mounted there is listed in run.json, which it can
-// write too: a link put in place of the checkout, or of the folder above it, costs nothing behind it, whatever is listed.
 test('a checkout swapped for a link before the teardown: nothing behind the link is rescued or removed, and the run says so', { skip: process.platform === 'win32' }, async () => {
   const theirs = { '.claude/skills/deploy/SKILL.md': 'theirs', 'data/worca.db': 'theirs' };
   for (const [mode, swapped] of [['detached', 'checkout'], ['detached', 'repos'], ['legacy', 'checkout']]) {
@@ -724,7 +646,6 @@ test('a checkout swapped for a link before the teardown: nothing behind the link
   }
 });
 
-// The server is out of file handles for a moment, or the disk errors: the checkout is there with the run's only copy of its work.
 test('a checkout that cannot be opened at the end of the run is a failed commit: the checkout, the work in it and the branch stay', async () => {
   for (const mode of ['detached', 'legacy']) {
     const repo = await freshRepo();
@@ -917,7 +838,7 @@ test('detached: an engine config file of the agent\'s that only Worca\'s exclude
 
 test('detached: Apply to branch after that commits the run\'s files and none of Worca\'s: a skill of the person\'s stays off the branch, what an agent changed in it is rescued', async () => {
   const repo = await freshRepo();
-  await writeFiles(repo, { '.claude/skills/local/SKILL.md': 'the person\'s own\n' });   // not committed: the run mounts it
+  await writeFiles(repo, { '.claude/skills/local/SKILL.md': 'the person\'s own\n' });
   const SKILL = join('.claude', 'skills', 'local', 'SKILL.md');
   const COULD_NOT = /^what an agent changed in \S*\.claude\S*skills\S*local could not be saved$/;
   await checkRows([
@@ -1030,13 +951,12 @@ test('detached: a file at the run root that cannot be copied for now keeps the r
   });
 });
 
-// #411: a long project path shortens the checkout's folder name (checkoutNameIn), which is then not the project's key.
 test('a checkout with a shortened folder name is still the run\'s own: a changed mounted skill is rescued and no warning is given', { skip: process.platform === 'win32' }, async () => {
-  const base = realpathSync(mkdtempSync('/tmp/wrt-')); created.push(base);   // the suite's own tmp is too long: nothing is cut there
+  const base = realpathSync(mkdtempSync('/tmp/wrt-')); created.push(base);
   const repo = join(base, 'a-project-with-a-longer-name');
   await mkdir(repo);
   await templateRepo('rrt-repo', { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' }, into: repo });
-  await writeFiles(repo, { '.claude/skills/local/SKILL.md': '---\nname: local\n---\nbody\n' });   // not committed: the run mounts it
+  await writeFiles(repo, { '.claude/skills/local/SKILL.md': '---\nname: local\n---\nbody\n' });
   await withMode('detached', async () => {
     const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
     const warnings = [];
@@ -1093,7 +1013,6 @@ test('detached: §8.20 — an edit INSIDE the CLAUDE.md fence is rescued, never 
       return plantInjected({ runRoot, worktreeDir: wt, key: projectKey(repo), pipelineId: s.id, realSkillDir: real })
         .then(async (info) => {
           orch.injectedPaths = (await readRunManifest(runRoot)).injectedPaths;
-          // The agent edits INSIDE the fence and, separately, the user's own section.
           await writeFile(
             join(wt, info.claudeRel),
             `# project memory\n\nMY OWN EDIT\n\n${claudeMdFenceBegin(s.id)}\nAGENT EDITED THE FENCE\n${CLAUDE_MD_FENCE_END}\n`,
@@ -1111,20 +1030,14 @@ test('detached: §8.20 — an edit INSIDE the CLAUDE.md fence is rescued, never 
     const committed = showFile(repo, feature, 'CLAUDE.md');
     assert.doesNotMatch(committed, /AGENT EDITED THE FENCE/, 'the fence body never reaches the commit');
     assert.doesNotMatch(committed, /worca-cc:context/, 'no fence markers in the commit');
-    // The agent's LEGITIMATE edit to the tracked file IS committed — the whole reason
-    // claudeMdSection is never in the pathspec exclusion set.
     assert.match(committed, /MY OWN EDIT/, "the agent's own CLAUDE.md edit is committed");
   });
 });
-
-// ── detached partial-setup containment ───────────────────────────────────────
 
 test('detached: one member failing createWorktree PAUSES the run — the run root is KEPT, and the resume replays the setup', async () => {
   const a = await freshRepo('worca-cc-rrt-a-');
   const b = await freshRepo('worca-cc-rrt-b-');
   const ws = workspaceOpts([a, b], { branch: { source: 'main', feature: 'collide' } });
-  // Pre-occupy member b's feature branch in a separate live worktree so its
-  // createWorktree throws the M2 "already checked out" error mid-setup.
   const bSlug = b.split('/').filter(Boolean).pop().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   const bFeature = `collide-${bSlug}`.slice(0, 80);
   const squatDir = join(b, 'squatter');
@@ -1139,27 +1052,20 @@ test('detached: one member failing createWorktree PAUSES the run — the run roo
     assert.match(res.detail, /already checked out/);
     const id = orch.getState().id;
     const reposBase = join(worcaHome(), 'runs', id, 'repos');
-    // A pause never tears down: whichever member DID get a checkout keeps it, and the
-    // run root with it — that is what the resume replays INTO.
     assert.ok(existsSync(reposBase), `the checkout under ${reposBase} is kept for the resume`);
     assert.ok(existsSync(join(worcaHome(), 'runs', id)), 'the run root is kept too');
     const saved = readPipelineForResume(id);
     assert.equal(saved.row.status, 'paused');
     assert.equal(saved.resumePoint.setupIncomplete, true);
 
-    // Free b's branch, then resume: the replay re-attaches a and creates b, and the
-    // finished run reclaims the whole run root exactly as a fresh run would.
     assert.equal(spawnSync('git', ['-C', b, 'worktree', 'remove', '--force', squatDir]).status, 0);
     const orch2 = createOrchestrator({ ...ws, auto: true, claude: { mock: true }, resume: saved });
     const res2 = await orch2.resume();
     assert.equal(res2.status, 'done', JSON.stringify(res2));
     assert.ok(!existsSync(join(worcaHome(), 'runs', id)), 'the run root is reclaimed on done');
-    // a's branch is still KEPT (only the disposable checkout goes).
     assert.ok(branchList(a).some((x) => x.startsWith('collide-')), "member a's branch is kept");
   });
 });
-
-// ── legacy delegation (the rollback guard) ───────────────────────────────────
 
 test('legacy (pinned): _teardownRunRoot delegates verbatim — worktree removed, branch kept, no run root', async () => {
   const repo = await freshRepo();
@@ -1175,7 +1081,6 @@ test('legacy (pinned): _teardownRunRoot delegates verbatim — worktree removed,
     assert.equal(st.branch.branchKept, true);
     assert.ok(branchList(repo).includes(st.branch.feature), 'the branch is kept');
     assert.ok(!existsSync(join(worcaHome(), 'runs', st.id)), 'a legacy run never makes a run root');
-    // No stray/ artifact dir is created when there is no run root to scan.
     assert.ok(!existsSync(join(st.pipelineDir, 'stray')), 'no stray dir on a legacy run');
     assert.ok(!existsSync(join(st.pipelineDir, 'run.json')), 'no manifest copy on a legacy run');
     assert.ok(!treeOf(repo, st.branch.feature).some((p) => p.startsWith('.claude/')), 'legacy: the memory mount is excluded from the commit');
@@ -1206,11 +1111,6 @@ test('legacy: a failed teardown commit survives a DB round trip and keeps the ch
     assert.equal(saved.state.branch.commitFailed.code, 'commit_failed');
     assert.equal(saved.state.branch.commitFailed.step, 'commit');
     assert.equal(saved.state.branch.worktreeRemoved, false);
-    // §8.8: the hooks-bypass retry is gated on the MODE, not on the exclusion set. A legacy run
-    // now carries one exclusion pathspec (the memory mount), and must STILL keep its verbatim,
-    // hooks-enabled commit — it never even ATTEMPTS a core.hooksPath= retry. (Asserting on the
-    // log alone would not catch a wrong gate here: this spy fails the retry too, and the
-    // 'hooks BYPASSED' line is only written when the retry SUCCEEDS.)
     assert.ok(commitArgvs.length >= 1, 'the forced failure was reached');
     assert.ok(!commitArgvs.some((a) => a.some((x) => String(x).startsWith('core.hooksPath='))),
       `legacy never retries with hooks bypassed: ${JSON.stringify(commitArgvs)}`);
@@ -1245,7 +1145,6 @@ test('detached: a hook-failing commit is retried with hooks bypassed even on the
   });
 });
 
-/** Plant a git lock (`index.lock` by default) aged `ageMs` — what a git killed mid-write leaves behind. */
 async function plantGitLock(repo, ageMs, name = 'index.lock') {
   const lock = join(repo, '.git', name);
   await writeFile(lock, '');
@@ -1381,7 +1280,7 @@ test('_recordCommitFailure: synthesizes a branch record when none exists, and th
       const orch = createOrchestrator({
         projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
       });
-      orch.state.branch = null; // the abnormal row shape F6 describes
+      orch.state.branch = null;
       const kept = await orch._recordCommitFailure(
         { ok: false, step: 'commit', message: 'hook failed' },
         { info: { worktreeDir: join(repo, 'wt'), branch: 'worca/x' }, branchRecord: null },
@@ -1396,7 +1295,7 @@ test('_recordCommitFailure: synthesizes a branch record when none exists, and th
       const orch = createOrchestrator({
         projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
       });
-      orch.state.id = 'rcf00001'; // writeState keys its UPSERT on state.id
+      orch.state.id = 'rcf00001';
       orch.state.branch = { feature: 'worca/x', worktreeDir: join(repo, 'wt') };
       const kept = await orch._recordCommitFailure(
         { ok: false, step: 'commit', message: 'hook failed' },
@@ -1415,7 +1314,7 @@ test('detached workspace: the rules copy sits at <runRoot>/.claude/rules/worca (
   await withMode('detached', async () => {
     let seenRules = null; let seenMount = null;
     const orch = createOrchestrator({ projectDir: a, prompt: 'x', auto: true, claude: { mock: true }, ...workspaceOpts([a, b]) });
-    orch.on('state', (s) => { if (!seenRules && s.memoryRules) seenRules = s.memoryRules; if (!seenMount && s.memoryMount) seenMount = s.memoryMount; });   // captured live: the run root is gone after teardown
+    orch.on('state', (s) => { if (!seenRules && s.memoryRules) seenRules = s.memoryRules; if (!seenMount && s.memoryMount) seenMount = s.memoryMount; });
     const res = await orch.run();
     assert.equal(res.status, 'done', JSON.stringify(res));
     const runRoot = join(worcaHome(), 'runs', orch.getState().id);
@@ -1435,7 +1334,7 @@ test('legacy workspace: the scalar mirror is NOT stamped removed while a member 
   const info = { worktreeDir: join(repo, 'wt-a'), branch: 'worca/x' };
   orch.branchInfos = new Map([['proj-a', info]]);
   orch.state.branches = { 'proj-a': { feature: 'worca/x', worktreeDir: info.worktreeDir } };
-  orch.state.branch = { feature: 'worca/x', worktreeDir: info.worktreeDir }; // the scalar mirror
+  orch.state.branch = { feature: 'worca/x', worktreeDir: info.worktreeDir };
   orch._commitWork = async () => ({ ok: false, step: 'commit', message: 'x' });
   await orch._teardownWorktreeAll();
   assert.notEqual(orch.state.branch.worktreeRemoved, true,
@@ -1449,7 +1348,7 @@ test('legacy workspace: a commit-failed (retained) member is never branch-droppe
   const orch = createOrchestrator({
     projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
   });
-  orch.isWorkspace = true;   // a plain field (run-harness.mjs:635), assigned the same way by the test at :835
+  orch.isWorkspace = true;
   const head = spawnSync('git', ['-C', repo, 'rev-parse', 'HEAD']).stdout.toString().trim();
   spawnSync('git', ['-C', repo, 'branch', 'worca/keep-me', head]);
   const info = { worktreeDir: join(repo, 'wt-a'), branch: 'worca/keep-me' };
@@ -1483,9 +1382,7 @@ test('workspace members snapshot to distinct retained-work-<key>.patch files', a
     'member patches must not collide on one filename');
 });
 
-// ── Run on the source branch (branch.sameAsSource) ───────────────────────────
 const git = (dir, ...a) => spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8' }).stdout.trim();
-/** A same-branch run whose "agent" also writes agent-output.txt into the worktree once it exists. */
 function sameRun(repo, { source = 'main', onWorktree = null, ...extra } = {}) {
   const orch = createOrchestrator({ projectDir: repo, prompt: 'Add login flow', auto: true, claude: { mock: true },
     branch: { source, sameAsSource: true }, ...extra });
@@ -1567,14 +1464,12 @@ test('detached: same-branch + main checked out in ANOTHER worktree → in-use, a
 test("detached: a round's source checked out in Worca's own checkout of the run before → merged back there, the checkout shows the work", async () => {
   const repo = await freshRepo();
   await withMode('detached', async () => {
-    // Round 1: a run on its own feature branch, then Check out (the person tries it locally).
     const first = createOrchestrator({ projectDir: repo, prompt: 'Add login flow', auto: true, claude: { mock: true }, branch: { source: 'main' } });
     const r1 = await first.run();
     assert.equal(r1.status, 'done', JSON.stringify(r1));
     const feature = first.getState().branch.feature;
     const { members: [co] } = await checkoutRun({ id: first.getState().id });
     assert.equal(git(co.worktreeDir, 'rev-parse', '--abbrev-ref', 'HEAD'), feature);
-    // Round 2 runs on that feature branch and merges back into it.
     const orch = sameRun(repo, { source: feature });
     const res = await orch.run();
     assert.equal(res.status, 'done', JSON.stringify(res));
@@ -1621,7 +1516,6 @@ test('detached: same-branch + stopped before any commit → nothing to merge: no
   const repo = await freshRepo();
   const mainBefore = git(repo, 'rev-parse', 'main');
   await withMode('detached', async () => {
-    // No agent output: stopped as soon as the worktree exists, so the hidden branch is the source's own tip.
     const orch = createOrchestrator({ projectDir: repo, prompt: 'Add login flow', auto: true, claude: { mock: true },
       branch: { source: 'main', sameAsSource: true } });
     let asked = false;
@@ -1639,7 +1533,7 @@ test('detached: same-branch + stopped before any commit → nothing to merge: no
 test('detached workspace: same-branch → every member fast-forwards ITS OWN source; no suffixed branch remains', async () => {
   const a = await freshRepo('worca-cc-rrt-wsa-');
   const b = await freshRepo('worca-cc-rrt-wsb-');
-  git(b, 'branch', '-m', 'main', 'dev');                 // member b's source is dev
+  git(b, 'branch', '-m', 'main', 'dev');
   await withMode('detached', async () => {
     const opts = workspaceOpts([a, b], { branch: { source: 'main', sameAsSource: true } });
     opts.workspace.projects = opts.workspace.projects.map((p) => (p.projectDir === b ? { ...p, branch: { source: 'dev' } } : p));
@@ -1656,9 +1550,6 @@ test('detached workspace: same-branch → every member fast-forwards ITS OWN sou
   });
 });
 
-// ── C14: a single-project run whose branch never moved leaves no branch (07-3) ─────────────────
-
-/** task → planner → End: the mock planner writes only into the plan store, never into the checkout. */
 const PLAN_ONLY = {
   id: 'wf_rrt_plan_only', name: 'RRT plan only', domain: 'coding',
   nodes: [
@@ -1750,9 +1641,8 @@ test('a run whose agent made the commit itself: the record says where the run le
 test('Archive takes the branch of a paused run with it when only its agent made commits, and never a commit of a person', async () => {
   const commitIn = (dir, m) => git(dir, 'commit', '-q', '--allow-empty', '-m', m);
   const subject = (dir, branch) => git(dir, 'log', '-1', '--format=%s', branch, '--');
-  let atWork = null;   // what the row says of the branch while the agent works
+  let atWork = null;
   let others = 0;
-  /** One go of the run: the agent makes a commit or none, and the run pauses, or goes to its end. */
   const go = async (repo, { commits = true, ends = false, before = () => {}, ...opts }) => {
     let orch = null;
     const producer = (ctx) => {
@@ -1770,16 +1660,13 @@ test('Archive takes the branch of a paused run with it when only its agent made 
   const person = ({ branch }) => { commitIn(branch.worktreeDir, 'by a person'); };
   const goesOn = (opts) => ({ id }, repo) => go(repo, { ...opts, resume: readPipelineForResume(id) });
   const stops = async ({ id }, repo) => { assert.equal((await (await planOnly(repo, { resume: readPipelineForResume(id) })).stopPaused()).status, 'stopped'); };
-  /** The server died while the agent was at work, not the pause that `go` made. */
   const cutShort = ({ id }) => { getDb().prepare("UPDATE pipelines SET status = 'interrupted', branch = ? WHERE id = ?").run(atWork, id); };
   const own = (repo) => { git(repo, 'switch', '-q', '-c', 'mine'); commitIn(repo, 'by a person'); git(repo, 'switch', '-q', 'main'); };
-  /** A run of the project that is archived, and left `feature` where it is now. */
   const leftBy = (repo, id, feature) => {
     seedPipelineRow({ id, projectKey: projectKey(repo), status: 'done', branch: { source: 'main', feature, tipSha: git(repo, 'rev-parse', feature) } });
     getDb().prepare("UPDATE pipelines SET archived_at = 'x' WHERE id = ?").run(id);
   };
   const otherRun = ({ branch }, repo) => { commitIn(branch.worktreeDir, 'by another run'); leftBy(repo, `other${++others}`, branch.feature); };
-  /** An earlier run of the project ended on `mine`; the run of the row goes on from there. */
   let earlierId = null;
   const earlier = (repo) => { own(repo); earlierId = `early${++others}`; leftBy(repo, earlierId, 'mine'); };
   const updateBranch = async ({ branch }, repo) => {
@@ -1848,18 +1735,14 @@ test('a stopped run that changed nothing drops its branch', async () => {
   });
 });
 
-// ── S29 / C18: a run whose agents all say writesProject: false commits nothing (07-3) ──────────────────────────────
-
 const SHAPER_COPY = {
   ...GRAPH_SHAPER_WORKFLOW, id: 'wf_rrt_shaper_copy', name: 'RRT Shaper copy',
-  // Δ2: a user-layer agent with a built-in's key is skipped as shadowing it, so the copy names its own key.
   nodes: GRAPH_SHAPER_WORKFLOW.nodes.map((n) => (n.id === 'n_sweep' ? { ...n, key: 'planSweepCopy' } : n)),
 };
 let shaperSaved = null;
 async function saveShaperGraphs() {
   shaperSaved ||= (async () => {
     await writeGraphWorkflow(GRAPH_SHAPER_WORKFLOW);
-    // A user-layer copy of planSweep WITHOUT the key (Δ2): <worcaHome>/agents.
     const dir = join(worcaHome(), 'agents');
     await mkdir(dir, { recursive: true });
     const meta = JSON.parse(await readFile(new URL('../agents/planSweep.meta.json', import.meta.url), 'utf8'));
@@ -1872,7 +1755,6 @@ async function saveShaperGraphs() {
   await shaperSaved;
 }
 const PR_READY = { open: 'ready', slices: 'each', scope: 'project', source: { open: 'project', slices: 'default' } };
-/** Δ6: the runner acts only on n_sweep: it writes src/x.js into the checkout, then runs the step as the mock does. */
 const sweepWritesX = async (ctx) => {
   if (ctx.node?.id === 'n_sweep') {
     await mkdir(join(ctx.projectDir, 'src'), { recursive: true });
@@ -1926,7 +1808,6 @@ test('the same graph with one agent that does not declare it commits as today', 
   });
 });
 
-// 07-3 C18.7: the changed-file list, on a real checkout, with a stub harness whose `_git` runs git itself.
 const listChanged = (cwd, opts) => RunHarness.prototype._changedProjectFiles.call({
   _git: async (args, o) => {
     const r = spawnSync('git', args, { cwd: o.cwd, encoding: 'utf8' });
@@ -1991,7 +1872,6 @@ test('a run of agents that do not write the project and changed nothing: no rete
   });
 });
 
-/** task → testWriter → End: a build step whose mock writes only into the run store, never into the checkout. */
 const BUILD_NOOP = {
   id: 'wf_rrt_build_noop', name: 'RRT build noop', domain: 'coding',
   nodes: [

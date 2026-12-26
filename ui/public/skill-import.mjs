@@ -1,19 +1,10 @@
-// ui/public/skill-import.mjs
-// Connectors › Skills › Import skill (docs/skills.md; skills registry spec §6.4, §5): pick a source — a folder,
-// a git URL, a pasted SKILL.md or one of your Claude Code skills (~/.claude/skills) — then preview the staged copy
-// (its name, the file tree with sizes and flagged rows, the limits) and Import it under an explicit consent. The server
-// stages and commits (POST /api/skills/import/preview, POST /api/skills/import); a stage left by Back, Cancel or the
-// dialog's own Close is discarded (DELETE /api/skills/import/<stage>). A hosted Worca offers only Git URL and Paste.
-// `modal` is app.js's #plugin-modal shell (`afterClose`: its header Close runs the step's Cancel).
 import { button, h } from './dom.mjs';
 
 export const SKILL_CONSENT = 'Worca copies these files into its library. Agents may read them and run the scripts where their guardrails allow.';
-// Honest copy for what no guardrail stops (user decision U2; the hooks line, U1, is the library's own `hooks` finding text).
 export const SKILL_SHELL_NOTE = 'Its inline shell blocks (!`cmd`) run in pipeline runs without guardrail checks; Chat never runs them.';
 export const SKILL_LIMITS_TEXT = 'Limits: 300 files · 1000 links and folders · 1 MB per file · 8 MB total · no .claude-plugin/ inside · the frontmatter name must equal the folder name';
 
 const SOURCES = [['dir', 'Folder'], ['git', 'Git URL'], ['paste', 'Paste'], ['home', 'From your Claude Code skills']];
-// Finding kinds (inspect.mjs) → the flag a tree row shows; red ones are why an import is refused or risky.
 const FLAGS = {
   executable: ['executable', 'amber'], 'shell-block': ['shell block', 'amber'], token: ['token-shaped text', 'red'],
   expansion: ['${ in text', 'amber'], symlink: ['symlink leaves the folder · not copied', 'red'],
@@ -24,12 +15,8 @@ const FLAGS = {
 const enc = encodeURIComponent;
 const kB = (n) => `${(n / 1024).toFixed(1)} kB`;
 const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
-// A link that stays inside the folder is imported as a copy of its target (P1 lists it among the files); only a link
-// that leaves the folder is dropped (and is a problem).
 const copiedLink = (ins, f) => f.kind === 'symlink' && (ins.files || []).some((x) => x.path === f.path);
 
-/** "8 files · 25.0 kB · 2 scripts · 1 shell block · 1 token-shaped string …": the finding kinds present, counted. P1 lists
- *  at most 50 findings of a kind, then one "… and N more" finding that stands for the other N. */
 const MORE_RE = /^… and (\d+) more$/;
 const findingCount = (f) => { const m = MORE_RE.exec(f.text || ''); return m ? Number(m[1]) : 1; };
 export function inspectionSummary(ins) {
@@ -44,10 +31,8 @@ export function inspectionSummary(ins) {
   return parts.join(' · ');
 }
 
-/** The library's `hooks` finding (its text is P1's SKILL_HOOKS_TEXT), or null. */
 const hooksFinding = (ins) => (ins.findings || []).find((f) => f.kind === 'hooks') || null;
 
-/** The consent block of an Import or an Update: what Worca does, then what no guardrail stops in this skill. */
 export function consentNode(doc, ins) {
   const box = h(doc, 'div', 'sk-consent');
   box.appendChild(h(doc, 'b', '', SKILL_CONSENT));
@@ -57,7 +42,6 @@ export function consentNode(doc, ins) {
   return box;
 }
 
-/** The staged files, flagged (one badge per finding kind) — plus any flagged path that was not copied (a symlink). */
 export function fileTree(doc, ins) {
   const tree = h(doc, 'div', 'sk-tree');
   const flags = new Map();
@@ -68,7 +52,7 @@ export function fileTree(doc, ins) {
   }
   const rows = (ins.files || []).map((f) => ({ path: f.path, bytes: f.bytes }));
   for (const p of flags.keys()) if (!rows.some((r) => r.path === p)) rows.push({ path: p, bytes: null });
-  rows.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));   // code-unit order: SKILL.md first, as on every OS
+  rows.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   for (const r of rows) {
     const row = h(doc, 'div', 'sk-tree-row');
     row.appendChild(h(doc, 'span', 'mono', r.path));
@@ -84,8 +68,6 @@ export function fileTree(doc, ins) {
   return tree;
 }
 
-/** The step-1 inputs → the preview's `source`, or what is missing (a string). A pasted SKILL.md that names itself
- *  wins over the optional Name. */
 export function sourceOf(form) {
   if (form.src === 'dir') return form.path.trim() ? { kind: 'dir', path: form.path.trim() } : 'type or browse to the folder that holds SKILL.md';
   if (form.src === 'git') {
@@ -100,22 +82,16 @@ export function sourceOf(form) {
   return form.home ? { kind: 'home', name: form.home } : 'pick one of your Claude Code skills';
 }
 
-/** Open the Import skill modal. `onDone({ id, name })` runs after a successful Import (the modal is closed);
- *  `onRefused(text)` after one refused once the modal was closed.
- *  `folderImports: false` (a hosted Worca, GET /api/skills) offers only Git URL and Paste. `modal.shows(node)`, when the
- *  shell has it (app.js), says whether `node` is still on screen: the modal's own Close or a tab switch closed it. */
 export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () => {}, doc = globalThis.document, folderImports = true }) {
   const sources = folderImports ? SOURCES : SOURCES.filter(([k]) => k === 'git' || k === 'paste');
   const form = { src: sources[0][0], path: '', url: '', ref: '', subdir: '', pname: '', content: '', home: '' };
-  let homeList = null;   // GET /api/skills/home, read when that source is first shown
-  let candidates = null; // a git repository's skill folders, when it holds several (the preview's 400 names them)
-  let staged = null;     // { stage, name, inspection, src } while the preview shows
-  let previewing = null; // the message line of the step whose preview is in flight (a second click waits for it)
-  let busy = false;      // an Import in flight
-  // #plugin-modal is one shared dialog: an answer that lands after Cancel, the modal's own Close or another step was
-  // shown must open nothing (it would reopen a cancelled dialog, or replace another one) and drop what it staged.
+  let homeList = null;
+  let candidates = null;
+  let staged = null;
+  let previewing = null;
+  let busy = false;
   let closed = false;
-  let shownMsg = null;   // the message line of the step on screen
+  let shownMsg = null;
   const close = () => { closed = true; modal.close(); };
   const onScreen = (node) => !closed && node === shownMsg && (typeof modal.shows !== 'function' || modal.shows(node));
 
@@ -140,7 +116,7 @@ export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () 
     i.setAttribute('aria-label', label);
     i.addEventListener('input', () => {
       form[key] = i.value;
-      if (key === 'url' || key === 'ref') candidates = null;   // another repository or commit: its folders are unknown
+      if (key === 'url' || key === 'ref') candidates = null;
     });
     return i;
   }
@@ -170,12 +146,10 @@ export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () 
         field('Ref (optional)', input('ref', 'Ref', { placeholder: 'a branch, tag or commit; empty = the default branch' })),
         field('Folder in the repository (optional)', subdir));
       if (candidates && candidates.length) {
-        // The repository holds several skills: pick one instead of retyping its path (the pick previews again).
         const sel = h(doc, 'select', 'select');
         sel.dataset.impCandidate = '';
         sel.setAttribute('aria-label', 'Skill folder');
         sel.appendChild(Object.assign(h(doc, 'option', '', 'Pick the skill’s folder…'), { value: '' }));
-        // '' is the repository's root (a SKILL.md at the top): offered as "/" so it can be picked, sent as no folder.
         for (const c of candidates) sel.appendChild(Object.assign(h(doc, 'option', '', c || 'the repository root'), { value: c || '/' }));
         sel.addEventListener('change', () => {
           if (!sel.value) return;
@@ -208,7 +182,6 @@ export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () 
     return pane;
   }
 
-  /** `note`: a message to show at once (a refused preview that re-rendered this step). */
   function step1(note = '') {
     const body = h(doc, 'div', 'sk-import-form');
     const seg = h(doc, 'div', 'seg seg-sm');
@@ -250,7 +223,7 @@ export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () 
     tell(msg, src === 'git' ? 'Fetching…' : 'Reading…', '');
     const r = await api('POST', '/api/skills/import/preview', { source }, { asks: true });
     if (previewing === msg) previewing = null;
-    if (!onScreen(msg)) {   // cancelled, closed, or another source or step shown while it read
+    if (!onScreen(msg)) {
       if (r.ok && r.data && r.data.stage) await api('DELETE', `/api/skills/import/${enc(r.data.stage)}`);
       return;
     }
@@ -259,7 +232,7 @@ export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () 
       candidates = r.data.candidates;
       return step1(error);
     }
-    if (r.status === 409 && r.data?.code === 'GIT_MISSING') {   // a URL off GitHub, no git here: the chip, in this dialog's message line
+    if (r.status === 409 && r.data?.code === 'GIT_MISSING') {
       tell(msg, '', '');
       msg.appendChild(h(doc, 'span', 'badge waiting pl-needs-git', 'Needs git'));
       return;
@@ -273,8 +246,6 @@ export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () 
   function step2() {
     const ins = staged.inspection;
     const body = h(doc, 'div', 'sk-import-form');
-    // The name is SKILL.md's (or the folder's, when SKILL.md names none): the library refuses any other, so it is shown,
-    // not edited.
     const name = h(doc, 'input', 'input mono');
     Object.assign(name, { type: 'text', value: staged.name, readOnly: true });
     name.dataset.imp = 'name';
@@ -303,7 +274,7 @@ export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () 
       ['Cancel', 'btn btn-sm', cancel],
       ['Import', 'btn btn-primary btn-sm', () => commit(msg)],
     ]);
-    if (modal.afterClose) modal.afterClose(cancel);   // the dialog's own Close is this step's Cancel
+    if (modal.afterClose) modal.afterClose(cancel);
   }
 
   async function commit(msg) {
@@ -312,21 +283,19 @@ export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () 
     if (busy) return;
     busy = true;
     const { name } = staged;
-    // A template literal: test/shared-graph-purity.test.mjs reads a quoted string ending in `import` as a module specifier.
     const r = await api('POST', `/api/skills/import`, { stage: staged.stage, name });
     busy = false;
-    if (!r.ok && !onScreen(msg)) {   // its Cancel left the stage to this Import, and nobody is left to try it again
+    if (!r.ok && !onScreen(msg)) {
       onRefused((r.data && r.data.error) || `HTTP ${r.status}`);
       return discard();
     }
-    // The name advice only for a taken name: a 409 also means a library.json that is damaged or from a newer Worca.
     if (r.status === 409 && /already in the library/.test((r.data && r.data.error) || '')) {
       return tell(msg, `${r.data.error}. Remove the existing one in Connectors › Skills first, or change the name in its SKILL.md.`);
     }
     if (!r.ok) return tell(msg, (r.data && r.data.error) || `HTTP ${r.status}`);
-    staged = null;   // committed: nothing left to discard
+    staged = null;
     // Why: Closed meanwhile, another dialog may be open now: this would close it with all that is typed in it.
-    const mine = onScreen(msg);   // closed meanwhile: another dialog may be on screen now
+    const mine = onScreen(msg);
     closed = true;
     // Why: Closed meanwhile, `modal` may show another dialog: a blind close throws away what was typed there.
     if (mine) modal.close();

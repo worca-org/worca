@@ -1,5 +1,3 @@
-// test/memory-view.test.mjs — pure jsdom tests for the Memory-view renderers (agent-memory-design.md §10).
-// No app.js boot: every renderer takes `doc` explicitly and returns detached DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -27,18 +25,17 @@ test('renderHealthCard: badge, reasons, counters, and the Defragment control in 
   assert.match(ok.querySelector('.mem-counters').textContent, /2 files · 300 bytes · 120 bytes always loaded · 3 writes since the last defragment/);
   const btn = ok.querySelector('.mem-defrag');
   assert.equal(btn.disabled, false); assert.equal(btn.textContent, 'Defragment');
-  assertRunIcon(btn, 'Defragment');   // the run icon alone: the old defragment glyph is gone
+  assertRunIcon(btn, 'Defragment');
   assert.equal(btn.dataset.runId, undefined, 'no run to open');
   assert.equal(ok.querySelector('.mem-host-hint').textContent, 'Runs on alpha. Pick another project on the New run page.');
   const due = renderHealthCard({ ...REPORT, health: { ...HEALTH, level: 'due', reasons: ['12 memory writes since the last defragment (due at 10)', '1 file over the 8192-byte soft cap: big.md'] } }, { doc, host: HOST });
   assert.deepEqual([...due.querySelectorAll('.mem-reasons li')].map((li) => li.textContent), ['12 memory writes since the last defragment (due at 10)', '1 file over the 8192-byte soft cap: big.md']);
-  // A live defragment: ONE control (spec §10) — still enabled, it opens the run.
   const live = renderHealthCard({ ...REPORT, defragRunId: 'abc-123' }, { doc, host: HOST });
   const liveBtn = live.querySelector('.mem-defrag');
   assert.equal(liveBtn.disabled, false);
   assert.equal(liveBtn.dataset.runId, 'abc-123');
   assert.equal(liveBtn.textContent, 'Open run');
-  assertNoRunIcon(liveBtn);   // opening a run starts none: it keeps the defragment glyph
+  assertNoRunIcon(liveBtn);
   assert.equal(liveBtn.querySelectorAll('svg').length, 1);
   assert.match(live.querySelector('.mem-counters').textContent, / · defragmenting now$/, 'the state stays in the line');
   assert.equal(live.querySelector('.mem-run'), null, 'no second control');
@@ -75,17 +72,14 @@ test('renderHealthCard: the Defragment control is a split: the main half as befo
   assert.equal(more.title, 'Defragment options');
   assert.equal(more.querySelectorAll('svg').length, 1, 'the chevron');
   assert.equal(more.disabled, false);
-  // A live run: Open run │ ▾, the caret still enabled (a schedule can be stored while a run is live).
   const live = renderHealthCard({ ...REPORT, defragRunId: 'abc-123' }, { doc, host: HOST });
   assert.equal(live.querySelector('.mem-defrag-split .mem-defrag').textContent, 'Open run');
   assert.equal(live.querySelector('.mem-defrag-more').disabled, false);
-  // No host on the global scope: the caret is disabled with the main half's words.
   const noHost = renderHealthCard(REPORT, { doc, host: null });
   const caret = noHost.querySelector('.mem-defrag-more');
   assert.equal(caret.disabled, true);
   assert.equal(caret.title, NO_HOST_HINT);
   assert.equal(NO_HOST_HINT, 'Register a project on the Projects page to host the global defragment run.');
-  // A project scope runs on its own project.
   assert.equal(renderHealthCard(PROJECT_REPORT, { doc, host: null }).querySelector('.mem-defrag-more').disabled, false);
 });
 
@@ -257,7 +251,6 @@ test('renderTeamCard: the switch, the branch line, a push error with 1a\'s hint,
   assert.equal(done.querySelector('.mem-team-offer'), null);
   assert.equal(done.querySelector('.mem-team-seed').textContent, 'Share existing notes…');
   assert.ok(done.querySelector('.mem-team-undo'));
-  // busy: a request of the view is on its way — every control waits for it (a second Undo would answer "Not undone").
   const controls = (card) => [...card.querySelectorAll('button, input')].map((c) => [[...c.classList].find((k) => k.startsWith('mem-team-')), c.disabled]);
   const loads = [['mem-team-load', true], ['mem-team-load', true], ['mem-team-load', true]];
   assert.deepEqual(controls(renderTeamCard(TEAM, { doc, busy: true })), [...loads, ['mem-team-sync', true], ['mem-team-seed', true], ['mem-team-dismiss', true]]);
@@ -358,7 +351,7 @@ test('renderSeedReview + collectSeedDecisions: nothing ticked; clashes default t
     { name: 'build', action: 'skip', hash: 'c'.repeat(40), teamHash: 'd'.repeat(40) },
     { name: 'oncall', action: 'skip', hash: 'e'.repeat(40), teamHash: 'f'.repeat(40) },
   ]);
-  doc.body.appendChild(box);   // jsdom fires a checkbox's change on click() only when it is connected — as the dialog body is
+  doc.body.appendChild(box);
   box.querySelector('.mem-seed-all').click();
   build.querySelector('input[value="take-team"]').click();
   assert.deepEqual(collectSeedDecisions(box).map((d) => [d.name, d.action]), [['alpha', 'share'], ['build', 'take-team'], ['oncall', 'skip']]);
@@ -366,8 +359,6 @@ test('renderSeedReview + collectSeedDecisions: nothing ticked; clashes default t
   const rows = (o) => ({ notes: Object.entries(o).map(([name, state]) => ({ name, state })) });
   assert.equal(seedSummary({ shared: ['a', 'b'], tookTeam: ['c'], held: [], blocked: [{ name: 'd' }], status: rows({ a: 'shared', b: 'shared' }) }),
     '2 notes shared · 1 replaced by the team\'s version · 1 blocked by the secret check');
-  // What the push did, as the returned status shows it: on the team, still waiting (the push failed, or another push
-  // carries it), or refused by the remote's secret scanning.
   assert.equal(seedSummary({ shared: ['a', 'e', 'f'], tookTeam: [], held: ['b'], blocked: [], status: rows({ a: 'pending', e: 'shared', f: 'blocked' }) }),
     '1 note shared · 1 note waiting to be pushed · 1 held · 1 blocked by the secret check');
 });

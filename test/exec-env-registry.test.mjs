@@ -1,4 +1,3 @@
-// test/exec-env-registry.test.mjs — the execution-backend registry (plans/e2b-execution-design.md §17).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

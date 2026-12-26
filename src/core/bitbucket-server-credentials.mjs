@@ -1,17 +1,8 @@
-// src/core/bitbucket-server-credentials.mjs
-// Credentials + host config for a SELF-HOSTED Bitbucket Server / Data Center remote, the sibling of
-// bitbucket-credentials.mjs (Cloud). Two differences from Cloud:
-//   - the server is reached by a HOST ALLOWLIST (WORCA_BB_SERVER_HOSTS, comma-separated), not a fixed API origin;
-//   - its "HTTP access tokens" are Bearer-only — basic `user:token` is rejected with 401 — so git uses
-//     http.<url>.extraHeader = Authorization: Bearer <token> (injected per call) and REST uses the same header.
-// One token family (WORCA_BB_SERVER_TOKEN / _READ_TOKEN / _WRITE_TOKEN) serves git and the PR REST API alike and
-// never reaches an agent.
 import { stripGithubCredentials, tokenMode } from './github-credentials.mjs';
 import { stripAzureCredentials } from './azure-credentials.mjs';
 import { stripBitbucketCredentials } from './bitbucket-credentials.mjs';
 import { withGitConfig } from './git-guard.mjs';
 
-/** Every variable worca reads (or sets for one git call) as its own Bitbucket Server credential. Never reaches an agent. */
 // Why: A token variable missing from this list reaches every agent's environment.
 export const BITBUCKET_SERVER_CREDENTIAL_KEYS = Object.freeze([
   'WORCA_BB_SERVER_TOKEN', 'WORCA_BB_SERVER_READ_TOKEN', 'WORCA_BB_SERVER_WRITE_TOKEN',
@@ -26,21 +17,15 @@ export function stripBitbucketServerCredentials(env) {
   return out;
 }
 
-/** The hosts worca automates as Bitbucket Server (WORCA_BB_SERVER_HOSTS; comma, semicolon or whitespace separated). Never throws. */
 export function bitbucketServerHosts(env = process.env) {
   const raw = val(env && env[BITBUCKET_SERVER_HOSTS_KEY]);
   return new Set(String(raw).split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean));
 }
 
-/** True when `host` is in the Bitbucket Server allowlist. Never throws. */
 export function isBitbucketServerHost(host, env = process.env) {
   return typeof host === 'string' && bitbucketServerHosts(env).has(host.toLowerCase());
 }
 
-/**
- * { mode: 'none'|'single'|'split', read, write }: tokenMode's rule:
- * a single WORCA_BB_SERVER_TOKEN covers both roles; _READ_TOKEN / _WRITE_TOKEN split them.
- */
 export function readBitbucketServerCredentials(env = process.env) {
   const single = val(env.WORCA_BB_SERVER_TOKEN) || null;
   return tokenMode(single, val(env.WORCA_BB_SERVER_READ_TOKEN) || null, val(env.WORCA_BB_SERVER_WRITE_TOKEN) || null);
@@ -48,11 +33,6 @@ export function readBitbucketServerCredentials(env = process.env) {
 
 const tokenOf = (c, role) => (role === 'write' ? c.write : c.read);
 
-/** `host` must be the allow-listed host being called: the URL-match key must scope to exactly it.
- *  `http.<url>.extraHeader` is ADDITIVE — a deployment that already renders an `Authorization` header for this host in
- *  `~/.gitconfig` would send BOTH headers (a reverse proxy such as nginx answers 400 to a duplicate `Authorization`).
- *  So the same key is first set to an EMPTY value (resets the list git merges from the config) and then to the Bearer
- *  value, the same reset `withBitbucketToken` does for the Cloud credential helper. */
 export function withBitbucketServerToken(base, token, host) {
   const env = stripBitbucketServerCredentials(base);
   if (!token || !host) return env;
@@ -60,8 +40,6 @@ export function withBitbucketServerToken(base, token, host) {
   return withGitConfig(env, [[key, ''], [key, `Authorization: Bearer ${token}`]]);
 }
 
-/** The env for one git call that needs `role` on the Bitbucket Server `host`: every host credential stripped (so no
- *  Cloud/ADO/GitHub token could leak to this host), the role's token as a per-call http.extraHeader. */
 export function bitbucketServerEnv(role, host, base = process.env) {
   const c = readBitbucketServerCredentials(base);
   const env = stripAzureCredentials(stripGithubCredentials(stripBitbucketCredentials(base)));

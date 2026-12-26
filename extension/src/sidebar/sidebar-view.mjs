@@ -1,7 +1,3 @@
-// extension/src/sidebar/sidebar-view.mjs — the sidebar's DOM, built with Ask Worca's own structure and classes
-// (ui/public/ask-panel.mjs) inside worca's Chat page shell (.chat-page > .chat-convo, style.css "Chat P1: shell"), so
-// the CSS cut from style.css styles it unchanged. test/extension-sidebar-markup.test.mjs pins it against makePanel.
-// The composer is Ask's (ask-panel.mjs buildComposer) minus voice and Sets, plus the area-capture button.
 import { parseQuotedMessage } from '../../../ui/public/pinpoint-model.mjs';
 import { ctxPercent, ctxLevel, fmtCtx, fmtUsd, fmtWindow, ctxBreakdown, fmtShare, kTok, CTX_COST_HINT } from '../../../ui/public/ask-meter.mjs';
 import { pickerGroups, needsHarness } from '../../../ui/public/ask-engine.mjs';
@@ -12,17 +8,13 @@ import { checkMark, iconButton, sizeInput } from '../../../ui/public/ask/compose
 
 export { make };
 
-/** The glyphs of this composer: the first three are the Ask panel's own (the markup test compares what the two draw). */
 export const ICON = Object.freeze({
   plus: 'M12 5v14M5 12h14',
   chevronDown: 'M6 9l6 6 6-6',
   send: 'M12 19V5M6 11l6-6 6 6',
-  // Not in Ask (it has no capture): the sidebar's camera and settings glyphs, same 24-grid stroke style.
   camera: ['M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z', 'M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'],
   settings: ['M4 21v-7', 'M4 10V3', 'M12 21v-9', 'M12 8V3', 'M20 21v-5', 'M20 12V3', 'M1 14h6', 'M9 8h6', 'M17 16h6'],
 });
-/** Every class this module (and sidebar.mjs) puts on an element that style.css or sidebar.css must style.
- *  test/extension-css.test.mjs asserts each has a rule in the generated sidebar CSS. */
 export const SIDEBAR_CLASSES = Object.freeze([
   'chat-page', 'chat-convo', 'chat-head', 'chat-dock', 'chat-composer-lead',
   'ask-transcript', 'ask-transcript-col', 'ask-msg', 'ask-user-bubble', 'ask-user-quote', 'ask-user-quote-h', 'ask-user-quote-t',
@@ -32,9 +24,6 @@ export const SIDEBAR_CLASSES = Object.freeze([
   'wx-app', 'wx-select', 'wx-page-chip', 'wx-sends', 'wx-card', 'wx-card-t', 'wx-card-k', 'wx-state', 'wx-state-t', 'wx-state-k', 'wx-code',
   'wx-state-actions', 'wx-state-body', 'wx-settings', 'wf-disc', 'wf-disc-body', 'field', 'hint', 'wx-settings-body', 'wx-settings-row',
   'btn', 'btn-sm', 'btn-primary', 'btn-quiet', 'btn-icon', 'ic', 'chat-head-btn', 'chat-new-plus',
-  // Ask's composer controls and popovers (the sidebar's own composer, D-composer). Emitted but unlisted because no rule
-  // targets them on their own (they are styled through their parent): ask-model-btn-label, ask-scope-item,
-  // ask-effort-row, ask-effort-item, ask-pane-back.
   'ask-scope-btn', 'ask-scope-label', 'ask-meter', 'ask-meter-cost', 'ask-ctx-ring', 'ask-ctx-ring-track', 'ask-ctx-ring-arc',
   'ask-model-btn', 'ask-model-btn-effort', 'ask-chip-name', 'ask-chip-thumb', 'ask-drop', 'ask-drop-label',
   'menu', 'menu-item', 'ask-pop', 'ask-pop-scope', 'ask-pop-model', 'ask-pop-ctx', 'ask-pop-item', 'ask-pop-caption', 'ask-pop-caption-row', 'ask-pop-caption-meter',
@@ -45,7 +34,6 @@ export const SIDEBAR_CLASSES = Object.freeze([
   'wx-settings-check', 'wx-pin-hint', 'wx-settings-paired',
 ]);
 
-/** As ask-context-view.mjs ctxRing: a track and a 100-unit arc that starts at 12 o'clock. */
 function ctxRing(doc) {
   const ring = (cls, map) => svgNode(doc, 'circle', { class: cls, cx: 8, cy: 8, r: 6, 'stroke-width': '2.5', ...map });
   const arc = ring('ask-ctx-ring-arc', { pathLength: 100, transform: 'rotate(-90 8 8)', 'stroke-dasharray': '0 100' });
@@ -63,8 +51,6 @@ export function buildPageChip(doc, { title, readable, on }, onToggle) {
   return b;
 }
 
-/** "The user must see what is sent": one line in the composer's lead row. screenshots: how many area captures ride
- *  along (each with its page details); action: the running worca Action this page belongs to. */
 export function buildSendsNote(doc, tab, withText, hasQuote, { screenshots = 0, action = null } = {}) {
   if (!tab || (!tab.readable && !tab.url)) return make(doc, 'div', 'wx-sends', tab && tab.reason ? tab.reason : 'No page context: Worca cannot read this page.');
   const parts = tab.readable ? ['page URL', 'title', 'your selection'] : ['page URL', 'title'];
@@ -75,11 +61,7 @@ export function buildSendsNote(doc, tab, withText, hasQuote, { screenshots = 0, 
   return make(doc, 'div', 'wx-sends', `Sends with your message: ${parts.join(', ')}.`);
 }
 
-// ---- the thread list (review M1) -------------------------------------------------------------------------------------
-// Pure, so the head's <select> is a function of (list, open thread) and a jsdom test can pin it.
-
-/** The list with `t` in it: an existing entry is updated in place (title, updatedAt); a new one goes first. */
-export const THREAD_LIST_MAX = 50;   // a long sidebar session does not grow the select without bound
+export const THREAD_LIST_MAX = 50;
 export function upsertThread(list, t) {
   if (!t || typeof t.id !== 'string') return list;
   const i = list.findIndex((x) => x.id === t.id);
@@ -89,7 +71,6 @@ export function upsertThread(list, t) {
   return next;
 }
 
-/** An ask-title frame: the thread's new title, or the list unchanged when the thread is not in it. */
 export function retitleThread(list, id, title) {
   const i = list.findIndex((x) => x.id === id);
   if (i === -1) return list;
@@ -98,11 +79,8 @@ export function retitleThread(list, id, title) {
   return next;
 }
 
-/** A thread the server no longer has (404 on load). */
 export const dropThread = (list, id) => list.filter((x) => x.id !== id);
 
-/** The head select's options: "New chat" first (selected when no thread is open), then every thread, the open one
- *  selected. The open thread is always listed, so choosing "New chat" is always a real change. */
 export function threadOptions(list, openId) {
   const rows = openId && !list.some((t) => t.id === openId) ? [{ id: openId, title: null }, ...list] : list;
   return [
@@ -111,23 +89,13 @@ export function threadOptions(list, openId) {
   ];
 }
 
-/** ask-panel.mjs newChatPlus: the Chat head's New chat, a quiet icon button (.btn-icon) with a plus. Named "New chat"
- *  (the panel adds its ⌥⌘N hint; the sidebar has no such key). The markup test pins it to the button the Ask panel renders. */
 export function buildNewChatButton(doc, className, onClick) {
   return button(doc, null, { variant: 'quiet', cls: `btn-icon ${className} chat-new-plus`, icon: strokeSvg(doc, ICON.plus, { size: 16 }),
     title: 'New chat', label: 'New chat', data: { askNewBtn: '' }, onClick });
 }
 
-// ---- the chat scope (Ask's pill + popover) ---------------------------------------------------------------------
 export const NO_PROJECT_TITLE = 'Chat scope: No project';
 
-/**
- * What the picker shows, from the lists' load state and the chat's scope. Pure.
- * → {kind:'loading'|'error', pinned, label} | {kind:'empty'} | {kind:'select', value, pinned, label, projects:[{value,label}], workspaces:[…]}
- * A pinned scope the lists lack (a removed project, or a Worca with none) is still listed, so a chat's pin always shows;
- * while the lists load or fail, the pin is labelled by its name from `names` (the last good lists, the thread's context
- * chips: Map 'p:<key>' | 'w:<id>' -> name), else by its raw key.
- */
 export function scopeModel({ status, projects = [], workspaces = [], scope = null, names = null }) {
   const pin = scope && scope.pinned ? (scope.workspaceId ? `w:${scope.workspaceId}` : scope.projectKey ? `p:${scope.projectKey}` : null) : null;
   const nameOf = (v) => (names && names.get(v)) || v.slice(2);
@@ -140,7 +108,6 @@ export function scopeModel({ status, projects = [], workspaces = [], scope = nul
   return { kind: 'select', value: pin || 'auto', pinned: !!pin, label: hit ? hit.label : null, projects: P, workspaces: W };
 }
 
-/** The pill: "No project" unless pinned (then the pinned label, .is-pinned, data-pinned). m = scopeModel(…). */
 export function patchScopePill(btn, label, m) {
   const pinned = !!m.pinned;
   label.textContent = pinned ? (m.label || 'Pinned') : 'No project';
@@ -149,8 +116,6 @@ export function patchScopePill(btn, label, m) {
   btn.title = pinned ? `This chat is pinned to ${m.label}` : NO_PROJECT_TITLE;
 }
 
-/** Ask's openScopePopover body (chat/scope-menu.mjs openScopePopover), sidebar wording: caption "Chat scope", "No project",
- *  Projects, Workspaces — or the loading / error (+ Retry) / empty (+ Open Worca) lines. */
 export function fillScopePopover(doc, panel, m, { onPick, onRetry, onOpen }) {
   panel.appendChild(make(doc, 'div', 'ask-pop-caption', 'Chat scope'));
   if (m.kind === 'loading') { panel.appendChild(make(doc, 'div', 'ask-pop-empty', 'Loading projects…')); return; }
@@ -172,8 +137,6 @@ export function fillScopePopover(doc, panel, m, { onPick, onRetry, onOpen }) {
   }
 }
 
-// ---- Ask's popover primitive (openPopover / menuItem / onPopKeydown), minimal ------------------------------------
-/** One popover at a time on `host` (the .ask-composer, which the shell CSS positions .ask-pop against). */
 export function createPopovers(doc, host) {
   let cur = null;
   const items = (p) => [...p.querySelectorAll('.ask-pop-item:not(:disabled)')];
@@ -185,9 +148,9 @@ export function createPopovers(doc, host) {
     panel.remove();
     trigger.setAttribute('aria-expanded', 'false');
     doc.removeEventListener('pointerdown', onDocDown, true);
-    if (focusTrigger) { try { trigger.focus(); } catch { /* gone */ } }
+    if (focusTrigger) { try { trigger.focus(); } catch {} }
   }
-  const focusFirst = (panel) => { const first = items(panel)[0]; if (first) { first.tabIndex = 0; try { first.focus(); } catch { /* ignore */ } } };
+  const focusFirst = (panel) => { const first = items(panel)[0]; if (first) { first.tabIndex = 0; try { first.focus(); } catch {} } };
   const onKey = (e) => {
     if (!cur) return;
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
@@ -204,7 +167,6 @@ export function createPopovers(doc, host) {
   return {
     isOpen: (trigger) => !!cur && (!trigger || cur.trigger === trigger),
     close,
-    /** Toggle: a second click on the same trigger closes. build(panel) fills it; rebuild() re-runs it. */
     open(trigger, panelClass, build) {
       if (cur && cur.trigger === trigger) { close({ focusTrigger: false }); return null; }
       close({ focusTrigger: false });
@@ -229,7 +191,6 @@ export function createPopovers(doc, host) {
   };
 }
 
-/** ask-panel.mjs menuItem + its label/✓ children. labelClass null: a bare <span> (Ask's Effort row and pane back). */
 export function menuItem(doc, className, label, onPick, { checked = false, disabled = false, labelClass = 'ask-model-name' } = {}) {
   const b = make(doc, 'button', `menu-item ask-pop-item ${className}`.trim());
   b.type = 'button';
@@ -244,8 +205,6 @@ export function menuItem(doc, className, label, onPick, { checked = false, disab
 
 const tag = (doc, text, variant, title) => { const t = make(doc, 'span', `ask-model-tag ${variant}`, text); if (title) t.title = title; return t; };
 
-/** Ask's openModelPopover (minus "More models" and the credential badge): engine sections (pickerGroups), connection
- *  sub-groups (modelGroups), status tags, ✓ on the pick; the Effort row opens the effort pane. Hidden rows are not listed. */
 export function fillModelPopover(doc, panel, { catalog, pick, lock, pane = 'main', onModel, onEffort, onPane }) {
   const models = (catalog && Array.isArray(catalog.models) ? catalog.models : []).filter((m) => m && !m.hidden);
   const entry = (catalog && Array.isArray(catalog.models) ? catalog.models : []).find((m) => pick && m.id === pick.model) || null;
@@ -257,11 +216,7 @@ export function fillModelPopover(doc, panel, { catalog, pick, lock, pane = 'main
     for (const e of efforts) panel.appendChild(menuItem(doc, 'ask-effort-item', e, () => onEffort(e), { checked: !!pick && pick.effort === e }));
     return;
   }
-  // #943: inside a chat only its engine, under its name; moving the chat to another engine happens in Chat (the
-  // switch route refuses extension callers).
   const sections = pickerGroups(models, { lock, active: lock, notReady: catalog && catalog.notReady, current: pick ? pick.model : null });
-  // No engine has a model a chat can take (the button says "Set up a harness"): setting one up happens in Chat, whose
-  // picker lists them.
   if (needsHarness(catalog, models, { lock, active: lock, current: pick ? pick.model : null })) {
     panel.appendChild(make(doc, 'div', 'ask-pop-empty', 'No harness on this machine can run a chat yet. Set one up from the model picker in Chat in the Worca app.'));
     return;
@@ -298,7 +253,6 @@ export function fillModelPopover(doc, panel, { catalog, pick, lock, pane = 'main
   panel.appendChild(row);
 }
 
-/** The meter's figures from ask-model totals() — ask-panel.mjs currentCtx + updateMeters, as data. Pure. */
 export function meterState(totals) {
   const t = totals || {};
   const lu = t.live && t.live.usage ? t.live.usage : null;
@@ -314,7 +268,6 @@ export function meterState(totals) {
   return { ctx, win, pct, fill, level: ctxLevel(ctx, win), figure: fmtCtx(ctx, win), cost };
 }
 
-/** ask-panel.mjs updateMeters on the composer's refs, from meterState(). */
 export function patchMeter(refs, s) {
   refs.meterCost.textContent = s.cost;
   refs.ctxArc.setAttribute('stroke-dasharray', `${s.fill} 100`);
@@ -327,8 +280,6 @@ export function patchMeter(refs, s) {
 
 const levelClass = (level) => (level === 'warn' || level === 'high' ? ` is-ctx-${level}` : '');
 
-/** Ask's buildCtxPopover (ask-panel.mjs), the window's figures only (no topics / agents / worktrees), plus this chat's
- *  cost. s = meterState(). */
 export function fillCtxPopover(doc, p, s) {
   const { ctx, win } = s;
   const b = ctxBreakdown(ctx, win);
@@ -366,12 +317,6 @@ export function fillCtxPopover(doc, p, s) {
   if (s.cost) p.appendChild(make(doc, 'div', 'ask-ctx-hint', `This chat so far: ${s.cost}`));
 }
 
-/**
- * The composer — Ask's bottom bar (ask-panel.mjs buildComposer) minus voice and Sets, plus the capture button.
- * Built ONCE per paired session (M4). → refs; every handler is the caller's (missing ones do nothing).
- * @param {{placeholder:string, onInput, onSend, onStop, onFiles?:(files:File[])=>void, onPaste?:(e:ClipboardEvent)=>void,
- *          onCapture?, onScope?:(btn)=>void, onModel?:(btn)=>void, onCtx?:(btn)=>void}} o
- */
 export function buildComposer(doc, o) {
   const call = (fn, ...a) => { if (typeof fn === 'function') fn(...a); };
   const wrap = make(doc, 'div', 'ask-composer');
@@ -425,7 +370,7 @@ export function buildComposer(doc, o) {
   model.type = 'button';
   model.setAttribute('data-ask-model-btn', '');
   model.setAttribute('aria-haspopup', 'menu');
-  const modelEngine = make(doc, 'span', 'ask-model-btn-engine', '');   // #943: as Chat's button, when the catalog has more than one engine
+  const modelEngine = make(doc, 'span', 'ask-model-btn-engine', '');
   modelEngine.hidden = true;
   const modelLabel = make(doc, 'span', 'ask-model-btn-label', '');
   const modelEffort = make(doc, 'span', 'ask-model-btn-effort', '');
@@ -442,7 +387,6 @@ export function buildComposer(doc, o) {
   stop.setAttribute('data-ask-stop', '');
   stop.setAttribute('aria-label', 'Stop');
   stop.hidden = true;
-  // The Ask panel's exact glyph (ask-panel.mjs buildComposer's stop rect), for pixel parity.
   stop.append(svgNode(doc, 'svg', { width: 10, height: 10, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': 'true' },
     svgNode(doc, 'rect', { x: 6, y: 6, width: 12, height: 12, rx: 2 })));
   stop.addEventListener('click', o.onStop);
@@ -452,7 +396,6 @@ export function buildComposer(doc, o) {
   return { el: wrap, lead, chips, input, msg, file, attach, capture, scope, scopeLabel, meter, meterCost, ctxBtn, ctxArc: ring.arc, model, modelEngine, modelLabel, modelEffort, send, stop };
 }
 
-/** ask-panel.mjs buildDropTarget's overlay (the caller wires the drag events on .chat-convo). */
 export function buildDropOverlay(doc) {
   const d = make(doc, 'div', 'ask-drop');
   d.setAttribute('data-ask-drop', '');
@@ -462,7 +405,6 @@ export function buildDropOverlay(doc) {
   return d;
 }
 
-/** ask-panel.mjs renderChips' file chip: thumb (images), name, ×. A screenshot's chip names its page in the hover. */
 export function buildFileChip(doc, f, onRemove) {
   const chip = make(doc, 'span', 'ask-chip');
   if (f.attKind === 'image' && f.dataBase64) {
@@ -483,7 +425,6 @@ export function buildFileChip(doc, f, onRemove) {
   return chip;
 }
 
-/** Same as chat/transcript.mjs renderAnswerInto: live rows read model.live().text, md vs plain classes. */
 export function renderAnswerInto(div, text, renderer, { live = false } = {}) {
   const out = renderer.render(text);
   if (out.kind === 'md') {
@@ -498,23 +439,16 @@ export function renderAnswerInto(div, text, renderer, { live = false } = {}) {
   }
 }
 
-/** ask-panel.mjs buildAttachmentPill's text branch. Images are pills here too: an <img> cannot send the token. */
 export function buildAttachmentPill(doc, b) {
   const pill = make(doc, 'span', 'extra-pill ask-attachment-pill');
   pill.appendChild(make(doc, 'span', 'extra-pill-name', b.name || '(attachment)'));
   return pill;
 }
 
-/**
- * One transcript row, chat/transcript.mjs buildMessage minus the activity/thinking rows and live cards.
- * @param {{text:(row)=>string, live:(row)=>boolean, renderer:object, sentQuote?:object|null, openInWorca:()=>void}} o
- * → { el, answer } (answer: the .ask-answer element to patch on ask-delta, or null)
- */
 export function buildRow(doc, row, { text, live, renderer, sentQuote = null, openInWorca }) {
   const wrap = make(doc, 'div', `ask-msg ask-msg-${row.role}`);
   if (row.role === 'user') {
     const parsed = parseQuotedMessage(row.text || '');
-    // A sidebar message's quote rides page-quote.md (M1); this session shows it as the quote card it was sent with.
     const quote = parsed.quote || sentQuote;
     const rest = parsed.quote ? parsed.rest : (row.text || '');
     if (quote) {
@@ -532,7 +466,6 @@ export function buildRow(doc, row, { text, live, renderer, sentQuote = null, ope
     return { el: wrap, answer: null };
   }
   if (row.role === 'system') {
-    // #943: an engine switch's row is a divider ("Switched from Codex to Claude") and a notice; both read as notices here.
     const notices = (row.blocks || []).filter((b) => b && (b.kind === 'notice' || (b.kind === 'divider' && b.engineSwitch)));
     for (const b of notices.length ? notices : [{ text: row.text }]) { const n = make(doc, 'div', 'ask-notice'); n.appendChild(make(doc, 'span', null, b.text || '')); wrap.appendChild(n); }
     return { el: wrap, answer: null };
@@ -554,8 +487,6 @@ export function buildRow(doc, row, { text, live, renderer, sentQuote = null, ope
     }
   }
   if (row.status === 'error') {
-    // As chat/transcript.mjs buildMessage's error tail (minus the signed-out "Sign in…" link, which needs the app): a CLASSIFIED notice is the
-    // explanation and suppresses the raw line; otherwise errorMessage, else the generic line only when no notice exists.
     const classified = (row.blocks || []).some((b) => b && b.kind === 'notice' && (b.errorClass || b.codexSetup));
     if (!classified) {
       const explained = (row.blocks || []).some((b) => b && b.kind === 'notice');
@@ -566,8 +497,6 @@ export function buildRow(doc, row, { text, live, renderer, sentQuote = null, ope
   return { el: wrap, answer };
 }
 
-/** A state screen's title, text and (pairing) code. sidebar.mjs patches these into ONE screen, so the Settings below
- *  them are never rebuilt. */
 export function stateNodes(doc, kind, props = {}) {
   const T = {
     offline: props.reason
@@ -584,12 +513,6 @@ export function stateNodes(doc, kind, props = {}) {
   return out;
 }
 
-/**
- * Settings: worca's disclosure (.wf-disc) — the "Show Pinpoint when I select text" option (D10), then a labelled address
- * row with a compact Save, and a hint. Built ONCE per sidebar page (and once in the paired shell) and kept across every
- * state screen, so a retry never collapses it or drops what is typed.
- * → { el, input, pinpoint, pinHint, sync(v), reset(v), invalid(msg), setPinpoint(on) }
- */
 export function buildSettings(doc, { value, onSave, pinpointOnSelect = false, onPinpoint = () => {} }) {
   const d = make(doc, 'details', 'wf-disc wx-settings');
   d.append(make(doc, 'summary', null, 'Settings'));
@@ -628,16 +551,13 @@ export function buildSettings(doc, { value, onSave, pinpointOnSelect = false, on
     pinpoint,
     pinHint,
     setPinpoint(on) { pinpoint.checked = !!on; },
-    /** The live shortcut (commands.getAll), so a user who rebound it sees their own key. */
     setShortcut(key) { pinHint.textContent = pinHintText(key); },
-    /** The stored address: the input follows it only when it really changed; otherwise what is typed stays. */
     sync(v) { if (v !== shown) reset(v); },
     reset,
     invalid(msg) { input.setCustomValidity(msg); input.reportValidity(); },
   };
 }
 
-/** The Pinpoint option's hint, naming the bound shortcut (or saying none is bound). */
 export function pinHintText(key) {
   return key ? `Off: select text, then press the Pinpoint shortcut (${key}).` : 'Off: select text, then set a Pinpoint shortcut in the browser\'s extension shortcuts.';
 }

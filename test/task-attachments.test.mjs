@@ -1,5 +1,3 @@
-// test/task-attachments.test.mjs — the files a plugin task source shares with a run (src/core/task-attachments.mjs):
-// the opt-in probe, the downloads, their checks, caps and names. In process, with an injected callSource: no connector.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -21,10 +19,8 @@ const att = (id, name, bytes = 0) => ({ id, name, mime: 'text/plain', bytes });
 const base = () => mkdtempSync(join(scratch, 'b-'));
 const left = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 const failure = (kind, message = 'secret detail from the plugin') => Object.assign(new Error(message), { kind });
-/** A download that streams `body` into dest, as a connector does. */
 const sends = (body) => (args) => { writeFileSync(args.dest, body, { flag: 'wx' }); return { bytes: Buffer.byteLength(body) }; };
 
-/** callSource with canned answers: `capabilities` (an Error is thrown) and `download(args)`, by default a small body. */
 function fake({ capabilities = { attachments: true }, download = (args) => sends(`body of ${args.id}`)(args) } = {}) {
   const calls = [];
   return {
@@ -78,7 +74,7 @@ test('T3 a probe that fails (rate-limit) downloads nothing and reports probe fai
 test('T4 opt-in: the run\'s own profile and inputs, key=taskId, maxBytes=25 MB, a fresh body.part, checked bytes staged 0600', async () => {
   const dests = [];
   const f = fake({ download: (args) => { dests.push(args.dest); return sends(`body of ${args.id}`)(args); } });
-  const root = join(worcaHome(), 'tmp', 'requirements');   // the default fetch base, in this test's home
+  const root = join(worcaHome(), 'tmp', 'requirements');
   const r = await fetchTaskAttachments(SRC, [att('10041', 'packing-slip.png', 5), att('10043', 'support-macro.txt')], {}, { callSource: f.callSource });
 
   assert.deepEqual([r.probe, r.optedIn, r.skipped, r.stopped], ['yes', true, [], false]);
@@ -104,7 +100,6 @@ test('T4 opt-in: the run\'s own profile and inputs, key=taskId, maxBytes=25 MB, 
   r.cleanup();
   assert.deepEqual(left(root), []);
 
-  // A source without a profile or inputs: none is invented (no legacy-default fallback).
   const bare = fake();
   const none = await fetchTaskAttachments({ plugin: 'p', sourceId: 's', taskId: 'T-1', profile: null, inputs: null }, [att('1', 'a')], {}, { callSource: bare.callSource });
   assert.deepEqual(bare.calls[0], { plugin: 'p', sourceId: 's', profile: undefined, op: 'capabilities', args: { inputs: {} } });
@@ -152,7 +147,6 @@ test('T6 failed download: each kind maps to a fixed reason, the plugin message n
   r.cleanup();
   assert.deepEqual(left(dir), []);
 
-  // Something Worca's own side cannot do (here: no fetch folder) skips the file, it never rejects.
   const blocked = join(base(), 'a-file');
   writeFileSync(blocked, 'x');
   const s = await fetchTaskAttachments(SRC, [att('1', 'a.txt')], {}, { callSource: fake().callSource, base: blocked });
@@ -211,7 +205,6 @@ test('T9 caps: only the first 20 entries are tried, the file that would pass the
 
   const sizes = { a: 60, b: 60, c: 30, d: 50, e: 10 };
   const g = fake({ download: (args) => sends('x'.repeat(sizes[args.id]))(args) });
-  // `b` declares its size (skipped without a call); `d` declares nothing, so only the bytes themselves show it.
   const declared = { a: 60, b: 60, c: 30, d: 0, e: 10 };
   const s = await fetchTaskAttachments(SRC, Object.keys(sizes).map((id) => att(id, `${id}.txt`, declared[id])), {},
     { callSource: g.callSource, base: base(), limits: { files: 20, fileBytes: 80, totalBytes: 100 } });
@@ -263,7 +256,6 @@ test('T12 cleanup is idempotent and never throws, including when nothing was sta
   r.cleanup();
   assert.equal(existsSync(r.dir), false);
   assert.doesNotThrow(() => r.cleanup());
-  // A folder that cannot be removed (POSIX, not root: its parent is read-only) is logged, never thrown.
   if (!POSIX || process.getuid() === 0) return;
   t.mock.method(console, 'error', () => {});
   const locked = base();

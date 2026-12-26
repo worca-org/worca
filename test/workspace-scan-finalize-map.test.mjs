@@ -1,10 +1,3 @@
-// test/workspace-scan-finalize-map.test.mjs
-// finalizeWorkspaceScan with the scan's structured outputs (workspace-map.json + synthesis.json
-// in the run folder): the map is stored, the description is re-rendered with the workspace's
-// stored overrides (they survive every re-scan), the synthesis is stored redacted (D21), the
-// merged graph is copied into the workspace store (never through a symlink; written aside and
-// renamed, with a direct-copy fallback) and named on the description's last line; without a map
-// it behaves as before.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rename, rm, symlink, writeFile, readFile } from 'node:fs/promises';
@@ -36,15 +29,11 @@ function freshRepo() {
   created.push(dir);
   return dir;
 }
-/** The temp files in `dir`: a graph copy leaves none behind, whatever its name was. */
 const temps = (dir) => readdirSync(dir).filter((f) => f.endsWith('.tmp'));
-/** Member keys + names exactly as the workspace will list them (sorted by projectKey). */
 function membersOf(paths) {
   const sorted = [...paths].sort((x, y) => (projectKey(x) < projectKey(y) ? -1 : 1));
   return { keys: sorted.map((p) => projectKey(p)), names: sorted.map((p) => basename(p)) };
 }
-/** A run folder holding what a v3 scan writes: the render's markdown (rendered WITHOUT
- *  overrides, as the render script does), the map, the synthesis, optionally the merged graph. */
 async function runFolder({ name, map, synthesis, graphJson = null, markdown = true }) {
   const dir = tmpDir('worca-cc-wsmap-pl-');
   created.push(dir);
@@ -92,7 +81,6 @@ test('a re-scan keeps the overrides and re-applies them: a rejected edge stays o
   await setWorkspaceEdgeState(ws.id, ids.http, 'rejected');
   const manual = await addWorkspaceManualEdge(ws.id, { from: ws.projectKeys[1], to: ws.projectKeys[0], kind: 'db', display: 'table zz_audit' });
 
-  // The next scan finds the same edges; its markdown (rendered without overrides) still lists the rejected one.
   const folder = await runFolder({ name: ws.name, map: { ...map, runId: 'run00002' }, synthesis });
   assert.ok((await readFile(join(folder, WORKSPACE_SCAN_OUTPUT_FILE), 'utf8')).includes(DISPLAYS.http), 'precondition');
   const res = await finalizeWorkspaceScan({ workspaceId: ws.id, name: ws.name, projectPaths: [a, b], pipelineDir: folder });
@@ -135,7 +123,6 @@ test('the merged graph is copied into the workspace store and named on the descr
   const lines = (await readWorkspace(ws.id)).description.trimEnd().split(/\r?\n/);
   assert.equal(lines.at(-1), `Cross-project graph: ${dest} — graphify query "<question>" --graph "${dest}"`);
 
-  // A re-scan whose graph file went missing: no line, file null, mode kept, the stale copy removed.
   await finalizeWorkspaceScan({ workspaceId: ws.id, name: ws.name, projectPaths: [a, b], pipelineDir: await runFolder({ name: ws.name, map, synthesis }) });
   const again = await readWorkspaceMap(ws.id);
   assert.deepEqual(again.map.graph, { ...graph, file: null });
@@ -188,7 +175,6 @@ test('the graph copy is written aside and renamed; a refused rename falls back t
     return join(d, 'ws');
   };
 
-  // The normal path: a copy beside the old one, renamed over it — a reader never sees half a file.
   const normal = await storeDir();
   const renames = [];
   const out = await adoptGraphFile(map, {
@@ -203,7 +189,6 @@ test('the graph copy is written aside and renamed; a refused rename falls back t
   assert.equal(out.graph.file, dest);
   assert.equal(await readFile(dest, 'utf8'), body);
 
-  // A reader holds the old copy open (Windows refuses the rename): a direct copy still lands.
   const held = await storeDir();
   const refuse = async () => { throw Object.assign(new Error('resource busy'), { code: 'EBUSY' }); };
   const fallback = await adoptGraphFile(map, { pipelineDir, storeDir: held, renameFile: refuse });
@@ -212,7 +197,6 @@ test('the graph copy is written aside and renamed; a refused rename falls back t
   assert.equal(await readFile(heldDest, 'utf8'), body);
   assert.deepEqual(readdirSync(held), [WORKSPACE_GRAPH_FILE], 'the temp copy never outlives the call');
 
-  // Nothing can be written (a directory sits where the copy goes): no throw, no graph, mode kept.
   const blocked = await storeDir();
   await mkdir(join(blocked, WORKSPACE_GRAPH_FILE), { recursive: true });
   const none = await adoptGraphFile(map, { pipelineDir, storeDir: blocked });
@@ -227,7 +211,6 @@ test('a graph copy never goes through a link sitting at its temp name', { skip: 
   created.push(pipelineDir, storeDir);
   await writeFile(join(pipelineDir, WORKSPACE_GRAPH_FILE), '{"nodes":[],"links":[]}');
   writeFileSync(victim, 'mine');
-  // The name is random, so the link is planted the moment the copy is about to be made.
   const restore = patchFs('open', (orig) => async (path, ...rest) => {
     if (String(path).endsWith('.tmp')) symlinkSync(victim, String(path));
     return orig(path, ...rest);
@@ -267,7 +250,6 @@ test('scan outputs an agent swapped for links are read as missing: nothing they 
   assert.equal(out.outcome, 'failed');
   assert.equal((await readWorkspace(ws.id)).description, 'mine');
 
-  // The map and the synthesis the same way: a real document at the link's end is not this scan's.
   const { map, synthesis } = sampleMap({ keys: ws.projectKeys, name: ws.name });
   const elsewhere = await runFolder({ name: ws.name, map, synthesis, markdown: false });
   const linked = await runFolder({ name: ws.name, map: null, synthesis: null, markdown: false });

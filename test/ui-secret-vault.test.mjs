@@ -1,7 +1,3 @@
-// test/ui-secret-vault.test.mjs — the secret vault's UI (docs/secrets.md, docs/design-system.md): the one state model,
-// Settings › General › Secret vault over the real index.html, the Secrets at rest posture row, the setup assistant's
-// choice and apply step, `worca setup`'s question, the note under secret fields and the proxy card's line. Counts only,
-// never a value or a name; one primary per card; green only for a vault that is on; amber only where someone must act.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

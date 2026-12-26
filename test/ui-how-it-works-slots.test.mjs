@@ -1,6 +1,3 @@
-// test/ui-how-it-works-slots.test.mjs — where each page keeps its "How it works" button in the static shell
-// (index.html): the last control on the page's own top row, never the top bar. The controller that fills the
-// slots is covered by ui-how-it-works-dialog.test.mjs; the headers built in JS by their own suites.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,8 +6,6 @@ import { readIndexHtml } from '../src/core/read-index-html.mjs';
 const doc = new JSDOM(readIndexHtml()).window.document;
 const slotsOf = (area) => [...doc.querySelectorAll(`[data-howto-slot="${area}"]`)];
 
-// area -> the row (or the row's group of controls) the slot ends, the id just before it (null: the intro text's
-// own <div>), and its size ('md': a row of 32px buttons).
 const ROWS = {
   runs: { row: '.runs-head', before: 'runs-new-slot' },
   new: { row: '[data-view="new"] > .topbar', before: null },
@@ -95,8 +90,6 @@ test('Workspaces: its own button is the icon form, after Create workspace', () =
 
 test('the top bar holds no How it works button, and no page has two slots', () => {
   assert.equal(doc.querySelector('.topnav [id*="howto"], .topnav [data-howto-slot], .topnav-r .page-howto'), null);
-  // The pages whose header is built in JS (Chat and Design's list, Marketplace, Connectors) and the Workflows
-  // editor (its own #wfv-howto-slot) have no static slot.
   for (const area of ['chat', 'design', 'marketplace', 'connectors', 'workflows']) assert.equal(slotsOf(area).length, 0, area);
   const areas = [...doc.querySelectorAll('[data-howto-slot]')].map((s) => s.dataset.howtoSlot);
   assert.deepEqual([...new Set(areas)].sort(), [...Object.keys(ROWS), 'settings'].sort());

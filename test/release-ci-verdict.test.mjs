@@ -1,5 +1,3 @@
-// test/release-ci-verdict.test.mjs — tools/release-ci-verdict.mjs: when a release tag may publish on dev CI's
-// verdict instead of running the suite again, and the release workflow's wiring around it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -55,7 +53,6 @@ test('release workflow: publishes on ci-verdict or the fallback shards, and late
   assert.match(yml, /actions: read/);
   assert.match(yml, /if: \$\{\{ needs\.ci-verdict\.outputs\.reuse != 'true' \}\}/, 'the shards run only when dev CI cannot be reused');
   assert.match(yml, /needs: \[ci-verdict, test\]\n\s+if: \$\{\{ !cancelled\(\) && needs\.ci-verdict\.result == 'success' && \(needs\.test\.result == 'success' \|\| \(needs\.test\.result == 'skipped' && needs\.ci-verdict\.outputs\.reuse == 'true'\)\) \}\}/);
-  // A job's block runs from `  <job>:` to the next two-space-indented key.
   const jobBlock = (job) => new RegExp(`^  ${job}:\\n((?:(?!  [a-z-]+:\\n).*\\n)*)`, 'm').exec(yml)?.[1] ?? '';
   for (const [job, cond] of [['image', "needs.build-and-publish.result == 'success'"], ['release', "needs.image.result == 'success'"], ['notify-platform', "needs.release.result == 'success'"]]) {
     assert.ok(jobBlock(job).includes(`if: \${{ !cancelled() && `) && jobBlock(job).includes(cond), `${job} tests !cancelled() and ${cond}`);

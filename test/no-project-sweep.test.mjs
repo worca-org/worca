@@ -1,7 +1,3 @@
-// test/no-project-sweep.test.mjs — P3: the boot sweep moves a no-project run's unharvested work/ into its pipeline dir
-// before it reclaims the run root, rescues mounts edited inside work/, keeps a root whose copy failed, and skips a
-// root whose harvest lookup threw. run.json is agent-writable: nothing it names reaches past work/, and a work row is
-// served only as a real file inside work/.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile, rm, symlink, rename } from 'node:fs/promises';
@@ -20,7 +16,7 @@ import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { withUnopenable } from './helpers/fs-gate.mjs';
 
-useTempHome(after, 'worca-np-sweep-db-');   // the real-lookup row below writes a pipelines row
+useTempHome(after, 'worca-np-sweep-db-');
 
 const ID = 'abcd1234';
 async function noProjectRoot(extra = {}) {
@@ -31,7 +27,6 @@ async function noProjectRoot(extra = {}) {
   await writeRunManifest(root, { pipelineId: ID, runRootMode: 'detached', isWorkspace: false, workMode: 'none', members: [], ...extra });
   return { home, root };
 }
-// statusOf is SYNC (worktree.mjs never awaits it); retainOf / membersOf / pipelineDirOf are awaited.
 const lookups = (home, harvestWorkOf) => ({
   worcaHome: home, statusOf: () => 'done', retainOf: async () => null, membersOf: async () => [],
   pipelineDirOf: async () => join(home, 'p'), log: () => {}, harvestWorkOf,
@@ -101,7 +96,6 @@ test('an engine config file the agent wrote as its result leaves work/ with the 
 });
 
 test('a skill edited inside work/ that cannot be looked at for now keeps the root, work/ and the skill for the next start', async () => {
-  // Its folder cannot be opened, or only the file, which can still be removed.
   for (const [match, how] of [[(name) => name === 'skills'], [(name) => name === 'SKILL.md', { call: 'open' }]]) {
     const src = tmpDir('worca-np-sweep-skill-');
     await writeFile(join(src, 'SKILL.md'), 'v1');
@@ -166,7 +160,7 @@ test('run.json is agent-writable: an injected path never reaches past its checko
   await mkdir(linked, { recursive: true });
   await mkdir(join(base, 'outside', 'skills', 'demo'), { recursive: true });
   await writeFile(join(base, 'outside', 'skills', 'demo', 'SKILL.md'), 'keep');
-  try { await symlink(join(base, 'outside'), join(linked, '.claude')); } catch (e) { if (e.code !== 'EPERM') throw e; }   // Windows without the privilege: skip that half
+  try { await symlink(join(base, 'outside'), join(linked, '.claude')); } catch (e) { if (e.code !== 'EPERM') throw e; }
   assert.deepEqual(await removeInjectedPaths(linked, [{ path: '.claude/skills/demo', kind: 'skill' }]), ['.claude/skills/demo']);
   assert.equal(await readFile(join(base, 'outside', 'skills', 'demo', 'SKILL.md'), 'utf8'), 'keep', 'a parent swapped for a link is not followed');
   const src = join(base, 'src');
@@ -178,8 +172,6 @@ test('run.json is agent-writable: an injected path never reaches past its checko
   assert.deepEqual(await rescueModifiedMounts({ baseDir: join(base, 'victim'), pipelineDir, scope: '../..', entries: [{ path: 'precious.txt', kind: 'skill', source: join(src, 'SKILL.md') }] }), [], 'never write past stray/');
   assert.equal(existsSync(join(base, 'x', 'precious.txt')), false);
   assert.deepEqual(await rescueModifiedMounts({ baseDir: linked, pipelineDir, scope: NO_PROJECT_KEY, entries: [{ path: '.claude/skills/demo', kind: 'skill', source: src }] }), [], 'never read through a link');
-  // A `.claude` the project itself links elsewhere holds worca's mounts too: an edit there is still rescued and the mount
-  // still leaves at teardown, once the link was recorded before the run's agents started.
   const repo = join(base, 'runs', 'beef0001', 'repos', 'demo-00000001');
   await mkdir(repo, { recursive: true });
   await mkdir(join(base, 'shared', 'skills', 'demo'), { recursive: true });
@@ -235,7 +227,6 @@ test('a resume\'s skill mount never removes an agent\'s own skill in work/, nor 
   await writeFile(join(projectsRoot, '.claude', 'skills', 'rootskill', 'SKILL.md'), '---\nname: rootskill\n---\n');
   const assemble = (root, work) => assembleRunContext({ runRoot: root, homeDir: join(home, 'user'), projectsRoot,
     members: [{ projectKey: NO_PROJECT_KEY, projectName: 'No project', projectDir: work, worktreeDir: work, workMode: 'none' }] });
-  // (a) a skill the agent wrote in work/ survives the resume; worca's own mount is re-mounted under its own name, no warning
   const rootA = join(home, 'runs', 'abcd1236');
   const workA = join(rootA, 'work');
   await mkdir(workA, { recursive: true });
@@ -247,7 +238,6 @@ test('a resume\'s skill mount never removes an agent\'s own skill in work/, nor 
   assert.equal(await readFile(join(workA, '.claude', 'skills', 'my-skill', 'SKILL.md'), 'utf8'), 'the agent\'s work');
   assert.ok(existsSync(join(workA, '.claude', 'skills', 'rootskill', 'SKILL.md')));
   assert.deepEqual(resumed.warnings.filter((w) => /skill/.test(w)), []);
-  // (b) work/.claude swapped for a link before the pause: nothing behind it is removed or written
   const rootB = join(home, 'runs', 'abcd1237');
   const workB = join(rootB, 'work');
   await mkdir(workB, { recursive: true });
@@ -256,7 +246,7 @@ test('a resume\'s skill mount never removes an agent\'s own skill in work/, nor 
   await mkdir(join(victim, 'skills', 'alpha'), { recursive: true });
   await writeFile(join(victim, 'skills', 'alpha', 'SKILL.md'), 'keep');
   let linked = true;
-  try { await symlink(victim, join(workB, '.claude'), 'junction'); } catch (e) { if (e.code !== 'EPERM') throw e; linked = false; }   // Windows without the privilege: skip that half
+  try { await symlink(victim, join(workB, '.claude'), 'junction'); } catch (e) { if (e.code !== 'EPERM') throw e; linked = false; }
   if (linked) {
     await assemble(rootB, workB);
     assert.equal(await readFile(join(victim, 'skills', 'alpha', 'SKILL.md'), 'utf8'), 'keep', 'the link target keeps its skills');
@@ -298,7 +288,6 @@ test('a no-project run\'s strict arms: a .claude inside work/ swapped for a link
     return o;
   };
   const entry = (home) => ({ path: join('.claude', 'skills', 'demo'), kind: 'skill', source: join(home, 'no-such-source') });
-  // the boot sweep (worktree.mjs sweepRunRoots: strict for a 'none' manifest)
   {
     const { home, root } = await noProjectRoot();
     await writeRunManifest(root, { pipelineId: ID, runRootMode: 'detached', isWorkspace: false, workMode: 'none', members: [], injectedPaths: { [NO_PROJECT_KEY]: [entry(home)] } });
@@ -309,7 +298,6 @@ test('a no-project run\'s strict arms: a .claude inside work/ swapped for a link
     assert.equal(existsSync(join(home, 'p', 'stray', NO_PROJECT_KEY)), false, 'sweep: nothing rescued through it');
     await rm(home, { recursive: true, force: true });
   }
-  // a resume's stale-skill prune (run-context.mjs: strict for a sole 'none' member)
   {
     const { home, root } = await noProjectRoot();
     await writeRunManifest(root, { pipelineId: ID, runRootMode: 'detached', isWorkspace: false, workMode: 'none', members: [], injectedPaths: { [NO_PROJECT_KEY]: [entry(home)] } });
@@ -335,7 +323,6 @@ test('a work row is served only as a real file inside work/, never a link plante
   const row = findPipelineRowById(id);
   assert.equal((await resolveIndexedArtifactForRow(row, 'work/a.md')).text, 'mine');
   assert.equal((await resolveIndexedArtifactForRow(row, 'work/site/index.html')).text, '<p>mine</p>');
-  // a process that outlived the run (its cwd moved with work/) swaps files for links after the index
   await mkdir(join(worcaHome(), 'elsewhere'), { recursive: true });
   await writeFile(join(worcaHome(), 'elsewhere', 'index.html'), 'not yours');
   await rm(join(p.dir, 'work', 'a.md'));
@@ -343,7 +330,7 @@ test('a work row is served only as a real file inside work/, never a link plante
   try {
     await symlink(join(worcaHome(), 'elsewhere', 'index.html'), join(p.dir, 'work', 'a.md'));
     await symlink(join(worcaHome(), 'elsewhere'), join(p.dir, 'work', 'site'));
-  } catch (e) { if (e.code === 'EPERM') return; throw e; }   // Windows without the privilege
+  } catch (e) { if (e.code === 'EPERM') return; throw e; }
   assert.equal(await resolveIndexedArtifactForRow(row, 'work/a.md'), null, 'a file swapped for a link');
   assert.equal(await resolveIndexedArtifactForRow(row, 'work/site/index.html'), null, 'a folder swapped for a link');
 });

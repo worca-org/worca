@@ -1,4 +1,3 @@
-// feedback.mjs (#555): toasts, button states, field errors, card alerts, dirty Save.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -85,7 +84,6 @@ test('notify warn/err without action close after 10 s, paused by hover and focus
     mock.timers.tick(1);
     assert.equal(toasts(doc).length, 0, `${tone} gone at 10 s`);
   }
-  // A button that is not built (no run function) does not buy the longer time.
   notify({ tone: 'warn', title: 'x', action: { label: 'Open' } }, { doc });
   mock.timers.tick(10000);
   assert.equal(toasts(doc).length, 0);
@@ -172,12 +170,12 @@ test('(v4) withButton re-attaches the ORIGINAL children: a cached label node sta
   const { document: doc } = fresh();
   doc.body.insertAdjacentHTML('beforeend', '<button id="go" class="btn btn-primary"><svg id="play"></svg><span id="lbl">Start run</span></button>');
   const btn = doc.getElementById('go');
-  const label = doc.getElementById('lbl');                 // what app.js caches as el.startBtnLabel
+  const label = doc.getElementById('lbl');
   mock.timers.enable({ apis: ['setTimeout'] });
   t.after(() => mock.timers.reset());
   let release;
   const p = withButton(btn, () => new Promise((r) => { release = r; }), { busy: 'Starting…', done: 'Started' });
-  label.textContent = 'Schedule';                           // app code writes while busy
+  label.textContent = 'Schedule';
   release({ ok: true });
   await p;
   mock.timers.tick(2000);
@@ -306,7 +304,6 @@ test('trackDirty + withButton: Save disabled until a change, reverting disables,
       a.value = '2'; a.dispatchEvent(new w.Event('input', { bubbles: true }));
       mock.timers.enable({ apis: ['setTimeout'] });
       try {
-        // No idleDisabled passed: the tracker alone decides the idle state.
         const r1 = await withButton(save, async () => { d.markClean(); return { ok: true }; });
         assert.equal(r1.ok, true);
         let calls = 0;
@@ -355,9 +352,8 @@ test('dismissSubject: focus inside a removed toast goes back', () => {
   assert.equal(doc.activeElement, trig);
 });
 
-// ---- placement: the stack keeps clear of any row that holds a primary button ----------------------------------------
 const box = (left, top, right, bottom) => ({ left, top, right, bottom });
-const STACK = box(1000, 600, 1380, 800);                        // 200 px of toasts, resting bottom right
+const STACK = box(1000, 600, 1380, 800);
 
 test('toastLift: the smallest lift that clears every row under the stack', async () => {
   const row = (top, bottom, left = 900, right = 1400) => box(left, top, right, bottom);
@@ -380,20 +376,17 @@ test('toastLift: the smallest lift that clears every row under the stack', async
       assert.equal(toastLift(STACK, [row(760, 796)], { minTop: 590 }), 0);
     } },
     { name: 'clearing a high row would push the stack off the top: the on-screen lift that overlaps fewest', run: () => {
-      const tall = box(1000, 100, 1380, 800);                   // only 92 px of room above
+      const tall = box(1000, 100, 1380, 800);
       assert.equal(toastLift(tall, [row(300, 336)]), 0, 'never lifted off the screen');
-      // Lifting over the low row (52) stays on screen and leaves only the high one covered.
       assert.equal(toastLift(tall, [row(760, 796), row(300, 336)]), 52);
     } },
   ]);
 });
 
-/** A rect on a jsdom node (jsdom lays nothing out); null hides it. */
 const place = (node, rect) => {
   node.getClientRects = () => (rect ? [rect] : []);
   node.getBoundingClientRect = () => rect || box(0, 0, 0, 0);
 };
-/** A window whose toast region rests at STACK, however it is transformed; frames run by hand. */
 function layoutWindow(body) {
   const w = fresh();
   const doc = w.document;
@@ -419,7 +412,7 @@ test('placeToasts writes --toast-lift from the real DOM, the same every time, an
   const { doc, region, lift } = layoutWindow(FOOT);
   notify({ tone: 'err', title: 'x', timeout: 0 }, { doc });
   placeFoot(doc, 760);
-  assert.equal(placeToasts(doc), 52);                           // the buttons' line (760), not the footer box (748)
+  assert.equal(placeToasts(doc), 52);
   assert.equal(lift(), '52px');
   let writes = 0;
   const set = region.style.setProperty.bind(region.style);
@@ -429,7 +422,7 @@ test('placeToasts writes --toast-lift from the real DOM, the same every time, an
   for (const n of doc.querySelectorAll('footer, footer button')) place(n, null);
   assert.equal(placeToasts(doc), 0);
   assert.equal(lift(), '');
-  placeFoot(doc, 960);                                          // scrolled out of the viewport
+  placeFoot(doc, 960);
   assert.equal(placeToasts(doc), 0);
 });
 
@@ -440,7 +433,7 @@ test('placeToasts: a tall parent counts only its button line, and a button in a 
   act.classList.add('btn-primary');
   place(act, box(1050, 700, 1120, 730));
   place(act.parentElement, box(1040, 640, 1370, 740));
-  place(doc.querySelector('form'), box(0, 0, 1440, 900));       // the whole viewport
+  place(doc.querySelector('form'), box(0, 0, 1440, 900));
   place(doc.getElementById('a'), box(1100, 100, 1180, 136));
   place(doc.getElementById('b'), box(1190, 100, 1290, 136));
   assert.equal(placeToasts(doc), 0);
@@ -456,7 +449,7 @@ test('notify schedules placement, a later row re-places, and an empty region res
   assert.equal(frames.length, 1, 'one frame for any number of changes');
   frame();
   assert.equal(lift(), '');
-  doc.getElementById('host').innerHTML = FOOT;                  // the run card arrives after the toast
+  doc.getElementById('host').innerHTML = FOOT;
   placeFoot(doc, 760);
   await mutations();
   frame();
@@ -488,7 +481,7 @@ test('notify schedules placement, a later row re-places, and an empty region res
   notify({ tone: 'err', title: 'c', timeout: 0 }, { doc });
   frame();
   assert.equal(lift(), '52px', 'watching again with the next toast');
-  doc.getElementById('toasts').replaceChildren();               // emptied without dismiss()
+  doc.getElementById('toasts').replaceChildren();
   await mutations();
   frame();
   assert.equal(lift(), '');

@@ -1,5 +1,3 @@
-// test/codex-ask-adapter.test.mjs — what Ask on Codex needs from the codex adapter (cascading-settings-design.md §4.6,
-// D13, D15, D16; Task 0's record in plans/ask-on-codex-spike.md).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, readFileSync, chmodSync, utimesSync } from 'node:fs';
@@ -20,8 +18,6 @@ const dirs = [];
 const tmp = () => { const d = tmpDir('worca-codex-ask-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
-// The spawn tests below pass a short list explicitly (askLockdown accepts a list): what they cover is the MCP / image /
-// env path, not the list itself.
 const CANDIDATE_LOCKDOWN = ['--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"', '--ignore-rules'];
 
 test('the lockdown (plans/ask-on-codex-spike.md (h)): no shell, no image viewer, no web search, sub-agent switches off; code mode stays on', () => {
@@ -143,7 +139,7 @@ test('runCodexProcess: an Ask lockdown spawn reads the MCP config, keeps its env
   const fake = fakeCodex(dir, 'ok');
   const cfg = join(dir, 'mcp.json');
   writeFileSync(cfg, JSON.stringify({ mcpServers: { worca: { type: 'stdio', command: process.execPath, args: ['/s.mjs'], env: { WORCA_ASK_RELAY_TOKEN: 'tok-SECRET', WORCA_ASK_ENGINE: 'codex' } } } }));
-  process.env.CODEX_TEST_MARK = '1';   // codex's own prefix rides even a scrubbed env
+  process.env.CODEX_TEST_MARK = '1';
   try { await runCodexProcess({ cwd: dir, bin: fake.bin, prompt: 'P', sandbox: 'read-only', askLockdown: CANDIDATE_LOCKDOWN, mcpConfigPath: cfg, images: ['/img/a.png'], envScrub: true, envAllowlist: [], usageDir: dir }); }
   finally { delete process.env.CODEX_TEST_MARK; }
   const args = fake.args();
@@ -152,8 +148,6 @@ test('runCodexProcess: an Ask lockdown spawn reads the MCP config, keeps its env
   assert.equal(args.join(' ').includes('tok-SECRET'), false);
   assert.equal(fake.env().WORCA_ASK_RELAY_TOKEN, 'tok-SECRET');
   assert.equal(fake.env().WORCA_ASK_ENGINE, 'codex');
-  // codex gives an MCP server a short default env plus env_vars: every name codex itself got is listed, so the worca
-  // server sees the same env a Claude chat's child inherits.
   const names = JSON.parse(args.find((a) => a.startsWith('mcp_servers.worca.env_vars=')).slice('mcp_servers.worca.env_vars='.length));
   for (const k of ['PATH', 'HOME', 'CODEX_TEST_MARK']) assert.ok(names.includes(k), k);
   assert.equal(fake.env().CODEX_TEST_MARK, '1');
@@ -264,8 +258,6 @@ test('runCodexProcess: maxTurns caps the main agent\'s tool calls with a turnCap
   assert.equal(ok.text, 'done', 'at the cap, not past it: the turn runs out');
 });
 
-// A turn stopped before `turn.completed` (the only usage `exec --json` reports) still ran: codex recorded its usage in
-// the thread's session file under CODEX_HOME, as `token_count` events (total_token_usage, cumulative for the thread).
 const CAPPED = '00000000-0000-4000-8000-0000000000ae';
 const tokenCount = (input, output, cached = 0, { rate_limits, timestamp } = {}) => JSON.stringify({ ...(timestamp ? { timestamp } : {}), type: 'event_msg', payload: { type: 'token_count',
   info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: 0, output_tokens: output, reasoning_output_tokens: 0 } },
@@ -293,7 +285,6 @@ test('codexRolloutUsage: the last token_count of the thread\'s session file; nul
   assert.equal(codexRolloutUsage(tmp(), CAPPED), null);
 });
 
-// The plan-limit reading (the usage rings): `payload.rate_limits` on the same last token_count line.
 useTempHome(after, 'worca-codex-limits-');
 const TS = '2026-11-18T12:00:00.000Z';
 const T = Date.parse(TS);
@@ -370,8 +361,6 @@ test('latestCodexRolloutLimits: finds newest valid rollout reading across homes,
   });
 });
 
-// Review of PR 1933, finding 3: the rings read the main `codex` bucket only; a later bucket of the same turn
-// (`premium`, a per-model limit) never stands in for it, with windows or without.
 test('codexRolloutLimits: the codex bucket wins over a later premium bucket that has windows', () => {
   const home = codexHomeWithRollout([
     tokenCount(1, 1, 0, { timestamp: '2026-12-12T10:00:00.000Z', rate_limits: { limit_id: 'codex', primary: win(100, 300, { resets_at: 1797116906 }), secondary: win(31, 10080, { resets_at: 1797659979 }) } }),
@@ -390,8 +379,6 @@ test('codexRolloutLimits: a file with only a premium bucket gives no reading; no
   assert.deepEqual(codexRolloutLimits(noId, CAPPED).windows, [{ kind: 'session', pct: 9, resetsAt: 1790439000000 }]);
 });
 
-// Review of PR 1933, finding 2: across the newest rollouts the reading with the newest `observedAt` wins, not the one in
-// the file touched last.
 function rolloutAt(home, name, lines, mtimeIso) {
   const dir = join(home, 'sessions', '2026', '12', '12');
   mkdirSync(dir, { recursive: true });
@@ -476,7 +463,6 @@ test('runCodexProcess: a capped turn books what it spent (from the session file)
 test('runCodexProcess: a resume after a stopped turn is charged only its own turn', POSIX, async () => {
   const dir = tmp();
   writeFileSync(join(dir, `${CAPPED}.json`), JSON.stringify({ input: 1000, cached: 0, cacheWrite: 0, output: 10, reasoning: 0 }));
-  // The stopped turn reached 3000/50; the run then stops on a failed turn, still before turn.completed.
   const home = codexHomeWithRollout([tokenCount(1000, 10), tokenCount(3000, 50)]);
   const fake = fakeCodex(dir, null, { lines: [{ type: 'thread.started', thread_id: CAPPED }, { type: 'turn.failed', error: { message: 'boom' } }] });
   const events = [];

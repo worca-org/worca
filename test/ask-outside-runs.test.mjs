@@ -1,6 +1,3 @@
-// test/ask-outside-runs.test.mjs — chat flow C2: a run whose task came from outside (a tracker task, a Git event,
-// Watch PR, or a rerun or round of one), judged on the real pipelines rows (src/core/ask/outside-runs.mjs): the lookup,
-// the stored-reply fallback and the chat's mark.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -12,7 +9,6 @@ import { runFromOutside, chatReadOutside, markIfRunFromOutside } from '../src/co
 useTempHome(after, 'worca-cc-outside-runs-');
 
 let n = 0;
-/** A pipelines row of this source, started by, rerun link and branch; → its id. */
 function seed({ source = 'prompt', startedBy = null, rerunOf = null, branch = null } = {}) {
   n += 1;
   const id = `0000000${n}`.slice(-8) + '-0000-4000-8000-000000000000';
@@ -22,7 +18,6 @@ function seed({ source = 'prompt', startedBy = null, rerunOf = null, branch = nu
   return id;
 }
 const roundOf = (pipelineId) => ({ name: 'worca-cc/x', roundOf: { pipelineId, round: 2 } });
-/** A conflict fix of a Watch PR round of the person's own run: roundOf names round 1, resolves the round. → its id */
 function resolveOfWatchRound() {
   const own = seed({ source: 'prompt' });
   const watch = seed({ startedBy: 'pr-watch', branch: roundOf(own) });
@@ -47,7 +42,6 @@ test('runFromOutside: the real rows', () => {
 
 test('runFromOutside: a lookup that throws counts as outside', () => {
   assert.equal(runFromOutside('r1', { find: () => { throw new Error('locked'); } }), true);
-  // A throw in the walk (a link lookup) counts too.
   let calls = 0;
   const find = () => { calls += 1; if (calls > 1) throw new Error('locked'); return { id: 'r1', source_type: 'prompt', rerun_of: 'r0' }; };
   assert.equal(runFromOutside('r1', { find }), true);

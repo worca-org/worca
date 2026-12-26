@@ -1,9 +1,3 @@
-// src/core/ask/proposal-preset.mjs — propose_run's presetId (docs/run-presets.md "Chat", #712 slice 3).
-// The preset's picks fill what the model did not pass; the validator then checks the merged input like any proposal,
-// so a gone guardrail set, workflow or model is named by the usual errors. "As is" (D9): a preset that runs on
-// Permissive — or names no guardrails, which a start reads as the install default (Permissive on an install from
-// before v71, defaultGuardrailSetId), so it is refused too — never
-// becomes a card unless the model names guardrailsId itself.
 import { DEFAULT_WORKFLOW_ID } from '../../shared/workflow-capabilities.mjs';
 
 export const PRESET_PROPOSAL_ERRORS = Object.freeze({
@@ -18,14 +12,12 @@ const FILL_KEYS = ['workflowId', 'engine', 'guardrailsId', 'tags', 'sameAsSource
 const CARD_SETUP_KEYS = ['humanInLoop', 'nightMode', 'mcpOptOut', 'syncBeforeStart', 'mock'];
 const given = (v) => v !== undefined && v !== null && v !== '';
 
-/** @returns {{ input: object, errors: string[], cardPreset: object }} */
 export function presetProposalInput(preset, inp) {
   const s = preset.setup || {};
   const errors = [];
   const input = { ...inp };
   delete input.presetId;
   const scope = preset.scope || { kind: 'global', ref: null };
-  // Trimmed, as the validator's str() reads them: ' demo-00000001 ' is that project.
   const pk = String(inp.projectKey ?? '').trim();
   const ws = String(inp.workspaceId ?? '').trim();
   if (scope.kind !== 'global' && !pk && !ws) {

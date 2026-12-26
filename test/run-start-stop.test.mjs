@@ -1,7 +1,3 @@
-// test/run-start-stop.test.mjs
-// A Stop while a run starts, at each git call it makes in the project's own folder. The git on the PATH holds one call
-// until the run is stopped and ignores the SIGTERM that a Stop sends: it does what it was started for all the same, as a
-// git that is faster than its signal does. A file of its own: the PATH is the whole process's.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -20,8 +16,6 @@ const REAL = process.platform === 'win32' ? 'git' : execFileSync('/bin/sh', ['-c
 const git = (cwd, ...args) => execFileSync(REAL, ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const said = (cwd, ...args) => { try { return git(cwd, ...args); } catch { return null; } };
 
-/** `fn({ stopAt })` with a git that holds the first call whose words contain `held`, before it does its work or (`done`) once
- *  it has. `stopAt(run)` stops the run while it is held and lets it go on. Resolves with the calls that began after the Stop. */
 async function withHeldGit(held, fn, { done = false } = {}) {
   const bin = tmpDir('worca-start-stop-bin-');
   const [log, began, goOn, ended] = ['log', 'began', 'go-on', 'ended'].map((n) => join(bin, n));
@@ -48,7 +42,7 @@ exec '${REAL}' "$@"
   try {
     await fn({ stopAt });
     // Why: The stopped run leaves this git at work, and it may still write while the test looks.
-    await waitFor(() => existsSync(ended), { timeout: 20_000 });   // the run does not wait for it
+    await waitFor(() => existsSync(ended), { timeout: 20_000 });
   } finally { writeFileSync(goOn, ''); process.env.PATH = path; guardTesting.clearMemo(); }
   return lines().slice(before);
 }
@@ -56,7 +50,6 @@ exec '${REAL}' "$@"
 const folder = () => { const dir = realpathSync(tmpDir('worca-start-stop-')); writeFileSync(join(dir, 'a.txt'), 'a\n'); writeFileSync(join(dir, 'b.txt'), 'b\n'); return dir; };
 const repo = () => { const dir = folder(); git(dir, 'init', '-q', '-b', 'main'); return dir; };
 const withCommit = () => { const dir = repo(); git(dir, 'add', 'a.txt'); git(dir, 'commit', '-qm', 'x'); return dir; };
-/** What a start can change in the repository `dir`. */
 const look = (dir) => (existsSync(join(dir, '.git')) ? {
   head: said(dir, 'rev-parse', '--verify', '-q', 'HEAD'), status: said(dir, 'status', '--porcelain'), staged: said(dir, 'ls-files', '-s'),
   identity: said(dir, 'config', '--local', '--get-regexp', '^user\\.'),
@@ -129,7 +122,7 @@ test('the base branch does not move once the run is stopped, and no branch is ma
   const sync = { members: { [projectKey(dir)]: { enabled: true } } };
   const here = () => [git(dir, 'rev-parse', 'refs/heads/main'), git(dir, 'branch', '--list'), git(dir, 'status', '--porcelain')];
   const was = here();
-  for (const [source, at] of [['late', 'fetch'], ['main', 'fetch'], ['main', 'rev-list']]) {   // `late` first: a fetch brings it
+  for (const [source, at] of [['late', 'fetch'], ['main', 'fetch'], ['main', 'rev-list']]) {
     const run = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, branch: { source }, sync });
     let r;
     const calls = await withHeldGit(at, async ({ stopAt }) => { [r] = await Promise.all([run.run(), stopAt(run)]); });

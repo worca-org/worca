@@ -1,4 +1,3 @@
-// test/db-migrate-v68.test.mjs — v68 (labels slice 1): the run_labels table, one row per (run, label)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

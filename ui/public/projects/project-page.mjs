@@ -1,4 +1,3 @@
-// ui/public/projects/project-page.mjs — the page of one project: its tabs, its facts, and removing it.
 import { setRunButton } from '../icons.mjs';
 import { copyFromButton } from '../copy-button.mjs';
 import { jsonFetch, jsonResult, refusalText } from '../http.mjs';
@@ -26,13 +25,6 @@ import { LAST_PROJECT_KEY } from './folder-browser.mjs';
 
 const capFirst = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 
-// ---------------------------------------------------------------------------
-// Project page (#projects/<key>[/memory[/<name>]])
-// ---------------------------------------------------------------------------
-// The param after "projects/" is "<key>" (Overview), "<key>/team" (Team tab), "<key>/memory"
-// (Memory tab), "<key>/memory/<enc name>" (that file open) or "<key>/away" (Away mode tab). Keys are `<slug>-<8hex>`
-// (store.mjs#projectKey) and never contain "/", so the first slash splits key from tab. An
-// unknown tab word reads as Overview (the hash is left alone, as History leaves an odd param alone).
 const PROJ_TABS = ['overview', 'team', 'memory', 'settings', 'away', 'mcp', 'actions', 'automations'];
 export function parseProjParam(param = '') {
   const s = String(param || '');
@@ -46,19 +38,16 @@ export function parseProjParam(param = '') {
   if (tab === 'memory') return { key, tab, sub };
   return { key, tab: tab === 'away' ? 'settings' : (PROJ_TABS.includes(tab) && tab !== 'overview' ? tab : 'overview'), sub: '', redirected: tab === 'away' };
 }
-// The canonical param for a tab: Overview is plain '<key>', never '<key>/overview'.
 export function projParamFor(key, tab = 'overview', sub = '') {
   if (tab === 'team' || tab === 'settings' || tab === 'mcp' || tab === 'actions' || tab === 'automations') return `${key}/${tab}`;
   if (tab !== 'memory') return key;
   return sub ? `${key}/memory/${encodeURIComponent(sub)}` : `${key}/memory`;
 }
 
-// ---- tabs ----
 export const PD_TAB_ICONS = {
   overview: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>',
   memory: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"></path><path d="M4 20.5V5.5M8 7h8M8 10.5h6"></path></svg>',
   map: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"></circle><circle cx="19" cy="5" r="2.5"></circle><circle cx="19" cy="19" r="2.5"></circle><path d="M7.3 10.9l9.4-4.8M7.3 13.1l9.4 4.8"></path></svg>',
-  // Away mode: a door with an arrow leaving it (the developer is away).
   away: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"></path><path d="M10 16l-4-4 4-4M6 12h9"></path></svg>',
   settings: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>',
   team: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"></circle><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6S13.9 16 14.5 19"></path><circle cx="17.5" cy="9.5" r="2.4"></circle><path d="M15.5 14.6c2.7 0 4.4 1.4 5 4.4"></path></svg>',
@@ -67,7 +56,6 @@ export const PD_TAB_ICONS = {
   automations: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"></path></svg>',
 };
 
-// ---- Overview tab ----
 export function pdStatCard(kind, label, value, sub, { tag = 'div', mono = false } = {}) {
   const card = document.createElement(tag);
   card.className = `pd-ov-card pd-ov-card-${kind}`;
@@ -80,9 +68,6 @@ export function pdStatCard(kind, label, value, sub, { tag = 'div', mono = false 
 }
 const histTs = (v) => (typeof v === 'number' ? v : (Date.parse(String(v || '')) || 0));
 
-// ---- Branch card (project page) / Branches card (workspace page) ----
-// The stat-card shape (label, short value, one sub line) with the lists' one action. Filled from
-// state.syncChips by paintPdBranchCards, which paintSyncChips calls after every status read.
 export function pdBranchCard(kind, label) {
   const card = pdStatCard(kind, label, '…', 'checking…');
   card.classList.add('pd-ov-branch');
@@ -102,9 +87,6 @@ const readDependents = async (query) => {
   const { ok, data } = await jsonResult('GET', `/api/schedules/dependents?${query}`);
   return ok && Array.isArray(data.dependents) ? data.dependents : [];
 };
-// Scheduled runs that depend on something about to be removed — so the confirmation can NAME
-// them. `query` is one of workflowId= / projectDir= / workspaceId=. Never blocks the removal:
-// a failed lookup just omits the note.
 export async function scheduleDependentsNote(query, consequence) {
   const dependents = await readDependents(query);
   if (!dependents.length) return '';
@@ -113,8 +95,6 @@ export async function scheduleDependentsNote(query, consequence) {
   return `\n\n${dependents.length === 1 ? 'A scheduled run depends' : `${dependents.length} scheduled runs depend`} on it: ${names}${more}. ${consequence}`;
 }
 
-// Run chains: the runs that wait for a pipeline about to be archived. Its own sentence, not
-// scheduleDependentsNote's — the Archive copy is pinned and this is appended to it verbatim.
 export async function afterDependentsNote(query) {
   const dependents = await readDependents(query);
   if (!dependents.length) return '';
@@ -133,9 +113,6 @@ export function createProjectPage({ host: el, deps }) {
     openPolicyEnableDialog, openTmEnableDialog,
   } = deps;
 
-  // The project page's side of a team status: the Team tab's block (the full cell, its controls
-  // included) and the Overview's stat card. `which` is 'metrics' | 'policy'. A page that is not
-  // open, or whose tab is not built yet, paints nothing — the tab builder calls back in.
   function paintPdTeam(which, s) {
     if (!projDetail || !projDetail.screen) return;
     const screen = projDetail.screen;
@@ -156,21 +133,19 @@ export function createProjectPage({ host: el, deps }) {
   const projectByKey = (key) => state.projects.find((x) => x && x.key === key) || null;
   const projectHistoryRows = (key) => (deps.historyCache.historyAll || []).filter((r) => r && r.projectKey === key);
 
-  let projDetail = null;      // { key, name, screen, memCtl, teamCtl, memView } while a page is open
-  let projReturnFocus = '';   // the key of the row that opened the page; closeProjDetail hands focus back
+  let projDetail = null;
+  let projReturnFocus = '';
 
   function routeProjectDetail(param, { instant = false } = {}) {
     const parsed = parseProjParam(param);
     if (!parsed) { closeProjDetail({ instant }); return; }
-    if (parsed.redirected) { try { window.history.replaceState(null, '', `#projects/${projParamFor(parsed.key, parsed.tab)}`); } catch { /* sandboxed */ } }
+    if (parsed.redirected) { try { window.history.replaceState(null, '', `#projects/${projParamFor(parsed.key, parsed.tab)}`); } catch {} }
     const p = projectByKey(parsed.key);
     if (!p) {
       closeProjDetail({ instant });
       setProjectsMsg(`project "${parsed.key}" is not registered here`, 'err');
       return;
     }
-    // The same project is already open: a tab hop, or the hashchange echo of a route the page
-    // itself wrote (a pill click, a memory Save). Never remount — that would drop the editor.
     if (projDetail && projDetail.key === parsed.key) { activateProjTab(parsed.tab, parsed.sub); return; }
     openProjDetail(p, parsed, { instant });
   }
@@ -183,15 +158,13 @@ export function createProjectPage({ host: el, deps }) {
     const host = el.projDetail;
     const shell = el.projShell;
     if (!host || !shell) return;
-    teardownProjDetail();                     // a page->page hop never passes closeProjDetail
+    teardownProjDetail();
     host.innerHTML = '';
-    host.scrollTop = 0;                       // a prior visit's scroll must not carry over
+    host.scrollTop = 0;
     const screen = $('#proj-detail-tpl').content.firstElementChild.cloneNode(true);
     host.appendChild(screen);
     projDetail = { key: p.key, name: p.name, screen, memCtl: null, teamCtl: null, memView: 'notes' };
 
-    // Handlers close over the KEY and re-resolve the row at click time: a projects-changed
-    // rebuild replaces the object in state.projects.
     screen.querySelector('.pd-back').addEventListener('click', () => { void leaveProjDetail(); });
     screen.querySelector('.pd-new').addEventListener('click', () => { newPipelineForProject(p.key); });
     screen.querySelector('.pd-history').addEventListener('click', () => { openRunsForProject(p.key); });
@@ -201,7 +174,7 @@ export function createProjectPage({ host: el, deps }) {
       if (action) openProjectGitModal(p.key, action, () => projDetail && projDetail.screen.querySelector('.pd-git'));
     });
     paintProjHeader(screen, p);
-    deps.toolPanel?.syncIcons();   // the cloned header's terminal opener says whether the panel is open
+    deps.toolPanel?.syncIcons();
     initPdTabs(screen, p);
     activateProjTab(parsed.tab, parsed.sub);
 
@@ -226,7 +199,6 @@ export function createProjectPage({ host: el, deps }) {
     const path = screen.querySelector('.pd-path');
     path.textContent = p.path;
     path.title = p.path;
-    // The path lives here only (the Overview no longer repeats it): one line, and a copy button.
     const copy = screen.querySelector('.pd-path-copy');
     if (copy && !copy.dataset.wired) {
       copy.dataset.wired = '1';
@@ -240,7 +212,6 @@ export function createProjectPage({ host: el, deps }) {
     paintProjGitButton(screen, p);
   }
 
-  /** The header's Use git / Link remote (project-git.mjs#gitActionFor); hidden when neither applies. */
   function paintProjGitButton(screen, p) {
     const btn = screen && screen.querySelector('.pd-git');
     if (!btn) return;
@@ -250,8 +221,6 @@ export function createProjectPage({ host: el, deps }) {
     if (action) btn.querySelector('.pd-git-label').textContent = GIT_DIALOG[action].button;
   }
 
-  // "Show in Runs" is live only while History has rows for this project: without rows the
-  // Runs list has no group of this project's to reveal.
   function syncProjHistoryButton(screen, key) {
     const btn = screen.querySelector('.pd-history');
     if (!btn) return;
@@ -266,24 +235,17 @@ export function createProjectPage({ host: el, deps }) {
     projDetail = null;
   }
 
-  // Back / Escape from a page whose Memory editor holds an unsaved draft asks first. Only the two
-  // exits the page itself owns pass through here — browser Back and a typed hash cannot be
-  // intercepted and leave without asking, exactly as the retired list expander did.
   async function leaveProjDetail() {
     const ctl = projDetail && projDetail.memCtl;
     if (ctl && ctl.dirty()) {
-      // One macrotask later, past the keystroke that got us here: the modal registers its own
-      // document keydown listener while opening, and the Escape arm below runs in the CAPTURE pass
-      // of that same keydown — the bubble pass at document would hand the key to the fresh listener
-      // and close the prompt before it was seen. A click never reaches the modal's listeners.
       await new Promise((r) => setTimeout(r, 0));
-      if (!projDetail || projDetail.memCtl !== ctl) return;   // the page went away meanwhile
+      if (!projDetail || projDetail.memCtl !== ctl) return;
       const ok = await confirmModal({
         title: 'Discard changes',
         message: 'The memory editor has unsaved changes. Leave the page and discard them?',
         confirmLabel: 'Discard', danger: true,
       });
-      if (!ok || !projDetail) return;   // cancelled, or the page went away while the modal was up
+      if (!ok || !projDetail) return;
     }
     location.hash = 'projects';
   }
@@ -292,12 +254,8 @@ export function createProjectPage({ host: el, deps }) {
     const shell = el.projShell;
     if (!shell || !el.projDetail) return;
     if (!shell.classList.contains('detail-open')) { projReturnFocus = ''; teardownProjDetail(); return; }
-    // The Memory controller stays mounted for the slide: the page must slide out showing its
-    // content, not a blank body (closeHistDetail keeps its graph mounts the same way). It is
-    // destroyed after it; the state is dropped NOW so a frame poke paints nothing meanwhile.
     const { memCtl, teamCtl } = projDetail || {};
     projDetail = null;
-    // Focus returns to the row the page was opened from (re-queried: a rebuild may have replaced the node). One-shot.
     const back = projReturnFocus;
     projReturnFocus = '';
     projSlide.close({
@@ -310,13 +268,6 @@ export function createProjectPage({ host: el, deps }) {
     });
   }
 
-  // ---- header actions ----
-  // "New pipeline": pick the project in the New-pipeline select (it persists across views;
-  // renderProjectOptions -> onProjectChanged loads its config + branches and remembers it as the
-  // last project), make sure the target is a project, then go there. The target is flipped only
-  // when it is not already a project: setRunTarget('project') re-resolves the CURRENTLY selected
-  // project (a second config chain for the wrong project); the loaders' generation guards make a
-  // superseded chain a no-op, but there is no reason to issue it.
   function newPipelineForProject(key) {
     const p = projectByKey(key);
     if (!p) return;
@@ -337,7 +288,6 @@ export function createProjectPage({ host: el, deps }) {
       if (btn.isConnected) btn.disabled = false;
     }
   }
-  // Table-driven, like HD_TABS. `build(sec, key)` takes the KEY (buildArgs), never the project object.
   const PD_TABS = [
     { key: 'overview', label: 'Overview', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdOverview(sec, key) },
     { key: 'team', label: 'Team', level: 'expert', badge: () => null, visible: () => true, build: (sec, key) => buildPdTeam(sec, key) },
@@ -345,7 +295,6 @@ export function createProjectPage({ host: el, deps }) {
     { key: 'settings', label: 'Settings', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdSettings(sec, key) },
     { key: 'mcp', label: 'Sets', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdMcp(sec, key) },
     { key: 'actions', needsGit: true, label: 'Actions', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdActions(sec, key) },
-    // Git event automations: shown at the Advanced level, needs Git.
     { key: 'automations', needsGit: true, label: 'Automations', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdAutomations(sec, key) },
   ];
   function initPdTabs(screen, p) {
@@ -356,12 +305,6 @@ export function createProjectPage({ host: el, deps }) {
       buildArgs: () => [p.key],
       initial: () => 'overview',
     });
-    // Hash-first pills (the Settings-tabs idiom): the engine's own click listener has already lit
-    // the pill and built the section; this one puts the tab in the URL so Back and deep links agree
-    // with the screen. The Memory pill names the file the controller shows, so a hop back lands on
-    // it (and keeps a draft there — see activateProjTab). The hashchange echo lands in
-    // routeProjectDetail -> activateProjTab. An unchanged hash fires no hashchange, and there is
-    // nothing left to do in that case.
     screen.querySelector('.pd-tabs').addEventListener('click', (e) => {
       const btn = e.target.closest && e.target.closest('button[data-sec]');
       if (!btn || !projDetail) return;
@@ -370,12 +313,6 @@ export function createProjectPage({ host: el, deps }) {
       if (location.hash.slice(1) !== target) location.hash = target;
     });
   }
-  // Every route into the Memory tab loads what the hash names — the same contract loadMemoryTab(sub)
-  // keeps for Settings, which is what lets the controller's own routes (Save, Delete, Cancel, a row)
-  // repaint on their hashchange echo. A route to the file the controller ALREADY shows (a tab hop
-  // back, the echo of a route the controller wrote) is a keepDraft reload: the card, list and
-  // history refresh, an unsaved draft or NEW file stays. The section (and so memCtl) exists by the
-  // time load() runs: activate() builds synchronously.
   function activateProjTab(tab, sub = '') {
     const tabs = detailTabsOf(projDetail && projDetail.screen);
     if (!tabs) return;
@@ -393,19 +330,15 @@ export function createProjectPage({ host: el, deps }) {
     sec.classList.add('pd-sec-overview');
     const p = projectByKey(key);
     if (!p) return;
-    // Team memory E10: origin already has the team branch and this project is off — one line, advanced like the switch.
     if (p.teamMemoryOffer) sec.appendChild(tagLevel(pdTeamAvailableLine(key), 'advanced'));
     const grid = document.createElement('div');
     grid.className = 'pd-ov-grid';
 
-    // Branch replaces Path (the header carries the path): the same row model as the Projects list,
-    // painted by paintSyncChips from /api/sync/projects.
     if (projectKind(p) !== 'folder') grid.appendChild(pdBranchCard('branch', 'Branch'));
 
     const rows = projectHistoryRows(key);
     const live = [...deps.runs.values()].filter((r) => r && r.projectDir === p.path && (r.status === 'running' || r.status === 'starting')).length;
     if (!rows.length && !live) {
-      // Nothing to count yet: one wide card that says so and starts the first run, not "0" beside "—".
       const card = pdStatCard('runs', 'Runs', 'No runs yet', p.exists ? 'Runs started here show up on this page.' : 'The folder is missing on disk.');
       card.classList.add('pd-ov-wide');
       const start = document.createElement('button');
@@ -430,8 +363,6 @@ export function createProjectPage({ host: el, deps }) {
       }
     }
     grid.appendChild(tagLevel(pdStatCard('key', 'Key', p.key, `memory scope projects/${p.key}`, { mono: true }), 'expert'));
-    // The team half (docs/team-metrics.md, docs/team-policy.md): one card each, filled by the
-    // scopes painters, and a click lands on the Team tab where the controls are.
     for (const which of ['metrics', 'policy']) {
       const card = pdStatCard(which, which === 'metrics' ? 'Team metrics' : 'Team policy', '…', 'checking…', { tag: 'button' });
       card.classList.add('pd-ov-link');
@@ -447,9 +378,6 @@ export function createProjectPage({ host: el, deps }) {
     void refreshSyncChips();
   }
 
-  // "Your team shares memory for this repository" (team memory E10). Turn on is the normal switch (PATCH memory.team:
-  // its git and origin checks, then a fetch at once); Not now closes the offer for good on this machine. Either answer
-  // repaints the list and the Overview without it, as the projects-changed frame the server sends does in other tabs.
   function pdTeamAvailableLine(key) {
     const line = renderTeamAvailableLine();
     const fail = (r) => (r.data && r.data.error) || `HTTP ${r.status}`;
@@ -471,7 +399,7 @@ export function createProjectPage({ host: el, deps }) {
       }
       if (on) notify({ tone: 'ok', title: 'Team memory is on', detail: 'Teammates\' notes load into runs and chats. Memory › Team shows them.' });
       line.remove();
-      void refreshProjectsPage();   // the list's mark goes too (the server's projects-changed frame says the same)
+      void refreshProjectsPage();
     });
     return line;
   }
@@ -503,7 +431,7 @@ export function createProjectPage({ host: el, deps }) {
     if (wcard) {
       const w = workspaceById(deps.wsDetail.id);
       const all = w && Array.isArray(w.projectKeys) ? w.projectKeys : [];
-      const keys = all.filter((k, i) => !(Array.isArray(w.vcs) && w.vcs[i] === 'none'));   // a Folder member has no branch
+      const keys = all.filter((k, i) => !(Array.isArray(w.vcs) && w.vcs[i] === 'none'));
       wcard.hidden = !keys.length && all.length > 0;
       const value = wcard.querySelector('.pd-ov-value');
       const status = wcard.querySelector('.pd-ov-status');
@@ -532,7 +460,6 @@ export function createProjectPage({ host: el, deps }) {
     }
   }
 
-  // ---- Sets tab (key mcp; docs/mcp-servers.md, docs/skills.md): the project's sets and the servers and skills its runs get ----
   function buildPdMcp(sec, key) {
     sec.innerHTML = '';
     sec.classList.add('pd-sec-mcp');
@@ -540,7 +467,6 @@ export function createProjectPage({ host: el, deps }) {
     void mountProjectMcp(sec, { key, name: p ? p.name : key, api: mcpApi });
   }
 
-  // ---- Away mode tab ----
   function buildPdSettings(sec, key) {
     sec.innerHTML = '';
     sec.classList.add('pd-sec-settings');
@@ -548,15 +474,12 @@ export function createProjectPage({ host: el, deps }) {
     if (!p) return;
     const host = document.createElement('div'); host.className = 'pd-settings'; sec.appendChild(host);
     mountProjectSettings(host, { projectKey: p.key, projectDir: p.path, onTest: testModelRow, confirm: (o) => confirmModal({ ...o, danger: true }) });
-    // At Simple the tab shows Chat runs: source branch only (project-settings-view tags its own cards).
     const brief = tagLevel(document.createElement('div'), 'advanced'); brief.className = 'pd-house-brief'; sec.appendChild(brief);
     mountHouseBrief(brief, { projectKey: p.key });
     sec.appendChild(tagLevel(buildPdNightCard(p), 'advanced'));
     sec.appendChild(tagLevel(buildReadinessSettingsCard(p.key), 'advanced'));
   }
 
-  // The project's Away mode layer (project_config.extra.nightMode): fields set here beat the
-  // developer's and the team's; empty fields read "Same as my settings (…)".
   function buildPdNightCard(p) {
     const card = document.createElement('section');
     card.className = 'card pd-night-card';
@@ -579,7 +502,6 @@ export function createProjectPage({ host: el, deps }) {
     let seq = 0;
     const load = async () => {
       const mine = ++seq;
-      // Both guarded: null / [] on any failure. The catalog feeds the "Decided by" picker.
       const [d, models] = await Promise.all([fetchAwayMode(p.path), fetchTitleModelCatalog()]);
       if (mine !== seq || !d) return;
       deps.awayCard.awayModelCatalog = models;
@@ -589,23 +511,18 @@ export function createProjectPage({ host: el, deps }) {
       msg.textContent = ''; msg.className = 'hint pd-night-msg';
       try {
         await jsonFetch('PATCH', '/api/config', { projectDir: p.path, nightMode });
-        delete state.awayModeByDir[p.path];                     // run pages refetch this project's body
+        delete state.awayModeByDir[p.path];
         await load();
         msg.textContent = 'Saved.';
       } catch (err) { msg.textContent = err.message; msg.className = 'hint pd-night-msg err'; }
     };
     save.addEventListener('click', () => send(readNightForm(host, { level: 'project' })));
     reset.addEventListener('click', () => send(null));
-    // Never a blank card before the GET lands: nothing is inherited yet, so every choice reads plainly.
     renderNightForm(host, { level: 'project', values: {}, inherited: { config: null, sources: {} }, projectName: p.name, models: deps.awayCard.awayModelCatalog });
     void load().catch(() => {});
     return card;
   }
 
-  // ---- Team tab ----
-  // Two panels, one per feature, each holding the same block the Projects list used to carry per
-  // row — status, sentence, and the controls (Set up…, Include my runs, Push now, Open, Change…).
-  // The blocks are painted by the scopes painters, which also keep the list chips in step.
   function buildPdTeam(sec, key) {
     sec.innerHTML = '';
     sec.classList.add('pd-sec-team');
@@ -632,8 +549,6 @@ export function createProjectPage({ host: el, deps }) {
     void paintProjectCells('policy');
   }
 
-  // The Overview reads the History dataset; repaint it (and the header's History button) whenever
-  // that dataset changes. paintHistory() is the one funnel every history load/patch ends in.
   function refreshProjOverview() {
     if (!projDetail || !projDetail.screen) return;
     const p = projectByKey(projDetail.key);
@@ -643,10 +558,6 @@ export function createProjectPage({ host: el, deps }) {
     if (sec && sec.dataset.loaded === '1') buildPdOverview(sec, p.key);
   }
 
-  // ---- Memory tab ----
-  // Two views, hash-first like the pills (team memory 1b): Notes is `projects/<key>/memory[/<name>]` (the grid Settings →
-  // Memory paints, for scope 'projects/<key>': memoryRoute() yields those routes, so the controller's routes are this
-  // page's own), Team is `projects/<key>/memory/~team`. No load here — activateProjTab loads what the hash names.
   function buildPdMemory(sec, key) {
     sec.innerHTML = '';
     sec.classList.add('pd-sec-memory');
@@ -662,7 +573,7 @@ export function createProjectPage({ host: el, deps }) {
     sec.append(msg, views, host, teamHost);
     if (!projDetail) return;
     if (projDetail.memCtl) projDetail.memCtl.destroy();
-    ensureHistoryLoaded();   // the file meta and History name runs from these rows
+    ensureHistoryLoaded();
     if (projDetail.teamCtl) projDetail.teamCtl.destroy();
     projDetail.memCtl = createMemoryController({ host, msgEl: msg, scopeKey: `projects/${key}`, navigate: true });
     projDetail.teamCtl = createTeamMemoryController({ host: teamHost, msgEl: msg, projectKey: key, current: () => projDetail && projDetail.teamCtl });
@@ -675,7 +586,6 @@ export function createProjectPage({ host: el, deps }) {
       if (location.hash.slice(1) !== target) location.hash = target;
     });
   }
-  /** Show the Memory tab's Notes or Team view: the other stays mounted (a Notes draft survives a look at Team). */
   function showProjMemoryView(view) {
     const sec = projDetail && projDetail.screen && projDetail.screen.querySelector('.pd-sec[data-sec="memory"]');
     if (!sec || !sec.querySelector('.mem-team-host')) return;
@@ -686,10 +596,6 @@ export function createProjectPage({ host: el, deps }) {
     for (const b of sec.querySelectorAll('.mem-view')) { const on = b.dataset.view === view; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
   }
 
-  // Remove a project. Returns true when the registry changed, false on cancel or failure. `errEl`
-  // (the project page's .pd-error) takes the failure text when given; the list message otherwise.
-  // A Folder project in worca's own projects folder (the server's ownedFolder) goes with its folder: the confirm names
-  // the folder and says so, and only then is deleteFolder=1 sent. Every other project keeps the unregister-only copy.
   async function deleteProject(p, errEl = null) {
     const schedNote = await scheduleDependentsNote(`projectDir=${encodeURIComponent(p.path || '')}`, 'Removing the project cancels them.');
     const owned = p.ownedFolder === true;
@@ -712,7 +618,6 @@ export function createProjectPage({ host: el, deps }) {
     say('');
     const res = await jsonResult('DELETE', `/api/projects?name=${encodeURIComponent(p.name)}${owned ? '&deleteFolder=1' : ''}`);
     const { data } = res;
-    // This page's list is older than the server's verdict: the folder goes too. Ask again, naming it.
     if (res.status === 409 && data.code === 'DELETE_FOLDER_REQUIRED' && !owned) {
       return deleteProject({ ...p, ownedFolder: true, displayPath: data.displayPath || p.displayPath }, errEl);
     }
@@ -720,21 +625,15 @@ export function createProjectPage({ host: el, deps }) {
     state.projects = Array.isArray(data.projects) ? data.projects : [];
     if (localStorage.getItem(LAST_PROJECT_KEY) === p.name) localStorage.removeItem(LAST_PROJECT_KEY);
     renderProjectsList();
-    renderProjectOptions(localStorage.getItem(LAST_PROJECT_KEY) || ''); // keep New-pipeline dropdown in sync
-    // Unregistered either way; what happened to the folder is a toast, so it outlives the page going back to the list.
+    renderProjectOptions(localStorage.getItem(LAST_PROJECT_KEY) || '');
     if (data.warning) setProjectsMsg(data.warning, 'err');
     else if (data.notice) setProjectsMsg(data.notice, 'warn');
     return true;
   }
 
-  /** The listeners of the page, put on once by app.js. */
   function wire() {
-    // The project page's Team tab: the metrics and policy blocks' controls. Delegated on the detail
-    // screen (the page is rebuilt per project), the same keys the list cells used to answer to.
     if (el.projDetail) {
       el.projDetail.addEventListener('click', async (e) => {
-        // Team policy block FIRST: it shares the .tm-cell grid class, so the metrics branch below
-        // would otherwise swallow its clicks.
         const tpCell = e.target.closest && e.target.closest('.tp-cell');
         if (tpCell) {
           const key = tpCell.dataset.key;
@@ -764,15 +663,13 @@ export function createProjectPage({ host: el, deps }) {
           }
           return;
         }
-        // clicks elsewhere in the block (labels, the switch) are handled by 'change'
       });
-      // 'change' (not click) for the switch — a checkbox inside a <label>.
       el.projDetail.addEventListener('change', async (e) => {
         const cb = e.target.closest && e.target.closest('input.tm-record');
         if (!cb) return;
         cb.disabled = true;
         const { ok, status, data } = await jsonResult('PATCH', `/api/projects/${encodeURIComponent(cb.dataset.key)}/team-metrics`, { record: cb.checked });
-        if (!ok) cb.checked = !cb.checked;      // revert on failure
+        if (!ok) cb.checked = !cb.checked;
         cb.disabled = false;
         paintProjectCells('metrics', true);
         if (!ok) {

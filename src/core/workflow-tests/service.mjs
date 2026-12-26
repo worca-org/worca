@@ -1,7 +1,3 @@
-// src/core/workflow-tests/service.mjs
-// The Tests pages' read models (plans/workflow-tests-part2-plan.md Task 9): the overview (boards 1, 19), a past run as an
-// example (board 3, D29), the plan of a test (board 4), its progress (board 20), the compare (board 5) and one example
-// side by side (board 6). Writes go through store.mjs and runner.mjs.
 import { basename } from 'node:path';
 import { getDb, prepare } from '../db.mjs';
 import { isSafeWorkflowId } from '../workflows.mjs';
@@ -38,13 +34,12 @@ import { mainResult, readTryPatch } from './result.mjs';
 import { readBefore, beforeSpecOf, beforeHash } from './before-run.mjs';
 import { connectorNotes, userScopeServerNames, seenClaudeAiServers, wouldHaveSent, stepEngines, scriptSteps, readConnectorCalls } from './connectors.mjs';
 
-/** Why a past run cannot become an example (3a D62 removed Part 2's D20 "needs a project": every workflow can be tested). */
 export const NOT_TESTABLE_REASONS = Object.freeze({
   'test-try': 'A test try cannot become an example.',
   'not-finished': 'Wait until the run has finished.',
   'not-versionable': 'Its workflow comes from a plugin or is built in, so it has no tests.',
   'no-workflow': 'Its workflow was deleted.',
-  ...PAST_RUN_REFUSALS,   // 3a D65: folder-run, workspace-run, no-start (board 39)
+  ...PAST_RUN_REFUSALS,
 });
 const PREVIEW_MAX = 4000;
 const FIN = new Set(store.FINISHED);
@@ -52,7 +47,6 @@ const err = store.testError;
 const parse = (t, f) => { try { return JSON.parse(t) ?? f; } catch { return f; } };
 const templateIdSql = "json_extract(CASE WHEN json_valid(stepper) THEN stepper END, '$.template.id')";
 
-/** A saved user workflow that can have tests: a format-2 row no plugin owns (D5). */
 export function workflowRowOf(workflowId) {
   if (!isSafeWorkflowId(workflowId) || isReservedWorkflowId(workflowId)) throw err(`unknown workflow "${workflowId}"`, 'NOT_FOUND');
   getDb();
@@ -62,7 +56,6 @@ export function workflowRowOf(workflowId) {
   return { ...row, graph: parse(row.graph, {}) };
 }
 
-/** D62 (replaces D20): every saved user workflow can be tested; `needsProject` says what its examples need. */
 export function testTarget(workflowId, { registry = loadAgentRegistry() } = {}) {
   const row = workflowRowOf(workflowId);
   return { row, ...testTargetOf(row.graph, registry) };
@@ -70,7 +63,6 @@ export function testTarget(workflowId, { registry = loadAgentRegistry() } = {}) 
 
 export const DISK_MARGIN = 1.2;
 
-/** The project an example names, as the registry knows it now (D62). */
 export async function projectStateOf(project, { projects = null } = {}) {
   const list = projects || await listProjects();
   const reg = list.find((p) => p.key === project.key) || null;
@@ -78,16 +70,14 @@ export async function projectStateOf(project, { projects = null } = {}) {
   return { state, reg };
 }
 
-/** The sentence for an example a test cannot try (board 39's cards; board 34's left-out hint). */
 export function readinessText(example, reason, { reg = null } = {}) {
-  const name = reg ? reg.name : example.project ? example.project.name || example.project.key : '';   // never the key while a name is known
+  const name = reg ? reg.name : example.project ? example.project.name || example.project.key : '';
   if (reason === 'missing') return folderMissingText(name, reg ? reg.path : '');
   if (reason === 'folder') return folderProjectText(name);
-  if (reason === 'not-registered') return notRegisteredText(name);   // P20's sentence, not "pick its project first"
-  return leftOutText([example.name]);   // pick-project
+  if (reason === 'not-registered') return notRegisteredText(name);
+  return leftOutText([example.name]);
 }
 
-/** The runner's targetOf (D62): one example on one version. */
 export async function targetFor(workflowId, use, example, { registry = loadAgentRegistry(), projects = null } = {}) {
   const g = await useGraph(workflowId, use);
   const needsProject = g ? testTargetOf(g, registry).needsProject : false;
@@ -96,12 +86,6 @@ export async function targetFor(workflowId, use, example, { registry = loadAgent
   return { ...r, text: r.ready ? null : readinessText(example, r.reason, { reg }) };
 }
 
-/**
- * D60: what a test of these examples needs on disk while it runs, and what is free. One try needs the example's last
- * measured checkout, else its start tree (`git ls-tree`, read only) plus its patch. The test needs the 3 largest tries at
- * once, times DISK_MARGIN. null when no example has a project. `counts` (example id → tries left) replaces tries × sides
- * for "Finish the rest". `measuredOf`, `treeSize` and `freeDisk` are seams for the tests.
- */
 export async function diskPlanOf(examples, { tries = 3, sides = 1, projects = null, counts = null,
   measuredOf = store.lastDiskBytes, treeSize = treeBytes, freeDisk = freeDiskBytes } = {}) {
   const list = projects || await listProjects();
@@ -121,27 +105,22 @@ export async function diskPlanOf(examples, { tries = 3, sides = 1, projects = nu
   return { needBytes, freeBytes, enough, text: enough ? null : diskRefusalText(needBytes, freeBytes), once: enough ? null : diskRefusalOnceText(needBytes, freeBytes) };
 }
 
-/** Before a try (D42): the example's start commit in Worca's copy of its project. */
 export async function prepareProject(example) {
   const { state, reg } = await projectStateOf(example.project);
   if (state !== 'ok') throw err(readinessText(example, state, { reg }), 'NOT_READY');
   return ensureStartCommit({ key: example.project.key, projectDir: reg.path, project: example.project, changes: store.readExampleChanges(example.id) });
 }
 
-/** D61: a project try's checkout, its branch in the copy and its run folder, once its run has settled. */
 export async function cleanupTry(outcome) {
   const p = outcome && outcome.project;
   if (!p || !p.key) return { removed: true, error: null };
   return removeTryCheckout({ copyDir: testCopyDirFor(p.key), worktreeDir: p.checkoutDir, branch: p.branch, runRoot: p.runRoot, pipelineId: outcome.pipelineId });
 }
 
-/** The project's own setup command (its Actions settings), the default of an example's "Before each try, run". */
 const setupOf = (key) => { try { return readProjectActions(key).setup || null; } catch { return null; } };
 
 export const PROJECT_READS_AT_ONCE = 4;
 
-/** The editor's project select (board 32): every registered project, the branch its folder is on, its setup. Read only;
- *  the folders are read PROJECT_READS_AT_ONCE at a time. */
 export async function projectsForTests({ projects = null } = {}) {
   const list = projects || await listProjects();
   const out = await mapLimit(list, PROJECT_READS_AT_ONCE, async (p) => {
@@ -152,11 +131,6 @@ export async function projectsForTests({ projects = null } = {}) {
   return { projects: out };
 }
 
-/**
- * A project's name as the page shows it, never its internal key while any name is known: the registry's, else the name
- * stored with the example's pin, else the name Worca kept when the project last ran (store_meta), else any example's
- * stored pin name. The key only when none is known.
- */
 export function projectNameOf(key, { projects = [], pinName = null } = {}) {
   const reg = (projects || []).find((p) => p.key === key);
   if (reg && reg.name) return reg.name;
@@ -168,21 +142,16 @@ export function projectNameOf(key, { projects = [], pinName = null } = {}) {
   return pinned && pinned.n ? pinned.n : key;
 }
 
-/** The start point dialog (P2): a Git project's local branches. Read only. */
 export async function projectBranches(key) {
   const reg = (await listProjects()).find((p) => p.key === key);
   if (!reg || !reg.exists || reg.vcs !== 'git') throw err('no such Git project', 'NOT_FOUND');
   return { branches: (await listBranches(reg.path)).map((b) => ({ ...b, short: b.sha.slice(0, 7) })) };
 }
 
-/** F26: the subject of a start's commit, read from Worca's copy of the project (read only, kept per commit); null when the
- *  copy does not have it. Never the person's folder (fix round 1). */
 export function subjectOfStart({ key, sha }) {
   return copySubject(key, sha);
 }
 
-/** Board 32 / 38: an example's project as the page shows it, with its drift (D63). The name: projectNameOf. `behindMemo`
- *  (a Map) shares one drift count between the examples of one page read that start at the same point. */
 export async function projectView(project, { projects = null, behindMemo = null } = {}) {
   if (!project) return null;
   const { state, reg } = await projectStateOf(project, { projects });
@@ -197,45 +166,28 @@ export async function projectView(project, { projects = null, behindMemo = null 
     }
   }
   return { key: project.key, name: reg ? reg.name : projectNameOf(project.key, { pinName: project.name }), path: reg ? reg.path : null,
-    state, startSha: project.startSha, subject: await copySubject(project.key, project.startSha),   // F26: from Worca's copy
+    state, startSha: project.startSha, subject: await copySubject(project.key, project.startSha),
     short: project.startSha.slice(0, 7), startRef: project.startRef, startAt: project.startAt, changes: !!project.changesSha256,
     setupCmd: project.setupCmd, behind };
 }
 
-/**
- * A save's `project` field → the pin to store (D41, D63, P3, P4): undefined keeps, null removes. Pins again only when the
- * start point changes; the person's repository is only read. The rules for `project: { key, ref?, includeChanges?,
- * setupCmd?, repin? }`:
- * - same key, `ref` left out or null, no `repin`, the changes switch unchanged: the start point is kept (a null ref is
- *   "no change", never "the branch the folder is on now");
- * - `ref` names another branch: the newest commit of that branch;
- * - `repin: true` is the explicit "change the start" action ("Start from the latest", the start point dialog): the newest
- *   commit of `ref`, else of the branch the folder is on;
- * - switching the changes on or off pins again from the same branch;
- * - another key (P4): the same commit when that repository has it, else the newest commit of its current branch.
- */
 export async function resolveProjectInput(was, input) {
   if (input === undefined) return undefined;
   if (input === null) return null;
   if (typeof input !== 'object' || Array.isArray(input)) throw err('pick a project', 'BAD_REQUEST');
   const key = String(input.key || '');
   if (input.ref !== undefined && input.ref !== null && typeof input.ref !== 'string') throw err('pick a branch of the project', 'BAD_REQUEST');
-  const ref = input.ref == null ? undefined : input.ref;   // null = no change, as undefined
+  const ref = input.ref == null ? undefined : input.ref;
   const prev = was && was.project ? was.project : null;
   const samePrev = !!prev && prev.key === key;
-  // The setup: a string is the person's ('' = no setup; the store keeps null); null or left out keeps the pin's, and a
-  // project picked anew starts with the project's own setup.
   const setupCmd = typeof input.setupCmd === 'string' ? input.setupCmd : samePrev ? prev.setupCmd : setupOf(key);
   const wantsChanges = input.includeChanges === undefined ? !!(prev && prev.changesSha256) : !!input.includeChanges;
   const same = samePrev && input.repin !== true && (ref === undefined || ref === prev.startRef) && wantsChanges === !!prev.changesSha256;
   const { state, reg } = await projectStateOf({ key });
-  // Task 10 review: the kept pin needs no ready project, so a request-only edit saves while the folder is missing, the
-  // project is a Folder project or left the registry. A try refuses it (prepareProject); a new key or start is checked.
   if (same) return { ...prev, name: reg ? reg.name : prev.name, changes: store.readExampleChanges(was.id), setupCmd };
   if (state === 'not-registered') throw err('pick a project', 'BAD_REQUEST');
   if (state === 'missing') throw err(folderMissingText(reg.name, reg.path), 'NOT_READY');
   if (state === 'folder') throw err(folderProjectText(reg.name), 'NOT_READY');
-  // P4: the same start, when the project's repository (re-added under another key, say) still has that commit.
   const keepSha = prev && ref === undefined && input.repin !== true && !wantsChanges && prev.key !== key
     && await commitExists(reg.path, prev.startSha) ? prev.startSha : null;
   // Why: Switching the changes on or off lands here: null would move the start to the folder's branch.
@@ -245,18 +197,16 @@ export async function resolveProjectInput(was, input) {
   return { ...pin, setupCmd };
 }
 
-/** Create (id null) or update an example; its `project` input goes through resolveProjectInput. */
 export async function saveExample(workflowId, id, body = {}, { by = null } = {}) {
   const was = id == null ? null : store.readExample(workflowId, id);
   if (id != null && !was) throw err(`no example ${id}`, 'NOT_FOUND');
   const { project: input, ...raw } = body && typeof body === 'object' ? body : {};
-  const fields = await withJudgeModel(workflowId, raw, was);   // Part 4 (D87, D105)
+  const fields = await withJudgeModel(workflowId, raw, was);
   const project = await resolveProjectInput(was, input);
   return id == null ? store.createExample(workflowId, fields, { by, project: project ?? null })
     : store.updateExample(workflowId, was.id, fields, { project });
 }
 
-/** D63: "Start from the latest": the newest commit of the example's branch, now. */
 export async function startFromLatest(workflowId, id) {
   const ex = store.readExample(workflowId, id);
   if (!ex) throw err(`no example ${id}`, 'NOT_FOUND');
@@ -269,18 +219,14 @@ export function labelCtx(workflowId) {
   return { liveVersionNo: liveVersionNo(workflowId), latestVersionNo: latest ? latest.versionNo : null };
 }
 
-// Pre-merge QA (U3): a test whose draft side was the same as a saved version when it was tested is "Your draft (same as
-// v3)" (useLabel, ctx.draftSameAs), not "v4 draft", on every page that names it. Its draft's fingerprint then (run.bFp) is
-// matched with the versions' once per test, by the async reads (warmTestLabel), and every title reads it (testCtx).
 const sameAsOfTest = new Map();
 const sameAsKey = (workflowId, runId) => `${workflowId}#${runId}`;
-/** `run`: the test, or its id. Never throws. */
 export async function warmTestLabel(workflowId, run, fingerprintOf = (id, use) => useFingerprint(id, use)) {
   try {
     const r = typeof run === 'object' ? run : store.readTestRun(Number(run));
     if (!r || r.b !== 'draft' || !r.bFp || sameAsOfTest.has(sameAsKey(workflowId, r.id))) return;
     sameAsOfTest.set(sameAsKey(workflowId, r.id), await draftSameAs(workflowId, fingerprintOf, r.bFp));
-  } catch { /* the label stays "v4 draft" */ }
+  } catch {}
 }
 function testCtx(workflowId, run, ctx = labelCtx(workflowId)) {
   const n = run ? sameAsOfTest.get(sameAsKey(workflowId, run.id)) : null;
@@ -295,7 +241,6 @@ export function runOf(workflowId, runId) {
 
 const avgOf = (sql, ...params) => { const r = prepare(sql).get(...params); return r && Number(r.n) > 0 && r.c !== null ? Number(r.c) : null; };
 
-/** What one try of `use` usually costs: its last real tries, else any use's, else the workflow's own finished runs. null = unknown (C12). */
 export function perTryCost(workflowId, use) {
   getDb();
   return avgOf(`SELECT AVG(cost_usd) AS c, COUNT(*) AS n FROM (SELECT cost_usd FROM wf_test_tries WHERE workflow_id = ? AND use_ref = ?
@@ -306,8 +251,6 @@ export function perTryCost(workflowId, use) {
       AND status = 'done' AND total_cost_usd > 0 AND ${templateIdSql} = ? ORDER BY started_at DESC LIMIT 20)`, workflowId);
 }
 
-/** How long one try usually takes, in ms; null = unknown. U-T8 (F21): `mock` = from the mock tries' own times (a mock
- *  try takes seconds), never from a real run's; with none, unknown. */
 export function perTryMs(workflowId, { mock = false } = {}) {
   getDb();
   const own = avgOf(`SELECT AVG((julianday(finished_at) - julianday(started_at)) * 86400000) AS c, COUNT(*) AS n FROM (SELECT started_at, finished_at
@@ -324,9 +267,6 @@ const normPrompt = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replac
 const extrasOf = (pipelineId) => prepare("SELECT rel_path FROM artifacts WHERE pipeline_id = ? AND kind = 'extra' ORDER BY rel_path")
   .all(pipelineId).map((r) => r.rel_path);
 
-/** Boards 19, 25, 38, 39 (D65): the workflow's newest finished runs, any target, never a try. A Folder or workspace run,
- *  or a project run with no recorded start, is listed with its refusal (it cannot be picked). An exactly equal request is
- *  "the same". `project` is the run's project's name (projectNameOf; a workspace run: its members), null without one. */
 export async function recentRuns(workflowId, { limit = 10, projects = null } = {}) {
   getDb();
   const list = projects || await listProjects();
@@ -334,7 +274,7 @@ export async function recentRuns(workflowId, { limit = 10, projects = null } = {
       WHERE is_test IS NULL AND archived_at IS NULL AND deleted_at IS NULL AND status IN (${sqlStatuses(ENDED)}) AND ${templateIdSql} = ?
       ORDER BY started_at DESC LIMIT ?`).all(workflowId, limit);
   const first = new Map();
-  const asExample = new Map(store.listExamples(workflowId).filter((e) => e.from && e.from.pipelineId).map((e) => [e.from.pipelineId, e.name]));   // F25
+  const asExample = new Map(store.listExamples(workflowId).filter((e) => e.from && e.from.pipelineId).map((e) => [e.from.pipelineId, e.name]));
   return rows.map((r) => {
     const key = normPrompt(r.prompt);
     const sameAs = key && first.has(key) ? first.get(key) : null;
@@ -353,13 +293,12 @@ export async function recentRuns(workflowId, { limit = 10, projects = null } = {
   });
 }
 
-/** The questions a past run asked and the answers it got (Clarify and the agents' own rounds), as canned answers. */
 function pastAnswers(pipelineId) {
   const out = [];
   const add = (question, answer) => {
     const q = String(question || '').trim();
     const a = String(answer || '').trim();
-    if (out.length >= store.ANSWERS_MAX) return;   // an example keeps at most this many (normaliseExample)
+    if (out.length >= store.ANSWERS_MAX) return;
     if (q && a && !out.some((x) => x.question === q)) out.push({ question: q.slice(0, 500), answer: a.slice(0, 2000) });
   };
   const c = readClarifyRow(pipelineId);
@@ -374,15 +313,12 @@ function pastAnswers(pipelineId) {
 
 const REFUSAL_REASON = Object.freeze({ workspace: 'workspace-run', folder: 'folder-run', 'no-start': 'no-start' });
 
-/** D65: where a single-project git run started: its branch record's baseSha (else diffBase), on its source branch. */
 function startOfRow(row) {
   const br = parse(row.branch, {}) || {};
   const sha = typeof br.baseSha === 'string' && br.baseSha ? br.baseSha : typeof br.diffBase === 'string' && br.diffBase ? br.diffBase : null;
   return sha ? { sha, ref: typeof br.source === 'string' && br.source ? br.source : null } : null;
 }
 
-/** Board 3 (3a: boards 38, 39): what "Use this run as a test example" keeps, and whether it can. A project run's example
- *  starts where the run started (D65); a Folder or workspace run, or one with no recorded start, cannot be one. */
 export async function pastRunSummary(pipelineId, { registry = loadAgentRegistry() } = {}) {
   getDb();
   const row = findPipelineRowById(pipelineId);
@@ -399,8 +335,7 @@ export async function pastRunSummary(pipelineId, { registry = loadAgentRegistry(
   else if (!isNoProjectKey(row.project_key) && workModeOfRow(row) !== 'git') reason = 'folder-run';
   else if (!isNoProjectKey(row.project_key) && !startOfRow(row)) reason = 'no-start';
   else {
-    try { target = testTarget(workflowId || '', { registry }); }   // D62: a workflow is always testable now
-    catch (e) { reason = e && e.code === 'NOT_VERSIONABLE' ? 'not-versionable' : 'no-workflow'; }
+    try { target = testTarget(workflowId || '', { registry }); } catch (e) { reason = e && e.code === 'NOT_VERSIONABLE' ? 'not-versionable' : 'no-workflow'; }
   }
   const ctx = target ? labelCtx(workflowId) : {};
   let project = null;
@@ -416,14 +351,12 @@ export async function pastRunSummary(pipelineId, { registry = loadAgentRegistry(
     title: row.title || '', at: row.started_at || null, request: row.prompt || '', files: extrasOf(row.id).map((p) => basename(p)), qa: pastAnswers(row.id),
     use, useLabel: use === 'draft' ? 'your draft' : useLabel(use, ctx), testable: !reason, reason,
     reasonText: reason ? NOT_TESTABLE_REASONS[reason] : null,
-    project, hasResult: !reason && !!String((await mainResult(row.id)).text || '').trim(),   // Part 4 (board 3): "as a result you liked"
+    project, hasResult: !reason && !!String((await mainResult(row.id)).text || '').trim(),
   };
 }
 
-/** Board 3 → an example; `skipped` names the files that did not fit (5 MB, 8 files). */
 const exampleName = (name, past) => (typeof name === 'string' && name.trim() ? name.trim() : past.title || 'Example').slice(0, 120);
 
-/** A past run that can become an example of `workflowId`, or the error why not. */
 export async function usablePastRun(workflowId, pipelineId, registry) {
   const past = await pastRunSummary(pipelineId, registry ? { registry } : {});
   if (past.workflowId !== workflowId) throw err('this run is of another workflow', 'BAD_REQUEST');
@@ -436,15 +369,12 @@ export async function exampleFromRun(workflowId, { pipelineId, name, keepRequest
   const past = await usablePastRun(workflowId, pipelineId, registry);
   if (verdict !== null && verdict !== 'good' && verdict !== 'not-good') throw err('verdict must be "good" or "not-good"', 'BAD_REQUEST');
   const clean = exampleName(name, past);
-  // Final review M10: picked criteria (board 3) are saved by the one create, so a failure here leaves no example behind.
-  const judged = criteria && criteria.length ? { criteria } : {};   // no judge pinned: the example follows the Deep thinking role
-  // D65: a project run's example starts exactly where the run started, with no changes (runs start from commits).
+  const judged = criteria && criteria.length ? { criteria } : {};
   let project = null;
   if (past.project) {
     const { state, reg } = await projectStateOf({ key: past.project.key });
     if (state !== 'ok') throw err(readinessText({ name: clean, project: past.project }, state, { reg }), 'NOT_READY');
     const pin = await pinStart({ key: past.project.key, name: reg.name, projectDir: reg.path, sha: past.project.startSha, ref: past.project.startRef });
-    // A string is the dialog's field ('' = no setup; the store keeps it as null); null or left out: the project's setup.
     project = { ...pin, setupCmd: typeof setupCmd === 'string' ? setupCmd.trim() : past.project.setupCmd };
   }
   const example = store.createExample(workflowId, { name: clean, request: keepRequest ? past.request : '', answers: keepAnswers ? past.qa : [], note, ...judged },
@@ -454,7 +384,6 @@ export async function exampleFromRun(workflowId, { pipelineId, name, keepRequest
     const row = findPipelineRowById(past.pipelineId);
     const dir = await runDirForRow(row);
     for (const rel of extrasOf(row.id)) {
-      // The run's agent could write in its folder: only the file itself is taken, never one behind a planted link.
       const fh = await openArtifactUnder(dir, rel);
       try { store.putExampleFile(workflowId, example.id, { name: basename(rel), data: await fh.readFile() }); }
       catch { skipped.push(basename(rel)); } finally { await fh?.close(); }
@@ -463,15 +392,12 @@ export async function exampleFromRun(workflowId, { pipelineId, name, keepRequest
   return { example: store.readExample(workflowId, example.id), skipped };
 }
 
-/** Board 19's "Add N examples": every picked run with its request, files and answers, no verdict (G4). Each run once;
- *  all of them are checked first, so a run that cannot become an example adds none. */
 export async function examplesFromRuns(workflowId, pipelineIds, opts = {}) {
   const ids = [...new Set(pipelineIds)];
   for (const id of ids) {
     const past = await usablePastRun(workflowId, id, opts.registry);
-    // The example as exampleFromRun would write it (a request too long, …): its first error, before anything is added.
     const { errors } = store.normaliseExample({ name: exampleName(undefined, past), request: past.request, answers: past.qa },
-      { hasProject: !!past.project });   // D65: a project run's example carries its project
+      { hasProject: !!past.project });
     if (errors.length) throw err(errors[0], 'BAD_REQUEST', { errors });
   }
   const examples = [];
@@ -489,17 +415,15 @@ function cellOf(ex, use, fpNow) {
   if (tries.length) {
     return { passed: tries.filter((t) => t.status === 'passed').length, total: tries.length,
       stale: tries.some((t) => t.fp !== fpNow || t.exampleFp !== ex.fingerprint), past: null,
-      pastGood: !!(ex.from && ex.from.verdict === 'good' && ex.from.use != null && store.useRef(ex.from.use) === store.useRef(use)) };   // F34: the tries replaced a good past mark
+      pastGood: !!(ex.from && ex.from.verdict === 'good' && ex.from.use != null && store.useRef(ex.from.use) === store.useRef(use)) };
   }
   if (ex.from && ex.from.verdict && ex.from.use != null && store.useRef(ex.from.use) === store.useRef(use)) {
-    return { passed: null, total: null, stale: false, past: ex.from.verdict };   // D29
+    return { passed: null, total: null, stale: false, past: ex.from.verdict };
   }
   return null;
 }
 
 const firstExampleName = (run) => { const ex = store.readExample(run.workflowId, run.exampleIds[0]); return ex ? ex.name : ''; };
-/** The overview's latest test; `notChecked` = how many criteria were not checked on every finished try. Sent, not yet shown: no approved
- *  board words a list line for it (final review M3); Compare says it (P4-M5). */
 function lastOf(last, ctx) {
   const input = modelInput(last, ctx);
   return { runId: last.id, title: latestTitle(last, ctx), finishedAt: last.finishedAt, examples: last.exampleIds.length,
@@ -511,8 +435,6 @@ function modelInput(run, ctx) {
   return { examples, a: run.a != null ? { label: useLabel(run.a, ctx) } : null, b: { label: useLabel(run.b, ctx) }, tries: withCriteriaFor(run.workflowId, store.triesOfRun(run.id), { runId: run.id }) };
 }
 
-/** U-T7 (F13, D7): the newest saved version whose useFingerprint equals the draft's, or null (a fingerprint that cannot be
- *  read is never "the same"). Such a draft is not a new version: the list hides its column, the dialog labels it. */
 async function draftSameAs(workflowId, fingerprintOf, draftFp) {
   if (!draftFp) return null;
   const nos = listRevisions(workflowId).map((r) => r.versionNo).filter((n) => Number.isInteger(n)).sort((x, y) => y - x);
@@ -524,9 +446,8 @@ async function draftSameAs(workflowId, fingerprintOf, draftFp) {
   return null;
 }
 
-/** Boards 1 and 19 in one read. */
 export async function testsOverview(workflowId, { registry = loadAgentRegistry(), fingerprintOf = (id, use) => useFingerprint(id, use) } = {}) {
-  const { row, needsProject } = testTarget(workflowId, { registry });   // D62: always testable, so the overview no longer says so
+  const { row, needsProject } = testTarget(workflowId, { registry });
   const ctx = labelCtx(workflowId);
   const uses = [...(ctx.liveVersionNo ? [ctx.liveVersionNo] : []), 'draft'];
   const fpNow = {};
@@ -534,20 +455,18 @@ export async function testsOverview(workflowId, { registry = loadAgentRegistry()
     try { fpNow[store.useRef(use)] = await fingerprintOf(workflowId, use); } catch { fpNow[store.useRef(use)] = null; }
   }
   const sameAs = await draftSameAs(workflowId, fingerprintOf, fpNow.draft);
-  const projects = await listProjects();   // read once: every example's project and the past runs' names
-  const behindMemo = new Map();   // one drift count per start point and folder, however many examples share it
+  const projects = await listProjects();
+  const behindMemo = new Map();
   const examples = [];
   for (const ex of store.listExamples(workflowId)) {
     const from = ex.from ? findPipelineRowById(ex.from.pipelineId) : null;
     const project = await projectView(ex.project, { projects, behindMemo });
-    // D62: whether a test can try it (the draft's needs; targetFor checks each version again at the start).
     const ready = exampleReadiness({ needsProject, example: ex, state: project ? project.state : null });
     examples.push({
       id: ex.id, name: ex.name, hasRequest: !!ex.request.trim(), files: ex.files.map((f) => f.name),
       fromAt: from ? from.started_at || null : null, note: ex.note, tries: ex.tries,
       basics: basicsList(ex.basics).length, checks: ex.checks.length, criteria: ex.criteria.length,
       cells: Object.fromEntries(uses.map((use) => [store.useRef(use), cellOf(ex, use, fpNow[store.useRef(use)])])),
-      // Task 24 (P4-M2): the latest finished tries of each column, newest first, to keep one as the result you liked
       likedTries: uses.flatMap((use) => store.latestTriesFor({ workflowId, exampleId: ex.id, use }).filter((t) => t.pipelineId).reverse()
         .map((t) => ({ id: t.id, use: useLabel(use, ctx), tryNo: t.tryNo, at: t.finishedAt, status: t.status }))),
       project, ready: ready.ready, reason: ready.reason,
@@ -557,31 +476,24 @@ export async function testsOverview(workflowId, { registry = loadAgentRegistry()
   const runs = store.listTestRuns(workflowId, { limit: 20 });
   const running = runs.find((r) => r.status === 'running') || null;
   const last = runs.find((r) => r.kind === 'compare' && r.status !== 'running') || null;
-  for (const r of [running, last]) if (r) await warmTestLabel(workflowId, r, fingerprintOf);   // U3
+  for (const r of [running, last]) if (r) await warmTestLabel(workflowId, r, fingerprintOf);
   const own = running ? store.triesOfRun(running.id).filter((t) => t.runId === running.id) : [];
   return {
     workflowId, name: row.name, needsProject, ctx,
-    draftSameAs: sameAs,   // U-T7 (D7): an identical draft has no column of its own
+    draftSameAs: sameAs,
     columns: uses.filter((use) => !(use === 'draft' && sameAs !== null && uses.length > 1)).map((use) => ({ use, label: useLabel(use, ctx, 'column') })),
     examples,
     running: running ? { runId: running.id, title: testTitle(running, testCtx(workflowId, running, ctx), { mode: 'testing', exampleName: firstExampleName(running) }),
       done: own.filter((t) => FIN.has(t.status)).length, total: own.length,
-      exampleIds: running.exampleIds } : null,   // U-T9 (F17): the editor asks before a save that would stop it
+      exampleIds: running.exampleIds } : null,
     latest: last ? lastOf(last, testCtx(workflowId, last, ctx)) : null,
     pastRuns: await recentRuns(workflowId, { projects }),
   };
 }
 
-/**
- * Board 30's notes (D35): the connectors a try without a project would load (the server's preview: the registry copies,
- * `untested` = no stand-in, and the servers from a project file), the ones Claude Code loads by itself, the workflow's
- * script steps on either side, and the engines other than Claude its agent steps run on. Read when the dialog asks, so
- * the engine is today's `run.engine` (`runEngine` overrides it, a test seam).
- */
 async function connectorsOf(workflowId, uses, { connectorsPreview = null, runEngine = null, mode = 'pretend', scope = null } = {}) {
   let preview = {};
-  let previewError = false;   // the dialog says it could not read the connectors, never "none"
-  // 3a: `scope` = the one project the test's examples work on ({ key, name, projectDir }), else null (no project).
+  let previewError = false;
   try { preview = connectorsPreview ? (await connectorsPreview(scope)) || {} : {}; } catch { preview = {}; previewError = true; }
   const copies = Array.isArray(preview.copies) ? preview.copies : [];
   const fileServers = Array.isArray(preview.fileServers) ? preview.fileServers : [];
@@ -602,11 +514,6 @@ async function connectorsOf(workflowId, uses, { connectorsPreview = null, runEng
   return previewError ? { ...notes, previewError: true } : notes;
 }
 
-/**
- * 3b (D75, U2): the command runs a test still has to make on its start points (none kept), and how long they take (each
- * one's setup plus its command's last time); null when there are none. `ms` is null when one of them was never measured.
- * `cmd` names the command when there is one.
- */
 export async function beforePlanOf(examples, { readKept = (s) => readBefore(s), setupMsOf = store.avgSetupMs, commandMsOf = store.lastCommandMs } = {}) {
   const seen = new Set();
   const cmds = new Set();
@@ -632,20 +539,18 @@ export async function beforePlanOf(examples, { readKept = (s) => readBefore(s), 
   return runs ? { runs, ms: unknown ? null : ms, cmd: cmds.size === 1 ? [...cmds][0] : null } : null;
 }
 
-/** Board 4: per version, what would be tried, what can be reused, and what a try usually costs; board 30's notes. */
 export async function testPlan(workflowId, { a = null, b = 'draft', exampleIds = [], tries = 3, connectors = 'pretend' } = {},
   { fingerprintOf = (id, use) => useFingerprint(id, use), mock = false, connectorsPreview = null, runEngine = null, registry: reg0 = null } = {}) {
   workflowRowOf(workflowId);
   const ctx = labelCtx(workflowId);
   const all = store.listExamples(workflowId);
   const examples = exampleIds.length ? all.filter((e) => exampleIds.includes(e.id)) : all;
-  // D62: only the examples that can be tried count; the others are named in the dialog's hint (board 34).
   const projects = await listProjects();
-  const registry = reg0 || loadAgentRegistry();   // reg0: a test's registry (whether the workflow needs a project)
+  const registry = reg0 || loadAgentRegistry();
   const readyEx = [];
   const leftOut = [];
   for (const ex of examples) {
-    let why = null;   // the first version's reason (P27: the dialog says "pick its project first" only for pick-project)
+    let why = null;
     for (const use of [a, b].filter((u) => u != null)) {
       const t = await targetFor(workflowId, use, ex, { registry, projects });
       if (!t.ready && !why) why = t.reason;
@@ -663,7 +568,7 @@ export async function testPlan(workflowId, { a = null, b = 'draft', exampleIds =
     disk: await diskPlanOf(projEx, { tries, sides: a != null ? 2 : 1, projects }),
     setupCmd: cmds.length === 1 ? cmds[0] : null,
     setupMs: setupMsList.length ? Math.round(setupMsList.reduce((sum, n) => sum + n, 0) / setupMsList.length) : null,
-    before: await beforePlanOf(projEx),   // 3b (D75): the command runs before the change still to make
+    before: await beforePlanOf(projEx),
   } : (leftOut.length ? { names: [], leftOut: leftOutWhy.map((x) => x.name), leftOutWhy, disk: null, setupCmd: null, setupMs: null, before: null } : null);
   const side = async (use) => {
     if (use == null) return null;
@@ -681,22 +586,19 @@ export async function testPlan(workflowId, { a = null, b = 'draft', exampleIds =
       }
     }
     for (const ex of readyEx) if (!items.some((i) => i.ex === ex)) items.push({ ex, kept: [] });
-    const checkUsd = sideCheckPlan(items, tries, { mock });   // per example and per missing check (never a diluted average)
+    const checkUsd = sideCheckPlan(items, tries, { mock });
     const perTryUsd = perTryCost(workflowId, use);
-    const sameAs = use === 'draft' ? await draftSameAs(workflowId, fingerprintOf, fp) : null;   // U-T7 (D7)
-    // U-T4: a draft identical to v{n} is not "your changes": it is named as the version picker names it.
+    const sameAs = use === 'draft' ? await draftSameAs(workflowId, fingerprintOf, fp) : null;
     const same = sameAs !== null;
     return { use, sameAs, label: same ? `Your draft (same as v${sameAs})` : useLabel(use, ctx, 'select'),
       short: same ? `your draft (same as v${sameAs})` : useLabel(use, ctx), want: readyEx.length * tries, reusable, checkUsd,
       reusableAt: at, perTryUsd, savesUsd: perTryUsd === null ? null : reusable * perTryUsd };
   };
-  // Mock browser check, finding 4: a mock test's time comes from the mock tries' own times (U-T8, as progressOf's time left).
   return { a: await side(a), b: await side(b), examples: readyEx.length, tries, perTryMs: perTryMs(workflowId, { mock }), project,
     connectors: { mode: connectors, ...(await connectorsOf(workflowId, [a, b], { connectorsPreview, runEngine, mode: connectors,
       scope: one ? { key: one.key, name: one.name, projectDir: one.path } : null })) } };
 }
 
-/** C9 and board 20's "So far" column. */
 function rowSummary(list, run) {
   const n = list.length;
   const tried = list.filter((t) => FIN.has(t.status)).length;
@@ -708,13 +610,6 @@ function rowSummary(list, run) {
   return tried ? `Tried ${tried} of ${n}` : 'Waiting';
 }
 
-/**
- * Boards 27/28's "Time taken" of a stopped or done test, in ms (null while it runs, or when nothing has times): how long
- * its own tries ran (startedAt → finishedAt), counted once where tries ran at the same time, so the stopped time before
- * a "Finish the rest" is left out and a try reused from an earlier test adds nothing. A test none of whose tries ran
- * (the quick check stopped it) takes its own createdAt → finishedAt. Not counted: the free quick check (a mock run of
- * seconds, with no times of its own) and a stopped try made again by Finish the rest (unlinked from the run).
- */
 export function takenMs(run, tries) {
   if (!run || run.status === 'running') return null;
   const spans = (tries || []).filter((t) => t.runId === run.id)
@@ -733,13 +628,10 @@ export function takenMs(run, tries) {
   return total + (to - from);
 }
 
-/** U-T8 (F43): workflow id → the highest cost shown while its test runs, so "Cost so far" never goes down (a live run's
- *  cost is 0 once its run is gone, before its row is read). One test per workflow runs at a time (D37), so a new test
- *  replaces the entry: the map is bounded by the number of workflows, even when a page was closed mid-test. In memory only. */
 const COST_SHOWN = new Map();
 export const costShownSize = () => COST_SHOWN.size;
 function shownCost(workflowId, run, usd) {
-  const key = `${run.id}|${run.createdAt}`;   // the creation time too: an id is never reused, a test database's may be
+  const key = `${run.id}|${run.createdAt}`;
   if (run.status !== 'running') { if (COST_SHOWN.get(workflowId)?.key === key) COST_SHOWN.delete(workflowId); return usd; }
   const seen = COST_SHOWN.get(workflowId);
   const top = Math.max(usd, seen && seen.key === key ? seen.top : usd);
@@ -747,30 +639,21 @@ function shownCost(workflowId, run, usd) {
   return top;
 }
 
-/** A running test's time left in whole minutes (at least 1), or null ("not known yet"). `ms` = a usual try's time.
- *  Pre-merge QA (B9): the time the running tries have already taken counts, so the estimate goes down while they run; and
- *  once a running try is well past the usual time (by a minute, or half the usual time when that is longer), Worca no
- *  longer knows (null), where it used to say "about 1 min" until the end. */
 export function minutesLeftOf(own, ms, { now = Date.now(), atOnce = TRIES_AT_ONCE } = {}) {
-  if (ms === null || !(ms >= 0)) return null;   // 0 is a time: mock tries can end in the millisecond they start
+  if (ms === null || !(ms >= 0)) return null;
   const running = own.filter((t) => t.status === 'running');
   const waiting = own.filter((t) => t.status === 'waiting').length;
   if (!running.length && !waiting) return null;
   const ran = running.map((t) => { const s = Date.parse(t.startedAt || ''); return Number.isFinite(s) ? Math.max(0, now - s) : 0; });
   if (ran.some((x) => x > ms + Math.max(60000, ms / 2))) return null;
-  const nowLeft = running.length ? Math.max(0, ms - Math.min(...ran)) : 0;   // the round that runs, until its newest try ends
+  const nowLeft = running.length ? Math.max(0, ms - Math.min(...ran)) : 0;
   const left = nowLeft + Math.ceil(waiting / atOnce) * ms;
   return Math.max(1, Math.ceil(left / 60000));
 }
 
-/** Board 20 (G8: two rows per example when both versions need tries). `costOf` = the runner's live cost. 3a (board 35):
- *  `phaseOf` = what a running project try is doing now (the runner's); `project.disk` is filled by progressDisk. 3b (D75):
- *  `beforeNowOf` = what the before phase is doing now (the runner's), the answer's `before`. U-T8: `stoppingOf` = the
- *  runner's stopping read, the answer's `stopping`. */
 export function progressOf(workflowId, runId, { costOf = null, phaseOf = null, beforeNowOf = null, stoppingOf = null } = {}) {
   const run = runOf(workflowId, runId);
-  const ctx = testCtx(workflowId, run);   // U3: the route warms it (warmTestLabel)
-  // Review (b): the same combined status as Compare (checks and deciding criteria), so "X of N passed" never disagrees with it.
+  const ctx = testCtx(workflowId, run);
   const tries = withCriteriaFor(workflowId, store.triesOfRun(run.id), { runId: run.id });
   const own = tries.filter((t) => t.runId === run.id);
   const both = run.a != null && own.some((t) => t.side === 'a');
@@ -780,8 +663,6 @@ export function progressOf(workflowId, runId, { costOf = null, phaseOf = null, b
     const ex = store.readExample(workflowId, id);
     for (const side of sides) {
       const list = tries.filter((t) => t.exampleId === id && t.side === side).sort((x, y) => x.tryNo - y.tryNo || x.id - y.id);
-      // Board 35: a project example's running try and its phase. An example without a project has none (its brief
-      // 'preparing' is not "copying the project").
       const running = ex && ex.project ? list.find((t) => t.status === 'running') : null;
       const ph = running && phaseOf ? phaseOf(run.id, running.id) : null;
       const now = running ? { tryNo: running.tryNo, phase: ph ? ph.phase : 'working', checking: ph ? ph.checking : null,
@@ -790,7 +671,6 @@ export function progressOf(workflowId, runId, { costOf = null, phaseOf = null, b
         dots: list.map((t) => t.status), summary: rowSummary(list, run), now });
     }
   }
-  // Board 35: the phase card shows the first running project try; a setup stop shows its output.
   const firstNow = rows.find((r) => r.now);
   const projectRows = run.exampleIds.map((id) => store.readExample(workflowId, id)).filter((x) => x && x.project);
   let setupStop = null;
@@ -798,7 +678,6 @@ export function progressOf(workflowId, runId, { costOf = null, phaseOf = null, b
     const bad = own.find((t) => t.setup && t.setup.ok === false);
     const ex = bad ? store.readExample(workflowId, bad.exampleId) : null;
     if (bad) setupStop = { cmd: bad.setup.cmd, tail: bad.setup.tail || '', exampleId: bad.exampleId, exampleName: ex ? ex.name : '', label: useLabel(bad.use, ctx), tryNo: bad.tryNo,
-      // P38: filled by progressEdited (async, in the route): what continueRun checks.
       edited: false };
   }
   const before = beforeNowOf ? beforeNowOf(run.id) : null;
@@ -809,16 +688,15 @@ export function progressOf(workflowId, runId, { costOf = null, phaseOf = null, b
       return { exampleName: firstNow.name, label: firstNow.label || useLabel(run.b, ctx), tryNo: firstNow.now.tryNo, phase: firstNow.now.phase,
         start: startOf(ex), setupCmd: ex.project.setupCmd };
     }
-    // Board 42: no try yet, the before phase runs: the steps of a try, none current, from the first project example.
     if (firstNow || !before || run.status !== 'running' || !projectRows.length) return null;
     return { before: true, phase: null, start: startOf(projectRows[0]), setupCmd: projectRows[0].project.setupCmd };
   })();
-  const project = projectRows.length ? { phases, disk: null, setupStop } : null;   // disk: progressDisk (async), in the route
+  const project = projectRows.length ? { phases, disk: null, setupStop } : null;
   const costBy = new Map();
   const costFor = (use) => { const k = store.useRef(use); if (!costBy.has(k)) costBy.set(k, perTryCost(workflowId, use)); return costBy.get(k); };
   const estimateUsd = own.reduce((s, t) => { const c = costFor(t.use); return s === null || c === null ? null : s + c; }, 0);
   const remaining = own.filter((t) => t.status === 'waiting' || t.status === 'running').length;
-  const ms = perTryMs(workflowId, { mock: own.some((t) => t.mock) });   // U-T8 (F21): a mock test's time left from mock tries
+  const ms = perTryMs(workflowId, { mock: own.some((t) => t.mock) });
   return {
     run, title: testTitle(run, ctx, { mode: run.status === 'running' ? 'testing' : 'compare', exampleName: firstExampleName(run) }), rows,
     done: own.filter((t) => FIN.has(t.status)).length, total: own.length,
@@ -828,24 +706,18 @@ export function progressOf(workflowId, runId, { costOf = null, phaseOf = null, b
     quick: run.quick,
     before,
     project,
-    madeAgain: store.madeAgainOf(run.id),   // U-T2: tries made again after a problem in Worca (never counted)
-    stopping: run.status === 'running' && !!(stoppingOf && stoppingOf(run.id)),   // U-T8 (F19): the runner's stopping read
+    madeAgain: store.madeAgainOf(run.id),
+    stopping: run.status === 'running' && !!(stoppingOf && stoppingOf(run.id)),
   };
 }
 
-/** P38: would "Finish the rest" be refused (the draft or a tested version changed, or an example of a stopped/waiting try
- *  was edited)? Then the page offers a new test instead. Same check as continueRun's (changed.mjs). */
 export async function progressEdited(workflowId, run, { fingerprintOf = (id, use) => useFingerprint(id, use) } = {}) {
   const fingerprintNow = async (id, use) => { try { return await fingerprintOf(id, use); } catch { return null; } };
   return (await changedSinceStart(run, { fingerprintNow })) !== null;
 }
 
-// A running test's disk need, worked out at its first poll and kept while it runs (only free space is read again).
 const NEED_OF_RUN = new Map();
 
-/** Board 35's "Disk in use" (D60): free at the start minus free now, of about the need. The route adds it (statfs is async).
- *  The need (the trees of the examples' start points) is worked out once per running test; each poll reads free space only.
- *  `planOf` and `freeDisk` are seams for the tests. */
 export async function progressDisk(workflowId, run, { diskOf = null, planOf = (exs, o) => diskPlanOf(exs, o), freeDisk = freeDiskBytes } = {}) {
   const exs = run.exampleIds.map((id) => store.readExample(workflowId, id)).filter((x) => x && x.project);
   if (!exs.length) return null;
@@ -861,7 +733,7 @@ export async function progressDisk(workflowId, run, { diskOf = null, planOf = (e
     free = plan ? plan.freeBytes : await freeDisk();
     if (running) NEED_OF_RUN.set(run.id, needBytes);
   }
-  if (!running) NEED_OF_RUN.delete(run.id);   // a finished test is read rarely; "Finish the rest" works it out again
+  if (!running) NEED_OF_RUN.delete(run.id);
   const start = diskOf ? (diskOf(run.id) || {}).freeAtStart ?? null : null;
   return { inUseBytes: start != null && free != null ? Math.max(0, start - free) : null, needBytes, freeBytes: free ?? null };
 }
@@ -874,7 +746,6 @@ async function changesBetween(workflowId, a, b, registry, modelLabel) {
   return diffGraphs(ga, gb, { labelOf, modelLabel }).map((c) => c.text);
 }
 
-/** Board 5: the model, Part 1's "what you changed" texts (graph changes only, D16), and the fair-comparison notes. */
 export async function compareOf(workflowId, runId, { registry = loadAgentRegistry(), fingerprintOf = (id, use) => useFingerprint(id, use), modelLabel = null } = {}) {
   const run = runOf(workflowId, runId);
   await warmTestLabel(workflowId, run, fingerprintOf);
@@ -895,13 +766,9 @@ export async function compareOf(workflowId, runId, { registry = loadAgentRegistr
   }
   return { run, title: testTitle(run, ctx), labels: { a: input.a ? input.a.label : null, b: input.b.label },
     examples: input.examples.length, costUsd: store.spentOfRun(run.id), model: compareModel(input), notes: compareNotes(input), changes, fair,
-    madeAgain: store.madeAgainOf(run.id), costUnknown: store.costUnknownOfRun(run.id) };   // U-T2: the fair-comparison lines; P4-Q17
+    madeAgain: store.madeAgainOf(run.id), costUnknown: store.costUnknownOfRun(run.id) };
 }
 
-/** Board 6 (G2: one column for Try it once now) and board 31 (what a pretend try would have sent). The cards show the
- *  first PREVIEW_MAX characters; tryResult reads all. 3a (boards 36, 37): a project try's changes and setup, and what the
- *  guard stopped in both modes. `forgeFor(remoteNames)` → forgeOf (forgeNamer): only the remotes the guarded pushes
- *  named are looked up. */
 export async function sideBySide(workflowId, runId, exampleId, { forgeFor = null, by = null, fingerprintOf = (id, use) => useFingerprint(id, use) } = {}) {
   const run = runOf(workflowId, runId);
   const ex = store.readExample(workflowId, exampleId);
@@ -922,16 +789,14 @@ export async function sideBySide(workflowId, runId, exampleId, { forgeFor = null
     if (!t) return null;
     const m = await mainResult(t.pipelineId);
     const text = typeof m.text === 'string' ? m.text : null;
-    // 3a D68: the guard's rows in both modes. A real try has no stand-ins, so its log holds only what the guard stopped.
     const sent = await wouldHaveSent(t.pipelineId, forgeOf ? { forgeOf } : {});
     return { tryId: t.id, status: t.status, verdict: t.verdict, name: m.name,
       text: text && text.length > PREVIEW_MAX ? text.slice(0, PREVIEW_MAX) : text, truncated: !!text && text.length > PREVIEW_MAX,
       connectors: t.connectors, wouldHaveSent: sent.sent, answeredReads: sent.reads,
-      // U-T12 (F23, board 47): what Worca asked in this try; null for an older try that never kept it.
       asked: t.verdict && t.verdict.facts && Array.isArray(t.verdict.facts.asked) ? t.verdict.facts.asked : null,
       project: t.startCommit || t.changes ? { changes: t.changes, setup: t.setup ? { cmd: t.setup.cmd, ms: t.setup.ms } : null } : null };
   };
-  const pairTries = pairTriesOf(tries, ex.id);   // the pair the runner asked: the first finished try of each side
+  const pairTries = pairTriesOf(tries, ex.id);
   const out = [];
   for (let i = 0; i < Math.max(A.length, B.length); i += 1) out.push({ n: i + 1, a: await view(A[i]), b: await view(B[i]) });
   const labels = { a: run.a != null ? useLabel(run.a, ctx) : null, b: useLabel(run.b, ctx) };
@@ -944,8 +809,6 @@ export async function sideBySide(workflowId, runId, exampleId, { forgeFor = null
   };
 }
 
-/** P9: the forge of each named remote of the real project, for board 37's "… on GitHub". Read only: one
- *  `git remote get-url <name>` per name (the read-only allowlist), never a listing of every remote. */
 export async function forgeNamer(key, names = []) {
   const reg = (await listProjects()).find((p) => p.key === key);
   const by = new Map();
@@ -960,8 +823,6 @@ export async function forgeNamer(key, names = []) {
 }
 
 export const TRY_PATCH_MAX = 5 * 1024 * 1024;
-/** A try's whole diff (board 36's "Read all the changes"): at most TRY_PATCH_MAX bytes are read; `cut` says the diff is
- *  longer (the text then ends at its last whole line). '' when it has none. */
 export async function tryChanges(workflowId, runId, tryId, { maxBytes = TRY_PATCH_MAX } = {}) {
   const run = runOf(workflowId, runId);
   const t = store.triesOfRun(run.id).find((x) => x.id === Number(tryId));
@@ -969,7 +830,6 @@ export async function tryChanges(workflowId, runId, tryId, { maxBytes = TRY_PATC
   return (await readTryPatch(t.pipelineId, maxBytes)) || { patch: '', cut: false };
 }
 
-/** "Read the whole result". */
 export async function tryResult(workflowId, runId, tryId) {
   const run = runOf(workflowId, runId);
   const t = store.triesOfRun(run.id).find((x) => x.id === Number(tryId));
@@ -978,11 +838,10 @@ export async function tryResult(workflowId, runId, tryId) {
   return { name: m.name, text: m.text };
 }
 
-/** C13: "<workflow>: <test title>" for the results-ready toast. */
 export function finishedText(workflowId, runId) {
   const run = store.readTestRun(runId);
   if (!run) return '';
   let name = workflowId;
-  try { name = workflowRowOf(workflowId).name; } catch { /* deleted meanwhile: its id */ }
+  try { name = workflowRowOf(workflowId).name; } catch {}
   return `${name}: ${testTitle(run, testCtx(workflowId, run), { exampleName: firstExampleName(run) })}`;
 }

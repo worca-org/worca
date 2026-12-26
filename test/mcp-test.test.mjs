@@ -1,6 +1,3 @@
-// test/mcp-test.test.mjs — Test (spec §7.3): a fixture stdio server through the launcher, a fixture
-// HTTP server (header expansion, 401 ⇒ "token rejected"), redaction, the 2-minute timeout and the tree
-// kill, agent isolation, refusals, background re-tests, the SDK pin.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -20,7 +17,6 @@ import { copyName, secretEnvName } from '../src/core/mcp/identity.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// P1 putMember takes the server's definition; these memberships are all of manual servers.
 const putMember = async (setId, serverId, patch) => storePut(setId, serverId, patch, { def: (await readMcpStore()).manual[serverId.slice(7)] });
 
 useTempHome(after);
@@ -112,9 +108,7 @@ test('a hanging server is killed with its whole tree when the timeout fires; the
   const pidFile = join(scratch, 'pids');
   await assert.rejects(probe({ command: process.execPath, args: [FIXTURE, 'hang', pidFile], env: {} }, { timeoutMs: 700 }), /no answer within/);
   const [pid, gc] = readFileSync(pidFile, 'utf8').split(' ').map(Number);
-  try { await until(() => !alive(pid) && !alive(gc), 3000); }
-  // Only a still-live pid: once seen dead it may already belong to an unrelated process.
-  finally { for (const p of [pid, gc]) if (alive(p)) try { process.kill(p, 'SIGKILL'); } catch { /* dead, as it should be */ } }
+  try { await until(() => !alive(pid) && !alive(gc), 3000); } finally { for (const p of [pid, gc]) if (alive(p)) try { process.kill(p, 'SIGKILL'); } catch {} }
 });
 
 test('http: headers carry the expanded secret; a 401 or a 403 reads "token rejected"', async () => {
@@ -184,15 +178,14 @@ test('refusals: plugin disabled, $env outside MCP_*, a missing required field ("
 });
 
 test('a Test finishing after an edit keeps the edit and is stale against it; the Save\'s own Test runs after it', async () => {
-  // The fixture answers initialize after 800 ms: an edit at 200 ms that takes < 600 ms lands while the probe connects.
   await addManualServer('fx-slow', { ...def('slow', ['800']), fields: [...def('slow').fields, { key: 'org', label: 'Org' }], env: { FIXTURE_TOKEN: { field: 'token' }, ORG: { field: 'org' } } });
   await putMember(setId, 'manual:fx-slow', { enabled: true, values: { org: 'a' }, secrets: { token: SECRET } });
   const t = testMembership(setId, 'manual:fx-slow');
-  await new Promise((r) => setTimeout(r, 200));   // the probe is connecting now (initialize is answered after 800 ms)
+  await new Promise((r) => setTimeout(r, 200));
   const t0 = Date.now();
   await putMember(setId, 'manual:fx-slow', { values: { org: 'b' } });
   assert.ok(Date.now() - t0 < 600, 'the edit did not wait for the probe: no lock is held while connecting');
-  retestInBackground([`${setId}|manual:fx-slow`]);   // what the members PUT does after a Save
+  retestInBackground([`${setId}|manual:fx-slow`]);
   const r = await t;
   assert.equal(r.ok, true, r.error);
   const snap = await readMcpStore();
@@ -207,8 +200,8 @@ test('a Test clicked after a Save while a probe runs answers with the Save\'s ru
   const t1 = testMembership(setId, 'manual:fx-slow');
   await new Promise((r) => setTimeout(r, 200));
   await putMember(setId, 'manual:fx-slow', { values: { org: 'c' } });
-  retestInBackground([`${setId}|manual:fx-slow`]);   // the members PUT
-  const t2 = testMembership(setId, 'manual:fx-slow');  // then the Test button
+  retestInBackground([`${setId}|manual:fx-slow`]);
+  const t2 = testMembership(setId, 'manual:fx-slow');
   assert.notEqual(t2, t1);
   const [r1, r2] = await Promise.all([t1, t2]);
   assert.ok(r2.at > r1.at, 'it started after the first ended');
@@ -291,7 +284,7 @@ test('a server that crashes below a long stack still says why, not the end of th
 test('a Test runs as the acting person\'s agent user under isolation (agentIdentityFor(currentOwner()))', async () => {
   const seen = [];
   const probeImpl = async (_entry, opts) => { seen.push(opts.agent); return ['t']; };
-  const pool = join(scratch, 'pool');   // agentIdentityFor only joins it
+  const pool = join(scratch, 'pool');
   const vars = { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/home/worca-agent', WORCA_AGENT_GID: '1001',
     WORCA_AGENT_POOL: 'worca-agent-01,worca-agent-02', WORCA_AGENT_HOMES: pool };
   Object.assign(process.env, vars);
@@ -377,7 +370,7 @@ test('http: a 401 on the optional GET stream is not the token\'s; an unreachable
     await assert.rejects(probe({ type: 'http', url: `http://127.0.0.1:${srv.address().port}/mcp`, headers: {} }, { timeoutMs: 5000 }),
       (err) => !err.rejected && /list failed/.test(err.message));
   } finally { await new Promise((r) => srv.close(r)); }
-  const dead = http.createServer();   // a port nothing listens on any more
+  const dead = http.createServer();
   await new Promise((r) => dead.listen(0, '127.0.0.1', r));
   const { port } = dead.address();
   await new Promise((r) => dead.close(r));

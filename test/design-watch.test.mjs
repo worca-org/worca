@@ -1,9 +1,3 @@
-// test/design-watch.test.mjs
-// Design P8 Task 4: the work-folder watcher an engine without token streaming draws from (L8.5, L8.23, L8.29). One
-// non-recursive watch per folder, a baseline at start, per-path debounce with a hard max wait, and a rescan that
-// carries any folder a watch missed. A fake `watchImpl` drives the events; one case runs the real `fs.watch`. Each case
-// has its own mkdtemp folder, removed by exact path.
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -17,7 +11,6 @@ const POSIX = process.platform !== 'win32';
 const ROOT = POSIX && typeof process.getuid === 'function' && process.getuid() === 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Resolves once `pred()` is truthy, polling every 5 ms (a ref'd timer); rejects after `ms`. */
 async function waitUntil(pred, ms = 3000) {
   const end = Date.now() + ms;
   for (;;) {
@@ -27,12 +20,11 @@ async function waitUntil(pred, ms = 3000) {
   }
 }
 
-/** A work folder in its own mkdtemp root: `sections/<id>/` for each id. `put` writes a work-relative file. */
 function workFolder(t, ids = ['hero']) {
   const root = realpathSync(tmpDir('worca-watch-'));
   const locked = [];
   t.after(() => {
-    for (const p of locked) { try { chmodSync(p, 0o755); } catch { /* gone */ } }
+    for (const p of locked) { try { chmodSync(p, 0o755); } catch {} }
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   const work = join(root, 'work');
@@ -43,8 +35,6 @@ function workFolder(t, ids = ['hero']) {
   return { root, work, abs, put, lock: (rel) => { chmodSync(abs(rel), 0o000); locked.push(abs(rel)); } };
 }
 
-/** A fake `fs.watch`: records each call; its handle offers only `.on('error', fn)` and `.close()`. `throwFor(dir)`
- *  returning an error makes that call throw it. */
 function fakeWatch({ throwFor = () => null } = {}) {
   const calls = [];
   const impl = (dir, opts, listener) => {
@@ -59,7 +49,6 @@ function fakeWatch({ throwFor = () => null } = {}) {
     calls.push({ dir, opts, listener, handle });
     return handle;
   };
-  /** The latest watch of `dir`. */
   const of = (dir) => calls.filter((c) => c.dir === dir).at(-1);
   return { impl, calls, of };
 }
@@ -91,7 +80,6 @@ test('events: filtered, coalesced', async (t) => {
   const sections = w.of(join(f.work, 'sections'));
   f.put('sections/hero/index.html', '<p>a</p>');
   for (let i = 0; i < 10; i++) hero.listener('change', 'index.html');
-  // Every one of these exists on disk, so only the filter keeps it from landing.
   f.put('sections/hero/.ctx/tokens.css', 'x');
   f.put('sections/hero/.asks/a.json', '{}');
   f.put('sections/hero/notes.txt', 'n');
@@ -161,7 +149,7 @@ test('what the disk does', async (t) => {
 
   await t.test('an atomic rename onto global.css lands once', async () => {
     r.lands.length = 0;
-    writeFileSync(join(f.work, 'global.css.tmp'), 'body{}');   // same text, same size: the inode tells
+    writeFileSync(join(f.work, 'global.css.tmp'), 'body{}');
     renameSync(join(f.work, 'global.css.tmp'), join(f.work, 'global.css'));
     assert.equal(await watcher.rescan(), 1);
     assert.equal(await watcher.rescan(), 0);
@@ -171,7 +159,7 @@ test('what the disk does', async (t) => {
   await t.test('a same-size edit with the old mtime lands (ctime is in the fingerprint)', async () => {
     r.lands.length = 0;
     const p = f.abs('tokens.css');
-    const SEC = 1_700_000_000;   // a whole second, so the restore below is exact
+    const SEC = 1_700_000_000;
     utimesSync(p, SEC, SEC);
     assert.equal(await watcher.rescan(), 1, 'a new mtime');
     writeFileSync(p, ':ROOT{}');
@@ -291,14 +279,13 @@ test('drop closes a section folder\'s watch; a folder recreated under the same i
 
 test('rescan during a scan runs once more after it', async (t) => {
   const f = workFolder(t);
-  f.put('sections/hero/index.html', '<p>one</p>');   // before start: the baseline
+  f.put('sections/hero/index.html', '<p>one</p>');
   const lands = [];
   let watcher = null;
   let during = null;
   const onLand = (rel) => {
     lands.push(rel);
     if (during) return;
-    // Inside the first scan's landing: a write after that scan read this file, then two more rescans.
     f.put('sections/hero/index.html', '<p>three, longer</p>');
     during = [watcher.rescan(), watcher.rescan()];
   };
@@ -407,7 +394,7 @@ test('the real fs.watch, on this OS', async (t) => {
   try {
     await waitUntil(both, 1500);
   } catch {
-    await watcher.rescan();   // a filesystem that reports nothing: the rescan carries it
+    await watcher.rescan();
   }
   assert.ok(both(), JSON.stringify(r.lands));
   watcher.close();

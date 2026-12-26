@@ -1,4 +1,3 @@
-// ui/public/run-page/limit-panel.mjs — a run that waits for a usage limit: the notice, its countdown, and resuming by itself.
 import { failedTitle } from '../action-errors.mjs';
 import { jsonFetch } from '../http.mjs';
 import { countdownText, limitNotice, resumeTicketOf } from '../limit-notice.mjs';
@@ -10,10 +9,6 @@ import { whenLabel } from '../runs-list.mjs';
 import { isPaused } from '../runs/step-model.mjs';
 import { timeEl } from './page-parts.mjs';
 
-/** Call BEFORE a repaint that rebuilds `host`'s notice buttons; call the returned function AFTER it. If a
- *  Resume at / Cancel button held keyboard focus and the rebuild dropped it to <body> (any repaint, not just
- *  the one a click triggered: the `schedules-changed` frame, a run `state` frame, the minute tick), the
- *  same kind of button, else its successor, takes the focus back. */
 export function limitFocusKeeper(host) {
   const a = document.activeElement;
   const cls = a && host.contains(a) && a.matches?.('.limit-resume, .limit-cancel')
@@ -26,9 +21,6 @@ export function limitFocusKeeper(host) {
   };
 }
 
-/** Run `repaint`, then, if `btn` held keyboard focus (`hadFocus`, captured BEFORE the button was disabled,
- *  since disabling blurs it) and the repaint replaced it, focus its successor (Resume at → Cancel and back)
- *  in the same container, so keyboard focus never falls to <body>. */
 function repaintKeepingFocus(btn, hadFocus, repaint) {
   const host = btn.parentElement;
   repaint();
@@ -39,15 +31,12 @@ function repaintKeepingFocus(btn, hadFocus, repaint) {
 export function createLimitPanel({ deps }) {
   const { postResumeTicket, paintHdLive, repaintRunNeed } = deps;
 
-  /** The notice's state for a run or saved-run row: the resume ticket (once the schedules are loaded) and the reset time. */
   function limitModelOf(p) {
     const ticket = resumeTicketOf(deps.schedulesView.isLoaded() ? deps.schedulesView.tickets() : [], p.pipelineId);
     return limitNotice({ pauseDetail: p.pauseDetail, whose: p.limitEngine ? `${engineLabel(p.limitEngine)}'s ` : '',
       limitResetAt: p.limitResetAt, ticket });
   }
 
-  /** The Runs-list / glance note on a usage-limit pause: "resets 18:00" (B; "resets Fri 18:00" on another day) while that is to
-   *  come, "resumes 18:05" (C), else ''. */
   function limitRowNote(x) {
     if (x.pauseReason !== 'usage_limit') return '';
     const model = limitModelOf({ pipelineId: x.pipelineId || x.id, pauseDetail: x.pauseDetail, limitEngine: x.limitEngine, limitResetAt: x.limitResetAt });
@@ -55,9 +44,6 @@ export function createLimitPanel({ deps }) {
     return model.state === 'C' ? `resumes ${dueTime(model.timeAt)}` : '';
   }
 
-  /** Paint the usage-limit notice for `p` = { pipelineId, pauseDetail, limitEngine, limitResetAt } into
-   *  `copyEl` (the copy span) and `actionsEl` (where the button / Cancel go). Returns the model; state A
-   *  returns without touching copyEl so the caller's existing text stands. */
   function paintLimitNotice(copyEl, actionsEl, p, repaint) {
     const model = limitModelOf(p);
     const restoreFocus = limitFocusKeeper(actionsEl);
@@ -75,7 +61,7 @@ export function createLimitPanel({ deps }) {
     copyEl.replaceChildren(model.lead);
     if (model.sentence) {
       const [before, after] = model.sentence.split('{t}');
-      const time = timeEl(model.timeAt, model.timeAt > Date.now() ? dueTime : whenLabel);   // a reset or a missed resume that is over: with its date
+      const time = timeEl(model.timeAt, model.timeAt > Date.now() ? dueTime : whenLabel);
       copyEl.append(' ', before, time, (after || '').replace(/^\./, stopAfter(time.textContent)));
       if (model.countdownTo) {
         const cd = document.createElement('span');
@@ -136,8 +122,6 @@ export function createLimitPanel({ deps }) {
     }
   }
 
-  // One shared minute tick for every painted notice: rewrites countdowns and repaints when a notice's
-  // state is due to change; stops when no notice needs it.
   let limitTick = null;
   function ensureLimitTick() {
     const need = document.querySelector('[data-limit-repaint]');
@@ -155,11 +139,7 @@ export function createLimitPanel({ deps }) {
     }
   }
 
-  /** Repaint the usage-limit notices (a ticket arrived or left, or a minute boundary passed): the row that needs you on the
-   *  open run screen when it holds the notice, and the Resume menu's Resume at item, which shows whether or not a row
-   *  does; the open History detail through paintHdLive (its menu item, then its row). */
   function repaintLimitNotices() {
-    // The open run screen on the Runs page.
     const screen = deps.runDetailState.screen?.isConnected ? deps.runDetailState.screen : document.querySelector('#run-detail');
     const r = screen && deps.runs.get(deps.runDetailState.runId);
     if (r) {
@@ -169,7 +149,6 @@ export function createLimitPanel({ deps }) {
     if (deps.histDetailState?.data && deps.histDetailState.screen?.isConnected) paintHdLive(deps.histDetailState.screen, deps.histDetailState.record, deps.histDetailState.data);
   }
 
-  /** The Resume menu's "Resume at HH:MM": shown only while the notice is in state B (a one-click time ahead). */
   function paintLimitItem(item, p) {
     if (!item) return;
     const model = p ? limitModelOf(p) : null;

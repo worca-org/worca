@@ -1,9 +1,3 @@
-// ui/public/chat/branch-tree.mjs — the source branch picker of a chat run card: one popover, two trees. Local, then
-// Remote, each with its branches under it; a field on top filters both. A press on a branch answers which tree it is in
-// and its name (`onPick`), closes the popover and gives the focus back to the button that opened it. The local list is
-// there when the popover opens; the remote one needs a fetch, so it may be a promise (its tree says Loading until then).
-// One popover at a time. role=tree with the focus moved by the arrow keys; Escape, a press outside or the focus leaving
-// close it. It owns every plain key it gets, as the menus do (workflows/menu.mjs).
 import { icon } from '../icons.mjs';
 import { h as build } from '../dom.mjs';
 
@@ -23,20 +17,6 @@ let shown = null;
 
 const namesOf = (list) => (Array.isArray(list) ? list.filter((b) => typeof b === 'string' && b) : []);
 
-/**
- * @param {object} o
- * @param {Document} o.doc
- * @param {HTMLElement} o.anchor  the button that opens it: aria-expanded follows the popover, and the focus goes back to it
- * @param {string[]} o.local  the local branches
- * @param {string|null} [o.current]  the checked-out branch: its row under Local says so
- * @param {{name:string, branches:string[], stale?:boolean}|null|Promise<object|null>} [o.remote]  the remote's branches;
- *   null: there are none to show
- * @param {{from:'local'|'remote', name:string}|null} [o.picked]  the branch in use: its row is selected, its tree open
- * @param {string} [o.localNote]  the line under Local when it has no branches
- * @param {(pick:{from:'local'|'remote', name:string, remote?:string}) => void} o.onPick
- * @param {string} [o.label]  the popover's aria-label
- * @returns {{el:HTMLElement, close:() => void, anchor:HTMLElement}}
- */
 export function openBranchTree({ doc, anchor, local = [], current = null, remote = null, picked = null, localNote = '', onPick, label = 'Source branch' }) {
   closeBranchTree();
   const win = doc.defaultView || globalThis;
@@ -59,7 +39,6 @@ export function openBranchTree({ doc, anchor, local = [], current = null, remote
   el.append(find, tree, empty);
 
   const isPicked = (from, name) => Boolean(picked) && picked.from === from && picked.name === name;
-  /** One tree: its row (the arrow, the name, the count) and its branches under it. */
   function makeRoot(from, open) {
     const root = make('div', 'rpc-tree-root');
     root.setAttribute('role', 'treeitem');
@@ -80,7 +59,6 @@ export function openBranchTree({ doc, anchor, local = [], current = null, remote
   const [localTree, remoteTree] = trees;
   tree.append(localTree.root, remoteTree.root);
 
-  /** Put a tree's branches (or its one line when it has none) under it. */
   function fill(t, names, note) {
     t.leaves = names.map((name) => {
       const leaf = make('div', 'rpc-tree-leaf');
@@ -119,11 +97,10 @@ export function openBranchTree({ doc, anchor, local = [], current = null, remote
 
   const query = () => find.value.trim().toLowerCase();
   function setOpen(t, open) {
-    if (query()) return;   // a filter shows every match: the trees are as they were once it is cleared
+    if (query()) return;
     t.open = open;
     paint();
   }
-  /** Show what the filter leaves: every match with both trees open, or each tree as it was left. */
   function paint() {
     const q = query();
     let any = false;
@@ -144,7 +121,6 @@ export function openBranchTree({ doc, anchor, local = [], current = null, remote
     }
     empty.hidden = !q || any;
   }
-  /** The rows the arrow keys walk: each tree, then its branches while it is open. */
   function rows() {
     const out = [];
     for (const t of trees) {
@@ -208,7 +184,6 @@ export function openBranchTree({ doc, anchor, local = [], current = null, remote
   const onDocDown = (ev) => { if (outside(ev)) close(); };
   const onFocusIn = (ev) => { if (outside(ev)) close(); };
 
-  // Fixed before it is measured, as the menus are; under the button, above it when there is no room below.
   el.style.position = 'fixed';
   el.style.left = '0px';
   el.style.top = '0px';
@@ -243,7 +218,6 @@ export function openBranchTree({ doc, anchor, local = [], current = null, remote
 }
 
 export function closeBranchTree() { if (shown) shown.close(); }
-/** The button's second press closes its own popover. */
 export function toggleBranchTree(o) {
   if (shown && shown.anchor === o.anchor) { closeBranchTree(); return null; }
   return openBranchTree(o);

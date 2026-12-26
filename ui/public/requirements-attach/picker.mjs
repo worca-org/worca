@@ -1,6 +1,3 @@
-// Multi-select attach picker: a form-kind dialog (a backdrop click never closes it) with a search box, native
-// checkboxes and an "Attach N" button. It only reads through the injected `searchFn` and writes to the injected
-// store; it never POSTs a run or a message.
 import { createDocumentModal } from '../feature-pull/modal.mjs';
 import { MAX_ATTACHED } from './store.mjs';
 
@@ -23,12 +20,6 @@ function h(doc, tag, attrs = {}, ...kids) {
   return node;
 }
 
-/**
- * Open the picker. `scope` is `{scopeType, scopeKey}`, null (unset), or a function returning either — re-read after
- * `onProject`, so the caller can apply the chosen project and the picker then searches it. `projects` is
- * `[{key, name}]` for the inline chooser. `searchFn({scopeType, scopeKey, q, exclude})` resolves `{features}`.
- * Resolves `{attached}` once the dialog ends.
- */
 export function openAttachPicker({
   store, scope, searchFn, onProject, projects = [], modal, trigger = null, doc = globalThis.document,
 }) {
@@ -38,9 +29,9 @@ export function openAttachPicker({
   return new Promise((resolve) => {
     let settled = false;
     let features = [];
-    let selected = new Map();     // seq -> feature item
+    let selected = new Map();
     // Why: An older search answer can land after a newer one and would replace its list.
-    let seq = 0;                  // search generation: only the latest response paints
+    let seq = 0;
     let timer = null;
     let loading = false;
     let failed = false;

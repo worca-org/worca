@@ -1,7 +1,3 @@
-// test/stop-paused-claim.test.mjs — the store half of "stop a paused run": the claim is
-// one atomic UPDATE that only a PAUSED, non-archived row passes (an interrupted run keeps
-// its resume point: it stays resumable), its twin claims a parked row (paused or interrupted) for a
-// resume and refuses any other status, and the resume loader carries the full saved state the stop writes back.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

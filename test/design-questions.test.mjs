@@ -1,4 +1,3 @@
-// test/design-questions.test.mjs — Design P2 Task 13: mid-build questions through the `.asks` folder.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -19,7 +18,6 @@ const Q = { id: 'q1', text: 'Tone?', why: 'mock', options: [{ label: 'Calm', val
 const mockRun = (o) => runClaude({ ...o, mock: true });
 const questionFileOf = (prompt) => /^Question file: (.+)$/m.exec(prompt)?.[1] ?? null;
 const askFileOf = (designId, agentId) => join(asksDir(designId), `${agentId}.json`);
-/** `p`'s value, or a rejection `hung` after `ms` (ref'd): a loop that never ends fails its row in seconds. */
 function within(p, ms = 10_000) {
   return new Promise((resolve, reject) => {
     const bound = setTimeout(() => reject(new Error('hung')), ms);
@@ -27,10 +25,8 @@ function within(p, ms = 10_000) {
   });
 }
 const ANSWERS = /^Answers to your questions:/;
-/** An event that shows a process received its prompt: its main thread's session, or its first message_start. */
 const isReceipt = (e) => e?.parentId == null && (e?.type === 'session' || (e?.type === 'usage' && e.phase === 'start'));
 const classed = (message, errorClass) => Object.assign(new Error(message), { errorClass });
-/** A process that runs until its signal aborts, then rejects as the runner does; a ref'd 10 s bound rejects `hung`. */
 function hangUntilAbort(o) {
   return new Promise((resolve, reject) => {
     const bound = setTimeout(() => reject(new Error('hung')), 10_000);
@@ -192,7 +188,6 @@ test('M1: an answer a halt overtakes before its process starts is never lost: th
 });
 
 test('M1: the answer is taken only once the slot is held: a spawn the limits refuse keeps the question', async () => {
-  // The machine slot refuses the resume (the total limit reached while the agent waited); the agent waits again.
   let blocked = false;
   const d = newDesign();
   const { build, frames } = newBuild(d, { brief: 'MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero', deps: { budgetStatus: () => ({ blocked }) } });
@@ -269,8 +264,6 @@ test('M1 with M7: a halt at any microtask after the answer keeps the question un
 });
 
 test('M1: a halt while the answers resume starts up keeps the question, and a Continue asks it again', async () => {
-  // The reviewer's probe: the process never shows it received the prompt (the CLI killed during its start-up, or the
-  // broker's network waits), so the answer reached no process.
   const d = newDesign();
   let built = null;
   const { build, frames, calls } = newBuild(d, { brief: 'MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero', deps: { runClaude: (o) => {
@@ -326,7 +319,6 @@ test('M1: only a main-thread session or message_start reported before the halt t
     assert.deepEqual(got, taken ? [1, false] : [0, true], label);
     if (taken) assert.deepEqual([getAgent(q.agentId).status === 'waiting', build.waitingCount], [false, 0], `${label}: nothing is left to answer`);
   }
-  // A session the process reports only once the halt has landed (the mock does so while it stops) came too late.
   const d = newDesign();
   let built = null;
   const { build, frames } = newBuild(d, { brief: 'MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero', deps: { runClaude: (o) => {
@@ -597,7 +589,6 @@ test('a broken question file is ignored, judged by the output', async () => {
 });
 
 test('no design-question once the build is halted or the agent stopped', async () => {
-  // The process asked, and the halt (or the stop) landed after its result: the question is never sent.
   const asking = (act) => {
     let built = null;
     const box = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero', deps: { runClaude: async (o) => {

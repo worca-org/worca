@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// tools/sync-plugin-lib.mjs — copy the shared lib/ files of one plugin over the same-named files of the other plugins.
-// Plugins are self-contained, so shared code is vendored into each one's lib/, and test/chat-lib-drift.test.mjs holds
-// the copies byte-identical. Edit the copy in the canon plugin, then run this. The canon of the chat plugins' files is
-// plugins/telegram-chat; html-md.mjs is not among them, its canon is plugins/jira-source.
-//   node tools/sync-plugin-lib.mjs [--from plugins/telegram-chat]
-// It never creates a file: a plugin carries only the shared files it uses.
 import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

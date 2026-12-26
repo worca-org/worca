@@ -1,4 +1,3 @@
-// test/overview-agent.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir } from 'node:fs/promises';
@@ -21,9 +20,9 @@ test('normalizeOverview coerces bad input to a safe shape', () => {
     ],
   });
   assert.equal(n.narrative, 'did things');
-  assert.equal(n.diffFindings.length, 2);            // bogus dropped (no title)
+  assert.equal(n.diffFindings.length, 2);
   assert.equal(n.diffFindings[0].severity, 'warn');
-  assert.equal(n.diffFindings[1].severity, 'note');  // unknown severity -> note
+  assert.equal(n.diffFindings[1].severity, 'note');
 });
 
 test('generateOverview runs agent once, caches result', async () => {
@@ -42,7 +41,7 @@ test('generateOverview runs agent once, caches result', async () => {
   assert.equal(first.narrative, 'did x');
   assert.equal(calls, 1);
   const second = await generateOverview(key, id, { runClaudeImpl: fake });
-  assert.equal(calls, 1); // cached, agent not re-run
+  assert.equal(calls, 1);
   assert.equal(second.narrative, 'did x');
 
   _resetForTests();
@@ -50,10 +49,6 @@ test('generateOverview runs agent once, caches result', async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-// §2.1 row 2: the overview agent is DELIBERATELY excluded from the detached run's
-// context — it reasons over an already-persisted patch inside the pipeline artifact
-// dir, needs no tools and no MCP server. This guard exists so that exclusion cannot
-// decay into an accidental one when Phase 3's fields are threaded everywhere else.
 test('generateOverview stays excluded from run context: no tools, no --mcp-config in argv', async () => {
   const home = tmpDir('worca-cc-ov-excl-');
   const prev = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
@@ -74,7 +69,6 @@ test('generateOverview stays excluded from run context: no tools, no --mcp-confi
   assert.deepEqual(seen.allowedTools, [], 'pure reasoning over the prompt: no tools granted');
   assert.equal(seen.mcpConfigPath, undefined, 'no merged MCP config is handed to the overview agent');
   assert.equal(seen.mcpServerGrants, undefined, 'and therefore no server grants');
-  // The argv the real runner would build from those options carries neither flag.
   const argv = buildClaudeArgs({
     prompt: seen.prompt, systemPrompt: seen.systemPrompt, permissionMode: 'acceptEdits',
     allowedTools: seen.allowedTools, mcpConfigPath: seen.mcpConfigPath,
@@ -88,8 +82,6 @@ test('generateOverview stays excluded from run context: no tools, no --mcp-confi
   await rm(home, { recursive: true, force: true });
 });
 
-// Under the credential broker the spawn kind sets the token's life: a helper call gets the 10-minute one, not the
-// 24-hour token of a run step.
 test('the overview asks the credential broker for a helper call\'s short-lived token', async () => {
   const home = tmpDir('worca-cc-ov-aux-');
   const prev = process.env.WORCA_HOME; process.env.WORCA_HOME = home;

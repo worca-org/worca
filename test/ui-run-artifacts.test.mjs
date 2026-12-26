@@ -1,7 +1,3 @@
-// test/ui-run-artifacts.test.mjs — an Office artifact in the run pop-up, on a server without LibreOffice: the simplified
-// preview that runs vendor code in the page. The rest of the artifact wiring is in ui-run-artifacts-shared.test.mjs, on
-// one shared app; these two each need a window of their own, made with `runScripts` (a JSDOM constructor option the
-// shared boot does not take), because the vendor libraries load once per window.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,7 +6,6 @@ import { installAppDom } from './helpers/app-dom.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -30,7 +25,7 @@ async function boot({ fetchHandler } = {}) {
   };
 
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;

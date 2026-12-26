@@ -1,8 +1,3 @@
-// test/diff-comments-store.test.mjs
-// The one mutation module: anchor-validated inserts, the 4000-char cap, the
-// resolve/delete/count readers, the change notification, and the archive cascade.
-// NOTE useTempHome gives ONE home per FILE, so rows written by an earlier test are
-// still there — every assertion below is scoped to its own run's key.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -91,8 +86,6 @@ test('listDiffComments: path, line, then creation (rowid) order incl. 25 same-ms
   const run = await seedRun();
   await checkRows([
     { name: 'listDiffComments: ordered by path, then line, then CREATION (rowid); status and path filters', run: () => {
-      // a and b land on the same line in the same millisecond — created_at ties, so
-      // only the rowid tiebreak (D17) makes this deterministic.
       const third = mk(run, 'src/a.js', 'new', 4, 'c');
       const first = mk(run, 'src/a.js', 'new', 1, 'a');
       const second = mk(run, 'src/a.js', 'new', 1, 'b');
@@ -105,7 +98,6 @@ test('listDiffComments: path, line, then creation (rowid) order incl. 25 same-ms
       assert.ok(second && third);
     } },
     { name: 'listDiffComments: creation order holds for 25 same-millisecond inserts', run: () => {
-      // Same run as the row above: its rows sit on lines 1 and 4, these 25 on line 2.
       const bodies = Array.from({ length: 25 }, (_, i) => `n${String(i).padStart(2, '0')}`);
       for (const b of bodies) mk(run, 'src/a.js', 'new', 2, b);
       assert.deepEqual(listDiffComments(run.key, run.id).filter((c) => c.line === 2).map((c) => c.body), bodies,
@@ -139,8 +131,6 @@ test('stampSentRunId: sets the pipeline id, scopes to the run\'s store, and NEVE
   const stamped = getDiffComment(c.id);
   assert.equal(stamped.sentRunId, target.id);
   assert.equal(stamped.resolved, false, 'stamping never auto-resolves');
-  // A run that does not exist stamps nothing: nothing ever un-stamps sent_run_id,
-  // so a marker written from an unknown id would be permanent.
   assert.equal(stampSentRunId([c.id], 'abcd1234'), 0, 'no pipelines row -> no stamp');
   assert.equal(getDiffComment(c.id).sentRunId, target.id, 'and the good stamp survives');
 });
@@ -155,7 +145,7 @@ test('change listener: every mutation pokes with ids only; a throwing listener n
       setDiffCommentResolved(c.id, true);
       deleteDiffComment(c.id);
       off();
-      setDiffCommentResolved(c.id, false);   // after unsubscribe AND already deleted: no event
+      setDiffCommentResolved(c.id, false);
       assert.deepEqual(seen, [
         { storeKey: run.key, pipelineId: run.id },
         { storeKey: run.key, pipelineId: run.id },
@@ -180,14 +170,9 @@ test('archiving a run deletes its comments inside the archive transaction', asyn
   const out = await archivePipeline({ key: run.key, id: run.id });
   assert.equal(out.ok, true);
   assert.deepEqual(listDiffComments(run.key, run.id), [], 'archived runs have no comments');
-  // Scoped to THIS run: useTempHome is per-file, so other runs' rows are still here.
   assert.equal(unresolvedCounts()[key], undefined);
 });
 
-// Review of PR #376: stampSentRunId derived the store key with `||`
-// (`target === 'workspace' || workspace_key`) while artifacts.mjs uses `&&` — a
-// PROJECT row that merely carries a workspace_key was stamped against a store it
-// does not live in, so the comment never got its "sent to #run" marker.
 test('stampSentRunId: a project run whose row carries a workspace_key is stamped against its PROJECT store', async () => {
   const run = await seedRun();
   const c = mk(run, 'src/a.js', 'new', 3, 'stamp me');
@@ -197,9 +182,6 @@ test('stampSentRunId: a project run whose row carries a workspace_key is stamped
   assert.equal(getDiffComment(c.id).sentRunId, run.id);
 });
 
-// Review of PR #376: ask_card_comments is keyed by card id, and card ids live
-// inside message blocks (JSON) — no FK could cascade them, so deleting a thread
-// left its proposals' pending comment ids behind for ever.
 test('deleting a thread removes its proposal cards\' pending comment ids (no orphans)', async () => {
   const run = await seedRun();
   const c = mk(run, 'src/a.js', 'new', 3, 'pending');

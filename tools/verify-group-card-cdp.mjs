@@ -18,12 +18,9 @@ const home = await proof.tempDir('worca-gcard-home-');
 const { base, load } = await startProofServer({ home, env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' } });
 const { GROUP_CARD_STATES } = await load('test/fixtures/group-card-states.mjs');
 await fetch(`${base}/api/onboarding`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ welcomeSeen: true }) });
-// The page finds the current member by identity (`mb.model === row.model.current`, as the app's rows have it), which JSON
-// drops: `cur` is the member's index, and the page links it again.
 const INPUTS = Object.fromEntries(GROUP_CARD_STATES.map((s) => [s.key, { row: s.row, facts: s.facts, now: s.now,
   cur: (s.row.members || []).findIndex((mb) => mb.model === s.row.model.current) }]));
 
-// ---- chrome + cdp
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1500,1000', '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }), { timeoutMs: 30_000 });
 const errors = []; const loaded = [];
@@ -58,8 +55,6 @@ await setTheme('light');
   await sleep(600);
 }
 
-// ---- the overlay: a host per width over the app, with /style.css applied, the modules as the server serves them. The
-// head buttons (run-page/pr-button.mjs paintPrCta / renderHeadButtons) are stood in by one plain button per groupHead item.
 const SETUP = `(async () => {
   document.getElementById('welcome-modal')?.remove();
   const { buildGroupPage, paintGroupPage } = await import('/group-page.mjs');
@@ -74,7 +69,6 @@ const SETUP = `(async () => {
 })()`;
 check(await ev(SETUP), 'the overlay is mounted with the page modules');
 
-/** Mounts state `key` in a host `w` px wide (a page column: .gpage keeps its own padding). */
 const mountExpr = (key, w) => `(() => {
   const { buildGroupPage, paintGroupPage, inputs } = window.__gc;
   const o = document.getElementById('gc-proof');
@@ -125,7 +119,6 @@ const MEASURE = `(() => {
     page: box(q('.gpage')) };
 })()`;
 
-// ---- every board state at every width and both themes: shot, measured
 const m = {};
 for (const theme of THEMES) {
   await setTheme(theme);
@@ -141,7 +134,6 @@ for (const theme of THEMES) {
   }
 }
 check(!results.checks.some((c) => !c.ok && /sticks out/.test(c.what)), 'no element overflows its card horizontally (23 states, 3 widths, 2 themes)');
-// The action row's dot is round: its 16x22 slot centres it and never sizes it.
 {
   const dots = Object.entries(m).filter(([, g]) => !g.actHidden && g.dot);
   const egg = dots.filter(([, g]) => Math.abs(g.dot.w - g.dot.h) > 0.5 || g.dot.w > 16.5);
@@ -149,17 +141,12 @@ check(!results.checks.some((c) => !c.ok && /sticks out/.test(c.what)), 'no eleme
 }
 await setTheme('light');
 
-// 1440: the card is at most 1040px wide.
 check(GROUP_CARD_STATES.every((s) => m[`${s.key}@1440`].card.w <= 1040.5), 'at 1440 the card is at most 1040px wide');
-// 1136: the failed sequence's buttons sit on the action row's right, on the row of its text.
 {
   const f = m['failed@1136'];
   check(f && f.btnCount >= 2 && !f.actHidden, 'the failed sequence has its action row with buttons');
   check(f && f.btns.r >= f.act.r - 40 && f.btns.t < f.text.b - 1 && Math.abs(f.btns.t - f.text.t) < 40, 'at 1136 the failed state\'s buttons sit on the action row\'s right, beside its text');
 }
-// A narrow card: the buttons wrap under the text only when they do not fit beside it (no media query). The text's flex basis
-// is 260px, the gap 24px, so the failed sequence's three buttons (327px, 32px high) still fit beside it in a 682px card;
-// they wrap once the card is under about 675px.
 {
   await ev(mountExpr('failed', 778));
   await sleep(80);
@@ -171,7 +158,6 @@ check(GROUP_CARD_STATES.every((s) => m[`${s.key}@1440`].card.w <= 1040.5), 'at 1
   const n = await ev(MEASURE);
   check(n.btns.t >= n.text.b - 1 && n.btns.r <= n.act.r + 1, `in a ${Math.round(n.card.w)}px card the buttons wrap under the action row's text`);
 }
-// 390: the stats under the headline, the titles cut, no time column, Stop short.
 {
   const n = m['later-works@390'];
   check(n.stats.t >= n.hl.b - 1, 'at 390 the stats sit under the headline');
@@ -179,7 +165,6 @@ check(GROUP_CARD_STATES.every((s) => m[`${s.key}@1440`].card.w <= 1040.5), 'at 1
   check(!n.stopLong && n.stopShort && n.stopShortText === 'Stop', 'at 390 the Stop label is "Stop"');
   check(GROUP_CARD_STATES.some((s) => m[`${s.key}@390`].cut > 0), 'at 390 a member title ends in an ellipsis');
 }
-// The 20-run line at 358px shows 1, 5, 10, 12, 15 and 20.
 {
   await ev(mountExpr('line-20', 358 + 2 * 16 + 2));
   await sleep(80);
@@ -187,7 +172,6 @@ check(GROUP_CARD_STATES.every((s) => m[`${s.key}@1440`].card.w <= 1040.5), 'at 1
   check(JSON.stringify(g.nums) === JSON.stringify(['1', '5', '10', '12', '15', '20']), `the 20-run line at 358px shows 1, 5, 10, 12, 15, 20 (${g.nums.join(' ')})`);
   await shoot('line-20-358-light', '#gc-host');
 }
-// Tokens: the colours read with getComputedStyle are the tokens' own, in both themes.
 for (const theme of THEMES) {
   await setTheme(theme);
   await ev(mountExpr('asks', 1136));

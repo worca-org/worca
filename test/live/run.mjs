@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// test/live/run.mjs
-// The live harness suite: real harness binaries, real subscriptions, real tokens.
-// NEVER part of `npm test` or CI (tools/test.mjs only reads test/*.mjs). Refuses
-// to start unless WORCA_ALLOW_LIVE=1. See test/live/README.md.
-//
-//   WORCA_ALLOW_LIVE=1 node test/live/run.mjs [--engine claude] [--tier smoke|core|full]
-//        [--only <id,glob*>] [--models cheap|matrix|<id,id>] [--repeat N] [--concurrency N]
-//        [--baseline <checkout>] [--repo <checkout>] [--out <dir>] [--list]
 import { mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -57,7 +49,7 @@ async function capabilitiesOf(repo, engine) {
     const m = await import(pathToFileURL(join(repo, 'src', 'core', 'engines', 'index.mjs')).href);
     return { ...m.getEngine(engine).capabilities };
   } catch {
-    return null; // a pre-multi-harness build: Claude only, everything capable
+    return null;
   }
 }
 
@@ -148,7 +140,6 @@ async function main() {
       }
     }
   }
-  // Serial scenarios (they own shared state like the real ~/.claude) run alone, after the pool.
   const parallel = jobs.filter((j) => !j.scenario.serial);
   const serial = jobs.filter((j) => j.scenario.serial);
   const run = (j) => (j.skip
@@ -157,7 +148,6 @@ async function main() {
   const done = [...await pool(parallel, opt.concurrency, run)];
   for (const j of serial) done.push(await run(j));
 
-  // Build-vs-build wire diffs.
   const diffs = [];
   for (const d of done.filter((x) => x.res.build === 'baseline')) {
     const peer = done.find((x) => x.res.build === 'test' && x.res.id === d.res.id && x.res.model === d.res.model && x.res.rep === 1);

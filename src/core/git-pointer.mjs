@@ -1,15 +1,7 @@
-// src/core/git-pointer.mjs
-// A `.git` FILE (a linked worktree, a submodule) names its git folder in one `gitdir: <path>` line. An agent can put
-// anything at `.git` in its checkout, and these reads are synchronous in the server: a pipe there must not hold them,
-// and a long line must cost one pass.
-//
-// LEAF MODULE: regular-file.mjs only.
-
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { readRegularText, readRegularTextSync } from './regular-file.mjs';
 
-/** `text` without its last line ends: all git takes off a pointer or a `commondir` (a space at the end is the name's own). */
 function withoutLineEnd(text) {
   // Why: An agent can fill `.git` with line ends: a regex for them would hold the server for minutes.
   let end = text.length;
@@ -17,23 +9,16 @@ function withoutLineEnd(text) {
   return text.slice(0, end);
 }
 
-/** The path a `.git` file's text names as git reads it, or null when git finds none in it. */
 export function gitPointerIn(text) {
   return String(text).startsWith('gitdir: ') ? withoutLineEnd(String(text).slice(8)) || null : null;
 }
 
-/** The path the `.git` file at `dotGit` names, or null. Throws when it cannot be read (a folder and a pipe included). */
 export function readGitPointer(dotGit) {
   return gitPointerIn(readRegularTextSync(dotGit, { follow: true }));
 }
 
-/** The real path of `p` read from the folder `from` as git reads it (chdir, realpath(3)): a link is followed before the
- *  `..` after it. path.resolve and join drop `link/..` as text and can name another folder. Throws when it is not there. */
 export const realFrom = (from, p) => realpathSync.native(isAbsolute(p) ? p : `${from}/${p}`);
 
-/** The git folder of the linked worktree that stands in the open folder `folder` (real-folder.mjs), a real path. Only when the
- *  two name each other, as git itself wants before it removes a worktree: the folder's `.git` file names the git folder, whose
- *  `gitdir` names that very file. null for anything else that stands there. Never throws. */
 export async function worktreeEntryOf(folder) {
   const small = { maxBytes: 64 * 1024 };
   try {
@@ -57,9 +42,6 @@ function isGitDir(dir) {
   } catch { return false; }
 }
 
-/** The checkout around `cwd`, found as git finds it: `{ top, gitDir, common }`, all real paths. null when there is none, or
- *  when git would take something else than the nearest `.git` (a `.git` folder that is no repository, a folder that is
- *  itself a git folder): nothing can be said of that place. Throws when a `.git` file cannot be read. */
 export function gitPlace(cwd) {
   let top = realpathSync.native(cwd);
   while (!existsSync(join(top, '.git'))) {
@@ -73,10 +55,8 @@ export function gitPlace(cwd) {
   return gitDir && isGitDir(gitDir) ? { top, gitDir, common: commonOf(gitDir) } : null;
 }
 
-/** What git opens to answer anything about a checkout, in its own git folder and in the one its worktrees share. */
 const OWN_READS = ['HEAD', 'commondir', 'index', 'config.worktree'];
 const SHARED_READS = ['config', 'packed-refs', 'shallow', 'info/exclude', 'objects/info/alternates'];
-/** The null device reads as an empty file: a person can link one of git's files to it. */
 export const isNull = (st) => { try { return st.isCharacterDevice() && st.rdev === statSync('/dev/null').rdev; } catch { return false; } };
 // Why: A pipe or an endless device at one of these files would hold git, and the server that waits for it.
 export function blockedGitFile(cwd, { ownIndex = false } = {}) {

@@ -1,9 +1,3 @@
-// ui/public/team-metrics-timeline.mjs
-// Team metrics → Timeline (docs/team-metrics.md "Timeline"): work items as bars on a calendar,
-// month → week → day, for the people who plan the work rather than run it. Pure DOM: takes the
-// work items built by src/shared/team-metrics/timeline.mjs and returns detached elements;
-// team-metrics/metrics-page.mjs owns fetching, state and the delegated events (every control carries a data-tl-* attribute).
-// Calendar windows are in the viewer's LOCAL time — a PM reads "Thursday", not a UTC day.
 import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
@@ -16,12 +10,11 @@ export const TL_ZOOMS = Object.freeze(['month', 'week', 'day']);
 export const TL_MODES = Object.freeze(['items', 'people']);
 export const TL_FILTERS = Object.freeze(['shipped', 'review', 'attention']);
 const HOUR = 3_600_000;
-// Minimum widths; a wider panel stretches the calendar to fill it (timelineWindow's `fit`).
-const DAY_PX = 24;          // month: one day
-const WEEKDAY_PX = 110;     // week: one day
-const HOUR_PX = 52;         // day: one hour
+const DAY_PX = 24;
+const WEEKDAY_PX = 110;
+const HOUR_PX = 52;
 const DAY_FIRST_HOUR = 6;
-const DAY_HOURS = 16;       // 06:00–22:00
+const DAY_HOURS = 16;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -35,13 +28,10 @@ export const TL_STATUS = Object.freeze({
   done: { label: 'Done', tone: 'slate' },
 });
 
-// ---- calendar ------------------------------------------------------------------------------
-
 const dayStart = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
 const addDays = (t, n) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, d.getHours(), d.getMinutes()).getTime(); };
 const weekStart = (t) => addDays(dayStart(t), -((new Date(t).getDay() + 6) % 7));
 
-/** ISO-8601 week number of the local date `t`. */
 export function isoWeek(t) {
   const d = new Date(t);
   const u = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
@@ -50,11 +40,6 @@ export function isoWeek(t) {
   return Math.ceil(((u - Date.UTC(u.getUTCFullYear(), 0, 1)) / 86_400_000 + 1) / 7);
 }
 
-/**
- * The calendar window a zoom shows around `anchor`: { s, e (exclusive), W (px) }. `fit` is the
- * width available for the calendar: W grows to it, never below the zoom's minimum (the panel then
- * scrolls sideways).
- */
 export function timelineWindow(zoom, anchor, { fit = 0 } = {}) {
   const a = new Date(anchor);
   const width = (min) => Math.max(min, Math.floor(Number(fit) || 0));
@@ -68,7 +53,6 @@ export function timelineWindow(zoom, anchor, { fit = 0 } = {}) {
   return { s, e, W: width(Math.round((e - s) / 86_400_000) * DAY_PX) };
 }
 
-/** Previous / next period (dir −1 / +1). Month steps land mid-day on the 1st. */
 export function shiftAnchor(zoom, anchor, dir) {
   const a = new Date(anchor);
   if (zoom === 'month') return new Date(a.getFullYear(), a.getMonth() + dir, 1, 12).getTime();
@@ -78,7 +62,6 @@ export function shiftAnchor(zoom, anchor, dir) {
 export const fmtDay = (t) => { const d = new Date(t); return `${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };
 const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
-/** "45m", "3h 10m", "2d 4h" — how long, in the words a PM uses. */
 export function fmtSpan(ms) {
   if (ms == null || !Number.isFinite(ms)) return '—';
   const m = Math.max(0, Math.round(ms / 60_000));
@@ -88,13 +71,8 @@ export function fmtSpan(ms) {
   return hrs ? `${d}d ${hrs}h` : `${d}d`;
 }
 
-// ---- DOM helpers ---------------------------------------------------------------------------
-
 const px = (n) => `${Math.round(n * 10) / 10}px`;
 
-// ---- the page ------------------------------------------------------------------------------
-
-/** [label, items][]: by project, or by person (groupByPerson: one person across runs and PRs). */
 function groupItems(items, mode, known) {
   if (mode === 'people') return groupByPerson(items, { known }).map((g) => [g.key ? g.label : '', g.items]);
   const groups = new Map();
@@ -133,7 +111,6 @@ function tiles(doc, sum, { filter }) {
   return row;
 }
 
-/** One line on where merge data comes from, only when something is missing. */
 export function prNotice(doc, { status = null, loading = false, prKnown = false } = {}) {
   const parts = [];
   if (loading) parts.push('Checking pull requests…');
@@ -162,7 +139,6 @@ export function prNotice(doc, { status = null, loading = false, prKnown = false 
   n.setAttribute('role', 'status');
   for (const [i, p] of parts.entries()) {
     if (i) n.append(h(doc, 'br'));
-    // `code` spans for the two commands, text for the rest.
     p.split(/(`[^`]+`)/).forEach((seg) => n.append(seg.startsWith('`') ? h(doc, 'code', null, seg.slice(1, -1)) : doc.createTextNode(seg)));
   }
   return n;
@@ -210,7 +186,6 @@ function controls(doc, { zoom, anchor, mode, outside, hasOutside }) {
 }
 
 function mergedPips(doc, n) {
-  // Up to two diamonds; more merges on one day read as "◆ 5" so the narrow month cell never overflows.
   const p = h(doc, 'span', 'tl-pips');
   if (n > 2) { p.append(h(doc, 'i'), h(doc, 'em', null, String(n))); p.title = `${n} merged`; return p; }
   for (let i = 0; i < n; i++) p.append(h(doc, 'i'));
@@ -279,7 +254,6 @@ function bar(doc, it, { X, zoom, now }) {
   hit.style.left = px(left); hit.style.width = px(width);
   hit.setAttribute('aria-label', `${it.title}: ${st.label}`);
   if (it.kind === 'pr') {
-    // No runs: the bar is the pull request itself, from opened (a hollow start) to merged/closed.
     hit.append(h(doc, 'i', 'tl-pr-start'));
   } else {
     const span = h(doc, 'i', 'tl-span');
@@ -346,16 +320,6 @@ function legend(doc) {
   return l;
 }
 
-/**
- * @param {object} m
- * @param {object[]} m.items   buildWorkItems() output (the whole scope; the window filters).
- * @param {'month'|'week'|'day'} m.zoom
- * @param {number} m.anchor    a time inside the period shown.
- * @param {'items'|'people'} m.mode
- * @param {string|null} m.filter  one of TL_FILTERS, from the tiles.
- * @param {object|null} m.prStatus  resolveRunPrs().status; m.prLoading while it is out.
- * @param {number} [m.fit]  px available for the calendar (the card's width minus the labels).
- */
 export function renderTimeline(m, { doc = globalThis.document } = {}) {
   const { items: all = [], zoom = 'month', anchor = Date.now(), mode = 'items', filter = null, now = Date.now(), prStatus = null, prLoading = false, fit = 0, outside = true } = m;
   const hasOutside = all.some((it) => it.kind === 'pr');
@@ -426,7 +390,6 @@ export function renderTimeline(m, { doc = globalThis.document } = {}) {
   return root;
 }
 
-/** The card a bar opens: what it is, where it stands, and the runs behind it. */
 export function renderTimelinePopover(it, { doc = globalThis.document, now = Date.now() } = {}) {
   const st = TL_STATUS[it.status];
   const pop = h(doc, 'div', `pop tl-pop tl-t-${st.tone}`);

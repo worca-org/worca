@@ -1,11 +1,8 @@
-// ui/routes/workflows/agent-icons.mjs — feature "workflows" (docs/workflows.md).
 import { addIcon, listIcons, removeIcon, usageOf } from '../../../src/core/agent-icon-store.mjs';
 import { listAgents } from '../../../src/core/agent-store.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
 import { sendMapped } from '../http.mjs';
 
-// The refusals of the icon store: a person's input is wrong (400), the icon is not removable or the gallery's file is
-// damaged (409), or the icon is already gone (404). agentErrorStatus is not reused: it answers 500 for a code it does not know.
 function iconErrorStatus(code) {
   if (code === 'ICON_BUILTIN' || code === 'JSON_UNREADABLE') return 409;
   if (code === 'NOT_FOUND') return 404;
@@ -18,16 +15,6 @@ function sendIconError(res, err) {
 }
 
 export function register(app, ctx) {
-
-// ---------------------------------------------------------------------------
-// /api/agent-icons* -> the installation-wide custom icon gallery, delegated to
-// src/core/agent-icon-store.mjs. Meant for people in the Agents form: anyone who
-// reaches the server may add or remove an icon; the actor is recorded for display
-// only. Removing never edits an agent. An agent on this machine is not a caller:
-// under agent isolation the server-wide admitThisBoxCaller guard (ui/server.mjs)
-// refuses it here as on every route without the instance token.
-// ---------------------------------------------------------------------------
-
 app.get('/api/agent-icons', async (req, res) => {
   try {
     const agents = await listAgents();

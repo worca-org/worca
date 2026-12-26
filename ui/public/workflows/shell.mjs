@@ -1,9 +1,3 @@
-// ui/public/workflows/shell.mjs
-// The Workflows view's chrome around the composer engine (graph/composer.mjs): the top bar
-// (Back · Workflows ▾ · name · chip | Open · Save), the dock's Auto-layout, the bottom-right zoom % menu,
-// the black "+" menu, the Library drop target, and the selection toolbar whose "More" popover hosts
-// the full inspector. Pure DOM + injected callbacks: app.js owns routing, data and the server.
-// Strings and behaviour: composer-mockup.html canvas.js (buildChrome 2363–2448, toolbar 2141–2322).
 import { toggleMenu, closeMenus } from './menu.mjs';
 import { createTopFit } from './top-fit.mjs';
 import { modelGroups, pickEffortsOn } from '../../../src/shared/connections.mjs';
@@ -27,7 +21,6 @@ export const FLOW_CARDS = Object.freeze([
 const SINGLETONS = new Set(['task', 'end']);
 const ZOOM_STEP = 1.2;
 
-/** A Library/DnD payload {kind:'agent'|'script'|flow, key?} → the composer's spawn() entry. */
 export function toSpawnEntry(p) {
   if (!p || typeof p !== 'object') return null;
   if (p.kind === 'agent') return p.key ? { key: String(p.key) } : null;
@@ -43,16 +36,6 @@ const ICONS = {
   chev: '<path d="M6 9l6 6 6-6"/>',
 };
 
-/**
- * @param {object} o
- * @param {Document} o.doc
- * @param {object} o.els  {root, stage, canvas, back, wfMenu, name, importFile, libToggle, add, autolayout, zoom, zoomLabel, overlay, inspector,
- *   status, statusMore, docState, errors}  — the last four: the status bar, its "!", the badge and the chip (top-fit.mjs)
- * @param {object} o.composer  the createComposer() instance
- * @param {object} o.actions  {back, newCanvas, openLibrary(tab), toggleLibrary, importFile(file), exportCurrent, newAgent, newScript, afterRender?,
- *   pinState?() → {id, pinned}|null, togglePin?,  — these two: the Chat home pin of the saved canvas
- *   engines?(onLoad) → rows|null (the model picker's readiness, never fetched here), addModel?(engine)}
- */
 export function createWorkflowsShell({ doc, els, composer, actions }) {
   const h = (tag, cls, text) => make(doc, tag, cls, text);
   const icon = (name) => { const s = strokeSvg(doc, [], { stroke: 1.8 }); s.innerHTML = ICONS[name]; return s; };
@@ -60,16 +43,14 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
   const offs = [];
   const on = (el, type, fn, opts) => { if (!el) return; el.addEventListener(type, fn, opts); offs.push(() => el.removeEventListener(type, fn, opts)); };
 
-  // ── top bar ──────────────────────────────────────────────────────────────
   on(els.back, 'click', () => act('back'));
   on(els.wfMenu, 'click', () => {
-    const pin = act('pinState') || null;       // { id, pinned } for a saved canvas, null for an unsaved one
+    const pin = act('pinState') || null;
     toggleMenu({ doc, anchor: els.wfMenu, label: 'Workflows', items: [
       { label: 'New canvas', onSelect: () => act('newCanvas') },
       { label: 'Open…', onSelect: () => act('openLibrary', 'workflows') },
       { sep: true },
       { label: 'Import…', onSelect: () => { if (els.importFile) { els.importFile.value = ''; els.importFile.click(); } } },
-      // Always live: exportCurrent saves an unsaved canvas first, and on a blank one points at the saved list.
       { label: 'Export…', onSelect: () => act('exportCurrent') },
       { sep: true },
       { label: pin && pin.pinned ? 'Unpin from Chat home' : 'Pin to Chat home', disabled: !pin, onSelect: () => act('togglePin') },
@@ -79,16 +60,13 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
   on(els.name, 'input', () => composer.setName(els.name.value));
   on(els.name, 'keydown', (ev) => { if (ev.key === 'Enter' || ev.key === 'Escape') { ev.preventDefault(); els.name.blur(); } });
   on(els.libToggle, 'click', () => act('toggleLibrary'));
-  // The two top groups never meet: the status bar folds into its "!" when both do not fit (top-fit.mjs).
   const topFit = createTopFit({ doc, els: { stage: els.stage, tl: els.stage && els.stage.querySelector('.wfv-tl'), tr: els.stage && els.stage.querySelector('.wfv-tr'),
     status: els.status, more: els.statusMore, badge: els.docState, chip: els.errors } });
   offs.push(() => topFit.destroy());
   topFit.fit();
-  /** The Library's open state, painted by app.js after every toggle. */
   function paintLibToggle(open) { if (els.libToggle) els.libToggle.setAttribute('aria-pressed', open ? 'true' : 'false'); }
 
-  // ── the dock's Auto-layout (the engine binds the layout itself) + the bottom-right zoom ───
-  on(els.autolayout, 'click', () => composer.fit());     // after the engine's own click handler: lay out, then fit
+  on(els.autolayout, 'click', () => composer.fit());
   on(els.zoom, 'click', () => {
     toggleMenu({ doc, anchor: els.zoom, align: 'end', side: 'top', label: 'Zoom', items: [
       { label: 'Zoom in', onSelect: () => composer.zoomStep(ZOOM_STEP) },
@@ -98,7 +76,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
   });
   const paintZoom = (z) => { if (els.zoomLabel) els.zoomLabel.textContent = `${Math.round(z * 100)}%`; };
 
-  // ── "+" (opens upward) ─────────────────────────────────────────────────────
   function spawnFlow(kind) {
     const node = composer.spawn({ kind });
     if (node) composer.view.centerOn(node.id);
@@ -120,12 +97,11 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     ] });
   });
 
-  // ── Library drop target (HTML5 DnD, BRIEF.md) ───────────────────────────────
   const carries = (ev) => Boolean(ev.dataTransfer && [...(ev.dataTransfer.types || [])].includes(DND_TYPE));
   on(els.canvas, 'dragover', (ev) => {
     if (!carries(ev)) return;
     ev.preventDefault();
-    try { ev.dataTransfer.dropEffect = 'copy'; } catch { /* read-only in some engines */ }
+    try { ev.dataTransfer.dropEffect = 'copy'; } catch {}
     els.canvas.classList.add('is-drop');
   });
   on(els.canvas, 'dragleave', (ev) => { if (!ev.relatedTarget || !els.canvas.contains(ev.relatedTarget)) els.canvas.classList.remove('is-drop'); });
@@ -137,8 +113,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     try { payload = JSON.parse(ev.dataTransfer.getData(DND_TYPE)); } catch { payload = null; }
     const entry = toSpawnEntry(payload);
     if (!entry) return;
-    // Only what the Library offers: a raw payload (another window, a stale tab) naming a workspace-only,
-    // unplaceable or unknown key places nothing — the palette maps hold exactly the placeable ones.
     if (entry.key && !Object.hasOwn(entry.kind === 'script' ? composer.getScripts() : composer.getAgents(), entry.key)) return;
     if (entry.kind && SINGLETONS.has(entry.kind)) {
       const there = composer.template().nodes.find((n) => n.kind === entry.kind);
@@ -146,21 +120,17 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     }
     composer.spawnAtClient(entry, ev.clientX, ev.clientY);
   });
-  // A FILE dragged over the view, anywhere but the chat dock (which attaches it, chat-dock.mjs), must never reach the
-  // browser's default: Chrome opens a dropped file in this tab and the unsaved canvas is gone. Claim the drop and refuse
-  // it (dropEffect 'none'). A drag a target already took (the dock; the canvas's own Library drop) is that target's.
   for (const type of ['dragover', 'drop']) {
     on(els.root, type, (ev) => {
       if (ev.defaultPrevented || !carriesFiles(ev.dataTransfer)) return;
       ev.preventDefault();
-      if (type === 'dragover') { try { ev.dataTransfer.dropEffect = 'none'; } catch { /* read-only in some engines */ } }
+      if (type === 'dragover') { try { ev.dataTransfer.dropEffect = 'none'; } catch {} }
     });
   }
 
-  // ── selection toolbar + More popover ─────────────────────────────────────────
-  let tb = null;            // the toolbar element (rebuilt when its signature changes)
+  let tb = null;
   let tbSig = '';
-  let pop = null;           // the More popover (hosts els.inspector, the composer's insBody)
+  let pop = null;
   const nodeOf = (id) => composer.template().nodes.find((n) => n.id === id) || null;
   const wireOf = (id) => composer.template().wires.find((w) => w.id === id) || null;
   const setCfg = (id, label, patch) => composer.commit(label, () => {
@@ -192,8 +162,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     return wrap;
   };
 
-  /** The columns model picker (models/model-columns.mjs) for one agent card, from the toolbar's Model button or the
-   *  inspector's Model field. `refocus` finds the same trigger again after a repaint took the old one away. */
   function openModelPickerFor(anchor, node, { onPick, refocus }) {
     const { models, defaultEngine } = composer.models();
     const meta = composer.metaOf(node);
@@ -203,7 +171,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
       label: `Model for ${(meta && meta.displayName) || node.key || node.id}`,
       onAddModel: actions && typeof actions.addModel === 'function' ? (e) => act('addModel', e) : null, refocus, onPick });
   }
-  /** A pick as one commit: model and engine always, and an effort the picked model lacks on the picked harness dropped. */
   const modelPatch = (node, next) => {
     const { models, defaultEngine } = composer.models();
     return nodeModelPatch(next, { catalog: models, effort: node.config.effort || '', defaultEngine, effortsOf: pickEffortsOn });
@@ -214,8 +181,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
       onPick: (next) => { const n = nodeOf(node.id); if (n) setCfg(n.id, 'model', modelPatch(n, next)); },
     });
   }
-  // The inspector's Model field (graph/inspector.mjs) is the same picker's trigger: a pick sets its value and
-  // data-engine and fires `change`, which the composer commits (inspectorChange) as the toolbar's pick does.
   on(els.inspector, 'click', (ev) => {
     const field = ev.target && ev.target.closest ? ev.target.closest('button[data-field="model"]') : null;
     if (!field || field.disabled) return;
@@ -233,7 +198,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
   });
   function effortMenu(anchor, node) {
     const { models, defaultEngine } = composer.models();
-    // The picked model's efforts on the harness it runs on (the server accepts its own and the mapped ones).
     const list = pickEfforts(columnsValue(node.config), { catalog: models, defaultEngine, effortsOf: pickEffortsOn });
     toggleMenu({ doc, anchor, label: 'Effort', items: [
       { label: 'default', checked: !node.config.effort, onSelect: () => setCfg(node.id, 'effort', { effort: null }) },
@@ -247,7 +211,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     const lbl = columnsLabel(columnsValue(node.config), models);
     const model = btn('model', '', { menu: true });
     model.setAttribute('aria-haspopup', 'dialog');
-    // The harness's mark only for a pinned pick: a soft one runs wherever the run does.
     const mark = lbl.engine ? [markTile(doc, { kind: 'harness', key: lbl.engine, size: 'sm', label: engineLabel(lbl.engine) })] : [];
     model.prepend(h('span', 'k', 'Model'), ...mark, doc.createTextNode(` ${lbl.text}`));
     model.addEventListener('click', () => modelMenu(model, node));
@@ -266,18 +229,16 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
       const on = locked ? dflt : (typeof node.config.askQuestions === 'boolean' ? node.config.askQuestions : dflt);
       const b = btn('askQuestions', 'Ask questions', { pressed: on, disabled: locked,
         title: locked ? (dflt ? 'Always on for this agent' : 'Always off for this agent') : '' });
-      // Store only a deviation from the agent's default (mockup:2306).
       if (!locked) b.addEventListener('click', () => setCfg(node.id, 'askQuestions', { askQuestions: !on === dflt ? null : !on }));
       kids.push(b);
     }
     const aw = btn('awaitAll', 'Await all inputs', { pressed: node.config.awaitAll === true });
     aw.addEventListener('click', () => setCfg(node.id, 'awaitAll', { awaitAll: node.config.awaitAll === true ? null : true }));
     kids.push(aw);
-    if (flagOn('sessionGroups', doc)) kids.push(sessionButton(node));   // the Labs flag off: no creation control (C14)
+    if (flagOn('sessionGroups', doc)) kids.push(sessionButton(node));
     return kids;
   }
 
-  // ── One session (05 §3.1): the agent toolbar's menu and the session toolbar ─────────────────────────────────
   const labelOfId = (id) => { const n = nodeOf(id); const m = n && composer.metaOf(n); return (m && m.displayName) || (n && (n.key || n.id)) || id; };
   const memberSid = (node) => { const sid = node && node.kind === 'agent' ? sessionIdOf(node) : null; return sid && SESSION_ID_RE.test(sid) ? sid : null; };
   const stepsText = (n) => `${n} step${n === 1 ? '' : 's'}`;
@@ -311,7 +272,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
         : [{ label: 'No step is wired next to this one', disabled: true }]),
     ] });
   }
-  // ⌘G with 0 or 2+ legal next steps opens the menu from the toolbar's button (composer.mjs joinNext).
   composer.hooks.onSessionMenu = (nodeId) => {
     const b = tb && tb.querySelector('[data-tb="session"]');
     if (b) sessionMenu(b, nodeId);
@@ -320,8 +280,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
   function sessionTools(spec) {
     const { sid, settings } = spec;
     const kids = [h('span', 'k', `${settings.label} · ${stepsText(spec.members.length)}`), sep()];
-    // No promise of sub-agents unless the Labs flag is on AND the engine's gate is open (C14). The Composer names Claude,
-    // the shipped default, as its view and inspector do, and reads the gate it draws with.
     const on = flagOn('sessionGroups', doc);
     const live = on && sessionSupport('claude', { verified: composer.sessionVerified() }).subagents;
     const isShared = settings.mode === 'shared';
@@ -329,8 +287,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     how.prepend(h('span', 'k', 'How'), doc.createTextNode(` ${isShared ? 'One conversation' : live ? 'Sub-agents' : 'Separate sessions'}`));
     how.addEventListener('click', () => {
       const toSub = () => composer.sessions.setSetting(sid, 'mode', 'subagents');
-      // The reason names what holds it back: the Labs flag, else the engine's gate. No level gate: nothing inside the
-      // Workflows view is level-gated (docs/ui-levels.md). Selectable once `shared` runs (Task 66 flips the switch).
       toggleMenu({ doc, anchor: how, label: 'How it runs', items: [
         live ? { label: 'Sub-agents', checked: !isShared, onSelect: toSub }
           : { label: 'Separate sessions', hint: on ? 'sub-agents not available yet' : 'off in Settings › Labs', checked: !isShared, onSelect: toSub },
@@ -357,13 +313,12 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     eff.addEventListener('click', () => toggleMenu({ doc, anchor: eff, label: 'Main agent effort', items: [
       { label: 'default', checked: !settings.hostEffort, onSelect: () => composer.sessions.setSetting(sid, 'hostEffort', '') },
       { sep: true },
-      // The main agent's model decides its efforts, as a step's model does (effortMenu).
       ...(hm && Array.isArray(hm.efforts) && hm.efforts.length ? hm.efforts : efforts).map((e) => ({ label: e, checked: settings.hostEffort === e, onSelect: () => composer.sessions.setSetting(sid, 'hostEffort', e) })),
     ] }));
     kids.push(how, host, eff, sep());
     if (splitOn(sid)) {
       const split = btn('sessSplit', 'Split');
-      split.title = 'Keep the longest run of consecutive steps';   // not btn's title: that would replace the name "Split"
+      split.title = 'Keep the longest run of consecutive steps';
       split.addEventListener('click', () => composer.sessions.split(sid));
       kids.push(split);
     }
@@ -414,7 +369,7 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     if (!pop) return;
     pop.remove();
     pop = null;
-    const trigger = tb && tb.querySelector('[data-tb="more"], [data-tb="params"]');   // an agent's More, a script's Params
+    const trigger = tb && tb.querySelector('[data-tb="more"], [data-tb="params"]');
     if (trigger) trigger.setAttribute('aria-expanded', 'false');
   }
   function openPopover(anchorBtn) {
@@ -422,15 +377,13 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     pop = h('div', 'wfv-pop');
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-label', 'Settings');
-    pop.appendChild(els.inspector);           // the composer keeps painting it on every commit
+    pop.appendChild(els.inspector);
     els.overlay.appendChild(pop);
     anchorBtn.setAttribute('aria-expanded', 'true');
     placePopover();
     const first = pop.querySelector('input, select, textarea, button');
     if (first) first.focus();
   }
-  /** Mockup positionPop: the popover keeps to the band between the top bars (y 60) and the chat dock (stage
-   *  height − 80) — under the toolbar when it fits, else above it, else on the roomier side, shortened (it scrolls). */
   function placePopover() {
     if (!pop || !tb) return;
     const W = els.stage ? els.stage.clientWidth : 0;
@@ -450,7 +403,7 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
         if (ph <= above) y = tbTop - 6 - ph;
         else {
           const up = above > below;
-          const fit = up ? above : below;            // never a floor past the room: it would cover its own toolbar
+          const fit = up ? above : below;
           pop.style.maxHeight = `${fit}px`;
           y = up ? Math.max(top, tbTop - 6 - fit) : Math.max(top, Math.min(y, bottom - fit));
         }
@@ -459,8 +412,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     pop.style.top = `${y}px`;
   }
   on(els.overlay, 'keydown', (ev) => {
-    // A command/code param's editor (the inspector's paramEditorHook) owns its Escape: it arms the next Tab to leave the
-    // field, the one way past a textarea whose Tab indents. Closing here would leave every control after it unreachable.
     if (ev.key === 'Escape' && ev.target && ev.target.closest && ev.target.closest('.code-editor')) return;
     if (ev.key === 'Escape' && pop) { ev.preventDefault(); ev.stopPropagation(); const trigger = tb && tb.querySelector('[data-tb="more"], [data-tb="params"]'); closePopover(); if (trigger) trigger.focus(); }
   });
@@ -486,7 +437,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
       closePopover();
       return;
     }
-    // A member's button names "Session i of n", and the flag decides whether it shows: both are in the signature.
     const own = node && memberSid(node) ? composer.sessions.byId(memberSid(node)) : null;
     const sig = spec ? JSON.stringify([sel, spec.members, spec.settings, splitOn(spec.sid), composer.models().models.length, flagOn('sessionGroups', doc)])
       : JSON.stringify([sel, node ? node.config : wire.config, node && node.key, composer.view.isLoopWire(wire ? wire.id : ''),
@@ -520,9 +470,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
       }
     }
     next.append(...kids);
-    // A commit rebuilds the toolbar under the control that holds the focus (Await all, a stepper, a Model / Effort pick
-    // whose menu handed the focus back to its trigger): put it on the same control of the new toolbar, else on the
-    // selected card — never <body>, where the canvas takes Delete and the arrows.
     const had = tb && tb.contains(doc.activeElement) ? (doc.activeElement.dataset.tb || '') : null;
     if (tb) tb.replaceWith(next); else els.overlay.appendChild(next);
     tb = next;
@@ -536,7 +483,6 @@ export function createWorkflowsShell({ doc, els, composer, actions }) {
     placeToolbar();
   }
 
-  // The engine has ONE slot per hook: the shell owns them and fans out to app.js.
   composer.hooks.onSelect = () => { closeMenus(); paintToolbar(); };
   composer.hooks.onRender = () => { paintToolbar(); act('afterRender'); };
   composer.hooks.onTransform = () => placeToolbar();

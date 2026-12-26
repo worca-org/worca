@@ -1,9 +1,3 @@
-// ui/public/graph/inspector.mjs
-// Pure DOM renderers for the composer's floating rail. Every function takes the
-// target `document` via opts and returns a DETACHED element — no fetch, no
-// listeners. composer.mjs mounts the result and binds ONE delegated `change`
-// listener, routing on `data-field`. Capability rows are gated by META
-// BOOLEANS: a new agent's sidecar drives its panel with no UI change.
 import { resolveOrOutType } from '../../../src/shared/graph/ports.mjs';
 import { modelGroups, modelSourceSuffix, pickEffortsOn } from '../../../src/shared/connections.mjs';
 import { ENGINES, engineLabel, sessionSupport, SESSION_SUBAGENTS_VERIFIED } from '../../../src/shared/engine-switch.mjs';
@@ -16,8 +10,6 @@ import { subagentAliasLabel, subagentAliasTitle } from '../../../src/shared/mode
 import { DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, wirableParams, hasParamsPort } from '../../../src/shared/graph/script-meta.mjs';
 import { nodeLimitError } from '../../../src/shared/graph/validate.mjs';
 import { fieldError } from '../feedback.mjs';
-// The DOM primitives and the two script forms live in ../script-forms.mjs so the
-// composer, the Scripts page's Overview tab and the Test tab share ONE copy (C3).
 import {
   h, field, select, toggle, number, text, renderParamsForm, renderPortEditor,
 } from '../script-forms.mjs';
@@ -38,7 +30,6 @@ function head(doc, title, sub) {
   if (sub) w.appendChild(h(doc, 'div', 'ins-sub', sub));
   return w;
 }
-/** Read-only listing of a node's resolved ports. */
 function portList(doc, ports) {
   const wrap = h(doc, 'div', 'ins-ports');
   const zone = (label, list, dir) => {
@@ -72,30 +63,13 @@ export function renderNodeInspector(node, { template, portsFn, meta = null, mode
   if (node.kind === 'agent') {
     root.appendChild(head(doc, (meta && meta.displayName) || node.key || node.id, `${node.key} · ${node.id}`));
     if (session) body.appendChild(memberRow(doc, node.id, session));
-    // The Model field is the columns picker's trigger (models/model-columns.mjs): the shell opens the picker from it,
-    // and a pick sets its `value` and `data-engine` and fires `change` (the composer commits model and engine at once).
-    // A soft pick (no `engine`) runs on the default harness (`defaultEngine`, the run's), so only a pinned one draws
-    // its harness's mark.
     body.appendChild(modelField(doc, node.config, models));
-    // Efforts are the picked model's on the harness it runs on (pickEffortsOn: its own and the mapped ones), else that
-    // harness's list.
     const effortList = pickEfforts(columnsValue(node.config), { catalog: models, defaultEngine, effortsOf: pickEffortsOn });
     body.appendChild(select(doc, 'ins-effort', 'effort', 'Effort',
       [{ value: '', text: 'default' }, ...effortList.map((e) => ({ value: e, text: e }))], node.config.effort));
     if (meta && meta.fanOut) {
       body.appendChild(lv(toggle(doc, 'ins-fanout', 'fanOut', 'Research fan-out', 'parallel research sub-agents',
         { checked: node.config.fanOut === true }), 'expert', node.config.fanOut === true));
-      // What this node's sub-agents run on. Gated by the SAME meta flag as the
-      // toggle above: an agent that cannot fan out has no children to place.
-      // '' = unset — the run resolves the auto default (a per-spawn choice
-      // rubric in the agent's prompt), so the blank option says so; 'inherit'
-      // is the stored opt-out (children ride the CLI's own resolution).
-      // A ROUTED model (custom-endpoint catalog entry) locks the control: the
-      // run degrades every stored value to the same-endpoint policy, so
-      // offering aliases here would be a lie. The stored value is kept — the
-      // per-field change handler writes only the field the user edited, and
-      // the locked option carries the stored value — and the full control
-      // returns when the node moves back to a plain model.
       const chosen = node.config.model ? models.find((m) => m && m.id === node.config.model) : null;
       body.appendChild(lv(chosen && chosen.routed
         ? select(doc, 'ins-subagent', 'subagentModel', 'Sub-agent model',
@@ -126,14 +100,11 @@ export function renderNodeInspector(node, { template, portsFn, meta = null, mode
     body.appendChild(chips);
     body.appendChild(renderParamsForm(meta, node.config, { doc, editorFor, subject: `${(meta && meta.displayName) || node.key || node.id} · ${node.id}` }));
     const ms = Number.isInteger(node.config.timeoutMs) ? node.config.timeoutMs : ((meta && meta.timeoutMs) || DEFAULT_TIMEOUT_MS);
-    // Interface mode (docs/ui-levels.md): what the card RUNS is never hidden; per-node tuning and ports are expert.
     const timeout = number(doc, 'ins-timeout', 'timeoutMs', 'Timeout (s)', Math.round(ms / 1000), 1);
     timeout.querySelector('input').max = String(MAX_TIMEOUT_MS / 1000);
     body.appendChild(lv(timeout, 'expert', Number.isInteger(node.config.timeoutMs)));
     body.appendChild(lv(toggle(doc, 'ins-awaitall', 'awaitAll', 'Await all inputs', 'gate until every wire fires',
       { checked: node.config.awaitAll === true }), 'expert', node.config.awaitAll === true));
-    // Offered only where ticking it takes effect: `meta` here is the registry entry, so the forced-on probe is honest.
-    // A ticked box always renders, so an opt-in V22 refuses (the script changed under the card) can still be un-ticked.
     if (node.config.paramsPort === true || hasParamsPort(meta, { ...node.config, paramsPort: true })) {
       body.appendChild(lv(toggle(doc, 'ins-paramsport', 'paramsPort', 'Params from a wire', `json sets: ${wirableParams(meta).map((p) => p.id).join(', ') || 'nothing'}`,
         { checked: node.config.paramsPort === true }), 'expert', node.config.paramsPort === true));
@@ -148,9 +119,6 @@ export function renderNodeInspector(node, { template, portsFn, meta = null, mode
     root.appendChild(head(doc, FLOW_TITLES[node.kind] || node.kind, node.id));
     body.appendChild(h(doc, 'p', 'ins-blurb', FLOW_BLURB[node.kind] || ''));
     if (ARITY_KINDS.has(node.kind)) {
-      // "Input count", not "Inputs": the read-only port listing below already
-      // carries an `Inputs` heading, and two of them in one 308px rail read as
-      // one control and its own list.
       body.appendChild(number(doc, 'ins-arity', 'arity', 'Input count', Number.isInteger(node.config.arity) ? node.config.arity : 2, 2));
     }
     if (node.kind === 'or') {
@@ -169,8 +137,6 @@ export function renderNodeInspector(node, { template, portsFn, meta = null, mode
   return root;
 }
 
-// E4 node limits (#1646): per node, off by default. The composer commits them (inspectorChange) and V23 checks
-// them; both go through nodeLimitError, so the field and the validator cannot disagree.
 const NODE_LIMITS = [
   { key: 'timeLimitMinutes', cls: 'ins-timelimit', label: 'Time limit (min)',
     hint: 'Leave empty for no limit, or enter minutes as an upper limit.' },
@@ -178,7 +144,6 @@ const NODE_LIMITS = [
     hint: 'Stops the step after this many minutes with no output. Leave empty for no limit.' },
 ];
 
-/** One limit field plus its hint, or, for an invalid stored value, the house field error in place of the hint. */
 function limitField(doc, node, { key, cls, label, hint }) {
   const value = node.config[key];
   const keep = value !== undefined;
@@ -190,8 +155,6 @@ function limitField(doc, node, { key, cls, label, hint }) {
   const err = keep ? nodeLimitError(value) : null;
   if (err) {
     fieldError(input, err, { focus: false });
-    // Typing clears the message (fieldError). An edit that ends on the stored text fires no change event, so the
-    // composer never repaints: show the message again on Enter or on leaving the field.
     const again = (ev) => {
       if (ev.type === 'keydown' && ev.key !== 'Enter') return;
       if (input.isConnected && !input._fbErr && input.value.trim() === String(value).trim()) fieldError(input, err, { focus: false });
@@ -206,7 +169,6 @@ function limitField(doc, node, { key, cls, label, hint }) {
   return [wrap, note];
 }
 
-/** div.ins-f.ins-model: the label and the picker's trigger (button.mdl-pick, data-field=model). */
 function modelField(doc, config, models) {
   const wrap = field(doc, 'ins-model', 'Model');
   const value = columnsValue(config);
@@ -225,10 +187,6 @@ function modelField(doc, config, models) {
   return wrap;
 }
 
-/** Loop wires carry the per-wire cycle budget; a plain wire must NOT expose one
- *  (maxCycles on a non-loop wire is V13's error). */
-/** Interface mode (docs/ui-levels.md): model and effort are the advanced inspector; everything else
- *  here is expert. `keep` = the control holds a non-default value, so it stays on screen. */
 function lv(el, min, keep = false) {
   el.dataset.minLevel = min;
   if (keep) el.dataset.levelKeep = '1';
@@ -255,7 +213,6 @@ export function renderWireInspector(wire, { loop = false, doc = globalThis.docum
   return root;
 }
 
-/** A member's row under its head (05 §5.2): `session` = { sid, label, index (1-based), count }. */
 function memberRow(doc, nodeId, { sid, label, index, count }) {
   const row = h(doc, 'div', 'ins-member');
   row.appendChild(h(doc, 'span', 'ins-member-t', `In ${label} · step ${index} of ${count}`));
@@ -276,15 +233,6 @@ const MODE_HINT = {
   shared: 'Every step is a turn of one conversation: each step sees the earlier steps\' work. Steps keep their own model and tools.',
 };
 
-/**
- * The session panel (05 §5.1). It says what runs where and promises nothing the gate denies: "Sub-agents" is offered
- * only where `sessionSupport(engine, {verified})` says the steps really run as sub-agents. Fields route by data-field
- * through the composer's delegated `change` listener; the panel names its session (`data-session-id`); buttons carry
- * `data-sess-*` for the delegated click.
- * @param {object} spec  a SessionSpec (sessions.mjs sessionsOf)
- * @param {object} o  template + portsFn (the "Add" rows; none without them), labels {id: text}, models, efforts,
- *   engine, verified, members (sessionNotes' member facts), split (a V27 fires), canAdd (the Labs flag), doc
- */
 export function renderSessionInspector(spec, { template = null, portsFn = null, labels = {}, models = [], efforts = [],
   engine = 'claude', verified = SESSION_SUBAGENTS_VERIFIED, members = [], split = false, canAdd = true, doc = globalThis.document } = {}) {
   const s = spec.settings || {};
@@ -294,7 +242,7 @@ export function renderSessionInspector(spec, { template = null, portsFn = null, 
   root.appendChild(head(doc, 'One session', `${spec.sid} · ${plural(spec.members.length, 'step')}`));
   const body = h(doc, 'div', 'ins-body-in');
   const name = text(doc, 'ins-sess-label', 'label', 'Name', s.label || SESSION_DEFAULT_LABEL);
-  name.querySelector('input').maxLength = SESSION_LABEL_MAX;      // V30 refuses a longer label, and Save with it
+  name.querySelector('input').maxLength = SESSION_LABEL_MAX;
   body.appendChild(name);
 
   body.appendChild(h(doc, 'div', 'ins-zone', 'Steps'));
@@ -343,31 +291,25 @@ export function renderSessionInspector(spec, { template = null, portsFn = null, 
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
     return b;
   };
-  // Not live: the reason names what holds it back, the Labs flag (canAdd) or else the engine's gate.
   const why = canAdd ? 'sub-agents not available yet' : 'off in Settings › Labs';
   if (live) seg.appendChild(segBtn('subagents', 'Sub-agents'));
   else if (s.mode === 'shared') {
-    // One conversation picked: the default mode is the way back, named for what it runs as here (the toolbar's How
-    // menu does the same), never a "Separate sessions" line beside the pressed One conversation (Task 66).
     const back = segBtn('subagents', 'Separate sessions');
     back.title = why;
     seg.appendChild(back);
   } else how.appendChild(h(doc, 'span', 'ins-resolved', `Separate sessions (${why})`));
   const shared = segBtn('shared', 'One conversation');
   shared.dataset.minLevel = 'expert';
-  // Selectable once `shared` runs: Task 66 flips SESSION_SHARED_SELECTABLE (sessions.mjs), here and in the toolbar.
   if (!SESSION_SHARED_SELECTABLE) { shared.disabled = true; shared.title = 'Not available yet'; }
   seg.appendChild(shared);
   how.appendChild(seg);
   body.appendChild(how);
-  // One conversation needs no sub-agents, only the Labs flag (canAdd): with it off, its steps run as separate sessions (C14).
   const hint = s.mode === 'shared' ? (canAdd ? MODE_HINT.shared : MODE_HINT.separate) : live ? MODE_HINT.live : MODE_HINT.separate;
   body.appendChild(h(doc, 'small', 'ins-hint', hint));
 
   const offered = models.filter((m) => m && (!m.hidden || m.id === s.hostModel));
   const modelItems = modelGroups(offered).map((g) => ({ group: g.label, items: g.models.map((m) => ({ value: m.id, text: (m.label || m.id) + modelSourceSuffix(m) })) }));
   body.appendChild(lv(select(doc, 'ins-sess-host-model', 'hostModel', 'Main agent model', [{ value: '', text: 'inherit' }, ...modelItems], s.hostModel || ''), 'advanced', Boolean(s.hostModel)));
-  // The main agent's model decides its efforts, as a step's model does; a saved value it lacks stays visible.
   const hm = s.hostModel ? models.find((m) => m && m.id === s.hostModel) : null;
   const hostEfforts = hm && Array.isArray(hm.efforts) && hm.efforts.length ? hm.efforts : efforts;
   const effList = s.hostEffort && !hostEfforts.includes(s.hostEffort) ? [...hostEfforts, s.hostEffort] : hostEfforts;
@@ -378,15 +320,11 @@ export function renderSessionInspector(spec, { template = null, portsFn = null, 
   const harness = field(doc, 'ins-sess-harness', 'Harness');
   harness.appendChild(h(doc, 'div', 'ins-resolved', "the run's engine, chosen at Start run"));
   const yes = Object.keys(ENGINES).filter((e) => sessionSupport(e, { verified }).subagents);
-  // One conversation needs only a resume, which every engine has (sessionSupport's `shared`, 5.1); the Labs flag off runs
-  // it separate (C14).
   harness.appendChild(h(doc, 'small', 'ins-hint', s.mode === 'shared' && canAdd ? 'Every engine runs these steps as one conversation.' : yes.length
     ? `Sub-agents on ${yes.map(engineLabel).join(', ')}; every other engine runs these steps as separate sessions.`
     : 'Every engine runs these steps as separate sessions.'));
   body.appendChild(harness);
 
-  // The Labs flag off is the reason the steps run separately, whatever the gate says (C14): name the flag, not the engine.
-  // Nor does a reviewer read anyone's reasoning then, or a step wait in a session: no conversation is shared (Task 66).
   const notes = sessionNotes(spec, { engine, verified, members, labelOf }).filter((n) => canAdd || !['gate-off', 'shared-not-independent', 'asks'].includes(n.code));
   if (!canAdd) notes.unshift({ level: 'info', code: 'flag-off', text: 'One session is off in Settings › Labs: these steps run as separate sessions.' });
   if (notes.length) {
@@ -394,7 +332,6 @@ export function renderSessionInspector(spec, { template = null, portsFn = null, 
     for (const n of notes) { const li = h(doc, 'li', `ins-note is-${n.level}`, n.text); li.dataset.code = n.code; ul.appendChild(li); }
     body.appendChild(ul);
   }
-  // In one conversation a review is not what it was (shared-not-independent): the blurb does not promise it.
   body.appendChild(h(doc, 'p', 'ins-blurb', s.mode === 'shared' && canAdd ? 'worca still decides what runs next, so files and loop limits work as they do today.'
     : 'worca still decides what runs next, so files, loop limits and reviews work as they do today.'));
   const acts = h(doc, 'div', 'ins-sess-acts');
@@ -414,8 +351,6 @@ export function renderEmptyInspector({ doc = globalThis.document } = {}) {
   return root;
 }
 
-/** Every field at every interface level (the Workflows view, D5): drop the simple-level alternates
- *  (`data-max-level`) and un-gate the rest (`data-min-level`, `data-level-keep`). */
 export function stripLevels(root) {
   if (!root || !root.querySelectorAll) return root;
   for (const n of [...root.querySelectorAll('[data-max-level]')]) n.remove();

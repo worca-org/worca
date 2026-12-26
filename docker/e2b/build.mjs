@@ -2,7 +2,6 @@
 // Usage: E2B_API_KEY=… [E2B_API_URL=…] npm run e2b:build -- [--name
 // worca-agent] [--cpu 2] [--memory-mb 4096] [--no-cache]
 import { pathToFileURL } from 'node:url';
-// One renderer for this script and the server's project builds (src/core/exec-env/backends/e2b-template.mjs).
 import { renderTemplateDockerfile, pinnedClaudeCodeVersion, cliVersionsLine } from '../../src/core/exec-env/backends/e2b-template.mjs';
 
 export { renderTemplateDockerfile };

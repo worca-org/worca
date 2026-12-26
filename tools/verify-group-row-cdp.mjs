@@ -18,12 +18,9 @@ const home = await proof.tempDir('worca-grow-home-');
 const { base, load } = await startProofServer({ home, env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' } });
 const { GROUP_ROW_STATES } = await load('test/fixtures/group-row-states.mjs');
 await fetch(`${base}/api/onboarding`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ welcomeSeen: true }) });
-// The page finds the current member by identity (`mb.model === row.model.current`, as the app's rows have it), which JSON
-// drops: `cur` is the member's index, and the page links it again.
 const INPUTS = Object.fromEntries(GROUP_ROW_STATES.map((s) => [s.key, { row: s.row, now: s.now,
   cur: (s.row.members || []).findIndex((mb) => mb.model === s.row.model.current) }]));
 
-// ---- chrome + cdp
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1500,1000', '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }), { timeoutMs: 30_000 });
 const errors = []; const loaded = [];
@@ -58,9 +55,6 @@ await setTheme('light');
   await sleep(600);
 }
 
-// ---- the overlay: a host per width over the app, with /style.css applied, the modules as the server serves them. The
-// head buttons (run-page/pr-button.mjs paintPrCta / renderHeadButtons) are stood in by one plain button per groupHead item.
-
 const SETUP = `(async () => {
   document.getElementById('welcome-modal')?.remove();
   const { renderRunsList } = await import('/runs-list.mjs');
@@ -75,7 +69,6 @@ const SETUP = `(async () => {
 })()`;
 check(await ev(SETUP), 'the overlay is mounted with the list module');
 
-// The list column: ~440px at the wide widths, the full width at 390.
 const COL = { 1440: 440, 1136: 400, 390: 390 };
 const mountExpr = (key, w, open) => `(() => {
   const { renderRunsList, inputs } = window.__gr;

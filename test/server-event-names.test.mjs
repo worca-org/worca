@@ -1,14 +1,3 @@
-// test/server-event-names.test.mjs — wireRun must forward the new 'stepskills'
-// event through the pass-through broadcast (tagged with the run UUID), exactly as
-// it forwards 'subagent'. EVENT_NAMES is not exported, so assert BEHAVIORALLY via
-// the buffered events on the run entry (mirrors ui-runs-live-id.test.mjs).
-// §7.3 adds 'stepgraphify' to the same list: the orchestrator emitted it and the
-// client handled it, but the server never forwarded it, so the badge only ever
-// appeared after a reload (via the persisted column), never live.
-//
-// This file also holds the other pure-_testing server suites (one process and one
-// ui/server.mjs import for all of them): title forwarding, the cost/error pause
-// reason, the WS replay seq + heartbeat, and the workspace source-branch helpers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -33,8 +22,6 @@ function makeEntry(overrides = {}) {
   };
 }
 
-// The three-part MCP labels and the overflow sentinel are opaque strings to the
-// transport — pinned so a future "validate the payload" change cannot drop them.
 test("wireRun forwards 'stepskills' and 'stepgraphify' verbatim (MCP labels + overflow sentinel), tagged with the run UUID, status unchanged", async () => {
   await checkRows([
     { name: "wireRun: 'stepskills' events are forwarded, tagged with the run UUID", run: () => {
@@ -98,10 +85,6 @@ test("wireRun forwards 'stepskills' and 'stepgraphify' verbatim (MCP labels + ov
   ]);
 });
 
-// wireRun's status arm is SHARED, not v1: P8 rewrote `name === 'phase' || name
-// === 'exec'` down to `name === 'exec'`, and DELETING it instead would leave
-// every run stuck at the status it was created with until the first `state`
-// frame. Nothing pinned it before, so a mutation that removed it stayed green.
 test("wireRun: an 'exec' event flips a queued run to running", () => {
   const entry = makeEntry({ id: 'uuid-EX1', status: 'queued' });
   runs.set(entry.id, entry);
@@ -117,10 +100,6 @@ test("wireRun: an 'exec' event flips a queued run to running", () => {
   }
 });
 
-// wireRun must forward the 'title' event through the pass-through broadcast
-// (tagged with the run UUID, carrying the payload's pipelineId) AND refresh
-// entry.title so a late-joining client's hello/summarizeRuns reports the settled
-// title.
 test("wireRun: 'title' events are forwarded with pipelineId and refresh entry.title; a title-less event does not clobber it", async () => {
   await checkRows([
     { name: "wireRun: 'title' events are forwarded with pipelineId and refresh entry.title", run: () => {
@@ -155,10 +134,6 @@ test("wireRun: 'title' events are forwarded with pipelineId and refresh entry.ti
   ]);
 });
 
-// The SERVER half of cost-pause reload parity (plan Task 20, item 2). wireRun's
-// done branch must remember the pause reason on the run entry, and summarizeRuns
-// must carry it into every `hello` frame, so a reload or a WS reconnect restores
-// the cost banner instead of a plain "Paused" card.
 test('wireRun: a reasonless done clears pauseReason to null (never stale)', () => {
   const entry = makeEntry({ id: 'uuid-PR2', pauseReason: 'cost_total' });
   runs.set(entry.id, entry);
@@ -256,12 +231,6 @@ test("wireRun: 'error' still marks a RUNNING entry error (the launch-error chann
   }
 });
 
-// Behind Cloudflare Access (worca-01, 2026-09-26) an idle WebSocket is closed after ~100 s, so
-// while an Auto proposal waited for Accept the socket dropped every ~2 minutes; each reconnect
-// re-subscribed, the server replayed the run's whole buffer, and the Running log showed every
-// earlier line again. Two halves: the server pings every socket so proxies never see it idle
-// (and drops a dead one), and every buffered run event carries a per-run `seq` the client uses
-// to skip what it already applied (ui/public/ws-seq.mjs).
 test('buffered run events carry a per-run seq, 1, 2, 3 …', () => {
   const a = makeEntry({ id: 'uuid-SEQ-A' });
   const b = makeEntry({ id: 'uuid-SEQ-B' });
@@ -292,7 +261,7 @@ test('heartbeat: a socket that answered is pinged again; one that did not is ter
   const set = new Set([alive, dead]);
   _testing.heartbeatTick(set);
   assert.equal(alive.pings, 1); assert.equal(dead.pings, 1);
-  alive.emit('pong');                       // only the live one answers
+  alive.emit('pong');
   _testing.heartbeatTick(set);
   assert.equal(alive.pings, 2);
   assert.equal(alive.terminated, false);
@@ -321,8 +290,6 @@ test('client: a new server boot resets what was applied (seq starts over after a
   assert.equal(st.serverBootId, 'boot-b');
 });
 
-// The per-project source-branch mapping/validation helpers used by the workspace
-// /api/run arm.
 const PROJECTS = [
   { projectDir: '/a/svc-iam', projectKey: 'svc-iam-aaaa1111', projectName: 'svc-iam' },
   { projectDir: '/a/svc-ui', projectKey: 'svc-ui-bbbb2222', projectName: 'svc-ui' },
@@ -333,11 +300,8 @@ test('buildWorkspaceMembers: per-project override wins, others fall back to shar
     { name: 'buildWorkspaceMembers: per-project override wins, others fall back to shared source', run: () => {
       const branch = { source: 'main', feature: 'add-x' };
       const members = buildWorkspaceMembers(PROJECTS, branch, { 'svc-iam-aaaa1111': 'develop' });
-      // overridden member
       assert.deepEqual(members[0].branch, { source: 'develop', feature: 'add-x' });
-      // un-overridden member falls back to the shared default source
       assert.deepEqual(members[1].branch, { source: 'main', feature: 'add-x' });
-      // original descriptor fields are preserved
       assert.equal(members[0].projectDir, '/a/svc-iam');
       assert.equal(members[1].projectName, 'svc-ui');
     } },
@@ -373,8 +337,6 @@ test('firstInjectionSource: flags a leading-dash value (option injection), else 
   assert.equal(firstInjectionSource(undefined), null);
 });
 
-// Perf audit §9.3: a finished run keeps no buffered `state` frames (replayEntry sends a fresh snapshot), and only
-// the newest finished pipeline entries stay in the runs Map and `hello`; a paused one is never evicted.
 test('a finished run drops its buffered state frames; past the cap the oldest finished entries leave runs and hello', () => {
   const ids = [];
   try {
@@ -389,7 +351,6 @@ test('a finished run drops its buffered state frames; past the cap the oldest fi
       e.orch.emit('state', { status: 'running', stepper: [] });
       e.orch.emit('log', { line: 'x' });
       e.orch.emit('done', { status: i % 2 ? 'done' : 'stopped' });
-      // The launch's .finally settles an entry after its teardown, which runs after done. uuid-CAP-1's never ends.
       if (i !== 1) e.settled = true;
       if (i === 24) {
         assert.deepEqual(e.events.map((ev) => ev.type).filter((t) => t !== 'question-resolved'), ['log', 'done'], 'no state frame kept');
@@ -400,15 +361,12 @@ test('a finished run drops its buffered state frames; past the cap the oldest fi
     assert.ok(!runs.has('uuid-CAP-0') && runs.has('uuid-CAP-24'), 'the oldest finished go first');
     assert.ok(runs.has('uuid-CAP-1'), 'an entry still in its teardown is never evicted (archive waits on it)');
     const finishedInHello = _testing.summarizeRuns().filter((r) => ['done', 'stopped', 'error'].includes(r.status));
-    // The cap counts settled entries only: CAP-1 (its teardown never ends) and CAP-24 (not yet settled when its own
-    // done evicted the rest) ride on top of the 20.
     assert.ok(finishedInHello.length <= 22, `hello carries at most 20 settled finished runs + the 2 in teardown, got ${finishedInHello.length}`);
   } finally {
     for (const id of ids) runs.delete(id);
   }
 });
 
-// Session groups (Task 43): a session's transitions reach the browser live, tagged like every run event.
 test("wireRun forwards 'sessionHost' events verbatim, tagged with the run UUID, status unchanged", () => {
   const entry = makeEntry({ id: 'uuid-SH1' });
   runs.set(entry.id, entry);

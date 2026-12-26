@@ -1,11 +1,3 @@
-// ui/public/script-bench-view.mjs
-// The bench under the editor (script-wizard plan S12; scripts-workbench design
-// §5.3): the bar, the setup that builds ONE bench request, the cases strip and
-// everything the run produced. The bench engine and its `scriptbench-*` frames
-// live in the server (Task 3/5); this module owns the pixels and the request shape.
-//
-// It never has its own idea of how a script runs: every field here maps to a key
-// of the §4.2 request, and the result panes only show what the runner returned.
 import {
   h, renderParamsForm, collectParams, renderPortEditor, collectPorts, applyPortEdit, paramEditorHook,
 } from './script-forms.mjs';
@@ -21,17 +13,12 @@ import {
 } from '../../src/shared/graph/script-cases.mjs';
 
 export const SCRATCH_LABEL = 'Scratch folder';
-/** The three verdicts a case may expect (spec §3.2). `stopped` and `timeout` are
- *  outcomes, not expectations — `Use result` leaves the row alone for them. */
 export { caseIdFrom, EXPECT_VERDICTS, MAX_CASES, MAX_CASE_NAME };
 
 const metaOf = (data) => ((data && data.meta) ? data.meta : (data || {}));
 const isUserLayer = (meta) => meta.origin === 'user';
 const seconds = (ms) => `${(Number(ms || 0) / 1000).toFixed(1)} s`;
 
-/** Shipped cases first, then the user's overlay (W18). `writableIndex` names the
- *  array this page may rewrite: its own file on the user layer, the overlay
- *  everywhere else — so a plugin's proof is never edited by its user. */
 export function caseListFor(data) {
   const meta = metaOf(data);
   const own = Array.isArray(data && data.cases) ? data.cases : [];
@@ -43,9 +30,6 @@ export function caseListFor(data) {
   };
 }
 
-/** The case list. A WRITABLE case carries Rename and Delete; a shipped one (a
- *  built-in's or a plugin's own file) carries the lock and neither — the user's
- *  own cases for it live in the W18 overlay instead (caseListFor). */
 function caseRows(doc, data, caseState) {
   const list = h(doc, 'div', 'bench-case-list');
   const { cases } = caseListFor(data);
@@ -66,22 +50,16 @@ function caseRows(doc, data, caseState) {
   return list;
 }
 
-/** The cases strip (S12): the rows, the inline name, Save as case / + Case / Run all.
- *  `unsaved`: the script has no key on disk yet, so nothing can be written for it. */
 function casesStrip(doc, data, caseState, { unsaved = false } = {}) {
   const col = h(doc, 'div', 'bench-col bench-cases');
   col.appendChild(h(doc, 'div', 'bench-col-head', 'Cases'));
   col.appendChild(caseRows(doc, data, caseState));
-  // The name row is INLINE (never a browser prompt): Save as case reads it, and
-  // selecting a case fills it.
   const name = doc.createElement('input');
   name.type = 'text'; name.className = 'input bench-case-name'; name.dataset.field = 'bench:caseName';
   name.placeholder = 'Case name'; name.maxLength = MAX_CASE_NAME;
   name.setAttribute('aria-label', 'Case name');
   name.disabled = unsaved;
   col.appendChild(name);
-  // `.bench-case-actions` is the slot Update is added to and removed from, so the
-  // other buttons never move as the selection changes.
   const actions = h(doc, 'div', 'bench-case-actions');
   const addCase = button(doc, 'Add case', { size: 'sm', cls: 'bench-add-case' });
   addCase.prepend(icon(doc, 'plus', 14));
@@ -127,8 +105,6 @@ function inputRows(doc, ports) {
   return box;
 }
 
-/** The chips + summary field under the verdict select. Rebuilt on every verdict
- *  change, so `—` really means "no expectation": there is nothing else to read. */
 function expectDetail(doc, outputs, { fired = [], summaryIncludes = '' } = {}) {
   const box = h(doc, 'div', 'bench-expect-detail');
   const picked = new Set(fired);
@@ -151,10 +127,6 @@ function expectDetail(doc, outputs, { fired = [], summaryIncludes = '' } = {}) {
   return box;
 }
 
-/** The Expect row (spec §5.3): a verdict picker, and — only once a verdict is
- *  chosen — one checkbox per DECLARED output port plus a summary substring.
- *  `Use result` copies the verdict and the fired ports from the result on screen
- *  (the summary substring is the author's sentence). Labels only. */
 function expectRow(doc, declared) {
   const row = h(doc, 'div', 'bench-expect-row');
   row.appendChild(h(doc, 'div', 'bench-zone', 'Expect'));
@@ -167,12 +139,9 @@ function expectRow(doc, declared) {
     sel.appendChild(o);
   }
   const use = button(doc, 'Use result', { size: 'sm', cls: 'bench-expect-from-result' });
-  use.disabled = true;                       // nothing has run yet
+  use.disabled = true;
   head.append(sel, use);
   row.appendChild(head);
-  // The detail is owned by the RENDER, not the controller: a verdict change must
-  // repaint the chips on a bare `renderBench` tree too. `declared()` re-reads the
-  // port editor every time, so a config-ported script's chips follow its ports.
   row._fill = (expect) => {
     const outs = declared();
     sel.value = expect && EXPECT_VERDICTS.includes(expect.verdict) ? expect.verdict : '';
@@ -196,8 +165,6 @@ function expectRow(doc, declared) {
   return row;
 }
 
-/** The bar under the editor: the folder, then Test / Stop (S12). W1: a scratch folder,
- *  or a REGISTERED project's real checkout — never a path the user types. */
 function benchBar(doc, projects) {
   const bar = h(doc, 'div', 'bench-bar');
   const wrap = h(doc, 'div', 'ins-f bench-f');
@@ -221,14 +188,10 @@ function benchBar(doc, projects) {
   return bar;
 }
 
-/** The setup: the params form (in `.bench-params`, so setMeta can swap it), the
- *  per-run port editor of a config script, the input rows, the Expect row. */
 function setupPanel(doc, data, { highlight, editors, getMeta }) {
   const meta = metaOf(data);
   const col = h(doc, 'div', 'bench-col bench-setup');
   col.appendChild(h(doc, 'div', 'bench-col-head', 'Test inputs'));
-  // The SAME params form the composer's inspector shows (§5.3, C3), including the
-  // shared code editor for a command/code param.
   const pbox = h(doc, 'div', 'bench-params');
   pbox.appendChild(renderParamsForm(meta, {}, { doc, editorFor: paramEditorHook({ doc, highlight, editors }) }));
   col.appendChild(pbox);
@@ -236,7 +199,6 @@ function setupPanel(doc, data, { highlight, editors, getMeta }) {
   const raw = configPorts ? (meta.defaultPorts || { inputs: [], outputs: [] }) : { inputs: meta.inputs || [], outputs: meta.outputs || [] };
   if (configPorts) col.appendChild(renderPortEditor(raw, { doc, hasVerdict: Boolean(meta.verdict) }));
   col.appendChild(inputRows(doc, raw.inputs || []));
-  // `declared()` reads the LIVE declaration: the page's setMeta swaps data.meta under this tree (S12).
   col.appendChild(expectRow(doc, () => (configPorts ? (collectPorts(col).outputs || []) : (((getMeta && getMeta()) || meta).outputs || []))));
   col.appendChild(h(doc, 'div', 'form-msg bench-msg'));
   return col;
@@ -264,16 +226,12 @@ function resultColumn(doc) {
   return col;
 }
 
-/** The whole bench, stacked under the editor (S12). Detached; the controller mounts and drives it.
- *  `unsaved`: a NEW script's draft — Test runs it, the case actions wait for a Save. */
 // Why: What highlight returns goes to innerHTML: unescaped, a script's text runs as code in the page.
 export function renderBench(data, { doc = globalThis.document, projects = [], caseState = new Map(),
-  highlight = async (t) => escapeHtml(t), unsaved = false } = {}) {   // the default ESCAPES (C11): it feeds two innerHTML sinks
+  highlight = async (t) => escapeHtml(t), unsaved = false } = {}) {
   const root = h(doc, 'div', 'bench');
   root.dataset.scriptKey = metaOf(data).key || '';
   if (unsaved) root.dataset.unsaved = 'true';
-  // The param editors this tree mounted, for the controller to destroy (the
-  // pane._search idiom; a live debounce on a detached node is a leak).
   const editors = [];
   root._editors = editors;
   root.append(benchBar(doc, projects), setupPanel(doc, data, { highlight, editors, getMeta: () => metaOf(data) }),
@@ -281,14 +239,7 @@ export function renderBench(data, { doc = globalThis.document, projects = [], ca
   return root;
 }
 
-// ---- the result ------------------------------------------------------------
-
-/** `log`, `verdict` and `envelope` are the tabs the result always carries, and
- *  all three are legal output port ids (PORT_ID_RE): an output that takes one of
- *  those names gets its own pane id, or one tab would unhide two panes. */
 const OUT_PANE = { log: 'log-out', verdict: 'verdict-out', envelope: 'envelope-out' };
-// hasOwn: PORT_ID_RE admits `constructor` / `toString`, which a plain lookup finds
-// on Object.prototype and stringifies into the attribute.
 const paneIdFor = (port) => (Object.hasOwn(OUT_PANE, port) ? OUT_PANE[port] : port);
 
 function outputPane(doc, port, out, { highlight, renderMarkdown, outputHref }) {
@@ -314,18 +265,16 @@ function outputPane(doc, port, out, { highlight, renderMarkdown, outputHref }) {
     paint();
   } else {
     let pretty = String(out.text || '');
-    try { pretty = JSON.stringify(JSON.parse(pretty), null, 2); } catch { /* keep the raw text */ }
+    try { pretty = JSON.stringify(JSON.parse(pretty), null, 2); } catch {}
     const pre = h(doc, 'pre', 'bench-json');
     const code = doc.createElement('code');
     code.textContent = pretty;
     pre.appendChild(code);
     body.appendChild(pre);
-    // The ONE innerHTML on this path is the injected highlighter's output (C11).
     // Why: highlight() must return escaped HTML: it goes into innerHTML, and a script's output is not trusted.
     void Promise.resolve(highlight(pretty, 'json')).then((html) => { if (typeof html === 'string') code.innerHTML = html; }).catch(() => {});
   }
   pane.appendChild(body);
-  // Over the inline cap the WS carried the head only; the full text is a route.
   if (out.truncated) {
     const a = doc.createElement('a');
     a.className = 'bench-open-full'; a.href = outputHref(port); a.target = '_blank'; a.rel = 'noopener';
@@ -347,11 +296,6 @@ function jsonPane(doc, rpane, value) {
   return pane;
 }
 
-/** The result half, as a fragment the controller drops into `.bench-result-body`.
- *  An execution error is a RESULT (spec §4.1), so it renders here, not as a
- *  transport failure. */
-/* `highlight(text, lang)` MUST return ESCAPED html (app.js's scriptHighlight: hljs output, or escapeHtml) —
- * its result is assigned to innerHTML in the json pane. */
 export function renderBenchResult(result, { doc = globalThis.document, highlight, renderMarkdown, outputHref } = {}) {
   const frag = doc.createDocumentFragment();
   const line = h(doc, 'div', 'bench-status');
@@ -397,7 +341,7 @@ export function renderBenchResult(result, { doc = globalThis.document, highlight
   logPane.appendChild(h(doc, 'pre', 'bench-log'));
   panes.push(logPane);
   for (const [port, out] of Object.entries(result.outputs || {})) {
-    if (!out || out.type === 'void') continue;            // a void output is a fired chip, nothing more
+    if (!out || out.type === 'void') continue;
     addTab(paneIdFor(port), port);
     panes.push(outputPane(doc, port, out, { highlight, renderMarkdown, outputHref }));
   }
@@ -411,10 +355,6 @@ export function renderBenchResult(result, { doc = globalThis.document, highlight
   return frag;
 }
 
-// ---- the request -----------------------------------------------------------
-
-/** Read the setup column back as the §4.2 request. Unchecked ports are ABSENT,
- *  exactly as an unbound port is absent from a real run's envelope (W2). */
 export function collectBenchRequest(root, data, { draft = null } = {}) {
   const meta = metaOf(data);
   const configPorts = meta.ports === 'config';
@@ -446,7 +386,6 @@ export function collectBenchRequest(root, data, { draft = null } = {}) {
   };
 }
 
-/** The declared OUTPUT ports the expect chips are drawn from. */
 function declaredOutputs(root, data) {
   const meta = metaOf(data);
   if (meta.ports !== 'config') return meta.outputs || [];
@@ -454,9 +393,6 @@ function declaredOutputs(root, data) {
   return live.outputs || [];
 }
 
-/** Read the setup column back as a stored case (Task 1's `Case`). The request
- *  shape is untouched: the bench API knows nothing about expectations —
- *  `evaluateExpect` runs against the STORED case, server-side. */
 export function collectCase(root, data, { id, name }) {
   const req = collectBenchRequest(root, data);
   const verdict = String((root.querySelector('[data-field="expect:verdict"]') || {}).value || '');
@@ -468,9 +404,6 @@ export function collectCase(root, data, { id, name }) {
       const cb = root.querySelector(`[data-field="expect:fired:${p.id}"]`);
       if (cb && cb.checked) fired.push(p.id);
     }
-    // Omitted when nothing is ticked (like `summaryIncludes` when blank):
-    // `evaluateExpect` reads an EMPTY list as "nothing may fire", which is not
-    // what a bare verdict means.
     if (fired.length) expect.fired = fired;
     const summary = String((root.querySelector('[data-field="expect:summaryIncludes"]') || {}).value || '').trim();
     if (summary) expect.summaryIncludes = summary;
@@ -487,43 +420,22 @@ export function collectCase(root, data, { id, name }) {
   };
 }
 
-// ---- the controller --------------------------------------------------------
-
-/**
- * Drives one mounted `renderBench` tree: Run / Stop / Run all over the bench
- * routes, the `scriptbench-*` frames filtered by benchId, the case list and the
- * case writes. Returns `onFrame` so the page controller can hand it every frame.
- */
 export function createBenchController({
   root, data, api, ws = null, onCaseState = () => {}, getDraft = () => null,
   confirm = async () => true, renderMarkdown = async () => {}, highlight = async (t) => escapeHtml(t),
   doc = globalThis.document, modal = null,
 } = {}) {
-  // `let`: setMeta swaps the declaration under a mounted tree (S12). Every reader below
-  // takes the CURRENT one; nothing captures it.
   let meta = metaOf(data);
   const unsaved = root.dataset.unsaved === 'true';
-  // `selected` is the case the Setup column currently holds (null = an ad-hoc
-  // setup); `lastResult` is the ONE result `Use result` may copy from — a Run all
-  // clears it, because an aggregate is not one result.
   const st = {
     benchId: '', running: false, caseId: null, lines: [], dead: false,
-    // Frames can beat the POST answer that names the bench: they wait in `early`.
-    // `lastSeq` drops a frame the socket delivers twice (live + the subscribe replay).
     pending: false, early: [], lastSeq: 0,
-    // A selected case whose Setup was edited runs AD HOC (what is on screen), not the stored case.
-    // `hand` counts what the person did here: picked a case, typed, filled a port, used a result.
     caseEdited: false, filling: false, hand: 0,
     index: caseListFor(data), selected: null, lastResult: null,
   };
-  // Case writes queue behind each other (writeCases): the WHOLE list goes out on
-  // every action, so two in flight at once would have the later one overwrite the
-  // earlier one's case with a list that never held it.
   let writeChain = Promise.resolve();
   const q = (sel) => root.querySelector(sel);
   const say = (textValue, kind) => { const m = q('.bench-msg'); if (m) { m.textContent = textValue || ''; m.className = 'form-msg bench-msg' + (kind ? ` ${kind}` : ''); } };
-  // A Run all keeps one result per case, so `Open full` must name WHICH one; a
-  // single run has exactly one and omits the id.
   const hrefFor = (caseId) => (port) => api.benchOutput(st.benchId, port, caseId);
 
   function setRunning(on) {
@@ -579,14 +491,11 @@ export function createBenchController({
     if (row) row.dataset.state = state;
   }
 
-  /** `Use result` is live only while ONE result is on screen. */
   function syncUseResult() {
     const use = q('.bench-expect-from-result');
     if (use) use.disabled = !st.lastResult;
   }
 
-  /** Update case belongs to the selection, so it is added and removed with it —
-   *  never rendered disabled, which would read as "this case cannot be saved". */
   function syncUpdateButton() {
     const actions = q('.bench-case-actions');
     if (!actions) return;
@@ -599,8 +508,6 @@ export function createBenchController({
 
   async function start(request) {
     resetResult();
-    // The pane is blank again, so there is no result left for `Use result` to copy —
-    // the button must not keep offering the PREVIOUS run's verdict and chips.
     st.lastResult = null;
     syncUseResult();
     setRunning(true);
@@ -608,8 +515,6 @@ export function createBenchController({
     st.benchId = ''; st.lastSeq = 0; st.early = []; st.pending = true; st.stopWanted = false;
     const r = await api.bench(request);
     st.pending = false;
-    // Torn down while the POST was in flight: destroy() had no benchId to stop yet,
-    // so stop it here — or the run holds its per-key slot with no Stop on screen.
     if (st.dead) { if (r.ok && r.data && r.data.benchId) void api.benchStop(r.data.benchId); return; }
     if (!r.ok) {
       st.early = [];
@@ -620,24 +525,13 @@ export function createBenchController({
       return;
     }
     st.benchId = r.data.benchId;
-    // Stop was pressed while the POST was in flight (it is enabled from the first
-    // frame of the click): honour it now the id is known, the way destroy() does.
     if (st.stopWanted) { st.stopWanted = false; void api.benchStop(st.benchId); }
-    // The server broadcasts every frame to every socket the moment the bench
-    // starts, so a fast script can finish BEFORE this line runs: those frames were
-    // parked in `early` and are replayed here, in order. The subscription asks the
-    // server to replay its buffer too (it covers a socket that was down during the
-    // POST); `lastSeq` keeps whichever copy arrives second out of the log.
-    // A page RELOAD does not resume a bench: st.benchId is gone and nothing restores it.
     const early = st.early;
     st.early = [];
     for (const m of early) handle(m);
     if (ws) ws.send({ type: 'subscribe', benchId: st.benchId });
   }
 
-  /** Stop is live from the moment Run is pressed, so it can land while the POST
-   *  that names the bench is still in flight: remember the wish and honour it in
-   *  start(), or the click is a no-op and the child keeps going. */
   function stopBench() {
     if (st.pending) { st.stopWanted = true; return; }
     if (st.benchId) void api.benchStop(st.benchId);
@@ -645,10 +539,6 @@ export function createBenchController({
 
   function run() {
     const request = collectBenchRequest(root, data, { draft: getDraft() });
-    // §4.2: with a caseId the engine runs the STORED case and ignores every loose
-    // field. So a selected case whose Setup was edited is sent WITHOUT its id — it
-    // runs what is on screen, its dot is left alone, and the Expect row is judged
-    // here (below). Update case is what commits the edit.
     if (request.caseId && st.caseEdited) request.caseId = null;
     st.caseId = request.caseId;
     void start(request);
@@ -657,21 +547,9 @@ export function createBenchController({
   function runAll() {
     if (unsaved) return;
     st.caseId = null;
-    // The draft rides along exactly as it does on Run (W10): without it every case
-    // would be checked against the SAVED program while the editor shows another
-    // one, and the result would carry no `unsaved draft` chip to say so.
     void start({ key: meta.key, caseId: null, all: true, draft: getDraft(), params: {}, ports: null, inputs: {}, cwd: { kind: 'scratch' }, timeoutMs: null });
   }
 
-  /** A `ports: "config"` script declares its set PER RUN, so the Setup column
-   *  carries its own port editor — the page's lives on Overview and owns the
-   *  sidecar. Repaint the editor (only when a row was added or removed) and the
-   *  Inputs rows from it, keeping whatever was typed for a port that kept its id,
-   *  and re-read the Expect chips off the new outputs. */
-  /** Repaint the input rows (and, for a `ports: "config"` script, its per-run port
-   *  editor) from a new port set, keeping whatever was typed for a port that kept its
-   *  id, and re-read the Expect chips off the new outputs. Without an editor (a
-   *  sidecar-ported script) the set comes from the live declaration. */
   function syncPorts({ edit = null, ports = null } = {}) {
     const setup = q('.bench-setup');
     if (!setup) return;
@@ -698,19 +576,13 @@ export function createBenchController({
     fillExpect(collectCase(root, data, { id: 'x', name: 'x' }).expect);
   }
 
-  /**
-   * The page's declaration changed under this tree (a keystroke in the editor, a
-   * chip click): re-render the params form and the input rows from it, keeping
-   * what was typed by id, and re-read the Expect chips. NEVER a remount — the
-   * result pane, the selected case and a run in flight all stay (S12).
-   */
   function setMeta(next) {
     if (!next || typeof next !== 'object' || st.dead) return;
     meta = next;
-    data.meta = next;                       // collectBenchRequest, declaredOutputs and caseRows read data.meta
+    data.meta = next;
     root.dataset.scriptKey = meta.key || '';
-    if (meta.ports === 'config') return;    // per-run ports live in the setup's own editor; the sidecar's params are fixed
-    st.filling = true;                      // the synthetic input events below are not the user's
+    if (meta.ports === 'config') return;
+    st.filling = true;
     try {
       const pbox = q('.bench-params');
       if (pbox) {
@@ -732,14 +604,11 @@ export function createBenchController({
   }
 
   function fillFromCase(kase) {
-    st.filling = true;                       // the synthetic input events below are not the user's
+    st.filling = true;
     try { fillFromCaseNow(kase); } finally { st.filling = false; }
   }
 
   function fillFromCaseNow(kase) {
-    // A config-ported case carries its own port set (Task 1): restore it BEFORE
-    // the bindings below, or the case would run against whatever set the previous
-    // selection left behind.
     if (meta.ports === 'config') {
       syncPorts({ ports: (kase && kase.ports) || meta.defaultPorts || { inputs: [], outputs: [] } });
     }
@@ -751,8 +620,6 @@ export function createBenchController({
       if (bound) bound.checked = Boolean(value);
       if (ta) ta.value = value && typeof value.text === 'string' ? value.text : '';
     }
-    // EVERY declared param is reset — to the case's value, else the sidecar default —
-    // or a value left by the previous case would ride along into this one.
     for (const p of (Array.isArray(meta.params) ? meta.params : [])) {
       const id = p.id;
       const given = kase && kase.params ? kase.params[id] : undefined;
@@ -770,14 +637,11 @@ export function createBenchController({
     fillExpect(kase && kase.expect ? kase.expect : null);
   }
 
-  /** The expect row follows the verdict: `null` collapses it to `—` and drops the
-   *  chips, so there is nothing stale left to read back. */
   function fillExpect(expect) {
     const rowEl = q('.bench-expect-row');
     if (rowEl && rowEl._fill) rowEl._fill(expect);
   }
 
-  /** The verdict select's own change: keep whatever chips are ticked. */
   function onVerdictChanged() {
     const rowEl = q('.bench-expect-row');
     const verdict = rowEl.querySelector('[data-field="expect:verdict"]').value;
@@ -785,9 +649,6 @@ export function createBenchController({
     fillExpect(verdict ? { verdict, fired: (kept && kept.fired) || [], summaryIncludes: (kept && kept.summaryIncludes) || '' } : null);
   }
 
-  /** `Use result`: the verdict from the result's status (only when it is one the
-   *  case format can express) and the chips from what actually fired. The summary
-   *  is the author's sentence, so it is never overwritten. */
   function useResult() {
     const result = st.lastResult;
     if (!result) return;
@@ -810,7 +671,6 @@ export function createBenchController({
     }
   }
 
-  /** The person changed the Setup. */
   function edited() {
     st.hand += 1;
     if (st.selected) markEdited(true);
@@ -830,10 +690,6 @@ export function createBenchController({
     selectCase('');
   }
 
-  /** Re-apply the selection to freshly painted rows WITHOUT re-filling the Setup
-   *  column — a write that does not move the selection (a rename, a delete of
-   *  another case) must not throw away a typed ad-hoc setup or an edit in
-   *  progress on the selected one. */
   function reselect(caseId) {
     for (const row of root.querySelectorAll('.bench-case-row')) {
       row.querySelector('.bench-case').classList.toggle('on', row.dataset.caseId === caseId);
@@ -842,7 +698,6 @@ export function createBenchController({
     syncUpdateButton();
   }
 
-  /** Repaint the rows from `data` and keep the dots that are still meaningful. */
   function repaintCases(dots = new Map()) {
     st.index = caseListFor(data);
     const fresh = caseRows(doc, data, new Map([[meta.key, dots]]));
@@ -853,13 +708,6 @@ export function createBenchController({
   const currentDots = () => new Map([...root.querySelectorAll('.bench-case-row')]
     .map((r) => [r.dataset.caseId, r.querySelector('.script-dot').dataset.state]));
 
-  /** The ONE write path: every case action sends the WHOLE writable list (the
-   *  user's own file, or the W18 overlay for a builtin/plugin script). Writes are
-   *  SERIAL and each one REBASES: `mutate` is applied to the list only once the
-   *  previous write has landed. Applying it earlier sent a list read before that
-   *  write — a rename fired while Save as case was in flight dropped the new case.
-   *  `mutate` may answer null to write nothing. `select` moves the selection, which fills the Setup, and a deleted case
-   *  empties it, unless the person picked a case or typed here since the click: what they see then stays as it is. */
   function writeCases(mutate, { select = null, dots = null } = {}) {
     const { hand } = st;
     const write = async () => {
@@ -868,15 +716,12 @@ export function createBenchController({
       if (!cases) return false;
       const r = await api.writeCases(meta.key, cases);
       if (!r.ok) { if (!st.dead) say((r.data && r.data.error) || `HTTP ${r.status}`, 'err'); return false; }
-      // The write LANDED, so `data` has to follow even when the tab was left while it
-      // was in flight (destroy()): it is what the next mount paints and what the next
-      // case action sends as the WHOLE list — a stale copy silently undoes this write.
       data[st.index.writableIndex] = Array.isArray(r.data.cases) ? r.data.cases : cases;
       if (st.dead) return false;
       repaintCases(dots || currentDots());
       const touched = st.hand !== hand;
       const deleted = st.selected && !st.index.cases.some((c) => c.id === st.selected);
-      if (deleted && touched) st.selected = null;   // what was typed since stays, as no case
+      if (deleted && touched) st.selected = null;
       const want = deleted ? '' : select === null || touched ? (st.selected || '') : select;
       if (want === (st.selected || '')) reselect(want); else selectCase(want);
       say('');
@@ -888,7 +733,6 @@ export function createBenchController({
   }
 
   const caseSaves = pendingSaves();
-  /** A picked case fills the Setup. One that is being written waits for that: the list still holds it as it was. */
   async function pickCase(id) {
     const pick = st.hand += 1;
     if (caseSaves.has(id)) await caseSaves.settled(id);
@@ -905,13 +749,9 @@ export function createBenchController({
     if (writableNow().length >= MAX_CASES) { say(`${MAX_CASES} cases is the limit.`, 'err'); return; }
     const id = caseIdFrom(name, st.index.cases.map((c) => c.id));
     const kase = collectCase(root, data, { id, name });
-    // A double-clicked Save is ONE case: by the time the second write runs the id
-    // is already there, and a duplicate id is a refusal from the store.
     await writeCases((list) => (list.some((c) => c.id === id) ? null : [...list, kase]), { select: id });
   }
 
-  /** Update replaces the selected case, so the cap never blocks it; one deleted by a write ahead of it stays deleted. Its dot is
-   *  reset: the stored case is no longer the one that produced that result. */
   async function updateCase() {
     if (unsaved) return;
     const id = st.selected;
@@ -931,10 +771,10 @@ export function createBenchController({
 
   async function renameCase(id, name) {
     if (!name) { say('Name the case first.', 'err'); return; }
-    let was;   // its name right before this write: a Rename or an Update ahead of it may have changed it
+    let was;
     const renamed = { name: name.slice(0, MAX_CASE_NAME) };
     if (!await caseSaves.save(id, () => writeCases((list) => list.map((c) => { if (c.id !== id) return c; was = c.name; return { ...c, ...renamed }; })))) return;
-    if (st.selected === id && typedName() === was) q('[data-field="bench:caseName"]').value = renamed.name;   // or Update would give it its old name back
+    if (st.selected === id && typedName() === was) q('[data-field="bench:caseName"]').value = renamed.name;
   }
 
   async function deleteCase(id) {
@@ -948,16 +788,12 @@ export function createBenchController({
     const dots = currentDots();
     dots.delete(id);
     if (await writeCases((list) => list.filter((c) => c.id !== id), { dots })) {
-      // W15: the list card's dot counts the cases that ran THIS session. A case that
-      // is gone must stop colouring it — otherwise deleting the one that failed
-      // leaves the card red for a case nobody can run any more.
       onCaseState(meta.key, id, 'none');
     }
   }
 
   const rename = createCaseRename({ doc, commit: (id, name) => { void renameCase(id, name); } });
 
-  /** A picked file or artifact lands as TEXT in the port and ticks its box (W9). */
   function fillPort(port, { text, label }) {
     const id = port.dataset.port;
     const ta = port.querySelector(`[data-field="in:${id}:text"]`);
@@ -982,7 +818,7 @@ export function createBenchController({
     const port = input.closest('.bench-port');
     const file = input.files && input.files[0];
     // Why: A browser sends no change event for the same file again: its new text would stay unread.
-    input.value = '';                      // the same file can be picked twice
+    input.value = '';
     if (!file) return;
     try {
       fillPort(port, await readInputFile(file, { FileReaderImpl: (doc.defaultView || globalThis).FileReader }));
@@ -1001,8 +837,6 @@ export function createBenchController({
     if (hit('bench-case-update')) { void updateCase(); return; }
     if (hit('bench-add-case')) { st.hand += 1; clearCase(); return; }
     if (hit('bench-expect-from-result')) { useResult(); return; }
-    // The Setup column's port editor is the BENCH's, not the sidecar's: keep these
-    // clicks off the page controller, whose own handler would edit `data.meta`.
     const pedit = t.closest ? t.closest('[data-port-add],[data-port-remove]') : null;
     if (pedit && pedit.closest('.bench-setup')) {
       e.stopPropagation();
@@ -1022,7 +856,7 @@ export function createBenchController({
       const port = src.closest('.bench-port');
       if (src.dataset.inSrc === 'file') { port.querySelector('.bench-file').click(); return; }
       if (src.dataset.inSrc === 'run') { void pickFromRun(port); return; }
-      return;                                   // Text is the resting state
+      return;
     }
     const tab = t.closest ? t.closest('.bench-tabs button[data-rtab]') : null;
     if (!tab) return;
@@ -1035,20 +869,10 @@ export function createBenchController({
   }
 
   function onChange(e) {
-    onSetupEdit(e);                          // a select or a checkbox edits the Setup too
+    onSetupEdit(e);
     const field = (e.target.dataset && e.target.dataset.field) || '';
-    // On `change`, not on every keystroke: a port id is committed on blur, so the
-    // field the user is typing in is never pulled out from under them.
     if (/^port:(inputs|outputs):/.test(field) && e.target.closest('.bench-setup')) {
-      // This editor is the BENCH's, not the sidecar's: keep the change off the page
-      // controller, which reads `port:*:type` as structural and would repaint the
-      // whole page (remounting this bench). Its own `.script-test-mount` guard cannot
-      // do it — the repaint below detaches the select, so `closest` finds nothing.
-      // The [data-port-add] click has the same rule.
       e.stopPropagation();
-      // A TYPE change RESHAPES the row — renderPortEditor hides an output's filename
-      // box for `void` — so the editor is repainted, exactly as the Overview form
-      // does it. Every other field keeps the editor as it stands.
       syncPorts(/:type$/.test(field) ? { ports: collectPorts(q('.bench-setup')) } : {});
       return;
     }
@@ -1056,15 +880,11 @@ export function createBenchController({
     if (e.target.classList && e.target.classList.contains('bench-file')) void onFileChosen(e.target);
   }
 
-  /** One scriptbench-* frame of THIS bench (early frames arrive through start()). */
   function handle(msg) {
     if (st.dead || !msg || !st.benchId || msg.benchId !== st.benchId) return;
     if (Number.isInteger(msg.seq)) { if (msg.seq <= st.lastSeq) return; st.lastSeq = msg.seq; }
     if (msg.type === 'scriptbench-line') { appendLine(String(msg.text ?? ''), msg.caseId || null); return; }
     if (msg.type === 'scriptbench-error') {
-      // Transport only (unknown key, a bad request, or BUSY — the 2-global /
-      // 1-per-key cap, which can only surface here because the POST already
-      // answered { benchId }). Run comes back either way.
       setRunning(false);
       status('error', 'error');
       q('.bench-result-body').appendChild(h(doc, 'div', 'bench-error', msg.message || ''));
@@ -1082,15 +902,10 @@ export function createBenchController({
       const last = result.cases.length ? result.cases[result.cases.length - 1] : null;
       showResult(last ? last.result : {}, last ? last.caseId : null);
       status(`passed ${result.passed || 0} · failed ${result.failed || 0} · unchecked ${result.unchecked || 0}`, 'multi');
-      // An aggregate is not ONE result, so there is nothing for `Use result`
-      // to copy — it goes back to disabled.
       st.lastResult = null;
       syncUseResult();
       return;
     }
-    // An ad-hoc run carries no case, so the ENGINE has nothing to check against
-    // (§4.2: only a stored case supplies an expectation). The Expect row that is
-    // on screen is evaluated here with the SAME pure function the server uses.
     const shown = (!st.caseId && !result.expect)
       ? { ...result, expect: evaluateExpect(collectCase(root, data, { id: 'x', name: 'x' }).expect, result) }
       : result;
@@ -1102,11 +917,8 @@ export function createBenchController({
     onCaseState(meta.key, st.caseId, state);
   }
 
-  /** A user edit anywhere in the Setup column while a case is selected: from now
-   *  on Run sends what is on screen (see run()). fillFromCase's own synthetic
-   *  events are not the user's. */
   function onSetupEdit(e) {
-    if (st.filling || e.target.closest?.('.bench-case-list')) return;   // a name typed in its row is no part of the Setup
+    if (st.filling || e.target.closest?.('.bench-case-list')) return;
     st.hand += 1;
     if (!st.selected || st.caseEdited) return;
     if (e.target.closest && e.target.closest('.bench-setup')) markEdited(true);
@@ -1127,9 +939,6 @@ export function createBenchController({
     run,
     stop: stopBench,
     destroy() {
-      // A tab hop or a view change tears this controller down, and nothing else
-      // shows a bench: an unstopped run would hold its per-key slot with no Stop
-      // anywhere on screen, and the next Run would come back BUSY for ever.
       if (st.running && st.benchId) void api.benchStop(st.benchId);
       st.dead = true;
       root.removeEventListener('click', onClick);

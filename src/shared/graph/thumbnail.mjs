@@ -1,10 +1,3 @@
-// src/shared/graph/thumbnail.mjs
-// A v2 template -> a mini-SVG string for the saved-pipeline rows. Pure and
-// deterministic, and the markup carries NUMBERS ONLY (no names, no author text; the one id is a session's
-// `data-session`, which sessionsOf admits only as SESSION_ID_RE `s_[0-9a-z]{8}`), so the result is safe to hand
-// to innerHTML without escaping.
-// The whole scene is drawn in WORLD space inside one <g transform>, which is
-// what lets it reuse the real lane routes instead of a second wire geometry.
 import { graphBounds, fitBounds, nodeSize, portAnchor } from './geometry.mjs';
 import { routeGraph } from './lanes.mjs';
 import { portsOf, findPort } from './ports.mjs';
@@ -13,9 +6,6 @@ import { sessionsOf, sessionRects } from './sessions.mjs';
 
 const DEFAULTS = { width: 120, height: 64, pad: 8, radius: 3 };
 const round = (v) => Math.round(v * 100) / 100;
-/** A drawable node: an object with a string id. A truthy non-object survived
- *  `filter(Boolean)` and indexed under `undefined`, which is what let a
- *  non-object wire find a `from` and throw on `w.from.port` below. */
 const isNode = (n) => Boolean(n) && typeof n === 'object' && !Array.isArray(n) && typeof n.id === 'string';
 
 // Why: This markup goes into innerHTML unescaped: a name or other author text in it could run as script.
@@ -28,7 +18,6 @@ export function thumbnailSvg(tpl, portsFn, opts = {}) {
 
   const cl = classifyLoops({ ...tpl, nodes }, portsFn);
   const loops = cl.loopWireIds;
-  // A dangling wire (V5) or an unknown port has no anchor and is never drawn — never NaN.
   const { routes } = routeGraph({ ...tpl, nodes }, {
     sizeOf: (n) => nodeSize(n, portsOf(portsFn, n)),
     anchorOf: (n, port, dir) => { const p = portsOf(portsFn, n); return findPort(p, port, dir) ? portAnchor(n, p, port, dir) : null; },
@@ -40,8 +29,6 @@ export function thumbnailSvg(tpl, portsFn, opts = {}) {
   for (const { c } of drawn) {
     for (const p of c.pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
   }
-  // A session is a tray behind its cards (no header strip on a thumbnail), inside the fitted tile. sessionsOf returns
-  // [] without one, so an ungrouped template draws byte-identically.
   const specs = sessionsOf({ ...tpl, nodes }, portsFn, { loops: cl });
   const trays = specs.length
     ? sessionRects(specs, new Map(nodes.map((n) => [n.id, n])), (n) => nodeSize(n, portsOf(portsFn, n)), routes, { header: false })
@@ -50,7 +37,6 @@ export function thumbnailSvg(tpl, portsFn, opts = {}) {
   const bounds = { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
   const { z, tx, ty } = fitBounds(bounds, { width, height }, { zoomMin: 0, zoomMax: 1 });
   const stroke = round(1 / (z || 1));
-  // Wires first so the cards sit on top, exactly like the live canvas; loop wires amber (#E6962A = --amber).
   const sess = [...trays].map(([sid, t]) => `<rect data-session="${sid}" x="${round(t.x)}" y="${round(t.y)}" `
     + `width="${round(t.w)}" height="${round(t.h)}" rx="${radius * 2}" fill="#9A9AA1" fill-opacity=".14"/>`).join('');
   const paths = drawn.map(({ c, loop }) =>

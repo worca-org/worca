@@ -1,6 +1,3 @@
-// test/runs-answer-route-attached.test.mjs — POST /api/runs/:id/answer forwards the Requirements card's
-// agreedSeqs / decisions / conflicts to the answer handler, and leaves them off when the body has none.
-// Boot = the server-mock-mode recipe (temp home + WORCA_MOCK BEFORE the dynamic import; listen on the MODULE server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

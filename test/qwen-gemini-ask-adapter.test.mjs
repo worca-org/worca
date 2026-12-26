@@ -1,5 +1,3 @@
-// test/qwen-gemini-ask-adapter.test.mjs — Chat on Qwen Code at the adapter (plans/ask-on-qwen-gemini-spike.md),
-// plus verifying Antigravity (AGY, in the `gemini` slot) refuses chat lockdown cleanly.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync, chmodSync, mkdirSync } from 'node:fs';

@@ -1,7 +1,3 @@
-// ui/public/marketplace/add-dialog.mjs — the Add marketplace dialog (marketplace P7, boards 2.1–2.3, F9, F10; U3, U4/L1,
-// L6): idle → the server's real progress → the result, the linked plugin folder, or an error that stays in the dialog.
-// One controller, one P3 createDialog per opening (SM21); P2's job API: POST {url, progress:true} → 202, then
-// marketplace-add-changed frames (onJob), with a 2 s poll as the fallback for a quiet socket.
 import { createDialog } from '../design-system/layers.mjs';
 import { kindTile, glyphTile, pluginIconKind, kindCounts, addsSummary, secretsSummary, chip } from './kinds.mjs';
 import { buildCatalog } from './catalog.mjs';
@@ -12,7 +8,7 @@ import { button, h as el } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { plural } from '../../../src/shared/text.mjs';
 
-export const ADD_POLL_MS = 2000;   // the clone dialog's fallback interval (projects/add-dialogs.mjs pollCloneJob): a dropped socket never strands the dialog
+export const ADD_POLL_MS = 2000;
 export const PHASES = Object.freeze(['resolving', 'fetching', 'reading', 'checking']);
 export function phaseLines(job) {
   const at = job.phase === 'saved' ? PHASES.length : Math.max(0, PHASES.indexOf(job.phase));
@@ -26,24 +22,18 @@ export function phaseLines(job) {
 }
 
 const sha7 = (sha) => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '');
-// How far a job has got: its phase, then an ended job past every phase. A frame that beat the 202 can be further on.
 const reach = (job) => (!job ? -1 : job.state === 'done' || job.state === 'error' ? PHASES.length + 1
   : job.phase === 'saved' ? PHASES.length : Math.max(0, PHASES.indexOf(job.phase)));
 
-/**
- * The Add marketplace dialog. open() answers undefined (LC-P3-23: renderNoMarketplaces leaves its form alone).
- * @returns {{ open({ url?, opener? }?): undefined, onJob(job): void, isOpen(): boolean, close(): void }}
- */
 export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketplace,
   timers = { set: (fn, ms) => win.setInterval(fn, ms), clear: (h) => win.clearInterval(h) } }) {
-  let ui = null;        // the open dialog's parts
-  let session = null;   // { jobId, url, early, shown } of the add this dialog shows; null once it closed
+  let ui = null;
+  let session = null;
   let poll = null;
 
   const make = (tag, cls, text) => el(doc, tag, cls, text);
   const sep = () => { const s = make('span', null, '·'); s.setAttribute('aria-hidden', 'true'); return s; };
   const stopPoll = () => { if (poll != null) { timers.clear(poll); poll = null; } };
-  // SM70: leaving #marketplace closes the dialog without asking — the user left (install-sheet.mjs onHash).
   win.addEventListener('hashchange', () => {
     if (ui && !String(win.location?.hash ?? '').startsWith('#marketplace')) ui.dlg.close();
   });
@@ -54,8 +44,6 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
       stopPoll();
       session = null;
       ui = null;
-      // The opener can leave with a render while the dialog is up (the first add replaces the empty state's form; a
-      // tab switch rebuilds the header): focusBack then finds no twin and keeps the focus put here, never <body>.
       (doc.querySelector('#mk-root .mk-head-actions .mk-add-mkt') || doc.querySelector('#mk-root a.mk-tab[aria-current="page"]'))?.focus();
     } });
     d.panel.dataset.kind = 'add-marketplace';
@@ -97,9 +85,6 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     return u;
   }
 
-  // ── painting ──────────────────────────────────────────────────────────────────────────────────────────────────
-  // No aria-busy on the panel: assistive tech may hold back a busy region's changes, and the progress list inside it is
-  // the live region that announces each phase. The busy primary carries aria-busy.
   function frame(u, view, { kind, title = 'Add marketplace', ok = false }) {
     u.view = view;
     u.dlg.panel.dataset.state = view === 'exists' ? 'error' : view;
@@ -114,7 +99,6 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     }
   }
 
-  // The field, the Needs git slot and at most one more region; the field is never moved while it stays (focus).
   function formBody(u, extra = null) {
     const b = u.dlg.body;
     if (u.field.parentNode !== b) b.replaceChildren(u.field, u.git);
@@ -147,8 +131,6 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     u.onPrimary = () => { const url = u.input.value.trim(); if (url) void submit(url); };
   }
 
-  // Frames that change no line (one `checking` per plugin, a poll answer the socket already gave) leave the live region
-  // alone: a rebuild would make screen readers re-read it and restart the spinner.
   function paintLines(u, job) {
     const lines = phaseLines(job);
     const sig = JSON.stringify(lines.map((l) => [l.state, l.text, l.value]));
@@ -183,13 +165,12 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     u.onPrimary = null;
   }
 
-  // Error views: the field is editable again and takes focus (EXISTS focuses "Open it").
   function paintExists(u, existing) {
     frame(u, 'exists', { kind: 'form' });
     u.input.readOnly = false;
     u.git.replaceChildren();
     const msg = make('div', 'mk-wash mk-add-msg');
-    msg.setAttribute('role', 'alert');   // the focus lands on "Open it": without this the reason is never read out
+    msg.setAttribute('role', 'alert');
     const text = make('span', 'mk-wash-text', 'Already added as ');
     text.append(make('b', null, existing.name || existing.id));
     msg.append(icon(doc, 'check', 16), text);
@@ -201,11 +182,9 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     u.onPrimary = () => {
       u.dlg.close();
       focusMarketplace(existing.id);
-      // A page that never read it (its socket was down when another tab or the CLI added it) reads again: the card
-      // takes the focus when that paint lands.
       if (!known) void page.load({ background: true });
     };
-    u.dlg.markClean();           // its marketplace is there: no address is left to lose
+    u.dlg.markClean();
     u.primary.focus();
   }
 
@@ -217,7 +196,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     msg.setAttribute('role', 'alert');
     const body = make('div', 'mk-add-msg-body');
     const line = make('span', 'mk-wash-text');
-    line.append(...[].concat(text));   // a string, or strings and nodes ("Can’t reach " + the url in mono)
+    line.append(...[].concat(text));
     body.append(line);
     if (detail) body.append(make('span', 'mk-mono mk-add-msg-detail', detail));
     msg.append(icon(doc, 'alert', 16), body);
@@ -271,7 +250,6 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
           install.setAttribute('aria-label', `Install ${item.name}`);
           install.addEventListener('click', () => {
             u.dlg.close();
-            // A read that landed while the result was up (another tab installed it) wins: act on the page's own item.
             page.act('openPlugin', (page.state?.catalog || []).find((i) => i?.key === item.key) || item);
           });
           li.append(install);
@@ -291,11 +269,11 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
       u.input.value = '';
       clearFieldErrors(u.field);
       paintIdle(u);
-      u.dlg.markClean();         // the form is there again, empty
+      u.dlg.markClean();
       u.input.focus();
     };
     u.onPrimary = () => { u.dlg.close(); if (n) page.act('browse', { from: m.id }); };
-    u.dlg.markClean();           // the address is used
+    u.dlg.markClean();
     u.primary.focus();
   }
 
@@ -319,7 +297,6 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     u.primary.focus();
   }
 
-  // ── the add ───────────────────────────────────────────────────────────────────────────────────────────────────
   async function pollOnce(s) {
     if (session !== s || !s.jobId || s.polling) return;
     s.polling = true;
@@ -332,7 +309,6 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
 
   async function submit(url) {
     if (!ui) return;
-    // early: frames that land before the 202, the furthest per job id; shown: the job the progress lines show.
     const s = { jobId: null, url, early: new Map(), shown: null };
     session = s;
     stopPoll();
@@ -346,8 +322,6 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     const data = r?.data || {};
     if (r?.status === 202 && data.jobId) {
       s.jobId = data.jobId;
-      // The server broadcasts as the job moves, and those frames can be handled before this answer is: start from the
-      // furthest of them and the 202's own snapshot, so "Fetched" is current at once and a job that already ended ends.
       const seen = early.get(data.jobId);
       const first = reach(seen) > reach(data.job) ? seen : data.job;
       if (first) onJob(first);
@@ -367,23 +341,22 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
   function onJob(job) {
     const s = session;
     if (!s || !ui || !job) return;
-    if (!s.jobId) {   // the POST has not answered yet: keep the furthest frame per job, the 202 picks its own
+    if (!s.jobId) {
       if (s.early && job.id && reach(job) > reach(s.early.get(job.id))) s.early.set(job.id, job);
       return;
     }
     if (job.id !== s.jobId) return;
     if (job.state !== 'done' && job.state !== 'error') {
-      // Running. A poll answer that lost the race with the socket is older than the lines: it never moves them back.
       if (ui.view === 'adding' && reach(job) >= reach(s.shown)) { s.shown = job; paintLines(ui, job); }
       return;
     }
-    s.jobId = null;   // the job ended: later frames for it (socket and poll both) change nothing
+    s.jobId = null;
     stopPoll();
     if (job.state === 'done') {
       void page.load().then(() => {
         if (session !== s || !ui) return;
         if (job.marketplace) paintResult(ui, job.marketplace);
-        else paintBad(ui, 'add failed');   // a done job without its marketplace never leaves the dialog on Adding…
+        else paintBad(ui, 'add failed');
       });
     } else if (job.code === 'EXISTS' && job.existing?.id) paintExists(ui, job.existing);
     else if (job.code === 'GIT_MISSING') paintGitMissing(ui);

@@ -1,6 +1,3 @@
-// test/ask-refs.test.mjs — src/core/ask/refs.mjs, the batch resolver behind POST /api/ask/refs/resolve: worca refs
-// read fresh, forge refs grouped (one call per repo / organization / PR), cached with two TTLs, one lookup in flight
-// per key, one provider cap for every batch, a deadline, and every failure an { ok:false } — fake providers, a fake clock.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRefResolver, OK_TTL_MS, MISS_TTL_MS, CACHE_MAX, PROVIDER_CAP, REFS_DEADLINE_MS } from '../src/core/ask/refs.mjs';

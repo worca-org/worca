@@ -1,21 +1,10 @@
-/* ---------- Spotlight guide (guide-spot.mjs) ---------- */
-/* Layering: spotlight ABOVE the Ask dock (40) and BELOW every .viewer-modal (50),
-   so a dialog the target opens simply covers it. The target is elevated over the
-   scrim by z-index (no cutout mask) and stays fully interactive; `.guide-lift`
-   raises an ancestor that owns a stacking context the target cannot escape.
-   `pointer` (a target inside an open dialog) drops the scrim and rides above the
-   modal layer instead. */
 .guide-scrim{position:fixed;inset:0;z-index:calc(var(--z-nav) + 4);background:var(--scrim);}
 /* Why: Without !important a control's own z-index wins and leaves the ringed control under the scrim. */
 .guide-target{z-index:calc(var(--z-nav) + 5) !important;}
 .guide-target-static{position:relative !important;}
 .guide-lift{z-index:calc(var(--z-nav) + 5) !important;}
 .guide-lift-static{position:relative;}
-/* A lifted select wrapper keeps its chevron ON TOP of the elevated select (the
-   pseudo-element would otherwise paint under the child's z-index). */
 .select-wrap.guide-lift::after{z-index:calc(var(--z-nav) + 6);}
-/* The ring never fades — it is the answer to "which control?". The pulse is a
-   halo radiating OUT of it, so the mark stays solid and the motion draws the eye. */
 .guide-ring{position:fixed;z-index:calc(var(--z-nav) + 6);pointer-events:none;border:2.5px solid var(--blue);border-radius:var(--r-sm);
   animation:guide-pulse 1.8s ease-out infinite;}
 @keyframes guide-pulse{
@@ -28,15 +17,12 @@
 .guide-balloon::before{content:'';position:absolute;top:-6px;left:calc(var(--arrow-x,20px) - 5px);width:10px;height:10px;
   background:var(--panel);border-left:1px solid var(--line-2);border-top:1px solid var(--line-2);transform:rotate(45deg);}
 .guide-balloon.above::before{top:auto;bottom:-6px;transform:rotate(225deg);}
-/* Pinned inside the viewport over a target taller than it: no edge to point at. */
 .guide-balloon.pinned::before{display:none;}
 .guide-skip{background:none;border:0;padding:0;font:inherit;font-size:12px;color:var(--ink-2);cursor:pointer;
   text-decoration:underline;text-underline-offset:3px;}
 .guide-skip:hover{color:var(--ink);}
-/* Next (an explanation hop, or a control whose state is already right) sits beside Skip. */
 .guide-actions{display:flex;align-items:center;gap:14px;}
 .guide-ring[hidden],.guide-balloon[hidden]{display:none;}
-/* A click on the scrim: the ring flashes a wider halo and the balloon bobs once — "here". */
 .guide-ring.nudge{animation:guide-nudge-ring .45s ease-out;}
 .guide-balloon.nudge{animation:guide-nudge-balloon .45s ease-out;}
 @keyframes guide-nudge-ring{

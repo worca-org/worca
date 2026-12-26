@@ -1,5 +1,3 @@
-// test/api-run-no-project.test.mjs — P3: POST /api/run { noProject: true } — the refusals (400, nothing created), a mock
-// run in its own folder with its work/ files as artifacts, the same with git missing, and resumeTargetDirs' reserved key.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -16,7 +14,7 @@ import { graphResumePoint } from './helpers/graph-templates.mjs';
 import { createTicket, cancelTicket } from '../src/core/scheduler.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);   // outer isolation: /api/run finishes ASYNC in-process (api-run-memory-scope pattern)
+useTempHome(after);
 
 let homeDir, prevHome, srv, base, runs, _testing;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -58,7 +56,7 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');   // imported ⇒ no port bind
+  const mod = await import('../ui/server.mjs');
   ({ _testing, _testing: { ctx: { runs } } } = mod);
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -120,11 +118,9 @@ test('a mock default run with no project: its own folder, the No project History
   const detail = await fetch(`${base}/api/history/${NO_PROJECT_KEY}/${pipelineId}`);
   assert.equal(detail.status, 200);
   assert.equal((await detail.json()).state.workMode, 'none');
-  // No repository: the PR and branch routes never run git for (or in) a run's work folder.
   const remotes = await fetch(`${base}/api/pr/remotes?id=${pipelineId}&projectKey=${NO_PROJECT_KEY}`);
   assert.deepEqual([remotes.status, (await remotes.json()).error], [400, 'pipeline has no project directory']);
-  await mkdir(noProjectWorkDir('abcd0001'), { recursive: true });   // a live run's work folder
-  // … under a repository (a worcaHome inside a checkout): a git walk-up from work/ would list that repository's branches
+  await mkdir(noProjectWorkDir('abcd0001'), { recursive: true });
   const up = dirname(noProjectWorkDir('abcd0001'));
   execFileSync('git', ['init', '-q', up]);
   execFileSync('git', ['-C', up, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x']);

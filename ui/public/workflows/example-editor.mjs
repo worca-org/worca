@@ -1,7 +1,3 @@
-// ui/public/workflows/example-editor.mjs — Edit an example (canvas boards 2, 24; plans/workflow-tests-part2-plan.md Task 11):
-// what Worca gets, your answers to its questions, what a good result needs (Basics + automatic checks; "Your criteria"
-// is Part 3), how many tries. Plus the two small dialogs: a question and its answer, and an automatic check (G1).
-// Pure DOM; app.js saves.
 import { el, btn, iconBtn, seg, field, card, testDialog, sentence, BUSY_HINT, startInto, checkWords, noteField } from './test-ui.mjs';
 import { makeSwitch } from '../switch.mjs';
 import { icon, setRunButton } from '../icons.mjs';
@@ -29,30 +25,25 @@ export const BLANK_EXAMPLE = Object.freeze({
   project: null,
 });
 const clone = (v) => JSON.parse(JSON.stringify(v));
-const declaresVerdict = (s) => !!(s && s.verdict);   // U-T10 (F18): only a script that returns a verdict can fail a check
+const declaresVerdict = (s) => !!(s && s.verdict);
 const SCRIPT_MEANS = 'Met when the script finds no problems in the result.';
 const NO_VERDICT_HINT = 'This script returns no verdict, so the check is never met. Pick another script.';
-/** U-T8 (F21): the Save button while the save pins a start point (Worca copies the project), withButton's busy label. */
 const COPYING_PROJECT = 'Copying the project…';
 const GONE_TEXT = 'This script is no longer in the Library.';
-/** A script check whose script left the Library. `scripts` null: the Library did not load, so no claim either way. */
 const scriptGone = (scripts, key) => Array.isArray(scripts) && !!key && !scripts.some((s) => s.key === key);
-/** A select in the shared .select-wrap, whose ::after draws the chevron (boards 32, 33). */
 const skinned = (doc, select, cls = '') => { const w = el(doc, 'div', `select-wrap${cls ? ` ${cls}` : ''}`); w.append(select); return w; };
 
-const LINKS_LIMIT_HINT = 'Worca opens at most 20 links of a result. It never opens a link that may carry data from your example.';   // P4-M1
+const LINKS_LIMIT_HINT = 'Worca opens at most 20 links of a result. It never opens a link that may carry data from your example.';
 const SAME_CHOICE_HINT = 'The same choice is on Every quote is in the files and No personal data. Links work always reads the final result.';
 const P2_CARD1_HINT = 'The same request and files are used every time this example is tried.';
-const P2_CHECKS_HINT = 'Counted exactly, without AI. Pick a ready check, or a script from the Library.';   // C3
+const P2_CHECKS_HINT = 'Counted exactly, without AI. Pick a ready check, or a script from the Library.';
 const TEXT_KIND_SET = new Set(['words', 'sections', 'mentions', 'not-mentions', 'quotes', 'numbers', 'no-personal']);
-/** A check as its line shows it. The line's text is a flex column, so the words go in one inline span. */
 function checkLineEl(doc, c, label) {
   const s = el(doc, 'span', 'wft-line-text');
   s.append(checkWords(doc, c, label));
   return s;
 }
 
-/** P2 (not drawn): the start point, from the project's local branches; the one its folder is on comes first. */
 export function openStartDialog({ doc, win, branches = [], current = null, dateText = (s) => s, onPick }) {
   const list = el(doc, 'div', 'wft-pick-list');
   list.setAttribute('role', 'radiogroup');
@@ -62,7 +53,7 @@ export function openStartDialog({ doc, win, branches = [], current = null, dateT
     const radio = el(doc, 'input');
     radio.type = 'radio'; radio.name = 'wft-start-ref'; radio.value = b.name; radio.checked = b.name === current;
     const text = el(doc, 'span', 'wft-pick-text');
-    text.append(el(doc, 'b', '', b.name), el(doc, 'span', 'hint', ` · ${dateText(b.at)}${b.subject ? ` · "${b.subject}"` : ''}`));   // F26: no commit id
+    text.append(el(doc, 'b', '', b.name), el(doc, 'span', 'hint', ` · ${dateText(b.at)}${b.subject ? ` · "${b.subject}"` : ''}`));
     row.append(radio, text);
     list.append(row);
   }
@@ -97,38 +88,32 @@ export function openAnswerDialog({ doc, win, pair = null, onSave, onRemove = nul
   });
 }
 
-/** G1: Add an automatic check — the kind, its fields, and the label it will have. `scripts` null: the Library did not load.
- *  `project`: the example works on a project (board 33): the kinds go in two groups, the command check joins, and a text
- *  check can read a file in the project. */
 export function openCheckDialog({ doc, win, check = null, scripts = [], project = false, suggest = null, startKind = null, onSave, onRemove = null }) {
   const listed = scripts;
   scripts = Array.isArray(scripts) ? scripts : [];
   const kind = el(doc, 'select');
   kind.id = 'wft-ck-kind';
   const opt = (k, label = CHECK_KIND_LABELS[k]) => { const o = el(doc, 'option', '', label); o.value = k; return o; };
-  // An edited script check keeps its kind, also when the Library lists none.
-  // The project checks (3a D57, 3b D73) are their own group.
   const plainKinds = CHECK_KINDS.filter((k) => !PROJECT_KINDS.includes(k) && !PART4_KINDS.includes(k) &&
-     !(k === 'script' && !scripts.some(declaresVerdict) && !(check && check.kind === 'script')));   // U-T10 (D9): no verdict script, no kind
-  const resultKinds = [...plainKinds.slice(0, 4), ...PART4_KINDS, ...plainKinds.slice(4)];   // P4-M1: the four exact kinds follow the text checks
+     !(k === 'script' && !scripts.some(declaresVerdict) && !(check && check.kind === 'script')));
+  const resultKinds = [...plainKinds.slice(0, 4), ...PART4_KINDS, ...plainKinds.slice(4)];
   if (project) {
     const g1 = el(doc, 'optgroup'); g1.label = GROUP_RESULT;
-    for (const k of resultKinds) g1.append(opt(k, k === 'file' ? PROJECT_FILE_KIND_LABEL : undefined));   // D59, board 33
+    for (const k of resultKinds) g1.append(opt(k, k === 'file' ? PROJECT_FILE_KIND_LABEL : undefined));
     const g2 = el(doc, 'optgroup'); g2.label = GROUP_PROJECT;
-    for (const k of PROJECT_KINDS) g2.append(opt(k));   // board 33's order: the command, then the three file-scope checks
+    for (const k of PROJECT_KINDS) g2.append(opt(k));
     kind.append(g1, g2);
   } else {
     for (const k of resultKinds) kind.append(opt(k));
-    if (check && PROJECT_KINDS.includes(check.kind)) kind.append(opt(check.kind));   // an edited project check keeps its kind
+    if (check && PROJECT_KINDS.includes(check.kind)) kind.append(opt(check.kind));
   }
-  // Pre-merge QA (U1): "Add an exact check" opens on an exact check (startKind), not on "Length in words".
   kind.value = check ? check.kind : suggest ? suggest.alt.kind : startKind || 'words';
   const fields = el(doc, 'div', 'wft-ck-fields');
   const preview = el(doc, 'p', 'hint wft-ck-preview');
   preview.setAttribute('aria-live', 'polite');
   const scriptName = (k) => (scripts.find((s) => s.key === k) || {}).displayName || k;
   let read = () => ({ kind: kind.value });
-  let refuse = () => null;   // a refusal the check's own rules do not make (paintFields sets it)
+  let refuse = () => null;
   const paintPreview = () => {
     const { check: ok } = normaliseCheck(read());
     preview.replaceChildren();
@@ -158,7 +143,7 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
       const text = input('wft-ck-text', 'text', c.text ?? (suggest && suggest.alt.kind === kind.value ? suggest.alt.text : ''), { maxLength: 200 });
       fields.append(field(doc, 'Text', text, { id: text.id, hint: 'Case and spacing do not matter.' }));
       read = () => ({ kind: kind.value, text: text.value });
-    } else if (PART4_KINDS.includes(kind.value)) {   // D93, P4-M1: no fields; the hint says what is checked
+    } else if (PART4_KINDS.includes(kind.value)) {
       fields.append(el(doc, 'p', 'hint wft-ck-kind-hint', EXACT_KIND_HINTS[kind.value]));
       if (kind.value === 'links') fields.append(el(doc, 'p', 'hint wft-ck-kind-hint', LINKS_LIMIT_HINT));
       read = () => ({ kind: kind.value });
@@ -173,8 +158,6 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
       for (const n of COMMAND_TIMEOUTS) { const o = el(doc, 'option', '', timeoutText(n)); o.value = String(n); time.append(o); }
       time.value = String(c.timeoutMin ?? 10);
       time.addEventListener('change', paintPreview);
-      // U4 (D82, board 43): when the check is met. Radios, as "Read from" (3a P17); the hint describes them; the default
-      // ('passes') is not stored (normaliseCheck).
       const mw = el(doc, 'fieldset', 'wft-rads wft-ck-metwhen');
       mw.append(el(doc, 'legend', '', MET_WHEN_LEGEND));
       const pickMw = (value, label, sub) => {
@@ -214,7 +197,7 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
       const sel = el(doc, 'select');
       sel.id = 'wft-ck-script';
       const offer = scripts.filter(declaresVerdict);
-      const kept = c.key && !offer.some((s) => s.key === c.key) ? (scripts.find((s) => s.key === c.key) || { key: c.key }) : null;   // a saved pick stays: gone, or with no verdict
+      const kept = c.key && !offer.some((s) => s.key === c.key) ? (scripts.find((s) => s.key === c.key) || { key: c.key }) : null;
       for (const s of kept ? [...offer, kept] : offer) {
         const o = el(doc, 'option', '', (s.displayName || s.key) + (kept === s && s.displayName && !declaresVerdict(s) ? ' (checks nothing)' : '')); o.value = s.key; sel.append(o);
       }
@@ -231,7 +214,7 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
       fields.append(scriptField, gone);
       read = () => ({ kind: 'script', key: sel.value, params: c.params || {} });
     }
-    if (project && TEXT_KIND_SET.has(kind.value)) {   // board 33, P17: a text check reads the final result or a file in the project
+    if (project && TEXT_KIND_SET.has(kind.value)) {
       const rads = el(doc, 'fieldset', 'wft-rads');
       rads.append(el(doc, 'legend', '', READ_FROM_LEGEND));
       const from = input('wft-ck-from-file', 'text', c.file ?? '', { maxLength: 200, className: 'wft-mono' });
@@ -253,9 +236,9 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
       const base = read;
       read = () => ({ ...base(), ...(fil.r.checked && from.value.trim() ? { file: from.value.trim() } : {}) });
       if (PART4_KINDS.includes(kind.value) && kind.value !== 'links') fields.append(el(doc, 'p', 'hint', SAME_CHOICE_HINT));
-      refuse = () => (fil.r.checked && !from.value.trim() ? FILE_NAME_NEEDED : null);   // P24: "A file in the project" needs its name
+      refuse = () => (fil.r.checked && !from.value.trim() ? FILE_NAME_NEEDED : null);
     // Why: No project picked any more: without this, Save would drop the file the check reads, unasked.
-    } else if (c.file && TEXT_KIND_SET.has(kind.value)) {   // the project was unpicked: an edited check keeps the file it reads
+    } else if (c.file && TEXT_KIND_SET.has(kind.value)) {
       const base = read;
       read = () => ({ ...base(), file: c.file });
     }
@@ -263,7 +246,6 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
   };
   kind.addEventListener('change', paintFields);
   paintFields();
-  // P4-M1: opened from a criterion's Switch, a box says why; its two buttons replace "Add check" (user decision 1).
   let dlg = null;
   const box = suggest ? el(doc, 'div', 'wft-sugg') : null;
   if (box) {
@@ -274,7 +256,6 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
     why.append(el(doc, 'b', '', `"${suggest.criterion.text}"`), doc.createTextNode(' can be checked exactly. An exact check is free, fast, and gives the same answer every time.'));
     box.append(el(doc, 'span', 'wft-sugg-tag', 'Worca suggests'), why, acts);
   }
-  // D99: a check made from a criterion keeps its words; an edited check keeps the words it had.
   const said = suggest ? { said: suggest.criterion.text } : check && check.said ? { said: check.said } : {};
   dlg = testDialog({
     doc, win, kind: 'form', title: check ? 'Edit the automatic check' : 'Add an automatic check', confirmLabel: check ? 'Save check' : ADD_CHECK,
@@ -293,15 +274,12 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
   return dlg;
 }
 
-/** A Basic is on or off, so a switch (docs/design-system.md › Switch). `extra` (a field) and `after` ("times") sit beside
- *  the switch's label, never in it: a click in the box must not flip the switch. */
 function basicRow(doc, id, text, on, extra = null, after = null) {
   const wrap = el(doc, 'div', 'wft-basic');
   const { row, input } = makeSwitch(doc, { label: text, checked: !!on, rowClass: 'wft-chk' });
   input.id = id;
   wrap.append(row);
   if (extra) {
-    // M5 (boards 2, 24): the box and "times" stay together beside the switch; the box stays shown while it is off.
     const val = el(doc, 'span', 'wft-basic-val');
     val.append(extra);
     if (after) val.append(el(doc, 'span', 'wft-basic-after', after));
@@ -310,24 +288,6 @@ function basicRow(doc, id, text, on, extra = null, after = null) {
   return { wrap, input };
 }
 
-/**
- * @param {HTMLElement} root
- * @param {object} ex an example (the store's shape) or BLANK_EXAMPLE
- * @param {{back:Function, save:Function, tryOnce:Function, addFiles:Function, removeFile:Function}} actions
- *   each → Promise<{ok, error?, example?}>; an `example` with an error (a partly done upload) is still shown
- *   3a: also branches(key) → {ok, data: {branches}} and startLatest() → {ok, example}
- * @param {{doc: Document, win: Window, scripts?: Array<{key:string, displayName?:string}>|null, perTryUsd?: number|null,
- *   draftLabel?: string, testRunning?: boolean, projects?: Array<object>|null, needsProject?: boolean, workflowName?: string,
- *   projectView?: object|null, dateText?: (iso: string) => string, runningExampleIds?: number[], confirm?: Function}} ctx  scripts null: the Library did not load; testRunning:
- *   a test of this workflow runs, so Try it once now waits (G19); projects: GET /api/workflow-tests/projects (null: not
- *   read); needsProject: the workflow changes a project's code (D62); projectView: the overview's view of the example's
- *   project (its drift, D63); runningExampleIds + confirm (app.js's confirmModal): a save or a file change that changes
- *   an example the running test is trying asks first, and "Save and stop" calls actions.stopTest() → {ok, error?} before
- *   it, both inside actions.asSave(work) where the caller gives one (U-T9, F17). Part 4 (Task 22): onConfirmCriterion(criterion) opens Check the checker; with changes not saved yet, the
- *   editor saves first through actions.saveQuiet(value) → {ok, example} (the Save path and its question, but staying here)
- *   Board 59 A: openLiked opens a saved example with its "A result you liked" dialog (Check the checker's "Pick a result you liked").
- * @returns {{value: () => object, changed: () => boolean}} changed: the form differs from the example as last saved or opened
- */
 export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [], perTryUsd = null, draftLabel = 'your draft', testRunning = false,
   runningExampleIds = [], confirm = null, projects = null, needsProject = false, workflowName = '', projectView = null, dateText = (s) => s,
   judgeModels = { models: [], suggested: null }, criteriaTrust = {}, onConfirmCriterion = null, likedTries = [], openLiked = false }) {
@@ -340,19 +300,17 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   error.setAttribute('aria-live', 'polite');
   const failed = (r, fallback) => { if (!r || !r.ok) error.textContent = sentence((r && r.error) || fallback); };
 
-  // One editor action at a time: Save, Try it once now and the file controls wait while one runs (no second post).
   let busyN = 0;
-  let tryBlocked = false;   // board 39: the example's project cannot be tried, or the workflow needs one (paintWhere)
+  let tryBlocked = false;
   const paintBusy = () => {
     const on = busyN > 0;
     saveBtn.disabled = on;
     tryBtn.disabled = on || testRunning || tryBlocked;
-    // G19 pattern: a Try that waits says why (the busy hint, or the notice of "Where it starts").
     const why = testRunning ? 'wft-busy' : tryBlocked && !notice.hidden ? notice.id : null;
     if (why) tryBtn.setAttribute('aria-describedby', why); else tryBtn.removeAttribute('aria-describedby');
     picker.disabled = on;
     for (const b of files.querySelectorAll('button')) b.disabled = on;
-    for (const b of startField.querySelectorAll('button')) b.disabled = on;   // Change, Start from the latest
+    for (const b of startField.querySelectorAll('button')) b.disabled = on;
   };
   const busyWhile = async (fn) => {
     busyN += 1;
@@ -363,7 +321,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     }
   };
 
-  // ── header ──
   const head = el(doc, 'div', 'wft-crumbs');
   const crumbs = el(doc, 'div', 'wft-crumbs-left');
   const title = el(doc, 'h2', 'wft-title');
@@ -376,10 +333,8 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     return JSON.stringify([v.request, v.answers, v.otherwise, v.basics, v.checks.map(({ id: _id, ...c }) => c), v.project]);
   };
   let baseline = null;
-  let savedSig = null;   // Task 22: the whole value as last saved (or as opened), so Confirm knows whether to save first
+  let savedSig = null;
   let asking = false;
-  /** A change to what a try gets: 'go' when no running test tries this example (or nothing such changes), 'stop' when
-   *  the person agreed to stop it, 'cancel' otherwise. Cancel is the default button: the answer stops paid work. */
   const askFirst = async (changes) => {
     if (asking) return 'cancel';
     if (!changes || typeof confirm !== 'function' || draft.id == null || !runningExampleIds.includes(draft.id)) return 'go';
@@ -389,9 +344,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
         message: 'A test of this workflow is trying this example. Saving changes it, so the test stops. Tries already done are kept.' })) ? 'stop' : 'cancel';
     } finally { asking = false; }
   };
-  /** Fix round 1 (F17): "Save and stop" stops the test first (the progress page's stop, which answers once it has
-   *  stopped), then makes the change, so the store's BUSY refusal of a new pin never meets it. A stop that fails changes
-   *  nothing. Once stopped, nothing here runs any more: no second question, Try is free again. */
   const stopFirst = async (how, fn) => {
     if (how !== 'stop') return fn();
     const work = async () => {
@@ -402,7 +354,7 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
       head.querySelector('#wft-busy')?.remove();
       return fn();
     };
-    return actions.asSave ? actions.asSave(work) : work();   // opened again meanwhile, the example waits for the stop too
+    return actions.asSave ? actions.asSave(work) : work();
   };
   const run = async (fn) => {
     if (busyN) return { ok: false };
@@ -410,48 +362,43 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     page.querySelector('.wft-refusal')?.remove();
     const problem = limitsProblem();
     if (problem) { error.textContent = problem; return { ok: false }; }
-    // U-T9: a save that changes what a running test is trying asks first, and "Save and stop" stops the test, then saves.
     const how = fn === actions.save || fn === actions.saveQuiet ? await askFirst(fingerprintSig() !== baseline) : 'go';
     if (how === 'cancel') return { ok: false };
     const sent = value();
     // Why: After the wait, a check added meanwhile would count as saved, and leaving would lose it unasked.
-    const sigs = [JSON.stringify(sent), fingerprintSig(sent)];   // read now: the checks in `sent` are the live list
+    const sigs = [JSON.stringify(sent), fingerprintSig(sent)];
     const r = await busyWhile(() => stopFirst(how, () => fn(sent)));
     if (r && r.ok) {
-      [savedSig, baseline] = sigs;                               // typed meanwhile: not saved yet, and asked about before the page leaves
-      if (draft.id == null) showFiles(r);                        // its first save: it has an id now
+      [savedSig, baseline] = sigs;
+      if (draft.id == null) showFiles(r);
     }
     if (!unsupported(r)) failed(r, 'That did not work. Try again.');
-    if (r && !r.ok && r.body && r.body.code === 'NO_DISK' && r.body.disk) {   // board 39: Try it once now, not enough free disk
+    if (r && !r.ok && r.body && r.body.code === 'NO_DISK' && r.body.disk) {
       const c = card(doc, DISK_TITLE, 'wft-ex-disk-h', null, 'wft-refusal');
       const est = el(doc, 'div', 'wft-est');
       const row = el(doc, 'div', 'wft-est-row is-disk');
       row.append(el(doc, 'span', 'wft-est-k', DISK_KEY), el(doc, 'span', '', diskRow(r.body.disk.needBytes, r.body.disk.freeBytes)));
       est.append(row);
       const why = el(doc, 'p', 'hint', r.error);
-      why.setAttribute('role', 'alert');   // the card replaces the error line, so it says it
+      why.setAttribute('role', 'alert');
       c.append(est, why);
       error.textContent = '';
       error.after(c);
     }
     return r;
   };
-  /** U-T8 (F21): whether this save pins a start point, so Worca copies the project (service resolveProjectInput: a
-   *  project picked anew, another branch, Start from the latest, or the changes switched). A kept pin copies nothing. */
   const pinsStart = (pr) => !!pr && (!stored || stored.key !== pr.key || pr.repin === true
     || (pr.ref != null && pr.ref !== stored.startRef) || (pr.includeChanges !== undefined && pr.includeChanges !== !!stored.changesSha256));
-  // Save and Try it once now both save first: the one that was pressed says "Copying the project…" when that save copies.
   const saving = (button, action) => () => {
     if (busyN) return;
     if (pinsStart(value().project)) void withButton(button(), () => run(action), { busy: COPYING_PROJECT });
     else void run(action);
   };
-  // The actions themselves (not wrappers): run() asks first only for actions.save (U-T9).
   const tryBtn = setRunButton(btn(doc, '', saving(() => tryBtn, actions.tryOnce), 'btn'), 'Try your draft once now');
   const saveBtn = btn(doc, 'Save example', saving(() => saveBtn, actions.save), 'btn btn-primary');
   acts.append(btn(doc, 'Cancel', () => actions.back(), 'btn'), tryBtn, saveBtn);
   head.append(crumbs, acts);
-  if (testRunning) {   // G19, D37: one test per workflow at a time
+  if (testRunning) {
     tryBtn.disabled = true;
     tryBtn.setAttribute('aria-describedby', 'wft-busy');
     const busy = el(doc, 'p', 'hint wft-busy', BUSY_HINT);
@@ -460,7 +407,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   }
   page.append(head, error);
 
-  // ── 1. What Worca gets (G5: the name field) ──
   const name = el(doc, 'input');
   name.type = 'text'; name.id = 'wft-ex-name'; name.maxLength = 120; name.value = draft.name;
   name.addEventListener('input', () => { draft.name = name.value; paintTitle(); });
@@ -475,7 +421,7 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     if (!r || !r.example) return;
     const was = draft.id;
     draft.id = r.example.id ?? draft.id; draft.files = r.example.files; paintFiles();
-    if (was == null && draft.id != null && paintLiked) paintLiked();   // G17's first save: a result you liked can be added now
+    if (was == null && draft.id != null && paintLiked) paintLiked();
   };
   const paintFiles = () => {
     files.replaceChildren();
@@ -484,12 +430,12 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
       const x = iconBtn(doc, 'x', `Remove ${f.name}`, async () => {
         if (busyN) return;
         error.textContent = '';
-        const how = await askFirst(true);   // the files are part of what a try gets (F17)
+        const how = await askFirst(true);
         if (how === 'cancel') return;
         const r = await busyWhile(() => stopFirst(how, () => actions.removeFile(f.name)));
         showFiles(r);
         failed(r, 'The file was not removed.');
-        if (r && r.ok) addFileBtn.focus();   // the pill and its × are gone
+        if (r && r.ok) addFileBtn.focus();
       }, 'wft-file-x', 12);
       pill.append(el(doc, 'span', '', f.name), x);
       files.append(pill);
@@ -498,7 +444,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     files.append(addFileBtn, picker);
     paintBusy();
   };
-  // The store refuses a case-only twin of another file (a try's folder on Windows could not hold both): say so first.
   const caseTwin = (list) => {
     const seen = draft.files.map((f) => f.name);
     for (const f of list) {
@@ -512,35 +457,34 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   picker.addEventListener('change', async () => {
     const list = [...(picker.files || [])];
     // Why: Browsers fire no change event for the same file again: a failed upload could not be retried.
-    try { picker.value = ''; } catch { /* jsdom */ }   // the same file can be picked again
+    try { picker.value = ''; } catch {}
     if (!list.length || busyN) return;
     error.textContent = '';
     const twin = caseTwin(list);
     if (twin) { error.textContent = `A file named ${twin} is already here.`; return; }
-    const problem = draft.id == null ? limitsProblem() : null;   // G17: an example never saved is saved first
+    const problem = draft.id == null ? limitsProblem() : null;
     if (problem) { error.textContent = problem; return; }
     const how = await askFirst(true);
     if (how === 'cancel') return;
     const firstSave = draft.id == null;
     const v = value();
-    const sig = JSON.stringify(v);   // read now: the checks in `v` are the live list
+    const sig = JSON.stringify(v);
     const r = await busyWhile(() => stopFirst(how, () => actions.addFiles(list, v)));
     // Why: Only a first upload saves the form too; else typed changes would count as saved and be lost.
-    if (firstSave && r && r.example && r.example.id != null) savedSig = sig;   // G17 saved the example first (B5)
-    showFiles(r);   // also after a partly done upload: the files that went up
+    if (firstSave && r && r.example && r.example.id != null) savedSig = sig;
+    showFiles(r);
     failed(r, 'The file was not added.');
   });
   const c1 = card(doc, '1. What Worca gets', 'wft-c1-h', P2_CARD1_HINT, 'wft-c1');
   c1.append(field(doc, 'Name of the example', name, { id: name.id }), field(doc, 'Request', request, { id: request.id }), field(doc, 'Files', files));
   const c1Hint = c1.querySelector(':scope > .hint');
-  let checksHint = null;   // card 3's Automatic checks hint (below)
-  let crit = null;   // Part 4: Your criteria (below); its hint follows the project too
-  let paintLiked = null;   // Task 24: a result you liked (below); its hint follows the project too
+  let checksHint = null;
+  let crit = null;
+  let paintLiked = null;
 
-  // ── 1b. Where it starts (board 32; board 39's states; D41, D63, P2–P4) ──
   const reg = (key) => (Array.isArray(projects) ? projects.find((p) => p.key === key) : null) || null;
-  let stored = draft.project || null;                    // the store's pin
-  let view = projectView;                                // the overview's view of it (state, behind)
+  let stored = draft.project || null;
+  let view = projectView;
   const pick = { key: stored ? stored.key : '', ref: undefined, branch: null, repin: false };
   const where = el(doc, 'div', 'wft-sect wft-where');
   const whereTitle = el(doc, 'p', 'wft-grp', WHERE_TITLE);
@@ -552,26 +496,25 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   notice.id = 'wft-ex-notice';
   notice.setAttribute('role', 'note');
   notice.setAttribute('aria-live', 'polite');
-  const status = el(doc, 'p', 'hint wft-start-status');   // "The start point is now …" after Change or Start from the latest (P26)
+  const status = el(doc, 'p', 'hint wft-start-status');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
   let changeBtn = null;
   let latestBtn = null;
-  const changesRow = el(doc, 'label', 'wft-uncommitted');   // not .wft-chk: on this page every .wft-chk is a switch (Part 2)
-  const changesBox = el(doc, 'input', 'wft-changes-box');   // test/ui-shared-controls.test.mjs JS_CHECKBOX_OK: opts in to keeping uncommitted changes
+  const changesRow = el(doc, 'label', 'wft-uncommitted');
+  const changesBox = el(doc, 'input', 'wft-changes-box');
   changesBox.type = 'checkbox';
   changesBox.checked = !!(stored && stored.changesSha256);
   changesRow.append(changesBox, el(doc, 'span', '', CHANGES_LABEL));
   const changesHint = el(doc, 'span', 'hint wft-changes-hint', CHANGES_HINT);
-  const changesMoves = el(doc, 'span', 'wft-changes-moves');   // P23: said only when switching on would move the start
+  const changesMoves = el(doc, 'span', 'wft-changes-moves');
   changesHint.append(changesMoves);
   const setup = el(doc, 'input');
   setup.type = 'text'; setup.id = 'wft-ex-setup'; setup.className = 'wft-mono'; setup.maxLength = 4000;
   setup.addEventListener('input', () => { setup.dataset.touched = '1'; });
   const dev = el(doc, 'div', 'wft-dev');
-  const devCommit = el(doc, 'span', 'wft-dev-commit');   // F26: the commit id of the start point lives here
+  const devCommit = el(doc, 'span', 'wft-dev-commit');
   dev.append(el(doc, 'span', 'wft-dev-cap', DEV_CAPTION), devCommit, field(doc, SETUP_LABEL, setup, { id: setup.id, hint: SETUP_HINT }));
-  /** A project no longer registered keeps its name (Task 8: never the internal key while a name is known). */
   const nameOf = (key) => (view && view.key === key && view.name) || (stored && stored.key === key && stored.name) || key;
   const fillProjects = () => {
     projectSel.replaceChildren();
@@ -579,32 +522,26 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     first.value = '';
     projectSel.append(first);
     for (const p of Array.isArray(projects) ? projects : []) { const o = el(doc, 'option', '', p.name); o.value = p.key; projectSel.append(o); }
-    if (pick.key && !reg(pick.key)) { const o = el(doc, 'option', '', nameOf(pick.key)); o.value = pick.key; projectSel.append(o); }   // it stays picked
+    if (pick.key && !reg(pick.key)) { const o = el(doc, 'option', '', nameOf(pick.key)); o.value = pick.key; projectSel.append(o); }
     projectSel.value = pick.key;
   };
-  /** The start point the row shows: a branch picked in Change, the stored pin, else the branch the folder is on (none
-   *  when the folder is not on a branch: P22). */
   const startShown = () => {
     if (pick.branch) return { ref: pick.branch.name, short: pick.branch.short, at: pick.branch.at, subject: pick.branch.subject };
     if (stored && stored.key === pick.key) return { ref: stored.startRef, short: stored.startSha.slice(0, 7), at: stored.startAt, subject: view && view.startSha === stored.startSha ? view.subject : null };
     const r = reg(pick.key);
     return r && r.current && r.current.branch ? { ref: r.current.branch, short: r.current.short, at: r.current.at, subject: r.current.subject } : null;
   };
-  /** Board 39: a save or Start from the latest refused because the project keeps files with Git LFS or holds submodules.
-   *  Said in the notice only (not also on the error line). Matched on the shared sentences, not on a pattern. */
   function unsupported(r) {
     if (!r || r.ok || !pick.key) return false;
     const name = (reg(pick.key) || {}).name || nameOf(pick.key);
-    const said = sentence(r.error);   // app.js's wftCall already makes it a sentence ("Worca-cc keeps …")
+    const said = sentence(r.error);
     const text = [lfsText(name), submodulesText(name)].find((t) => sentence(t) === said);
     if (!text) return false;
-    // The shared sentence itself, so the project's name keeps its own case.
     notice.replaceChildren(el(doc, 'p', 'wft-notice-title', UNSUPPORTED_TITLE), el(doc, 'p', 'hint', text));
     notice.hidden = false;
     paintBusy();
     return true;
   }
-  /** "Worca can't find gone in /code/gone. …" with the folder in code (board 39); the words stay project-text's. */
   const missingEl = (r) => {
     const p = el(doc, 'p', 'hint');
     const text = folderMissingText(r.name, r.path);
@@ -628,26 +565,24 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
       notice.append(...parts);
       if (button) { const foot = el(doc, 'div', 'wft-notice-foot'); foot.append(button); notice.append(foot); }
     };
-    const only = (text) => [el(doc, 'p', 'wft-notice-text', text)];   // a notice the boards draw no title for (P20–P22)
-    if (!Array.isArray(projects)) { if (needsProject || pick.key) say(null, only(PROJECTS_UNREAD_TEXT)); }   // P21: only when a project matters here
-    else if (!pick.key) { if (needsProject) say(PICK_PROJECT_TITLE, [el(doc, 'p', 'hint', pickProjectText(workflowName))]); }
-    else if (!r) say(null, only(notRegisteredText(nameOf(pick.key))));   // P20
-    else if (!r.exists) {   // board 39, P4, P19
+    const only = (text) => [el(doc, 'p', 'wft-notice-text', text)];
+    if (!Array.isArray(projects)) { if (needsProject || pick.key) say(null, only(PROJECTS_UNREAD_TEXT)); } else if (!pick.key) { if (needsProject) say(PICK_PROJECT_TITLE, [el(doc, 'p', 'hint', pickProjectText(workflowName))]); }
+    else if (!r) say(null, only(notRegisteredText(nameOf(pick.key))));
+    else if (!r.exists) {
       say(FOLDER_MISSING_TITLE, [missingEl(r), el(doc, 'p', 'hint', MISSING_FOLDER_ADD_AGAIN)], btn(doc, PICK_THE_FOLDER, () => projectSel.focus()));
     } else if (r.vcs !== 'git') say(FOLDER_PROJECT_TITLE, [el(doc, 'p', 'hint', folderProjectText(r.name))]);
-    else if (!st) say(null, only(NOT_ON_BRANCH_TEXT));   // P22
+    else if (!st) say(null, only(NOT_ON_BRANCH_TEXT));
     const usableProject = !!(pick.key && r && r.exists && r.vcs === 'git' && st);
     tryBlocked = pick.key ? !usableProject : needsProject;
-    whereTitle.hidden = whereHint.hidden = !pick.key && !needsProject;   // U-T9 (F38, M1): nothing to say about a start that is not there
+    whereTitle.hidden = whereHint.hidden = !pick.key && !needsProject;
     if (usableProject) {
       const row = el(doc, 'div', 'wft-start');
       const words = el(doc, 'span');
       startInto(doc, words, st, dateText, { bold: true });
       changeBtn = btn(doc, CHANGE_BUTTON, () => void changeStart());
-      changeBtn.dataset.focusKey = 'wft-start-change';   // the start point dialog's focusBack finds the repainted twin
+      changeBtn.dataset.focusKey = 'wft-start-change';
       row.append(words, changeBtn);
       startField.append(el(doc, 'span', 'label', START_LABEL), row, el(doc, 'span', 'hint', START_HINT));
-      // D63: the overview counted the drift of this very pin; a pin moved since then has none to show.
       const samePin = !!(view && stored && stored.key === pick.key && !pick.branch && (!view.startSha || view.startSha === stored.startSha));
       const behind = samePin && view.behind > 0 && view.startRef ? view.behind : 0;
       if (behind) {
@@ -664,15 +599,13 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
       }
     }
     startField.hidden = !usableProject;
-    const onCurrent = usableProject && !!(r.current && st.ref && st.ref === r.current.branch);   // P3
+    const onCurrent = usableProject && !!(r.current && st.ref && st.ref === r.current.branch);
     changesRow.hidden = !onCurrent;
     changesHint.hidden = !onCurrent;
-    // P23: switching the changes on pins again from the branch's newest commit; say so when that is not the kept start.
     const moves = onCurrent && !pick.branch && !!stored && stored.key === pick.key && !stored.changesSha256 && r.current.sha !== stored.startSha;
     changesMoves.textContent = moves ? ` ${changesMovesText(r.current.branch)}` : '';
     dev.hidden = !usableProject;
     devCommit.textContent = usableProject && st.short ? `Start commit: ${st.short}` : '';
-    // The kept pin's setup (null: none, as cleared); a project picked anew starts with the project's own.
     if (usableProject && !setup.dataset.touched) setup.value = stored && stored.key === pick.key ? (stored.setupCmd || '') : (r.setupCmd || '');
     c1Hint.textContent = pick.key ? CARD1_HINT_PROJECT : P2_CARD1_HINT;
     if (checksHint) checksHint.textContent = pick.key ? CHECKS_HINT_PROJECT : P2_CHECKS_HINT;
@@ -680,13 +613,10 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     if (paintLiked && likedProject !== !!pick.key) paintLiked();
     paintBusy();
   };
-  /** A start button's load: disabled by paintBusy (busyWhile), and aria-busy while it runs. */
   const loading = async (button, fn) => {
     if (button) button.setAttribute('aria-busy', 'true');
     try { return await busyWhile(fn); } finally { if (button) button.removeAttribute('aria-busy'); }
   };
-  /** After a new start point: say it (P26) and keep the focus on Change. A Change pick is kept only when the example is
-   *  saved ("will be"); Start from the latest is already stored ("is now"). */
   const startMoved = (saved) => {
     const st = startShown();
     status.textContent = !st ? '' : saved ? startNowText(st.ref || 'a commit', dateText(st.at)) : startWillBeText(st.ref || 'a commit', dateText(st.at));
@@ -698,7 +628,7 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     const r = await loading(changeBtn, () => actions.branches(pick.key));
     if (!r || !r.ok) { failed(r, BRANCHES_UNREAD_TEXT); return; }
     const branches = r.data && Array.isArray(r.data.branches) ? r.data.branches : [];
-    if (!branches.length) { error.textContent = NO_BRANCHES_TEXT; return; }   // P25: no dialog with nothing to pick
+    if (!branches.length) { error.textContent = NO_BRANCHES_TEXT; return; }
     const st = startShown();
     openStartDialog({ doc, win, branches, current: st ? st.ref : null, dateText,
       onPick: (b) => { pick.branch = b; pick.ref = b.name; pick.repin = true; paintWhere(); startMoved(false); } });
@@ -707,7 +637,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     if (busyN) return;
     error.textContent = '';
     const r = await loading(latestBtn, () => actions.startLatest());
-    // F17: the store refuses a new start while a test tries the example (BUSY, 409): say what to do.
     if (r && !r.ok && r.status === 409) { error.textContent = LATEST_BUSY_TEXT; return; }
     if (!r || !r.ok) { if (!unsupported(r)) failed(r, START_NOT_MOVED_TEXT); return; }
     stored = r.example.project;
@@ -728,7 +657,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     field(doc, PROJECT_LABEL, skinned(doc, projectSel), { id: projectSel.id }), notice, startField, status, changesRow, changesHint, dev);
   c1.append(where);
 
-  // ── 2. Your answers to Worca's questions ──
   const qa = el(doc, 'div', 'wft-lines');
   let addQa = null;
   const paintQa = () => {
@@ -740,7 +668,7 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
       const edit = btn(doc, 'Edit', () => openAnswerDialog({ doc, win, pair: p,
         onSave: (np) => { draft.answers[i] = np; paintQa(); }, onRemove: () => { draft.answers.splice(i, 1); paintQa(); return addQa; } }));
       edit.setAttribute('aria-label', `Edit the answer to ${p.question}`);
-      edit.dataset.focusKey = `qa-${i}`;   // the dialog's focusBack finds the repainted twin (layers.mjs refind)
+      edit.dataset.focusKey = `qa-${i}`;
       line.append(words, edit);
       qa.append(line);
     });
@@ -753,20 +681,17 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   c2.append(qa, field(doc, 'If Worca asks something else', seg(doc, 'If Worca asks something else',
     [['pick', 'Worca picks a sensible answer'], ['fail', 'The try counts as failed']], draft.otherwise, (v) => { draft.otherwise = v; })));
 
-  // ── 4. How many tries ──
   const est = el(doc, 'p', 'hint wft-estimate');
   const known = typeof perTryUsd === 'number' && Number.isFinite(perTryUsd);
   const paintEst = () => {
     est.textContent = known
-      ? `About ${fmtUsd(perTryUsd)} a try with ${inSentence(draftLabel)}, so about ${fmtUsd(perTryUsd * draft.tries)} for this example.`   // final review UI 6: "your draft" mid-sentence
-      : 'Worca does not know the cost of a try yet: it learns it from the first tries.';   // C12
+      ? `About ${fmtUsd(perTryUsd)} a try with ${inSentence(draftLabel)}, so about ${fmtUsd(perTryUsd * draft.tries)} for this example.`
+      : 'Worca does not know the cost of a try yet: it learns it from the first tries.';
   };
   const c4 = card(doc, '3. How many tries', 'wft-c4-h', 'AI can answer differently each time. More tries give a surer result, and cost more.', 'wft-c4');
   c4.append(seg(doc, 'How many tries', [[1, '1'], [3, '3'], [5, '5']], draft.tries, (v) => { draft.tries = Number(v); paintEst(); }), est);
   paintEst();
 
-  // ── 3. What a good result needs ──
-  // M1: the person's own note comes first, so the sentence under it covers only what is checked.
   const c3 = card(doc, '4. What a good result needs', 'wft-c3-h', null, 'wft-c3');
   const noteBox = el(doc, 'textarea');
   noteBox.id = 'wft-ex-note'; noteBox.rows = 3; noteBox.maxLength = 2000; noteBox.value = draft.note || '';
@@ -776,7 +701,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   const cost = el(doc, 'input');
   cost.type = 'text'; cost.inputMode = 'decimal'; cost.className = 'wft-num'; cost.id = 'wft-b-cost-usd';
   cost.setAttribute('aria-label', 'Cost limit');
-  // G11: off for a new example; the box is pre-filled with twice the usual cost, rounded up to $0.50.
   cost.value = b.maxCostUsd != null ? fmtUsd(b.maxCostUsd) : known ? fmtUsd(Math.ceil(perTryUsd * 4) / 2) : '';
   const fix = el(doc, 'input');
   fix.type = 'number'; fix.min = '0'; fix.max = '50'; fix.className = 'wft-num'; fix.id = 'wft-b-fix-n';
@@ -790,7 +714,7 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   };
   c3.append(el(doc, 'p', 'wft-grp', 'Basics'), rows.noError.wrap, rows.noHelp.wrap, rows.cost.wrap, rows.fix.wrap);
   const lines = el(doc, 'div', 'wft-lines');
-  const addCheck = (nc) => { draft.checks.push(nc); repaintCheckRows(); };   // the one way a new check joins the draft
+  const addCheck = (nc) => { draft.checks.push(nc); repaintCheckRows(); };
   const scriptName = (k) => (lib.find((s) => s.key === k) || {}).displayName || k;
   let addCk = null;
   const repaintCheckRows = () => {
@@ -814,14 +738,9 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   };
   repaintCheckRows();
   const sect = el(doc, 'div', 'wft-sect');
-  checksHint = el(doc, 'p', 'wft-grp-hint', P2_CHECKS_HINT);   // C3; a project example's is board 32's (paintWhere)
+  checksHint = el(doc, 'p', 'wft-grp-hint', P2_CHECKS_HINT);
   sect.append(el(doc, 'p', 'wft-grp', 'Automatic checks'), checksHint, lines);
   c3.append(sect);
-  // Part 4 (boards 2, 32): Your criteria and Checked with, after the automatic checks. Switch (D94) is handled here, where the
-  // draft's checks live (review I8): the new check joins draft.checks, and the criterion leaves the section's own list.
-  // P4-M2: an example not saved yet has no trust to read ("Not checked yet"); "Add an exact check" adds an automatic check.
-  // Task 22 fix round 1: Confirm 4 results / Fix it run on the saved criterion. Changes not saved yet are saved first, through
-  // Save's own path (its limits check and "Save and stop the test?"), staying in the editor; only a save that worked opens the page.
   async function confirmSaved(c) {
     if (busyN) return;
     if (JSON.stringify(value()) === savedSig) { await onConfirmCriterion(c); return; }
@@ -836,8 +755,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
       onSave: (nc) => { addCheck(nc); crit.remove(c); } }),
     onAddExact: () => openCheckDialog({ doc, win, scripts: listed, project: !!pick.key, startKind: PART4_KINDS[0], onSave: addCheck }) });
   c3.append(crit.el);
-  // Task 24 (boards 2, 32; P4-M2): a result you liked. Its own route keeps it at once (never through Save), so only this row repaints;
-  // an example not saved yet waits for its first save. `likedTries` = the example's finished tries to pick from ([{ id, label }]).
   let likedEl = null;
   let likedProject = !!pick.key;
   const likedDone = async (p, focusSel) => {
@@ -865,15 +782,13 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   root.append(page);
   paintFiles();
   paintWhere();
-  if (openLiked && draft.id != null) likedDialog();   // board 59 A: Check the checker's "Pick a result you liked"
+  if (openLiked && draft.id != null) likedDialog();
 
-  /** The cost box in dollars (parseUsd): "$1.50", "1,50" → 1.5; empty → null; not a number → NaN. */
   const readMoney = () => parseUsd(cost.value);
   function readFix() {
     const t = String(fix.value).trim();
     return t === '' ? null : Number(t);
   }
-  /** A limit switched on with an empty or wrong box: the store's own sentence, before anything is sent (null = off there). */
   function limitsProblem() {
     const { error: e } = normaliseBasics({
       maxCostUsd: rows.cost.input.checked ? (readMoney() ?? Number.NaN) : null,
@@ -892,8 +807,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
         maxSentBack: rows.fix.input.checked ? orNull(readFix()) : null,
       },
       checks: draft.checks, tries: draft.tries, note: noteBox.value.trim() || null, ...crit.read(),
-      // D41, P2–P4: the server keeps the pin unless the key, the branch (`ref`), `repin` or the changes switch say otherwise.
-      // The setup only while "For developers" shows: '' clears it; left out, the server keeps the pin's.
       project: !pick.key ? null : {
         key: pick.key, ...(!dev.hidden ? { setupCmd: setup.value.trim() } : {}),
         ...(pick.ref !== undefined ? { ref: pick.ref } : {}), ...(pick.repin ? { repin: true } : {}),
@@ -903,6 +816,5 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   }
   baseline = fingerprintSig();
   savedSig = JSON.stringify(value());
-  // Pre-merge QA (B5): whether the form holds changes not saved yet, so leaving the editor can ask before it drops them.
   return { value, changed: () => JSON.stringify(value()) !== savedSig };
 }

@@ -1,5 +1,3 @@
-// test/design-assemble-inline.test.mjs
-// Plan Task 11: standalone export and inline assets (SPEC C-7), and the classifyRef / scanCssUrls helpers.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, realpathSync, renameSync, writeFileSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
@@ -9,7 +7,6 @@ import { assembleDesign, lintDesign, STANDALONE_MAX_FILE_BYTES, STANDALONE_MAX_T
 import { classifyRef, scanCssUrls } from '../src/core/design/html-scan.mjs';
 import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
-// The world, SHELL, BASE and PLAN shapes of test/design-assemble.test.mjs (Task 10).
 const SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><main><!--worca:sections--></main><!--worca:foot--></body></html>';
 const s = (id, parts) => ({ id, job: id, brief: 'b', parts, estHeight: 100 });
 const PLAN = { v: 1, kind: 'web', title: 'T', canvas: { w: 1440 }, notes: '', sections: [s('hero', ['html', 'css', 'js']), s('pricing', ['html', 'css']), s('footer', ['html'])] };
@@ -39,10 +36,8 @@ test('classifyRef: decoding comes before the escape checks, and a browser drops 
   for (const r of ['assets%2F..%2F..%2Fx', 'a%00b', '%2Fetc/passwd', '%43:/x', 'assets/%2ehidden/x', 'assets%5C..%5C..%5Cx', ' jav\tascript:alert(1)']) assert.equal(classifyRef(r).type, 'escaped', r);
   assert.equal(classifyRef('ht\ntps://x.dev/a.png').type, 'remote');
   assert.deepEqual(classifyRef('  assets/lo\tgo.png '), { type: 'local', rel: 'assets/logo.png' });
-  // A URL parser also strips every leading and trailing C0 control, which String#trim keeps.
   for (const r of ['\x01https://x.dev/a.png', '\x1f//x.dev/a.png', 'https://x.dev/a.png\x08', '\x00\x0e https://x.dev/a.png']) assert.equal(classifyRef(r).type, 'remote', JSON.stringify(r));
   assert.deepEqual(classifyRef('\x02assets/x.png\x1f'), { type: 'local', rel: 'assets/x.png' });
-  // A space is one of them: it can sit between two controls on either edge.
   assert.equal(classifyRef('\x01 \x01https://x.dev/a.png').type, 'remote');
   assert.deepEqual(classifyRef('assets/x.png\x1f \x1f'), { type: 'local', rel: 'assets/x.png' });
 });
@@ -128,7 +123,6 @@ test('a long local reference costs CPU linear in its length, and one past any OS
     assert.ok(ms < 1000, `${chars} chars: ${ms} ms of CPU`);
     assert.deepEqual(r.problems, [{ ref, why: 'missing' }], `${chars} chars`);
   }
-  // Under the bound, each missing reference costs a few realpaths, not one per folder in it.
   const refs = Array.from({ length: 200 }, (_, i) => `${'a/'.repeat(1500)}x${i}.png`);
   const work = withRefs(refs.map((ref) => `<img src="${ref}">`).join(''));
   let r;
@@ -141,7 +135,6 @@ test('a reference whose path no OS opens is missing, even where links would shor
   const work = withRefs('');
   symlinkSync('.', join(work, 'a'));
   symlinkSync('.', join(work, 'é'));
-  // A reference to a real file whose path below the real work folder is exactly `bytes` long (PATH_MAX counts bytes).
   const sized = (bytes) => {
     const n = 20 + ((bytes - Buffer.byteLength(realpathSync(work))) & 1);
     const name = `${'f'.repeat(n - 4)}.png`;

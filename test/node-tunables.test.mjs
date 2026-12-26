@@ -1,12 +1,7 @@
-// test/node-tunables.test.mjs — the ONE tunables resolution shared by New Pipeline
-// (app.js) and the Ask Worca run card (ask-panel.mjs). Pure module, no DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveNodeTunables, modifiedFieldsOf, pruneNodeSelection, buildNodeConfigRows, buildGraphNodeRows } from '../ui/public/node-tunables.mjs';
 
-// Registry metas WITHOUT v2 ports: portsFnFor reports them `ported:false`; classifyLoops
-// still orders the graph (Tarjan over node ids), it just finds no loop WIRES — launch
-// order is all this module reads. Wires are the real v2 shape {from:{node,port}, to:{node,port}}.
 const REG = {
   planner: { key: 'planner', displayName: 'Plan', color: 'violet', fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: true },
   reviewer: { key: 'reviewer', displayName: 'Review', color: 'peach', fanOut: true, asksQuestions: false },
@@ -59,14 +54,10 @@ test('buildNodeConfigRows dispatches v2 to the graph builder and honours legacyS
   assert.equal(rows[1].role, 'reviewer');
 });
 
-// Settings › Memory: GET /api/workflows/wf_memory_defrag stamps `pinnedAgentModel`; every row then
-// shows the pair as its default (the project's own model pick included — the run ignores it) and
-// carries `pinned`, while every OTHER tunable keeps its usual layering.
 test('buildGraphNodeRows: a pinned pair is every row\'s model + effort, unmodified and marked `pinned`; the other tunables layer as before', () => {
   const tpl = { ...TPL, pinnedAgentModel: { model: 'claude-haiku-4-5', effort: 'high', source: 'settings' } };
   const rows = buildGraphNodeRows(tpl, REG, { nodes: { n_plan: { model: 'claude-fable-5-1', effort: 'max', fanOut: true } } });
   for (const r of rows) {
-    // n_plan's saved fan-out is its one override; its stored model pick is not.
     assert.deepEqual([r.model, r.effort, r.pinned, r.modified], ['claude-haiku-4-5', 'high', 'settings', r.nodeId === 'n_plan'], r.nodeId);
     assert.deepEqual([r.def.model, r.def.effort], ['claude-haiku-4-5', 'high']);
   }
@@ -78,8 +69,6 @@ test('buildGraphNodeRows: a pinned pair is every row\'s model + effort, unmodifi
   assert.ok(buildGraphNodeRows(TPL, REG, { nodes: {} }).every((r) => !('pinned' in r)), 'no pin: the row shape is unchanged');
 });
 
-// Settings › Memory: a pinned row never edits model/effort, and the setters REPLACE both on every
-// save — so saving another tunable re-sends the project's own hidden pick instead of erasing it.
 test('pruneNodeSelection on a pinned row re-sends the project\'s stored pick; without a stored pick it stays inherit', () => {
   const tpl = { ...TPL, pinnedAgentModel: { model: 'claude-haiku-4-5', effort: 'high', source: 'settings' } };
   const rows = buildGraphNodeRows(tpl, REG, { nodes: { n_plan: { model: 'claude-fable-5-1', effort: 'max' } } });
@@ -90,14 +79,11 @@ test('pruneNodeSelection on a pinned row re-sends the project\'s stored pick; wi
   assert.deepEqual(pruneNodeSelection(plan, { fanOut: true }), { model: 'claude-fable-5-1', effort: 'max', fanOut: true, askQuestions: null, subagentModel: '' });
   const r = pruneNodeSelection(rev, { fanOut: false });
   assert.deepEqual([r.model, r.effort, r.fanOut], ['', '', false], 'inherit: nothing to keep');
-  // Unpinned, the same pick is an ordinary override and prunes exactly as before.
   const free = buildGraphNodeRows(TPL, REG, { nodes: { n_plan: { model: 'claude-fable-5-1', effort: 'max' } } }).find((x) => x.nodeId === 'n_plan');
   assert.equal('storedPair' in free, false);
   assert.deepEqual(pruneNodeSelection(free, { fanOut: true }), { model: 'claude-fable-5-1', effort: 'max', fanOut: true, askQuestions: null, subagentModel: '' });
 });
 
-// Settings › Memory: the hidden pick a pinned row re-sends must still be one the setter accepts —
-// healed against the catalog the caller hands in, exactly as an unpinned row's selects drop it.
 test('buildGraphNodeRows: a pinned row\'s hidden pick is healed against opts.models (a model gone, an effort no longer offered); no catalog keeps it', () => {
   const tpl = { ...TPL, pinnedAgentModel: { model: 'claude-haiku-4-5', effort: 'high', source: 'settings' } };
   const runConfig = { nodes: { n_plan: { model: 'claude-fable-5-1', effort: 'max' }, n_rev: { model: 'gone-model', effort: 'high' } } };

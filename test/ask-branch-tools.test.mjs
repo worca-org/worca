@@ -1,7 +1,3 @@
-// test/ask-branch-tools.test.mjs
-// #527 Phase F: list_branches (fake deps: shape, redaction, row/byte caps, workspace fan-out),
-// list_projects.sync, get_run / get_run_progress baseSha + baseMoved, the real
-// defaultBranchDeps bundle over git. Its read-only pins are rows of ask-tools' write-free guard.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -16,8 +12,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// settings.json lives under HOME (settings.mjs#settingsFile): a developer's own `sync.remote`
-// must never change these results, and nothing here may write their real settings.
 const realHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 const fakeHome = tmpDir('worca-abt-home-');
 before(() => { process.env.HOME = fakeHome; process.env.USERPROFILE = fakeHome; });
@@ -27,7 +21,7 @@ after(() => {
 });
 
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
-const SECRET = 'ghp_abcdef';   // any readable part of the token body means it leaked
+const SECRET = 'ghp_abcdef';
 const baseDeps = (extra = {}) => ({
   limits: ASK_LIMITS,
   redact: redactAskText,
@@ -39,7 +33,6 @@ const row = (name, o = {}) => ({ name, hasLocal: true, hasRemote: true, sha: 'a'
 const listResult = (projectKey, branches, o = {}) => ({ ok: true, projectKey, remote: 'origin', current: 'main',
   fetchedAt: '2026-09-30T10:00:00.000Z', stale: false, total: branches.length, truncated: false, branches, ...o });
 
-// ── list_branches: fake deps ────────────────────────────────────────────────
 test('list_branches pass-through: local/remote/ahead-behind rows, stale + fetchError, truncated; opts reach the dep', async () => {
   await checkRows([
     { name: 'list_branches: local-only, remote-only and ahead/behind rows pass through; opts reach the dep', run: async () => {
@@ -80,8 +73,8 @@ test('list_branches pass-through: local/remote/ahead-behind rows, stale + fetchE
 });
 
 test('list_branches: names and subjects are redacted BEFORE the cut (tokens straddling 255 / 200)', async () => {
-  const longName = `${'n'.repeat(244)}/${TOKEN}`;       // the token straddles the 255-char name cut
-  const longSubject = `${'s'.repeat(189)} ${TOKEN}`;    // …and the 200-char subject cut
+  const longName = `${'n'.repeat(244)}/${TOKEN}`;
+  const longSubject = `${'s'.repeat(189)} ${TOKEN}`;
   const tools = createAskTools(baseDeps({ branches: { async list(key) {
     return listResult(key, [row(TOKEN), row(longName, { subject: longSubject })]);
   } } }));
@@ -160,7 +153,6 @@ test('list_branches: unavailable deps, missing scope and unknown targets are Ask
   await assert.rejects(() => ws.call('list_branches', { workspaceId: 'wks-x-0000abcd' }), /unknown workspace "wks-x-0000abcd"/);
 });
 
-// ── list_projects.sync ──────────────────────────────────────────────────────
 test('list_projects gains sync per project from branches.status; a throwing status leaves the output unchanged', async () => {
   const plain = await createAskTools(baseDeps()).call('list_projects', {});
   const tools = createAskTools(baseDeps({ branches: { async status(projects) {
@@ -175,7 +167,6 @@ test('list_projects gains sync per project from branches.status; a throwing stat
   assert.deepEqual(await throwing.call('list_projects', {}), plain);
 });
 
-// ── get_run / get_run_progress ──────────────────────────────────────────────
 const runRow = (branch) => ({ id: 'abcd1234', project_key: 'web-00000001', title: 'T', status: 'done', branch: JSON.stringify(branch) });
 const runDeps = (row, extra = {}) => baseDeps({
   lookupPipelineRow: () => row, findPipelineRowById: () => row,
@@ -200,7 +191,6 @@ test('get_run / get_run_progress: baseSha + baseMoved when recorded (remote wins
       assert.equal(prog.baseSha, 'c'.repeat(40));
       assert.deepEqual(prog.baseMoved, { commits: 4, fetchedAt: '2026-09-30T10:00:00.000Z' });
     } },
-    // 07-3 C14: a run that changed nothing keeps its feature name in the record, but its branch was dropped at teardown.
     { name: 'get_run names no branch for a run whose branch was dropped as unchanged', run: async () => {
       const r = runRow({ source: 'dev', feature: 'worca-cc/x', branchKept: false, branchDeleted: { reason: 'unchanged', at: '2026-09-30T10:00:00.000Z' } });
       const run = await createAskTools(runDeps(r)).call('get_run', { id: 'abcd1234' });
@@ -223,7 +213,6 @@ test('get_run / get_run_progress: baseSha + baseMoved when recorded (remote wins
   ]);
 });
 
-// ── open_worktree result fields ─────────────────────────────────────────────
 test('open_worktree passes resolvedFrom / stale / fetchedAt through only when present', async () => {
   const base = { worktreeId: 'wt_00000001', path: '/w', projectKey: 'web-00000001', ref: 'origin/feat', commit: 'e'.repeat(40) };
   let next = base;
@@ -234,7 +223,6 @@ test('open_worktree passes resolvedFrom / stale / fetchedAt through only when pr
     { ...base, resolvedFrom: 'feat', stale: true, fetchedAt: '2026-09-30T10:00:00.000Z' });
 });
 
-// ── defaultBranchDeps over real git ─────────────────────────────────────────
 const tmp = [];
 after(() => { for (const d of tmp) rmSync(d, { recursive: true, force: true }); });
 const git = (cwd, args) => {
@@ -242,7 +230,6 @@ const git = (cwd, args) => {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
-/** A bare origin with main + feat/remote, and a clone of it with a local-only branch. */
 function repoPair() {
   const root = tmpDir('worca-abt-');
   tmp.push(root);
@@ -328,11 +315,11 @@ test('defaultBranchDeps: the workspace fan-out has one deadline — later member
   _testing.setRunner(async (args, o) => {
     if (args[0] !== 'fetch') return _testing.defaultRun(args, o);
     fetched.push(o.cwd);
-    await new Promise((r) => setTimeout(r, 150));   // an unreachable remote, slower than the deadline
+    await new Promise((r) => setTimeout(r, 150));
     return { ok: false, stdout: '', stderr: 'fatal: unable to access: Could not resolve host: github.com', code: 128, timedOut: false };
   });
   const prevCap = process.env.WORCA_FANOUT_CAP;
-  process.env.WORCA_FANOUT_CAP = '1';                // one member at a time: the deadline is reached after the first
+  process.env.WORCA_FANOUT_CAP = '1';
   try {
     const out = await defaultBranchDeps({ workspaceMs: 100 }).branches.listWorkspace(ws.id, { fresh: true, limit: 30 });
     assert.equal(fetched.length, 1, `only the first member fetched: ${fetched.join(', ')}`);
@@ -353,13 +340,13 @@ test('defaultBranchDeps: an unused member row share goes to a truncated member',
   const { addProject } = await import('../src/core/projects.mjs');
   const { createWorkspace } = await import('../src/core/workspaces.mjs');
   const { defaultBranchDeps } = await import('../src/core/ask/branch-deps.mjs');
-  const few = repoPair().clone;                      // main + local-only (feat/remote was pushed after the clone; no fetch) → 2 names
+  const few = repoPair().clone;
   const many = repoPair().clone;
-  for (let i = 0; i < 7; i++) git(many, ['branch', `extra-${i}`]);   // 9 names
+  for (let i = 0; i < 7; i++) git(many, ['branch', `extra-${i}`]);
   await addProject({ name: 'abt-rd-few', path: few });
   await addProject({ name: 'abt-rd-many', path: many });
   const ws = await createWorkspace({ name: 'abt-rd', projectPaths: [few, many] });
-  const out = await defaultBranchDeps().branches.listWorkspace(ws.id, { fresh: false, limit: 10 });   // 5 each at first
+  const out = await defaultBranchDeps().branches.listWorkspace(ws.id, { fresh: false, limit: 10 });
   const by = Object.fromEntries(out.map((m) => [ws.projectPaths[ws.projectKeys.indexOf(m.projectKey)], m]));
   assert.equal(by[few].branches.length, 2);
   assert.equal(by[few].truncated, false);
@@ -370,7 +357,7 @@ test('defaultBranchDeps: an unused member row share goes to a truncated member',
 test('propose_run singleton: bound to the real resolver — a remote-only source is annotated, a nowhere source names the remote', async () => {
   const { addProject } = await import('../src/core/projects.mjs');
   const { validateProposal } = await import('../src/core/ask/proposal.mjs');
-  const { clone } = repoPair();                      // feat/remote was pushed after the clone: only a fetch finds it
+  const { clone } = repoPair();
   const p = (await addProject({ name: 'abt-prop', path: clone })).find((x) => x.name === 'abt-prop');
   const r = await validateProposal({ projectKey: p.key, brief: 'x', sourceBranch: 'feat/remote' });
   assert.equal(r.ok, true, JSON.stringify(r.errors));
@@ -410,7 +397,6 @@ test('defaultBranchDeps.status: sync for existing projects only; baseMoved count
   const { _testing, lastFetchedAt } = await import('../src/core/git-sync.mjs');
   const { clone, seed } = repoPair();
   const baseSha = git(clone, ['rev-parse', 'main']);
-  // two commits land on origin/main after the run started
   git(seed, ['checkout', '-q', 'main']);
   for (const n of ['c1', 'c2']) { writeFileSync(join(seed, n), n); git(seed, ['add', '-A']); git(seed, ['commit', '-qm', n]); }
   git(seed, ['push', '-q', 'origin', 'main']);
@@ -439,7 +425,6 @@ test('defaultBranchDeps.status: sync for existing projects only; baseMoved count
   assert.equal(await b.baseMoved({ projectDir: clone, source: '-x', baseSha }), null);
 });
 
-// P0 Task 10: while git is missing no sync fact is read — list_projects carries no sync, get_run / get_run_progress no baseMoved.
 test('git missing: list_projects never asks branches.status, get_run / get_run_progress never ask baseMoved', async () => {
   let status = 0; let moved = 0;
   const branches = { async status() { status += 1; return new Map([['web-00000001', { base: 'dev', ahead: 1, behind: 2, dirty: false, fetchedAt: null }]]); },

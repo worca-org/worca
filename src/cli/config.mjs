@@ -1,8 +1,5 @@
-// src/cli/config.mjs
 import { fmtUsd } from '../shared/format.mjs';
 
-/** `worca config` — list/get/set/unset the budget settings.
- *  Exit codes: 0 ok, 2 usage/validation (fail()). */
 export async function cmdConfig(argv, { out, fail }) {
   const settings = await import('../core/settings.mjs');
   const { budgetStatus } = await import('../core/cost-budget.mjs');

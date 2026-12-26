@@ -1,6 +1,3 @@
-// test/db-migrate-v98.test.mjs — designs.origin_thread_id: the plain chat that asked for the design (start_design); NULL
-// = none, or made before v98. The design's own chat stays thread_id. A comment-only rung: the column comes from
-// INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

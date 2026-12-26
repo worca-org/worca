@@ -1,36 +1,21 @@
-// src/core/broker-client.mjs
-// worca's side of the credential broker (plans/credential-broker-design.html §6.1).
-// With WORCA_BROKER_URL set, worca holds no model credential: every claude spawn
-// gets a short-lived token from the broker instead (claude-runner.mjs), and the
-// broker adds the person's real key on the way to the provider.
-//
-//   WORCA_BROKER_URL          the broker's INTERNAL address (http://broker:8080). Unset = off.
-//   WORCA_BROKER_SECRET(_FILE) the shared secret for the broker's /internal API
-//   WORCA_BROKER_SYSTEM_BILL_TO who pays for work no signed-in person caused
 import { readFileSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { readSecretVar } from './secret-env.mjs';
 import { recordSecretFile } from './secret-files.mjs';
 
-/** This server process's identity towards the broker: tokens issued under an older one are revoked at boot. */
 export const BOOT_ID = `srv-${randomUUID()}`;
 const INFO_TTL_MS = 60_000;
 const CALL_TIMEOUT_MS = 10_000;
 
-/** Whether the broker is on (pure: reads only `env`). */
 export function brokerEnabled(env = process.env) {
   return typeof env.WORCA_BROKER_URL === 'string' && env.WORCA_BROKER_URL.trim() !== '';
 }
 
-/** Why `engine` cannot run while the broker is on, else null. Only Claude Code spends through the broker; another
- *  engine signs in with its own credentials (a ChatGPT or Cursor sign-in, an API key in its env), which the broker can
- *  neither bill per person nor keep from the agent. Runs, Ask chats and GET /api/engines all refuse with this. */
 export function brokerEngineRefusal(engine, env = process.env) {
   if (!brokerEnabled(env) || !engine || engine === 'claude' || engine === 'mock') return null;
   return `the credential broker is on, and ${engine} signs in with its own credentials, which the broker cannot bill or revoke`;
 }
 
-/** {url, secret, error}: the broker's address without a trailing slash, and the secret. */
 export function brokerConfig(env = process.env, readFile = readFileSync) {
   if (!brokerEnabled(env)) return null;
   let url = String(env.WORCA_BROKER_URL).trim().replace(/\/+$/, '');
@@ -47,21 +32,10 @@ export function brokerConfig(env = process.env, readFile = readFileSync) {
   return { url, secret: secret.value, error };
 }
 
-// The shared secret, once sealBrokerSecret moved it out of process.env; and, when it came from
-// WORCA_BROKER_SECRET_FILE, why that file gave no secret and the file's mode.
 let _secret = null;
 let _secretFileError = null;
 let _secretFileMode = null;
 
-/**
- * Move the broker secret out of process.env into this module: WORCA_BROKER_SECRET, or the contents of
- * WORCA_BROKER_SECRET_FILE (read once, here), and both variables deleted. Every child worca starts from
- * process.env (a script tool with env scrub off, an MCP server, a terminal, a git hook) would otherwise
- * inherit the secret, or the file's path, which an agent user reads when the file's mode allows (X2).
- * ui/server.mjs calls this before anything can spawn; the first broker call does too (the CLI). A value set
- * again later replaces the sealed one. /proc/<pid>/environ still shows the environment the process started
- * with: only another uid keeps an agent out of that (docs/credential-broker.md, agent users).
- */
 export function sealBrokerSecret({ readFile = readFileSync, stat = statSync } = {}) {
   const file = String(process.env.WORCA_BROKER_SECRET_FILE || '').trim();
   if (file) {
@@ -82,11 +56,9 @@ export function sealBrokerSecret({ readFile = readFileSync, stat = statSync } = 
   delete process.env.WORCA_BROKER_SECRET;
 }
 
-/** The mode (& 0o777) of the WORCA_BROKER_SECRET_FILE the sealed secret came from, or null. */
 export function sealedSecretFileMode() { return _secretFileMode; }
 
 let _cfg = null;
-/** This process's broker config (null when off), with the sealed secret. */
 export function currentBrokerConfig() {
   if (!_cfg) {
     sealBrokerSecret();
@@ -98,7 +70,6 @@ export function currentBrokerConfig() {
   return _cfg;
 }
 const cfg = currentBrokerConfig;
-/** Test seam: forget cached config and info (not the sealed secret). */
 export function resetBrokerClient() { _cfg = null; _info = null; }
 
 async function call(method, path, body, { timeoutMs = CALL_TIMEOUT_MS, fetchImpl = fetch } = {}) {
@@ -128,7 +99,6 @@ async function call(method, path, body, { timeoutMs = CALL_TIMEOUT_MS, fetchImpl
 }
 
 let _info = null;
-/** GET /internal/info, cached for a minute. */
 export async function brokerInfo({ force = false } = {}) {
   if (!force && _info && Date.now() - _info.at < INFO_TTL_MS) return _info.value;
   const value = await call('GET', '/internal/info');
@@ -136,10 +106,8 @@ export async function brokerInfo({ force = false } = {}) {
   return value;
 }
 
-/** The last info fetched, without a network call (null before the first). */
 export function cachedBrokerInfo() { return _info ? _info.value : null; }
 
-/** Mint a spawn token. Returns {token, expiresAt, spawnId}. */
 export async function mintSpawnToken({ billTo, slots, runId = null, threadId = null, kind = 'phase', ttlSec, budgetUsd, isolated = false } = {}) {
   const spawnId = `sp-${randomUUID()}`;
   const body = { billTo, slots, spawnId, kind, issuer: BOOT_ID, isolated: isolated === true };
@@ -151,44 +119,34 @@ export async function mintSpawnToken({ billTo, slots, runId = null, threadId = n
   return { ...r, spawnId };
 }
 
-/** Revoke one spawn's token. Never throws: the token also expires on its own. */
 export async function revokeSpawnToken(spawnId) {
   if (!spawnId) return;
   try { await call('DELETE', `/internal/tokens/${encodeURIComponent(spawnId)}`); }
   catch (err) { console.warn(`[worca] broker: could not revoke a spawn token (it expires on its own): ${err.message}`); }
 }
 
-/** Revoke every token an earlier worca process issued (their spawns died with it). */
 export async function revokeStaleTokens() {
   return call('POST', '/internal/tokens/revoke', { exceptIssuer: BOOT_ID });
 }
 
-/**
- * "Push as me": `person`'s GitHub user token for ONE git or gh call worca makes itself.
- * Rejects with .code 'not_connected' | 'not_configured' | 'expired' when there is none.
- */
 export async function personGithubToken(person) {
   try {
     return await call('POST', '/internal/github-token', { person });
   } catch (err) {
-    // call() folds the broker's {error, code} into the message; recover the code.
     const m = /not connected|not set up|renew|sign in again/i.exec(err.message || '');
     err.code = !m ? err.code : /not set up/i.test(m[0]) ? 'not_configured' : /not connected/i.test(m[0]) ? 'not_connected' : 'expired';
     throw err;
   }
 }
 
-/** Slot status for one person: {person, keyPage, slots:[{id,label,state,…}]}. */
 export async function personSlots(person) {
   return call('GET', `/internal/people/${encodeURIComponent(String(person || '').toLowerCase())}/slots`);
 }
 
-/** Replace the plugin slots (plugin-broker-slots.mjs). Returns {slots:[id]}. */
 export async function putPluginSlots(slots) {
   return call('PUT', '/internal/plugin-slots', { slots });
 }
 
-/** Spend per person and slot in a window: {rows:[{billTo, slot, usd, requests, runs, …}]}. */
 export async function brokerUsageSummary({ since, until } = {}) {
   const q = new URLSearchParams();
   if (since) q.set('since', since);
@@ -196,10 +154,6 @@ export async function brokerUsageSummary({ since, until } = {}) {
   return call('GET', `/internal/usage/summary${q.size ? `?${q}` : ''}`);
 }
 
-/**
- * Summary rows (one per person and slot) folded into one row per person, most spend first.
- * Pure. `local` (single mode, or work no signed-in person caused) stays its own row.
- */
 export function foldUsageByPerson(rows = []) {
   const by = new Map();
   for (const r of rows) {
@@ -216,13 +170,11 @@ export function foldUsageByPerson(rows = []) {
   return [...by.values()].sort((a, b) => b.usd - a.usd || b.requests - a.requests);
 }
 
-/** The broker proxy URL for a slot. */
 export function slotBaseUrl(slot, env = process.env) {
   const c = brokerConfig(env);
   return c ? `${c.url}/p/${slot}` : null;
 }
 
-/** The slot a broker proxy URL names, or null when `url` is not this broker's. */
 export function slotOfBaseUrl(url, env = process.env) {
   const c = brokerConfig(env);
   if (!c || typeof url !== 'string') return null;
@@ -230,11 +182,6 @@ export function slotOfBaseUrl(url, env = process.env) {
   return m ? m[1] : null;
 }
 
-/**
- * Boot check (plans/credential-broker-design.html §6.7): reach the broker (retrying
- * while it starts), then revoke tokens a previous worca process left behind.
- * Resolves with the broker's info; rejects with a one-line reason.
- */
 export async function connectBroker({ waitMs = 60_000, log = console.log } = {}) {
   const c = cfg();
   if (c?.error) throw new Error(c.error);

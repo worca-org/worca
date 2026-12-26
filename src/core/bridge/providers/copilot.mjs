@@ -1,21 +1,3 @@
-// src/core/bridge/providers/copilot.mjs
-// GitHub Copilot as a bridge provider (model-bridge-design.md §7): the device
-// flow sign-in, the GitHub-token → short-lived Copilot-token exchange (cached
-// in memory, never on disk), the request headers Copilot's gateway expects,
-// the models list and the quota snapshot.
-//
-// The client id, the token-exchange endpoint and the editor headers are the
-// values every community bridge sends (ericc-ch/copilot-api, MIT — see
-// THIRD_PARTY_NOTICES.md). Worca identifies itself the same way because the
-// gateway serves no other client.
-//
-// Every network call takes an injectable `fetch` so the whole module is
-// testable against a stub without touching github.com.
-//
-// Every helper takes an optional `enterpriseHost` (a GHE.com tenant, like
-// acme.ghe.com; null = github.com, the unchanged default). All URLs derive from
-// it through ghe-host.mjs's gheUrls().
-
 import { EFFORTS, REASONING_EFFORT_LEVELS } from '../../model-env.mjs';
 import { GHE_COM_ACCOUNT_TYPE, copilotBlockHost, gheUrls, gheGatewayFallback, isTenantOrigin } from '../../ghe-host.mjs';
 import { redactHead } from '../../ask/redact.mjs';
@@ -34,11 +16,6 @@ function noHostError() {
   return Object.assign(new Error('GitHub Copilot is set to a GHE.com tenant but has no valid host — set it under Models › Providers › GitHub Copilot (worca models set copilot enterpriseHost=<tenant>.ghe.com)'), { code: 'NO_HOST' });
 }
 
-/**
- * The GitHub host of a stored copilot config: null for github.com, the tenant for
- * accountType ghe-com. A ghe-com config without a valid host throws NO_HOST — a
- * tenant token must never be sent to github.com by accident.
- */
 export function copilotAccountHost(block = {}) {
   const h = copilotBlockHost(block);
   if (h === 'github.com') return null;
@@ -46,7 +23,6 @@ export function copilotAccountHost(block = {}) {
   return h;
 }
 
-/** A Copilot gateway origin GitHub operates (*.githubcopilot.com), over plain https: no port, no credentials. */
 export function isGithubCopilotOrigin(origin) {
   try {
     const u = new URL(origin);
@@ -55,7 +31,6 @@ export function isGithubCopilotOrigin(origin) {
   } catch { return false; }
 }
 
-/** The API host for an account type when the token exchange names none. */
 export function copilotApiHost(accountType, enterpriseHost = null) {
   if (accountType === GHE_COM_ACCOUNT_TYPE) return gheGatewayFallback(copilotAccountHost({ accountType, enterpriseHost }));
   if (accountType === 'business') return 'https://api.business.githubcopilot.com';
@@ -63,19 +38,12 @@ export function copilotApiHost(accountType, enterpriseHost = null) {
   return 'https://api.githubcopilot.com';
 }
 
-/**
- * The gateway a request goes to. Without a tenant: the exchange's `endpoints.api`, else the
- * account type's host (today's rule). On a tenant `endpoints.api` is used only when GitHub
- * operates it for that tenant (https, no port or credentials, *.<tenant> or *.githubcopilot.com);
- * anything else falls back to copilot-api.<tenant>.
- */
 export function copilotGateway({ apiHost, accountType, enterpriseHost } = {}) {
   if (!enterpriseHost) return apiHost || copilotApiHost(accountType);
   const h = copilotAccountHost({ accountType: GHE_COM_ACCOUNT_TYPE, enterpriseHost });
   return apiHost && (isTenantOrigin(apiHost, h) || isGithubCopilotOrigin(apiHost)) ? apiHost : gheGatewayFallback(h);
 }
 
-/** Headers for github.com / api.github.com calls (device flow, exchange, user). */
 export function githubHeaders(githubToken) {
   return {
     'content-type': 'application/json',
@@ -88,11 +56,6 @@ export function githubHeaders(githubToken) {
   };
 }
 
-/**
- * Headers for a Copilot gateway call (§7.1).
- * @param {string} copilotToken
- * @param {{vision?:boolean, initiator?:'user'|'agent', requestId?:string}} [opts]
- */
 export function copilotHeaders(copilotToken, { vision = false, initiator = 'user', requestId } = {}) {
   return {
     authorization: `Bearer ${copilotToken}`,
@@ -110,12 +73,10 @@ export function copilotHeaders(copilotToken, { vision = false, initiator = 'user
 }
 
 function cryptoRandomId() {
-  // UUID v4 without importing crypto at module load (keeps the leaf cheap).
   const h = [...Array(32)].map(() => Math.floor(Math.random() * 16).toString(16)).join('');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20)}`;
 }
 
-/** Whether a Messages request carries an image (→ copilot-vision-request). */
 export function bodyHasImage(body) {
   const msgs = body && Array.isArray(body.messages) ? body.messages : [];
   for (const m of msgs) {
@@ -128,11 +89,8 @@ export function bodyHasImage(body) {
   return false;
 }
 
-/** 'agent' when the last message continues a tool loop, else 'user' (§7.1). */
 export function requestInitiator(body) {
   const msgs = body && Array.isArray(body.messages) ? body.messages : [];
-  // The CLI appends its mid-conversation system reminders AFTER the turn they
-  // ride on (…, user[tool_result], system): the turn is the last message before them.
   let i = msgs.length - 1;
   while (i >= 0 && msgs[i] && msgs[i].role === 'system') i -= 1;
   const last = msgs[i];
@@ -142,8 +100,6 @@ export function requestInitiator(body) {
   return 'user';
 }
 
-// ── GitHub's refusal of the token exchange ───────────────────────────────────
-
 const REFUSAL_BODY_CAP = 8 * 1024;
 const REFUSAL_MESSAGE_CAP = 300;
 
@@ -152,13 +108,6 @@ const httpsUrl = (v) => {
   try { return new URL(v).protocol === 'https:' ? v : null; } catch { return null; }
 };
 
-/**
- * What GitHub said when it refused the Copilot token exchange: the reason
- * (`error_details.message` / `message`), its link, the notification id and the
- * `X-GitHub-SSO` header. Reads the body once (8 KB cap) and never throws, so it
- * can never replace a 401/403 with a parsing error.
- * @returns {Promise<{message:string|null, url:string|null, sso:{required:boolean,url:string|null}|null, notificationId:string|null}>}
- */
 export async function readGithubRefusal(res) {
   const out = { message: null, url: null, sso: null, notificationId: null };
   try {
@@ -175,18 +124,17 @@ export async function readGithubRefusal(res) {
       out.url = httpsUrl(d.url);
       if (typeof d.notification_id === 'string' && d.notification_id && d.notification_id.length <= 100) out.notificationId = d.notification_id;
     }
-  } catch { /* an unreadable body is "no reason" */ }
+  } catch {}
   try {
     const v = res?.headers?.get?.('x-github-sso');
     if (typeof v === 'string' && v) {
       const m = /\burl=(\S+?)(?:[;,\s]|$)/.exec(v);
       out.sso = { required: /\brequired\b/.test(v), url: m ? httpsUrl(m[1]) : null };
     }
-  } catch { /* no header */ }
+  } catch {}
   return out;
 }
 
-/** GitHub's reason as one sentence fragment; '' when it gave none. */
 export function githubReasonText(g) {
   if (!g) return '';
   let text = '';
@@ -199,11 +147,6 @@ export function githubReasonText(g) {
   return text;
 }
 
-/**
- * The text for a Copilot refusal of a credential that is NOT stored (the
- * sign-in poll, a pasted token): never "stored token" / "sign in again".
- * @param {{host:string, status:number, login?:string, github?:object|null, via?:'sign-in'|'token'}} p
- */
 export function copilotRefusalText({ host, status, login = '', github = null, via = 'sign-in' }) {
   const lead = via === 'token'
     ? `GitHub refused Copilot access for this token on ${host} (${status})`
@@ -215,13 +158,6 @@ export function copilotRefusalText({ host, status, login = '', github = null, vi
   return `${lead}${reason ? `: ${reason}` : ' and gave no reason'}. ${step}`;
 }
 
-// ── device flow ──────────────────────────────────────────────────────────────
-
-/**
- * Start the GitHub device flow. Returns the code the user types at
- * <host>/login/device plus the poll interval and the `host` it was issued on.
- * @param {{fetch?:typeof fetch, enterpriseHost?:string|null}} [deps]
- */
 export async function startDeviceFlow({ fetch: f = globalThis.fetch, enterpriseHost = null } = {}) {
   const { host, web } = gheUrls(enterpriseHost);
   const r = await f(`${web}/login/device/code`, {
@@ -245,13 +181,6 @@ export async function startDeviceFlow({ fetch: f = globalThis.fetch, enterpriseH
   };
 }
 
-/**
- * One poll of the device flow. `{pending:true}` while the user has not
- * approved yet (also for slow_down, with `interval` raised), `{ok:true, token}`
- * once approved, `{error}` when the code expired or was denied.
- * @param {string} deviceCode
- * @param {{fetch?:typeof fetch, enterpriseHost?:string|null}} [deps]
- */
 export async function pollDeviceFlow(deviceCode, { fetch: f = globalThis.fetch, enterpriseHost = null } = {}) {
   const { host, web } = gheUrls(enterpriseHost);
   const r = await f(`${web}/login/oauth/access_token`, {
@@ -267,7 +196,6 @@ export async function pollDeviceFlow(deviceCode, { fetch: f = globalThis.fetch, 
   return { error: j.error_description || j.error || `GitHub answered ${r.status}` };
 }
 
-/** The GitHub login of the token's user (display only). */
 export async function githubLogin(githubToken, { fetch: f = globalThis.fetch, enterpriseHost = null } = {}) {
   const r = await f(`${gheUrls(enterpriseHost).api}/user`, { headers: githubHeaders(githubToken) });
   if (!r.ok) throw new Error(`GitHub /user answered ${r.status}`);
@@ -275,23 +203,16 @@ export async function githubLogin(githubToken, { fetch: f = globalThis.fetch, en
   return typeof j.login === 'string' ? j.login : '';
 }
 
-// ── token exchange (memory cache) ────────────────────────────────────────────
-
 const REFRESH_MARGIN_S = 60;
-const cache = new Map();   // `${host}\n${githubToken}` -> { token, expiresAt (ms), apiHost }
-const refusalLogged = new Map();   // `${host}|${status}|${message}` -> last logged at (ms)
+const cache = new Map();
+const refusalLogged = new Map();
 const REFUSAL_LOG_EVERY_MS = 10 * 60 * 1000;
 const defaultLog = (line) => console.warn(line);
-/** A link for the server log: origin and path only; the query, fragment and any credentials are dropped. */
 const logSafeUrl = (v) => {
   try { const u = new URL(v); return `${u.origin}${u.pathname}`; } catch { return String(v).split(/[?#]/)[0]; }
 };
 const cacheKey = (githubToken, enterpriseHost) => `${enterpriseHost || 'github.com'}\n${githubToken}`;
 
-/**
- * One server-log line per distinct refusal per 10 minutes; the GitHub token never appears in it,
- * and GitHub's link is logged without its query or fragment (the user-facing message keeps it whole).
- */
 function logRefusal({ log, now, githubToken, url, host, status, github }) {
   const dedupeKey = `${host}|${status}|${github.message || ''}`;
   const at = now();
@@ -304,19 +225,9 @@ function logRefusal({ log, now, githubToken, url, host, status, github }) {
   const line = `[worca] copilot: token exchange ${url} answered ${status}${github.message ? `: ${github.message}` : ' with no reason'}`
     + `${github.url ? ` (${logSafeUrl(github.url)})` : ''}${github.notificationId ? ` [notification ${github.notificationId}]` : ''}`
     + `${github.sso ? ` [sso${github.sso.required ? ' required' : ''}]` : ''}`;
-  try { log(line.split(githubToken).join('[redacted]')); } catch { /* logging must not mask the refusal */ }
+  try { log(line.split(githubToken).join('[redacted]')); } catch {}
 }
 
-/**
- * A live Copilot token for `githubToken`, exchanged on first use and refreshed
- * before expiry. Returns `{token, apiHost}`; `apiHost` is the gateway the
- * exchange named (`endpoints.api`) or null.
- * @param {string} githubToken
- * A 401/403 throws `code: 'AUTH'` with the status, the `host` and GitHub's own
- * reason (`github`, see readGithubRefusal); the message is the STORED-token
- * wording, which the sign-in poll re-words from those fields.
- * @param {{fetch?:typeof fetch, now?:() => number, force?:boolean, enterpriseHost?:string|null, log?:(line:string)=>void}} [deps]
- */
 export async function copilotToken(githubToken, { fetch: f = globalThis.fetch, now = Date.now, force = false, enterpriseHost = null, log = defaultLog } = {}) {
   if (!githubToken) throw Object.assign(new Error('not signed in to GitHub Copilot'), { code: 'NOT_SIGNED_IN' });
   const key = cacheKey(githubToken, enterpriseHost);
@@ -344,23 +255,17 @@ export async function copilotToken(githubToken, { fetch: f = globalThis.fetch, n
   return { token: j.token, apiHost };
 }
 
-/** Drop a cached Copilot token (after a 401 from the gateway). */
 export function invalidateCopilotToken(githubToken, { enterpriseHost = null } = {}) { cache.delete(cacheKey(githubToken, enterpriseHost)); }
-/** Test hook. */
 export function _resetCopilotCache() { cache.clear(); refusalLogged.clear(); }
-
-// ── models + quota ───────────────────────────────────────────────────────────
 
 const REASONING_ID_RE = /^(o\d|gpt-5|codex|.*-thinking|.*reasoning)/i;
 
-/** Normalize one entry of Copilot's /models list to worca's shape (§8.4). */
 export function normalizeCopilotModel(m) {
   if (!m || typeof m !== 'object' || typeof m.id !== 'string') return null;
   const caps = m.capabilities && typeof m.capabilities === 'object' ? m.capabilities : {};
   const supports = caps.supports && typeof caps.supports === 'object' ? caps.supports : {};
   const limits = caps.limits && typeof caps.limits === 'object' ? caps.limits : {};
   const vendor = typeof m.vendor === 'string' ? m.vendor : '';
-  // Copilot lists a model's reasoning-effort levels (an array); older payloads sent `true`.
   const efforts = Array.isArray(supports.reasoning_effort)
     ? REASONING_EFFORT_LEVELS.filter((e) => supports.reasoning_effort.includes(e))
     : null;
@@ -386,19 +291,10 @@ export function normalizeCopilotModel(m) {
   };
 }
 
-/** Whether a normalized Copilot model is an Anthropic (Claude) one → native passthrough. */
 export function isAnthropicVendor(m) {
   return /anthropic/i.test(m.vendor || '') || /^claude/i.test(m.id || '');
 }
 
-/**
- * The wire protocol an imported Copilot model is driven through
- * (2026-09-23-bridge-openai-responses-design.md §11): Anthropic models pass
- * through; an OpenAI model uses the Responses API whenever Copilot serves it
- * there (its reasoning then carries across tool turns); any other model uses
- * it only when Copilot serves it nowhere else; no endpoint list (legacy
- * models) → chat completions.
- */
 export function copilotApiFor(m) {
   if (isAnthropicVendor(m)) return 'anthropic';
   const eps = Array.isArray(m.endpoints) ? m.endpoints : null;
@@ -406,13 +302,6 @@ export function copilotApiFor(m) {
   return 'openai-chat';
 }
 
-/**
- * Worca efforts for an imported Copilot model: every effort (undefined) for an
- * Anthropic model; the Worca efforts among the model's listed levels when
- * Copilot lists them (all four → undefined; none in common → medium, which the
- * bridge maps to the nearest listed level); else every effort for a reasoning
- * model and medium otherwise.
- */
 export function copilotEfforts(m) {
   if (isAnthropicVendor(m)) return undefined;
   if (Array.isArray(m.reasoningEfforts) && m.reasoningEfforts.length) {
@@ -423,11 +312,8 @@ export function copilotEfforts(m) {
   return m.reasoning ? undefined : ['medium'];
 }
 
-/** The catalog id a Copilot import gives model `id`. The one rule: the listing, the import and setup's
- *  pending roles all use it (provider-ops.mjs re-exports it). */
 export const copilotCatalogId = (id) => `copilot-${id}`;
 
-/** The catalog entry an import creates for a Copilot model (§8.4). */
 export function catalogEntryForCopilotModel(m) {
   const api = copilotApiFor(m);
   const capabilities = {
@@ -445,11 +331,6 @@ export function catalogEntryForCopilotModel(m) {
   };
 }
 
-/**
- * The Copilot models list, normalized. Chat models only.
- * @param {string} githubToken
- * @param {{accountType?:string, enterpriseHost?:string|null, fetch?:typeof fetch}} [deps]
- */
 export async function listCopilotModels(githubToken, { accountType = 'individual', enterpriseHost = null, fetch: f = globalThis.fetch } = {}) {
   const { token, apiHost } = await copilotToken(githubToken, { fetch: f, enterpriseHost });
   const host = copilotGateway({ apiHost, accountType, enterpriseHost });
@@ -460,10 +341,6 @@ export async function listCopilotModels(githubToken, { accountType = 'individual
   return data.map(normalizeCopilotModel).filter((m) => m && (!m.type || m.type === 'chat'));
 }
 
-/**
- * The premium-request quota snapshot, or null when the account exposes none.
- * @returns {Promise<{used:number|null, entitlement:number|null, remaining:number|null, percentRemaining:number|null, unlimited:boolean, resetDate:string|null}|null>}
- */
 export async function copilotUsage(githubToken, { fetch: f = globalThis.fetch, enterpriseHost = null } = {}) {
   const r = await f(`${gheUrls(enterpriseHost).api}/copilot_internal/user`, { headers: githubHeaders(githubToken) });
   if (!r.ok) return null;

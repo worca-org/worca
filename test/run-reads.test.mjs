@@ -1,7 +1,3 @@
-// test/run-reads.test.mjs — the reads of `GET /api/ask/runs/:id` a chat panel's readers share (chat/run-source.mjs
-// createRunReads): a line in the conversation, the run card beside the chat and a widget row that show one run ask for
-// it once in 30 seconds. Only the request and its raw answer are shared: each reader keeps its own 404 rule, its own
-// retries and its own snapshot, and a read made because something happened always sends its own request.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -17,14 +13,11 @@ const json = (status, body) => ({ ok: status >= 200 && status < 300, status, jso
 const flush = async (n = 20) => { for (let i = 0; i < n; i += 1) await Promise.resolve(); };
 const saved = (over = {}) => ({ state: { id: P, title: 'Fix the login', projectKey: 'app-0001', target: 'project', ...moment(3), ...over }, live: null, extras: null });
 
-/** A fetch whose answers land when the test says so: `sent[i].land(answer)`. */
 function heldFetch() {
   const sent = [];
   const fetch = (url) => new Promise((resolve, reject) => { sent.push({ url: String(url), land: resolve, fail: reject }); });
   return { sent, fetch };
 }
-
-// ---- the shared reads ----
 
 test('two readers of one run: one request in a period, and each has the answer once', async () => {
   let t = 0;
@@ -36,16 +29,13 @@ test('two readers of one run: one request in a period, and each has the answer o
   t = 1_000;
   assert.equal((await b.due(P)).body.n, 1, 'the answer a got a second ago');
   assert.deepEqual(urls, [URL_P]);
-  // The next period: whoever is due first asks, the other takes that answer.
   t = 30_000;
   assert.equal((await a.due(P)).body.n, 2);
   t = 31_000;
   assert.equal((await b.due(P)).body.n, 2);
   assert.equal(urls.length, 2);
-  // A reader never gets an answer it has had, however young it is.
   assert.equal((await b.due(P)).body.n, 3);
   assert.equal(urls.length, 3);
-  // Another run is another request.
   await a.due('c3d4e5f6');
   assert.equal(urls.at(-1), '/api/ask/runs/c3d4e5f6');
 });
@@ -82,7 +72,6 @@ test('a first read joins the one already out; a fresh one never does', async () 
   sent[0].land(json(200, { n: 1 }));
   sent[1].land(json(200, { n: 2 }));
   assert.deepEqual([(await first).body.n, (await joined).body.n, (await own).body.n], [1, 1, 2]);
-  // Nothing out: a first read sends its own.
   a.first(P);
   assert.equal(sent.length, 3);
 });
@@ -113,7 +102,6 @@ test('an older answer that lands late never replaces a newer one', async () => {
   sent[0].land(json(200, { n: 1 }));
   assert.equal((await slow).body.n, 1);
   assert.equal((await c.due(P)).body.n, 2, 'the newest one asked, not the last one to land');
-  // The reader that has the newer answer is not given the older one either.
   b.due(P);
   assert.equal(sent.length, 3);
 });
@@ -127,9 +115,6 @@ test('no fetch, one that throws at once and an answer that is not JSON are failu
   assert.deepEqual(await createRunReads({ fetch: async () => json(404, { error: 'not found' }) }).reader().first(P), { status: 404, ok: false, body: null });
 });
 
-// ---- the three readers over them ----
-
-/** A line, the card's facts and a widget's facts over one panel's reads, with one clock and no live run. */
 function panel(t, { answer, store = null, ended = false } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   let clock = Date.parse('2026-12-05T12:00:00.000Z');
@@ -149,7 +134,6 @@ function panel(t, { answer, store = null, ended = false } = {}) {
   return {
     box, urls, source, card, widget, follow,
     open() { source.read(); card.want([follow]); widget.want([{ kind: 'run', id: P }]); },
-    /** Time passes a second at a time, as the panel's tick does. */
     async pass(seconds) {
       for (let i = 0; i < seconds; i += 1) {
         clock += 1000;
@@ -190,18 +174,15 @@ test('each reader keeps its own rule for a run the server does not know', async 
   assert.equal(p.urls.length, 1);
   assert.equal(p.source.gone, true, 'the line says it is not found');
   assert.equal(p.widget.facts('run', P), null, 'the widget row is gone for good');
-  // The card waits for a row that is not written yet: it asks every 2 s.
   await p.pass(2);
   assert.equal(p.urls.length, 2);
   await p.pass(2);
   assert.equal(p.urls.length, 3);
-  // Once the chat says that run ended, the card stops; the line asks on, every 30 s.
   p.card.want([{ ...p.follow, ended: true }]);
   await p.pass(4);
   const before = p.urls.length;
   await p.pass(20);
   assert.equal(p.urls.length, before);
-  // The line is due 30 s after its own read: the card's last answer is of this period, and the line has not had it.
   p.box.answer = () => json(200, saved());
   await p.pass(3);
   assert.equal(p.urls.length, before);
@@ -256,7 +237,6 @@ test('a new ending of a run this tab holds is read by each reader for itself', a
   p.widget.facts('steps', P);
   assert.equal(p.urls.length, 3);
   await flush();
-  // Over: nobody asks again.
   await p.pass(90);
   assert.equal(p.urls.length, 3);
   p.close();
@@ -279,19 +259,16 @@ test('what happened to a run is read by its line itself, though another reader a
   const over = () => json(200, saved({ status: 'done' }));
   let t = 0;
   const { sent, fetch } = heldFetch();
-  /** A line and another reader over one panel's reads. */
   const pair = (store = null) => {
     sent.length = 0;
     const reads = createRunReads({ fetch, now: () => t });
     return { other: reads.reader(), line: createRunSource({ store, reads, ident: { pipelineId: P, runId: store ? 'r1' : null }, now: () => t }) };
   };
-  // The run this tab holds ended.
   const ended = { source: 'live', runId: 'r1', pipelineId: P, status: 'done', terminal: true, run: moment(3) };
   let { other, line } = pair({ get: () => ended, byPipeline: () => ended });
   other.first(P);
   line.settle();
   assert.equal(sent.length, 2, 'the other answer may predate the end');
-  // It ended without its results: one more read, after the pause.
   ({ other, line } = pair());
   line.read();
   sent[0].land(over());
@@ -301,7 +278,6 @@ test('what happened to a run is read by its line itself, though another reader a
   assert.equal(sent.length, 2);
   line.tick(true);
   assert.equal(sent.length, 3, 'the late read');
-  // An action while the line's read is out: once more after it.
   ({ other, line } = pair());
   line.read();
   line.refresh();

@@ -1,6 +1,3 @@
-// test/run-start.test.mjs — starting a run (ui/server/run-start.mjs): in which order a start is refused and with what
-// words, which options each target hands the run, what an in-process start may add that an HTTP body may not, and whose
-// presets, name and tag rules a start goes by. The harness of every started run is held: nothing here runs a step.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -29,12 +26,11 @@ useTempHome(after, 'worca-run-start-');
 useSandboxHome(after);
 const saved = {};
 const setEnv = (env) => { for (const [k, v] of Object.entries(env)) { if (!(k in saved)) saved[k] = process.env[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
-// Several people behind one address; the tag settings are read from the sandbox home.
 setEnv({ WORCA_MOCK: '1', WORCA_FLAGS: undefined, WORCA_IDENTITY_HEADER: 'x-test-user', WORCA_IDENTITY_TRUSTED_PROXIES: '127.0.0.1,::1', WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
 
 const real = { run: RunHarness.prototype.run, resume: RunHarness.prototype.resume, gate: RunHarness.prototype.engineStartRefusal };
-let run = () => new Promise(() => {});   // what a started run does: it waits, unless a test says otherwise
-const built = [];                        // the options of every run the server built and asked for its engine, in order
+let run = () => new Promise(() => {});
+const built = [];
 let mod; let srv; let base; let repo; let other; let ws; let earlier;
 
 before(async () => {
@@ -54,7 +50,7 @@ before(async () => {
   earlier = (await seedPipeline(repo, { title: 'spent', status: 'done' })).id;
   recordCostDelta({ pipelineId: earlier, amountUsd: 5, tsMs: Date.now() });
 });
-beforeEach(() => mod._testing.ctx.runs.clear());   // the runs of the row before are held for good
+beforeEach(() => mod._testing.ctx.runs.clear());
 after(async () => {
   Object.assign(RunHarness.prototype, { run: real.run, resume: real.resume, engineStartRefusal: real.gate });
   mod._testing.ctx.runs.clear();
@@ -68,14 +64,12 @@ async function send(method, path, body, who = ANA) {
   return { status: r.status, body: await r.json() };
 }
 const start = (body, who) => send('POST', '/api/run', body, who);
-/** A start the server itself makes: `fields` are what no HTTP body can say. */
 async function startInside(body, fields = {}, headers = {}) {
   let out = null;
   const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { out = { status: this.statusCode, body: b }; return this; } };
   await mod._testing.startRunHandler({ body, headers, ...fields }, res);
   return out;
 }
-/** The started run's entry and options; fails with the refusal when there is none. */
 function started(r) {
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const entry = mod._testing.ctx.runs.get(r.body.runId);
@@ -85,8 +79,6 @@ function started(r) {
 const inHours = (h) => new Date(Date.now() + h * 3600e3).toISOString();
 const CODEX_REFUSED = /^engine codex: guardrail set "normal" has permission rules this engine cannot enforce/;
 
-/** Send one body again and again. Each row is what it is refused with now, and what is then put right; the order of the
- *  rows is the order of the checks, so a check that moves up or down fails here. */
 async function refusedInTurn(body, rows) {
   for (const [status, error, repair, more = {}] of rows) {
     const r = await start(body);
@@ -192,7 +184,7 @@ test('a project: the folder, the branch, the prompt file, the team cap, the run 
       [400, 'no run or scheduled run has id gone', { after: undefined }],
       [422, MISSING, { tags: ['cc:4410'] }, { fields: { tags: MISSING } }],
       [409, CODEX_REFUSED, { scheduledFor: inHours(2) }, { code: 'engine-refused', overridable: true, engines: ['codex'] }],
-      [409, CODEX_REFUSED, {}, { code: 'engine-refused', overridable: true, engines: ['codex'] }],   // told now, not when it fires
+      [409, CODEX_REFUSED, {}, { code: 'engine-refused', overridable: true, engines: ['codex'] }],
     ]);
   }));
 });
@@ -224,7 +216,7 @@ test('no project and a workspace: their own checks, in order', async () => {
     ]);
   });
   await withTeamCap({}, async () => {
-    const cap = await start({ workspaceId: ws.id, prompt: 'do it', sourceBranch: '-x' });   // asked before the members are looked at
+    const cap = await start({ workspaceId: ws.id, prompt: 'do it', sourceBranch: '-x' });
     assert.deepEqual([cap.status, cap.body.error, cap.body.code, cap.body.needsPolicyAck], [403, 'team total cap reached ($5.00 >= $2.00 this month, acme/gateway)', 'team_total', true]);
     assert.deepEqual(Object.keys(cap.body), ['error', 'code', 'policy', 'needsPolicyAck']);
   });
@@ -235,7 +227,7 @@ test('past the team cap: who went on and why is kept, for a start and for a resu
   await withTeamCap({}, async () => {
     started(await start({ projectDir: repo, prompt: 'x', pastTeamCap: true, policyReason: 'the release is today' }));
     assert.deepEqual(kept(), [[ANA, 'the release is today']]);
-    started(await start({ projectDir: repo, prompt: 'x' }, BO));   // once for everybody, until the window ends
+    started(await start({ projectDir: repo, prompt: 'x' }, BO));
   });
   await withTeamCap({}, async () => {
     const paused = (await seedPipeline(repo, { title: 'held', status: 'paused', resumePoint: graphResumePoint({ pipelineDir: repo }),
@@ -253,7 +245,7 @@ test('past the team cap: who went on and why is kept, for a start and for a resu
 });
 
 test('a Folder project: neither a start nor a resume looks for its team policy with git', async () => {
-  const folder = gitDir('run-start-plain');   // git could be asked about it, and would leave its answer
+  const folder = gitDir('run-start-plain');
   await addProject({ name: 'plain', path: folder, vcs: 'none' });
   assert.equal(started(await start({ projectDir: folder, prompt: 'x' })).opts.workMode, 'folder');
   const paused = (await seedPipeline(folder, { title: 'held', status: 'paused', resumePoint: graphResumePoint({ pipelineDir: folder }), branch: { workMode: 'folder', runRootMode: 'detached' } })).id;
@@ -274,7 +266,6 @@ test('one live defragment per scope, whichever target asks for it', async () => 
 });
 
 const PLAN = '# Billing page\n\nAdd a billing page to settings. It lists invoices.\n';
-/** The options the server built while `fn` ran, as [option names, names under `claude`]. */
 async function keysOf(fn) {
   const from = built.length;
   const r = await fn();
@@ -287,7 +278,6 @@ async function keysOf(fn) {
 test('the options a run is built with, for each target, with nothing asked and with everything asked', async () => {
   const less = { prompt: 'do it' };
   const optOut = { mcpOptOut: ['general|manual:pg', 'general|manual:gone'] };
-  // The agent settings of one run, a tracker's task, a preset's setup, files, labels: what a person may add to any start.
   const more = { promptMarkdown: 'do it', title: 'Billing', tags: ['client:acme'], labels: ['web'], nightMode: true, humanInLoop: false, rerunOf: earlier,
     overlay: { nodes: { n_plan: { askQuestions: false } } }, engine: 'codex', allowUnguardedEngine: true, ...optOut };
   const inside = { _startedBy: 'watch', _prWatchRunId: 'w1', _reportTo: { plugin: 'p', taskId: 't' }, _roundOf: { pipelineId: 'p1', round: 2 } };
@@ -300,7 +290,6 @@ test('the options a run is built with, for each target, with nothing asked and w
   const NO_PROJECT = `${RUN} pipelineId projectDir projectKey workMode`;
   const WORKSPACE = `${RUN} branch labels prAuto sync workspace`;
   const PROJECT = `${RUN} branch labels prAuto projectDir sync workMode`;
-  // What a schedule builds only to hear the engine's refusal: it has no start of its own yet.
   const ASKED = 'agentsDir claude guardrailsId mcpOptOut prompt title workflowId';
   const ALL = 'mcpOptOut nightMode overlay rerunOf runSetup source';
   const INSIDE = 'auto prWatchRunId reportTo';
@@ -308,7 +297,7 @@ test('the options a run is built with, for each target, with nothing asked and w
   const defrag = { projectDir: repo, prompt: 'tidy', workflowId: 'wf_memory_defrag', memoryScope: 'project', model: 'claude-sonnet-5', effort: 'medium' };
   const planned = { plan: { text: PLAN }, workflowId: 'wf_auto' };
   const fired = (n) => ({ ...inside, _internal: { ticket: { ...ticket, id: `${ticket.id.slice(0, -1)}${n}` } } });
-  const rows = [   // [what is started, how, the option names, the names under claude]
+  const rows = [
     ['no project', () => start({ noProject: true, ...less }), `${NO_PROJECT} runSetup`, HELD],
     ['no project, all', () => start({ noProject: true, ...more, noMemory: true }), `${NO_PROJECT} ${ALL} noMemory`, `${ENGINE} permissionMode`],
     ['no project, defragment', () => start({ ...defrag, projectDir: undefined, noProject: true, memoryScope: 'global' }), `${NO_PROJECT} memoryScope`, `${HELD} effort model`],
@@ -340,7 +329,7 @@ test('what only the server may say: each field of an in-process start reaches th
   const issue = { type: 'github', kind: 'issue', repo: 'acme/gateway', number: 7, url: 'https://github.com/acme/gateway/issues/7', title: 'Seven', prompt: 'fix it' };
   const at = inHours(0);
   const body = { projectDir: repo, prompt: 'do it' };
-  const rows = [   // [the field, the body, the fields, what to read, its value]
+  const rows = [
     ['_startedBy', body, { _startedBy: 'watch', _startedBySource: 'operator' }, ({ opts, entry }) => [opts.startedBy, opts.startedBySource, entry.startedBy], ['watch', 'operator', 'watch']],
     ['_startedBy, no source', body, { _startedBy: 'requirements' }, ({ opts }) => [opts.startedBy, opts.startedBySource], ['requirements', null]],
     ['_runId', body, { _runId: id(1) }, ({ entry }) => entry.id, id(1)],
@@ -409,7 +398,6 @@ test('two people: each start carries its own name and reads its own presets', as
   assert.equal(started(await start({ projectDir: repo, prompt: 'x' }, BO)).opts.startedBy, BO);
   const tidy = started(await send('POST', `/api/memory/projects/${projectKey(repo)}/defragment`, {}, BO));
   assert.deepEqual([tidy.opts.startedBy, tidy.opts.startedBySource], [BO, 'header'], 'the tidy-up of the Memory page is its own');
-  // A fired ticket reads the preset as the person who made the schedule, whoever that is now.
   const ticket = { id: '00000009-0000-4000-8000-0000000000aa', runAt: inHours(0) };
   started(await startInside({ ...body, internal: { presetOwner: ANA, startedBy: ANA } }, { _internal: { ticket } }));
   assert.equal((await startInside({ ...body, internal: { presetOwner: BO, startedBy: ANA } }, { _internal: { ticket } })).status, 404);
@@ -422,7 +410,6 @@ test('the tag rule holds for a person, whatever their name, and not for what the
     const MISSING = { status: 422, body: { error: 'Add Cost centre to start', fields: { tags: 'Add Cost centre to start' } } };
     for (const who of [ANA, 'pr-watch', 'requirements', 'local']) assert.deepEqual(await start(body, who), MISSING, who);
     assert.deepEqual(await startInside(body, {}, { 'x-test-user': 'pr-watch' }), MISSING);
-    // Its requirements start is a person's: only Watch PR's own name is let through.
     assert.deepEqual(await startInside(body, { _startedBy: 'requirements' }), MISSING);
     for (const [fields, b = body] of [
       [{ _startedBy: 'pr-watch' }], [{ _prWatchRunId: 'w1' }], [{ _resolveOf: { runId: 'r1' } }], [{ _automation: true }], [{ _cardStart: true }], [{ _internal: ticket(1) }],
@@ -430,7 +417,6 @@ test('the tag rule holds for a person, whatever their name, and not for what the
       [{ _workspaceScan: { id: ws.id, name: 'Shop', projectPaths: [repo, other], description: '' } }, { workspaceId: ws.id, prompt: 'x', workflowId: 'wf_workspace_scan' }],
     ]) started(await startInside({ ...b }, fields));
     started(await start({ ...body, workflowId: 'wf_memory_defrag', memoryScope: 'project' }));
-    // A person may only use key:value tags; what the server starts keeps the ones it was given.
     assert.match((await start({ ...body, tags: ['spike'] })).body.error, /a tag is key:value/);
     assert.deepEqual(started(await startInside({ ...body, tags: ['spike'], labels: ['ok', ''] }, { _startedBy: 'pr-watch' })).opts.tags, ['spike']);
   });
@@ -448,7 +434,6 @@ test('a run that ends or fails: its entry, the frames tabs get, and the run that
   await failed.launch;
   assert.deepEqual([failed.status, failed.settled, failed.events.at(-1)], ['error', true, { runId: failed.id, type: 'error', message: 'no disk' }]);
   assert.deepEqual([about(failed.id), settled(failed.id)], [['no disk'], true]);
-  // A test try is in no tab's list, so its failure must not make one up there.
   const hidden = started(await startInside({ noProject: true, prompt: 'x' }, { _workflowTest: { use: 'draft' } })).entry;
   await hidden.launch;
   assert.deepEqual([hidden.status, about(hidden.id), settled(hidden.id)], ['error', [], true]);
@@ -456,7 +441,6 @@ test('a run that ends or fails: its entry, the frames tabs get, and the run that
   const ended = started(await start({ projectDir: repo, prompt: 'x' })).entry;
   await ended.launch;
   assert.deepEqual([ended.status, ended.settled, about(ended.id), settled(ended.id)], ['starting', true, [], true]);
-  // The test runner may refuse the run it is handed: nothing of it stays.
   const count = mod._testing.ctx.runs.size;
   const refused = await startInside({ noProject: true, prompt: 'x' }, { _workflowTest: { use: 'draft', onOrch: () => { throw new Error('the test is over'); } } });
   assert.deepEqual([refused.status, refused.body], [500, { error: 'the test is over' }]);
@@ -489,8 +473,6 @@ test('a chat card taken while its start is checked: the start is withdrawn', asy
   assert.equal((await start({ ...body, ...ok })).status, 409, 'a card starts one run');
 });
 
-/** A run start of its own on a small context: what a start asks the server for, and nothing else of the server. `told`
- *  is what the context was told, in order. */
 function ownRunStart({ deps = {}, ...over } = {}) {
   const told = [];
   const tell = (name, back) => (...args) => { told.push([name, ...args]); return back; };
@@ -522,7 +504,6 @@ test('startRun needs no server and no request: a body, an origin and a small con
   const shared = { projectDir: repo, prompt: 'x' };
   assert.equal((await own.startRun(shared, { caller: callerOf(ANA), startedBy: 'watch', startedBySource: 'operator', runId: 'b' })).status, 200);
   assert.deepEqual([own.ctx.runs.get('b').orch.opts.startedBy, own.ctx.runs.get('b').orch.opts.startedBySource], ['watch', 'operator']);
-  // Only the server says that Watch PR started a run: a person who signs in under that name is a person.
   assert.equal((await own.startRun({ ...shared }, { caller: callerOf('pr-watch'), runId: 'c' })).status, 200);
   assert.deepEqual([own.ctx.runs.get('c').orch.opts.startedBy, 'exempt' in own.ctx.runs.get('c').orch.opts.prAuto], ['pr-watch', false], 'its pull request is opened like anybody\'s');
 
@@ -542,7 +523,7 @@ test('one defragment per memory scope: a start holds the scope while it is check
   const defrag = (runId, at, memoryScope) => own.startRun({ ...target[at], prompt: 'tidy up', workflowId: 'wf_memory_defrag', memoryScope, sourceBranch: undefined }, { caller: callerOf(ANA), runId });
   const first = defrag('first', 'a', 'global');
   const inRepo = defrag('in-repo', 'a', 'project');
-  await waiting;   // both are past their check, and neither is a live run yet
+  await waiting;
   const late = Promise.all([defrag('second', 'b', 'global'), defrag('third', 'none', 'global'), defrag('fourth', 'a', 'project')]);
   const refusal = (runId) => ({ status: 409, body: { error: 'a defragment run for this memory scope is already live', runId } });
   const answers = await Promise.race([late, new Promise((r) => { setTimeout(r, 2000, 'they wait too'); })]);
@@ -552,7 +533,6 @@ test('one defragment per memory scope: a start holds the scope while it is check
   assert.deepEqual([...own.ctx.runs.keys()].sort(), ['first', 'in-repo']);
   assert.deepEqual(await defrag('fifth', 'b', 'global'), refusal('first'), 'and now it is the live run that has it');
 
-  // Whatever ends a start without a run lets go of the scope: an error, or a refusal that comes later.
   for (const [at, scope] of [['none', 'global'], ['b', 'project']]) {
     own.ctx.runs.clear();
     mcp = async () => { throw new Error('no such column'); };
@@ -566,11 +546,11 @@ test('one defragment per memory scope: a start holds the scope while it is check
 });
 
 test('the key a start needs is asked of the caller, and of nobody for one that is no shared sign-in', async (t) => {
-  process.env.WORCA_MOCK = '';   // a mock run needs no key
+  process.env.WORCA_MOCK = '';
   t.after(() => { process.env.WORCA_MOCK = '1'; });
   const asked = [];
   const own = ownRunStart({ serverMockMode: () => false, deps: { brokerRefusalFor: async (personOf, models) => { asked.push([personOf(), models]); return personOf() === BO ? 'Add your own key first' : null; } } });
-  const body = { projectDir: repo, prompt: 'x', model: ' claude-sonnet-5 ', guardrailsId: 5 };   // the next check refuses whoever gets past this one
+  const body = { projectDir: repo, prompt: 'x', model: ' claude-sonnet-5 ', guardrailsId: 5 };
   const past = { status: 400, body: { error: 'guardrailsId must be a string' } };
   assert.deepEqual(await own.startRun(body, { caller: callerOf(BO) }), { status: 409, body: { error: 'Add your own key first', code: 'credential-missing' } });
   assert.deepEqual(await own.startRun(body, { caller: callerOf(ANA) }), past);
@@ -648,7 +628,7 @@ test('launchEntry: how a run ends, and what a resume that lost its claim does in
     const ok = await endOf(null, on);
     assert.deepEqual([ok.entry.status, ok.entry.settled, ok.entry.events, ok.seen, ok.told], ['running', true, [], ['ran'], settled]);
     const bad = await endOf(new Error('no disk'), on);
-    assert.deepEqual([bad.entry.status, bad.entry.events, bad.seen, bad.told], ['error', [{ runId: 'r1', type: 'error', message: 'no disk' }], ['ran'], [['frame'], ['question closed'], ['awake'], ...settled]]);   // #1659: an ended run is asked nothing
+    assert.deepEqual([bad.entry.status, bad.entry.events, bad.seen, bad.told], ['error', [{ runId: 'r1', type: 'error', message: 'no disk' }], ['ran'], [['frame'], ['question closed'], ['awake'], ...settled]]);
   }
   const claim = await endOf(lost(), onLost);
   assert.deepEqual([claim.entry.status, claim.entry.events, claim.seen, claim.told], ['running', [], ['ran', 'lost, settled: true'], []], 'nothing is told: this entry never ran');

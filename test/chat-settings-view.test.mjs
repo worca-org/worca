@@ -1,5 +1,3 @@
-// test/chat-settings-view.test.mjs — pure renderers for the Settings
-// "Chat notifications" card (design §4.8): render + collect round-trip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -115,8 +113,6 @@ test('chat settings are divided rows: event rows and web fields sit in .drows, t
   assert.ok(web.querySelector('#askWebDomains').closest('.drow').classList.contains('drow-wide'), 'the domain list is a wide row');
 });
 
-// #555: the delegated Test button in the booted app goes through withButton — busy "Sending…",
-// done "Delivered"; a delivery failure is a card alert naming the chats, and the button skips done.
 async function bootApp(testResults) {
   const { readFileSync } = await import('node:fs');
   const { fileURLToPath, pathToFileURL } = await import('node:url');
@@ -138,7 +134,7 @@ async function bootApp(testResults) {
     return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);

@@ -1,4 +1,3 @@
-// test/design-store-builds.test.mjs — the Design store: builds and agents (plan Task 8).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';

@@ -1,6 +1,3 @@
-// test/api-ask-run-extras.test.mjs — worca Chat P3: what the chat run card's result region reads for a finished run.
-// runCardResults shapes results.json (src/core/results.mjs assembleResults) into counts + the top files by churn;
-// GET /api/ask/runs/:id carries it as `extras` with the last (newest) artifacts and the PR — null while a run is not over.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -15,11 +12,11 @@ import { noProjectWorkDir } from '../src/core/store.mjs';
 import { runCardResults, lastArtifactsWindow, RUN_CARD_ARTIFACTS } from '../src/core/ask/run-card-extras.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);                       // WORCA_HOME is a temp dir from here on; db.mjs opens lazily
+useTempHome(after);
 let mod, srv, base;
 const tmpDirs = [];
 before(async () => {
-  mod = await import('../ui/server.mjs');   // DYNAMIC: evaluated after useTempHome() ran
+  mod = await import('../ui/server.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -85,7 +82,7 @@ test('runCardResults: counts, checks and the top files by churn (ties by path, n
 test('GET /api/ask/runs/:id carries the chat card extras for a finished run (results, artifacts, PR) and null for a running one', async () => {
   const { id, dir } = await seedPipeline(await makeProjectDir(), { title: 'Done run', status: 'done', steps: [] });
   await writeFile(join(dir, 'results.json'), JSON.stringify(RESULTS));
-  recordArtifact(id, 'plan', 'plan.md');             // createPipeline already indexed prompt.md (artifacts.mjs createPipeline)
+  recordArtifact(id, 'plan', 'plan.md');
   persistPrState(id, { url: 'https://github.com/o/r/pull/7', number: 7, state: 'OPEN' });
   const body = await (await fetch(`${base}/api/ask/runs/${id}`)).json();
   assert.equal(body.state.id, id);
@@ -95,7 +92,6 @@ test('GET /api/ask/runs/:id carries the chat card extras for a finished run (res
   assert.equal(body.extras.moreArtifacts, false);
   assert.deepEqual(body.extras.pr, { url: 'https://github.com/o/r/pull/7', number: 7, state: 'OPEN' });
 
-  // Past RUN_CARD_ARTIFACTS the card shows the LAST rows — the newest outputs, not the prompt and the plan.
   for (let i = 0; i < RUN_CARD_ARTIFACTS; i++) recordArtifact(id, 'review', `reviews/r${i}.json`);
   const more = await (await fetch(`${base}/api/ask/runs/${id}`)).json();
   assert.deepEqual(more.extras.artifacts.map((a) => a.relPath), Array.from({ length: RUN_CARD_ARTIFACTS }, (_, i) => `reviews/r${i}.json`));
@@ -119,7 +115,7 @@ test('runCardResults: checks add up across projects; churn counts removals; exac
     { path: 'a-add.mjs', status: 'M', added: 5, removed: 0 }, { path: 'b-del.mjs', status: 'M', added: 0, removed: 9 }] });
   assert.deepEqual(out.topFiles.map((f) => f.path), ['b-del.mjs', 'a-add.mjs'], 'a deletion-heavy file is churn too');
   const { id } = await seedPipeline(await makeProjectDir(), { title: 'Six', status: 'done', steps: [] });
-  for (let i = 0; i < RUN_CARD_ARTIFACTS - 1; i++) recordArtifact(id, 'review', `reviews/s${i}.json`);   // + prompt.md = exactly RUN_CARD_ARTIFACTS
+  for (let i = 0; i < RUN_CARD_ARTIFACTS - 1; i++) recordArtifact(id, 'review', `reviews/s${i}.json`);
   const six = await (await fetch(`${base}/api/ask/runs/${id}`)).json();
   assert.equal(six.extras.artifacts.length, RUN_CARD_ARTIFACTS);
   assert.equal(six.extras.moreArtifacts, false, 'every artifact is already a chip');

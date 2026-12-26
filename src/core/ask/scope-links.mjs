@@ -1,12 +1,6 @@
-// src/core/ask/scope-links.mjs — a No-project chat's scope from the issue / pull request links in a message: the pure
-// rules (the send route in ui/routes/chat/thread-turns.mjs does the I/O). It sits beside scope.mjs because that file
-// may import nothing; this one imports only forge.mjs's parsers. docs/chat-home.md "Scope from a pasted link".
-
 import { linkTargetOf, parseRemoteUrl, sameRepo } from '../forge.mjs';
 
-/** At most this many unique links are read per message; the rest are ignored. */
 export const SCOPE_LINKS_MAX = 20;
-/** A scope card offers at most this many projects (validateScopeSwitch's limit): a longer list is no hint at all. */
 const HINT_MAX = 3;
 const LINK_RE = /https:\/\/[^\s<>()[\]{}"'`]+/g;
 const TRAILING = '.,;:!?';
@@ -20,7 +14,6 @@ function trimLink(url) {
   return url.slice(0, end);
 }
 
-/** The supported links of a message, in order of first appearance, each once: [{ url, target }] (linkTargetOf). */
 export function messageLinkTargets(text) {
   if (typeof text !== 'string') return [];
   const seen = new Set();
@@ -36,7 +29,6 @@ export function messageLinkTargets(text) {
   return out;
 }
 
-/** Every project worca once switched this chat to on its own (a notice block's `autoScope` marker), each key once. */
 export function autoScopeKeys(messages) {
   const keys = [];
   for (const m of Array.isArray(messages) ? messages : []) {
@@ -51,7 +43,6 @@ export function autoScopeKeys(messages) {
 
 const lower = (v) => String(v || '').toLowerCase();
 
-/** The projects one link points at: a repo by sameRepo; an Azure work item only when ONE project is in its org/project. */
 function linkMatches(target, remotes) {
   if (target.kind === 'repo') return remotes.filter(([, r]) => sameRepo(r, target)).map(([p]) => p);
   if (target.kind === 'azure-project') {
@@ -62,13 +53,6 @@ function linkMatches(target, remotes) {
   return [];
 }
 
-/**
- * The decision for one message. links = messageLinkTargets(text); projects = [{ key, name, exists, originUrl }];
- * excluded = keys this chat must not be switched to (scope cards, earlier auto-switches).
- * → { action:'none' } | { action:'switch', projectKey, name } | { action:'ask', candidates:[{ projectKey, name }] }
- * Links that match no project are ignored. Two or more matched projects never switch, even when the exclusions leave
- * one: ambiguity is decided before the exclusions. Pure; never throws.
- */
 export function matchScopeFromLinks({ links = [], projects = [], excluded = [] } = {}) {
   try {
     const remotes = [];

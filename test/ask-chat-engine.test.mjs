@@ -1,4 +1,3 @@
-// test/ask-chat-engine.test.mjs — the chat's engine and the Ask catalog per engine (cascading-settings-design.md D12, D17, §8 test 14).
 import { test, after } from 'node:test';
 import { rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -9,7 +8,6 @@ import { CODEX_EFFORTS } from '../src/core/model-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json lives under $HOME/.worca-cc: askEngine / models.<engine>.ask are user keys, so HOME is a scratch dir too.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 const scratchHome = tmpDir('worca-2b-home-');
 process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -25,9 +23,7 @@ const ROWS = [
   { id: 'gpt-6-astra', label: 'GPT-6 Astra', efforts: [...CODEX_EFFORTS], custom: false, hasEnv: false, engine: 'codex', builtin: true },
   { id: 'gpt-5.5', label: 'GPT-5.5', efforts: [...CODEX_EFFORTS], custom: false, hasEnv: false, engine: 'codex', builtin: true },
 ];
-// Task 0 (a) was NOT CONFIRMED (plans/ask-on-codex-spike.md): CODEX_ASK_LOCKDOWN is null, so by default the catalog hides
-// Codex. These tests inject codexAvailable to cover the catalog a lockable codex gets.
-const mk = (prefs = { engine: 'claude', slots: {} }, { codexAvailable = () => true } = {}) => createAskModels({ listModels: async () => ROWS, pluginModels: () => [], secretStatus: () => [], effortless: () => new Set(), askPrefs: () => prefs, codexAvailable, notInstalled: () => null });   // every engine installed: CI has no codex
+const mk = (prefs = { engine: 'claude', slots: {} }, { codexAvailable = () => true } = {}) => createAskModels({ listModels: async () => ROWS, pluginModels: () => [], secretStatus: () => [], effortless: () => new Set(), askPrefs: () => prefs, codexAvailable, notInstalled: () => null });
 
 test('askCatalog: no Codex rows while this codex cannot be locked down; askEngine codex falls back to claude', async () => {
   const cat = await mk({ engine: 'codex', slots: {} }, { codexAvailable: () => false }).askCatalog();
@@ -107,7 +103,7 @@ test('Cursor models never reach the Ask catalog, and a hand-made pick of one is 
   const { askCatalog, validateModelEffort } = createAskModels({
     listModels: async () => [{ id: 'cursor-m', engine: 'cursor', efforts: [], custom: 'global' }],
     pluginModels: () => [], secretStatus: () => [], askPrefs: () => ({ engine: 'claude', slots: {} }),
-    effortless: () => new Set(),                   // as mk() passes: never read the real bridge state
+    effortless: () => new Set(),
   });
   const cat = await askCatalog({});
   assert.ok(!cat.models.some((m) => m.id === 'cursor-m'));

@@ -1,7 +1,3 @@
-// test/readiness-ui.test.mjs — agent readiness in the real app (ui/public/app.js in jsdom): the chip in the projects
-// list, the report popover on the project page (what it says, how it opens, closes and repaints, what its buttons
-// write) and the project's Settings card. The chip's own words and the popover's model are in readiness-chip.test.mjs;
-// the header chip, the way back from the card and two failed writes are in readiness-project-page.test.mjs.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -20,21 +16,17 @@ const SETTINGS = `projects/${KEY}/settings`;
 const summary = (r) => ({ level: r.level, failingCount: r.counts.mustFix + r.counts.shouldFix, ...r.counts });
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
-/** The fixture report, its checks changed by id and its engines by name. */
 function reportWith({ checks = {}, engines = {}, ...top } = {}) {
   const report = Object.assign(JSON.parse(REPORT), top);
   for (const [id, o] of Object.entries(checks)) Object.assign(report.checks.find((c) => c.id === id), o);
   for (const [name, o] of Object.entries(engines)) Object.assign(report.engines[name], o);
   return report;
 }
-// Codex is used too, so one tool of the popover carries a button (the run engine, Claude Code, never does); one
-// failing repository check and one ignored.
 const twoTools = () => reportWith({
   checks: { 'deps.lockfile': { status: 'fail', title: 'A lockfile', fix: 'Commit the lockfile.' }, 'commands.lint': { status: 'ignored', title: 'A lint command' } },
   engines: { codex: { used: true, setting: 'used', level: 'ready', detected: true, detectedReason: 'AGENTS.md', reasons: [{ kind: 'setting', text: 'set in Settings' }] } },
 });
 
-/** The real app over a small server: `server.report` is the readiness answer, `server.own` the project's own settings. */
 async function boot(server) {
   const { window } = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4321/' }));
   const { wsBox } = installAppDom(window);
@@ -73,7 +65,6 @@ async function boot(server) {
     async changed() { wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'readiness-changed', action: KEY }) }); await settle(); },
     chip: () => doc.querySelector('#proj-detail .pd-rd-slot .pl-rd'),
     pop: () => [...doc.querySelectorAll('.readiness-pop')].find((m) => !m.hidden) || null,
-    /** The report open on the project page, opened by a click on the header chip when it is closed. */
     async report() { if (!app.pop()) await app.click(app.chip()); return app.pop(); },
     button: (host, words) => [...host.querySelectorAll('button')].find((b) => b.textContent === words),
     card: () => doc.querySelector(`.readiness-settings-card[data-key="${KEY}"]`),
@@ -92,7 +83,6 @@ test('the projects list: the chip sits in the title line after the name, and a c
   const row = () => app.doc.querySelector(`#projects-list .pl-item[data-key="${KEY}"]`);
   const chip = row().querySelector('.pl-rd');
   assert.ok(chip, 'the list paints the chip with its rows');
-  // The title line, not the sync column: that one wraps under the sync bar and hides with it.
   assert.deepEqual([...row().querySelector('.pl-title').children].map((n) => n.className), ['pl-name', 'pl-rd-slot']);
   assert.equal(chip.parentNode.className, 'pl-rd-slot');
   assert.equal(row().querySelector('.pl-title').nextElementSibling.className, 'proj-path', 'the path is under the title line');
@@ -117,7 +107,6 @@ test('no fact twice in the popover', async () => {
 });
 
 test('the popover: level chips are .badge, a failing check leads with .issue-sev, the boxes are .disclosure with icons', async () => {
-  // One failing repository check per severity, and one ignored, so every mark is drawn.
   const report = reportWith({ checks: {
     'deps.lockfile': { status: 'fail', fix: 'Commit the lockfile.' },
     'commands.build': { status: 'fail', fix: 'Add a build script.' },
@@ -219,7 +208,6 @@ test('the popover: where it opens, what closes it, what a repaint keeps, and the
 
 test('the popover: its words are text, and its buttons write the project settings', async () => {
   const server = { report: twoTools(), own: { 'readiness.tools': { cursor: 'used', codex: 'used' }, 'readiness.ignore': ['commands.lint', 'gone.check'] } };
-  // A report is server data: markup in it must show as words.
   const markup = '<img src=x>';
   Object.assign(server.report.checks.find((c) => c.id === 'deps.lockfile'), { title: `A lockfile ${markup}`, detail: `none ${markup}`, fix: `Commit it ${markup}` });
   Object.assign(server.report.checks.find((c) => c.id === 'git.repo'), { title: `A repository ${markup}`, detail: `found ${markup}` });

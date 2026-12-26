@@ -1,9 +1,3 @@
-// test/ui-setup-guide-network.test.mjs
-// ui/public/setup-assistant/step-network.mjs — the setup guide's Network step in jsdom (boards 03, 04, 19, 25–30): the
-// route diagram, Direct | Corporate proxy, the proxy form with its Test gate, More, Reset, Auto-detect, the managed and
-// sidecar cases, and the network-only apply on Continue with its inline rows and Retry. Ported from the old dialog's
-// rows (test/ui-setup-assistant.test.mjs, line numbers in each name's comment) with the "sa-" → "sg-" and
-// "Next" → "Continue" word changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TEST_PASS_MS, nextGate, buildApplyBody } from '../ui/public/setup-assistant/answers.mjs';
@@ -12,14 +6,13 @@ import { open, reply, deferred, settle, netServer, check, PROXY_ON, DETECT, DETE
 
 const testBodies = (h) => h.log.filter((r) => r.url === '/api/proxy/test').map((r) => r.body);
 
-// :375, the network part (the device sign-in, roles and Apply half lands with Task 10).
 test('corporate Copilot path: network part: proxy Test → Continue applies the network inline, then the next step opens', async () => {
   const net = netServer();
   const h = await open({ detect: DETECT_PROXY, routes: net.routes });
   try {
     assert.ok(h.doc.querySelector('#setup-modal .card.setup-card.dlg'), 'the card is laid out by layoutDialog');
     assert.equal(h.$('.sg-nav-step[aria-current="step"]').dataset.step, 'welcome');
-    await h.click('.sg-primary');                                      // Start
+    await h.click('.sg-primary');
     assert.equal(h.step(), 'network');
     assert.equal(h.title(), 'Connect this machine to the internet');
     assert.equal(h.$('.sg-env .sg-env-name').textContent, 'Found in your environment');
@@ -40,7 +33,7 @@ test('corporate Copilot path: network part: proxy Test → Continue applies the 
     await h.click('.sg-test');
     assert.equal(h.doc.activeElement, h.$('.sg-test'), 'the repaint keeps focus on Test, not the first control at the top');
     assert.deepEqual(testBodies(h).at(-1).login, { domain: 'ACME', user: 'jdoe', password: 'S3cret!' }, 'the Test carries the typed login');
-    await h.click('.sg-primary');                                      // Continue on Network: a network-only apply
+    await h.click('.sg-primary');
     assert.equal(h.applies().length, 1);
     assert.deepEqual(Object.keys(h.applies()[0].body), ['network'], 'only the network group');
     assert.equal(h.applies()[0].body.network.networkProxy.upstream, 'http://proxy.acme.example:8081');
@@ -60,7 +53,6 @@ test('corporate Copilot path: network part: proxy Test → Continue applies the 
   } finally { h.close(); }
 });
 
-// :437
 test('Network gate: each of host, port, Login and No proxy hosts re-locks Continue after a pass; the pass expires on screen', async () => {
   const h = await open({ entry: 'fix', step: 'network', proxy: PROXY_ON });
   try {
@@ -82,13 +74,12 @@ test('Network gate: each of host, port, Login and No proxy hosts re-locks Contin
     assert.equal(h.next().disabled, false);
     assert.deepEqual(h.queue.map((t) => t.ms), [TEST_PASS_MS], 'one timer: the foot repaints when the pass ends');
     h.clock.t += TEST_PASS_MS;
-    await h.flush();                                                   // the pass timer repaints the foot, no input
+    await h.flush();
     assert.equal(h.next().disabled, true);
     assert.equal(h.status().textContent, 'Test the connection to continue');
   } finally { h.close(); }
 });
 
-// :463
 test('Network gate: changing a field back to the tested value without a new Test keeps Continue locked', async () => {
   const h = await open({ entry: 'fix', step: 'network', proxy: PROXY_ON });
   try {
@@ -112,7 +103,6 @@ test('Network gate: changing a field back to the tested value without a new Test
   } finally { h.close(); }
 });
 
-// :518, with board 27's More labels and the Basic / Digest login hints.
 test('Network › More: timeouts show their defaults and only a changed one is sent; the port note only with a running proxy', async () => {
   const value = (h, k) => h.field(`network.networkProxy.timeouts.${k}`).value;
   const text = (h) => h.$('.sg-body').textContent;
@@ -134,11 +124,10 @@ test('Network › More: timeouts show their defaults and only a changed one is s
     assert.equal(text(h).includes('Leave the port empty and Worca picks a free one each time it starts.'), true, 'what empty means, always');
     assert.equal(h.field('network.networkProxy.fixedPort').placeholder, 'Automatic');
     assert.equal(text(h).includes('Programs already using the old port'), false, 'nothing running: no switch note');
-    await h.type('network.networkProxy.timeouts.idleMs', '300');      // the default again: not sent
+    await h.type('network.networkProxy.timeouts.idleMs', '300');
     await h.type('network.networkProxy.timeouts.connectMs', '90');
     await h.click('.sg-test');
     assert.deepEqual(testBodies(h).at(-1).networkProxy.timeouts, { connectMs: 90000 });
-    // Board 27: the login hints. Basic and Digest cannot use a saved login; NTLMv2 shows the account instead.
     assert.equal(h.$('.sg-login-hint'), null);
     await h.pick('network.networkProxy.auth', 'basic');
     assert.equal(h.$('p.hint.sg-login-hint').textContent, 'Basic sends the password in cleartext and cannot use a saved login: put DOMAIN%5Cuser:password@ in HTTPS_PROXY, or choose NTLMv2.');
@@ -159,7 +148,6 @@ test('Network › More: timeouts show their defaults and only a changed one is s
   } finally { h.close(); }
 });
 
-// :542
 test('Network: Reset to defaults puts login mode, no proxy hosts, local port and timeouts back; host and account stay', async () => {
   const saved = { ...PROXY_ON, settings: { ...PROXY_ON.settings, auth: 'basic', noProxy: ['intranet.example.com'], fixedPort: 18080, timeouts: { connectMs: 90000 } } };
   const h = await open({ entry: 'rerun', proxy: saved });
@@ -180,7 +168,6 @@ test('Network: Reset to defaults puts login mode, no proxy hosts, local port and
   } finally { h.close(); }
 });
 
-// :560
 test('Network: Auto-detect fills host, port and a manual bypass list, says where they came from, and needs a new Test', async () => {
   const found = { found: true, source: 'manual', host: 'proxy.example.com', port: 3128, noProxy: ['*.corp.example.com'], also: [], line: 'From your macOS proxy settings.' };
   const h = await open({ entry: 'rerun', proxy: PROXY_ON, routes: { '/api/proxy/detect': reply(found) } });
@@ -212,7 +199,6 @@ test('Network: Auto-detect fills host, port and a manual bypass list, says where
   } finally { none.close(); }
 });
 
-// :580 — the Apply half ran through the Preferences painter; the body is read through buildApplyBody here.
 test('re-run gate: the saved proxy still needs a Test; Skip keeps it and the body has no network', async () => {
   const h = await open({ entry: 'rerun', proxy: PROXY_ON, routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
   try {
@@ -232,7 +218,6 @@ test('re-run gate: the saved proxy still needs a Test; Skip keeps it and the bod
   } finally { h.close(); }
 });
 
-// :596
 test('a failing Test on the collapsed Found row opens the fields', async () => {
   const h = await open({ detect: DETECT_PROXY, routes: { '/api/proxy/test': reply({ ok: false, results: [{ host: 'api.anthropic.com', ok: false, error: 'refused' }] }) } });
   try {
@@ -243,7 +228,6 @@ test('a failing Test on the collapsed Found row opens the fields', async () => {
     assert.equal(h.$('.sg-env'), null);
     assert.equal(h.next().disabled, true);
   } finally { h.close(); }
-  // A passing Test keeps the row collapsed; while Continue's apply runs the fields show, read-only.
   const net = netServer();
   const g = await open({ detect: DETECT_PROXY, routes: net.routes });
   try {
@@ -257,7 +241,6 @@ test('a failing Test on the collapsed Found row opens the fields', async () => {
   } finally { g.close(); }
 });
 
-// :607
 test('UNTESTED: Continue on Network stays on Network with the error, and Continue stays locked once an input clears it', async () => {
   const err = { field: 'network.networkProxy', code: 'UNTESTED', error: 'Test these proxy settings first…' };
   const h = await open({ entry: 'fix', step: 'network', proxy: PROXY_ON, routes: { '/api/setup/apply': reply(err, 400) } });
@@ -277,7 +260,6 @@ test('UNTESTED: Continue on Network stays on Network with the error, and Continu
   } finally { h.close(); }
 });
 
-// :626
 test('Network applies on Continue: unchanged values post nothing; Direct after a saved proxy applies; a typed account needs its own Test', async () => {
   await checkRows([
     { name: 're-run, saved proxy unchanged: Test, Continue moves on with no apply', run: async () => {
@@ -338,10 +320,10 @@ test('Network applies on Continue: unchanged values post nothing; Direct after a
         await h.click('.sg-primary');
         await net.done(h);
         assert.equal(h.$('.sg-net-saved').textContent, 'The corporate proxy is saved and on.');
-        await h.click('.sg-back');                                   // back to Network
+        await h.click('.sg-back');
         assert.equal(h.step(), 'network');
         await h.click('.sg-test');
-        await h.click('.sg-primary');                                // unchanged now: no second apply
+        await h.click('.sg-primary');
         assert.equal(h.applies().length, 1);
         assert.equal(h.$('.sg-net-saved').textContent, 'The corporate proxy is saved and on.');
       } finally { h.close(); }
@@ -349,7 +331,6 @@ test('Network applies on Continue: unchanged values post nothing; Direct after a
   ]);
 });
 
-// :816
 test('secrets: scrubbed after the 202; a failed network apply stays on Network and its Retry asks for the password again', async () => {
   const run = async (retryAt) => {
     const net = netServer({ proxy: PROXY_ON });
@@ -412,7 +393,6 @@ test('secrets: scrubbed after the 202; a failed network apply stays on Network a
         assert.equal(again.access?.openai?.apiKey, undefined);
       } finally { h.close(); }
     } },
-    // Review M5: the kept body drops the login after the 202, so a Retry the login does not cover never resends the password.
     { name: 'a network Retry from a step the login does not cover posts the kept body without the login', run: async () => {
       const net = netServer({ proxy: PROXY_ON });
       const h = await open({ entry: 'fix', step: 'network', proxy: PROXY_ON, routes: net.routes });
@@ -477,7 +457,6 @@ test('secrets: scrubbed after the 202; a failed network apply stays on Network a
   ]);
 });
 
-// Review M5: the network apply on Continue locks the nav and the handle's goTo, while its POST is out and while its job runs.
 test('the nav and the handle wait while a network apply runs', async () => {
   const held = deferred();
   const h = await open({ entry: 'fix', step: 'network', proxy: PROXY_ON, routes: { '/api/setup/apply': () => held.promise } });
@@ -501,7 +480,6 @@ const NOTE = 'The corporate proxy login on this instance is managed by the opera
 const PROXY_MANAGED = { ...PROXY_ON, sidecar: true, managed: true, managedNote: NOTE, upstream: 'proxy.acme.example:8080',
   login: { domain: 'ACME', user: 'svc-worca', label: 'ACME\\svc-worca' }, line: 'ready: via proxy.acme.example:8080 (NTLMv2) as ACME\\svc-worca.' };
 
-// :2766, with board 29's "Working" line.
 test('Network with a login the operator manages: who is logged in and the state, no form, no Test needed', async () => {
   const h = await open({ entry: 'fix', step: 'network', proxy: PROXY_MANAGED });
   try {
@@ -518,7 +496,6 @@ test('Network with a login the operator manages: who is logged in and the state,
   } finally { h.close(); }
 });
 
-// :2780
 test('Network with a managed login the proxy rejected: the line says the operator replaces the login file, not "log in again"', async () => {
   const { stateLine } = await import('../src/core/proxy-credentials.mjs');
   const line = stateLine({ state: 'needs-login', managed: true, login: { label: 'ACME\\svc-worca', rejected: { at: '2026-11-20T10:00:00.000Z' } } });
@@ -532,7 +509,6 @@ test('Network with a managed login the proxy rejected: the line says the operato
   } finally { h.close(); }
 });
 
-// :2857, with board 30's More label.
 test('Network in a container: the password note names the sidecar, and More has no local proxy port', async () => {
   const h = await open({ entry: 'fix', step: 'network', proxy: { ...PROXY_ON, sidecar: true, managed: false } });
   try {

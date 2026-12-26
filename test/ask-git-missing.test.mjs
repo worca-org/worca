@@ -1,5 +1,3 @@
-// test/ask-git-missing.test.mjs — Ask without git: no git-only tool is listed or callable, the child learns the
-// state from WORCA_GIT, and the system prompt and sub-agent note stop promising worktrees, branches and clones.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -43,7 +41,7 @@ test('Ask without git', async () => {
       try {
         await resolveChildGit({ WORCA_GIT: '1' }); await resolveChildGit({ WORCA_GIT: '0' });
         assert.equal(n, 0);
-        const saved = process.env.WORCA_GIT; delete process.env.WORCA_GIT;   // gitState() reads the real env (S1)
+        const saved = process.env.WORCA_GIT; delete process.env.WORCA_GIT;
         try { await resolveChildGit({}); } finally { if (saved !== undefined) process.env.WORCA_GIT = saved; }
         assert.equal(n, 1);
       } finally { cap.reset(); }
@@ -74,8 +72,6 @@ test('Ask without git', async () => {
   ]);
 });
 
-// The wiring: the tool server both the classic child and the relay build reads the git state; a turn hands it to the
-// child (WORCA_GIT) and to the sub-agent note; main() resolves it before the classic tool server starts (S67).
 test('Ask without git: the wiring (tool server, turn, child main)', async () => {
   await checkRows([
     { name: 'createAskToolServer (classic child and relay) drops every git-only tool while git is missing', run: async () => {
@@ -122,7 +118,7 @@ test('Ask without git: the wiring (tool server, turn, child main)', async () => 
     } },
     { name: 'S67: main() resolves the git state before the classic tool server starts', run: async () => {
       let n = 0; cap.useProbe(async () => { n += 1; return { available: true, path: '/g', version: '2', reason: 'ok', checkedAt: Date.now() }; });
-      const saved = process.env.WORCA_GIT; delete process.env.WORCA_GIT;   // a child started without the forwarded value
+      const saved = process.env.WORCA_GIT; delete process.env.WORCA_GIT;
       try {
         await main({ argv: [], env: {}, stdin: Readable.from([]), stdout: new Writable({ write(_c, _e, cb) { cb(); } }) });
         assert.equal(n, 1);
@@ -131,8 +127,6 @@ test('Ask without git: the wiring (tool server, turn, child main)', async () => 
   ]);
 });
 
-// The server builds its turns WITHOUT a gitAvailable dep, so the default is what ships: a default that forwarded
-// WORCA_GIT=1 would let the classic child list and run the git tools while git is missing.
 test('Ask without git: the turn default', async () => {
   await checkRows([
     { name: 'a turn built without a gitAvailable dep (as the server builds them) hands the real state to the child and the note', run: async () => {

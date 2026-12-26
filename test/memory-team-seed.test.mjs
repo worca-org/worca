@@ -1,7 +1,3 @@
-// test/memory-team-seed.test.mjs — team memory 1b against a real origin: sharing existing notes as ONE commit, the
-// same-name clashes (keep mine / take team / skip — a case variant too), a teammate's push between the review and the
-// commit, Compare on a held note, Undo putting this machine's notes back while the team keeps what was shared, and Take
-// team's opt-in baseline outliving a local deletion whose team delete landed.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,7 +27,6 @@ const LATER = '2026-10-17T11:00:00.000Z';
 const note = (description, body) => `---\nname: x\ndescription: ${description}\n---\n${body}\n`;
 let mates = 0;
 
-/** A project whose `notes` existed before the switch-on (each gets its opt-in baseline), switched on the product's way. */
 async function project(name, notes) {
   const bare = makeOrigin(root, name);
   const dir = cloneAs(root, 'me', bare, name);
@@ -40,7 +35,6 @@ async function project(name, notes) {
   await switchTeamMemoryOn(key, dir, () => writeProjectSettings({ projectDir: dir }, { 'memory.team': true }));
   return { bare, dir, key };
 }
-/** A teammate pushes `notes` to worca-memory with plain git from another clone — starting the branch when origin has none. */
 function teammate(p, notes) {
   const m = cloneAs(root, `mate-${++mates}`, p.bare, 'w');
   if (git(m, 'ls-remote', 'origin', TEAM_MEMORY_BRANCH).trim()) {
@@ -102,7 +96,6 @@ test('the commit shares the picked notes as ONE commit, each a tracked copy; kee
   const st = await teamMemoryStatus(p.key);
   assert.deepEqual([st.seed.offer, st.seed.last.shared, st.seed.last.tookTeam, st.seed.last.held], ['done', 3, 1, 1]);
   assert.ok((await listSnapshots(memoryRoot(), projectScope(p.key))).some((s) => s.id === r.snapshotId && /-seed(-\d+)?$/.test(s.id)));
-  // The held clash stays held: an edit of it — here an agent's — is not pushed.
   await writeMemory(memoryRoot(), projectScope(p.key), 'lint', (await local(p, 'lint')).text.replace('eslint .', 'eslint --fix .'), { source: 'run:r1', now: LATER });
   assert.deepEqual(await queueTeamChanges(p.key, ['lint'], { flush: false }), { queued: [], blocked: [] });
   assert.equal((await flushTeamMemory(p.key)).pushed, 0);
@@ -166,12 +159,10 @@ test('Take team, then a local deletion of the taken copy whose team delete lands
   teammate(p, { build: 'Theirs: npm run build.' });
   const r = await seedTeamMemory(p.key, [decisionsOf(await previewTeamSeed(p.key))('build', 'take-team')]);
   const scope = projectScope(p.key);
-  // The Memory page's Delete (an Ask forget, a run's agent removing the note: the same queue call) is a team delete (D12).
   await removeMemory(memoryRoot(), scope, 'build', { source: 'user' });
   assert.deepEqual((await queueTeamChanges(p.key, ['build'], { flush: false })).queued, ['build']);
   assert.equal((await flushTeamMemory(p.key)).pushed, 1);
   assert.equal(onTeam(p, 'build'), null, 'precondition: the team delete landed');
-  // The restore route's shape: one store lock for the restore, its diff and its queue call.
   const q = await withStoreLock(memoryRoot(), async () => {
     const before = await listMemory(memoryRoot(), scope);
     await restoreSnapshot(memoryRoot(), scope, r.snapshotId, { source: 'user' });

@@ -1,6 +1,3 @@
-// test/design-kit-web.test.mjs — Design P5 Task 11: the web kit CONTRACT (what the assembler and the guard enforce),
-// shipped in package.json, staged into the source folder by stageDesignKit, and pins rendered into agent prompts
-// through the one defanging function under the fixed header.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -57,7 +54,7 @@ test('stageDesignKit run twice at once never fails and leaves the kit whole, on 
     for (let i = 0; i < 50; i += 1) {
       const work = join(w, String(i));
       mkdirSync(work);
-      if (i % 2) await stageDesignKit({ kind: 'web', workDir: work });   // fs.cp(force) raced on the unlink here, EEXIST on mkdir above
+      if (i % 2) await stageDesignKit({ kind: 'web', workDir: work });
       assert.deepEqual(await Promise.all([1, 2].map(() => stageDesignKit({ kind: 'web', workDir: work }))), [true, true], `round ${i}`);
       assert.equal(readFileSync(join(work, '.kit/CONTRACT.md'), 'utf8'), text);
       assert.deepEqual(readdirSync(join(work, '.kit')), ['CONTRACT.md'], 'no temp file is left behind');
@@ -71,7 +68,6 @@ test('stageDesignKit replaces a .kit that is not a real folder and a link at a k
   try {
     mkdirSync(join(w, 'out'));
     mkdirSync(join(w, 'work'));
-    // P8 review cycle 3 (critical 2): work/ is agent-writable, so a planted .kit is replaced, not refused for every round.
     for (const plant of ['link', 'file']) {
       if (plant === 'link') symlinkSync(join(w, 'out'), join(w, 'work/.kit'));
       else writeFileSync(join(w, 'work/.kit'), 'x');

@@ -1,5 +1,3 @@
-// test/git-available.test.mjs — R3 on every OS by injection (the real git and the macOS shim never run),
-// WORCA_GIT, the cache / single-flight / flip events, and gitAvailable() before the first probe.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -105,7 +103,6 @@ test('probeGit: R3 on Linux, macOS and Windows', async () => {
 });
 
 test('gitAvailable, gitState, onGitChange, GIT_MISSING, the git-off helper', async (t) => {
-  // These rows exercise the stored / probed state, so the suite's WORCA_GIT=1 is lifted for this test only.
   const saved = process.env.WORCA_GIT; delete process.env.WORCA_GIT;
   t.after(() => { if (saved === undefined) delete process.env.WORCA_GIT; else process.env.WORCA_GIT = saved; _testing.reset(); });
   await checkRows([
@@ -139,7 +136,7 @@ test('gitAvailable, gitState, onGitChange, GIT_MISSING, the git-off helper', asy
     } },
     { name: 'single-flight, cached for maxAgeMs, fresh waits, a stale answer re-probes in the background', run: async () => {
       let n = 0; let open; const gate = new Promise((r) => { open = r; });
-      _testing.set({ available: true, version: '1.0', checkedAt: 1 });   // stale: older than any maxAgeMs below
+      _testing.set({ available: true, version: '1.0', checkedAt: 1 });
       _testing.useProbe(async () => { n += 1; await gate; return { available: true, path: '/g', version: '2.0', reason: 'ok', checkedAt: Date.now() }; });
       const both = Promise.all([gitState(), gitState({ fresh: true })]);
       const a0 = await Promise.race([both, Promise.resolve('pending')]);
@@ -156,14 +153,14 @@ test('gitAvailable, gitState, onGitChange, GIT_MISSING, the git-off helper', asy
       _testing.reset();
       let n = 0; let open; const gate = new Promise((r) => { open = r; });
       _testing.useProbe(async () => { n += 1; await gate; return { available: true, path: '/g', version: '2.0', reason: 'ok', checkedAt: Date.now() }; });
-      const first = gitState();                                  // nothing probed yet: this one waits
+      const first = gitState();
       assert.equal(await Promise.race([first, Promise.resolve('pending')]), 'pending');
       open(); assert.equal((await first).available, true);
       let open2; const gate2 = new Promise((r) => { open2 = r; });
       _testing.useProbe(async () => { n += 1; await gate2; return { available: false, path: null, version: null, reason: 'not-on-path', checkedAt: Date.now() }; });
-      _testing.set({ available: true, checkedAt: 1 });              // stale
+      _testing.set({ available: true, checkedAt: 1 });
       const seen = []; const off = onGitChange((s) => seen.push(s.available));
-      const s = await Promise.race([gitState(), new Promise((r) => setTimeout(() => r('hung'), 500))]);   // a hang fails here, not in the runner
+      const s = await Promise.race([gitState(), new Promise((r) => setTimeout(() => r('hung'), 500))]);
       assert.notEqual(s, 'hung', 'a stale ok answer must not wait for the probe');
       assert.deepEqual([s.available, n], [true, 2], 'old answer at once, probe started');
       assert.equal((await gitState()).available, true, 'a second caller shares the in-flight probe');
@@ -183,7 +180,7 @@ test('gitAvailable, gitState, onGitChange, GIT_MISSING, the git-off helper', asy
       const one = await gitState({ fresh: true });
       assert.deepEqual([one.available, one.reason, one.version, 'timedOut' in one], [true, 'ok', '2.0', false], 'one timeout: unchanged');
       assert.deepEqual([gitAvailable(), seen], [true, [true]]);
-      answers.push(OK_ANSWER); await gitState({ fresh: true });          // a good probe resets the count
+      answers.push(OK_ANSWER); await gitState({ fresh: true });
       answers.push(TIMED_OUT); await gitState({ fresh: true });
       assert.equal(gitAvailable(), true, 'timeout, ok, timeout: still one in a row');
       answers.push(TIMED_OUT);
@@ -201,7 +198,6 @@ test('gitAvailable, gitState, onGitChange, GIT_MISSING, the git-off helper', asy
       _testing.set({ available: false, reason: 'not-on-path', checkedAt: 1 });
       const s = await Promise.race([gitState(), new Promise((r) => setTimeout(() => r('stale'), 500))]);
       assert.deepEqual([s.available, s.reason, n], [true, 'ok', 1], 'stale not-on-path: the caller gets the new answer');
-      // probe-failed (two timeouts) is served at once so a slow machine does not wait 5 s a minute
       _testing.set({ available: false, reason: 'probe-failed', checkedAt: 1 });
       const p = await gitState();
       assert.equal(p.reason, 'probe-failed', 'stale probe-failed: old answer at once');
@@ -232,7 +228,7 @@ test('gitAvailable, gitState, onGitChange, GIT_MISSING, the git-off helper', asy
         assert.equal((await gitState()).available, true, 'old answer at once');
         await new Promise((r) => setTimeout(r, 20));
         _testing.set({ available: true, checkedAt: 1 });
-        _testing.useProbe(async () => undefined);                  // makes settle() itself throw
+        _testing.useProbe(async () => undefined);
         await gitState();
         await new Promise((r) => setTimeout(r, 20));
         assert.deepEqual(unhandled, []);

@@ -1,6 +1,3 @@
-// test/automations-azure.test.mjs — Git event automations on Azure DevOps (#711): the host adapter (work items as
-// issues, PRs as pulls, comments, the review threads) against a fake REST API, the service hook mapping, and the
-// engine starting an `azure` run whose work item the draft PR links.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -27,7 +24,6 @@ const pull = (id, over = {}) => ({ pullRequestId: id, title: `PR ${id}`, descrip
   targetRefName: 'refs/heads/main', lastMergeSourceCommit: { commitId: 'abc123' }, labels: [{ name: 'needs-review', active: true }],
   repository: { name: 'web', project: { name: 'Shop' } }, ...over });
 
-/** A fake Azure DevOps REST API: records every call, answers by URL. */
 function fakeAzure(routes) {
   const calls = [];
   azureApi.setFetch(async (url, init) => {
@@ -61,7 +57,6 @@ test('shapes: a work item is an issue, a PR is a pull, HTML is text, every autho
   assert.deepEqual(parseAzureRepo(REPO), C);
   assert.equal(forgeOfRepo(REPO), 'azure');
   assert.equal(forgeOfRepo('o/r'), 'github');
-  // The wording follows the host.
   assert.match(buildTask(issueEvent(REPO, i), { action: 'fix' }), /work item #5 in dev\.azure\.com\/acme\/Shop\/web/);
   assert.match(planComment({ plan: 'x', forge: 'azure' }), /a project member/);
 });
@@ -119,8 +114,7 @@ test('adapter: comments in markdown, approvals read from the waiting work items,
   assert.deepEqual(threads[1].body.threadContext, { filePath: '/src/a.js', rightFileStart: { line: 3, offset: 1 }, rightFileEnd: { line: 3, offset: 1 } });
   assert.ok(threads.every((t) => !('vote' in t.body)));
   assert.deepEqual((await host.prFiles({ repo: REPO, number: 7 })).files, ['src/a.js']);
-  assert.deepEqual(await host.ownLogins(REPO), { logins: ['bot@acme.com', 'Worca Bot'], complete: true });   // the Code and the Boards token's accounts
-  // Cached per organization and credentials: no second lookup within the hour, a fresh one for another token.
+  assert.deepEqual(await host.ownLogins(REPO), { logins: ['bot@acme.com', 'Worca Bot'], complete: true });
   const looked = () => calls.filter((c) => /connectionData/.test(c.url)).length;
   const before = looked();
   await host.ownLogins(REPO);

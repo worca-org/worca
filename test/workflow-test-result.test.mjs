@@ -1,4 +1,3 @@
-// test/workflow-test-result.test.mjs — D25: a try's facts, its main result, its result folder, and the script checks.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -110,8 +109,6 @@ test('a stuck script check times out, frees the queue, and still removes its cop
   let release; let stuckDir = null;
   const stuck = (req) => { stuckDir = req.cwd.dir; return new Promise((r) => { release = r; }); };
   const first = runScriptCheck({ kind: 'script', key: 'a' }, { pipelineId: t.id, runBench: stuck, deadlineMs: 50 });
-  // The second check keeps its normal backstop: a deadline covers a check's own setup (the try lookup and the copy of
-  // its result folder), and 50 ms of that is too tight on a loaded machine. Only the stuck first check may time out.
   // Why: No deadlineMs here: on a loaded machine the setup of a check alone can take over 50 ms.
   const second = runScriptCheck({ kind: 'script', key: 'b' }, { pipelineId: t.id, runBench: async () => ({ status: 'clean', summary: '', verdict: { issues: [] } }) });
   assert.deepEqual(await first, { met: false, value: 'Not met', error: 'timed out', worcaProblem: true }, 'U-T2: the backstop is Worca\'s');
@@ -169,12 +166,10 @@ test('the bench gets the script own timeout, the backstop deadline follows it, a
     runBench: async (req) => { reqs.push(req); return { status: 'clean', verdict: { issues: [] } }; } });
   assert.equal(ok.met, true, JSON.stringify(ok));
   assert.equal(reqs[0].timeoutMs, 7200000);
-  // the backstop is the declared timeout plus a margin, so a 2 h script is not cut at 10 minutes
   const real = global.setTimeout; const delays = [];
   global.setTimeout = (fn, ms, ...a) => { delays.push(ms); return real(fn, ms, ...a); };
   try { await runScriptCheck({ kind: 'script', key: 'long' }, { pipelineId: t.id, timeoutOf: async () => 7200000, runBench: async () => ({ status: 'clean' }) }); } finally { global.setTimeout = real; }
   assert.ok(delays.includes(7200000 + SCRIPT_CHECK_MARGIN_MS));
-  // BUSY retries stop once the deadline fired
   let calls = 0;
   const r = await runScriptCheck({ kind: 'script', key: 'busy' }, { pipelineId: t.id, timeoutOf: async () => 1000, deadlineMs: 30, waitMs: 20,
     runBench: async () => { calls += 1; throw Object.assign(new Error('busy'), { code: 'BUSY' }); } });
@@ -188,7 +183,6 @@ test('concern 8: an outcome says when Claude Code ignored Worca\'s settings for 
   assert.equal('settingsIgnored' in await readTryOutcome(t.id), false);
   await writeFile(join(t.dir, SETTINGS_IGNORED_FILE), 'x\n');
   assert.equal((await readTryOutcome(t.id)).settingsIgnored, true);
-  // re-review 3 (m4): the verdict under a fresh name (a link at the usual name was refused) marks it too
   const u = await seedTry();
   await writeFile(join(u.dir, 'settings-ignored-0a1b2c3d4e5f6a7b.ndjson'), 'x\n');
   assert.equal((await readTryOutcome(u.id)).settingsIgnored, true);

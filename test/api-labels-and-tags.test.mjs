@@ -1,4 +1,3 @@
-// test/api-labels-and-tags.test.mjs — PUT /api/runs/:id/tags also takes a one-change body ({ set } / { remove }).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

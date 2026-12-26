@@ -1,10 +1,3 @@
-// test/chat-inbound-e2e.test.mjs — the full inbound pipeline through the REAL
-// server wiring under WORCA_MOCK=1 (chat-connectivity-design.md §10.2):
-// injectInboundMessage -> channel host -> handleChatInbound -> command router
-// (allowlist + parse + actions over the runs Map) -> reply via
-// channelHost.sendMessage -> mockSentMessages. Also proves answering from chat
-// clears entry.pendingQuestion through the same resolvePending chokepoint the
-// UI uses.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -30,8 +23,6 @@ let channelHost, chatActions, enqueueChatWork, runs, app, srv, base;
 let home, prevHome, prevProfile;
 
 before(async () => {
-  // settings.json lives under HOME, not WORCA_HOME: sandbox it before the
-  // server import so the /api/settings round-trip never touches the real file.
   home = tmpDir('worca-cc-chat-e2e-home-');
   prevHome = process.env.HOME; prevProfile = process.env.USERPROFILE;
   process.env.HOME = home; process.env.USERPROFILE = home;
@@ -71,7 +62,6 @@ const lastReplyText = () => {
 
 const inject = (text, chatId = '42') => {
   channelHost.injectInboundMessage(NAME, 'main', { chatId, userId: 'u1', text, meta: { isGroup: false } });
-  // handleChatInbound is fire-and-forget async: give the promise chain a tick
   return new Promise((r) => setTimeout(r, 25));
 };
 
@@ -122,7 +112,6 @@ test('a live run is visible and a gate answered from chat clears pendingQuestion
 test('/api/chat/status: channels, allow-list size, last refused command; /api/chat/test needs notifyChatIds', async () => {
   await checkRows([
     { name: '/api/chat/status reports the allow-list size and the last refused command', run: async () => {
-      // allowlist enforced at the server seam: unlisted chat gets NO reply
       clearMockSentMessages();
       await inject('/help', '666');
       assert.equal(mockSentMessages().length, 0);
@@ -142,7 +131,6 @@ test('/api/chat/status: channels, allow-list size, last refused command; /api/ch
       assert.equal(status.channels[0].plugin, NAME);
       assert.equal(status.channels[0].state, 'connected');
 
-      // no notifyChatIds configured on the fixture -> caller error 400
       const bad = await fetch(`${base}/api/chat/test`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ plugin: NAME, channelId: 'main' }),
@@ -173,7 +161,6 @@ test('settings round-trip: chat prefs ride GET/POST /api/settings without cleari
 test('same-chat commands execute strictly in order (batched /use then /runs)', async () => {
   let release;
   const gate = new Promise((r) => { release = r; });
-  // monkey-patch listProjects to hold /use mid-flight (restore in finally)
   const orig = chatActions.listProjects;
   chatActions.listProjects = async () => { await gate; return [{ name: 'beta', path: '/tmp/beta' }]; };
   try {

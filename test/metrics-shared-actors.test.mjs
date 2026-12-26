@@ -1,5 +1,3 @@
-// test/metrics-shared-actors.test.mjs — naming a signed-in person by a one-way key (src/core/metrics/shared-actors.mjs):
-// the labels, the migration rule and its git run (one commit, idempotent, concurrent-safe, refusals change nothing), the docs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -66,7 +64,6 @@ test('migrateRecordActor: pure; only a known, key-less, non-shared actor changes
   for (const r of [{ actor: 'bob@x.com' }, { actor: 'ada@x.com', actorKey: 'aaaaaaaaaaaaaaaa' }, { actor: keyOf('ada@x.com') }, { actor: '  ' }, { actor: null }, {}]) assert.equal(migrateRecordActor(r, known), null);
 });
 
-// ---- the git run ----
 let root, bare, dir, slug;
 const SIGNED = 'ada@example.com';
 const gitName = 'plain git user';
@@ -125,7 +122,6 @@ test('rewrites known sign-in actors in one commit, leaves other records byte-ide
     assert.ok(!git(bare, 'show', `worca-metrics:${f}`).toLowerCase().includes('ada@example.com'));
   }
   for (const [f, text] of untouched) assert.equal(git(bare, 'show', `worca-metrics:${f}`), text, 'byte-identical');
-  // Idempotent: a second run stages nothing.
   const t = tip();
   const again = await migrateSharedActors(dir, { names: [SIGNED] });
   assert.deepEqual([again.ok, again.pushed, again.changed], [true, false, 0]);

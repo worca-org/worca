@@ -1,7 +1,3 @@
-// test/api-proxy.test.mjs — Settings › Network proxy over HTTP (docs/network-proxy.md): the five
-// /api/proxy routes (always there; networkProxy.enabled turns the proxy on), agent callers refused,
-// the single-flight lock and the UNTESTED gate, JSON-only bodies, and the live egress wiring through
-// _testing.setEgress / setLiveEgress.
 import { test, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -28,7 +24,7 @@ const call = async (method, p, b) => {
   const r = await fetch(`${base}${p}`, { method, headers: JSONH, body: b === undefined ? undefined : JSON.stringify(b) });
   const text = await r.text();
   let body = {};
-  try { body = JSON.parse(text); } catch { /* not JSON */ }
+  try { body = JSON.parse(text); } catch {}
   return { status: r.status, body, text };
 };
 const ROUTES = [['GET', '/api/proxy/status'], ['POST', '/api/proxy/login', {}], ['POST', '/api/proxy/logout', {}],
@@ -50,8 +46,6 @@ async function until(cond, ms = 3000) {
   }
 }
 
-/** Point settings at `port`, proxy on. Test setup writes settings.json directly (a hand edit, Decision 12):
- *  the NTLM fake fails a test while no login is saved, so the route's UNTESTED gate would refuse it. */
 async function useUpstream(port) {
   await setNetworkProxy(null);
   await setNetworkProxy({ enabled: true, upstream: `127.0.0.1:${port}` });
@@ -154,7 +148,7 @@ test('agent callers cannot log in, log out, test or change the settings', async 
     for (const [m, p, b] of ROUTES.slice(1)) {
       const r = await call(m, p, p.endsWith('login') ? { domain: 'ACME', user: 'evil', password: 'x' } : b);
       assert.equal(r.status, 403, `${m} ${p}`);
-      assert.equal(r.body.code, 'AGENT_CALLER_BLOCKED');   // G1: the global gate answers before the proxy routes' own check
+      assert.equal(r.body.code, 'AGENT_CALLER_BLOCKED');
     }
   });
   assert.equal(readProxyLogin().id, id, 'neither replaced nor deleted');
@@ -204,7 +198,6 @@ test('one test at a time: a second POST test while one runs is 409 TEST_RUNNING'
 test('live EGRESS: status, reloadLogin and the UNTESTED gate follow the running proxy', async () => {
   await saveProxyLogin({ domain: 'ACME', user: 'jdoe', password: 'S3cret!' });
   const id = readProxyLogin().id;
-  // No settings upstream: the upstream comes from the pre-swap env, never the local proxy URL.
   await setNetworkProxy(null);
   await setNetworkProxy({ enabled: true });
   const label = `127.0.0.1:${fake.port}`;
@@ -290,7 +283,7 @@ test('POST /api/ask/proxy: per-turn token, loopback, agent refusal; the chat tes
   const open = await startFakeUpstream({ scheme: 'none', originPort: origin.port });
   try {
     await setNetworkProxy(null);
-    await setNetworkProxy({ enabled: false, upstream: `127.0.0.1:${open.port}` });   // saved, never tested
+    await setNetworkProxy({ enabled: false, upstream: `127.0.0.1:${open.port}` });
     const t = (await op('test')).body.result;
     assert.equal(t.ok, true, JSON.stringify(t));
     assert.equal(t.upstream, `127.0.0.1:${open.port}`, 'the saved values');
@@ -396,7 +389,6 @@ test('a typed login: the test passes with NO saved login, writes nothing, and it
     assert.equal(existsSync(loginFile()), false, 'proxy-login.json is untouched');
     assert.equal(JSON.stringify(readSettings()), before, 'settings.json is untouched');
 
-    // The pass for account A never clears the gate for account B (the apply writes nothing then).
     await setNetworkProxy(null);
     const refusedB = await call('POST', '/api/setup/apply', { network: { networkProxy: patch, login: B } });
     assert.equal(refusedB.status, 400, refusedB.text);
@@ -434,7 +426,6 @@ test('GET /api/proxy/detect answers what the system detection found, uncached', 
     const r = await call('GET', '/api/proxy/detect');
     assert.equal(r.status, 200, r.text);
     assert.deepEqual(r.body, found);
-    // The Linux env fallback gets the variables Worca started with, never its own local proxy's.
     assert.equal(typeof opts?.env, 'object');
     assert.equal(opts.env.WORCA_EGRESS_PROXY_URL, undefined);
   } finally { testing.setSystemProxyDetect(null); }
@@ -446,7 +437,7 @@ test('an agent caller cannot run Auto-detect: it fetches a PAC file and starts p
   try {
     await withAgent(async () => {
       const r = await call('GET', '/api/proxy/detect');
-      assert.deepEqual([r.status, r.body.code], [403, 'AGENT_CALLER_BLOCKED']);   // G1: the global gate answers before the route's own check
+      assert.deepEqual([r.status, r.body.code], [403, 'AGENT_CALLER_BLOCKED']);
     });
     assert.equal(ran, false);
   } finally { testing.setSystemProxyDetect(null); }
@@ -459,7 +450,6 @@ test('vault on: an unusable vault answers 503 VAULT_UNREACHABLE and the file kee
   const { worcaHome } = await import('../src/core/projects.mjs');
   await saveProxyLogin({ domain: 'ACME', user: 'jdoe', password: 'S3cret!' });
   const before = readFileSync(loginFile());
-  // A vault exists (written under another key) and this process's OS store is locked: the login cannot be vaulted.
   await createVault({ home: worcaHome(), store: createFakeOsStore() }).put({ store: 'settings', field: 'providers.openai.apiKey', value: 'x' });
   const dir = tmpDir('worca-api-proxy-vault-');
   mkdirSync(join(dir, 'fake'), { recursive: true });
@@ -484,7 +474,7 @@ test('vault on: an unusable vault answers 503 VAULT_UNREACHABLE and the file kee
 
 test('a logout whose delete throws answers 500 with no path or reference, and the next request is served', async () => {
   const { mkdirSync, rmSync } = await import('node:fs');
-  mkdirSync(loginFile(), { recursive: true });   // a directory at the login's name: the delete throws
+  mkdirSync(loginFile(), { recursive: true });
   try {
     const r = await call('POST', '/api/proxy/logout', {});
     assert.equal(r.status, 500, r.text);

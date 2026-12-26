@@ -1,5 +1,3 @@
-// test/live/lib/report.mjs
-// report.json (machine) + report.md (human) + junit.xml for one suite run.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 

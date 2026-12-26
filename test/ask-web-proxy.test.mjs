@@ -1,7 +1,3 @@
-// test/ask-web-proxy.test.mjs
-// web_fetch through HTTPS_PROXY (docs/guardrails.md "Web access"): a fake CONNECT proxy in front of
-// a local TLS server with a throwaway certificate for docs.example.com (made by openssl at test
-// time; skipped where openssl is missing). The resolver is faked, so nothing leaves this machine.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -33,7 +29,6 @@ before(async () => {
   if (!cert) return;
   target = https.createServer(cert, (req, res) => { res.setHeader('content-type', 'text/plain'); res.end(`hello via tunnel ${req.url}`); });
   const targetPort = await listen(target);
-  // The fake proxy sends every CONNECT to the local TLS server; 'user:wrong' credentials get a 407.
   proxy = http.createServer((req, res) => { res.statusCode = 405; res.end(); });
   proxy.on('connect', (req, sock, head) => {
     seen.push({ target: req.url, auth: req.headers['proxy-authorization'] || null });

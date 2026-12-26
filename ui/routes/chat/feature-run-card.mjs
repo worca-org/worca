@@ -1,11 +1,8 @@
-// ui/routes/chat/feature-run-card.mjs — feature "chat" (docs/chat.md): POST /api/ask/threads/:threadId/feature-runs posts a
-// tracked run card, titled with its feature, into a chat thread for a run that started from that feature (offerShipCard's way).
 import { appendMessage as askAppendMessage, getThread as askGetThread, linkRun as askLinkRun, listRunLinks as askListRunLinks, newAskId } from '../../../src/core/ask/store.mjs';
 import { requireFlag } from '../../../src/core/flags.mjs';
 import { getFeature, startByRunId } from '../../../src/core/requirements/store.mjs';
 import { badRequest } from '../http.mjs';
 
-/** The card a feature's run shows in chat: track_run's progress card plus the `feature` the client titles it with. */
 function featureRunCard(feature, start, entry) {
   const workspace = feature.scopeType === 'workspace';
   const label = feature.scopeKey;

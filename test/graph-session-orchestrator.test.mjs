@@ -1,4 +1,3 @@
-// test/graph-session-orchestrator.test.mjs — the orchestrator never hides a host failure, and never resumes a host transcript as a plain spawn.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
@@ -74,9 +73,9 @@ test('C42 / critique M-13 — a paused member whose session now runs separate st
   o._sessions = { hostFor: () => ({ mode: 'separate', keepPlainSession: () => assert.fail('a host id is never a plain session') }), sidOf: () => SID, modeOf: () => 'separate' };
   assert.deepEqual(o._reattachFor('x:n_impl:1', 'n_impl'), { resumeSessionId: undefined, coldRedispatch: true }, 'a runtime degrade');
   o._resumeSessions = new Map([['x:n_impl:1', 'mock-host-1']]);
-  o.resumeOpts = { steps: [{ key: 'x:n_impl:1', status: 'paused', sessionId: 'mock-host-1' }] };   // no step.session (an old row): the restore names the host id
+  o.resumeOpts = { steps: [{ key: 'x:n_impl:1', status: 'paused', sessionId: 'mock-host-1' }] };
   o._sessionRestore = { [SID]: { sid: SID, hostSessionId: 'mock-host-1' } };
-  o._sessions = null;                                                   // the kill switch
+  o._sessions = null;
   assert.deepEqual(o._reattachFor('x:n_impl:1', 'n_impl'), { resumeSessionId: undefined, coldRedispatch: true });
   o._sessionRestore = null;
   o._resumeSessions = new Map([['x:n_plan:1', 'S-plain']]);
@@ -132,7 +131,7 @@ test('C5 — verdictSummary keeps counts only', () => {
 
 test('C5 — a grouped run writes one verdict record per hosted execution, on its latest dispatch', { timeout: 120000 }, async () => {
   const orch = createOrchestrator({ projectDir: gitDir('sessorch'), workflowId: 'wf_sess_orch', prompt: 'demo', auto: true, claude: { mock: true } });
-  const routed = new Map();                                              // what the scheduler routed on (graph/dataflow.mjs exec 'done')
+  const routed = new Map();
   orch.on('exec', (e) => { if (e.status === 'done' && e.verdict) routed.set(e.executionId, e.verdict.hasBlocking ? 'blocking' : 'clean'); });
   assert.equal((await orch.run()).status, 'done');
   const st = orch.getState();
@@ -158,7 +157,6 @@ test('v3 — C29 / C30: a member of a degraded session runs plain and keeps the 
   assert.equal(runs, 2, 'its own lost session re-runs fresh, as ungrouped');
   assert.equal(ctx.resumeSessionId, undefined);
   assert.equal(o.logs.filter((l) => /session resume failed .*re-running the execution fresh/.test(l.text)).length, 1);
-  // A host that degrades DURING the attempt still owned it: no fallback (Review Focus 1 goes through _recover).
   const host = { mode: 'subagents' };
   const p = unit();
   let n = 0;
@@ -167,8 +165,6 @@ test('v3 — C29 / C30: a member of a degraded session runs plain and keeps the 
   await assert.rejects(p._runOnce({ key: 'implementer', kind: 'agent' }, c2), (e) => e.code === 'SESSION_HOST_NO_DISPATCH');
   assert.equal(n, 1);
   assert.equal(p.logs.some((l) => /session resume failed/.test(l.text)), false);
-  // v4 — after a degrade the plain run is handed the HOST id (C29 keeps it for the cold header); it drops it, so nothing
-  // was resumed: a failure of that fresh spawn goes to _recover, never through the fallback (no audit line, the header kept).
   const q = unit();
   let m = 0;
   q._runners = { producer: async () => { m += 1; throw Object.assign(new Error('overloaded'), { errorClass: 'rate_limit' }); } };

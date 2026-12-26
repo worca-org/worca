@@ -1,12 +1,3 @@
-// test/ask-forms-progress.test.mjs
-// Ask Worca's get_run_progress over a PERSISTED form ask (spec D9, §9; rulings X3, X17).
-// X3 leaves the legacy questions/answers arrays [] for a form row, so without a
-// `form` field the assistant would see the round as empty — this pins that it
-// sees the projection and the answered values instead, and that a legacy row is
-// byte-identical to today. tools.mjs is import-free by house rule (pinned by
-// test/ask-memory-tools.test.mjs and test/ask-diff-comment-tools.test.mjs), so the
-// projection reaches it as the injected `askProgress` dep — the real bundle
-// (tool-deps.mjs) is pinned to carry it, or every real read would report null.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,8 +9,6 @@ import { askProgress, PROMPT_PROJECTION_MAX } from '../src/core/ask-projection.m
 
 useTempHome(after);
 
-/** The persisted ask readStepQuestions/readPipelineExtras expose (P2 E13): prepareFormAsk's
- *  ask (executor.mjs `gate.ask`) — NO `agent` (added on the wire only); `agentKey` sits beside the row. */
 const ASK = {
   kind: 'form', askId: 'questions-x_n1_1-r1', form: 'review-mockups', version: 1,
   title: 'Review mockups', surface: 'any',
@@ -37,9 +26,6 @@ const ASK = {
 const LEGACY_Q = { id: 'q1', question: 'Which db?', options: ['pg', 'sqlite'] };
 const LEGACY_A = { id: 'q1', question: 'Which db?', choice: 'pg' };
 
-/** The smallest dep bundle get_run_progress needs: the row lookup resolveRow takes,
- *  the progress reader, redaction, the limits table the factory reads at build time,
- *  and the injected projection. */
 function tools(progress, over = {}) {
   return createAskTools({
     limits: ASK_LIMITS,
@@ -101,8 +87,6 @@ test('get_run_progress forms: clarify/step rounds surface projection + values (u
       assert.equal(out.clarify.form, null);
       assert.equal(out.stepQuestions[0].form, null);
       assert.deepEqual(out.stepQuestions[0].questions, [JSON.stringify(LEGACY_Q)]);
-      // A legacy row on the readers has NO `ask` key at all (artifacts.mjs formFieldsOf) —
-      // the same null, so an older fake bundle is unaffected.
       const bare = await tools(progressWith({ clarify: { questions: [LEGACY_Q], answers: [LEGACY_A] } }))
         .call('get_run_progress', { runId: 'r1' });
       assert.equal(bare.clarify.form, null);
@@ -111,10 +95,6 @@ test('get_run_progress forms: clarify/step rounds surface projection + values (u
 });
 
 test('the form projection is redacted and capped like every other free-text field', async () => {
-  // The secret sits in the FIRST display block and a 9000-char filler in the second:
-  // projectForm drops display text from the END, so the cap eats the filler and the
-  // redacted secret must still be there — a secret inside the clipped block would
-  // simply vanish, which proves nothing about redaction.
   const leaky = { ...ASK,
     layout: [{ widget: 'markdown', bind: 'data.summary' }, { widget: 'markdown', bind: 'data.filler' },
       { widget: 'select', field: 'verdict', label: 'Verdict' }],
@@ -150,7 +130,6 @@ test('get_run_progress: nightDecisions lists what night mode decided, rationale 
   assert.deepEqual(none.nightDecisions, []);
 });
 
-// T13: get_run_progress carries the direction states (sent / delivered / consumed with times).
 test('get_run_progress directions: states pass through, text is redacted before the cut, the newest 20 are kept, none gives []', async () => {
   const mk = (i, over = {}) => ({ id: `d${i}`, source: 'ui', text: `direction ${i}`, state: 'sent', sentAt: '2026-01-01T00:00:00Z',
     deliveredAt: null, deliveredTo: null, deliveries: 0, consumedAt: null, consumedBy: null, ...over });
@@ -165,14 +144,12 @@ test('get_run_progress directions: states pass through, text is redacted before 
   assert.equal(two.directions[1].deliveredTo, 'x:n_b:1');
   assert.equal(two.directions[2].consumedAt, '2026-01-01T00:02:00Z');
 
-  // redact first, then cut: the secret straddles the cut at 500 characters
   const text = `${'a'.repeat(490)} sk-secret and more`;
   const cut = await tools(progressWith({ directions: [mk(3, { text })] })).call('get_run_progress', { runId: 'r1' });
   assert.equal(cut.directions[0].text.length, 500);
   assert.equal(cut.directions[0].text.includes('sk-sec'), false);
   assert.ok(cut.directions[0].text.endsWith(' [redacted'), 'the placeholder, cut, not the secret');
 
-  // consumedBy is a line the agent writes itself: redacted and cut like the text
   const token = 'sk-secret';
   const own = await tools(progressWith({ directions: [mk(4, { state: 'consumed', consumedBy: `${token} ${'z'.repeat(70_000)}`, deliveredTo: `x:${token}`, source: `chat:${token}` })] })).call('get_run_progress', { runId: 'r1' });
   const d4 = own.directions[0];

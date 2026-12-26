@@ -1,33 +1,25 @@
-// ui/public/runs/review-checklists.mjs (moved out of ui/public/shape/checklist-view.mjs, plan 08 slice 08-2).
-// "Perspective checklists" on the run page's and History's Overview (spec D7, D23): the latest review cycle as one
-// summary line, its unmet / unproven items open, its met and n/a items folded behind a button, and earlier cycles
-// behind one more. Pure DOM over the saved review rows (readPipelineExtras), no globals.
 import { icon } from '../icons.mjs';
 import { checklistTally, checklistTallyText } from '../../../src/shared/review/checklist.mjs';
 import { h } from '../dom.mjs';
 
 const STATUS_LABEL = Object.freeze({ met: 'Met', unmet: 'Unmet', na: 'N/A', missing: 'Not reported' });
-let seq = 0;   // aria-controls ids, unique across mounts
+let seq = 0;
 
 const statusOf = (c) => (Object.hasOwn(STATUS_LABEL, c?.status) ? c.status : 'missing');
-/** Met with evidence and n/a fold away; unmet, not reported and met-without-evidence stay open. */
 const folds = (c) => { const s = statusOf(c); return s === 'na' || (s === 'met' && !!c?.evidence); };
 const items = (n, word) => `${n} ${word} item${n === 1 ? '' : 's'}`;
 
-/** "Show 23 met items", "Show 20 met and 3 n/a items", "Show 1 n/a item". */
 export function foldLabel(met, na) {
   if (met && na) return `Show ${met} met and ${na} n/a items`;
   return `Show ${met ? items(met, 'met') : items(na, 'n/a')}`;
 }
 
-/** @returns {HTMLElement|null} null when no review carries a checklist. */
 export function renderChecklistGroups(doc, reviews) {
   const rows = (Array.isArray(reviews) ? reviews : [])
     .filter((r) => r && Array.isArray(r.checklist) && r.checklist.length)
     .sort((a, b) => (Number(b.cycle) || 0) - (Number(a.cycle) || 0));
   if (!rows.length) return null;
   const el = (tag, cls, text) => h(doc, tag, cls, text);
-  // A real button that shows/hides `target` and says so through aria-expanded.
   const disclosure = (cls, label, target) => {
     const id = `shape-cl-${++seq}`;
     target.id = id;

@@ -1,6 +1,3 @@
-// test/skills-registry-library.test.mjs — the skill library store (skills registry design §3.2): library.json
-// schema 1 and 0600, folders 0700, the lock (never nested, FIFO, busy, crashed holder), newer files refused,
-// stage commits, removal order, updates.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, statSync, lstatSync, chmodSync, mkdirSync, readdirSync, symlinkSync, rmSync } from 'node:fs';
@@ -21,7 +18,6 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 const libFile = () => join(skillsDir(), 'library.json');
 const disk = () => JSON.parse(readFileSync(libFile(), 'utf8'));
 const mode = (p) => statSync(p).mode & 0o777;
-/** A stage as import.mjs writes one: <stagesDir>/<16 hex>/ + <16 hex>.json. */
 function stage(fill, meta = { origin: null }) {
   const dir = join(stagesDir(), randomBytes(8).toString('hex'));
   mkdirSync(dir, { recursive: true });
@@ -196,7 +192,7 @@ test('removeLibrarySkill: beforeRemove first and outside the lock; a failing bef
   const removed = await removeLibrarySkill('alpha', {
     beforeRemove: async () => {
       seen.push(Object.keys(readSkillLibrary().skills), existsSync(join(skillsDir(), 'alpha')));
-      await withSkillsLock(async () => {}); // not inside the library lock
+      await withSkillsLock(async () => {});
     },
   });
   assert.deepEqual(seen, [['alpha'], true]);

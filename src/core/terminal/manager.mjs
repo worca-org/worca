@@ -1,7 +1,3 @@
-// src/core/terminal/manager.mjs — worca-owned terminal sessions (issue #573). Each session is a shell
-// the server runs under a PTY (or over pipes, pty.mjs); its output streams to the pane over /ws, and
-// every command it runs is recorded as a block (markers.mjs) with who pressed Enter. Mirrors
-// ActionRegistry: live state in memory, a pid file so the next boot reaps a crashed server's shells.
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, statSync } from 'node:fs';
@@ -16,20 +12,20 @@ import * as store from './store.mjs';
 import { sameDir } from './same-dir.mjs';
 
 export const MAX_SESSIONS = 16;
-export const REPLAY_CHARS = 512 * 1024;        // live output kept per session for a reload's replay
-export const BLOCK_OUTPUT_CAP = 256 * 1024;    // a block keeps the tail of its output
+export const REPLAY_CHARS = 512 * 1024;
+export const BLOCK_OUTPUT_CAP = 256 * 1024;
 const MAX_INPUT = 64 * 1024;
 const FLUSH_MS = 16;
-const FLUSH_CHARS = 64 * 1024;                  // flush early once this much output is pending
+const FLUSH_CHARS = 64 * 1024;
 const STOP_ESCALATE_MS = 3000;
 const CLOSE_GRACE_MS = 1000;
-const WIN_SHELL_WAIT_MS = 5000;                 // Windows close: how long to wait for Git Bash's real-shell lookup
+const WIN_SHELL_WAIT_MS = 5000;
 const FOLDER_CHECK_MS = 5000;
-const ENDED_KEEP = 20;                          // ended sessions kept in memory (their replay); the DB keeps all
-const READY_MS = 20000;                         // runCommand: a fresh shell's first prompt (fixed; sized for a loaded machine)
-const ACK_MS = 20000;                           // runCommand: the C mark after a typed command (fixed; sized for a loaded machine)
-const SETTLE_MS = 1000;                         // runCommand: how long the answers still due to a person's Enters may stay silent before the shell counts as at its prompt
-const RECOVER_MS = 3000;                        // runCommand: the prompt after the Ctrl+C that follows an unanswered line
+const ENDED_KEEP = 20;
+const READY_MS = 20000;
+const ACK_MS = 20000;
+const SETTLE_MS = 1000;
+const RECOVER_MS = 3000;
 
 const iso = (ms) => new Date(ms).toISOString();
 const clamp = (n, lo, hi, dflt) => { const v = Math.round(Number(n)); return Number.isFinite(v) ? Math.min(Math.max(v, lo), hi) : dflt; };
@@ -44,11 +40,11 @@ export class TerminalManager extends EventEmitter {
   constructor({ pidFile = null, zshDir = null, spawnImpl = spawnTerminal, ptyInfo = () => loadPty(), shell = () => pickShell(),
     runLive = () => false, now = Date.now, platform = process.platform, settleMs = SETTLE_MS } = {}) {
     super();
-    this.pidFile = pidFile;          // the server redefines these two as lazy getters (worcaHome() at use)
+    this.pidFile = pidFile;
     this.zshDir = zshDir;
     Object.assign(this, { spawnImpl, ptyInfo, shell, runLive, now, platform, settleMs });
     this.sessions = new Map();
-    this.ptyError = null;          // D14: set once node-pty failed to spawn here
+    this.ptyError = null;
     this._folderTimer = null;
   }
 
@@ -63,9 +59,6 @@ export class TerminalManager extends EventEmitter {
   busyRunIds() { return new Set(this.live().map((s) => s.snap.runId).filter(Boolean)); }
   busyDirs() { return new Set(this.live().map((s) => s.snap.cwd)); }
 
-  /** Everything still buffered, for a page that (re)attaches: { data, seq, segments } (seq = the last chunk's).
-   *  `segments` splits it by the PTY size it was written at: a shell wraps for its width (zsh's long-line and
-   *  partial-line marks), so the pane draws each part at that width before fitting the screen to itself. */
   replay(id) {
     const s = this.sessions.get(id);
     if (!s) return null;
@@ -87,7 +80,7 @@ export class TerminalManager extends EventEmitter {
     catch { throw codeError('NO_FOLDER', 'The folder for this terminal does not exist.'); }
     const id = `t-${randomBytes(5).toString('hex')}`;
     // Why: Not the session id: commands see that in their env and could forge command marks and audit rows.
-    const nonce = randomBytes(8).toString('hex');                // D12: a mark without it is plain output
+    const nonce = randomBytes(8).toString('hex');
     const shell = this.shell();
     const zshDir = shell.kind === 'zsh' && this.zshDir ? ensureZshDir(this.zshDir) : null;
     const launch = shellLaunch(shell, { env: baseEnv, zshDir, nonce });
@@ -101,7 +94,6 @@ export class TerminalManager extends EventEmitter {
       proc = spawnAs(pty);
     } catch (e) {
       if (!pty) throw e;
-      // D14: node-pty loads but cannot start a shell here. This and every later session use pipes.
       this.ptyError = `node-pty could not start a shell on this server (${String(e?.message || e).slice(0, 120)})`;
       console.warn(`[worca] terminal: ${this.ptyError}; using pipes`);
       proc = spawnAs(null);
@@ -111,15 +103,14 @@ export class TerminalManager extends EventEmitter {
     const s = {
       snap: { id, scope, label, runId, member, projectKey, branch, cwd, ...(chatId ? { chatId } : {}), shell: shell.file, shellKind: shell.kind, mode, integration: false,
         status: 'running', exitCode: null, pid: proc.pid ?? null, createdBy: by, createdAt: iso(at), endedAt: null, closedBy: null,
-        runLive: !!runLive, folder: 'ok', commands: 0, ...size },   // cols/rows: the PTY's size, so a replay is drawn at the width it was written for
+        runLive: !!runLive, folder: 'ok', commands: 0, ...size },
       proc, parser: new MarkerParser({ nonce }), chunks: [], chunkChars: 0, seq: 0, pendingOut: '', flushTimer: null,
       block: null, blockSeq: 0, lastInputBy: by, cwdNow: cwd, ino, stopTimer: null, closing: null, exitWaiters: [],
-      atPrompt: false, promptsDue: 0, lateDue: 0, promptSeen: false, settleTimer: null, retired: false, pendingRun: null, readyWaiters: [], startWaiters: [], winShellLookup: null,   // runCommand (#574)
+      atPrompt: false, promptsDue: 0, lateDue: 0, promptSeen: false, settleTimer: null, retired: false, pendingRun: null, readyWaiters: [], startWaiters: [], winShellLookup: null,
     };
     try {
       store.insertSession(s.snap);
     } catch (e) {
-      // No row means no record of what runs here, and nothing would ever end it: do not leave the shell.
       if (proc.pid) { if (this.platform === 'win32') killTree(proc.pid); else killDescendants(proc.pid, this.platform); }
       proc.signal('SIGKILL');
       throw e;
@@ -136,15 +127,12 @@ export class TerminalManager extends EventEmitter {
     return snapshot(s);
   }
 
-  /** Keystrokes from a person. A line end makes them the author of the command it submits. Emits 'input' (Ask keeps
-   *  a session the user types in from closing as idle). */
   write(id, data, by = 'local') {
     const s = this.sessions.get(id);
     if (!s || s.snap.status !== 'running' || typeof data !== 'string') return false;
     const text = data.slice(0, MAX_INPUT);
     if (/[\r\n]/.test(text)) {
       s.lastInputBy = by;
-      // A shell without blocks (sh, fish, cmd.exe) never says when a command ran: a submitted line counts.
       if (!s.snap.integration && s.snap.commands++ === 0) this.emit('status', snapshot(s));
     }
     // Why: A typed Ctrl+C brings a prompt mark too: uncounted, Ask's next line reads as not run and runs twice.
@@ -158,27 +146,21 @@ export class TerminalManager extends EventEmitter {
     return true;
   }
 
-  /** Running, no command in it and none being typed by a program. Not the prompt mark: it lands a few ms after
-   *  the block's end, and runCommand waits for it anyway. */
   free(id) {
     const s = this.sessions.get(id);
     return !!s && s.snap.status === 'running' && !s.retired && !s.block && !s.pendingRun;
   }
 
-  /** True while a shell set aside by runCommand is still silent; a prompt from it clears the flag. */
   isRetired(id) {
     const s = this.sessions.get(id);
     return !!s && s.snap.status === 'running' && s.retired;
   }
 
-  /** The shell's current folder (the W mark's $PWD after every command; the open cwd before the first one). A
-   *  `cd` inside one command line persists in the shell, so this is NOT `snap.cwd` (which stays the open folder). */
   cwdOf(id) {
     const s = this.sessions.get(id);
     return s ? s.cwdNow : null;
   }
 
-  /** The running block's live output (the tail kept in memory), or null. */
   liveBlock(id) {
     const s = this.sessions.get(id);
     const b = s && s.block;
@@ -186,11 +168,6 @@ export class TerminalManager extends EventEmitter {
       truncated: b.truncated, runBy: b.runBy, source: b.source } : null;
   }
 
-  /**
-   * Type one command line for a program (Ask, #574) and resolve with its block once the shell's start
-   * mark arrives. Only into an idle shell with block marks: a person's half-typed line or a running
-   * program would otherwise receive it.
-   */
   async runCommand(id, command, { by, source = 'ask', cwd = null, readyMs = READY_MS, ackMs = ACK_MS, recoverMs = RECOVER_MS } = {}) {
     const s = this.sessions.get(id);
     if (!s || s.snap.status !== 'running') throw codeError('NO_SESSION', 'That terminal is not running.');
@@ -199,32 +176,19 @@ export class TerminalManager extends EventEmitter {
     if (s.block || s.pendingRun) throw codeError('BUSY', 'A command is already running in this terminal.');
     // Why: While this waits another caller can start a command, so busy is checked again after it.
     if (!s.atPrompt) {
-      // A shell that never reaches its prompt is set aside (left running for the person), never reused by a program.
       try { await this._waitFor(s.readyWaiters, readyMs, 'NOT_READY', `The shell did not reach its prompt within ${Math.max(1, Math.round(readyMs / 1000))}s (the machine may be overloaded). It was set aside; the next command gets a fresh shell.`); }
       catch (e) { if (e.code === 'NOT_READY') { s.retired = true; e.retired = true; } throw e; }
     }
     if (s.block || s.pendingRun) throw codeError('BUSY', 'A command is already running in this terminal.');
-    // The W mark (cwd) is printed in the same printf as the A mark, before it: at the prompt, cwdNow is current.
-    // `cwd` is the folder the caller's command check reasoned about (for Ask, the shell's own folder at its pick):
-    // a shell that moved since (a `cd` whose W mark landed late) must not run the command anywhere else.
     if (cwd && !sameDir(s.cwdNow, cwd)) throw codeError('MOVED', 'The shell is in another folder.');
     s.pendingRun = { by, source };
-    // The wait ends at the start mark, at a prompt that came back without one (the line ran nothing: see the
-    // 'prompt' handler), or at ackMs, which means the shell took the line and went silent.
     const started = this._waitFor(s.startWaiters, ackMs, 'ACK_TIMEOUT', '')
       .catch((e) => (e.code === 'ACK_TIMEOUT' ? this._unanswered(s, ackMs, recoverMs) : Promise.reject(e)))
       .finally(() => { s.pendingRun = null; });
-    // Under a PTY: Ctrl+U first clears anything a person left half-typed on the line, then Enter (\r). Over pipes
-    // there is no line editor and bash reads a line only at \n.
     s.proc.write(s.snap.mode === 'pty' ? `\x15${command}\r` : `${command}\n`);
     return started;
   }
 
-  /** The ack wait ran out with no start mark and no prompt: the shell is silent. Under a PTY, Ctrl+C clears the line
-   *  (an unclosed quote, or a line ending in &&, | or \ leaves bash at its continuation prompt, with no marks) and a
-   *  prompt back means the shell is fine and is kept. No prompt either way: the shell is set aside, left open for the
-   *  user. A command whose start mark lands late and ignores the Ctrl+C resolves with its block; every other outcome
-   *  rejects. */
   async _unanswered(s, ackMs, recoverMs) {
     const sec = Math.max(1, Math.round(ackMs / 1000));
     if (s.proc.mode !== 'pty') return this._setAside(sec, s, false);
@@ -233,9 +197,6 @@ export class TerminalManager extends EventEmitter {
     let prompted = true;
     try { await this._waitFor(s.readyWaiters, recoverMs, 'NOT_READY', ''); }
     catch (e) { if (e.code !== 'NOT_READY') throw e; prompted = false; }
-    // The start mark landed after the timeout, so the command has its block and card: the block's own status and exit
-    // code report how it ended (a Ctrl+C that got there first, or a command that had already finished), and the model
-    // is not told to run it again.
     if (s.blockSeq !== seq) return { seq: s.blockSeq };
     if (!prompted) return this._setAside(sec, s, true);
     throw codeError('NOT_STARTED', `The shell did not start the command within ${sec}s: the line looked incomplete (an unclosed quote, or a line ending in &&, | or \\), or the shell was too slow to read it. It was cleared with Ctrl+C and the shell is kept. Send the whole command on one line, or try again.`);
@@ -250,24 +211,20 @@ export class TerminalManager extends EventEmitter {
   resize(id, cols, rows) {
     const s = this.sessions.get(id);
     if (!s || s.snap.status !== 'running') return;
-    this._flush(s);                                  // output so far was written at the old size (replay segments)
+    this._flush(s);
     s.snap.cols = clamp(cols, 2, 500, 100);
     s.snap.rows = clamp(rows, 1, 300, 30);
     s.proc.resize(s.snap.cols, s.snap.rows);
   }
 
-  /** Stop the running command (D4): Ctrl+C / SIGINT, then SIGKILL its processes if it is still running 3 s later. */
   interrupt(id, by = 'local') {
     const s = this.sessions.get(id);
     if (!s || s.snap.status !== 'running') return null;
     const b = s.block;
     if (b) b.stopRequestedBy = by;
     store.recordAudit({ sessionId: id, blockSeq: b?.seq ?? null, runId: s.snap.runId, actor: by, action: 'stop', detail: b?.command ?? null, now: this.now() });
-    // Under a PTY the tty delivers ^C to the foreground job (ConPTY too). Over pipes there is no tty, and bash still
-    // starts each command in its own process group, so SIGINT goes to each of the shell's descendants. Windows has no
-    // SIGINT over pipes: there the 3 s escalation below ends the command (and leaves Git Bash's shell running).
     if (s.proc.mode === 'pty') {
-      if (!b) { s.atPrompt = false; this._answersDue(s, 1); }   // at an idle prompt Ctrl+C is answered by its own prompt mark
+      if (!b) { s.atPrompt = false; this._answersDue(s, 1); }
       s.proc.write('\x03');
     } else signalDescendants(s.proc.pid, 'SIGINT', this.platform);
     clearTimeout(s.stopTimer);
@@ -282,7 +239,6 @@ export class TerminalManager extends EventEmitter {
     return { blockSeq: b?.seq ?? null };
   }
 
-  /** Close: SIGHUP (a terminal closing), then SIGKILL the shell and everything under it. */
   async close(id, by = 'local', reason = null) {
     const s = this.sessions.get(id);
     if (!s || s.snap.status !== 'running') return false;
@@ -290,19 +246,14 @@ export class TerminalManager extends EventEmitter {
     const exited = new Promise((r) => s.exitWaiters.push(r));
     const wait = (ms) => Promise.race([exited, new Promise((r) => setTimeout(r, ms).unref?.())]);
     if (this.platform === 'win32') {
-      // No SIGHUP on Windows, and Git Bash's commands are not in the Windows process tree (MSYS forks through stubs
-      // that exit): end them from MSYS's own table while the shell still owns them, then the launcher's whole tree.
-      // The real-shell lookup is normally cached by now; a hung PowerShell must not hold close for its 15 s timeouts.
       if (s.proc.pid) {
         const sp = await Promise.race([this._winShell(s).catch(() => s.proc.pid), wait(WIN_SHELL_WAIT_MS).then(() => s.proc.pid)]);
-        try { killWinCommands(sp, s.snap.shell); } catch { /* best effort: the launcher's tree is still ended below */ }
+        try { killWinCommands(sp, s.snap.shell); } catch {}
         // Why: Only the living Git Bash shell can list its commands, so they are ended before it.
         killTree(s.proc.pid);
       }
       await wait(CLOSE_GRACE_MS);
     } else {
-      // Jobs in their own process groups outlive the SIGHUP, and once the shell exits they are no longer its
-      // descendants: list them first, kill them after the grace period.
       // Why: Once the shell exits, a job that ignores SIGHUP is no longer its descendant: list them now.
       const tree = descendantPids(s.proc.pid);
       s.proc.signal('SIGHUP');
@@ -314,7 +265,7 @@ export class TerminalManager extends EventEmitter {
       await wait(2000);
     }
     // Why: A daemon started here can hold the shell's pipes open, and then no exit event ever comes.
-    if (s.snap.status === 'running') this._onExit(s, { exitCode: null });   // never left half-open
+    if (s.snap.status === 'running') this._onExit(s, { exitCode: null });
     return true;
   }
 
@@ -323,7 +274,6 @@ export class TerminalManager extends EventEmitter {
   }
   closeAll(by = 'system') { return this.closeWhere(() => true, by, 'worca stopped'); }
 
-  /** D7: a run's teardown may remove (or remove and re-create) the folder under a live shell. */
   checkFolders() {
     const live = this.live();
     if (!live.length) { clearInterval(this._folderTimer); this._folderTimer = null; return; }
@@ -339,12 +289,11 @@ export class TerminalManager extends EventEmitter {
     }
   }
 
-  // ── internals ──────────────────────────────────────────────────────────────────────────────────
   _onData(s, d) {
     const text = String(d);
     for (const ev of s.parser.push(text)) this._onMark(s, ev);
     s.pendingOut += text;
-    if (s.pendingOut.length >= FLUSH_CHARS) { this._flush(s); return; }   // a flood: bounded frames, not one per 16 ms
+    if (s.pendingOut.length >= FLUSH_CHARS) { this._flush(s); return; }
     if (!s.flushTimer) { s.flushTimer = setTimeout(() => this._flush(s), FLUSH_MS); s.flushTimer.unref?.(); }
   }
 
@@ -357,13 +306,11 @@ export class TerminalManager extends EventEmitter {
     s.seq += 1;
     s.chunks.push({ seq: s.seq, data, cols: s.snap.cols, rows: s.snap.rows });
     s.chunkChars += data.length;
-    // Keep exactly the last REPLAY_CHARS: drop whole chunks, then trim the oldest one kept. Dropping only
-    // whole chunks would leave a reload with almost nothing after one large chunk.
     while (s.chunkChars > REPLAY_CHARS) {
       const head = s.chunks[0];
       const over = s.chunkChars - REPLAY_CHARS;
       if (head.data.length <= over) { s.chunks.shift(); s.chunkChars -= head.data.length; continue; }
-      const cut = /[\uDC00-\uDFFF]/.test(head.data[over] || '') ? over + 1 : over;   // never split a surrogate pair
+      const cut = /[\uDC00-\uDFFF]/.test(head.data[over] || '') ? over + 1 : over;
       head.data = head.data.slice(cut);
       s.chunkChars -= cut;
     }
@@ -387,27 +334,22 @@ export class TerminalManager extends EventEmitter {
     }
     if (ev.type === 'end') { this._endBlock(s, 'done', ev.exitCode); return; }
     if (ev.type === 'prompt') {
-      s.retired = false;                              // a shell set aside that answers late is a healthy shell again
-      // The mark answers a person's Enter or Stop, not a line of a program's. An answer the settle gave up on (lateDue)
-      // is still absorbed when it lands: it must never read as the answer to Ask's own line.
+      s.retired = false;
       const answering = s.promptsDue > 0 || s.lateDue > 0;
       if (s.promptsDue > 0) s.promptsDue -= 1;
       else if (s.lateDue > 0) s.lateDue -= 1;
-      if (s.promptsDue > 0) { s.promptSeen = true; this._armSettle(s); return; }   // more answers are in flight
+      if (s.promptsDue > 0) { s.promptSeen = true; this._armSettle(s); return; }
       this._atPrompt(s, !answering);
       return;
     }
     if (ev.type === 'start') {
       const at = this.now();
       s.atPrompt = false;
-      // Enters a person typed along with this command (`ls` + an extra Enter) are still answered after it ends, maybe once
-      // Ask has typed its line: keep them as late answers. A program's own start clears the debt.
       s.lateDue = s.pendingRun ? 0 : s.promptsDue;
       s.promptsDue = 0;
       clearTimeout(s.settleTimer);
       s.blockSeq += 1;
       s.snap.commands = s.blockSeq;
-      // A program's line (runCommand) is its own; anything else belongs to whoever last pressed Enter.
       const runBy = s.pendingRun ? s.pendingRun.by : s.lastInputBy;
       const source = s.pendingRun ? s.pendingRun.source : 'person';
       s.block = { seq: s.blockSeq, command: ev.command, startedAt: at, out: '', bytes: 0, truncated: false, runBy, source, stopRequestedBy: null };
@@ -420,8 +362,6 @@ export class TerminalManager extends EventEmitter {
     }
   }
 
-  /** The shell is at its prompt with no answer still due. A prompt that nothing answers, with no start mark before it,
-   *  means the line a program typed ran nothing (a comment, an empty line, a parse error). */
   _atPrompt(s, unasked) {
     clearTimeout(s.settleTimer);
     s.promptsDue = 0;
@@ -430,11 +370,8 @@ export class TerminalManager extends EventEmitter {
     if (unasked) for (const w of s.startWaiters.splice(0)) w.rej(codeError('NOT_STARTED', 'The shell did not start the command: the line ran nothing (a comment, an empty line, or a line bash could not parse; check its syntax).'));
   }
 
-  /** A person's Enters (or Stop) are each answered by a prompt mark. One bash never answers (an Enter at its
-   *  continuation prompt) must not hold runCommand for ever: when no answer arrives for settleMs the rest are dropped,
-   *  and the shell counts as at its prompt only if one answer did arrive. */
   _answersDue(s, n) {
-    if (s.block) return;                              // the keys go to the running program; its end brings the prompt
+    if (s.block) return;
     s.promptsDue += n;
     s.promptSeen = false;
     this._armSettle(s);
@@ -443,14 +380,13 @@ export class TerminalManager extends EventEmitter {
   _armSettle(s) {
     clearTimeout(s.settleTimer);
     s.settleTimer = setTimeout(() => {
-      s.lateDue += s.promptsDue;                      // kept: a late answer is still absorbed; a start mark clears the debt
+      s.lateDue += s.promptsDue;
       s.promptsDue = 0;
       if (s.promptSeen && s.snap.status === 'running') this._atPrompt(s, false);
     }, this.settleMs);
     s.settleTimer.unref?.();
   }
 
-  /** Windows: the pid Git Bash's commands run under (cached; the launcher's pid while unknown, which ends nothing). */
   async _winShell(s) {
     const pid = s.proc.pid;
     if (s.snap.shellKind !== 'bash' || !pid) return pid;
@@ -458,7 +394,7 @@ export class TerminalManager extends EventEmitter {
     s.winShellLookup ??= winShellPid(pid).finally(() => { s.winShellLookup = null; });
     const sp = await s.winShellLookup;
     // Why: Kept on the handle: the exit handler reads it there, or Git Bash commands outlive the server.
-    if (sp && sp !== pid) s.proc.winShellPid = sp;     // pty.mjs's exit handler reads it too
+    if (sp && sp !== pid) s.proc.winShellPid = sp;
     return sp || pid;
   }
 
@@ -490,7 +426,7 @@ export class TerminalManager extends EventEmitter {
     clearTimeout(s.settleTimer);
     if (s.block) {
       if (s.closing && !s.block.stopRequestedBy) s.block.stopRequestedBy = s.closing.by;
-      this._endBlock(s, 'done', exitCode);      // `exit` typed at the prompt ends with the shell's code
+      this._endBlock(s, 'done', exitCode);
     }
     const at = this.now();
     const status = s.closing ? 'closed' : 'exited';
@@ -502,7 +438,6 @@ export class TerminalManager extends EventEmitter {
     this._evictEnded();
     this.emit('status', snapshot(s));
     for (const w of s.exitWaiters.splice(0)) w();
-    // runCommand callers waiting for a prompt or a start mark that will never come.
     for (const w of [...s.readyWaiters.splice(0), ...s.startWaiters.splice(0)]) w.rej(codeError('NO_SESSION', 'That terminal is not running.'));
   }
 
@@ -512,18 +447,17 @@ export class TerminalManager extends EventEmitter {
     for (const s of ended.slice(0, Math.max(0, ended.length - ENDED_KEEP))) this.sessions.delete(s.snap.id);
   }
 
-  /** This server's live shells, whole file. Also called once at boot, after reaping, to drop stale rows. */
   writePidFile() {
     const file = this.pidFile;
     if (!file) return;
     const rows = this.live().filter((s) => s.proc.pid).map((s) => ({ pid: s.proc.pid, ownerPid: process.pid, sessionId: s.snap.id,
       ...(s.snap.runId ? { instanceId: `term:${s.snap.runId}:${s.snap.id}` } : {}),
-      ...(this.platform === 'win32' ? { shell: s.snap.shell } : {}) }));   // the boot reap checks the pid is still this program
-    try {                                    // atomic, like ActionRegistry: the harness reads it from another process
+      ...(this.platform === 'win32' ? { shell: s.snap.shell } : {}) }));
+    try {
       mkdirSync(dirname(file), { recursive: true });
       writeFileAtomicSync(file, JSON.stringify(rows));
     // Why: A full disk throws here, and thrown from a shell exit event it would end the server.
-    } catch { /* best-effort, like actions */ }
+    } catch {}
   }
 
   _watchFolders() {

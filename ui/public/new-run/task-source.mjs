@@ -1,5 +1,3 @@
-// ui/public/new-run/task-source.mjs — where the task of the New run form comes from: the prompt, a Markdown file, a plan, or a
-// plugin's pane with its profile.
 import { workflowPlanRefusal } from '../../../src/shared/plan-input.mjs';
 import { capabilitiesOf, DEFAULT_WORKFLOW_ID } from '../../../src/shared/workflow-capabilities.mjs';
 import { failedTitle } from '../action-errors.mjs';
@@ -10,10 +8,6 @@ import { renderProfileBar, renderProfileGate, renderSourcePane } from '../source
 import { createPlanPane } from './plan-pane.mjs';
 import { AUTO_WORKFLOW, DEFAULT_WF_TOPOLOGY } from './workflow-picker.mjs';
 
-// The pane's injected `call`: one connector op via POST /api/sources/call.
-// `profile` is the project's binding for a multi-profile source (undefined
-// otherwise) — without it the connector would run against whichever instance
-// the server defaulted to.
 function sourceCall(src, profile) {
   return async (op, args) => {
     const res = await fetch('/api/sources/call', {
@@ -32,12 +26,10 @@ function sourceCall(src, profile) {
 export function createTaskSource({ host: el, deps, form }) {
   const { state, bindMarkdownReady, pageMarkdown } = deps;
 
-  // The Plan source (plan 03 C11, docs/runs.md "Build from a plan"): where the plan is, and the request beside it.
   const planPane = createPlanPane(document, { fetchJson: (u) => fetch(u).then((r) => (r.ok ? r.json() : null)), onListChange: () => form.renderExtrasPills() });
 
   const planRequestEl = planPane.el.querySelector('[data-plan-request]');
 
-  /** The workflow refusal while the Plan source is on (workflowPlanRefusal): shown under the picker, and Start is off. */
   let planRefusalGen = 0;
   async function refreshPlanRefusal(workflowId = state.workflowId) {
     const my = ++planRefusalGen;
@@ -45,7 +37,6 @@ export function createTaskSource({ host: el, deps, form }) {
     let reason = '';
     if (src === 'plan' && !state.activePluginSource) {
       const id = workflowId || DEFAULT_WORKFLOW_ID;
-      // Auto has no row to fetch; its stub carries `auto`. A workflow that cannot be read is left to the server's check.
       const tpl = capabilitiesOf(id).decidesTopology ? AUTO_WORKFLOW : (await form.getWorkflowApi(id)) || (id === DEFAULT_WORKFLOW_ID ? DEFAULT_WF_TOPOLOGY : null);
       if (my !== planRefusalGen) return;
       reason = tpl ? workflowPlanRefusal(tpl) || '' : '';
@@ -69,20 +60,15 @@ export function createTaskSource({ host: el, deps, form }) {
     void refreshPlanRefusal();
   }
 
-  // --- Pluggable task sources (plugins). /api/sources is fetched on every
-  // New-Pipeline open (self-heals after install/enable — no cache invalidation
-  // seam needed); plugin sources append segment buttons after Prompt/Markdown.
-  // FEATURE-OFF: with zero plugins the endpoint lists only prompt+markdown, this
-  // renders NOTHING, and the segment + submit body are byte-identical to today.
   async function loadTaskSources() {
     let sources = [];
     try {
       const res = await fetch('/api/sources');
       const data = await safeJson(res);
       if (res.ok && Array.isArray(data.sources)) sources = data.sources;
-    } catch { /* endpoint absent/down -> legacy-only */ }
+    } catch {}
     state.pluginSources = sources.filter((s) => s && s.type === 'plugin');
-    $$('#source-seg button[data-plugin-src]').forEach((b) => b.remove());   // idempotent rebuild
+    $$('#source-seg button[data-plugin-src]').forEach((b) => b.remove());
     for (const src of state.pluginSources) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -92,7 +78,6 @@ export function createTaskSource({ host: el, deps, form }) {
       b.addEventListener('click', () => selectPluginSource(src, b));
       el.sourceSeg.appendChild(b);
     }
-    // Active source vanished (uninstalled/disabled)? Fall back to the radios.
     const fresh = state.activePluginSource && state.pluginSources.find((s) =>
       s.plugin === state.activePluginSource.plugin && s.sourceId === state.activePluginSource.sourceId);
     if (state.activePluginSource && !fresh) {
@@ -118,8 +103,6 @@ export function createTaskSource({ host: el, deps, form }) {
     mountPluginSourcePane(src);
   }
 
-  // Which project/workspace a binding hangs off, in the shape both binding routes
-  // accept. null when nothing is selected yet.
   function bindingScopeRef() {
     if (state.runTarget === 'workspace') {
       const id = (el.workspaceSelect && el.workspaceSelect.value) || '';
@@ -137,21 +120,12 @@ export function createTaskSource({ host: el, deps, form }) {
     return form.selectedProjectName() || 'this project';
   }
 
-  /**
-   * The profile this project/workspace pulls from, or null when the user still
-   * has to say. Only multi-profile sources ask; everything else resolves to
-   * undefined and behaves exactly as it did before profiles existed.
-   * @returns {Promise<{profile?:string, gate?:object}|null>} null = no scope yet
-   */
   async function resolveSourceProfile(src) {
     if (!src.multiProfile) return { profile: undefined };
     const ref = bindingScopeRef();
     if (!ref) return null;
     const qs = new URLSearchParams({ ...ref, plugin: src.plugin, sourceId: src.sourceId });
     const { ok, status, data } = await pluginApi('GET', `/api/source-bindings?${qs.toString()}`);
-    // An HTTP failure is NOT "no binding": rendering the first-time gate on a
-    // transient 500 invites the user to overwrite a correct standing binding.
-    // Throw so the caller's retry branch handles it like a network error.
     if (!ok) throw new Error((data && data.error) || `HTTP ${status}`);
     if (data.profile) return { profile: data.profile, via: data.via };
     return {
@@ -166,7 +140,6 @@ export function createTaskSource({ host: el, deps, form }) {
     };
   }
 
-  // validateConfig gate first (= "Test connection"); then the declarative pane.
   async function mountPluginSourcePane(src) {
     const host = el.pluginSourcePane;
     // Why: An await can end after the person changed the source: claiming then leaves the new pane stuck.
@@ -176,18 +149,9 @@ export function createTaskSource({ host: el, deps, form }) {
     host.dataset.gateRun = String(run);
     const owns = () => host.isConnected && host.dataset.gateRun === String(run)
       && state.activePluginSource === src;
-    // Tear the previous pane down BEFORE the first await, not after it resolves:
-    // while the binding fetch is in flight the old scope's task list, picked
-    // task and resolved profile would otherwise stay live and SUBMITTABLE — a
-    // Start in that window runs the new project against the old project's
-    // tracker, the exact silent-wrong-tracker mistake bindings exist to prevent.
     state.activePluginProfile = null;
     host.replaceChildren(Object.assign(document.createElement('small'),
       { className: 'hint', textContent: `Checking ${src.displayName}…` }));
-    // A multi-profile source cannot be asked anything until it is known WHICH
-    // instance to ask, so the binding is resolved before the connection check.
-    // A FAILED resolve (server briefly unreachable mid project switch) must not
-    // resurrect the previous scope's pane either — error box with retry.
     let resolved;
     try {
       resolved = await resolveSourceProfile(src);
@@ -219,16 +183,13 @@ export function createTaskSource({ host: el, deps, form }) {
           const r = await pluginApi('PUT', '/api/source-bindings',
             { ...resolved.ref, plugin: src.plugin, sourceId: src.sourceId, profile });
           if (!r.ok) return notify({ tone: 'err', title: failedTitle(r.status, 'Could not save the profile binding', 'The profile binding may not have been saved'), detail: r.data.error || '', key: 'profile-binding' });
-          deps.requirementsView.importChanged();   // a binding moves the default connection of an import; no frame is sent for it
+          deps.requirementsView.importChanged();
           mountPluginSourcePane(src);
         },
       }));
       return;
     }
     state.activePluginProfile = resolved.profile || null;
-    // The resolved profile stays on screen above the pane: "which tracker am I
-    // about to read from" has to be answerable at a glance, not only on the run
-    // that first bound it. Switching it rebinds the scope, same as the gate.
     const bar = src.multiProfile ? renderProfileBar({
       source: src,
       profiles: src.profiles || [],
@@ -247,9 +208,6 @@ export function createTaskSource({ host: el, deps, form }) {
       },
     }) : null;
     const call = sourceCall(src, resolved.profile);
-    // Above EVERY outcome: a failed connection check is one of the likeliest
-    // moments to discover the wrong profile is bound, so the switcher has to be
-    // reachable from the error and waiting states too.
     const show = (...nodes) => { host.replaceChildren(); if (bar) host.appendChild(bar); host.append(...nodes); };
     const hint = (text, cls = 'hint') => Object.assign(document.createElement('small'), { className: cls, textContent: text });
     const failBox = (message) => {
@@ -278,13 +236,8 @@ export function createTaskSource({ host: el, deps, form }) {
       catch (e) { v = { ok: false, errors: [{ message: e.message }] }; }
       // Why: A slow check for the project before would paint its pane over this
       // one, and a task picked there would start the run.
-      if (!owns()) return;   // user switched away / remounted meanwhile
+      if (!owns()) return;
       if (v && v.ok === true) break;
-      // { pending } is setup legitimately mid-flight (an SSO sign-in the
-      // connector just launched in a browser) — NOT a failure. Show the
-      // connector's own message neutrally and keep polling, exactly like the
-      // settings pane's Connect, so the pane flips to the inputs by itself
-      // once the sign-in completes.
       if (v && v.pending && Date.now() - started <= deps.CONNECT_MAX_MS) {
         show(hint(v.message || `Waiting for ${src.displayName} to connect…`));
         await new Promise((r) => setTimeout(r, deps.CONNECT_POLL_MS));
@@ -297,7 +250,7 @@ export function createTaskSource({ host: el, deps, form }) {
       show(failBox(`${src.displayName} is not connected: ${detail}`));
       return;
     }
-    void bindMarkdownReady();                    // a task body is markdown; have the bundle ready for the preview
+    void bindMarkdownReady();
     show(renderSourcePane(src, { call, renderMarkdown: pageMarkdown }));
   }
 
@@ -305,8 +258,6 @@ export function createTaskSource({ host: el, deps, form }) {
     if (el.planPane) el.planPane.appendChild(planPane.el);
     el.sourceRadios.forEach((r) => r.addEventListener('change', syncSourceToggle));
     for (const t of ['change', 'input', 'click']) planPane.el.addEventListener(t, () => form.renderExtrasPills());
-    // Segmented Task-source toggle. The .seg buttons are the visible control; the
-    // hidden radios (input[name="source"]) remain the source of truth read at submit.
     $$('#source-seg button[data-src]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const src = btn.dataset.src;

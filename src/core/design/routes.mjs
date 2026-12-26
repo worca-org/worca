@@ -1,9 +1,3 @@
-// src/core/design/routes.mjs
-// /api/design/* (P2, SPEC C-8). One registration call from ui/server.mjs; every route in DESIGN_ROUTES is behind the
-// `design` flag (404 while off). A design another person made answers 404 on every route, as Ask does. Builds start
-// only through the chat tool (P5), so no route here starts one: these read, edit and delete designs, and stop, answer,
-// continue and restore what a build holds. Preview-token (P3) and export (P6) register their own routes.
-
 import { join } from 'node:path';
 import { openArtifactUnder } from '../runs/artifact-index.mjs';
 import { sendRange } from '../stream-handle.mjs';
@@ -42,8 +36,6 @@ const P = '/api/design';
 const ONE = `${P}/:id`;
 const BUILD = `${ONE}/builds/:bid`;
 
-/** Every Design route, in registration order: the one list registerDesignRoutes registers from and the flag-off test
- *  walks, so no route can skip the `design` gate unnoticed. `limits` comes before `/:id`, which would answer it 404. */
 export const DESIGN_ROUTES = Object.freeze([
   ['GET', P], ['POST', P], ['GET', `${P}/limits`], ['GET', `${P}/models`],
   ['GET', ONE], ['PATCH', ONE], ['DELETE', ONE], ['GET', `${ONE}/models`],
@@ -53,21 +45,16 @@ export const DESIGN_ROUTES = Object.freeze([
   ['POST', `${ONE}/versions/:n/restore`],
 ].map(([method, path]) => Object.freeze({ method, path })));
 
-/** The store's codes as HTTP statuses; any other `DesignError` (`IO`, `BAD_SHELL`) is a 500. */
 const STORE_STATUS = Object.freeze({ BAD_REQUEST: 400, NOT_FOUND: 404, CONFLICT: 409 });
 const VERSION_RE = /^[1-9]\d*$/;
 const VERSION_GONE = 'That version is no longer kept';
-/** A picture row id: at most 15 digits, so always a safe integer. */
 const PICTURE_ID_RE = /^[1-9]\d{0,14}$/;
 const NO_PICTURE = 'picture not found';
 const NO_SOUND_FILE = 'sound file not found';
-/** A sound file's type by its extension: the only two the sound stage writes. */
 const SOUND_TYPES = Object.freeze({ mp3: 'audio/mpeg', wav: 'audio/wav' });
 
 const messageOf = (err) => (err && typeof err.message === 'string' ? err.message : String(err));
 
-/** A thrown error as `{status, body}`: its own HTTP status first (a `DesignRefusal` keeps its `code`), then the
- *  store's codes, and anything else a 500. */
 function errorReply(err) {
   const error = messageOf(err);
   if (err && Number.isInteger(err.status) && err.status >= 400 && err.status <= 599) {
@@ -87,17 +74,11 @@ const handle = (fn) => async (req, res) => {
   }
 };
 
-/** Who is looking: a name only on a shared sign-in; a local install's viewer is null and sees everything. */
 function viewerOf(req) {
   const who = resolveIdentity(req);
   return isSharedIdentity(who.source) ? who.name : null;
 }
 
-/**
- * The design `req.params.id` names when this viewer may see it, else null after answering 404 itself: a bad id, an
- * unknown design and another person's design read the same (`askThreadVisible`, server.mjs). A design with no maker is
- * everyone's, as `listDesigns({visibleTo})` keeps it. The export route (P6) is handed it.
- */
 export function designFor(req, res) {
   const id = req.params.id;
   const design = typeof id === 'string' && DESIGN_ID_RE.test(id) ? getDesign(id) : null;
@@ -109,15 +90,12 @@ export function designFor(req, res) {
   return design;
 }
 
-/** The build row `bid` of `design`, else a 404: a bad id, an unknown build and another design's build alike. */
 function buildOf(design, bid) {
   const row = typeof bid === 'string' && BUILD_ID_RE.test(bid) ? getBuild(bid) : null;
   if (!row || row.designId !== design.id) throw new DesignRefusal(404, 'build not found');
   return row;
 }
 
-/** A `projectKey` must name a known project (the store keeps any text), checked before anything is written. Absent,
- *  null or blank clears it. */
 async function checkProject(key) {
   if (key === undefined || key === null) return;
   if (typeof key !== 'string') throw new DesignRefusal(400, 'projectKey must be text');
@@ -126,8 +104,6 @@ async function checkProject(key) {
   if (!(await listProjects()).some((p) => p.key === k)) throw new DesignRefusal(400, `There is no project ${JSON.stringify(k)}`);
 }
 
-/** The only keys a PATCH may change, type-checked: `updateDesign` also takes `status, currentBuild, version, engine,
- *  threadId`, so nothing else of the body reaches it. The store still checks the values (a title over 120 is 400). */
 function patchOf(body) {
   const patch = {};
   if (body.title !== undefined) {
@@ -148,16 +124,12 @@ function patchOf(body) {
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** The picks that name a model, as the store keeps them: `{lead?, builder?}`. */
 function ownPicks(picks) {
   const out = {};
   for (const role of DESIGN_MODEL_ROLES) if (picks?.[role]) out[role] = picks[role];
   return out;
 }
 
-/** The design's model choices for its pills: the catalog models `engine` runs (each with that engine's efforts), the
- *  design's own picks, and what each agent runs on with no pick of its own (`defaults`: the Models page's Design pick,
- *  else the model role, else the engine's default model, each with its `source`). */
 async function modelOptions(engine, design, listModels) {
   const all = await listModels('');
   const models = (Array.isArray(all) ? all : [])
@@ -169,7 +141,6 @@ async function modelOptions(engine, design, listModels) {
   return { engine, label: engineLabel(engine), efforts: effortsForEngine(engine), models, picks, defaults };
 }
 
-/** The design's plan on disk when valid, else null. */
 function planOf(design) {
   let text;
   try { text = readRegularTextSync(join(designWorkDir(design.id), 'plan.json')); } catch { return null; }
@@ -177,22 +148,17 @@ function planOf(design) {
   return check.ok ? check.plan : null;
 }
 
-/** `name` when it is one of `tracks`' own file names (a clip's or the music's), else null: the file route builds its
- *  path from the track's name, never from the URL. */
 function listedSoundFile(tracks, name) {
   if (!tracks || typeof name !== 'string') return null;
   const files = [...tracks.clips.map((c) => c.file), ...(tracks.music ? [tracks.music.file] : [])];
   return files.find((f) => f === name) ?? null;
 }
 
-/** Streams the open sound file `fh` as `type` and closes it, whole or by one byte range (sendRange). No ETag or
- *  Last-Modified: a remade `music.wav` keeps its name, so a validator would hand back old bytes or splice a resumed
- *  range; never stored for the same reason. */
 async function sendSoundFile(req, res, fh, type) {
   let handed = false;
   try {
     const { size } = await fh.stat();
-    res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });   // on a 416 too
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
     handed = true;
     return sendRange(req, res, fh, { size, headers: { 'Content-Type': type } });
   } finally {
@@ -200,7 +166,6 @@ async function sendSoundFile(req, res, fh, type) {
   }
 }
 
-/** A section record as it leaves the engine: `todo`, `unbuiltAdd` and a grown scene's `regrow` dropped (L2.35). */
 function recordOut(s) {
   const out = { ...s };
   delete out.todo;
@@ -209,23 +174,6 @@ function recordOut(s) {
   return out;
 }
 
-/**
- * Registers every route of DESIGN_ROUTES on `app`, each behind the `design` flag.
- * @param {import('express').Express} app
- * @param {{ broadcast?: (frame: object) => void, deps?: { designBuilds?: object,
- *   versions?: { list: (id: string) => Promise<object[]>|object[],
- *     restore: (id: string, n: number) => Promise<{ version: number, restoredFrom: number }|void> },
- *   postSystemNotice?: (threadId: string, text: string) => unknown,
- *   dropGrants?: (id: string) => unknown, renameThread?: (threadId: string, title: string, from: string) => void,
- *   brokerStartRefusal?: (req: object, modelIds: string[]) => Promise<string|null>,
- *   thumbs?: { ensure: (design: object) => void },
- *   soundCards?: { available: (design: object) => boolean,
- *     openFromGear: (opts: { design: object, threadId: string }) => Promise<{ cardId: string }|null> },
- *   films?: object } }} [opts]
- *   `thumbs` (`createThumbs`) is handed every listed design; `soundCards` (Part C's) opens the gear's sound card in the
- *   design's chat, and with none `POST …/sound/ask` answers 409; `films` (`createFilmExports`) is the videos' MP4 jobs,
- *   which the export routes and a design's delete share
- */
 export function registerDesignRoutes(app, { broadcast, deps } = {}) {
   const d = deps && typeof deps === 'object' ? deps : {};
   const designBuilds = d.designBuilds ?? createDesignBuilds({ broadcast });
@@ -235,11 +183,6 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
   const soundCards = d.soundCards ?? null;
   const films = d.films ?? filmExports;
 
-  /**
-   * A `{lead?, builder?}` body for `engine`: each pick null (cleared) or `{model, effort?}` a catalog model `engine`
-   * runs, with an effort it takes. `undefined` passes through (no change), `null` clears both. 400 on anything else.
-   * @returns {Promise<undefined|null|{lead?: object|null, builder?: object|null}>}
-   */
   const checkModels = async (models, engine) => {
     if (models === undefined || models === null) return models;
     if (!isObj(models)) throw new DesignRefusal(400, 'models must be { lead, builder }');
@@ -258,21 +201,12 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
     return out;
   };
 
-  /** 409 `credential-missing` when the person cannot pay for `design`'s build models (the broker), before an agent
-   *  of its build spawns again (Continue, an answer); never asked on the mock. */
   const refuseWithoutCredential = async (req, design) => {
     if (mockEnabled({})) return;
     const refusal = await d.brokerStartRefusal?.(req, designBuildModels(design));
     if (refusal) throw new DesignRefusal(409, refusal, 'credential-missing');
   };
 
-  /**
-   * A new design and its chat, for `by`: the Library's start and a chat's start_design (the tool bridge) both come here,
-   * so the engine gate binds both. → `{ok: true, design, threadId}`, or `{ok: false, gate}` (the 409 body: the gate's
-   * error, code, overridable, engine, label, reasons and notes). A bad body throws a DesignRefusal (400).
-   * `threadId` is the chat that asked (start_design): the design attaches to it, as its origin too, instead of a new
-   * chat. Never read from a request body.
-   */
   // Why: Never take threadId from the body: it would put the design in another person's chat.
   async function create(body, by, { threadId: askingThread = null } = {}) {
     if (body.engine !== undefined && typeof body.engine !== 'string') throw new DesignRefusal(400, 'engine must be text');
@@ -280,14 +214,11 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       throw new DesignRefusal(400, 'allowUnguarded must be true or false');
     }
     const named = typeof body.engine === 'string' && body.engine.trim() !== '';
-    // Consent binds to the engine the person was shown (L8.25), never to whatever the settings resolve to now.
     if (body.allowUnguarded === true && !named) throw new DesignRefusal(400, 'allowUnguarded needs the engine it allows');
     await checkProject(body.projectKey);
-    // The engine is resolved and gated before the design exists (L8.3): a refusal makes nothing.
     const projectKey = typeof body.projectKey === 'string' ? body.projectKey.trim() || null : null;
     const engine = resolveDesignEngine({ explicit: named ? body.engine : null, projectKey });
     const projectDir = await projectDirFor(projectKey);
-    // The design's own lead and builder picks, checked against the engine it will build on.
     const models = ownPicks(await checkModels(body.models, engine));
     const unset = await designRoleRefusal({ engine, design: { models } });
     if (unset) throw new DesignRefusal(409, unset.message, unset.code);
@@ -303,13 +234,8 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       { kind: body.kind, title: body.title, fast: body.fast, pictures: body.pictures, projectKey: body.projectKey, engine, models, originThreadId: askingThread },
       { by },
     );
-    // The design start's design gets an untitled chat: its first message titles it as any chat's does (the design's own
-    // title is the fallback). The design keeps the name from its brief; only a person renames it.
-    // Either way the new design becomes the chat's active one (a chat can hold several).
     const thread = askingThread ? { id: askingThread } : createDesignThread({ design, by, titled: false });
     const linked = attachDesignToThread(design.id, thread.id);
-    // P8 (L8.13): its maker's agent gets it once it is whole; a refused claim (500) keeps the design, and every later
-    // start and Continue claims it again and refuses the same way.
     designBuilds.claim(design.id, { owner: by });
     return { ok: true, design: linked, threadId: thread.id };
   }
@@ -320,31 +246,23 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       const unknown = designsWithUnknownCost();
       const rows = designs.map((x) => ({
         id: x.id, title: x.title, kind: x.kind, status: x.status, updatedAt: x.updatedAt,
-        // A design total is its builds plus its chat (P1 sums the build ledger only); an unknown agent cost makes it
-        // `cost unknown`, never `$0` (P6).
         costUsd: roundUsd(x.costUsd + chatSpendUsd(x.threadId)), costKnown: !unknown.has(x.id),
         thumb: thumbUrl(x.id),
       }));
       res.json(rows);
-      // Thumbnails are lazy (L6.7): what is missing or stale renders now, and arrives as a `design-thumb` frame. After
-      // the answer: an idle render queue starts the first one in this tick.
       for (const x of designs) d.thumbs?.ensure(x);
     },
 
     [`POST ${P}`]: async (req, res) => {
       const r = await create(req.body || {}, actorOf(req));
-      // Answered here: errorReply keeps only {error, code}, and the Library's dialog needs the rest.
       if (!r.ok) { res.status(409).json(r.gate); return; }
       res.status(201).json({ design: r.design, threadId: r.threadId });
     },
 
-    // P8 (M6): the Build fast caps the Library's and the chat's labels read; numbers only, the same for every viewer.
     [`GET ${P}/limits`]: async (req, res) => {
       res.json(designBuilds.limits());
     },
 
-    // The start composer's pills: the model choices on the engine a new design would build on (`engine` when named,
-    // else the project's or the user's Default engine).
     [`GET ${P}/models`]: async (req, res) => {
       const q = req.query || {};
       const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -352,22 +270,18 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       res.json(await modelOptions(engine, null, listModels));
     },
 
-    // A design's pills: the choices on its own engine, and its picks.
     [`GET ${ONE}/models`]: async (req, res) => {
       const design = designFor(req, res);
       if (!design) return;
       res.json(await modelOptions(designEngineFor(design).engine, design, listModels));
     },
 
-    // SPEC §5: the design's picture rows, oldest first. A row is written when its ask ends; "making" is only a frame.
     [`GET ${ONE}/pictures`]: async (req, res) => {
       const design = designFor(req, res);
       if (!design) return;
       res.json(listPictures(design.id).map(({ designId, ...row }) => row));
     },
 
-    // D10a: the bytes of a made picture's kept copy, by its row id. The path comes from the row (its id and its file's
-    // type), nothing from the URL; the copy never changes, so it is cached privately for good, as the thumbnail is.
     [`GET ${ONE}/pictures/:pictureId`]: async (req, res) => {
       const design = designFor(req, res);
       if (!design) return;
@@ -384,15 +298,12 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       res.send(bytes);
     },
 
-    // SPEC §5: whether sound can be made here, the design's choice, and what its film plays (null while it has none).
     [`GET ${ONE}/sound`]: async (req, res) => {
       const design = designFor(req, res);
       if (!design) return;
       res.json({ available: soundState().available, sound: design.sound, tracks: soundTracks(designWorkDir(design.id), planOf(design)) });
     },
 
-    // SPEC §5: one file the checked manifest lists, by the track's own name, opened without following a link and
-    // streamed from that handle (`res.send` would answer 304 by itself).
     [`GET ${ONE}/sound/files/:name`]: async (req, res) => {
       const design = designFor(req, res);
       if (!design) return;
@@ -405,7 +316,6 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       await sendSoundFile(req, res, fh, type);
     },
 
-    // The gear's Change (SPEC §5): a sound card in the design's chat, opened by Part C's `soundCards`.
     [`POST ${ONE}/sound/ask`]: async (req, res) => {
       const design = designFor(req, res);
       if (!design) return;
@@ -438,17 +348,13 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       const body = req.body || {};
       const patch = patchOf(body);
       await checkProject(patch.projectKey);
-      // A pick changes from the next round: a round in progress keeps the models it started with.
       if (body.models !== undefined) {
         const picks = await checkModels(body.models, designEngineFor(design).engine);
-        // `{lead: null}` clears that pick (ownPicks drops it); `null` clears both.
         const merged = picks === null ? {} : ownPicks({ ...design.models, ...picks });
         patch.models = Object.keys(merged).length ? merged : null;
       }
       const row = updateDesign(design.id, patch);
-      // A chat named after its design (the design start's) follows a rename; a chat with a title of its own keeps it.
       if (typeof patch.title === 'string' && patch.title && design.threadId) d.renameThread?.(design.threadId, row.title, design.title);
-      // M7: the next spawn's cap follows; nothing running is killed, and nothing else reaches the build.
       if ('fast' in patch) designBuilds.get(row.currentBuild)?.setFast(patch.fast);
       res.json(row);
     },
@@ -459,13 +365,10 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       // Why: A restore or hand-off running now would make work/ again after the delete, with no row.
       if (designBuilds.restoring(design.id)) throw new DesignRefusal(409, RESTORE_RUNNING);
       if (designBuilds.starting(design.id)) throw new DesignRefusal(409, ROUND_STARTING);
-      // A video's MP4 render writes in the design's folder: it is stopped, and gone, before the folder is.
       // Why: Wait for it: a render still writing in the design's folder would leave files after the delete.
       await films.forget(design.id);
       deleteDesign(design.id);
       await d.dropGrants?.(design.id);
-      // The chat stays (docs/design.md "Deleting"): its design cards say the design is gone, and it shows its next design,
-      // or none (a plain chat again).
       if (design.threadId) {
         clearActiveDesign(design.id);
         broadcast?.({ type: 'design-attached', threadId: design.threadId, designId: designIdForThread(design.threadId) });
@@ -477,7 +380,6 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       const design = designFor(req, res);
       if (!design) return;
       const row = buildOf(design, req.params.bid);
-      // A running build is signalled and this answers at once; a paused one is closed first (L2.34).
       await designBuilds.stopBuild(row.id);
       res.json({ ok: true });
     },
@@ -488,7 +390,6 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       const row = buildOf(design, req.params.bid);
       const aid = req.params.aid;
       if (!AGENT_ID_RE.test(aid) || !listAgents(row.id).some((a) => a.id === aid)) throw new DesignRefusal(404, 'agent not found');
-      // A paused build's waiting agent ends with the whole build's Stop.
       const build = designBuilds.get(row.id);
       if (!build) throw new DesignRefusal(409, 'The build is not running');
       build.stopAgent(aid);
@@ -503,9 +404,7 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       if (typeof body.askId !== 'string' || !Array.isArray(body.answers)) {
         throw new DesignRefusal(422, 'An answer needs an askId and a list of answers');
       }
-      // P8: the answered agent spawns again, so the credential is checked first, as Continue does.
       await refuseWithoutCredential(req, design);
-      // L2.25: a build that is not running (paused, or paused by a drain) holds no open question.
       const build = designBuilds.get(row.id);
       if (!build) throw new DesignRefusal(409, 'This question is no longer open');
       build.answer(body.askId, body.answers);
@@ -531,10 +430,8 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       if (!design) return;
       const n = req.params.n;
       if (!VERSION_RE.test(n) || !Number.isSafeInteger(Number(n))) throw new DesignRefusal(400, 'version must be a whole number');
-      // `{round}` names the receipt the person went back from (P5 Task 10); a request with no body has none.
       const body = req.body || {};
       if (body.round !== undefined && !(Number.isInteger(body.round) && body.round >= 1)) throw new DesignRefusal(400, 'round must be a whole number');
-      // A paused build counts as running here (L2.20), as the store's CONFLICT does.
       if (designBuilds.live().some((b) => b.designId === design.id)) throw new DesignRefusal(409, 'A build is running: stop it first');
       if (!d.versions) throw new DesignRefusal(404, VERSION_GONE);
       let r;
@@ -544,14 +441,11 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       } catch (err) {
         if (err instanceof DesignRefusal) throw err;
         if (err?.status === 404 || (err instanceof DesignError && err.code === 'NOT_FOUND')) throw new DesignRefusal(404, VERSION_GONE);
-        // A file system error names server paths: the log keeps it, the browser gets words.
         console.error(`[worca-design] restore of ${design.id} failed: ${messageOf(err)}`);
         throw new DesignRefusal(500, 'The page was not restored: try again');
       }
-      // A stub with no result (design-api.test.mjs) still answers `{ok:true}`.
       const restored = r && Number.isInteger(r.version) ? { version: r.version, restoredFrom: r.restoredFrom } : null;
       if (restored) {
-        // A notice row, never an AI turn (L30): the chat says what happened, the stage reloads on the frame.
         if (design.threadId) await d.postSystemNotice?.(design.threadId, body.round ? `Back to before round ${body.round}` : 'Back to an earlier version');
         broadcast?.({ type: 'design-restored', designId: design.id, ...restored, ts: Date.now() });
       }
@@ -559,16 +453,12 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
     },
   };
 
-  // The table and the handlers must name the same routes: a route without a table row would skip the flag-off test,
-  // a row without a handler would register nothing.
   const keys = DESIGN_ROUTES.map((r) => `${r.method} ${r.path}`);
   const odd = [...keys.filter((k) => !handlers[k]), ...Object.keys(handlers).filter((k) => !keys.includes(k))];
   if (odd.length) throw new Error(`design routes: the table and the handlers differ (${odd.join(', ')})`);
   for (const { method, path } of DESIGN_ROUTES) {
     app[method.toLowerCase()](path, gate, handle(handlers[`${method} ${path}`]));
   }
-  // P6's export route: behind the same gate, outside DESIGN_ROUTES (test/design-export-routes.test.mjs walks its gate).
-  // A restore or a hand-off rewrites work/ while the design stays `done`: no export reads it meanwhile.
   // Why: A restore rewrites work/ while the design stays done: an export now could ship a mixed page.
   const held = (id) => {
     if (designBuilds.restoring?.(id)) return RESTORE_RUNNING;

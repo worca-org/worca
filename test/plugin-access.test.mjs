@@ -1,5 +1,3 @@
-// test/plugin-access.test.mjs — the shared "new access" classifier (CONTRACT §1.5): the update preview, the Installed
-// rows' `latest` hint and the update review sheet all ask it which changes need a human tick.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ACCESS_KINDS, accessChanges, inventoryAccessChanges, needsReview, githubWebUrl } from '../src/shared/plugin-access.mjs';
@@ -45,7 +43,6 @@ test('inventoryAccessChanges: what a snapshot adds over the installed inventory;
   ]);
   assert.deepEqual(inventoryAccessChanges({ models: [{ id: 'm', envKeys: ['A', 'B'], baseUrl: null }] }, { models: [{ id: 'm', envKeys: ['B', 'A'], baseUrl: null }] }), [],
     'the env key set, not its order');
-  // A snapshot synced by an older worca: no chatChannels / modelSecrets / mcpServers / setupCommands keys.
   const old = { taskSources: [{ id: 'gh', secrets: ['token'] }], models: installed.models, agents: [{ key: 'a1' }], skills: ['s1'] };
   assert.deepEqual([inventoryAccessChanges(installed, old), inventoryAccessChanges(null, null)], [[], []]);
 });

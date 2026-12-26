@@ -1,6 +1,3 @@
-// test/ui-graph-view.test.mjs — jsdom unit tests for the v2 graph renderer.
-// jsdom 29 has NO layout (getBoundingClientRect is all-zeros), no ResizeObserver
-// and no pointer capture, so the view takes injectable `raf` and `viewport`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -35,7 +32,6 @@ test('wires paint the router\'s orthogonal d strings; ghost is the LAST child of
   const view = createGraphView(host, { doc, portsFn, agents: AGENTS });
   const tpl = fixture();
   view.render(tpl, {});
-  // w1: n_task.task (292,172) -> n_agent.task (400,97); w2: n_agent.plan (632,…) -> n_end.result (760,160)
   for (const id of ['w1', 'w2']) {
     assert.equal(view.wireEl(id).getAttribute('d'), laneD(tpl, id, { describe: view.mode === 'edit' }));
     assertLaneRoute(view.wireRoute(id), id);
@@ -55,8 +51,6 @@ test('loop wires route as backward wires with a ≤N badge; setWireBadge writes 
       view.render(tpl, {});
       const d = view.wireEl('w4').getAttribute('d');
       assert.ok(view.wireEl('w4').getAttribute('class').includes('loop'), 'classified as a loop wire');
-      // a = n_rev.review (632,…), b = n_agent.fix (400,…): a backward wire — out to the right, back
-      // along a lane, into the input from its left.
       assert.equal(d, laneD(tpl, 'w4', { describe: view.mode === 'edit' }));
       const pts = assertLaneRoute(view.wireRoute('w4'), 'w4');
       assert.ok(pts.some((p) => p.x < pts.at(-1).x - 1) && pts.some((p) => p.x > pts[0].x + 1), 'it doubles back');
@@ -67,9 +61,6 @@ test('loop wires route as backward wires with a ≤N badge; setWireBadge writes 
       const { doc, host } = boot();
       const { createGraphView } = await import(viewPath);
       const view = createGraphView(host, { doc, mode: 'monitor', portsFn, agents: AGENTS });
-      // loopFixture(), NOT fixture(): a badge HOST only exists for a wire whose
-      // config.maxCycles is an integer (renderWires), and only w4 has one. On the
-      // plain fixture every assertion below dereferences null.
       view.render(loopFixture(), {});
       view.setWireBadge('w4', { text: '2x', title: '2 of 3 cycles' });
       const badge = host.querySelector('.wbadge[data-wire-id="w4"] .wfired');
@@ -77,7 +68,7 @@ test('loop wires route as backward wires with a ≤N badge; setWireBadge writes 
       assert.equal(badge.title, '2 of 3 cycles');
       view.setWireBadge('w4', null);
       assert.equal(host.querySelector('.wfired'), null);
-      view.setWireBadge('w1', { text: '1x' });                // a plain wire has no badge host: no-op
+      view.setWireBadge('w1', { text: '1x' });
       assert.equal(host.querySelector('.wfired'), null);
     } },
   ]);
@@ -92,7 +83,7 @@ test('perf invariants: re-render keeps rows with unchanged port signatures; move
       const tpl = fixture();
       view.render(tpl, {});
       const rowsBefore = [...view.nodeEl('n_agent').querySelectorAll('.nbody > *')];
-      tpl.nodes[1].x = 480;                       // a pure move must not touch the body
+      tpl.nodes[1].x = 480;
       view.render(tpl, {});
       const rowsAfter = [...view.nodeEl('n_agent').querySelectorAll('.nbody > *')];
       assert.equal(rowsAfter.length, rowsBefore.length);
@@ -100,15 +91,14 @@ test('perf invariants: re-render keeps rows with unchanged port signatures; move
         assert.equal(rowsAfter[i], rowsBefore[i], `row ${i} is the SAME element (identity), not a rebuild`);
       }
       assert.equal(view.nodeEl('n_agent').style.transform, 'translate(480px, 80px)');
-      // changing the signature (arity) DOES rebuild
       tpl.nodes.push({ id: 'n_and', kind: 'and', x: 900, y: 400, config: { arity: 2 } });
       view.render(tpl, {});
       const andRows = [...view.nodeEl('n_and').querySelectorAll('.nbody > .prow')];
       tpl.nodes[3].config.arity = 3;
       view.render(tpl, {});
       const andRows2 = [...view.nodeEl('n_and').querySelectorAll('.nbody > .prow')];
-      assert.equal(andRows.length, 3);            // in1, in2, out
-      assert.equal(andRows2.length, 4);           // in1, in2, in3, out
+      assert.equal(andRows.length, 3);
+      assert.equal(andRows2.length, 4);
       assert.notEqual(andRows2[0], andRows[0], 'signature change rebuilds the body');
     } },
     { name: 'moveNode writes ONLY the wires whose route changed; setGhost writes d once', run: async () => {
@@ -119,14 +109,14 @@ test('perf invariants: re-render keeps rows with unchanged port signatures; move
       view.render(tpl, {});
       const w2Before = view.wireEl('w2').getAttribute('d');
       const n0 = view.stats.wireDUpdates;
-      tpl.nodes[0].x = 71;                                   // an 11px hop that blocks no other corridor
+      tpl.nodes[0].x = 71;
       view.moveNode('n_task');
       assert.equal(view.stats.wireDUpdates - n0, 1, 'only the one wire whose route moved wrote d');
       assert.equal(view.wireEl('w2').getAttribute('d'), w2Before, 'w2 untouched');
       assert.equal(view.nodeEl('n_task').style.transform, 'translate(71px, 143px)');
       const g0 = view.stats.ghostUpdates;
       view.setGhost('M 0 0 C 1 1, 2 2, 3 3', 'legal');
-      view.setGhost('M 0 0 C 1 1, 2 2, 3 3', 'legal');       // identical d => no second write
+      view.setGhost('M 0 0 C 1 1, 2 2, 3 3', 'legal');
       assert.equal(view.stats.ghostUpdates - g0, 1);
       assert.equal(view.ghostEl.getAttribute('class'), 'wire ghost on legal');
       view.setGhost(null);
@@ -142,7 +132,7 @@ test('moveNode rewrites only the wires whose route changed (a card moved onto a 
   const view = createGraphView(host, { doc, portsFn, agents: AGENTS });
   const tpl = loopFixture();
   const rev = tpl.nodes.find((n) => n.id === 'n_rev');
-  rev.x = 760; rev.y = 80;                                  // same row as n_agent: w4 returns on a floor lane under both
+  rev.x = 760; rev.y = 80;
   const free = { id: 'n_free', kind: 'agent', key: 'planner', x: 2400, y: 80, config: {} };
   tpl.nodes.push(free);
   view.render(tpl, {});
@@ -152,7 +142,7 @@ test('moveNode rewrites only the wires whose route changed (a card moved onto a 
   const top0 = parseFloat(pill().style.top);
   assert.equal(top0, floor0, 'the pill rides the floor lane');
   let n0 = view.stats.wireDUpdates;
-  free.x = 580; free.y = floor0 + LABEL_H - 6;              // its label row now sits on the floor lane, below every other wire
+  free.x = 580; free.y = floor0 + LABEL_H - 6;
   view.moveNode('n_free');
   assert.equal(view.stats.wireDUpdates - n0, 1, 'only the loop whose floor lane it now blocks wrote d');
   assert.ok(floor() > free.y + view.size(free).h, 'the floor lane drops below the moved card');
@@ -188,11 +178,11 @@ test('setStatus / setWireLive / setFooter are classList + height only', async ()
   const agentN = fixture().nodes.find((n) => n.id === 'n_agent');
   const hAt = (k) => `${nodeSize(agentN, portsFn(agentN), { footerRows: k }).h}px`;
   assert.equal(card.style.height, hAt(0));
-  view.setFooter('n_agent', [{ kind: 'strip', leds: ['done'], summary: '1 run · $0.10', expanded: false }]);   // collapsed strip: +26
+  view.setFooter('n_agent', [{ kind: 'strip', leds: ['done'], summary: '1 run · $0.10', expanded: false }]);
   assert.equal(card.style.height, hAt(1));
   assert.equal(card.querySelectorAll(':scope > .xfoot .xtoggle').length, 1);
   assert.equal(card.querySelector(':scope > .xfoot .xsum').textContent, '1 run · $0.10');
-  view.setFooter('n_agent', [                            // +26 + 2*22
+  view.setFooter('n_agent', [
     { kind: 'strip', leds: ['done', 'active'], summary: '2 runs · $1.12', expanded: true },
     { kind: 'exec', executionId: 'x:n_agent:1', led: 'done', label: 'cycle 1', right: '1m 3s · $0.12' },
     { kind: 'exec', executionId: 'x:n_agent:2', led: 'active', label: 'cycle 2 · fix', right: '4s' },
@@ -204,8 +194,6 @@ test('setStatus / setWireLive / setFooter are classList + height only', async ()
   assert.equal(card.style.height, hAt(0));
   assert.equal(card.querySelector(':scope > .xfoot'), null, 'clearing removes the footer');
   assert.deepEqual([...card.querySelectorAll('.nbody > *')], rows, 'no row was rebuilt');
-  // A `live` band (script nodes P1b, S4): one mono line, keyed by kind so it survives
-  // repaints, billed as one footer line (folded from ui-graph-live-band).
   view.setFooter('n_agent', [{ kind: 'strip', leds: ['active'], summary: '1 run' }, { kind: 'live', text: 'npm test …' }]);
   const live = host.querySelector('.node[data-node-id="n_agent"] .xfoot .xlive');
   assert.equal(live.textContent, 'npm test …');
@@ -223,7 +211,7 @@ test('setFooter re-curves when the billed line count changes — growth AND remo
   const view = createGraphView(host, { doc, mode: 'monitor', portsFn, agents: AGENTS });
   const tpl = loopFixture();
   const rev = tpl.nodes.find((n) => n.id === 'n_rev');
-  rev.x = 760; rev.y = 80;                                  // same row as n_agent: w4 returns on a floor lane under both
+  rev.x = 760; rev.y = 80;
   tpl.nodes = tpl.nodes.filter((n) => n.id !== 'n_end');
   tpl.wires = tpl.wires.filter((w) => w.to.node !== 'n_end');
   view.render(tpl, {});
@@ -232,13 +220,13 @@ test('setFooter re-curves when the billed line count changes — growth AND remo
   const pill = view.world.querySelector('.wbadge[data-wire-id="w4"]');
   const top0 = pill.style.top;
   const bands = [{ kind: 'strip', leds: ['done'], summary: '1 run · $0.10', expanded: false }];
-  view.setFooter('n_rev', bands);                       // +FOOT_H: the floor lane drops
+  view.setFooter('n_rev', bands);
   assert.notEqual(view.wireEl('w4').getAttribute('d'), base, 'a taller card re-routes the floor lane under it');
   assert.ok(parseFloat(pill.style.top) > parseFloat(top0), 'and its pill follows the floor down');
   const n0 = view.stats.wireDUpdates;
-  view.setFooter('n_rev', bands);                       // same line count: the guard never fires
+  view.setFooter('n_rev', bands);
   assert.equal(view.stats.wireDUpdates, n0, 'an unchanged footer generation writes zero wire d');
-  view.setFooter('n_rev', []);                          // removal fires too (the empty-bands exit)
+  view.setFooter('n_rev', []);
   assert.equal(view.wireEl('w4').getAttribute('d'), base, 'removal restores the route byte-for-byte');
   assert.equal(pill.style.top, top0);
 });
@@ -255,12 +243,12 @@ test('static mode binds no listeners; mountStaticGraph renders, fits to width (f
       win.HTMLElement.prototype.addEventListener = function (...a) { bound += 1; return realAdd.apply(this, a); };
       const view = createGraphView(host, { doc, mode: 'static', portsFn, agents: AGENTS, viewport: () => ({ ...VP }) });
       view.render(fixture(), {});
-      const nav = view.createNav();                          // refused in static mode
+      const nav = view.createNav();
       win.HTMLElement.prototype.addEventListener = realAdd;
       assert.equal(bound, 0, 'static mode installs zero element listeners, even via createNav');
       assert.equal(typeof nav.destroy, 'function');
       assert.ok(view.stage.classList.contains('gv-static'));
-      view.fitToWidth(520);                                  // the width decides z (>= zoomMin 0.3)
+      view.fitToWidth(520);
       assert.equal(view.getTransform().z, 520 / view.bounds(60).w);
     } },
     { name: 'mountStaticGraph renders, fits to width and survives a missing ResizeObserver', run: async () => {
@@ -297,10 +285,6 @@ test('thumbnailFor guards empty templates and returns svg markup otherwise', asy
   assert.ok(!svg.includes('NaN'), 'no NaN in the path data');
 });
 
-// Replaces the origin-trust half of the retired test/ui-agent-xss.test.mjs
-// (Task 8 deletes it with the rest of the v1 composer suite): a USER agent's
-// meta is writable through POST /api/agents, so its icon must never reach
-// innerHTML. Keep this test — it is the only guard left on that path.
 test('safeAgentIcon refuses a user agent\'s icon markup and keeps builtin glyphs', async () => {
   const { doc, host } = boot();
   const { createGraphView, safeAgentIcon, USER_AGENT_ICON } = await import(viewPath);
@@ -319,8 +303,6 @@ test('safeAgentIcon refuses a user agent\'s icon markup and keeps builtin glyphs
 test('destroy() removes the stage and leaves no listener that can mutate anything', async () => {
   const { doc, host, win } = boot();
   const { createGraphView } = await import(viewPath);
-  // A synchronous raf: the pan settles inside pump() rather than a frame later,
-  // so the transform below really would have moved if onMove were still bound.
   const view = createGraphView(host, { doc, mode: 'monitor', portsFn, agents: AGENTS,
     viewport: () => ({ ...VP }), raf: (fn) => { fn(); return 1; } });
   view.render(fixture(), {});
@@ -330,20 +312,12 @@ test('destroy() removes the stage and leaves no listener that can mutate anythin
   view.destroy();
   assert.equal(host.querySelector('.gv-stage'), null, 'stage removed');
   stage.dispatchEvent(new win.WheelEvent('wheel', { deltaY: -120, ctrlKey: true, clientX: 10, clientY: 10, bubbles: true, cancelable: true }));
-  // `buttons: 1` is what a real drag reports: onMove drops a button-less move as a
-  // release it never saw (D17), which would pass this test against a LIVE nav.
   stage.dispatchEvent(new win.PointerEvent('pointerdown', { pointerId: 3, button: 0, clientX: 10, clientY: 10, bubbles: true }));
   doc.dispatchEvent(new win.PointerEvent('pointermove', { pointerId: 3, buttons: 1, clientX: 200, clientY: 200, bubbles: true }));
   assert.equal(stage.classList.contains('panning'), false, 'no pointerdown listener survived destroy()');
   assert.deepEqual(view.getTransform(), { x: 0, y: 0, z: 1 }, 'no listener survived destroy()');
 });
 
-// C-2: safeAgentIcon's gate was a one-value DENYLIST (origin === 'user'), so a
-// plugin sidecar's icon — data a marketplace plugin ships, with no code-execution
-// consent and SHA-only updates — reached the header SVG's innerHTML verbatim.
-// There is no CSP and no auth on the local API, so that is script in worca's own
-// origin. The sibling manifest path already allowlist-sanitizes the SAME field;
-// this routes the composer through it too.
 test('C-2: every non-builtin agent icon is allowlist-sanitized before innerHTML', async () => {
   const { createGraphView, safeAgentIcon, agentIconOf, USER_AGENT_ICON } = await import(viewPath);
   const XSS = '<image href=x onerror="globalThis.__pwned=1">';
@@ -467,8 +441,6 @@ test('agent band under the head (model · effort · flags; none on flow cards); 
       assert.equal(el.style.height, `${nodeSize(an, portsFn(an), { band: true }).h}px`, 'nodeSize bills the band');
       assert.equal(view.anchor(an, 'task', 'in').y, portAnchor(an, portsFn(an), 'task', 'in', { band: true }).y, 'anchors move with the band');
       assert.equal(view.anchor(an, 'task', 'in').y - portAnchor(an, portsFn(an), 'task', 'in').y, 24);
-      // The repaint is skipped on an equal signature, so the signature must separate its
-      // fields: concatenated, {model:'Opus', effort:'5'} and {model:'Opus5', effort:''} collide.
       view.setBands({ n_agent: { model: 'Opus', effort: '5', flags: [] } });
       assert.deepEqual([...el.querySelectorAll('.bchip')].map((c) => c.textContent), ['Opus', '5']);
       view.setBands({ n_agent: { model: 'Opus5', effort: '', flags: [] } });
@@ -530,13 +502,10 @@ test('monitor left-drag pans past 4px and swallows exactly its own click, even w
       view.createNav({ onTransform: (t) => seen.push(t) });
       view.setTransform({ x: 0, y: 0, z: 1 });
       assert.equal(DRAG_PX, 4);
-      // `buttons: 1` is what a real drag reports on every move; the nav treats a move
-      // with no button as a release this document never saw (D17).
       const pe = (type, o) => new win.PointerEvent(type, { pointerId: 7, buttons: 1, bubbles: true, cancelable: true, ...o });
       let clicks = 0;
       host.addEventListener('click', () => { clicks += 1; });
 
-      // (a) a press over a CARD still starts a pan — the run canvas is read-only.
       const card = view.nodeEl('n_agent');
       card.dispatchEvent(pe('pointerdown', { button: 0, clientX: 100, clientY: 100 }));
       doc.dispatchEvent(pe('pointermove', { clientX: 102, clientY: 101 }));
@@ -551,32 +520,25 @@ test('monitor left-drag pans past 4px and swallows exactly its own click, even w
       assert.equal(view.stage.classList.contains('panning'), false, 'released');
       assert.ok(seen.length >= 1 && seen[seen.length - 1].x === 50, 'the host is told');
 
-      // (b) the click the browser fires after that drag is NOT a click on the card.
       card.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
       assert.equal(clicks, 0, 'the drag swallowed its own click');
       card.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
       assert.equal(clicks, 1, 'exactly one: the guard disarms itself');
 
-      // (c) a press that never moved is still a click (the accordion, the gate, the result link).
       card.dispatchEvent(pe('pointerdown', { button: 0, clientX: 10, clientY: 10 }));
       doc.dispatchEvent(pe('pointerup', { clientX: 11, clientY: 10 }));
       card.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
       assert.equal(clicks, 2, 'a press that never crossed the threshold clicks through');
 
-      // (d) a RIGHT button press starts nothing.
       const t = view.getTransform();
       view.stage.dispatchEvent(pe('pointerdown', { button: 2, clientX: 300, clientY: 300 }));
       doc.dispatchEvent(pe('pointermove', { clientX: 400, clientY: 400 }));
       assert.deepEqual(view.getTransform(), t, 'only the left button pans');
 
-      // (e) a TOUCH press starts nothing either (D13): a finger keeps the page's scroll,
-      //     which is the only thing it can do here — the wrap declares no touch-action.
       view.stage.dispatchEvent(pe('pointerdown', { button: 0, pointerType: 'touch', clientX: 300, clientY: 300 }));
       doc.dispatchEvent(pe('pointermove', { pointerType: 'touch', clientX: 400, clientY: 400 }));
       assert.deepEqual(view.getTransform(), t, 'a finger never pans');
 
-      // (f) a cancelled drag is DROPPED, never settled: Chrome reports pointercancel
-      //     at client (0,0), and settling off that teleports the graph (D17).
       view.stage.dispatchEvent(pe('pointerdown', { button: 0, clientX: 500, clientY: 500 }));
       doc.dispatchEvent(pe('pointermove', { clientX: 560, clientY: 530 }));
       const panned = view.getTransform();
@@ -585,7 +547,6 @@ test('monitor left-drag pans past 4px and swallows exactly its own click, even w
       assert.deepEqual(view.getTransform(), panned, 'cancel leaves the pan exactly where the user saw it');
       assert.equal(view.stage.classList.contains('panning'), false, 'and the gesture is over');
 
-      // (g) a move that reports NO button is a release this document never saw.
       view.stage.dispatchEvent(pe('pointerdown', { button: 0, clientX: 600, clientY: 600 }));
       doc.dispatchEvent(pe('pointermove', { buttons: 0, clientX: 700, clientY: 700 }));
       assert.deepEqual(view.getTransform(), panned, 'a button-less move ends the gesture instead of panning');
@@ -604,8 +565,6 @@ test('monitor left-drag pans past 4px and swallows exactly its own click, even w
   ]);
 });
 
-/** The d the view must paint for wire `id`: curves.mjs over the same anchors and card boxes. */
-/** The lane router's own `d` for one wire of `tpl` (what the view must paint, byte for byte). */
 function laneD(tpl, id, { describe = false } = {}) {
   return routeGraph(tpl, {
     sizeOf: (n) => nodeSize(n, portsFn(n), { describe }),
@@ -615,7 +574,6 @@ function laneD(tpl, id, { describe = false } = {}) {
   }).routes.get(id).d;
 }
 
-/** Every leg axis-aligned; the wire leaves its output and enters its input horizontally, left to right. */
 function assertLaneRoute(pts, id) {
   assert.ok(pts.length >= 2, `${id} has a route`);
   for (let i = 1; i < pts.length; i += 1) {
@@ -672,8 +630,8 @@ test('every loop wire carries a ≤N pill (default 3); a same-row loop returns o
   const view = createGraphView(host, { doc, mode: 'monitor', portsFn, agents: AGENTS });
   const tpl = loopFixture();
   const rev = tpl.nodes.find((n) => n.id === 'n_rev');
-  rev.x = 760; rev.y = 80;                                  // same row as n_agent: w4 returns under both cards
-  tpl.nodes = tpl.nodes.filter((n) => n.id !== 'n_end');    // keep the row clear
+  rev.x = 760; rev.y = 80;
+  tpl.nodes = tpl.nodes.filter((n) => n.id !== 'n_end');
   tpl.wires = tpl.wires.filter((w) => w.to.node !== 'n_end');
   view.render(tpl, {});
   assert.equal(view.isLoopWire('w4'), true);
@@ -710,7 +668,6 @@ test('applyReport: errors pip red, V16–V19 warnings pip amber (only where no e
   assert.equal(view.nodeEl(a.id).querySelector(':scope > .nwarn'), null);
   assert.equal(view.nodeEl(b.id).querySelector(':scope > .nwarn').title, 'double fire');
   assert.equal(view.nodeEl(c.id).querySelector(':scope > .nwarn'), null);
-  // V19 names only a wire ({wireId}): the pip goes on the wire's TARGET card, never on its source.
   const w2 = tpl.wires.find((w) => w.id === 'w2');
   view.render(tpl, { report: { errors: [], warnings: [{ code: 'V19', message: 'blocking into a plain input', wireId: w2.id }] } });
   assert.equal(view.nodeEl(w2.to.node).querySelector(':scope > .nwarn').title, 'blocking into a plain input');
@@ -746,7 +703,7 @@ test('a moving canvas drops the frosted cards\' backdrop blur until it settles (
   const view = createGraphView(host, { doc, portsFn, agents: AGENTS });
   view.render(fixture(), {});
   const stage = host.querySelector('.gv-stage');
-  await new Promise((r) => win.setTimeout(r, MOVING_SETTLE_MS + 20));   // the mount's own transform write settles
+  await new Promise((r) => win.setTimeout(r, MOVING_SETTLE_MS + 20));
   assert.equal(stage.classList.contains('gv-moving'), false, 'a still canvas is frosted');
   view.setTransform({ x: 10, y: 20, z: 0.8 });
   assert.equal(stage.classList.contains('gv-moving'), true, 'a pan / zoom write marks the stage moving');
@@ -759,7 +716,7 @@ test('a moving canvas drops the frosted cards\' backdrop blur until it settles (
   view.moveNode('n_agent');
   assert.equal(stage.classList.contains('gv-moving'), true, 'a card drag marks it too');
   view.destroy();
-  await new Promise((r) => win.setTimeout(r, MOVING_SETTLE_MS + 20));   // no timer fires on a dead view
+  await new Promise((r) => win.setTimeout(r, MOVING_SETTLE_MS + 20));
 });
 
 test('a loop pill between two STACKED cards stays off the lower card\'s label row (mockup rectOf bills LABEL_H)', async () => {
@@ -767,8 +724,6 @@ test('a loop pill between two STACKED cards stays off the lower card\'s label ro
   const { doc, host } = boot();
   const { createGraphView } = await import(viewPath);
   const view = createGraphView(host, { doc, mode: 'edit', portsFn, agents: AGENTS });
-  // checkpoint-era hand layouts (old cards were ~15px shorter and had no label row): the reviewer stacked under
-  // its loop partner, its label row GAP px clear of the card above
   for (const gap of [6, 14, 22, 30, 38, 44, 52, 60]) {
     const tpl = loopFixture();
     const top = tpl.nodes.find((n) => n.id === 'n_agent');
@@ -776,7 +731,6 @@ test('a loop pill between two STACKED cards stays off the lower card\'s label ro
     rev.x = top.x; rev.y = top.y + view.size(top).h + LABEL_H + gap;
     view.render(tpl, {});
     const p = view.curveOf('w4').mid;
-    // a halo (14 x, 9 y) around each card's label row + body
     for (const n of [top, rev]) {
       const on = p.x >= n.x - 14 && p.x <= n.x + view.size(n).w + 14 && p.y >= n.y - LABEL_H - 9 && p.y <= n.y + view.size(n).h + 9;
       assert.ok(!on, `gap ${gap}: the ≤N pill at ${JSON.stringify(p)} sits on ${n.id} (label row from y ${n.y - LABEL_H}, body to y ${n.y + view.size(n).h})`);
@@ -794,7 +748,7 @@ test('repaintMeta swaps the registry for the label rows and description footers 
   assert.equal(foot().textContent, '', 'no description in the registry yet: an empty, full-height footer');
   const geo = () => ({ transform: card.style.transform, height: card.style.height, d: view.wireEl('w4').getAttribute('d') });
   const before = geo();
-  view.wireEl('w4').classList.add('is-hid');                     // a build animation's mid-flight state
+  view.wireEl('w4').classList.add('is-hid');
   view.repaintMeta({ planner: { ...AGENTS.planner, description: 'Writes the plan.' } });
   assert.equal(foot().querySelector(':scope > span').textContent, 'Writes the plan.');
   assert.equal(foot().title, 'Writes the plan.');
@@ -803,8 +757,6 @@ test('repaintMeta swaps the registry for the label rows and description footers 
   view.destroy();
 });
 
-// A saved run keeps the template it started with. When a built-in stacked cards on one another, the run view lays that
-// template out again for the drawing; every other template, and every editing or proposal host, keeps its positions.
 test('a run view lays out a template whose cards overlap; a clear one and the editing hosts keep their own positions', async () => {
   const { createGraphView } = await import(viewPath);
   const stacked = () => { const t = fixture(); t.nodes.find((n) => n.id === 'n_agent').x = 120; t.nodes.find((n) => n.id === 'n_agent').y = 143; return t; };
@@ -817,7 +769,6 @@ test('a run view lays out a template whose cards overlap; a clear one and the ed
   const drawn = (view, tpl) => tpl.nodes.map((n) => view.nodeEl(n.id).style.transform);
   const own = (tpl) => tpl.nodes.map((n) => `translate(${n.x}px, ${n.y}px)`);
   const laidOut = (tpl) => { const pos = autoLayout(tpl, portsFn); return tpl.nodes.map((n) => `translate(${pos[n.id].x}px, ${pos[n.id].y}px)`); };
-  /** Stacked in one column: `gap` px between the upper card's box and the lower card's box (its label row is in there). */
   const column = (gap) => {
     const t = fixture();
     const [task, agent] = t.nodes;

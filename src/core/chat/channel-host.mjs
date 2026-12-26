@@ -1,20 +1,3 @@
-// src/core/chat/channel-host.mjs
-// Supervisor for persistent channel workers (chat-connectivity-design.md §4.4).
-// One child process per enabled+configured chatChannels entry: spawned with the
-// same scrubbed env and user as connector ops (plugin-shim.mjs pluginChildSpawn),
-// fed config/secrets/state via the hello frame on stdin, restarted with backoff
-// on crash, killed on plugin disable/uninstall and on server shutdown. All worker-originated strings are
-// redacted before they reach the logger or the UI.
-//
-// Worker contract: a worker that emits any 'status' frame before 'ready' will
-// NOT be flipped to 'connected' by that 'ready' — the documented no-throw
-// auth-failure pattern (emit 'disconnected' with the reason, then return from
-// start()) relies on this. Workers that self-report 'connected' are unaffected:
-// their own status frame does it.
-//
-// WORCA_MOCK=1: no children — in-memory mock workers, instantly 'connected',
-// with test hooks mirroring plugin-shim.mjs setMockSourceResponses.
-
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,43 +23,31 @@ const PING_INTERVAL_MS = 30000;
 const SHUTDOWN_GRACE_MS = 5000;
 const MAX_OUT_QUEUE = 100;
 const DELIVERY_RING_SIZE = 50;
-/** One worker log line as it is printed: masked first, then cut. */
 const LOG_LINE_CHARS = 8 * 1024;
 
 const workerKey = (plugin, channelId) => `${plugin}/${channelId}`;
 
-/** A send the platform itself refused (404, 403, an invalid message): retrying the same message cannot succeed, unlike a
- *  network error, a 5xx, a 429 or a worker that is down. The conversation bridge reads `permanent` to skip such a part. */
 function refused(err) {
   err.permanent = true;
   return err;
 }
 
-// ── mock hooks (tests / offline smoke) ───────────────────────────────────────
-
-/** Key of a host verdict on a worker's file chunks (fetchFile): a symbol, so no frame field can carry it. */
 const CHUNK_VERDICT = Symbol('file-chunk verdict');
 
-let _mockBehavior = null;   // key or '*' -> { send?(chatId, message), webhook?(req), react?(frame), history?(frame), typing?(frame), file?(frame) }
-const _mockSent = [];       // every sendMessage seen in mock mode
+let _mockBehavior = null;
+const _mockSent = [];
 
-/** Tests: override mock worker behavior per "plugin/channelId" key ('*' = all). */
 export function setMockChannelBehavior(map) {
   _mockBehavior = map && typeof map === 'object' ? map : null;
 }
 
-/** Tests: messages delivered through mock workers, oldest first. */
 export function mockSentMessages() { return _mockSent.slice(); }
 
-/** Tests: reset recorded mock deliveries. */
 export function clearMockSentMessages() { _mockSent.length = 0; }
-const _mockReplies = [];    // every replyInteraction seen in mock mode
-/** Tests: interaction replies delivered through mock workers, oldest first. */
+const _mockReplies = [];
 export function mockInteractionReplies() { return _mockReplies.slice(); }
 export function clearMockInteractionReplies() { _mockReplies.length = 0; }
 
-/** A non-interactive channel gets text only: link controls become link segments, executable controls vanish
- *  (they could never be answered there). */
 export function withoutControls(message) {
   if (!Array.isArray(message.controls)) return message;
   const links = message.controls.filter((c) => c.kind === 'link')
@@ -85,13 +56,6 @@ export function withoutControls(message) {
   return { ...rest, body: [...rest.body, ...links] };
 }
 
-// ── discovery ────────────────────────────────────────────────────────────────
-
-/**
- * Enabled plugins' chatChannels, standard discovery idiom (lock -> sorted ->
- * enabled -> current/ manifest), failing closed to []. Each entry carries what
- * the supervisor needs to spawn and what the UI needs to display.
- */
 export function discoverChannels() {
   const out = [];
   for (const name of enabledPlugins({ blank: true })) {
@@ -113,7 +77,6 @@ export function discoverChannels() {
         platform: ch.platform,
         ingress: ch.ingress,
         capabilities: ch.capabilities,
-        // chat context: the CDN hosts the host may download this channel's message files from (manifest; absent = none)
         ...(ch.attachmentHosts ? { attachmentHosts: ch.attachmentHosts } : {}),
         configSchema: ch.configSchema,
         modulePath: resolve(dir, ch.module),
@@ -125,23 +88,11 @@ export function discoverChannels() {
   return out;
 }
 
-// ── supervisor ───────────────────────────────────────────────────────────────
-
-/**
- * @param {{logger?:(level:string,msg:string)=>void,
- *          onInbound?:(ev:{plugin:string,channelId:string,platform:string,msg:object})=>void,
- *          onStatus?:(ev:{plugin:string,channelId:string,platform:string,state:string,detail:string|null})=>void,
- *          _spawn?:typeof spawn, _backoffMs?:number[], _healthyAfterMs?:number}} opts
- *   `_spawn`/`_backoffMs`/`_healthyAfterMs` are test seams only.
- */
 export function createChannelHost({ logger, onInbound, onInteraction, onStatus, _spawn = spawn, _backoffMs = RESTART_BACKOFF_MS, _healthyAfterMs = HEALTHY_AFTER_MS } = {}) {
   const log = typeof logger === 'function' ? logger : (level, msg) => console.error(`chat ${level}: ${msg}`);
-  const workers = new Map(); // key -> worker record
+  const workers = new Map();
   let stopping = false;
 
-  // Per-worker redactor: pattern scrubs (redact.mjs) PLUS literal occurrences
-  // of this channel's secret config VALUES — patterns can't know an arbitrary
-  // token a user pasted into a secret field.
   const makeRedactor = (entry) => {
     let values = [];
     try {
@@ -150,22 +101,19 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         .filter((f) => f.secret)
         .map((f) => cfg[f.key])
         .filter((v) => typeof v === 'string' && v.length >= 4);
-    } catch { /* discovery already logged */ }
+    } catch {}
     return (s) => values.reduce((acc, v) => acc.split(v).join('<redacted>'), redactMessengerTokens(s));
   };
 
   const setStatus = (w, state, detail = null) => {
     const red = detail == null ? null : w.redact(detail);
     if (w.state === state && w.detail === red) return;
-    // healthySince = when we last BELIEVED this worker connected. Stamped on the
-    // transition only, so a masked 'ready' (worker already said disconnected)
-    // can never buy the exit handler's forgiveness.
     if (state === 'connected' && w.state !== 'connected') w.healthySince = Date.now();
     w.state = state;
     w.detail = red;
     try { onStatus?.({ plugin: w.entry.plugin, channelId: w.entry.channelId, platform: w.entry.platform, state, detail: red }); }
     // Why: A throw from the listener would escape an exit event and crash the server.
-    catch { /* listener faults never reach the supervisor */ }
+    catch {}
   };
 
   const rejectPending = (w, err) => {
@@ -178,8 +126,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     if (w.deliveries.length > DELIVERY_RING_SIZE) w.deliveries.shift();
   };
 
-  // Bounded outbound frame queue: drop-oldest at MAX_OUT_QUEUE, counted; a
-  // dropped send RPC rejects immediately instead of hanging to timeout.
   const writeFrame = (w, frame) => {
     if (!w.proc?.stdin || w.proc.killed) throw new PluginOpError('plugin', 'worker is not running');
     if (w.backpressured || w.outQueue.length) {
@@ -213,14 +159,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     switch (frame.type) {
       case 'ready':
         w.identity = frame.identity ?? null;
-        // NOT w.consecutiveFailures = 0 — the exit handler already forgives a
-        // crash after _healthyAfterMs of health; zeroing here let a
-        // connect-then-crash worker restart at the 1s floor forever.
-        // NOT w.healthySince here either — setStatus stamps it on the real
-        // transition, so a masked ready cannot buy forgiveness.
-        // 'ready' is optimistic: it only claims 'connected' when the worker has
-        // not already reported its own state this spawn (the documented no-throw
-        // auth-failure pattern emits 'disconnected' BEFORE ready).
         if (!w.statusSinceSpawn) setStatus(w, 'connected', null);
         break;
       case 'status':
@@ -229,7 +167,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         break;
       case 'inbound':
         // Why: This channel was approved as outbound-only: a message it sends anyway could run commands.
-        if (!w.entry.capabilities.inbound) break; // manifest said outbound-only: drop
+        if (!w.entry.capabilities.inbound) break;
         try { onInbound?.({ plugin: w.entry.plugin, channelId: w.entry.channelId, platform: w.entry.platform, msg: frame.msg }); }
         catch (err) { log('error', `chat inbound handler failed: ${w.redact(err?.message || err)}`); }
         break;
@@ -240,7 +178,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         break;
       case 'file-chunk': {
         const p = w.pending.get(frame.id);
-        if (!p?.onChunk) break;            // a request already settled (over the cap, timed out): its later chunks are dropped
+        if (!p?.onChunk) break;
         const settle = p.onChunk(frame);
         if (settle) { w.pending.delete(frame.id); clearTimeout(p.timer); p.resolve(settle); }
         break;
@@ -264,7 +202,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       case 'log':
         log(frame.level || 'info', `[chat:${w.key}] ${w.redact(frame.msg).slice(0, LOG_LINE_CHARS)}`);
         break;
-      default: // host->worker types echoed back: protocol noise, ignore
+      default:
         break;
     }
   };
@@ -273,7 +211,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     if (stopping) return;
     setStatus(w, 'connecting', null);
     warnWithheldProxy();
-    // As the container's plugin user when there is one (plugin-shim.mjs pluginChildSpawn).
     const run = pluginChildSpawn([...(process.env.WORCA_PLUGIN_INSPECT ? ['--inspect'] : []), CHILD_PATH]);
     const proc = _spawn(run.file, run.args, { ...run.options, stdio: ['pipe', 'pipe', 'pipe'] });
     const kill = () => killPluginChild(proc, run.user);
@@ -283,9 +220,8 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     w.spawnedAt = Date.now();
     w.statusSinceSpawn = false;
 
-    // Out of file handles, the child has no streams and only its 'error' comes (heard below).
     // Why: Without this listener, EPIPE from a dying worker is an uncaught error that ends the server.
-    proc.stdin?.on('error', () => { /* EPIPE on dying child: exit handler owns recovery */ });
+    proc.stdin?.on('error', () => {});
     const stderrTail = streamTail(32_000, w.redact);
     proc.stderr?.setEncoding('utf8');
     proc.stderr?.on('data', (d) => stderrTail.add(d));
@@ -310,13 +246,13 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         kill();
         return;
       }
-      try { writeFrame(w, { type: 'ping', id: `ping-${Date.now()}` }); } catch { /* exit handler owns it */ }
+      try { writeFrame(w, { type: 'ping', id: `ping-${Date.now()}` }); } catch {}
     }, PING_INTERVAL_MS);
     w.pingTimer.unref?.();
 
     const onExit = (code, signal) => {
       // Why: Node may send 'exit' after 'error' for one child: a second pass would start a second worker.
-      if (w.proc !== proc) return;            // stale duplicate: error path ran, or a respawn happened
+      if (w.proc !== proc) return;
       clearInterval(w.pingTimer);
       w.proc = null;
       w.outQueue.length = 0;
@@ -342,10 +278,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       w.restartTimer.unref?.();
     };
     proc.on('exit', onExit);
-    // Async spawn/pipe failures (EMFILE, EAGAIN) must never become an unhandled
-    // 'error' on the child. If spawn failed outright (no pid), 'exit' will never
-    // fire — stash the real error text (stderrTail is empty on this path, so the
-    // badge would otherwise show a useless "exit -1") and route into recovery.
     proc.on('error', (err) => {
       const msg = w.redact(err?.message || String(err));
       log('error', `[chat:${w.key}] worker process error: ${msg}`);
@@ -422,7 +354,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     const kill = w.kill;
     if (!proc || proc.killed) { setStatus(w, 'disconnected', null); return; }
     w.shuttingDown = true;
-    try { writeFrame(w, { type: 'shutdown' }); } catch { /* dying already */ }
+    try { writeFrame(w, { type: 'shutdown' }); } catch {}
     await new Promise((resolveWait) => {
       const t = setTimeout(kill, SHUTDOWN_GRACE_MS);
       t.unref?.();
@@ -434,10 +366,8 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
   const rpc = (w, frame, timeoutMs, kindOnTimeout = 'timeout', onChunk = null) => new Promise((resolveRpc, rejectRpc) => {
     const timer = setTimeout(() => {
       w.pending.delete(frame.id);
-      // Still queued behind backpressure? Drop it: a later drain must not
-      // deliver a send the caller was already told had failed.
       const qi = w.outQueue.findIndex((f) => f && f.id === frame.id);
-      if (qi >= 0) w.outQueue.splice(qi, 1);   // NOT counted in w.dropped (that means queue overflow)
+      if (qi >= 0) w.outQueue.splice(qi, 1);
       rejectRpc(new PluginOpError(kindOnTimeout, `worker did not answer within ${timeoutMs}ms`));
     }, timeoutMs);
     timer.unref?.();
@@ -452,11 +382,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
   let rpcSeq = 0;
 
   return {
-    /** Discover + start a worker per enabled, fully-configured channel. With a
-     *  filter, start ONLY that channel — `worca plugin channel` must not spawn
-     *  every configured channel (a second telegram long-poller 409s the live
-     *  server's worker).
-     *  @param {{plugin:string,channelId:string}} [filter] */
     start(filter) {
       for (const entry of discoverChannels()) {
         if (filter && (entry.plugin !== filter.plugin || entry.channelId !== filter.channelId)) continue;
@@ -464,7 +389,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       }
     },
 
-    /** Shutdown frame -> grace -> SIGKILL, for every worker. */
     async stop() {
       stopping = true;
       await Promise.all([...workers.values()].map((w) => stopWorker(w)));
@@ -472,8 +396,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       stopping = false;
     },
 
-    /** Restart the plugin's workers against fresh manifest/config (enable,
-     *  disable, config save, install, update, uninstall all route here). */
     async reloadPlugin(name) {
       const mine = [...workers.values()].filter((w) => w.entry.plugin === name);
       await Promise.all(mine.map((w) => stopWorker(w)));
@@ -483,7 +405,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
 
     list() { return [...workers.values()].map((w) => w.entry); },
 
-    /** UI/doctor status rows (redacted, ring-buffered deliveries included). */
     status() {
       return [...workers.values()].map((w) => ({
         plugin: w.entry.plugin,
@@ -502,10 +423,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       }));
     },
 
-    /**
-     * Deliver one NormalizedMessage to one chat. Resolves {ok:true} or throws
-     * PluginOpError with the worker-reported kind. Mock mode records instead.
-     */
     async sendMessage({ plugin, channelId, chatId, message, options = null, timeoutMs = 15000 }) {
       if (!isValidMessage(message)) throw refused(new PluginOpError('plugin', 'invalid NormalizedMessage'));
       const w = workers.get(workerKey(plugin, channelId));
@@ -518,7 +435,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         const behavior = _mockBehavior?.[w.key] ?? _mockBehavior?.['*'];
         _mockSent.push({ plugin, channelId, chatId, message: msg, ...(options ? { options } : {}) });
         if (behavior?.send) {
-          const r = await behavior.send(chatId, msg, options); // may throw {kind, permanent?,...}
+          const r = await behavior.send(chatId, msg, options);
           pushDelivery(w, { chatId, ok: true });
           return r ?? { ok: true };
         }
@@ -540,7 +457,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       throw res.error?.permanent === true ? refused(err) : err;
     },
 
-    /** v2: an ephemeral answer to one acknowledged interaction (interactive channels). The worker holds the token. */
     async replyInteraction({ plugin, channelId, interactionId, text, timeoutMs = 15000 }) {
       const w = workers.get(workerKey(plugin, channelId));
       if (!w) throw new PluginOpError('plugin', `no such channel worker "${plugin}/${channelId}"`);
@@ -553,10 +469,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       throw new PluginOpError(res.error?.kind || 'plugin', w.redact(res.error?.message || 'reply failed'));
     },
 
-    /** v2: add (`on`) or remove the bot's OWN reaction on one message (interactive channels). Resolves {ok:true} or
-     *  throws PluginOpError; a refusal that would fail again (no permission, deleted message, a worker without
-     *  react) is `permanent`. The default timeout outlasts the worker's own 429 ladder so a late reaction call cannot
-     *  land after the next one. Mock mode calls behavior.react(frame) when the test set one. */
     async react({ plugin, channelId, chatId, messageId, emoji, on, timeoutMs = 60000 }) {
       const w = workers.get(workerKey(plugin, channelId));
       if (!w) throw new PluginOpError('plugin', `no such channel worker "${plugin}/${channelId}"`);
@@ -564,7 +476,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       const frame = { chatId: String(chatId), messageId: String(messageId), emoji: String(emoji), on: on === true };
       if (w.mock) {
         const behavior = _mockBehavior?.[w.key] ?? _mockBehavior?.['*'];
-        if (behavior?.react) await behavior.react(frame);   // may throw {kind, permanent?}
+        if (behavior?.react) await behavior.react(frame);
         return { ok: true };
       }
       if (w.state === 'unconfigured' || w.state === 'failed' || !w.proc) throw new PluginOpError('plugin', `channel worker is ${w.state}`);
@@ -575,9 +487,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       throw res.error?.permanent === true ? refused(err) : err;
     },
 
-    /** v2 (live status): start (`on`) or stop the typing indicator in one chat (interactive channels). The worker keeps
-     *  it alive until it is stopped. Resolves {ok:true} or throws PluginOpError; a refusal that would fail again (no
-     *  access, a worker without typing) is `permanent`. Mock mode calls behavior.typing(frame) when the test set one. */
     async typing({ plugin, channelId, chatId, on, timeoutMs = 15000 }) {
       const w = workers.get(workerKey(plugin, channelId));
       if (!w) throw new PluginOpError('plugin', `no such channel worker "${plugin}/${channelId}"`);
@@ -585,7 +494,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       const frame = { chatId: String(chatId), on: on === true };
       if (w.mock) {
         const behavior = _mockBehavior?.[w.key] ?? _mockBehavior?.['*'];
-        if (behavior?.typing) await behavior.typing(frame);   // may throw {kind, permanent?}
+        if (behavior?.typing) await behavior.typing(frame);
         return { ok: true };
       }
       if (w.state === 'unconfigured' || w.state === 'failed' || !w.proc) throw new PluginOpError('plugin', `channel worker is ${w.state}`);
@@ -596,10 +505,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       throw res.error?.permanent === true ? refused(err) : err;
     },
 
-    /** v2 (chat context): up to `limit` messages of one chat before one message, oldest first, as quoted messages
-     *  (channel-protocol.mjs isValidQuotedMessage). Interactive channels only; the worker decides what it may read.
-     *  Throws PluginOpError; a refusal that would fail again (no access, a worker without history) is `permanent`.
-     *  The default timeout outlasts the worker's own short 429 waits. Mock mode asks behavior.history(frame). */
     async history({ plugin, channelId, chatId, before, limit, timeoutMs = 30000 }) {
       const w = workers.get(workerKey(plugin, channelId));
       if (!w) throw new PluginOpError('plugin', `no such channel worker "${plugin}/${channelId}"`);
@@ -609,7 +514,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       let messages;
       if (w.mock) {
         const behavior = _mockBehavior?.[w.key] ?? _mockBehavior?.['*'];
-        messages = behavior?.history ? await behavior.history(frame) : [];   // may throw {kind, permanent?}
+        messages = behavior?.history ? await behavior.history(frame) : [];
       } else {
         if (w.state === 'unconfigured' || w.state === 'failed' || !w.proc) throw new PluginOpError('plugin', `channel worker is ${w.state}`);
         const res = await rpc(w, { type: 'history', id: `h-${++rpcSeq}`, ...frame }, timeoutMs);
@@ -624,11 +529,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       return messages.slice(-frame.limit);
     },
 
-    /** v2 (worker file fetch): the bytes of one attachment the worker announced with an opaque `ref`. The worker
-     *  downloads it with its own credential and streams `file-chunk` frames; the HOST enforces `maxBytes` on what
-     *  arrives (a worker that sends more is cut off at the cap). Resolves {buf, contentType} or {tooBig: true}; throws
-     *  PluginOpError (a refusal that would fail again is `permanent`). Mock mode asks behavior.file(frame) → {data,
-     *  contentType?}. */
     async fetchFile({ plugin, channelId, ref, maxBytes, timeoutMs = 20000 }) {
       const w = workers.get(workerKey(plugin, channelId));
       if (!w) throw new PluginOpError('plugin', `no such channel worker "${plugin}/${channelId}"`);
@@ -661,7 +561,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         chunks.push(b);
         return null;
       });
-      // A host verdict on the chunks (never a field of the worker's own send-result, which could carry any text).
       if (res[CHUNK_VERDICT] === 'tooBig') return { tooBig: true };
       if (res[CHUNK_VERDICT]) throw new PluginOpError('protocol', res[CHUNK_VERDICT]);
       if (!res.ok) {
@@ -674,15 +573,12 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       return { buf: Buffer.concat(chunks, total), contentType: typeof res.detail.contentType === 'string' ? res.detail.contentType : null };
     },
 
-    /** Tests: the interaction twin of injectInboundMessage. */
     injectInteraction(plugin, channelId, evt) {
       const w = workers.get(workerKey(plugin, channelId));
       if (!w) throw new Error(`no such channel worker "${plugin}/${channelId}"`);
       handleFrame(w, { type: 'interaction', evt });
     },
 
-    /** Teams ingress: forward one raw HTTP request to the worker, get back
-     *  {statusCode, headers?, bodyB64?}. Worker down -> PluginOpError. */
     async handleWebhook({ plugin, channelId, method, path, headers, bodyB64, timeoutMs = 10000 }) {
       const w = workers.get(workerKey(plugin, channelId));
       if (!w) throw new PluginOpError('plugin', `no such channel worker "${plugin}/${channelId}"`);
@@ -697,15 +593,12 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       return { statusCode: res.statusCode, headers: res.headers, bodyB64: res.bodyB64 };
     },
 
-    /** Tests/mocks: drive the full inbound pipeline without a process. */
     injectInboundMessage(plugin, channelId, msg) {
       const w = workers.get(workerKey(plugin, channelId));
       if (!w) throw new Error(`no such channel worker "${plugin}/${channelId}"`);
       handleFrame(w, { type: 'inbound', msg });
     },
 
-    /** One-shot `--check` spawn: run the module's validateConfig offline
-     *  (doctor / `worca plugin channel --check`). */
     async checkChannel(plugin, channelId, { timeoutMs = 30000 } = {}) {
       const entry = discoverChannels().find((e) => e.plugin === plugin && e.channelId === channelId);
       if (!entry) throw new PluginOpError('plugin', `no such chat channel "${plugin}/${channelId}"`);
@@ -734,7 +627,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
           rejectCheck(new PluginOpError('plugin', `validateConfig child failed: ${err?.message || err}`));
         });
         // Why: Without a listener, a broken pipe to a dying child would crash the server.
-        proc.stdin?.on('error', () => { /* EPIPE on dying child: exit/error handlers own it */ });
+        proc.stdin?.on('error', () => {});
         try {
           proc.stdin?.write(encodeFrame({
             type: 'hello',
@@ -746,7 +639,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
             state: readPluginState(plugin),
             mock: false,
           }));
-        } catch { /* dying child: handlers above settle the promise */ }
+        } catch {}
       });
     },
   };

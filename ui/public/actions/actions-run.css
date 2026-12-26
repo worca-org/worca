@@ -1,4 +1,3 @@
-/* ── Actions (issue #529): run checkouts, project actions, the running-services surfaces ── */
 .tab-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-left:6px;vertical-align:middle}
 .act-card{display:grid;gap:12px}
 .act-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -6,7 +5,6 @@
 .act-head{display:flex;align-items:center;gap:12px;min-width:0}
 .act-head .act-name{margin:0;min-width:0;overflow-wrap:anywhere}
 .act-head .act-state{margin-left:auto;flex:none}
-/* Branch / Folder: labelled rows, so each mono string says what it is (long values keep both ends, full on hover) */
 .act-meta{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:0;font-size:13px;align-items:center}
 .act-meta dt{color:var(--ink-2)}
 .act-meta dd{margin:0;display:flex;align-items:center;gap:4px;min-width:0}
@@ -14,17 +12,16 @@
 .act-later{color:var(--ink-2)}
 .act-notes{display:grid;gap:4px}
 .act-notes .hint,.act-card > p.hint{margin:0}
-/* Settings › Runs › Actions: Editor / Terminal = command line + Choose… + Try, and one note (detected / Try / warning) */
 .act-launcher-row{display:flex;gap:8px;align-items:center}
 .act-launcher-row .input{flex:1 1 auto;min-width:0}
-.act-launcher .input::placeholder{color:var(--ink-2)}   /* says what blank means (detected, or none found): readable, not decorative */
+.act-launcher .input::placeholder{color:var(--ink-2)}
 .act-choose-wrap{flex:0 0 170px}
 .act-hint.ok{color:var(--green-ink)}
 .act-hint.warn{color:var(--amber-ink-strong)}
 .act-hint.err{color:var(--red-ink)}
 @media (max-width:560px){.act-launcher-row{flex-wrap:wrap}.act-launcher-row .input{flex-basis:100%}.act-choose-wrap{flex:1 1 auto}}
-.act-meta .badge.act-linked{background:var(--blue-bg);color:var(--blue-ink-strong);margin-left:4px}   /* a linked folder: the person's own */
-.act-copy{flex:none;}   /* layout only: the copy button's own inline-flex lays out the tick and its Copied caption */
+.act-meta .badge.act-linked{background:var(--blue-bg);color:var(--blue-ink-strong);margin-left:4px}
+.act-copy{flex:none;}
 .act-copy:focus-visible{outline:2px solid var(--blue-ink-strong);outline-offset:1px}
 .act-log{max-height:280px;overflow:auto;background:var(--field);border:1px solid var(--line);border-radius:var(--r-ctrl);padding:8px 10px;font:12px/1.5 var(--mono);color:var(--ink)}
 .act-log .err{color:var(--red-ink)}
@@ -32,17 +29,13 @@
 .act-strip{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--r-ctrl);background:var(--field)}
 .act-strip[hidden],.act-strip:empty{display:none}
 .act-steps{display:grid;gap:6px;counter-reset:actstep}
-/* A new surface: --ink-3 hints, badges and placeholders fail light contrast (see the .mv-* note). */
 .act-card .hint,.act-hint{color:var(--ink-2)}
-/* #555 D2a: a status tone beats every scoped grey .hint rule above. */
 .tm-empty .hint.err,.hd-diff-body.hint.err,.hd-diff-pane .hint.err,.hd-diff-list .hint.err,.hd-tree .hint.err,.away-body .hint.err,.mcp-usedby .hint.err,.act-card .hint.err{color:var(--red-ink);}
 .tm-empty .hint.warn,.hd-diff-body.hint.warn,.hd-diff-pane .hint.warn,.hd-diff-list .hint.warn,.hd-tree .hint.warn,.away-body .hint.warn,.mcp-usedby .hint.warn,.act-card .hint.warn{color:var(--amber-ink);}
 .tm-empty .hint.ok,.hd-diff-body.hint.ok,.hd-diff-pane .hint.ok,.hd-diff-list .hint.ok,.hd-tree .hint.ok,.away-body .hint.ok,.mcp-usedby .hint.ok,.act-card .hint.ok{color:var(--green-ink);}
 .act-card .act-state.badge{background:var(--field);color:var(--ink-2)}
 .actions-config .input::placeholder{color:var(--ink-2)}
-/* Stacked panels: the editor's cards and a run's per-member cards keep the house 18px gap. */
 .actions-config,.act-view{display:flex;flex-direction:column;gap:18px}
-/* Config editors (actions-config-view.mjs): label over control over hint, rows of compact fields. */
 .ac-card{display:flex;flex-direction:column;gap:12px}
 .ac-card-title{font-size:18px;font-weight:700;letter-spacing:-.015em;margin:0}
 .ac-field-hint,.ac-card-sub,.actions-config .muted,.ac-placeholders{color:var(--ink-2)}
@@ -82,10 +75,7 @@
 .act-notice{margin:0 0 4px;font-size:13px;line-height:1.5;color:var(--ink-2)}
 .act-notice.err{background:var(--red-bg);color:var(--ink);border-radius:var(--r-ctrl);padding:10px 14px}
 .act-notice.ok{color:var(--green-ink)}
-.act-page-link{color:var(--blue-ink-strong);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;}   /* a page an Actions message names (appendWithPageLinks) */
-/* Running actions in the sidebar foot (issue #529), compact: one 26px row per running service —
-   a green dot, "<run title> · <label :port>" cut with an ellipsis, a square Stop. No card and no
-   header; the uptime is the row's title. Spacing comes from .side-foot's gap; no margin. */
+.act-page-link{color:var(--blue-ink-strong);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;}
 #side-actions[hidden]{display:none}
 .act-rows{display:flex;flex-direction:column;gap:1px}
 .side-actions-rows .act-rows{max-height:107px;overflow-y:auto;scrollbar-width:thin}
@@ -100,18 +90,12 @@ button.act-srow-name{cursor:pointer}
 .act-srow-open:hover{background:var(--hover);color:var(--ink)}
 .act-srow .act-srow-open:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
 .act-stop:focus-visible,.act-srow-name:focus-visible,.act-tile:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-/* Inside a row the ring is drawn inside the control: the rows' scroll box (and the flyout card's)
-   would clip a ring drawn outside it. */
 .act-srow .act-stop:focus-visible,.act-srow .act-srow-name:focus-visible{outline-offset:-2px}
-/* The rail keeps one 40x34 tile — a green dot and the count — that opens the same rows, Stop
-   included, in a side flyout (side-flyout.mjs; the card is .nav-fly), so a running service stays
-   stoppable on the rail too. */
 .act-tile{display:none}
 .sidebar.collapsed .side-actions-rows{display:none}
 .sidebar.collapsed .act-tile{display:flex;align-items:center;justify-content:center;gap:5px;width:40px;height:32px;padding:0;border:0;border-radius:var(--r-sm);
   background:transparent;color:var(--ink-2);font-family:var(--mono);font-size:11px;font-weight:500;cursor:pointer}
 .sidebar.collapsed .act-tile:hover,.sidebar.collapsed .act-tile[aria-expanded="true"]{background:var(--field);color:var(--ink)}
-/* The card never runs past the window (placeFlyout keeps it 8px inside every edge); its rows scroll. */
 .act-fly{width:236px;max-height:calc(100vh - 16px);overflow-y:auto}
 .act-pill{border:none;font:inherit;cursor:pointer}
 .act-pill-slot:empty{display:none}
@@ -121,8 +105,6 @@ button.act-srow-name{cursor:pointer}
 .badge.act-kept{background:var(--blue-bg);color:var(--blue-ink)}
 .shipit-try{display:flex;gap:8px;align-items:center;margin:10px 0}
 .shipit-try[hidden]{display:none}
-/* In-flight states (Check out, setup, Discard, Start): one spinner, drawn in the text colour so it follows light and
-   dark. A busy button keeps its place in the row; the status line under it says what is happening now. */
 .act-spin{display:inline-block;flex:none;width:9px;height:9px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:ws-spin .8s linear infinite;vertical-align:-2px}
 .btn .act-spin{margin-right:6px}
 .act-status{margin:0;font-size:13px;line-height:1.5;color:var(--ink-2)}
@@ -131,5 +113,4 @@ button.act-srow-name{cursor:pointer}
 .act-status .act-elapsed{font-variant-numeric:tabular-nums;color:var(--ink)}
 .act-starting{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2)}
 @media (prefers-reduced-motion:reduce){.act-spin{animation:none}}
-/* Forced colours paint a transparent border in CanvasText: the spinner would close into a full ring. */
 @media (forced-colors:active){.act-spin{border-right-color:Canvas}}

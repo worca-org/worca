@@ -1,5 +1,3 @@
-// test/workflow-test-project-store.test.mjs — workflow tests 3a, Task 2 (D41, D53, D64): an example's project, its pinned
-// start, the fingerprint, and what a try records.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

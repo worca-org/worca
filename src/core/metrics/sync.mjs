@@ -1,5 +1,3 @@
-// src/core/metrics/sync.mjs
-// Team metrics write side + discovery (team-metrics-design.md §4.5–§4.8).
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, writeFile, rename, rm, copyFile, stat } from 'node:fs/promises';
@@ -33,20 +31,17 @@ export const REMOTE_REF = `refs/remotes/origin/${METRICS_BRANCH}`;
 export const OUTBOX_RETENTION_MS = 30 * 24 * 60 * 60_000;
 export const MAX_PUSH_ATTEMPTS = 5;
 export const PROTECTION_HINT = `exempt \`${METRICS_BRANCH}\` from branch protection in the repository rules. Worca pushes to it directly, without a pull request`;
-export const MIN_GIT = '2.31'; // --path-format=absolute (prune), init -b in tests; documented in docs/team-metrics.md
+export const MIN_GIT = '2.31';
+
 const README_TEXT = `# worca-metrics\n\nThis branch is written by Worca team metrics. Each file under \`.worca-metrics/runs/\` is one finished pipeline run (one JSON line). Do not edit it by hand and do not merge it into other branches. To stop recording for the whole team, delete this branch: \`git push origin --delete ${METRICS_BRANCH}\`.\n`;
 
 export const metricsEvents = new EventEmitter();
 const emit = (slug, action, extra = {}) => metricsEvents.emit('changed', { slug, action, ...extra });
 
-// ---- paths ------------------------------------------------------------------
 export function metricsRoot() { return join(worcaHome(), 'metrics'); }
 
-/** Separator for "/" in directory names. `~` never occurs in a slug segment ([a-z0-9._-]),
- *  so "acme/my__repo" → "acme~my__repo" decodes back unambiguously and never nests. */
 const SLUG_SEP = '~';
 
-/** "acme/billing-api" → "acme~billing-api" (one directory level). */
 export function slugDirName(slug) {
   const segs = String(slug || '').toLowerCase().split('/');
   if (!segs.length || segs.some((s) => !/^[a-z0-9._-]+$/.test(s) || s === '.' || s === '..')) {
@@ -57,12 +52,8 @@ export function slugDirName(slug) {
 export function slugFromDirName(name) { return String(name).split(SLUG_SEP).join('/'); }
 export function worktreePath(slug) { return join(metricsRoot(), 'repos', slugDirName(slug)); }
 export function outboxDir(slug) { return join(metricsRoot(), 'outbox', slugDirName(slug)); }
-/** P6: the HTTPS twin of the worktree — a plain folder mirroring the branch's kept files (no git). */
 export function snapshotPath(slug) { return join(metricsRoot(), 'snapshots', slugDirName(slug)); }
-/** P6: the local copy of a sink's branch — its git worktree, or (team repository over HTTPS) its snapshot. */
 export function branchDirOf(slug, projectDir) { return teamOverHttps(projectDir) ? snapshotPath(slug) : worktreePath(slug); }
-/** P6: where a sink's records are READ — its branch copy; over HTTPS before the snapshot exists, the worktree a git session
- *  left (a read-only cache: nothing runs git there; the snapshot supersedes it once built). Git (no typed repo): the worktree. */
 export function readableBranchDir(slug, projectDir) {
   const dir = branchDirOf(slug, projectDir);
   if (dir === worktreePath(slug) || existsSync(dir)) return dir;
@@ -73,51 +64,36 @@ function metricsError(code, message, extra = {}) {
   return Object.assign(new Error(message), { code, ...extra });
 }
 
-// ---- identity -----------------------------------------------------------------
-/** One slug segment → the slug alphabet. Percent-escapes are decoded first ("My%20Repo" → "my-repo"). */
 function slugSegment(x) {
   let d;
   try { d = decodeURIComponent(x); } catch { d = x; }
   return d.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[.-]+|-+$/g, '') || '_';
 }
 
-/**
- * Machine- AND protocol-independent metrics identity from a remote URL (§4.3, decision 35).
- * github.com keeps the familiar "owner/repo"; every other host keeps `host` + the FULL repo path.
- * `remoteRepoSlug` keeps only the last two segments off github.com, which collides
- * (gitlab.com/g1/sub/api vs g2/sub/api → both "gitlab.com/sub/api") and mangles Azure DevOps
- * ("dev.azure.com/_git/api" for every repo named api, in every org).
- * @returns {string|null} null when the URL has no usable repo path (caller falls back to the basename)
- */
 export function metricsSlugFromUrl(url) {
   const parsed = parseRemoteUrl(url);
-  if (parsed?.org) return azureMetricsSlug(parsed);      // every Azure spelling the parser knows, incl. *.visualstudio.com
+  if (parsed?.org) return azureMetricsSlug(parsed);
   const s = String(url || '').trim();
   const m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/i.exec(s) || /^(?:[^@/\s]+@)?([^:/\s]+):(.+)$/.exec(s);
-  // An Azure-host URL the strict parser rejects keeps the old generic slug rather than losing its metrics sink (D19).
   if (!parsed && !(m && isAzureHost(m[1]))) return null;
   let segs = (m ? m[2] : '').replace(/\/+$/, '').replace(/\.git$/i, '').split('/').filter(Boolean);
   let host = String(parsed?.host || m[1]).toLowerCase();
-  // ssh and https spellings of the same Azure repo must give the same slug.
   if (host === 'ssh.dev.azure.com' || host === 'vs-ssh.visualstudio.com') { host = 'dev.azure.com'; if (segs[0] === 'v3') segs = segs.slice(1); }
-  segs = segs.filter((x) => x !== '_git');                         // Azure DevOps https
-  if (segs[0] === 'scm' && segs.length > 2) segs = segs.slice(1);  // Bitbucket Server https
+  segs = segs.filter((x) => x !== '_git');
+  if (segs[0] === 'scm' && segs.length > 2) segs = segs.slice(1);
   segs = segs.map(slugSegment);
   if (segs.length < 2) return null;
   return canonicalMetricsSlug(host === 'github.com' ? segs.slice(-2).join('/') : [slugSegment(host), ...segs].join('/'));
 }
 
-/** The Azure metrics slug of a parsed Azure remote / PR (org/project/repo, each slugSegment-ed). */
 export function azureMetricsSlug({ org, project, repo }) {
   return ['dev.azure.com', org, project, repo].map(slugSegment).join('/');
 }
 
-/** The project-scope record predicate (read.mjs scopeSources, the status.runs count). */
 export function keepProjectRecord(ownSlug) {
   return (r) => r?.target?.kind === 'project' && sameMetricsSlug(r.target.project, ownSlug);
 }
 
-/** "owner/repo" (github) or "host/…/repo" from origin, else basename of the canonical root (§4.3). */
 export async function projectSlug(projectDir) {
   if (teamOverHttps(projectDir)) return projectSlugHttps(projectDir, { slugFromUrl: metricsSlugFromUrl, fallbackSlug: () => slugSegment(basename(canonicalProjectRoot(projectDir))) || 'project' });
   const r = await listRemotes(projectDir);
@@ -130,8 +106,6 @@ export async function projectSlug(projectDir) {
   return { slug, hasOrigin: !!origin, originUrl: origin?.fetchUrl ?? null, remotesOk: r.ok };
 }
 
-/** P5: a Folder project's slug — its folder's name, never from git (inside a repository, `git remote -v` and the
- *  canonical root answer for that repository). The same slug projectSlug falls back to for a folder outside one. */
 export function folderProjectSlug(projectDir) {
   return slugSegment(basename(resolve(projectDir))) || 'project';
 }
@@ -141,15 +115,11 @@ export async function gitUserName(dir) {
   return r.ok ? r.stdout.trim() || null : null;
 }
 
-/** `git config user.email` — only ever hashed into a record (record.mjs personKey), never stored. */
 export async function gitUserEmail(dir) {
   const r = await runTeamGit(dir, ['config', 'user.email'], { timeoutMs: 10_000 });
   return r.ok ? r.stdout.trim() || null : null;
 }
 
-/** `-c` identity args for metrics commits (§4.5: git user, or Worca under attribution:none).
- *  A name without an email would make `git commit` fail, so both must be set to use the git user.
- *  Exported for the team-policy branch (policy/sync.mjs), which commits under the same rules. */
 export async function identityArgs(dir, attribution) {
   if (attribution !== 'none' && await gitUserName(dir)) {
     const email = await runTeamGit(dir, ['config', 'user.email'], { timeoutMs: 10_000 });
@@ -162,24 +132,14 @@ export async function identityArgs(dir, attribution) {
 const normAttribution = (a) => (a === 'none' ? 'none' : 'git-user');
 const iso = (ms) => new Date(ms).toISOString();
 
-// ---- the branch: fetch, worktree, lock, write loop (§4.5) ---------------------------
 export function fetchMetricsBranch(dir, opts) { return fetchTeamBranch(dir, METRICS_BRANCH, opts); }
 
-/** git worktree of the project repo at metrics/repos/<slug>, detached at origin/worca-metrics. */
 export async function ensureWorktree(slug, projectDir) {
   return ensureBranchWorktree(worktreePath(slug), projectDir, METRICS_BRANCH, { onRecreated: () => emit(slug, 'worktree-recreated') });
 }
 
 export function withSlugLock(slug, fn) { return withQueuedLock(join(outboxDir(slug), '.lock'), fn); }
 
-/**
- * The team-branch write loop (§4.5), one implementation for every branch kind (metrics runs, team-memory notes).
- * Per attempt: fetch → reset --hard origin/<branch> → clean → `apply(dir)` (writes AND stages; returns null, or
- * {code, stderr} to stop) → nothing staged ⇒ `verify(dir)` (null, or why origin does NOT already hold it) → commit →
- * push HEAD:<branch>; a non-fast-forward push sleeps backoffMs and starts over, ≤ MAX_PUSH_ATTEMPTS. Throws only what
- * `apply` / `verify` throw (the caller's catch owns that); the caller owns its outbox, prefs and events.
- * @returns {Promise<{ok:true, attempts:number, pushed:boolean} | {ok:false, code:string, stderr:string, attempts:number, missing?:boolean}>}
- */
 export async function commitToTeamBranch({ dir, projectDir, branch, apply, verify = null, message, identity = [], hooks = {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), random = Math.random }) {
   const ref = `refs/remotes/origin/${branch}`;
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
@@ -187,7 +147,7 @@ export async function commitToTeamBranch({ dir, projectDir, branch, apply, verif
     if (!f.ok) return { ok: false, code: 'FETCH_FAILED', stderr: f.stderr, attempts: attempt, missing: MISSING_REMOTE_REF.test(f.stderr) };
     const reset = await runTeamGit(dir, ['reset', '--hard', ref]);
     if (!reset.ok) {
-      await removeWorktreeDir(dir, projectDir);   // recreated on the next trigger (§4.7)
+      await removeWorktreeDir(dir, projectDir);
       return { ok: false, code: 'WORKTREE_FAILED', stderr: reset.stderr, attempts: attempt };
     }
     await runTeamGit(dir, ['clean', '-fdq']);
@@ -210,11 +170,9 @@ export async function commitToTeamBranch({ dir, projectDir, branch, apply, verif
     if (attempt === MAX_PUSH_ATTEMPTS) return { ok: false, code: 'PUSH_RETRIES_EXHAUSTED', stderr: push.stderr, attempts: attempt };
     await sleep(backoffMs(attempt, random));
   }
-  return { ok: false, code: 'PUSH_RETRIES_EXHAUSTED', stderr: '', attempts: MAX_PUSH_ATTEMPTS };   // unreachable
+  return { ok: false, code: 'PUSH_RETRIES_EXHAUSTED', stderr: '', attempts: MAX_PUSH_ATTEMPTS };
 }
 
-// ---- discovery (§4.6) ---------------------------------------------------------------
-/** The branch's config.json text → the checked config object, or null (missing, not JSON, not an object). */
 export function parseRemoteConfig(text) {
   if (text == null) return null;
   try {
@@ -227,22 +185,13 @@ export function parseRemoteConfig(text) {
   } catch { return null; }
 }
 
-/**
- * `git ls-remote --heads origin worca-metrics`, cached in project_config.extra.teamMetrics.
- * Network failure keeps the previous `enabled` verdict (offline ≠ disabled).
- */
 export async function discoverProject(projectDir, { force = false, now = Date.now(), lsTimeoutMs = 20_000, fetchTimeoutMs = 120_000 } = {}) {
   const key = projectKey(projectDir);
   const prev = readTeamMetricsPrefs(key) || {};
   if (!force && prev.checkedAt && now - Date.parse(prev.checkedAt) < DISCOVERY_TTL_MS) return prev;
-  // P6: over HTTPS a failed attempt (a private repository, the rate limit, no network) waits DISCOVERY_RETRY_MS
-  // before an unforced trigger asks GitHub again — each tick and page open would otherwise spend requests on it.
   if (!force && prev.lastDiscoveryError && now - Date.parse(prev.lastDiscoveryAt) < DISCOVERY_RETRY_MS && teamOverHttps(projectDir)) return prev;
-  // A missing directory (unmounted drive, moved checkout) is "unknown", not "no origin":
-  // never overwrite a cached enabled=true with it, and never create a junk config row.
   if (!existsSync(projectDir)) return readTeamMetricsPrefs(key);
   const { slug, hasOrigin, remotesOk, originUrl, needsGit } = await projectSlug(projectDir);
-  // "github.com/acme/billing-api" for the Enable dialog (board 5); never includes credentials.
   const originDisplay = originUrl ? String(originUrl).replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]*@/, '').replace(/:(?!\d)/, '/').replace(/\.git$/, '') : null;
   // Why: No answer from git is not "no origin": written as that, it turns recording off and runs are lost.
   if (!remotesOk) return prev.checkedAt ? prev : null;
@@ -253,19 +202,14 @@ export async function discoverProject(projectDir, { force = false, now = Date.no
     return writeTeamMetricsPrefs(key, patch);
   };
   if (!hasOrigin) {
-    // disabledAt starts the §4.7 retention clock. Without it, an outbox for a project whose origin
-    // was removed is kept forever and every flush reports BRANCH_MISSING for ever.
     return write({
       enabled: false, hasOrigin: false, remote: null, slug, originDisplay: null, config: null,
       configKnown: false, headSha: null, checkedAt: iso(now), disabledAt: prev.disabledAt ?? iso(now),
     });
   }
   const https = teamOverHttps(projectDir);
-  // P6: a repository the slug misnames (projectSlugHttps's needsGit: `acme/.github`) is asked nothing — a host slug's answer.
   const ls = https ? (needsGit ? { ok: false, stdout: '', stderr: gitMissingMessage(slug) } : await lsRemoteHttps(slug, METRICS_BRANCH, { timeoutMs: lsTimeoutMs })) : await runTeamGit(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${METRICS_BRANCH}`], { timeoutMs: lsTimeoutMs });
   if (!ls.ok) {
-    // Offline ≠ disabled: keep the previous verdict. checkedAt is NOT advanced, so the next
-    // trigger (flush, page open, hourly tick) retries instead of waiting an hour.
     return write({ hasOrigin: true, remote: 'origin', slug, lastDiscoveryError: gitReasonLine(ls.stderr), lastDiscoveryAt: iso(now) });
   }
   const sha = ls.stdout.trim().split(/\s+/)[0] || null;
@@ -305,19 +249,13 @@ export async function discoverProject(projectDir, { force = false, now = Date.no
   return next;
 }
 
-/** Enabled, config actually read, and not a delegation marker (decision 32). */
 export const recordsLocally = (prefs) => !!prefs?.enabled && !!prefs.configKnown && !prefs.config?.delegateTo;
 
-/** Discovery over every project and metrics home, and one project's cached prefs (createDiscovery says when origin is
- *  asked). The terminal hook reads with 'if-missing', so a run's `done` never waits on the network. */
 const { discoverAll, prefsFor } = createDiscovery({ readPrefs: readTeamMetricsPrefs, discover: discoverProject, homeField: 'metricsProject' });
 export { discoverAll };
 
-/** P6 (OS-1): with git installed, a Folder whose team repository was typed — its branch copy goes over HTTPS. */
 const typedWithGit = (dir) => gitAvailable() && teamOverHttps(dir);
 
-/** First registered, existing project whose (cached or computed) slug matches. P6: with git installed, a typed Folder only
- *  when no other project matches — a git clone of that repository flushes with git push and reads its worktree. */
 export async function findLocalProjectBySlug(slug) {
   const want = String(slug || '').toLowerCase();
   let typed = null;
@@ -332,18 +270,12 @@ export async function findLocalProjectBySlug(slug) {
   return typed;
 }
 
-/**
- * A local git checkout for `slug` that can own the metrics worktree: a registered project,
- * else a workspace member / metrics home (homes need not be registered projects, so a
- * workspace-run outbox must still find its repository). Used by flush and read.
- * @returns {Promise<{key:string, path:string, name:string}|null>}
- */
 export async function findLocalRepoBySlug(slug) {
   const p = await findLocalProjectBySlug(slug);
   if (p && !typedWithGit(p.path)) return p;
   const want = String(slug || '').toLowerCase();
   const seen = new Set();
-  let typed = p;   // a typed Folder (registered first) only when no workspace member is a git clone of it either
+  let typed = p;
   for (const w of await listWorkspaces()) {
     for (const path of [w.metricsProject, ...(w.projectPaths || [])]) {
       if (!path || seen.has(path) || !existsSync(path)) continue;
@@ -358,7 +290,6 @@ export async function findLocalRepoBySlug(slug) {
   return typed;
 }
 
-/** The real Azure org/project/repo behind a (lossy) metrics slug: the local repo with that slug, else the slug's own segments. */
 export async function azureCoordsForSlug(slug) {
   const s = String(slug || '').toLowerCase();
   const local = await findLocalRepoBySlug(s).catch(() => null);
@@ -370,7 +301,7 @@ export async function azureCoordsForSlug(slug) {
     if (p?.org && azureMetricsSlug(p) === s) return { org: p.org, project: p.project, repo: p.repo };
   }
   const m = /^dev\.azure\.com\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(s);
-  return m ? { org: m[1], project: m[2], repo: m[3] } : null;   // Azure names compare case-insensitively
+  return m ? { org: m[1], project: m[2], repo: m[3] } : null;
 }
 
 export function setRecordMyRuns(projectDir, record) {
@@ -379,21 +310,14 @@ export function setRecordMyRuns(projectDir, record) {
   return next;
 }
 
-// ---- resolver (§4.5 step 1, §4.6b, §4.8) --------------------------------------
 function invalidDelegate(code, detail) {
   return { ok: false, reason: 'delegate-invalid', code, detail };
 }
 
-/**
- * Where a single-project run on `projectDir` is recorded.
- * @returns {Promise<{ok:true, slug, projectDir, attribution, record, delegated, from}
- *                  | {ok:false, reason:'no-origin'|'not-enabled'|'delegate-invalid', code?, detail?}>}
- */
 export async function resolveProjectSink(projectDir, { discover = true } = {}) {
   const own = await prefsFor(projectDir, { discover });
   if (own?.hasOrigin === false) return { ok: false, reason: 'no-origin' };
   if (!own?.enabled) return { ok: false, reason: 'not-enabled' };
-  // Decision 32: an unread config could be a delegation marker — never route onto it.
   if (!own.configKnown) return { ok: false, reason: 'not-enabled', code: 'CONFIG_UNKNOWN', detail: 'the worca-metrics branch exists but could not be fetched yet' };
   const record = own.record !== false;
   const delegateTo = own.config?.delegateTo ? canonicalMetricsSlug(String(own.config.delegateTo).toLowerCase()) : null;
@@ -401,7 +325,6 @@ export async function resolveProjectSink(projectDir, { discover = true } = {}) {
     return { ok: true, slug: own.slug, projectDir, attribution: normAttribution(own.config?.attribution), record, delegated: false, from: own.slug };
   }
   if (sameMetricsSlug(delegateTo, own.slug)) return invalidDelegate('DELEGATE_SELF', `${own.slug} delegates to itself`);
-  // Registered project OR workspace member/home (decision 11 / 28): a home need not be registered.
   const target = await findLocalRepoBySlug(delegateTo);
   if (!target) return invalidDelegate('DELEGATE_UNKNOWN', `points at ${delegateTo}, which is not a project in Worca on this machine`);
   const t = await prefsFor(target.path, { discover });
@@ -411,7 +334,6 @@ export async function resolveProjectSink(projectDir, { discover = true } = {}) {
   return { ok: true, slug: t.slug, projectDir: target.path, attribution: normAttribution(t.config?.attribution), record, delegated: true, from: own.slug };
 }
 
-/** Where a workspace run is recorded: its local metrics home, which must record locally (§4.8). */
 export async function resolveWorkspaceSink(workspaceId, { discover = true } = {}) {
   const ws = workspaceId ? await readWorkspace(workspaceId) : null;
   if (!ws) return { ok: false, reason: 'not-enabled' };
@@ -429,9 +351,6 @@ export async function resolveWorkspaceSink(workspaceId, { discover = true } = {}
   };
 }
 
-// ---- worktree, enable/join, delegation marker (§5.7) --------------------------
-/** Build a parentless commit holding `files` ({relPath: content}) in projectDir's object store.
- *  Exported for the team-policy branch (policy/sync.mjs): same orphan-branch enable recipe. */
 export async function orphanCommit(projectDir, files, message, attribution) {
   const gitDir = (await runTeamGit(projectDir, ['rev-parse', '--absolute-git-dir'])).stdout.trim();
   await mkdir(join(metricsRoot(), 'tmp'), { recursive: true });
@@ -461,37 +380,23 @@ export function isNonFastForward(stderr) {
   const s = String(stderr || '');
   return /\[rejected\][^\n]*\((fetch first|non-fast-forward)\)/.test(s)
     || /Updates were rejected because the (remote contains work|tip of your current branch is behind)/.test(s)
-    // A concurrent server-side ref update. The wording depends on the SERVER's git (all three
-    // observed against real bare origins; the retry never fired with only the first form):
-    //   GitHub:      "[remote rejected] … (cannot lock ref '…': is at X but expected Y)"
-    //   git ≤ 2.50:  "remote: error: cannot lock ref '…': is at X but expected Y"
-    //                + " ! [remote rejected] HEAD -> worca-metrics (failed to update ref)"
-    //   git ≥ 2.51:  "[remote rejected] … (incorrect old value provided)"
     || /\[remote rejected\][^\n]*\((cannot lock ref|failed to update ref|incorrect old value provided)/.test(s)
     || /cannot lock ref [^\n]*is at [0-9a-f]+ but expected/.test(s);
 }
 
-/** @returns {Promise<{slug:string, attribution:'git-user'|'none'}>} the validated delegate. */
 async function validateDelegateTarget(delegateTo, ownSlug) {
   const want = canonicalMetricsSlug(String(delegateTo || '').toLowerCase());
   if (!want) throw metricsError('BAD_REQUEST', 'delegateTo is required');
   if (sameMetricsSlug(want, ownSlug)) throw metricsError('DELEGATE_INVALID', 'a project cannot delegate to itself');
-  const target = await findLocalRepoBySlug(want); // registered project or workspace member/home (decision 11)
+  const target = await findLocalRepoBySlug(want);
   if (!target) throw metricsError('DELEGATE_INVALID', `${want} is not a project in Worca on this machine`);
   const t = (await discoverProject(target.path, { force: true }).catch(() => null)) || {};
   if (!t.enabled) throw metricsError('DELEGATE_INVALID', `${want} does not record team metrics`);
   if (!t.configKnown) throw metricsError('FETCH_FAILED', `could not read the ${METRICS_BRANCH} branch of ${want}; try again`);
   if (t.config?.delegateTo) throw metricsError('DELEGATE_INVALID', `${want} delegates to ${t.config.delegateTo}; pick a project that records locally`);
-  // §4.6b "attribution follows the delegate": the marker commit is made under the SINK's policy.
   return { slug: want, attribution: normAttribution(t.config?.attribution) };
 }
 
-/**
- * POST /api/projects/:key/team-metrics/enable (§4.6, §4.6b).
- * mode 'here'     → create orphan branch with README + config {attribution}; or join if it exists.
- * mode 'delegate' → create a marker branch {delegateTo}; or join; with change:true rewrite an existing marker.
- * @returns {Promise<{action:'created'|'joined'|'changed', slug:string, config:object|null}>}
- */
 export async function enableTeamMetrics(projectDir, { mode = 'here', attribution = 'git-user', delegateTo = null, change = false, now = new Date(), by = null } = {}) {
   if (mode !== 'here' && mode !== 'delegate') throw metricsError('BAD_REQUEST', `mode must be "here" or "delegate"`);
   const { slug, hasOrigin, needsGit, repoInput } = await projectSlug(projectDir);
@@ -503,7 +408,6 @@ export async function enableTeamMetrics(projectDir, { mode = 'here', attribution
   // Why: The team that receives the runs may have chosen to record no
   // names: any other value here publishes a real name.
   const attr = mode === 'delegate' ? delegate.attribution : normAttribution(attribution);
-  // The person who asked (identity.mjs) when known; else the git user. attribution:'none' still drops it.
   const user = (typeof by === 'string' && by.trim() && by !== 'local' ? by.trim() : null) ?? await gitUserName(projectDir);
   const config = mode === 'delegate'
     // Why: Under the delegate's attribution none, a name here or on the commit would be published to all.
@@ -525,7 +429,7 @@ export async function enableTeamMetrics(projectDir, { mode = 'here', attribution
         message: mode === 'delegate' ? `metrics: delegate to ${target}` : 'metrics: enable team metrics',
       });
       if (made.ok) return { action: 'created' };
-      if (made.exists) return { action: 'joined' };   // a teammate won the race
+      if (made.exists) return { action: 'joined' };
       throw metricsError('PUSH_REJECTED', gitReasonLine(made.stderr), { ...moreStderr(made.stderr), hint: pushHint(made.stderr, PROTECTION_HINT) });
     }
     const commit = await orphanCommit(projectDir, {
@@ -534,7 +438,7 @@ export async function enableTeamMetrics(projectDir, { mode = 'here', attribution
     }, mode === 'delegate' ? `metrics: delegate to ${target}` : 'metrics: enable team metrics', attr);
     const push = await runTeamGit(projectDir, ['push', '--no-verify', 'origin', `${commit}:refs/heads/${METRICS_BRANCH}`], { timeoutMs: 120_000 });
     if (!push.ok) {
-      if (isNonFastForward(push.stderr)) { await ensureWorktree(slug, projectDir); return { action: 'joined' }; } // a teammate won the race
+      if (isNonFastForward(push.stderr)) { await ensureWorktree(slug, projectDir); return { action: 'joined' }; }
       throw metricsError('PUSH_REJECTED', gitReasonLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr, PROTECTION_HINT) });
     }
     await ensureWorktree(slug, projectDir);
@@ -545,7 +449,6 @@ export async function enableTeamMetrics(projectDir, { mode = 'here', attribution
   return { action: result.action, slug, config: prefs.config ?? null };
 }
 
-/** Rewrite .worca-metrics/config.json on an existing marker branch (the "Change…" action). */
 async function rewriteDelegation(slug, projectDir, config, attr = 'git-user') {
   const dir = await ensureWorktree(slug, projectDir);
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
@@ -555,11 +458,9 @@ async function rewriteDelegation(slug, projectDir, config, attr = 'git-user') {
     if (!reset.ok) throw metricsError('WORKTREE_FAILED', gitReasonLine(reset.stderr), { stderr: reset.stderr });
     const cur = await readFile(join(dir, METRICS_DIR, 'config.json'), 'utf8').then(JSON.parse).catch(() => ({}));
     if (!cur.delegateTo) throw metricsError('DELEGATE_INVALID', 'this project records locally; its branch is not a delegation marker');
-    if (sameMetricsSlug(cur.delegateTo, config.delegateTo)) return { action: 'changed' }; // already points there: nothing to commit
+    if (sameMetricsSlug(cur.delegateTo, config.delegateTo)) return { action: 'changed' };
     await writeFile(join(dir, METRICS_DIR, 'config.json'), JSON.stringify({ ...cur, enabledAt: config.enabledAt, enabledBy: config.enabledBy, delegateTo: config.delegateTo }, null, 2) + '\n');
-    await runTeamGit(dir, ['add', '-A', '-f', METRICS_DIR]);   // single segment: no separator to normalise
-    // Same policy as enableTeamMetrics: the marker commit follows the DELEGATE's attribution,
-    // which enableTeamMetrics already validated and passes in as `attr`.
+    await runTeamGit(dir, ['add', '-A', '-f', METRICS_DIR]);
     const c = await runTeamGit(dir, [...(await identityArgs(projectDir, attr)), 'commit', '-q', '--no-verify', '-m', `metrics: delegate to ${config.delegateTo}`]);
     if (!c.ok) throw metricsError('COMMIT_FAILED', gitReasonLine(c.stderr), { stderr: c.stderr });
     const push = await runTeamGit(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${METRICS_BRANCH}`], { timeoutMs: 120_000 });
@@ -569,7 +470,6 @@ async function rewriteDelegation(slug, projectDir, config, attr = 'git-user') {
   throw metricsError('PUSH_RETRIES_EXHAUSTED', 'the worca-metrics branch kept moving; try again');
 }
 
-/** P6: rewriteDelegation over the GitHub API — one commit on top of the head, retried past a teammate. */
 async function rewriteDelegationHttps(slug, config) {
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
     const ls = await lsRemoteHttps(slug, METRICS_BRANCH);
@@ -583,7 +483,7 @@ async function rewriteDelegationHttps(slug, config) {
     let cur = {};
     try { cur = JSON.parse(f.text ?? '') || {}; } catch { cur = {}; }
     if (!cur.delegateTo) throw metricsError('DELEGATE_INVALID', 'this project records locally; its branch is not a delegation marker');
-    if (sameMetricsSlug(cur.delegateTo, config.delegateTo)) return { action: 'changed' }; // already points there: nothing to commit
+    if (sameMetricsSlug(cur.delegateTo, config.delegateTo)) return { action: 'changed' };
     const body = JSON.stringify({ ...cur, enabledAt: config.enabledAt, enabledBy: config.enabledBy, delegateTo: config.delegateTo }, null, 2) + '\n';
     const r = await commitFiles(slug, METRICS_BRANCH, { parent: head, files: { [`${METRICS_DIR}/config.json`]: body }, message: `metrics: delegate to ${config.delegateTo}` });
     if (r.ok) return { action: 'changed' };
@@ -592,14 +492,10 @@ async function rewriteDelegationHttps(slug, config) {
   throw metricsError('PUSH_RETRIES_EXHAUSTED', 'the worca-metrics branch kept moving; try again');
 }
 
-// ---- outbox, per-slug queue + lock, flush, retention, prune (§5.8) ------------
 const OUTBOX_FILE_RE = /^(\d{8}T\d{6}Z)-([A-Za-z0-9._-]{1,64})\.jsonl$/;
 
 // Why: A resumed run must overwrite its first record: else the team can go on reading the stopped result.
 export function recordFileName(record) {
-  // Normalise to UTC first: a `…+02:00` stamp survives the [-:] strip as `20260915T163012+0200`,
-  // fails OUTBOX_FILE_RE and throws BAD_REQUEST — i.e. the record is silently dropped. Step 3
-  // always feeds toISOString(), so this only makes the invariant hold by construction.
   const src = record.startedAt || record.recordedAt;
   const ms = Date.parse(src);
   const iso = Number.isFinite(ms) ? new Date(ms).toISOString() : String(src);
@@ -609,7 +505,6 @@ export function recordFileName(record) {
   return name;
 }
 
-/** .worca-metrics/runs/YYYY/MM/<name> (month by startedAt UTC, §4.2). */
 export function runFilePath(name) {
   return join(METRICS_DIR, 'runs', name.slice(0, 4), name.slice(4, 6), name);
 }
@@ -630,7 +525,6 @@ export async function listOutbox(slug) {
   catch { return []; }
 }
 
-/** Every slug with an outbox directory (encoded names decoded back). */
 export async function listOutboxSlugs() {
   try {
     const names = await readdir(join(metricsRoot(), 'outbox'), { withFileTypes: true });
@@ -645,7 +539,7 @@ export function backoffMs(attempt, random = Math.random) {
   return Math.round(base / 2 + random() * base);
 }
 
-const _lastFailedAt = new Map(); // slug → ms of the last failed flush (page-open throttle)
+const _lastFailedAt = new Map();
 export const PAGE_OPEN_FLUSH_BACKOFF_MS = 60_000;
 
 function recordFailure(ownerKey, slug, code, stderr, pending) {
@@ -656,8 +550,6 @@ function recordFailure(ownerKey, slug, code, stderr, pending) {
   return { ok: false, slug, code, stderr: String(stderr || ''), hint, pending, pushed: 0 };
 }
 
-/** §4.7: once the branch is gone, the outbox is retained for 30 days from the moment discovery
- *  saw it disappear (`prefs.disabledAt`), then dropped with a log line. */
 async function dropExpired(slug, files, now, prefs) {
   const disabledMs = Date.parse(prefs?.disabledAt ?? '');
   if (!Number.isFinite(disabledMs) || now - disabledMs <= OUTBOX_RETENTION_MS) return files;
@@ -665,7 +557,6 @@ async function dropExpired(slug, files, now, prefs) {
   for (const name of files) {
     const p = join(outboxDir(slug), name);
     const st = await stat(p).catch(() => null);
-    // A record written AFTER the deletion (a teammate's stale cache) gets its own 30 days.
     if (st && now - Math.max(st.mtimeMs, disabledMs) > OUTBOX_RETENTION_MS) {
       await rm(p, { force: true });
       console.warn(`[worca] team metrics: dropped ${name} from the ${slug} outbox; the ${METRICS_BRANCH} branch is gone and the record is older than 30 days`);
@@ -676,25 +567,18 @@ async function dropExpired(slug, files, now, prefs) {
   return kept;
 }
 
-/**
- * Flush one slug's outbox (§4.5): fetch → reset --hard origin/worca-metrics → copy → commit → push,
- * retrying ≤ MAX_PUSH_ATTEMPTS with jittered backoff on non-fast-forward. Never throws.
- * @param {{hooks?:{beforePush?:Function}, sleep?:Function, random?:Function, now?:number}} [opts]
- */
 export async function flushSlug(slug, { hooks: testHooks = {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), random = Math.random, now = Date.now() } = {}) {
   try {
     return await withSlugLock(slug, async () => {
       let files = await listOutbox(slug);
       if (!files.length) {
-        // Nothing left to push: a stale lastError (e.g. the files were flushed by the CLI) must not
-        // keep the Projects cell on "Retry" forever.
         const owner = await findLocalRepoBySlug(slug).catch(() => null);
         if (owner && readTeamMetricsPrefs(projectKey(owner.path))?.lastError) {
           writeTeamMetricsPrefs(projectKey(owner.path), { lastError: null, lastErrorCode: null, lastErrorAt: null });
         }
         return { ok: true, slug, pushed: 0, pending: 0 };
       }
-      const owner = await findLocalRepoBySlug(slug); // registered project OR workspace member/home (decision 28)
+      const owner = await findLocalRepoBySlug(slug);
       if (!owner) return recordFailure(null, slug, 'NO_LOCAL_PROJECT', `no local checkout of ${slug} is known to Worca on this machine`, files.length);
       const ownerKey = projectKey(owner.path);
       const prefs = (await discoverProject(owner.path).catch(() => null)) || readTeamMetricsPrefs(ownerKey);
@@ -702,8 +586,6 @@ export async function flushSlug(slug, { hooks: testHooks = {}, sleep = (ms) => n
         files = await dropExpired(slug, files, now, prefs);
         return recordFailure(ownerKey, slug, 'BRANCH_MISSING', `origin has no ${METRICS_BRANCH} branch any more`, files.length);
       }
-      // Decision 32 / §4.6b: a delegation marker never holds run files — e.g. the old sink became a
-      // marker while records were queued, or its config is still unread. Keep the outbox and report.
       if (prefs?.config?.delegateTo) {
         return recordFailure(ownerKey, slug, 'SINK_DELEGATES', `${slug} now delegates to ${prefs.config.delegateTo}; a delegation marker never holds run files`, files.length);
       }
@@ -727,13 +609,9 @@ export async function flushSlug(slug, { hooks: testHooks = {}, sleep = (ms) => n
             await mkdir(dirname(dest), { recursive: true });
             await copyFile(join(outboxDir(slug), name), dest);
           }
-          // -f: info/exclude (shared by every worktree) or a global excludes file matching *.jsonl would otherwise
-          // drop the records silently — and the clean-tree verify would then delete them from the outbox (data loss).
-          // posix pathspec: join() yields `.worca-metrics\\runs` on win32, which git does not match.
           const add = await runTeamGit(wt, ['add', '-A', '-f', `${METRICS_DIR}/runs`]);
           return add.ok ? null : { code: 'COMMIT_FAILED', stderr: add.stderr };
         },
-        // Nothing to commit: only trust it if every file really is in HEAD (an earlier push whose cleanup failed).
         // Why: Records git did not stage would count as pushed here and be deleted from the outbox: lost.
         verify: async (wt) => {
           const missing = [];
@@ -749,8 +627,6 @@ export async function flushSlug(slug, { hooks: testHooks = {}, sleep = (ms) => n
         return { ok: true, slug, pushed: r.pushed ? files.length : 0, pending: 0, attempts: r.attempts };
       }
       if (r.code === 'FETCH_FAILED' && r.missing) {
-        // The branch is gone on origin. The cached verdict can be up to an hour old, so refresh it now: otherwise
-        // §4.7's 30-day retention clock (prefs.disabledAt) starts late and the cell shows a raw git error.
         const fresh = (await discoverProject(owner.path, { force: true }).catch(() => null)) || {};
         if (fresh.enabled === false) {
           files = await dropExpired(slug, files, now, fresh);
@@ -764,13 +640,10 @@ export async function flushSlug(slug, { hooks: testHooks = {}, sleep = (ms) => n
   }
 }
 
-/** P6: flushSlug over the GitHub API (inside the slug lock): one commit per batch, the outbox emptied after the ref moved. */
 async function flushHttps(slug, files, owner, ownerKey, { sleep, random, now }) {
   let pushed = 0;
   let attempts = 0;
-  // Batches that landed before a failure are pushed: the result says how many.
   const failure = (code, stderr, pending) => ({ ...recordFailure(ownerKey, slug, code, stderr, pending), pushed });
-  // A host slug, or a repository the slug misnames (projectSlugHttps's needsGit: `acme/.github`), needs git.
   if (!repoOfSlug(slug) || (await projectSlug(owner.path)).needsGit) return failure('GIT_MISSING', gitMissingMessage(slug), files.length);
   for (let i = 0; i < files.length; i += TEAM_FLUSH_BATCH) {
     const batch = files.slice(i, i + TEAM_FLUSH_BATCH);
@@ -805,10 +678,6 @@ async function flushHttps(slug, files, owner, ownerKey, { sleep, random, now }) 
   return { ok: true, slug, pushed, pending: 0, attempts };
 }
 
-/** P6: the records just committed, readable at once (git commits inside its worktree). A snapshot that held the commit's
- *  parent now holds the commit itself: its commit record (`<dir>@sha`, team-branch.mjs) moves there, so the next refresh
- *  reads only what came after — a record removed later goes too. A snapshot behind the parent keeps its record (the next
- *  refresh reads the files between, ours again — the same bytes). Best-effort: they are on the branch. */
 async function copyIntoSnapshot(slug, contents, { parent, sha, unchanged }) {
   const dir = snapshotPath(slug);
   if (!existsSync(dir)) return;
@@ -820,17 +689,14 @@ async function copyIntoSnapshot(slug, contents, { parent, sha, unchanged }) {
       await writeFile(p, text);
     }
     if (at === parent && !unchanged) await writeFile(`${dir}@sha`, `${sha}\n`);
-  } catch { /* the next refresh brings them */ }
+  } catch {}
 }
 
-/** P6: refresh the slug's snapshot (incremental when it can be). `projectDir` (the sink's project): a repository its slug
- *  misnames (projectSlugHttps's needsGit: `acme/.github`) is asked nothing — a host slug's answer. */
 export async function refreshSnapshot(slug, projectDir = null) {
   if (projectDir && teamOverHttps(projectDir) && (await projectSlug(projectDir)).needsGit) return { ok: false, sha: null, changed: false, stderr: gitMissingMessage(slug) };
   return syncSnapshot(slug, METRICS_BRANCH, snapshotPath(slug), { keep: (p) => p === 'README.md' || p.startsWith(`${METRICS_DIR}/`) });
 }
 
-/** P6: the snapshot folder, downloaded on first use (ensureWorktree's HTTPS twin). */
 export async function ensureSnapshot(slug, projectDir = null) {
   const dir = snapshotPath(slug);
   if (existsSync(dir)) return dir;
@@ -858,32 +724,25 @@ export async function flushAll(opts) {
   return out;
 }
 
-/** Flush whatever a project's runs are recorded into (its own slug or its delegate). */
 export async function flushProject(projectDir, opts) {
   const sink = await resolveProjectSink(projectDir);
   if (!sink.ok) return { ok: false, slug: null, code: sink.reason.toUpperCase().replace(/-/g, '_'), stderr: sink.detail || sink.reason, pending: 0, pushed: 0 };
   return flushSlug(sink.slug, opts);
 }
 
-// Coalesced background flushes (after every record; on server start; page open; Push now).
 const _scheduled = new Map();
 const _inflight = new Set();
 export function scheduleFlush(slug, opts = {}) {
-  // Page-open trigger backs off after a recent failure (see "Page-open flush throttle" in §5.9).
   if (opts.reason === 'page-open' && Date.now() - (_lastFailedAt.get(slug) ?? -Infinity) < PAGE_OPEN_FLUSH_BACKOFF_MS) return null;
   if (_scheduled.has(slug)) return _scheduled.get(slug);
   const p = new Promise((r) => setImmediate(r))
     .then(() => { _scheduled.delete(slug); return flushSlug(slug, opts); });
   _scheduled.set(slug, p);
   _inflight.add(p);
-  // `void p.catch(...)`: the promise returned by a bare `.finally()` is discarded, so any future
-  // throw between `_scheduled.delete` and flushSlug's own try would surface as an unhandled
-  // rejection in the UI server process. flushSlug never rejects today; this keeps it that way.
   void p.catch(() => {}).finally(() => _inflight.delete(p));
   return p;
 }
 
-/** Await in-flight flushes (CLI before exit). Resolves after `timeoutMs` regardless. */
 export async function drainFlushes({ timeoutMs = 30_000 } = {}) {
   if (!_inflight.size) return;
   await Promise.race([
@@ -892,7 +751,6 @@ export async function drainFlushes({ timeoutMs = 30_000 } = {}) {
   ]);
 }
 
-/** Periodic outbox retention for slugs whose branch the team deleted (§4.7). */
 export async function sweepOutboxRetention({ now = Date.now() } = {}) {
   for (const slug of await listOutboxSlugs()) {
     const owner = await findLocalRepoBySlug(slug).catch(() => null);
@@ -901,12 +759,6 @@ export async function sweepOutboxRetention({ now = Date.now() } = {}) {
   }
 }
 
-/**
- * removeProject hook: drop metrics worktrees that belong to this project's repository (§4.5).
- * Matches by the worktree's `.git` file (`gitdir: <common>/worktrees/<name>`), which still works
- * when the project directory is already gone. Each removal holds the slug lock, so it never
- * pulls a worktree out from under a running flush or read.
- */
 export async function pruneMetricsWorktreesFor(projectPath) {
   const reposDir = join(metricsRoot(), 'repos');
   if (!existsSync(reposDir)) return [];
@@ -916,13 +768,9 @@ export async function pruneMetricsWorktreesFor(projectPath) {
   for (const name of await readdir(reposDir)) {
     const dir = join(reposDir, name);
     let pointer = null;
-    try { pointer = readGitPointer(join(dir, '.git')); } catch { /* no worktree of ours */ }
+    try { pointer = readGitPointer(join(dir, '.git')); } catch {}
     const worktreeGitDir = pointer ? resolve(dir, pointer) : null;
-    // <common>/worktrees/<name> → <common>
     if (!worktreeGitDir || asGitWrites(realOnDisk(dirname(dirname(worktreeGitDir)))) !== asGitWrites(want)) continue;
-    // try/catch per entry: withSlugLock -> outboxDir -> slugDirName throws BAD_REQUEST for any
-    // metrics/repos/ entry whose name is not a valid slug, and one stray directory must not abort
-    // the prune for every other worktree of this repository.
     try {
       const slug = slugFromDirName(name);
       await withSlugLock(slug, async () => {
@@ -945,18 +793,14 @@ export async function pruneMetricsWorktreesFor(projectPath) {
   return removed;
 }
 
-// ---- scan, route, status, background, test seam (§5.9) ------------------------
 async function countRuns(slug, projectDir) {
-  // Local worktree only (no fetch): cheap status counts for cards. read.mjs owns parsing.
   const { readRecordsFromDir } = await import('./read.mjs');
   const dir = readableBranchDir(slug, projectDir);
   if (!existsSync(dir)) return null;
   return (await readRecordsFromDir(dir)).records;
 }
 
-/** Status for the Projects page cell and the scope list (§4.11). */
 export async function projectMetricsStatus(p, { discover = false, recordsBySink = new Map() } = {}) {
-  // isGitRepo / canonicalProjectRoot below are sync: their answers are read first without blocking the event loop.
   if (p?.exists && p.path) await primeGitRepoFacts([p.path]);
   const prefs = await prefsFor(p.path, { discover }) || {};
   const status = {
@@ -971,13 +815,6 @@ export async function projectMetricsStatus(p, { discover = false, recordsBySink 
     lastErrorHint: prefs.lastErrorCode === 'PUSH_REJECTED' ? pushHint(prefs.lastError, PROTECTION_HINT) : null,
     checkedAt: prefs.checkedAt ?? null, sinkSlug: null,
   };
-  // Undiscovered project (no prefs row yet): settle `hasOrigin` now rather than leaving
-  // it null, which made the cell read "Off" and offer "Set up team metrics…" to folders
-  // that can never record — a non-git folder (no origin to push to; the workspace scan
-  // refuses it) or a git repo without an origin remote (setup would fail NO_ORIGIN).
-  // Only undiscovered projects pay for these git spawns; discovered ones carry the
-  // answer in prefs.
-  // P6: over HTTPS (no git, or a typed team repository) the answer comes from .git/config / the typed repo.
   const s = p.exists && teamOverHttps(p.path) ? await projectSlug(p.path) : null;
   if (s?.needsGit) status.needsGit = true;
   if (s?.repoInput) status.repoInput = true;
@@ -993,9 +830,6 @@ export async function projectMetricsStatus(p, { discover = false, recordsBySink 
   if (!status.enabled || !p.exists) return status;
   const sink = await resolveProjectSink(p.path, { discover });
   if (!sink.ok) {
-    // Only a delegation problem is a delegate problem: a CONFIG_UNKNOWN project does not delegate,
-    // and calling it delegateState:'invalid' made the cell render plain "On" (projectTmState needs
-    // delegateTo) while its runs were being skipped. `blocked` is what the cell and listScopes use.
     status.delegateState = sink.reason === 'delegate-invalid' ? 'invalid' : null;
     status.delegateDetail = sink.detail ?? null;
     status.delegateCode = sink.code ?? null;
@@ -1006,9 +840,6 @@ export async function projectMetricsStatus(p, { discover = false, recordsBySink 
   if (sink.delegated) status.delegateState = 'ok';
   status.sinkSlug = sink.slug;
   status.pending = (await listOutbox(sink.slug)).length;
-  // A promise in the memo: statuses are built a few at a time (listScopes), and two projects on
-  // one sink must share a single read of its worktree. P6: keyed by the local copy — a typed Folder's
-  // snapshot and a git clone's worktree of one repository hold different runs.
   const copy = branchDirOf(sink.slug, sink.projectDir);
   if (!recordsBySink.has(copy)) recordsBySink.set(copy, countRuns(sink.slug, sink.projectDir));
   const recs = await recordsBySink.get(copy);
@@ -1020,7 +851,6 @@ export async function projectMetricsStatus(p, { discover = false, recordsBySink 
   return status;
 }
 
-/** POST /api/workspaces/metrics-scan (§4.8): per member, does origin/worca-metrics exist? */
 export async function scanMembers(projectPaths) {
   const members = [];
   for (const path of projectPaths) {
@@ -1028,7 +858,6 @@ export async function scanMembers(projectPaths) {
       || { hasOrigin: null, lastDiscoveryError: 'could not read this repository' };
     const recs = recordsLocally(prefs) ? await countRuns(prefs.slug, path) : null;
     members.push({
-      // hasOrigin is strictly true only when discovery saw an origin (an error is not "has origin").
       path, key: projectKey(path), slug: prefs.slug ?? basename(path), hasOrigin: prefs.hasOrigin === true,
       enabled: !!prefs.enabled, delegateTo: prefs.config?.delegateTo ?? null,
       recordsLocally: recordsLocally(prefs),
@@ -1040,12 +869,6 @@ export async function scanMembers(projectPaths) {
   return { members };
 }
 
-/**
- * The metrics home a new workspace gets without being asked: the ONE member that already
- * records locally, or null (none, several, or the scan could not run — e.g. a member that
- * is not a git repository). The workspace card's "Choose…" covers every other case, so the
- * create wizard no longer carries a team-metrics step. `scan` is injectable for tests.
- */
 export async function autoMetricsHome(projectPaths, { scan = scanMembers } = {}) {
   let members;
   try { ({ members } = await scan(projectPaths)); } catch { return null; }
@@ -1053,7 +876,6 @@ export async function autoMetricsHome(projectPaths, { scan = scanMembers } = {})
   return recording.length === 1 ? recording[0].path : null;
 }
 
-/** Workspace card status: home state + member routing summary (§4.8, §4.6b). */
 export async function workspaceMetricsStatus(ws, { discover = false } = {}) {
   const members = [];
   const homeSlug = ws.metricsProject ? (await prefsFor(ws.metricsProject, { discover }))?.slug ?? null : null;
@@ -1061,8 +883,6 @@ export async function workspaceMetricsStatus(ws, { discover = false } = {}) {
     const prefs = await prefsFor(path, { discover }) || {};
     const isHome = !!ws.metricsProject && samePath(path, ws.metricsProject);
     let state; let reason = null;
-    // recordsOn: the repository whose worca-metrics branch receives this project's runs (its
-    // own slug, the home's, or a delegation target); null when nothing is recorded.
     let recordsOn = null;
     if (isHome) { state = 'home'; recordsOn = prefs.slug ?? null; }
     else if (prefs.hasOrigin === false) { state = 'not-recording'; reason = 'no origin remote'; }
@@ -1074,8 +894,6 @@ export async function workspaceMetricsStatus(ws, { discover = false } = {}) {
   let home = { state: 'unset', path: null, slug: null, runs: null, detail: null };
   if (ws.metricsProject) {
     const sink = await resolveWorkspaceSink(ws.id, { discover });
-    // `record`: the home project's own "Include my runs" switch — it is what decides whether
-    // THIS machine's workspace runs are written (docs/team-metrics.md, "Include my runs").
     home = { path: ws.metricsProject, slug: homeSlug ?? basename(ws.metricsProject), runs: null, detail: sink.ok ? null : sink.detail, state: sink.ok ? 'ok' : 'stale', code: sink.ok ? null : sink.code,
       record: readTeamMetricsPrefs(projectKey(ws.metricsProject))?.record !== false };
     if (sink.ok) {
@@ -1091,14 +909,13 @@ export async function workspaceMetricsStatus(ws, { discover = false } = {}) {
   };
 }
 
-/** Workspace card "Route all members to the metrics home" (§4.6b): one marker push per member. */
 export async function routeWorkspaceMembers(workspaceId) {
   const sink = await resolveWorkspaceSink(workspaceId);
   if (!sink.ok) throw metricsError('NOT_ENABLED', sink.detail || 'this workspace has no valid metrics home');
   const results = [];
   for (const path of sink.workspace.projectPaths) {
     if (samePath(path, sink.projectDir)) continue;
-    const prefs = (await discoverProject(path, { force: true }).catch(() => null)) || {}; // null: unreadable repo
+    const prefs = (await discoverProject(path, { force: true }).catch(() => null)) || {};
     const slug = prefs.slug ?? basename(path);
     if (prefs.hasOrigin === false) { results.push({ path, slug, result: 'skipped', reason: 'no origin remote' }); continue; }
     if (prefs.enabled) {
@@ -1115,22 +932,18 @@ export async function routeWorkspaceMembers(workspaceId) {
   return { home: sink.slug, results };
 }
 
-/** UI server: discovery + flush on start, then hourly (§4.5, §4.6). Returns a stop function. */
 export function startTeamMetricsBackground({ log = (m) => console.warn(m) } = {}) {
   const tick = async (force) => {
     try { await discoverAll({ force }); } catch (err) { log(`[worca-ui] team metrics discovery: ${err?.message || err}`); }
     // Why: An error that leaves tick() is an unhandled rejection, and that ends the UI server.
-    try { await sweepOutboxRetention(); } catch { /* best-effort */ }
-    try { sweepRunLedger(); } catch { /* best-effort: one file per run would otherwise accumulate forever */ }
+    try { await sweepOutboxRetention(); } catch {}
+    try { sweepRunLedger(); } catch {}
     try { for (const slug of await listOutboxSlugs()) if ((await listOutbox(slug)).length) scheduleFlush(slug); }
     catch (err) { log(`[worca-ui] team metrics flush: ${err?.message || err}`); }
   };
   tick(true);
-  // Half the TTL: a tick exactly one TTL after the last check finds checkedAt just under the TTL
-  // and skips, which would make "hourly" discovery run every two hours.
   const timer = setInterval(() => tick(false), DISCOVERY_TTL_MS / 2);
   timer.unref?.();
-  // git arriving runs discovery at once instead of waiting up to half the TTL.
   const offGit = onGitChange((s) => { if (s.available) void tick(true); });
   return () => { offGit(); clearInterval(timer); };
 }

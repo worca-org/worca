@@ -1,7 +1,3 @@
-// src/core/workflow-tests/judge.mjs — Part 4 (plans/workflow-tests-part4-plan.md D88–D91): one no-tools model call with Worca's own
-// system prompt, through the Requirements helper call (the interview's callModel path: interviewCallOptions 'round'), and the question
-// asked with it: is a criterion met. It uses Worca's normal model routing (the model's env, the credential broker), so the account
-// that pays is the one that pays for that model in a run. A failure of the call comes back as an `error` code (NOT_CHECKED); it throws only if reading the spending limit or booking fails.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { helperCall as realHelperCall } from '../helper-call/index.mjs';
@@ -22,12 +18,9 @@ export function judgeScratch() {
   mkdirSync(d, { recursive: true });
   return d;
 }
-/** A failed call's detail: its first non-blank line, at most 300 characters. */
 export const firstLine = (e) => firstErrLine(e, 300);
-/** Fix round 3 (B): a stop before a call makes none (nothing spent, nothing booked); the criterion is left 'failed' as any stop leaves it. */
 const STOPPED = Object.freeze({ error: 'failed', detail: 'stopped' });
 const aborted = (signal) => !!(signal && signal.aborted);
-/** What a failed call books: the cost the CLI reported, else a $0 'unknown' row for a call a stop cut short (helperCall's own rule). */
 const failedCost = (e, signal) => ({ usd: Number(e && e.costUsd) || 0, kind: (e && e.costKind) || (aborted(signal) ? 'unknown' : 'billed') });
 
 export const JUDGE_DEFAULTS = Object.freeze({
@@ -39,7 +32,6 @@ export const JUDGE_DEFAULTS = Object.freeze({
   timeoutMs: JUDGE_TIMEOUT_MS,
 });
 
-/** D88: one call. Resolves `{ text, costUsd, costKind }`; a failed call rejects with what it spent on the error (helperCall's rule). */
 export async function modelCall({ model, system, prompt, signal = null }, d = {}) {
   const x = { ...JUDGE_DEFAULTS, ...d };
   const cwd = x.scratch();
@@ -49,7 +41,6 @@ export async function modelCall({ model, system, prompt, signal = null }, d = {}
   return { text: r.text || '', costUsd: Number(r.costUsd) || 0, costKind: r.costKind || 'billed' };
 }
 
-/** D89–D91: is `criterion` met by `subject` (the result, D90)? `context`: the example's files and request. */
 export async function judgeCriterion({ criterion, subject, context = '', model, mock = false, signal = null, book = () => {} }, d = {}) {
   const x = { ...JUDGE_DEFAULTS, ...d };
   const t0 = Date.now();
@@ -80,16 +71,15 @@ export async function judgeCriterion({ criterion, subject, context = '', model, 
       return done({ error: 'failed', detail: firstLine(e) });
     }
     cost += r.costUsd;
-    if (r.costUsd > 0 || r.costKind === 'unknown') book(r.costUsd, r.costKind);   // P4-Q17: an unknown cost books a $0 row
+    if (r.costUsd > 0 || r.costKind === 'unknown') book(r.costUsd, r.costKind);
     const p = parseJudgeReply(r.text);
     if (!p) { last = { error: 'unreadable' }; continue; }
     if (proofFound(p.proof, subject)) return done({ met: p.verdict === 'met', reason: p.reason, proof: p.proof, proofFound: true });
-    last = { error: 'no-proof', reason: p.reason, proof: p.proof };   // P4-Q7: asked once more, then not counted
+    last = { error: 'no-proof', reason: p.reason, proof: p.proof };
   }
   return done(last);
 }
 
-/** D100: which of two results is better (or closer to `liked`), asked in both orders, blind. Each ask is fenced with its own tag. */
 export async function judgePair({ a, b, liked = null, context = '', model, mock = false, signal = null, first = null, book = () => {} }, d = {}) {
   const x = { ...JUDGE_DEFAULTS, ...d };
   const t0 = Date.now();
@@ -114,13 +104,10 @@ export async function judgePair({ a, b, liked = null, context = '', model, mock 
       if (f.usd > 0 || f.kind === 'unknown') book(f.usd, f.kind);
       return { error: 'failed', detail: firstLine(e) };
     }
-    // Outside the try, as in judgeCriterion: a booking that fails after a paid call surfaces, never becomes a 'failed' pair asked (and paid) again.
     cost += r.costUsd;
-    if (r.costUsd > 0 || r.costKind === 'unknown') book(r.costUsd, r.costKind);   // P4-Q17: an unknown cost books a $0 row
+    if (r.costUsd > 0 || r.costKind === 'unknown') book(r.costUsd, r.costKind);
     return parsePairReply(r.text) || { error: 'unreadable' };
   };
-  // Fix round 3 (final review M8): `first` = the first order's answer a pass the limit (or a stop) cut short kept on its row; it is
-  // used, never asked (and paid for) again. A second ask that fails returns the first answer with its error, for the row to keep.
   const kept = first && ['first', 'second', 'same'].includes(first.winner) && typeof first.reason === 'string' ? { winner: first.winner, reason: first.reason } : null;
   const one = kept || await ask(A, B);
   if (one.error) return done(one);
@@ -128,8 +115,6 @@ export async function judgePair({ a, b, liked = null, context = '', model, mock 
   if (two.error) return done({ ...two, first: { winner: one.winner, reason: one.reason } });
   const w1 = one.winner === 'first' ? 'a' : one.winner === 'second' ? 'b' : 'tie';
   const w2 = two.winner === 'first' ? 'b' : two.winner === 'second' ? 'a' : 'tie';
-  // The reason is shown to a person: the asks' own words ("Result 1") name positions, so they become the sides, and a pair
-  // the checker answered differently in the two orders gets a neutral reason instead of one ask's.
   const winner = w1 === w2 ? w1 : 'unsure';
   const sides = (text, firstSide) => text.replace(/\bresult\s*([12])\b/gi, (_m, n) => `result ${(n === '1') === (firstSide === 'A') ? 'A' : 'B'}`);
   const reason = winner === 'unsure' ? 'The checker did not pick the same result both times, so it cannot say which is better.' : sides(one.reason, 'A');

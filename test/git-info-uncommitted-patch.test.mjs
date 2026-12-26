@@ -1,7 +1,3 @@
-// test/git-info-uncommitted-patch.test.mjs — Get the diff's patch builder: every uncommitted change
-// (edits, deletions, untracked files) against a base, built in a TEMPORARY index so the folder's own
-// index is never touched (a linked folder is the person's own clone; a checkout left mid-merge keeps
-// its conflicts).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, rm, unlink } from 'node:fs/promises';
@@ -26,7 +22,7 @@ test('edits, deletions and untracked files land in the patch; the real index is 
   await unlink(join(dir, 'b.txt'));
   await writeFile(join(dir, 'new.txt'), 'brand new\n');
   await writeFile(join(dir, 'staged.txt'), 'staged by the person\n');
-  git(dir, ['add', 'staged.txt']);                       // the person's own staging must survive as is
+  git(dir, ['add', 'staged.txt']);
   const before = indexState(dir);
   const out = join(await outDir(), 'u.patch');
   const r = await uncommittedPatch(dir, { base: 'refs/heads/main', outFile: out });
@@ -55,7 +51,7 @@ test('a pipe an agent put in the index\'s place is not waited on: the patch star
   const index = join(dir, '.git', 'index');
   await unlink(index);
   assert.equal(spawnSync('mkfifo', [index]).status, 0);
-  let waited = false;   // a copy that waits is let go, so the row fails instead of hanging
+  let waited = false;
   const free = setTimeout(() => { waited = true; closeSync(openSync(index, fsc.O_RDWR | fsc.O_NONBLOCK)); }, 3000);
   const out = join(await outDir(), 'u.patch');
   const r = await uncommittedPatch(dir, { base: 'refs/heads/main', outFile: out });
@@ -88,7 +84,7 @@ test('a checkout left mid-merge keeps its unresolved conflicts', async () => {
   git(dir, ['switch', '-q', 'main']);
   await writeFile(join(dir, 'a.txt'), 'main\n');
   git(dir, ['-c', 'commit.gpgsign=false', 'commit', '-qam', 'main']);
-  git(dir, ['merge', '--no-ff', '--no-commit', 'side']);   // conflicts in a.txt
+  git(dir, ['merge', '--no-ff', '--no-commit', 'side']);
   const unmerged = () => git(dir, ['diff', '--name-only', '--diff-filter=U']).stdout.trim();
   assert.equal(unmerged(), 'a.txt');
   const r = await uncommittedPatch(dir, { base: 'HEAD', outFile: join(await outDir(), 'u.patch') });
@@ -129,7 +125,7 @@ test('a moved submodule is a Subproject commit hunk git apply can use, whatever 
   assert.equal(git(dir, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'sm']).status, 0);
   git(dir, ['-c', 'commit.gpgsign=false', 'commit', '-qm', 'add sm']);
   await writeFile(join(dir, 'sm', 's.txt'), 's2\n');
-  git(join(dir, 'sm'), ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'moved']);   // the submodule clone has no identity of its own (CI has no global one)
+  git(join(dir, 'sm'), ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'moved']);
   git(dir, ['config', 'diff.submodule', 'log']);
   const r = await uncommittedPatch(dir, { base: 'HEAD', outFile: join(await outDir(), 'u.patch') });
   assert.equal(r.ok, true, JSON.stringify(r));

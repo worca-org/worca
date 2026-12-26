@@ -1,5 +1,3 @@
-// test/workflow-test-compare.test.mjs — D28 and C2: better or worse, luck, steady, the tiles and "In short", on the
-// numbers of canvas board 5.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -30,7 +28,7 @@ const board = () => {
 
 test('labels and titles in the board\'s words', () => {
   assert.deepEqual([useLabel('draft', ctx), useLabel('draft', ctx, 'column'), useLabel('draft', ctx, 'select')], ['v5 draft', 'v5 draft · yours', 'v5 draft · your changes']);
-  assert.deepEqual([useLabel(4, ctx, 'column'), useLabel(3, ctx, 'column'), useLabel(4, ctx)], ['v4 · in use', 'v3', 'v4']);   // U-T14 (F37): "in use", as the Versions page says it
+  assert.deepEqual([useLabel(4, ctx, 'column'), useLabel(3, ctx, 'column'), useLabel(4, ctx)], ['v4 · in use', 'v3', 'v4']);
   assert.deepEqual([useLabel('draft', {}), useLabel('draft', {}, 'column')], ['Your draft', 'Your draft']);
   const run = { kind: 'compare', a: 4, b: 'draft' };
   assert.equal(testTitle(run, ctx), 'Your v5 draft compared with v4');
@@ -108,7 +106,6 @@ test('formats of the tiles and the estimate', () => {
   assert.equal(noPrice.criteriaUsd, null, 'criteria in the plan but a side without its checking price: not known, never $0');
 });
 
-// Fix 1: the approved rule for sentence 1, partial coverage, luck with uneven tries, and "Look at".
 const X = [{ id: 1, name: 'X' }];
 const L4 = { label: 'v4' };
 const L5 = { label: 'v5 draft' };
@@ -127,7 +124,6 @@ test('Fix 1: sentence 1 for every reachable form and adjective combination', () 
   assert.deepEqual(cmp('PPP', 'PPP', { bm: 10000 }).inShort, ['v5 draft is faster, and gives the same results as v4.']);
   assert.deepEqual(cmp('PPP', 'PPP', { bc: 0.5, bm: 40000 }).inShort, ['v5 draft is cheaper and slower, and gives the same results as v4.']);
   assert.deepEqual(cmp('PPP', 'PPP').inShort, ['v5 draft gives the same results as v4 on every example.']);
-  // only one of two examples was finished on both versions: not "every example"
   const partial = compareModel({ examples: [{ id: 1, name: 'X' }, { id: 2, name: 'Y' }], a: L4, b: L5,
     tries: [...tries('a', 1, 'PPP', { cost: 1, ms: 1000 }), ...tries('b', 1, 'PPP', { cost: 1, ms: 1000 }), ...tries('a', 2, 'PPP', { cost: 1, ms: 1000 })] });
   assert.deepEqual(partial.inShort, ['v5 draft gives the same results as v4 on the examples both versions finished.']);
@@ -167,10 +163,8 @@ test('Fix 2: cost and time per try only over the compared examples; Look at pick
   assert.equal(t.look.name, 'Clear');
 });
 
-// U-T5 (D5): one shared rule for "differs", honest sentences, rows and tiles.
 const L1 = 'Has the sections Problem and Risks';
 const L2 = 'Names an owner for each risk';
-// marks: P passed, F failed (missed every label in `miss`), f failed (missed only the first label).
 const tr = (side, exampleId, marks, { cost = 1, ms = 1000, sent = 0, miss = [SECTIONS] } = {}) => [...marks].map((m) => ({
   id: (nextId += 1), side, exampleId, status: m === 'P' ? 'passed' : 'failed', costUsd: cost,
   verdict: { passed: m === 'P', basics: [],
@@ -256,7 +250,7 @@ test('U-T5 F8: fails on both is "Same", never luck', () => {
   assert.deepEqual([r.result, r.luck, r.failsBoth], ['same', false, true]);
   assert.equal(r.why, `Fails on both versions: "${SECTIONS}" is missed most (9 of 10 tries). Look at the example or its checks.`);
   assert.deepEqual(m.counts, { better: 0, worse: 0, same: 1 });
-  const ok = cmp2([[1, 'X', sd('PPFFF'), sd('PPPFF')]]);   // 40% and 60%: only one is under half
+  const ok = cmp2([[1, 'X', sd('PPFFF'), sd('PPPFF')]]);
   assert.equal(ok.examples[0].failsBoth, false);
 });
 
@@ -282,7 +276,7 @@ test('U-T5 F10: same pass result at a different cost or sent back', () => {
 });
 
 test('U-T5 F11: "steadier" counts only examples that passed every try', () => {
-  const failing = cmp2([[1, 'X', sd('PPP'), sd('PPP')], [2, 'Y', sd('PFF'), sd('FFF')]]);   // B is steady only in failing
+  const failing = cmp2([[1, 'X', sd('PPP'), sd('PPP')], [2, 'Y', sd('PFF'), sd('FFF')]]);
   assert.deepEqual([failing.tiles.a.steady, failing.tiles.b.steady], [{ n: 1, of: 2 }, { n: 1, of: 2 }]);
   assert.ok(!failing.inShort.some((t) => /vary more|steadier/.test(t)), failing.inShort.join(' '));
   const better = cmp2([[1, 'X', sd('PPP'), sd('PPP')], [2, 'Y', sd('PFF'), sd('PPP')]]);
@@ -313,8 +307,6 @@ test('U-T8 fix round: a time under one second reads "under 1 s", not "0 s"', () 
   assert.deepEqual([fmtDuration(0), fmtDuration(120), fmtDuration(499), fmtDuration(500), fmtDuration(1400)], ['under 1 s', 'under 1 s', 'under 1 s', '1 s', '1 s']);
 });
 
-// Final review M2 (user, 2026-11-12): an example both versions fail most tries of is counted apart in "In short", so
-// "gives the same results" covers only the examples with the same result, and "Neither version passes …" says "most tries".
 test('M2: the reviewer\'s two cases, and "fails on both" counted apart with its grammar for any count', () => {
   const mixed = cmp2([[1, 'E1', sd('PPFFF'), sd('FFFFF')], [2, 'E2', sd('PPP'), sd('PPP')]]);
   assert.deepEqual(mixed.inShort, ['v5 draft gives the same results as v4 on 1 example.', 'On 1 example both fail most tries: look at it or its checks.']);
@@ -324,14 +316,12 @@ test('M2: the reviewer\'s two cases, and "fails on both" counted apart with its 
   assert.deepEqual(many.inShort, ['v5 draft gives the same results as v4 on 2 examples.', 'On 2 examples both fail most tries: look at them or their checks.']);
   const cheaper = cmp2([[1, 'E1', sd('FFF', { cost: 1 }), sd('FFF', { cost: 0.4 })], [2, 'E2', sd('PPP', { cost: 1 }), sd('PPP', { cost: 0.4 })]]);
   assert.deepEqual(cheaper.inShort, ['v5 draft is cheaper, and gives the same results as v4 on 1 example.', 'On 1 example both fail most tries: look at it or its checks.']);
-  // With better or worse examples too, the ones failing on both are still named apart (last, so an earlier "It" stays the version).
   const better = cmp2([[1, 'E1', sd('FFF'), sd('FFF')], [2, 'E2', sd('FFF'), sd('PPP')]]);
   assert.deepEqual(better.inShort, ['v5 draft is better on 1 example.', 'Its results are also steadier from try to try.',
     'On 1 example both fail most tries: look at it or its checks.']);
   const worse = cmp2([[1, 'E1', sd('FFF'), sd('FFF')], [2, 'E2', sd('PPP'), sd('FFF')], [3, 'E3', sd('PPP'), sd('PPP')]]);
   assert.deepEqual(worse.inShort, [`v5 draft is worse on 1 example, E2: it missed "${SECTIONS}" (3 of 3 tries).`,
     'On 1 example both fail most tries: look at it or its checks.']);
-  // With none failing on both, the sentence still says "gives the same results … on every example" when none fail on both.
   assert.deepEqual(cmp2([[1, 'E1', sd('PPP'), sd('PPP')]]).inShort, ['v5 draft gives the same results as v4 on every example.']);
 });
 

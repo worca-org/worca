@@ -1,4 +1,3 @@
-// test/ui-settings-ask-engine.test.mjs — the Ask card's engine choice and one model picker per engine (D17).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -8,7 +7,7 @@ import { setEngineLocks } from '../ui/public/engine-locks.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 // Why: `after`, never afterEach: a release after each test also stops the shared app's timers.
-const trackDom = useDomRelease(after);   // this file's own windows, released at its end: never the shared app's per test
+const trackDom = useDomRelease(after);
 const CATALOG = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude', efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex', efforts: ['minimal', 'low', 'medium', 'high'] },
@@ -24,7 +23,6 @@ test('renderAskEngineSection: the engine row and one model row per engine, each 
   const opts = (id) => [...host.querySelectorAll(`[data-setting="${id}"] .inherit-model option`)].map((o) => o.value).filter(Boolean);
   assert.deepEqual(opts('models.claude.ask'), ['claude-opus-5-5']);
   assert.deepEqual(opts('models.codex.ask'), ['gpt-5.5']);
-  // Value first, and the Model names the model only: the Effort beside it says its own inherited value.
   assert.equal(host.querySelector('[data-setting="models.claude.ask"] .inherit-model option').textContent, 'Opus 5.5 (default)');
   assert.equal(host.querySelector('[data-setting="models.claude.ask"] .inherit-effort option').textContent, 'high (default)');
 });
@@ -92,7 +90,6 @@ test('renderAskEngineSection: a saved unavailable Chat engine (e.g. gemini) is s
   assert.equal(opt.disabled, true);
   assert.equal(opt.textContent, 'Antigravity (AGY) (unavailable)');
   assert.match(host.querySelector('.ask-engine-unavailable').textContent, /Antigravity \(AGY\).*no longer available for Chat/);
-  // Picking another engine (or clicking Use default) marks askEngine dirty for Save.
   sel.value = 'codex';
   sel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   assert.deepEqual(askPatchToSettingsBody(readAskEngineSection(host)), { askEngine: 'codex' });
@@ -100,9 +97,8 @@ test('renderAskEngineSection: a saved unavailable Chat engine (e.g. gemini) is s
   assert.deepEqual(askPatchToSettingsBody(readAskEngineSection(host)), { askEngine: null });
 });
 
-// ---- The card in the app ----
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
-let saved;   // what the server holds
+let saved;
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url, opts) => {
   if (url === '/api/ask/models') return json({ models: CATALOG, defaults: {} });
   if (url !== '/api/settings') return null;

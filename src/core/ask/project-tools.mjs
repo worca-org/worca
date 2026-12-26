@@ -1,10 +1,3 @@
-// src/core/ask/project-tools.mjs
-// The chat's project and workspace cards: clone a project, add or change one, change a workspace. Each never changes anything
-// itself; the user applies its card.
-// No imports: the checks come in through deps.clones, deps.projectChanges and deps.workspaceChanges, one per tool, so each
-// tool is there with its own.
-
-/** The project and workspace cards, each with its own check. */
 export function projectToolFamily({ deps, SCHEMA, str, pinnedScope, withPin, scopeError }) {
   const OFF = { propose_clone_project: 'cloning is unavailable', propose_project_change: 'adding projects is unavailable',
     propose_workspace_change: 'workspace changes are unavailable' };
@@ -39,7 +32,6 @@ export function projectToolFamily({ deps, SCHEMA, str, pinnedScope, withPin, sco
       return deps.clones.validateChange(input);
     },
     async propose_project_change(input) {
-      // kind "sandbox" acts on an existing project: the chat's scope (the pin when none is named), as every project tool.
       if (str(input.kind) === 'sandbox') {
         const key = str(input.projectKey) || ((pinnedScope() || {}).projectKey || '');
         // Why: Unchecked, a chat could propose sandbox network changes for a project outside its scope.
@@ -52,7 +44,7 @@ export function projectToolFamily({ deps, SCHEMA, str, pinnedScope, withPin, sco
     async propose_workspace_change(input) {
       if (str(input.kind) !== 'create' && str(input.workspaceId)) {
         // Why: projectKey names a member here: checking it instead lets a change to another workspace through.
-        const err = await scopeError({ workspaceId: str(input.workspaceId) });   // P4: projectKey here is a member, not a target
+        const err = await scopeError({ workspaceId: str(input.workspaceId) });
         if (err) return { ok: false, errors: [err] };
       }
       return deps.workspaceChanges.validateChange(withPin('workspace', input));

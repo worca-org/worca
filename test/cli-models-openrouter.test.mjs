@@ -1,11 +1,3 @@
-// test/cli-models-openrouter.test.mjs
-// `worca models … openrouter` (docs/models.md "OpenRouter"): `set openrouter` writes OpenRouter's
-// own block (key, cap, routing defaults) and never the openai provider, `import openrouter` lists
-// its catalog with the price and can narrow it (--search, --free, --tools, --min-context),
-// `test openrouter` tests the block's key, reports its limits and never prints it, and a model
-// imported under the old `local-` id is refreshed in place rather than duplicated. OpenRouter is
-// recognised by host, so its answers come from a fetch stub installed on globalThis. Sandboxes
-// HOME (settings.json) + WORCA_HOME (DB).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -61,7 +53,6 @@ const run = async (argv) => {
   const code = await cmdModels(argv, { out: (l) => out.push(l), c: (_, s) => s, fail: (m) => { throw new Error(m); } });
   return { code, text: out.join('\n') };
 };
-// In-process like the real CLI: `fail` prints `worca: <msg>` to stderr and exits 2.
 const cli = async (argv) => {
   const out = []; const err = [];
   const code = await cmdModels(argv, { out: (l) => out.push(l), c: (_, s) => s, fail: (m) => { err.push(`worca: ${m}`); return 2; } });
@@ -87,7 +78,6 @@ test('set openrouter: a field the block does not have and a non-boolean allowFal
   assert.match(fb.stderr, /true or false/);
   assert.equal(readSettings().providers.openrouter.allowFallbacks, false, 'a refused set writes nothing');
   assert.equal(readSettings().providers.openai, undefined);
-  // An empty maxConcurrent is the default again (not Number('') = 0, which the block refuses).
   const cap = await cli(['set', 'openrouter', 'maxConcurrent=']);
   assert.equal(cap.code, 0, cap.stderr);
   assert.equal(readSettings().providers.openrouter.maxConcurrent, undefined);
@@ -100,7 +90,6 @@ test('test openrouter: reachable, the key\'s limits on one line, the key never p
   assert.match(text, /✓ openrouter reachable: 5 models listed/);
   assert.match(text, /credit \$10\.00 of \$10\.00 left · free-model requests today 1000 \/ 1000/);
   assert.ok(!text.includes(SECRET) && !text.includes('sk-or'), 'neither the key nor its label');
-  // A key OpenRouter rejects fails the test even though the model list (keyless) answered.
   const bad = await testProviderConnection('openai', { baseUrl: OR, apiKey: 'sk-or-wrong' });
   assert.equal(bad.ok, false);
   assert.match(bad.message, /authentication failed/);
@@ -128,8 +117,6 @@ test('import openrouter: lists with prices, and --search / --free / --tools / --
 });
 
 test('import openrouter --pick: the entry carries window, price and capabilities; a legacy local- entry is refreshed in place', async () => {
-  // What the old importer wrote for the same model: a `local-` id, priced free, no window, and
-  // no base URL of its own, so it reaches OpenRouter only while the openai provider points there.
   await updateProvider('openai', { baseUrl: OR });
   await addGlobalModel({ id: 'local-claude-sonnet-4-5', label: 'My Sonnet via OR', efforts: ['medium'], upstream: { provider: 'openai', api: 'openai-chat', model: 'anthropic/claude-sonnet-4.5' }, cost: { free: true } });
   const r = await run(['import', 'openrouter', '--pick', 'qwen/qwen3.8-27b:free,anthropic/claude-sonnet-4.5', '--yes']);
@@ -145,7 +132,6 @@ test('import openrouter --pick: the entry carries window, price and capabilities
   assert.equal(q.upstream.model, 'qwen/qwen3.8-27b:free');
   assert.equal(q.upstream.capabilities.maxPromptTokens, 262144);
   assert.equal(q.upstream.capabilities.reasoning, true);
-  // A second listing marks both as already in the catalog.
   const again = await run(['import', 'openrouter', '--search', 'sonnet']);
   assert.match(again.text, /claude-sonnet-4\.5.*\(in catalog\)/);
 });

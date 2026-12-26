@@ -1,25 +1,3 @@
-// src/core/engines/gemini.mjs
-// The Antigravity CLI (`agy`) adapter (replaces deprecated Gemini CLI in the `gemini` engine slot):
-// `agy --input-format stream-json --output-format stream-json` argv, NDJSON stdin/stdout normalized into
-// worca's event vocabulary (no cost: Antigravity reports tokens only), error classes, run-start preflight,
-// guardrail rules via `--settings`, workspace MCP config in `.agents/mcp_config.json`, and `agy models` discovery.
-//
-// Verified against agy 1.5.29:
-// - Stdin takes one NDJSON user message per line: `{"event":"user","message":{"content":"..."}}` (no argv size limit).
-// - Stdout streams NDJSON events:
-//   * `{"event":"init","conversation_id":"<uuid>","init":{"model":"...","cwd":"...","tools":[...]}}`
-//   * `{"event":"step_update","step_update":{"step_index":N,"state":"ACTIVE"|"DONE"|"ERROR","step_type":"agent_response","text_delta":"..."}}`
-//   * `{"event":"step_update","step_update":{"step_index":N,"state":"ACTIVE"|"DONE"|"ERROR","step_type":"tool","tool_name":"...","tool_info":{"name":"...","parameters":{...},"output":"..."}}}`
-//   * `{"event":"result","result":{"conversation_id":"...","status":"SUCCESS"|"ERROR","response":"...","error":"...","usage":{"input_tokens":...,"output_tokens":...,"thinking_tokens":...,"cache_read_tokens":...}}}`
-// - `--resume <conversation_id>` resumes an existing conversation.
-// - `--dangerously-skip-permissions` auto-approves tool calls in headless runs; `--disable-slash-commands` prevents
-//   prompts starting with `/` from triggering CLI slash commands.
-// - `--settings <path>` applies session-only settings JSON (`permissions.deny`, `permissions.allow`) without mutating
-//   user settings. An org admin policy ("Proceed in sandbox") can override `--dangerously-skip-permissions`; then only
-//   `permissions.allow` rules let a headless turn run commands or write files (agyAllowRules, agy 1.5.31).
-// - `--add-dir <dir>` adds extra workspace directories (repeatable).
-// - `--model <id>` selects the model and `--effort <level>` selects reasoning effort (none|low|medium|high|xhigh|max).
-// - `agy models` lists available `<id>  <Display Label>` models for the signed-in account.
 import { closeSync, fstatSync, readSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, isAbsolute } from 'node:path';
@@ -42,16 +20,13 @@ import { noteGeminiModel, fetchGeminiQuota } from '../gemini-quota.mjs';
 import { recordUsageReading } from '../usage-limits.mjs';
 import { redactHead } from '../ask/redact.mjs';
 
-/** Read at call time (not import time), so a test or server child can override it after import (cli-specs.mjs agyBinOf). */
 export const geminiDefaultBin = () => agyBinOf(process.env);
 export const GEMINI_SESSION_PREFIX = 'gemini:';
-/** Instruction files Antigravity reads from the workspace root. */
 export const GEMINI_INSTRUCTION_FILES = Object.freeze(['AGENTS.md', 'GEMINI.md']);
 
 const GEMINI_FALSE = new Set(['systemPromptFlag', 'allowedTools', 'cost', 'subagents', 'hookTelemetry', 'skills', 'subagentSystemPrompt', 'turnBudget']);
 export const geminiCapabilities = Object.freeze(Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, !GEMINI_FALSE.has(k)])));
 
-/** What the gate and the run log say about the rules Antigravity holds only in part. */
 export const GEMINI_RULE_TERMS = Object.freeze({
   kind: 'command and path rules',
   reach: 'a command rule matches the start of the command, so a wrapper (env, a VAR= prefix) or another program gets past it, and an exact Read, Edit or Write path rule (a file, or a folder with /**) stops Antigravity\'s file tools, not its shell (other glob path rules are not enforced)',
@@ -60,17 +35,13 @@ export const GEMINI_RULE_TERMS = Object.freeze({
 export const GEMINI_RESUME_NOT_FOUND_RE = /conversation\b[^.\n]*not found|invalid conversation|failed to resume|session not found|no conversation found/i;
 export const GEMINI_SIGNED_OUT_HINT = 'run `agy login` once in a terminal and sign in with Google';
 
-// ── `agy models` (catalogue import source) ───────────────────────────────────
-
 const ANSI_RE = /\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g;
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]*$/;
 
-/** Parse `agy models` stdout (`<id>   <Display Name>`), stripping spinner frames and ANSI sequences. Pure. */
 export function parseAgyModels(stdout) {
   const out = [];
   const seen = new Set();
   for (const rawLine of String(stdout || '').split(/\n/)) {
-    // Spinner lines overwrite with `\r`: keep only the final carriage-return segment.
     const segment = rawLine.split('\r').at(-1) || '';
     const line = segment.replace(ANSI_RE, '').trim();
     if (!line || /^fetching\b/i.test(line)) continue;
@@ -87,14 +58,9 @@ export function parseAgyModels(stdout) {
 }
 
 const AGY_EFFORT_SUFFIX_RE = /-(?:none|minimal|low|medium|high|xhigh|max)$/i;
-/** A suffix that is one of agy's `--effort` values (GEMINI_EFFORTS: none|low|medium|high|xhigh|max). `-minimal` is not:
- *  `--effort` has no `minimal`, so a `-minimal` id cannot become its base plus an effort and stays a model of its own. */
 const AGY_VARIANT_SUFFIX_RE = /-(?:none|low|medium|high|xhigh|max)$/i;
 const AGY_EFFORT_LABEL_RE = /\s*\((?:none|low|medium|high|extra high|max)\)\s*$/i;
 
-/** Split an effort-suffixed `agy models` id (`gemini-4-neon-xhigh`, "Gemini Neon (Extra High)") into its base model and
- *  effort; null when the id has no suffix `--effort` takes (`-minimal` included: see AGY_VARIANT_SUFFIX_RE). `baseName`
- *  is the label without its effort tail (the base id when the label has none). Pure. */
 export function agyVariantBase(id, name) {
   const sid = String(id || '');
   const m = AGY_VARIANT_SUFFIX_RE.exec(sid);
@@ -105,10 +71,6 @@ export function agyVariantBase(id, name) {
   return { base, baseName: stripped && stripped !== label ? stripped : base, effort: m[0].slice(1).toLowerCase() };
 }
 
-/** Merge the `agy models` rows into base models, one per base id, each with the efforts agy lists for it (EFFORT_RANK
- *  order). A base with two or more suffixed rows, or one suffixed row plus the plain base row, becomes one merged model;
- *  a lone suffixed row (no evidence the bare id runs) and a plain row stay as listed, with `efforts: []`. `variants` are
- *  the listed ids the row stands for, in listed order. First-seen order. Pure. */
 export function collapseAgyModels(rows) {
   const groups = new Map();
   for (const r of Array.isArray(rows) ? rows : []) {
@@ -136,8 +98,6 @@ export function collapseAgyModels(rows) {
   return out;
 }
 
-/** The effort an `agy` spawn of `model` sends: null for no pick or a model with a fixed tier (AGY_FIXED_EFFORT_RE),
- *  else the pick kept within the model's own `efforts` (agy refuses one it does not list); with no list it passes through. */
 export function geminiEffortFor(model, effort, { efforts } = {}) {
   if (!effort) return null;
   if (model && AGY_FIXED_EFFORT_RE.test(String(model))) return null;
@@ -145,8 +105,6 @@ export function geminiEffortFor(model, effort, { efforts } = {}) {
   return effortWithin(effort, efforts) || effort;
 }
 
-/** Query the installed `agy` CLI for available models (`agy models`). Read fresh per call.
- *  @returns {Promise<Array<{id:string, name:string}>>} */
 export function agyModels({ bin = geminiDefaultBin(), timeoutMs = 30000 } = {}) {
   return new Promise((resolvePromise, reject) => {
     if (isRetiredGeminiBin(bin)) { reject(new Error(`${bin}: ${RETIRED_GEMINI_HINT}`)); return; }
@@ -160,31 +118,14 @@ export function agyModels({ bin = geminiDefaultBin(), timeoutMs = 30000 } = {}) 
   });
 }
 
-// ── permission rules ─────────────────────────────────────────────────────────
-
 const AGY_GLOB_RE = /[*?[\]{}]/;
 
-/** `mcp__server__tool` -> {server, tool}; `mcp__server` and `mcp__server__*` -> {server, tool: null}; else null. */
 function mcpRuleParts(rule) {
   const m = /^mcp__(.+?)(?:__(.+))?$/.exec(String(rule).trim());
   if (!m || !m[1]) return null;
   return { server: m[1], tool: m[2] && m[2] !== '*' ? m[2] : null };
 }
 
-/**
- * Translate a Claude path rule body into an exact path Antigravity's `read_file(...)` / `write_file(...)` deny rules
- * match (verified live on agy 1.5.30: exact paths and bare `*` match; glob patterns like `.env*`, `sub/*`, `**\/*.pem`
- * do NOT match and return null so the caller reports them as unenforced).
- * - `*` or `**` → `'*'` (matches the whole tool, same as bare `Read`/`Edit`/`Write`)
- * - `<folder>/**` → the folder's path: a folder rule blocks every file inside it, at any depth, for reads and writes,
- *   and matches whole path segments (`secrets` does not block `secrets-public`), verified live on agy 1.5.30, so it
- *   holds exactly what Claude's `<folder>/**` means. The folder itself must be glob-free; `/**` is the project
- *   (`cwd`), `//**` the filesystem root, `~/**` the home folder.
- * - `//abs/path` → `'/abs/path'` (Claude filesystem-absolute form)
- * - `~` or `~/rel` → resolved under `home`
- * - `/rel` → resolved under `cwd` (Claude project-root form)
- * - `rel` or `./rel` → resolved under `cwd`
- */
 export function agyExactPath(body, { cwd = process.cwd(), home = homedir() } = {}) {
   const s = String(body ?? '').trim();
   if (!s) return null;
@@ -204,18 +145,6 @@ export function agyExactPath(body, { cwd = process.cwd(), home = homedir() } = {
   return resolve(cwd, s);
 }
 
-/**
- * Translate Worca's DENY permission rules into Antigravity `permissions.deny` `action(target)` rules
- * (antigravity.google/docs/permissions): `command(...)`, `read_file(...)`, `write_file(...)`,
- * `read_url(...)`, `execute_url(...)`, `download_url(...)`, `mcp(server/tool)` / `mcp(server/*)`.
- * Held: bare Bash/Read/Edit/Write/MultiEdit/WebFetch (and `Read(*)` etc.), MCP server/tool rules.
- * Partial (GEMINI_RULE_TERMS): command prefix rules (`command(prefix)`) and exact path rules translated to absolute
- * paths (`read_file(<abs>)`, `write_file(<abs>)`).
- * Folder rules (`Read(/secrets/**)`) become the folder's absolute path, which agy holds for everything inside it.
- * Unenforced: other glob path rules (`Read(.env*)`, `Read(**\/*.pem)`, …), Glob, Grep, WebSearch and anything else.
- * `cwd` may be a list: the same folder in several spellings, each with its own rules.
- * @returns {{deny:string[], partial:string[], unenforced:string[]}}
- */
 export function geminiRulePlan(permissionRules, { cwd = process.cwd(), home = homedir() } = {}) {
   const out = { deny: [], partial: [], unenforced: [] };
   const add = (entries, rule, part = false) => {
@@ -257,14 +186,6 @@ export function geminiRulePlan(permissionRules, { cwd = process.cwd(), home = ho
 export function unenforcedRules(permissionRules) { return geminiRulePlan(permissionRules).unenforced; }
 export function partialRules(permissionRules) { return geminiRulePlan(permissionRules).partial; }
 
-/**
- * The commands an AGY agent may run in the sandbox without asking when the account's admin policy overrides
- * `--dangerously-skip-permissions` (Terminal command auto execution = "Proceed in sandbox"): headless agy cannot ask,
- * so anything not allowed here is denied. None of them may leave the sandbox unless also listed in
- * settings.agyUnsandboxedCommands. settings.agyAllowCommands replaces this list. Each entry is a command
- * prefix (agy matches the start of the command; each part of `a && b` must be allowed). Wrappers that run another
- * program (env, sh, bash, xargs, sudo) are left out on purpose: one rule for them would let any program through.
- */
 export const AGY_DEFAULT_ALLOW_COMMANDS = Object.freeze([
   'cd', 'pwd', 'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'sed', 'awk', 'sort', 'uniq', 'cut', 'tr',
   'diff', 'echo', 'printf', 'test', 'true', 'which', 'file', 'stat', 'date', 'jq', 'tee',
@@ -272,43 +193,22 @@ export const AGY_DEFAULT_ALLOW_COMMANDS = Object.freeze([
   'git', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'make', 'python3', 'python', 'pytest',
 ]);
 
-/** A settings.json list of command prefixes: trimmed strings, non-strings and blanks dropped; null when unset or not an array. */
 function commandListSetting(key) {
   const v = readSettings()[key];
   if (!Array.isArray(v)) return null;
   return v.filter((c) => typeof c === 'string').map((c) => c.trim()).filter(Boolean);
 }
 
-/** settings.agyAllowCommands: the commands an Antigravity (AGY) agent may run in the sandbox without asking, replacing
- *  AGY_DEFAULT_ALLOW_COMMANDS, or null. Read per spawn. No UI. */
 export function agyAllowCommandsSetting() { return commandListSetting('agyAllowCommands'); }
 
-/** settings.agyUnsandboxedCommands: the commands an AGY agent may also run OUTSIDE the sandbox when the sandbox blocks
- *  them (agy `unsandboxed(x)`), or null. Nothing leaves the sandbox unless listed here on purpose. Read per spawn. No UI. */
 export function agyUnsandboxedCommandsSetting() { return commandListSetting('agyUnsandboxedCommands'); }
 
-/** A rule target agy's `action(target)` syntax cannot hold exactly: parentheses, a line break, or glob characters
- *  (`command(*)` / `unsandboxed(*)` deny everything on agy 1.5.31). */
 const AGY_UNHOLDABLE_TARGET_RE = /[()\n\r*?[\]{}]/;
 
-/**
- * AGY `permissions.allow` rules (verified live on agy 1.5.31 under a "Proceed in sandbox" admin policy, where the
- * sandbox starts but cannot write, not even in the workspace):
- * - `write_file(<dir>)` lets agy's file tools write anywhere inside cwd and each writable dir;
- * - `command(x)` runs `x` in the sandbox without asking: every entry of `commands`;
- * - `unsandboxed(x)` lets agy retry `x` outside the sandbox when the sandbox blocks it: only the `unsandboxed` entries,
- *   which someone listed on purpose (settings.agyUnsandboxedCommands; each also gets `command(x)`). Nothing leaves
- *   the sandbox by default, since `node`, `python3`, `npx` or `find -exec` there could run anything.
- * A path or command agy cannot hold exactly (AGY_UNHOLDABLE_TARGET_RE) is left out and returned in `dropped`, so the
- * caller can say so. A deny rule still wins over a broader allow rule (verified: deny `command(git status)` holds next
- * to allow `command(git)`). Antigravity applies `unsandboxed` rules on business and enterprise accounts only.
- * @returns {{allow: string[], dropped: string[]}}
- */
 export function agyAllowRules({ cwd, writableDirs = [], commands = AGY_DEFAULT_ALLOW_COMMANDS, unsandboxed = [] } = {}) {
   const allow = [];
   const dropped = [];
   const put = (list, r) => { if (!list.includes(r)) list.push(r); };
-  // `actions` share one target: all go in, or none do and the last (the widest, e.g. `unsandboxed`) is reported.
   const rules = (actions, raw) => {
     const t = typeof raw === 'string' ? raw.trim() : '';
     if (!t) return;
@@ -321,30 +221,18 @@ export function agyAllowRules({ cwd, writableDirs = [], commands = AGY_DEFAULT_A
   return { allow, dropped };
 }
 
-/** Build the session-only `--settings` JSON object for AGY deny (and allow) rules. */
 export function agySettingsDoc(denyRules, allowRules = []) {
   return { permissions: { ...(allowRules.length ? { allow: [...allowRules] } : {}), deny: [...denyRules] } };
 }
 
-// ── thinking from agy's transcript ───────────────────────────────────────────
-
 const AGY_CONVERSATION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 
-/** Where agy writes a conversation's transcript: one JSON object per step, a model step (`PLANNER_RESPONSE`) carrying
- *  its `thinking` summary, which stream-json leaves out (verified on agy 1.5.31; showThinking does not add it). */
 export function agyTranscriptPath(conversationId, home = homedir()) {
   return join(home, '.gemini', 'antigravity-cli', 'brain', conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
 }
 
-/**
- * A `(conversationId, stepIndex) => thinking text | ''` reader over agy's transcript_full.jsonl. agy has written a
- * step's line by the time stream-json reports that step DONE (verified live on agy 1.5.31, model steps with and without
- * tool calls), so the run log can show it live. Reads only what was appended since the last call, keeps a partial last
- * line until it ends, and never throws: a missing or unreadable file reads as no thinking.
- */
 export function createAgyThinkingReader({ home = homedir() } = {}) {
   const convs = new Map();
-  // Never through a link and never waiting on a pipe (regular-file.mjs): the file is in a folder the agent can write.
   const readMore = (s, path) => {
     const fd = openRegularFileSync(path);
     try {
@@ -378,7 +266,6 @@ export function createAgyThinkingReader({ home = homedir() } = {}) {
   };
 }
 
-/** Why a turn agy reported as SUCCESS had tools denied (`result.denied_actions`): headless agy cannot ask for approval. */
 function deniedActionsText(denied) {
   const names = [];
   for (const d of denied) {
@@ -388,10 +275,8 @@ function deniedActionsText(denied) {
   return names.join(', ') || 'a tool';
 }
 
-/** agy's run_command result line for a command that failed (agy 1.5.31: `Command exited with code 1.` first). */
 const AGY_NONZERO_EXIT_RE = /^\s*Command exited with code (?!0\b)-?\d+/;
 
-/** Where to look about the denied actions: a sandbox escape (`unsandboxed`) and a plain command each have their setting. */
 function deniedActionsHint(denied) {
   const actions = new Set(denied.map((d) => str(d?.action)));
   const where = [
@@ -401,14 +286,8 @@ function deniedActionsHint(denied) {
   return `headless agy cannot ask for approval; if your organisation enforces "Proceed in sandbox", ${where.join(', and ')}`;
 }
 
-// ── MCP servers ──────────────────────────────────────────────────────────────
-
-/** The servers of an --mcp-config document that Antigravity cannot attach: legacy SSE servers
- *  (Antigravity supports Stdio and Streamable HTTP only) and incomplete entries. */
 export const agyMcpProblems = (servers) => mcpProblems(servers, { remote: 'refuse-sse' });
 
-/** Convert Worca --mcp-config servers into Antigravity's `.agents/mcp_config.json` shape:
- *  stdio (`command`, `args`, `env`, `cwd`) and Streamable HTTP (`url`, `headers`). Legacy SSE is skipped. */
 export function agyMcpServers(servers) {
   const out = {};
   for (const [name, srv] of Object.entries(servers && typeof servers === 'object' ? servers : {})) {
@@ -430,11 +309,6 @@ export function agyMcpServers(servers) {
   return out;
 }
 
-// ── argv & stdin ─────────────────────────────────────────────────────────────
-
-/** Build `agy` headless stream-json argv. The prompt travels on stdin as an NDJSON `user` event.
- *  Omits `--effort` when `model` already encodes a fixed effort tier (`*-high`, `gemini-pro-orchestrator*`),
- *  because `agy` exits with an invalid-model-selection error on conflicting or unsupported `--effort`. */
 export function buildGeminiArgs({ resumeSessionId = null, model, effort, settingsFile = null, includeDirs = [] } = {}) {
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--disable-slash-commands'];
   if (resumeSessionId) args.push('--resume', String(resumeSessionId));
@@ -445,12 +319,9 @@ export function buildGeminiArgs({ resumeSessionId = null, model, effort, setting
   return args;
 }
 
-/** One NDJSON user message line for `agy --input-format stream-json`. */
 export function agyUserMessage(sys, prompt) {
   return `${JSON.stringify({ event: 'user', message: { content: foldSystemPrompt(sys, prompt) } })}\n`;
 }
-
-// ── stream normalization ─────────────────────────────────────────────────────
 
 const str = (v) => (typeof v === 'string' ? v : '');
 const num = (v) => (Number.isFinite(v) ? v : undefined);
@@ -517,8 +388,6 @@ function agyToolName(name, params, mcpNames = []) {
 
 function usageOf(u) {
   const s = u && typeof u === 'object' ? u : {};
-  // Antigravity reports non-cached input_tokens (can be < cache_read_tokens on cached turns) and
-  // output_tokens already inclusive of thinking_tokens (total_tokens === input_tokens + output_tokens).
   const out = {
     input_tokens: num(s.input_tokens),
     cache_read_input_tokens: num(s.cache_read_tokens),
@@ -537,24 +406,15 @@ function errorTextOf(v) {
   return v != null ? String(v) : '';
 }
 
-/**
- * `agy --output-format stream-json` NDJSON lines in, Worca normalized events out.
- * push(line|object) returns events for that line; finish() returns `{ text, error }`.
- */
 export function createGeminiNormalizer({ model, mcpNames = [], cwd = null, thinkingOf = null } = {}) {
   const texts = [];
   const startedTools = new Set();
   const finishedTools = new Set();
-  // Tool steps that finished without an error: whether a turn with denied tools still got something done.
   let toolsDone = 0;
-  // thinkingOf(conversationId, stepIndex): the model step's thinking, read when stream-json reports it DONE.
   const thoughtSteps = new Set();
   let conversationId = null;
-  // Where the buffered deltas of the model step now streaming start, so its thinking lands before its own text
-  // but after text still buffered from an earlier step.
   let textStep = null;
   let textStepAt = 0;
-  // A tool step without step_index (none seen on agy 1.5.30) gets an id of its own: one per step, in stream order.
   let unindexedSeq = 0;
   let lastUnindexed = null;
   let buf = [];
@@ -600,7 +460,6 @@ export function createGeminiNormalizer({ model, mcpNames = [], cwd = null, think
           let thought = '';
           try { thought = String(thinkingOf(conversationId, step) || ''); } catch { thought = ''; }
           if (!thought.trim()) return [];
-          // Text buffered from an earlier step goes first; this step's own deltas stay buffered behind its thinking.
           const own = textStep === step ? buf.slice(textStepAt) : [];
           buf = textStep === step ? buf.slice(0, textStepAt) : buf;
           const earlier = flush();
@@ -612,7 +471,6 @@ export function createGeminiNormalizer({ model, mcpNames = [], cwd = null, think
           let id;
           if (su.step_index !== undefined && su.step_index !== null) id = `agy-step-${su.step_index}`;
           else {
-            // Its ACTIVE frame opens a step; its DONE/ERROR frame closes the one still open.
             if (!lastUnindexed || finishedTools.has(lastUnindexed)) { lastUnindexed = `agy-step-u${++unindexedSeq}`; }
             id = lastUnindexed;
           }
@@ -628,9 +486,6 @@ export function createGeminiNormalizer({ model, mcpNames = [], cwd = null, think
           if ((state === 'DONE' || state === 'ERROR' || state === 'CANCELLED' || state === 'FAILED') && !finishedTools.has(id)) {
             finishedTools.add(id);
             const isError = state !== 'DONE' || Boolean(info.error);
-            // A command agy reports as DONE with a non-zero exit did not get its work done (a sandbox that cannot
-            // write returns `Command exited with code 1 … Operation not permitted`, then agy's retry outside it is
-            // denied): it does not count toward "a tool step finished". The run log still shows it as a result.
             if (!isError && !AGY_NONZERO_EXIT_RE.test(errorTextOf(info.output))) toolsDone += 1;
             const text = isError
               ? (errorTextOf(info.error) || errorTextOf(info.output))
@@ -657,11 +512,6 @@ export function createGeminiNormalizer({ model, mcpNames = [], cwd = null, think
           texts.push(r.response);
           done.push({ type: 'text', text: r.response, parentId: null, from: 'assistant', blocks: [r.response] });
         }
-        // agy lists here the tools it soft-denied because headless mode cannot ask (an admin "Proceed in sandbox"
-        // policy overrides --dangerously-skip-permissions); a deny-rule hit is not listed. Such a turn still exits 0
-        // with status SUCCESS. Decided from the tool steps, not the text: none finished → fail (else the run reads as
-        // a clean success with no changes, even after "I'll start by listing the files"); one finished → keep the
-        // turn and its changes, and warn.
         const denied = Array.isArray(r.denied_actions) ? r.denied_actions : [];
         if (denied.length) {
           const what = `Antigravity (AGY) denied ${deniedActionsText(denied)}`;
@@ -684,21 +534,15 @@ export function createGeminiNormalizer({ model, mcpNames = [], cwd = null, think
   return { push, finish: () => ({ text: [...texts, ...(buf.length ? [buf.join('')] : [])].join('\n'), error: error() }) };
 }
 
-// ── errors and preflight ─────────────────────────────────────────────────────
-
-/** Antigravity's own failure words for the shared classifier. */
 const GEMINI_ERRORS = Object.freeze({
   auth: /not logged in|agy login|sign in with google|unauthenticated|authentication (?:required|failed)|invalid credentials|API_KEY_INVALID|API key not valid|PERMISSION_DENIED|\b40[13]\b|unauthori[sz]ed/i,
   model: /invalid model selection|is not recognized as a known model|conflicts with --effort|--effort is not supported for model|has no "[^"]*" effort|model not found|no access to this model/i,
-  // Antigravity wraps plan/session quota exhaustion in `RESOURCE_EXHAUSTED (code 429): Individual quota reached. ... Resets in 3h0m7s.`
-  // and `You have exhausted your quota on this model.` — classify as `usage_limit` BEFORE `429`/`RESOURCE_EXHAUSTED` (`rate_limit`).
   usageLimit: /individual quota reached|quota reached|exhausted your quota|quota exhausted|quota will reset|quota[^.\n]*\bresets?\s+in\b|\blimits?\.?\s*resets?\s+in\b|per_?day|per day|daily (?:limit|quota)|usage limit|session limit|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b/i,
   rateLimit: /RESOURCE_EXHAUSTED/,
   quota: /prepaid balance is insufficient/i,
   network: /closed mid-response|other side closed/i,
 });
 
-/** @returns {'auth'|'model'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyGeminiError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
   return classifyEngineError(String((err && err.message) || err || ''), GEMINI_ERRORS);
@@ -706,7 +550,6 @@ export function classifyGeminiError(err) {
 
 export const AGY_VERIFIED_VERSION = '1.5.30';
 
-/** Compare two `major.minor.patch` version strings; true when `actual` is strictly older than `min`. Pure. */
 export function isOlderAgyVersion(actual, min = AGY_VERIFIED_VERSION) {
   const a = /(\d+)\.(\d+)\.(\d+)/.exec(String(actual || ''));
   const b = /(\d+)\.(\d+)\.(\d+)/.exec(String(min || ''));
@@ -718,11 +561,6 @@ export function isOlderAgyVersion(actual, min = AGY_VERIFIED_VERSION) {
   return false;
 }
 
-/** Run-start check (engines/index.mjs `preflight`). Never rejects: {refusal} | {warning} | {}.
- *  Runs `agy login --status` (0 = signed in, 1 = signed out, verified on agy 1.5.30; any other exit warns instead
- *  of refusing), warns (never refuses) when `agy --version` is older than AGY_VERIFIED_VERSION, and when `models`
- *  are supplied warns (never refuses) about any that `agy models` does not list, counting a listed id without its
- *  effort suffix as listed (nothing to check if the list cannot be read). */
 export async function geminiPreflight({ bin = geminiDefaultBin(), timeoutMs = 10000, env = process.env, models = null } = {}) {
   if (isRetiredGeminiBin(bin)) return { refusal: `${bin}: ${RETIRED_GEMINI_HINT}`, cause: 'install' };
   const exec = (args) => probeCli(GEMINI_CLI, bin, args, { timeout: timeoutMs, env: { ...process.env, ...env } });
@@ -744,9 +582,6 @@ export async function geminiPreflight({ bin = geminiDefaultBin(), timeoutMs = 10
     wanted.length ? exec(['models']) : Promise.resolve(null),
   ]);
 
-  // A model `agy models` does not list only warns: agy also accepts a listed id without its effort suffix
-  // (`gemini-4-hydrogen` with `--effort`, verified on agy 1.5.30), and custom models from its own settings, which
-  // the list does not show. An id it does not know, agy refuses itself at once ("invalid model selection").
   const warnings = [];
   if (listedRes?.code === 0) {
     const offered = parseAgyModels(listedRes.stdout);
@@ -774,15 +609,10 @@ export async function geminiPreflight({ bin = geminiDefaultBin(), timeoutMs = 10
   return warnings.length ? { warning: warnings.join('; ') } : {};
 }
 
-// ── spawn ────────────────────────────────────────────────────────────────────
-
-/** The usage rings' refresh on a limit hit (covers CLI runs and beats the 60s UI poll). Fire and forget. */
 export function refreshQuotaAfterLimit({ bin } = {}) {
   fetchGeminiQuota({ bin }).then((r) => { if (r?.ok) recordUsageReading('gemini', r.reading); }).catch(() => {});
 }
 
-/** Run one Antigravity CLI (`agy`) turn. Same contract as Claude / Codex adapters: `{ text, exitCode }`,
- *  or an Error with `errorClass` on failure. */
 export async function runGeminiProcess({
   cwd = process.cwd(), systemPrompt = '', prompt = '', model, effort, onEvent, signal,
   bin = geminiDefaultBin(), resumeSessionId, addDirs, writableDirs, sandbox, askLockdown, envScrub,
@@ -802,7 +632,7 @@ export async function runGeminiProcess({
     gone: { re: GEMINI_RESUME_NOT_FOUND_RE },
     onError: (err) => {
       if (classifyGeminiError(err) !== 'usage_limit' || typeof onUsageLimit !== 'function') return;
-      try { onUsageLimit({ bin }); } catch { /* a display figure: never fails the run */ }
+      try { onUsageLimit({ bin }); } catch {}
     },
     prepare: async ({ emit, defer, scratchDir }) => {
       const includeDirs = [...new Set([...(addDirs || []), ...(writableDirs || [])].filter((d) => typeof d === 'string' && d))];
@@ -853,7 +683,6 @@ export async function runGeminiProcess({
       writeFileSync(settingsFile, `${JSON.stringify(agySettingsDoc(plan.deny, allow), null, 2)}\n`, { mode: 0o600 });
 
       const projectFiles = mcpNames.length ? { '.agents/mcp_config.json': `${JSON.stringify({ mcpServers }, null, 2)}\n` } : {};
-      // The clean-up comes after the write: a refused write leaves the project's own file, which is not worca's to clean up.
       writeProjectFiles('gemini', cwd, projectFiles, { git: !noGit });
       if (mcpNames.length) {
         defer(() => {
@@ -870,10 +699,8 @@ export async function runGeminiProcess({
         envScrub, envAllowlist: mergedAllowlist, prefixes: ['GEMINI_', 'GOOGLE_', 'AGY_', 'ANTIGRAVITY_'], runEnv,
         hostPid: guardOn ? process.pid : null, ...(tryGuard ? { tryGuard } : {}),
       });
-      // The effort the model lists (geminiEffortFor): a pick it does not list runs at the nearest one, said once.
       const sentEffort = geminiEffortFor(model, effort, { efforts: catalogueEfforts(model, 'gemini') });
       if (effort && sentEffort && sentEffort !== effort) say(`[worca] agy: ${model} does not take effort "${effort}"; running at "${sentEffort}"`);
-      // agy writes its transcript under the HOME it runs with (an agent spawn may get its own).
       const thinkingOf = createAgyThinkingReader({ home: env.HOME || homedir() });
       return {
         file: bin, cwd, env, asAgent, stdin: agyUserMessage(sys, String(prompt ?? '')), cap: turnCapOf(maxTurns), stagedDir: asAgent ? staged : null,

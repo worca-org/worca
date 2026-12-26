@@ -1,11 +1,3 @@
-// test/ui-history-publish.test.mjs
-// Publish branch (#618) in the History detail header: GET /api/runs/:id/publish paints
-// "Published to origin/<branch>" and the button (Publish branch | Push changes); the
-// dialog picks the push remote from GET /api/pr/remotes (the Ship-it defaults, so the
-// remembered remote) and POSTs /api/runs/:id/publish once per ticked repo. No PR opens.
-//
-// boot()/settle()/go() are a local copy of test/ui-history-shipit.test.mjs — the suites
-// do not import each other. Each test gets a fresh DOM + a fresh, cache-busted module import.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -35,7 +27,7 @@ async function boot({ fetchHandler }) {
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
@@ -77,7 +69,7 @@ async function bootPublish({ rows = [row()], det = detail(), status, after = nul
   const box = { status, posted: 0, shipped: 0 };
   const ctx = await boot({ fetchHandler: (url, opts) => {
     if (STATUS_RE.test(url)) return ok({ ok: true, members: box.shipped && shipped ? shipped : box.posted && after ? after : box.status });
-    if (url.endsWith('/api/pr') && opts.method === 'POST') {             // Ship it: pushes the branch, opens the PR
+    if (url.endsWith('/api/pr') && opts.method === 'POST') {
       box.shipped += 1;
       return ok({ ok: true, url: 'https://github.com/up/repo/pull/7', mergeable: 'MERGEABLE', existed: false });
     }
@@ -395,9 +387,6 @@ test('a diverged branch (remote and local both moved) offers no push; a workspac
   assert.deepEqual([...q(w, '#publish-modal').querySelectorAll('.publish-repo')].map((r) => r.dataset.memberKey), ['web-2']);
 });
 
-// The pull request state lands seconds after the page paints (finalizeHistoryPr -> hdSyncPr) and reads the publish
-// state again. The head's button row is laid out around this button: hiding it for the read's round trip shifts
-// the other head buttons under the pointer and back.
 test('a re-read of the publish state keeps the button and the note until the answer lands', async () => {
   const defer = () => { let done; const p = new Promise((r) => { done = r; }); return { p, done }; };
   const prLookup = defer();
@@ -424,7 +413,7 @@ test('a re-read of the publish state keeps the button and the note until the ans
   assert.equal(note.hidden, false);
   assert.equal(reads, 1);
 
-  prLookup.done({ ok: false, status: 500, json: async () => ({}) });   // the lookup ends: every open head is synced
+  prLookup.done({ ok: false, status: 500, json: async () => ({}) });
   await settle(w, 10);
   assert.equal(reads, 2, 'the sync reads the publish state again');
   assert.equal(btn.hidden, false, 'still offered while the read is in flight');

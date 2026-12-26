@@ -1,4 +1,3 @@
-// test/folder-run.test.mjs — a run on a Folder project works on a copy and never runs git.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, lstatSync, renameSync, symlinkSync } from 'node:fs';
@@ -13,7 +12,7 @@ import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { readStoreMeta, readPipelineForResume, readPipelineStateById, listRunArtifacts, readPipeline } from '../src/core/artifacts.mjs';
 import { createOrchestratorFor } from '../src/core/engine-select.mjs';
-import { spawnSync } from 'node:child_process';                      // the CLI row (Task 10)
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { _testing as gitInfoT } from '../src/core/git-info.mjs';
 import { _testing as gitSyncT } from '../src/core/git-sync.mjs';
@@ -29,8 +28,6 @@ const plainFolder = () => {
   writeFileSync(join(dir, 'notes.txt'), 'hello\n'); mkdirSync(join(dir, 'docs')); writeFileSync(join(dir, 'docs', 'a.md'), '# A\n');
   return dir;
 };
-// The harness seam plus both module runners (A-m4, as P3 Task 4): with git installed these are where a folder run
-// could still spawn git. The WORCA_GIT=0 row below stays the killer (P0's gates catch every other caller).
 const spyGit = (o) => {
   const calls = []; const real = o._git.bind(o);
   o._git = (a, x) => { calls.push(a); return real(a, x); };
@@ -119,7 +116,6 @@ test('a run that changed nothing releases its copy at settle (discarded, counts 
   assert.equal(existsSync(join(worcaHome(), 'runs', orch.state.id)), false);
 });
 
-// Hosted isolation: the pipeline dir is agent-writable, and later agents (the reviewer) read changes.patch.
 test('a folder-manifest.json the agent forges mid-run never puts a file from outside the folder into changes.patch or changes.json', async () => {
   const canary = tmpDir('worca-folder-canary-'); dirs.push(canary);
   writeFileSync(join(canary, 'canary.txt'), 'CANARY-TEXT\n');
@@ -148,16 +144,9 @@ test('a folder-manifest.json the agent forges mid-run never puts a file from out
   }
 });
 
-// Hosted isolation: `runs/` is group-writable, so the agent can rename its own cwd (the copy) or the `repos/` above it
-// and link any folder in its place. Every containment check compared against the copy's realpath, which then IS the
-// link's target. `cwd`: a link at repos/<key> (the scan's root lstat refuses it too); `repos`: a link at repos/ — the
-// copy's path ends in a real folder, so only the trusted-root check refuses it. Swapped by the producer, the run pauses
-// before the next node (its spawn files and cwd would be the link's); swapped by the last node (the verifier), the
-// run-end scan and the teardown skip the copy.
 test('POSIX: an agent that swaps its copy folder (or repos/) for a link never gets the link target\'s files into changes.patch, changes.json or a later node; the target is never written or emptied', { skip: process.platform === 'win32' }, async () => {
   const snap = (d) => readdirSync(d, { recursive: true }).map(String).sort()
     .map((r) => [r, lstatSync(join(d, r)).isFile() ? readFileSync(join(d, r), 'utf8') : null]);
-  // The target holds a rules copy too: C9's put-back must neither unlink its note nor write the frozen set through the link.
   const plant = (d) => {
     mkdirSync(join(d, '.claude', 'rules', 'worca'), { recursive: true });
     writeFileSync(join(d, 'secret.txt'), 'CANARY-SECRET\n'); writeFileSync(join(d, 'notes.txt'), 'CANARY-SECRET\n');
@@ -174,7 +163,6 @@ test('POSIX: an agent that swaps its copy folder (or repos/) for a link never ge
       plant(shape === 'cwd' ? canary : join(canary, basename(orch.runCwd)));
       before = snap(canary);
       renameSync(at, `${at}-moved`); symlinkSync(canary, at);
-      // a memory write in the same execution: its sync puts the rules copy back (C9), which lives in the cwd
       mkdirSync(join(ctx.memoryMount, 'project'), { recursive: true });
       writeFileSync(join(ctx.memoryMount, 'project', `lesson-${when}-${shape}.md`), 'Run the suite first.\n');
     };
@@ -195,7 +183,6 @@ test('POSIX: an agent that swaps its copy folder (or repos/) for a link never ge
     if (when === 'producer') {
       assert.equal(res.status, 'paused', label);
       assert.deepEqual(seen, [], `${label}: no node starts on the link`);
-      // a resume never re-attaches the link: no mount is assembled into it, no node runs there
       const r = await createOrchestratorFor({ projectDir: dir, auto: true, claude: { mock: true }, resume: readPipelineForResume(orch.state.id) });
       const out = await r.resume().catch((e) => ({ status: 'threw', error: e?.message }));
       assert.notEqual(out.status, 'done', `${label}: resume`);
@@ -243,7 +230,7 @@ test('S52: a Folder project whose parent became a git repo after registration ke
 test('a copy whose changes could not be listed is kept, never removed with the run root', async () => {
   const dir = plainFolder();
   const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, workMode: 'folder' });
-  orch._refreshFolderChanges = async () => null;               // every scan fails (ENOSPC writing changes.json, an unreadable file)
+  orch._refreshFolderChanges = async () => null;
   assert.equal((await orch.run()).status, 'done');
   const br = branchOf(orch.state.id);
   assert.ok(existsSync(join(br.copyDir, 'src', 'feature.mjs')), 'the agent\'s work survives teardown');
@@ -290,7 +277,6 @@ test('a Cursor run: an agent deleting the folder\'s own .cursor/mcp.json is a ch
   assert.ok(changes.exclude.includes('.cursor/cli.json') && !changes.exclude.includes('.cursor/mcp.json'), JSON.stringify(changes.exclude));
 });
 
-// test/folder-run.test.mjs — setup replay (new); createOrchestratorFor and readPipelineForResume come with Task 4's import block
 test('a setup failure before the copy pauses; the resume replays the copy and never runs git', async () => {
   const dir = plainFolder();
   const first = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, workMode: 'folder' });
@@ -304,9 +290,6 @@ test('a setup failure before the copy pauses; the resume replays the copy and ne
   assert.equal(existsSync(join(dir, '.git')), false);
 });
 
-// test/folder-run.test.mjs — two rows (v4), appended. Each one is the only test of its wiring: the skill gate (removing
-// the `shippedSkillNames` arm or the harness's `shippedFiles` spread left every other suite green, and with
-// `skillMount: 'symlink'` the agent's edit then landed in the REAL folder) and `_execCtx`'s `workMode` (S30).
 test('S31: a folder\'s own skill stays the folder\'s — never re-mounted over the copy; an edit to it is a change', async () => {
   const dir = plainFolder(); mkdirSync(join(dir, '.claude', 'skills', 'own'), { recursive: true });
   writeFileSync(join(dir, '.claude', 'skills', 'own', 'SKILL.md'), '---\nname: own\n---\nmine\n');
@@ -410,7 +393,7 @@ test('CLI: worca run on a registered Git project keeps projectKey(dir), never it
 });
 
 test('CLI: worca run refuses a Folder project over the limit, a run after the previous run\'s branch, and a gone folder', () => {
-  const dir = plainFolder();                                       // notes.txt + docs/a.md: 2 files
+  const dir = plainFolder();
   const CLI = fileURLToPath(new URL('../src/cli/worca-cc.mjs', import.meta.url));
   const run = (args, extra = {}) => spawnSync(process.execPath, [CLI, ...args], { env: { ...process.env, WORCA_MOCK: '1', ...extra }, encoding: 'utf8', timeout: 120_000 });
   assert.equal(run(['add', 'clilimits', '--path', dir]).status, 0);

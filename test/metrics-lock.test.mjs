@@ -12,9 +12,6 @@ const CHILD = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/team-me
 const dir = tmpDir('worca-lock-');
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-// The holder's heartbeat is a plain writeFile — truncate, then write — so a read can land on an
-// empty file mid-beat (CI: "Unexpected end of JSON input"). lock.mjs's inspect() tolerates exactly
-// that by judging an unparsable file by mtime; a test reading the raw file has to tolerate it too.
 async function readLock(file) {
   for (let i = 0; ; i++) {
     try { return JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
@@ -37,7 +34,7 @@ test('lock file serializes critical sections across two processes', async () => 
   writeFileSync(log, '');
   await Promise.all([runChild(lock, log, 'A'), runChild(lock, log, 'B')]);
   const lines = readFileSync(log, 'utf8').trim().split('\n');
-  assert.equal(lines.length, 8); // 4 enter/exit pairs
+  assert.equal(lines.length, 8);
   for (let i = 0; i < lines.length; i += 2) {
     const [e, tagE] = lines[i].split(' ');
     const [x, tagX] = lines[i + 1].split(' ');
@@ -84,7 +81,7 @@ test('the holder heartbeats, so a long critical section is not judged stale', as
 test('release never deletes a lock that now belongs to someone else', async () => {
   const lock = join(dir, 'owned.lock');
   const release = await acquireLock(lock);
-  writeFileSync(lock, JSON.stringify({ pid: process.ppid, token: 'other', at: new Date().toISOString() })); // simulated takeover
+  writeFileSync(lock, JSON.stringify({ pid: process.ppid, token: 'other', at: new Date().toISOString() }));
   await release();
   assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, 'other');
 });

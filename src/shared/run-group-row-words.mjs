@@ -1,21 +1,15 @@
-// src/shared/run-group-row-words.mjs — the words of a group row in the Runs list (group row plan, Task 1): the second
-// line ({ lead, rest }) and the PR number the line names. The row's ring (run-ring.mjs) says how far the group is, and
-// its runs are plain rows under it. Pure, no DOM, no node: imports. Built on run-group-words.mjs (plan 1), which it
-// does not edit. `row` is runs-list.mjs groupRow's output.
 import { groupHeadline } from './run-group-words.mjs';
 import { pauseWord } from './pause-words.mjs';
 import { doneStatusWord } from './ship-words.mjs';
 import { buildMembersOf, isGrowStop, memberRunNumber, sequenceStopHead } from './run-sequence-words.mjs';
 
 const SETTLED = new Set(['ready', 'in-review', 'merged']);
-// Read off the short word, not `lower`: a group's row names only the pauses the Runs list names.
 const pauseRest = (reason) => pauseWord(reason, 'short').toLowerCase();
 
 const compact = (xs) => xs.filter((x) => typeof x === 'string' && x !== '');
 const waitsWord = (n) => `${n} run${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''}`;
 const members = (row) => (row && Array.isArray(row.members) ? row.members : []);
 
-/** The PR number of a model's `pr`: its `number`, else the digits of its url (`/pull/12`, `!12`). */
 function prNumberOf(pr) {
   if (!pr) return null;
   if (Number.isInteger(pr.number)) return pr.number;
@@ -23,7 +17,6 @@ function prNumberOf(pr) {
   return m ? Number(m[1] || m[2]) : null;
 }
 
-/** The group PR's number; else the one member PR's number when exactly one member has a PR; else null. */
 export function groupPrNumber(row) {
   if (!row || !row.model) return null;
   const own = prNumberOf(row.model.pr);
@@ -36,7 +29,6 @@ export function groupPrNumber(row) {
   return urls.size === 1 ? [...urls.values()][0] : null;
 }
 
-/** Open and merged PR counts over the group's own PR and its members' (as groupModel counts them, merged ones apart). */
 function prCounts(row) {
   const seen = new Set();
   let open = 0;
@@ -52,7 +44,6 @@ function prCounts(row) {
   return { open, merged };
 }
 
-/** The member the line is about: a sequence stop's, else the model's current one. */
 function currentOf(row) {
   const stop = row.stop;
   if (stop && !isGrowStop(stop)) {
@@ -62,7 +53,6 @@ function currentOf(row) {
   return members(row).find((mb) => mb.model === (row.model && row.model.current)) || null;
 }
 
-/** D9: a group that needs you through a member that is not its current one, or through a PR: "Run 1 needs you · …". */
 function needsLine(row) {
   const mb = members(row).find((x) => x.needs && x.model);
   if (!mb) return null;
@@ -81,11 +71,6 @@ const questionText = (cur) => {
   return String(q.text || q.title || (Array.isArray(q.questions) && q.questions[0] && (q.questions[0].question || q.questions[0].text)) || 'A question needs an answer');
 };
 
-/**
- * The group row's second line: `lead` (500, ink) says where the group is, `rest` follows in --ink-2.
- * `time`: the row's rowTime word. `at(iso)`: a clock word ("18:00"), for a limit's reset, or the planned resume after it, that
- * is still to come at `now`.
- */
 export function groupRowLine(row, { time = '', at = () => '', now = Date.now() } = {}) {
   const m = row.model;
   if (row.archived) return { lead: 'Archived', rest: compact([time]) };
@@ -107,9 +92,7 @@ export function groupRowLine(row, { time = '', at = () => '', now = Date.now() }
   if (stop && isGrowStop(stop)) return { lead: sequenceStopHead(stop), rest: compact([time]) };
   const { headline, sub } = groupHeadline(row);
   if (headline === 'Planning stopped') return { lead: headline, rest: compact([time]) };
-  // A settled sequence that will still open its own pull request has no current run.
   if (m.opening) return { lead: headline, rest: compact([sub, time]) };
-  // Nothing to ship: every run is settled and none kept a branch, so there is no current run either.
   if (m.noShip) return { lead: headline, rest: compact([time]) };
   const cur = currentOf(row);
   if (headline === 'Planning') {
@@ -138,7 +121,6 @@ export function groupRowLine(row, { time = '', at = () => '', now = Date.now() }
     }
     case 'starting': case 'waiting': return { lead: headline, rest: compact([sub]) };
     default: {
-      // D5: a member's live fix round names itself: "Run 3 of 3 · Round 9 · merge dev in".
       const rd = cur.model.state === 'working' ? cur.model.round : null;
       if (rd) return { lead: `Run ${k} of ${total}`, rest: compact([`Round ${rd.n}`, rd.by === 'watch' || rd.by === 'resolve' ? String(rd.request || '') : '']) };
       return { lead: `Run ${k} of ${total}`, rest: compact([cur.title ? String(cur.title) : '']) };

@@ -1,9 +1,7 @@
-// test/csv.test.mjs — the generic CSV writer: BOM, CRLF, RFC 4180 quoting, formula guard.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { csvCell, rowsToCsv } from '../src/shared/csv.mjs';
 
-/** Minimal RFC 4180 reader (quoted fields, "" escapes, CRLF) — enough to prove a round trip. */
 function parseCsv(text) {
   const rows = []; let row = []; let cell = ''; let q = false;
   for (let i = 0; i < text.length; i++) {

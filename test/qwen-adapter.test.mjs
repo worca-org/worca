@@ -1,6 +1,3 @@
-// test/qwen-adapter.test.mjs — the Qwen Code adapter: argv, the Claude-shaped stream normalized through the Claude
-// normalizer against the captured fixtures (test/fixtures/qwen), the rule plan, the system settings file, error
-// classes, preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -104,7 +101,6 @@ test('rule plan: Qwen reads Claude\'s rule syntax; command rules and file-write 
     'Write(~/.worca-cc/**)', 'NotebookEdit(./n.ipynb)', 'Edit'] });
   assert.deepEqual(p.deny, ['Bash', 'Bash(git push:*)', 'Read(./.env)', 'Edit(./x)', 'WebFetch(domain:x.com)', 'mcp__gh__del', 'Bash(*)',
     'Write(~/.worca-cc/**)', 'NotebookEdit(./n.ipynb)', 'Edit']);
-  // The shell writes what an Edit / Write path rule keeps from the file tools; a Read rule stops the shell too.
   assert.deepEqual(p.partial, ['Bash(git push:*)', 'MultiEdit(./x)', 'Write(~/.worca-cc/**)', 'NotebookEdit(./n.ipynb)']);
   assert.deepEqual(p.unenforced, ['Frobnicate']);
 });

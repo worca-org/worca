@@ -1,6 +1,3 @@
-// test/split-by-feature-after-split.test.mjs — the post-split guards (#919): a movable route left in the residual
-// ui/server.mjs, a route above its static mount that is not central, a route a function registers, an export beside
-// the server's three names, and a monolith kept next to ui/public/parts.json all fail.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -10,7 +7,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const CMD = 'npm run split:catch-up -- feat/old';
 const MAP = { features: [{ name: 'settings', routes: ['/api/settings'] }, { name: 'runs', routes: ['/api/runs'] }] };
-// A residual ui/server.mjs in miniature: the parts-aware static mount opens the old move region, the SPA fallback closes it.
 const server = (region, above = '') => "import express from 'express';\nconst app = express();\nlet hits = 0;\n" + above
   + 'app.use(function servePublic(req, res, next) { next(); });\n' + region
   + "for (const mod of []) mod.register(app);\napp.use((req, res, next) => {\n  if (req.path.startsWith('/api/') || req.path.startsWith('/ws')) return next();\n  res.end();\n});\n";
@@ -85,7 +81,7 @@ test('an export of ui/server.mjs besides app, server and _testing fails, however
 test('a kept ui/public/style.css next to parts.json is not served and names the catch-up command', (t) => {
   const d = tmp(t);
   writeFileSync(join(d, 'style.css'), ':root{}\n');
-  assert.deepEqual(keptMonolithProblems(d, CMD), []);                              // no parts.json: an unsplit tree
+  assert.deepEqual(keptMonolithProblems(d, CMD), []);
   writeFileSync(join(d, 'parts.json'), '{}');
   assert.deepEqual(keptMonolithProblems(d, CMD), ['ui/public/style.css next to ui/public/parts.json is not served: the app builds '
     + "/style.css from the parts listed in parts.json, so this file's changes are lost — run npm run split:catch-up -- feat/old"]);

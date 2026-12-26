@@ -1,6 +1,3 @@
-// test/project-key.test.mjs
-// The shape of a project's store key (`<slug>-<8 hex>`) is written once, in src/shared/project-key.mjs. The two core
-// modules other code imports it from hand out that same pattern, and no file in src/ or ui/ types a copy.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';

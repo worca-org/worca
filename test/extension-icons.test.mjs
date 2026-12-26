@@ -1,4 +1,3 @@
-// test/extension-icons.test.mjs — the committed extension icons are real PNGs of the size their name says.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

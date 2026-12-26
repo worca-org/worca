@@ -1,8 +1,3 @@
-// ui/public/run-overview.mjs — the run page's Overview cards (run page restyle plan 2): the Progress card's numerals and
-// headline (C2), the row that needs you (C4), Now (C6) and Result (C7). The models are pure: the same input gives the
-// same output, the input is not changed and no clock is read (`now` comes in). The painters draw through the host's own
-// document and repaint in place: an unchanged part keeps its nodes. Runs 6 to 8 mount them; the stylesheet is
-// runs/run-overview.css (the `rov-` classes).
 import { isSafeHref } from './actions-view.mjs';
 import { button, h as node, setHidden, setText } from './dom.mjs';
 import { icon } from './icons.mjs';
@@ -13,19 +8,13 @@ import { ledgerRows } from '../../src/shared/run-steps.mjs';
 import { rowMs } from './graph/run-decor.mjs';
 import { plural } from '../../src/shared/text.mjs';
 
-/** A link the page may follow: an in-app route (`#…`) or http(s). */
 const okHref = (u) => typeof u === 'string' && (/^#/.test(u) || isSafeHref(u));
-/** A whole finite count of at least 0, else 0. */
 const countOf = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
 const setData = (el, key, v) => {
   const t = String(v ?? '');
   if (!t) { if (key in el.dataset) delete el.dataset[key]; } else if (el.dataset[key] !== t) el.dataset[key] = t;
 };
 
-// ── C2: the Progress card ───────────────────────────────────────────────────────────────────────────────────────
-
-/** A numeral's text as its parts: digit runs (with `,` and `.` inside) are numbers, every other run, without its
- *  spaces, a unit. "58m 13s" → 58, m, 13, s; "$1,204.50" → $, 1,204.50. */
 export function numeralParts(text) {
   const out = [];
   for (const m of String(text ?? '').matchAll(/(\d(?:[\d,.]*\d)?)|(\D+)/g)) {
@@ -38,8 +27,6 @@ export function numeralParts(text) {
   return out;
 }
 
-/** The Progress card's numerals (D8): Time and Cost, and Changes once the run finished its work. An unknown figure is
- *  left out. `fmt = { duration, usd }` (the page's fmtDuration and fmtUsd). Pure. */
 export function progressNums(o, fmt) {
   const x = o || {};
   const out = [];
@@ -50,8 +37,6 @@ export function progressNums(o, fmt) {
   return out;
 }
 
-/** Paint `text` into `dd` as number and unit spans, each digit its own `span.rov-num-d` (the ticking Time gives every
- *  digit the same width, so a new second never moves it); nothing when it already shows that text. */
 export function setNumeral(dd, text) {
   if (!dd) return;
   const t = String(text ?? '');
@@ -73,8 +58,6 @@ export function setNumeral(dd, text) {
   }));
 }
 
-/** The Progress card's words: `headline` is the run line's `{ title, sub, href }` (plain words; `href` only when the
- *  sub is a pull request). `state` and `tone` go to the card's dataset. Touches nothing else in the card. */
 export function paintRovHeadline(card, { state = '', tone = '', headline = null } = {}) {
   if (!card) return;
   const h = headline || {};
@@ -101,9 +84,6 @@ export function paintRovHeadline(card, { state = '', tone = '', headline = null 
   setHidden(sub, !h.sub);
 }
 
-/** The numerals' `dl.rov-nums`: rebuilt only when the list of id, label, title and href changes; every value goes
- *  through setNumeral (a Changes value inside its `a.rov-num-link`). A ticking Time value is `.rov-time`, the ticker's.
- *  An empty list hides the `dl`. */
 export function paintRovNums(card, nums) {
   const dl = card && card.querySelector('.rov-nums');
   if (!dl) return;
@@ -140,36 +120,26 @@ export function paintRovNums(card, nums) {
   setHidden(dl, !list.length);
 }
 
-// ── C4: the row that needs you ─────────────────────────────────────────────────────────────────────────────────
-
-/** The dots the Overview's rows draw (the values status-dot.mjs's run marks had; that map left with the old Shaper). */
 const OVERVIEW_DOTS = Object.freeze({
   live: Object.freeze({ dot: 'peach', pulse: true, symbol: null }),
   ask: Object.freeze({ dot: 'amber', pulse: false, symbol: 'question' }),
   faint: Object.freeze({ dot: 'grey-ring', pulse: false, symbol: null }),
   failed: Object.freeze({ dot: 'red', pulse: false, symbol: 'alert' }),
 });
-/** The row's icons: the product's status symbol for a question or a failure, the peach pulsing dot for work under way,
- *  else a 16px glyph (amber for a warning, in the stylesheet). */
 const NEED_DOT = Object.freeze({
   ask: Object.freeze({ state: 'needs-you', ...RUN_STATES['needs-you'] }),
   alert: Object.freeze({ state: 'failed', ...RUN_STATES.failed }),
   live: Object.freeze({ state: 'working', ...OVERVIEW_DOTS.live }),
 });
 const NEED_GLYPH = Object.freeze({ warn: 'warning', info: 'info', pause: 'pause', stop: 'stop-square' });
-/** A link the row may draw as an anchor: an in-app route, a path on this server or http(s). Never one with a backslash
- *  or a control character in it: a browser reads `/\x` and `/<tab>/x` as `//x`, another host. */
 const linkHref = (u) => {
   const t = typeof u === 'string' ? u.trim() : '';
   return /^(?:#|\/(?!\/)|https?:)/i.test(t) && !/[\\\x00-\x1f\x7f]/.test(t) ? t : '';
 };
-/** A row control that can take the focus. */
 const FOCUSABLE = 'button:not(:disabled), a[href]';
-/** host → { key, custom }: the painted need's JSON and its `custom` kind ('' for a plain need). */
 const needKeys = new WeakMap();
 let needSeq = 0;
 
-/** The row's parts (C1), made when the host lacks them: icon, text (the words and "+N more"), actions, details. */
 function needParts(host) {
   const doc = host.ownerDocument;
   const kid = (p, cls) => [...p.children].find((c) => c.classList.contains(cls)) || null;
@@ -196,7 +166,6 @@ function needParts(host) {
   return { ic, text, more, acts, details };
 }
 
-/** What Details opens: the scope line's list (h.scopeDetails) or a list of plain items. */
 function detailsBody(doc, details, h) {
   if (!details) return null;
   if (details.kind === 'scope') return typeof h.scopeDetails === 'function' ? h.scopeDetails(details.scope) : null;
@@ -209,7 +178,6 @@ function detailsBody(doc, details, h) {
   return ul;
 }
 
-/** One action's control. `primary` says whether it may wear the row's one primary look. */
 function needControl(doc, a, { need, h, row, primary }) {
   const act = (id, el, action) => { if (typeof h.onAct === 'function') h.onAct(id, el, action, row); };
   const label = (el) => { el.append(node(doc, 'span', null, a.label)); return el; };
@@ -270,7 +238,6 @@ function needControl(doc, a, { need, h, row, primary }) {
     caret.setAttribute('aria-label', a.menuLabel);
     if (a.disabled) caret.disabled = true;
     caret.append(icon(doc, 'chevron-down', 16));
-    // The head's way (run-page/shared-head.mjs onHeadMenu): fixed in <body>, a pick runs the item's action on the main half.
     caret.addEventListener('click', () => {
       if (caret.disabled) return;
       openMenu({ doc, anchor: caret, align: 'end', label: a.menuLabel,
@@ -287,15 +254,6 @@ function needControl(doc, a, { need, h, row, primary }) {
   return el;
 }
 
-/**
- * Paint the row that needs you (`div.rov-need`) for `need` (run-needs.mjs runNeed), or hide it for null (children kept).
- * The row is rebuilt only when the need changes, so a busy or focused control stays (I2); a rebuild closes and empties
- * the details and gives the focus back to the enabled control with the same data-act (else the row's first enabled
- * one), when it was in the row. A custom need's words and actions are `h.custom`'s, called on every paint before the
- * focus goes back: the painter writes nothing in those two hosts, but empties them (words, title, controls) when the
- * need before was not of the same custom kind, so no plain need's words or working buttons stay under the custom's.
- * `h = { onAct(id, el, action, row), custom(need, textEl, actsEl), scopeDetails(scope) → Node, hrefOf(action) → string }`.
- */
 export function paintRovNeed(host, need, h = {}) {
   if (!host) return;
   if (!need) {
@@ -309,7 +267,7 @@ export function paintRovNeed(host, need, h = {}) {
   setData(host, 'need', need.id);
   const key = JSON.stringify(need);
   const was = needKeys.get(host);
-  let back = null;   // after a rebuild: the element that had the focus in the row, and its data-act
+  let back = null;
   if (!was || was.key !== key) {
     needKeys.set(host, { key, custom: need.custom || '' });
     const active = doc.activeElement;
@@ -331,7 +289,7 @@ export function paintRovNeed(host, need, h = {}) {
       const title = need.oneLine ? String(need.text ?? '') : String(need.title ?? '');
       if (title) p.text.title = title; else p.text.removeAttribute('title');
       const row = { details: p.details };
-      let primary = need.id !== 'question';   // the question card keeps the one primary (S12)
+      let primary = need.id !== 'question';
       p.acts.replaceChildren(...(Array.isArray(need.actions) ? need.actions : []).map((a) => {
         const mine = primary && (a.kind === 'primary' || a.kind === 'split');
         if (mine) primary = false;
@@ -351,9 +309,6 @@ export function paintRovNeed(host, need, h = {}) {
   }
 }
 
-// ── C6: Now ─────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** Node kinds that do work (run-glance's WORK_KINDS); a node missing from the stepper counts as an agent. */
 const WORK_KINDS = new Set(['agent', 'script']);
 const LIVE_STATUS = new Set(['starting', 'running']);
 const PARKED_STATUS = new Set(['paused', 'pausing', 'interrupted']);
@@ -368,11 +323,6 @@ function nodesOf(stepper) {
 }
 const ordinalOf = (r) => Number(r.ordinal ?? r.cycle) || 0;
 
-/**
- * A step's own time (D9): its rows of the highest ordinal (a task row carries its parent's ordinal), grouped by
- * `phaseOrdinal` (rows without one are one group); a group counts its longest row, the step is the sum of its groups.
- * Rows that ran side by side are never added up. Pure: `now` comes in.
- */
 export function stepRunMs(steps, nodeId, now, live) {
   const rows = ledgerRows({ steps }).filter((r) => r.nodeId === nodeId);
   if (!rows.length) return 0;
@@ -388,13 +338,6 @@ export function stepRunMs(steps, nodeId, now, live) {
   return sum;
 }
 
-/**
- * The Now card (D9, D10): the executions in flight, one row per task, or where a parked or ended run stopped. Hidden
- * once the run finished its work (Result shows instead). `run = { steps, stepper, active, pendingQuestion, status }`,
- * `o = { state, models, now, roles, setup }`. `now` is required and non-zero: without it a live row's time reads the
- * clock (`rowMs` falls back to `Date.now()`). Pure, given `now`.
- * @returns {{hidden:boolean, title:string, countText:string, live:boolean, step:object|null, rows:object[], roles:object|null, empty:string}}
- */
 export function nowModel(run, o = {}) {
   const r = run || {};
   const status = String(r.status || '');
@@ -410,7 +353,6 @@ export function nowModel(run, o = {}) {
   const parked = PARKED_STATUS.has(status) || (!status && state === 'paused');
   const pq = r.pendingQuestion || null;
   const live = LIVE_STATUS.has(status) && !pq;
-  // The rows' clocks: a draining (pausing) run's rows still run; an interrupted run's runningSince is stale.
   const clock = live || status === 'pausing';
   const nodes = nodesOf(r.stepper);
   const steps = Array.isArray(r.steps) ? r.steps : [];
@@ -429,7 +371,6 @@ export function nowModel(run, o = {}) {
   const model = (id) => String(models[id] || '');
   const ms = new Map();
   const timeOf = (id) => { if (!ms.has(id)) ms.set(id, stepRunMs(steps, id, now, clock)); return ms.get(id); };
-  // A held gate: its node has no row in flight, so the ask gets a row of its own.
   const asked = pq && pq.nodeId && !failed && !stopped && !parked && !listed.some((x) => x.nodeId === pq.nodeId) ? String(pq.nodeId) : '';
   const all = [...listed, ...(asked ? [{ key: `ask:${asked}`, nodeId: asked, added: true }] : [])];
   if (!all.length && (failed || stopped || parked)) return { ...base, hidden: true };
@@ -469,7 +410,6 @@ export function nowModel(run, o = {}) {
   return { ...base, title: failed || stopped ? 'Where it stopped' : parked ? 'Paused here' : 'Now', countText, live, step, rows, empty };
 }
 
-/** The Now card's parts (C1), made when the card lacks them. */
 function nowParts(card) {
   const doc = card.ownerDocument;
   const make = (tag, cls, parent) => { const e = doc.createElement(tag); e.className = cls; parent.append(e); return e; };
@@ -489,11 +429,6 @@ const nowKeys = new WeakMap();
 const dotSpan = (doc, m) => { const s = doc.createElement('span'); paintStatusDot(s, m); return s; };
 const setStepTime = (el, on, nodeId) => { if (on) setData(el, 'stepTime', nodeId); else if ('stepTime' in el.dataset) delete el.dataset.stepTime; };
 
-/**
- * Paint the Now card from nowModel. Rebuilt only when the model without its ms values changes; every time text is
- * written on every paint. A time element carries `data-step-time="<nodeId>"` (the ticker's) only while the model is live.
- * `fmt = { duration }` (the page's fmtDuration).
- */
 export function paintRovNow(card, model, fmt) {
   if (!card) return;
   if (!model || model.hidden) { setHidden(card, true); return; }
@@ -577,7 +512,6 @@ export function paintRovNow(card, model, fmt) {
     setText(p.empty, model.empty);
     setHidden(p.empty, !model.empty);
   }
-  // The times, on every paint (a tick changes only these).
   if (model.step) setText(p.time, fmt.duration(model.step.ms));
   model.rows.forEach((r, i) => {
     if (r.ms == null) return;
@@ -586,16 +520,8 @@ export function paintRovNow(card, model, fmt) {
   });
 }
 
-// ── C7: Result ──────────────────────────────────────────────────────────────────────────────────────────────────
-
 const NUM = new Intl.NumberFormat('en-US');
 
-/**
- * The Result card (D11): the review's verdict, the tasks done, the files changed and the artifacts, for a run that
- * finished its work. `o = { done, checks, tasksDone, files: { n, added, removed } | null, folderFiles, artifacts,
- * artifactsLevel }`. Each row opens its tab (`tab`); the verdict opens nothing, and shows only for a `checks` that is a
- * finite number of 0 or more (null, or anything else, is no review: no verdict). Pure.
- */
 export function resultModel(o = {}) {
   const x = o || {};
   const rows = [];
@@ -620,8 +546,6 @@ export function resultModel(o = {}) {
 
 const resultKeys = new WeakMap();
 
-/** Paint the Result card from resultModel: title "Result"; rows are Row buttons into their tab, the verdict a plain row
- *  with the product's chip. Rebuilt only when the model changes. */
 export function paintRovResult(card, model) {
   if (!card) return;
   if (!model || model.hidden) { setHidden(card, true); return; }

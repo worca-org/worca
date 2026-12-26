@@ -1,5 +1,3 @@
-// test/run-sequence-state.test.mjs — plan 04 C3: a run sequence's member and sequence states, its stop, the skip
-// closure and the runs waiting after a member. Pure: no database, no clock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -9,7 +7,6 @@ const ROW = (status, extra = {}) => ({ id: 'a0000001', status, resume_point: nul
 const TICKET = (status) => ({ id: 't-1', status });
 const POINT = JSON.stringify({ version: 2 });
 
-// The page's four plans (spec/shaper-rebuild.txt:105-112).
 const FOUR = [
   { position: 1, title: 'Roles and permissions', dependsOn: [] },
   { position: 2, title: 'Invites', dependsOn: [1] },
@@ -144,7 +141,6 @@ test('skipClosure of the page\'s four: skipping 3 also skips 4; skipping 2 skips
   assert.deepEqual(skipClosure(FOUR, 2), []);
   assert.deepEqual(skipClosure(FOUR, 1), [2, 3, 4]);
   assert.deepEqual(skipClosure(FOUR, 4), []);
-  // The order the members come in does not matter.
   assert.deepEqual(skipClosure([...FOUR].reverse(), 1), [2, 3, 4]);
 });
 
@@ -156,7 +152,6 @@ test('waitingAfter: 2 runs after Invites are waiting when Billing page builds on
   assert.deepEqual(waitingAfter(skipped, 2), [], 'skipped and canceled members do not wait');
 });
 
-// Chat flow C15: a sequence that grows. Member 1 is its planning run; the build runs are added when it is done.
 const PLANNING = (state, extra = {}) => [{ position: 1, title: 'Plan: Team accounts', state, run: state === 'waiting' ? null : 'a0000001',
   ticketId: 't1', gate: null, dependsOn: [], plans: true, ...extra }];
 const GROW = (state, extra = {}) => ({ v: 1, workflowId: 'wf_build', shared: {}, state, ...extra });
@@ -166,7 +161,6 @@ test('a planning run that is done, growth pending: working, not done; no stop', 
   assert.equal(sequenceStateOf(ms, { canceledAt: null, grow: GROW('pending') }), 'working');
   assert.equal(stopOf(ms, { grow: GROW('pending') }), null);
   assert.equal(sequenceSettled(ms, GROW('pending')), false);
-  // A plain sequence of one settled member reads done, as before.
   assert.equal(sequenceStateOf(ms, { canceledAt: null }), 'done');
   assert.equal(sequenceSettled(ms, null), true);
 });
@@ -194,7 +188,6 @@ test('a growing sequence: a planning run that failed is an ordinary stop; one st
   const grown = [...PLANNING('done'), { position: 2, title: 'Invites', state: 'done', run: 'a0000002', ticketId: 't2', gate: null, dependsOn: [] }];
   assert.equal(sequenceStateOf(grown, { grow: GROW('done', { plans: 1 }) }), 'done');
   assert.equal(sequenceSettled(grown, GROW('done', { plans: 1 })), true);
-  // A build run's failure is the stop, as in a plain sequence.
   grown[1].state = 'failed';
   assert.deepEqual(stopOf(grown, { grow: GROW('done') }), { position: 2, title: 'Invites', reason: 'failed', ticketId: 't2' });
 });

@@ -1,6 +1,3 @@
-// test/plugin-skills-lifecycle.test.mjs — what a plugin update or uninstall does to the skills it ships (skills
-// registry spec §5 "Updates are never automatic", §6 board 11): the skill delta, the update preview's lines, the
-// memberships an update or an uninstall removes. Offline: fixture dirs and a real local git repo.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync, symlinkSync } from 'node:fs';
@@ -15,7 +12,6 @@ const scratch = tmpDir('worca-cc-skill-life-');
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const IS_WINDOWS = process.platform === 'win32';
 const md = (name, body = '') => `---\nname: ${name}\ndescription: ${name} skill\n---\n# ${name}\n${body}`;
-/** A plugin version dir: { '<skill>/<rel>': text }; a rel ending in `*` is written executable (the star dropped). */
 function versionDir(label, files) {
   const root = join(scratch, label);
   for (const [rel, text] of Object.entries(files)) {
@@ -55,7 +51,6 @@ test('skillDelta: names new, removed and changed skills (content, file set, exec
   const notDir = mkdtempSync(join(scratch, 'file-'));
   writeFileSync(join(notDir, 'skills'), 'a file, not a folder');
   assert.deepEqual(skillDelta(notDir, empty), { newSkills: [], removedSkills: [], changedSkills: [], addedScripts: {} }, 'a skills file reads as none');
-  // A `.claude-plugin/` folder records no file (the hash is unchanged), yet the catalog lists the skill as invalid.
   const loads = versionDir('loads', { 'held/SKILL.md': md('held') });
   const refused = versionDir('refused', { 'held/SKILL.md': md('held'), 'held/.claude-plugin/plugin.json': '{}\n' });
   assert.deepEqual(skillDelta(loads, refused).changedSkills, ['held'], 'a held skill that stops loading is a changed skill');
@@ -126,7 +121,6 @@ test('removePluginSkills: every skill:plugin:<name>/ membership and Team state �
   assert.deepEqual(Object.keys(s.teams['acme/platform'].skills ?? {}), []);
 });
 
-// ---- the real lifecycle: install → update preview → apply → uninstall (Task 6) -------------------
 import { appServer } from './helpers/app-server.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -141,7 +135,6 @@ import { readPluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs'
 const run = promisify(execFile);
 const repo = join(scratch, 'repo');
 const git = (...a) => run('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...a]);
-/** One commit of the acme plugin shipping exactly `skills` ({ '<skill>/<rel>': text }; `*` = executable). */
 async function commitAcme(skills, sub = '') {
   const root = join(repo, sub);
   rmSync(join(root, 'skills'), { recursive: true, force: true });
@@ -243,7 +236,7 @@ test('the preview follows a skills/ folder linked inside the plugin, as the upda
 test('a damaged registry file refuses an update that removes skills, before anything changes', async () => {
   const pinned = readPluginsLock().acme.pinnedSha;
   const current = readlinkSync(pluginCurrentDir('acme'));
-  const damaged = `${readFileSync(file('sets'), 'utf8').trimEnd().slice(0, -1)}, }`;   // a trailing comma
+  const damaged = `${readFileSync(file('sets'), 'utf8').trimEnd().slice(0, -1)}, }`;
   writeFileSync(file('sets'), damaged);
   await assert.rejects(() => updatePlugin('acme'), /mcp\/sets\.json is damaged/);
   assert.equal(readPluginsLock().acme.pinnedSha, pinned, 'still on the pinned version');
@@ -282,7 +275,6 @@ test('the apply removes exactly what the preview names, also after a rollback re
   writeFileSync(join(repo5, 'NOTES.md'), 'b\n');
   await git5('add', '-A'); await git5('commit', '-qm', 'b');
   await updatePlugin('rolled');
-  // The rollback updatePlugin documents: re-point `current` at the previous version (the lock still pins b).
   const cur = pluginCurrentDir('rolled');
   rmSync(cur);
   symlinkSync(join('versions', a.slice(0, 7)), cur);
@@ -295,7 +287,6 @@ test('the apply removes exactly what the preview names, also after a rollback re
   assert.deepEqual((await readMcpStore()).sets.general.skills.map((m) => m.skill), ['skill:plugin:rolled/keep'], 'the skill the preview named left General');
 });
 
-// macOS and Windows file systems ignore case: the catalog reads a plugin's `Skills/` as `skills/`, so the preview must too.
 const caseProbe = mkdtempSync(join(scratch, 'case-'));
 mkdirSync(join(caseProbe, 'skills'));
 const CASE_INSENSITIVE = existsSync(join(caseProbe, 'SKILLS'));
@@ -320,7 +311,6 @@ test('a plugin that ships Skills/ (another case): the preview names what the cat
   assert.deepEqual((await readMcpStore()).sets.general.skills.map((m) => m.skill), ['skill:plugin:casey/deploy'], 'the removed skill left General');
 });
 
-// ---- the Plugins view: update preview lines and the uninstall confirm (Task 7) -------------------
 import { JSDOM } from 'jsdom';
 import { renderUpdatePreview } from '../ui/public/plugins-view.mjs';
 import { removeChanges } from '../ui/public/marketplace/installed-model.mjs';

@@ -1,15 +1,3 @@
-// test/spawn-args.test.mjs
-// Phase 3 (§5.3 / §5.5 / V1): the spawn argv for a detached run.
-//
-// Two layers, deliberately:
-//   1. buildClaudeArgs — the pure builder (with and without --mcp-config, grants
-//      appended + de-duped, and the NEGATIVE baseline: no --add-dir, no
-//      --strict-mcp-config, byte-identical argv when mcpConfigPath is absent).
-//   2. runClaude -> runReal — the END-TO-END assertion the plan calls out by name:
-//      runClaude explicitly destructures its options and re-lists every field in
-//      the runReal call, so a field added only to buildClaudeArgs + runReal is
-//      silently DROPPED before runReal ever sees it while a builder-only test
-//      still passes. A fake `bin` that records its own argv is what catches that.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, chmod, mkdir } from 'node:fs/promises';
@@ -24,9 +12,6 @@ import { assembleRunContext } from '../src/core/run-context.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
 
-// The host guard (see host-guard-wiring.test.mjs for its own coverage) adds
-// --settings / --append-system-prompt / WORCA_HOST_PID to every real spawn;
-// the parity assertions here isolate THIS file's feature, so pin it off.
 process.env.WORCA_HOST_GUARD = '0';
 
 const dirs = [];
@@ -38,8 +23,6 @@ const tmp = async () => {
 after(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))); });
 
 const BASE = { prompt: 'p', permissionMode: 'acceptEdits' };
-
-// ── buildClaudeArgs ──────────────────────────────────────────────────────────
 
 test('buildClaudeArgs: no mcpConfigPath => argv is byte-identical to today', () => {
   const args = buildClaudeArgs({ ...BASE, allowedTools: ['Read', 'Bash'] });
@@ -68,14 +51,13 @@ test('buildClaudeArgs: mcpConfigPath adds --mcp-config <path>; never --add-dir o
 });
 
 test('buildClaudeArgs: mcpServerGrants union into --allowedTools (de-duped; alone; without --mcp-config)', async () => {
-  // grants alone and grants without mcpConfigPath were the IDENTICAL input: one call serves both rows.
   const alone = buildClaudeArgs({ ...BASE, mcpServerGrants: ['mcp__db'] });
   await checkRows([
     { name: 'buildClaudeArgs: mcpServerGrants are unioned into --allowedTools and de-duped (V1 branch (a))', run: () => {
       const args = buildClaudeArgs({
         ...BASE,
-        allowedTools: ['Read', 'Bash', 'mcp__db'],       // already granted by frontmatter
-        mcpServerGrants: ['mcp__db', 'mcp__browser'],    // db must NOT be duplicated
+        allowedTools: ['Read', 'Bash', 'mcp__db'],
+        mcpServerGrants: ['mcp__db', 'mcp__browser'],
       });
       const i = args.indexOf('--allowedTools');
       assert.equal(args[i + 1], 'Read,Bash,mcp__db,mcp__browser');
@@ -92,12 +74,6 @@ test('buildClaudeArgs: mcpServerGrants union into --allowedTools (de-duped; alon
   ]);
 });
 
-// ── runClaude -> runReal forwarding (the drop-at-runClaude guard) ─────────────
-
-/** A fake `claude` that appends its own argv (NUL-separated) to a file, then exits 0.
- *  When it is handed `--append-subagent-system-prompt-file <path>`, it also copies
- *  that file's content to `<dir>/subagent.txt` (the file exists only while the child
- *  runs — the staging dir is removed when the spawn ends). */
 async function fakeBin(dir, outFile) {
   const bin = join(dir, 'fake-claude.sh');
   await writeFile(
@@ -120,7 +96,7 @@ test('runClaude FORWARDS every argv field to runReal: mcpConfigPath, mcpServerGr
   const bin = await fakeBin(dir, out);
   const agents = { 'worca-investigator': { description: 'd', prompt: 'p', tools: ['Read'], effort: 'high' } };
   const prevMock = process.env.WORCA_MOCK;
-  delete process.env.WORCA_MOCK;                       // must reach runReal, not runMock
+  delete process.env.WORCA_MOCK;
   try {
     await runClaude({
       cwd: dir, bin, prompt: 'p',
@@ -179,11 +155,6 @@ test('runClaude FORWARDS tryGuard to runReal: the try-guard hook reaches --setti
   assert.ok(settings.permissions.deny.includes('Bash(git push:*)'));
 });
 
-// ── runClaude -> runMock forwarding of workspaceWriteTargets (§8.10, Phase 4) ─
-// Same drop-at-runClaude hazard as the MCP fields, on the mock branch: the eight-field
-// runMock call is a GATE, so a field added to runMock/mockImplementer alone would
-// never arrive. The mock's own file writes are the observable proof.
-
 test('workspaceWriteTargets: the mock implementer writes into each target (never the cwd); empty/absent falls back to the cwd', async () => {
   await checkRows([
     { name: 'runClaude FORWARDS workspaceWriteTargets to runMock -> mockImplementer', run: async () => {
@@ -239,7 +210,6 @@ test('runReal IGNORES workspaceWriteTargets — argv is byte-identical (never a 
   ]);
 });
 
-// ── guardrails: permissionRules -> ONE --settings payload ────────────────────
 import { buildSettingsArgs } from '../src/core/claude-runner.mjs';
 
 test('buildClaudeArgs: permissionRules emit a single --settings with permissions', () => {
@@ -277,11 +247,9 @@ test('buildSettingsArgs: malformed rules warn once and fall through; empty stays
   const warnings = [];
   console.warn = (...a) => warnings.push(a.join(' '));
   try {
-    // Truthy object, nothing usable: argv must stay baseline AND say so.
     assert.deepEqual(buildSettingsArgs({ deny: 'Bash(curl:*)' }), []);
     assert.equal(warnings.length, 1, `exactly one warn: ${JSON.stringify(warnings)}`);
     assert.match(warnings[0], /permissionRules/);
-    // Normal empty/absent shapes are not a problem -> no extra warn.
     warnings.length = 0;
     for (const rules of [null, undefined, {}, { deny: [] }]) {
       assert.deepEqual(buildSettingsArgs(rules), []);
@@ -310,15 +278,11 @@ test('runClaude mock path is unaffected by permissionRules and modelEnv (no spaw
   ]);
 });
 
-// ── MCP registry §5.5.3: redactValues, forwarded through the runClaude gate ───
-
-/** A fake `claude` that prints a secret on stdout (an assistant event, then the result) and on stderr. */
 async function fakeLeakBin(dir, exitCode) {
   const bin = join(dir, `fake-claude-leak-${exitCode}.sh`);
   await writeFile(bin, '#!/bin/sh\n'
     + `echo '{"type":"assistant","message":{"content":[{"type":"text","text":"key s3cret-value-123"}]}}'\n`
     + "echo 'stderr s3cret-value-123' >&2\n"
-    // A failure's detail keeps stderr's last 2000 chars: 1990 more put that cut inside the secret.
     + (exitCode ? `echo '${'p'.repeat(1990)}' >&2\n` : `echo '{"type":"result","result":"done s3cret-value-123"}'\n`)
     + `exit ${exitCode}\n`, 'utf8');
   await chmod(bin, 0o755);
@@ -331,28 +295,23 @@ test('runClaude FORWARDS redactValues: every event, the result text and the erro
   delete process.env.WORCA_MOCK;
   const events = [];
   const onEvent = (e) => events.push(e);
-  // no 8-char piece of the secret either: a cut that splits a value leaves a piece no value matches
   const partial = (s) => [...Array(9).keys()].some((i) => String(s).includes('s3cret-value-123'.slice(i, i + 8)));
   try {
     const ok = await runClaude({ cwd: dir, bin: await fakeLeakBin(dir, 0), prompt: 'p', redactValues: ['s3cret-value-123'], onEvent });
     assert.equal(ok.text, 'done [redacted]');
     await assert.rejects(runClaude({ cwd: dir, bin: await fakeLeakBin(dir, 3), prompt: 'p', redactValues: ['s3cret-value-123'], onEvent }),
       (err) => /exited with code 3/.test(err.message) && !partial(err.message) && !partial(err.stack));
-    // Past 8000 chars the stderr buffer keeps its last 4000, which can cut a secret in two; with the lines after it
-    // benign (left out of the detail), that piece would be the whole detail.
     const trimBin = join(dir, 'fake-claude-leak-trim.sh');
     await writeFile(trimBin, `#!/bin/sh\necho '${'p'.repeat(4100)}' >&2\necho 'stderr s3cret-value-123' >&2\n`
       + `echo '[claude-code:unrecognized_model] ${'q'.repeat(3951)}' >&2\nexit 5\n`, 'utf8');
     await chmod(trimBin, 0o755);
     await assert.rejects(runClaude({ cwd: dir, bin: trimBin, prompt: 'p', redactValues: ['s3cret-value-123'], onEvent }),
       (err) => /exited with code 5/.test(err.message) && !partial(err.message) && !partial(err.stack));
-    // A stdout-borne detail (the result envelope of a failed run) takes the same 2000-char tail cut.
     const resultBin = join(dir, 'fake-claude-leak-result.sh');
     await writeFile(resultBin, `#!/bin/sh\necho '{"type":"result","is_error":true,"result":"err s3cret-value-123${'p'.repeat(1986)}"}'\nexit 6\n`, 'utf8');
     await chmod(resultBin, 0o755);
     await assert.rejects(runClaude({ cwd: dir, bin: resultBin, prompt: 'p', redactValues: ['s3cret-value-123'], onEvent }),
       (err) => /exited with code 6/.test(err.message) && !partial(err.message) && !partial(err.stack));
-    // A spawn that fails before any output names its bin in the message: only rejectP's own redaction covers that.
     await assert.rejects(runClaude({ cwd: dir, bin: join(dir, 'no-claude-s3cret-value-123'), prompt: 'p', redactValues: ['s3cret-value-123'], onEvent }),
       (err) => /ENOENT/.test(err.message) && !partial(err.message) && !partial(err.stack));
     const plain = await runClaude({ cwd: dir, bin: await fakeLeakBin(dir, 0), prompt: 'p' });
@@ -360,14 +319,12 @@ test('runClaude FORWARDS redactValues: every event, the result text and the erro
   } finally {
     if (prevMock === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prevMock;
   }
-  // runClaude emits the normalized vocabulary: the assistant frame arrives as `text` from 'assistant'.
   assert.ok(events.some((e) => e.type === 'stderr') && events.some((e) => e.type === 'text' && e.from === 'assistant'));
   assert.ok(!JSON.stringify(events).includes('s3cret-value-123'));
 });
-// ── guardrails: env scrub ────────────────────────────────────────────────────
+
 import { buildSpawnEnv } from '../src/core/claude-runner.mjs';
 
-/** A fake `claude` that dumps its own environment (KEY=VALUE lines) to a file. */
 async function fakeEnvBin(dir, outFile) {
   const bin = join(dir, 'fake-claude-env.sh');
   await writeFile(bin, '#!/bin/sh\nenv > ' + JSON.stringify(outFile) + '\nexit 0\n', 'utf8');
@@ -412,14 +369,6 @@ test('runClaude FORWARDS envScrub/envAllowlist to the spawn env (drop-at-gate gu
   assert.ok(envDump.includes('PATH='), 'the child still got a usable base env');
 });
 
-// ── configurable models: modelEnv (design §4.4) ──────────────────────────────
-// Same drop-at-runClaude hazard as every other field, PLUS the merge table:
-//   scrub off + modelEnv -> { ...process.env, ...modelEnv } (still inherits)
-//   scrub on  + modelEnv -> { ...scrubbed, ...modelEnv }   (survives scrub)
-//   reserved keys        -> re-dropped defensively at the spawn
-//   absent/empty         -> byte-identical env (inherit / scrub as before)
-
-/** Run against the env-dumping fake bin with WORCA_MOCK cleared; returns the dump. */
 async function runWithEnvDump(extraOpts, { leak } = {}) {
   const dir = await tmp();
   const out = join(dir, 'env.txt');
@@ -494,9 +443,6 @@ test('absent/empty modelEnv keeps the spawn env byte-identical (inherit path)', 
   }
 });
 
-// ── spawnEnv (wsmap D9): the fan-out concurrency cap ─────────────────────────
-// Same drop-at-runClaude hazard as every field above, plus its place in the merge:
-//   guardrail env (inherited or scrubbed) < spawnEnv < modelEnv.
 const CAP_KEY = 'CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY';
 
 // Why: A failed assert on the whole env would print the host's tokens into the log: return only line() and has().
@@ -547,11 +493,6 @@ test('spawnEnv never sets a reserved key or a non-string; absent keeps the env b
   }
 });
 
-// ── fork sub-agents off (#810) ───────────────────────────────────────────────
-// Claude Code 2.1.302 offers `subagent_type: "fork"` in -p by default. A fork inherits the parent's
-// context, tools and model, so it bypasses worca's pinned investigator (--agents) and the sub-agent
-// model policy. Every Claude spawn sets CLAUDE_CODE_FORK_SUBAGENT=0, whatever the ambient env, the
-// run env or a model entry says.
 const FORK_KEY = 'CLAUDE_CODE_FORK_SUBAGENT';
 
 test('every Claude spawn turns fork sub-agents off: over the ambient env, a run env and a model env, scrubbed or not', POSIX_SHIM, async () => {
@@ -586,15 +527,6 @@ test('cleanRunEnv: string values only, reserved keys dropped, null when nothing 
   assert.equal(cleanRunEnv(undefined), null);
 });
 
-// ── wire model: ANTHROPIC_MODEL in modelEnv names the id the endpoint sees (#374)
-// Without this the key was legal-but-dead: the spawned `--model <catalog-id>`
-// always outranked the env var inside the CLI. The rule: the resolved model
-// env's ANTHROPIC_MODEL replaces the catalog id in argv (with one warning);
-// the catalog id remains worca's handle everywhere else.
-
-/** Run against the argv-dumping fake bin with WORCA_MOCK cleared; returns argv[].
- *  `events` (optional array) collects every runner event, so a test can assert on
- *  the run-stream path — the one that reaches live-log.ndjson and the UI. */
 async function runWithArgvDump(extraOpts, { events } = {}) {
   const dir = await tmp();
   const out = join(dir, 'argv.txt');
@@ -679,8 +611,6 @@ test('ANTHROPIC_MODEL whitespace: whitespace-only drops to the catalog id (one d
   ]);
 });
 
-// ── debugSpawnEnabled / redactArgvForLog unit tests ──────────────────────────
-
 test('debugSpawnEnabled: env truthy/0/false/empty, and the stored settings.json fallback when the env is unset or empty', async () => {
   await checkRows([
     { name: 'debugSpawnEnabled: off by default; truthy values enable; 0/false disable', run: () => {
@@ -734,23 +664,21 @@ test('redactArgvForLog: truncates ANY long token (prompt, --settings JSON, tool 
   assert.deepEqual(redactArgvForLog(staged), staged, 'a staged bare -p and its short followers pass through');
 });
 
-// ── always-on applied-env confirmation (Step 4) ──────────────────────────────
-
 test('a resolved card whose ANTHROPIC_MODEL equals the catalog id logs its routing env ONCE per process, readable, secrets as <set, N chars>', POSIX_SHIM, async () => {
   const realWarn = console.warn; const warnings = [];
   console.warn = (...a) => warnings.push(a.join(' '));
-  const prevDbg = process.env.WORCA_DEBUG_SPAWN; delete process.env.WORCA_DEBUG_SPAWN; // ungated path
+  const prevDbg = process.env.WORCA_DEBUG_SPAWN; delete process.env.WORCA_DEBUG_SPAWN;
   const opts = {
     model: 'claude-opus-4-8',
     modelEnv: {
-      ANTHROPIC_MODEL: 'claude-opus-4-8',                 // EQUALS the catalog id — wire-model line stays silent
+      ANTHROPIC_MODEL: 'claude-opus-4-8',
       ANTHROPIC_AUTH_TOKEN: 'tok-abcdef123456',
       ANTHROPIC_BASE_URL: 'https://user:pw@gw-once.example/v1',
     },
   };
   try {
     await runWithArgvDump(opts);
-    await runWithArgvDump(opts);                            // same card again: NOT logged twice
+    await runWithArgvDump(opts);
   } finally {
     console.warn = realWarn;
     if (prevDbg === undefined) delete process.env.WORCA_DEBUG_SPAWN; else process.env.WORCA_DEBUG_SPAWN = prevDbg;
@@ -778,8 +706,6 @@ test('a model env with no ANTHROPIC_* routing key (the Chat CLAUDE_CODE_* knob) 
   assert.equal(warnings.length, 0, `no console line at all: ${JSON.stringify(warnings)}`);
   assert.equal(events.filter((e) => e.type === 'stderr' && /spawn-debug|routing env/.test(e.text || '')).length, 0, 'no event either');
 });
-
-// ── gated spawn-debug (Step 5) ───────────────────────────────────────────────
 
 test('WORCA_DEBUG_SPAWN on: ONE stderr event with bin + argv + routing env; NO secret value leaks on either path', POSIX_SHIM, async () => {
   const SECRET = 'super-secret-token-value-9999';
@@ -822,8 +748,6 @@ test('WORCA_DEBUG_SPAWN on: ONE stderr event with bin + argv + routing env; NO s
   assert.ok(!all.includes('abc123456789'), 'header secret never printed');
 });
 
-// ── GitHub credentials never reach claude (src/core/github-credentials.mjs) ──
-
 test('no GitHub or Azure DevOps credential reaches claude: scrub off, scrub on with it allowlisted, or set by a model env', POSIX_SHIM, async () => {
   const ADO_KEYS = ['WORCA_ADO_TOKEN', 'WORCA_ADO_READ_TOKEN', 'WORCA_ADO_WRITE_TOKEN', 'AZURE_DEVOPS_EXT_PAT', 'WORCA_ADO_GIT_TOKEN', 'WORCA_ADO_BOARDS_TOKEN',
     'WORCA_BB_TOKEN', 'WORCA_BB_READ_TOKEN', 'WORCA_BB_WRITE_TOKEN', 'WORCA_BB_EMAIL', 'WORCA_BB_GIT_TOKEN', 'WORCA_BB_GIT_USER'];
@@ -832,8 +756,8 @@ test('no GitHub or Azure DevOps credential reaches claude: scrub off, scrub on w
   for (const k of keys) process.env[k] = `secret-${k}`;
   try {
     const dumps = [
-      await runWithEnvDump({}, { leak: 'x' }),                                              // Permissive / Normal: scrub off
-      await runWithEnvDump({ envScrub: true, envAllowlist: keys }),                         // Strict, allowlisted anyway
+      await runWithEnvDump({}, { leak: 'x' }),
+      await runWithEnvDump({ envScrub: true, envAllowlist: keys }),
       await runWithEnvDump({ modelEnv: { GH_TOKEN: 'from-model', ANTHROPIC_BASE_URL: 'http://p' } }),
     ];
     for (const d of dumps) {
@@ -849,7 +773,6 @@ test('no GitHub or Azure DevOps credential reaches claude: scrub off, scrub on w
   }
 });
 
-// ── skills registry §4.1: --plugin-dir per generated set plugin; extraSettings in the ONE --settings ────
 import { planClaudeInvocation, buildSettingsPayload } from '../src/core/claude-runner.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -923,7 +846,7 @@ test('runClaude FORWARDS pluginDirs and extraSettings to runReal (both reach the
   const bin = await fakeBin(dir, out);
   const plugins = [join(dir, 'skills', 'billing'), join(dir, 'skills', 'general')];
   const prevMock = process.env.WORCA_MOCK;
-  delete process.env.WORCA_MOCK;                       // must reach runReal, not runMock
+  delete process.env.WORCA_MOCK;
   try {
     await runClaude({ cwd: dir, bin, prompt: 'p', pluginDirs: plugins, extraSettings: { disableSkillShellExecution: true },
       permissionRules: { deny: ['Read(.env*)'] } });
@@ -939,7 +862,7 @@ test('runClaude FORWARDS pluginDirs and extraSettings to runReal (both reach the
 
 test('runClaude FORWARDS systemPromptMode to runReal (--system-prompt reaches the spawn; absent keeps the append flag)', POSIX_SHIM, async () => {
   const prevMock = process.env.WORCA_MOCK;
-  delete process.env.WORCA_MOCK;                       // must reach runReal, not runMock
+  delete process.env.WORCA_MOCK;
   const spawnArgv = async (extra) => {
     const dir = await tmp();
     const out = join(dir, 'argv.txt');
@@ -959,11 +882,6 @@ test('runClaude FORWARDS systemPromptMode to runReal (--system-prompt reaches th
     else process.env.WORCA_MOCK = prevMock;
   }
 });
-
-// ── #943: the fixed context a pipeline agent starts with ────────────────────
-// Tool schemas ride every call of an agent and its sub-agents. runOpts offers only the built-ins the agent is
-// allowed (--tools), only the run's own MCP servers where mcp.json holds them all (--strict-mcp-config), and turns
-// Claude Code's auto-memory off (the user's MEMORY.md of the repo the run checkout is a worktree of).
 
 test('#943 builtinToolsFor: allowed built-ins + WebFetch + ToolSearch; MCP grants and rule specifiers left out', () => {
   assert.deepEqual(builtinToolsFor(READ_WRITE_TOOLS), [...READ_WRITE_TOOLS, 'WebFetch', 'ToolSearch']);
@@ -1032,12 +950,6 @@ test('#943 runOpts: --tools, --strict-mcp-config and autoMemoryEnabled:false rea
   assert.equal('strictMcpConfig' in plain, false, 'a legacy run keeps every MCP server it loads natively');
   assert.ok(!buildClaudeArgs(plain).includes('--strict-mcp-config'));
 });
-
-// ── oversized sub-agent system prompt (the memory block): staged to a file ────
-// Windows caps the whole CreateProcess command line at 32,767 chars; the memory
-// block is the one free-text token GH #380 staging left inline. Above
-// SUBAGENT_PROMPT_INLINE_LIMIT it is written to `<dir>/subagent-system-prompt.md`
-// and delivered with --append-subagent-system-prompt-file (Claude Code >= 2.1.281).
 
 test('a 40 KB memory block leaves the command line short: the block rides --append-subagent-system-prompt-file and its bytes ride the file', () => {
   const BLOCK = 'x'.repeat(40_000);
@@ -1118,7 +1030,7 @@ test('the inline limit boundary: exactly SUBAGENT_PROMPT_INLINE_LIMIT stays inli
 test("a CLI that cannot read the file variant keeps today's inline argv", () => {
   const BLOCK = 'x'.repeat(40_000);
   const plan = planClaudeInvocation(
-    { ...BASE, appendSubagentSystemPrompt: BLOCK },   // subagentPromptFile absent
+    { ...BASE, appendSubagentSystemPrompt: BLOCK },
     { dir: '/stage' },
   );
   assert.equal(plan.args[plan.args.indexOf('--append-subagent-system-prompt') + 1], BLOCK);
@@ -1131,7 +1043,7 @@ test('runClaude forwards subagentPromptFile to the engine: a 40 KB block is file
   const bin = await fakeBin(dir, out);
   const BLOCK = 'x'.repeat(40_000);
   const prevMock = process.env.WORCA_MOCK;
-  delete process.env.WORCA_MOCK;                       // must reach the real engine, not runMock
+  delete process.env.WORCA_MOCK;
   try {
     await runClaude({
       cwd: dir, bin, prompt: 'p', permissionMode: 'acceptEdits',
@@ -1150,12 +1062,6 @@ test('runClaude forwards subagentPromptFile to the engine: a 40 KB block is file
   assert.ok(!existsSync(stagedPath), `staging dir cleaned up after the spawn: ${stagedPath}`);
 });
 
-// ── the final-argv guard: measure what spawn() actually gets ─────────────────
-// The block is filed when the CLI can read the file variant. This is the safety
-// net for everything else (an old CLI, a raised inline limit, the ungrouped
-// --agents JSON): over the OS cap the spawn is refused with a message naming the
-// offending flag and its size, never an opaque `spawn ENAMETOOLONG`.
-
 test('the final-argv guard refuses an oversized command line with a message naming the flag and its size', () => {
   assert.equal(ARGV_FINAL_LIMIT, process.platform === 'win32' ? 30_000 : null,
     'the cap leaves headroom under the Windows 32,767-char CreateProcess limit; no default final-argv cap elsewhere');
@@ -1165,11 +1071,9 @@ test('the final-argv guard refuses an oversized command line with a message nami
     return m.includes('too long') && m.includes('1000') && m.includes('--append-subagent-system-prompt') && m.includes('40000')
       && m.includes(String(argvLength('claude', big)));
   });
-  assertArgvWithinLimit('claude', ['-p', 'p'], { limit: 1_000 });   // under the limit: does not throw
-  // The catch-all names the JSON an ungrouped spawn carries, not the JSON's first key.
+  assertArgvWithinLimit('claude', ['-p', 'p'], { limit: 1_000 });
   assert.deepEqual(largestArgvToken(['--agents', 'x'.repeat(5_000)]), { flag: '--agents', index: 1, length: 5_000 });
   assert.deepEqual(largestArgvToken([]), { flag: null, index: -1, length: 0 });
-  // The largest token may itself be a flag: it names ITSELF, never the unrelated flag before it.
   assert.deepEqual(largestArgvToken(['--output-format', 'stream-json', '--permission-mode', 'dontAsk']),
     { flag: '--permission-mode', index: 2, length: '--permission-mode'.length });
 });
@@ -1181,7 +1085,7 @@ test('the final-argv guard\'s default follows the platform: Windows caps the lin
       'on Windows the default limit refuses an oversized line');
   } else {
     assert.equal(ARGV_FINAL_LIMIT, null, 'off Windows there is no default final-argv cap');
-    assertArgvWithinLimit('claude', huge);   // never throws with the platform default
+    assertArgvWithinLimit('claude', huge);
   }
   assert.throws(() => assertArgvWithinLimit('claude', huge, { limit: 30_000 }), /command line too long/,
     'an explicit numeric limit still throws on every platform');
@@ -1190,15 +1094,12 @@ test('the final-argv guard\'s default follows the platform: Windows caps the lin
 });
 
 test('the refusal names the flag that OWNS the largest token, and never interpolates a value that looks like a flag', () => {
-  // A larger argv where the biggest token is a flag: the message must not blame its neighbour.
   let flagOwner = null;
   try { assertArgvWithinLimit('claude', ['--output-format', 'stream-json', '--permission-mode', 'dontAsk'], { limit: 10 }); } catch (e) { flagOwner = e; }
   assert.ok(flagOwner, 'a small limit refuses the argv');
   assert.match(flagOwner.message, /--permission-mode/);
   assert.doesNotMatch(flagOwner.message, /--output-format/, 'the flag before the largest token owns nothing');
 
-  // A VALUE that begins with `--` is not a flag name: the owner lookup must not accept it, and
-  // the refusal must never paste it into the log.
   const valueLooksLikeFlag = ['--x', '--a-value-that-starts-with-dashes', 'z'.repeat(900)];
   assert.deepEqual(largestArgvToken(valueLooksLikeFlag), { flag: null, index: 2, length: 900 });
   let pasted = null;
@@ -1207,7 +1108,6 @@ test('the refusal names the flag that OWNS the largest token, and never interpol
   assert.doesNotMatch(pasted.message, /a-value-that-starts-with-dashes/);
   assert.match(pasted.message, /an argument with no flag/);
 
-  // The builder's own argv: the memory block is owned by the flag that carries it, by construction.
   const BLOCK = 'm'.repeat(40_000);
   const built = buildClaudeArgs({ ...BASE, appendSubagentSystemPrompt: BLOCK });
   assert.deepEqual(largestArgvToken(built),
@@ -1229,13 +1129,9 @@ test('a configured effort flag (WORCA_EFFORT_FLAG) is a known flag, so the refus
 });
 
 test('the final-argv guard measures Windows escaping: a quote-dense line the OS would refuse is refused', () => {
-  // Every embedded `"` costs one escaped character on the single CreateProcess line (and
-  // every backslash before a quote is doubled). A raw character count passes this argv while
-  // Windows, which escapes every `"`, sees a line over the cap — the exact opaque
-  // `spawn ENAMETOOLONG` this change exists to replace. The escaped measure must refuse it.
   const quotes = '"'.repeat(16_000);
   const argv = ['-p', 'p', '--append-subagent-system-prompt', quotes];
-  const raw = 6 + argv.reduce((n, a) => n + a.length + 3, 0);   // the OLD measure: raw chars only
+  const raw = 6 + argv.reduce((n, a) => n + a.length + 3, 0);
   assert.ok(raw < 30_000, `a raw character count alone would pass: ${raw}`);
   assert.ok(argvLength('claude', argv) > 30_000, `the escaped form is over the cap: ${argvLength('claude', argv)}`);
   assert.throws(() => assertArgvWithinLimit('claude', argv, { limit: 30_000 }), (err) => {
@@ -1244,16 +1140,13 @@ test('the final-argv guard measures Windows escaping: a quote-dense line the OS 
       && m.includes('--append-subagent-system-prompt') && m.includes('16000');
   });
 
-  // Backslashes immediately before a quote are doubled too (escaped quotes in JSON/code).
-  const escapedQuotes = '\\"'.repeat(500);                  // 500 × `\` + `"` = 1000 chars
+  const escapedQuotes = '\\"'.repeat(500);
   const baseline = 6 + ('--x'.length + 3) + (escapedQuotes.length + 3);
   assert.equal(argvLength('claude', ['--x', escapedQuotes]) - baseline, 1_000,
     'each `\\"` pair counts its quote and the backslash doubled before it');
 });
 
 test('the refusal ranks by the escaped measure, so a quote-dense block is named over a longer raw token', () => {
-  // Raw lengths rank the prompt (18,000) over the block (15,000); the escaped measure argvLength
-  // uses charges every `"` twice, so the block (30,000 after escaping) is the larger contributor.
   const argv = ['-p', 'p'.repeat(18_000), '--append-subagent-system-prompt', '"'.repeat(15_000)];
   assert.deepEqual(largestArgvToken(argv),
     { flag: '--append-subagent-system-prompt', index: 3, length: 15_000 });
@@ -1266,7 +1159,6 @@ test('the refusal ranks by the escaped measure, so a quote-dense block is named 
 });
 
 test('the guard never names the offending value itself, caps what it interpolates, and is never reclassified', () => {
-  // A value that begins with `--` must not name itself: the scan starts BEFORE the largest token.
   const selfMatch = '--' + 'x'.repeat(80_000);
   assert.deepEqual(largestArgvToken(['--append-system-prompt', selfMatch]),
     { flag: '--append-system-prompt', index: 1, length: selfMatch.length });
@@ -1277,8 +1169,6 @@ test('the guard never names the offending value itself, caps what it interpolate
   assert.ok(thrown.message.length < 500, `the refusal never pastes the value: ${thrown.message.length} chars`);
   assert.ok(thrown.message.includes('--append-system-prompt'), 'it names the nearest flag');
 
-  // A permanent configuration error is stamped `errorClass = null`, so the classifier never sniffs
-  // a size that happens to read as 401/429/500 into a retryable class.
   assert.equal(thrown.errorClass, null);
   const sizeReadsAsAuth = (() => {
     try { assertArgvWithinLimit('claude', ['--x', 'x'.repeat(401)], { limit: 1 }); } catch (e) { return e; }
@@ -1292,24 +1182,21 @@ test('an over-cap spawn is refused before the child starts, and leaves nothing b
   const tmproot = await tmp();
   const before = readdirSync(tmpdir()).filter((n) => n.startsWith('worca-claude-'));
   const prevMock = process.env.WORCA_MOCK;
-  delete process.env.WORCA_MOCK;                       // must reach the real engine, not runMock
+  delete process.env.WORCA_MOCK;
   try {
     await assert.rejects(
       runClaude({ cwd: tmproot, bin: join(tmproot, 'no-such-claude'), prompt: 'p',
         appendSubagentSystemPrompt: 'x'.repeat(120_000), argvInlineLimit: 500_000 }),
       (err) => /command line too long/.test(err.message)
-        && !/Failed to stage/.test(err.message)          // the staging prefix must not wrap the guard
-        && !/ENOENT/.test(err.message),                  // the guard ran BEFORE any spawn attempt
+        && !/Failed to stage/.test(err.message)
+        && !/ENOENT/.test(err.message),
     );
-    // A spawn that DID stage (a system prompt file on disk) and only then trips the
-    // guard still cleans the staging dir up: the throw is inside the existing catch.
-    // The ungrouped --agents JSON stays on the command line, so the guard must name it.
     await assert.rejects(
       runClaude({ cwd: tmproot, bin: join(tmproot, 'no-such-claude'), prompt: 'p',
         systemPrompt: 'SYS',
         agents: { big: { description: 'd', prompt: 'y'.repeat(120_000), tools: ['Read'] } } }),
       (err) => /command line too long/.test(err.message)
-        && /--agents/.test(err.message)                  // the catch-all names the real token
+        && /--agents/.test(err.message)
         && !/Failed to stage/.test(err.message),
     );
   } finally {
@@ -1325,7 +1212,7 @@ test('an over-cap argv is not refused on macOS/Linux: the spawn is attempted',
     const tmproot = await tmp();
     const before = readdirSync(tmpdir()).filter((n) => n.startsWith('worca-claude-'));
     const prevMock = process.env.WORCA_MOCK;
-    delete process.env.WORCA_MOCK;                       // must reach the real engine, not runMock
+    delete process.env.WORCA_MOCK;
     try {
       await assert.rejects(
         runClaude({ cwd: tmproot, bin: join(tmproot, 'no-such-claude'), prompt: 'p',

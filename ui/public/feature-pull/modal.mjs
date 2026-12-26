@@ -1,14 +1,7 @@
-// ui/public/feature-pull/modal.mjs — the document modal adapter the feature picker and the chat's two-choice dialogs
-// open on where the page has no modal of its own (New Run, Chat). `createDocumentModal({ document })` returns
-// `{ open(card, { trigger, first, canClose, onClose }), close(restore) }`: the card goes into a
-// `.viewer-modal.req-dlg-wrap` wrapper on `document.body` under a 'form' guard, so a backdrop click never closes it
-// (a refusal or a stray double-click keeps the overlay up), Escape closes it unless `canClose()` says a submit is out,
-// Tab stays inside the card, and focus goes back to `trigger` on close. `onClose` fires exactly once, however it closes.
-
 import { guardModal, focusables, trapTab } from '../modal-guard.mjs';
 
 export function createDocumentModal({ document: doc = globalThis.document } = {}) {
-  let current = null;   // { wrap, guard, trigger, onClose }
+  let current = null;
 
   function close(restore = true) {
     const cur = current;
@@ -33,7 +26,7 @@ export function createDocumentModal({ document: doc = globalThis.document } = {}
       kind: 'form',
       close: () => close(true),
       busy: () => (typeof canClose === 'function' ? !canClose() : false),
-      isDirty: () => false,   // Escape closes at once; the overlay owns its own unsaved-note handling
+      isDirty: () => false,
     });
     current = { wrap, guard, trigger, onClose };
     doc.body.append(wrap);

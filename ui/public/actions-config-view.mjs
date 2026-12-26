@@ -1,9 +1,3 @@
-// ui/public/actions-config-view.mjs
-// Pure DOM editors for Actions config (issue #529): the project editor (Setup, Actions,
-// Built in cards) and the workspace stack editor. Like team-policy-view.mjs: no fetch, no
-// network — app.js loads the config, saves what onSave hands back and shows server errors.
-// The listeners here are purely local (add/remove rows, inline port checks, refills).
-
 import { appendWithPageLinks, projectActionsHref } from './actions-view.mjs';
 import { button, h } from './dom.mjs';
 import { portProblem } from '../../src/shared/actions-ports.mjs';
@@ -48,7 +42,6 @@ function card(doc, cls, title, sub) {
 const val = (root, sel) => root.querySelector(sel)?.value ?? '';
 const orNull = (s) => (s.trim() ? s.trim() : null);
 
-/** The error text of a typed port, or null. The field is trimmed first, so a blank one or a padded `auto` reads as auto. */
 export function portError(v) {
   return portProblem(String(v ?? '').trim());
 }
@@ -58,7 +51,6 @@ function portValue(raw) {
   return /^\d+$/.test(s) ? Number(s) : s;
 }
 
-// ---- Project editor ------------------------------------------------------------------------
 function envRow(doc, row, onChange) {
   const r = h(doc, 'div', 'ac-env-row');
   const name = input(doc, 'mono ac-env-name', row?.name, 'e.g. PORT');
@@ -176,18 +168,13 @@ function readAction(row) {
   };
 }
 
-const BUILTIN_SETTING = new Set(['editor', 'terminal']);   // the two a Settings field can name
+const BUILTIN_SETTING = new Set(['editor', 'terminal']);
 
 function detectNote(entry) {
   if (entry === undefined) return '';
   return entry ? entry.label || 'found' : 'not found on this machine';
 }
 
-/**
- * The project's Actions config editor: Setup, Actions (inline editor) and Built in cards.
- * `detected` maps editor/terminal/fileManager to `{label}` or null (not found). onSave gets
- * (readEditorForm(root), saveButton); onTry gets (actionId, button).
- */
 export function renderProjectActionsEditor(cfg, { doc, detected = {}, onSave, onTry } = {}) {
   const root = h(doc, 'div', 'actions-config');
 
@@ -210,7 +197,6 @@ export function renderProjectActionsEditor(cfg, { doc, detected = {}, onSave, on
     box.checked = b[bi.key] !== false;
     line.append(box, h(doc, 'span', 'ac-builtin-label', bi.label));
     const note = bi.detect ? detectNote(detected?.[bi.key]) : '';
-    // Not found: say where to name one (Settings › Runs › Actions › Editor / Terminal), as a link.
     if (note) line.append(appendWithPageLinks(doc, h(doc, 'span', `ac-builtin-note${detected?.[bi.key] ? '' : ' muted'}`),
       detected?.[bi.key] || !BUILTIN_SETTING.has(bi.key) ? note : `${note} · set one in Settings › Runs › Actions`));
     builtinsCard.append(line);
@@ -225,7 +211,6 @@ export function renderProjectActionsEditor(cfg, { doc, detected = {}, onSave, on
   return root;
 }
 
-/** The config the project editor currently shows, in the stored shape (4.1). */
 export function readEditorForm(root) {
   return {
     setup: orNull(val(root, '.ac-setup')),
@@ -234,7 +219,6 @@ export function readEditorForm(root) {
   };
 }
 
-// ---- Workspace stack editor -----------------------------------------------------------------
 function stepEnvRow(doc, row) {
   const r = h(doc, 'div', 'ac-step-env-row');
   const remove = button(doc, 'Remove', { size: 'sm', cls: 'ac-remove-step-env' });
@@ -298,11 +282,6 @@ function memberLine(doc, m) {
   return line;
 }
 
-/**
- * The workspace's stack editor. `data` is GET /api/workspaces/:id/actions:
- * `{stacks, members:[{projectKey, name, alias, actions:[{id,label,kind}]}]}`. Steps run in
- * order; `{alias.NAME}` reaches a member's port variable. onSave gets (readStackForm(root), saveButton).
- */
 export function renderStackEditor(data, { doc, onSave } = {}) {
   const root = h(doc, 'div', 'actions-config ac-stacks');
   const members = data?.members || [];
@@ -328,7 +307,6 @@ export function renderStackEditor(data, { doc, onSave } = {}) {
   return root;
 }
 
-/** The stacks the stack editor currently shows, in the stored shape (4.2). */
 export function readStackForm(root) {
   return {
     stacks: [...root.querySelectorAll('.ac-stack')].map((el) => ({
@@ -344,16 +322,11 @@ export function readStackForm(root) {
   };
 }
 
-// ---- Server field errors --------------------------------------------------------------------
 const ACTION_FIELD_CLASS = { id: 'ac-f-id', label: 'ac-f-label', kind: 'ac-f-kind', cmd: 'ac-f-cmd', cmdWin32: 'ac-f-cmdwin32',
   cwd: 'ac-f-cwd', openUrl: 'ac-f-openurl', ready: 'ac-ready-port', env: 'ac-env-name' };
 const STACK_FIELD_CLASS = { id: 'ac-stack-id', label: 'ac-stack-label', kind: 'ac-stack-kind' };
 const STEP_FIELD_CLASS = { member: 'ac-step-member', action: 'ac-step-action', env: 'ac-step-env-name' };
 
-/**
- * The input an `ActionConfigError.field` names (src/core/actions/model.mjs), or null:
- * setup | actions[i](.key)(.env[j]) | stacks[i](.key) | stacks[i].steps[j](.member|.action|.env[k]).
- */
 export function editorFieldEl(root, field) {
   if (!root || !field) return null;
   if (field === 'setup') return root.querySelector('.ac-setup');
@@ -362,7 +335,6 @@ export function editorFieldEl(root, field) {
     const row = root.querySelectorAll('.ac-action')[Number(m[1])];
     if (!row) return null;
     if (m[2] === 'env' && m[3] != null) return row.querySelectorAll('.ac-env-row')[Number(m[3])]?.querySelector('.ac-env-name') || null;
-    // `ready` is a port OR an "output contains" text, depending on the kind select.
     if (m[2] === 'ready') return row.querySelector(row.querySelector('.ac-ready-kind')?.value === 'output' ? '.ac-ready-text' : '.ac-ready-port');
     return row.querySelector(`.${ACTION_FIELD_CLASS[m[2]] || 'ac-f-id'}`);
   }
@@ -370,7 +342,7 @@ export function editorFieldEl(root, field) {
   if (m) {
     const stack = root.querySelectorAll('.ac-stack')[Number(m[1])];
     if (!stack) return null;
-    if (m[2] === 'steps' && m[3] == null) return null;      // "a stack needs at least one step" → card alert
+    if (m[2] === 'steps' && m[3] == null) return null;
     if (m[2] === 'steps') {
       const step = stack.querySelectorAll('.ac-step')[Number(m[3])];
       if (!step) return null;

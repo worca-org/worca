@@ -1,11 +1,9 @@
-/* "How workspaces work" (FEAT-7): the list topbar's button pair + the walkthrough */
 .ws-top-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto;}
 @media (max-width:560px){
   .ws-screen-list .topbar{flex-wrap:wrap;}
   .ws-screen-list .topbar > div:first-child{flex:1 1 100%;min-width:0;}
   .ws-top-actions{flex-wrap:wrap;max-width:100%;}
 }
-/* Above the spotlight tour (.guide-layer 72–73): Create workspace can be pressed from the tour. */
 #workspace-guide-modal.viewer-modal{z-index:calc(var(--z-tip) + 5);}
 #workspace-guide-modal .wg-card{width:min(640px,100%);}
 .wg-head{display:flex;align-items:center;gap:10px;}
@@ -24,7 +22,6 @@
 .wg-line{fill:none;stroke:var(--wg-k);stroke-width:1.8;}
 .wg-arrow{fill:var(--wg-k);}
 .wg-label{fill:var(--ink-2);font:500 11px var(--sans);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round;}
-/* The real map's kind colours (workspace-pages.css --wm-k), on this picture's own names. */
 .wg-k-http{--wg-k:var(--blue);}
 .wg-k-topic{--wg-k:var(--amber);}
 .wg-k-pkg{--wg-k:var(--slate);}

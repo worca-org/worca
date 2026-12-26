@@ -1,6 +1,3 @@
-// test/ui-run-model-pill-engine.test.mjs — the run page's step pills show the model a node ran
-// with on the run's engine (cascading-settings-design.md §4.5): another engine's configured model
-// never ran, so it shows no pill (never a guess).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -32,7 +29,6 @@ test('stepModelByNode marks a node that ran the model its run\'s own overlay set
   assert.deepEqual(by.n1, { model: 'claude-opus-4-8', effort: 'max', perRun: true });
   assert.deepEqual(by.n3, { model: 'my-proxy', effort: '' }, 'the cell ran another model (a pinned pair or the run\'s engine won): not marked');
   assert.match(window.__np.stepModelPillHtml(by.n1), /<span class="sub-model-pill" title="Picked for this run only">/);
-  // Visible too (a title is hover-only: touch, keyboard and screen-reader users never get it), like " · bridged".
   assert.match(window.__np.stepModelPillHtml(by.n1), />Opus 4\.8 · max · this run<\/span>$/);
   assert.doesNotMatch(window.__np.stepModelPillHtml(by.n3), /this run/);
   assert.doesNotMatch(window.__np.stepModelPillHtml(by.n3), /title=/);

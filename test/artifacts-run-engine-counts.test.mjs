@@ -14,7 +14,7 @@ describe('runEngineCounts', () => {
     ins.run('a1', '2026-10-01T00:00:00Z', JSON.stringify({ runEngine: 'codex' }));
     ins.run('a2', '2026-10-02T00:00:00Z', JSON.stringify({ runEngine: 'codex' }));
     ins.run('a3', '2026-10-03T00:00:00Z', null);
-    ins.run('a4', '2026-01-01T00:00:00Z', JSON.stringify({ runEngine: 'copilot' }));   // outside the window
+    ins.run('a4', '2026-01-01T00:00:00Z', JSON.stringify({ runEngine: 'copilot' }));
     assert.deepEqual(runEngineCounts('pk', '2026-07-01T00:00:00Z'), { codex: 2, claude: 1 });
     assert.deepEqual(runEngineCounts('other', '2026-07-01T00:00:00Z'), {});
   });

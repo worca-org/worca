@@ -1,30 +1,15 @@
-// The Design stage's overlay (SPEC section 3, L4.1): one element per cursor and per mark, drawn in the build doc's
-// coordinates inside the scaled `.frame-box`, so a mark sits on its element at every zoom and `--k` keeps strokes,
-// handles and tags at screen size. Marks live in `.overlay-clip`, clipped to the frame; cursors live in their own
-// layer beside it, so they can reach the stage edge when the page is zoomed out. Every string reaches the DOM as
-// text, and `--crew` is written only from a cursor's `crew` token name. It reaches the DOM and the timers only through
-// its arguments, and does nothing until `paint` or `leave`.
-//
-// R7's fallback (tools/spikes/design-stage-r7-r20/RESULTS.md): WebKit trails a sandboxed frame's scroll by a 50 ms
-// frame, so the marks hide while the scroll moves and come back once it rests. The cursors stay.
-
 import { svg } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { guideSpan } from './kind-view.mjs';
 
-// The mock's `_arrow`, drawn 16 by 17 by `.dz-cursor > svg` (scale 1.14).
 const ARROW = 'M0 0L4.4 14.6L7.2 8.6L13.8 6.2Z';
 
-// Glide (as the mock times it, in document px): a hop up to 48 px takes 120 ms, else 320 ms plus 1 s per 1800 px, 340-950 ms.
 const HOP_PX = 48;
 const HOP_MS = 120;
 const GLIDE_MIN_MS = 340;
 const GLIDE_MAX_MS = 950;
-// As in the mock: a trail only past 26 screen px; a tag only on a mark wider than 30 screen px.
 const TRAIL_MIN_PX = 26;
 const TAG_MIN_PX = 30;
-// Where a cursor enters (a builder 4 screen px in, a lead 6, both 6 px below its place, as in the mock) and leaves
-// (24 screen px past the edge, a row of 24 px chosen by its colour, L4.8).
 const ENTER_IN_PX = 4;
 const LEAD_IN_PX = 6;
 const ENTER_DROP = 6;
@@ -33,16 +18,10 @@ const LEAVE_ROW = 24;
 const LEAVE_QUICK_MS = 400;
 const LEAVE_MS = 500;
 const LEAVE_STEP_MS = 100;
-// A wheel over a cursor lets the wheels through to the frame for this long.
 const PASS_MS = 200;
-// R7: the marks come back this long after the scroll's last move; under reduced motion the stage paints every 500 ms,
-// so the rest outlasts that beat.
 const SCROLL_REST_MS = 200;
 const SCROLL_REST_REDUCED_MS = 600;
 
-// Mark kinds, bottom to top. `rect` kinds take `left/top/width/height` from `[x, y, w, h]`. A kind reads the marks'
-// `list` when it names one, else its own `name`: a board's tiles (P7) are an edge and an `N job` chip, placed at the
-// tile's bottom left (`anchor`), both under P4's own marks. Neither takes a press.
 const KINDS = [
   { name: 'tileEdges', list: 'tiles', cls: 'dz-tile-edge', rect: true },
   { name: 'tileChips', list: 'tiles', cls: 'dz-tile-chip', anchor: true },
@@ -66,10 +45,6 @@ const glideMs = (dist) => (dist <= HOP_PX ? HOP_MS
 const edgeOf = (layout) => (num(layout.stageW) - num(layout.ox)) / layout.s;
 const crewVar = (crew) => `var(${crew})`;
 const isRect = (r) => Array.isArray(r) && r.length === 4;
-/**
- * A rect mark cut at its tile, as the mock clips it: `inset()` from the mark's own box, negative where the tile is
- * larger, rounded as the tile. Its tag and handles are its children, so they are cut too.
- */
 function tileClip([x, y, w, h], [cx, cy, cw, ch]) {
   const top = num(cy) - num(y);
   const right = num(x) + num(w) - num(cx) - num(cw);
@@ -78,13 +53,6 @@ function tileClip([x, y, w, h], [cx, cy, cw, ch]) {
   return `inset(${px(top)} ${px(right)} ${px(bottom)} ${px(left)} round var(--r-md))`;
 }
 
-/**
- * @param {{ doc: Document, win: { requestAnimationFrame: Function, cancelAnimationFrame: Function,
- *   setTimeout: Function, clearTimeout: Function }, host: HTMLElement, reduced?: () => boolean,
- *   onCursor?: (agentId: string) => void }} deps  `host` is the `.frame-box`.
- * @returns {{ paint: (p: { cursors: object[], marks: object, layout: object, scroll: {x: number, y: number},
- *   hidden: boolean }) => void, leave: (effect: object, layout: object) => void, destroy: () => void }}
- */
 export function createOverlay({ doc, win, host, reduced = () => false, onCursor }) {
   const clip = doc.createElement('div');
   clip.className = 'overlay-clip';
@@ -97,15 +65,15 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
   cursorLayer.setAttribute('aria-hidden', 'true');
   host.append(clip, cursorLayer);
 
-  const live = new Map(); // agentId -> cursor record, in place or entering
-  const agentOf = new WeakMap(); // cursor element -> agentId
-  const marks = new Map(KINDS.map((k) => [k.name, new Map()])); // kind -> key -> element
-  const kindAt = new WeakMap(); // mark element -> its index in KINDS
-  const tagOf = new WeakMap(); // mark element -> its tag
+  const live = new Map();
+  const agentOf = new WeakMap();
+  const marks = new Map(KINDS.map((k) => [k.name, new Map()]));
+  const kindAt = new WeakMap();
+  const tagOf = new WeakMap();
   const timers = new Set();
   const frames = new Set();
-  let seen = new Map(); // the last paint's cursors by agentId, hidden or not
-  let dropped = new Map(); // the cursors the last paint dropped, for a `leave` that comes after it
+  let seen = new Map();
+  let dropped = new Map();
   let lastLayout = null;
   let lastScroll = null;
   let hidden = false;
@@ -134,7 +102,6 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
     frames.delete(id);
   };
 
-  // A cursor: the arrow, then a label holding the job and, when parked off screen, an arrow icon.
   function makeCursor(id, crew) {
     const el = doc.createElement('div');
     el.className = 'dz-cursor';
@@ -170,7 +137,6 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
     cur.el.style.setProperty('--x', px(cur.x));
     cur.el.style.setProperty('--y', px(cur.y));
   }
-  // Glide to (x, y); a cursor already in place leaves a trail on a long move.
   function glide(cur, x, y, trail) {
     const dist = Math.hypot(x - cur.x, y - cur.y);
     if (!(dist > 0)) return;
@@ -240,7 +206,6 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
     }
   }
 
-  // A mark's tag, as text; none when its text is empty or the mark is 30 screen px wide or less.
   function setTag(el, text, show, ui) {
     let tag = tagOf.get(el);
     if (!show || typeof text !== 'string' || !text) {
@@ -256,8 +221,6 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
     }
     if (tag.textContent !== text) tag.textContent = text;
   }
-  // A new mark goes under every mark of a later kind, so the kinds keep their order without moving a live element
-  // (a move would restart a guide's sweep).
   function insertMark(el, k) {
     kindAt.set(el, k);
     let before = null;
@@ -282,7 +245,6 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
       el.style.width = px(w);
       el.style.height = px(h);
       if (kind.name === 'meters') el.style.position = 'absolute';
-      // A box or wireframe on a tile is cut at the tile's rounded edge (p8t1).
       el.style.setProperty('clip-path', isRect(m.clip) ? tileClip(m.rect, m.clip) : '');
       setTag(el, kind.name === 'meters' ? m.text : m.tag, num(w) * s > TAG_MIN_PX, kind.ui === true);
     } else if (kind.anchor) {
@@ -298,7 +260,6 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
       el.style.top = px(m.y);
       setTag(el, m.tag, true, false);
     } else if (m.kind === 'v') {
-      // On a tile the guide stops at the tile's top and bottom.
       const span = guideSpan(m.clip);
       const y0 = span ? Math.max(num(m.y0), span.v[0]) : num(m.y0);
       const y1 = span ? Math.min(num(m.y1), span.v[1]) : num(m.y1);
@@ -307,7 +268,6 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
       el.style.height = px(Math.max(0, y1 - y0));
       el.style.setProperty('--d', `${Math.round(num(m.ms))}ms`);
     } else {
-      // On a tile the guide runs the tile's width; otherwise CSS gives it the page's. A guide keeps its tile for life.
       const span = guideSpan(m.clip);
       el.style.top = px(m.y);
       if (span) {
@@ -354,7 +314,6 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
     });
   }
 
-  // R7: hide the marks while the scroll moves; each move pushes their return back.
   function scrollMoved() {
     clip.style.visibility = 'hidden';
     cancel(restTimer);
@@ -369,7 +328,6 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
     const id = el && !el.classList.contains('is-leaving') ? agentOf.get(el) : null;
     if (id) onCursor?.(id);
   });
-  // The layer itself takes no pointer events, so a wheel that reaches it came from a cursor.
   cursorLayer.addEventListener('wheel', () => {
     cursorLayer.classList.add('is-pass');
     cancel(passTimer);
@@ -392,12 +350,9 @@ export function createOverlay({ doc, win, host, reduced = () => false, onCursor 
       if (lastScroll && (lastScroll.x !== sx || lastScroll.y !== sy)) scrollMoved();
       lastScroll = { x: sx, y: sy };
       paintCursors(cursors, layout);
-      // Hide cursors keeps the pins and a board's tiles: they label the page, not an agent.
       paintMarks(hidden ? { pins: all?.pins, tiles: all?.tiles } : all, layout);
     },
 
-    // A process ended: its cursor flies past the stage's right edge and removes itself. Under reduced motion, or
-    // while cursors are hidden, it is gone at once.
     leave(effect, layout) {
       if (destroyed || !effect || typeof effect.agentId !== 'string') return;
       const id = effect.agentId;

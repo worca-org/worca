@@ -1,8 +1,3 @@
-// test/night-decider-harness.test.mjs — the run harness hands the nightDecider the RESOLVED model and
-// effort (Settings › Away mode › Decided by / Effort), routes and prices it as that model, and names it
-// on the decision record and the "Night decider" sub-agent row. A model that cannot run falls back to
-// the run's model with ONE run-log line. Sandboxes HOME (settings.json) + WORCA_HOME + the catalog
-// test-guard opt-in (WORCA_TEST_ALLOW_HOME_FALLBACK), like model-cost-override-surfaces.test.mjs.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -16,14 +11,13 @@ import { prepare } from '../src/core/db.mjs';
 import { readNightDecisions } from '../src/core/night/store.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);                                  // sqlite under WORCA_HOME
+useTempHome(after);
 let home; const prev = {};
 before(async () => {
   home = tmpDir('worca-night-dm-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home;
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';    // the catalog reads the sandboxed settings.json
-  // A global model on its own endpoint that prices at $0: proves env AND cost follow the decider model.
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   await addGlobalModel({ id: 'onprem', env: { ANTHROPIC_BASE_URL: 'https://p' }, cost: { free: true } });
 });
 after(async () => {
@@ -52,12 +46,10 @@ async function settle(clock, done) {
   }
 }
 const QA = [{ id: 'a', question: 'A?', options: ['x', 'y'] }];
-/** A nightDecider spawn that records what it was handed and reports $0.05. */
 function recordingRun() {
   const seen = [];
   const run = async (o) => {
     seen.push(o);
-    // The engine adapters emit the normalized vocabulary (claude-events.mjs): a result carries its own usage.
     o.onEvent({ type: 'result', text: '', costUsd: 0.05, isError: false, usage: { input_tokens: 3, output_tokens: 2 } });
     return { text: '{"decisions":[{"id":"a","choice":"y","confidence":90,"rationale":"fits","reversible":true,"scores":{}}]}' };
   };
@@ -200,7 +192,6 @@ test('a Codex run with no model: the decider runs on Worca\'s Deep default (#145
   await answerOne(orch, clock, 'cx3');
   assert.equal(seen[0].model, 'gpt-5.6-sol');
   assert.equal(seen[0].effort, 'max');
-  // A model that does not offer `max` (Haiku 4.5 only offers medium/high) still drops to medium, said once.
   await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1, deciderModel: 'claude-haiku-4-5', deciderEffort: 'max' });
   const { run: run2, seen: seen2 } = recordingRun();
   const orch2 = createOrchestrator({ projectDir: '/tmp/night-dm-codex3b', nightClock: clock, nightRunClaude: run2 });
@@ -212,10 +203,7 @@ test('a Codex run with no model: the decider runs on Worca\'s Deep default (#145
   assert.equal(logged.filter((l) => /does not offer effort "max"/.test(l.text)).length, 1, JSON.stringify(logged));
 });
 
-// ── Away mode cost visibility (T2): every review is booked as its own "away" share ─────────────
 const U1200 = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-/** A review that streams ONE message as two content blocks (same id, same usage) and then blocks:
- *  `onAbort` decides how it ends once the run's signal fires. `entered` flips once the CLI "runs". */
 function streamingRun(onAbort = (rej) => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))) {
   const st = { entered: false };
   st.run = (o) => new Promise((res, rej) => {
@@ -257,7 +245,7 @@ test('a resumed run (a new harness on the SAME pipeline) never overwrites the fi
   const dir = tmpDir('night-aux2-');
   try {
     const pipeline = await createPipeline(dir, { prompt: 'resume twice' });
-    for (const qid of ['c2a', 'c2b']) {                           // first run, then the resumed harness
+    for (const qid of ['c2a', 'c2b']) {
       const clock = fakeClock();
       const orch = createOrchestrator({ projectDir: dir, nightClock: clock, nightRunClaude: recordingRun().run, claude: { model: 'claude-sonnet-5-5' } });
       orch.pipeline = { id: pipeline.id, dir: pipeline.dir, promptText: 'resume twice' };
@@ -267,7 +255,6 @@ test('a resumed run (a new harness on the SAME pipeline) never overwrites the fi
     const rows = prepare("SELECT id, cost_usd FROM sub_agents WHERE pipeline_id = ? AND subagent_type = 'night-decider'").all(pipeline.id);
     assert.equal(rows.length, 2, JSON.stringify(rows));
     assert.deepEqual(rows.map((r) => r.cost_usd), [0.05, 0.05]);
-    // The answer's review fields survive night_decisions (History reads them from there).
     const saved = readNightDecisions(pipeline.id);
     assert.deepEqual(saved.map((d) => [d.reviewId, d.reviewStatus, d.costUsd, d.tokens]).sort(), rows.map((r) => [r.id, 'finished', 0.05, 5]).sort());
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 3 }); }
@@ -281,10 +268,10 @@ test('the user answers while the review runs: a "stopped" row with its tokens, a
   const orch = createOrchestrator({ projectDir: join(tmpdir(), 'night-aux3'), nightClock: clock, nightRunClaude: r.run, claude: { model: 'claude-sonnet-5-5' } });
   const { booked, floors } = spyBooking(orch);
   const p = orch._ask({ id: 'c3', kind: 'clarify', questions: QA, executionId: 'n_impl:1', nodeId: 'n_impl' });
-  await clock.tick(60_000);                                      // grace is up: the review starts…
-  await settle(clock, () => r.entered);                          // …and is running inside the CLI
+  await clock.tick(60_000);
+  await settle(clock, () => r.entered);
   assert.equal(r.entered, true, 'the review spawned');
-  assert.equal(orch.answer('c3', { answers: [{ id: 'a', choice: 'x' }] }, 'local'), true);   // the user wins the race
+  assert.equal(orch.answer('c3', { answers: [{ id: 'a', choice: 'x' }] }, 'local'), true);
   assert.deepEqual(await p, { answers: [{ id: 'a', choice: 'x' }] });
   await settle(clock, () => deciderRows(orch).length === 1 && !orch._night.deciding);
   assert.deepEqual(booked, [], 'nothing booked to the total');
@@ -293,7 +280,7 @@ test('the user answers while the review runs: a "stopped" row with its tokens, a
   assert.equal(row.tokens, 1200, 'message m1 counted once, not per content block');
   assert.equal(floors.length, 1);
   assert.deepEqual(floors[0].slice(0, 2), ['n_impl:1', 'away']);
-  assert.ok(Math.abs(floors[0][2] - 0.004) < 1e-9, `the sonnet list-price floor: ${floors[0][2]}`);   // 1000×$2 + 200×$10 per Mtok
+  assert.ok(Math.abs(floors[0][2] - 0.004) < 1e-9, `the sonnet list-price floor: ${floors[0][2]}`);
   assert.equal(orch.nightDecision('c3'), null, 'the user answered: no Away mode answer');
 });
 
@@ -305,7 +292,7 @@ test('answered before the review spawned: nothing ran, so no row and no lower bo
   const orch = createOrchestrator({ projectDir: join(tmpdir(), 'night-aux4'), nightClock: clock, nightRunClaude: r.run, claude: { model: 'claude-sonnet-5-5' } });
   const { booked, floors } = spyBooking(orch);
   const p = orch._ask({ id: 'c4', kind: 'clarify', questions: QA, executionId: 'n_impl:1' });
-  await clock.tick(60_000);                                      // the decision started (deciding) but has not spawned yet
+  await clock.tick(60_000);
   assert.equal(orch._night.deciding, true);
   orch.answer('c4', { answers: [{ id: 'a', choice: 'x' }] }, 'local');
   await p;
@@ -341,7 +328,7 @@ test('a review that times out still answers (flagged); the answer says it was st
   await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1 });
   await setNightModeToggle('on');
   const clock = fakeClock();
-  const run = async (o) => {                                     // the 5-min timeout aborts the CLI from inside
+  const run = async (o) => {
     o.onEvent({ type: 'assistant', raw: { type: 'assistant', message: { id: 'm1', usage: U1200 } } });
     throw Object.assign(new Error('aborted'), { name: 'AbortError' });
   };
@@ -364,7 +351,7 @@ test('a reply with no priced result frame is a stopped review with a lower bound
   const clock = fakeClock();
   const run = async (o) => {
     o.onEvent({ type: 'assistant', raw: { type: 'assistant', message: { id: 'm1', usage: U1200 } } });
-    o.onEvent({ type: 'result', raw: { type: 'result', usage: U1200 } });       // a result that carried no cost
+    o.onEvent({ type: 'result', raw: { type: 'result', usage: U1200 } });
     return { text: '{"decisions":[{"id":"a","choice":"y","confidence":90,"rationale":"fits","reversible":true,"scores":{}}]}' };
   };
   const orch = createOrchestrator({ projectDir: join(tmpdir(), 'night-aux7'), nightClock: clock, nightRunClaude: run, claude: { model: 'claude-sonnet-5-5' } });
@@ -430,10 +417,10 @@ test('a decider model with no list price: the stopped review is counted, not pri
 
 test('no model configured (the CLI\'s default): the lower bound is priced at the model the review\'s own messages named', async () => {
   await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1 });
-  await setModelRoles({ claude: { deep: { cliDecides: true } } });   // #1450: only "Let Claude Code decide" leaves the decider model-less
+  await setModelRoles({ claude: { deep: { cliDecides: true } } });
   try {
     await setNightModeToggle('on');
-    const stopAfter = (model) => async (o) => {                    // one streamed message, then the timeout
+    const stopAfter = (model) => async (o) => {
       o.onEvent({ type: 'assistant', raw: { type: 'assistant', message: { id: 'm1', ...(model ? { model } : {}), usage: U1200 } } });
       throw Object.assign(new Error('aborted'), { name: 'AbortError' });
     };
@@ -445,7 +432,7 @@ test('no model configured (the CLI\'s default): the lower bound is priced at the
       await settle(clock, () => !orch.pendingQuestion); await p;
       return [floors.map((f) => f[2]), orch.nightDecision(qid).floorUsd];
     };
-    const named = await floorFor(stopAfter('claude-sonnet-5-5'), {}, 'c11');      // no decider model, no run model
+    const named = await floorFor(stopAfter('claude-sonnet-5-5'), {}, 'c11');
     assert.ok(Math.abs(named[0][0] - 0.004) < 1e-9, `priced at the streamed message.model: ${named[0][0]}`);
     assert.ok(Math.abs(named[1] - 0.004) < 1e-9, `the record carries it: ${named[1]}`);
     assert.deepEqual(await floorFor(stopAfter(null), {}, 'c12'), [[null], null], 'no model anywhere: counted, not priced');
@@ -461,10 +448,9 @@ test('a clarifier ask names only its node: the review books on that node\'s open
   const orch = createOrchestrator({ projectDir: join(tmpdir(), 'night-aux14'), nightClock: clock, nightRunClaude: recordingRun().run, claude: { model: 'claude-sonnet-5-5' } });
   orch.state.steps.push(
     { key: 'x:n_clar:1', executionId: 'x:n_clar:1', nodeId: 'n_clar', status: 'start', costUsd: 0 },
-    { key: 'x:n_side:1', executionId: 'x:n_side:1', nodeId: 'n_side', status: 'start', costUsd: 0 },   // a parallel sibling, started later
+    { key: 'x:n_side:1', executionId: 'x:n_side:1', nodeId: 'n_side', status: 'start', costUsd: 0 },
   );
   const { booked } = spyBooking(orch);
-  // graph/executor.mjs: the clarifier's asks carry the node, never the execution.
   const p = orch._ask({ id: 'c14', kind: 'clarify', questions: QA, nodeId: 'n_clar' });
   await settle(clock, () => !orch.pendingQuestion); await p;
   assert.deepEqual(booked, [[0.05, 'x:n_clar:1', 'away']]);
@@ -492,8 +478,6 @@ test('a clarifier review the user cuts books on the clarifier, even when the nex
   await setNightModeToggle('on');
   const clock = fakeClock();
   let orch;
-  // The user's answer ends the ask at once, but the cut CLI settles only when its process closes. In
-  // that gap the clarifier finishes and the scheduler starts the next node, whose clock runs.
   const r = streamingRun((rej) => {
     orch.state.steps[0].status = 'done';
     orch.state.steps.push({ key: 'x:n_plan:1', executionId: 'x:n_plan:1', nodeId: 'n_plan', status: 'start', costUsd: 0, runningSince: Date.now() });

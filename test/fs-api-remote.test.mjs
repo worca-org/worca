@@ -1,8 +1,3 @@
-// test/fs-api-remote.test.mjs — the folder browser and folder-path routes on a hosted Worca.
-// A separate file because REMOTE_MODE is fixed when ui/server.mjs is imported (as
-// api-actions-remote.test.mjs). With the terminal and actions off, a signed-in person may
-// browse, add and install only inside Worca's own folders (src/core/fs-scope.mjs);
-// WORCA_TERMINAL_REMOTE=1 or WORCA_ACTIONS_REMOTE=1 lifts the limit (read per request).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -26,7 +21,6 @@ const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK', 'WORCA_ALLO
 const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 let base, homeDir, projects, outside, srv, port, linked = false;
 
-/** A request through the public Host with a valid Access token (a signed-in person). */
 function remote(method, path, body) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((res, rej) => {
@@ -61,7 +55,7 @@ before(async () => {
   await mkdir(join(outside, 'secret'), { recursive: true });
   await mkdir(join(projects, '.secret'), { recursive: true });
   await mkdir(join(projects, 'app', '.git'), { recursive: true });
-  try { await symlink(outside, join(projects, 'escape'), 'dir'); linked = true; } catch { /* no symlink perms */ }
+  try { await symlink(outside, join(projects, 'escape'), 'dir'); linked = true; } catch {}
   process.env.WORCA_HOME = homeDir;
   process.env.HOME = base;
   process.env.USERPROFILE = base;
@@ -73,7 +67,6 @@ before(async () => {
   process.env.WORCA_CF_ACCESS_AUD = AUD;
   for (const k of ['WORCA_ACTIONS_REMOTE', 'WORCA_TERMINAL_REMOTE', 'WORCA_DATA_DIR', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME']) delete process.env[k];
   _resetForTests();
-  // Registry entries from before the limit existed (any path could be added): they must not widen it.
   const { addProject } = await import('../src/core/projects.mjs');
   await addProject({ name: 'old-outside', path: outside });
   await addProject({ name: 'old-base', path: base });
@@ -268,10 +261,10 @@ test('remote mode: registered projects, broad roots and hidden folders do not wi
 
 test('remote mode, no projects root configured: the OS home stays browsable and addable (S50: today\'s rule); outside it is refused', async () => {
   const prevRoot = process.env.WORCA_PROJECTS_ROOT;
-  const elsewhere = await realpath(tmpDir('worca-cc-fsremote-else-'));   // outside HOME (= base)
+  const elsewhere = await realpath(tmpDir('worca-cc-fsremote-else-'));
   const mine = join(base, 'mine');
   const def = join(homeDir, '.worca-cc', 'projects');
-  delete process.env.WORCA_PROJECTS_ROOT;                 // the default root, <worcaHome>/projects (U6)
+  delete process.env.WORCA_PROJECTS_ROOT;
   try {
     await mkdir(mine, { recursive: true });
     const blank = await dirs('');
@@ -281,9 +274,9 @@ test('remote mode, no projects root configured: the OS home stays browsable and 
     refused(await dirs(elsewhere));
     assert.equal((await remote('GET', `/api/projects/probe?path=${encodeURIComponent(mine)}`)).status, 200, 'the probe follows the same roots');
     refused(await remote('GET', `/api/projects/probe?path=${encodeURIComponent(elsewhere)}`));
-    refused(await remote('GET', `/api/projects/probe?path=${encodeURIComponent(join(homeDir, '.worca-cc', 'store'))}`));   // the Worca home stays hidden
+    refused(await remote('GET', `/api/projects/probe?path=${encodeURIComponent(join(homeDir, '.worca-cc', 'store'))}`));
     await mkdir(def, { recursive: true });
-    refused(await dirs(join(homeDir, '.worca-cc')));             // the Worca home stays a hidden folder of home (today's rule)
+    refused(await dirs(join(homeDir, '.worca-cc')));
     assert.equal((await dirs('')).body.path, base, 'the default projects root is never a start');
     await mkdir(join(def, 'site'), { recursive: true });
     assert.equal((await dirs(def)).status, 200, 'the default projects root (in the Worca home, a hidden folder of home) is browsable');
@@ -291,7 +284,7 @@ test('remote mode, no projects root configured: the OS home stays browsable and 
     assert.equal(inDefault.status, 200, JSON.stringify(inDefault.body));
     const add = await remote('POST', '/api/projects', { name: 'mine', path: mine });
     assert.equal(add.status, 200, JSON.stringify(add.body));
-    if (linked) {                                                // a link in place of the projects folder is not a root
+    if (linked) {
       const store = join(homeDir, '.worca-cc', 'store', 'x');
       await mkdir(store, { recursive: true });
       await rm(def, { recursive: true, force: true });
@@ -330,7 +323,7 @@ test('remote mode (#693): the probe offers an enclosing repository root only ins
     assert.equal(outRoots.status, 200, JSON.stringify(outRoots.body));
     assert.equal(outRoots.body.insideRepo, true);
     assert.equal('repoRoot' in outRoots.body, false, 'a root outside the allowed folders is not disclosed');
-    process.env.WORCA_ACTIONS_REMOTE = '1';                       // not limited: the root is offered
+    process.env.WORCA_ACTIONS_REMOTE = '1';
     assert.equal((await remote('GET', `/api/projects/probe?path=${encodeURIComponent(probe693)}`)).body.repoRoot, homeDir);
   } finally {
     for (const d of [join(projects, 'other', '.git'), join(homeDir, '.git'), docs, probe693]) await rm(d, { recursive: true, force: true });

@@ -1,5 +1,3 @@
-// Export to a tracker on its own (ui/public/requirements/export-dialogs.mjs), over a stand-in page: what each dialog asks the page for,
-// and that an answer which comes after its dialog has gone changes nothing.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';
@@ -17,10 +15,8 @@ const FIELDS = { conn: CONN, connection: 'acme', project: { value: 'SHOP', label
 const PREVIEW = { tracker: 'Jira', key: null, previewHash: 'h1', changes: [], fields: FIELDS, edited: false, gone: false, ticket: { description: '## Goal' } };
 const AGAIN = { ...PREVIEW, key: 'SHOP-123', link: { key: 'SHOP-123', madeOn: '26 Oct', lastOn: '26 Oct' }, changes: [{ line: 'Goal changed', id: null }] };
 
-/** An answer that waits until the test lets it go. */
 const held = () => { let give; const p = new Promise((r) => { give = r; }); return { route: () => p, give }; };
 
-/** The export over a stand-in page that has the feature `seq` on screen: every dialog it opens, and the page calls it made. */
 function rig({ seq = 7 } = {}) {
   const host = page.body('<main id="host"><button data-ui="menu-export">Export</button></main>').querySelector('#host');
   const state = { seq, gen: 0, dialog: null, refills: 0, shown: [], said: [] };
@@ -236,7 +232,6 @@ const SAVED = { ...CONN, trackerProject: 'SHOP', issueType: '1', priority: null,
 const OPTIONS = { projects: [{ value: 'SHOP', label: 'Shop' }], issueTypes: [{ value: '1', label: 'Story' }, { value: '2', label: 'Bug' }], priorities: [], criteriaFields: [] };
 const REFUSED = { status: 502, body: { error: 'no answer' } };
 const LINKED = feature({}, { link: LINK });
-/** The comment dialog of a linked feature, reached through Export again. */
 const toComment = async (r) => {
   page.click(r.item(LINKED, 'mi-export'));
   await page.settle();
@@ -296,7 +291,7 @@ test('while a comment is on its way a second press sends nothing, and the way ba
   await page.settle();
   const add = r.ui('comment-add');
   page.click(add);
-  add.dispatchEvent(new page.window.Event('click'));   // reaches a disabled button too
+  add.dispatchEvent(new page.window.Event('click'));
   page.click(r.ui('export-back'));
   assert.notEqual(r.state.dialog, null);
   hold.give({ action: 'commented', key: 'SHOP-123', feature: LINKED });

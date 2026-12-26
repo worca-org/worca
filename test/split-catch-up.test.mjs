@@ -1,4 +1,3 @@
-// test/split-catch-up.test.mjs — tools/split-catch-up.mjs in-process with fakes: arguments, M, one target, --all, never a push.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
@@ -32,7 +31,6 @@ test('ownRoutes: added app./router. routes in the patch', () => {
     ['GET /api/settings/catch-up-fixture', 'POST /api/x/y']);
 });
 
-// the fakes used by the catchUpOne cases
 function fakes({ mergeCode = 0, applyCode = 0, unmerged = '', appliedFiles = {} } = {}) {
   const calls = [];
   const run = (cmd, args) => {
@@ -58,7 +56,6 @@ function fakes({ mergeCode = 0, applyCode = 0, unmerged = '', appliedFiles = {} 
 const CTX = { rehearsal: true, m: 'm'.repeat(40), mParent: 'h'.repeat(40), mRepo: '/m', devRepo: '/m', devRef: 'm'.repeat(40), splitter: '/splitter', devTree: '/m' };
 const T = { key: '#7', branch: 'feat/old', title: 'feat: old', head: 'e'.repeat(40) };
 const out = () => tmpDir('cu-');
-// never a push, and nothing writes in the user's repo: -C /root is only ever a read
 const safe = (calls) => {
   assert.ok(!calls.some((c) => /\bpush\b/.test(c)), calls.join('\n'));
   for (const c of calls.filter((x) => x.includes('-C /root'))) assert.match(c, /^git -C \/root (rev-parse|log|cat-file|merge-base|remote get-url)\b/, c);
@@ -132,7 +129,7 @@ test('resolveContext: no migration commit on origin/dev rehearses on HEAD\'s own
   const { calls, deps } = fakes();
   deps.run = (cmd, args) => {
     calls.push([cmd, ...args].join(' '));
-    if (args.some((x) => x.startsWith('refs/tags/'))) return { code: 1, stdout: '', stderr: '' };   // no feature-split tags yet
+    if (args.some((x) => x.startsWith('refs/tags/'))) return { code: 1, stdout: '', stderr: '' };
     return args.includes('log') ? { code: 0, stdout: 'aaa\tx\n', stderr: '' } : { code: 0, stdout: `${'h'.repeat(40)}\n`, stderr: '' };
   };
   const o = out();
@@ -154,9 +151,10 @@ test('resolveContext: without --m, the tags feature-split/after and feature-spli
   deps.run = rev(true);
   let ctx = await resolveContext({ root: '/root', out: out(), d: deps });
   assert.deepEqual([ctx.rehearsal, ctx.m, ctx.mParent, ctx.devRef], [false, 'a'.repeat(40), 'b'.repeat(40), 'd'.repeat(40)]);
-  ctx = await resolveContext({ root: '/root', out: out(), m: 'm'.repeat(40), d: deps });   // --m wins, and M^ is its own parent, not the tag
+  ctx = await resolveContext({ root: '/root', out: out(), m: 'm'.repeat(40), d: deps });
+
   assert.deepEqual([ctx.m, ctx.mParent], ['n'.repeat(40), 'e'.repeat(40)]);
-  deps.run = rev(false);                                                                    // no tags: the freeze-day subject
+  deps.run = rev(false);
   ctx = await resolveContext({ root: '/root', out: out(), d: deps });
   assert.deepEqual([ctx.rehearsal, ctx.m], [false, 'c'.repeat(40)]);
 });
@@ -189,7 +187,6 @@ test('main: bad arguments exit 2; a fatal start exits 3; a hand fix exits 1', as
   assert.ok(!f.calls.some((c) => /\bpush\b/.test(c)));
 });
 
-// one route the patch adds (own) and one it does not (foreign)
 const DIFFS = { code: 1, rep: { routeDiffs: [{ route: 'GET /api/settings/catch-up-fixture' }, { route: 'POST /api/runs/:id/stop' }], failedFlows: [], signedOutProblems: [], visualDiffs: [] } };
 
 test('catchUpOne: by default a parity diff outside P\'s own routes is a hand fix (--fixture, --all, readiness)', async () => {

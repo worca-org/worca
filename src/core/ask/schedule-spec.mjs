@@ -1,12 +1,3 @@
-// src/core/ask/schedule-spec.mjs
-// Scheduled runs in Ask Worca (docs/scheduled-runs.md "Chat"). Pure: the clock, the
-// user's timezone and every reader are injected, so the MCP child validates for the model's
-// self-correction and the parent re-validates authoritatively — the split proposal.mjs and
-// metrics-proposal.mjs make. Nothing here writes.
-//
-// The model never does date arithmetic. It passes the user's words in the CLI's forms
-// ("tomorrow 02:00", "+90m", "weekdays 02:00") and gets back the instant, the sentence and
-// the next dates, computed by the same shared module the schedule editor uses.
 import { basename } from 'node:path';
 import {
   parseAt, parseEvery, normalizeRule, previewOccurrences, describeRule, formatInstant, localDate,
@@ -17,30 +8,22 @@ import { holdsHidingMark } from './mask-guard.mjs';
 import { redactProse } from './redact.mjs';
 import { BREAKS_RE, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 
-/** A one-off run further out than this is almost certainly a misread date. */
 export const MAX_AHEAD_MS = 366 * 86_400_000;
 export const SCHEDULE_CHANGE_ACTIONS = Object.freeze(['run_now', 'move', 'edit', 'cancel', 'delete']);
 
-/** Run chains: a predecessor that already ended, by its row's status — the words core's predecessorState
- *  uses (BAD_TICKET_REASON / BAD_PIPELINE_REASON), so the pinned sentence reads the same from Ask. An
- *  interrupted pipeline has ended only when it cannot resume (afterRefOf's `resumable: false`); one that can
- *  resume is still going, as in core's pipelineGate. */
 const ENDED_TICKET = Object.freeze({ canceled: 'was canceled', missed: 'was missed', failed: 'could not start', skipped: 'was skipped' });
 const ENDED_PIPELINE = Object.freeze({ error: 'ended with an error', stopped: 'was stopped', interrupted: 'was interrupted' });
 const pipelineEnded = (ref) => (ref.status === 'interrupted' && ref.resumable === true ? null : ENDED_PIPELINE[ref.status]);
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
-/** The CLI parsers name their flag; the model passed a field, so the field is named instead. */
 const fieldError = (msg, field) => String(msg || '').replace(/--(?:every|at)\b:?\s*/g, '').replace(/^/, `${field}: `);
 
-/** The zone to read the user's words in: theirs when the browser sent a valid one, else this machine's. */
 export function effectiveTimeZone(tz) {
   if (isValidTimeZone(tz)) return tz;
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
 }
 
-/** "Sat Sep 19, 02:00" — with the year only when it is not this year. */
 export function whenText(ms, tz, nowMs) {
   return formatInstant(ms, tz, { withYear: zonedParts(ms, tz).y !== zonedParts(nowMs, tz).y });
 }
@@ -63,7 +46,6 @@ function endOf(input, errors) {
   return undefined;
 }
 
-/** A rule's preview: the sentence and the next dates, as the card and the tool show them. */
 export function describeSeries(rule, nowMs, n = 3) {
   return {
     sentence: describeRule(rule),
@@ -71,12 +53,6 @@ export function describeSeries(rule, nowMs, n = 3) {
   };
 }
 
-/**
- * Resolve the schedule fields of a propose_run / preview_schedule input.
- * @param {{when?:string, every?:string, until?:string, count?:number, overlap?:string, maxFailures?:number}} input
- * @param {{nowMs:number, timeZone?:string, defaults?:{maxFailures?:number}, afterRef?:Function}} opts
- * @returns {{ok:true, schedule:null|object}|{ok:false, errors:string[]}}
- */
 export function resolveScheduleSpec(input = {}, { nowMs, timeZone = null, defaults = {}, afterRef = null } = {}) {
   const inp = input && typeof input === 'object' ? input : {};
   const tz = effectiveTimeZone(timeZone);
@@ -85,7 +61,6 @@ export function resolveScheduleSpec(input = {}, { nowMs, timeZone = null, defaul
   const after = str(inp.after);
   const errors = [];
   const repeatOnly = ['until', 'count', 'overlap', 'maxFailures'].filter((k) => inp[k] !== undefined && inp[k] !== null && inp[k] !== '');
-  // `sourceFromPrevious: false` is NOT "given" — a plain timed proposal may carry it.
   const afterOnly = ['afterPolicy', 'sourceFromPrevious'].filter((k) => (k === 'sourceFromPrevious' ? inp[k] === true : inp[k] !== undefined && inp[k] !== null && inp[k] !== ''));
   if ([when, every, after].filter(Boolean).length > 1) return { ok: false, errors: ['give when (run once), every (repeat) OR after (another run), not both'] };
   if (!after && afterOnly.length) return { ok: false, errors: [`${afterOnly.join(', ')} only appl${afterOnly.length === 1 ? 'ies' : 'y'} with after`] };
@@ -106,9 +81,6 @@ export function resolveScheduleSpec(input = {}, { nowMs, timeZone = null, defaul
     if (workspaceId && ref.workspaceId !== workspaceId) return { ok: false, errors: [`after: ${name} targets another workspace; this run targets ${workspaceId}`] };
     if (!workspaceId && ref.workspaceId) return { ok: false, errors: [`after: ${name} targets a workspace; this run targets a project`] };
     if (projectKey && ref.projectKey && ref.projectKey !== projectKey) return { ok: false, errors: [`after: ${name} targets another project`] };
-    // The outcome, from the row's status alone (no DB here): a ticket that already ended can never be waited
-    // for; a pipeline that ended badly only under `any`. A fired ticket whose pipeline ended badly is not
-    // visible here (its status is `fired`) — POST /api/run's resolveAfterRef is the final gate for that one.
     const ended = ref.kind === 'ticket' ? ENDED_TICKET[ref.status] : (policy === 'any' ? null : pipelineEnded(ref));
     if (ended) return { ok: false, errors: [`after: ${name} ${ended} — nothing to wait for`] };
     return { ok: true, schedule: { kind: 'after', after: { kind: ref.kind, id: ref.id, title: ref.title || null, status: ref.status || null }, policy,
@@ -148,7 +120,6 @@ export function resolveScheduleSpec(input = {}, { nowMs, timeZone = null, defaul
   return { ok: true, schedule: { kind: 'repeat', rule: norm.rule, ...series, overlap, maxFailures, timeZone: tz } };
 }
 
-/** The POST /api/run fields a card's schedule turns into. */
 export function scheduleRequestFields(schedule) {
   if (!schedule || typeof schedule !== 'object') return {};
   if (schedule.kind === 'once') return { scheduledFor: schedule.runAt };
@@ -157,19 +128,11 @@ export function scheduleRequestFields(schedule) {
   return {};
 }
 
-/** src/core/run-sequences.mjs SEQUENCE_TICKET_REFUSAL: this module stays pure (the MCP child loads it), so the words are
- *  copied; test/ask-schedule-spec pins the two equal. */
 const SEQUENCE_TICKET_REFUSAL = 'Part of a run sequence. Use Retry, Skip or Cancel the rest there.';
 
 const targetName = (item) => (item.workspaceId ? item.workspaceId : item.projectDir ? basename(item.projectDir) : '');
 const itemTitle = (item) => clip(redactProse(item.title || (item.summary && item.summary.prompt) || 'Scheduled run'), 120);
 
-/**
- * propose_schedule_change: validate one change to an existing schedule and build its card.
- * Readers: getItem(id) -> {kind:'once'|'recurring', item} | null (scheduler rows); sequenceOf(ticketId) -> truthy for a
- * run sequence's member ticket (optional: without it a member is known by its `hold` policy, members 2 and on).
- * @returns {Promise<{ok:true, card:object}|{ok:false, errors:string[]}>}
- */
 export function createScheduleChangeValidator({ getItem, afterRef = null, sequenceOf = null, now = Date.now }) {
   return async function validateScheduleChange(input = {}, { timeZone = null } = {}) {
     const raw = input && typeof input === 'object' ? input : {};
@@ -180,7 +143,6 @@ export function createScheduleChangeValidator({ getItem, afterRef = null, sequen
     const found = await getItem(id);
     if (!found) return { ok: false, errors: [`no schedule or scheduled run "${id}" — list_schedules shows the ids`] };
     const { kind, item } = found;
-    // A run sequence's member ticket is changed only from its sequence; the server refuses it too.
     if (kind === 'once' && ((item.after && item.after.policy === 'hold') || (typeof sequenceOf === 'function' && sequenceOf(item.id)))) {
       return { ok: false, errors: [SEQUENCE_TICKET_REFUSAL] };
     }
@@ -194,9 +156,6 @@ export function createScheduleChangeValidator({ getItem, afterRef = null, sequen
     };
     const tzOf = () => (kind === 'recurring' ? item.rule?.tz : effectiveTimeZone(timeZone));
     const beforeOnce = () => ({ when: whenText(Date.parse(item.runAt), effectiveTimeZone(timeZone), nowMs), at: item.runAt });
-    // Run chains: an after-ticket's runAt is the 9999 sentinel — its "before" is the run it waits for, by
-    // TITLE through the injected reader (rowToTicket's `after` carries only the id), with `at: null`
-    // (there is no time). Every arm that names the current state of a one-off reads this, never beforeOnce.
     const beforeCurrent = () => {
       if (!item.after) return beforeOnce();
       const prevRef = typeof afterRef === 'function' ? afterRef(item.after.id) : null;
@@ -218,20 +177,14 @@ export function createScheduleChangeValidator({ getItem, afterRef = null, sequen
         if (!['scheduled', 'missed'].includes(item.status)) return { ok: false, errors: [`this run is ${item.status} and can no longer be moved`] };
         if (str(raw.after)) {
           if (str(raw.when)) return { ok: false, errors: ['move: give when OR after, not both'] };
-          // A resume ticket continues the paused run on its own branch (the server refuses the flag too).
           if (item.resumePipelineId && raw.sourceFromPrevious === true) return { ok: false, errors: ['move: a resume continues on its own branch — sourceFromPrevious does not apply'] };
-          const aspec = resolveScheduleSpec({ after: raw.after, afterPolicy: raw.afterPolicy ?? (item.after ? item.after.policy : undefined), sourceFromPrevious: raw.sourceFromPrevious ?? item.sourceFromPrevious,   // a re-chaining keeps the ticket's branch choice, like afterPolicy
+          const aspec = resolveScheduleSpec({ after: raw.after, afterPolicy: raw.afterPolicy ?? (item.after ? item.after.policy : undefined), sourceFromPrevious: raw.sourceFromPrevious ?? item.sourceFromPrevious,
             projectKey: item.projectKey, workspaceId: item.workspaceId }, { nowMs, timeZone: tzOf(), afterRef });
-          if (!aspec.ok) return { ok: false, errors: aspec.errors.map((e) => `move: ${e.replace(/^after: /, '')}`) };   // no `move: after: …` double prefix
+          if (!aspec.ok) return { ok: false, errors: aspec.errors.map((e) => `move: ${e.replace(/^after: /, '')}`) };
           if (aspec.schedule.after.kind === 'ticket' && aspec.schedule.after.id === item.id) return { ok: false, errors: ['move: a run cannot wait for itself'] };
-          // The server's resumeWaitError also refuses a cycle when the card is applied.
           if (item.resumePipelineId && aspec.schedule.after.kind === 'pipeline' && aspec.schedule.after.id === item.resumePipelineId) return { ok: false, errors: ['move: a run cannot resume after itself'] };
-          card.before = beforeCurrent();   // an after-ticket's "before" is its predecessor, never the 9999 sentinel
-          // `card.after` means "the state AFTER the change" in this validator — the predecessor
-          // itself rides under `afterRun` so the two senses never collide.
+          card.before = beforeCurrent();
           card.after = { afterRun: aspec.schedule.after, policy: aspec.schedule.policy, sourceFromPrevious: aspec.schedule.sourceFromPrevious, text: aspec.schedule.text };
-          // scheduleRequestFields omits a falsy sourceFromPrevious — right for POST (the column defaults
-          // to 0), wrong for a PATCH (omitted = keep): say it explicitly whenever the change flips it.
           card.patch = { ...scheduleRequestFields(aspec.schedule), ...(aspec.schedule.sourceFromPrevious !== !!item.sourceFromPrevious ? { sourceFromPrevious: aspec.schedule.sourceFromPrevious } : {}) };
           card.summary = `${title}: ${aspec.schedule.text.replace(/^After/, 'after')}`;
           break;
@@ -311,8 +264,6 @@ export function createScheduleChangeValidator({ getItem, afterRef = null, sequen
   };
 }
 
-/** `[worca event] …` — the synthetic turn's prompt after the user acted on a schedule card. */
 export const scheduleEventPrompt = (answer) => cardEventPrompt('schedule', answer, { summary: 200, error: 200, detail: 300, cut: clip });
 
-/** The user-row notice above the event turn. */
 export const scheduleNoticeText = (answer) => cardNoticeText(answer, { summary: 160, cut: clip });

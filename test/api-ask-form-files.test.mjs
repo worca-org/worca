@@ -1,10 +1,3 @@
-// test/api-ask-form-files.test.mjs
-// The HTTP half of ask forms (spec §5 gate 3, §7, D8): a gate-3 rejection is a
-// 422 that leaves the question OPEN, and the snapshot files are served by
-// (run, askId, index) with the Ask-attachment route's headers — no path input
-// anywhere on the surface. Rows are seeded through the PRODUCTION writers
-// (seedPipeline -> createPipeline + writeState): runDirForRow finds a run dir by
-// scanning the store's pipelines/ dir for `-<id>`, no column ever holds it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -19,7 +12,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>', 'utf8');
-/** Non-ASCII prose, built without a typed escape (a `\u` in test source is a copy trap). */
 const NOTES = '# caf' + String.fromCharCode(0xe9) + ' notes\n';
 const WS_KEY = 'wks-team-a-00000001';
 
@@ -43,7 +35,6 @@ before(async () => {
     roots: [work], destDir: join(dir, 'ask-files', 'ask1'),
   });
   assert.deepEqual(snap.errors, []);
-  // A workspace run under the workspace store namespace (ruling X12).
   const ws = await seedWorkspacePipeline(proj, WS_KEY, { title: 'ws run', status: 'done' },
     [{ projectKey: key, projectDir: proj, projectName: 'alpha' }]);
   wsId = ws.id;
@@ -66,7 +57,6 @@ after(async () => {
   await rm(proj, { recursive: true, force: true, maxRetries: 3 });
 });
 
-/** A live-run entry whose orchestrator is a stub; `answer` decides the gate. */
 function fakeEntry(runId, answer, pendingQuestion = null) {
   const orch = new EventEmitter();
   orch.state = { id: runId, steps: [], subAgents: [], status: 'running' };
@@ -115,15 +105,12 @@ test('answerRun / chatActions.answer RETHROW the gate-3 error unchanged and neve
   const pending = { type: 'question', id: 'q-form-2', kind: 'form', form: 'review-mockups' };
   const entry = fakeEntry(runId, () => { throw thrown; }, pending);
   runs.set(runId, entry);
-  // This is the exact shape P4's CLI and chat callers will write.
   let caught = null;
   try { answerRun(runId, 'q-form-2', { values: { picked: 'zzz' } }); } catch (err) { caught = err; }
   assert.equal(caught, thrown, 'the SAME error object — not wrapped, not re-created');
   assert.equal(caught.code, 'INVALID_ANSWER');
   assert.deepEqual(caught.errors, [{ path: 'picked', code: 'enum', message: 'not an option' }]);
   assert.equal(entry.pendingQuestion, pending, 'resolvePending was never reached — the question stays open');
-  // The chat-facing action is the SAME function, so a /answer from Discord sees
-  // the identical throw and P4 can catch it once.
   let chatCaught = null;
   try { await chatActions.answer(runId, 'q-form-2', { values: { picked: 'zzz' } }); } catch (err) { chatCaught = err; }
   assert.equal(chatCaught, thrown);
@@ -156,8 +143,6 @@ test('GET /api/runs/:id/ask-files/:askId/:index: the sniffed type, inline, nosni
   assert.equal(svg.headers.get('content-security-policy'), "sandbox; default-src 'none'",
     'spec §7: an svg response is inert even when opened directly');
 
-  // F29: a text class names its charset. The sniffer proved the body UTF-8, and under
-  // nosniff a bare text/plain is decoded with the browser's legacy default on a direct open.
   const txt = await fetch(`${base}/api/runs/${id}/ask-files/ask1/2`);
   assert.equal(txt.status, 200);
   assert.equal(txt.headers.get('content-type'), 'text/plain; charset=utf-8');

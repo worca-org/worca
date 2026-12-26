@@ -1,6 +1,3 @@
-// test/preflight-host.test.mjs
-// The UI server refuses to start from a run's own folder, which Worca deletes
-// when the run is discarded or archived. Paths are throwaway temp trees.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

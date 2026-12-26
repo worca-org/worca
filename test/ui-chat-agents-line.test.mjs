@@ -1,9 +1,3 @@
-// test/ui-chat-agents-line.test.mjs — the agents that work now, as the last thing in the chat (chat/agents-line.mjs): one
-// line on top of the message box for every run the chat follows (a count; gone while nobody works), which opens like a
-// console: each run a heading, its agents, their helpers, and what each does now. An agent that waits for the person
-// makes the line stand still. A press on a run's name takes the conversation to that run's anchor and lights it.
-// jsdom: the data, the painter alone, then the widget column (chat/widgets-column.mjs) with a fake fetch, run store and
-// panel ctx; and the look (chat-agents-line.css).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -23,8 +17,6 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
 const agent = (key, over = {}) => ({ key, name: 'Plan', item: '', doing: 'Reading a.mjs', line: 'Read a.mjs', idle: false, subs: [], ...over });
 const helper = (key, over = {}) => ({ key, name: 'Explore', item: 'the tests', line: 'Grep "seats" test', ...over });
 const lines = (g) => g.rows.map((r) => (r.kind === 'does' ? `${r.lead}${r.text}` : `${r.lead}${r.name}${r.item ? `  ${r.item}` : ''}`));
-
-// ---- the data
 
 test('agentsLineOf: nobody works: null', () => {
   assert.equal(agentsLineOf([]), null);
@@ -72,12 +64,9 @@ test('agentsLineOf: the console is a tree: an agent, what it does, its helpers a
   assert.deepEqual(l.groups[0].rows.map((r) => r.kind), ['agent', 'does', 'sub', 'does', 'sub', 'does', 'agent', 'does']);
   const keys = l.groups[0].rows.map((r) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'every line has its own key');
-  // With no tool line yet, the words its card row says; with neither, Working.
   const words = agentsLineOf([{ key: 'run:a', agents: [agent('x:1', { line: '', doing: 'Starting a helper: explore' }), agent('x:2', { line: '', doing: '' })] }]);
   assert.deepEqual(words.groups[0].rows.filter((r) => r.kind === 'does').map((r) => r.text), ['Starting a helper: explore', 'Working']);
 });
-
-// ---- the painter
 
 function painter() {
   const { window } = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>');
@@ -125,7 +114,6 @@ test('resting: a dot, the count, the runs and a small arrow in one button; the c
   assert.equal(box.hidden, true);
   assert.equal(p.line.el.dataset.open, 'false');
   assert.equal(p.line.el.dataset.still, 'false');
-  // One run: no runs word.
   p.line.paint(agentsLineOf(TWO().slice(0, 1)));
   assert.equal(head.querySelector('.chat-agents-more').hidden, true);
 });
@@ -148,7 +136,6 @@ test('a press opens it like a console: each run a heading, its agents, their hel
   assert.equal(p.line.el.querySelector('.chat-agents-ln[data-kind="sub"] > .chat-agents-name').tagName, 'SPAN', 'a helper is not');
   p.click(head);
   assert.equal(p.line.el.querySelector('.chat-agents-console').hidden, true);
-  // It stays as the person left it across paints.
   p.click(head);
   p.line.paint(agentsLineOf(TWO()));
   assert.equal(p.line.open(), true);
@@ -201,8 +188,6 @@ test('an agent that waits: the line stands still and says so, and its console li
   assert.equal(waits.classList.contains('is-wait'), false, 'answered: it works again');
 });
 
-// ---- in the widget column: the runs the chat follows
-
 const port = (id, extra = {}) => ({ id, type: 'md', required: false, loop: false, expands: false, ...extra });
 const node = (id, label, x) => ({ id, kind: 'agent', key: id.slice(2), label, x, y: 0, ports: { inputs: [port('in')], outputs: [], await: false } });
 const wire = (id, from, fromPort, to, toPort) => ({ id, from: { node: from, port: fromPort }, to: { node: to, port: toPort }, loop: false });
@@ -211,7 +196,6 @@ const FLOW = { version: 2, graph: {
     { id: 'n_end', kind: 'end', label: 'End', x: 600, y: 0 }],
   wires: [wire('w1', 'n_task', 'task', 'n_plan', 'in'), wire('w2', 'n_plan', 'out', 'n_impl', 'in'), wire('w3', 'n_impl', 'out', 'n_end', 'result')],
 } };
-/** A run this tab has live, its step `nodeId` at work. */
 function liveSnap(runId, pid, title, nodeId, { activity = {}, subAgents = [], status = 'running', pendingQuestion = null } = {}) {
   const run = { stepper: FLOW, status, pendingQuestion, elapsedMs: 60_000, elapsedSince: null, activity, subAgents,
     steps: [{ executionId: `x:${nodeId}:1`, nodeId, kind: 'cycle', ordinal: 1, cycle: 1, status: status === 'running' ? 'start' : 'done', activeMs: 1000, runningSince: null }],
@@ -222,7 +206,6 @@ function liveSnap(runId, pid, title, nodeId, { activity = {}, subAgents = [], st
 const follow = (pid, liveId, title, over = {}) => ({ key: `run:${pid}`, kind: 'run', run: pid, liveId, sequence: null, title, project: 'acme',
   origin: 'track', cardId: null, ended: false, at: '2026-12-07T11:00:00.000Z', ...over });
 
-/** The panel's page with the agents slot on top of the message box; the column mounted with a fake ctx. */
 function rig({ follows = [], snaps = [], view = 'thread' } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
     + '<div class="chat-convo"><div class="ask-transcript"></div>'
@@ -337,7 +320,6 @@ test("column: a press on a run's name takes the conversation to that run's ancho
   const r = rig({ follows: [follow('aaaa1111', 'r-a', 'Plans'), follow('bbbb2222', 'r-b', 'Fix')],
     snaps: [liveSnap('r-a', 'aaaa1111', 'Plans', 'n_plan'), liveSnap('r-b', 'bbbb2222', 'Fix', 'n_impl')] });
   t.after(() => r.handle.destroy());
-  // The two anchors in the conversation, each in its card.
   const cards = ['aaaa1111', 'bbbb2222'].map((pid, i) => {
     const card = r.doc.createElement('div');
     card.className = 'rpc-card rpc-run-line';
@@ -355,17 +337,14 @@ test("column: a press on a run's name takes the conversation to that run's ancho
   assert.deepEqual(r.scrolled, [cards[1].row.el], 'the conversation goes to its anchor');
   assert.equal(cards[1].card.dataset.lit, 'true');
   assert.equal(cards[0].card.hasAttribute('data-lit'), false);
-  // Another press moves the light; it goes out by itself.
   r.click(names[0]);
   assert.equal(cards[1].card.hasAttribute('data-lit'), false);
   assert.equal(cards[0].card.dataset.lit, 'true');
   t.mock.timers.tick(1600);
   assert.equal(cards[0].card.hasAttribute('data-lit'), false);
-  // An anchor that is not on screen: nothing moves.
   cards[1].card.remove();
   r.click(names[1]);
   assert.equal(r.scrolled.length, 2);
-  // The panel scrolls there itself when it can (its pin to the end would undo a plain scroll): the column hands it the anchor.
   const asked = [];
   r.ctx.revealNode = (node) => { asked.push(node); return true; };
   r.click(names[0]);
@@ -373,8 +352,6 @@ test("column: a press on a run's name takes the conversation to that run's ancho
   assert.equal(r.scrolled.length, 2, 'no scroll of its own');
   assert.equal(cards[0].card.dataset.lit, 'true');
 });
-
-// ---- the look (chat-agents-line.css)
 
 const CSS = readFileSync(new URL('../ui/public/chat/chat-agents-line.css', import.meta.url), 'utf8');
 const RULES = cssRules(CSS);
@@ -417,7 +394,6 @@ test('css: the 6px amber dot breathes and the count is swept; waiting, and reduc
     assert.match(body(sel), /animation:chat-agents-sweep 2\.4s linear infinite/);
   }
   has(body('.chat-agents[data-still="true"] .chat-agents-dot'), 'animation:none');
-  // Standing still, the words get a real colour back: the sweep painted them through a transparent fill.
   for (const sel of ['.chat-agents[data-still="true"] .chat-agents-main', '.chat-agents-does.is-wait']) {
     for (const d of ['animation:none', 'background:none', 'color:var(--amber-ink-strong)', 'font-weight:600']) has(body(sel), d);
   }

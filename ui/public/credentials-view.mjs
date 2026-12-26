@@ -1,12 +1,3 @@
-// ui/public/credentials-view.mjs
-// Pure DOM renderer for the Settings "My credentials" card
-// (docs/credential-broker.md). Same contract as chat-settings-view.mjs: a detached
-// element, no fetch, no listeners — app.js owns I/O and mounting; node:test drives
-// it via jsdom. Status only: which of the signed-in person's credential slots hold a
-// key, as the credential broker reports it (GET /api/credentials): their model keys and,
-// with "push as me" on, their GitHub. Keys are entered on the broker's own key page,
-// never here.
-
 import { h } from './dom.mjs';
 
 export const CREDENTIAL_STATE_TEXT = Object.freeze({
@@ -14,12 +5,10 @@ export const CREDENTIAL_STATE_TEXT = Object.freeze({
 });
 const STATE_TONE = Object.freeze({ set: 'green', missing: 'slate', invalid: 'red', keyless: 'blue', operator: 'blue' });
 
-/** The broker's "push as me" slot (src/broker/slots.mjs): GitHub, not a model key. */
 export const isGithubSlot = (s) => s?.id === 'github' || s?.protocol === 'github';
 
 const GITHUB_STATE_TEXT = Object.freeze({ set: 'Connected', missing: 'Not connected', invalid: 'Rejected' });
 
-/** What connecting GitHub does, by WORCA_GH_AS_PERSON mode. */
 function githubNote(mode) {
   const what = 'Worca clones, pushes and creates PRs as you with it, for what you do and the runs you start.';
   return mode === 'required'
@@ -33,11 +22,6 @@ function slotRow(doc, s, label, text) {
   return row;
 }
 
-/**
- * @param {{enabled:boolean, mode?:string, keyPage?:string|null, person?:string|null, slots?:object[], githubAsPerson?:string|null, error?:string}} data
- * @param {Document} [doc]
- * @returns {HTMLElement}
- */
 export function renderCredentials(data, doc = document) {
   const box = h(doc, 'div', 'cred-view');
   if (data?.error) {
@@ -52,7 +36,6 @@ export function renderCredentials(data, doc = document) {
   }
   const slots = data.slots || [];
   const models = slots.filter((s) => !isGithubSlot(s));
-  // GitHub ("push as me", docs/credential-broker.md) only when worca uses it: WORCA_GH_AS_PERSON on.
   const github = data.githubAsPerson ? slots.find(isGithubSlot) || null : null;
 
   const group = (title) => {
@@ -83,7 +66,6 @@ export function renderCredentials(data, doc = document) {
   }
 
   if (data.mode === 'multi' && data.keyPage) {
-    // A missing model key blocks runs on it; GitHub only blocks pushes when it is required.
     const needed = models.some((s) => s.state === 'missing' || s.state === 'invalid')
       || (github && data.githubAsPerson === 'required' && github.state !== 'set');
     const actions = h(doc, 'div', 'cred-actions');

@@ -1,17 +1,6 @@
-// ui/public/chat/keep-focus.mjs — Chat keeps the control the user is in (#958). Lifted from the old live run card's S9
-// focus keeping (its kept/keptRestore) and the question card's copy (question.mjs keepFocus): ask-panel
-// installs it ONCE on the transcript column, so every row and every card keeps its focused control across a repaint.
-
-/**
- * While a control inside `root` has the focus, watch for a repaint that MOVES it: a removed node is the control or
- * holds it. Removing a focused element drops the focus to <body>; once the control is back in the page, focus it
- * again (the browser restores a text field's caret with the focus), only when the focus fell to nothing. A press
- * outside the control, a Tab out of `root`, a control that is gone or cannot take the focus ends the watch.
- * Returns { stop, destroy }: stop() ends the current watch, destroy() also removes the listeners on `root`.
- */
 export function keepFocus(root, doc) {
   const MO = doc.defaultView && doc.defaultView.MutationObserver;
-  let kept = null;                                   // the control that has the focus
+  let kept = null;
   let mo = null;
   function stop() {
     kept = null;
@@ -25,11 +14,11 @@ export function keepFocus(root, doc) {
   }
   function restore(records) {
     const node = kept;
-    if (!node || doc.activeElement === node || !moved(records)) return;   // still in it, or it did not move
+    if (!node || doc.activeElement === node || !moved(records)) return;
     const a = doc.activeElement;
-    if (!node.isConnected || (a && a !== doc.body)) { stop(); return; }   // gone, or the focus went somewhere
-    node.focus({ preventScroll: true });             // its focusin records it again
-    if (doc.activeElement !== node) stop();          // it cannot take the focus now (disabled while a post is in flight)
+    if (!node.isConnected || (a && a !== doc.body)) { stop(); return; }
+    node.focus({ preventScroll: true });
+    if (doc.activeElement !== node) stop();
   }
   function onIn(e) {
     kept = e.target;

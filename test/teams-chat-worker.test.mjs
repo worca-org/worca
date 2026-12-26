@@ -1,9 +1,3 @@
-// test/teams-chat-worker.test.mjs — the teams-chat example plugin: JWT
-// accept/reject matrix with self-minted RS256 tokens + a fake JWKS endpoint,
-// conversation-reference capture, activity.id dedupe, mention stripping,
-// proactive-send-to-seen-only, AAD token caching + 401 refresh, AdaptiveCard
-// shape, validateConfig; v0.3 interactive: channel reply chains, Adaptive Card
-// controls, invoke parsing + held answers, update activity, typing receipts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createSign } from 'node:crypto';
@@ -17,8 +11,6 @@ import { isValidIncoming } from '../src/core/chat/channel-protocol.mjs';
 
 const APP_ID = 'app-1234';
 const SERVICE_URL = 'https://smba.trafficmanager.net/emea/';
-
-// ── self-minted RS256 infrastructure ─────────────────────────────────────────
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const { privateKey: rogueKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -69,7 +61,7 @@ test('JWT matrix: valid accepted; iss/aud/exp/sig/serviceUrl/kid, missing exp an
       assert.ok(decodeJwt(mint()));
     } },
     { name: 'a signed token WITHOUT exp is rejected (fail closed)', run: async () => {
-      const token = mint({ exp: undefined }); // JSON.stringify drops the key entirely
+      const token = mint({ exp: undefined });
       assert.equal(decodeJwt(token).payload.exp, undefined, 'fixture guard: token really has no exp');
       const v = createJwtValidator({ appId: APP_ID, fetchFn: jwksFetch });
       const r = await v.validate(`Bearer ${token}`, SERVICE_URL);
@@ -99,11 +91,11 @@ test('a JWKS outage with a warm cache serves stale keys (bounded)', async () => 
     now: () => clock,
     fetchFn: (u) => (up ? jwksFetch(u) : Promise.reject(new Error('ECONNREFUSED'))),
   });
-  assert.equal((await v.validate(`Bearer ${mint({})}`, SERVICE_URL)).ok, true); // warms the cache
+  assert.equal((await v.validate(`Bearer ${mint({})}`, SERVICE_URL)).ok, true);
   up = false;
-  clock += 25 * 60 * 60 * 1000; // past JWKS_TTL_MS → forced refetch → outage
+  clock += 25 * 60 * 60 * 1000;
   const sec = Math.floor(clock / 1000);
-  const fresh = mint({ exp: sec + 600, nbf: sec - 60 }); // re-mint against the advanced clock
+  const fresh = mint({ exp: sec + 600, nbf: sec - 60 });
   assert.equal((await v.validate(`Bearer ${fresh}`, SERVICE_URL)).ok, true, 'stale cache still validates');
 });
 
@@ -187,17 +179,13 @@ test('inbound webhook: JWT gate (401), conversation capture, dedupe, mention str
   assert.equal(conv.user.aadObjectId, 'aad-1');
   assert.equal(conv.isGroup, false);
 
-  // Bot Framework redelivery: same activity.id -> 200 but NOT re-emitted
   assert.equal((await w.handleWebhook(frame(ACTIVITY()))).statusCode, 200);
   assert.equal(events.inbound.length, 1);
 
-  // conversationUpdate feeds the store but never emits
   await w.handleWebhook(frame(ACTIVITY({ type: 'conversationUpdate', id: 'act-2', conversation: { id: 'conv-2', isGroup: true } })));
   assert.equal(events.inbound.length, 1);
   assert.equal(state.get('conversations')['conv-2'].isGroup, true);
 
-  // Unparseable body -> 400 (parsing precedes the JWT check because the
-  // serviceUrl claim is verified against the parsed activity).
   assert.equal((await w.handleWebhook({ headers: {}, bodyB64: 'bm90anNvbg==' })).statusCode, 400);
 });
 
@@ -232,7 +220,6 @@ test('send: seen conversations only; AdaptiveCard payload; AAD token cached + 40
   assert.match(card.content.body[0].text, /✅ Run done/);
   assert.match(card.content.body[1].text, /bold pr \(https:\/\/x\)/);
 
-  // one forced refresh on 401, then typed auth error
   const r2 = tokenRoutes({ post: () => ({ status: 401 }) });
   const w2 = createTeamsWorker(fakeCtx().ctx, { fetchFn: r2.fetchFn, _sleep: async () => {} });
   await w2.handleWebhook(frame(ACTIVITY()));
@@ -256,22 +243,16 @@ test('mock mode skips JWT only; start reports outbound credential state', async 
       ? { ok: false, status: 401, json: async () => ({ error: 'invalid_client' }) }
       : jwksFetch(url)),
   });
-  await bad.start(); // status disconnected, no throw
+  await bad.start();
 });
 
-// ── conversation store: bounded + serialized ─────────────────────────────────
-
-/** A worker whose host state round-trips through JSON (as the real protocol
- *  frames do) and whose clock is monotonic, so eviction order is deterministic
- *  and a read-modify-write race is observable instead of hidden behind a
- *  shared object reference. */
 function convFixture() {
   const { ctx, state, events } = fakeCtx();
-  ctx.mock = true; // skip the JWT gate — these tests are about the store
+  ctx.mock = true;
   const hostGet = ctx.state.get;
   ctx.state.get = async (k) => {
     const v = await hostGet(k);
-    await Promise.resolve(); // the real host answers across an async gap
+    await Promise.resolve();
     return v == null ? v : JSON.parse(JSON.stringify(v));
   };
   let clock = Date.UTC(2026, 0, 1);
@@ -285,7 +266,6 @@ function convFixture() {
 }
 
 let actSeq = 0;
-// handleWebhook dedupes on activity.id before the store is touched.
 const webhookFor = (a) => frame({ ...a, id: `act-${++actSeq}` }, 'Bearer mock');
 
 test('conversation store caps at 200, evicting oldest lastSeen (LRU, not insertion order)', async () => {
@@ -293,7 +273,6 @@ test('conversation store caps at 200, evicting oldest lastSeen (LRU, not inserti
   for (let i = 0; i < 200; i++) {
     await worker.handleWebhook(webhookFor(ACTIVITY({ conversation: { id: `c${i}` } })));
   }
-  // Re-see c0 BEFORE overflowing: a correct LRU keeps it and evicts c1 instead.
   await worker.handleWebhook(webhookFor(ACTIVITY({ conversation: { id: 'c0' } })));
   for (let i = 200; i < 205; i++) {
     await worker.handleWebhook(webhookFor(ACTIVITY({ conversation: { id: `c${i}` } })));
@@ -338,11 +317,9 @@ test('helpers: stripMentions, renderCard severity icons; validateConfig field pi
   assert.equal(ok.identity, APP_ID);
 });
 
-// ── v0.3 interactive: freeform chat in channel reply chains ─────────────────
-
 const CHANNEL = '19:0a1b2c3d4e5f60718293a4b5c6d7e8f9@thread.tacv2';
 const ROOT = '1700000000001';
-const THREAD = `${CHANNEL};messageid=${ROOT}`;   // 72 chars: longer than the protocol's old 64-char chat id cap
+const THREAD = `${CHANNEL};messageid=${ROOT}`;
 const REF = 'AbCdEfGhIjKlMnOpQrStUvWx';
 const BOT_AT = { type: 'mention', mentioned: { id: `28:${APP_ID}`, name: 'worca' }, text: '<at>worca</at>' };
 const CHANNEL_POST = (over = {}) => ACTIVITY({
@@ -361,7 +338,6 @@ async function until(pred, ms = 2000) {
   while (!pred()) { if (Date.now() > end) throw new Error('timed out'); await tick(2); }
 }
 
-/** A worker that has seen one channel post (and the personal chat conv-1). */
 async function channelWorker(opts = {}, routes = tokenRoutes()) {
   const f = fakeCtx();
   const w = createTeamsWorker(f.ctx, { fetchFn: routes.fetchFn, _sleep: async () => {}, ...opts });
@@ -379,7 +355,6 @@ test('channel posts: a top-level post is the channel, a reply is its chain; only
   assert.equal(post.meta.messageId, ROOT);
   assert.equal(post.meta.isGroup, true);
 
-  // A reply in the chain (it must @mention the bot to be delivered at all): the chain, never a new start.
   await w.handleWebhook(frame(CHANNEL_POST({ id: '1700000000009', replyToId: ROOT,
     text: '<at>worca</at> and ask <at>Ada</at>', entities: [BOT_AT, { type: 'mention', mentioned: { id: '29:ada' }, text: '<at>Ada</at>' }] })));
   const reply = events.inbound.at(-1);
@@ -387,7 +362,6 @@ test('channel posts: a top-level post is the channel, a reply is its chain; only
   assert.equal(reply.text, 'and ask Ada', "another person's mention keeps their name");
   assert.equal(reply.meta.mentionsBot, false);
 
-  // Only someone else mentioned; a group chat; a personal chat: no freeform start.
   await w.handleWebhook(frame(CHANNEL_POST({ id: '1700000000002', conversation: { id: `${CHANNEL};messageid=1700000000002`, conversationType: 'channel' },
     text: '<at>Ada</at> hi', entities: [{ type: 'mention', mentioned: { id: '29:ada' }, text: '<at>Ada</at>' }] })));
   assert.equal(events.inbound.at(-1).meta.mentionsBot, false);
@@ -395,12 +369,10 @@ test('channel posts: a top-level post is the channel, a reply is its chain; only
   assert.deepEqual([events.inbound.at(-1).chatId, events.inbound.at(-1).meta.mentionsBot], ['19:g@thread.v2', false]);
   assert.equal(events.inbound.find((m) => m.meta.messageId === 'act-p').meta.mentionsBot, false);
 
-  // One stored reference per channel, not per post.
   const all = state.get('conversations');
   assert.equal(all[CHANNEL].conversationType, 'channel');
   assert.equal(all[THREAD], undefined);
 
-  // Bots are ignored: this bot itself and any sender marked as a bot.
   const n = events.inbound.length;
   await w.handleWebhook(frame(ACTIVITY({ id: 'act-b1', from: { id: `28:${APP_ID}`, name: 'worca' } })));
   await w.handleWebhook(frame(ACTIVITY({ id: 'act-b2', from: { id: '28:other', role: 'bot' } })));
@@ -431,7 +403,6 @@ test('renderControls: buttons and links in ActionSets of 5, a select is a Choice
   assert.deepEqual([submit.actions[0].title, submit.actions[0].data, submit.actions[0].associatedInputs],
     ['Request changes', { 'w-ref': ref(3), 'w-kind': 'modal', 'w-ix': 2 }, 'auto']);
   assert.deepEqual(els[2].actions[0], { type: 'Action.OpenUrl', title: 'Open in worca', url: 'https://worca.example/#chat/ask_1' });
-  // Older Teams clients without Universal Actions render the Action.Submit fallback: same data, same inputs.
   const start = els[0].actions[0];
   assert.deepEqual(start.fallback, { type: 'Action.Submit', title: 'Start run', data: start.data, associatedInputs: 'none', style: 'positive' });
   assert.equal(submit.actions[0].fallback.associatedInputs, 'auto');
@@ -541,10 +512,9 @@ test('send: a thread posts into the post reply chain and returns its id; edit PU
   assert.deepEqual(head, { ok: true, chunks: 1, messageIds: ['sent'], threadId: THREAD });
   assert.ok(routes.posts.at(-1).url.endsWith(`/v3/conversations/${encodeURIComponent(THREAD)}/activities`));
   assert.equal(routes.posts.at(-1).body.conversation.id, THREAD);
-  await w.send(THREAD, msg());   // a reply chain uses its channel's stored reference
+  await w.send(THREAD, msg());
   assert.ok(routes.posts.at(-1).url.endsWith(`/v3/conversations/${encodeURIComponent(THREAD)}/activities`));
 
-  // After a scope pick the header has no New conversation: the edit replaces every control.
   const edited = await w.send(THREAD, msg([{ kind: 'button', ref: REF, label: 'Stop', style: 'danger' }]), { edit: { messageId: 'hdr-1' } });
   assert.deepEqual(edited, { ok: true, messageIds: ['hdr-1'] });
   const put = routes.posts.at(-1);
@@ -615,13 +585,11 @@ test('bounded outages: a 429 is waited out for a send but thrown back for a noti
   const msg = { title: null, severity: 'info', body: [{ kind: 'text', value: 'hi' }] };
   const limited = { status: 429, headers: { 'retry-after': '7' } };
 
-  // send: the ladder sleeps Retry-After, then posts.
   let calls = 0;
   answer = () => (++calls === 1 ? limited : { status: 200, body: { id: 'after-wait' } });
   assert.deepEqual((await w.send(THREAD, msg)).messageIds, ['after-wait']);
   assert.deepEqual(sleeps, [7000]);
 
-  // A late notice (it runs inside the host's replyInteraction RPC): one request, a rate-limit error, no wait.
   answer = () => ({ status: 200, body: { id: 'sent' } });
   const inv = INVOKE({ 'w-ref': REF, 'w-kind': 'button', 'w-ix': 0 });
   assert.equal(bodyOf(await w.handleWebhook(frame(inv))).value, NOTICE.received);
@@ -631,7 +599,6 @@ test('bounded outages: a 429 is waited out for a send but thrown back for a noti
   assert.equal(routes.posts.length, before + 1);
   assert.deepEqual(sleeps, [7000], 'a notice never waits out the 429 ladder');
 
-  // A typing post: one request, logged, no wait, no indicator left running.
   before = routes.posts.length;
   assert.deepEqual(await w.react('conv-1', 'act-p', '⏳', true), { ok: true });
   assert.equal(routes.posts.length, before + 1);
@@ -651,7 +618,7 @@ test('typing stops on its own after TYPING_MAX_MS, and after a refused repeat', 
 
   await w.react('conv-1', 'act-p', '⏳', true);
   await until(() => typings() >= 2);
-  offset = 10 * 60 * 1000 + 1000;   // a ⏳ that never got its "off"
+  offset = 10 * 60 * 1000 + 1000;
   await tick(30);
   const capped = typings();
   await tick(50);
@@ -691,8 +658,6 @@ test('held invokes and notices: stop() answers a held invoke at once; a notice p
   assert.equal(routes.posts.length, before, 'an expired notice is not posted');
   offset = 0;
 
-  // A live status edit carries the WHOLE reply: the first chunk updates the card, the rest follows as new posts in the
-  // same reply chain, and the controls ride the last one.
   const from = routes.posts.length;
   const long = 'x'.repeat(6000) + 'y'.repeat(6000) + 'z'.repeat(1000);
   const r = await w.send(THREAD, { title: null, severity: 'info', body: [{ kind: 'text', value: long }],
@@ -718,7 +683,7 @@ test('upgrade from v0.2.0: a channel reference stored under its post id still se
   const w = createTeamsWorker(f.ctx, { fetchFn: routes.fetchFn, _sleep: async () => {}, typingEveryMs: 10 });
   const msg = { title: null, severity: 'info', body: [{ kind: 'text', value: 'run done' }] };
 
-  await w.send(OLD, msg);   // Notify conversation IDs still holding the v0.2.0 id
+  await w.send(OLD, msg);
   assert.ok(routes.posts.at(-1).url.endsWith(`/v3/conversations/${encodeURIComponent(OLD)}/activities`));
   await w.send(CHANNEL, msg);
   assert.ok(routes.posts.at(-1).url.endsWith(`/v3/conversations/${encodeURIComponent(CHANNEL)}/activities`));
@@ -733,14 +698,12 @@ test('upgrade from v0.2.0: a channel reference stored under its post id still se
   assert.equal(all[OLD], undefined);
   assert.equal(all[CHANNEL].conversationType, 'channel');
 
-  // A newer channel reference wins over an old post's one.
   const g = fakeCtx();
   g.state.set('conversations', { [OLD]: oldRef({ serviceUrl: 'https://old.example/' }),
     [CHANNEL]: oldRef({ conversationType: 'channel', lastSeen: '2026-11-01T00:00:00.000Z' }) });
   const w2 = createTeamsWorker(g.ctx, { fetchFn: routes.fetchFn, _sleep: async () => {} });
   await w2.send(OLD, msg);
   assert.ok(routes.posts.at(-1).url.startsWith(SERVICE_URL));
-  // ... and a newer post reference wins over an older channel one (v0.2.0 stored a team's conversationUpdate there).
   const h = fakeCtx();
   h.state.set('conversations', { [OLD]: oldRef({ lastSeen: '2026-11-01T00:00:00.000Z' }),
     [CHANNEL]: oldRef({ serviceUrl: 'https://old.example/', lastSeen: '2026-09-01T00:00:00.000Z' }) });
@@ -767,8 +730,6 @@ test('manifest + README: interactive, freeform settings, documented Teams limits
   assert.match(readme, /SharePoint/);
   assert.match(readme, /no channel history/i);
 });
-
-// ── 0.4.0: files, typing and live status ────────────────────────────────────
 
 const PNG_BYTES = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]);
 const IMG_URL = 'https://smba.trafficmanager.net/emea/v3/attachments/0-weu-d1-abc/views/original';
@@ -806,7 +767,6 @@ test('inbound files: inline images become refs, SharePoint files are listed with
   assert.match(m.attachments[0].ref, /^[A-Za-z0-9_-]{24}$/);
   assert.equal(m.replyTo, undefined, 'Teams carries no replied-to content: nothing is quoted');
   assert.equal(isValidIncoming(m), true);
-  // meta.serviceUrl is smba.trafficmanager.net itself: look for the file URLs, not the host
   for (const leak of ['/v3/attachments/', 'asm.skype.com', 'evil.example.com', 'sharepoint.com']) assert.ok(!JSON.stringify(m).includes(leak), `no file URL leaves the worker (${leak})`);
   await w.handleWebhook(frame(CHANNEL_POST({ id: '1700000000003' })));
   assert.equal('attachments' in events.inbound.at(-1), false);
@@ -842,7 +802,7 @@ test('typing(): a typing activity repeated in a personal chat until stopped; a c
   assert.deepEqual(await w.typing(CHANNEL, true), { ok: true });
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(typings().length, 0, 'Teams shows no bot typing in channels: nothing is sent');
-  assert.deepEqual(await w.typing('conv-1', true), { ok: true });          // channelWorker has seen the personal conv-1
+  assert.deepEqual(await w.typing('conv-1', true), { ok: true });
   await until(() => typings().length >= 2);
   assert.ok(typings().every((p) => p.url.includes(encodeURIComponent('conv-1'))));
   assert.deepEqual(await w.typing('conv-1', false), { ok: true });

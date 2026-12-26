@@ -58,7 +58,6 @@ export function cutPiece(parts, { name, file, through = file, rule, from = rule,
 
 const inSourceOrder = (parts, pieces) => pieces.map((p) => cutPiece(parts, p)).sort((x, y) => x.start - y.start).map((c) => c.text).join('');
 
-/** name -> value of every custom property in the FIRST :root{…} block (it closes on its own line). */
 export function tokenMap(css) {
   const a = css.indexOf(':root{');
   const body = css.slice(a + 6, css.indexOf('\n}', a));
@@ -67,7 +66,6 @@ export function tokenMap(css) {
   return out;
 }
 
-/** Whether some selector in `css` names `.cls` (followed by a non-identifier char). */
 export function hasRuleFor(css, cls) {
   const re = new RegExp(`\\.${cls.replace(/[-]/g, '\\-')}(?![\\w-])[^{}]*\\{`);
   return re.test(css.replace(/\/\*[\s\S]*?\*\//g, ''));
@@ -79,7 +77,6 @@ export function sidebarCss(parts, own) {
   return `${banner}[hidden]:not([hidden="until-found"]) { display: none !important; }\n${inSourceOrder(parts, SIDEBAR_PIECES)}\n${own}`;
 }
 
-/** Tokens re-scoped to the shadow host; fonts are registered by the content script as "Worca Poppins" etc. (D15). */
 export function toShadowTokens(tokens) {
   return tokens
     .replace(/@media print\{:root\{[^}]*\}\}/g, '')
@@ -89,8 +86,6 @@ export function toShadowTokens(tokens) {
     .replace(/'JetBrains Mono'/g, "'Worca JetBrains Mono','JetBrains Mono'");
 }
 
-/** The shadow root's CSS. `own` (shadow.css, with :host{all:initial}) comes FIRST so the generated :host token block —
- *  which carries color-scheme:light dark — is never reset by `all`. */
 export function shadowCss(parts, own) {
   const pieces = SHADOW_PIECES.map((p) => ({ p, c: cutPiece(parts, p) })).sort((x, y) => x.c.start - y.c.start);
   const body = pieces.map(({ p, c }) => (p.name === 'tokens' ? toShadowTokens(c.text) : c.text)).join('');

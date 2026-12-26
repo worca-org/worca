@@ -1,6 +1,3 @@
-// test/api-ask-directions.test.mjs — worca Chat P3 (R10): POST /api/ask/threads/:id/directions. The chat's "→ run" chip
-// posts a direction to a run the thread follows through the in-process direction post, and the thread keeps it (a
-// user row with a `direction` block + a system notice) so it survives a reload. A refusal persists nothing.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -14,11 +11,11 @@ import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { createThread, linkRun } from '../src/core/ask/store.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);                       // WORCA_HOME is a temp dir from here on; db.mjs opens lazily
+useTempHome(after);
 let mod, srv, base, wsBase;
 const tmpDirs = [];
 before(async () => {
-  mod = await import('../ui/server.mjs');   // DYNAMIC: evaluated after useTempHome() ran
+  mod = await import('../ui/server.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -36,7 +33,7 @@ const snapshot = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).js
 function openWs() {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -141,8 +138,8 @@ test('the chip\'s own shape: a run linked by its live UUID AND its pipeline id i
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null });
   try {
     const t = createThread();
-    linkRun(t.id, { runId: 'uuid-LIVE-0002', pipelineId: pid, status: 'running' });   // track_run / a resumed link: live UUID + pipeline id
-    const res = await post(`/api/ask/threads/${t.id}/directions`, { runId: pid, text: 'x'.repeat(4000) });   // what the chip sends
+    linkRun(t.id, { runId: 'uuid-LIVE-0002', pipelineId: pid, status: 'running' });
+    const res = await post(`/api/ask/threads/${t.id}/directions`, { runId: pid, text: 'x'.repeat(4000) });
     assert.equal(res.status, 201);
     assert.equal(got.length, 1);
     const user = (await snapshot(t.id)).messages.find((m) => m.role === 'user');
@@ -169,7 +166,7 @@ test('a link the follower has not filled in yet (live UUID, no pipeline id) is r
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null });
   try {
     const t = createThread();
-    linkRun(t.id, { runId: 'uuid-LIVE-0003', status: 'running' });                     // a proposal launch: no pipeline id yet
+    linkRun(t.id, { runId: 'uuid-LIVE-0003', status: 'running' });
     const res = await post(`/api/ask/threads/${t.id}/directions`, { runId: pid, text: 'Go' });
     assert.equal(res.status, 201);
     assert.deepEqual(got, [['Go', 'chat']]);
@@ -183,7 +180,6 @@ test('a thread write that fails after the run took the direction still answers 2
   const { id: pid } = await seedPipeline(await projectDir(), { title: 'Live run 4', status: 'running', steps: [] });
   let tid = null;
   const got = [];
-  // the chat is deleted while the run takes the direction: the thread rows can no longer be written
   const orch = Object.assign(new EventEmitter(), { direct: async (text, source) => { got.push(text); deleteThread(tid); return { id: 'dlive0004', ts: new Date().toISOString(), source, text }; } });
   mod._testing.ctx.runs.set('uuid-LIVE-0004', { id: 'uuid-LIVE-0004', orch, pipelineId: pid, kind: 'run', status: 'running', title: 'Live run 4', projectDir: '/tmp/x',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null });

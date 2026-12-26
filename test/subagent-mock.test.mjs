@@ -1,4 +1,3 @@
-// test/subagent-mock.test.mjs — runMock emits fake sub-agent spawn+finish events
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

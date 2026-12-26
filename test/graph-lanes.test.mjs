@@ -1,4 +1,3 @@
-// test/graph-lanes.test.mjs — the lane router (src/shared/graph/lanes.mjs) on the Deck workflow.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { routeGraph, routeLanes, countCrossings, LANE } from '../src/shared/graph/lanes.mjs';
@@ -68,7 +67,6 @@ test('OR inputs are handed out in the order the wires arrive; the template is ne
   for (const [wire, port] of portMap) assert.deepEqual(routes.get(wire).pts.at(-1), portAnchor(or, pf(or), port, 'in'), `${wire} lands on ${port}`);
   const wired = new Set(tpl.wires.filter((w) => w.to.node === 'n_or').map((w) => w.to.port));
   assert.deepEqual(new Set(portMap.values()), wired, 'only the inputs that ARE wired change hands');
-  // a frozen map (a drag in progress) is drawn as given, never re-solved
   const frozen = new Map([['w12', 'in1'], ['w14', 'in2']]);
   const held = route(tpl, { portMap: frozen });
   assert.equal(held.portMap, frozen);

@@ -10,8 +10,6 @@ import * as NAMES from '../tools/split-by-feature/file-names.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = new URL('../', import.meta.url).pathname;
-// After the freeze-day migration this checkout is itself split: the tests that split the real tree then check the
-// post-split invariants instead (nothing left to move, --apply changes 0 files), so the migrated suite stays green.
 const SPLIT = planSplit({ root: ROOT }).alreadySplit === true;
 const UNSPLIT_ONLY = SPLIT && 'this checkout is already split (ui/public/parts.json): there is no unsplit tree to refuse';
 const fallbackStart = (server) => server.lastIndexOf('\napp.use(', server.indexOf(FALLBACK_ANCHOR)) + 1;
@@ -70,7 +68,7 @@ test('every mode refuses an express other than 4 or 5 and names the version', as
     const errs = []; const code = await main([mode, '--root', stub], { err: (m) => errs.push(m), out: () => {} });
     assert.equal(code, 1, mode); assert.match(errs.join('\n'), /found express 6\.0\.0/, mode);
   }
-  for (const mode of ['--check', '--apply', '--dry-run', '--write-caps']) {           // and as a real process
+  for (const mode of ['--check', '--apply', '--dry-run', '--write-caps']) {
     assert.throws(() => execFileSync(process.execPath, [join(ROOT, 'tools/split-by-feature.mjs'), mode, '--root', stub], { stdio: 'pipe' }),
       (e) => e.status === 1 && /found express 6\.0\.0/.test(String(e.stderr)), mode);
   }
@@ -78,7 +76,6 @@ test('every mode refuses an express other than 4 or 5 and names the version', as
 
 function plannerCopy(t) {
   const d = tmpDir('sbf-apply-'); t.after(() => rmSync(d, { recursive: true, force: true }));
-  // docs/ whole: loadMap checks every feature name against a docs/*.md basename (plan.mjs, slice 1 D1)
   for (const p of ['ui/server.mjs', 'ui/public', 'tools/split-by-feature', 'package.json', 'docs'])
     cpSync(join(ROOT, p), join(d, p), { recursive: true });
   symlinkSync(join(ROOT, 'node_modules'), join(d, 'node_modules'), 'dir');
@@ -88,7 +85,7 @@ function plannerCopy(t) {
 test('--apply writes the split; a second --apply changes 0 files; a fresh plan of the original changes nothing', async (t) => {
   const d = plannerCopy(t);
   const outs = []; const errs = [];
-  if (SPLIT) {                                                                    // the migrated tree: a no-op
+  if (SPLIT) {
     assert.equal(await main(['--apply', '--root', d], { out: (m) => outs.push(m), err: (m) => errs.push(m) }), 0, errs.join('\n'));
     assert.deepEqual(outs, ['already split (parts manifest v1 present): 0 files changed']);
     assert.deepEqual(writeFiles(d, planSplit({ root: d }).files), []);
@@ -103,7 +100,7 @@ test('--apply writes the split; a second --apply changes 0 files; a fresh plan o
   assert.ok(server.includes('res.send(Buffer.from(entry.text))'), 'serveStyleCss must send a Buffer: res.send(string) lower-cases charset=UTF-8');
   assert.equal(await main(['--apply', '--root', d], { out: (m) => outs.push(m), err: (m) => errs.push(m) }), 0);
   assert.equal(outs[1], 'already split (parts manifest v1 present): 0 files changed');
-  assert.deepEqual(writeFiles(d, planSplit({ root: pristine }).files), []);      // idempotent without the shortcut too
+  assert.deepEqual(writeFiles(d, planSplit({ root: pristine }).files), []);
   assert.equal(JSON.parse(readFileSync(join(d, 'tools/split-by-feature/size-caps.json'), 'utf8'))['ui/server.mjs'], 10119);
 });
 
@@ -112,7 +109,7 @@ test('--apply refuses a git checkout with uncommitted changes and writes nothing
   execFileSync('git', ['init', '-q'], { cwd: d });
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '-A'], { cwd: d });
   const errs = [];
-  assert.equal(await main(['--apply', '--root', d], { out: () => {}, err: (m) => errs.push(m) }), 1);   // staged, uncommitted
+  assert.equal(await main(['--apply', '--root', d], { out: () => {}, err: (m) => errs.push(m) }), 1);
   assert.match(errs.join('\n'), /refusing --apply: .* uncommitted changes/);
   assert.equal(existsSync(join(d, 'ui/public/parts.json')), false);
 });
@@ -132,7 +129,7 @@ test('--write-caps only lowers, drops or adds; it never raises', () => {
 test('the real tree is fully covered, the pins match the baseline and the spike gate passes', () => {
   const r = planSplit({ root: ROOT });
   assert.deepEqual(r.problems, [], withCatchUpHint(r.problems.join('\n'), ROOT));
-  if (SPLIT) {                                         // nothing left to move; the residual server holds its ceiling
+  if (SPLIT) {
     assert.ok(codeLineCounts(ROOT)['ui/server.mjs'] <= serverCeiling(ROOT),
       withCatchUpHint(`ui/server.mjs over its ceiling ${serverCeiling(ROOT)}`, ROOT));
     return;
@@ -159,9 +156,9 @@ test('--check --stats prints the gate result with its reason, and exits 1 when i
 test('docs/split-by-feature.md holds the tooling rollback (plain and two-part) next to procedures A and B', () => {
   const doc = readFileSync(join(ROOT, 'docs/split-by-feature.md'), 'utf8');
   assert.match(doc, /^## Rollback$/m);
-  const tooling = doc.slice(doc.indexOf('\n## Rollback\n'), doc.indexOf('\n## Rollback A'));   // the needles must sit in the new section
+  const tooling = doc.slice(doc.indexOf('\n## Rollback\n'), doc.indexOf('\n## Rollback A'));
   assert.ok(tooling.length > 0 && doc.indexOf('\n## Rollback\n') < doc.indexOf('\n## Rollback A'));
-  assert.match(tooling, /git revert -m 1/);        // also in the M paragraph, so search the section only
+  assert.match(tooling, /git revert -m 1/);
   assert.match(tooling, /two-part revert/);
   assert.match(tooling, /git diff origin\/dev/);
   assert.match(tooling, /fail 0/);
@@ -179,8 +176,6 @@ test('an apply cut off before parts.json: --apply and --check exit 1 naming the 
   if (SPLIT) return t.skip(UNSPLIT_ONLY);
   const d = plannerCopy(t);
   const plan = planSplit({ root: d });
-  // killed right after the last file before the manifest: ui/server.mjs sorts last once parts.json is moved to the end.
-  // (A write count is not deterministic: unchanged files are skipped and do not call onWrite.)
   assert.throws(() => writeFiles(d, plan.files, { onWrite: (rel) => { if (rel === 'ui/server.mjs') throw new Error('killed'); } }), /killed/);
   assert.ok(existsSync(join(d, 'ui/routes/index.mjs')));
   assert.ok(!existsSync(join(d, 'ui/public/parts.json')));

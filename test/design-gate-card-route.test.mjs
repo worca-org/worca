@@ -1,8 +1,3 @@
-// test/design-gate-card-route.test.mjs — the design-gate card: a chat's start_design refused on a gated engine posts a
-// card, and the cards route's `design-gate` branch re-runs the start from the card's STORED fields (consent bound to the
-// engine shown), through the same create path. One in-process server on the mock engine with the design flag on; the
-// run engine is set to codex so the gate answers (copy of the gated fixture of api-design-engine.test.mjs). The G1
-// trap: send x-worca-ui-token, or every request answers 403 AGENT_CALLER_BLOCKED when agent isolation is set.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
@@ -32,7 +27,6 @@ const tabs = (b, op, input) => call('POST', '/api/ask/tabs', { op, input }, { 'x
 const cardsOf = (tid) => store.listMessages(tid).flatMap((m) => m.blocks || []).filter((x) => x.kind === 'card' && x.card?.type === 'design-gate');
 const act = (tid, cardId, body) => call('POST', `/api/ask/threads/${tid}/cards/${cardId}`, body, TOKEN());
 
-/** A fresh plain chat with a posted gate card (the tool path: the refusal posts it). */
 async function gated(brief = BRIEF) {
   const tid = store.createThread({ title: 'gate' }).id;
   const b = bridgeFor(tid);
@@ -220,7 +214,6 @@ test('10: a build already running in the chat refuses with the one-build text an
 
 test('11: a gate that changed answers the new gate body and updates the card fields; the card stays gated', async () => {
   const { tid, block } = await gated();
-  // A document on goose is refused even with consent (api-design-engine.test.mjs): the stored card says it can be allowed.
   store.updateCardBlock(tid, block.id, { card: { kind: 'document', engine: 'goose', label: 'Old label', overridable: true, reasons: ['old'] } });
   const r = await act(tid, block.id, { decision: 'allow', engine: 'goose' });
   assert.deepEqual([r.status, r.body.code, r.body.engine], [409, 'engine-refused', 'goose']);

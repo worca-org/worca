@@ -1,6 +1,3 @@
-// test/plugin-mcp-update.test.mjs — a plugin update against the MCP store (MCP registry
-// spec §4.6 "Plugin updated" + "Field migration"): the preview's delta and red lines,
-// honoured-only counting, and what applying does. Real local git repo, offline.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -36,9 +33,7 @@ const CLI = fileURLToPath(new URL('../src/cli/worca-cc.mjs', import.meta.url));
 const cli = async (...a) => (await run(process.execPath, [CLI, 'plugin', ...a], { cwd: scratch, env: { ...process.env, WORCA_MOCK: '1' } })).stdout;
 
 const field = (key, over = {}) => ({ key, label: key[0].toUpperCase() + key.slice(1), ...over });
-// Pinned jira: an optional `project` and an optional plain `email`.
 const JIRA1 = { ...JIRA, fields: [...JIRA.fields, field('project'), field('email')] };
-// Candidate jira: a new baseUrl default, `project` now required, `email` now secret.
 const JIRA2 = {
   ...JIRA, env: { ...JIRA.env, JIRA_EMAIL: { field: 'email' } },
   fields: [
@@ -82,7 +77,7 @@ test('update preview: honoured delta, red lines naming sets, and applying it', a
   ]);
 
   const doc = new JSDOM('<!doctype html><body></body>').window.document;
-  const el = renderUpdatePreview({ preview: await fetchCandidate('acme-tools') }, { doc });   // the route's body
+  const el = renderUpdatePreview({ preview: await fetchCandidate('acme-tools') }, { doc });
   const reds = [...el.querySelectorAll('.pl-delta-secret')].map((n) => n.textContent);
   assert.equal(reds.length, 3);
   assert.ok(reds[1].startsWith('MCP SERVER CHANGED: jira'));
@@ -105,8 +100,6 @@ test('update preview: honoured delta, red lines naming sets, and applying it', a
 });
 
 test('red lines: type, url, headers, command, args, env, the field set and a field\'s default, secret or required — never a label, description, oauth flag, key order or an empty list', () => {
-  // Every row is a definition the host accepts, normalized as normalizeManifest hands it over:
-  // the validator leaves an absent args/env/headers absent.
   const norm = (raw) => {
     const r = validateMcpDefinition(raw, { name: 's', source: 'plugin' });
     assert.deepEqual(r.errors, [], JSON.stringify(raw));
@@ -124,7 +117,7 @@ test('red lines: type, url, headers, command, args, env, the field set and a fie
     [JIRA, { ...JIRA, fields: [{ ...url, default: 'https://other.example' }, token] }],
     [MAIL, { ...MAIL, fields: [...JIRA.fields, field('email', { secret: true })] }],
     [JIRA, { ...JIRA, fields: [{ ...url, required: false }, token] }],
-    [JIRA, { ...JIRA, fields: [...JIRA.fields, field('project')] }],   // a field added: every set has one more to fill in
+    [JIRA, { ...JIRA, fields: [...JIRA.fields, field('project')] }],
   ];
   for (const [pin, cand] of red) assert.deepEqual(changed(pin, cand), ['s'], JSON.stringify(cand));
   const quiet = [
@@ -139,10 +132,9 @@ test('red lines: type, url, headers, command, args, env, the field set and a fie
 });
 
 test('a damaged MCP registry file refuses an update that removes or migrates servers, before anything changes', async () => {
-  // The first test left a candidate below API 5 committed: applying it removes every server.
   const pinned = readPluginsLock()['acme-tools'].pinnedSha;
   const current = readlinkSync(pluginCurrentDir('acme-tools'));
-  const damaged = `${readFileSync(file('sets'), 'utf8').trimEnd().slice(0, -1)}, }`;   // a trailing comma
+  const damaged = `${readFileSync(file('sets'), 'utf8').trimEnd().slice(0, -1)}, }`;
   writeFileSync(file('sets'), damaged);
   await assert.rejects(() => updatePlugin('acme-tools'), /mcp\/sets\.json is damaged/);
   assert.equal(readPluginsLock()['acme-tools'].pinnedSha, pinned, 'still on the pinned version');

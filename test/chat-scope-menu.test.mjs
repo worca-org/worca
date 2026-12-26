@@ -1,5 +1,3 @@
-// test/chat-scope-menu.test.mjs — what a chat is about, on a ctx of its own: how a pick is shown and saved, which late answers are
-// dropped, and what the menu lists. The panel's side of it (sends, frames, attached features) is pinned by ask-panel-scope.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';
@@ -13,7 +11,6 @@ const OPTIONS = {
 const NONE = { pinned: false, projectKey: null, workspaceId: null, label: null };
 const SHOP = { pinned: true, projectKey: 'shop-1', label: 'shop' };
 
-/** The panel as the menu sees it: the pill, a menu that opens and closes, and the state it shares. */
 function rig({ options = async () => OPTIONS, st: over = {}, ctx = {} } = {}) {
   page.body('<div id="c"><button id="pill"><i id="ico"></i><span id="label"></span></button></div>');
   const make = (tag, cls, text) => { const n = page.document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };

@@ -1,6 +1,3 @@
-// test/engine-gate.test.mjs — choosing an engine for a run:
-// the run-start gate (refusals + degradation audit), the per-node ctx a non-Claude engine
-// gets, and runClaude's dispatch by engine name.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, readFileSync, rmSync, mkdirSync, existsSync, symlinkSync } from 'node:fs';
@@ -37,12 +34,11 @@ afterEach(() => { if (prevMock === undefined) delete process.env.WORCA_MOCK; els
 
 const orch = (claude = {}) => createOrchestrator({ projectDir: '/tmp/gate-proj', guardrailsId: 'permissive', claude: { mock: true, ...claude } });
 const withNodes = (o, nodes) => { o.resolved = { nodeCtx: nodes }; return o; };
-const RULES = { deny: ['Bash(curl:*)', 'Read(.env*)'] };   // a command codex can hold, a path it cannot
+const RULES = { deny: ['Bash(curl:*)', 'Read(.env*)'] };
 const CMD_RULES = { deny: ['Bash(curl:*)', 'Bash(git push)', 'WebSearch'] };
 
 test('an unknown engine fails at construction', () => {
   assert.throws(() => orch({ engine: 'codx' }), /unknown engine "codx"/);
-  // The mock stands in for Claude under --mock only; it is not a run engine.
   assert.throws(() => orch({ engine: 'mock' }), /"mock" is not a run engine \(choose one of: claude, codex, copilot, cursor, gemini, goose, opencode, qwen\); the offline mock runs under --mock/);
 });
 
@@ -81,7 +77,6 @@ test('codex holds command rules only in part: a set of them needs --allow-unguar
   assert.ok(lines.includes('engine codex: deny rules enforced on codex: WebSearch'), lines.join('\n'));
   assert.ok(lines.includes(`engine codex: deny rules held on codex only in part, as command rules: ${REACH} (--allow-unguarded-engine): Bash(curl:*), Bash(git push)`), lines.join('\n'));
   assert.equal(lines.some((l) => /NOT enforced/.test(l)), false);
-  // A set that only turns the shell or web search off is fully held: no consent needed.
   const off = withNodes(orch({ engine: 'codex' }), {});
   off.guardrailPermissionRules = { deny: ['Bash', 'WebSearch'] };
   assert.deepEqual(off._engineGate().filter((l) => /deny rules/.test(l)), ['engine codex: deny rules enforced on codex: Bash, WebSearch']);
@@ -98,25 +93,21 @@ test('codex does not hold WebFetch while its shell or web search can still fetch
   const lines = allowed._engineGate();
   assert.ok(lines.includes('engine codex: deny rules enforced on codex: WebSearch'), lines.join('\n'));
   assert.ok(lines.includes('engine codex: guardrail set "web": rules NOT enforced on codex (--allow-unguarded-engine): WebFetch'), lines.join('\n'));
-  // With the shell and web search both off, codex has no way left to fetch a page.
   const off = withNodes(orch({ engine: 'codex' }), {});
   off.guardrailPermissionRules = { deny: ['Bash', 'WebSearch', 'WebFetch'] };
   assert.deepEqual(off._engineGate().filter((l) => /deny rules/.test(l)), ['engine codex: deny rules enforced on codex: Bash, WebSearch, WebFetch']);
 });
 
 test('the secret-file floor is never weighed by the gate: a custom set keeps its outcome and its audit lines', () => {
-  // codex: a set that only turns the shell and web search off still runs without consent, though its spawn carries the floor.
   const o = withNodes(orch({ engine: 'codex' }), {});
   o.guardrailPermissionRules = guardrailsToPermissionRules({ ...DEFAULT_GUARDRAILS, deny: ['Bash', 'WebSearch'] });
   o.guardrailsId = 'custom';
   const lines = o._engineGate();
   assert.deepEqual(lines.filter((l) => /deny rules/.test(l)), ['engine codex: deny rules enforced on codex: Bash, WebSearch']);
   assert.equal(lines.some((l) => /NOT enforced|only in part/.test(l)), false, lines.join('\n'));
-  // gemini: a WebFetch-only set passes as it did before the floor.
   const g = withNodes(orch({ engine: 'gemini' }), {});
   const webFetch = guardrailsToPermissionRules({ ...DEFAULT_GUARDRAILS, deny: ['WebFetch'] });
   assert.equal(g._engineRefusal({ rules: webFetch, guardrailsId: 'custom', nodes: [] }), null);
-  // codex with Normal: the refusal text is the one computed from the preset without the floor.
   const n = withNodes(orch({ engine: 'codex' }), {});
   const normal = guardrailsToPermissionRules(GUARDRAIL_PRESETS.normal);
   assert.equal(n._engineRefusal({ rules: normal, guardrailsId: 'normal', nodes: [] }),
@@ -177,7 +168,6 @@ test('codex attaches a registry layer\'s stdio copies and refuses its remote one
   const o = orch({ engine: 'codex' });
   o._resolveMcp = layer([{ name: 'sentry_billing', setName: 'Billing' }, { name: 'jira', setName: 'General' }], { sentry_billing: HTTP, jira: STDIO });
   await assert.rejects(() => o._engineMcpGate(), /engine codex: this run attaches MCP servers codex cannot attach: remote, and codex attaches stdio servers only: sentry_billing$/);
-  // The run's own resolution refuses too (a resume's early look runs before its team policy).
   assert.match(o._engineMcpRefusal({ copies: [{ name: 'pg' }], servers: { pg: HTTP } }), /codex cannot attach: remote, and codex attaches stdio servers only: pg$/);
   assert.equal(o._engineMcpRefusal({ copies: [{ name: 'pg' }], servers: { pg: STDIO } }), null, 'a stdio copy is attached');
   const stdio = orch({ engine: 'codex' });
@@ -208,7 +198,6 @@ test('a Claude model routed to a custom endpoint is dropped on codex like any Cl
   }
 });
 
-/** Run `fn` with HOME sandboxed for catalog writes (settings.json lives under $HOME). */
 async function withCatalogHome(fn) {
   const home = tmp();
   const prev = { HOME: process.env.HOME, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
@@ -235,20 +224,15 @@ test('a codex run skips the sign-in only when every Codex model it can name is o
     await addGlobalModel({ id: 'gate-cx-a', engine: 'codex', upstream: ENDPOINT });
     await addGlobalModel({ id: 'gate-cx-b', engine: 'codex', upstream: { ...ENDPOINT, model: 'qwen3-small' } });
     const run = (claude = {}) => createOrchestrator({ projectDir: tmp(), claude: { mock: true, engine: 'codex', ...claude } });
-    // No model named: the run, and every helper, runs codex's default model.
     assert.equal(await run()._codexNeedsSignIn(), true);
-    // The run's model is on an endpoint, but the helper jobs (title, overview, …) have no model: codex's default.
     assert.equal(await run({ model: 'gate-cx-a' })._codexNeedsSignIn(), true);
     const jobs = Object.fromEntries(['title', 'overview', 'prDescription', 'memoryDefrag'].map((j) => [j, { model: 'gate-cx-b' }]));
     await setUtilityModels({ codex: jobs });
     assert.equal(await run({ model: 'gate-cx-a' })._codexNeedsSignIn(), false);
-    // A Claude run model is dropped on codex: the nodes run codex's default model.
     assert.equal(await run({ model: 'claude-sonnet-5' })._codexNeedsSignIn(), true);
-    // A built-in Codex model anywhere — here a workflow node — needs the sign-in again.
     const o = run({ model: 'gate-cx-a' });
     o.state.stepper = { nodes: [{ id: 'n1', model: 'gpt-5.5' }] };
     assert.equal(await o._codexNeedsSignIn(), true);
-    // An Auto run's classifier may pick any Codex model.
     const auto = run({ model: 'gate-cx-a' });
     auto.workflowId = 'wf_auto';
     assert.equal(await auto._codexNeedsSignIn(), true);
@@ -258,7 +242,6 @@ test('a codex run skips the sign-in only when every Codex model it can name is o
 test('a codex run\'s title runs the run\'s model below an empty Quick role: with the other helpers on endpoint slots, no sign-in', async () => {
   await withCatalogHome(async () => {
     await addGlobalModel({ id: 'gate-cx-t', engine: 'codex', upstream: ENDPOINT });
-    // Every helper but the title has its own endpoint slot; the title has none and no role.
     await setUtilityModels({ codex: Object.fromEntries(['overview', 'prDescription', 'memoryDefrag'].map((j) => [j, { model: 'gate-cx-t' }])) });
     const run = (claude = {}) => createOrchestrator({ projectDir: tmp(), claude: { mock: true, engine: 'codex', ...claude } });
     assert.equal(await run({ model: 'gate-cx-t' })._codexNeedsSignIn(), false, 'the title takes the endpoint run model, not codex\'s default');
@@ -304,10 +287,9 @@ test('the night decider runs on the run\'s engine: that engine\'s model kept, an
     Object.assign(o, { state: { subAgents: [], steps: [] }, _upsertSubAgent: () => {}, _subAgentTransition: () => {},
       _recordCost: () => {}, _nightPlanPaths: async () => [], _runningStepKeys: () => [] });
     await o._nightAnalyze([{ id: 'q1', question: '?', options: ['a', 'b'] }], { kind: 'clarify' });
-    return o.state.subAgents[0].runModel;                     // the decider's row names the model it ran
+    return o.state.subAgents[0].runModel;
   };
   assert.equal(await decide({ engine: 'codex', model: 'gpt-5.5' }), 'gpt-5.5');
-  // No run model on the decider's engine: Worca's Deep thinking default (#1450), never the CLI's own.
   assert.equal(await decide({ engine: 'codex', model: 'claude-sonnet-5' }), 'gpt-5.6-sol');
   assert.equal(await decide({ engine: 'claude', model: 'claude-opus-5-5' }), 'claude-opus-5-5');
   assert.equal(await decide({ engine: 'claude', model: 'gpt-5.5' }), 'claude-opus-5-5');
@@ -378,10 +360,8 @@ test('runOpts names the directories a node writes its outputs to (and reads its 
   const opts = runOpts(ctx, { role: 'r', prompt: 'P', systemPrompt: 'S', allowedTools: [] });
   assert.deepEqual(opts.writableDirs, ['/store/plans', '/pipe']);
   assert.deepEqual(runOpts({ projectDir: '/p', claudeOpts: {} }, { role: 'r', prompt: 'P', systemPrompt: 'S', allowedTools: [] }).writableDirs, []);
-  // A review handle names two files; the clarify step writes into the pipeline dir itself.
   const review = { projectDir: '/p', claudeOpts: {}, pipelineDir: '/pipe', outputs: { review: { kind: 'review', mdPath: '/store/reviews/r.md', jsonPath: '/pipe/r.json' } }, questionsFile: '/pipe/q.json' };
   assert.deepEqual(runOpts(review, { role: 'r', prompt: 'P', systemPrompt: 'S', allowedTools: [] }).writableDirs, ['/store/reviews', '/pipe']);
-  // An implementer or fixer step with no outputs in plans/ still receives its bound input dirs so Copilot/Gemini can read them.
   const impl = { projectDir: '/p', claudeOpts: { engine: 'copilot' }, pipelineDir: '/pipe', outputs: {}, bindings: { plan: { path: '/store/plans/x.md' }, findings: { mdPath: '/store/reviews/r.md', jsonPath: '/pipe/r.json' } } };
   assert.deepEqual(runOpts(impl, { role: 'r', prompt: 'P', systemPrompt: 'S', allowedTools: [] }).writableDirs, ['/store/plans', '/store/reviews', '/pipe']);
 });
@@ -419,8 +399,6 @@ test('a codex spawn gets the output dirs as writable roots (its sandbox allows t
 });
 
 test('a codex spawn reports its thread as the step session (pause/resume re-attaches it)', POSIX, async () => {
-  // The harness stamps step.sessionId only from a runner `session` event without
-  // `init` (the init copy is Ask Worca's). Without one, a paused codex node resumes fresh.
   const dir = tmp();
   const bin = join(dir, 'codex');
   const fixture = new URL('./fixtures/codex/exec-command.jsonl', import.meta.url).pathname;
@@ -433,9 +411,6 @@ test('a codex spawn reports its thread as the step session (pause/resume re-atta
 });
 
 test('a resume keeps the saved consent; a point without it is refused and stays paused', async () => {
-  // The consent rides the resume point (claude.allowUnguardedEngine), so a resume that
-  // names nothing keeps it. A point without it (written before the field) is refused before
-  // resume()'s try: the paused row, its point and its checkout stay as they were.
   const engine = ENGINES[0];
   const dir = tmp();
   execSync('git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init', { cwd: dir });
@@ -477,7 +452,6 @@ test('a resume keeps the saved consent; a point without it is refused and stays 
   assert.equal(kept.row.status, 'paused');
   assert.ok(kept.resumePoint, 'the resume point is kept');
 
-  // The real saved point: no flags named, the engine and the consent come back.
   ref = engine.create({ projectDir: dir, auto: true, claude: { mock: true }, runners: runners(), resume: kept });
   assert.equal(ref.claude.engine, 'codex');
   assert.equal((await ref.resume()).status, 'done');
@@ -498,7 +472,6 @@ test('the MCP layer refusal runs at run start and before a resume touches the pa
   const refused = await withCopies(engine.create({ projectDir: dir, prompt: 'demo', auto: true, guardrailsId: 'permissive', claude, runners: runners(ok) })).run();
   assert.equal(refused.status, 'error');
   assert.match(refused.error, /engine codex: this run attaches MCP servers codex cannot attach: remote, and codex attaches stdio servers only: sentry_billing/);
-  // A paused codex run whose layer gained a copy since: the resume is refused and the row stays paused.
   let ref = null;
   ref = engine.create({ projectDir: dir, prompt: 'demo', auto: true, guardrailsId: 'permissive', claude, runners: runners((ctx) => {
     queueMicrotask(() => ref.pause());
@@ -538,7 +511,6 @@ test("a single-project codex run's project deny rules reach every codex spawn an
   execSync('mkdir -p .claude', { cwd: dir });
   writeFileSync(join(dir, '.claude', 'settings.json'), JSON.stringify({ permissions: { deny: ['Bash(git push:*)'] } }));
   const make = (claude) => engine.create({ projectDir: dir, prompt: 'x', auto: true, branch: { source: 'main' }, guardrailsId: 'permissive', claude: { mock: true, ...claude } });
-  // Without the consent the Permissive set's run is refused: the command rule holds only in part.
   assert.deepEqual(await make({ engine: 'codex' }).engineStartRefusal(), {
     error: `engine codex: the project's .claude/settings.json denies Bash(git push:*), which this engine holds only in part: ${REACH}; pass --allow-unguarded-engine to run it with them as a partial guard`,
     overridable: true, engines: ['codex'],
@@ -549,11 +521,9 @@ test("a single-project codex run's project deny rules reach every codex spawn an
   assert.equal((await o.run()).status, 'done');
   assert.ok(seen.length >= 3, 'several nodes ran');
   for (const { key, claudeOpts: c } of seen) assert.deepEqual(c.permissionRules, { deny: ['Bash(git push:*)'] }, key);
-  // What the spawn gets lands in the managed CODEX_HOME's rules file.
   const fake = fakeCodex(dir, 'ok');
   await runClaude({ engine: 'codex', bin: fake.bin, cwd: dir, prompt: 'P', permissionRules: seen[0].claudeOpts.permissionRules, onEvent: () => {} });
   assert.match(readFileSync(join(fake.env().CODEX_HOME, 'rules', 'worca.rules'), 'utf8'), /pattern=\["git","push"\], decision="forbidden"/);
-  // Claude Code reads the project's file itself: its spawns carry no copy.
   const c = make({});
   const claudeSeen = [];
   engine.spyCtx(c, claudeSeen);
@@ -569,7 +539,6 @@ test("a real (non-mock) codex run checks the engine's binary and sign-in before 
   const real = (bin) => createOrchestrator({ projectDir: dir, claude: { engine: 'codex', bin } });
   await assert.rejects(() => real(out)._engineChecks(() => true), /engine codex: .*codex-out is not signed in; run `codex login`/);
   await assert.rejects(() => real(join(dir, 'missing'))._engineChecks(() => true), /engine codex: cannot run .*missing \(ENOENT\)/);
-  // A mock run spawns nothing, so it checks nothing.
   assert.equal(await createOrchestrator({ projectDir: dir, claude: { mock: true, engine: 'codex', bin: out } })._engineChecks(() => true), null);
 });
 
@@ -585,7 +554,6 @@ test('engineStartRefusal answers before a run exists, and says when the consent 
     overridable: true, engines: ['codex'],
   });
   assert.equal(await make({ engine: 'codex', allowUnguardedEngine: true }, { guardrailsId: 'normal' }).engineStartRefusal(), null);
-  // Secure was already refused for its path rules; WebFetch now joins the rules it lists, and the consent still lifts it.
   const secure = await make({ engine: 'codex' }, { guardrailsId: 'secure' }).engineStartRefusal();
   assert.equal(secure.overridable, true);
   assert.match(secure.error, /guardrail set "secure" has permission rules this engine cannot enforce/);
@@ -603,7 +571,6 @@ test('engineStartRefusal answers before a run exists, and says when the consent 
 });
 
 test('engineStartRefusal reports an MCP registry layer as not liftable', async () => {
-  // The same stub as the MCP refusal test above (:84): _resolveMcp is the only seam.
   const HTTP = { type: 'http', url: 'https://mcp.example/' };
   const layer = (copies) => async () => ({ result: { copies, servers: Object.fromEntries(copies.map((c) => [c.name, HTTP])) }, catalog: {} });
   const o = createOrchestrator({ projectDir: tmp(), claude: { mock: true, engine: 'codex', allowUnguardedEngine: true } });
@@ -612,7 +579,6 @@ test('engineStartRefusal reports an MCP registry layer as not liftable', async (
     error: 'engine codex: this run attaches MCP servers codex cannot attach: remote, and codex attaches stdio servers only: sentry_billing',
     overridable: false, engines: ['codex'],
   });
-  // Rules AND copies: the consent would lift only the rules, so the answer is the copies, not liftable.
   const both = createOrchestrator({ projectDir: tmp(), guardrailsId: 'normal', claude: { mock: true, engine: 'codex' } });
   both._resolveMcp = layer([{ name: 'pg' }]);
   const r = await both.engineStartRefusal();
@@ -641,8 +607,6 @@ test('engineStartRefusal sees the Team set\'s copies before the run resolves its
 });
 
 test('engineStartRefusal reports a failed preflight as not liftable', POSIX, async () => {
-  // A non-mock run, so the adapter preflight runs. The same signed-out fake binary as the
-  // real-preflight test below (:328-338), written inline.
   const dir = tmp();
   const bin = join(dir, 'codex-out');
   writeFileSync(bin, '#!/bin/sh\necho "Not logged in"\nexit 1\n');
@@ -668,7 +632,6 @@ test('an opencode run refuses when a spawn names no model, and checks credential
     const named = createOrchestrator({ projectDir: dir, guardrailsId: 'permissive', claude: { engine: 'opencode', bin, model: 'anthropic/claude-sonnet-4-5' } });
     assert.equal(await named._opencodeOnDefaultModel(), false);
     assert.equal(await named.engineStartRefusal(), null);
-    // A set that scrubs the env keeps worca's key from the agent: OpenCode would have no credential.
     const logs = [];
     named.on('log', (l) => logs.push(l));
     await named._engineChecks(() => true, { guardrails: { envScrub: true, envAllowlist: [] } });
@@ -680,9 +643,6 @@ test('an opencode run refuses when a spawn names no model, and checks credential
 });
 
 test('engineStartRefusal logs nothing: a preflight warning is left to run()', POSIX, async () => {
-  // A binary whose `login status` says nothing recognizable: the preflight warns, it
-  // does not refuse. Logged here, the line would sit in the log writer's pre-bind buffer
-  // and reach the run log twice (once from here, once from run()).
   const dir = tmp();
   const bin = join(dir, 'codex-vague');
   writeFileSync(bin, '#!/bin/sh\necho "hmm"\nexit 0\n');
@@ -692,7 +652,6 @@ test('engineStartRefusal logs nothing: a preflight warning is left to run()', PO
   o.on('log', (l) => logs.push(l));
   assert.equal(await o.engineStartRefusal(), null);
   assert.deepEqual(logs, [], JSON.stringify(logs));
-  // The run-start gate itself still warns (unchanged).
   await o._engineChecks(() => true);
   assert.ok(logs.some((l) => /could not tell whether .*codex-vague is signed in/.test(l.text)), JSON.stringify(logs));
 });
@@ -749,8 +708,6 @@ test('the mock records the engine, sandbox and model of every spawn', async () =
   await runClaude({ mock: true, cwd: dir, prompt: 'x\nMOCK_ROLE: gatetest', onEvent: () => {} });
   assert.deepEqual(mockSpawnLog.at(-1), { engine: 'claude', sandbox: null, model: null });
 });
-
-// ── Cursor (engines/cursor.mjs) ──────────────────────────────────────────────
 
 const NORMAL_RULES = async () => guardrailsToPermissionRules((await readGuardrailSet('normal')).settings);
 
@@ -813,8 +770,6 @@ test('engineStartRefusal: a signed-out cursor-agent is not liftable', POSIX, asy
   }
 });
 
-// ── Goose (engines/goose.mjs) ────────────────────────────────────────────────
-
 test('goose: Permissive passes, one audit line per missing capability; cost is reported', () => {
   const lines = withNodes(orch({ engine: 'goose' }), {})._engineGate();
   const caps = lines.filter((l) => /^engine goose: no \w+: /.test(l));
@@ -856,8 +811,6 @@ test('a result with no cost warns on a reporting engine, not on cursor; a per-Mt
   });
 });
 
-// ── OpenCode (engines/opencode.mjs) ──────────────────────────────────────────
-
 test('opencode: Permissive passes, one audit line per missing capability; cost is reported', () => {
   const lines = withNodes(orch({ engine: 'opencode' }), {})._engineGate();
   const caps = lines.filter((l) => /^engine opencode: no \w+: /.test(l));
@@ -886,17 +839,13 @@ test('engineStartRefusal: a missing opencode binary is not liftable', POSIX, asy
 
 test('an opencode run with no model auto-names worca\'s default OpenCode model: the ask slot first, else the ONLY opencode-capable catalog row, never OpenCode Zen, never one of several', async () => {
   await withCatalogHome(async () => {
-    // A Zen (opencode/…) row FIRST, so an unwary first-row pick would grab it; and one plain person model.
     await addGlobalModel({ id: 'opencode/zen-free', engine: 'opencode' });
     await addGlobalModel({ id: 'anthropic/claude-sonnet-4-5', engine: 'opencode' });
     const mk = () => createOrchestrator({ projectDir: '/tmp/gate-proj', guardrailsId: 'permissive', claude: { engine: 'opencode', mock: true } });
-    // No ask slot, one model of the person's own: there is nothing to choose between, so it is the run's.
     const viaCatalog = mk();
     assert.equal(await viaCatalog._ensureOpencodeDefaultModel(), 'anthropic/claude-sonnet-4-5', 'never the first-row Zen model');
     assert.equal(viaCatalog.claude.model, 'anthropic/claude-sonnet-4-5');
     assert.equal(await viaCatalog._opencodeOnDefaultModel(), false);
-    // Two of them: catalogue order says nothing about price or fit, so worca does not choose — the run-start check
-    // still refuses the unnamed spawn, and the log says how to name one.
     await addGlobalModel({ id: 'openai/gpt-5.5-mini', engine: 'opencode' });
     const several = mk();
     const logged = [];
@@ -905,19 +854,16 @@ test('an opencode run with no model auto-names worca\'s default OpenCode model: 
     assert.ok(!several.claude.model, 'no model was named');
     assert.equal(await several._opencodeOnDefaultModel(), true);
     assert.ok(logged.some(([level, text]) => level === 'warn' && /2 OpenCode models/.test(text) && /anthropic\/claude-sonnet-4-5/.test(text) && /openai\/gpt-5\.5-mini/.test(text)), JSON.stringify(logged));
-    // The person's OpenCode ask slot wins over the catalog row, and a second call is a no-op.
     await setAskModels({ opencode: { model: 'openai/gpt-5.5-mini' } });
     const viaAsk = mk();
     assert.equal(await viaAsk._ensureOpencodeDefaultModel(), 'openai/gpt-5.5-mini');
     assert.equal(await viaAsk._ensureOpencodeDefaultModel(), null, 'already named: nothing left to resolve');
     assert.equal(viaAsk.claude.model, 'openai/gpt-5.5-mini');
     assert.equal(await viaAsk._opencodeOnDefaultModel(), false);
-    // A Zen model in the chat slot is not taken either; with two catalogue models left, nothing is named.
     await setAskModels({ opencode: { model: 'opencode/zen-free' } });
     const zenSlot = mk();
     assert.equal(await zenSlot._ensureOpencodeDefaultModel(), null);
     assert.ok(!zenSlot.claude.model);
-    // An explicitly named model is never overridden.
     const named = mk();
     named.claude.model = 'anthropic/claude-sonnet-4-5';
     assert.equal(await named._ensureOpencodeDefaultModel(), null);
@@ -948,8 +894,6 @@ test('the run window lets an opencode run start with no model when worca can nam
   });
 });
 
-// The Cursor files in the §8.8 set, the commit and the diffs (run-harness _registerEngineConfig, _injectedFor,
-// _engineConfigState). A real linked worktree, so the adapter's info/exclude lines land in the SHARED common dir.
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const CLI = '{"permissions":{"deny":["Shell(curl)"]}}\n';
 const MCP = '{"mcpServers":{"w":{"command":"x"}}}\n';
@@ -973,14 +917,12 @@ function harnessOn(wt, { engine = 'cursor', base = null } = {}) {
   o.injectedPaths = {};
   return o;
 }
-/** worca wrote both files (owned, with both exclude lines), then the agent replaced mcp.json (its deliverable). */
 function cursorCheckout(wt) {
   writeCursorProjectFiles(wt, { '.cursor/cli.json': CLI, '.cursor/mcp.json': MCP });
   writeFileSync(join(wt, '.cursor', 'mcp.json'), AGENT_MCP);
   writeFileSync(join(wt, 'a.txt'), 'agent work\n');
 }
 const tree = (cwd, ref) => git(cwd, ['ls-tree', '-r', '--name-only', ref]).split('\n').filter(Boolean);
-/** _commitWork the way every teardown caller does: the state first, then the commit, then the removal. */
 async function teardownCommit(o, wt) {
   const ec = await o._engineConfigState(wt, { ignoreAbort: true });
   const commit = await o._commitWork({ worktreeDir: wt, branch: 'feat/cursor' }, null,
@@ -1000,7 +942,6 @@ test('_registerEngineConfig: a cursor run registers both files beside the memory
     { path: '.cursor/cli.json', kind: 'engineConfig', source: null },
     { path: '.cursor/mcp.json', kind: 'engineConfig', source: null },
   ]);
-  // A detached workspace run: the run root is the cwd, and the manifest gets the set too.
   const root = tmp();
   await writeRunManifest(root, { pipelineId: 'p', injectedPaths: {} });
   const d = harnessOn(wt);
@@ -1026,7 +967,6 @@ test('_registerEngineConfig: a claude or codex run registers only a file worca w
     assert.equal(gitCalls, 0);
     rmSync(join(wt, '.cursor'), { recursive: true, force: true });
   }
-  // A resume that switched a cursor run to claude: the cursor segment's own file is still registered.
   writeCursorProjectFiles(wt, { '.cursor/cli.json': CLI });
   const switched = harnessOn(wt, { engine: 'claude' });
   await switched._registerEngineConfig();
@@ -1042,7 +982,7 @@ test('_injectedFor drops a .cursor entry whose file is not worca\'s; _excludePat
   mkdirSync(join(wt, '.cursor'), { recursive: true });
   writeFileSync(join(wt, '.cursor', 'mcp.json'), AGENT_MCP);
   assert.deepEqual(o._injectedFor('pk').map((e) => e.path), ['.claude/rules/worca', '.cursor/cli.json']);
-  writeCursorProjectFiles(wt, {});   // leaves the agent's file alone
+  writeCursorProjectFiles(wt, {});
   rmSync(join(wt, '.cursor', 'mcp.json'));
   writeCursorProjectFiles(wt, { '.cursor/mcp.json': MCP });
   assert.deepEqual(o._injectedFor('pk').map((e) => e.path), ['.claude/rules/worca', '.cursor/cli.json', '.cursor/mcp.json']);
@@ -1227,7 +1167,7 @@ test('stopPaused registers the Cursor files even when memory never mounted, and 
     });
     orchRef = o1;
     assert.equal((await o1.run()).status, 'paused');
-    rmSync(o1._memoryLedgerPath(), { force: true });   // memory never mounted
+    rmSync(o1._memoryLedgerPath(), { force: true });
     return { dir, saved: readPipelineForResume(o1.state.id) };
   };
   const a = await run();
@@ -1281,8 +1221,6 @@ test('legacy teardown on a cursor run: the kept branch carries the agent\'s .cur
   }
 });
 
-// Antigravity (gemini slot) reads its MCP servers from the checkout's .agents/mcp_config.json (engines/project-files.mjs): the same
-// §8.8 handling as Cursor's files, from the engine-neutral list.
 const GEMINI_SETTINGS = '{"mcpServers":{"gh":{"command":"gh-mcp"}}}\n';
 test('an Antigravity run registers .agents/mcp_config.json; teardown commits the agent\'s work and removes worca\'s file', async () => {
   const { wt } = linkedWorktree();
@@ -1311,7 +1249,6 @@ test('worca\'s config an agent changed while another step ended is worca\'s agai
     assert.deepEqual(restoreProjectFiles(engine, wt, { [rel]: MCP }), [rel]);
     assert.equal(readFileSync(join(wt, rel), 'utf8'), MCP);
     assert.equal(inDiff(), false, `${engine}: the diff`);
-    // An agent's own file that worca staged, moved away as the refusal says.
     rmSync(join(wt, rel)); writeFileSync(join(wt, rel), AGENT_MCP);
     await o._stageWorkingTree({ ignoreAbort: true });
     rmSync(join(wt, rel));

@@ -1,4 +1,3 @@
-// test/record-upgrade-snapshot.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scrubSnapshot, KEEP } from '../tools/record-upgrade-snapshot.mjs';

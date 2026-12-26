@@ -1,11 +1,3 @@
-// src/core/requirements/attachment-fetch.mjs
-// A picked tracker attachment arrives as an A8 file (plans/requirements-a61-design.md D9, D10, D15–D17). Its row waits as `downloading`
-// (fetch_json says where from) until A8's file queue (attachment-job.mjs) runs its download: a job kind of its own there, at most
-// MAX_DOWNLOAD_JOBS at a time across every feature beside the reads' own limit, sharing the queue's waiters, settle and cancel. The
-// download (runDownload, here) has the connector stream the body to `dest`, a fixed name in a fresh private folder. Worca trusts
-// nothing there until its own checks pass; then the bytes it checked are written into A8's store under the row's id and the queue
-// reads the file. A failure marks only that file, and every failure marks it: a row is never left `downloading` without a job.
-// This module does not import attachment-job.mjs (the queue imports this one).
 import { chmodSync, closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
@@ -18,7 +10,6 @@ import { REQ_ATTACH_LIMITS, displayName, uniqueName } from './attachments.mjs';
 import { mintAttachmentId, insertAttachment, getAttachment, listAttachments, updateAttachment, appendTurn } from './store.mjs';
 import { attachmentsDir, attachmentFile } from './attachment-paths.mjs';
 
-/** D17: one download (25 MB over a slow link); the op's answer is a few fields, the body is on disk. */
 export const DOWNLOAD_TIMEOUT_MS = 120_000;
 export const MAX_DOWNLOAD_JOBS = 2;
 const DIR_MODE = 0o700;
@@ -28,8 +19,6 @@ const iso = () => new Date().toISOString();
 const extOf = (name) => { const i = String(name).lastIndexOf('.'); return i > 0 ? String(name).slice(i).toLowerCase() : ''; };
 const trackerOf = (row) => (row && row.fetch && row.fetch.tracker) || 'the tracker';
 
-/** D10: a picked attachment's row before its body exists, inside the caller's transaction: named (unique within the owner), typed
- *  by its extension and sized as the tracker says; `sha256` holds `pending:<id>` (unique) until the body's real hash replaces it. */
 export function insertDownloadRow(owner, { conn, tracker, key, id, name, bytes, from = null } = {}, { by = null } = {}) {
   const shown = uniqueName(displayName(name), listAttachments(owner.type, owner.id).map((r) => r.name));
   const cls = classifyExtension(extOf(shown));
@@ -43,15 +32,12 @@ export function insertDownloadRow(owner, { conn, tracker, key, id, name, bytes, 
   return row;
 }
 
-// ---------------------------------------------------------------- the folder and the checks (D9, D15)
-
 export const fetchBase = () => join(worcaHome(), 'tmp', 'requirements');
-/** A fresh single-use folder for one download (0700, as A8's att-read-* copies) and the fixed name the connector writes. */
 export function makeFetchFolder(base = fetchBase()) {
   mkdirSync(base, { recursive: true, mode: DIR_MODE });
   const dir = join(base, `att-get-${randomBytes(4).toString('hex')}`);
   mkdirSync(dir, { mode: DIR_MODE });
-  try { chmodSync(dir, DIR_MODE); } catch { /* no POSIX modes on Windows */ }
+  try { chmodSync(dir, DIR_MODE); } catch {}
   return { dir, dest: join(dir, 'body.part') };
 }
 
@@ -69,7 +55,7 @@ export function checkFetched(dir, dest, answer, maxBytes = L.fileBytes) {
   try { fd = openSync(dest, OPEN_FLAGS); } catch (err) { return { ok: false, why: err && err.code === 'ELOOP' ? 'not-a-file' : 'missing' }; }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || st.ino !== pre.ino || st.size !== pre.size) return { ok: false, why: 'not-a-file' };   // swapped after the lstat
+    if (!st.isFile() || st.ino !== pre.ino || st.size !== pre.size) return { ok: false, why: 'not-a-file' };
     if (st.size === 0) return { ok: false, why: 'empty' };
     if (st.size > maxBytes) return { ok: false, why: 'too-large' };
     if (Number(answer && answer.bytes) !== st.size) return { ok: false, why: 'size' };
@@ -81,29 +67,22 @@ export function checkFetched(dir, dest, answer, maxBytes = L.fileBytes) {
   } finally { closeSync(fd); }
 }
 
-// A8's upload rules (validateAttachmentUploads) on the downloaded body, with codes for messages; each code's tail for "Worca could not use this file: …"
 const VALIDATE = Object.freeze({ maxFiles: 1, maxBytesPerFile: L.fileBytes, maxBytesPerBinaryFile: L.fileBytes, maxBytesTotal: L.fileBytes,
   notAllowed: () => 'type', messages: { tooBig: () => 'size', totalTooBig: () => 'size', empty: () => 'content', mismatch: () => 'content',
     notUtf8: () => 'content', nul: () => 'content' } });
 const CHECK_TAIL = Object.freeze({ type: 'Worca reads text, images and PDF', size: 'it is over 25 MB', content: 'its content does not match its type' });
-// Per-file download reasons: fixed phrases, never the plugin's text (design D16, adjusted for the build)
 export const DOWNLOAD_REASON = Object.freeze({ timeout: 'it did not answer within 2 minutes', auth: 'the API token was refused', network: 'the network connection failed',
   'rate-limit': 'it asked Worca to slow down' });
 
-/** The file's failure (D10, D16): DOWNLOAD (Try again) or REFUSED (none); a removed file is left alone. */
 function fail(row, code, reason, by) {
   if (!getAttachment(row.id)) return;
   const msg = code === 'REFUSED' ? `Worca could not use this file: ${reason}.` : `Worca could not get this file from ${trackerOf(row)}: ${reason}.`;
   updateAttachment(row.id, { status: 'failed', error: { code, message: msg, reason, job: 'download', at: iso() } }, { by });
 }
 
-/** D10: a row left `downloading` by a restart (its download not queued or running) stores this; Try again fetches it. */
 export const downloadInterrupted = (row) => ({ code: 'INTERRUPTED', message: `Worca restarted before it got this file from ${trackerOf(row)}.`,
   job: 'download', at: iso() });
 
-/** One download job of A8's queue (attachment-job.mjs): `e` is the job ({ id, owner, by, d, cancelled }), `e.d` its deps (callSource,
- *  writeBody, downloadTimeoutMs). Answers true when the file's body is in the store and its row `reading`: the queue then reads it
- *  as any A8 file (D9); false otherwise. A failure marks only that file (fail). */
 export async function runDownload(e) {
   await null;
   const row = getAttachment(e.id);
@@ -111,10 +90,10 @@ export async function runDownload(e) {
   const f = row.fetch;
   const d = e.d || {};
   let dir = null;
-  let target = null;   // a body this download wrote into A8's store, until the row owns it (then null)
+  let target = null;
   try {
     // Why: Keep this inside the try: if it throws outside, the file stays `downloading` until a restart.
-    const folder = makeFetchFolder();   // inside the try (M1): a folder that cannot be made fails the file
+    const folder = makeFetchFolder();
     dir = folder.dir;
     let r;
     try {
@@ -125,7 +104,7 @@ export async function runDownload(e) {
       if (!e.cancelled) fail(row, 'DOWNLOAD', DOWNLOAD_REASON[err && err.kind] || 'it answered with an error', e.by);
       return false;
     }
-    if (e.cancelled || !getAttachment(row.id)) return false;   // removed meanwhile: the result is thrown away (the folder goes below)
+    if (e.cancelled || !getAttachment(row.id)) return false;
     if (r && r.gone) { fail(row, 'DOWNLOAD', r.forbidden ? 'this connection may not see it' : `it is no longer on ${f.key}`, e.by); return false; }
     if (r && r.tooLarge) { fail(row, 'REFUSED', 'it is over 25 MB', e.by); return false; }
     const c = checkFetched(dir, folder.dest, r);
@@ -135,27 +114,21 @@ export async function runDownload(e) {
         : `it is not the file ${trackerOf(row)} described`, e.by);
       return false;
     }
-    // A8's upload rules on the bytes checkFetched read. Synchronous (base64 out and back, up to 25 MB): acceptable at two downloads at
-    // a time, the same cost as an upload of that size (plan review, Minor 9).
     const v = validateAttachmentUploads([{ name: row.name, dataBase64: c.body.toString('base64') }], VALIDATE);
     if (!v.ok) { fail(row, 'REFUSED', CHECK_TAIL[v.error] || CHECK_TAIL.content, e.by); return false; }
     const file = v.files[0];
     const twin = listAttachments(row.ownerType, row.ownerId).find((x) => x.id !== row.id && x.sha256 === file.sha256);
     if (twin) { fail(row, 'REFUSED', `it is already attached as ${twin.name}`, e.by); return false; }
     mkdirSync(attachmentsDir(), { recursive: true, mode: DIR_MODE });
-    target = attachmentFile({ id: row.id, kind: file.kind, mime: file.mime, name: row.name });   // a generic binary keeps its name's extension (#1164)
+    target = attachmentFile({ id: row.id, kind: file.kind, mime: file.mime, name: row.name });
     // Why: The connector can still change dest after the check: write the checked bytes, never rename dest.
-    d.writeBody(target, c.body, { mode: FILE_MODE });   // the checked bytes; never a rename of dest, which could have changed after the check (S7)
-    try { chmodSync(target, FILE_MODE); } catch { /* no POSIX modes on Windows */ }
-    if (e.cancelled || !getAttachment(row.id)) return false;   // removed meanwhile: the body goes below
-    // Nothing awaits since the twin check, so a throw here is a database error (busy, full, I/O): the catch below fails the file
-    // with Try again (final review M1), and the body goes in finally.
+    d.writeBody(target, c.body, { mode: FILE_MODE });
+    try { chmodSync(target, FILE_MODE); } catch {}
+    if (e.cancelled || !getAttachment(row.id)) return false;
     updateAttachment(row.id, { kind: file.kind, mime: file.mime, bytes: file.bytes, sha256: file.sha256, status: 'reading', error: null }, { by: e.by });
-    target = null;   // the row owns its body now
-    return true;   // then exactly an A8 file: the queue reads it (D9)
+    target = null;
+    return true;
   } catch (err) {
-    // M1: anything else (the folder, A8's store folder, the write, the validator, the row update) fails the file
-    // with Try again
     console.error(`requirements: storing downloaded file ${row.id} failed:`, firstLine(err));
     if (!e.cancelled) fail(row, 'DOWNLOAD', 'Worca could not store it', e.by);
     return false;

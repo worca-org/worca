@@ -1,12 +1,8 @@
-// test/route-helpers.test.mjs
-// The small request readers every route file shares (ui/routes/http.mjs): which run a query names, a store key in the
-// path, and a yes/no or text field of a body. Only `keyParam` and `badRequest` write an answer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { badRequest, keyParam, optBool, optStr, parseRunScope } from '../ui/routes/http.mjs';
 
-/** A response that records what a helper sent. */
 const fakeRes = () => ({
   sent: null, code: 200,
   status(n) { this.code = n; return this; },

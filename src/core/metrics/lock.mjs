@@ -1,23 +1,3 @@
-// src/core/metrics/lock.mjs
-// Cross-process advisory lock: O_EXCL create of a lock file holding {pid, token, at}. The CLI
-// and the UI server may both finish runs and flush the same slug (§4.5).
-// - The holder HEARTBEATS `at` while it holds the lock, so a long flush (5 × fetch+push) is
-//   never mistaken for a stale lock, and a reused pid cannot pin a dead lock forever.
-// - Stale = holder pid is dead, or the heartbeat is older than `staleMs`.
-// - Breaking a stale lock goes through a `.break` mutex and re-checks the observed content,
-//   so two waiters can never both delete-and-recreate (the second would delete a live lock).
-// - Release removes the file only if it still carries our token.
-//
-// Two honest limits (decision 29):
-// (a) `acquireLock` does `mkdir(dirname(file), { recursive: true })` unconditionally, and a
-//     caller may take this lock before any record exists in the directory it creates — so an
-//     enabled project can end up with an empty outbox directory. This is deliberate; do not
-//     "fix" it by skipping the mkdir or deferring it.
-// (b) `breakStale`'s content re-check is NOT atomic: between reading the observed content and
-//     `rm`ing the file, a live holder can heartbeat and have its lock deleted out from under it.
-//     The `.break` mutex only removes breaker-vs-breaker races, not holder-vs-breaker; the
-//     window is sub-millisecond and only reachable after `staleMs` (2 min) of apparent silence
-//     from a live process. Do not attempt to close this window.
 import { open, readFile, rm, stat, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -32,7 +12,6 @@ function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 
-/** @returns {Promise<{stale:boolean, raw:string|null}>} */
 async function inspect(file, staleMs) {
   let raw;
   try { raw = await readFile(file, 'utf8'); } catch { return { stale: false, raw: null } }
@@ -55,7 +34,7 @@ async function breakStale(file, observed, mode) {
     if (e.code !== 'EEXIST') throw e;
     const st = await stat(brk).catch(() => null);
     if (st && Date.now() - st.mtimeMs > BREAK_STALE_MS) await rm(brk, { force: true });
-    return false; // someone else is breaking it; the caller sleeps and polls again
+    return false;
   }
   try {
     if ((await readFile(file, 'utf8').catch(() => null)) === observed) await rm(file, { force: true });
@@ -66,8 +45,6 @@ async function breakStale(file, observed, mode) {
   return true;
 }
 
-/** @returns {Promise<() => Promise<void>>} release function (idempotent). `mode` is the lock file's (and its `.break`'s)
- *  mode at creation, the umask's without one; the secret vault passes 0o600 so its locks fit the owner-only rule of the files beside them. */
 export async function acquireLock(file, { staleMs = LOCK_STALE_MS, heartbeatMs = LOCK_HEARTBEAT_MS, timeoutMs = 120_000, pollMs = 50, mode } = {}) {
   await mkdir(dirname(file), { recursive: true });
   const deadline = Date.now() + timeoutMs;
@@ -77,7 +54,7 @@ export async function acquireLock(file, { staleMs = LOCK_STALE_MS, heartbeatMs =
     try {
       const fh = await open(file, 'wx', mode);
       try { await fh.writeFile(body()).finally(() => fh.close()); } catch (err) {
-        await rm(file, { force: true }).catch(() => {});   // a full disk: the empty file is ours, and would lock everyone out until it counts as stale
+        await rm(file, { force: true }).catch(() => {});
         throw err;
       }
       const ours = async () => {

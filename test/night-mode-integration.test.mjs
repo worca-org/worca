@@ -1,7 +1,3 @@
-// test/night-mode-integration.test.mjs
-// A real wf_default mock run (NOT --yes), opted into night mode per run: the mock
-// clarifier's open question is decided after the grace timeout, by night-mode, and the
-// decision reaches the clarify row, night_decisions and the run's actions.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -51,7 +47,6 @@ test('an open clarify question is decided after the grace timeout, by night-mode
   const stillOpen = [];
   orch.on('question', (q) => {
     asked.push(q);
-    // Not answered by a human: advance past the grace deadline on the next tick.
     setImmediate(async () => {
       await clock.tick(4 * 60_000);
       stillOpen.push(orch.pendingQuestion?.id === q.id);

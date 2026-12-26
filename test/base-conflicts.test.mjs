@@ -1,6 +1,3 @@
-// Base conflicts (#620): the run-level orchestration in base-conflicts.mjs — check and record per member,
-// Update branch (merge commit + fast-forward push when published), settling a resolution (leftover markers,
-// a still-active resolve run) and the harness post-run step on a resolve run. Real repositories, temp DB.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -34,14 +31,12 @@ const world = () => makeWorld(root);
 const brOf = (id) => JSON.parse(findPipelineRowById(id).branch);
 const auditOf = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(id).map((r) => r.text);
 
-/** A finished single-project run on `feat` of world `w`, registered as a project. */
 async function seedRun(w, branch = {}, state = {}) {
   const { id, key } = await seedPipeline(w.a, { title: 'T', status: 'done', ...state,
     branch: { source: 'dev', feature: 'feat', branchKept: true, ...branch } });
   writeStoreMeta(key, 'project', { key, name: 'a', path: w.a });
   return { id, key };
 }
-/** A conflicting world: f.txt edited on both sides. */
 function conflictWorld() {
   const w = world(); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'f.txt', 'upstream\n');
   return w;
@@ -60,7 +55,7 @@ test('checkRunBase records conflicts on the branch record and returns them', asy
 });
 
 test('checkRunBase keeps a record written after it started (an Update branch that landed meanwhile)', async () => {
-  const w = world(); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'u\n');   // the check reads "clean"
+  const w = world(); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'u\n');
   const later = { status: 'up-to-date', base: 'dev', behind: 0, files: [], fileCount: 0, at: new Date(Date.now() + 60_000).toISOString() };
   const { id } = await seedRun(w, { baseCheck: later });
   const r = await checkRunBase(id);
@@ -219,14 +214,12 @@ test('updateRunBranch refuses a member being resolved by an active run (RESOLVIN
   const w = world(); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'u\n');
   const { id } = await seedRun(w, { baseResolve: { via: 'pipeline', runId: 'R1', at: 'x', files: [], fileCount: 0 } });
   await assert.rejects(updateRunBranch({ id, isActive: () => true }), { code: 'RESOLVING' });
-  // A stale mark from a dead server does not block forever.
   const r = await updateRunBranch({ id, isActive: () => false });
   assert.equal(r.via, 'commit-tree');
   assert.equal(brOf(id).baseResolve, undefined);
 });
 
 test('afterRunBaseCheck on a resolve run refreshes the original and catches leftover markers', async () => {
-  // Case 1: markers left in f.txt.
   {
     const w = conflictWorld();
     g(w.a, 'push', '-q', 'origin', 'feat');
@@ -242,7 +235,6 @@ test('afterRunBaseCheck on a resolve run refreshes the original and catches left
     assert.ok(o.baseResolve, 'the mark stays');
     assert.equal(g(w.a, 'rev-parse', 'origin/feat'), pushed, 'nothing was pushed');
   }
-  // Case 2: merged cleanly.
   {
     const w = conflictWorld();
     g(w.a, 'push', '-q', 'origin', 'feat');
@@ -273,10 +265,8 @@ test('resolveTaskText is the shared conflict brief plus the files and the origin
 
 test('a refused push tells the end of what git printed, and no login the host echoed, one the cut goes through included', { skip: process.platform === 'win32' }, async () => {
   const w = world(); commitOnFeat(w, 'f.txt', 'feature\n'); g(w.a, 'push', '-q', 'origin', 'feat'); teammatePush(w, 'g.txt', 'u\n');
-  g(w.a, 'remote', 'set-url', 'origin', '../origin.git');   // git's own lines after the hook's name it: a short one leaves the cut to the login
+  g(w.a, 'remote', 'set-url', 'origin', '../origin.git');
   const { id } = await seedRun(w, { published: { remote: 'origin', sha: g(w.a, 'rev-parse', 'feat'), at: 'x' } });
-  // The host's own hook (Worca keeps the clone's off): its text comes back as `remote: …`, ahead of git's own reason. The
-  // password is longer than what is kept, so the end of the raw text starts inside it, where nothing marks it as a login.
   await writeFile(join(w.dir, 'origin.git', 'hooks', 'pre-receive'), `#!/bin/sh\necho 'see https://bot:${'q0pw'.repeat(600)}@git.example.test/rules' >&2\nfor i in 1 2 3 4 5 6; do echo "rule $i of the branch: every commit is signed, and names its ticket" >&2; done\nexit 1\n`, { mode: 0o755 });
   const { push } = await updateRunBranch({ id });
   assert.equal(push.pushed, false);

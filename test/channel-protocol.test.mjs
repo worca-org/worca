@@ -1,5 +1,3 @@
-// test/channel-protocol.test.mjs — frame vocabulary + message contracts
-// (chat-connectivity-design.md §4.4) and the redaction layer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -26,8 +24,8 @@ test('segment/message/incoming validators (ported adapter.js contract)', () => {
   assert.equal(isValidMessage({ ...MSG, body: [{ kind: 'nope', value: '' }] }), false);
 
   assert.equal(isValidIncoming({ chatId: '42', userId: 'u1', text: '/status', meta: {} }), true);
-  assert.equal(isValidIncoming({ chatId: '42', userId: 'u1', text: '/status' }), true); // meta optional
-  assert.equal(isValidIncoming({ chatId: '', userId: 'u1', text: 'x' }), false);       // empty chatId
+  assert.equal(isValidIncoming({ chatId: '42', userId: 'u1', text: '/status' }), true);
+  assert.equal(isValidIncoming({ chatId: '', userId: 'u1', text: 'x' }), false);
   assert.equal(isValidIncoming({ chatId: '42', text: 'x' }), false);
 });
 
@@ -119,7 +117,6 @@ test('send options and interaction frames', () => {
   assert.equal(isValidInteraction({ ...evt, kind: 'modal', values: undefined, fields: { text: 'hi' } }), true);
   assert.equal(isValidInteraction({ ...evt, ref: 'bad ref' }), false);
   assert.equal(isValidInteraction({ ...evt, values: [7] }), false);
-  // A Teams reply chain: `<channel>;messageid=<root>` is 72 chars, past the old 64-char cap.
   const teamsThread = '19:0a1b2c3d4e5f60718293a4b5c6d7e8f9@thread.tacv2;messageid=1700000000001';
   assert.equal(MAX_CHAT_ID, 256);
   assert.equal(isValidInteraction({ ...evt, chatId: teamsThread }), true);
@@ -210,15 +207,15 @@ test('history frame: a chat, the message to read before, and a 1..50 limit', () 
 
 test('worker file fetch: an attachment has exactly one of url | ref | unavailable; file and file-chunk frames are bounded', async () => {
   const { isValidAttachmentRef, isValidIncoming, FILE_REF_RE, FILE_LIMITS, INBOUND_LIMITS, WORKER_FRAMES } = await import('../src/core/chat/channel-protocol.mjs');
-  const REF = 'Ab3_-'.repeat(5);   // 25 chars
+  const REF = 'Ab3_-'.repeat(5);
   const base = { name: 'plan.md', contentType: 'text/markdown', size: 12 };
   assert.ok(FILE_REF_RE.test(REF));
   assert.equal(isValidAttachmentRef({ ...base, ref: REF }), true);
   assert.equal(isValidAttachmentRef({ ...base, size: 0, unavailable: 'a SharePoint file link' }), true);
   assert.equal(isValidAttachmentRef({ ...base, url: 'https://cdn.discordapp.com/a/b/plan.md' }), true, 'the Discord path is unchanged');
   for (const bad of [
-    { ...base },                                                         // no source
-    { ...base, ref: REF, url: 'https://cdn.discordapp.com/x' },          // two sources
+    { ...base },
+    { ...base, ref: REF, url: 'https://cdn.discordapp.com/x' },
     { ...base, ref: REF, unavailable: 'x' },
     { ...base, ref: 'short' }, { ...base, ref: 'a'.repeat(129) }, { ...base, ref: `${REF}/../x` }, { ...base, ref: 7 },
     { ...base, unavailable: '' }, { ...base, unavailable: 'x'.repeat(INBOUND_LIMITS.unavailable + 1) }, { ...base, unavailable: 3 },

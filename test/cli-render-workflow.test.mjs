@@ -1,4 +1,3 @@
-// test/cli-render-workflow.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { formatWorkflowProposal } from '../src/cli/render.mjs';

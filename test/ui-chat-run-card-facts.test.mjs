@@ -1,9 +1,3 @@
-// test/ui-chat-run-card-facts.test.mjs — the data of the run cards beside a chat (chat flow plan C11, C7): a run the
-// tab holds moves with the run store; one it does not hold is read over REST (`live` fills the question, the activity
-// and the error) and read again while it works; a run with no row yet shows the Worca row; a sequence's run is a run
-// like any other (no sequence is ever read), and its planning run reads its tasks for the Plans card; the clocks tick
-// for shown cards only. A fake run store and `fetch`, mocked timers, the run
-// line's own fixtures. The last test boots the real app once: its run store hands on what a step does now (C7).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clockTime } from '../src/shared/format.mjs';
@@ -20,15 +14,12 @@ const NOW = Date.parse('2026-12-05T12:00:00.000Z');
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 const flush = async (n = 12) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
 
-/** A live snapshot as chat/run-snapshots.mjs askRunSnapshot gives it: `run` is the tab's own run. */
 const held = (run, over = {}) => ({
   source: 'live', runId: 'r1', pipelineId: P, title: 'Fix the login', projectKey: null, workspaceId: null,
   projectDir: '/w/app', status: run.status, pendingQuestion: run.pendingQuestion || null,
   terminal: ['done', 'stopped', 'error'].includes(run.status), branch: 'feat/login', run, ...over,
 });
-/** A REST detail state over a run-line moment (artifacts.mjs rowToState: what snapshotFromState reads). */
 const restState = (run, over = {}) => ({ id: P, title: 'Fix the login', projectKey: 'app-0001', target: 'project', ...run, ...over });
-/** `live` of GET /api/ask/runs/:id (askRunLive). */
 const live = (over = {}) => ({ runId: 'r9', status: 'running', activity: {}, asking: null, error: null, setupStage: null,
   execEnvWaiting: null, lastAction: null, pauseReason: null, limitResetAt: null, elapsedMs: null, elapsedSince: null, ...over });
 
@@ -44,7 +35,6 @@ function store(snaps = []) {
   };
 }
 
-/** `answers[url]` is a response or a function of the call count; any other URL answers 404. */
 function rig({ snaps = [], answers = {}, shown = () => true, canCreatePr = () => false } = {}) {
   const runStore = store(snaps);
   const calls = [];
@@ -76,23 +66,19 @@ test('a run the tab holds moves with its frames, and no run is read over REST', 
   assert.equal(a.word, 'Building');
   assert.equal(r.asked(RUN_URL), 0, 'a held run is not read');
   await flush(20);
-  // The run's next frame: the store holds the new run; its poke repaints.
   const before = r.changes();
   r.runStore.byRun.set('r1', held(moment(4)));
   r.runStore.poke('r1', 'state');
   await flush();
   assert.equal(r.changes(), before + 1, 'a frame of the run changes the cards');
   assert.equal(r.facts.cardOf(f).word, 'Reviewing');
-  // A log frame does not: the cards' tick reads new activity (C7).
   r.runStore.poke('r1', 'log');
   await flush();
   assert.equal(r.changes(), before + 1);
-  // Another run's frame does not either.
   r.runStore.byRun.set('r2', held(moment(1), { runId: 'r2', pipelineId: Q }));
   r.runStore.poke('r2', 'state');
   await flush();
   assert.equal(r.changes(), before + 1);
-  // The ref the controls read: the held run's project folder, branch and title.
   assert.deepEqual(r.facts.refOf(f), { runId: 'r1', pipelineId: P, projectKey: null, workspaceId: null, projectDir: '/w/app',
     title: 'Fix the login', branch: 'feat/login', status: 'running' });
   r.facts.destroy();
@@ -119,7 +105,6 @@ test('a run it does not hold is read, and read again after 30 s while it works; 
   t.mock.timers.tick(120_000);
   await flush();
   assert.equal(r.asked(RUN_URL), 2, 'a finished run is not read again');
-  // A run no longer wanted is not read again either.
   r.facts.want([]);
   r.facts.destroy();
 });
@@ -144,12 +129,11 @@ test('a finished run read over REST offers Create PR once a store poke with no r
   r.facts.want([f]);
   await flush(60);
   assert.deepEqual(r.facts.cardOf(f).result.act, { id: 'open', label: 'Open' }, 'no PR host known yet');
-  await flush(60);                                    // the card's files read (started by cardOf) lands
+  await flush(60);
   const before = r.changes();
   await flush(60);
   assert.equal(r.changes(), before, 'every read has landed: nothing repaints before the poke');
   host = true;
-  // A finished run gets no frames and no tick: only the History load's poke (app.js pokeAskRuns(null, 'history')) repaints.
   r.runStore.poke(null, 'history');
   await flush();
   assert.equal(r.changes(), before + 1, 'a poke with no run repaints the cards');
@@ -236,7 +220,6 @@ test('a run with no row yet shows the Worca row and is read again after 2 s; a g
   g.facts.destroy();
 });
 
-/** The card's file without the rows it counted (C8 adds `list`, pinned through the press in ui-chat-widgets-groups). */
 const fileHead = (file) => (file ? { path: file.path, name: file.name, more: file.more } : file);
 
 test('the newest file comes from the run\'s artifacts read, every page of it', async (t) => {
@@ -251,7 +234,6 @@ test('the newest file comes from the run\'s artifacts read, every page of it', a
   r.facts.cardOf(f);
   await flush(30);
   assert.deepEqual(fileHead(r.facts.cardOf(f).file), { path: 'out/f202.md', name: 'f202.md', more: 202 });
-  // An artifact frame reads them again, a moment later.
   r.answers[`/api/runs/${P}/artifacts`] = json(200, { artifacts: files(0, 2), truncated: false });
   r.runStore.poke('r1', 'artifact');
   t.mock.timers.tick(400);
@@ -270,7 +252,6 @@ test('a run that has only what it was started with shows no file: each artifact\
   r.facts.cardOf(f);
   await flush(30);
   assert.equal(r.facts.cardOf(f).file, null, 'the prompt is not the run\'s newest file');
-  // Once the run writes one, that is the file, and the prompt is not counted beside it.
   r.answers[`/api/runs/${P}/artifacts`] = json(200, { artifacts: [{ relPath: 'prompt.md', kind: 'prompt' },
     { relPath: 'plans/team-invites.md', kind: 'plan' }], truncated: false });
   r.runStore.poke('r1', 'artifact');
@@ -304,7 +285,6 @@ test('an ended run\'s card says the size of its change from the server\'s read (
   r.facts.want([f]);
   await flush(60);
   assert.deepEqual(r.facts.cardOf(f).changes, { files: 14, added: 1204, removed: 318 });
-  // A held run that ended takes them from the same read.
   const h = rig({ snaps: [held(moment(7))], answers: {
     [RUN_URL]: json(200, { state: restState(moment(7)), live: null, extras: { pr: null, results } }) } });
   const g = follow({ liveId: 'r1', ended: true });
@@ -316,11 +296,8 @@ test('an ended run\'s card says the size of its change from the server\'s read (
   h.facts.destroy();
 });
 
-/** The tab's copy of a run it got from a hello after the run ended (runs/run-store.mjs makeRun + app.js onHello): its graph and its
- *  status, none of what it did. */
 const helloCopy = (status, over = {}) => ({ stepper: moment(3).stepper, status, steps: [], active: [], tokens: {},
   wireDeliveries: {}, gate: null, pendingQuestion: null, endReached: undefined, elapsedMs: null, elapsedSince: null, ...over });
-/** The run as the server saved it: stopped while it built, after 3 min 9 s. */
 const stoppedState = (over = {}) => restState({ ...moment(3), status: 'stopped', active: [], elapsedMs: 189000, ...over });
 
 test('an ended run the tab holds without its step rows (a page loaded since) shows the server\'s steps and time', async (t) => {
@@ -344,7 +321,6 @@ test('an ended run the tab holds without its step rows (a page loaded since) sho
 
 test('a tab\'s copy stays until the server\'s read is of this ending; then the read is the run, own rows or not', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  // The saved row still reads running (the read came before the ending was saved): the tab knows the run stopped.
   const lag = rig({ snaps: [held(helloCopy('stopped'))], answers: {
     [RUN_URL]: json(200, { state: stoppedState({ status: 'running' }), live: null, extras: null }) } });
   const f = follow({ liveId: 'r1', ended: true });
@@ -353,13 +329,11 @@ test('a tab\'s copy stays until the server\'s read is of this ending; then the r
   await flush();
   assert.equal(lag.facts.cardOf(f).state, 'stopped', 'never a working card for a run the tab knows has ended');
   lag.facts.destroy();
-  // The read failed (offline, refused): the tab's copy still says how the run ended.
   const off = rig({ snaps: [held(helloCopy('stopped'))], answers: { [RUN_URL]: json(500, { error: 'no' }) } });
   off.facts.want([f]);
   await flush();
   assert.equal(off.facts.cardOf(f).state, 'stopped');
   off.facts.destroy();
-  // A tab that watched the run end: once the server's read of this ending lands, that read is the run (D1).
   const own = { ...moment(3), status: 'stopped', active: [], elapsedMs: 61000 };
   const seen = rig({ snaps: [held(own)], answers: {
     [RUN_URL]: json(200, { state: stoppedState(), live: null, extras: null }) } });
@@ -370,17 +344,11 @@ test('a tab\'s copy stays until the server\'s read is of this ending; then the r
   seen.facts.destroy();
 });
 
-// ---- an ended run's card says what is true (chat widgets fixes C4): the server's read of this ending, Finishing while
-// the run's teardown runs, and a frame that reads it again.
-
-/** GET /api/ask/runs/:id's answer for a saved state, with C1's `finishing`. */
 const readBody = (state, { finishing = false, extras = null } = {}) => json(200, { state, live: null, extras, finishing });
-/** The run as the server saved it at its end: done, its branch dropped as unchanged (nothing to ship: Done). */
 const DROPPED = { source: 'main', feature: 'worca-cc/plan-0a1b2c3d', branchDeleted: { reason: 'unchanged', at: 'x' } };
 const doneState = (over = {}) => restState(moment(7), over);
 const OPEN = { id: 'open', label: 'Open' };
 const PR_OPEN = { url: 'https://github.com/acme/app/pull/12', number: 12, state: 'open' };
-/** A fetch answer held until `release()`. */
 const heldAnswer = (res) => { let release; const p = new Promise((r) => { release = () => r(res); }); return { p, release: () => release() }; };
 
 test('a held run that ends: Finishing while its teardown runs, then Done once a frame reads it again, with no new run frame', async (t) => {
@@ -440,18 +408,17 @@ test('a read that never stops saying finishing is read again every 2 s, while th
 test('again: by the live id for a follow that names the pipeline id only; nothing for a run no follow names', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const r = rig({ snaps: [held(moment(7))], answers: { [RUN_URL]: () => readBody(doneState()) } });
-  const f = member(1, { ended: true });               // a sequence member: liveId null
+  const f = member(1, { ended: true });
   r.facts.want([f]);
   r.facts.cardOf(f);
   await flush();
   assert.equal(r.asked(RUN_URL), 1);
-  r.facts.again('r1');                                 // the settle frame names the live id
+  r.facts.again('r1');
   await flush();
   assert.equal(r.asked(RUN_URL), 2, 'resolved through the store to the pipeline id');
   r.facts.again(P);
   await flush();
   assert.equal(r.asked(RUN_URL), 3, 'by the pipeline id');
-  // A card painted for a follow that is not wanted has an entry, yet no wanted follow names its run: no read.
   r.facts.cardOf(follow({ key: `run:${Q}`, run: Q, ended: true }));
   await flush();
   const qReads = r.calls.filter((u) => u === `/api/ask/runs/${Q}`).length;
@@ -459,7 +426,6 @@ test('again: by the live id for a follow that names the pipeline id only; nothin
   await flush();
   assert.equal(r.asked(RUN_URL), 3, 'no follow names them');
   assert.equal(r.calls.filter((u) => u === `/api/ask/runs/${Q}`).length, qReads, 'an unwanted run is not read again');
-  // A followed run with no entry yet: nothing; the first paint reads it.
   const g = rig({ answers: { [RUN_URL]: () => readBody(doneState()) } });
   g.facts.want([]);
   g.facts.again(P);
@@ -498,7 +464,6 @@ test('a read that fails: Finishing and asked again after 2 s for a copy not seen
   t.mock.timers.tick(1);
   await flush();
   assert.equal(r.asked(RUN_URL), 2, 'after 2 s while it says Finishing');
-  // Any answer clears the failure: the read of this ending is the run.
   r.answers[RUN_URL] = readBody(doneState({ branch: DROPPED }));
   t.mock.timers.tick(2000);
   await flush();
@@ -538,7 +503,6 @@ test('a 404 for an ended held run: the tab\'s copy, Finishing unless settled; a 
   r.runStore.byRun.set('r1', held({ ...moment(7), settled: true }));
   assert.equal(r.facts.cardOf(f).state, 'ready', 'settled: the tab\'s copy');
   assert.notEqual(r.facts.cardOf(f).word, 'Finishing');
-  // Resumed and ended again: a new live id, a new read.
   r.runStore.byRun.delete('r1');
   r.runStore.byRun.set('r2', held(moment(7), { runId: 'r2' }));
   r.facts.cardOf(f);
@@ -554,7 +518,6 @@ test('a run the tab does not hold, read while finishing: Finishing, then Done', 
   r.facts.want([f]);
   await flush();
   assert.equal(r.facts.cardOf(f).word, 'Finishing');
-  // A read that fails while the card says Finishing is asked again after 2 s, not 30 s.
   body = json(500, { error: 'down' });
   t.mock.timers.tick(2000);
   await flush();
@@ -595,7 +558,6 @@ test('a held run that ends with changes: Finishing, then Ready to ship with Crea
   r.facts.again(P);
   await flush();
   assert.equal(r.facts.cardOf(f).state, 'merged');
-  // The ref of an ended held run: the server's project, the tab's run id.
   const ref = r.facts.refOf(f);
   assert.equal(ref.projectKey, 'app-0001');
   assert.equal(ref.runId, 'r1');
@@ -736,7 +698,6 @@ test('C4: an interrupted run takes whether it can resume from a read of its own 
   r.facts.cardOf(f);
   await flush();
   assert.equal(r.facts.cardOf(f).wait.text, 'It cannot be resumed');
-  // Resumed and parked again under a new live id: its own read is out; the older lineage's answer decides nothing.
   const next = heldAnswer(json(200, { state: restState(gone, { resumable: true }), live: null, extras: null }));
   body = next.p;
   r.runStore.byRun.delete('r1');
@@ -798,7 +759,6 @@ test('a failed run the tab holds without its step rows keeps the reason only the
   r.facts.destroy();
 });
 
-/** A sequence's run as the server lists it (followsOf): one run, keyed by its sequence and position. */
 const member = (position, over = {}) => follow({ key: `seq:${SEQ}:${position}`, sequence: SEQ, origin: 'sequence', ...over });
 
 test('a sequence\'s run is a run of its own: its own card, its own actions, and no sequence is read', async (t) => {
@@ -836,8 +796,6 @@ test('a sequence\'s first run with no row yet starts: the Worca row, and nothing
   r.facts.destroy();
 });
 
-// Chat flow D23, C9: the Plans card's rows are the planning run's own: the tasks of its step with task cells, by their
-// status. A written plan is done; what builds it later is another run's card. None for any other run.
 test('plansOf: a planning run\'s plans, from its tasks; a written plan is done; null for any other run', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const r = rig({ answers: {
@@ -864,9 +822,6 @@ test('plansOf: a planning run\'s plans, from its tasks; a written plan is done; 
   assert.equal(r.facts.plansOf(f), null, 'nothing after destroy');
 });
 
-// ---- C10 and C4's failed reads: the plans follow their task cells, open their files, and a failed read waits ----
-
-/** A planning run with ONE plan (task p1t1 of n_implementer): its slice row's status `row`, `over` on the run. */
 const onePlan = (row, over = {}) => {
   const s = at(pipeline(), 'x:n_implementer:1:p1t1', { row, progressFacts: { tasks: { n_implementer: 1 } }, ...over });
   for (const r of s.steps) if (r.executionId === 'x:n_implementer:1:p1t1') r.taskTotal = 1;
@@ -876,7 +831,6 @@ const TASKS_URL = `/api/runs/${P}/tasks`;
 const FILES_URL = `/api/runs/${P}/artifacts`;
 const planTask = (status, over = {}) => ({ node: 'n_implementer', id: 'p1t1', title: 'Roles', status, ...over });
 const planF = () => member(1, { liveId: 'r1', title: 'Plan the work', plans: true });
-/** Paint the Plans card `n` times, a microtask flush after each (a read that is out lands). */
 const paints = async (r, f, n = 4) => { for (let i = 0; i < n; i++) { r.facts.plansOf(f); await flush(); } };
 
 test('C10: one plan follows its cell: Planning, then Done once the cell moves (total unchanged); once more when the run ends; never on the tick', async (t) => {
@@ -888,11 +842,9 @@ test('C10: one plan follows its cell: Planning, then Done once the cell moves (t
   await paints(r, f);
   assert.deepEqual(r.facts.plansOf(f), { sub: '0 of 1 done', rows: [{ mark: 'work', text: 'Roles', end: 'Planning' }] });
   assert.equal(r.asked(TASKS_URL), 1);
-  // An equal line: no read, on a paint or on the tick.
   t.mock.timers.tick(5000);
   await paints(r, f);
   assert.equal(r.asked(TASKS_URL), 1, 'a list that does not move is read once');
-  // A frame moves the step's cell to done; the total stays 1.
   status = 'done';
   r.runStore.byRun.set('r1', held(onePlan('done')));
   r.runStore.poke('r1', 'state');
@@ -902,7 +854,6 @@ test('C10: one plan follows its cell: Planning, then Done once the cell moves (t
   t.mock.timers.tick(5000);
   await paints(r, f);
   assert.equal(r.asked(TASKS_URL), 2);
-  // The run ends: its cells are as they were, and the tasks are read once more.
   r.runStore.byRun.set('r1', held(onePlan('done', { status: 'done', active: [] })));
   r.runStore.poke('r1', 'state');
   await paints(r, f);
@@ -941,13 +892,11 @@ test('C10: a cell that moves with no count moving (now to fail) reads again; a r
   r.facts.want([f]);
   await paints(r, f);
   assert.equal(r.asked(TASKS_URL), 1);
-  // The plan's task fails while the run goes on: its cell moves from now to fail, 0 of 1 done either way.
   status = 'error';
   r.runStore.byRun.set('r1', held(onePlan('error')));
   r.runStore.poke('r1', 'state');
   await paints(r, f, 1);
   assert.equal(r.asked(TASKS_URL), 2, 'the cell moved: read again');
-  // While that read is out the task runs again (now): the read lands, and reads once more by itself, no paint after it.
   r.runStore.byRun.set('r1', held(onePlan('start')));
   r.facts.plansOf(f);
   release();
@@ -991,7 +940,6 @@ test('C4: a tasks read that fails while the cells moved: still exactly one read,
   r.facts.want([f]);
   await paints(r, f);
   assert.equal(r.asked(TASKS_URL), 1);
-  // The cell moves while the read is out; then the read fails.
   r.runStore.byRun.set('r1', held(onePlan('done')));
   r.runStore.poke('r1', 'state');
   await paints(r, f);
@@ -1034,7 +982,6 @@ test('C4: a files read that fails is read once more after 30 s, never on a paint
 
 test('C4: a files frame during the retry wait: its 400 ms read keeps the retry when it fails, and ends it when it is good', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  // The frame's read fails too: the retry still comes, 30 s after that read, once.
   let failUpTo = 2;
   const r = rig({ snaps: [held(moment(3))], answers: {
     [FILES_URL]: (n) => (n <= failUpTo ? json(500, { error: 'down' }) : json(200, { artifacts: [{ relPath: 'out/plan.md' }], truncated: false })) } });
@@ -1059,7 +1006,6 @@ test('C4: a files frame during the retry wait: its 400 ms read keeps the retry w
   await flush(30);
   assert.equal(r.asked(FILES_URL), 3);
   r.facts.destroy();
-  // The frame's read is good: no retry read follows it.
   failUpTo = 1;
   const s = rig({ snaps: [held(moment(3))], answers: r.answers });
   s.facts.want([f]);
@@ -1128,7 +1074,6 @@ test('a hidden card\'s clock does not tick; a shown one\'s does, once a second',
   t.mock.timers.tick(1000);
   await flush();
   assert.equal(r.changes(), base + 2);
-  // An ended follow does not tick.
   r.facts.want([follow({ liveId: 'r1', ended: true })]);
   await flush();
   const after = r.changes();
@@ -1141,26 +1086,24 @@ test('a hidden card\'s clock does not tick; a shown one\'s does, once a second',
   assert.equal(r.changes(), after, 'nothing after destroy');
 });
 
-// C7 in the real app: onLog keeps what each step does now, onError keeps why it failed, and the run store hands both on.
 test('app: the run store hands on a step\'s last tool line and the error', async () => {
   const ctx = await bootChat({ arms: () => null });
   hello(ctx, [liveRun({ runId: 'r7', pipelineId: Q, title: 'Build it' })]);
   await ctx.settle(4);
   const log = (o) => ctx.dispatch({ type: 'log', runId: 'r7', source: 'implementer', level: 'debug', ts: 5, ...o });
   log({ text: '→ Read src/a.mjs', executionId: 'x:n_impl:1' });
-  log({ text: '→ Grep login', executionId: 'x:n_impl:1', sub: true, source: 'implementer ▸ Explore the login', ts: 6 });   // a helper's line: the agent's own stays
-  log({ text: '→ Grep nobody', executionId: 'x:n_impl:1', sub: true });               // a helper's line that names no helper
-  log({ text: 'Thinking about it', executionId: 'x:n_impl:1' });                     // no arrow: not a tool line
-  log({ text: '→ Edit src/b.mjs', executionId: 'x:n_impl:1', level: 'info' });       // not the debug line
+  log({ text: '→ Grep login', executionId: 'x:n_impl:1', sub: true, source: 'implementer ▸ Explore the login', ts: 6 });
+  log({ text: '→ Grep nobody', executionId: 'x:n_impl:1', sub: true });
+  log({ text: 'Thinking about it', executionId: 'x:n_impl:1' });
+  log({ text: '→ Edit src/b.mjs', executionId: 'x:n_impl:1', level: 'info' });
   log({ text: '→ Bash npm test', desc: 'Run the tests', executionId: 'x:n_rev:1', ts: 9 });
-  log({ text: '→ Read src/c.mjs' });                                                  // no execution
+  log({ text: '→ Read src/c.mjs' });
   await ctx.settle(2);
   const snap = () => ctx.window.__np.askRunStore.get('r7');
   assert.deepEqual(snap().run.activity, {
     'x:n_impl:1': { text: 'Read src/a.mjs', desc: '', at: 5, subs: { 'Explore the login': { text: 'Grep login', desc: '', at: 6 } } },
     'x:n_rev:1': { text: 'Bash npm test', desc: 'Run the tests', at: 9 },
   });
-  // Written again, an execution is the newest: the cap drops the quietest one, here the reviewer.
   log({ text: '→ Edit src/a.mjs', executionId: 'x:n_impl:1', ts: 11 });
   for (let i = 0; i < 63; i++) log({ text: `→ Read f${i}`, executionId: `x:n_s${i}:1` });
   await ctx.settle(2);

@@ -1,5 +1,3 @@
-// test/ask-proxy-tools.test.mjs — the corporate proxy chat tools (docs/network-proxy.md "From Chat"): the bundle's
-// bridge client (proxy-deps.mjs), the four tools in tools.mjs, their labels, and the card's apply.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProxyDeps, applyProxyChange } from '../src/core/ask/proxy-deps.mjs';

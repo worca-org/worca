@@ -1,11 +1,8 @@
-// test/ui-metrics-card-css.test.mjs — a long unbroken value (the web access card's URL) wraps inside the card:
-// the value may shrink to the row and its text breaks anywhere; it is never cut, decoded or given an ellipsis.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { styleRules } from './helpers/css-rules.mjs';
 
 const RULES = styleRules();
-/** The one rule every page gives the selector, whatever part it lives in. */
 const body = (sel) => {
   const found = RULES.filter((x) => x.sel === sel && x.media === '');
   assert.equal(found.length, 1, sel);

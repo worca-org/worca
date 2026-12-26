@@ -1,6 +1,3 @@
-// test/ui-schedules-page.test.mjs — the Schedules page (schedules page plan, 2026-12-12, Task 5): createSchedulesView in
-// jsdom with injected deps. The headline, rows opened in place with the hash following, each row and Needs you action,
-// Done and its Load more, the "Any day" calendar, the empty state, show(route), the repaint keepers and the minute timer.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -28,11 +25,6 @@ const series = (id, o = {}) => ({ id, kind: 'recurring', title: `Series ${id}`, 
 const notice = (id, o = {}) => ({ id, scope: 'schedule', severity: 'problem', kind: 'missed', scheduleId: null, ticketId: null, pipelineId: null, projectDir: '/code/app',
   title: 'A run', message: 'was due.', createdAt: iso(Date.now() - 30 * MIN), readAt: null, resolvedAt: null, unread: true, ...o });
 
-/**
- * A server the test steers: `state` is what the reads answer (mutable), `routes` answers other calls by `METHOD /path`
- * (a value, or a function of the body and the url), `hold` makes one key wait for `release(key)`. Every call is logged
- * in `calls`.
- */
 function server(state) {
   const calls = [];
   const routes = {};
@@ -90,10 +82,8 @@ function mount(state, deps = {}, { section = false } = {}) {
   } });
   return { view, srv, toasts, confirms, calls, host, headlineEl, dayBtn, msgEl, root };
 }
-/** One past start, `ago` ms back, as GET /api/schedules/history answers it. */
 const past = (id, ago = 2 * 3600_000) => ({ ticketId: id, scheduleId: null, title: `Past ${id}`, projectDir: '/code/app', workspaceId: null, pipelineId: `p_${id}`, extraRun: false,
   at: iso(Date.now() - ago), startedAt: iso(Date.now() - ago), outcome: 'finished', durationMs: 14 * MIN, late: null, resolved: true });
-/** A history route over `all` (newest first) that pages as the server does: limit (500 at most) and offset. */
 const historyOf = (all) => (_body, u) => {
   const q = new URL(u, 'http://localhost').searchParams;
   const offset = Number(q.get('offset') || 0);
@@ -115,7 +105,6 @@ test('the headline and the day button paint from the model', async () => {
     assert.equal(m.dayBtn.hasAttribute('data-picked'), false);
     assert.equal(m.dayBtn.classList.contains('is-picked'), false);
     assert.equal(m.dayBtn.getAttribute('aria-expanded'), 'false');
-    // The sentence follows the data.
     m.srv.routes['GET /api/schedules'] = { schedules: [], tickets: [ticket('t_m', { status: 'missed', runAt: iso(Date.now() - 3600_000) })], counts: {} };
     m.srv.routes['GET /api/notifications'] = (b) => ({ notifications: [notice(1, { ticketId: 't_m' })], unread: 1 });
     await m.view.load();
@@ -171,7 +160,6 @@ test('an opened series row: When, three chips, Last run, Rules, Details closed, 
     assert.equal(body.querySelector('.sx-col-when .sx-label').textContent, 'When');
     assert.equal(body.querySelector('.sx-sentence').textContent, 'Every day at 02:00');
     assert.equal(body.querySelectorAll('.sx-chips > span.sx-chip').length, 3);
-    // 4.4: the library's Time pill; the first start is the ink one, the rest are plain.
     assert.deepEqual([...body.querySelectorAll('.sx-chips > .time-pill')].map((c) => c.classList.contains('is-next')), [true, false, false]);
     assert.ok(r.querySelector('button.sx-row-btn').matches('.row-btn.row-btn-card'), 'the row is the library\'s card Row button');
     assert.deepEqual([...body.querySelectorAll('.sx-col-facts .sx-label')].map((x) => x.textContent), ['Last run', 'Rules']);
@@ -207,7 +195,6 @@ test('Details opens the kept facts list; Pull request reads prRowText', async ()
     const rows = [...kvs.querySelectorAll('.sx-kv')].map((r) => [r.querySelector('.sx-k').textContent, r.querySelector('.sx-v').textContent]);
     assert.ok(rows.some(([k, v]) => k === 'Pull request' && v === prRowText(pr)), JSON.stringify(rows));
     assert.ok(rows.some(([k, v]) => k === 'Task' && v === 'Do it.'));
-    // A repaint keeps the list open.
     m.view.repaint();
     assert.equal(rowOf(m.host, 't:t_a').querySelector('.sx-kvs').hidden, false);
   } finally { m.view.destroy(); }
@@ -231,7 +218,6 @@ test('series Run now: the row says Extra run started.; one request per click bur
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-note').textContent, 'Extra run started.');
     assert.deepEqual(m.toasts, [], 'no toast');
     assert.deepEqual(m.calls.openRun, [], 'the series keeps the page');
-    // Opening another row clears the note.
     m.srv.routes['GET /api/schedules'] = { schedules: [series('sch_1')], tickets: [ticket('t_a')], counts: {} };
     await m.view.load();
     toggle(m.host, 't:t_a');
@@ -253,7 +239,6 @@ test('Skip next: the row says Skipped. Next: … from the reloaded series', asyn
     const p = (n) => String(n).padStart(2, '0');
     const d = new Date(next);
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-note').textContent, `Skipped. Next: ${dayTitle(next, tz)} at ${p(d.getHours())}:${p(d.getMinutes())}.`);
-    // No next start (the series ended on the skip): just "Skipped.".
     m.srv.routes['POST /api/schedules/sch_1/skip-next'] = () => { state.schedules = [series('sch_1', { nextRunAt: null })]; return {}; };
     actOf(m.host, 's:sch_1', 'skip').click();
     await settle();
@@ -273,7 +258,6 @@ test('one-off Run now opens the run; a failed start is an err toast with its rea
     assert.deepEqual(m.calls.openRun, [{ runId: 'r_a' }]);
     const ks = m.srv.keys();
     assert.ok(ks.lastIndexOf('GET /api/schedules') > ks.indexOf('POST /api/schedules/t_a/run-now'), 'then the list reloads');
-    // A resume ticket's Resume now (no run icon) opens the resumed run.
     m.srv.routes['POST /api/schedules/t_r/run-now'] = { status: 'fired', resume: true, runId: 'r_r', pipelineId: 'p_old' };
     toggle(m.host, 't:t_r');
     const resume = actOf(m.host, 't:t_r', 'resume');
@@ -291,7 +275,6 @@ test('one-off Run now opens the run; a failed start is an err toast with its rea
     assert.equal(m.toasts[0].title, 'Could not start the run now');
     assert.match(m.toasts[0].detail, /^The project folder is gone\./);
     assert.equal(m.calls.openRun.length, 2);
-    // A skipped answer did not start the run either (a resume whose run is no longer paused): an err toast.
     m.srv.routes['POST /api/schedules/t_r/run-now'] = { status: 'skipped', runId: 't_r', failReason: 'The run is now "done".' };
     toggle(m.host, 't:t_r');
     actOf(m.host, 't:t_r', 'resume').click();
@@ -318,7 +301,7 @@ test('the switch pauses and resumes and toasts', async () => {
     assert.equal(sw.getAttribute('aria-label'), 'Resume this schedule');
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-onoff').textContent, 'Off');
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('[data-act="skip"]'), null, 'a paused series has no Skip next');
-    key(sw, ' ');   // the keyboard toggles it too
+    key(sw, ' ');
     await settle();
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-onoff .switch').getAttribute('aria-checked'), 'true');
     assert.deepEqual(m.toasts.map((t) => [t.tone, t.title]), [['ok', 'Paused'], ['ok', 'Resumed']]);
@@ -373,12 +356,10 @@ test('Needs you: Run now, Cancel it, Reschedule; Dismiss resolves; every action 
     assert.deepEqual(btns.map((b) => b.textContent), ['Run now', 'Cancel it', 'Reschedule']);
     assert.equal(btns[0].className, 'btn btn-pill btn-primary');
     assert.equal(btns[1].className, 'btn btn-pill');
-    // Run now: the run-now verb, then the card's notice resolved, then the reload.
     let from = m.srv.calls.length;
     card.querySelector('[data-act="run"]').click();
     await settle();
     assert.deepEqual(m.srv.keys().slice(from, from + 3), ['POST /api/schedules/t_m/run-now', 'POST /api/notifications/7/resolve', 'GET /api/schedules']);
-    // Cancel it: the dependents read holds the button, then the confirm, the DELETE and the resolve; one DELETE however many clicks.
     m.srv.hold('GET /api/schedules/dependents');
     from = m.srv.calls.length;
     press(cardOf(m.host, 'n:7').querySelector('[data-act="cancel"]'));
@@ -395,7 +376,6 @@ test('Needs you: Run now, Cancel it, Reschedule; Dismiss resolves; every action 
     assert.match(m.confirms[0].message, /^Cancel “Run t_m”\?\nIt will not start\./);
     assert.deepEqual(m.srv.keys().slice(from).filter((k) => k !== 'GET /api/notifications' && k !== 'GET /api/schedules/history'),
       ['GET /api/schedules/dependents', 'DELETE /api/schedules/t_m', 'POST /api/notifications/7/resolve', 'GET /api/schedules']);
-    // Declined: nothing is sent.
     from = m.srv.calls.length;
     m.confirms.length = 0;
     const mDecline = m;
@@ -405,12 +385,10 @@ test('Needs you: Run now, Cancel it, Reschedule; Dismiss resolves; every action 
     cardOf(m2.host, 'n:7').querySelector('[data-act="cancel"]').click();
     await settle();
     assert.equal(m2.srv.keys().filter((k) => k.startsWith('DELETE') || k.endsWith('/resolve')).length, 0);
-    // Reschedule hands the ticket to the sheet (its PATCH resolves the miss on the server); nothing is resolved here.
     cardOf(m2.host, 'n:7').querySelector('[data-act="reschedule"]').click();
     await settle();
     assert.deepEqual(m2.calls.changeTicket, ['t_m']);
     assert.equal(m2.srv.keys().filter((k) => k.endsWith('/resolve')).length, 0);
-    // Dismiss is only the resolve, then the reload.
     from = m2.srv.calls.length;
     cardOf(m2.host, 'n:8').querySelector('[data-act="dismiss"]').click();
     await settle();
@@ -443,10 +421,8 @@ test('Needs you: a stopped sequence calls skip on its run sequence, a stopped pl
     assert.deepEqual([chainCard().querySelector('.sx-need-title').textContent, chainCard().querySelector('.sx-need-why').textContent], ['‘C 2’ ended with an error', '2 runs wait behind it']);
     assert.deepEqual([...chainCard().querySelectorAll('button')].map((b) => b.textContent), ['Start the next anyway', 'Open run']);
     assert.deepEqual([...seqCard().querySelectorAll('button')].map((b) => b.textContent), ['Start the next anyway', 'Open run']);
-    // The card's cancel moved to the line's foot (the same request): no card holds one.
     assert.equal(m.host.querySelector('.sx-need [data-act="cancel-waiting"]'), null);
     assert.deepEqual([footCancel(m.host, 'p:p_c1').textContent, footCancel(m.host, 'seq:g_seq').textContent], ['Cancel the 2 that wait', 'Cancel the 2 that wait']);
-    // Cancel the N that wait asks first; declined, nothing is sent.
     footCancel(m.host, 'p:p_c1').click();
     await settle();
     assert.deepEqual(m.confirms.at(-1), { title: 'Cancel the runs that wait', message: 'Cancel the 2 runs that wait in this row? They will not start.', confirmLabel: 'Cancel 2 runs' });
@@ -461,7 +437,6 @@ test('Needs you: a stopped sequence calls skip on its run sequence, a stopped pl
     await settle();
     assert.deepEqual(post('POST /api/schedules/chains/start-anyway').map((c) => c.body), [{ chainId: 'p:p_c1' }]);
     assert.equal(ok.srv.count('POST /api/notifications/21/resolve'), 1, 'the folded notice is resolved');
-    // Open run opens the run that ended, by its folder and its project key.
     cardOf(ok.host, 'stop:p:p_c1').querySelector('[data-act="open-run"]').click();
     await settle();
     assert.deepEqual(ok.calls.openRun, [{ runId: 't_c2', pipelineId: 'p_c2', projectDir: '/code/app', projectKey: 'app' }]);
@@ -472,7 +447,6 @@ test('Needs you: a stopped sequence calls skip on its run sequence, a stopped pl
     await settle();
     assert.equal(ok.srv.count('POST /api/run-sequences/g_seq/skip'), 1);
     assert.equal(ok.srv.count('POST /api/notifications/22/resolve'), 1);
-    // A sequence names no folder: its run opens by the sequence's project key.
     cardOf(ok.host, 'stop:seq:g_seq').querySelector('[data-act="open-run"]').click();
     await settle();
     assert.deepEqual(ok.calls.openRun.at(-1), { runId: 't_s2', pipelineId: 'p_s2', projectDir: null, projectKey: 'app' });
@@ -480,14 +454,12 @@ test('Needs you: a stopped sequence calls skip on its run sequence, a stopped pl
     await settle();
     assert.equal(ok.srv.count('POST /api/run-sequences/g_seq/cancel'), 1);
     assert.equal(ok.confirms.length, 2, 'each Cancel the N that wait asked first');
-    // A failed start-anyway is an err toast and resolves nothing more.
     const before = ok.srv.count('POST /api/notifications/21/resolve');
     ok.srv.routes['POST /api/schedules/chains/start-anyway'] = [409, { error: 'Nothing in this row is waiting to start.' }];
     cardOf(ok.host, 'stop:p:p_c1').querySelector('[data-act="start-anyway"]').click();
     await settle();
     assert.equal(ok.toasts.at(-1).tone, 'err');
     assert.equal(ok.srv.count('POST /api/notifications/21/resolve'), before);
-    // So is a 200 for a run N that did not start (skipped, or failed at its fire): the server's reason, nothing resolved.
     for (const status of ['skipped', 'failed']) {
       ok.srv.routes['POST /api/schedules/chains/start-anyway'] = { status, runId: 't_c3', failReason: 'The run is now "done".' };
       cardOf(ok.host, 'stop:p:p_c1').querySelector('[data-act="start-anyway"]').click();
@@ -522,19 +494,16 @@ test('Done: what ran, the last part of the page; Mark all read posts read-all an
     assert.equal(past.querySelector('.sr-only').textContent, 'Unread');
     assert.ok(past.querySelector('.sx-out-dot.is-green'));
     assert.equal(past.querySelector('.sx-chev'), null, 'no chevron: the click opens the run');
-    // Mark all read: read-all, then the reload.
     let from = m.srv.calls.length;
     list.querySelector('.sx-mark-read').click();
     await settle();
     assert.deepEqual(m.srv.keys().slice(from, from + 2), ['POST /api/notifications/read-all', 'GET /api/schedules']);
-    // Opening a past run marks its unread notices read.
     from = m.srv.calls.length;
     rowOf(m.host, 'h:t_p').querySelector('.sx-row-btn').click();
     await settle();
     assert.deepEqual(m.calls.openRun, [{ runId: 't_p', pipelineId: 'p_p', projectDir: '/code/app' }]);
     assert.ok(m.srv.keys().slice(from).includes('POST /api/notifications/9/read'));
     m.view.destroy();
-    // A hidden page reads no history (the Runs list and group page pay nothing new).
     const hidden = mount(state, {}, { section: true });
     hidden.root.classList.add('hidden');
     await hidden.view.load();
@@ -549,14 +518,12 @@ test('Done shows 40 rows and Load more adds 40: loaded rows at once, the rest re
   m.srv.routes['GET /api/schedules/history'] = historyOf(all);
   const rows = () => [...m.host.querySelectorAll('#sx-done .sx-row')].map((r) => r.dataset.key);
   const more = () => m.host.querySelector('#sx-done [data-act="more"]');
-  // Done's reads (the month's range read, which carries `from=`, is the calendar's).
   const reads = (from) => m.srv.calls.slice(from).filter((c) => c.key === 'GET /api/schedules/history' && !/[?&]from=/.test(c.url)).map((c) => c.url.replace(/&to=[^&]+/, ''));
   try {
     await m.view.load();
     assert.deepEqual([rows().length, rows()[0], rows().at(-1)], [40, 'h:t_h000', 'h:t_h039']);
     assert.deepEqual([more().textContent, more().disabled, more().classList.contains('btn-pill')], ['Load more', false, true]);
     assert.equal(m.host.querySelector('#sx-done').lastElementChild, more(), 'Load more ends the list');
-    // The page read the newest 200: the next pages show with no request, and the focus stays on Load more.
     const from = m.srv.calls.length;
     more().focus();
     press(more());
@@ -566,18 +533,15 @@ test('Done shows 40 rows and Load more adds 40: loaded rows at once, the rest re
     for (let i = 0; i < 2; i++) { press(more()); await settle(); }
     assert.equal(rows().length, 160);
     assert.deepEqual(reads(from), []);
-    // Rows 161 to 200 are loaded too; one more is read, to know that rows wait past them.
     press(more());
     await settle();
     assert.equal(rows().length, 200);
     assert.deepEqual(reads(from), ['/api/schedules/history?limit=201']);
     assert.ok(more());
-    // The next 40 are not loaded. A read that fails says so and keeps the list and the button.
     m.srv.routes['GET /api/schedules/history'] = [500, { error: 'history is down' }];
     press(more());
     await settle();
     assert.deepEqual([rows().length, more().disabled, m.msgEl.textContent], [200, false, 'history is down']);
-    // The read is held: the button is busy and a second press is ignored.
     m.srv.routes['GET /api/schedules/history'] = historyOf(all);
     m.srv.hold('GET /api/schedules/history');
     const before = m.srv.calls.length;
@@ -593,7 +557,6 @@ test('Done shows 40 rows and Load more adds 40: loaded rows at once, the rest re
     assert.equal(more(), null, 'the last page: no Load more');
     assert.equal(document.activeElement, rowOf(m.host, 'h:t_h200').querySelector('.sx-row-btn'), 'the focus goes to the first row it added');
     assert.equal(m.msgEl.textContent, '');
-    // A reload (the server's schedules-changed) reads as many again and keeps what is shown.
     const again = m.srv.calls.length;
     await m.view.load();
     assert.deepEqual(reads(again), ['/api/schedules/history?limit=241']);
@@ -608,7 +571,7 @@ test('Done past 500 rows: the history is read in pages of 500, the second with a
   const more = () => m.host.querySelector('#sx-done [data-act="more"]');
   try {
     await m.view.load();
-    for (let i = 0; i < 12; i++) { press(more()); await settle(); }   // 40 + 12 x 40 = 520 rows asked for
+    for (let i = 0; i < 12; i++) { press(more()); await settle(); }
     assert.equal(m.host.querySelectorAll('#sx-done .sx-row').length, 520);
     const urls = m.srv.calls.filter((c) => c.key === 'GET /api/schedules/history').map((c) => c.url).slice(-2);
     const to = /&to=([^&]+)/.exec(urls[0])[1];
@@ -632,7 +595,6 @@ test('nothing waits and runs are done: the examples, then Done; the headline dro
 });
 
 test('the calendar: open, arrow keys move the focus, Enter picks, Escape closes and focuses the day button, picking the picked day clears it, Back to all days', async () => {
-  // Noon: the ticket starts 100 minutes from now, and late in the evening that is tomorrow, not the day picked here.
   const realNow = Date.now;
   const noon = new Date().setHours(12, 0, 0, 0);
   Date.now = () => noon;
@@ -664,12 +626,10 @@ test('the calendar: open, arrow keys move the focus, Enter picks, Escape closes 
     assert.equal(at() % 7, 0);
     key(document.activeElement, 'End');
     assert.equal(at() % 7, 6);
-    // Escape closes it and gives the focus back to the day button.
     key(document.activeElement, 'Escape');
     assert.equal(aside.hidden, true);
     assert.equal(m.dayBtn.getAttribute('aria-expanded'), 'false');
     assert.equal(document.activeElement, m.dayBtn);
-    // Enter on a day (the button's own click) picks it: the day view, the day button, the focus on the head.
     m.dayBtn.click();
     document.activeElement.click();
     const title = dayTitle(Date.now(), tz);
@@ -682,14 +642,12 @@ test('the calendar: open, arrow keys move the focus, Enter picks, Escape closes 
     assert.equal(head.querySelector('.sx-dayhead-sub').textContent, '1 start');
     assert.equal(document.activeElement, head.querySelector('h2'));
     assert.equal(m.host.querySelector('#sx-done'), null, 'no Done in the day view');
-    // Picking the picked day again clears it.
     m.dayBtn.click();
     assert.equal(aside.querySelector('[aria-pressed="true"]').dataset.day, today);
     aside.querySelector(`[data-day="${today}"]`).click();
     assert.equal(m.dayBtn.querySelector('.sx-day-label').textContent, 'Any day');
     assert.equal(m.dayBtn.hasAttribute('data-picked'), false);
     assert.equal(m.host.querySelector('.sx-dayhead'), null);
-    // Back to all days clears it and focuses the day button.
     m.dayBtn.click();
     aside.querySelector(`[data-day="${today}"]`).click();
     const back = m.host.querySelector('.sx-dayhead button.sx-back-days');
@@ -746,13 +704,11 @@ test('show({ open }) opens the named row after load; an unknown one replaces the
     await m.view.load();
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true');
     assert.equal(rowOf(m.host, 't:t_b').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'false');
-    // Unknown: the hash goes back to the page, nothing else changes.
     location.hash = '#schedules/s:sch_gone';
     m.view.show({ open: { kind: 'series', id: 'sch_gone' } });
     await m.view.load();
     assert.equal(location.hash, '#schedules');
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true', 'the open row stays');
-    // `done` (the old Activity link) goes to Done after the load: its head is scrolled to and focused, once.
     m.srv.routes['GET /api/schedules/history'] = { starts: [past('t_p')] };
     scrolled.length = 0;
     m.view.show({ open: null, done: true });
@@ -801,7 +757,6 @@ test('repaint keeps the open row, the note and the focused control', async () =>
     assert.notEqual(actOf(m.host, 's:sch_1', 'edit'), edit, 'rebuilt');
     assert.equal(document.activeElement, actOf(m.host, 's:sch_1', 'edit'), 'the focus follows to the new control');
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-note').textContent, 'Extra run started.');
-    // A load (the server's schedules-changed) keeps them too.
     rowOf(m.host, 's:sch_1').querySelector('.sx-row-btn').focus();
     await m.view.load();
     assert.equal(rowOf(m.host, 's:sch_1').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true');
@@ -824,7 +779,6 @@ test('destroy clears the minute timer', async () => {
     await m.view.load();
     assert.equal(timers.length, 1, 'one timer, however many paints');
     assert.equal(timers[0].ms, 30_000);
-    // A tick repaints the headline and every eta, in place.
     const eta = rowOf(m.host, 't:t_a').querySelector('.sx-eta[data-at]');
     assert.equal(eta.textContent, 'in 1 h 40 min');
     const t0 = realNow();
@@ -835,7 +789,6 @@ test('destroy clears the minute timer', async () => {
     assert.equal(m.headlineEl.textContent, 'Next run starts in 1 h 30 min');
     m.view.destroy();
     assert.deepEqual(cleared, [timers[0]]);
-    // A hidden page stops it on the next tick.
     const h = mount({ tickets: [ticket('t_a')] }, {}, { section: true });
     await h.view.load();
     const t = timers.at(-1);
@@ -846,9 +799,6 @@ test('destroy clears the minute timer', async () => {
   } finally { globalThis.setInterval = realSet; globalThis.clearInterval = realClear; Date.now = realNow; }
 });
 
-// ── review cycle 1 ──────────────────────────────────────────────────────────────────────────────────────────────
-
-/** A live plain chain: run 1 is going, runs 2 and 3 wait after it. */
 function liveChain() {
   const mem = (k, o) => ({ ticketId: `t_l${k}`, pipelineId: null, title: `L ${k}`, projectKey: 'app', workspaceId: null, projectDir: '/code/app', after: k > 1 ? k - 1 : null, waitsFor: null, ...o });
   const chains = [{ id: 'p:p_l1', title: 'L 1', members: [mem(1, { ticketId: null, pipelineId: 'p_l1', state: 'current' }), mem(2, { state: 'waiting' }), mem(3, { state: 'waiting' })] }];
@@ -856,7 +806,6 @@ function liveChain() {
   return { chains, tickets };
 }
 
-/** A working run sequence: S two runs (since `since`), S three and S four wait in line behind it. */
 const workingSeq = (since = null) => ({ id: 'g_work', kind: 'sequence', title: 'Rework', projectKey: 'app', state: 'working', stop: null, members: [
   { position: 1, title: 'S one', pipelineId: 'p_s1', ticketId: 't_s1', status: 'done', ticket: null, after: null },
   { position: 2, title: 'S two', pipelineId: 'p_s2', ticketId: 't_s2', status: 'running', ...(since != null ? { runningSince: since } : {}), ticket: null, after: 1 },
@@ -929,7 +878,6 @@ test('a focused head Open run keeps the focus across a load; a link to a line\'s
     const again = lineOf(m.host, 't:t_h1').querySelector('.sx-line-open');
     assert.notEqual(again, first, 'rebuilt');
     assert.equal(document.activeElement, again, 'the focus follows to the new Open run of the same line');
-    // #schedules/t:t_h1: the run started (no row of its own), so the link lands on its line.
     first.blur();
     document.body.focus();
     location.hash = '#schedules/t:t_h1';
@@ -995,7 +943,6 @@ test('a keyboard press on a held action: the focus comes back to that control on
       await settle();
       assert.equal(document.activeElement, actOf(m.host, 's:sch_1', act), `${act}: the focus is back on it`);
     }
-    // A Needs you button too (its card stays: the notice is still open in this rig).
     m.srv.hold('POST /api/schedules/t_m/run-now');
     cardOf(m.host, 'n:7').querySelector('[data-act="run"]').focus();
     press(cardOf(m.host, 'n:7').querySelector('[data-act="run"]'));
@@ -1003,7 +950,6 @@ test('a keyboard press on a held action: the focus comes back to that control on
     m.srv.release('POST /api/schedules/t_m/run-now');
     await settle();
     assert.equal(document.activeElement, cardOf(m.host, 'n:7').querySelector('[data-act="run"]'));
-    // A person who moved the focus on keeps it there.
     const out = document.createElement('button');
     document.body.append(out);
     m.srv.hold('POST /api/schedules/sch_1/run-now');
@@ -1041,7 +987,6 @@ test('Needs you: a resolve that fails after the action succeeded reads as done, 
     await settle();
     assert.deepEqual(m.toasts, []);
     assert.equal(m.srv.count('POST /api/notifications/32/resolve'), 1, 'one failed resolve does not stop the next');
-    // Dismiss is the resolve itself: its failure is the action's.
     m.srv.routes['GET /api/schedules'] = { schedules: [], tickets: [], counts: {} };
     m.srv.routes['GET /api/notifications'] = (b) => ({ notifications: [notice(9, { kind: 'failed', ticketId: 't_x', message: 'could not start: x.' })], unread: 1 });
     m.srv.routes['POST /api/notifications/9/resolve'] = [500, { error: 'boom' }];
@@ -1059,13 +1004,11 @@ test('a hidden page never opens a pending row nor rewrites another page\'s hash;
   try {
     location.hash = '#schedules/t:t_gone';
     m.view.show({ open: { kind: 'ticket', id: 't_gone' } });
-    // The person clicks Runs before the loads land: the page is hidden, the Runs list's loads still call load().
     m.root.classList.add('hidden');
     location.hash = '#runs';
     await m.view.load();
     await m.view.load();
     assert.equal(location.hash, '#runs');
-    // Back on the page with a named row: it opens then.
     m.root.classList.remove('hidden');
     location.hash = '#schedules/t:t_a';
     m.view.show({ open: { kind: 'ticket', id: 't_a' } });
@@ -1087,9 +1030,7 @@ test('a defragment row\'s meta ends with its scope words; a plain row has no suc
   } finally { m.view.destroy(); }
 });
 
-// ── PR 1923 review fixes, Task 1 (findings 4, 5) ─────────────────────────────────────────────────────────────────
 test('Cancel the N that wait on a stop card asks, then posts the chain\'s cancel with the count', async () => {
-  // A ran, B was canceled before it made a run, C was missed after B: nothing to start or open, one run waits.
   const mem = (id, o) => ({ ticketId: `t_${id}`, pipelineId: null, title: id, state: 'failed', ticketStatus: 'missed', projectKey: 'app', workspaceId: null,
     projectDir: '/code/app', after: null, waitsFor: null, ...o });
   const stoppedChains = [{ id: 'p:p_A', title: 'A', members: [mem('A', { ticketId: null, pipelineId: 'p_A', state: 'done', ticketStatus: null }),
@@ -1121,7 +1062,6 @@ test('Cancel the N that wait on a stop card asks, then posts the chain\'s cancel
     await settle();
     assert.deepEqual(m.srv.calls.filter((c) => c.key === 'POST /api/schedules/chains/cancel-waiting').map((c) => c.body), [{ chainId: 'p:p_A', expect: 1 }]);
     assert.equal(m.confirms.length, 1);
-    // The card's folded notice is resolved after the cancel, then the page reloads.
     const keys = m.srv.keys();
     const at = keys.indexOf('POST /api/schedules/chains/cancel-waiting');
     assert.ok(keys.indexOf('POST /api/notifications/41/resolve') > at, keys.join(','));
@@ -1159,7 +1099,6 @@ test('Dismiss all resolves every dismissable card in one request', async () => {
     assert.equal(m.srv.keys().filter((k) => /\/api\/notifications\/\d+\/resolve$/.test(k)).length, 0);
     assert.ok(m.srv.keys().lastIndexOf('GET /api/schedules') > m.srv.keys().indexOf('POST /api/notifications/resolve'), 'the page reloads');
   } finally { m.view.destroy(); }
-  // One dismissable card: no Dismiss all.
   const one = mount({ tickets: [ticket('t_a')], feed: [feed[0]] });
   try {
     await one.view.load();
@@ -1168,13 +1107,12 @@ test('Dismiss all resolves every dismissable card in one request', async () => {
   } finally { one.view.destroy(); }
 });
 
-// ── PR 1923 review fixes, Task 3 (findings 3, 8) ─────────────────────────────────────────────────────────────────
 test('a failed notices request still paints the schedules', async () => {
   const note = notice(51, { kind: 'completed', severity: 'info', unread: false, readAt: iso(Date.now() - 20 * MIN), ticketId: 't_note', title: 'Noted', message: 'finished.' });
   const m = mount({ tickets: [ticket('t_a')], feed: [note] });
   m.srv.routes['GET /api/notifications'] = (_b, u) => (u.includes('problems=1') ? [500, { error: 'The notices could not be read.' }] : { notifications: [note], unread: 0 });
   try {
-    await m.view.load();   // resolves: neither load() nor loadFeed() rejects
+    await m.view.load();
     assert.ok(rowOf(m.host, 't:t_a'), 'the schedules are painted');
     assert.equal(m.headlineEl.textContent, 'Next run starts in 1 h 40 min');
     assert.ok(rowOf(m.host, 'n:51'), 'the feed that came is painted in Done');

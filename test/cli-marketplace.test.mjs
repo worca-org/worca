@@ -1,5 +1,3 @@
-// test/cli-marketplace.test.mjs — `worca marketplace <verb>` family + install
-// resolution through marketplace snapshots. Harness mirrors test/cli-plugin.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
@@ -22,8 +20,6 @@ const scratchCwd = tmpDir('worca-cc-cli-mkt-cwd-');
 created.push(scratchCwd);
 after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true }))));
 
-// The builtin marketplace is the GitHub repo; tests point it at this checkout (offline, and its
-// committed tree carries plugins/github-source). `builtin: null` runs with no override.
 const REPO_ROOT = resolve(__dirname, '..');
 function run(args, { home, builtin = REPO_ROOT } = {}) {
   return new Promise((res) => {
@@ -105,9 +101,8 @@ test('marketplace add/list/refresh/remove lifecycle; builtin seeded on first use
 
   const refresh = await run(['marketplace', 'refresh'], { home });
   assert.equal(refresh.code, 0, refresh.stderr);
-  assert.match(refresh.stdout, /CLI Market/); // E13
+  assert.match(refresh.stdout, /CLI Market/);
 
-  // remove needs the id: parse it from list output (second column, tab-separated)
   const idLine = list.stdout.split('\n').find((l) => l.includes('CLI Market'));
   const id = idLine.split('\t')[1];
   const rm1 = await run(['marketplace', 'remove', id, '--yes'], { home });
@@ -126,8 +121,6 @@ test('plugin install resolves the repo through marketplace snapshots (no --repo)
   assert.match(inst.stdout, /installed:/);
   const list = await run(['plugin', 'list'], { home });
   assert.match(list.stdout, /cli-demo/);
-  // E13: install stamped marketplace provenance into the lock. Child ran with WORCA_HOME=home,
-  // and worcaHome() appends `.worca-cc`, so the lock is at <home>/.worca-cc/plugins/… (import readFileSync).
   const lock = JSON.parse(readFileSync(join(home, '.worca-cc', 'plugins', 'plugins.lock.json'), 'utf8'));
   assert.ok(lock['cli-demo'].marketplace, 'marketplace id recorded from the resolved snapshot');
 });
@@ -138,7 +131,7 @@ test('plugin add is a marketplace-add alias', async () => {
   const dir = await makeMarketRepo();
   const r = await run(['plugin', 'add', dir], { home });
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /added marketplace/); // E16: assert the real alias output, not just any "marketplace"
+  assert.match(r.stdout, /added marketplace/);
   assert.match((await run(['marketplace', 'list'], { home })).stdout, /CLI Market/);
 });
 
@@ -154,8 +147,6 @@ test('bare `worca marketplace` prints help and exits 0 (never starts a pipeline)
 test('plugin install of a bundled plugin works on a fresh home with no prior refresh (C5)', async () => {
   const home = tmpDir('worca-cc-cli-mkt4-');
   created.push(home);
-  // the builtin is seeded with lastSync:null; install must sync it once and resolve.
-  // Runs against the host checkout's plugins/github-source (present since phase 2).
   const inst = await run(['plugin', 'install', 'github-source', '--yes'], { home });
   assert.equal(inst.code, 0, inst.stderr);
   assert.match(inst.stdout, /installed:/);

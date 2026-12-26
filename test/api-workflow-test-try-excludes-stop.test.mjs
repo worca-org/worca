@@ -1,8 +1,3 @@
-// test/api-workflow-test-try-excludes-stop.test.mjs — workflow tests 3b (mock browser check, finding 1): a project try that
-// pauses and is stopped (the runner's deps.stopRun -> stopPausedPipeline -> stopPausedRun, a harness rebuilt from the saved
-// row) keeps Worca's own edits out of its change list, exactly as a try that finishes does: the project's
-// .claude/settings.json Worca switched off (D72) and what "Before each try, run" made (D55). Before the fix the rebuilt
-// harness had neither list, so a failed try showed Worca's settings edit as its change (diff, scope checks, For developers).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -64,7 +59,6 @@ test('a paused try stopped from its saved row keeps Worca\'s settings edit and t
   const body = tryRunBody({ name: 'Ticket 482', request: 'Fix the rounding.' }, [], { workflowId: 'wf_pexcl', tryNo: 1,
     project: { copyDir, startCommit: pin.startCommit } });
   const out = await _testing.invokeStartRun(body, null, { workflowTest: { use: 'draft', project: { key, setupCmd: SETUP },
-    // The first agent step writes a file of its own, then the try pauses (as a step error would) before it ends.
     onOrch: (orch) => {
       orch._runners.producer = async (ctx) => {
         const { writeFileSync, mkdirSync } = await import('node:fs');
@@ -88,11 +82,10 @@ test('a paused try stopped from its saved row keeps Worca\'s settings edit and t
   }
   const pipelineId = entry.pipelineId;
   const dir = entry.orch.pipeline.dir;
-  // The finished path's own lists, as the live harness had them.
   assert.deepEqual(entry.orch._tryPluginPaths, ['.claude/settings.json']);
   assert.deepEqual(entry.orch._trySetupPaths, ['setup-out']);
 
-  const res = await _testing.stopPausedPipeline(pipelineId, 'worca');   // a harness rebuilt from the saved row
+  const res = await _testing.stopPausedPipeline(pipelineId, 'worca');
   assert.equal(res.status, 'stopped');
   assert.equal(artifacts.findPipelineRowById(pipelineId).status, 'stopped');
   const results = JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'));

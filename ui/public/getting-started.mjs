@@ -1,16 +1,7 @@
-// ui/public/getting-started.mjs
-// The Getting-started checklist (docs/getting-started.md): the tile shelf on the
-// New pipeline view, the sidebar pill that follows the user to other views, and
-// the welcome dialog's bindings. Pure DOM in, pure DOM out — no fetch, no app
-// state — so test/ui-getting-started.test.mjs drives it in jsdom without booting
-// app.js. Completion is never decided here: `status.steps` is the server's word
-// (GET /api/onboarding, src/core/onboarding.mjs), this module only paints it.
 import { h, svg } from './dom.mjs';
 import { icon, strokeSvg } from './icons.mjs';
 import { guardModal } from './modal-guard.mjs';
 
-/** Shelf order = the arc: prerequisite → first object → see the loop → talk to
- *  it → know the workflows → real work → scale. Labels are outcomes, never settings. */
 export const GETTING_STARTED_STEPS = Object.freeze([
   { id: 'claude',      label: 'Connect a model',                 vig: 'claude' },
   { id: 'project',     label: 'Add your first project',          vig: 'project' },
@@ -23,60 +14,42 @@ export const GETTING_STARTED_STEPS = Object.freeze([
   { id: 'teamPolicy',  label: 'Set a team policy',               vig: 'teamPolicy',  level: 'expert', later: true },
 ]);
 
-/** The step that opens the setup assistant. Not one of the nine: it never counts and is shown only while setup is unfinished. */
 const SETUP_STEP = Object.freeze({ id: 'setup', label: 'Finish setup', vig: 'project' });
-// `level` (docs/ui-levels.md) is the interface mode a step's controls live in; absent = simple.
-// Every tile shows at every mode — the count stays "n of 9" — but a step above the current mode
-// wears its level, and its guide asks to switch the mode before it starts.
 const LEVEL_ORDER = ['simple', 'advanced', 'expert'];
 const LEVEL_LABEL = { advanced: 'Advanced', expert: 'Expert' };
 
-/** Seconds a tile holds the reveal sequence before the next arrives: an
- *  unfinished tile paints its drawing first, a finished one arrives already
- *  drawn and still, so it only needs its own fade. */
 const TILE_HOLD = 0.32;
 const DONE_HOLD = 0.1;
 
 export const doneCount = (status) => GETTING_STARTED_STEPS.filter((s) => !!status?.steps?.[s.id]).length;
 export const allStepsDone = (status) => doneCount(status) === GETTING_STARTED_STEPS.length;
 
-/** The "Later" steps (7 to 9): workspace, team metrics, team policy. Always all three, done or not. */
 export function laterSteps(_status) {
   return GETTING_STARTED_STEPS.filter((s) => s.later);
 }
 
-/** The sidebar pill's wording: "Finish setup" while any step is open; null once all are done or with no usable status. */
 export function gsPillText(status) {
   if (!status?.steps || typeof status.steps !== 'object') return null;
   return allStepsDone(status) ? null : 'Finish setup';
 }
 
-/* ---------------------------------------------------------------- artwork */
-// Each vignette is the app's own vocabulary — hollow nodes, wires, one accent
-// element per scene (the violet "Worca-authored" hue) — drawn at 120×70 on the
-// theme tokens so both schemes are right by construction. `--d` is the element's
-// slot in the tile's own sequence; the tile's `--tile-delay` offsets all of them.
-// Constant markup only (no user data reaches innerHTML).
 const el = (tag, cls, d, attrs) => `<${tag} class="${cls}" style="--d:${d}s" ${attrs}/>`;
 const node = (d, cx, cy, r = 6, extra = '') => el('circle', `gs-pop gs-node ${extra}`.trim(), d, `cx="${cx}" cy="${cy}" r="${r}"`);
 const wire = (d, path, extra = '') => el('path', `gs-draw gs-wire ${extra}`.trim(), d, `pathLength="1" d="${path}"`);
 const shape = (d, tag, cls, attrs) => el(tag, `gs-pop ${cls}`, d, attrs);
 
 const VIGNETTES = {
-  // The terminal prompt, then the once-node lights up: the CLI is reachable.
   claude: () => [
     shape(0.05, 'rect', 'gs-frame', 'x="12" y="14" width="56" height="42" rx="7"'),
     shape(0.3, 'path', 'gs-glyph', 'd="M24 28l8 7-8 7M36 42h12"'),
     wire(0.5, 'M68 35 C 80 35, 86 35, 96 35'),
     node(0.8, 102, 35, 6, 'gs-accent'),
   ],
-  // A folder, then a node grows out of it.
   project: () => [
     shape(0.05, 'path', 'gs-frame', 'd="M14 22a4 4 0 0 1 4-4h12l6 6h22a4 4 0 0 1 4 4v22a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4z"'),
     wire(0.35, 'M62 38 C 76 38, 84 30, 96 26'),
     node(0.6, 102, 24, 6, 'gs-accent'),
   ],
-  // The loop: plan → refine → implement → review, the review wire curling back.
   run: () => [
     node(0.05, 16, 35, 5),
     wire(0.15, 'M22 35h18'),
@@ -87,7 +60,6 @@ const VIGNETTES = {
     node(0.8, 106, 35, 5, 'gs-accent'),
     wire(0.9, 'M76 41 C 76 58, 46 58, 46 41'),
   ],
-  // The same pipeline, but the last node carries a spark: real tokens spent.
   realRun: () => [
     node(0.05, 18, 35, 5),
     wire(0.15, 'M24 35h16'),
@@ -97,14 +69,12 @@ const VIGNETTES = {
     wire(0.65, 'M80 35h14'),
     shape(0.85, 'path', 'gs-spark gs-accent', 'd="M104 26l2.2 5.6 5.6 2.2-5.6 2.2-2.2 5.6-2.2-5.6-5.6-2.2 5.6-2.2z"'),
   ],
-  // A speech bubble reaches a run's node.
   ask: () => [
     shape(0.05, 'path', 'gs-frame', 'd="M14 18h34a7 7 0 0 1 7 7v10a7 7 0 0 1-7 7H28l-9 9v-9h-5a7 7 0 0 1-7-7V25a7 7 0 0 1 7-7z"'),
     shape(0.25, 'path', 'gs-glyph', 'd="M24 31h18"'),
     wire(0.45, 'M55 34 C 72 34, 82 40, 96 40'),
     node(0.7, 102, 40, 6, 'gs-accent'),
   ],
-  // A canvas: three nodes being wired by hand, the new wire in accent.
   workflow: () => [
     node(0.05, 22, 22, 6),
     node(0.15, 22, 50, 6),
@@ -114,7 +84,6 @@ const VIGNETTES = {
     wire(0.65, 'M70 36 C 82 36, 88 36, 96 36', 'gs-accent'),
     node(0.85, 102, 36, 6, 'gs-accent'),
   ],
-  // Two project folders under one roof.
   workspace: () => [
     shape(0.05, 'rect', 'gs-frame', 'x="14" y="26" width="26" height="22" rx="5"'),
     shape(0.15, 'rect', 'gs-frame', 'x="48" y="26" width="26" height="22" rx="5"'),
@@ -122,7 +91,6 @@ const VIGNETTES = {
     wire(0.5, 'M74 37 C 84 37, 90 37, 96 37'),
     node(0.75, 102, 37, 6, 'gs-accent'),
   ],
-  // A shared branch: three teammates' nodes feeding one line.
   teamMetrics: () => [
     node(0.05, 18, 18, 5),
     node(0.15, 18, 35, 5),
@@ -133,7 +101,6 @@ const VIGNETTES = {
     wire(0.65, 'M64 35h30'),
     shape(0.85, 'path', 'gs-chart gs-accent', 'd="M84 46l6-8 5 4 7-10"'),
   ],
-  // One document, read by every teammate: a page with its rules ticked, wired to three nodes.
   teamPolicy: () => [
     shape(0.05, 'rect', 'gs-frame', 'x="12" y="12" width="40" height="46" rx="6"'),
     shape(0.25, 'path', 'gs-glyph', 'd="M22 24h20M22 33h20"'),
@@ -147,13 +114,6 @@ const VIGNETTES = {
   ],
 };
 
-/**
- * One tile's artwork. `animate` false paints the FINISHED drawing with no
- * motion — a step already done should not ask for attention again.
- * @param {Document} doc
- * @param {string} id  a GETTING_STARTED_STEPS vig key
- * @param {{animate:boolean, delay:number}} o
- */
 export function vignette(doc, id, { animate = true, delay = 0 } = {}) {
   const vig = svg(doc, 'svg', { viewBox: '0 0 120 70', 'aria-hidden': 'true', class: `gs-vig-svg ${animate ? 'play' : 'static'}` });
   vig.style.setProperty('--tile-delay', `${delay}s`);
@@ -162,20 +122,8 @@ export function vignette(doc, id, { animate = true, delay = 0 } = {}) {
   return vig;
 }
 
-/* ------------------------------------------------------------------ shelf */
-
 const isText = (v) => typeof v === 'string' && v !== '';
 
-/**
- * Paint the shelf into `host` (emptied first). Nothing is painted when the
- * status is unusable or the user hid the checklist. Rows stay clickable after
- * they are done, so any guide can be replayed.
- * @param {Element} host
- * @param {{steps?:Record<string,boolean>, hidden?:boolean}|null} status
- * @param {{onStep?:(id:string)=>void, onHide?:()=>void, animate?:boolean, hideLabel?:string, level?:string}} [handlers]
- *   `level`: the current interface mode. The layout is always the setup tile (while setup is open), "First steps"
- *   (steps 1 to 6) and "Later" (steps 7 to 9).
- */
 export function renderGettingStarted(host, status, { onStep, onHide, animate = true, hideLabel = 'Hide', level = 'expert' } = {}) {
   if (!host) return;
   const doc = host.ownerDocument;
@@ -194,7 +142,7 @@ export function renderGettingStarted(host, status, { onStep, onHide, animate = t
   head.className = 'gs-head';
   const h2 = doc.createElement('h2');
   h2.className = 'section-title';
-  h2.textContent = done === total ? 'All set' : 'Your progress';   // the page's topbar already says Getting started
+  h2.textContent = done === total ? 'All set' : 'Your progress';
   const progress = doc.createElement('span');
   progress.className = 'gs-progress';
   progress.textContent = `${done} of ${total}`;
@@ -207,9 +155,6 @@ export function renderGettingStarted(host, status, { onStep, onHide, animate = t
   head.append(h2, progress, hide);
   card.appendChild(head);
 
-  // Tiles arrive one at a time IN ORDER, so a new user reads one idea at a
-  // time instead of nine at once. A finished tile takes its turn but arrives
-  // already drawn and still, so it holds the sequence only briefly.
   const seq = { at: 0 };
   const tile = (s, isDone) => stepTile(doc, s, { isDone, animate, level, onStep, seq });
   const later = laterSteps(status);
@@ -223,7 +168,6 @@ export function renderGettingStarted(host, status, { onStep, onHide, animate = t
   host.appendChild(card);
 }
 
-/** One checklist tile (also step 0). Advances `seq.at` so the next tile arrives after it. */
 function stepTile(doc, s, { isDone, animate, level, onStep, seq }) {
   const delay = seq.at;
   seq.at += isDone ? DONE_HOLD : TILE_HOLD;
@@ -269,16 +213,6 @@ function section(doc, title, children) {
   return sec;
 }
 
-/* ------------------------------------------------------------------- pill */
-
-/**
- * The sidebar's first row: "Finish setup". It follows the
- * user to every view (the guides leave the shelf behind) and vanishes once the
- * checklist is hidden or complete — nothing left to nag about.
- * @param {Element} host
- * @param {object|null} status
- * @param {() => void} onOpen
- */
 export function renderGettingStartedPill(host, status, onOpen) {
   if (!host) return;
   const doc = host.ownerDocument;
@@ -296,19 +230,8 @@ export function renderGettingStartedPill(host, status, onOpen) {
   host.appendChild(btn);
 }
 
-/* ---------------------------------------------------------------- welcome */
-
-/**
- * Wire the static welcome dialog (#welcome-modal in index.html): each door hands its step id to `onDoor`;
- * Skip, a backdrop click and Esc call `onSkip` (modal-guard: a decision, Skip is its safe answer).
- * Returns a function that takes the dialog off those rules (the modal itself is reused).
- * @param {Element} modal
- * @param {{onDoor:(step:string)=>void, onSkip:()=>void, win?:Window}} h
- */
 export function bindWelcome(modal, { onDoor, onSkip }) {
   if (!modal) return () => {};
-  // One signal for every listener, so an unbind removes the door listeners too: a second show binds each door once (A6).
-  // The modal's own window makes it: jsdom refuses a signal from another realm (Node's global AbortController).
   const ac = new modal.ownerDocument.defaultView.AbortController(); const opts = { signal: ac.signal };
   for (const door of modal.querySelectorAll('[data-door]')) {
     door.addEventListener('click', () => onDoor(door.dataset.door), opts);

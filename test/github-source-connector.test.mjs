@@ -1,6 +1,3 @@
-// test/github-source-connector.test.mjs — GitHub Issues connector, pure unit
-// tests with an injected fake fetch (no network, no shim child). The connector
-// is plain ESM so it imports directly from plugins/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -8,7 +5,6 @@ import createTaskSource, { parseFilter, parseIssueRef } from '../plugins/github-
 import { ghAuthToken } from '../plugins/github-source/connector/gh-cli.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// ── harness ────────────────────────────────────────────────────────────────────
 function res(status, body, headers = {}) {
   const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
   return {
@@ -25,7 +21,6 @@ function memState(seed = {}) {
 function makeCtx(config = { token: 'tok' }, state = memState()) {
   return { apiVersion: 1, config, state, log: () => {} };
 }
-/** Route table fake fetch: [{ match: /re/, method?, reply: res|fn(url,init) }]. Records calls. */
 function fakeFetch(routes) {
   const calls = [];
   const fn = async (url, init = {}) => {
@@ -45,7 +40,6 @@ const issue = (n, title, extra = {}) => ({
   labels: [{ name: 'bug' }], updated_at: '2026-03-01T00:00:00Z', body: `body ${n}`, assignee: null, ...extra,
 });
 
-// ── validateConfig ─────────────────────────────────────────────────────────────
 test('validateConfig: 200 -> identity cached in state; 401 -> token field error, not a throw', async () => {
   await checkRows([
     { name: 'validateConfig: GET /user -> { ok, identity } and caches the login in state', run: async () => {
@@ -66,7 +60,6 @@ test('validateConfig: 200 -> identity cached in state; 401 -> token field error,
   ]);
 });
 
-// ── listTasks ──────────────────────────────────────────────────────────────────
 test('listTasks filter: parseFilter defaults/tokens; PRs dropped, assignee:@me + label:x reach the URL, client-side search', async () => {
   await checkRows([
     { name: 'listTasks: filters PRs out, parses assignee:@me + label:x, searches client-side', run: async () => {
@@ -75,7 +68,7 @@ test('listTasks filter: parseFilter defaults/tokens; PRs dropped, assignee:@me +
         { match: /\/user$/, reply: res(200, { login: 'octo' }) },
         { match: /\/repos\/acme\/api\/issues\?/, reply: res(200, [
           issue(1, 'Alpha task'),
-          issue(2, 'Alpha PR', { pull_request: { url: 'x' } }), // GitHub lists PRs in /issues — must be dropped
+          issue(2, 'Alpha PR', { pull_request: { url: 'x' } }),
           issue(3, 'Beta task'),
         ]) },
       ]);
@@ -84,13 +77,12 @@ test('listTasks filter: parseFilter defaults/tokens; PRs dropped, assignee:@me +
       const { tasks, cursor } = await src.listTasks(q);
       assert.deepEqual(tasks.map((t) => t.id), ['acme/api#1', 'acme/api#3']);
       assert.equal(tasks[0].labels[0], 'bug');
-      assert.equal(cursor, undefined); // page not full (2 < 30) -> no next cursor
+      assert.equal(cursor, undefined);
       const listUrl = fetch.calls.find((c) => c.url.includes('/issues?')).url;
       assert.match(listUrl, /assignee=octo/);
       assert.match(listUrl, /state=open/);
       assert.match(listUrl, /labels=bug/);
       assert.match(listUrl, /per_page=30/);
-      // @me resolved once, then served from state on the next call.
       const second = await src.listTasks({ ...q, search: 'beta' });
       assert.deepEqual(second.tasks.map((t) => t.id), ['acme/api#3']);
       assert.equal(fetch.calls.filter((c) => /\/user$/.test(c.url)).length, 1);
@@ -122,8 +114,6 @@ test('listTasks: sends If-None-Match on page 1 and serves the cached list on 304
   assert.deepEqual(second.tasks, first.tasks);
 });
 
-// ── listTasks: issue reference lookup ──────────────────────────────────────────
-/** Fake fetch serving one issue at /repos/<repo>/issues/<n>; any list call fails the test. */
 function refFetch(repo, n, reply) {
   const esc = repo.replace('/', '\\/');
   return fakeFetch([{ match: new RegExp(`/repos/${esc}/issues/${n}$`), reply }]);
@@ -198,7 +188,6 @@ test('reference lookups: a PR or a 404 gives no tasks; a 401 still rejects kind 
   ]);
 });
 
-// ── getTask ────────────────────────────────────────────────────────────────────
 test('getTask: assembles issue body + ## Comments section + meta', async () => {
   const fetch = fakeFetch([
     { match: /\/issues\/7\/comments\?per_page=50$/, reply: res(200, [
@@ -213,7 +202,6 @@ test('getTask: assembles issue body + ## Comments section + meta', async () => {
   assert.deepEqual(t.meta, { repo: 'acme/api', project: 'acme/api', number: 7, labels: ['bug'], assignee: 'alice' });
 });
 
-// ── reportResult ───────────────────────────────────────────────────────────────
 test('reportResult: posts a comment with summary+links; PATCH-closes only when closeOnComplete=yes', async () => {
   const routes = [
     { match: /\/issues\/7\/comments$/, method: 'POST', reply: res(201, {}) },
@@ -250,7 +238,6 @@ test('reportResult: a run event (started, pr-opened; #1456) is comment only, eve
   }
 });
 
-// ── error kinds ────────────────────────────────────────────────────────────────
 test('error kinds: 401 -> auth, 403+ratelimit-0 -> rate-limit, fetch rejection -> network', async () => {
   const auth = createTaskSource(makeCtx(), { fetch: fakeFetch([{ match: /./, reply: res(401, {}) }]) });
   await assert.rejects(() => auth.listTasks({ inputs: { repo: 'acme/api' } }), (e) => {
@@ -268,8 +255,6 @@ test('error kinds: 401 -> auth, 403+ratelimit-0 -> rate-limit, fetch rejection -
   await assert.rejects(() => offline.getTask('acme/api#1'), (e) => e.kind === 'network');
 });
 
-// ── token resolution: gh CLI fallback ──────────────────────────────────────────
-/** Reads the Authorization header off the first recorded call. */
 function authOf(fetch) {
   return fetch.calls[0]?.init?.headers?.authorization ?? null;
 }
@@ -327,7 +312,6 @@ test('gh fallback failure: listTasks rejects kind:auth with no request sent; val
   ]);
 });
 
-// ── gh-cli.mjs: the subprocess seam (injected runner, never spawns in tests) ────
 test('ghAuthToken: trims the token; empty output and spawn failure map to kind:auth', () => {
   assert.equal(ghAuthToken(() => 'gho_abc\n'), 'gho_abc');
 

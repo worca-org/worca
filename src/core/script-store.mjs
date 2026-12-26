@@ -1,19 +1,3 @@
-// src/core/script-store.mjs
-// CRUD for USER scripts: <worcaHome()>/scripts/<key>.meta.json + the program
-// file the sidecar names (+ an optional <key>.tests.json), layered under the
-// read-only built-in scripts/ dir and the plugin layers by script-registry.mjs.
-// The sibling of agent-store.mjs: same err.code vocabulary, so ui/server/agent-jobs.mjs
-// reuses agentErrorStatus. Validation + persistence live here (thin-core
-// pattern); HTTP mapping is the route's.
-//
-// Two rules are this file's own:
-//   - `meta.file` is STORE-OWNED. A client-sent `file` is ignored and recomputed
-//     from key + runtime, so a sidecar can never name a file the store did not
-//     write, and a runtime change renames the program.
-//   - Writes are atomic per file and ORDERED source -> cases -> meta (delete
-//     runs meta -> cases -> source), so a crash mid-save never leaves a loadable
-//     meta pointing at a program that is not there.
-
 import { mkdir, open, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadScriptRegistry, userScriptsDir } from './script-registry.mjs';
@@ -25,14 +9,12 @@ import { writeFileAtomic } from './fs-atomic.mjs';
 import { assertNothingAt, readJsonToChange } from './json-store.mjs';
 import { normalizeScriptMeta, validateScriptMetaV2, RESERVED_SCRIPT_KEYS, hasParamsPort } from '../shared/graph/script-meta.mjs';
 import { normalizeCases } from '../shared/graph/script-cases.mjs';
-import { AWAIT_PORT, PARAMS_PORT } from '../shared/graph/constants.mjs';   // the synthesized gate port and the opt-in params port are wirable
+import { AWAIT_PORT, PARAMS_PORT } from '../shared/graph/constants.mjs';
 import { isObj } from '../shared/is.mjs';
 
-export { userScriptsDir };   // single source: the registry's layer resolver
+export { userScriptsDir };
 
-/** Keys are ONE namespace with agents (base D16), so the regex is the agents'. */
 export const SCRIPT_KEY_RE = AGENT_KEY_RE;
-/** The reserved keys live in the shared module so the page refuses exactly what the store does. */
 export { RESERVED_SCRIPT_KEYS };
 // Why: Windows opens con.mjs as the console device too, so such a program could never be read back.
 const WIN_DEVICE_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -47,15 +29,6 @@ const sourceNotRead = (key) => `the program of "${key}" could not be read`
   + '; fix it on disk before saving it from worca';
 const byteLength = (s) => Buffer.byteLength(String(s ?? ''), 'utf8');
 
-/**
- * An explicit `null` in a sent meta means "remove this key". The update path
- * merges the sent meta OVER the stored one, so without this a form could edit
- * `verdict`, `exitCodes`, `command` or the two port shapes but never clear
- * them — and a shell script switched to node would keep a `command` the
- * validator refuses. The sidecar validator itself reads null as a bad value, so
- * the keys are dropped BEFORE it runs. Mutates and returns `raw`. The bench
- * uses it on a draft meta, which comes off the very same form.
- */
 export function stripNullKeys(raw) {
   for (const k of Object.keys(raw)) if (raw[k] === null) delete raw[k];
   return raw;
@@ -64,58 +37,44 @@ export function stripNullKeys(raw) {
 // Why: cmd.exe breaks multi-line blocks on a lone LF, and /bin/sh fails on a CR.
 const toCrlf = (s) => String(s).replace(/\r\n|\r|\n/g, '\r\n');
 const toLf = (s) => String(s).replace(/\r\n|\r/g, '\n');
-/** A program's text as it must sit ON DISK: CRLF for a shell script's win32
- *  variant, LF for its default one, untouched for every other runtime. The
- *  bench writes its draft files through this too. */
 export function programText(runtime, text, { win32 = false } = {}) {
   if (runtime !== 'shell') return String(text);
   return win32 ? toCrlf(text) : toLf(text);
 }
 
-/** The writable user layer. null only when the home cannot be resolved. */
 function requireUserDir() {
   const dir = userScriptsDir();
   if (!dir) throw err('cannot resolve the user scripts directory (WORCA_HOME unset?)', 'BAD_REQUEST');
   return dir;
 }
 
-/** The merged registry as the engine sees it (agent keys already dropped, D16). */
 // Why: `reg[key]` alone finds `constructor` on the prototype, and a missing script would be saved to.
 const pick = (reg, key) => (Object.hasOwn(reg, key) ? reg[key] : null);
 function registryNow() {
   return loadScriptRegistry({ agentKeys: Object.keys(loadAgentRegistry()) });
 }
 
-/** Every script key ON DISK, including one an agent key would shadow — the
- *  DUPLICATE guard must see it, or "create" would silently write a dead file. */
 function everyScriptKey() {
   return loadScriptRegistry({ agentKeys: null });
 }
 
-/** The program filename the store owns for a runtime. */
 export function sourceFileFor(key, runtime, { win32 = false } = {}) {
   if (runtime === 'node') return `${key}.mjs`;
-  if (runtime === 'python') return `${key}.py`;                 // P2 ships the runtime; the name is fixed now
+  if (runtime === 'python') return `${key}.py`;
   if (runtime === 'shell') return win32 ? `${key}.cmd` : `${key}.sh`;
   return null;
 }
 
 const casesFileFor = (key) => `${key}.tests.json`;
 
-/** The `file` field's two platform entries, whatever shape it has. */
 function platformNames(file) {
   if (typeof file === 'string') return { def: file, win32: null };
   if (isObj(file)) return { def: file.default ?? null, win32: file.win32 ?? null };
   return { def: null, win32: null };
 }
 
-/** One file of a script. A rename a scanner or a just-closed handle holds up for a moment is tried again on every system,
- *  not on Windows alone: the scripts folder can be a share that answers the same way. */
 const writeAtomic = (path, text) => writeFileAtomic(path, text, { platform: 'win32', retries: RENAME_RETRIES });
 
-// `recursive` so a DIRECTORY sitting where a program (or the cases file) belongs
-// cannot throw here: deleteScript removes the meta first, so a throw on the
-// program left the script gone from worca, the junk on disk, and the retry a 404.
 const removeFile = (path) => rm(path, { force: true, recursive: true, maxRetries: RENAME_RETRIES });
 // Why: Not recursive: a hand-edited sidecar can name "." as its file, and that would delete every user script.
 const removeNamedFile = async (path) => {
@@ -123,40 +82,24 @@ const removeNamedFile = async (path) => {
   catch (e) { if (e?.code !== 'ERR_FS_EISDIR' && e?.code !== 'EISDIR') throw e; }
 };
 
-/**
- * One script's files are written (or removed) one save at a time. Two saves of
- * the SAME key in flight at once — a double-clicked Save, a save landing on a
- * delete — otherwise interleave their source/cases/meta writes and leave one
- * writer's program under the other's meta, while both responses report their own
- * bytes. Keyed by `<dir>/<key>` in small letters (two keys that differ only in case are one
- * file on macOS and Windows), so different scripts still save in parallel. The checks a write
- * rests on run inside: a check before the lock says nothing about what the write then finds.
- * Not re-entrant.
- */
 const writing = createKeyedQueue();
 function underKeyLock(key, fn) {
   return writing.run(join(userScriptsDir() || '', String(key).toLowerCase()), fn);
 }
 
-/** 'ui' | 'cli' | 'ask:<threadId>' (W19). Absent -> 'ui'. */
 function byStamp(by) {
   const v = typeof by === 'string' && by.trim() ? by.trim() : 'ui';
   if (v === 'ui' || v === 'cli' || /^ask:[A-Za-z0-9_-]{1,64}$/.test(v)) return v;
   throw err('by must be "ui", "cli" or "ask:<threadId>"', 'BAD_REQUEST');
 }
 
-/** Read + normalize one `<key>.tests.json`. A missing or unreadable file is no
- *  cases; an invalid ROW is dropped by the normalizer (the store's write path is
- *  the hard gate, this one only reads). */
 async function readCasesAt(dir, key, meta, shipped) {
   if (!dir) return [];
   let raw;
   try { raw = JSON.parse(await readFile(join(dir, casesFileFor(key)), 'utf8')); } catch { return []; }
-  // lenient: a case must survive an edit to its script's ports and params (see normalizeCases).
   return normalizeCases(raw, meta, { shipped, lenient: true }).cases;
 }
 
-/** The script's own cases + the W18 user overlay (empty on the user layer). */
 async function bothCaseLists(meta) {
   const shipped = meta.origin !== 'user';
   const own = await readCasesAt(meta.scriptsDir, meta.key, meta, shipped);
@@ -164,7 +107,6 @@ async function bothCaseLists(meta) {
   return { own, overlay };
 }
 
-/** Merged registry list, each meta stamped with how many cases it has. */
 export async function listScripts() {
   const out = [];
   for (const meta of Object.values(registryNow())) {
@@ -174,21 +116,6 @@ export async function listScripts() {
   return out;
 }
 
-/**
- * One program file, read at most MAX_SOURCE_BYTES + 1 bytes deep. `readFile`
- * pulled a hand-placed 600 MB program into the process whole — and past ~512 MiB
- * it throws "Invalid string length", which the catch then read as "no program",
- * after which a meta-only save of a shell script DROPPED the user's file. The cut
- * is in BYTES: `String.slice` counts UTF-16 units, so a multi-byte program came
- * back whole and over the cap. TextDecoder in stream mode keeps a partial
- * trailing sequence to itself instead of turning it into U+FFFD, and `ignoreBOM`
- * leaves a byte-order mark in the text the page saves back.
- * A read that FAILED is not "no program": ENOENT is (the file is gone), but a
- * permission accident, EMFILE under load or a directory in the program's place
- * would otherwise hand the page an empty Source tab, and the next save drops
- * `file` and deletes the user's program — `unreadable` blocks that save.
- * @returns {Promise<{text: string, truncated: boolean, unreadable: boolean}>}
- */
 async function readProgram(file) {
   let fh = null;
   try {
@@ -202,11 +129,6 @@ async function readProgram(file) {
     }
     const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
     const truncated = filled > MAX_SOURCE_BYTES;
-    // Stream mode ONLY when the bytes were cut: it holds a partial trailing
-    // sequence back instead of emitting U+FFFD. On a whole file that same hold
-    // would DELETE the last character of a program that is not valid UTF-8 (a
-    // latin-1 `.sh`), silently, with `truncated` false — and the page saves back
-    // the text it was handed.
     const text = decoder.decode(buf.subarray(0, Math.min(filled, MAX_SOURCE_BYTES)), { stream: truncated });
     return { text, truncated, unreadable: false };
   } catch (e) {
@@ -216,7 +138,6 @@ async function readProgram(file) {
   }
 }
 
-/** Full read: meta + both program files + both case lists, or null. */
 export async function readScript(key) {
   if (!SCRIPT_KEY_RE.test(String(key || ''))) return null;
   const meta = pick(registryNow(), key);
@@ -237,8 +158,6 @@ export async function readScript(key) {
   if (win32 && win32 !== def) {
     const read = await readProgram(join(dir, win32));
     sourceWin32 = read.text;
-    // The .cmd rides the same cap, and the same flags: the page saves back the pair
-    // it was handed, so a short win32 variant must block the save just as loudly.
     if (read.truncated) sourceTruncated = true;
     // Why: A .cmd that could not be read must block the save too, or that save deletes it.
     if (read.unreadable) sourceUnreadable = true;
@@ -257,10 +176,6 @@ export async function readScript(key) {
   };
 }
 
-/** The key shapes no script may take, whatever layer it would land in: the
- *  reserved route segments in ANY case, and the Windows device stems. Exported
- *  because the bench's draft guard must refuse exactly what a Save refuses (C29)
- *  — a second copy of the list is how the two drifted apart in the first place. */
 export function assertKeyAllowed(key) {
   if (RESERVED_SCRIPT_KEYS.includes(key.toLowerCase())) {
     throw err(`"${key}" is a reserved script key; pick another name`, 'BAD_REQUEST');
@@ -270,13 +185,8 @@ export function assertKeyAllowed(key) {
   }
 }
 
-/** BUILTIN / DUPLICATE / PLUGIN for a key that must be FREE (create, duplicate); JSON_UNREADABLE for a script of the
- *  person's with a mistake in its sidecar: the registry leaves it out, and its files must not be taken for free. */
 function assertKeyFree(key) {
   const all = everyScriptKey();
-  // macOS and Windows filesystems are case-INSENSITIVE (§10): `lint` and `Lint`
-  // are two registry keys but ONE `<key>.meta.json` and ONE program file, so a
-  // key differing only in case would overwrite the other script without a word.
   const twin = Object.keys(all).find((k) => k !== key && k.toLowerCase() === key.toLowerCase());
   if (twin) {
     throw err(`a script "${twin}" already exists; script keys differ only in case, and one file holds both `
@@ -297,7 +207,6 @@ function assertKeyFree(key) {
   assertNothingAt(join(userScriptsDir(), `${key}.meta.json`), { beside: `the other ${key}.* files` });
 }
 
-/** NOT_FOUND / BUILTIN / PLUGIN for a key that must be WRITABLE (update, delete). */
 function requireUserScript(key, verb) {
   if (!SCRIPT_KEY_RE.test(String(key || ''))) throw err(`script not found: ${key}`, 'NOT_FOUND');
   const existing = pick(registryNow(), key);
@@ -314,11 +223,6 @@ function requireUserScript(key, verb) {
   return existing;
 }
 
-/**
- * The store-owned `file` + the source rules (spec §3.1). Returns the names to
- * write; `raw.file` is REPLACED here on every path.
- * @returns {{def: string|null, win32: string|null, source: string, sourceWin32: string}}
- */
 function applyFileRules(raw, key, source, sourceWin32) {
   const src = typeof source === 'string' ? source : '';
   const win = typeof sourceWin32 === 'string' ? sourceWin32 : '';
@@ -339,11 +243,10 @@ function applyFileRules(raw, key, source, sourceWin32) {
     raw.file = w ? { default: def, win32: w } : def;
     return { def, win32: w, source: programText('shell', src), sourceWin32: w ? programText('shell', win, { win32: true }) : '' };
   }
-  raw.file = null;                                   // unknown runtime: the validator names it
+  raw.file = null;
   return { def: null, win32: null, source: src, sourceWin32: '' };
 }
 
-/** Validate a prepared raw sidecar exactly as the plugin validator does. */
 function gate(raw) {
   const issues = validateScriptMetaV2(raw).errors;
   if (issues.length) throw err(issues.join('; '), 'BAD_REQUEST');
@@ -352,14 +255,6 @@ function gate(raw) {
   return meta;
 }
 
-/**
- * Saved-template wires that the NEW port set of `key` no longer satisfies —
- * `["<workflow name> (<nodeId>.<portId>)", …]`. NOT refused (no saved template
- * can reference a port before it exists); the RUN refuses, this is the editor's
- * heads-up. Agent parity (agent-store.mjs#stalePortRefs), with `kind:'script'`
- * and the `ports: "config"` scripts skipped: their ports live on the NODE, so a
- * sidecar edit cannot stale them.
- */
 function staleScriptRefs(workflows, key, meta) {
   if (meta.ports === 'config') return [];
   const outs = new Set((meta.outputs || []).map((p) => p.id));
@@ -369,7 +264,6 @@ function staleScriptRefs(workflows, key, meta) {
     const mine = new Map((wf.nodes || []).filter((n) => n && n.kind === 'script' && n.key === key).map((n) => [n.id, n]));
     if (!mine.size) continue;
     const label = wf.name || wf.id;
-    // The engine `params` port lives on the NODE (config.paramsPort) and on the meta (a wirable param) at once.
     const hasIn = (nodeId, port) => ins.has(port) || (port === PARAMS_PORT.id && hasParamsPort(meta, mine.get(nodeId)?.config));
     for (const w of wf.wires || []) {
       if (mine.has(w?.from?.node) && !outs.has(w.from.port)) hits.push(`${label} (${w.from.node}.${w.from.port})`);
@@ -379,10 +273,8 @@ function staleScriptRefs(workflows, key, meta) {
   return hits;
 }
 
-/** Throws while the cases file is there and cannot be read (json-store.mjs): read as no cases, the next write would lose them. */
 const assertCasesReadable = (dir, key) => readJsonToChange(join(dir, casesFileFor(key)), { holds: (v) => Array.isArray(v.cases ?? []) });
 
-/** The user's cases for `key`, whole; an empty list removes the file. Called under the key's lock. */
 async function writeCasesFile(dir, key, cases) {
   assertCasesReadable(dir, key);
   const path = join(dir, casesFileFor(key));
@@ -395,18 +287,15 @@ async function writeFiles(key, meta, files, { cases = null, drop = [] } = {}) {
   const dir = requireUserDir();
   await mkdir(dir, { recursive: true });
   // Why: A damaged cases file must stop the save before the program is overwritten.
-  if (cases) assertCasesReadable(dir, key);   // before the program is written
+  if (cases) assertCasesReadable(dir, key);
   if (files.def) await writeAtomic(join(dir, files.def), files.source);
   if (files.win32) await writeAtomic(join(dir, files.win32), files.sourceWin32);
   if (cases) await writeCasesFile(dir, key, cases);
   await writeAtomic(join(dir, `${key}.meta.json`), JSON.stringify(meta, null, 2) + '\n');
-  // Only AFTER the meta names the new program: a file the sidecar no longer uses
-  // (a runtime change, a dropped win32 variant) is dead weight, never a gap.
   // Why: Last: a crash before the meta names the new program would leave the script without one.
   for (const name of drop) if (name) await removeFile(join(dir, name));
 }
 
-/** A list of cases, or a { version, cases } document, as it is stored; every bad row is an error. */
 function checkedCases(raw, meta) {
   const doc = Array.isArray(raw) ? { version: 1, cases: raw } : raw;
   if (!isObj(doc) || !Array.isArray(doc.cases)) throw err('cases must be an array', 'BAD_REQUEST');
@@ -415,9 +304,6 @@ function checkedCases(raw, meta) {
   return cases;
 }
 
-/** Create a user script, with its `cases` when it is given some. `meta.key` is required and must be free in EVERY
- *  layer. `dryRun` runs every check and writes nothing (the chat's approval card, G6: the model hears a refusal
- *  before the user is asked). */
 export async function createScript({ meta: rawMeta, source, sourceWin32, by, cases = null, dryRun = false } = {}) {
   const raw = stripNullKeys(isObj(rawMeta) ? { ...rawMeta } : {});
   const key = typeof raw.key === 'string' ? raw.key.trim() : '';
@@ -425,7 +311,7 @@ export async function createScript({ meta: rawMeta, source, sourceWin32, by, cas
   assertKeyAllowed(key);
   const stamp = byStamp(by);
   raw.key = key;
-  if (!Number.isFinite(Number(raw.order))) raw.order = 99;      // sort after the built-ins
+  if (!Number.isFinite(Number(raw.order))) raw.order = 99;
   raw.createdBy = stamp;
   raw.updatedBy = stamp;
   return underKeyLock(key, async () => {
@@ -438,9 +324,6 @@ export async function createScript({ meta: rawMeta, source, sourceWin32, by, cas
   });
 }
 
-/** Update a user script (meta, either source and/or its `cases`). Built-ins -> BUILTIN (409). `dryRun`: as
- *  createScript's. `check(current)` is handed the script as this write finds it (readScript) and throws when it is
- *  not the one the caller read; nothing is written then. */
 export async function updateScript(key, change = {}) {
   requireUserScript(key, 'update');
   return underKeyLock(key, () => updateNow(key, change));
@@ -451,24 +334,15 @@ async function updateNow(key, { meta: rawMeta, source, sourceWin32, by, cases = 
   const stamp = byStamp(by);
   const current = await readScript(key);
   check?.(current);
-  // A program the READ had to cut at the cap (only a hand-edited file can be over
-  // it) must never be written back: the page saves the source it was handed, so
-  // even renaming the script would drop everything past MAX_SOURCE_BYTES.
   if (current.sourceTruncated) throw err(sourceTooBig(key), 'BAD_REQUEST');
   if (current.sourceUnreadable) throw err(sourceNotRead(key), 'BAD_REQUEST');
-  // The COMPUTED fields the registry stamps are not part of a sidecar;
-  // normalizeScriptMeta's fixed key set drops them, but spreading them into the
-  // raw would let a client's `scriptPath` reach the validator.
   const base = { ...existing };
   for (const f of ['origin', 'scriptPath', 'scriptsDir', 'commandResolved', 'frontmatter']) delete base[f];
-  // Sent keys win; a sent `null` REMOVES the stored key (see stripNullKeys).
   const raw = stripNullKeys({ ...base, ...(isObj(rawMeta) ? rawMeta : {}) });
-  raw.key = key;                                                // key immutable on update
+  raw.key = key;
   raw.createdBy = existing.createdBy || stamp;
   raw.updatedBy = stamp;
   if (!Number.isFinite(Number(raw.order))) raw.order = existing.order;
-  // `undefined` keeps what is on disk; '' is a deliberate "no file" (an inline
-  // shell command, or dropping the Windows variant).
   const nextSource = typeof source === 'string' ? source : current.source;
   const nextWin = typeof sourceWin32 === 'string' ? sourceWin32 : current.sourceWin32;
   const files = applyFileRules(raw, key, nextSource, nextWin);
@@ -482,7 +356,6 @@ async function updateNow(key, { meta: rawMeta, source, sourceWin32, by, cases = 
   return { meta: { ...meta, origin: 'user' }, source: files.source, sourceWin32: files.sourceWin32, warnings };
 }
 
-/** Delete a user script; REFERENCED (409) while a saved workflow places the key. */
 export async function deleteScript(key) {
   requireUserScript(key, 'delete');
   return underKeyLock(key, () => deleteNow(key));
@@ -502,7 +375,6 @@ async function deleteNow(key) {
   // Why: Meta first: a crash after it leaves stray files, never a script whose program is gone.
   await removeFile(join(dir, `${key}.meta.json`));
   await removeFile(join(dir, casesFileFor(key)));
-  // Every entry the sidecar names (not just default + win32), each by the rule above.
   const minted = new Set(['node', 'python', 'shell'].map((rt) => sourceFileFor(key, rt))
     .concat(sourceFileFor(key, 'shell', { win32: true })));
   const named = new Set([def, win32, ...(isObj(existing.file) ? Object.values(existing.file) : [])]
@@ -511,7 +383,6 @@ async function deleteNow(key) {
   return { ok: true };
 }
 
-/** Copy ANY layer's script into the user layer under `newKey`, cases included. */
 export async function duplicateScript(key, newKey, by) {
   const target = typeof newKey === 'string' ? newKey.trim() : '';
   if (!SCRIPT_KEY_RE.test(target)) throw err('script key must be alphanumeric (letters, digits, - or _)', 'BAD_REQUEST');
@@ -528,8 +399,6 @@ export async function duplicateScript(key, newKey, by) {
   raw.updatedBy = stamp;
   const files = applyFileRules(raw, target, src.source, src.sourceWin32);
   const meta = gate(raw);
-  // The script's own cases plus the user's overlay for it; an overlay id that
-  // collides with a shipped one loses (the shipped case is the original).
   const taken = new Set(src.cases.map((c) => c.id));
   const cases = [...src.cases, ...src.userCases.filter((c) => !taken.has(c.id))];
   await underKeyLock(target, async () => {
@@ -539,13 +408,6 @@ export async function duplicateScript(key, newKey, by) {
   return { meta: { ...meta, origin: 'user' }, source: files.source, sourceWin32: files.sourceWin32 };
 }
 
-/**
- * Write a script's cases. ALWAYS the user layer: for a user script that is its
- * own file, for a built-in or plugin key it is the W18 overlay — a
- * `<key>.tests.json` with no meta beside it, which the registry's *.meta.json
- * scan ignores by construction.
- * @param {string} key @param {Array|object} rawCases the array, or a { version, cases } document
- */
 export async function writeCases(key, rawCases) {
   return underKeyLock(key, async () => {
     const meta = SCRIPT_KEY_RE.test(String(key || '')) ? pick(registryNow(), key) : null;

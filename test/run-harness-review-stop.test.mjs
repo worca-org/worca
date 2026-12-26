@@ -1,5 +1,3 @@
-// test/run-harness-review-stop.test.mjs — a reviewer verdict carrying `stopped` ends the run `stopped`
-// (fresh run and resumed run), keeps the reason on the row and writes the audit line.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

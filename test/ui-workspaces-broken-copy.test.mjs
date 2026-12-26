@@ -1,6 +1,3 @@
-// test/ui-workspaces-broken-copy.test.mjs — the browser's own copy of the metrics scopes, unreadable. The page reads the
-// copy once in its life, before the first answer, so this has an app of its own (the readable copy:
-// ui-workspaces-first-read.test.mjs).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';

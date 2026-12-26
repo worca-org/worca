@@ -1,6 +1,3 @@
-// test/ask-panel-card.test.mjs — the panel's other built-in cards: workflow, schedule, typed (model, clone, web,
-// workspace, actions), Ask draft and graph, and project cards. The old run proposal form's cases left with the form
-// (plan 05, 05-7); the four-line card has its own files (ui-run-proposal-card, ui-run-proposal-lines).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -32,8 +29,6 @@ const WF_DEFAULT_TPL = { id: 'wf_default', name: 'Default', version: 2,
           { id: 'w3', from: { node: 'n_impl', port: 'diff' }, to: { node: 'n_rev', port: 'diff' } },
           { id: 'w4', from: { node: 'n_rev', port: 'review' }, to: { node: 'n_impl', port: 'revise' }, config: { maxCycles: 3 } },
           { id: 'w5', from: { node: 'n_rev', port: 'pass' }, to: { node: 'n_end', port: 'result' } }] };
-// Ported metas (metaVersion 2), like the real /api/agents rows — the loop wire w4 is a
-// loop only because the reviewer's `review` output is when:'blocking' (loops.mjs:90-91).
 const AGENTS = [
   { key: 'planner', displayName: 'Plan', color: 'violet', metaVersion: 2, fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: true,
     inputs: [{ id: 'task', type: 'md', required: true }, { id: 'revise', type: 'md', required: false, loop: true }],
@@ -51,14 +46,11 @@ const MODELS = [
   { id: 'claude-fable-5-1', label: 'Fable 5.1 (1M)', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: ['medium', 'high'], custom: false },
 ];
-// The real GET /api/config envelope: {config, models, steps, efforts, subagentModels} (ui/server.mjs:3044-3050).
 function configBody(recorder = {}) {
   return { config: { steps: {}, customModels: [], workflows: recorder.configWorkflows || {} }, models: [...MODELS, ...(recorder.extraModels || [])], steps: [], efforts: ['medium', 'high', 'xhigh', 'max'],
     subagentModels: ['sonnet', 'opus', 'fable', 'auto', 'inherit'] };
 }
 
-/** GET /api/run-defaults' chatSourceBranch as the server's gate answers it: `recorder.sourceBranchMode` (default current,
- *  today's behaviour) for the project, or for the workspace members named in `recorder.sourceBranchNeeds` (default all). */
 function sourceBranchGate(recorder, q) {
   const raw = recorder.sourceBranchMode ?? 'current';
   const mode = typeof raw === 'function' ? raw(q.get('projectDir') || q.get('workspaceId') || '') : raw;
@@ -100,7 +92,7 @@ function apiHandler(recorder = {}) {
     if (path === '/api/run-defaults') {
       recorder.gateQueries = [...(recorder.gateQueries || []), url.split('?')[1] || ''];
       if (recorder.gateFail) return { ok: false, status: 500, json: async () => ({ error: 'boom' }) };
-      const held = recorder.gateHold;   // a test that looks at the card while the gate read is still out
+      const held = recorder.gateHold;
       return { ok: true, status: 200, json: async () => { if (held) await held; return { engine: { value: recorder.runEngine || 'claude', source: 'default' }, ...(recorder.execEnv ? { execEnv: { value: recorder.execEnv, source: 'user' } } : {}), ...(recorder.runPr ? { pr: recorder.runPr } : {}),
         chatSourceBranch: sourceBranchGate(recorder, new URLSearchParams(url.split('?')[1] || '')) }; } };
     }
@@ -151,7 +143,7 @@ async function openWithCard(card, recorder = {}, overrides = {}) {
   ], { threadId: TID, messageId: MID });
   for (const f of frames) ctx.panel.pushServerFrame(f);
   ctx.flush();
-  await ctx.tick(); await ctx.tick(); // option lists load
+  await ctx.tick(); await ctx.tick();
   ctx.flush();
   return ctx;
 }
@@ -178,7 +170,6 @@ test('workflow card: openComposer receives the workflowId; dropping the card (ne
   assert.ok(graphObservers[0].disconnected, 'newThread pruned the card and destroyed the mount');
 });
 
-/** Open the panel on one Auto (propose_workflow) card block. */
 async function openWorkflowCard(blocks, { fetchHandler = apiHandler({}), deps = {} } = {}) {
   const ctx = makePanel({ fetchHandler, resizeObserver: true, deps });
   ctx.storage.setItem('worca-cc.ask.thread', TID);
@@ -207,7 +198,7 @@ test('workflow card: the Workflows rendering in a pannable well; Expand opens a 
   assert.equal(el.querySelector('.ask-wfcard-graph .bchip.model').tagName, 'BUTTON', 'the editable chips stay');
   assert.equal(el.querySelector('[data-ask-wf-open]'), null, 'no new text button on a proposed card: Expand is its way in');
   const agentId = card.order[1];
-  wf.nodes[agentId] = { model: 'claude-opus-5-5', effort: 'max' };     // what a chip pick records (openChipPicker's set)
+  wf.nodes[agentId] = { model: 'claude-opus-5-5', effort: 'max' };
   handle.setName('My flow');
   el.querySelector('.ask-wfcard-graph > .gv-nav [data-nav="expand"]').click();
   await ctx.tick();
@@ -267,7 +258,7 @@ test('workflow card: a width change during the build animation lands nothing ear
   const hidden = () => g.querySelectorAll('.node.is-hid, path.wire.is-hid').length;
   const before = hidden();
   assert.ok(before > 0, 'the build animation runs');
-  Object.defineProperty(g, 'clientWidth', { value: 640, configurable: true });   // a scrollbar appears mid-build
+  Object.defineProperty(g, 'clientWidth', { value: 640, configurable: true });
   ctx.flush();
   assert.equal(hidden(), before, 'the build keeps its hidden cards and wires');
 });
@@ -318,9 +309,6 @@ test('schedule card: before / after, Decline and the action\'s own Apply post th
 });
 
 test('typed cards (model, clone, web, workspace, actions): fields render as text, each verb button posts its card verb, applied/failed read as such', async () => {
-  // Every card type that renders model text keeps its "text, never markup" check (clone and
-  // workspace `.ask-mcard-note b`, web and actions `.ask-mcard-note i`, web's exact URL as text):
-  // the five bodies are carried whole, cosmetic rows included.
   await checkRows([
     { name: 'model card: the change list, warnings, Decline / Apply post the card verbs; applied links the Models page; a removal reads as one', run: async () => {
       const rec = { cardPosts: [] };
@@ -524,7 +512,6 @@ test('typed cards (model, clone, web, workspace, actions): fields render as text
       rmEl.querySelector('[data-ask-ws-decline]').click();
       await ctx.tick();
       assert.deepEqual(rec.cardPosts.at(-1), ['card_00000012', { state: 'declined' }]);
-      // A removal with worca's recommendation: the reason, three options, the recommended one preselected; Apply posts the pick.
       const proposedCards = () => [...ctx.doc.querySelectorAll('[data-ask-wscard="proposed"]')];
       const rmRec = { ...rm, rescan: 'partial', recommendation: { level: 'partial', reason: 'api had 1 edge with 1 member (web). A partial re-scan is recommended: one agent rewrites the overview and coordination notes from the pruned map.', partialAvailable: true } };
       ctx.panel.pushServerFrame({ type: 'ask-card', block: { kind: 'card', id: 'card_00000013', state: 'proposed', card: rmRec }, threadId: TID, messageId: MID, seq: 7 });
@@ -536,13 +523,10 @@ test('typed cards (model, clone, web, workspace, actions): fields render as text
       assert.equal([...recCard.querySelectorAll('.ask-wscard-effects li')].some((li) => li.textContent.includes('api had 1 edge')), false, 'the reason is not repeated as an effect');
       const radios = [...recBox.querySelectorAll('input[type="radio"]')];
       assert.deepEqual(radios.map((x) => [x.value, x.checked]), [['none', false], ['partial', true], ['full', false]]);
-      radios[0].checked = true;   // rescanPick reads :checked at click time — no change event is needed
+      radios[0].checked = true;
       recCard.querySelector('[data-ask-ws-apply]').click();
       await ctx.tick();
       assert.deepEqual(rec.cardPosts.at(-1), ['card_00000013', { state: 'applied', rescan: 'none' }]);
-      // A removal card with no recommendation (an older card) renders no box and posts as before. The earlier
-      // proposed cards (…12 declined, …13 applied) are still "proposed" in the DOM until a server frame flips
-      // them, so take the LAST plain card — the one just pushed.
       const countBefore = proposedCards().length;
       ctx.panel.pushServerFrame({ type: 'ask-card', block: { kind: 'card', id: 'card_00000014', state: 'proposed', card: rm }, threadId: TID, messageId: MID, seq: 8 });
       ctx.flush();
@@ -552,7 +536,6 @@ test('typed cards (model, clone, web, workspace, actions): fields render as text
       plain.querySelector('[data-ask-ws-apply]').click();
       await ctx.tick();
       assert.deepEqual(rec.cardPosts.at(-1), ['card_00000014', { state: 'applied' }]);
-      // P5: a Folder member of a create card carries its kind chip; a Git member carries none.
       const mk = { type: 'workspace', kind: 'create', summary: 'Create workspace Docs with api and notes', name: 'Docs', workspaceId: null, workspaceName: null,
         members: [{ key: 'ka', name: 'api', path: '/r/api' }, { key: 'kn', name: 'notes', path: '/r/notes', vcs: 'none' }], effects: [], warnings: [], followUps: [] };
       ctx.panel.pushServerFrame({ type: 'ask-card', block: { kind: 'card', id: 'card_00000015', state: 'proposed', card: mk }, threadId: TID, messageId: MID, seq: 9 });
@@ -700,7 +683,6 @@ test('typed cards (model, clone, web, workspace, actions): fields render as text
   ]);
 });
 
-// ── Ask Worca's composer cards: drafted agents / scripts and the graph card (ask-composer-cards.mjs) ──
 import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
 import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
@@ -725,7 +707,6 @@ function composerApi(recorder) {
       recorder.cardPosts = [...(recorder.cardPosts || []), [m[1], body]];
       if (recorder.cardLost) throw new TypeError('Failed to fetch');
       if (recorder.cardFails > 0) { recorder.cardFails -= 1; return { ok: false, status: 500, json: async () => ({ error: 'down' }) }; }
-      // The server's D10 rule: the body must confirm exactly the commands it re-derives (scriptNodesConfirmed).
       const rows = (list) => (Array.isArray(list) ? list : []).flatMap((n) => Object.entries((n && n.params) || {}).map(([id, v]) => JSON.stringify([n.nodeId, id, v]))).sort().join('\n');
       if (recorder.unconfirmed && (!Array.isArray(body.acceptScripts) || rows(body.acceptScripts) !== rows(recorder.unconfirmed))) {
         recorder.refusals = (recorder.refusals || 0) + 1;
@@ -826,11 +807,10 @@ test('Ask graph card: a declined draft refuses Save (nothing posted); Open in Wo
   await ticks(ctx, 3);
   assert.deepEqual(opened, [{ name: 'Fix and review', domain: 'coding', nodes: WF_DEFAULT_TPL.nodes, wires: WF_DEFAULT_TPL.wires }]);
   for (const f of stampFrames([{ type: 'ask-card', block: { kind: 'card', id: 'card_0000c007', state: 'saved', workflowId: 'wf_fix-and-review', card: BUILD } }],
-    { threadId: TID, messageId: MID, seqStart: 5 })) ctx.panel.pushServerFrame(f);   // contiguous: ask-start 1 + three cards 2–4
+    { threadId: TID, messageId: MID, seqStart: 5 })) ctx.panel.pushServerFrame(f);
   ctx.flush(); await ticks(ctx, 2);
   const savedCard = [...ctx.doc.querySelectorAll('.ask-ccard [aria-label="Proposed workflow"]')].find((e) => /Saved as wf_fix-and-review/.test(e.textContent));
   assert.ok(savedCard);
-  // #1126: a line above the buttons names the saved workflow and links its address; its click takes openComposer.
   const line = savedCard.querySelector('.wfc-savedto');
   assert.equal(line.textContent, 'Saved to Workflows: Fix and review');
   assert.equal(line.nextElementSibling, savedCard.querySelector('.wfc-actions'), 'right above the buttons');
@@ -896,7 +876,7 @@ test('Ask draft card: the Chat page shown again re-reads the library — a draft
   assert.equal(r.cardPosts, undefined, 'not in the library yet');
   r.agents = [...AGENTS, { key: 'releaseNotes', displayName: 'Release Notes', metaVersion: 2, inputs: [], outputs: [] }];
   ctx.panel.close();
-  ctx.panel.open();                                   // within the 15 s TTL: openPage's stale() forces the re-read
+  ctx.panel.open();
   await ticks(ctx); ctx.flush(); await ticks(ctx);
   assert.deepEqual(r.cardPosts, [['card_0000c013', { state: 'saved', card: { savedKey: 'releaseNotes' } }]]);
 });
@@ -1033,10 +1013,8 @@ test('Ask graph card (D10): Save confirms the list it SHOWED — a 409 naming mo
   assert.equal(r.refusals, 1, 'the second Save was not refused');
 });
 
-// ── D12 on the cards' own buttons: a re-drafted key (each draft_script fix round adds a card) ──
 const SCRIPT_META = { metaVersion: 2, key: 'lintIt', displayName: 'Lint it', runtime: 'node', inputs: [], outputs: [{ id: 'log', type: 'md', when: 'always', filename: 'l.md' }] };
 const SCRIPT_DRAFT = (source) => ({ type: 'script-draft', sessionId: null, docToken: null, then: null, draft: { key: 'lintIt', source, cases: [], meta: SCRIPT_META } });
-/** The script library behind saveScriptDraft: it writes the program it was given and refuses a key it holds already. */
 const scriptLibrary = (r, written) => ({
   saveScriptDraft: async (d) => {
     if ((r.scripts || []).some((x) => x.key === d.key)) return { ok: false, error: `a script "${d.key}" already exists` };
@@ -1063,7 +1041,7 @@ test('Ask draft cards (D12): an older proposed card of a re-drafted key is repla
   clickText(draftEl(ctx, 'card_0000c031'), 'Save script');
   await ticks(ctx);
   assert.deepEqual(written, ['v2 FIXED']);
-  ctx.panel.close(); ctx.panel.open();                  // the library is re-read: it holds lintIt now
+  ctx.panel.close(); ctx.panel.open();
   await ticks(ctx); ctx.flush(); await ticks(ctx); ctx.flush(); await ticks(ctx);
   assert.deepEqual(r.cardPosts, [['card_0000c031', { state: 'saved', card: { savedKey: 'lintIt' } }]], 'the older card is never recorded saved');
 });
@@ -1075,7 +1053,6 @@ test('Ask draft cards (D12): a re-draft that lands AFTER its key was saved from 
   clickText(draftEl(ctx, 'card_0000c032'), 'Save script');
   await ticks(ctx);
   assert.deepEqual(written, ['v1 BUGGY']);
-  // The turn was still running: its next fix round lands a newer card of the key, then a graph using it.
   for (const f of stampFrames([
     { type: 'ask-card', block: { kind: 'card', id: 'card_0000c033', state: 'proposed', card: SCRIPT_DRAFT('v2 FIXED') } },
     { type: 'ask-card', block: { kind: 'card', id: 'card_0000c034', state: 'proposed', card: { ...BUILD, drafts: ['lintIt'] } } },
@@ -1116,7 +1093,7 @@ test('Ask draft card: a sweep record that failed shows the card unsaved (its Sav
   for (let i = 0; i < 10; i += 1) { ctx.flush(); await ctx.tick(); }
   assert.equal(r.cardPosts.length, 1, 'never on every render');
   for (const f of stampFrames([{ type: 'ask-card', block: { kind: 'card', id: 'card_0000c040', state: 'proposed', card: BUILD } }],
-    { threadId: TID, messageId: MID, seqStart: 3 })) ctx.panel.pushServerFrame(f);  // the row's cards render again
+    { threadId: TID, messageId: MID, seqStart: 3 })) ctx.panel.pushServerFrame(f);
   ctx.flush(); await ticks(ctx);
   assert.deepEqual(actionLabels(ctx.doc.querySelector('.ask-ccard [aria-label="New agent"]')), ['Edit…', 'Decline', 'Save agent'], 'not "saved" while the record has not landed');
   clock.t += 16_000;
@@ -1137,7 +1114,7 @@ test('Ask draft cards (D12): a newer draft landing later replaces the shown card
   await ticks(ctx);
   assert.deepEqual(written, [], 'the older program is never written');
   assert.equal(r.cardPosts, undefined);
-  r.scripts = [{ key: 'lintIt' }];                     // the newest card's wizard (Edit…) saved the key
+  r.scripts = [{ key: 'lintIt' }];
   ctx.panel.close(); ctx.panel.open();
   await ticks(ctx); ctx.flush(); await ticks(ctx); ctx.flush(); await ticks(ctx);
   assert.deepEqual(r.cardPosts, [['card_0000c039', { state: 'saved', card: { savedKey: 'lintIt' } }]], 'only the newest card is recorded');
@@ -1222,7 +1199,6 @@ test('project card (ChatCreate board): Name / Folder / Kind rows; Create / Decli
   assert.ok([...ctx.doc.querySelectorAll('.ask-card-stub')].some((x) => x.textContent === 'Declined: Create landing-page'));
 });
 
-// ── Chat flow C4 (p5-t2): a run proposal Worca is starting by itself, then held ──
 import { registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
 import { _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
 
@@ -1247,7 +1223,6 @@ test('a card that turns from starting to held is repainted: the live turn\'s ask
     const el = ctx.doc.querySelector(`.rpc-card[data-card-id="${CARD_ID}"], .rpc-card`);
     assert.ok(el, 'the registered four-line card');
     assert.equal(el.querySelector('.rpc-line[data-line="started"] .rpc-line-word').textContent, 'Starting');
-    // The door refused: the same state (proposed), only `starting` and `held` move.
     const why = 'Not started by itself: total cost limit reached';
     for (const f of stampFrames([{ type: 'ask-card', block: { ...base, starting: null, held: { code: 'refused', why } } }],
       { threadId: TID, messageId: MID, seqStart: 3 })) ctx.panel.pushServerFrame(f);
@@ -1291,13 +1266,11 @@ test('a card whose only change is starting, then only held, is repainted each ti
       for (let i = 0; i < 4; i += 1) await ctx.tick();
       ctx.flush();
     };
-    // Only `starting` clears (the sequence door's lock answer: a lost race, the winner decides the rest).
     await frame({ ...base, starting: null });
     assert.equal(ctx.doc.querySelector('.rpc-card'), el);
     assert.equal(el.querySelector('.rpc-line'), null, 'Starting is gone');
     assert.equal(el.querySelector('.rpc-full').hidden, false);
     assert.doesNotMatch(el.querySelector('.rpc-extra')?.textContent || '', /Not started by itself/);
-    // Only `held` moves.
     await frame({ ...base, starting: null, held: { code: 'refused', why: 'Not started by itself: Worca restarted.' } });
     assert.equal(el.querySelector('.rpc-extra').textContent, 'Not started by itself: Worca restarted.');
     ctx.panel.destroy();

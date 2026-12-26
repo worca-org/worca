@@ -1,5 +1,3 @@
-// test/plugin-manifest-read.test.mjs — one reader for an installed plugin's manifest, and the answers of the loops
-// that use it (agents, scripts, skills, assets, models, chat channels, task sources) over a lock with odd entries.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -19,11 +17,9 @@ useTempHome(after);
 
 const FILE = 'worca-cc-plugin.json';
 const link = (target, at) => symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir');
-/** A time long past: a file of that age is one the reader may remember. */
 const LONG_AGO = new Date('2026-01-01T00:00:00Z');
 const age = (file, at = LONG_AGO) => utimesSync(file, at, at);
 
-/** A plugin linked to a folder of its own, as `worca plugin link` leaves it: `current` leads to the author's checkout. */
 function linkPlugin(name, manifest, { entry = {}, dirs = [] } = {}) {
   const checkout = tmpDir(`worca-linked-${name}-`);
   for (const d of dirs) mkdirSync(join(checkout, d));
@@ -60,7 +56,6 @@ test('the manifest is read again after every edit of a linked plugin, whatever t
   age(file, new Date(LONG_AGO.getTime() + 1000));
   assert.equal(version(), '1.0.30', 'same file, same size, another time');
 
-  // Two saves inside one step of the disk's clock leave the same time, size and file: a fresh file is never remembered.
   const now = new Date();
   for (const v of ['1.0.40', '1.0.50']) {
     writeFileSync(file, JSON.stringify({ name: 'live', version: v }));

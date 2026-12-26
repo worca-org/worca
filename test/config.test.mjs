@@ -1,4 +1,3 @@
-// test/config.test.mjs
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -9,9 +8,6 @@ import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// node:sqlite migration: config now lives in the DB. Each test isolates the DB
-// under a throwaway WORCA_HOME and resets the singleton so the next getDb()
-// reopens against it (mirrors config-db.test.mjs).
 const homes = [];
 const dirs = [];
 async function freshHome() {
@@ -63,7 +59,6 @@ test('fanOut defaults ON in the registry, registryToSteps and agentSteps()', asy
       const refiner = steps.find((s) => s.key === 'refiner');
       assert.equal(planner.fanOut, true);
       assert.equal(refiner.fanOut, true);
-      // agentSteps() (config.mjs) is derived from registryToSteps, so it carries it too.
       assert.equal(agentSteps().find((s) => s.key === 'planner').fanOut, true);
     } },
   ]);
@@ -75,9 +70,6 @@ test('setStep with only fanOut=false on an otherwise-empty step still persists',
   assert.deepEqual((await readConfig(p)).steps.reviewer, { fanOut: false });
 });
 
-// An explicit null is the third state the New-Pipeline accordion needs: not
-// "leave it alone" (undefined) and not "store false" (boolean), but "drop the
-// override so this row inherits its default again" (newpipeline-ux-design.md §4.5).
 test('setStep: null CLEARS a toggle, undefined preserves it, false stores false', async () => {
   const p = await freshProject();
   await setStep(p, 'planner', { fanOut: true, askQuestions: true });
@@ -89,7 +81,6 @@ test('setStep: null CLEARS a toggle, undefined preserves it, false stores false'
   await setStep(p, 'planner', { askQuestions: false });
   assert.deepEqual((await readConfig(p)).steps.planner, { askQuestions: false }, 'false is a stored value, not a clear');
 
-  // Clearing the last thing on a step removes the step entry entirely.
   await setStep(p, 'planner', { askQuestions: null });
   assert.equal((await readConfig(p)).steps.planner, undefined);
 });

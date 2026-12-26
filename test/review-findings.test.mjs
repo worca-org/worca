@@ -1,6 +1,3 @@
-// test/review-findings.test.mjs — the finding-disposition contract (src/shared/review/findings.mjs, #990 slice 3): every
-// finding comes back fixed or disputed (with a reason), a finding with no answer stays open, every round carries plain
-// counts, old rounds derive them, and two roles contradicting each other on one section make one conflict.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -9,7 +6,6 @@ import {
 } from '../src/shared/review/findings.mjs';
 
 const finding = (id, severity, section = 'Testing') => ({ id, severity, title: id, section, fix: 'f', status: 'open' });
-/** 3 findings across 2 roles, plus a role skipped from the last round. */
 const fixtureRound = () => ({ pass: 1, round: 1, plan: '/p/plan.md', roles: [
   { key: 'ux', label: 'UX', skipped: false, findings: [finding('ux-1-1', 'major'), finding('ux-1-2', 'minor', 'Rollout')], checklist: [] },
   { key: 'qa', label: 'QA', skipped: false, findings: [finding('qa-1-1', 'critical', ' rollout ')], checklist: [] },
@@ -130,10 +126,10 @@ test('normalizeConflicts drops same-role, unknown, skipped, different-section, b
   const round = fixtureRound();
   round.roles[0].findings.push(finding('ux-1-3', 'minor', 'Rollout'));
   const bad = [
-    conflict('ux-1-2', 'ux-1-3'),                         // same role
-    conflict('ux-1-2', 'nope-1-1'),                       // unknown
-    conflict('qa-1-1', 'product-0-1'),                    // skipped role
-    conflict('ux-1-1', 'qa-1-1'),                         // Testing vs Rollout
+    conflict('ux-1-2', 'ux-1-3'),
+    conflict('ux-1-2', 'nope-1-1'),
+    conflict('qa-1-1', 'product-0-1'),
+    conflict('ux-1-1', 'qa-1-1'),
     conflict('ux-1-2', 'qa-1-1', { question: '' }),
     conflict('ux-1-2', 'qa-1-1', { question: 'q'.repeat(301) }),
     conflict('ux-1-2', 'qa-1-1', { options: ['only one', 'only one', ' '] }),

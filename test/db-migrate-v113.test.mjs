@@ -1,7 +1,3 @@
-// v113: seed AND refresh the shipped Build a plan workflow (wf_build_plan, plan 03 C8, README S15) as a v2 row — the
-// V60 (Promo video) shape for a fifth shipped graph. A fresh DB and a DB stamped at v112 both gain it; an archived row
-// or a user's own live row holding the id is never resurrected or rewritten; a user-edited seed is left alone by the
-// refresh that runs on every later bump.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

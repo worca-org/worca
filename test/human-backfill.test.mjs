@@ -1,7 +1,3 @@
-// One-shot run-level backfill (money-saved design §6.1): pre-v33 runs get pipelines.human_hours
-// from results.json + the indexed plan/review markdown + decomposition JSON + the persisted
-// verdicts (reviews.verdict); steps stay NULL; runs that already carry a step estimate are never
-// touched; missing files never throw. Fixtures are seeded the way the PRODUCT writes them.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -36,10 +32,8 @@ test('a legacy done run is credited from results.json, plan md versions, review 
   recordArtifact(id, 'decomposition', 'decomposition.json');
   recordArtifact(id, 'results', 'results.json');
   recordArtifact(id, 'prompt', 'prompt.md');
-  // The product persists every verdict in reviews.verdict (writeReview); the *-review-cycleN.json
-  // file is transient scratch and is NEVER an artifacts row — the verdict credit reads the table.
   await writeReview(id, 'refine', 1, { issues: [{}, {}, {}, {}], summary: 'four findings' });
-  await writeReview(id, 'impl', 1, { issues: [{}, {}], summary: 'two findings' });        // a verifier ran → one read of the diff
+  await writeReview(id, 'impl', 1, { issues: [{}, {}], summary: 'two findings' });
 
   const r = backfillHumanHours(getDb());
   assert.equal(r.credited, 1);
@@ -47,11 +41,11 @@ test('a legacy done run is credited from results.json, plan md versions, review 
   const expect = roundHours([
     a({ code: { files: 5, insertions: 400, deletions: 50 } }),
     a({ outputs: [{ type: 'md', words: 1000, revision: false }] }),
-    a({ cycle: 1, outputs: [{ type: 'md', words: 1000, revision: true }] }),   // -v2 is the FIRST revision (cycle 1: no decay), as the step path credits it
+    a({ cycle: 1, outputs: [{ type: 'md', words: 1000, revision: true }] }),
     a({ outputs: [{ type: 'md', words: 300, revision: false }] }),
-    a({ outputs: [{ type: 'json', items: 3 }] }),                              // decomposition.json (artifacts row)
-    a({ outputs: [{ type: 'json', items: 4 }] }),                              // refine verdict (reviews row)
-    a({ outputs: [{ type: 'json', items: 2 }] }),                              // impl verdict (reviews row)
+    a({ outputs: [{ type: 'json', items: 3 }] }),
+    a({ outputs: [{ type: 'json', items: 4 }] }),
+    a({ outputs: [{ type: 'json', items: 2 }] }),
     a({ agent: { runnerType: 'verifier' }, reads: { diffLines: 450, words: 0 } }),
   ].reduce((s, e) => s + estimateStepHours(e).hours, 0));
   assert.ok(expect > 0);
@@ -63,7 +57,7 @@ test('a legacy done run is credited from results.json, plan md versions, review 
 test('missing files credit nothing and never throw; a run with a step estimate is skipped; a running run is skipped', async () => {
   const projectDir = tmpDir('hb-proj2-');
   const legacy = await seedPipeline(projectDir, { status: 'stopped', steps: [step('a', 'planner')] });
-  recordArtifact(legacy.id, 'plan', 'plans/01-09-26-x.md');      // indexed, never written
+  recordArtifact(legacy.id, 'plan', 'plans/01-09-26-x.md');
   const modern = await seedPipeline(projectDir, { status: 'done', humanHours: 3, steps: [step('a', 'planner', { humanHours: 3 })] });
   const live = await seedPipeline(projectDir, { status: 'running', steps: [step('a', 'planner')] });
   const r = backfillHumanHours(getDb());
@@ -88,5 +82,5 @@ test('a plan-only stopped run: its verdicts count as json, and without a code di
   await writeReview(id, 'refine', 1, { issues: [{}], summary: 'one finding' });
   assert.equal(backfillHumanHours(getDb()).credited, 1);
   const only = estimateStepHours({ nodeKind: 'agent', agent: { runnerType: 'producer' }, cycle: 1, code: null, outputs: [{ type: 'json', items: 1 }], reads: null }).hours;
-  assert.equal(getDb().prepare('SELECT human_hours FROM pipelines WHERE id = ?').get(id).human_hours, only);   // 0.25 + 0.05 = 0.3
+  assert.equal(getDb().prepare('SELECT human_hours FROM pipelines WHERE id = ?').get(id).human_hours, only);
 });

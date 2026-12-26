@@ -1,6 +1,3 @@
-// test/design-export-pdf.test.mjs — Design P6 Task 4: the deck PDF on the deck path. The page count is the kit's rule
-// (`scripts/deck-pdf.py`), the doc Chrome prints holds worca's kit and no model JS (L6.1), the kind and Chrome are
-// checked before anything is made, and every refusal leaves no temp folder. Chrome is a fake that writes a PDF.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -41,7 +38,7 @@ test('prints with the kit only: model JS is not in the doc', async () => {
   assert.ok(existsSync(r.file)); const dir = dirname(r.file); r.cleanup(); assert.equal(existsSync(dir), false);
 });
 test('refusals, and no temp folder left', async () => {
-  const { d } = deck(); const made = [];   // the folders this test's own fakes saw: other runs share os.tmpdir()
+  const { d } = deck(); const made = [];
   const rec = (run) => async (c, a, o) => { made.push(dirname(o.outFile)); return run(c, a, o); };
   const refused = (c) => (e) => e instanceof ExportRefusal && e.code === c && e.status === 422;
   await assert.rejects(printDeckPdf({ design: { ...d, kind: 'web' }, plan: DECK, chrome: '/c', run: rec(writes(2)) }), refused('decks-only'));

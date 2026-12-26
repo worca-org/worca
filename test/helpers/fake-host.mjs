@@ -1,19 +1,9 @@
-// test/helpers/fake-host.mjs — one page feature run on its own: a small page, a fetch that answers from a table, and stand-ins
-// for whatever the feature takes from the app. No app.js, no index.html, no stylesheet.
-//
-//   const page = usePage({ beforeEach, afterEach });       a fresh window per test
-//   page.body('<ul id="list"></ul>');                      its markup
-//   page.answers['POST /api/x'] = { status: 409, body: { error: 'taken' } };   or a body, a function(call), LOST or CUT_OFF
-//   const { deps, asked } = page.deps({ state });          what is not named is a stand-in that records its calls
 import { JSDOM } from 'jsdom';
 
 const NAMES = ['window', 'document', 'location', 'localStorage', 'navigator', 'fetch'];
-/** The answer of a request whose connection dropped: nobody knows what the server did. */
 export const LOST = Symbol('no answer');
-/** A 200 whose body cannot be read: the connection dropped half way, or a proxy sent its own page. */
 export const CUT_OFF = Symbol('a body that cannot be read');
 
-/** An answer that comes when `release()` is called: `[answer, release]`. `body` is what it says, or a function of what was asked. */
 export const held = (body) => {
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -53,7 +43,6 @@ export function usePage({ beforeEach, afterEach }) {
   page.$ = (sel) => page.document.querySelector(sel);
   page.sent = (method) => page.calls.filter((c) => c.method === method).map((c) => [c.url, c.body]);
   page.click = (node) => node.dispatchEvent(new page.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  /** Counts what is added to and taken off `node` from now on: a function that gives the listeners still there. */
   page.listeners = (node) => {
     const on = new Set(); const { addEventListener: add, removeEventListener: remove } = node;
     const key = (type, fn, o) => `${type} ${id(fn)} ${!!(o === true || o?.capture)}`;
@@ -64,7 +53,6 @@ export function usePage({ beforeEach, afterEach }) {
   };
   page.settle = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 
-  /** `known`, and for every other name a stand-in: callable, records `[name, ...args]` in `asked`, answers undefined. */
   page.deps = (known = {}) => {
     const asked = [];
     const made = new Map();

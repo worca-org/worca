@@ -1,6 +1,3 @@
-// test/terminal-boot.test.mjs — boot order (#573): the terminal pid file is cleaned before the Actions
-// keep policy and checkout cap read it. After a container restart the new server reuses the old one's pid,
-// so a stale terminal row looks live and would keep its run "busy" (never evicted, never released).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, rm, mkdir, readFile } from 'node:fs/promises';
@@ -14,7 +11,6 @@ import { terminalPidFile } from '../src/core/terminal/paths.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-cc-termboot-');
-// settings.json lives under HOME: never the real one.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 const home = tmpDir('worca-cc-termboot-home-');
 Object.assign(process.env, { HOME: home, USERPROFILE: home });
@@ -33,7 +29,7 @@ before(async () => {
 });
 
 const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
-async function checkedOutRun(feature) {                     // as in test/checkout.test.mjs
+async function checkedOutRun(feature) {
   const repo = tmpDir('worca-cc-termboot-repo-');
   created.push(repo);
   git(repo, ['init', '-q', '-b', 'main']); git(repo, ['config', 'user.email', 't@t']); git(repo, ['config', 'user.name', 't']);
@@ -54,7 +50,6 @@ test('a terminal row left by the previous server (same pid) does not keep its ru
   await setActionsSettings({ maxCheckouts: 1 });
   const pidFile = terminalPidFile(worcaHome());
   await mkdir(dirname(pidFile), { recursive: true });
-  // The old server's row: its owner pid is this process's (pid reuse), its shell is long gone.
   await writeFile(pidFile, JSON.stringify([{ pid: 2 ** 22 + 7, ownerPid: process.pid, sessionId: 't-old', instanceId: `term:${older}:t-old` }]));
 
   const summary = await bootMaintenance({ log: () => {} });

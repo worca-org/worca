@@ -1,4 +1,3 @@
-// test/ask-command-card.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -20,7 +19,7 @@ test('a running command: the command, a live tail, a Stop button', () => {
   assert.equal(stop.hidden, false);
   stop.click();
   assert.deepEqual(stops, ['t-0000000001']);
-  assert.equal(stop.disabled, true);                      // one click
+  assert.equal(stop.disabled, true);
 });
 
 test('ended: exit pill, no Stop; a failure is red, a cap stop says so', () => {
@@ -122,7 +121,6 @@ test('the folder label shows the command\'s terminal tab (onShow with the sessio
   assert.deepEqual(shown, ['t-0000000001']);
 });
 
-// Command summaries (#911): the one-line row mode.
 const SUM = { ...CARD, summary: 'Syncing the latest code from dev', command: 'git checkout dev && git pull --ff-only origin dev' };
 
 test('summary mode: one row, green dot and the time after exit 0; no kicker, no exit chip (#911)', () => {

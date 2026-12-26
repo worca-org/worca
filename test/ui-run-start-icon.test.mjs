@@ -1,5 +1,3 @@
-// test/ui-run-start-icon.test.mjs — issue #1706: every control that starts a run, or opens New run to start one,
-// shows the same filled play triangle, from the one helper in ui/public/icons.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -11,12 +9,9 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { detailOn, openDetail, deliverRows, ROW, DETAIL, ok } from './helpers/history-detail-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// One test here drives the app and resets it itself (detailOn): the others skip the reset before each.
 const app = useSharedApp({ before, beforeEach: () => {}, after }, { level: 'advanced' });
 
 const newDoc = () => new JSDOM('<body></body>').window.document;
-
-// ---- T1: the helper ----
 
 test('icons: run-start renders filled inside the stroke set', () => {
   assert.equal(RUN_ICON, 'run-start');
@@ -82,8 +77,6 @@ test('icons: run and play keep their stroked paths', () => {
   for (const name of ['run', 'play']) assert.equal(ICONS[name], '<path d="M8 5.5v13l10.5-6.5z"></path>', name);
 });
 
-// ---- T2: the static shells ----
-
 const SHELLS = [
   ['new-run/new.html', '#start-btn', 'Start run', { allowHidden: true }],
   ['projects/projects.html', '.pd-new', 'New run'],
@@ -93,7 +86,6 @@ const SHELLS = [
   ['workspace-map/workspace-create.html', '#wiz-start-scan', 'Scan interconnections'],
 ];
 const read = (path) => readFileSync(new URL(`../ui/public/${path}`, import.meta.url), 'utf8');
-/** The first match in the document or in any of its templates, however deep. */
 function find(root, sel) {
   const hit = root.querySelector(sel);
   if (hit) return hit;
@@ -134,7 +126,6 @@ test('shell new-run/new.html: the "Start run now" menu row leads with it; Schedu
   assert.equal(find(doc, '#start-menu-schedule').querySelector('[data-run-icon]'), null);
 });
 
-// jsdom lays nothing out, so the two rules that would break "the same size and place" are read from the CSS.
 test('css: the Start run now row puts its icon beside the label, not above it', () => {
   const body = (sel) => styleRules().filter((r) => r.sel === sel).map((r) => r.body.trim()).join('');
   assert.match(body('.btn-split-menu .menu-item:has(> .run-ic)'), /^display:grid;grid-template-columns:auto minmax\(0,1fr\);/);
@@ -146,8 +137,6 @@ test('css: the controls that are not a .btn space the icon from the label', () =
   assert.equal(rule?.body.trim(), 'margin-inline-end:6px;vertical-align:middle;');
 });
 
-// ---- T3: the inventory ----
-
 const PUBLIC = new URL('../ui/public/', import.meta.url);
 const sources = readdirSync(PUBLIC, { recursive: true }).map((p) => String(p).replaceAll('\\', '/'))
   .filter((p) => /\.(mjs|js|html)$/.test(p) && !p.startsWith('vendor/'));
@@ -156,15 +145,11 @@ test('inventory: the filled play glyph is written in icons.mjs only', () => {
   assert.ok(sources.includes('icons.mjs') && sources.includes('new-run/new.html'), 'the scan reaches the sources');
   const copies = sources.filter((file) => file !== 'icons.mjs').flatMap((file) => {
     let text = read(file);
-    // A static shell cannot call the helper: its exact copy of runIconHtml() is the one other way to write it.
     if (file.endsWith('.html')) text = text.replaceAll(' id="start-btn-play"', '').replaceAll(runIconHtml(), '');
     return Array(text.split(RUN_PATH).length - 1).fill(file);
   });
-  // The one other copy is playIcon(), the clarify Submit and "Accept & run": both continue a run, so #1706 leaves them as they are.
   assert.equal(copies.length, 1, copies.join(', '));
 });
-
-// ---- a button a page repaints in place ----
 
 test('Fix conflicts in the row that needs you leads with one run icon, however often the row repaints', async () => {
   const baseCheck = { status: 'conflicts', base: 'feat/log-ux', fileCount: 1, files: ['a.js'], at: new Date().toISOString() };
@@ -175,7 +160,7 @@ test('Fix conflicts in the row that needs you leads with one run icon, however o
     : url.endsWith('/api/history') ? ok({ pipelines: box.rows.map((r) => ({ ...r })), ghAvailable: true }) : null);
   await checkRows(rows.map(([name, act, row, detail]) => ({ name, run: async () => {
     const ctx = await detailOn(app).detail({ rows: [row], detail, arms });
-    await deliverRows(ctx, [row]);                             // the shared app may still hold the row before this one
+    await deliverRows(ctx, [row]);
     await openDetail(ctx, '');
     const button = () => app.document.querySelector(`#hist-detail .rov-lead > .rov-need [data-act="${act}"]`);
     const first = button();

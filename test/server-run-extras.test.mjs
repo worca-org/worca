@@ -1,5 +1,3 @@
-// test/server-run-extras.test.mjs — every attached file reaches the run (#1484): same-name uploads keep their own bytes,
-// an empty file arrives as 0 bytes, a write that fails refuses the start or the schedule and names the file.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -42,7 +40,6 @@ async function send(body) {
   if (out.status === 200) started.push(out.body.runId || runId);
   return { ...out, runId };
 }
-/** Run `fn` while fs.promises.writeFile throws EACCES for a target whose basename is `name`. */
 async function failingWrite(name, fn) {
   const real = fs.promises.writeFile;
   fs.promises.writeFile = async function (p, ...rest) {
@@ -101,9 +98,9 @@ test('an attachment whose name is over 255 bytes is written under its cut name a
 });
 
 test('names of one overlong grapheme are written as the names the form shows', async () => {
-  const big = Array(40).fill('\u{1F469}').join('\u200D');   // one grapheme, 277 bytes (macOS writes no name with 200 combining marks)
+  const big = Array(40).fill('\u{1F469}').join('\u200D');
   const picked = [big, big, `.${big}`, `..${big}`];
-  const shown = picked.reduce((held, name, i) => [...held, addedExtrasName(held, extrasUploadName(name, i))], []);   // as the form adds them
+  const shown = picked.reduce((held, name, i) => [...held, addedExtrasName(held, extrasUploadName(name, i))], []);
   for (const names of [picked, shown]) {
     const r = await send({ extras: names.map((name, i) => body(name, `f${i}`)) });
     assert.equal(r.status, 200, JSON.stringify(r.body));

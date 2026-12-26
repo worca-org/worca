@@ -1,10 +1,3 @@
-// src/core/exec-env/remote-env.mjs
-// One remote sandbox per run, on any backend (plans/e2b-execution-design.md §5–§10, §17). Paths are
-// MIRRORED: a host path P lives at sb(P) = prefix + P in the sandbox, prefix '' on real E2B (the
-// loopback fakes set one). Every backend call goes through _call so a gone sandbox marks the env
-// `lost`, which the harness turns into a clean terminal failure. The backend's client (exec-env/backend.mjs
-// BackendClient) is the only thing that knows the provider. Sync runs at the SPAWN boundary
-// (RemoteChild, runInProcess): executors read results right after a spawn.
 import { createHash, randomBytes } from 'node:crypto';
 import { writeFile, mkdir, rename, rm, stat, readdir, lstat } from 'node:fs/promises';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -31,37 +24,25 @@ export const SCRIPT_SUPPORT_FILES = Object.freeze([
   fileURLToPath(new URL('../graph/script-child.mjs', import.meta.url)),
   fileURLToPath(new URL('../graph/worca_script.py', import.meta.url)),
 ]);
-// The in-sandbox half of the model relay (plans/model-relay-design.md §3), uploaded as <work>/model-relay.mjs.
 const RELAY_SCRIPT = fileURLToPath(new URL('./sandbox-relay.mjs', import.meta.url));
 const RELAY_NAME = 'model-relay.mjs';
-const DEFAULT_HOME = '/home/user';                    // backend.homeDir: the sandbox user's HOME (E2B's convention)
-const DEFAULT_WORK = '/tmp/worca-exec';               // sandbox scratch (backend.workDir): bundle, tars, patches, temp index, stdin files
-const SKIP_NAMES = new Set(['live-log.ndjson']);      // host-only, large, never read by an agent
-const APPEND_ONLY = new Set(['directions.ndjson']);   // two writers (directions.mjs): merge, never overwrite
-// Historical names, shared by every backend: renaming them would re-sync files of runs in flight.
+const DEFAULT_HOME = '/home/user';
+const DEFAULT_WORK = '/tmp/worca-exec';
+const SKIP_NAMES = new Set(['live-log.ndjson']);
+const APPEND_ONLY = new Set(['directions.ndjson']);
 const SKIP_PREFIX = 'e2b-unapplied-';
 const TEMP_MARK = '.e2b-';
-// Above the largest file worca itself puts in the pipeline dir: run extras (<pipeline>/extras) take up to
-// ask/limits.mjs maxBytesPerFile = 100 MiB, and the prompt names them, so a smaller cap would hide an attachment.
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_LABEL = '128 MiB';
-// What one sync and one run may bring back into the run's folders: a runaway agent must not fill the host's disk.
 const SYNC_BUDGET = Object.freeze({ syncFiles: 20_000, syncBytes: 2 * 1024 ** 3, runBytes: 8 * 1024 ** 3 });
-// What one sandbox command may print to worca (the file snapshot, tree ids, git output): far above what worca's own
-// scripts print, and the end of a command root in the sandbox makes print without end (audit 2.7).
 const MAX_SHELL_OUTPUT = 64 * 1024 * 1024;
 const mib = (n) => `${Math.round(n / 1024 ** 2)} MiB`;
 const list = (ps) => `${ps.slice(0, 5).join(', ')}${ps.length > 5 ? ', and more' : ''}`;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const sigOf = (st) => `${st.size}:${st.mtimeMs}`;
-// Automatic relay restarts after a drop mid-step: at most this many failures in a row (a start that throws, or a relay
-// that drops again within RELAY_STICK_MS of its restart), RELAY_RETRY_MS apart and doubling; then the next spawn's
-// beforeSpawn tries again.
 const RELAY_MAX_FAILS = 3;
 const RELAY_RETRY_MS = 1000;
 const RELAY_STICK_MS = 10_000;
-// Model credentials a spawn env must never carry into the sandbox under any name (envFor); not the file path in
-// GOOGLE_APPLICATION_CREDENTIALS.
 const LEAK_KEYS = [...MODEL_CREDENTIAL_ENV_KEYS.filter((k) => k !== 'GOOGLE_APPLICATION_CREDENTIALS'), 'COPILOT_GITHUB_TOKEN', 'CURSOR_AUTH_TOKEN'];
 const credentialValues = (env) => LEAK_KEYS.map((k) => env?.[k]).filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim());
 
@@ -74,44 +55,38 @@ export class RemoteExecEnv {
     Object.assign(this, { backend, client, environment, environmentBuild, worktreeDir, pipelineDir, storeRoots, mcpConfigPath, injected,
       refreshPaths, syncExcludes, supportFiles, metadata, scratchDir, log, env, startedAt, onMaxWait, onPark, onReview, onPhase,
       mcpjsonProjectDir, homeDir, rebuildHint, secretPaths, network });
-    // Where the engine routes' calls go when not the vendor's own API (relay-route.mjs ENGINE_UPSTREAMS): tests only.
     this.relayUpstreams = relayUpstreams;
-    this.parkedUntil = null;     // epoch ms the parked sandbox is released at, while an ask waits (onPark tells the host)
+    this.parkedUntil = null;
     this.kind = backend.name; this.label = backend.label; this.title = backend.title;
     this.work = backend.workDir || DEFAULT_WORK;
     this.home = backend.homeDir || DEFAULT_HOME;
     this.sandbox = null; this.sandboxId = null; this.prefix = '';
     this.syncedTree = null; this.baseHead = null; this.lost = null; this.syncFailure = null;
-    // Host-side record of the last tree the host worktree really holds; survives a crash (scratchDir
-    // is removed only by close()). A reconnect prefers it to the resume point's copy (Step 4 notes).
     this._treeFile = join(scratchDir, 'synced-tree');
     this.mcpEnvRefs = [];
     this.activeSpawns = 0;
-    this._known = new Map();     // sandbox path -> "size:mtimeMs" when last synced (either direction)
-    this._uploaded = new Map();  // host path -> "size:mtimeMs" of the host copy when last synced
-    // Files in the project-wide store roots (plans, reviews) this run wrote: its own, sent up as new since it started,
-    // or new on the host when the sandbox wrote them. Only these may a download overwrite (audit 2.6).
+    this._known = new Map();
+    this._uploaded = new Map();
     this._storeOwn = new Set();
-    this._inputs = new Set();    // bound inputs outside this run's own files (an older plan), uploaded when changed
-    this._dirs = new Set();      // sandbox dirs already created
-    this._trees = new Set();     // host dirs uploaded whole once (script program roots)
-    this._unseen = new Set();    // git's lines about work in the sandbox that it could not look at, once said
-    this._homeFiles = new Map();  // sandbox path under the engine home -> sha256 of what worca last put there
-    this._engineFiles = new Set(); // host paths syncEngineFiles mirrored (only these are ever removed again)
-    this._excluded = new Set();    // the anchored lines syncEngineFiles put in the sandbox clone's info/exclude
-    this._clis = new Map();        // engine CLI -> Promise<boolean>: whether this sandbox's template has it (ensureCli)
+    this._inputs = new Set();
+    this._dirs = new Set();
+    this._trees = new Set();
+    this._unseen = new Set();
+    this._homeFiles = new Map();
+    this._engineFiles = new Set();
+    this._excluded = new Set();
+    this._clis = new Map();
     this._chain = Promise.resolve();
     this._heartbeat = null; this._patchNo = 0; this._seq = 0;
     this._budget = { ...SYNC_BUDGET, ...(syncBudget || {}) }; this._pulledBytes = 0; this.maxShellOutput = maxShellOutput;
     this._waiting = 0; this._maxWaitMs = 0; this._parked = false; this._held = false; this._maxWaitTimer = null;
     this._tchain = Promise.resolve();
-    // One relay per sandbox: every model call of a spawn goes through it, and the credential stays in worca.
     this.relay = new ModelRelay({ log: (level, text) => this.log(level, text), onDrop: () => this._onRelayDrop() });
     this._relayChain = Promise.resolve(); this._relayFails = 0; this._relayAutoAt = 0; this._closing = false; this._relayRetryTimer = null;
-    this._keylessLogged = new Set();   // origins of keyless routes already named in the run log
-    this._meters = new Map();    // route id -> its usage meter (relay-usage.mjs)
-    this._authCache = new Map(); // engine routes' Copilot host lookups and Cursor access tokens (relay-route.mjs), per credential
-    this._refused = new Set();   // host paths an upload refused (a link out of its root), each logged once
+    this._keylessLogged = new Set();
+    this._meters = new Map();
+    this._authCache = new Map();
+    this._refused = new Set();
   }
   get remote() { return true; }
   get roots() { return [this.pipelineDir, ...this.storeRoots]; }
@@ -120,15 +95,11 @@ export class RemoteExecEnv {
   _serial(fn) { const run = this._chain.then(fn, fn); this._chain = run.catch(() => {}); return run; }
   _underRoots(abs) { return this.roots.some((r) => abs.startsWith(resolve(r) + sep)); }
   _inStore(abs) { return this.storeRoots.some((r) => abs.startsWith(resolve(r) + sep)); }
-  /** An upload left the symbolic link `p` out: a synced folder's links are never followed (a step or a patch may have
-   *  left one, and its target would go up with the next step), nor a mount's links out of the mount. Logged once. */
   _refuseLink(p) {
     if (this._refused.has(p)) return;
     this._refused.add(p);
     this.log('warn', `not uploading ${p} to the ${this.label}: it is a symbolic link, and worca does not send what it points at`);
   }
-  /** The refresh paths (the memory mount) that are real directories in the worktree. worca makes the mount a plain
-   *  directory, so a mount that is now a link (out of the worktree, say) is skipped, never followed. */
   async _refreshRoots() {
     const out = [];
     for (const rel of this.refreshPaths) {
@@ -140,7 +111,6 @@ export class RemoteExecEnv {
   }
 
   lostError() { return this.lost || new ExecEnvLostError(`The run's ${this.label} is gone. ${LOST_HINT}`); }
-  /** The error that must end the run, or null: a lost sandbox, or a patch that did not apply. */
   fatalError() { return this.lost || this.syncFailure || null; }
 
   async _call(fn) {
@@ -156,7 +126,6 @@ export class RemoteExecEnv {
       throw err;
     }
   }
-  /** A dropped tunnel also looks "unreachable": ask the control plane before giving up. */
   async _goneOnControlPlane() {
     if (!this.sandboxId) return true;
     try { await this.client.info(this.sandboxId); return false; }
@@ -164,8 +133,6 @@ export class RemoteExecEnv {
     // calling the sandbox lost ends the run with its unsynced work.
     catch (e) { return this.client.classifyError(e) === 'gone'; }
   }
-  /** A sandbox command, awaited; a non-zero exit is an Error with the stderr tail. Its output is counted as it
-   *  arrives: past maxShellOutput chars the command is killed and the sync fails (the sandbox may print without end). */
   async _sh(cmd, { root = false, cwd } = {}) {
     return this._call(async () => {
       let n = 0; let over = false; let handle = null;
@@ -188,12 +155,10 @@ export class RemoteExecEnv {
       }
     });
   }
-  /** Fail the sync for good with the budget code: the run stops, and the host keeps what it had. */
   _failSync(message) {
     this.syncFailure ||= new ExecEnvSyncError(message, { code: EXEC_ENV_CODES.syncBudget });
     return this.syncFailure;
   }
-  /** Mirrored host dirs (/Users/…, /var/folders/…) sit under root-owned parents in the VM. */
   async _ensureDirs(hostDirs) {
     const want = [...new Set(hostDirs.map((d) => this.sb(d)))].filter((d) => !this._dirs.has(d));
     if (!want.length) return;
@@ -204,14 +169,11 @@ export class RemoteExecEnv {
     await this._ensureDirs([dirname(hostPath)]);
     return this._call(() => this.client.writeFile(this.sandbox, this.sb(hostPath), buf));
   }
-  /** A sandbox file, read with a hard cap: the sandbox reports sizes, but only the bytes read count (audit 2.7). Past
-   *  `maxBytes` the read stops and this throws `code` E_TOO_LARGE. */
   async _get(sbPath, maxBytes) {
     const data = await this._call(() => this.client.readFile(this.sandbox, sbPath, { maxBytes }));
     if (data.length > maxBytes) throw Object.assign(new Error(`${sbPath} is larger than ${mib(maxBytes)}`), { code: 'E_TOO_LARGE' });
     return data;
   }
-  /** Upload a tar of `files` (relative to `cwd`) and extract it at the mirrored `cwd`. */
   async _putTree(cwd, files, name, { dereference = true } = {}) {
     const tar = join(this.scratchDir, `${name}.tgz`);
     await mkdir(this.scratchDir, { recursive: true });
@@ -220,10 +182,6 @@ export class RemoteExecEnv {
     await this._sh(`tar -xzf ${shq(this.sb(`${this.work}/${name}.tgz`))} -C ${shq(this.sb(cwd))}`);
   }
 
-  /** The run worktree's code graph, built here rather than on the host (run-harness _buildSandboxGraph): the
-   *  self-ignoring graphify-out/.gitignore first (preflight.mjs runGraphifyUpdate's sentinel, so no patch carries
-   *  the graph), then `graphify update`, capped by `timeout` so an overrun also stops in the sandbox. A failed build
-   *  never throws ({ ok, ms, error }); a lost sandbox does. */
   async buildCodeGraph({ timeoutMs }) {
     const dir = shq(this.sb(this.worktreeDir));
     const secs = Math.max(1, Math.ceil(timeoutMs / 1000));
@@ -249,11 +207,8 @@ export class RemoteExecEnv {
   _adopt(h) { this.sandbox = h.box; this.sandboxId = h.id; this.prefix = h.pathPrefix || ''; }
   async start() {
     if (!this.environment) throw new Error(`no ${this.backend.environmentNoun} to start the ${this.label} from`);
-    // `network` (null: open) is fixed at create; a reconnect keeps the policy the sandbox was made with.
-    // `onLog`: a backend's progress lines while it creates (a first-use image build, the sandbox's limits).
     this._adopt(await this._call(() => this.client.create({ environment: this.environment, tags: this.metadata, timeoutMs: SANDBOX_TIMEOUT_MS,
       ...(this.network ? { network: this.network } : {}), onLog: (line) => this.log('info', String(line)),
-      // A first-use image build (backends/docker.mjs): the run page shows it while it lasts.
       onPhase: (phase) => this.onPhase?.(phase) })));
     this.log('info', `sandbox ${this.sandboxId} created from ${this.backend.environmentNoun} ${this.environment}`);
     await this._ensureDirs([this.work, dirname(this.worktreeDir), ...this.roots]);
@@ -265,10 +220,7 @@ export class RemoteExecEnv {
     await this._startRelay({ upload: true });
   }
 
-  // ── model relay (plans/model-relay-design.md §3, §6) ──
   get _relayPath() { return `${this.work}/${RELAY_NAME}`; }
-  /** Upload (on start and reconnect: the worca version may have changed) and start the relay. A restart reuses the
-   *  first port: spawn envs built before it already name that URL. A failure is a run failure, never a fallback. */
   async _startRelay({ upload = false } = {}) {
     if (upload) await this._putHost(this._relayPath, await readRegularBytes(RELAY_SCRIPT, { follow: true }));
     try {
@@ -278,10 +230,6 @@ export class RemoteExecEnv {
       throw new Error(`The model relay in the ${this.label} did not start: ${err?.message || err}`, { cause: err });
     }
   }
-  /** A relay worca no longer talks to: one a previous worca process started (its stdin channel went with that
-   *  process), or one whose command stream dropped while the process lives on (a failed kill() is swallowed). It
-   *  may hold the port a restart needs, so it is killed and waited for (up to 2 s). The pattern names this sandbox's
-   *  script path and cannot match the shell running pkill ([m] is not "[m]"). Only pkill's "no match" (1) is quiet. */
   async _killStaleRelay() {
     // Why: On Linux `pkill -f` would also kill the shell that runs it: the [x] keeps the pattern from matching.
     const pat = shq(`${escapeRe(this.sb(this.work))}/[${RELAY_NAME[0]}]${escapeRe(RELAY_NAME.slice(1))}`);
@@ -297,7 +245,6 @@ export class RemoteExecEnv {
   }
   // Why: One restart at a time: two at once would each kill the relay that the other just started.
   _relaySerial(fn) { const run = this._relayChain.then(fn, fn); this._relayChain = run.catch(() => {}); return run; }
-  /** Kill whatever is left of a dead relay and start it again on its port. False when the env is closing or lost. */
   async _restartRelay() {
     if (this.relay.alive) return true;
     if (this._closing || this.lost || !this.sandbox) return false;
@@ -305,25 +252,18 @@ export class RemoteExecEnv {
     if (this._closing || this.lost || !this.sandbox) return false;
     await this._startRelay();
     this.log('warn', 'model relay restarted');
-    this._clearRelayRetry();   // a backoff retry still pending would count a later real drop as a failed restart
+    this._clearRelayRetry();
     return true;
   }
   _clearRelayRetry() { clearTimeout(this._relayRetryTimer); this._relayRetryTimer = null; }
-  /** Before a spawn: a relay that died (it exited, a write to it failed, or its stream dropped) comes back on its
-   *  port, once whatever is left of it is gone. */
   async _ensureRelay() {
     if (this.relay.alive) return;
     await this._relaySerial(() => this._restartRelay());
     this._relayFails = 0; this._relayAutoAt = 0;
   }
-  /** The relay ended mid-step while worca did not stop it (ModelRelay onDrop). A running claude still holds the relay
-   *  URL; if the process outlived its dropped stream it would accept calls nothing answers, until the CLI's API
-   *  timeout. Restart it now, in the background, so in-flight calls fail fast and the CLI's retries reach the new one. */
   _onRelayDrop() {
-    // Held (parked, or drained for a pause): no step runs, and a resume's reconnect may be pkilling this very relay
-    // from a new env; restarting here would kill the new env's relay in turn. The resume or beforeSpawn restarts it.
     if (this._closing || this.lost || !this.sandbox || this._held) return;
-    if (this._relayAutoAt && Date.now() - this._relayAutoAt < RELAY_STICK_MS) this._relayFails++;   // came back, did not stay
+    if (this._relayAutoAt && Date.now() - this._relayAutoAt < RELAY_STICK_MS) this._relayFails++;
     else this._relayFails = 0;
     this._relayAutoAt = 0;
     this._autoRestartRelay();
@@ -345,27 +285,19 @@ export class RemoteExecEnv {
   _relayGiveUp(why) {
     this.log('error', `model relay: ${RELAY_MAX_FAILS} restarts in a row failed (${String(why).slice(0, 300)}); the next step's start tries again`);
   }
-  /** A route for one spawn's model calls (relay-route.mjs decides where they go and how they are signed, in worca).
-   *  The sandbox gets only the relay URL and the route id. Throws the route's refusals (errorClass 'config'). */
   openModelRoute({ spawnEnv = {}, modelEnv = null } = {}) {
     const route = remoteModelRoute({ spawnEnv, modelEnv, serverEnv: this.env, label: this.label });
     const meter = createRouteMeter();
     route.meter = meter.reply;
     const { id, baseUrl } = this.relay.addRoute(route);
     this._meters.set(id, meter);
-    // A keyless gateway: say so once per origin, so a 401 from it is explainable (the origin only, never a header).
     if (!route.signed && !this._keylessLogged.has(route.origin)) {
       this._keylessLogged.add(route.origin);
       this.log('info', `model relay: calls to ${route.origin} get no credential from worca (this model sets no key for it); a 401 comes from that endpoint`);
     }
     return { id, env: { ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_AUTH_TOKEN: id }, secrets: route.secrets, firstParty: route.firstParty };
   }
-  /** What the relay measured on route `id` since the last take (relay-usage.mjs `take`), or null for no such route:
-   *  the cost a remote spawn books, because the sandbox writes the CLI's own `result` frames. */
   routeUsage(id) { return this._meters.get(id)?.take() ?? null; }
-  /** End route `id`; returns what its meter counted since the last take (null for no such route). Calls the route still
-   *  has in flight run on to their end (model-relay.mjs: the sandbox cannot cut a reply short of its usage), and what
-   *  they used goes to `onLate(take)` once the last one has ended, when it is anything. */
   closeModelRoute(id, onLate = null) {
     const settled = this.relay.removeRoute(id);
     const meter = this._meters.get(id);
@@ -378,10 +310,6 @@ export class RemoteExecEnv {
     return rest;
   }
 
-  /** A route for one spawn of `engine` (codex, copilot, cursor): relay-route.mjs engineModelRoute decides where its calls
-   *  go and how worca signs them (the server's key, a token worca derives from it, or a codex endpoint model's own key).
-   *  The sandbox gets only the relay URL and a dummy credential: `env`, and for codex the `-c` overrides in `args`.
-   *  Throws the route's refusals (errorClass 'config'). */
   openEngineRoute(engine, { spawnEnv = {}, model = null, endpoint = null } = {}) {
     const route = engineModelRoute({ engine, serverEnv: this.env, spawnEnv, model, endpoint, label: this.label, upstreams: this.relayUpstreams, cache: this._authCache });
     const meter = createRouteMeter();
@@ -391,11 +319,6 @@ export class RemoteExecEnv {
     const spawn = route.spawn(baseUrl);
     return { id, env: spawn.env, args: spawn.args || [], secrets: route.secrets };
   }
-  /** A remote engine spawn's onEvent, metered by route `id` (security evaluation E4: the sandbox writes the CLI's
-   *  stream, so its usage and cost are a claim). Each `result` carries what the relay measured since the previous one:
-   *  with `cost` (codex, which books list prices) as `relay`, which the harness books in place of the CLI's figure;
-   *  without (copilot, cursor: subscription-billed, no cost of their own) the relay's token counts replace the result's
-   *  `usage`, and a cost the sandbox claimed is dropped. */
   meteredEvents(id, onEvent, { cost = false } = {}) {
     return (e) => {
       if (e?.type !== 'result') return onEvent(e);
@@ -405,10 +328,8 @@ export class RemoteExecEnv {
       return onEvent({ ...rest, ...(relay ? { usage: relayUsageTotal(relay) } : {}) });
     };
   }
-  /** End an engine route at its spawn's end. With `cost`, the calls no result covered go out as `relayCost` (booked
-   *  like a result's, as a claude spawn's are), also those that end after the spawn did. */
   closeEngineRoute(id, onEvent, { cost = false } = {}) {
-    const book = (t) => { try { onEvent({ type: 'relayCost', messages: t.messages, byModel: t.byModel }); } catch { /* listener */ } };
+    const book = (t) => { try { onEvent({ type: 'relayCost', messages: t.messages, byModel: t.byModel }); } catch {} };
     // Why: Keep passing `book`: a call that outlives the spawn has its usage only after this returns.
     const rest = this.closeModelRoute(id, cost ? book : null);
     if (cost && rest?.messages) book(rest);
@@ -422,7 +343,6 @@ export class RemoteExecEnv {
     await this._overlay();
   }
   _treeArgs() { return { dir: this.sb(this.worktreeDir), index: this.sb(`${this.work}/sync.index`), excludes: this.syncExcludes }; }
-  /** The sandbox's work as a tree id. What git could not look at or add there is not in it and goes with the sandbox: named once. */
   async _tree() {
     const [tree, ...said] = (await this._sh(treeScript(this._treeArgs()))).trim().split('\n');
     for (const [what, names] of leftOut(said)) {
@@ -432,12 +352,10 @@ export class RemoteExecEnv {
     }
     return tree;
   }
-  /** The tree the host now holds: in memory and in the crash-safe host file. */
   _setSynced(tree) {
     this.syncedTree = tree;
-    try { mkdirSync(this.scratchDir, { recursive: true }); writeFileSync(this._treeFile, tree); } catch { /* best effort */ }
+    try { mkdirSync(this.scratchDir, { recursive: true }); writeFileSync(this._treeFile, tree); } catch {}
   }
-  /** Push host-only worktree state (dirty/untracked/injected files, deletions) and re-baseline. */
   async _overlay() {
     const refresh = new Set(this.refreshPaths.map((rel) => resolve(this.worktreeDir, rel)));
     const real = new Set(await this._refreshRoots());
@@ -446,28 +364,23 @@ export class RemoteExecEnv {
     const injected = this.injected.filter((rel) => { const abs = resolve(this.worktreeDir, rel); return !refresh.has(abs) || real.has(abs); });
     const overlay = await overlayFiles({ worktreeDir: this.worktreeDir, injected, onSkip: (p) => this._refuseLink(p), secretPaths: this.secretPaths });
     const { files, mounts, deleted } = overlay;
-    // Named once per sandbox: a reconnect clones again but the lists are the same.
     if (!this._secretsLogged) { this._secretsLogged = true; for (const l of overlaySecretLines(overlay)) this.log(l.level, l.text); }
-    // First what is gone: tar puts no file in the place of a folder. In a file, as a command line has an end.
     if (deleted.length) {
       // Why: The names go in a file: Linux refuses a command over 128 KB, as many deletions would make it.
       const gone = `${this.work}/overlay.deleted`;
       await this._putHost(gone, Buffer.from(deleted.join('\0')));
       await this._sh(removeScript({ ...this._treeArgs(), gone: this.sb(gone) }));
     }
-    // The worktree's own paths keep their symlinks (a link out of the worktree must not upload its
-    // target); only the injected mounts are dereferenced (a symlinked skill's content, never a link out of it).
     if (files.length) await this._putTree(this.worktreeDir, files, 'overlay', { dereference: false });
     if (mounts.length) await this._putTree(this.worktreeDir, mounts, 'overlay-mounts');
-    for (const root of real) {                              // the refresh baseline: nothing to re-upload yet
-      for (const abs of await walkFiles(root)) { try { this._uploaded.set(abs, sigOf(await stat(abs))); } catch { /* gone */ } }
+    for (const root of real) {
+      for (const abs of await walkFiles(root)) { try { this._uploaded.set(abs, sigOf(await stat(abs))); } catch {} }
     }
     this._setSynced(await this._tree());
   }
-  /** Files the agent needs that live outside the worktree and the synced roots. */
   async _uploadSupport() {
     if (this.mcpConfigPath) {
-      let json = null; try { json = JSON.parse(await readRegularText(this.mcpConfigPath)); } catch { /* no servers */ }
+      let json = null; try { json = JSON.parse(await readRegularText(this.mcpConfigPath)); } catch {}
       if (json) {
         const { config, dropped, envRefs, exposed } = sandboxMcpConfig(json);
         for (const d of dropped) this.log('warn', `MCP server "${d.name}" is not available in the ${this.label}: it ${d.reason}`);
@@ -477,18 +390,15 @@ export class RemoteExecEnv {
       }
     }
     for (const f of this.supportFiles) {
-      let buf; try { buf = await readRegularBytes(f, { follow: true }); } catch { continue; }   // e.g. no run-root CLAUDE.md on a legacy run
+      let buf; try { buf = await readRegularBytes(f, { follow: true }); } catch { continue; }
       await this._putHost(f, buf);
     }
   }
 
-  // ── per-spawn sync (RemoteChild / runInProcess) ──
-  /** Inputs bound to a node that live outside this run's own files (orchestrator _runOnce). */
   addInputs(paths) { for (const p of paths) if (typeof p === 'string' && p.startsWith('/')) this._inputs.add(p); }
   // Why: Pull first: an upload would overwrite what a parallel step has just written in the sandbox.
   beforeSpawn() { return this._serial(async () => { await this._ensureRelay(); await this._pullFiles(); await this._pullCode(); await this._uploadDelta(); }); }
   afterSpawn() { return this._serial(async () => { await this._pullFiles(); await this._pullCode(); }); }
-  /** The final sync (before _buildResults) and the park-time sync. */
   syncBack() { return this.afterSpawn(); }
 
   async _pullFiles() {
@@ -503,8 +413,6 @@ export class RemoteExecEnv {
       if (size > MAX_FILE_BYTES) { this._known.set(p, sig); this.log('warn', `not syncing ${host}: larger than ${MAX_LABEL}`); continue; }
       todo.push({ p, sig, host, size });
     }
-    // The budget is checked on the sizes the sandbox reports before anything downloads, and again on the bytes each
-    // read really returns: past it the run fails, and the host keeps what it had.
     const bytes = todo.reduce((n, t) => n + t.size, 0);
     const { syncFiles, syncBytes, runBytes } = this._budget;
     const overText = (step, run) => (step > syncBytes ? `${mib(step)} in one step (the limit is ${mib(syncBytes)})`
@@ -530,30 +438,23 @@ export class RemoteExecEnv {
       await mkdir(dirname(host), { recursive: true });
       const base = host.split(sep).pop();
       if (APPEND_ONLY.has(base) && existsSync(host)) {
-        // Both sides append (a user direction on the host, a consumption record in the sandbox).
         const mine = await readRegularText(host); const have = new Set(mine.split('\n'));
         const add = data.toString('utf8').split('\n').filter((l) => l.trim() && !have.has(l));
         if (add.length) await appendRegularFile(host, `${mine && !mine.endsWith('\n') ? '\n' : ''}${add.join('\n')}\n`);
-        this._uploaded.delete(host);           // the merged copy goes back up on the next beforeSpawn
+        this._uploaded.delete(host);
         continue;
       }
       if (this._inStore(host) && !existsSync(host)) this._storeOwn.add(host);
-      // Under TEMP_MARK, so a temp a crash leaves behind is never synced in either direction.
       await writeFileAtomic(host, data, { tmpName: `${host}${TEMP_MARK}${randomBytes(4).toString('hex')}` });
       this._uploaded.set(host, sigOf(await stat(host)));
     }
     for (const [why, hosts] of kept) this.log('warn', `not bringing back ${list(hosts)} from the ${this.label}: ${why}`);
   }
 
-  /** An incremental binary patch of the worktree since the last synced tree. `tolerateApplied`
-   *  (reconnect only): a patch the host already holds counts as applied, because the resume
-   *  point's syncedTree can lag the host by one parallel pull. */
   async _pullCode({ tolerateApplied = false } = {}) {
     if (this.syncFailure) throw this.syncFailure;
     const dir = this.sb(this.worktreeDir);
     if (this.baseHead) {
-      // A merge commit cannot cross a content patch: flattened, it would push a branch that still
-      // conflicts. Worca's own merge runs are local (Step 8); anything else fails clearly here.
       const merge = (await this._sh(mergesScript({ dir, since: this.baseHead }))).trim();
       if (merge) {
         this.syncFailure = new ExecEnvSyncError(`The agent committed a merge (${merge.slice(0, 12)}) in the ${this.label}. A merge cannot be brought back to the local branch from a sandbox; run this task with the Local execution environment.`, { code: EXEC_ENV_CODES.mergeCommit });
@@ -565,7 +466,6 @@ export class RemoteExecEnv {
     const out = this.sb(`${this.work}/step.patch`);
     const size = Number((await this._sh(diffScript({ dir, from: this.syncedTree, to: tree, out }))).trim());
     if (size > 0) {
-      // The patch counts against the step's and the run's budget like any download, on the bytes read (audit 2.7).
       const { syncBytes, runBytes } = this._budget;
       const room = Math.min(syncBytes, runBytes - this._pulledBytes);
       const tooBig = () => this._failSync(`The ${this.label}'s code changes are larger than worca brings back (${mib(room)} left of this step's ${mib(syncBytes)} and this run's ${mib(runBytes)}). Nothing of this step was applied.`);
@@ -576,7 +476,6 @@ export class RemoteExecEnv {
       const local = join(this.scratchDir, 'step.patch');
       await mkdir(this.scratchDir, { recursive: true });
       await writeFile(local, data);
-      // A reconnect can fetch a patch this machine holds already (a stop before it was noted): it was judged then.
       const held = tolerateApplied && await patchAlreadyApplied({ worktreeDir: this.worktreeDir, patchFile: local });
       const refuse = async (message, code) => {
         const keep = join(this.pipelineDir, `${SKIP_PREFIX}${++this._patchNo}.patch`);
@@ -592,8 +491,6 @@ export class RemoteExecEnv {
       } catch (err) { await refuse(`Worca could not check the ${this.label}'s changes before applying them (${redactHead(String(err.stderr || err.message).trim(), 500)}).`, EXEC_ENV_CODES.patchRejected); }
       const { hooks, config, review, links } = found;
       if (hooks.length) await refuse(`The agent changed git hook files in the ${this.label} (${list(hooks)}). Hooks run on this machine at the next commit or push, so worca does not bring them back from a sandbox. Run this task with the Local execution environment.`, EXEC_ENV_CODES.hookChange);
-      // The sandbox's own tree leaves the injected paths out (treeScript), so a patch that touches one was forged in
-      // the sandbox: a symlink planted there would send the host file it points at up with the next upload.
       const owned = injectedPaths({ worktreeDir: this.worktreeDir, paths: touched, roots: [...this.injected, ...this.syncExcludes] });
       if (owned.length) await refuse(`The ${this.label} sent back changes to files worca put in the worktree (${list(owned)}). The sandbox never sends those back on its own, so the step's changes were altered inside it; worca refused them.`, EXEC_ENV_CODES.injectedChange);
       if (config.length) await refuse(`The agent changed agent configuration in the ${this.label} (${list(config)}). Claude Code and the other agent CLIs load it on this machine (hooks, MCP servers, permissions), on a local step, a resume on Local or when you open the folder, so worca does not bring it back from a sandbox. Run this task with the Local execution environment.`, EXEC_ENV_CODES.configChange);
@@ -604,22 +501,16 @@ export class RemoteExecEnv {
         this.syncFailure = new ExecEnvSyncError(`The sandbox's changes did not apply to the local worktree (${redactHead(String(err.stderr || err.message).trim(), 500)}). The patch is saved at ${keep}.`, { patchFile: keep, cause: err });
         throw this.syncFailure;
       }
-      // Files only a person runs later (worca never does) came home: say which, so nobody runs them unread.
       for (const r of review) this.log('warn', `review before running on this machine: ${r.path} from the ${this.label} (${r.why})`);
-      if (review.length) { try { this.onReview?.(review); } catch { /* a host callback never breaks the sync */ } }
+      if (review.length) { try { this.onReview?.(review); } catch {} }
     }
     this._setSynced(tree);
   }
-  /** The host's approval check for the project's committed `.mcp.json` servers, as a Claude spawn applies it
-   *  (claude-runner.mjs). Loaded here: run-context's imports lead back to the exec-env layer. */
   async _mcpVerdict() {
     const { mcpjsonApproval } = await import('../run-context.mjs');
     return mcpjsonApproval(this.mcpjsonProjectDir || this.worktreeDir, this.homeDir, () => {});
   }
 
-  /** Only regular files strictly inside a synced root; never through a host symlink. In the project-wide store roots
-   *  a download may add a file but overwrites only this run's own (audit 2.6): another run's plan or review (an
-   *  older plan a later Local run binds) never takes what the sandbox wrote. */
   async _acceptDownload(host) {
     const abs = resolve(host);
     if (abs !== host || host.includes('\n')) return false;
@@ -627,7 +518,7 @@ export class RemoteExecEnv {
     if (SKIP_NAMES.has(base) || base.startsWith(SKIP_PREFIX) || base.includes(TEMP_MARK)) return false;
     if (!this._underRoots(abs)) return false;
     let st = null;
-    try { st = await lstat(abs); } catch { /* new file */ }
+    try { st = await lstat(abs); } catch {}
     if (st?.isSymbolicLink()) return false;
     if (st && this._inStore(abs) && !this._storeOwn.has(abs)) {
       if (!this._refused.has(abs)) {
@@ -639,7 +530,6 @@ export class RemoteExecEnv {
     return true;
   }
 
-  /** Why a file for the run's own folders stays in the sandbox (runFileRefusal), or null. */
   _keptOut(abs, data) {
     const root = this.roots.find((r) => abs.startsWith(resolve(r) + sep));
     return runFileRefusal(relative(root, abs).split(sep).join('/'), data);
@@ -650,18 +540,13 @@ export class RemoteExecEnv {
     try { return JSON.parse(out || '{}'); } catch { return {}; }
   }
 
-  /** Host files changed since the last sync: the whole pipeline dir; in the store roots only
-   *  this run's files and bound inputs (older plans of the project stay home); the refresh
-   *  paths (the memory mount); plus host deletions inside the synced roots. */
   async _uploadDelta() {
-    const changed = new Map();   // host path -> sig
-    // lstat, never stat: a link (one a patch or a step could have left) is not followed to its target.
+    const changed = new Map();
     const consider = async (abs, { onlyNew = false, root = dirname(abs) } = {}) => {
       let st; try { st = await lstat(abs); } catch { return; }
       if (st.isSymbolicLink()) { this._refuseLink(abs); return; }
       const base = abs.split(sep).pop();
       if (!st.isFile() || SKIP_NAMES.has(base) || base.startsWith(SKIP_PREFIX) || base.includes(TEMP_MARK)) return;
-      // A secret file (secret-paths.mjs) stays on this machine, as in the first upload (overlayFiles).
       if (this._secretKept(abs, root)) return;
       if (st.size > MAX_FILE_BYTES) { this.log('warn', `not uploading ${abs}: larger than ${MAX_LABEL}; the sandbox cannot read it`); return; }
       if (onlyNew && st.mtimeMs < this.startedAt && !this._inputs.has(abs)) return;
@@ -683,16 +568,14 @@ export class RemoteExecEnv {
       await this._sh(`rm -f -- ${removed.map((h) => shq(this.sb(h))).join(' ')}`);
       for (const h of removed) { this._uploaded.delete(h); this._known.delete(this.sb(h)); }
     }
-    // An append-only file is never replaced: the sandbox may hold a line the last pull has not seen (an agent appends
-    // between the pull and this upload), and an overwrite would erase it on both sides.
     for (const p of [...changed.keys()]) {
       if (!APPEND_ONLY.has(p.split(sep).pop())) continue;
       // Why: Taken before the merge reads the host file: a line added during the merge would count as sent.
-      const sig = changed.get(p);      // taken before the merge reads the host file: a line the host adds meanwhile changes the signature, so the next sync sends it
+      const sig = changed.get(p);
       changed.delete(p);
       await this._mergeAppendOnly(p);
       // Why: Not `_known`: an agent may append after the merge read, and only another pull brings that line home.
-      this._uploaded.set(p, sig);      // no `_known`: the next pull re-reads the sandbox copy and merges
+      this._uploaded.set(p, sig);
     }
     if (!changed.size) return;
     const paths = [...changed.keys()];
@@ -700,12 +583,10 @@ export class RemoteExecEnv {
     await this._putTree('/', paths.map((p) => p.slice(1)), 'up', { dereference: false });
     for (const [p, sig] of changed) this._uploaded.set(p, sig);
     // Why: Marked as known, or the next pull writes these copies back over newer host files.
-    const snap = await this._snapshot();      // what the sandbox now holds is "known" (no echo download)
+    const snap = await this._snapshot();
     for (const p of paths) { const s = snap[this.sb(p)]; if (s) this._known.set(this.sb(p), s); }
   }
 
-  /** Merge both copies of an append-only file in place: the lines the sandbox has and the host lacks are appended to
-   *  the host, the lines the host has and the sandbox lacks are appended to the sandbox. Never a replacement. */
   async _mergeAppendOnly(host) {
     const sbp = this.sb(host);
     await this._ensureDirs([dirname(host)]);
@@ -718,29 +599,18 @@ export class RemoteExecEnv {
     if (toHost.length) {
       const add = `${mine && !mine.endsWith('\n') ? '\n' : ''}${toHost.join('\n')}\n`;
       await appendRegularFile(host, add);
-      this._pulledBytes += Buffer.byteLength(add);      // counts to the run's budget, as a pull does
+      this._pulledBytes += Buffer.byteLength(add);
     }
     const toSandbox = lines(mine).filter((l) => !sbHas.has(l));
-    // An agent's last line may lack its newline; the next record appended there would be glued to it, so end it now,
-    // even when there is nothing to send.
     const lead = theirs && !theirs.endsWith('\n') ? '\n' : '';
     if (!toSandbox.length && !lead) return;
     const stage = `${this.work}/append-only-${++this._seq}`;
     await this._putHost(stage, Buffer.from(`${lead}${toSandbox.length ? `${toSandbox.join('\n')}\n` : ''}`));
-    // A copy the agent made read-only cannot be appended to: rebuild it beside itself and swap it in.
     // Why: Append in place, never rebuild and swap: a line the agent writes in between would be lost.
     const tmp = `${sbp}.merge-${this._seq}`;
     await this._sh(`{ cat ${shq(this.sb(stage))} >> ${shq(sbp)} 2>/dev/null || { cat ${shq(sbp)} ${shq(this.sb(stage))} > ${shq(tmp)} && mv -f ${shq(tmp)} ${shq(sbp)}; }; }; rc=$?; rm -f -- ${shq(this.sb(stage))} ${shq(tmp)}; exit $rc`);
   }
 
-  // ── spawning ──
-  /** The env a sandbox command of `engine` gets: that engine's allowlist + `keep`, never any engine's model credential,
-   *  endpoint or custom headers (sandboxEnv drops them, even when kept), plus a model route's env when given
-   *  (openModelRoute for claude, openEngineRoute for the others: the relay URL and a route id or dummy). Scripts pass no
-   *  route: they call no model. A claude route's spawn sees a custom endpoint (the relay URL), so it gets the stream
-   *  ceilings one gets locally, and on a first-party route tool search, which the CLI turns off for a custom endpoint.
-   *  Refused (errorClass 'config'), never stripped: an env holding a route secret or any engine's credential value
-   *  (from the spawn's env or the server's) under any key. */
   envFor(env, { engine = 'claude', keep = [], route = null } = {}) {
     const out = sandboxEnv(env, { keep, engine });
     if (!route) return out;
@@ -780,13 +650,6 @@ export class RemoteExecEnv {
     });
   }
 
-  /** Host files an adapter rewrites per spawn outside the synced roots (Cursor's .cursor/*.json in the checkout, which
-   *  _uploadDelta never walks): each of `paths` is uploaded to its mirrored path, and an earlier one no longer wanted is
-   *  removed. Only paths this method put are ever removed: an agent's own file of the same name stays. The sandbox clone
-   *  has no host info/exclude line for them, so each one under the worktree gets an anchored line in the clone's own
-   *  info/exclude: the agents' git (status, diff, stageAll's intent-to-add) never sees worca's file, as on a local run,
-   *  and treeScript's `git add -A` never puts it in a patch (worca writes only untracked .cursor files). Not syncExcludes:
-   *  that would also drop an agent's edit to a .cursor file the project tracks. */
   syncEngineFiles(paths) {
     return this._serial(async () => {
       // Why: Exclude first: an agent's `git add -A` between the two would stage worca's files.
@@ -806,15 +669,9 @@ export class RemoteExecEnv {
     });
   }
 
-  /** Removes a path an adapter staged at its mirrored path (copilot's per-spawn scratch dir: its agent file and MCP
-   *  config must not outlive the spawn in the sandbox). Never throws: a failed removal leaves one stale dir. */
   removeUploaded(hostPath) {
     return this._serial(() => this._sh(`rm -rf -- ${shq(this.sb(hostPath))}`)).then(() => {}, () => {});
   }
-  /** The template's `bin`, an engine CLI other than claude, looked up (`command -v`) before that engine's first spawn in this
-   *  sandbox: a template built before the engine joined it has none, and the step would end in a bare "command not found"
-   *  (exit 127). Throws the step's failure with how to rebuild (`rebuildHint`). The answer is kept with this env, once per
-   *  sandbox and CLI (a reconnected env, or a fresh sandbox, asks again); a lookup the sandbox did not answer is not kept. */
   async ensureCli(bin) {
     let found = this._clis.get(bin);
     if (!found) {
@@ -824,11 +681,9 @@ export class RemoteExecEnv {
     }
     if (!(await found)) throw new Error(`the ${this.title} ${this.backend.environmentNoun} has no ${bin}: rebuild it${this.rebuildHint ? ` (${this.rebuildHint})` : ''}`);
   }
-  /** A child-like handle running `file args` in the sandbox (./remote-child.mjs). */
   spawn(file, args, { cwd, env = {}, stdin = null, uploads = [] } = {}) {
     return new RemoteChild(this, shellJoin([file, ...args]), { cwd: this.sb(cwd), envs: env, stdinText: stdin, uploads });
   }
-  /** A staged prompt dir (under os.tmpdir()) or a single file, at its mirrored path. */
   async uploadPath(p) {
     let st; try { st = await stat(p); } catch { return; }
     if (st.isFile()) { await this._putHost(p, await readRegularBytes(p, { follow: true })); return; }
@@ -837,8 +692,6 @@ export class RemoteExecEnv {
     await this._ensureDirs([p, ...new Set(files.map((f) => dirname(join(p, f))))]);
     await this._putTree(p, files, `path-${++this._seq}`);
   }
-  /** Is `abs` a secret file (its path under `root`, the walked root, matches secretPaths)? Kept on this machine and
-   *  named once in the run log. */
   _secretKept(abs, root) {
     const rel = relative(root, abs).split(sep).join('/');
     if (!isSecretPath(rel, this.secretPaths)) return false;
@@ -846,7 +699,6 @@ export class RemoteExecEnv {
     if (!this._maskedLater.has(abs)) { this._maskedLater.add(abs); this.log('warn', `sandbox upload: secret file kept on this machine: ${abs}`); }
     return true;
   }
-  /** Script program roots (Step 6): uploaded whole, once per sandbox, but for their secret files (secret-paths.mjs). */
   async uploadTrees(dirs) {
     for (const d of dirs) {
       if (this._trees.has(d)) continue;
@@ -862,8 +714,6 @@ export class RemoteExecEnv {
   async writeScratch(text) { const p = `${this.work}/stdin-${++this._seq}`; await this._putHost(p, Buffer.from(text)); return this.sb(p); }
   removeScratch(sbPath) { this._sh(`rm -f ${shq(sbPath)}`).catch(() => {}); }
 
-  /** Mock mode only (the loopback fake): run the in-process mock engine against sandbox paths,
-   *  with the same before/after sync a RemoteChild does. */
   async runInProcess(run, opts) {
     const roots = [this.worktreeDir, ...this.roots].sort((a, b) => b.length - a.length);
     const re = new RegExp(roots.map(escapeRe).join('|'), 'g');
@@ -880,15 +730,11 @@ export class RemoteExecEnv {
     if (failure) throw failure;
     return result;
   }
-  /** _stageWorkingTree's twin, same pathspecs: the next node's `git diff` in the sandbox sees new files. */
   stageAll(excludes = []) {
     const spec = excludes.length ? ` -- . ${excludes.map(shq).join(' ')}` : '';
     return this._serial(() => this._sh(`cd ${shq(this.sb(this.worktreeDir))} && git add -A -N${spec}`));
   }
 
-  // ── waiting (clarify: long-wait-policy) ──
-  /** Through the serialised _timeout chain: a tick already in flight when a park starts must not land
-   *  AFTER the park's longer timeout and cut the parked sandbox back to 30 min. */
   _startHeartbeat() {
     this._stopHeartbeat();
     this._heartbeat = setInterval(() => {
@@ -906,9 +752,6 @@ export class RemoteExecEnv {
   async park(ms) { this._held = true; clearTimeout(this._maxWaitTimer); this._stopHeartbeat(); await this._timeout(ms); }
   async unpark() { this._held = false; await this._timeout(SANDBOX_TIMEOUT_MS); this._startHeartbeat(); }
 
-  /** An ask started (on) or ended (off) (harness _ask). Counted: two overlapping asks must not
-   *  unpark on the first answer. The sandbox parks only while an ask is pending AND no spawn runs
-   *  (a parallel node may still be working); the host max-wait timer runs only while parked. */
   setWaiting(on, maxWaitMs = this._maxWaitMs) {
     this._waiting = Math.max(0, this._waiting + (on ? 1 : -1));
     this._maxWaitMs = maxWaitMs;
@@ -925,7 +768,7 @@ export class RemoteExecEnv {
         this._stopHeartbeat();
         await this._timeout(this._maxWaitMs);
         // Why: A step may have started during the await: this timer would then release a sandbox in use.
-        if (this._parked && !this._held) {            // a spawn may have started during the await
+        if (this._parked && !this._held) {
           clearTimeout(this._maxWaitTimer);
           // Why: Not unref'd: it may be all that keeps a waiting run's process alive to free its sandbox.
           this._maxWaitTimer = setTimeout(() => this.onMaxWait?.(), this._maxWaitMs);
@@ -943,20 +786,18 @@ export class RemoteExecEnv {
   _setParkedUntil(until) {
     if (until === this.parkedUntil) return;
     this.parkedUntil = until;
-    try { this.onPark?.(until); } catch { /* a host callback never breaks the sandbox */ }
+    try { this.onPark?.(until); } catch {}
   }
 
   resumeRecord() {
     return { kind: this.kind, sandboxId: this.sandboxId, syncedTree: this.syncedTree, startedAt: this.startedAt,
-      // What the sandbox was created from: a resume starts a fresh sandbox when the run now resolves another.
       ...(this.environment ? { environment: this.environment, environmentBuild: this.environmentBuild } : {}),
       ...(this.baseHead ? { baseHead: this.baseHead } : {}) };
   }
   static async reconnect(record, opts) {
     const env = new this({ ...opts, environment: record.environment ?? null, environmentBuild: record.environmentBuild ?? null,
-      startedAt: record.startedAt ?? opts.startedAt });   // `this`: E2bExecEnv keeps working
+      startedAt: record.startedAt ?? opts.startedAt });
     env.sandboxId = record.sandboxId;
-    // _adopt sets sandbox, sandboxId AND prefix from the handle (a backend's box need not carry pathPrefix).
     try { env._adopt(await env._call(() => env.client.connect(record.sandboxId))); }
     catch (err) {
       // Why: Only a confirmed loss: a sandbox that is just unreachable still holds work a fresh one would drop.
@@ -964,26 +805,20 @@ export class RemoteExecEnv {
       throw new ExecEnvLostError(`The run's ${env.label} could not be reached on resume (${err.message}). ${LOST_HINT}`, { cause: err });
     }
     env.baseHead = record.baseHead || null;
-    // The resume point is written on scheduler snapshots, so after a crash its syncedTree can lag the
-    // host by a parallel node's pull. The host file is written right after every applied patch.
-    let fromFile = null; try { fromFile = readRegularTextSync(env._treeFile).trim() || null; } catch { /* drained, or no file */ }
+    let fromFile = null; try { fromFile = readRegularTextSync(env._treeFile).trim() || null; } catch {}
     env.syncedTree = fromFile || record.syncedTree;
     try {
       await env.unpark();
-      // Step files were synced after every finished spawn and at park time; an interrupted
-      // spawn's files are not recovered (that step re-runs). Its CODE edits are pulled, so the
-      // host matches the sandbox before the re-overlay re-baselines.
       // Why: Count what the sandbox holds as synced: a pull would put its old
       // copies over files changed here during the pause.
       env._known = new Map(Object.entries(await env._snapshot()));
       await env._pullCode({ tolerateApplied: true });
-      await env._overlay();          // resume re-assembly rewrote the memory mount / skills: re-baseline
-      await env._uploadSupport();    // and the run-root CLAUDE.md and mcp.json
-      await env._killStaleRelay();   // the previous worca process's relay: nothing answers it any more
+      await env._overlay();
+      await env._uploadSupport();
+      await env._killStaleRelay();
       // Why: Upload again on a reconnect: the sandbox may still hold the relay script of an older worca.
       await env._startRelay({ upload: true });
     } catch (err) {
-      // unpark() started the heartbeat: a dropped env would renew the sandbox for as long as the server runs.
       await env.close('reconnect failed');
       throw err;
     }

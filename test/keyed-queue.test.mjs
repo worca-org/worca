@@ -1,11 +1,8 @@
-// test/keyed-queue.test.mjs — the one in-process queue (src/core/keyed-queue.mjs): calls with one key run one after the
-// other, calls with different keys side by side, and a call that fails holds nobody up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createKeyedQueue } from '../src/core/keyed-queue.mjs';
 
 const tick = () => new Promise((r) => setImmediate(r));
-/** A promise that is settled by hand. */
 function held() {
   let release; let fail;
   const promise = new Promise((res, rej) => { release = res; fail = rej; });
@@ -79,7 +76,6 @@ test('a failure reaches its own caller, thrown or rejected, and the next call ru
 });
 
 test('an idle key is forgotten, after a failure too; a waiting one is not', async (t) => {
-  // The queue keeps its entries in a Map: the one that is handed this test's key is watched.
   const key = { toString: () => 'watched' };
   let entries = null;
   const set = Map.prototype.set;

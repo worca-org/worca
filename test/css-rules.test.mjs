@@ -1,4 +1,3 @@
-// test/css-rules.test.mjs — the shared stylesheet walker (test/helpers/css-rules.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cssRules, ruleBody, styleRules, zIndexOf } from './helpers/css-rules.mjs';
@@ -41,7 +40,6 @@ test('zIndexOf gives the number a z-index value comes to: a literal, a layer tok
     ['calc(var(--z-low) + 9)', 19], ['calc(var(--z-high) + 1) !important', 10000], ['calc(var(--z-low) - 1)', 9],
     ['position:fixed;z-index:calc(var(--z-low) + 2);top:0;', 12], ['z-index:3;\n  z-index:var(--z-low)', 10],
   ]) assert.equal(zIndexOf(value, layers), n, value);
-  // A value it cannot read throws: a comparison with NaN or null would pass or fail for the wrong reason.
   for (const value of ['auto', '', 'var(--z-gone)', 'calc(var(--z-gone) + 1)', '10px', 'position:fixed;top:0;', 'top:0;z-index:auto;', undefined]) {
     assert.throws(() => zIndexOf(value, layers), /z-index/, String(value));
   }

@@ -1,5 +1,3 @@
-// test/api-run-labels.test.mjs — run labels over HTTP (slice 1): the replace and bulk routes, the vocabulary,
-// the flag gate, the hard delete, and that a label never reaches Statistics or the tag vocabulary.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -20,7 +18,6 @@ async function untilSettled(runId, ms = 90000) {
   while (Date.now() - t0 < ms) {
     const e = runs.get(runId);
     if (e && settled.has(String(e.status || ''))) return e;
-    // A mock run parks at wf_default's HITL gates: answer them as auto mode would (api-schedules pattern).
     const pq = e && e.pendingQuestion;
     if (pq && !answered.has(`${runId}:${pq.id}`)) {
       answered.add(`${runId}:${pq.id}`);
@@ -39,11 +36,10 @@ before(async () => {
   homeDir = tmpDir('worca-cc-run-labels-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  // Settings (the flag) live under HOME, not WORCA_HOME: sandbox it so no POST reaches the real ~/.worca-cc.
   prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');   // imported ⇒ no port bind, no scheduler timer
+  const mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs, schedulerTick } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   ({ readRunTags } = await import('../src/core/run-tags-store.mjs'));
@@ -54,7 +50,7 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
   repo = gitDir('run-labels');
   await addProject({ name: 'run-labels', path: repo });
-  await post('/api/settings', { flags: { runLabels: true } });   // experimental, off by default: these tests are about it on
+  await post('/api/settings', { flags: { runLabels: true } });
 });
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));

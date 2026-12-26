@@ -1,5 +1,3 @@
-// test/project-remove.test.mjs — what Remove project refuses and what it takes with it (src/core/project-remove.mjs):
-// the rule DELETE /api/projects and `worca remove` share. In process, no CLI child, no real claude.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, writeFileSync } from 'node:fs';

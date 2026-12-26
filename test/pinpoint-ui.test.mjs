@@ -1,5 +1,3 @@
-// Pinpoint (#669) in jsdom: the toolbar on a selection, its shortcuts, Explain's streamed popover, Disagree, the
-// artifact tray (pending changes → one run direction), the diff's selection extract, and the chat's quote chip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -13,7 +11,6 @@ const LINE = { left: 100, right: 220, width: 120, top: 300, bottom: 320, height:
 function rig(html) {
   const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { url: 'http://localhost:4317/', pretendToBeVisual: true });
   const { window } = dom;
-  // jsdom lays nothing out: every box is the viewport, every range one line in its middle.
   window.Element.prototype.getBoundingClientRect = () => RECT;
   window.Range.prototype.getClientRects = () => [LINE];
   window.Range.prototype.getBoundingClientRect = () => LINE;
@@ -31,7 +28,6 @@ function select(win, node, start, end, endNode = node) {
   win.document.dispatchEvent(new win.Event('pointerup', { bubbles: true }));
 }
 const key = (win, k, o = {}) => win.dispatchEvent(new win.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
-/** A fetch answering /api/pinpoint with NDJSON lines. */
 function ndjsonFetch(lines, calls = []) {
   return async (url, opts) => {
     calls.push({ url, body: JSON.parse(opts.body) });
@@ -58,7 +54,7 @@ test('a selection in a surface shows the toolbar; one outside does not', async (
   select(window, doc.querySelector('#out').firstChild, 0, 7);
   await wait(150);
   assert.equal(doc.querySelector('.pp-bar'), null);
-  select(window, text, 15, 25);   // "fails open"
+  select(window, text, 15, 25);
   await wait(150);
   const bar = doc.querySelector('.pp-bar');
   assert.ok(bar);
@@ -140,7 +136,7 @@ test('the artifact tray collects Disagree / Note and sends them back as one dire
   const tray = doc.querySelector('.pp-tray');
   assert.match(tray.textContent, /No pending changes/);
   const p1 = doc.querySelector('.artifact-markdown p').firstChild;
-  select(window, p1, 26, 35);   // "5 times"? -> "up to 5 t" region
+  select(window, p1, 26, 35);
   await wait(150);
   assert.deepEqual([...doc.querySelectorAll('.pp-bar .pp-b')].map((b) => b.dataset.k), ['copy', 'explain', 'alts', 'disagree', 'note', 'send']);
   assert.ok(doc.querySelector('.apv > .pp-bar'), 'mounted inside the viewer overlay (its focus trap)');
@@ -161,7 +157,6 @@ test('the artifact tray collects Disagree / Note and sends them back as one dire
   assert.equal(doc.querySelectorAll('.pp-tray .pp-row').length, 0);
   assert.match(doc.querySelector('.pp-tray-note').textContent, /1 change sent to the run/);
   assert.equal(storage.has('k'), false);
-  // A finished run: the tray goes away when empty; Disagree sends to the chat instead of collecting.
   live = false;
   undo();
   assert.equal(doc.querySelector('.pp-tray'), null);

@@ -1,5 +1,3 @@
-// test/api-usage-limits.test.mjs — GET /api/usage-limits (ui/routes/runs/drain-and-budget.mjs): the stored readings,
-// the usage-limit pause override read from the DB (listUsageLimitPauses) and the `usage-limits-changed` push.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -19,7 +17,7 @@ before(async () => {
   process.env.WORCA_HOME = home;
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
-  process.env.WORCA_MOCK = '1';   // no Gemini poller in this file
+  process.env.WORCA_MOCK = '1';
   _resetForTests();
   store = await import('../src/core/usage-limits.mjs');
   ({ listUsageLimitPauses } = await import('../src/core/artifacts.mjs'));
@@ -56,17 +54,17 @@ test('GET /api/usage-limits returns the shape; a write broadcasts once, a repeat
   assert.deepEqual(await getAnswer(), { harnesses: [] });
   let presence = 0;
   const onPresence = () => { presence += 1; };
-  mod.app.on('page-sockets-changed', onPresence);   // what the Gemini poller's page gate listens to
+  mod.app.on('page-sockets-changed', onPresence);
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const frames = [];
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   try {
     const resetsAt = Date.now() + 2 * H;
     const reading = { observedAt: Date.now(), windows: [{ kind: 'session', pct: 41, resetsAt }, { kind: 'week', pct: 12, resetsAt: resetsAt + H }] };
     assert.equal(store.recordUsageReading('codex', reading), true);
     assert.equal(store.recordUsageReading('codex', reading), false);
-    await getAnswer();   // the frames went out before this answer
+    await getAnswer();
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(frames.filter((f) => f.type === 'usage-limits-changed').length, 1);
     const a = await getAnswer();

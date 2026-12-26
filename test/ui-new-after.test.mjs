@@ -1,6 +1,3 @@
-// New pipeline with a predecessor (run chains): #new/after/<id> preselects the target and the pick,
-// "Branch of the run before it" leads the Source branch select, the submit carries after +
-// sourceFromPrevious, run branches are grouped in the picker, and workspace mode uses the switch.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,7 +7,6 @@ import { lastToast, fieldErrorText, cardAlertOf } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -18,9 +14,7 @@ const PROJECTS = [{ name: 'svc-iam', path: '/a/svc-iam', exists: true }, { name:
 const WORKSPACES = [
   { id: 'ws_1', name: 'Alpha WS', description: '# x', projectPaths: ['/a/svc-iam', '/a/svc-ui'],
     projectKeys: ['svc-iam-aaaa1111', 'svc-ui-bbbb2222'], exists: [true, true], createdAt: 'x', updatedAt: 'x' },
-  // No members: renderWorkspaceSourceBranches takes its early return and the single select stays as a disabled stand-in.
   { id: 'ws_2', name: 'Empty WS', description: '', projectPaths: [], projectKeys: [], exists: [], createdAt: 'x', updatedAt: 'x' },
-  // P5 (annotated vcs): every member a Folder project, and a Git member beside a Folder member.
   { id: 'ws_3', name: 'Folders WS', description: '', projectPaths: ['/f/notes', '/f/docs'], projectKeys: ['notes-cccc3333', 'docs-dddd4444'],
     exists: [true, true], vcs: ['none', 'none'], createdAt: 'x', updatedAt: 'x' },
   { id: 'ws_4', name: 'Mixed WS', description: '', projectPaths: ['/a/svc-iam', '/f/notes'], projectKeys: ['svc-iam-aaaa1111', 'notes-cccc3333'],
@@ -28,10 +22,7 @@ const WORKSPACES = [
 ];
 const BRANCHES = {
   '/a/svc-iam': { branches: ['main', 'worca/refactor-p1'], current: 'main', runs: [{ branch: 'worca/refactor-p1', pipelineId: 'p1', title: 'Refactor', status: 'running', endedAt: null }] },
-  // A second project WITH branches: switching to it takes populateBranchSelect's full rebuild, whose
-  // tail is the one place the option is re-applied after the list is rebuilt.
   '/a/svc-ui': { branches: ['dev'], current: 'dev', runs: [] },
-  // …and one WITHOUT: that switch takes the `!branches.length` early return, which has its own copy.
   '/a/svc-empty': { branches: [], current: '', runs: [] },
 };
 const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
@@ -45,22 +36,16 @@ async function boot(hash, { withSync = false, runReply = null, seedProject = '',
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
-  if (gitOff) window.document.documentElement.dataset.git = 'off';   // as the server renders it when git is missing
-  // app-js-jsdom-traps: a plain #new restores the project by NAME, and a previous test's workspace choice must not leak in.
+  if (gitOff) window.document.documentElement.dataset.git = 'off';
   if (seedProject) { window.localStorage.setItem('worca-cc.lastProject', seedProject); window.localStorage.setItem('worca-cc.runTarget', 'project'); }
   const runBodies = []; const calls = [];
   const json = (data, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => data });
-  // The branch fetch resolves LATE on purpose: the previous-run option must be re-applied
-  // after populateBranchSelect rebuilds the list, not only before it.
   const slow = (data) => new Promise((r) => setTimeout(() => r({ ok: true, status: 200, json: async () => data }), 25));
   window.fetch = (url, opts) => {
     const u = String(url); calls.push(u);
-    // SLOW on purpose (like /api/branches): GET /api/schedules/after/:id is a sync DB read on the server and
-    // answers before the async registry read — openAfterForNew must wait for the project list, not judge [].
     if (u.includes('/api/projects')) return slow({ projects: PROJECTS });
     if (u.includes('/api/workspaces')) return json({ workspaces: WORKSPACES });
     if (u.includes('/api/schedules/after/p1')) return json({ kind: 'pipeline', id: 'p1', title: 'Refactor', status: 'running', projectDir: '/a/svc-iam', workspaceId: null });
-    // A finished run whose branch archive deleted (then restored): the server says branchGone.
     if (u.includes('/api/schedules/after/g1')) return json({ kind: 'pipeline', id: 'g1', title: 'Restored', status: 'done', projectDir: '/a/svc-iam', workspaceId: null, branchGone: true });
     if (u.includes('/api/schedules/after/g2')) return json({ kind: 'pipeline', id: 'g2', title: 'Restored ws', status: 'done', projectDir: null, workspaceId: 'ws_1', branchGone: true });
     if (u.includes('/api/schedules/after/e1')) return json({ kind: 'pipeline', id: 'e1', title: 'Broken', status: 'error', projectDir: '/a/svc-iam', workspaceId: null });
@@ -70,7 +55,6 @@ async function boot(hash, { withSync = false, runReply = null, seedProject = '',
     if (u.includes('/api/schedules/after/w3')) return json({ kind: 'pipeline', id: 'w3', title: 'Folders run', status: 'done', projectDir: null, workspaceId: 'ws_3' });
     if (u.includes('/api/schedules/after/w4')) return json({ kind: 'pipeline', id: 'w4', title: 'Mixed run', status: 'done', projectDir: null, workspaceId: 'ws_4' });
     if (u.includes('/api/schedules/after/w1')) return json({ kind: 'pipeline', id: 'w1', title: 'Ws run', status: 'done', projectDir: null, workspaceId: 'ws_1' });
-    // A ticket predecessor always answers with ITS projectDir, registered or not — the form must say so.
     if (u.includes('/api/schedules/after/t9')) return json({ kind: 'ticket', id: 't9', title: 'Elsewhere', status: 'scheduled', projectDir: '/a/not-registered', workspaceId: null });
     if (u.includes('/api/schedules/after/t8')) return json({ kind: 'ticket', id: 't8', title: 'Gone', status: 'canceled', projectDir: '/a/svc-iam', workspaceId: null });
     if (u.includes('/api/schedules/after-candidates')) return json({ runs: [{ pipelineId: 'p1', runId: 'r1', title: 'Refactor', status: 'running' }], tickets: [] });
@@ -78,7 +62,6 @@ async function boot(hash, { withSync = false, runReply = null, seedProject = '',
       const q = new URL(u, 'http://x').searchParams;
       const dir = decodeURIComponent(q.get('projectDir') || '');
       const b = BRANCHES[dir] || { branches: [], current: '', runs: [] };
-      // withSync: the fresh list names a remote and HEAD's SyncBlock, as GET /api/branches?fresh=1 does.
       if (withSync && q.get('fresh') === '1' && b.current) {
         return slow({ ...b, remote: { name: 'origin', branches: b.branches }, sync: { base: b.current, remote: 'origin', state: 'behind', behind: 2, ahead: 0, stale: false, settings: { beforeRun: true, onDiverged: 'ask' } } });
       }
@@ -143,7 +126,6 @@ test('the Branches row follows the pick without a change event, and Start now in
       assert.equal(text(), 'Gets 2 new commits from origin first');
     } },
     { name: 'Start now instead drops the pick and the previous-run option', run: async () => {
-      // The row above clicked "Start now instead"; click it here only if that row stopped before it.
       if (!doc.getElementById('new-sched').hidden) { doc.getElementById('new-sched-clear').click(); await tick(); }
       const sel = doc.getElementById('sourceBranch');
       assert.equal([...sel.options].some((o) => o.value === '__previous__'), false);
@@ -207,8 +189,6 @@ test('#new/after/w1: a workspace predecessor shows the switch, disables the memb
   assert.ok(members.every((s) => s.disabled), 'the per-member picks are taken over by the previous run');
   assert.ok(members.every((s) => ![...s.options].some((o) => o.value === '__previous__')), '__previous__ never appears on a member select');
   assert.equal([...doc.getElementById('sourceBranch').options].some((o) => o.value === '__previous__'), false, 'nor on the disabled stand-in the single select becomes in workspace mode');
-  // Toggling the switch off hands the member selects back. (Checked BEFORE the submit: a 202
-  // calls setPendingSchedule(null), which already drops the pick and turns the switch off.)
   doc.getElementById('ws-source-previous').click();
   await tick();
   assert.ok([...doc.querySelectorAll('#ws-source-branches select.ws-src-select')].every((s) => !s.disabled));
@@ -225,8 +205,6 @@ test('#new/after/w1: a workspace predecessor shows the switch, disables the memb
 });
 
 test('the previous-run option survives a branch rebuild for another project', async () => {
-  // The tail `syncPreviousBranchOption(select)` in populateBranchSelect is the only thing that
-  // re-applies the option after a rebuild — switching projects with the pick pending kills it.
   const { window } = await boot('#new/after/p1');
   const doc = window.document;
   await branchesReady(doc);
@@ -234,13 +212,13 @@ test('the previous-run option survives a branch rebuild for another project', as
   const projects = doc.getElementById('projectSelect');
   projects.value = '/a/svc-ui';
   projects.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await tick(60);   // the second project's SLOW /api/branches answer rebuilds the option list (the tail)
+  await tick(60);
   assert.equal(sel.options[0].value, '__previous__', 'the option survives a branch rebuild');
   assert.equal(sel.value, '__previous__');
   assert.ok([...sel.options].some((o) => o.value === 'dev'), 'the new project\'s branches are there');
   projects.value = '/a/svc-empty';
   projects.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await tick(60);   // an EMPTY list: the `!branches.length` early return, which carries its own sync
+  await tick(60);
   assert.equal(sel.options[0].value, '__previous__', 'the option survives the empty-list return too');
   assert.equal(sel.value, '__previous__');
 });
@@ -325,15 +303,12 @@ test('#new/after/w1: turning the switch off survives a member re-render', async 
   await tick(30);
   doc.getElementById('ws-source-previous').click();
   await tick();
-  // The workspace select's change handler rebuilds the member selects (enabled) and re-runs the tail sync.
   doc.getElementById('workspaceSelect').dispatchEvent(new window.Event('change', { bubbles: true }));
   await tick(5);
   assert.equal(doc.getElementById('ws-source-previous').classList.contains('on'), false, 'a deliberate OFF is kept');
   assert.ok([...doc.querySelectorAll('#ws-source-branches select.ws-src-select')].every((s) => !s.disabled), '…and the fresh member selects stay enabled');
 });
 
-// #555 §7.4: the Start flow reports through #start-btn, refusals through a card alert above the
-// form's own action row, and "Run started" is a toast — never a line on a page the user has left (D6).
 async function bootNew(runReply) {
   const ctx = await boot('#new', { runReply, seedProject: 'svc-iam' });
   await branchesReady(ctx.window.document);
@@ -351,16 +326,15 @@ test('a started run opens its page without a "Run started" toast (F-24), and rep
       doc.getElementById('start-btn').click();
       await settle(doc);
       assert.equal(runBodies.length, 1);
-      assert.match(window.location.hash, /^#running\/r-1/);   // the first call's runId
+      assert.match(window.location.hash, /^#running\/r-1/);
       assert.equal(doc.getElementById('form-msg').textContent, '');
       assert.equal(lastToast(doc), null, 'the run page is the confirmation');
       assert.equal(doc.getElementById('start-btn').dataset.fbState, 'done');
       assert.equal(doc.getElementById('start-btn').textContent.trim(), 'Started');
     } },
     { name: 'a second Start while the first still reads "Started" posts again and never leaves the form stuck', run: async () => {
-      // The first Start is the row above's click.
       assert.equal(btn.dataset.fbState, 'done');
-      doc.getElementById('prompt').value = 'Add more tests';   // #687: a started run clears the task
+      doc.getElementById('prompt').value = 'Add more tests';
       doc.getElementById('run-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
       await settle(doc);
       assert.equal(runBodies.length, 2, 'the second submit was not skipped');
@@ -396,7 +370,6 @@ test('a failed start never shows Started: a "Run not started" card alert sits di
   assert.ok(actions.contains(btn));
   assert.equal(doc.getElementById('start-btn-label').parentElement, btn, 'the cached label node is back inside the button');
   assert.equal(doc.getElementById('form-msg').textContent, '');
-  // The next submit clears the alert.
   btn.click();
   await settle(doc);
   assert.equal(runBodies.length, 2);

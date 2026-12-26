@@ -1,10 +1,3 @@
-// test/bridge-openrouter-import.test.mjs
-// OpenRouter as an OpenAI-compatible endpoint (docs/models.md "OpenRouter"): its /models carries
-// what the generic list does not — the window it serves, the output cap, supported parameters,
-// modalities and per-token prices — so the import reads them instead of asking the user to type
-// them. Remote endpoints get a host-named id prefix instead of `local-`, an entry imported under
-// the old prefix is still found by a re-import, and a key test reports the account's limits.
-// The fixture rows are trimmed from the live https://openrouter.ai/api/v1/models (2026-09-26).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -93,11 +86,7 @@ test('OpenRouter: blocked rows, and the catalog entry pins window, output cap, c
   assert.equal(q.efforts, undefined, 'a reasoning model keeps every effort');
   assert.deepEqual(q.upstream, {
     provider: 'openai', api: 'openai-chat', model: 'qwen/qwen3.8-27b:free',
-    // An OpenRouter listing always stores the base it was listed from, even when the OpenAI-compatible row points
-    // there too: a later edit of that row cannot move the entry (bridge-endpoint pins "no baseUrl" for other hosts).
     baseUrl: OR_BASE,
-    // 235929 is most of the window: pinned as the output cap, prompt + max_tokens would overflow
-    // the window on the first large turn, so the cap is left to the CLI.
     capabilities: { toolCalls: true, vision: true, reasoning: true, maxPromptTokens: 262144 },
   });
   assert.deepEqual(q.cost, { free: true });
@@ -141,7 +130,6 @@ test('openRouterKeyInfo: GET {base}/key with the key, normalised; the key itself
   assert.equal(formatOpenRouterKeyInfo({ limit: null, usage: 1.25, isFreeTier: true, freeDaily: null }), 'no credit limit · $1.25 used · free tier');
   assert.equal(formatOpenRouterKeyInfo({ limit: null, usage: 0.004 }), 'no credit limit · <$0.01 used', 'spend under a cent is not free');
   assert.equal(formatOpenRouterKeyInfo({ limit: 2000, limitRemaining: 1234.5 }), 'credit $1,234.50 of $2,000.00 left');
-  // The live API answers `requests: -1` for a key with no rate limit of its own: nothing to show.
   const unlimited = await openRouterKeyInfo(OR_BASE, 'k', { fetch: stub({ '/api/v1/key': { data: { limit: null, usage: 0, rate_limit: { requests: -1, interval: '10s' } } } }) });
   assert.equal(unlimited.rateLimit, null);
   assert.equal(await openRouterKeyInfo(OR_BASE, 'k', { fetch: stub({}) }), null, 'a failure is null, never a throw');
@@ -166,7 +154,6 @@ test('the OpenRouter sheet: price in the detail, per-row filter data, and the Fr
   const free = bar.querySelector('.mvi-f-free'); const tools = bar.querySelector('.mvi-f-tools'); const ctx = bar.querySelector('.mvi-f-ctx');
   assert.ok(free && tools && ctx);
   assert.deepEqual([...ctx.options].map((o) => o.value), ['0', '65536', '131072', '262144', '1000000']);
-  // Nothing set: every row passes.
   assert.ok(models.every((m) => endpointRowMatches(row(m.id), sheet, '')));
   free.checked = true;
   assert.deepEqual(models.filter((m) => endpointRowMatches(row(m.id), sheet, '')).map((m) => m.id), ['qwen/qwen3.8-27b:free']);
@@ -174,7 +161,6 @@ test('the OpenRouter sheet: price in the detail, per-row filter data, and the Fr
   assert.deepEqual(models.filter((m) => endpointRowMatches(row(m.id), sheet, '')).map((m) => m.id).sort(), ['anthropic/claude-sonnet-4.5', 'openrouter/auto', 'qwen/qwen3.8-27b:free']);
   assert.deepEqual(models.filter((m) => endpointRowMatches(row(m.id), sheet, 'claude')).map((m) => m.id), ['anthropic/claude-sonnet-4.5'], 'and the text query still applies');
 
-  // A local server's sheet has no filter bar, and its rows still match on text alone.
   const local = renderEndpointSheet({ server: 'ollama', serverLabel: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', warnings: [], models: [{ id: 'a', name: 'a', importable: true }] }, { doc });
   assert.equal(local.querySelector('.mvi-or-filters'), null);
   assert.match(local.textContent, /a model on your own machine bills nothing/);
@@ -194,12 +180,9 @@ test('the Providers tab: OpenRouter is a row of its own, so the OpenAI-compatibl
   assert.deepEqual(collectProviderRow(tab, 'openai'), { baseUrl: 'https://api.openai.com/v1', maxConcurrent: 8 });
 });
 
-// ── Imports store their address; the listing key is the OpenRouter row's (providers.openrouter) ──
-
 const OR = OR_BASE;
 const LOCAL = 'http://127.0.0.1:8080/v1';
 
-/** A sandboxed HOME holding `settings`, no broker, and OPENROUTER_KEY unset (all restored afterwards). */
 async function withSandbox(settings, fn) {
   const home = tmpDir('worca-orimport-');
   const keys = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_BROKER_URL', 'OPENROUTER_KEY'];
@@ -246,7 +229,6 @@ test('listing OpenRouter: the OpenRouter row\'s key, never the local server\'s, 
   });
   await withSandbox({ providers: { openai: { baseUrl: LOCAL, apiKey: 'sk-local' } } }, async () => {
     assert.deepEqual(await listed(), [undefined], 'no OpenRouter key: no Authorization, and never the local server\'s key');
-    // The setup assistant's overlay: the OpenAI-compatible row it is about to point at OpenRouter supplies the key.
     assert.deepEqual(await listed({ providerBaseUrl: OR, providerApiKey: 'sk-planned' }), ['Bearer sk-planned']);
   });
 });

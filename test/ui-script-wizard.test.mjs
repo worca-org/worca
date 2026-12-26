@@ -1,4 +1,3 @@
-// test/ui-script-wizard.test.mjs — the two steps' pixels (script-wizard plan S1, S9, S11, S16, S20): pure renderers, jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -43,7 +42,6 @@ test('the tile draws the picked icon of the set, a safe one of the person, and t
 test('read-only: every control disabled, no Save, no Load example, no runtime change, the path and Copy', () => {
   const data = { ...USER, meta: { ...USER_META, origin: 'builtin' } };
   const root = renderWorkspace(data, { doc, runtimes: RUNTIMES, rows: rowsFor(data), verdict: true, readOnly: true, highlight: async (t) => t });
-  // the code editor's textarea is READ-ONLY (createCodeEditor's own rule), not disabled: it stays scrollable and selectable
   for (const c of qa(root, 'input:not([type="hidden"]),textarea:not(.code-editor-ta),.sw,.ico,.tchip,[data-routing]')) assert.equal(c.disabled, true, c.outerHTML.slice(0, 60));
   assert.equal(q(root, '.code-editor-ta').readOnly, true);
   assert.equal(q(root, '.script-save'), null);
@@ -71,10 +69,8 @@ test('collectScriptDraft (node): the POST body — identity, minted and saved fi
   assert.equal(d.meta.command, null);
   assert.equal(d.source, SCRIPT_EXAMPLES.node.source);
   assert.equal(d.sourceWin32, '');
-  // a panel painted WITHOUT the saved filename (a new script) mints one from the key
   q(root, '.wz-iface').replaceWith(renderInterfacePanel({ doc, runtime: 'node', key: 'diffGate', rows, verdict: true }));
   assert.deepEqual(collectScriptDraft(root).meta.verdict, { filename: 'diffGate-cycle{cycle}.json' });
-  // drop the stale row from the DOM (what the controller does on ×): the draft no longer carries it
   q(root, '.wz-prow[data-id="done"]').remove();
   assert.deepEqual(collectScriptDraft(root).meta.inputs.map((p) => p.id), ['plan', 'diff']);
   dispose(root);

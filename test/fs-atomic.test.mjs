@@ -1,5 +1,3 @@
-// test/fs-atomic.test.mjs — the one atomic file write (src/core/fs-atomic.mjs), in its sync and its async form: a
-// random temp name created exclusively, so a link an agent plants in a shared folder is never written through.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -18,7 +16,6 @@ const FORMS = [['sync', async (...a) => writeFileAtomicSync(...a)], ['async', wr
 const modeOf = (f) => statSync(f).mode & 0o777;
 const failing = (code) => Object.assign(new Error(`${code}: injected`), { code });
 
-/** One test per form: `fn(write, dir)` in a folder of its own. */
 function both(title, opts, fn) {
   for (const [form, write] of FORMS) test(`${form}: ${title}`, opts, () => fn(write, tmpDir('worca-fs-atomic-')));
 }
@@ -111,7 +108,6 @@ both('a throw at any step removes the temp and keeps the old file', {}, async (w
   }
 });
 
-/** A rename that answers `codes` in turn, then does nothing; `calls` counts the tries. */
 function scriptedRename(...codes) {
   const rename = () => { rename.calls += 1; const code = codes.shift(); if (code) throw failing(code); };
   rename.calls = 0;
@@ -119,7 +115,6 @@ function scriptedRename(...codes) {
 }
 
 both('a cleanup that fails too never hides why the write failed', {}, async (write, dir) => {
-  // A folder at the temp name cannot be removed as a file, as a temp file a Windows scanner holds cannot be.
   const prepareTmp = (tmp) => { rmSync(tmp); mkdirSync(tmp); throw new Error('the real failure'); };
   await assert.rejects(async () => write(join(dir, 'a.json'), 'x', { prepareTmp }), /the real failure/);
 });
@@ -157,11 +152,6 @@ test('writeJsonAtomic makes the folder and passes its mode and hooks on', POSIX,
   assert.ok(lstatSync(file).isFile());
 });
 
-// ── the writers in folders an agent can write in ────────────────────────────────────────────────────────────────────
-
-/** Runs fn while a link to `victim` is planted at every temp name a write of `file` opens, the moment it opens it: what
- *  an agent does that guessed the name. By name, because a write through an open folder has no path (Linux). Answers how
- *  many were planted. */
 async function withPlantedTemps(file, victim, fn) {
   const require = createRequire(import.meta.url);
   const sync = require('node:fs'), async_ = require('node:fs/promises');
@@ -215,8 +205,6 @@ test('an engine\'s config, the memory ledger and a team note are never written t
   }
 });
 
-// Each module writes in a folder an agent can write in too, or keeps a state file beside others that do. A write moved
-// back to a temp name of its own would be redirected again, and nothing else would notice.
 const WRITERS = {
   'actions/registry': 3, 'agent-groups': 1, 'agent-store': 5, 'chat/chat-context': 1, 'design/versions': 1,
   'engines/project-files': 1, 'exec-env/box-image': 1, 'exec-env/harness-exec': 0, 'exec-env/remote-env': 1,
@@ -231,7 +219,6 @@ test('the modules that share a folder with an agent write through this helper, a
     const code = readFileSync(join(src, `${name}.mjs`), 'utf8').replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '');
     const calls = code.match(/\b(?:writeFileAtomic|writeFileAtomicSync|writeJsonAtomic|rewriteJson|copyRegularFile|atomicTmpName)\(/g) ?? [];
     assert.ok(calls.length >= least, `${name}: ${calls.length} write(s) through the helper, ${least} expected`);
-    // A temp name built by hand holds a random part; a fixed one, a pid or a clock can be guessed.
     for (const made of code.match(/\$\{[^`]*\.(?:tmp|part)\b[^`]*`|\+\s*['"]\.(?:tmp|part)['"]/g) ?? []) {
       assert.match(made, /random(?:Bytes|UUID)\(/, `${name}: ${made}`);
     }

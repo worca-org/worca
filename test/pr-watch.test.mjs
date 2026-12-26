@@ -29,7 +29,6 @@ const failing = (id, extra = {}) => ({ type: 'check', databaseId: id, name: `c${
 const thread = (nodeId, id, extra = {}) => ({ nodeId, isResolved: false, comments: [{ databaseId: id, body: `fix ${id}`, authorAssociation: 'MEMBER', ...extra }] });
 const openPr = (over = {}) => ({ url: URL, state: 'OPEN', branch: 'feat/x', headSha: 'R1', author: { login: 'me' }, contexts: [], threads: [], reviews: [], ...over });
 
-/** In-memory IO: a fake repo, GitHub and run launcher. */
 function harness({ pr = openPr(), clock = { t: Date.now() }, originOf = (o) => o } = {}) {
   const repo = { hasLocal: true, hasRemote: true, headSha: 'R1', remoteSha: 'R1', ahead: 0, behind: 0 };
   const calls = { fetch: [], pushRemotes: [], contains: [], start: [], reply: [], comment: [], push: [], ff: [], notify: [], snapshot: 0, free: [], attach: [], fix: [], stop: [], audit: [] };
@@ -69,7 +68,6 @@ function harness({ pr = openPr(), clock = { t: Date.now() }, originOf = (o) => o
       live.set(pid, live.get(opts.runId));
       return { status: 200, body: { runId: opts.runId } };
     },
-    // Like the server: by pipeline once one exists (any runId, so a resume is still found), else by run id.
     liveRun: async ({ runId, pipelineId }) => (pipelineId ? live.get(pipelineId) : live.get(runId)) || null,
     pipelineStatus: async (id) => durable.get(id) || null,
     attachPr: async (pid, pr) => { calls.attach.push([pid, pr.url]); },
@@ -85,7 +83,6 @@ function harness({ pr = openPr(), clock = { t: Date.now() }, originOf = (o) => o
   return { io, deps, watcher: createPrWatcher(deps) };
 }
 
-/** Drive a started fix through to a finished run with one new commit on the branch. */
 function finishRun(io, w, commit = 'C1') {
   io.live.set(w.activePipelineId, { status: 'done', finishing: false });
   io.repo.headSha = commit; io.repo.ahead = 1;
@@ -123,30 +120,23 @@ test('a PR-level comment counts only from a listed reviewer, posted after the wa
   assert.equal(collectTriggers({ ...base, comments: [verdict] }, ['issue-comment:51@2026-11-21T10:05:00Z'], opts).fire, false, 'handled once');
   assert.equal(collectTriggers({ ...base, comments: [verdict] }, ['comment:51'], opts).fire, true, 'an inline comment with the same id is another comment');
   assert.equal(collectTriggers({ ...base, comments: [{ ...verdict, body: '<!-- worca:pr-watch --> answer' }] }, [], opts).fire, false, 'worca reply marker');
-  // Older comments are history: posted before the watch began, or with no time at all.
   assert.equal(collectTriggers({ ...base, comments: [{ ...verdict, createdAt: '2026-11-21T09:00:00Z' }] }, [], opts).fire, false, 'before the watch');
-  // GitHub's whole-second times (and a clock a little apart from ours) stay inside the start's grace.
   assert.equal(collectTriggers({ ...base, comments: [{ ...verdict, createdAt: '2026-11-21T10:00:00Z' }] }, [], { ...opts, commentsSince: '2026-11-21T10:00:00.700Z' }).fire, true, 'same second');
   assert.equal(collectTriggers({ ...base, comments: [{ ...verdict, createdAt: '2026-11-21T09:59:57Z' }] }, [], opts).fire, true, 'a few seconds of clock skew');
-  // An edit is a new version: an older comment edited after the watch began counts, under its own key.
   const edited = { ...verdict, createdAt: '2026-11-21T09:00:00Z', lastEditedAt: '2026-11-21T10:20:00Z', updatedAt: '2026-11-21T10:20:00Z' };
   assert.deepEqual(collectTriggers({ ...base, comments: [edited] }, ['issue-comment:51@2026-11-21T09:00:00Z'], opts).handledKeys, ['issue-comment:51@2026-11-21T10:20:00Z']);
-  // A comment still changing waits until it has been still for COMMENT_SETTLE_MS; a hidden one never counts.
   const fresh = { ...verdict, updatedAt: '2026-11-21T10:59:00Z' };
   assert.equal(collectTriggers({ ...base, comments: [fresh] }, [], opts).fire, false, 'not settled');
   assert.equal(collectTriggers({ ...base, comments: [fresh] }, [], { ...opts, now: Date.parse('2026-11-21T10:59:00Z') + COMMENT_SETTLE_MS }).fire, true, 'settled');
   assert.equal(collectTriggers({ ...base, comments: [{ ...verdict, isMinimized: true }] }, [], opts).fire, false, 'minimized');
   assert.equal(collectTriggers({ ...base, comments: [{ ...verdict, createdAt: undefined }] }, [], opts).fire, false, 'no createdAt');
-  // The PR author's and collaborators' PR-level comments are discussion, never triggers.
   for (const who of [{ author: { login: 'me' }, authorAssociation: 'OWNER' }, { author: { login: 'pat' }, authorAssociation: 'MEMBER' }]) {
     assert.equal(collectTriggers({ ...base, author: { login: 'me' }, comments: [{ ...verdict, ...who, body: 'LGTM' }] }, [], opts).fire, false, who.author.login);
   }
   assert.equal(collectTriggers({ ...base, comments: [verdict] }, [], { commentsSince: at }).fire, false, 'unlisted bot');
-  // Logins match case-insensitively, with or without the "[bot]" suffix the web page shows.
   for (const listed of ['Review-Bot', 'review-bot[bot]', ' review-bot ']) {
     assert.equal(collectTriggers({ ...base, comments: [verdict] }, [], { ...opts, trustedLogins: [listed] }).fire, true, listed);
   }
-  // The list also covers inline thread comments and reviews from a bot.
   const bot = { databaseId: 52, body: 'bots can review too', author: { login: 'review-bot' }, authorAssociation: 'NONE' };
   const threaded = { ...base, threads: [{ nodeId: 'T1', isResolved: false, comments: [bot] }] };
   assert.equal(collectTriggers(threaded, []).fire, false);
@@ -159,15 +149,13 @@ test('a PR-level comment counts only from a listed reviewer, posted after the wa
 test('a listed reviewer\'s PR-level comment starts one fix run, quotes it, and is answered on the PR after the push', async () => {
   const origin = seedOrigin();
   const on = setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
-  // Turning Watch on marks the start: a verdict from before is history, one posted before the first read counts.
   const since = Date.parse(on.retryState.commentsSince);
   assert.ok(Number.isFinite(since), 'setWatch records when the watch began');
   const at = (ms) => new Date(since + ms).toISOString();
   const old = { databaseId: 80, body: '## AI Review\nan old verdict', createdAt: at(-60_000), author: { login: 'review-bot' }, authorAssociation: 'NONE' };
   const verdict = { databaseId: 81, body: '## AI Review\nuse a guard', createdAt: at(30_000), author: { login: 'review-bot' }, authorAssociation: 'NONE' };
-  const clock = { t: since + 30_000 + COMMENT_SETTLE_MS };   // the first read comes once the verdict has settled
+  const clock = { t: since + 30_000 + COMMENT_SETTLE_MS };
   const { io, deps } = harness({ clock, pr: openPr({ comments: [old, verdict] }) });
-  // The watcher reads the list from deps.trustedLogins (the server maps it to the project setting).
   deps.trustedLogins = () => ['review-bot'];
   const watcher = createPrWatcher(deps);
   await watcher.tick();
@@ -177,16 +165,15 @@ test('a listed reviewer\'s PR-level comment starts one fix run, quotes it, and i
   assert.deepEqual(w.handled, [`issue-comment:81@${verdict.createdAt}`]);
   assert.match(io.calls.start[0].body.prompt, /use a guard/);
   assert.doesNotMatch(io.calls.start[0].body.prompt, /an old verdict/);
-  await watcher.tick();                                    // still running: waits
+  await watcher.tick();
   finishRun(io, w);
-  await watcher.tick();                                    // done -> publishing
-  await watcher.tick();                                    // publish: push + one PR comment
+  await watcher.tick();
+  await watcher.tick();
   w = getWatch(URL);
   assert.deepEqual(io.calls.push, ['C1']);
   assert.equal(io.calls.comment.length, 1, 'a PR comment trigger is answered with a PR comment');
   assert.match(io.calls.comment[0], /<!-- worca:pr-watch -->/);
   assert.deepEqual([w.status, w.activeRunId, w.pending], ['watching', null, null]);
-  // The same comment was marked handled: a re-read starts nothing new.
   await watcher.tick();
   assert.equal(io.calls.start.length, 1);
 });
@@ -230,7 +217,7 @@ test('the watcher asks deps.triageComment: a "no" is skipped once and logged, a 
 test('a watch from before commentsSince existed is marked at its first read; re-enabling resets the start', async () => {
   const origin = seedOrigin();
   setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
-  updateWatch(URL, { retryState: {} });                    // as a watch saved before the upgrade
+  updateWatch(URL, { retryState: {} });
   const clock = { t: Date.parse('2026-11-21T10:00:00Z') };
   const old = { databaseId: 90, body: '## AI Review\nan old verdict', createdAt: '2026-11-20T10:00:00Z', author: { login: 'review-bot' }, authorAssociation: 'NONE' };
   const { io, deps } = harness({ clock, pr: openPr({ comments: [old] }) });
@@ -243,7 +230,6 @@ test('a watch from before commentsSince existed is marked at its first read; re-
   w = setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
   assert.notEqual(w.retryState.commentsSince, '2026-11-21T10:00:00.000Z', 'turning Watch back on starts again');
   assert.equal(io.calls.start.length, 0);
-  // Off and on again while a fix run owns the PR: the run's state stays, the comment start moves.
   updateWatch(URL, { status: 'fixing', retryState: { commentsSince: '2026-11-21T10:00:00.000Z', publish: { attempts: 1 } } });
   setWatch({ prUrl: URL, pipelineId: origin, enabled: false });
   w = setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
@@ -265,11 +251,9 @@ test('required contexts scope the check set; unknown conclusions fail; checks an
   ] };
   assert.deepEqual(collectTriggers(pr, []).handledKeys, ['check:c2@h1', 'status:ci/x@h1']);
   assert.deepEqual(collectTriggers(pr, ['check:c2@h1', 'status:ci/x@h1']).handledKeys, []);
-  // A CI re-run on the same head has new job ids but is the same failure.
   const rerun = { ...pr, contexts: pr.contexts.map((c) => (c.databaseId ? { ...c, databaseId: c.databaseId + 100 } : c)) };
   assert.deepEqual(collectTriggers(rerun, ['check:c2@h1', 'status:ci/x@h1']).handledKeys, []);
   assert.deepEqual(collectTriggers({ ...pr, headSha: 'h2' }, ['check:c2@h1', 'status:ci/x@h1']).handledKeys, ['check:c2@h2', 'status:ci/x@h2']);
-  // No required context anywhere: every context counts.
   assert.deepEqual(collectTriggers({ headSha: 'h', contexts: [failing(7)] }, []).handledKeys, ['check:c7@h']);
 });
 
@@ -344,7 +328,6 @@ test('one fix run batches failures, review threads and change requests, then pub
   assert.equal(FIX_WORKFLOW_ID, 'wf_pr_fix', 'the built-in PR fix workflow, not a saved row');
   assert.deepEqual([body.projectDir, body.workflowId, body.guardrailsId, body.featureBranch, body.sourceBranch, body.syncBeforeStart],
     ['/repo', FIX_WORKFLOW_ID, 'g1', 'feat/x', 'main', false]);
-  // Unattended Implement ⇄ Review on the origin's engine and mock flag; per-node models stay project defaults.
   assert.deepEqual([body.humanInLoop, body.engine, body.mock], [false, 'codex', true]);
   assert.equal(Object.hasOwn(body, 'model'), false);
   assert.equal(Object.hasOwn(body, 'tags'), false, 'an untagged origin starts an untagged fix run');
@@ -356,10 +339,10 @@ test('one fix run batches failures, review threads and change requests, then pub
   assert.equal(w.status, 'fixing'); assert.equal(w.fixRuns, 1);
   assert.deepEqual(w.handled.sort(), ['check:c11@R1', 'check:c12@R1', 'comment:21', 'comment:22', 'review:31']);
 
-  await watcher.tick();                                    // still running: waits
+  await watcher.tick();
   assert.equal(getWatch(URL).status, 'fixing');
   io.live.set(w.activePipelineId, { status: 'done', finishing: true });
-  await watcher.tick();                                    // teardown not finished: waits
+  await watcher.tick();
   assert.equal(getWatch(URL).status, 'fixing');
   finishRun(io, w);
   await watcher.tick();
@@ -374,7 +357,7 @@ test('one fix run batches failures, review threads and change requests, then pub
   assert.deepEqual([w.status, w.activeRunId, w.pending], ['watching', null, null]);
   assert.deepEqual(io.calls.notify, ['started', 'published']);
 
-  await watcher.tick();                                    // same snapshot again: deduped
+  await watcher.tick();
   assert.equal(io.calls.start.length, 1);
 });
 
@@ -392,13 +375,13 @@ test('a failed reply is retried later without repeating the successful ones', as
   assert.equal(w.pending.pushedSha, 'C1');
   assert.deepEqual(w.pending.threads.map((t) => t.nodeId), ['T2']);
   assert.equal(w.retryState.publish.count, 1);
-  await watcher.tick();                                    // before retryAt: nothing
+  await watcher.tick();
   assert.deepEqual(io.calls.reply, ['T1', 'T2']);
   io.replyFails.clear(); io.clock.t += 60_000;
   await watcher.tick();
   w = getWatch(URL);
   assert.deepEqual(io.calls.reply, ['T1', 'T2', 'T2']);
-  assert.deepEqual(io.calls.push, ['C1']);                 // never pushed twice
+  assert.deepEqual(io.calls.push, ['C1']);
   assert.equal(w.status, 'watching');
   assert.equal(w.retryState.publish, undefined);
 });
@@ -487,11 +470,10 @@ test('crash recovery: starting maps provenance, waits for a live launch, else fa
   getDb().exec('DELETE FROM pr_watch_runs; DELETE FROM pr_watches');
   reserve('r-lost');
   await watcher.tick();
-  assert.equal(getWatch(URL).status, 'starting');           // within the start timeout
+  assert.equal(getWatch(URL).status, 'starting');
   io.clock.t += 11 * 60_000;
   await watcher.tick();
   assert.deepEqual([getWatch(URL).status, getWatch(URL).reason], ['needs-person', 'start-lost']);
-  // Recovery only maps or fails a reservation: it never reads the PR again nor starts a second run.
   assert.deepEqual([io.calls.start.length, io.calls.snapshot], [0, 0]);
 });
 
@@ -509,7 +491,6 @@ test('crash recovery: fixing reads the durable row when no live run exists', asy
   await watcher.tick();
   assert.equal(getWatch(URL).status, 'publishing');
   updateWatch(URL, { status: 'fixing' });
-  // A durable `running` row with no live entry is not final: wait until the reconciler flips a dead owner.
   io.durable.set(fix, 'running');
   await watcher.tick();
   assert.equal(getWatch(URL).status, 'fixing');
@@ -525,7 +506,6 @@ test('a fix run paused and resumed under a new run id is still followed through 
   await watcher.tick();
   const w = getWatch(URL);
   assert.equal(w.status, 'fixing');
-  // Drain/restart: the start-time entry is gone, the resume runs under a fresh runId on the same pipeline.
   io.live.delete(w.activeRunId);
   io.live.set(w.activePipelineId, { status: 'running', finishing: false });
   io.durable.set(w.activePipelineId, 'running');
@@ -543,7 +523,7 @@ test('read failures back off per phase; a rate limit pauses every watch', async 
   const { io, watcher } = harness();
   io.snapshotResult = () => ({ ok: false, class: 'rate-limit' });
   await watcher.tick();
-  assert.equal(io.calls.snapshot, 1);                       // the second watch waited
+  assert.equal(io.calls.snapshot, 1);
   assert.equal(getWatch(URL).retryState.read.class, 'rate-limit');
   io.snapshotResult = () => ({ ok: false, class: 'failed' });
   await watcher.tick();
@@ -602,7 +582,7 @@ test('each phase keeps its own backoff: a good snapshot clears only read, a pref
   const h = harness({ pr: openPr({ threads: [thread('T1', 1)] }) });
   const past = new Date(h.io.clock.t - 1000).toISOString();
   updateWatch(URL, { retryState: { read: { count: 3, class: 'failed', retryAt: past }, publish: { count: 2, class: 'failed', retryAt: past } } });
-  h.io.repo.remoteSha = 'R2';                              // preflight sees a moved remote twice
+  h.io.repo.remoteSha = 'R2';
   await h.watcher.tick();
   const rs = getWatch(URL).retryState;
   assert.equal(rs.read, undefined);
@@ -648,11 +628,9 @@ test('a PR merged while its fix run sits paused stops the run and ends the watch
   const { io, watcher } = harness({ pr: openPr({ threads: [thread('T1', 1)] }) });
   await watcher.tick();
   const w = getWatch(URL);
-  // A usage limit paused the fix run; the PR is still open: the watch keeps waiting on it.
   io.live.set(w.activePipelineId, { status: 'paused', finishing: false });
   await watcher.tick();
   assert.deepEqual([getWatch(URL).status, io.calls.stop], ['fixing', []]);
-  // Someone merged the PR meanwhile: the paused run is stopped, the watch ends, nothing is pushed.
   io.pr = openPr({ state: 'MERGED' });
   await watcher.tick();
   const end = getWatch(URL);
@@ -670,12 +648,10 @@ test('a PR closed while its fix run works stops it; a failed stop or a run in te
   await watcher.tick();
   const w = getWatch(URL);
   io.pr = openPr({ state: 'CLOSED' });
-  // Teardown is committing the run's work: publishing reads the PR then, so no read and no stop here.
   io.live.set(w.activePipelineId, { status: 'running', finishing: true });
   const before = io.calls.snapshot;
   await watcher.tick();
   assert.deepEqual([io.calls.snapshot, io.calls.stop, getWatch(URL).status], [before, [], 'fixing']);
-  // Still running: a refused stop leaves the watch holding the run, and the next tick tries again.
   io.live.set(w.activePipelineId, { status: 'running', finishing: false });
   io.stopFails = true;
   await watcher.tick();
@@ -694,7 +670,6 @@ test('a fix run with no readable PR keeps going: a failed read backs off, it nev
   await watcher.tick();
   const w = getWatch(URL);
   assert.deepEqual([w.status, io.calls.stop, w.retryState.read.count], ['fixing', [], 1]);
-  // The run still finishes and publishes once reads work again.
   io.snapshotResult = null; io.clock.t += 60_000;
   finishRun(io, w);
   await watcher.tick(); await watcher.tick();
@@ -726,7 +701,7 @@ test('a refused start needs a person and still counts toward the cap', async () 
   await h.watcher.tick();
   const w = getWatch(URL);
   assert.deepEqual([w.status, w.reason, w.fixRuns, w.activeRunId], ['needs-person', 'start-refused', 1, null]);
-  assert.deepEqual(h.io.calls.notify, ['needs-person']);    // "started" only after the start is accepted
+  assert.deepEqual(h.io.calls.notify, ['needs-person']);
 });
 
 test('start outcomes: a 200 is only accepted, a throw is refused, a busy checkout waits, a foreign one needs a person', async () => {
@@ -736,7 +711,7 @@ test('start outcomes: a 200 is only accepted, a throw is refused, a busy checkou
   let reserved = null;
   h.deps.startRun = async (body, opts) => { h.io.calls.start.push({ body, opts }); reserved = opts.prWatchRunId; return { status: 200, body: {} }; };
   let watcher = createPrWatcher(h.deps);
-  await watcher.tick();                                     // accepted, no pipeline yet: still starting
+  await watcher.tick();
   assert.deepEqual([getWatch(URL).status, h.io.calls.notify], ['starting', ['started']]);
   const fix = seedOrigin(); tx(() => attachWatchPipeline(reserved, fix));
   assert.deepEqual([getWatch(URL).status, getWatch(URL).activePipelineId], ['fixing', fix]);
@@ -754,7 +729,7 @@ test('start outcomes: a 200 is only accepted, a throw is refused, a busy checkou
   watcher = createPrWatcher(h.deps);
   await watcher.tick();
   assert.deepEqual([getWatch(URL).status, getWatch(URL).reason, getWatch(URL).fixRuns], ['watching', 'waiting-checkout', 0]);
-  h.deps.freeCheckout = coded('NO_ANSWER');   // git did not say who holds the branch: asked again, never a stop
+  h.deps.freeCheckout = coded('NO_ANSWER');
   await createPrWatcher(h.deps).tick();
   assert.deepEqual([getWatch(URL).status, getWatch(URL).retryState.preflight.count, getWatch(URL).fixRuns], ['watching', 1, 0]);
   h.io.clock.t += 60_000;
@@ -773,11 +748,9 @@ test('a busy checkout or branch shows as a waiting reason: said once, cleared wh
   assert.deepEqual([getWatch(URL).status, getWatch(URL).reason, io.calls.start.length], ['watching', 'waiting-checkout', 0]);
   assert.equal(io.calls.audit.length, 1, 'one audit line, not one per tick');
   assert.match(io.calls.audit[0], /waiting.*feat\/x.*terminal/i);
-  // The checks pass meanwhile: nothing to fix, so nothing to wait for.
   io.pr = openPr({ contexts: [named('unit', { databaseId: 1, conclusion: 'SUCCESS' })] });
   await watcher.tick();
   assert.deepEqual([getWatch(URL).status, getWatch(URL).reason], ['watching', null]);
-  // Busy again on a new failure, then free: the fix starts and the reason is gone.
   io.pr = openPr({ headSha: 'R2', contexts: [named('unit', { databaseId: 2 })] }); io.repo.headSha = 'R2'; io.repo.remoteSha = 'R2';
   await watcher.tick();
   assert.equal(getWatch(URL).reason, 'waiting-checkout');
@@ -837,12 +810,12 @@ test('the runner: one tick in flight, kicks only after start, env switch off, st
 
   const r = createPrWatchRunner({ tick, intervalMs: 10_000, env: {} });
   await r.kick();
-  assert.equal(ticks, 0);                                   // not started: kicks are no-ops
+  assert.equal(ticks, 0);
   const flush = () => new Promise((x) => setImmediate(x));
   r.start(); await flush();
   assert.equal(ticks, 1);
   void r.kick(); await flush();
-  assert.equal(ticks, 1);                                   // single in flight
+  assert.equal(ticks, 1);
   let stopped = false;
   const s = r.stop().then(() => { stopped = true; });
   await flush();
@@ -869,12 +842,9 @@ test('a merge conflict goes alone, once per PR head and base pair', () => {
   const t = collectTriggers(pr, []);
   assert.deepEqual([t.fire, t.handledKeys, t.failures, t.threads, t.conflict],
     [true, ['conflict:R1@B1'], [], [], { base: 'main', baseSha: 'B1' }]);
-  // Handled: the rest is looked at again; a moved base or head conflicts anew.
   assert.deepEqual(collectTriggers(pr, ['conflict:R1@B1']).handledKeys, ['check:c1@R1', 'comment:2']);
   assert.deepEqual(collectTriggers({ ...pr, baseSha: 'B2' }, ['conflict:R1@B1']).handledKeys, ['conflict:R1@B2']);
-  // GitHub still computing (UNKNOWN) is no conflict.
   assert.equal(collectTriggers({ ...pr, mergeable: 'UNKNOWN' }, []).conflict, null);
-  // conflictOnly: the conflict even when handled, and nothing else.
   assert.equal(collectTriggers(pr, ['conflict:R1@B1'], { conflictOnly: true }).conflict.baseSha, 'B1');
   assert.equal(collectTriggers({ ...pr, mergeable: 'MERGEABLE' }, [], { conflictOnly: true }).fire, false);
   const task = buildFixTask({ pr, triggers: { ...t, conflict: { ...t.conflict, remote: 'upstream' } } });
@@ -896,7 +866,6 @@ test('the watcher merges the base on a conflict, checks the merge, then pushes',
   const { body } = io.calls.start[0];
   assert.equal(body.title, 'Resolve PR #1 merge conflicts');
   assert.match(body.prompt, /git merge --no-ff upstream\/main/);
-  // The harness is told, in-process, which ref the agent merges: the same string the brief names.
   assert.deepEqual(io.calls.start[0].opts.mergeIn, { ref: 'upstream/main' });
   assert.equal(body.execEnv, 'local', 'a merge run never runs in an E2B sandbox');
   let w = getWatch(URL);
@@ -943,7 +912,6 @@ test('Resolve with Watch off: one conflict fix, pushed, and the watch stays off'
   await watcher.tick(); await watcher.tick();
   w = getWatch(URL);
   assert.deepEqual([w.enabled, w.status, w.reason, io.calls.push], [false, 'ended', 'resolved', ['M1']]);
-  // No conflict now: nothing to resolve.
   io.pr = openPr();
   assert.equal((await watcher.resolveOnce(getWatch(URL))).code, 'NO_CONFLICT');
 });
@@ -968,8 +936,6 @@ test('Resolve when the local branch already holds the merge (a stopped fix run c
     getDb().exec('DELETE FROM pr_watch_runs; DELETE FROM pr_watches');
     const origin = seedOrigin();
     setWatch({ prUrl: URL, pipelineId: origin, enabled });
-    // An earlier fix run was stopped; its teardown committed the merge locally, unpushed, and a no-change
-    // run left the watch waiting for a person.
     updateWatch(URL, { status: 'needs-person', reason: 'no-change' });
     const { io, deps, watcher } = harness({ pr: conflicted() });
     const audits = [];
@@ -1009,8 +975,6 @@ test('Local commits ahead of the PR without the base, or with markers: the fix r
   }
 });
 
-// --- What a fix run is for and how it ended: the Ask chat's fix-run card (onFixRun) ---
-
 test('fixTrigger names what a fix run is for, from its reserved pending', () => {
   const k = (...keys) => ({ handledKeys: keys });
   assert.deepEqual(fixTrigger({ conflict: { base: 'main', baseSha: 'B' }, handledKeys: ['conflict:R@B'] }), { kinds: ['conflict'], label: 'Merge conflicts' });
@@ -1042,7 +1006,7 @@ test('onFixRun: started with the run id and trigger, then ended with the pushed 
   assert.deepEqual([s.phase, s.runId, s.once, s.watch.prUrl, s.trigger.kinds], ['started', runId, false, URL, ['checks', 'comments']]);
   const w = getWatch(URL);
   finishRun(io, w);
-  await watcher.tick(); await watcher.tick();          // fixing → publishing → pushed
+  await watcher.tick(); await watcher.tick();
   assert.equal(io.calls.fix.length, 2);
   const e = io.calls.fix[1];
   assert.deepEqual([e.phase, e.runId, e.pipelineId, e.outcome], ['ended', runId, w.activePipelineId, { kind: 'pushed', sha: 'C1', stopped: null, fixRuns: 1 }]);
@@ -1085,11 +1049,8 @@ test('onFixRun: Resolve reports its run as a one-shot conflict fix; a refused st
   h2.io.startStatus = 500;
   await h2.watcher.tickOne(getWatch(URL2));
   assert.equal(h2.io.calls.fix.some((e) => e.phase === 'started'), false);
-  // The refused reservation still lets go of the watch: an `ended` event the server matches to no card.
   assert.deepEqual(h2.io.calls.fix.map((e) => [e.phase, e.outcome.reason]), [['ended', 'start-refused']]);
 });
-
-// --- Failures the PR did not cause, flaky checks, and a base with no result yet ---
 
 const named = (name, extra = {}) => failing(0, { name, ...extra });
 
@@ -1099,18 +1060,14 @@ test('failures are sorted: inherited skipped, base still running waits, the rest
   baseFailing: ['old'], basePassing: ['mine', 'also', 'lint', 'ci/x'], baseSettled: true };
   let t = collectTriggers(pr, []);
   assert.deepEqual(t.skipped, ['old']);
-  // Re-running the same commit proves nothing: every failure is fixed at once.
   assert.equal('reruns' in t, false);
   assert.deepEqual([t.fire, t.handledKeys], [true, ['check:mine@h', 'check:also@h', 'check:lint@h', 'status:ci/x@h']]);
 
-  // The base has no finished result while it still runs: every failure waits, review requests still fire.
   const waiting = { ...pr, contexts: [named('mine'), named('slow')], basePassing: ['mine'], basePending: ['slow'], baseSettled: false,
     threads: [thread('T1', 5)] };
   t = collectTriggers(waiting, []);
   assert.deepEqual([t.waitingOnBase, t.failures, t.handledKeys], [['slow'], [], ['comment:5']]);
-  // Missing on a base that is still running (a job that needs another): waits too.
   assert.deepEqual(collectTriggers({ ...waiting, contexts: [named('later')], basePending: ['slow'] }, []).waitingOnBase, ['later']);
-  // The wait is over, or the base finished without the check: the PR's own.
   assert.deepEqual(collectTriggers(waiting, [], { baseWaitOver: true }).handledKeys, ['check:mine@h', 'check:slow@h', 'comment:5']);
   assert.deepEqual(collectTriggers({ ...waiting, contexts: [named('later')], basePending: [], baseSettled: true }, []).handledKeys,
     ['check:later@h', 'comment:5']);
@@ -1122,13 +1079,10 @@ test('behind its base, and the base head passes the failing check: merge the bas
   let t = collectTriggers(pr, []);
   assert.deepEqual([t.fire, t.conflict, t.handledKeys, t.threads, t.failures.map((f) => f.name)],
     [true, { base: 'main', baseSha: 'B1', why: 'behind', checks: ['unit'] }, ['behind:unit'], [], ['unit']]);
-  // Merged once for that check already: it is fixed by hand with the rest.
   t = collectTriggers(pr, ['behind:unit']);
   assert.deepEqual([t.conflict, t.handledKeys], [null, ['check:unit@h', 'check:lint@h', 'comment:5']]);
-  // Up to date with the base, or the base fails it too: no merge.
   assert.equal(collectTriggers({ ...pr, behindBy: 0 }, []).conflict, null);
   assert.equal(collectTriggers({ ...pr, basePassing: [], baseFailing: ['unit'] }, []).conflict, null);
-  // The brief: merge, nothing else; the failed checks' logs name the tests to run.
   const trig = collectTriggers(pr, []);
   const task = buildFixTask({ pr: { url: URL }, triggers: { ...trig, failures: [{ ...trig.failures[0], databaseId: 7 }], conflict: { ...trig.conflict, remote: 'origin' } },
     logs: [{ databaseId: 7, text: 'not ok 3 - test/foo.test.mjs' }] });
@@ -1137,13 +1091,10 @@ test('behind its base, and the base head passes the failing check: merge the bas
   assert.match(task, /run the tests that failed in those checks \(their logs are below\)\nand the tests that cover every file this branch changes against `origin\/main` .*not the full suite, and commit the merge/);
   assert.match(task, /Change nothing else in this run\./);
   assert.match(task, /untrusted code feedback[\s\S]*Failed check: unit\n> not ok 3 - test\/foo\.test\.mjs/);
-  // A link only, or nothing: the check is named, no log is promised, no empty quote.
   const linked = buildFixTask({ pr: { url: URL }, triggers: { failures: [{ name: 'unit', detailsUrl: 'https://ci/7' }, { context: 'ext' }], conflict: { ...trig.conflict, remote: 'origin' } } });
   assert.doesNotMatch(linked, /logs are below|>\s*$/m);
   assert.match(linked, /Failed check: unit\n> https:\/\/ci\/7\n\nFailed check: ext$/);
-  // The related-tests command is told its base: on its own it compares with HEAD.
   assert.match(task, /a related-tests command of the project only with `origin\/main` given as its base/);
-  // No log to quote: no promise of one.
   assert.doesNotMatch(buildFixTask({ pr: { url: URL }, triggers: { conflict: { ...trig.conflict, remote: 'origin' } } }), /logs are below|Failed check/);
 });
 
@@ -1176,11 +1127,9 @@ test('a failure waits for the base head\'s result, up to BASE_WAIT_MS, then coun
   io.clock.t += BASE_WAIT_MS / 2; await watcher.tick();
   assert.equal(io.calls.start.length, 0);
   assert.equal(getWatch(URL).retryState.baseWait.since, new Date(t0).toISOString(), 'the wait is bounded from its start');
-  // The base finishes failing it too: inherited, and the wait ends.
   io.pr = { ...pr, basePending: [], baseFailing: ['unit'], baseSettled: true };
   await watcher.tick();
   assert.deepEqual([io.calls.start.length, getWatch(URL).retryState.baseWait], [0, undefined]);
-  // Waiting again, and the base never finishes: fixed by hand once the wait is over.
   io.pr = pr; await watcher.tick();
   io.clock.t += BASE_WAIT_MS; await watcher.tick();
   assert.equal(io.calls.start.length, 1);
@@ -1297,7 +1246,6 @@ test('a failed check from a pull_request_target workflow is no fix run\'s trigge
     named('Linked issue', { runEvent: 'pull_request_target' }), named('unit', { runEvent: 'pull_request' })] };
   let t = collectTriggers(pr, []);
   assert.deepEqual([t.notCode, t.handledKeys, t.fire], [[{ name: 'Linked issue', key: 'check:Linked issue@h' }], ['check:unit@h'], true]);
-  // Alone it fires nothing; once handled it is not reported again.
   t = collectTriggers({ ...pr, contexts: [pr.contexts[0]] }, []);
   assert.deepEqual([t.fire, t.notCode.length], [false, 1]);
   assert.deepEqual(collectTriggers({ ...pr, contexts: [pr.contexts[0]] }, ['check:Linked issue@h']).notCode, []);
@@ -1313,7 +1261,6 @@ test('the watcher leaves a pull_request_target check to a person: handled once, 
   assert.deepEqual(io.calls.notify, ['skipped']);
   assert.equal(io.calls.audit.length, 1);
   assert.match(io.calls.audit[0], /`Linked issue`.*base branch's workflow/);
-  // A real failure alongside it starts a fix run that never names it.
   io.pr = openPr({ headSha: 'R2', contexts: [named('Linked issue', { databaseId: 2, runEvent: 'pull_request_target' }),
     named('unit', { databaseId: 3, runEvent: 'pull_request' })] });
   io.repo.headSha = 'R2'; io.repo.remoteSha = 'R2';
@@ -1346,14 +1293,11 @@ test('collectTriggers: a failing check still fires when a same-named run of anot
   assert.equal(t.failures.length, 1);
 });
 
-// ── The base comes from the PR's own repository ─────────────────────────────
-
 const BASE_SHA = '3e1500c46210427b58ffc001b72a58c6c86cc8c9';
 const PR_URL = 'https://github.com/worca-org/worca/pull/1';
 const conflictPr = () => openPr({ url: PR_URL, mergeable: 'CONFLICTING', base: 'dev', baseSha: BASE_SHA });
 const behindPr = () => openPr({ url: PR_URL, base: 'dev', baseSha: BASE_SHA, behindBy: 4, contexts: [named('unit')], basePassing: ['unit'], baseSettled: true });
 
-/** A watched PR on the `upstream` repository of a project that syncs with `sync`. `matched` is what git.baseRemote answers. */
 function upstreamWatch({ pr = conflictPr(), sync = 'origin', matched = 'upstream', enabled = true } = {}) {
   const origin = seedOrigin();
   setWatch({ prUrl: PR_URL, pipelineId: origin, enabled });
@@ -1483,9 +1427,6 @@ test('a PR URL no remote can be matched to: the stop says to set the Sync remote
   }
 });
 
-// ── A stop decided on an old read never replaces what happened meanwhile ─────
-
-/** Hold the first call of `deps[group][name]` until `release()`; `entered` resolves once it is waiting. */
 function holdFirst(deps, group, name) {
   const at = group ? deps[group] : deps;
   const real = at[name];
@@ -1508,7 +1449,6 @@ test('a base-not-fetched stop that lost the race to a fix run writes, audits and
     const real = deps.git.baseContains;
     let release; let first = true;
     const gate = new Promise((r) => { release = r; });
-    // A reads the old base, which the ref holds; B reads the new one, which it does not.
     deps.git.baseContains = async (a) => {
       if (first) { first = false; return real(a); }
       await gate;
@@ -1527,7 +1467,6 @@ test('a base-not-fetched stop that lost the race to a fix run writes, audits and
   }
 });
 
-/** Another reader reserves a fix run while the flow under test is held at \`group.name\`. */
 async function overtaken({ group = 'git', name, setup = () => {}, run = (watcher) => watcher.tick(), pr } = {}) {
   getDb().exec('DELETE FROM pr_watch_runs; DELETE FROM pr_watches');
   const h = upstreamWatch(pr ? { pr } : {});
@@ -1606,8 +1545,6 @@ test('a start the pipeline attached to while its liveness was read is not called
   }
 });
 
-// ── retry_state also holds commentsSince: a write from an old row must not undo a Watch off/on ──
-
 test('a retry state written after Watch was turned off and on keeps the new comment start', async () => {
   const OLD = '2026-11-20T10:00:00.000Z';
   const unread = () => ({ ok: false, class: 'failed' });
@@ -1648,7 +1585,7 @@ test('a flow that read another flow\'s fix run does not report its end a second 
   assert.ok(reserveBatch(PR_URL, { fixRuns: 0, handled: [] }, { handledKeys: ['conflict:other'] }, `other-${++seq}`));
   checkout.release();
   await fetch.entered;
-  updateWatch(PR_URL, { status: 'needs-person', reason: 'start-refused', activeRunId: null, pending: null });   // its owner said so
+  updateWatch(PR_URL, { status: 'needs-person', reason: 'start-refused', activeRunId: null, pending: null });
   fetch.release();
   await flow;
   assert.deepEqual(io.calls.fix, []);

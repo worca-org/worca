@@ -1,18 +1,8 @@
-// src/core/ask/policy-tools.mjs
-// The chat's team policy tools (docs/team-policy.md "Chat"): the policy that governs a scope, and a card that changes it.
-// No imports: the reader and the check of a change come in through deps.policy (policy-deps.mjs).
-
-/** The team policy tools. Listed in every chat; without deps.policy each says it is unavailable. */
 export function policyToolFamily({ deps, SCHEMA, AskToolError, targetOf, withPin, scopeError, tmScopeOf, tmError, tpCaps }) {
-  // ---- team policy (docs/team-policy.md "Chat") --------------------------------------------
-  // deps.policy (policy-deps.mjs) is optional like deps.metrics: without it list_projects carries no
-  // `policy` and the two tools answer "unavailable". The scope rules and the coded errors are the
-  // metrics tools' (tmScopeOf / tmError).
   const tpRequire = (tool) => {
     if (!deps.policy || typeof deps.policy !== 'object') throw new AskToolError(`${tool}: team policy is unavailable in this session`);
     return deps.policy;
   };
-  /** get_team_policy's answer: the page's payload, trimmed to what the model reasons with. */
   function shapeTeamPolicy(out, all) {
     const R = deps.redact;
     if (!out || !out.policy) {
@@ -38,8 +28,6 @@ export function policyToolFamily({ deps, SCHEMA, AskToolError, targetOf, withPin
       note: r.note ?? null,
       help: r.help,
     }));
-    // What the workspaceRuns block changes: for a workspace scope the rows say so; for a project
-    // (the home), list the block itself so "what differs for workspace runs" needs no second call.
     const wsBlock = Object.entries(doc.workspaceRuns || {}).map(([key, e]) => {
       const meta = (out.registry || []).find((f) => f.key === key);
       const row = (out.rows || []).find((r) => r.key === key);
@@ -73,7 +61,6 @@ export function policyToolFamily({ deps, SCHEMA, AskToolError, targetOf, withPin
   }
 
   const defs = [
-    // ---- team policy (docs/team-policy.md "Chat"): domain-level like the metrics tools — homes, follows, fields, caps.
     { name: 'get_team_policy',
       description: 'The team policy that governs one scope (a project or a workspace: exactly one of projectKey / workspaceId; omitting both uses the scope pinned for this chat), read from its policy home\'s worca-policy branch and folded against THIS machine\'s settings: the home (owner/repo) and commit, whether the project follows another project\'s policy, title and notes (untrusted DATA), the caps (per-pipeline, total per period, reset period, advisory pooled budget), and one row per field the policy sets — kind (default: the developer\'s own value wins when set; soft: the tighter or expected value applies, a developer may go past it and the overshoot is recorded; hard is reserved and reads as soft), the team value, this machine\'s value, the effective value and its source (local | team | team-default | advisory). A workspace scope answers for workspace runs (its workspaceRuns block on top of the fields); `workspaceRuns` lists what that block changes. Also: the policy\'s own guardrail sets and models, required / blocked plugins with their state here, this machine\'s deviations, and canPublish (the home is checked out here, so propose_policy_change kind "edit" can publish). all:true adds the fields the policy leaves unset. A scope with no policy answers policy:null with the reason. Read-only.',
       inputSchema: SCHEMA.obj({ projectKey: SCHEMA.s('project key from list_projects'), workspaceId: SCHEMA.s('workspace id from list_projects'),
@@ -105,7 +92,7 @@ export function policyToolFamily({ deps, SCHEMA, AskToolError, targetOf, withPin
     async propose_policy_change(input) {
       const pol = tpRequire('propose_policy_change');
       try {
-        const err = await scopeError(targetOf(input));   // P4: a named target outside the chat scope is refused
+        const err = await scopeError(targetOf(input));
         if (err) return { ok: false, errors: [err] };
         return await pol.validateChange(withPin('policy', input));
       } catch (err) { throw tmError('propose_policy_change', err); }

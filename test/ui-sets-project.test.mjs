@@ -1,7 +1,3 @@
-// test/ui-sets-project.test.mjs — the project Sets tab (skills registry spec §6.5): the pill label "Sets" (key mcp),
-// "Skills in runs on X" from POST /api/mcp/preview's `skills` (qualified names, set links, statuses, skip reasons, the
-// blocked-layer and newer lines); the workspace Overview's read-only "Sets from member projects" (§6.6, F7) and the
-// Settings › Ask Worca block (§6.12).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -30,7 +26,6 @@ const SKILLS = {
   ],
   plugins: [{ setId: 'billing', setName: 'Billing', pluginName: 'billing', renamedPlugin: false, skills: ['pdf-tools', 'release-notes'] },
     { setId: 'general', setName: 'General', pluginName: 'general', renamedPlugin: false, skills: ['release-notes'] }],
-  // As P4's preview sends them: every skipped row carries its set's plugin name and the qualified name.
   skipped: [
     { setId: 'billing', setName: 'Billing', pluginName: 'billing', qualifiedName: 'billing:db-migrations', skillId: 'skill:library:db-migrations',
       name: 'db-migrations', reason: 'off', why: 'off' },
@@ -126,7 +121,6 @@ test('the project Sets tab paints Servers and Skills in runs on X; paintMcpResol
   assert.deepEqual([...host.querySelectorAll('h2')].map((x) => x.textContent), ['Servers in runs on billing']);
 });
 
-// ── the booted project page ──────────────────────────────────────────────────
 const html = readIndexHtml();
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 class WSStub { constructor() { WSStub.last = this; this._l = {}; } send() {} close() {}
@@ -178,7 +172,6 @@ test('the booted app: a project\'s pill reads "Sets" (key mcp) and shows Skills 
     [['alpha', '#projects/alpha-00000001/mcp'], ['beta', '#projects/beta-00000002/mcp']], 'each member links to its Sets tab');
 });
 
-// ── Task 8: the workspace Overview and Settings › Ask Worca ──────────────────
 const MEMBERS = [{ key: BILLING, name: 'billing' }, { key: SHOP, name: 'shop' }];
 
 test('workspace Overview: "Sets from member projects" — member chips with set counts, servers and skills with a From column; read-only', async () => {

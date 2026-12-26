@@ -1,6 +1,3 @@
-// test/api-sets.test.mjs — /api/sets (skills registry §7): the canonical name of the Sets API — every /api/mcp route answers
-// under it with the same handler — and a set's skills (PUT/DELETE /api/sets/:id/skills/:skillId). Boots the real express
-// app (imported ⇒ no port bind) against a sandboxed WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -21,7 +18,7 @@ const call = async (method, p, b) => {
   const r = await fetch(`${base}${p}`, { method, ...(b !== undefined ? { headers: JSONH, body: JSON.stringify(b) } : {}) });
   const text = await r.text();
   let body = null;
-  try { body = text ? JSON.parse(text) : null; } catch { /* express's own 404 page */ }
+  try { body = text ? JSON.parse(text) : null; } catch {}
   return { status: r.status, text, body };
 };
 const enc = encodeURIComponent;
@@ -71,7 +68,7 @@ test('/api/sets answers every /api/mcp route with its handler: sets, a set by id
   assert.equal(Object.hasOwn((await readMcpStore()).teams, 'acme/platform'), false, 'the Team routes answer too');
 
   const bogus = { target: { bogus: true } };
-  r = await call('POST', '/api/sets/preview', bogus);   // POST /api/mcp/preview is registered far above the alias
+  r = await call('POST', '/api/sets/preview', bogus);
   assert.deepEqual([r.status, r.body], [400, (await call('POST', '/api/mcp/preview', bogus)).body]);
   assert.match(r.body.error, /target must be/);
 
@@ -85,7 +82,7 @@ test('/api/sets bodies never set consent, hash, bases or seeded (the /api/mcp gu
     assert.equal(r.status, 400, k);
     assert.equal(r.body.error, `"${k}" cannot be set here`);
   }
-  for (const [method, p] of [['POST', '/API/SETS'], ['PUT', '/Api/Sets/billing']]) {   // Express routes ignore letter case; so does the alias
+  for (const [method, p] of [['POST', '/API/SETS'], ['PUT', '/Api/Sets/billing']]) {
     const r = await call(method, p, { name: 'X case', consent: 'x' });
     assert.deepEqual([r.status, r.body?.error], [400, '"consent" cannot be set here'], p);
   }
@@ -97,7 +94,6 @@ after(() => rmSync(pluginsDir, { recursive: true, force: true }));
 const LINT = 'skill:plugin:acme-tools/lint';
 const skillUrl = (set, id) => `/api/sets/${set}/skills/${enc(id)}`;
 const plain = (v) => JSON.parse(JSON.stringify(v));
-/** A linked plugin shipping skills/<name>/SKILL.md for each name (skills registry §3.3: plugin skills join the catalog). */
 async function linkSkills(plugin, names) {
   const files = Object.fromEntries(names.map((n) => [`skills/${n}/SKILL.md`, `---\nname: ${n}\ndescription: ${n} for ${plugin}\n---\n# ${n}\n`]));
   await linkPlugin(plugin, writeMcpPlugin(join(pluginsDir, plugin), { name: plugin, mcpServers: {}, files }));
@@ -112,7 +108,7 @@ test('PUT /api/sets/:id/skills/:skillId adds a skill or switches it; DELETE remo
   assert.deepEqual(r.body.skills.map((m) => [m.qualifiedName, m.enabled, m.reason, m.sourceLabel, m.description]),
     [['shop:deploy-checklist', true, null, 'acme-tools', 'deploy-checklist for acme-tools']]);
   assert.equal((await call('GET', '/api/sets')).body.sets.find((s) => s.id === 'shop').skillCount, 1);
-  r = await call('PUT', `/api/mcp/sets/shop/skills/${enc(DEPLOY)}`, { enabled: false });   // its /api/mcp twin
+  r = await call('PUT', `/api/mcp/sets/shop/skills/${enc(DEPLOY)}`, { enabled: false });
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(plain((await readMcpStore()).sets.shop.skills), [{ skill: DEPLOY, enabled: false }]);
   assert.equal((await call('PUT', skillUrl('general', LINT), { enabled: true })).status, 200, 'General holds skills');
@@ -148,7 +144,7 @@ test('skill routes refuse: bad ids 400, unknown set or skill 404, other body key
 
 test('Team set skills: never added or removed by hand; a home this machine has no policy for has none to switch', async () => {
   const TEAM = 'team-acme-platform-9333';
-  await setTeamSkillState('acme/platform', DEPLOY, { enabled: true, consent: 'c'.repeat(64) });   // kept state, no cached policy: greyed
+  await setTeamSkillState('acme/platform', DEPLOY, { enabled: true, consent: 'c'.repeat(64) });
   let r = await call('PUT', skillUrl(TEAM, DEPLOY), { enabled: false });
   assert.deepEqual([r.status, r.body.error], [409, 'Team set skills come from team policy and cannot be added here']);
   r = await call('PUT', skillUrl('team-nope-0000', DEPLOY), {});
@@ -160,7 +156,7 @@ test('Team set skills: never added or removed by hand; a home this machine has n
 
 test('a set whose id is an /api/sets noun (an older Worca made it) still reaches its skills at the canonical path', async () => {
   put('sets', { sets: { preview: { name: 'Preview', slug: 'preview', members: [] } } });
-  const r = await call('PUT', skillUrl('preview', LINT), {});   // /api/mcp/preview/skills/<id> answers nothing; /api/sets/:id/skills/:skillId does
+  const r = await call('PUT', skillUrl('preview', LINT), {});
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(plain((await readMcpStore()).sets.preview.skills), [{ skill: LINT, enabled: true }]);
   assert.equal((await call('DELETE', skillUrl('preview', LINT))).status, 200);
@@ -175,7 +171,7 @@ test('DELETE removes a skill entry this build cannot parse (a newer Worca wrote 
   r = await call('DELETE', skillUrl('shop', GIT));
   assert.equal(r.status, 200, r.text);
   assert.equal(Object.hasOwn((await readMcpStore()).sets.shop, 'skills'), false);
-  for (const id of ['skill: x', 'manual:pg', `skill:${'x'.repeat(1019)}`]) {   // the last one is 1025 characters
+  for (const id of ['skill: x', 'manual:pg', `skill:${'x'.repeat(1019)}`]) {
     r = await call('DELETE', skillUrl('shop', id));
     assert.deepEqual([r.status, r.body?.error], [400, 'invalid skill id'], id.slice(0, 20));
   }

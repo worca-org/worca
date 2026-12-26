@@ -1,6 +1,3 @@
-// test/ui-workflow-test-before-after.test.mjs — workflow tests 3b, Task 13 (U1–U3; boards 40–42 and their polish): the command
-// before and after the change, side by side; the before runs in Test a version's Time row; the before phase while the test runs.
-// The last tests build the models with the real runner, judge and service (beforePlanOf, progressOf, sideBySide) and render them.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -60,7 +57,6 @@ test('U1 (board 40): tests by name: broke first, then made pass and still pass; 
   assert.deepEqual(texts(box, '.wft-before-broke'), ['Tests it broke: 1 · "adds lines"'], 'red text, and the words say "broke"');
   assert.ok(box.classList.contains('is-bad'));
   assert.equal(root.querySelectorAll('.wft-before').length, 1, 'v2\'s try had no before run: nothing for it');
-  // It sits under the command's row, after the red "Not met" box.
   const row = box.parentElement;
   assert.ok(row.classList.contains('wft-crow'));
   assert.deepEqual([...row.children].slice(-2).map((n) => n.className), ['wft-why-cmd', 'wft-before is-bad']);
@@ -77,7 +73,6 @@ test('U1: nothing broke: a neutral block; 0 still shown for broke and made pass;
   assert.deepEqual(texts(box, '.wft-before-row'), ['Tests it broke: 0', 'Tests the change made pass: 0', 'Tests that passed before and still pass: 212',
     'Tests that failed before and still fail: 1 · "rounds three lines of 0.125 to 0.38"']);
   assert.equal(box.querySelectorAll('.wft-before-broke').length, 0);
-  // A failing test that is gone now is said, not red; a passing one that is gone makes the block and its line red.
   const goneFail = sbs(null, { ...ok, gone: { n: 1, names: ['old failing'] }, lostPass: { n: 0 } }).querySelector('.wft-before');
   assert.equal(goneFail.classList.contains('is-bad'), false);
   assert.equal(texts(goneFail, '.wft-before-row').at(-1), 'Tests that no longer run: 1 · "old failing"');
@@ -110,7 +105,6 @@ test('U1: failures only, exit code only (red when it broke), not run', () => {
   assert.deepEqual(texts(b, '.wft-before-broke'), ['Tests failing now that did not fail before: 1 · "src/a.test.js › t"', 'Passed: 212 before, 211 now']);
   assert.equal(b.querySelector('.hint').textContent, 'This test tool names only the tests that fail, so the tests that pass are counted, not named.');
   assert.ok(b.classList.contains('is-bad'));
-  // Failures by name: fewer passing now is red too, also when no new name fails; the same count is neutral.
   const fewer = sbs(null, { ...failures, failingNow: { n: 0, names: [] } }).querySelector('.wft-before');
   assert.ok(fewer.classList.contains('is-bad'));
   assert.deepEqual(texts(fewer, '.wft-before-broke'), ['Passed: 212 before, 211 now']);
@@ -119,7 +113,6 @@ test('U1: failures only, exit code only (red when it broke), not run', () => {
   const unread = sbs(null, { ...failures, failingNow: { n: 0, names: [] }, counts: { before: null, after: { passed: 3 } } }).querySelector('.wft-before');
   assert.equal(unread.classList.contains('is-bad'), false);
   assert.equal(texts(unread, '.wft-before-row').some((t) => t.startsWith('Passed:')), false, 'a count not read is not said');
-  // Exit code only, in its other states: never red.
   for (const [r, said] of [[{ beforeOk: true, afterOk: true }, 'It passed before the change too.'], [{ beforeOk: false, afterOk: false }, 'It failed before the change too.'],
     [{ beforeOk: false, afterOk: true }, 'It failed before the change, and passes now.'], [{ beforeOk: true, beforeTimedOut: true, afterOk: false }, 'Before the change, it ran longer than its time limit.']]) {
     const box = sbs(null, { ...exit, beforeTimedOut: false, ...r }).querySelector('.wft-before');
@@ -131,7 +124,6 @@ test('U1: failures only, exit code only (red when it broke), not run', () => {
   assert.equal(box.querySelector(':scope > span:not(.wft-before-h)').textContent, 'Worca could not run it before the change: the setup step failed.');
   assert.equal(box.classList.contains('is-bad'), false);
   assert.equal(texts(notRun, '.wft-dev-facts > span').some((t) => t.startsWith('Before the change')), false, 'not run: no fact under For developers');
-  // M1 follow-up: a "passes" check whose before run Worca could not make is still judged; its block says why.
   const failedRun = sbs(null, { ran: false, reason: 'error', text: 'EBUSY: resource busy' }).querySelector('.wft-before');
   assert.equal(failedRun.querySelector(':scope > span:not(.wft-before-h)').textContent, 'Worca could not run it before the change: EBUSY: resource busy.');
   assert.equal(failedRun.classList.contains('is-bad'), false);
@@ -145,7 +137,6 @@ test('U1: a command met shows its block too; a check that is not a command never
   assert.equal(notCmd.querySelectorAll('.wft-before').length, 0);
 });
 
-// Board 41 (polish 5): the Time row keeps 3a's line; the run before the change is a grey line of its own under it.
 const GB = 2 ** 30;
 const side = (use, short) => ({ use, label: short, short, want: 3, reusable: 0, reusableAt: null, perTryUsd: 1, savesUsd: 0 });
 const tvPlan = (before) => ({ a: side(2, 'v2'), b: side('draft', 'v3 draft'), examples: 1, tries: 3, perTryMs: 10 * 60000,
@@ -185,7 +176,6 @@ test('U2: several commands, a time never measured, one start point', async () =>
   assert.equal(one.querySelector('.wft-est-sub').textContent, 'First, npm test runs once on 1 start point: about 2 minutes');
 });
 
-// Board 42 (polish 6): the before phase while the test runs.
 const progressModel = (before, over = {}) => ({ run: { id: 9, kind: 'compare', status: 'running', stopReason: null, stopDetail: null, tries: 1, a: 2, b: 'draft', exampleIds: [1] },
   title: 'Testing your v3 draft', done: 0, total: 2, costUsd: 0, estimateUsd: 2, capUsd: 10, minutesLeft: 20, takenMs: null, quick: null,
   rows: [{ exampleId: 1, name: 'Ticket 482', label: 'v2', dots: ['waiting'], summary: 'Waiting', now: null }],
@@ -221,7 +211,6 @@ test('U3 (board 42): while the test runs, the "Before the tries" card', () => {
   assert.equal(paintProgress(stopped).querySelector('.wft-before-now'), null, 'only while the test runs');
 });
 
-// Fix round 1 (review Important 1): board 42 also shows what each try will do, under "Before the tries", no step current.
 const BEFORE_PHASES = { before: true, phase: null, start: { ref: 'main', short: 'abc1234', at: AT }, setupCmd: 'npm ci' };
 test('U3 (board 42): before any try, "What happens in each try" sits under "Before the tries", no step current, the board\'s hint', () => {
   const p = progressModel({ exampleId: 1, exampleName: 'Ticket 482', cmd: 'npm test', phase: 'setup', n: 1, of: 2, startedMs: Date.now() },
@@ -237,7 +226,6 @@ test('U3 (board 42): before any try, "What happens in each try" sits under "Befo
   assert.equal(card.querySelector('[aria-current]'), null);
   assert.equal(card.querySelectorAll('.sr-only').length, 0, 'nothing said done');
   assert.equal(card.querySelector(':scope > .hint').textContent, 'Up to three tries run at once, each in its own copy of the project.');
-  // No setup command: no setup step, as in a try.
   const noSetup = paintProgress({ ...p, project: { phases: { ...BEFORE_PHASES, setupCmd: null }, disk: null, setupStop: null } });
   assert.deepEqual(texts(noSetup, '.wft-ph b'), ['Preparing a copy of the project', 'Working', 'Checking']);
 });
@@ -268,7 +256,6 @@ test('U1: a cut test list never makes "no longer run" red, and says it was cut',
   const whole = sbs(null, { ...ok, gone: { n: 2, names: ['x', 'y'] }, lostPass: { n: 2 } }).querySelector('.wft-before');
   assert.ok(whole.classList.contains('is-bad'));
   assert.equal(whole.querySelector(':scope > .hint'), null);
-  // A test it broke is still red on a cut list.
   assert.ok(sbs(null, { ...TESTS_LEVEL, truncated: true }).querySelector('.wft-before').classList.contains('is-bad'));
 });
 
@@ -285,13 +272,10 @@ test('U1/U3 styles: the block, its red state and the card are in workflow-tests.
   assert.match(css, /\.wft-before\{[^}]*grid-column:1 \/ -1/, 'the block spans the whole row');
   assert.match(css, /\.wft-before\.is-bad\{[^}]*background:var\(--red-bg\)/);
   assert.match(css, /\.wft-before-broke\{[^}]*color:var\(--red-ink-strong\)/);
-  // Controller decision 1 (phone width): the notes must not sit in a sideways-scrolling table. At ≤ 700 px the checks table
-  // already stacks into one column (browser check H2), so the notes span the phone's width under their check.
   const phone = css.split('\n').find((l) => l.startsWith('@media (max-width:700px)') && l.includes('.wft-crows'));
   assert.ok(phone && /\.wft-crows,\.wft-crows\.is-one\{min-width:0;\}/.test(phone) && phone.includes('.wft-crow,.wft-crow.is-one{grid-template-columns:minmax(0,1fr);'));
 });
 
-// ── End to end: the real runner, judge and service shapes (Task 10 review) ─────────────────────────────────────────────
 const WF = 'wf_bauI';
 const SHA = 'a'.repeat(40);
 const pin = { key: 'tickets-1a2b3c4d', startSha: SHA, startRef: 'main', startAt: AT, startCommit: SHA, changes: null, setupCmd: 'npm ci' };
@@ -382,8 +366,7 @@ test('end to end U3: progressOf\'s `before` (the runner\'s beforeNowOf) reaches 
   const card = paintProgress(p).querySelector('.wft-before-now');
   assert.equal(card.querySelector('.wft-before-now-line').textContent, 'Running npm test on the start point of Ticket 482 · 1 of 1');
   assert.equal(card.querySelector('.wft-before-now-phase').textContent, 'Running setup');
-  // Fix round 1 (board 42): no try yet, so the steps come from the plan: the first project example's start point and setup.
-  assert.deepEqual(p.project.phases, { before: true, phase: null, start: { ref: 'main', short: SHA.slice(0, 7), at: AT, key: 'tickets-1a2b3c4d', sha: SHA }, setupCmd: 'npm ci' });   // U-T14 (F26): key and sha let the route read the subject
+  assert.deepEqual(p.project.phases, { before: true, phase: null, start: { ref: 'main', short: SHA.slice(0, 7), at: AT, key: 'tickets-1a2b3c4d', sha: SHA }, setupCmd: 'npm ci' });
   const ph = paintProgress(p).querySelector('.wft-phases');
   assert.deepEqual(texts(ph, '.wft-ph .s').slice(0, 2), ['From main · 28 Oct', 'npm ci']);
   assert.equal(ph.querySelector('.is-now'), null);
@@ -392,8 +375,6 @@ test('end to end U3: progressOf\'s `before` (the runner\'s beforeNowOf) reaches 
   await runner.idle(run.id);
 });
 
-// Mock browser check, finding 4 (board 41's "time not known yet"): with no per-try time yet (the first test of a workflow, a
-// mock-only setup), the Time row still shows, says so, and keeps the "First, ... runs once" line under it.
 test('U2: the per-try time not known yet: the Time row says so and the before line stays', async () => {
   const doc = await tvDialog({ ...tvPlan({ runs: 2, ms: null, cmd: 'npm test' }), perTryMs: null });
   const time = doc.querySelector('.wft-est-row.is-time');
@@ -404,8 +385,6 @@ test('U2: the per-try time not known yet: the Time row says so and the before li
   assert.equal(doc.querySelector('.wft-est-row.is-total > span').textContent, 'Total', 'the time is in its row, not in Total');
 });
 
-// Mock browser check, finding 7 (board 41): the separator belongs above the first cost row, never between the Time row and
-// its grey "First, ..." line.
 test('U2 style: the separator sits above the first cost row, not above the before line', async () => {
   const doc = await tvDialog(tvPlan({ runs: 2, ms: 4 * 60000, cmd: 'npm test' }));
   const css = readStyleCss();
@@ -419,15 +398,12 @@ test('U2 style: the separator sits above the first cost row, not above the befor
   assert.ok(firstCost.textContent.startsWith('3 tries of'));
 });
 
-// Mock browser check, finding 8 (board 42): during the before phase the tries' column already reads "Now" (every row "Waiting").
 test('U3 (board 42): the progress table\'s last column reads "Now" during the before phase', () => {
   const root = paintProgress(progressModel({ exampleId: 1, exampleName: 'Ticket 482', cmd: 'npm test', phase: 'copy', n: 1, of: 1, startedMs: Date.now() }));
   assert.deepEqual(texts(root, '.wft-prow.is-head > span'), ['Example', 'Tries', 'Now']);
   assert.equal(paintProgress(progressModel(null)).querySelector('.wft-prow.is-head').lastChild.textContent, 'So far', 'no before phase: as before');
 });
 
-// Mock browser check, findings 9 and 10 (boards 36, 40, 44): a check's command, folders and patterns are set in code in the side by
-// side's rows too; a cell's value is one piece next to its dot, so on a phone it wraps beside the dot, never under the label.
 test('side by side: check names in code; a cell\'s value beside its dot on a phone', () => {
   const root = sbs(null, null, { met: false, value: 'Changed test/feature.test.mjs' });
   const row = [...root.querySelectorAll('.wft-crow')].find((r) => r.textContent.startsWith('The command'));
@@ -439,7 +415,6 @@ test('side by side: check names in code; a cell\'s value beside its dot on a pho
   assert.match(css, /\.wft-crow \.code[^{]*\{[^}]*font-family:var\(--mono\)/, 'the code in a check\'s name is set in the code font');
   const phone = css.split('\n').filter((l) => l.startsWith('@media (max-width:700px)')).join('\n');
   assert.match(phone, /\.wft-crow \[data-label\] > \.wft-res-v\{[^}]*flex:1 1 0/, 'on a phone the value takes the rest of the dot\'s line');
-  // UI nits #1: at 1440 px the 130 px cell broke the path inside its name ("test/feature.test.mj" | "s"); it may now break after "/".
   assert.equal(cell.querySelector('.wft-res-v').innerHTML, 'Changed test/<wbr>feature.test.mjs');
 });
 

@@ -1,5 +1,3 @@
-// test/server-started-by-source.test.mjs — pipelines.started_by_source: which identity source named the
-// starter (decides `HASH@shared` in the team metrics record). Set where startedBy is resolved, never from an HTTP body.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -23,7 +21,7 @@ async function untilRecorded(runId, ms = 30000) {
   throw new Error(`run ${runId} never got a pipeline row`);
 }
 async function stopRun(entry) {
-  try { entry.orch.stop(); } catch { /* already over */ }
+  try { entry.orch.stop(); } catch {}
   for (let i = 0; i < 400 && !settled.has(String(runs.get(entry.id)?.status || '')); i++) await new Promise((r) => setTimeout(r, 50));
 }
 const post = (p, b, headers = {}) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(b) });

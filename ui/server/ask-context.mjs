@@ -1,5 +1,3 @@
-// ui/server/ask-context.mjs — what a chat turn is told: the page the person has open, the files and runs a message names, and
-// the system prompt.
 import path from 'node:path';
 import process from 'node:process';
 import { lookupPipelineRow, findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
@@ -34,11 +32,6 @@ import { isValidTimeZone, formatInstant } from '../../src/shared/schedule/recurr
 import { askSecurityFacts } from '../../src/core/ask/security-deps.mjs';
 
 export function createAskContext(ctx) {
-/** lookupPipelineRow/findPipelineRowById return the RAW `SELECT * FROM pipelines`
- *  row: snake_case columns, and `branch` is a JSON DOCUMENT
- *  ({source, feature, worktreeDir, …}), not a branch name. Reading
- *  row.startedAt/row.branch directly loses the date and pastes a JSON blob into
- *  the [worca context] line (dry-run-verified). */
 function askRunFromPipelineRow(row) {
   let branchObj = null;
   if (typeof row.branch === 'string') {
@@ -58,7 +51,6 @@ function askRunFromPipelineRow(row) {
   };
 }
 
-/** #397 selector PATCH body: {pinned:false} | {pinned:true, projectKey|workspaceId}. */
 function askValidateScope(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'scope must be an object' };
   if (typeof raw.pinned !== 'boolean') return { ok: false, error: 'scope.pinned must be true or false' };
@@ -70,8 +62,6 @@ function askValidateScope(raw) {
   return { ok: true, scope: { pinned: true, [keys[0]]: cv.context[keys[0]] } };
 }
 
-/** One chat turn's web access: settings ⊕ the pinned project's team policy ⊕ the hosts this chat's web
- *  cards allowed "for this chat". Never throws: a failure reads as off. */
 function askWebAccessFor(threadId, pageCtx) {
   try {
     const pinned = chatScopeOf(pageCtx || {});
@@ -82,32 +72,22 @@ function askWebAccessFor(threadId, pageCtx) {
   }
 }
 
-/** The system prompt of ONE Ask turn: the rules, the catalog, the scripts section — always: draft_script is an Ask tool
- *  whatever the "Create and run scripts" pref (W20) says, and that pref only adds the save_script / test_script line
- *  (`edits`) — with the runtimes this host actually has (the python probe, cached 60 s); plus the web section when `web`
- *  (askWebAccess() for this turn) is on, and the MCP servers section when the turn has registry copies (`mcp`,
- *  askMcpPromptInput()). Memory is mounted, not rendered. */
 async function askSystemPromptFor(catalog, { web = null, mcp = null, commands = false, engine = 'claude', chat = null, tabs = false, design = false, designChat = false, widgets = false } = {}) {
   const scripts = { ...(await askScriptPromptInput({ enabled: true })), edits: scriptToolsEnabled() };
   return askBuildSystemPrompt(catalog, { scripts, deployment: ctx.DEPLOYMENT, web, mcp, commands, tabs, design, designChat, git: gitAvailable(),
     ...(engine !== 'claude' ? { engine } : {}), ...(chat ? { chat } : {}), vault: true, ...(widgets ? { widgets: true } : {}) });
 }
 
-/** start_design rides the tab bridge of a plain chat with the design flag on, a chat with designs too (it holds several,
- *  and a new one becomes its active design); never a Workflows chat's. The prompt (askSystemPromptFor) and the bridge
- *  (askTabBridge) both ask this. */
 function askDesignHandoff(threadId) {
   if (!flagEnabled('design')) return false;
   try { const t = askGetThread(threadId); return !!t && !t.mode; } catch { return false; }
 }
 
-/** The Workflows chat's system prompt (D10): composer rules + catalog + scripts/web — no MCP, no commands, no hosting rule. */
 async function askComposerSystemPromptFor(catalog, { web = null, engine = 'claude' } = {}) {
   // Why: With scriptTools off draft_script still works: without this contract its scripts would fail.
   return askBuildComposerSystemPrompt(catalog, { scripts: await askScriptPromptInput({ enabled: true }), web, ...(engine !== 'claude' ? { engine } : {}) });
 }
 
-/** "scheduled Sat Sep 19, 02:00 (run 1a2b…)" / "repeats: Every weekday at 02:00 (sch_…)" / "proposes: …" — or ''. */
 function askCardScheduleLine(b, tz = null) {
   if (b.state === 'scheduled' && b.scheduleId) return `repeats: ${b.sentence || ''} (${b.scheduleId})`;
   if (b.state === 'scheduled' && b.after) return `after ‘${b.after.title || b.after.id}’ (run ${b.runId})`;
@@ -121,8 +101,6 @@ function askCardScheduleLine(b, tz = null) {
   return '';
 }
 
-/** One run's header shape by pipeline id, scoped to a store key when known (any key otherwise), or null.
- *  `home` = the run's #history route prefix (context chips); never rendered into the header. */
 function askRunByPipelineId(pipelineId, key) {
   const row = (key ? lookupPipelineRow(key, pipelineId) : null) || findPipelineRowById(pipelineId);
   if (!row) return null;
@@ -130,9 +108,6 @@ function askRunByPipelineId(pipelineId, key) {
   return { ...askRunFromPipelineRow(row), home };
 }
 
-/** A live run's header shape from the runs Map (the app run id), or null. `home` (context chips) only
- *  once the pipeline id is known: the run-id prefix fallback is not the id a later turn resolves, so
- *  contextEntries skips a run without one. (The LIVE entry really is camelCase — no row mapping.) */
 function askLiveRun(runId) {
   const entry = ctx.runs.get(runId);
   if (!entry) return null;
@@ -145,9 +120,6 @@ function askLiveRun(runId) {
   };
 }
 
-/** Conversation chips: resolve one finished turn's mentioned refs (contexts.mjs mentionedRefs) exactly like
- *  the page's — project and workspace names, a run's title and home, a live run through the runs Map —
- *  dropping any that do not resolve. Each entry is marked source 'chat'. Lookups are individually guarded. */
 async function resolveAskMentions(refs) {
   let projects = null;
   const out = [];
@@ -166,7 +138,7 @@ async function resolveAskMentions(refs) {
       } else if (ref.kind === 'liveRun') {
         header.run = askLiveRun(ref.id);
       }
-    } catch { /* an unresolved ref earns no chip */ }
+    } catch {}
     for (const e of askContextEntries({}, header)) out.push({ ...e, source: 'chat' });
   }
   return out;
@@ -175,55 +147,46 @@ async function resolveAskMentions(refs) {
 // Why: A lookup that throws may only lose its own line: outside a catch it fails the whole chat turn.
 async function resolveAskContext(threadId, pageCtx = {}, listedAttachments = [], currentMessageId = null, { signedIn = null } = {}) {
   const out = { now: new Date().toISOString() };
-  // Where worca runs (absent on a local install) and who the sign-in proxy verified for this request.
   try {
     const facts = deploymentFacts(process.env, { remoteMode: ctx.REMOTE_MODE, projectsRoot: getProjectsRoot() });
-    if (facts) out.deployment = facts; out.security = await askSecurityFacts({ proxyStatus: () => ctx.proxyHost.status() }) || undefined;   // the security: line (setup, broker, agent users, network, proxy login, default sandbox)
-  } catch { /* absent line */ }
+    if (facts) out.deployment = facts; out.security = await askSecurityFacts({ proxyStatus: () => ctx.proxyHost.status() }) || undefined;
+  } catch {}
   if (typeof signedIn === 'string' && signedIn) out.signedIn = signedIn;
   const scope = chatScopeOf(pageCtx);
-  if (scope) out.pinned = true; else out.noProject = true;   // #397: the [pinned by the user] marker; P4: the [No project] line
-  if (pageCtx.timeZone) out.timeZone = pageCtx.timeZone;   // validated IANA name; the header adds the user's clock
+  if (scope) out.pinned = true; else out.noProject = true;
+  if (pageCtx.timeZone) out.timeZone = pageCtx.timeZone;
   if (pageCtx.view) out.view = pageCtx.view;
-  if (pageCtx.diffPath) out.diffPath = pageCtx.diffPath;   // client-supplied, already length-checked by validateClientContext
-  if (pageCtx.runPage) out.runPage = pageCtx.runPage;       // an enum (RUN_PAGE_PARTS), validated the same way
+  if (pageCtx.diffPath) out.diffPath = pageCtx.diffPath;
+  if (pageCtx.runPage) out.runPage = pageCtx.runPage;
   try {
-    // P4: the project line comes from the chat scope only (by key), never from a projectDir.
     if (scope?.projectKey) {
       const p = (await listProjects()).find((x) => x.key === scope.projectKey);
       if (p) out.project = { name: p.name, key: p.key, sourceBranch: chatSourceBranchMode({ projectKey: p.key }) };
     }
-  } catch { /* absent line */ }
+  } catch {}
   try {
     if (scope?.workspaceId) {
       const ws = await readWorkspace(scope.workspaceId);
       if (ws) {
-        // readWorkspace returns {id, name, projectPaths, projectKeys, …} — there
-        // is NO per-member name object (the {projectName} shape is a local
-        // /api/run construction in run-start-targets.mjs). Member display names are
-        // the path basenames, same as that precedent.
         out.workspace = {
           name: ws.name, id: ws.id,
           members: (ws.projectPaths || []).map((p) => path.basename(p)).filter(Boolean), sourceBranches: (ws.projectKeys || []).map((key) => ({ key, ...chatSourceBranchMode({ projectKey: key }) })),
         };
       }
     }
-  } catch { /* absent line */ }
-  // Ask worca beside the page: the project / workspace PAGE on screen ("on screen: …" + a topic chip) when it is not
-  // the scope. Names only, by key; never the scope, never a tool target.
+  } catch {}
   try {
     if (pageCtx.pageProjectKey && pageCtx.pageProjectKey !== scope?.projectKey) {
       const p = (await listProjects()).find((x) => x.key === pageCtx.pageProjectKey);
       if (p) out.pageProject = { name: p.name, key: p.key };
     }
-  } catch { /* absent line */ }
+  } catch {}
   try {
     if (pageCtx.pageWorkspaceId && pageCtx.pageWorkspaceId !== scope?.workspaceId) {
       const ws = await readWorkspace(pageCtx.pageWorkspaceId);
       if (ws) out.pageWorkspace = { name: ws.name, id: ws.id };
     }
-  } catch { /* absent line */ }
-  // The Team metrics page's selection (validated slugs); only the scope NAME is resolved here.
+  } catch {}
   try {
     if (pageCtx.tmScope) {
       const [kind, tmId] = pageCtx.tmScope.split(':');
@@ -234,8 +197,7 @@ async function resolveAskContext(threadId, pageCtx = {}, listedAttachments = [],
         out.teamMetrics = { kind, id: tmId, name, range: pageCtx.tmRange || 'this-month', groupBy: pageCtx.tmGroupBy || null, filter: pageCtx.tmFilter || null };
       }
     }
-  } catch { /* absent line */ }
-  // The Team policy page's scope (validated slug): its name and, from the local cache only (no git), its home.
+  } catch {}
   try {
     if (pageCtx.tpScope) {
       const [kind, tpId] = pageCtx.tpScope.split(':');
@@ -253,7 +215,7 @@ async function resolveAskContext(threadId, pageCtx = {}, listedAttachments = [],
         }
       }
     }
-  } catch { /* absent line */ }
+  } catch {}
   try {
     if (pageCtx.pipelineId) {
       const run = askRunByPipelineId(pageCtx.pipelineId, scope?.workspaceId ? `workspaces/${scope.workspaceId}` : out.project?.key);
@@ -262,11 +224,10 @@ async function resolveAskContext(threadId, pageCtx = {}, listedAttachments = [],
       const run = askLiveRun(pageCtx.runId);
       if (run) out.run = run;
     }
-  } catch { /* absent line */ }
+  } catch {}
   try {
     const links = askListRunLinks(threadId).slice(0, ASK_LIMITS.headerRuns).map((l) => {
       const live = ctx.runs.get(l.runId);
-      // An ended run outranks the link's stored word (#1659): a `worca stop` rewrites no link.
       const saved = l.pipelineId ? findPipelineRowById(l.pipelineId) : null;
       const ended = saved && ENDED_SET.has(saved.status) ? saved.status : '';
       return {
@@ -276,28 +237,23 @@ async function resolveAskContext(threadId, pageCtx = {}, listedAttachments = [],
       };
     });
     if (links.length) out.linkedRuns = links;
-    // Plan 08 (D4): the run this thread follows (its newest link), read-only, for propose_changes.
     try { const l = askListRunLinks(threadId)[0]; const s = l && l.pipelineId ? runThreadFacts(runLandingFacts(l.pipelineId, ctx.factDeps)?.run) : null; if (s) out.followed = s; }
-    catch { /* absent line */ }
+    catch {}
     const cards = [];
     for (const m of askListMessages(threadId)) {
       if (!Array.isArray(m.blocks)) continue;
       for (const b of m.blocks) {
         if (!(b && b.kind === 'card')) continue;
-        // P3 (PD25): a workflow card names its workflow, its id once saved; a run card keeps its pre-P3 line.
         const wf = !!(b.card && b.card.type === 'workflow');
-        if (wf && b.state === 'building') continue;   // transient (no name yet) — never worth a header line
-        // Workflows chat (D13): a composer card names its type, state and name — never the run-card shape.
+        if (wf && b.state === 'building') continue;
         const cc = composerHeaderCard(b);
         if (cc) { cards.push(cc); continue; }
-        if (b.card && b.card.type === 'run-sequence') { cards.push({ id: b.id, type: 'run-sequence', state: b.state === 'proposed' && b.starting ? 'starting' : b.state, count: Array.isArray(b.card.members) ? b.card.members.length : 0, targetName: b.card.projectName || '', ...(b.card.plansFirst ? { plansFirst: true } : {}) }); continue; }   // 05-5 (C15); chat flow C16
-        // worca Chat P2: a receipt, a stop warning or a pull-request offer in one line — the next turn sees a revert.
+        if (b.card && b.card.type === 'run-sequence') { cards.push({ id: b.id, type: 'run-sequence', state: b.state === 'proposed' && b.starting ? 'starting' : b.state, count: Array.isArray(b.card.members) ? b.card.members.length : 0, targetName: b.card.projectName || '', ...(b.card.plansFirst ? { plansFirst: true } : {}) }); continue; }
         if (b.card && (b.card.type === 'receipt' || b.card.type === 'run-stop' || b.card.type === 'pull-request' || b.card.type === 'ship'
           || b.card.type === 'changes' || b.card.type === 'route' || b.card.type === 'req-change' || b.card.type === 'sequence-stop')) {
           cards.push({ id: b.id, type: b.card.type, state: b.state, summary: chatActionSummary(b.card) });
           continue;
         }
-        // Every other summary card (the one list the prompt reads too); a type missing here read as a run card.
         if (b.card && CARD_TYPES.has(b.card.type)) { cards.push({ id: b.id, type: b.card.type, state: b.state, summary: b.card.summary || '' }); continue; }
         cards.push(wf
           ? {
@@ -307,31 +263,23 @@ async function resolveAskContext(threadId, pageCtx = {}, listedAttachments = [],
           : {
             id: b.id, state: b.state === 'proposed' && b.starting ? 'starting' : b.state, workflowId: b.card && b.card.workflowId,
             targetName: (b.card && (b.card.projectName || b.card.workspaceName)) || '',
-            // A scheduled (or schedule-proposing) run card says when, so the model never re-proposes it.
             ...(askCardScheduleLine(b, pageCtx.timeZone) ? { schedule: askCardScheduleLine(b, pageCtx.timeZone) } : {}),
             ...(b.card && b.card.source ? { task: `${b.card.source.plugin}/${b.card.source.sourceId} ${b.card.source.taskId}` } : {}),
           });
       }
     }
     if (cards.length) out.cards = cards.slice(-ASK_LIMITS.headerCards);
-    // §6.5: the CURRENT message's non-inlined files, then EARLIER attachments
-    // newest first — inlined current files must not be double-listed, so the
-    // earlier set excludes the whole current message, not just `listed` ids.
     const earlier = askListAttachments(threadId)
-      .filter((a) => a.messageId != null && (!currentMessageId || a.messageId !== currentMessageId))   // uploads only: a show_files copy never takes a header slot
+      .filter((a) => a.messageId != null && (!currentMessageId || a.messageId !== currentMessageId))
       .slice(-ASK_LIMITS.headerAttachments)
       .reverse()
       .map((a) => ({ id: a.id, name: a.name, bytes: a.bytes, kind: a.kind, mime: a.mime }));
     const atts = [...listedAttachments.map((a) => ({ id: a.id, name: a.name, bytes: a.bytes, kind: a.kind, mime: a.mime })), ...earlier];
     if (atts.length) out.attachments = atts.slice(0, ASK_LIMITS.headerAttachments);
-  } catch { /* absent lines */ }
+  } catch {}
   return out;
 }
 
-/** R-F: whenever mock mode is on, EVERY ask spawn carries markers. The card is
- *  the mock propose_run INPUT, derived from page context so a seeded project/
- *  workspace validates and an empty context exercises the rejection notice. Chat flow C16: `planFirst` carries the
- *  two workflow ids "plan first" needs, picked by the catalog's marks (planningPair); the mock strips it from the card. */
 function mockAskCard(pageCtx = {}, text = '', catalog = null) {
   const target = pageCtx.workspaceId
     ? { workspaceId: pageCtx.workspaceId }

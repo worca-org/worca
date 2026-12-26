@@ -1,10 +1,3 @@
-// test/orchestrator-resume-model.test.mjs
-// A run started with a run-level model (`worca --model <id>`, the UI's start pair)
-// keeps it across a pause: the resume point carries `claude: {model, effort}`, and
-// a resume that names no model of its own spawns every inheriting node with it —
-// so a bridged model's routing env follows too (resolveModelEnv is keyed by the id).
-// A saved model that left the catalog is dropped with a warning (today's default),
-// and a point written before this field resumes exactly as before.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -15,7 +8,6 @@ import { okClarifier, outsOf, pausingOnce } from './helpers/orchestrator-runners
 
 useTempHome(after);
 
-/** Records every spawn's model; pauses the run once, on the first producer. */
 function recording(getOrch, seen) {
   const note = (ctx) => seen.models.push(ctx.claudeOpts?.model ?? null);
   const producer = pausingOnce(getOrch, seen, { session: false });
@@ -68,7 +60,7 @@ test('a saved model that left the catalog is dropped with a warning; the run res
   const { dir, saved } = await pausedRun('rmodel-stale', { model: 'claude-sonnet-5' });
   saved.resumePoint.claude = { model: 'openrouter-gone-model', effort: 'high' };
   const { models, logs } = await resumeWith(dir, saved);
-  assert.ok(models.length && models.every(isWorcaDefault), JSON.stringify(models));   // #1450: Worca's role default, not the CLI's
+  assert.ok(models.length && models.every(isWorcaDefault), JSON.stringify(models));
   assert.ok(logs.some((l) => l.level === 'warn' && /openrouter-gone-model/.test(l.text) && /no longer in the catalog/.test(l.text)), JSON.stringify(logs.map((l) => l.text)));
 });
 
@@ -76,12 +68,10 @@ test('a point without the field (an older run, or none named) resumes exactly as
   const { dir, saved } = await pausedRun('rmodel-old', {});
   assert.equal(saved.resumePoint.claude, undefined, 'nothing named, nothing saved');
   const { models, logs } = await resumeWith(dir, saved);
-  assert.ok(models.length && models.every(isWorcaDefault), JSON.stringify(models));   // #1450: Worca's role default, not the CLI's
+  assert.ok(models.length && models.every(isWorcaDefault), JSON.stringify(models));
   assert.ok(!logs.some((l) => /no longer in the catalog/.test(l.text || '')));
 });
 
-// A run started as mock (POST /api/run {mock:true} on a real server) stays mock across a resume
-// that does not say so itself — a restart's auto-resume, Resume, Away lifting all pass no mock.
 test('a mock run rides the resume point, and a resume that passes no mock flag stays mock', { timeout: 120000 }, async () => {
   const { dir, saved } = await pausedRun('rmock-keep', {});
   assert.equal(saved.resumePoint.mock, true);

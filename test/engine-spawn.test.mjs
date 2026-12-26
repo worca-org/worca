@@ -1,4 +1,3 @@
-// test/engine-spawn.test.mjs — the engine-agnostic spawn supervisor
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync, readFileSync } from 'node:fs';
@@ -39,8 +38,6 @@ test('stdout lines reach onStdoutLine, stderr lines become stderr events', POSIX
 });
 
 test('an Error returned from onStdoutLine terminates the child and rejects with that error', POSIX, async () => {
-  // Ignore SIGTERM so this also pins the grace -> SIGKILL escalation used for
-  // a genuinely wedged harness, not only the cooperative shutdown path.
   const file = script("trap '' TERM; echo fatal; exec sleep 30");
   const expected = Object.assign(new Error('terminal stream event'), { errorClass: 'usage_limit' });
   let cleaned = 0;
@@ -96,7 +93,6 @@ const waitDead = async (pid, ms = 3000) => { const t = Date.now(); while (alive(
 test('E3: a stop kills the agent\'s whole process group — a background job dies with it', POSIX, async () => {
   const d = tmp();
   const pidFile = join(d, 'bg.pid');
-  // A background job that outlives a plain SIGTERM to the parent (the run_in_background test suite).
   const file = script(`sleep 30 & echo $! > ${pidFile}; echo started; wait`);
   const ac = new AbortController();
   const p = superviseSpawn(base({ file, args: [], signal: ac.signal, onStdoutLine: (l) => { if (l === 'started') ac.abort(); } }))
@@ -169,17 +165,14 @@ test('composeSpawnEnv: overlay wins, host pid added last, GitHub credentials str
 });
 
 test('composeSpawnEnv: the host WORCA_HOME never reaches the child, scrubbed or not, even when allowlisted', () => {
-  // Set here: an agent running this file directly has no WORCA_HOME of its own.
   const saved = process.env.WORCA_HOME;
   process.env.WORCA_HOME = '/live/store';
   try {
     for (const envScrub of [false, true]) {
       const home = composeSpawnEnv({ envScrub, envAllowlist: ['WORCA_HOME'] }).env.WORCA_HOME;
-      // A throwaway home, not none: without one a `worca` command the agent runs falls back to ~/.worca-cc.
       assert.equal(home, agentHome(), `scrub ${envScrub}`);
       assert.ok(home.startsWith(tmpdir()), home);
     }
-    // A value set on purpose (an Ask chat's codex MCP server through the run env, a model overlay) still wins.
     assert.equal(composeSpawnEnv({ envScrub: false, runEnv: { WORCA_HOME: '/chat/home' } }).env.WORCA_HOME, '/chat/home');
     assert.equal(composeSpawnEnv({ envScrub: true, overlay: { WORCA_HOME: '/chat/home' } }).env.WORCA_HOME, '/chat/home');
   } finally {
@@ -201,7 +194,6 @@ test('composeSpawnEnv: a proxy URL with a login never reaches the child; NO_PROX
     }
     process.env.HTTPS_PROXY = 'http://127.0.0.1:3128';
     assert.equal(composeSpawnEnv({ envScrub: true }).env.HTTPS_PROXY, 'http://127.0.0.1:3128');
-    // ALL_PROXY and tool-specific names go too, even when HTTP(S)_PROXY carries none.
     Object.assign(process.env, { ALL_PROXY: 'http://u:s3cret@proxy:8080', npm_config_https_proxy: 'http://u:s3cret@proxy:8080', FTP_PROXY: 'http://proxy:21' });
     const env = composeSpawnEnv({ envScrub: false, envAllowlist: [] }).env;
     for (const [k, v] of Object.entries(env)) assert.doesNotMatch(String(v), /s3cret/, k);
@@ -220,7 +212,6 @@ test('composeSpawnEnv: no E2B credential reaches a local agent, scrub on or off,
   });
 });
 
-// ── the Claude adapter on top of the supervisor ───────────────────────────────
 import { runClaudeProcess } from '../src/core/engines/claude.mjs';
 import { readdirSync } from 'node:fs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -246,7 +237,6 @@ test('Claude synthetic usage-limit frame terminates a lingering CLI with a grace
   });
   const file = script([
     `printf '%s\\n' ${JSON.stringify(frame)}`,
-    // Production failure mode: an async tool keeps Claude alive after the limit frame.
     'exec sleep 30',
   ].join('\n'));
   const events = [];
@@ -279,9 +269,6 @@ test('Claude model text mentioning a session limit is not terminal', POSIX, asyn
   assert.equal(out.text, 'done');
 });
 
-// ── a Windows npm .cmd shim is resolved by superviseSpawn itself ─────────────
-// process.platform is faked to win32 (as preflight-npm-claude-resolve does): the resolver then walks
-// PATH for the shim in a temp dir, and the "node.exe" it picks is process.execPath.
 async function onFakedWindows(dir, fn) {
   const platformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
   const prevPath = process.env.PATH;

@@ -1,6 +1,3 @@
-// test/team-branch.test.mjs — the git protocol the three team branches share (src/core/team-branch.mjs), against real
-// bare origins: one branch fetched and nothing else, git run apart from the person's hooks and environment, the advice a
-// refused push gets from each branch, and the cached answer to "does origin have the branch?".
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,20 +30,18 @@ import {
 
 const skip = process.platform === 'win32' ? 'sh hooks are not portable to win32' : false;
 const root = realpathSync(tmpDir('worca-team-branch-'));
-useGitSandbox(before, after);   // first: pins HOME, USERPROFILE and GIT_CONFIG_GLOBAL
+useGitSandbox(before, after);
 useTempHome(after);
 after(() => rmSync(root, { recursive: true, force: true }));
 afterEach(() => { teamGit.reset(); metricsTesting.reset(); readTesting.reset(); });
 
 const agoIso = (ms) => new Date(Date.now() - ms).toISOString();
-/** A project with an origin of its own, registered. The folder's name is its slug. */
 async function project(name) {
   const bare = makeOrigin(root, name);
   const dir = cloneAs(root, 'm', bare, name);
   await addProject({ name, path: dir });
   return { bare, dir };
 }
-/** Every git call runs for real, except the ones `answer` gives an answer for. */
 const answerGit = (answer) => teamGit.setGit(async (cwd, args, opts) => answer(args, cwd) ?? teamGit.defaultGit(cwd, args, opts));
 const failed = (stderr) => ({ ok: false, code: 1, stdout: '', stderr });
 
@@ -98,7 +93,6 @@ test('team git runs none of the project\'s hooks and takes neither a person nor 
     assert.equal((await runTeamGit(root, ['rev-parse', '--absolute-git-dir'], { env: { GIT_DIR: join(dir, '.git') } })).stdout.trim(), join(dir, '.git'),
       'a repository the caller names is kept');
   });
-  // Without GIT_DIR: the caches of the project's identity read git too, in the person's own environment.
   await withEnv({
     GIT_AUTHOR_NAME: 'Real Person', GIT_AUTHOR_EMAIL: 'real@person', GIT_COMMITTER_NAME: 'Real Person', GIT_COMMITTER_EMAIL: 'real@person',
     GIT_AUTHOR_DATE: '2001-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2001-01-01T00:00:00Z',
@@ -127,7 +121,6 @@ test('ensureBranchWorktree: a second try after a half-made folder, a broken chec
   const dir = join(root, 'checkouts', 'team');
   const ok = { ok: true, code: 0, stdout: '', stderr: '' };
   let tries = [];
-  /** origin has the branch unless `fetch` says otherwise; `adds` are the answers of `git worktree add`, which leaves a folder each time. */
   const setUp = ({ fetch = ok, adds = [ok] } = {}) => {
     tries = [];
     teamGit.setGit(async (_cwd, args) => (args[0] === 'fetch' ? fetch : args[0] === 'rev-parse' ? { ...ok, stdout: `${dir}\n` } : ok));
@@ -268,7 +261,6 @@ test('an origin that holds a token and is refused: git\'s words are kept and sho
   await enableTeamMetrics(dir, { mode: 'here' });
   writeProjectSettings({ projectDir: dir }, { 'memory.team': true });
   await writeOutbox('token-origin', makeRecord({ id: 'token0001', project: 'token-origin', actor: 'ada@example.com' }));
-  // What git 2.54 prints for https://t0ken@git.example.com/… once the host answers 401.
   const refused = failed('fatal: could not read Password for \'https://t0ken@git.example.com\': terminal prompts disabled\n');
   answerGit((args) => (['ls-remote', 'fetch', 'push'].includes(args[0]) ? refused : null));
   const WANT = 'fatal: could not read Password for \'https://***@git.example.com\': terminal prompts disabled';
@@ -281,7 +273,6 @@ test('an origin that holds a token and is refused: git\'s words are kept and sho
   assert.equal((await refreshTeamLayer(key, { maxAgeMs: 0 })).error, WANT, 'team memory');
   assert.equal((await teamMemoryStatus(key)).remote.lastFetchError, WANT, 'team memory, as it is kept');
 
-  // A partial clone asks origin again for the files of a checkout, and may be refused only there.
   teamGit.reset();
   teamGit.setWorktreeAdd(async () => refused);
   rmSync(metricsWorktree('token-origin'), { recursive: true, force: true });
@@ -289,9 +280,6 @@ test('an origin that holds a token and is refused: git\'s words are kept and sho
   assert.deepEqual([checkout.code, checkout.stderr], ['WORKTREE_FAILED', WANT], 'the checkout');
 });
 
-// ── the cached answer ────────────────────────────────────────────────────────────────────────────
-
-/** A discovery over a cache the row writes itself; `asked` is every question to origin. */
 function discovery({ prefs = null, answer = { enabled: true, checkedAt: 'now' }, ...opts } = {}) {
   const asked = [];
   const d = createDiscovery({
@@ -339,7 +327,6 @@ test('prefsFor with refreshStale: under "if-missing" an old cache answers at onc
   const fresh = discovery({ prefs: { present: true, checkedAt: agoIso(1_000) }, refreshStale: true });
   await fresh.prefsFor(dir, { discover: 'if-missing' });
   assert.deepEqual(fresh.asked, []);
-  // The answer nobody waits for: a failure is nobody's either (an unhandled rejection would end the file).
   await discovery({ prefs: old, refreshStale: true, answer: new Error('offline') }).prefsFor(dir, { discover: 'if-missing' });
   await new Promise((r) => setImmediate(r));
 });
@@ -372,7 +359,7 @@ test('discoverAll: every registered project and every workspace\'s home, each wi
   await addProject({ name: 'registered', path: registered });
   await addProject({ name: 'gone', path: gone });
   rmSync(gone, { recursive: true, force: true });
-  await createWorkspace({ name: 'All', projectPaths: [home, member], metricsProject: home });   // neither is registered
+  await createWorkspace({ name: 'All', projectPaths: [home, member], metricsProject: home });
   const asked = new Map();
   const { discoverAll } = createDiscovery({
     readPrefs: () => null, homeField: 'metricsProject',
@@ -390,7 +377,7 @@ test('discoverAll: every registered project and every workspace\'s home, each wi
 
 test('a workspace whose metrics and policy have different homes: each is asked at its own', async () => {
   const mk = (name) => { const d = join(root, 'homes', name); mkdirSync(d, { recursive: true }); git(d, 'init', '-q'); return realpathSync(d); };
-  const [metricsHome, policyHome] = [mk('metrics-home'), mk('policy-home')];   // neither is registered, neither has an origin
+  const [metricsHome, policyHome] = [mk('metrics-home'), mk('policy-home')];
   await createWorkspace({ name: 'Two homes', projectPaths: [metricsHome, policyHome], metricsProject: metricsHome, policyProject: policyHome });
   const asked = async (all) => { const paths = (await all()).map((r) => r.path); return [metricsHome, policyHome].filter((p) => paths.includes(p)); };
   assert.deepEqual(await asked(discoverAllMetrics), [metricsHome]);
@@ -420,7 +407,7 @@ test('samePath: one project, however its folder is spelled', { skip }, async () 
   assert.equal(samePath(dir, `${dir}/.`), true);
   assert.equal(samePath(dir, linked), true, 'a worktree of the project');
   assert.equal(samePath(dir, root), false);
-  const { disk, typed } = respelledTmpDir('worca-same-typed-');   // two repositories in it; `typed` is empty where letter case counts
+  const { disk, typed } = respelledTmpDir('worca-same-typed-');
   for (const name of ['Shop', 'Shop 2']) git(root, 'init', '-q', join(disk, name));
   for (const { how, path } of typed) assert.deepEqual(['Shop', 'Shop 2'].map((name) => samePath(join(disk, 'Shop'), join(path, name))), [true, false], how);
   for (const [a, b] of [[dir, null], ['', dir], [undefined, undefined], [null, null]]) assert.equal(samePath(a, b), false);

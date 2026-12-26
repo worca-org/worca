@@ -1,4 +1,3 @@
-// test/readiness-cli.test.mjs — `worca readiness` end to end through the real CLI process.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
@@ -150,7 +149,6 @@ describe('worca readiness', () => {
   });
 
   it('--engine repeats: every named engine is judged, and either one not ready exits 2', async () => {
-    // Copilot reads CLAUDE.md; Codex does not.
     const claudeOnly = gitRepo({ files: { 'CLAUDE.md': '# c\n' } });
     const r = await runCli(['readiness', '--project', claudeOnly, '--engine', 'codex', '--engine', 'copilot']);
     assert.equal(r.code, 2, r.stderr);

@@ -1,5 +1,3 @@
-// test/night-desk.test.mjs — the Away mode desk (night/harness-night.mjs) on a stand-in for the run harness: a plain object
-// with a clock, an open question and the few calls the desk makes. No run, no process, no model.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -25,7 +23,6 @@ const PUBLIC = ['nightMayDecideNow', 'nightDecision', 'awayOwner', 'setNightOver
 const START = Date.parse('2026-09-27T12:00:00Z');
 const Q = { id: 'c1', kind: 'clarify', questions: [{ id: 'a', question: 'A?', options: ['x', 'y'], confidence: [90, 10], recommended: 'x' }] };
 
-/** What the desk needs of a harness, with everything it did written down. `answer` says whether an answer is taken. */
 function fakeHost({ answer = () => true, ...extra } = {}) {
   const seen = { answers: [], events: [], logs: [] };
   let t = START; let timer = null;
@@ -39,7 +36,6 @@ function fakeHost({ answer = () => true, ...extra } = {}) {
     _emit(name, payload) { seen.events.push([name, payload]); },
     _log(source, level, text) { seen.logs.push(`${level} ${text}`); },
     answer(id, payload, by) { if (!answer()) return false; seen.answers.push({ id, payload, by }); this.pendingQuestion = null; return true; },
-    /** Open an ask the way the harness does: it is pending first, then the desk hears of it. */
     open(q) { let reject; const p = new Promise((_ok, no) => { reject = no; }); p.catch(() => {}); this.pendingQuestion = { ...q, reject }; this._nightArm(q); return p; },
     async tick(ms) { t += ms; if (timer && timer.at <= t) { const { fn } = timer; timer = null; fn(); } for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r)); },
     get waiting() { return timer !== null; },
@@ -70,7 +66,7 @@ test('a person who answers first ends it: no timer is left, and a late one decid
   host._nightDisarm();
   assert.equal(host.waiting, false);
   host.open(Q);
-  host.pendingQuestion = null;             // answered while the timer still runs
+  host.pendingQuestion = null;
   await host.tick(120_000);
   assert.deepEqual(host.seen.answers, []);
   assert.equal(host.nightDecision('c1'), null);

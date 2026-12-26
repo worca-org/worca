@@ -1,5 +1,3 @@
-// test/exec-env-sweep.test.mjs
-// Orphan sandboxes (src/core/exec-env/sweep.mjs) and `worca e2b sweep` (src/cli/e2b.mjs), on the loopback fake.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

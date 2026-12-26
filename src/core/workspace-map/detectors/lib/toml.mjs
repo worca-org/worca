@@ -1,20 +1,13 @@
-// TOML loading for the detectors (pyproject.toml, Cargo.toml, libs.versions.toml).
-// smol-toml gives values, not positions, so lines are recovered by scanning the
-// source: section headers, then `key =` lines inside a section. Never throws.
 import { parse } from 'smol-toml';
 
 const firstLine = (s) => String(s ?? '').split(/\r?\n/)[0];
 
-/** → { data: object|null, error: string|null } */
 export function loadToml(text) {
   try { return { data: parse(String(text ?? '').replace(/^\uFEFF/, '')), error: null }; } catch (e) { return { data: null, error: firstLine(e?.message || e) }; }
 }
 
-// One pass per line: no two adjacent quantifiers over the same characters (the capture is trimmed
-// in code), and a header name longer than 200 chars is not a header.
 const HEADER_RE = /^[ \t]*\[{1,2}([^\]\n]{1,200})\]{1,2}[ \t]*(?:#.*)?$/;
 
-/** Split a dotted header / key into segments, honouring "quoted" and 'quoted' parts. */
 export function splitDotted(s) {
   const t = String(s ?? '');
   const out = [];
@@ -42,7 +35,6 @@ export function splitDotted(s) {
   return out;
 }
 
-/** → [{ name: string[], start: headerIdx (-1 for the root table), end: exclusive idx }] */
 export function tomlSections(lines) {
   const out = [{ name: [], start: -1, end: lines.length }];
   lines.forEach((line, i) => {
@@ -54,8 +46,6 @@ export function tomlSections(lines) {
   return out;
 }
 
-// `key =` / `"key" =` / `key.sub =` at a line start. Built once per section (keyLine is called
-// once per dependency; rescanning the section per call is quadratic on a 1 MiB manifest).
 const KEY_AT_RE = /^[ \t]*(?:"([^"\n]{0,200})"|'([^'\n]{0,200})'|([A-Za-z0-9_-]{1,200}))[ \t]*[=.]/;
 function keyIndex(lines, s) {
   if (s.keys) return s.keys;
@@ -79,8 +69,6 @@ function byName(sections) {
   return sections.byName;
 }
 
-/** 1-based line where `key` is defined in the first section whose name equals `section`
- *  (as `key =` / `"key" =` / `key.sub =`, or as its own `[section.key]` header). 0 when absent. */
 export function keyLine(lines, sections, section, key) {
   const index = byName(sections);
   const header = index.get([...section, key].join('\u0000'))?.[0];

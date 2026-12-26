@@ -1,7 +1,3 @@
-// test/workflow-node-defaults.test.mjs — per-node workflow defaults
-// (newpipeline-ux-design.md §4.4): sanitization at write time, the resolution
-// layer resolveGraph inserts between run-config and the agent registry, and
-// the setWorkflowNodeDefaults writer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -28,14 +24,10 @@ const REGISTRY = {
   locked: { key: 'locked', displayName: 'Locked', asksQuestions: true, questionsLocked: true, questionsDefault: true, ...PORTS },
 };
 
-// ── sanitizeNodeDefaults ────────────────────────────────────────────────────
-
-// [input, expected] per original test title.
 const SANITIZE = {
   'sanitizeNodeDefaults keeps well-formed fields and drops malformed ones individually': [
     [{ model: '  claude-opus-4-8 ', effort: 'high', fanOut: true, askQuestions: false },
       { model: 'claude-opus-4-8', effort: 'high', fanOut: true, askQuestions: false }],
-    // A bad field is dropped; its siblings survive (loud-and-lenient house style).
     [{ model: 'm', effort: 'ludicrous', fanOut: 'yes', askQuestions: true }, { model: 'm', askQuestions: true }],
   ],
   'sanitizeNodeDefaults refuses an effort with no model to interpret it': [
@@ -54,21 +46,16 @@ test('sanitizeNodeDefaults: keeps well-formed fields, drops malformed ones indiv
   } })));
 });
 
-// ── persistence ─────────────────────────────────────────────────────────────
-
 test('setWorkflowNodeDefaults refuses the built-in default workflow and unknown ids', async () => {
   await assert.rejects(() => setWorkflowNodeDefaults(GRAPH_DEFAULT_WORKFLOW.id, { n_plan: { fanOut: true } }),
     /cannot store defaults/);
   await assert.rejects(() => setWorkflowNodeDefaults('wf_nope', {}), /not found/);
 });
 
-// ── resolution (§4.3) ───────────────────────────────────────────────────────
-
 async function resolve(id) {
   return (await resolveGraph(PROJECT, id, REGISTRY, '/nonexistent-agents-dir')).nodes;
 }
 
-/** A one- or two-agent GRAPH whose node `config` IS its defaults block (§4). */
 function graph(id, name, nodes) {
   return {
     id, name,
@@ -100,8 +87,6 @@ test('a locked questions agent ignores a workflow default, exactly as it ignores
 });
 
 test('the legacy per-role config still outranks a workflow default on wf_default', async () => {
-  // wf_default carries no defaults by design (D6) — this pins that the legacy
-  // path the CLI writes keeps winning wherever both could apply.
   await setStep(PROJECT, 'planner', { model: 'claude-haiku-4-5' });
   const reg = Object.fromEntries(['clarify', 'planner', 'refiner', 'implementer', 'reviewer']
     .map((k) => [k, { key: k, runnerType: k === 'reviewer' ? 'verifier' : 'producer', ...PORTS }]));

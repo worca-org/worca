@@ -1,6 +1,3 @@
-// test/cli-container-build.test.mjs — `worca container build` (src/cli/container-build.mjs) with the runtime stubbed:
-// the projects it builds for, the refusal of two pins, the build and check calls, the .env line and the record,
-// --status, --reset, and `worca container up` on the built image. No Docker daemon.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +15,6 @@ import { RECORD_FILE } from '../src/core/exec-env/box-image.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// Nothing here may reach the real settings.json or ~/.docker: HOME is a temp dir too.
 const realHome = process.env.HOME;
 const fakeHome = tmpDir('worca-build-home-');
 process.env.HOME = fakeHome;
@@ -41,7 +37,6 @@ const resetSpecs = () => {
 const GOOD_PROBE = 'node=v24.21.0\ngit=git version 2.39.5\nclaude=2.1.278 (Claude Code)\nworca=worca 1.21.0\n';
 const LABELS = JSON.stringify({ 'dev.worca.claude-code.version': '2.1.278', 'dev.worca.box-image.spec': 'x' });
 
-/** A fake runtime. `opts` sets each answer; every call is recorded. */
 function fakeRuntime({ baseId = 'sha256:base1', pullGives = null, build = 0, labels = LABELS, probe = GOOD_PROBE } = {}) {
   const calls = [];
   let id = baseId;
@@ -195,7 +190,6 @@ test('a build: base id, build, labels, offline probe; then the record and WORCA_
     s = await run(['--status'], { dir, rt: fakeRuntime({ baseId: 'sha256:base2' }) });
     assert.match(s.lines[0], /^stale/); assert.match(s.lines.join('\n'), /a newer ghcr\.io\/worca-org\/worca:latest is here/);
 
-    // A changed spec makes it stale: --status says so, `up` warns and still uses it.
     setProjectEnvSpec(KEY.web, { tools: [NODE], apt: ['curl', 'jq'] });
     s = await run(['--status'], { dir });
     assert.match(s.lines[0], /^stale/); assert.match(s.lines.join('\n'), /project acme-web \(.+\) changed its environment spec/);
@@ -341,7 +335,6 @@ test('the hardened box: the specs come from inside the running box; a stopped bo
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Security review of #1643: what the hardened box sends back is untrusted. The build runs on this machine's Docker.
 const boxWith = (answer) => {
   const rt = fakeRuntime();
   const inner = rt.exec;
@@ -362,7 +355,6 @@ test('box specs are re-validated on this side: the key, normalizeEnvSpec, the cl
   assert.throws(() => checkBoxProject({ key: 'acme-box-0a1b2c3d', spec: { ...GO, hash: `sha256:${'0'.repeat(64)}` } }), /does not match its hash/);
   assert.throws(() => checkBoxProject({ key: 'acme-box-0a1b2c3d', spec: { tools: [{ name: 'go', version: 'latest' }], apt: [], hash: 'x' } }), /spec is invalid: tool go: version must be pinned/);
   assert.throws(() => checkBoxProject({ key: 'acme-box-0a1b2c3d', spec: { tools: [], apt: ['jq; curl evil'], hash: 'x' } }), /spec is invalid: apt package/);
-  // The stored-spec rule lets backend forms through (a project's own spec may use them); the box's may not.
   for (const name of ['npm:prettier', 'pipx:black', 'ubi:acme/tool', 'cargo:ripgrep', 'go:example.com/x', 'github:cli/cli', 'https://acme.example/x', 'node@24']) {
     const spec = normalizeEnvSpec({ tools: [{ name, version: '1.0.0' }] });
     assert.throws(() => checkBoxProject({ key: 'acme-box-0a1b2c3d', spec }), /is not a plain mise registry name/, name);

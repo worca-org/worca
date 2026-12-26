@@ -1,6 +1,3 @@
-// Execution environment in worca Chat (docs/e2b.md): propose_run's `execEnv`, its validation (the same rule the
-// run start and New pipeline apply: a remote backend takes single-project runs of a git project on the remote engines
-// only), the chat's settings (run.execEnv + the E2B limits) and the rule that tells the chat when to name one.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -12,7 +9,6 @@ import { createSettingsRegistry } from '../src/core/ask/settings-registry.mjs';
 import { ASK_SYSTEM_RULES, codexSystemRules } from '../src/core/ask/prompt.mjs';
 import { SETTINGS_POST_KEYS } from '../src/core/settings.mjs';
 
-// A workspace target reads the workspace's own settings (worcaHome()).
 useTempHome(after);
 
 const dirA = '/p/alpha';
@@ -35,7 +31,6 @@ test('propose_run execEnv: omitted keeps the card shape, a known environment rid
   const { validateProposal } = createProposalValidator(deps);
   assert.equal('execEnv' in ok(await validateProposal(P)), false);
   assert.equal(ok(await validateProposal({ ...P, execEnv: 'E2B ' })).execEnv, 'e2b');
-  // An explicit local is a real pick: it keeps a saved remote default off this one run.
   assert.equal(ok(await validateProposal({ ...P, execEnv: 'local' })).execEnv, 'local');
   assert.equal('execEnv' in ok(await validateProposal({ ...P, execEnv: '' })), false);
   assert.deepEqual(errs(await validateProposal({ ...P, execEnv: 'podman' })), [PROPOSAL_ERRORS.unknownExecEnv('podman')]);
@@ -59,7 +54,6 @@ test('propose_run execEnv: a remote environment takes single-project runs of a g
       const { validateProposal } = createProposalValidator({ ...deps, resolveEngine: (scope) => { seen.push(scope); return 'cursor'; } });
       assert.equal(ok(await validateProposal({ ...P, execEnv: 'e2b' })).execEnv, 'e2b');
       assert.deepEqual(seen, [{ projectDir: '/p/demo' }]);
-      // A local pick never asks.
       seen.length = 0;
       ok(await validateProposal({ ...P, execEnv: 'local' }));
       assert.deepEqual(seen, []);

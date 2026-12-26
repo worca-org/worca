@@ -1,5 +1,3 @@
-// test/db-migrate-v82.test.mjs — v82 (#711): the Git event automations tables, with the workspace rule scope and a
-// workspace fix's member PRs. A v81 DB gains them and keeps its rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

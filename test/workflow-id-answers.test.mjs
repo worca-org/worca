@@ -1,8 +1,3 @@
-// test/workflow-id-answers.test.mjs
-// Places that behave differently for one of Worca's own workflows, asked with every id: each built-in, a saved
-// workflow, an id nobody knows, and none. A row names the ids that get another answer than the rest, so a new built-in
-// workflow, or a capability given to the wrong one, shows here. A place that needs more set up (a proposal card, a live
-// scan, a page) is asked in its own feature's test.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -32,7 +27,6 @@ const project = tmpDir('worca-cc-workflow-ids-');
 const registry = loadAgentRegistry();
 const PICK = 'claude-haiku-4-5';
 const SAVED = 'wf_mine';
-// A list of one id is what a request body can hold in its place: it names no workflow.
 const IDS = [...RESERVED_WORKFLOW_IDS, SAVED, 'wf_gone', '', undefined, null, ['wf_auto']];
 
 before(async () => {
@@ -42,7 +36,6 @@ before(async () => {
       { id: 'w2', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_end', port: 'result' } }] });
 });
 
-/** One row: `ask(id)` answers `rest` for every id, but for the ones `by` names; `none` in it stands for no id at all. */
 const row = (name, ask, rest, by) => ({ name, run: async () => {
   for (const id of Object.keys(by)) assert.ok(id === 'none' || IDS.includes(id), `${id} is asked`);
   const keyOf = (id) => (typeof id === 'string' || id == null ? id || 'none' : '');
@@ -87,7 +80,7 @@ test('the steps of a workflow: who has some before the run, and whose take the o
     row('the planner runs on the model set for its role', async (id) => (await graph(id)).n_plan?.model === PICK, false, { wf_default: true }),
     row('a reset clears the settings per role', async (id) => {
       await setStep(project, 'planner', { model: PICK });
-      await resetWorkflowConfig(project, id).catch(() => { /* no id: refused */ });
+      await resetWorkflowConfig(project, id).catch(() => {});
       return (await readConfig(project)).steps.planner?.model !== PICK;
     }, false, { wf_default: true }),
   ]);

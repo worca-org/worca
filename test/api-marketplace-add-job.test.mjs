@@ -1,6 +1,3 @@
-// test/api-marketplace-add-job.test.mjs — marketplace routes that tell every tab (CONTRACT §1.7, §2): plugins-changed
-// after add / refresh / remove, and the opt-in add job (202 + marketplace-add-changed + GET /api/marketplaces/jobs/:id).
-// The module's own server (HTTP and /ws on one port), a sandboxed home, real local git repos: offline.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -32,13 +29,13 @@ const PLUGIN_MANIFEST = (name) => JSON.stringify({ name, version: '0.1.0', descr
 const INDEX = 'export default () => ({ async validateConfig(){return {ok:true};} });\n';
 
 before(async () => {
-  const mod = await import('../ui/server.mjs'); // imported => no port bind until listen
+  const mod = await import('../ui/server.mjs');
   srv = mod.server;
   T = mod._testing;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
   ws = new WebSocket(`ws://127.0.0.1:${srv.address().port}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* not JSON */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
 });
 after(async () => {
@@ -47,10 +44,9 @@ after(async () => {
   if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500))]);
 });
 
-const created = [];   // every mkdtemp folder this file makes, removed by exact path
+const created = [];
 after(async () => { for (const d of created) await rm(d, { recursive: true, force: true }); });
 
-// fixture: a marketplace repo with two depth-2 plugins (api-marketplaces.test's)
 async function makeMarketRepo() {
   const dir = tmpDir('worca-cc-mktjob-');
   created.push(dir);
@@ -97,7 +93,7 @@ test('a plugin folder pasted as a marketplace is linked and tells every tab once
   assert.deepEqual([status, body.ok, body.linked, body.plugin.name], [200, true, true, 'mktjob-folder-plugin']);
   const actions = () => frames.slice(mark).filter((f) => f.type === 'plugins-changed').map((f) => f.action);
   await until(() => actions().includes('link'));
-  await new Promise((r) => setTimeout(r, 100));   // a second (double) emit would land within this window
+  await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual(actions(), ['link']);
 });
 
@@ -150,7 +146,6 @@ test('with progress the refusals still answer at once, exactly as the blocking a
 
 test('an unreachable source ends the job in error UNREACHABLE with a short detail, records nothing, and never echoes a URL credential', async () => {
   const mark = frames.length;
-  // 127.0.0.1:9 refuses at once (no DNS): git says "unable to access '…': Failed to connect to 127.0.0.1 port 9 …".
   const r = await post('/api/marketplaces', { url: 'https://u:tok-secret-123@127.0.0.1:9/acme/market', progress: true });
   assert.equal(r.status, 202);
   const { jobId, job } = await r.json();

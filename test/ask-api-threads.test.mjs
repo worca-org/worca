@@ -1,6 +1,3 @@
-// Thread CRUD + models + attachment download + hello.ask + boot sweeps.
-// Boot = the agentgen-api recipe (temp home BEFORE the dynamic import; listen
-// on the MODULE server so /ws upgrades work).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -33,10 +30,6 @@ before(async () => {
 
 after(async () => {
   if (srv) {
-    // A RED WS test never reaches ws.close(), and an upgraded socket is NOT
-    // destroyed by closeAllConnections() — server.close()'s callback then never
-    // fires and the file hangs in teardown. Bound the wait so the failures
-    // actually print (pair the red run with --test-force-exit).
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
       new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
@@ -50,7 +43,6 @@ after(async () => {
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const patch = (p, body) => fetch(`${base}${p}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify(body) });
 const del = (p) => fetch(`${base}${p}`, { method: 'DELETE' });
-// Mock turns started by earlier tests may still be running; the global cap (3) answers 429 until they end.
 const idle = async () => {
   for (let i = 0; i < 500 && [...mod._testing.askJobs.values()].some((j) => j.status === 'running'); i++) await new Promise((r) => setTimeout(r, 10));
 };
@@ -80,28 +72,23 @@ test('POST creates a thread; the list shows it with runLinks count, inFlight:fal
       const follower = (runId, detached = false) => ({ runId, detached, detach() {} });
       const rowFor = async () => (await (await fetch(`${base}/api/ask/threads`)).json()).threads.find((x) => x.id === t.id);
       try {
-        // no follower at all — even with a link row left `running` (the restart trap)
         store.linkRun(t.id, { runId: 'uuid-GONE', pipelineId: 'cccc3333', status: 'running' });
         let row = await rowFor();
         assert.equal(row.tracking, false, 'ask_run_links.status is not the truth');
         assert.equal(row.trackingRuns, 0);
-        // an undetached follower on a live, unsettled entry
         mod._testing.askFollowers.set(t.id, new Set([follower('uuid-TRACK')]));
         row = await rowFor();
         assert.equal(row.tracking, true);
         assert.equal(row.trackingRuns, 1);
         assert.equal(row.inFlight, false, 'tracking is independent of the thinking flag');
-        // two followers: one live, one on a paused entry, one detached, one whose entry is gone
         mod._testing.askFollowers.set(t.id, new Set([follower('uuid-TRACK'), follower('uuid-PAUSED'), follower('uuid-TRACK', true), follower('uuid-NOWHERE')]));
         row = await rowFor();
         assert.equal(row.tracking, true);
         assert.equal(row.trackingRuns, 1, 'only the live undetached follower counts');
-        // paused / detached / missing alone → not tracking
         mod._testing.askFollowers.set(t.id, new Set([follower('uuid-PAUSED'), follower('uuid-TRACK', true), follower('uuid-NOWHERE')]));
         row = await rowFor();
         assert.equal(row.tracking, false);
         assert.equal(row.trackingRuns, 0);
-        // the entry settles under the follower (done arrives before onDetached) → not tracking
         mod._testing.askFollowers.set(t.id, new Set([follower('uuid-TRACK')]));
         entry.status = 'done';
         row = await rowFor();
@@ -180,40 +167,33 @@ test('#397 scope: PATCH pins/clears, a message inherits the pin per field, and b
   await checkRows([
     { name: '#397 PATCH scope: pin project/workspace, No project clears the target, invalid shapes rejected', run: async () => {
       const { thread } = await (await post('/api/ask/threads', {})).json();
-      // pin a project
       let r = await patch(`/api/ask/threads/${thread.id}`, { scope: { pinned: true, projectKey: 'demo-00000001' } });
       assert.equal(r.status, 200);
       assert.deepEqual((await r.json()).thread.context, { pinned: true, projectKey: 'demo-00000001' });
-      // switch to a workspace: the old target key is REPLACED, never kept alongside
       r = await patch(`/api/ask/threads/${thread.id}`, { scope: { pinned: true, workspaceId: 'wks-team-0000abcd' } });
       assert.deepEqual((await r.json()).thread.context, { pinned: true, workspaceId: 'wks-team-0000abcd' });
-      // Auto: pinned false and no target resurrected
       r = await patch(`/api/ask/threads/${thread.id}`, { scope: { pinned: false } });
       assert.deepEqual((await r.json()).thread.context, { pinned: false });
-      // invalid shapes are 400
       for (const scope of [
-        { pinned: true },                                                             // no target
-        { pinned: true, projectKey: 'demo-00000001', workspaceId: 'wks-team-0000abcd' }, // both
-        { pinned: true, projectKey: 'Bad Key' },                                      // bad key shape
-        { pinned: 'yes', projectKey: 'demo-00000001' },                               // pinned not boolean
-        'x', 5, ['a'],                                                                // not an object
+        { pinned: true },
+        { pinned: true, projectKey: 'demo-00000001', workspaceId: 'wks-team-0000abcd' },
+        { pinned: true, projectKey: 'Bad Key' },
+        { pinned: 'yes', projectKey: 'demo-00000001' },
+        'x', 5, ['a'],
       ]) {
         assert.equal((await patch(`/api/ask/threads/${thread.id}`, { scope })).status, 400, JSON.stringify(scope));
       }
-      // title and scope compose; a scope-only PATCH leaves the title alone
       r = await patch(`/api/ask/threads/${thread.id}`, { title: 'Scoped', scope: { pinned: true, projectKey: 'demo-00000001' } });
       const both = (await r.json()).thread;
       assert.equal(both.title, 'Scoped');
       assert.equal(both.context.projectKey, 'demo-00000001');
       r = await patch(`/api/ask/threads/${thread.id}`, { scope: { pinned: false } });
       assert.equal((await r.json()).thread.title, 'Scoped');
-      // unknown thread stays 404
       assert.equal((await patch('/api/ask/threads/ask_ffffffff', { scope: { pinned: false } })).status, 404);
     } },
     { name: '#397: a message whose context lacks `pinned` inherits the thread pin, per field', run: async () => {
       const { thread } = await (await post('/api/ask/threads', {})).json();
       await patch(`/api/ask/threads/${thread.id}`, { scope: { pinned: true, projectKey: 'demo-00000001' } });
-      // a pre-selector tab: page context only — the pin must survive AND merge per field
       const r = await post(`/api/ask/threads/${thread.id}/messages`, {
         text: 'hi', model: 'claude-opus-5-5', effort: 'high',
         context: { view: 'history', projectDir: '/p/elsewhere', pipelineId: '4e1f2a9b' },
@@ -226,7 +206,6 @@ test('#397 scope: PATCH pins/clears, a message inherits the pin per field, and b
       assert.equal(snap.thread.context.view, 'history', 'non-target fields still follow the page');
       assert.equal(snap.thread.context.pipelineId, '4e1f2a9b');
 
-      // an explicit No project (pinned:false) from a selector-aware client is authoritative
       const { thread: t2 } = await (await post('/api/ask/threads', {})).json();
       await patch(`/api/ask/threads/${t2.id}`, { scope: { pinned: true, projectKey: 'demo-00000001' } });
       const r2 = await post(`/api/ask/threads/${t2.id}/messages`, {
@@ -251,7 +230,6 @@ test('#397 scope: PATCH pins/clears, a message inherits the pin per field, and b
       await idle();
       r = await patch(`/api/ask/threads/${thread.id}`, { scope: { pinned: true, projectKey: 'demo-00000001' } });
       assert.deepEqual((await r.json()).thread.context, { view: 'settings', pinned: true, projectKey: 'demo-00000001' }, 'PATCH scope strips it');
-      // a pre-selector tab (no `pinned`) inherits the pin: askApplyPin strips the tag too
       await idle();
       r = await post(`/api/ask/threads/${thread.id}/messages`, {
         text: 'again', model: 'claude-opus-5-5', effort: 'high',
@@ -268,7 +246,6 @@ test('#397 scope: PATCH pins/clears, a message inherits the pin per field, and b
 test('PATCH model/effort: persisted and returned by GET; validated like a send; no title needed', async () => {
   const { thread } = await (await post('/api/ask/threads', { title: 'Picked' })).json();
   const url = `/api/ask/threads/${thread.id}`;
-  // the Ask panel's picker, moved while this chat is open: no title in the body, no title error
   let r = await patch(url, { model: 'claude-haiku-4-5', effort: 'medium' });
   assert.equal(r.status, 200);
   const patched = (await r.json()).thread;
@@ -278,14 +255,12 @@ test('PATCH model/effort: persisted and returned by GET; validated like a send; 
   const got = (await (await fetch(`${base}${url}`)).json()).thread;
   assert.equal(got.model, 'claude-haiku-4-5');
   assert.equal(got.effort, 'medium');
-  // the same validateModelEffort the message POST uses, with its error
   r = await patch(url, { model: 'no-such-model', effort: 'high' });
   assert.equal(r.status, 400);
   assert.equal((await r.json()).error, 'unknown model "no-such-model"');
   r = await patch(url, { model: 'claude-haiku-4-5', effort: 'max' });
   assert.equal(r.status, 400);
   assert.equal((await r.json()).error, 'effort "max" is not available for model "claude-haiku-4-5"');
-  // the pair travels together
   r = await patch(url, { model: 'claude-opus-5-5' });
   assert.equal(r.status, 400);
   assert.equal((await r.json()).error, 'effort is required');
@@ -294,16 +269,13 @@ test('PATCH model/effort: persisted and returned by GET; validated like a send; 
   assert.equal((await r.json()).error, 'model is required');
   const after = (await (await fetch(`${base}${url}`)).json()).thread;
   assert.deepEqual([after.model, after.effort], ['claude-haiku-4-5', 'medium'], 'a refused PATCH writes nothing');
-  // composes with title and scope
   r = await patch(url, { title: 'Both', model: 'claude-opus-5-5', effort: 'max', scope: { pinned: true, projectKey: 'demo-00000001' } });
   assert.equal(r.status, 200);
   const both = (await r.json()).thread;
   assert.deepEqual([both.title, both.model, both.effort, both.context.projectKey], ['Both', 'claude-opus-5-5', 'max', 'demo-00000001']);
-  // a bad model fails the whole PATCH — the valid title beside it is not written
   r = await patch(url, { title: 'Lost', model: 'no-such-model', effort: 'high' });
   assert.equal(r.status, 400);
   assert.equal((await (await fetch(`${base}${url}`)).json()).thread.title, 'Both');
-  // unknown thread stays 404
   assert.equal((await patch('/api/ask/threads/ask_ffffffff', { model: 'claude-opus-5-5', effort: 'high' })).status, 404);
 });
 
@@ -342,7 +314,7 @@ test('mcpOff: PATCH stores/returns/clears it and bumps updated_at; the first mes
   ]);
 });
 
-const settle = async (id) => {             // the mock turn must finish before the next POST (409 'turn in flight')
+const settle = async (id) => {
   for (let i = 0; i < 200; i++) {
     const s = await (await fetch(`${base}/api/ask/threads/${id}`)).json();
     if (!s.inFlight) return s;
@@ -368,13 +340,12 @@ test('chips over the API: page chips accumulate/dedupe across turns and PATCH; a
       assert.deepEqual((await r.json()).contexts.map((c) => c.id), ['settings', 'team-metrics']);
       await settle(thread.id);
 
-      // a scope PATCH rewrites `context` but never the chips
       await patch(`/api/ask/threads/${thread.id}`, { scope: { pinned: true, projectKey: 'demo-00000001' } });
-      r = await send({ view: 'settings', pinned: false });         // settings again: deduped, origin stays first
+      r = await send({ view: 'settings', pinned: false });
       assert.deepEqual((await r.json()).contexts.map((c) => c.id), ['settings', 'team-metrics']);
       await settle(thread.id);
 
-      r = await send({ view: 'history' });                          // a list view adds nothing
+      r = await send({ view: 'history' });
       assert.deepEqual((await r.json()).contexts.map((c) => c.id), ['settings', 'team-metrics']);
       const snap = await settle(thread.id);
       assert.deepEqual(snap.thread.contexts.map((c) => c.id), ['settings', 'team-metrics']);
@@ -390,11 +361,10 @@ test('chips over the API: page chips accumulate/dedupe across turns and PATCH; a
       getDb().prepare("INSERT INTO pipelines (id, project_key, target, title, status) VALUES ('5e6f7081', ?, 'project', 'Fix login', 'done')").run(project.key);
       const msgs = [];
       const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-      ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+      ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
       await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
       try {
         const { thread } = await (await post('/api/ask/threads', {})).json();
-        // the mock answers with the first line of the user's text, so the answer carries these links
         const r = await post(`/api/ask/threads/${thread.id}/messages`, {
           text: `see #history/${project.key}/5e6f7081 and #history/${project.key}/0000dead`, model: 'claude-opus-5-5', effort: 'high', context: { view: 'settings' },
         });
@@ -500,7 +470,7 @@ test('DELETE /api/ask/threads (bulk) removes every chat, stops jobs, clears askD
   const store = await import('../src/core/ask/store.mjs');
   const msgs = [];
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   const a = store.createThread();
   const b = store.createThread();
@@ -537,7 +507,6 @@ test('DELETE /api/ask/threads (bulk) removes every chat, stops jobs, clears askD
   const frame = msgs.find((x) => x.type === 'ask-history-cleared');
   assert.deepEqual(frame, { type: 'ask-history-cleared' }, 'seq-less, threadId-less out-of-turn frame');
   ws.close();
-  // An empty history is still a 200 with zero counts.
   const again = await (await del('/api/ask/threads')).json();
   assert.deepEqual(again, { ok: true, removed: { threads: 0, worktrees: 0 }, failed: [] });
   const hist = await (await fetch(`${base}/api/ask/history`)).json();
@@ -609,7 +578,7 @@ test('show_files copies on the attachment route: an SVG gets the sandbox CSP; ?a
     { name: 'shared sign-in: another person gets 404 on ?as=text, the owner gets 200', run: async () => {
       const prev = process.env.WORCA_IDENTITY_HEADER;
       process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-      process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+      process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
       try {
         const t = store.createThread({ createdBy: 'bob@example.com' });
         const md = store.addAttachment(t.id, null, { name: 'r.md', kind: 'text', mime: 'text/markdown', text: 'mine' });
@@ -637,7 +606,7 @@ test('show_files copies on the attachment route: an SVG gets the sandbox CSP; ?a
       const saved = process.env.PATH;
       process.env.PATH = '/nonexistent-worca-bin';
       try {
-        if (sofficeBin()) return;             // a Mac with LibreOffice in /Applications: no-converter cannot happen here
+        if (sofficeBin()) return;
         const r = await fetch(url(t.id, docx.id, '?as=pdf'));
         assert.equal(r.status, 501);
         assert.equal((await r.json()).code, 'NO_CONVERTER');
@@ -685,7 +654,7 @@ test('Show in folder: GET /api/ask/reveal says whether a folder opens here; the 
     { name: 'shared sign-in: another person gets 404', run: async () => {
       const prev = process.env.WORCA_IDENTITY_HEADER;
       process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-      process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+      process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
       try {
         const t = store.createThread({ createdBy: 'bob@example.com' });
         const up = store.addAttachment(t.id, null, { name: 'a.md', text: 'a' });
@@ -719,7 +688,6 @@ test('GET /api/ask/models and the hello ask array (unknown-thread subscribe is a
       const entry = j.models.find((m) => /opus/i.test(m.id));
       assert.ok(entry, 'a predefined opus id is offered');
       assert.ok(Array.isArray(entry.efforts));
-      // Plugin entries are now offered too; only legacy per-project ones are excluded.
       assert.ok(entry.custom === false || entry.custom === 'global' || entry.custom === 'plugin');
       assert.equal(typeof entry.hasEnv, 'boolean');
       assert.ok(!j.models.some((m) => m.custom === 'project'), 'the project-less chat never offers legacy project models');
@@ -730,7 +698,7 @@ test('GET /api/ask/models and the hello ask array (unknown-thread subscribe is a
     { name: 'hello carries an ask array; a threadId subscribe for an unknown thread is a no-op', run: async () => {
       const msgs = [];
       const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-      ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+      ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
       await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
       await new Promise((res, rej) => {
         const t0 = Date.now();
@@ -759,7 +727,6 @@ test('bootMaintenance sweeps streaming messages and reports the ask summary', as
   const boot = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();
   assert.equal(store.getMessage(asst.id).status, 'error', 'swept before the boot\'s first await (review cycle 1, issue 4)');
   assert.equal(store.getMessage(oldClone.id).blocks[0].state, 'failed', 'an old clone card too');
-  // A turn or a clone that starts while the boot's later sweeps await keeps its row and card.
   const live = store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'streaming' });
   const liveClone = store.appendMessage(thread.id, cloneCard('card_0c0c0c02'));
   const summary = await boot;
@@ -930,7 +897,6 @@ test('the list says what each chat did: runs it started from a card, runs it onl
     const { id: startedPid } = await seedPipeline(dir, { title: 'Started run', status: 'done', steps: [] });
     const { id: trackedPid } = await seedPipeline(dir, { title: 'Tracked run', status: 'done', steps: [] });
     const plain = store.createThread({ title: 'kind plain' });
-    // A run card's launch links WITH the card id (POST /api/run); a later track_run of that run only patches the row.
     const started = store.createThread({ title: 'kind started' });
     store.linkRun(started.id, { runId: 'uuid-KIND-START', pipelineId: startedPid, cardId: 'card_0000aa01', status: 'running' });
     assert.equal(mod._testing.askTrackRun(started.id, { id: startedPid }, null).ok, true);
@@ -949,7 +915,6 @@ test('the list says what each chat did: runs it started from a card, runs it onl
     const declined = withBlocks('kind workflow', [{ kind: 'text', text: 'Here.' },
       { kind: 'card', id: 'card_0000bb01', state: 'declined', card: { type: 'workflow', mode: 'task', name: 'Review loop' } }]);
     const built = withBlocks('kind build', [{ kind: 'card', id: 'card_0000bb02', state: 'applied', card: { type: 'workflow-build', name: 'Docs' } }]);
-    // Neither a tool row that merely holds `"type":"workflow"` nor a run card (it names a workflowId) is a workflow card.
     const lookalike = withBlocks('kind lookalike', [{ kind: 'tool', id: 'toolu_1', name: 'edit_canvas', input: { type: 'workflow' } },
       { kind: 'card', id: 'card_0000bb03', state: 'proposed', card: { workflowId: 'wf_default', title: 'Fix it' } },
       { kind: 'card', id: 'card_0000bb04', state: 'proposed', card: { type: 'workflows', summary: 'not this one' } }]);
@@ -988,12 +953,12 @@ test('GET /api/ask/threads: a chat a chat integration opened carries its origin 
 test('designs=1 (the list beside Design): only chats with a design, a chat that started one included; total and counts count those', async () => {
   const store = await import('../src/core/ask/store.mjs');
   const designs = await import('../src/core/design/store.mjs');
-  const own = store.createThread({ title: 'designs own chat' });        // the Design button's chat (designs.thread_id)
-  const asked = store.createThread({ title: 'designs asking chat' });   // a chat whose start_design attached the design to it
+  const own = store.createThread({ title: 'designs own chat' });
+  const asked = store.createThread({ title: 'designs asking chat' });
   const plain = store.createThread({ title: 'designs plain chat' });
   designs.updateDesign(designs.createDesign({ kind: 'web' }).id, { threadId: own.id });
   designs.updateDesign(designs.createDesign({ kind: 'web', originThreadId: asked.id }).id, { threadId: asked.id });
-  designs.createDesign({ kind: 'web', originThreadId: plain.id });       // asked for by a chat but attached to none
+  designs.createDesign({ kind: 'web', originThreadId: plain.id });
   store.setArchived(asked.id, true);
   const all = await (await fetch(`${base}/api/ask/threads?show=all&limit=200`)).json();
   const mine = await (await fetch(`${base}/api/ask/threads?show=all&limit=200&designs=1`)).json();
@@ -1044,7 +1009,6 @@ test('flag off: show=designs reads all, no designs count', async () => {
   }
 });
 
-// Several designs per chat (v110): the GET lists them, PATCH { activeDesignId } switches the active one.
 async function twoDesignChat(title = 'two designs') {
   const store = await import('../src/core/ask/store.mjs');
   const designs = await import('../src/core/design/store.mjs');
@@ -1059,7 +1023,7 @@ async function twoDesignChat(title = 'two designs') {
 const openFrames = async () => {
   const msgs = [];
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs };
 };
@@ -1121,7 +1085,6 @@ test('PATCH activeDesignId refusals change nothing', async () => {
     try {
       assert.equal((await refused({ activeDesignId: a.id }, 409, 'TURN_IN_FLIGHT')).error, 'Wait for the reply to finish, then switch designs.');
     } finally { mod._testing.askJobs.delete(t.id); }
-    // A later switch's frame arrives; none came before it.
     assert.equal((await patch(`/api/ask/threads/${t.id}`, { activeDesignId: b.id })).status, 200);
     await waitUntil(() => msgs.some((m) => m.type === 'design-attached' && m.threadId === t.id), 'the later frame');
     assert.deepEqual(msgs.filter((m) => m.type === 'design-attached' && m.threadId === t.id).map((m) => m.designId), [b.id]);
@@ -1138,7 +1101,7 @@ test('DELETE /api/ask/threads/:id broadcasts ask-thread-deleted naming the chat;
   const store = await import('../src/core/ask/store.mjs');
   const msgs = [];
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   const deleted = () => msgs.filter((x) => x.type === 'ask-thread-deleted');
   const settle = () => new Promise((r) => setTimeout(r, 60));

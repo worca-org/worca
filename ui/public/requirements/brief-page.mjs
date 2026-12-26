@@ -1,5 +1,3 @@
-// ui/public/requirements/brief-page.mjs — the Product brief page of a project or workspace: Give Worca a head start while there is no
-// brief yet, the made brief with its editors, chips and code-moved-on notice, and Your notes for Worca.
 import { icon as sharedIcon } from '../icons.mjs';
 import { GIT_MISSING_TEXT } from '../git-gate.mjs';
 import { makeSwitch } from '../switch.mjs';
@@ -10,14 +8,12 @@ import {
   age, ageOld, api, areaLabel, briefApi, briefPath, estimateFor, h, icoBtn, icon, ICONS, loadCatalog, menuItem, scopeId, usd,
 } from './parts.mjs';
 
-// The Product brief's four sections and an area's status badge.
 const BRIEF_SECTIONS = [['product', 'What the product does'], ['users', 'Who uses it'], ['terms', 'The words it uses'], ['areas', 'What exists today']];
 const AREA_STATUS = Object.freeze({ exists: { label: 'Exists', cls: 'green' }, partly: { label: 'Partly', cls: 'amber' } });
 const BRIEF_FORMAT = Object.freeze({ users: 'One per line, as Name: what they can do.', terms: 'One per line, as Term: what it means.',
   areas: 'One per line, as Name (exists or partly): what exists. The status is optional.' });
-const NOTES_MAX = 10000;   // Your notes for Worca (store.mjs LIMITS.context)
+const NOTES_MAX = 10000;
 
-/** A section as the editor's text (the server's `sectionText`): one item per line, split on the first ": ". */
 function briefSectionText(key, value) {
   if (key === 'product') return String(value ?? '');
   const line = (head, text) => `${head || ''}: ${text || ''}`.trimEnd();
@@ -25,23 +21,16 @@ function briefSectionText(key, value) {
     : key === 'terms' ? line(x.term, x.meaning) : line(`${x.name}${x.status ? ` (${x.status})` : ''}`, x.text))).join('\n');
 }
 
-/** The page gives `host`, `paintHost(...nodes)`, `paintOver(key, draw)` (draws, and drops a fetch already under way), `route(param)`,
- *  `say(text, cls)`, `fail(err)`, `act(run)` (a refusal goes to the page's line), `repaint()`, its dialog layer (`openModal`,
- *  `closeDialog`, `dialogGen()`), `menu`, `scopeSeen(seq, id)` (a feature's scope, learned here) and `docsCard(data, name)`. */
 export function createBriefPage({ host, paintHost, paintOver, route, say, fail, act, repaint, openModal, closeDialog, dialogGen, menu, scopeSeen, docsCard }) {
-  // The scope on screen, its last body (a repaint without a fetch), a Create in flight,
-  // the notes as last painted and their unsaved text.
-  let briefShown = null;     // { scopeType, scopeKey } | null
-  let briefCatalogLoading = false;   // a models load in flight; a load that failed or came back empty is asked again at the next paint
-  let briefCatalog = null;   // the harnesses and models the brief's box picks from; null until loaded or when they cannot be
-  let briefBoxRef = null;    // the head-start box's choice, read by Create
-  let briefPick = null;      // { id, value }: that choice kept across repaints of the page
+  let briefShown = null;
+  let briefCatalogLoading = false;
+  let briefCatalog = null;
+  let briefBoxRef = null;
+  let briefPick = null;
   let briefData = null;
   let creating = false;
-  let notesBase = null;      // { body, look } as painted from the server
-  let notesDraft = null;     // { body, look } typed and not saved yet
-  // The made brief: the section open in its editor and its unsaved text ({ key, text }), the notes
-  // editor opened from Edit notes, the right column's folds, a save in flight, the field the next paint focuses.
+  let notesBase = null;
+  let notesDraft = null;
   let briefEditing = null;
   let briefEditVal = null;
   let notesEditing = false;
@@ -49,13 +38,11 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
   let briefSaving = false;
   let briefFocusNext = null;
 
-  /** Another scope is shown, or none: nothing typed or opened on the last one is kept. */
   function resetBrief() {
     briefData = null; notesBase = null; notesDraft = null;
     briefEditing = null; briefEditVal = null; notesEditing = false; briefFolds = { notes: true, read: false }; briefFocusNext = null;
   }
 
-  // The green line under For when the chosen target has a usable brief: no look before round 1.
   function briefLine(s, name, b) {
     const to = briefPath(s.scopeType, s.scopeKey);
     return h('p', { class: 'req-brief-line' }, icon(ICONS.check, { size: 16, width: 2.4 }),
@@ -66,8 +53,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
 
   const briefLabel = (s, name) => `${s.scopeType === 'workspace' ? 'Workspace' : 'Project'} · ${name}`;
 
-  // Read the page's unsaved input before a rebuild: the notes' text and switch (kept only when they differ from
-  // what was painted), the open section editor's text, the folds, and the focused field with its caret.
   function captureBrief() {
     const s = briefShown;
     const page = host.querySelector('[data-req-brief]');
@@ -94,8 +79,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
   }
 
   function paintBrief(data) {
-    // A brief that was being made and is not any more (the frame-driven repaint after the job): said once in the
-    // message line, the polite live region, for whoever is not looking at the page.
     const wasMaking = !!(briefData && briefData.brief && briefData.brief.status === 'making');
     const now = data && data.brief;
     if (wasMaking && now && now.status !== 'making') {
@@ -120,14 +103,13 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
       made ? staleNotice(data) : headStartCard(data),
       made ? h('div', { class: 'req-brief-cols' }, briefCard(b), briefSide(data, name)) : notesCard(data)));
     if (briefEditVal && briefEditVal.key !== briefEditing) briefEditVal = null;
-    // A field just opened takes the focus; otherwise the focused field keeps it, with its caret and selection.
     const want = briefFocusNext || (kept && kept.focus);
     const sel = briefFocusNext ? null : kept && kept.sel;
     briefFocusNext = null;
     const el = want ? host.querySelector(`[data-ui="${want}"]`) : null;
     if (el && !el.disabled) {
       el.focus();
-      if (sel && typeof el.setSelectionRange === 'function') { try { el.setSelectionRange(sel[0], sel[1], sel[2] || 'none'); } catch { /* not a text field */ } }
+      if (sel && typeof el.setSelectionRange === 'function') { try { el.setSelectionRange(sel[0], sel[1], sel[2] || 'none'); } catch {} }
     }
   }
   const redrawBrief = () => { if (briefShown && briefData) paintBrief(briefData); };
@@ -137,8 +119,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     paintOver(`brief/${scopeId(s)}`, () => paintBrief(data));
   }
 
-  // Create, and Refresh (the same POST): every control that starts it is marked `data-brief-go` and disabled
-  // at once, so a double press posts once.
   function createBrief(choice) {
     if (creating || !briefShown) return;
     const s = briefShown;
@@ -151,18 +131,15 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
         const data = await api('POST', briefApi(s), choice && choice.model ? { choice: { engine: choice.engine, model: choice.model, effort: choice.effort || null } } : {});
         creating = false;
         paintAnswer(s, data);
-        // the pressed button is disabled now, so the focus is lost: the polite message line says the work started
         say(`Worca is ${refresh ? 'refreshing' : 'making'} the brief. This takes a few minutes; you can leave this page.`, 'ok');
       } catch (err) {
         creating = false;
-        // refused (budget, busy, the switch, no repository): said in the message line; the button stays
         fail(err);
         redrawBrief();
       }
     })();
   }
 
-  // Give Worca a head start : the four parts and the cost box with Create; and being made, a failed first make, the switch off, no repository, members left out.
   function headStartCard(data) {
     const s = briefShown;
     const b = data.brief || null;
@@ -172,12 +149,10 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     const failed = !making && b && b.error && b.error.message ? b.error.message : null;
     const switchOff = !!(data.notes && data.notes.lookAtCode === false);
     const slow = Array.isArray(t.slow) && t.slow.length > 0;
-    // no repository: a project without a default branch, a workspace whose members have none (`repositories` 0)
     const noRepo = !slow && (s.scopeType === 'project' ? !t.branch : t.repositories === 0);
     const whyNot = making ? 'Worca is reading the code. This takes a few minutes; you can leave this page.'
       : switchOff ? 'Code looks are off. Turn them on under Your notes for Worca.'
         : noRepo ? 'There is no repository to look at.' : null;
-    // with the models known the box picks who makes it and the note says the cost; else the estimate's line stays
     const bd = data.briefDefault && data.briefDefault.choice && data.briefDefault.choice.model ? data.briefDefault : null;
     const picker = briefCatalog && bd;
     briefBoxRef = null;
@@ -205,11 +180,9 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
           part('The words the product uses', ': its concepts and what they mean'),
           part('What exists today', ', area by area, and what only partly exists')),
         h('p', { class: 'hint req-brief-plain', text: 'Plain product language, no code. You can edit every part; your text is kept.' })),
-      // The look's box (facts, estimate, Create) checks out the code: hidden while git is missing (git-gate.mjs).
       h('div', { class: 'req-brief-cost', 'data-needs-git': true },
         h('span', { class: 'req-brief-look', text: 'One look, read-only' }),
         h('span', { class: 'req-brief-facts' }, ...facts),
-        // a page that names the brief's default pick waits for the models, never that line; a page without the pick keeps it
         picker ? briefBoxRef.el : !data.briefDefault && est.model && est.model.label ? h('span', { class: 'hint req-brief-model', text: `${est.model.label} · counts toward your limit` }) : null,
         slow ? h('span', { class: 'hint req-brief-slow', text: `Worca could not read ${andList(t.slow)} in time; Create tries again.` }) : null,
         leftOut ? h('span', { class: 'hint req-brief-left-out',
@@ -219,12 +192,9 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
           onclick: () => createBrief(briefBoxRef ? briefBoxRef.value() : undefined) },
           making || creating ? 'Creating…' : failed ? 'Try again' : 'Create the brief'),
         whyNot ? h('span', { class: 'hint req-brief-why-not', text: whyNot }) : null),
-      // shown only while git is missing (style.css), in place of the box above
       h('p', { class: 'hint req-brief-nogit-create', text: `A brief needs git to read the code, and ${GIT_MISSING_TEXT}.` }));
   }
 
-  // Your notes for Worca : the notes and the switch, saved together. On a
-  // made brief it is opened by Edit notes (`onCancel` closes it) and goes back to the notes once saved.
   function notesCard(data, { onCancel = null } = {}) {
     const s = briefShown;
     const n = data.notes || {};
@@ -233,7 +203,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     const area = h('textarea', { rows: '4', 'aria-label': 'Your notes for Worca', 'data-ui': 'notes-body', maxlength: String(NOTES_MAX),
       placeholder: 'Actors, terms and standing rules every feature here should know' });
     area.value = v.body;
-    // the shared switch (switch.mjs): an on/off setting is a switch, not a checkbox (docs/design-system.md › Switch)
     const { row: lookRow, input: look } = makeSwitch(document, { checked: v.look, rowClass: 'req-brief-notes-look', data: { ui: 'notes-look' },
       label: 'Let Worca do code looks (for the brief, and when you press Look closer on a feature)' });
     const save = () => act(async () => {
@@ -252,9 +221,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
         h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'notes-save', onclick: save }, 'Save notes')));
   }
 
-  // ---- the brief page once made ----
-
-  /** The header: the title and target chip; once made, the chips, Export ▾ and ⋯, and a failed refresh under them. */
   function briefHead(data, name, made) {
     const s = briefShown;
     const title = h('div', { class: 'req-head-title' }, h('h2', { text: 'Product brief' }), h('span', { class: 'chip', text: briefLabel(s, name) }));
@@ -275,8 +241,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
         refreshButton(data, 'Refresh', 'brief-refresh-again')) : null);
   }
 
-  /** "Made from <branch @ sha> · <age> ago" (a workspace: its number of projects), the cost, the features using it,
-   *  and for a workspace seeded from its map, when the map was scanned. */
   function briefChips(data) {
     const b = data.brief;
     const a = age(b.madeAt);
@@ -289,8 +253,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     const used = (data.usedBy || []).length;
     const docs = docsOf(data).length;
     const seed = b.seed && b.seed.kind === 'workspace-map' ? b.seed : null;
-    // the cost of the make that made it ("cost unknown" for a harness that reports none); a brief with no booked make cost
-    // (an old one, a mock make) says what it cost in all, as before
     const madeCost = b.madeCostKind ? costWord(b.madeCostKind, b.madeCostUsd) : usd(b.costUsd);
     return [
       h('span', { class: 'chip' }, ...from, when ? (srcs.length ? ` · ${when}` : ` ${when}`) : ''),
@@ -301,13 +263,11 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     ];
   }
 
-  /** Refresh asks who makes it first (starting from what made the brief last); without the models it refreshes at once, as before. */
   async function openRefresh(trigger) {
     if (creating || !briefShown) return;
     closeDialog(false);
     const gen = dialogGen();
     const s = briefShown;
-    // a Refresh button is off while the models are asked for (no second press); the dialog or the post then takes over
     const pressed = trigger && trigger.hasAttribute && trigger.hasAttribute('data-brief-go') ? trigger : null;
     if (pressed) pressed.disabled = true;
     const catalog = briefCatalog || await loadCatalog();
@@ -315,7 +275,7 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     if (dialogGen() !== gen || !briefShown || scopeId(briefShown) !== scopeId(s)) return;
     const data = briefData;
     const bd = data && data.briefDefault && data.briefDefault.choice && data.briefDefault.choice.model ? data.briefDefault.choice : null;
-    if (!catalog || !bd) { createBrief(); return; }   // the models are not there: refresh at once, as before
+    if (!catalog || !bd) { createBrief(); return; }
     briefCatalog = catalog;
     const mw = data.madeWith && data.madeWith.model ? data.madeWith : null;
     const t = data.target || {};
@@ -327,10 +287,8 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
   }
 
   const estimateText = (data) => (data.estimate && typeof data.estimate.costUsd === 'number' ? ` · about ${usd(data.estimate.costUsd)}` : '');
-  /** A Refresh button (the notice's, the failed refresh's): the same POST as Create, disabled while the brief is made. */
   function refreshButton(data, label, key) {
     const making = !!(data.brief && data.brief.status === 'making');
-    // a refresh checks out the code again: hidden while git is missing (git-gate.mjs)
     return h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': key, 'data-brief-go': true, 'data-needs-git': true, disabled: creating || making,
       onclick: (e) => { void openRefresh(e.currentTarget); } }, label);
   }
@@ -349,19 +307,17 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     ]);
   }
 
-  // ⋯: Refresh the brief and Delete the brief, whose confirmation names the features using it.
   function moreMenu(data) {
     const s = briefShown;
     const making = data.brief.status === 'making';
     const refresh = menuItem(`Refresh the brief${estimateText(data)}`, () => { void openRefresh(host.querySelector('[data-ui="brief-more"]')); }, { disabled: creating || making, ui: 'mi-brief-refresh' });
     refresh.setAttribute('data-brief-go', '');
-    refresh.dataset.needsGit = '';   // a refresh checks out the code again: hidden while git is missing (git-gate.mjs)
+    refresh.dataset.needsGit = '';
     const del = () => act(async () => {
       const ids = ((briefData && briefData.usedBy) || []).map((u) => u && (u.id || (u.seq != null ? `FEAT-${u.seq}` : null))).filter(Boolean);
       const who = !ids.length ? 'No feature uses this brief yet.'
         : ids.length === 1 ? `${ids[0]} uses this brief; it goes back to doing its own code look when asked.`
           : `${andList(ids)} use this brief; they go back to doing their own code look when asked.`;
-      // the brief's documents go with it
       const nDocs = docsOf(briefData).length;
       const docsWord = nDocs === 1 ? ' Its 1 document is deleted too.' : nDocs ? ` Its ${nDocs} documents are deleted too.` : '';
       if (!window.confirm(`Delete the brief? ${who}${docsWord}`)) return;
@@ -378,9 +334,7 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     ]);
   }
 
-  // The newest commits the staleness check reads files of (`commitFilesSince … -n 2000`).
   const STALE_SCAN = 2000;
-  /** "A", "A and B", "A, B and C", each bold. */
   const boldList = (xs) => xs.flatMap((x, i) => [i === 0 ? null : i === xs.length - 1 ? ' and ' : ', ', h('b', { text: x })]).filter(Boolean);
   const STALE_REASON = Object.freeze({
     missing: (branch, ws) => [ws ? "a project's folder is missing." : "the project's folder is missing."],
@@ -391,11 +345,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     slow: () => ['checking took too long; reload to try again.'],
   });
 
-  /**
-   * The code moved on since this brief: the commits since, the areas they change, and one Refresh;
-   * or, when that cannot be told, why. None when nothing moved on, when the areas were not checked, or
-   * when the product owner owns What exists today.
-   */
   function staleNotice(data) {
     const b = data.brief;
     const st = data.staleness;
@@ -407,10 +356,8 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
       unknown.length ? h('p', { class: 'req-brief-stale-unknown', text: `Not checked: ${andList(unknown)}.` }) : null,
       added.length ? h('p', { class: 'req-brief-stale-added', text: `${andList(added)} joined after this brief; refresh to include them.` }) : null,
     ];
-    // Nothing moved on: a workspace still says which members the brief does not cover, as a small note.
     const small = () => (unknown.length || added.length ? h('div', { class: 'hint req-brief-members', role: 'note' }, ...members,
       added.length ? h('div', { class: 'req-actions' }, refreshButton(data, `Refresh${estimateText(data)}`, 'brief-refresh')) : null) : null);
-    // Without git nothing is known about the code (routes.mjs answers reason 'no-git'): a quiet note, not the amber box.
     if (st.known === false && st.reason === 'no-git') {
       return h('p', { class: 'hint req-brief-nogit', role: 'note', text: `Worca cannot check this brief against the code: ${GIT_MISSING_TEXT}.` });
     }
@@ -424,7 +371,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
       const sha = typeof src.sha === 'string' ? src.sha.slice(0, 7) : '';
       const where = ws ? [' in its projects since this brief']
         : [...(src.branch ? [' on ', h('code', { text: src.branch })] : []), ...(sha ? [' since ', h('code', { text: sha })] : [' since this brief'])];
-      // partial: the file scan read only the newest STALE_SCAN commits, so the area count is of those, and says so
       const partial = !!st.partial && n > STALE_SCAN;
       const of = partial ? `; of the newest ${STALE_SCAN}, ` : '; ';
       const some = partial ? `${m}` : `${m} of them`;
@@ -446,12 +392,9 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
         h('div', { class: 'req-actions' }, refreshButton(data, `Refresh${estimateText(data)}`, 'brief-refresh'))));
   }
 
-  // A made brief's documents (a page from before documents has none), and a brief item's source as
-  // "(from <name>)" after its text.
   const docsOf = (data) => (data && Array.isArray(data.documents) ? data.documents : []);
   const fromHint = (x) => (x && typeof x.source === 'string' && x.source ? h('span', { class: 'hint req-brief-src', text: ` (from ${x.source})` }) : null);
 
-  /** One section's body as read: the product text, users with the name bold, terms as a grid, areas as rows. */
   function briefSectionBody(key, value) {
     const none = () => h('p', { class: 'hint', text: 'Not yet.' });
     if (key === 'product') return typeof value === 'string' && value.trim() ? h('p', { class: 'req-brief-product', text: value }) : none();
@@ -467,8 +410,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     }));
   }
 
-  // One section with its head (the pencil, "· edited by you", Let Worca rewrite this) and its body, or the inline
-  // editor (its text form, Save / Cancel). Editable while a refresh runs.
   function briefSection(b, key, title) {
     const s = briefShown;
     const edited = !!(b.edited && b.edited[key]);
@@ -507,7 +448,6 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
 
   const briefCard = (b) => h('section', { class: 'card req-brief-card', 'aria-label': 'The brief' }, ...BRIEF_SECTIONS.map(([key, title]) => briefSection(b, key, title)));
 
-  /** The right column: How Worca uses it (with the features using the brief), Your notes for Worca, What Worca read. */
   function briefSide(data, name) {
     const b = data.brief;
     const used = (data.usedBy || []).filter((u) => u && u.seq != null);
@@ -531,7 +471,7 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
           h('b', { text: 'Look closer' }), ' on a feature adds one when the brief is not enough.'),
         used.length ? h('p', { class: 'req-brief-used' }, 'Used by ', ...used.flatMap((u, i) => [i ? ', ' : null, featureLink(u)])) : null),
       notes,
-      h('details', { class: 'card req-brief-read', open: briefFolds.read, 'data-min-level': 'advanced' },   // as a look's files (docs/ui-levels.md)
+      h('details', { class: 'card req-brief-read', open: briefFolds.read, 'data-min-level': 'advanced' },
         h('summary', {}, 'What Worca read', ' ', h('span', { class: 'hint req-brief-read-n', text: plural(files.length, 'file') })),
         files.length ? h('ul', { class: 'req-brief-files' }, ...files.map((p) => h('li', { text: p }))) : null));
   }

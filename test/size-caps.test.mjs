@@ -1,4 +1,3 @@
-// The size caps hold: a file over 1,000 lines may shrink, and it grows only by a cap raised by hand.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,7 +7,6 @@ import { CAP } from '../tools/split-by-feature/routes.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 
-// What the caps and the tree's line counts disagree on, one sentence per file with its way out.
 function capProblems(caps, counts) {
   const problems = [];
   for (const [file, cap] of Object.entries(caps)) {

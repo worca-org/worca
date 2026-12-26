@@ -1,7 +1,3 @@
-// test/api-remote-access-issuer.test.mjs
-// ui/server.mjs behind a gate with its own identity issuer (W1, W4, W7), configured the way the
-// hosted platform configures an instance: exact host, WORCA_IDENTITY_ISSUER / _JWKS_URL /
-// _AUDIENCE. The JWKS endpoint is a patched global fetch, so no network.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

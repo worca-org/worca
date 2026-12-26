@@ -1,6 +1,3 @@
-// test/ui-refusal-retry.test.mjs — a start, a resume or a scan the server refuses with a question: each caller asks its
-// own refusals in its own order, sends the same body again with what the person allowed, and after Cancel is left as
-// before. The rows drive the real app; the helper itself is pinned at the end.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { cardAlertOf, lastToast } from './helpers/feedback.mjs';
@@ -17,9 +14,8 @@ const WS = { id: 'wks-a1a1a1a1a1a1000001', name: 'Alpha WS', description: '# Alp
 const PICKED = { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' };
 const CATALOG = [{ id: 'claude-sonnet-5', label: 'Sonnet 5', efforts: ['medium', 'high'], harnesses: ['claude'] }];
 const LOST = 'lost';
-const CUT = 'cut';   // an ok answer whose body breaks off
+const CUT = 'cut';
 
-// What each POST answers, in order: `[status, body]`, or LOST for a connection that drops. Empty = the good answer.
 const box = { answers: [], sent: [], rescan: null };
 const json = (status, body) => Promise.resolve({ ok: status < 300, status, json: async () => body });
 const GOOD = {
@@ -60,7 +56,6 @@ const asking = () => !$('confirm-modal').classList.contains('hidden');
 const title = () => $('confirm-title').textContent;
 const syncAsk = () => app.document.querySelector('.sync-modal');
 const toasts = () => $('toasts').textContent;
-/** The open question's answer: a typed reason or a ticked consent, then the button that goes on. */
 async function yes({ reason, tick = false } = {}) {
   assert.equal(asking(), true, 'a question is open');
   if (reason) {
@@ -83,7 +78,6 @@ const row = (name, run) => ({ name, run: async () => {
   try { await run(); } finally { if (asking()) await cancel(); }
 } });
 
-// The refusals a resume asks about, in the order it asks.
 const TEAM_CAP = [403, { error: 'over the team cap', code: 'team_pipeline', needsPolicyOverride: true, policy: {} }];
 const BASE = [409, { error: 'the base moved', code: 'base-moved', members: [{ base: 'dev', remote: 'origin', movedBy: 2 }] }];
 const ENGINE = [409, { error: 'engine codex: a rule it cannot enforce', code: 'engine-refused', overridable: true, engine: 'codex' }];
@@ -97,7 +91,6 @@ const RESUME_ASKS = [
   { name: 'the run\'s own cost limit', refusal: COST, title: 'Continue without cap?', patch: { ignoreCostCap: true }, label: 'Resume', focusBack: true },
 ];
 
-/** A paused run and a Resume button for it. `held`: this tab has the run; otherwise it knows the saved run only. */
 async function resumable(held) {
   const runId = app.uid('paused-');
   const pipelineId = app.uid('pl-');
@@ -117,7 +110,6 @@ async function resumable(held) {
 const CALLERS = [['a paused run this tab holds', true], ['a saved run', false]];
 const forBoth = (name, run) => CALLERS.map(([who, held]) => row(`${who}: ${name}`, () => run(held)));
 const labelOf = (btn) => btn.textContent.trim();
-/** What the lists say of a paused run while and after its Resume was refused. */
 const staysPaused = (runId) => assert.equal(np().getRun(runId).resumePending, false, 'nothing is resuming: the lists say Paused');
 const givenBack = (btn) => assert.deepEqual([btn.disabled, labelOf(btn)], [false, 'Resume'], 'the button is the person\'s again');
 
@@ -145,7 +137,6 @@ test('Cancel on a refused resume sends nothing more and gives the button back', 
     await cancel();
     assert.equal(box.sent.length, 1);
     givenBack(btn);
-    // The team cap is the one question whose Cancel still says why the run did not resume.
     assert.equal(lastToast(app.document)?.detail ?? null, ask.cancelled ?? null);
     assert.equal(btn.dataset.resumeState, !held && ask.cancelled ? 'error' : undefined);
     assert.equal(app.document.activeElement === btn, !!ask.focusBack);
@@ -229,7 +220,6 @@ test('a saved run that already finished is told so by its row, not by an error',
   })));
 });
 
-// The New run form.
 const RUNNING = [409, { code: 'RUN_IN_PROGRESS', error: 'FEAT-7 is already running.' }];
 const DIVERGED = [409, { code: 'sync-diverged', error: 'dev diverged', options: ['origin', 'cancel'], members: [{ projectKey: 'svc', base: 'dev', remote: 'origin', ahead: 1, behind: 2 }] }];
 const ACK = [409, { error: 'over the team total', code: 'team_total', needsPolicyAck: true, policy: { window: 'week' } }];
@@ -324,7 +314,6 @@ test('a start without an answer says so, and never that nothing was started', as
 test('a resume put off until later: a refusal keeps the server\'s words, a lost answer says so', async () => {
   const REFUSED = [409, { error: 'a resume is already scheduled' }];
   const told = { [LOST]: NO_ANSWER, refused: { title: 'Could not schedule the resume', detail: REFUSED[1].error } };
-  /** The page of a run a usage limit paused. */
   const limited = async () => {
     const runId = app.uid('limited-');
     const run = { runId, pipelineId: app.uid('pl-'), title: 'Fix login', projectDir: '/a/svc', kind: 'run', startedAt: '2026-01-01T00:00:00Z' };
@@ -360,7 +349,6 @@ test('a resume put off until later: a refusal keeps the server\'s words, a lost 
   }))));
 });
 
-// Workspaces: a scan the engine's guardrails refuse.
 const SCAN_REFUSED = [409, { code: 'engine-refused', overridable: true, error: 'engine codex: a rule it cannot enforce' }];
 const MODEL_REQUIRED = [428, { code: 'SCAN_MODEL_REQUIRED', engine: 'claude', error: 'No scan model is set.' }];
 const click = (node) => node.dispatchEvent(new app.window.Event('click', { bubbles: true }));
@@ -381,7 +369,6 @@ async function pickModel() {
   click($('scan-model-ok'));
   await app.settle(10);
 }
-/** Add projects on the workspace's page, whose automatic re-scan answers `rescan`. */
 async function addMember(rescan) {
   box.rescan = rescan;
   await openWorkspace();
@@ -468,7 +455,6 @@ test('a workspace scan the engine refuses asks for the consent beside the other 
   ]);
 });
 
-// The helper alone: `post` answers from a list and records what it was sent.
 function helper(answers, handlers, extra = {}) {
   const sent = [];
   const post = async (body) => {

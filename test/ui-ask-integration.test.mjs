@@ -1,8 +1,3 @@
-// test/ui-ask-integration.test.mjs — the ask panel inside the real app shell
-// (spec §10.2 seams 1-6, §12 ui-ask-integration). Boot preamble copied from
-// test/ui-running-routing.test.mjs:34-94 (the house convention: duplicated per
-// suite, no shared harness), with /api/ask fetch arms added and the
-// __worcaTestHooks.askMarkdown hook set before the import.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,15 +6,14 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const TID = 'ask_00000001';
-const TID2 = 'ask_00000002';   // a second stored chat
+const TID2 = 'ask_00000002';
 const MID = 'askm_00000001';
-const FIX = { projects: null, workspaces: null, sendBody: null };   // a test swaps the /api/projects and /api/workspaces rows and adds keys to the send's 202; reset after each test
+const FIX = { projects: null, workspaces: null, sendBody: null };
 afterEach(() => { FIX.projects = null; FIX.workspaces = null; FIX.sendBody = null; });
 
 function askArms(url, opts) {
@@ -75,15 +69,11 @@ async function boot({ url = 'http://localhost:4317/' } = {}) {
   };
 
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
   window.localStorage.clear();
-  // renderProjectOptions (new-run/project-picker.mjs) restores the selection from
-  // worca-cc.lastProject BY NAME and otherwise leaves the disabled placeholder
-  // selected — with a cleared store selectedProjectPath() would be '' and the
-  // page context would carry no projectDir. Seed the remembered name.
   window.localStorage.setItem('worca-cc.lastProject', 'proj');
   window.__worcaTestHooks = { askMarkdown: async () => { throw new Error('markdown disabled in integration'); } };
 
@@ -108,7 +98,6 @@ function keydown(window, target, init) {
   target.dispatchEvent(e);
   return e;
 }
-// hello row: ui-running-routing's 7-key fixture (:91-94) + explicit pipelineId/pauseReason nulls (upsertRun reads both; null is the idle default)
 const RUN_ROW = { runId: 'r1', title: 'a run', projectDir: '/p', status: 'running', startedAt: '10:00:00', kind: 'run', pipelineId: null, pendingQuestion: null, pauseReason: null };
 
 async function openChat(window) {
@@ -132,7 +121,7 @@ test('ui-ask-integration: the boot opens Chat with the panel inside its section;
       assert.equal(section.classList.contains('hidden'), false);
       assert.ok(section.querySelector(':scope > .chat-page[data-chat-page]'), 'the panel root is mounted into the Chat section');
       assert.equal(doc.querySelector('.ask-dock, .ask-pill, .ask-tip, .ask-sheet, [data-ask-sheet]'), null);
-      await settle(window);   // its queued work (the #chat hashchange's MCP preview) lands now, not on the next boot's fetch
+      await settle(window);
     } },
     { name: 'a boot on #new: zero /api/ask fetches — the panel loads when Chat first shows', run: async () => {
       const { calls } = await boot({ url: 'http://localhost:4317/#new' });
@@ -151,7 +140,7 @@ test('ui-ask-integration: on Chat, Escape closes a popover and routes nowhere; o
   await settle(window);
   assert.equal(window.document.querySelector('.ask-pop'), null, 'Escape closed the popover');
   assert.equal(window.location.hash, '#chat', 'and routed nowhere');
-  window.document.querySelector('textarea.ask-input').focus();      // focus stays in the hidden composer as the user leaves
+  window.document.querySelector('textarea.ask-input').focus();
   go(window, 'running/r1');
   await settle(window);
   assert.ok(window.document.querySelector('.run-shell').classList.contains('detail-open'), 'running detail open');
@@ -172,7 +161,7 @@ test('ui-ask-integration: ask frames reach the panel, runId frames and an ask-le
       recv({ type: 'ask-delta', text: 'streamed!', threadId: TID, messageId: MID, seq: 2 });
       await settle(window);
       assert.match(window.document.querySelector('.ask-transcript').textContent, /streamed!/);
-      recv({ type: 'state', runId: 'r1', status: 'running' }); // must not throw or touch the panel
+      recv({ type: 'state', runId: 'r1', status: 'running' });
       await settle(window);
       assert.match(window.document.querySelector('.ask-transcript').textContent, /streamed!/);
     } },
@@ -202,7 +191,6 @@ test('ui-ask-integration: delete flows through confirmModal and focus stays in t
   window.document.querySelector('#confirm-ok').click();
   await settle(window, 6);
   assert.ok(calls.some((c) => c.url.includes(`/api/ask/threads/${TID}`) && c.opts.method === 'DELETE'));
-  // jsdom is 1024px wide: the Chats column is an overlay over the chat, so focus stays in it, never under its scrim.
   assert.ok(window.document.querySelector('[data-chat-history]').contains(window.document.activeElement), 'focus stays in the Chats overlay');
 });
 
@@ -214,7 +202,7 @@ test('ui-ask-integration: a Chat send carries { view: chat }; getPageContext sti
     { name: 'a send from Chat: { view: chat } and no project (worca Chat R4)', run: async () => {
       await openChat(window);
       await sendText(window, 'context check one');
-      assert.deepEqual(lastCtx(), { view: 'chat', pinned: false, timeZone: tz }); // P4: No project declares itself
+      assert.deepEqual(lastCtx(), { view: 'chat', pinned: false, timeZone: tz });
     } },
     { name: 'MCP registry §9.1 still holds for getPageContext: Running names its run, New Pipeline its project untagged, the generic fallback is tagged, a workspace page its workspace', run: async () => {
       const pc = () => window.__np.chat.getPageContext();
@@ -320,7 +308,6 @@ test('ui-ask-integration: the app\'s chat draws the switch card and the question
   ]);
 });
 
-// ---- the entry points write to the chat they open, never to the one being left (a draft is per chat) ------------
 test('ui-ask-integration: openChat adds its text and quote to the chat it opens, and leaves every other draft', async () => {
   const { window } = await boot();
   const doc = window.document;
@@ -333,7 +320,7 @@ test('ui-ask-integration: openChat adds its text and quote to the chat it opens,
   type('draft of A');
   await checkRows([
     { name: 'openChat into another chat adds the text (and the quote) there, not to the chat left', run: async () => {
-      await visit('workflows');                          // a page with no side column: openChat routes to Chat
+      await visit('workflows');
       await enter({ threadId: TID2, text: 'a reference', quote: { text: 'quoted' } });
       assert.equal(window.location.hash, `#chat/${TID2}`);
       assert.deepEqual([box().value, quote()], ['a reference', 'quoted']);

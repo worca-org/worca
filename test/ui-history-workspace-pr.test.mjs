@@ -1,4 +1,3 @@
-// test/ui-history-workspace-pr.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,21 +7,6 @@ import { backdropClick, pressEscape, discardPrompt, discardChanges, keepEditing 
 import { ICONS } from '../ui/public/icons.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Workspace runs: one PR per AFFECTED member repo. The saved-run detail header's
-// per-repo list and the workspace Ship-it dialog (per-repo rows, sequential POSTs,
-// per-repo failure + retry, cross-linking). The old History list card and its
-// Create-PR hop were retired when the Runs list replaced the History view.
-//
-// The harness below (boot … remotesCalls, openModal) is a verbatim copy of
-// test/ui-history-shipit.test.mjs:1-228 — the suites do not import each other.
-//
-// boot()/settle()/go() are a deliberate local copy of
-// test/ui-history-detail.test.mjs:25-96 — the suites do not import each other.
-// prTokens()/dispatchPr() mirror test/ui-history-pr-phase.test.mjs:45-46.
-//
-// Each test gets a fresh DOM + a fresh module import (cache-busted) so module
-// top-level state (pendingShipIt, shipItClose, histDetailState) can't leak.
-
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const PROJECT = '/tmp/proj';
@@ -31,7 +15,6 @@ async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
   const dom = new JSDOM(readIndexHtml(), { url });
   const { window } = dom;
 
-  // jsdom doesn't implement scrollIntoView; the viewer modal calls it on open.
   window.Element.prototype.scrollIntoView = function () {};
 
   const wsBox = { ws: null };
@@ -75,15 +58,13 @@ async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
     try {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
-    } catch {
-      /* read-only global already present — leave it */
-    }
+    } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0)); // let loadProjects/loadConfig settle
+  await new Promise((r) => setTimeout(r, 0));
 
   return { window, calls, wsBox };
 }
@@ -105,11 +86,8 @@ const ROW = {
   startedAt: '2026-08-17T20:54:42Z', branch: 'worca-cc/log-ux-fcec04e8',
   sourceBranch: 'feat/log-ux', survived: true, added: 12, removed: 3,
   totalCostUsd: 153.21, totalActiveMs: 6000000, mtime: 1,
-  pauseReason: null, retainedWork: null, pr: null,     // resolved: no PR yet
+  pauseReason: null, retainedWork: null, pr: null,
 };
-// Fresh object per boot: a successful ship MUTATES the row it is handed
-// (`record.pr = pr`, and the record IS the object in state.historyAll), so a
-// shared const would hand the next test a run that already has an open PR.
 const row = (over = {}) => ({ ...ROW, ...over });
 const DETAIL = {
   state: {
@@ -145,11 +123,6 @@ const WKS_DETAIL_URL = `/api/workspaces/team-a/runs/${ROW.id}`;
 const detailHash = `history/${KEY}/${ROW.id}`;
 const wksDetailHash = `history/${WKS_KEY}/${ROW.id}`;
 
-// ARM ORDER IS LOAD-BEARING (ui-history-routing.test.mjs:119-127): the detail URL
-// is a PREFIX of the /log and /diff URLs, and `/api/history` is a prefix of the
-// POST /api/history/pr enrichment call. Most-specific first, and every history arm
-// matches with endsWith, never includes — except the remotes arm, whose URL carries
-// a query string (it can never collide with the `/api/pr` endsWith matchers).
 function historyArms(box) {
   return (url) => {
     if (/\/api\/pr\/remotes\?/.test(url)) return box.remotes ? ok(box.remotes) : fail(500, { error: 'git remote failed' });
@@ -192,18 +165,13 @@ const isOpen = (w) => !modalOf(w).classList.contains('hidden');
 const hdPr = (w) => w.document.querySelector('#hist-detail .hd-pr');
 const hdPrLink = (w) => w.document.querySelector('#hist-detail .hd-pr-link');
 const hdMerge = (w) => w.document.querySelector('#hist-detail .hd .hist-merge');
-// `/api/pr/mergeable` does NOT endsWith('/api/pr'), so this counts creates only.
 const prPosts = (ctx) => ctx.calls.filter((c) => c.url.endsWith('/api/pr') && c.opts.method === 'POST');
 
-// Standard happy-path PR arm.
 const prArm = (body) => (url, opts) => (
   url.endsWith('/api/pr') && opts.method === 'POST' ? ok(body) : null);
 const PR_OK = { ok: true, url: 'https://x/pull/7', mergeable: 'MERGEABLE', existed: false };
 
-// Shapes mirror GET /api/pr/remotes.
 const remote = (name, owner) => ({ name, host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
-// A run outside a chain: `chain` is just its source; `branches` are each remote's
-// remote-tracking branches (the server drops HEAD and the run's own branch only).
 const REMOTES = { ok: true, remotes: [remote('origin', 'me')],
   defaults: { pushRemote: 'origin', baseRemote: 'origin' }, remembered: null,
   chain: ['feat/log-ux'], defaultBase: 'feat/log-ux', branches: { origin: ['feat/log-ux', 'main'] } };
@@ -212,27 +180,23 @@ const FORK_REMOTES = { ok: true,
   defaults: { pushRemote: 'origin', baseRemote: 'upstream' }, remembered: null,
   chain: ['feat/log-ux'], defaultBase: 'feat/log-ux',
   branches: { origin: ['feat/log-ux', 'main'], upstream: ['feat/log-ux', 'main'] } };
-// dev -> nb1 -> this run (started from nb1's feature branch `feat/log-ux`): the ROOT is the default.
 const CHAIN_REMOTES = { ...FORK_REMOTES, chain: ['dev', 'nb1', 'feat/log-ux'], defaultBase: 'dev',
   branches: { origin: ['feat/log-ux', 'main', 'mine'], upstream: ['dev', 'main', 'nb1', 'release'] } };
 const baseSelOf = (modal) => modal.querySelector('.shipit-base-branch');
-// The pick's structure: [optgroup label | null for a bare option, [values]].
 const groupsOf = (sel) => [...sel.children].map((c) => (c.tagName === 'OPTGROUP'
   ? [c.label, [...c.children].map((o) => o.value)] : [null, [c.value]]));
-const remotesCalls = (ctx) => ctx.calls.filter((c) => /\/api\/pr\/remotes\?/.test(c.url));   // like prPosts above
+const remotesCalls = (ctx) => ctx.calls.filter((c) => /\/api\/pr\/remotes\?/.test(c.url));
 const optionValues = (sel) => [...sel.options].map((o) => o.value);
 
-// Open the detail screen and press its Create-PR button.
 async function openModal(ctx) {
   await openDetail(ctx);
   const btn = hdPr(ctx.window);
   assert.equal(btn.hidden, false, 'an eligible, resolved run offers Create PR');
   click(ctx.window, btn);
-  await settle(ctx.window);          // let the remotes fetch land before a test confirms
+  await settle(ctx.window);
   return modalOf(ctx.window);
 }
 
-// ---- workspace fixtures -----------------------------------------------------
 const member = (memberKey, name, over = {}) => ({
   memberKey, name, projectDir: `/tmp/${name}`, branch: `worca-cc/feat-${name}`, sourceBranch: 'main',
   survived: true, affected: true, added: 5, removed: 1, diffFrozen: true, pr: null, ...over,
@@ -245,7 +209,6 @@ const WS_DETAIL = { ...DETAIL, state: { ...DETAIL.state, target: 'workspace' },
                   [WEB]: { summary: { filesNew: 0, filesChanged: 2, linesAdded: 5, linesRemoved: 1 } } } } };
 const cardOf = (w) => w.document.querySelector('#history .hist-card');
 const hdRepos = (w) => w.document.querySelector('#hist-detail .hd-pr-repos');
-/** What the run's row in the Runs list says. */
 const lineInList = (ctx) => ctx.window.document.querySelector(`#runs-list a.runs-row[data-pipeline-id="${ROW.id}"]`).dataset.line;
 const crossPosts = (ctx) => ctx.calls.filter((c) => c.url.endsWith('/api/pr/crosslink'));
 
@@ -254,23 +217,20 @@ test('detail header lists every member repo with its status', async () => {
   const ctx = await bootShip({ detail: WS_DETAIL, rows: [wsRow([
     member(API, 'api', { pr: { state: 'MERGED', url: 'https://x/api/pull/1' } }), member(WEB, 'web'),
     member(DOC, 'doc', { affected: false }),
-    member(OPS, 'ops', { survived: false }),                       // changed, but the branch is gone
-    member(CLI, 'cli', { branch: null }),                          // changed, no branch info recorded
-    member(SLOW, 'slow', { survived: null }),                      // git gave no answer about the branch …
-    member(OLD, 'old', { survived: null, affected: false, diffFrozen: false }),   // … and no count was kept either
+    member(OPS, 'ops', { survived: false }),
+    member(CLI, 'cli', { branch: null }),
+    member(SLOW, 'slow', { survived: null }),
+    member(OLD, 'old', { survived: null, affected: false, diffFrozen: false }),
     member(SAME, 'same', { survived: null, affected: false })])] });
   await openDetail(ctx, wksDetailHash);
   const list = hdRepos(ctx.window);
   assert.equal(list.hidden, false);
   const lis = [...list.querySelectorAll('.hd-pr-repo')];
-  // Name and status asserted separately (v2 review M2) ...
   assert.deepEqual(lis.map((li) => li.querySelector('b').textContent), ['api', 'web', 'doc', 'ops', 'cli', 'slow', 'old', 'same']);
   assert.deepEqual(lis.map((li) => (li.querySelector('.hd-pr-repo-link, .hd-pr-repo-note') || {}).textContent),
     ['View PR', 'No PR yet', 'No changes, skipped', 'Branch no longer exists', 'No branch recorded',
       'Branch status unknown: git did not answer', 'Branch status unknown: git did not answer', 'No changes, skipped']);
-  // ... and the rendered line reads with a space between them (the ' ' text node).
   assert.equal(lis[0].textContent.replace(/\s+/g, ' ').trim(), 'api View PR');
-  // PR controls (design system): a merged repo's link is "View PR" led by the merge glyph.
   assert.equal(list.querySelector('.hd-pr-repo-link > .ic svg').innerHTML, ICONS.merge);
   assert.equal(list.querySelector('.hd-pr-repo-link').href, 'https://x/api/pull/1');
   assert.equal(hdPr(ctx.window).hidden, false, 'web can still be shipped');
@@ -389,13 +349,11 @@ test('histPrEligible: workspace eligibility is computed across members', async (
   assert.equal(histPrEligible({ target: 'workspace' }), false, 'no member facts (legacy/lite row)');
 });
 
-// ---- Watch PR (#619) ----------------------------------------------------------
 test('workspace Ship it: Watch PR resets on open and one snapshot applies to every member request', async () => {
   const arms = (url, opts) => {
     if (url.endsWith('/api/pr/crosslink')) return ok({ ok: true, edited: [], failed: [] });
     if (!(url.endsWith('/api/pr') && opts.method === 'POST')) return null;
     const b = JSON.parse(opts.body);
-    // Unticking while the batch runs must not split it.
     modalOf(globalThis.window).querySelector('.shipit-watch-input').checked = false;
     return ok({ ok: true, url: `https://github.com/o/${b.memberKey}/pull/1`, mergeable: 'MERGEABLE', existed: false, memberKey: b.memberKey, watching: !!b.watch });
   };
@@ -584,7 +542,6 @@ test('workspace Ship it: a PR refused after the dialog was closed says so in a t
 
 const memberChecks = (watch) => ({ checks: { state: 'passing', total: 3, failed: 0, pending: 0, skipped: 0 }, mergeable: 'MERGEABLE',
   status: { tone: 'ok', label: 'Ready to merge', detail: 'All 3 checks passed' }, watch });
-// One level: the Overview has no PR rows; each member PR's Watch is an item in the card head's View PRs ▾.
 const ovRows = (w) => [...w.document.querySelectorAll('#hist-detail .hd-ov-pr')];
 const prMenuOf = (w) => w.document.querySelector('#hist-detail .rd-pr-menu');
 const openPrMenu = async (ctx) => {
@@ -631,7 +588,7 @@ test('workspace detail: pr-watch-changed for the run\'s store key rereads only t
   const before = [gets(API), gets(WEB)];
   assert.deepEqual(before.map((n) => n > 0), [true, true]);
   const send = (msg) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'pr-watch-changed', pipelineId: ROW.id, ...msg }) });
-  send({ projectKey: KEY, memberKey: API });                  // a member's own project key is not the run's store key
+  send({ projectKey: KEY, memberKey: API });
   await settle(ctx.window);
   assert.deepEqual([gets(API), gets(WEB)], before);
   send({ projectKey: WKS_KEY, memberKey: API });
@@ -640,8 +597,6 @@ test('workspace detail: pr-watch-changed for the run\'s store key rereads only t
 });
 
 test('workspace card head: a member PR read that fails after going stale is not retried back to back', async () => {
-  // api answers at once; web's first read is held. Once api's answer is stale and its endpoint fails, web's late
-  // answer repaints the head, which asks api again: that failed read must not repaint (and ask) again in a loop.
   let down = false;
   const held = [];
   const answer = () => ok(memberChecks({ watching: false, status: 'idle', reason: null, activePipelineId: null }));
@@ -659,7 +614,7 @@ test('workspace card head: a member PR read that fails after going stale is not 
   assert.ok(gets() > 0, 'the api member PR was read');
   assert.ok(held.length > 0, 'the web member read is in flight');
   const realNow = Date.now;
-  Date.now = () => realNow() + 60000;                  // api's cached answer is stale now
+  Date.now = () => realNow() + 60000;
   try {
     down = true;
     held.done = true;
@@ -696,7 +651,6 @@ test('Folder member notes follow its Changes: Applied, Discarded; an all-Folder 
   }
 });
 
-// test/ui-history-workspace-pr.test.mjs — append
 const CHANGES = { state: 'pending', files: [{ path: 'src/feature.mjs', change: 'added', size: 120 }, { path: 'test/feature.test.mjs', change: 'added', size: 90 }],
   counts: { added: 2, modified: 0, deleted: 0 } };
 const PLAN = { target: '/tmp/notes', add: ['src/feature.mjs', 'test/feature.test.mjs'], update: [], delete: [], skipped: [] };
@@ -760,7 +714,6 @@ test('an all-Folder workspace run: no Diff, Changes per member with the summed b
   assert.equal(d.querySelector('#hist-detail button[role="tab"][data-sec="diff"]'), null, 'no Diff');
   const tab = d.querySelector('#hist-detail button[role="tab"][data-sec="changes"]');
   assert.equal(tab.querySelector('.hd-tab-badge').textContent, '5', '2 + 3 files');
-  // Slice 3 (D14): the head offers no run-level Apply or Discard on a workspace run (it would POST without a memberKey).
   assert.equal(d.querySelector('#hist-detail .hd-glance .rd-head-acts [data-head="apply-folder"]'), null);
   assert.equal(d.querySelector('#hist-detail .hd-glance .rd-head-acts [data-head="discard-folder"]'), null);
   click(ctx.window, tab); await settle(ctx.window, 6);
@@ -826,11 +779,11 @@ test('#620: each repo line reads the newer check and a stale one is redone quiet
   const conflicts = (at) => ({ status: 'conflicts', base: 'main', fileCount: 1, at });
   const up = (at) => ({ status: 'up-to-date', base: 'main', behind: 0, at });
   const branches = {
-    [API]: { source: 'main', feature: 'worca-cc/feat-api', baseCheck: up(ago(60_000)) },     // newer than the row's
-    [WEB]: { source: 'main', feature: 'worca-cc/feat-web' },                                   // only the row's, old
+    [API]: { source: 'main', feature: 'worca-cc/feat-api', baseCheck: up(ago(60_000)) },
+    [WEB]: { source: 'main', feature: 'worca-cc/feat-web' },
   };
   const detail = { ...WS_DETAIL, state: { ...WS_DETAIL.state, branches } };
-  const answers = [fail(500, { error: 'boom' }),                                                // the detail's own try
+  const answers = [fail(500, { error: 'boom' }),
     ok({ ok: true, members: [{ projectKey: WEB, baseCheck: up(ago(0)) }], settled: {} })];
   const checks = [];
   const ctx = await bootShip({ detail, rows: [wsRow([
@@ -850,8 +803,6 @@ test('#620: each repo line reads the newer check and a stale one is redone quiet
   assert.deepEqual(lines, [[API, true], [WEB, true]], 'no conflict line: both repos are up to date now');
 });
 
-// A single-run open shows Try it first and binds it to that run's checkout. The workspace dialog
-// shows no Try it first, so its open must not inherit the earlier run's button or strip.
 test('workspace Create PR after a single-run open: no Try it first button or strip is left over', async () => {
   const tryModel = { enabled: true, finished: true, workspace: false, estimate: null, stacks: [], stackStates: [], instances: [],
     members: [{ projectKey: KEY, projectName: 'Alpha', branch: 'feat/log-ux', checkout: null, actions: [], builtins: [] }] };

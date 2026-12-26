@@ -16,7 +16,7 @@ async function main() {
   const ctx = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: false, viewport: null, args: [`--disable-extensions-except=${out}`, `--load-extension=${out}`] });
   const closed = new Promise((r) => ctx.once('close', r));
   const [first] = ctx.pages();
-  await (first || await ctx.newPage()).goto(START_URL).catch(() => {});   // offline: the blank tab stays
+  await (first || await ctx.newPage()).goto(START_URL).catch(() => {});
   console.log('Chromium is open with the extension loaded. Pin it from the puzzle icon, then click it to open the sidebar.');
   console.log('Close the browser to finish.');
   await closed;

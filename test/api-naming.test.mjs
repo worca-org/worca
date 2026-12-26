@@ -1,5 +1,3 @@
-// test/api-naming.test.mjs — Smart run naming routes (flag smartRunNaming): 404 while off, the suggest shape, the 400,
-// project overrides, the fallback hint, and the body mapping of the form's markers (via the stored schedule request).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -96,7 +94,7 @@ test('GET /api/naming/config: a stale namingModel warns once per id, not on ever
   const file = join(sandboxHome, '.worca-cc', 'settings.json');
   await mkdir(join(sandboxHome, '.worca-cc'), { recursive: true });
   let cur = {};
-  try { cur = JSON.parse(await readFile(file, 'utf8')); } catch { /* none yet */ }
+  try { cur = JSON.parse(await readFile(file, 'utf8')); } catch {}
   await writeFile(file, JSON.stringify({ ...cur, namingModel: { model: 'gone-naming-model' } }));
   const warn = console.warn;
   const warnings = [];
@@ -148,7 +146,6 @@ test('a project\'s team Quick role reaches run naming through the route; a call 
   const { writeTeamPolicyPrefs, _setRoleAuthForTests, _resetRoleAuthForTests } = await import('../src/core/config.mjs');
   const { projectKey } = await import('../src/core/store.mjs');
   process.env.WORCA_FLAGS = 'smartRunNaming';
-  // A recording `claude` ahead of the suite's PATH guard: it logs its argv and says nothing, so each suggestion falls back.
   const bin = tmpDir('worca-naming-bin-');
   const log = join(bin, 'argv.log');
   writeFileSync(join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit 0\n`);

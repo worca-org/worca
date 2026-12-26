@@ -7,24 +7,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-// 6 min: the clock starts before the server's imports, which a loaded machine has stretched to nearly 3 min on its own
-// (a run takes ~35 s on an idle one), and the page's load may take up to 120 s.
 const proof = createProof({ checks: proofChecks(import.meta.url), capMs: Number(process.env.TU_WATCHDOG_MS || 6 * 60_000), capCode: 1 });
 const { check, log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const SHOTS = process.env.TU_SHOTS || await mkdtemp(path.join(tmpdir(), 'worca-tu-shots-'));
 
-// ---- a home of the proof's own, seeded before the app server starts ----
 const home = await proof.tempDir('worca-tu-home-');
 const { base, load } = await startProofServer({ home, env: { WORCA_FLAGS: 'ticketUpdates' },
   async seed(load) {
     const { linkPlugin } = await load('src/core/plugin-store.mjs');
     const { createProfile, writePluginConfig } = await load('src/core/plugin-config.mjs');
     const { setUiLevel, setSecretVaultEnabled } = await load('src/core/settings.mjs');
-    await setUiLevel('advanced');   // the Marketplace page is Advanced
+    await setUiLevel('advanced');
     // Why: With the vault on, the fake token would put a key into the person's real OS key store.
-    await setSecretVaultEnabled(false);   // the seeded token stays in the temp home, never the OS key store
+    await setSecretVaultEnabled(false);
     await linkPlugin('jira-source', fileURLToPath(new URL('../plugins/jira-source', import.meta.url)));
     createProfile('jira-source', 'acme', 'Acme');
     await writePluginConfig('jira-source', [{ key: 'baseUrl', type: 'text' }, { key: 'token', type: 'text', secret: true }],
@@ -36,7 +33,6 @@ const { retryWriteback } = await load('src/core/sources.mjs');
 const { getDb } = await load('src/core/db.mjs');
 log(`server on ${base}`);
 
-// ---- Chrome ----
 // Why: On a busy CI runner Chrome sometimes ends before it opens its page: one launch is not enough.
 async function startChrome(attempt = 1) {
   try {
@@ -52,8 +48,6 @@ async function openPage(url) {
   const { send, on } = await (await connectCdp(await startChrome(), { timeoutMs: 0 })).newTab(url);
   const pageErrors = [];
   on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => pageErrors.push(d?.exception?.description || 'exception'));
-  // The page's plugin and marketplace requests, from the Network domain (enabled below, before the app's modules load): which are
-  // in flight, when the last one started or ended, and whether a marketplaces refresh has answered. openSheet waits on these.
   const net = { inflight: new Map(), changedAt: Date.now(), refreshed: false };
   const watched = (url) => /\/api\/(plugins|marketplaces)\b/.test(url || '');
   on('Network.requestWillBeSent', ({ requestId, request }) => {
@@ -72,7 +66,7 @@ async function openPage(url) {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || 'eval failed');
     return r.result.value;
   };
-  await send('Network.enable');   // first: the app's requests start once its modules load, well after this
+  await send('Network.enable');
   await send('Runtime.enable');
   await send('Page.enable');
   // Why: A cold headless Chrome on a busy machine can need over a minute to load the app's modules.
@@ -87,8 +81,6 @@ async function openPage(url) {
 }
 
 const A = await openPage(`${base}/#marketplace/installed`);
-/** Polls `fn` until it answers truthy or `ms` pass. A probe that throws (an element read mid re-render) counts as not yet,
- *  so a slow render is waited out instead of ending the proof with a TypeError. */
 const until = async (fn, ms = 15000) => {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) { if (await Promise.resolve().then(fn).catch(() => false)) return true; await sleep(60); }
@@ -96,16 +88,13 @@ const until = async (fn, ms = 15000) => {
 };
 const js = (body) => A.evalJs(`(() => { ${body} })()`);
 const has = (sel) => js(`return !!document.querySelector(${JSON.stringify(sel)});`);
-/** Clicks `sel`; a missing element is a named failure (not a silent no-op the next check trips over). */
 const click = async (sel) => {
   const ok = await js(`const n = document.querySelector(${JSON.stringify(sel)}); if (!n) return false; n.click(); return true;`);
   if (!ok) check(`click: ${sel} is on the page`, false);
   return ok;
 };
 const textOf = (sel) => js(`return document.querySelector(${JSON.stringify(sel)})?.textContent ?? null;`);
-/** Opens jira-source's manage sheet; true once a fresh section (not one left from an earlier opening) shows its rules. */
 const openSheet = async () => {
-  // 60 s: the first open is the page's cold load (the installed list's fetch included), which a busy machine stretches past 20 s
   const listed = await until(() => has('button.mk-name[data-name="jira-source"]'), 60000);
   check('the jira-source row is listed', listed, listed ? '' : JSON.stringify(await js(`return { at: location.href,
     rows: [...document.querySelectorAll('.mk-name')].map((n) => n.dataset.name || n.textContent.trim()),
@@ -119,24 +108,18 @@ const openSheet = async () => {
   return until(() => js(`const host = document.getElementById('mk-sheet-host'); const s = document.querySelector('#mk-sheet .mk-tu:not([data-stale])');
     return !!host && !host.classList.contains('hidden') && !!s && !s.hidden && !!s.querySelector('.mk-tu-rules');`), 15000);
 };
-/** Scrolls the sheet so `sel` is in view (before a popup opens: a placed popup does not follow a scroll). */
 const reveal = (sel, block = 'center') => js(`const n = document.querySelector(${JSON.stringify(sel)}); if (!n) return false;
   n.scrollIntoView({ block: ${JSON.stringify(block)} }); return true;`);
-/** A screenshot of the viewport into SHOTS. */
 const shot = async (name) => {
   await mkdir(SHOTS, { recursive: true });
   const { data } = await A.send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
 };
-/** The theme the page shows ('' = the system's), once its colours have finished changing. */
 const setTheme = async (t) => {
   await A.evalJs(`(() => { const r = document.documentElement; if (${JSON.stringify(t)}) r.dataset.theme = ${JSON.stringify(t)}; else delete r.dataset.theme; })()`);
   await sleep(150);
   await until(() => A.evalJs(`document.getAnimations().length === 0`), 3000);
 };
-/** verify-requirements-cdp.mjs's lowContrast: the text in `sels` below WCAG AA against what is drawn under it (4.5:1; 3:1 for
- *  large text): [text, ratio, ink, ground]. Translucent layers are composited; disabled controls and hidden text are skipped.
- *  Selectors that reach no visible text are a failure too (a renamed class, or a list that did not open, never passes unseen). */
 const lowContrast = (sels) => A.evalJs(`(() => {
   const cv = document.createElement('canvas'); cv.width = 1; cv.height = 1; const cx = cv.getContext('2d', { willReadFrequently: true });
   const rgba = (c) => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0, 0, 1, 1);
@@ -163,7 +146,6 @@ const lowContrast = (sels) => A.evalJs(`(() => {
   }
   if (!seen) out.push(['no visible text matched', ${JSON.stringify(sels.join(', '))}]);
   return out; })()`);
-/** lowContrast in light and dark, a screenshot of each as `<board>-light` / `<board>-dark`; the theme is put back after. */
 const contrastBoth = async (sels, board) => {
   const was = await A.evalJs(`document.documentElement.dataset.theme || ''`);
   await setTheme('light');
@@ -181,8 +163,6 @@ const aa = (name, r) => {
 };
 const SHOP_MOVE = '#mk-sheet .mk-tu-rule[data-project="SHOP"] .mk-tu-move';
 const resolvedShown = () => js(`return [...document.querySelectorAll('.mk-tu-movepop [role="option"] .mk-tu-opt-t')].some((o) => o.textContent === 'Resolved');`);
-/** An open popup never covers its button and stays inside the viewport: the move list once slid up over its
- *  select. Two named checks; a missing popup or button fails both with its selector. */
 const geometry = async (where, popSel, btnSel) => {
   const g = await js(`const p = document.querySelector(${JSON.stringify(popSel)}); const b = document.querySelector(${JSON.stringify(btnSel)});
     if (!p || !b) return { missing: !p ? ${JSON.stringify(popSel)} : ${JSON.stringify(btnSel)} };
@@ -199,7 +179,6 @@ const openMoveList = async (where) => {
   if (shown) await geometry(`${where}: the move listbox`, '.mk-tu-movepop', SHOP_MOVE);
   return shown;
 };
-/** Esc on the SHOP select: true once the list is gone, else why not. */
 const closeMoveList = () => js(`const b = document.querySelector(${JSON.stringify(SHOP_MOVE)}); if (!b) return 'no SHOP move select';
   b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   return !document.querySelector('.mk-tu-movepop') || 'the listbox is still open';`);
@@ -211,7 +190,6 @@ const openPopover = async (where) => {
   if (shown) await geometry(`${where}: the projects popover`, '.mk-tu-projpop', '#mk-sheet .mk-tu-add-projects');
   return shown;
 };
-/** A key pressed in the popover's search box (the focus stays there, §11 listbox model); false when the box is gone. */
 const keyInSearch = async (key) => {
   const ok = await js(`const q = document.querySelector('.mk-tu-projpop .mk-tu-search'); if (!q) return false;
     q.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true })); return true;`);
@@ -219,13 +197,12 @@ const keyInSearch = async (key) => {
   return ok;
 };
 
-// ---- pick projects (board 3): SHOP with a click on its row, CRM with the keys ----
 check('the manage sheet shows Ticket updates', await openSheet());
 check('its header names the connection', (await textOf('#mk-sheet .mk-tu-head .mk-meta')) === 'Acme (acme)');
 check('the projects popover lists the six projects', await openPopover('desktop, picking'));
 check('the focus is in the popover\'s search box', await js(`return document.activeElement === document.querySelector('.mk-tu-projpop .mk-tu-search');`));
-await click('.mk-tu-projpop .mk-tu-prow[data-value="SHOP"]');   // a click toggles the row and makes it the active one
-await keyInSearch('ArrowDown');   // CRM, the row after SHOP
+await click('.mk-tu-projpop .mk-tu-prow[data-value="SHOP"]');
+await keyInSearch('ArrowDown');
 await keyInSearch('Enter');
 check('SHOP (a click) and CRM (ArrowDown, Enter) are picked', await js(`const sel = (v) => document.querySelector('.mk-tu-projpop .mk-tu-prow[data-value="' + v + '"]')?.getAttribute('aria-selected');
   return sel('SHOP') === 'true' && sel('CRM') === 'true' && sel('OPS') === 'false';`));
@@ -235,9 +212,6 @@ await click('.mk-tu-projpop .mk-tu-done');
 check('Done closes the popover', await until(async () => !(await has('.mk-tu-projpop'))));
 check('two chips, SHOP and CRM', await until(() => js(`return [...document.querySelectorAll('#mk-sheet .mk-tu-chip')].map((c) => c.dataset.value).join() === 'SHOP,CRM';`)));
 
-// ---- a project rule with one of its statuses (board 4) ----
-// The button is waited for (enabled) before the click, and the click is made again if no row came of it: the section can still
-// be settling from the popover's Done when the first click lands (the flake: no Project select, then a null `.options`).
 check('Add a project rule is on the page and enabled', await until(() => js(`const b = document.querySelector('#mk-sheet .mk-tu-add-rule');
   return !!b && !b.disabled && b.getClientRects().length > 0;`)));
 // Why: The section can still repaint after Done and lose a click, so click until the row is there.
@@ -250,7 +224,6 @@ check('the new row has a Project select', addedRow);
 const projectChoices = () => js(`const s = document.querySelector('#mk-sheet .mk-tu-project');
   return s ? [...s.options].filter((o) => o.value).map((o) => o.value).join() : null;`);
 check('its Project select offers only SHOP and CRM', await until(async () => (await projectChoices()) === 'SHOP,CRM'), String(await projectChoices()));
-// a mouse pick (no key before the change) commits at once; a pick with the keys would wait for Enter or blur
 check('the Project select takes SHOP', await js(`const s = document.querySelector('#mk-sheet .mk-tu-project'); if (!s) return false;
   s.value = 'SHOP'; s.dispatchEvent(new Event('change', { bubbles: true })); return true;`));
 check('the row became the SHOP rule', await until(() => has('#mk-sheet .mk-tu-rule[data-project="SHOP"]')));
@@ -259,7 +232,6 @@ check('the listbox has a Resolved option to click', await js(`const o = [...docu
   .find((n) => n.querySelector('.mk-tu-opt-t')?.textContent === 'Resolved'); if (!o) return false; o.click(); return true;`));
 check('the select shows Resolved', await until(async () => (await textOf(`${SHOP_MOVE} .mk-tu-move-t`)) === 'Resolved'), await textOf(`${SHOP_MOVE} .mk-tu-move-t`));
 
-// ---- contrast, light and dark: the section (boards 1, 2), the open listbox (board 4), the open popover (board 3) ----
 await reveal('#mk-sheet .mk-tu', 'start');
 aa('the section', await contrastBoth(['#mk-sheet .mk-tu'], 'board1-section'));
 check('the move listbox opens with the statuses', await openMoveList('desktop'));
@@ -270,7 +242,6 @@ check('the projects popover opens', await openPopover('desktop'));
 aa('the open projects popover', await contrastBoth(['.mk-tu-projpop'], 'board3-popover'));
 await click('.mk-tu-projpop .mk-tu-done');
 
-// ---- 390 px (board 6) ----
 await setTheme('light');
 await A.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
 check('390 px: the page took the phone width', await until(() => js(`return window.innerWidth === 390;`)));
@@ -305,7 +276,6 @@ await click('.mk-tu-projpop .mk-tu-done');
 await A.send('Emulation.clearDeviceMetricsOverride');
 check('the page is back at desktop width', await until(() => js(`return window.innerWidth > 390;`)));
 
-// ---- Save, then reopen ----
 await click('#mk-sheet [data-act="save"]');
 check('Save closes the sheet', await until(() => js(`return document.getElementById('mk-sheet-host')?.classList.contains('hidden') === true;`), 15000));
 const rec = readTicketUpdates('jira-source', 'acme', 'jira');
@@ -316,7 +286,6 @@ check('reopened: the sheet shows the saved rule', await openSheet()
 check('reopened: the chips are SHOP and CRM', await js(`return [...document.querySelectorAll('#mk-sheet .mk-tu:not([data-stale]) .mk-tu-chip')].map((c) => c.dataset.value).join() === 'SHOP,CRM';`));
 check('the old setting reads "Moved to Ticket updates."', await until(() => has('#mk-sheet .field[data-field="transitionOnComplete"] .mk-tu-moved')));
 
-// ---- New run's project select (§12): source-pane.mjs's own remote select over the real route; a mock write-back ----
 const listed = await A.evalJs(`(async () => {
   const { renderSourcePane } = await import('/source-pane.mjs');
   const call = (op, args) => fetch('/api/sources/call', { method: 'POST', headers: { 'content-type': 'application/json' },

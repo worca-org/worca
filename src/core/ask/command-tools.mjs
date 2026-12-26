@@ -1,10 +1,3 @@
-// src/core/ask/command-tools.mjs
-// The chat's command tools (agent mode): run one command line in a Worca terminal, read, wait for and stop it, list the
-// recorded ones. They are there only when the server handed the turn the command bridge. Every rail (the command check, the
-// limits, whose command it is) is enforced in the server (commands.mjs), not here.
-// No imports: the bridge comes in through deps.commands (command-deps.mjs).
-
-/** The command tools: there with deps.commands. */
 export function commandToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolError, wrapErr }) {
   const defs = [
     { name: 'run_command',

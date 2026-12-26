@@ -1,8 +1,3 @@
-// test/clarify-max-questions.test.mjs
-// Shape it first (spec D3): a Clarify node may cap its questions below the protocol's 8 with
-// `config.maxQuestions`. normalizeClarify already dropped the invalid ones, so the cap keeps the FIRST N
-// valid questions, in the agent's order. Driven like clarify-node-forms: the offline mock is the spawn and
-// MOCK_ASK_FORM on the node's agentPrompt is what it writes verbatim.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -96,7 +91,7 @@ test('questions a refused form was repaired into are capped too, before they are
   const ctx = await ctxFor({ config: { maxQuestions: 3 }, seen });
   ctx.meta.ask = { forms: { pick: { version: 1, title: 'Pick', data: { type: 'object', required: ['items'], properties: { items: { type: 'array', items: { type: 'string' } } } },
     answer: { type: 'object', properties: { note: { type: 'string' } } }, layout: [{ widget: 'text', field: 'note' }], example: { items: [] } } } };
-  const written = [{ form: 'pick', data: {} }, { questions: QUESTIONS }];   // the form lacks `items`; its one repair asks plain questions
+  const written = [{ form: 'pick', data: {} }, { questions: QUESTIONS }];
   let spawns = 0;
   _testing.runClaude = async () => { await writeFile(ctx.outputs.answers.path, JSON.stringify(written[spawns++]), 'utf8'); return { text: '' }; };
   try {
@@ -132,7 +127,6 @@ test('1.8: a fenced questions file still asks; a file that yields nothing warns;
     assert.equal(silent.length, 0);
     assert.ok(out2.warnings.some((w) => /n_clarify/.test(w) && /no questions could be read/.test(w)), JSON.stringify(out2.warnings));
 
-    // A clarifier that wrote NO file chose not to ask: no warning.
     const none = await ctxFor({ seen: [] });
     _testing.runClaude = async () => ({ text: '' });
     assert.deepEqual((await runClarifierExecution(none)).warnings, []);

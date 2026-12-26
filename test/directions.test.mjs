@@ -58,14 +58,6 @@ test('missing file reads as empty; the prompt block is "" when nothing is pendin
   assert.match(block, /"consumedBy":"x:n_build:2"/);
 }));
 
-// ROUND 3, F4. THE SETTLE WINDOW. postDirection gates on the DB ROW, but a
-// terminal run sets its in-memory status first and only persists after
-// _finalizeDirections has already computed the done summary: for that whole window
-// (a readFile, sometimes an appendAudit) the row still reads `running`, the route
-// answered 201, and the record landed in directions.ndjson where nothing would
-// ever read it — `pending` was already empty, so chat, the CLI and the audit all
-// reported nothing. A write nobody reads and nobody is told about is worse than a
-// refusal, and every caller already renders RUN_FINISHED.
 test('direct() refuses once the run has settled, even before the row is persisted', async () => {
   const { RunHarness } = await import('../src/core/run-harness.mjs');
   const dir = tmpDir('worca-settle-');
@@ -81,12 +73,8 @@ test('direct() refuses once the run has settled, even before the row is persiste
         `a direction was accepted for a ${status} run`,
       );
     }
-    // Nothing was written for any of them.
     assert.deepEqual((await readDirections(dir)).directions, [], 'a refused direction still hit the inbox');
 
-    // `paused` is NOT closed — replaying the inbox on resume is the whole point —
-    // so it must get past the guard. (It then fails deeper, on the un-wired
-    // harness; what matters is that it is not RUN_FINISHED.)
     harness.state = { status: 'paused' };
     await harness.direct('still readable').catch((e) => {
       assert.notEqual(e.code, 'RUN_FINISHED', 'a paused run must still take a direction');
@@ -97,7 +85,6 @@ test('direct() refuses once the run has settled, even before the row is persiste
   }
 });
 
-// Delivery records and the per-direction states the Ask chat reads.
 test('appendDelivery round-trips; a delivery is not malformed and consumption times are kept', () => withDir(async (dir) => {
   const a = await appendDirection(dir, { text: 'x', source: 'ui' });
   const rec = await appendDelivery(dir, { id: a.id, deliveredTo: 'x:n_build:2' });
@@ -154,7 +141,6 @@ test('directionStates: sent, delivered, consumed, several deliveries, old consum
   assert.equal(st[3].consumedAt, t('13'));
   assert.equal(st[4].consumedAt, null, 'consumed before it was sent');
   assert.equal(st[5].consumedAt, null, 'consumed in the future');
-  // the agent's own string never passes through: Date.parse takes free text in parentheses
   const sneaky = directionStates({ directions: [{ id: 'dx', ts: t('00'), source: 'ui', text: 'x' }], consumed: new Map(),
     consumptions: new Map([['dx', [{ by: 'x:n_a:1', at: 'Sep 15 2026 10:20:00 GMT (note ghp_secret)' }]]]) }, { now });
   assert.equal(sneaky[0].consumedAt, '2026-09-15T10:20:00.000Z');
@@ -191,7 +177,7 @@ test('readDirections: an object ts or source in the ledger reads as null / unkno
 test('a ledger line without its trailing newline is not glued to the next record', () => withDir(async (dir) => {
   const a = await appendDirection(dir, { text: 'one' });
   const b = await appendDirection(dir, { text: 'two' });
-  await appendFile(join(dir, DIRECTIONS_FILE), JSON.stringify({ id: a.id, ts: a.ts, consumedBy: 'x:n_a:1' }));   // the agent's line, no newline
+  await appendFile(join(dir, DIRECTIONS_FILE), JSON.stringify({ id: a.id, ts: a.ts, consumedBy: 'x:n_a:1' }));
   await appendDelivery(dir, { id: b.id, deliveredTo: 'x:n_b:1' });
   const parsed = await readDirections(dir);
   assert.equal(parsed.malformed, 0);

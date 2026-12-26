@@ -1,9 +1,3 @@
-// The Design stage's frame host (SPEC C-6): the sandboxed preview iframe, the gate every message from it passes
-// through, the swap to a newer doc that keeps the old frame on screen until the new one is ready, and the lost frame
-// (P3: a doc that never says `ready`; R16: a page that navigated away, told by a frame `load` its doc never reported
-// as `loaded`). It reaches the DOM, the timers and the token route only through its arguments, and does nothing until
-// `load`.
-
 import { MAX_SECTIONS, SECTION_ID_RE } from '../../../src/shared/design-names.mjs';
 
 export const FRAME_NS = 'worca-design';
@@ -11,7 +5,6 @@ export const READY_TIMEOUT_MS = 6000;
 export const NAV_GRACE_MS = 1500;
 
 const VERSION = 1;
-// A cached preview token is dropped this long before the server's `expiresAt`.
 const TOKEN_MARGIN_MS = 60000;
 const MODES = new Set(['build', 'run']);
 const TAG_RE = /^[a-z][a-z0-9-]{0,31}$/;
@@ -23,11 +16,8 @@ const TEXT_MAX = 200;
 const HTML_MAX = 2048;
 const ERR_MESSAGE_MAX = 300;
 const ERR_CODE_MAX = 64;
-// A `zoom` wheel step (Task 16) moves at most this far either way.
 const ZOOM_DY_MAX = 1000;
-// While a frame load waits for its doc's `loaded` report, at most this many messages wait each way.
 const HELD_MAX = 256;
-// A film's length in seconds (P7's `time`): at most 40 scenes of 600 s.
 const FILM_DUR_MAX = 24000;
 
 const isObject = (v) => typeof v === 'object' && v !== null;
@@ -36,14 +26,12 @@ const count = (v) => Number.isSafeInteger(v) && v >= 0;
 const isSectionId = (v) => typeof v === 'string' && SECTION_ID_RE.test(v);
 const tagOf = (v) => (typeof v === 'string' && TAG_RE.test(v) ? v : 'el');
 
-// The first `max` code units of `s`, minus a high surrogate the cut would leave alone at the end (as P3's `cut`).
 function cut(s, max) {
   if (s.length <= max) return s;
   const c = s.charCodeAt(max - 1);
   return s.slice(0, c >= 0xd800 && c <= 0xdbff ? max - 1 : max);
 }
 
-/** A C-6 rect: four finite numbers within ±RECT_MAX, copied; anything else is null. */
 function rectOf(v) {
   if (!Array.isArray(v) || v.length !== 4) return null;
   for (let i = 0; i < 4; i++) if (!finite(v[i]) || Math.abs(v[i]) > RECT_MAX) return null;
@@ -66,8 +54,6 @@ function readRects(d) {
   return { scrollX: d.scrollX, scrollY: d.scrollY, vw: d.vw, vh: d.vh, docH: d.docH, sections };
 }
 
-// P3 always sends a tail; an absent one reads null (the model handles that), a malformed one refuses the message.
-// `box` is Task 16's element rect around the tail, kept only when it is there.
 function readTail(v) {
   if (v === undefined || v === null) return { tail: null };
   const rect = isObject(v) ? rectOf(v.rect) : null;
@@ -107,14 +93,11 @@ function readZoom(d) {
   return { dy: Math.max(-ZOOM_DY_MAX, Math.min(ZOOM_DY_MAX, d.dy)), y: d.y };
 }
 
-// P7's film clock: `at` (the envelope's `t` is the type) is never past the film's end.
 function readTime(d) {
   if (!finite(d.at) || d.at < 0 || !finite(d.dur) || d.dur <= 0 || d.dur > FILM_DUR_MAX || typeof d.playing !== 'boolean') return null;
   return { at: Math.min(d.at, d.dur), playing: d.playing, dur: d.dur };
 }
 
-// One reader per C-6 frame-to-parent `t` (plus Task 16's `zoom`, P7's `time`, and `loaded`: the doc's own window
-// `load`). A Map, so `__proto__` or `constructor` finds nothing.
 const READERS = new Map([
   ['ready', readReady],
   ['loaded', (d) => (MODES.has(d.mode) ? { mode: d.mode } : null)],
@@ -127,14 +110,6 @@ const READERS = new Map([
   ['time', readTime],
 ]);
 
-/**
- * A frame's C-6 message, rebuilt with only its known fields, or null. The envelope must be `worca-design` v1 with
- * this frame's nonce. Rects, ids and counts that fail their rule refuse the whole message; tags that fail become
- * `el`; lists and strings are cut to P3's caps.
- * @param {unknown} data the message event's `data`
- * @param {string} nonce the frame's nonce
- * @returns {{ t: string } & Record<string, unknown> | null}
- */
 export function validFrameMessage(data, nonce) {
   if (!isObject(data) || data.ns !== FRAME_NS || data.v !== VERSION) return null;
   if (typeof nonce !== 'string' || nonce === '' || data.n !== nonce) return null;
@@ -143,35 +118,11 @@ export function validFrameMessage(data, nonce) {
   return body ? { t: data.t, ...body } : null;
 }
 
-/**
- * The stage's preview frame. `load(mode)` mints (or reuses) a token and puts a doc in `mount`: the first one is
- * current at once, a later one waits as the next frame (`.is-next`) until its `ready`, which swaps it in. A doc with
- * no `ready` within READY_TIMEOUT_MS, or one that navigated away and did not come back within NAV_GRACE_MS, fails:
- * the first failure re-mints and reloads once (in the mode last asked for), the second calls `onLost`. A current doc
- * that fails while a newer one waits is left to that one's swap. `loaded` is the host's own: it never reaches
- * `onMessage`. While a frame load waits for its report (browsers often deliver the load first), what `send` posts and
- * what the frame says wait too: the report delivers them in order, and a grace that runs out drops them.
- * @param {{
- *   doc: Document, win: { addEventListener: Function, removeEventListener: Function, setTimeout: Function,
- *     clearTimeout: Function, crypto: Crypto },
- *   mount: Element,
- *   mint: () => Promise<{ base: string, expiresAt: number }> | { base: string, expiresAt: number },
- *   now: () => number,
- *   onMessage: (msg: { t: string } & Record<string, unknown>) => void,
- *   onSwap: (doc: { mode: 'build' | 'run', vw: number, vh: number, dpr: number }) => void,
- *   onLost: (lost: { mode: 'build' | 'run' }) => void,
- * }} deps `now` ages the cached token (the stage passes its own clock)
- * @returns {{ load: (mode: 'build' | 'run', opts?: { fresh?: boolean }) => Promise<void>,
- *   send: (t: string, fields?: object) => boolean, mode: () => string | null, pendingMode: () => string | null,
- *   destroy: () => void }}
- */
 export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap, onLost }) {
   let current = null;
   let next = null;
   let token = null;
-  // The mode of the newest `load`: a retry reloads that one, so a failing doc never replaces a newer one asked for.
   let wanted = null;
-  // Bumped by every start and by destroy: a start that finds it moved after its mint was overtaken.
   let gen = 0;
   let destroyed = false;
 
@@ -193,8 +144,6 @@ export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap,
     return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   }
 
-  // The token's base path, cached until a minute before it expires. Only a start that is still the newest keeps a
-  // fresh mint, so an overtaken one cannot put back a token that a `fresh` load dropped.
   async function baseFor(started) {
     if (token && now() < token.expiresAt - TOKEN_MARGIN_MS) return token.base;
     token = null;
@@ -225,9 +174,6 @@ export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap,
     frame.setAttribute('title', 'Design preview');
     if (current) frame.classList.add('is-next');
     frame.setAttribute('src', `${base}/${mode}/#n=${nonce}`);
-    // `loads`: the doc's `loaded` reports less the frame's `load` events, its first one too (browsers often deliver
-    // that load before the doc's `ready`); below 0, a load is owed its report.
-    // `held`: while a load is owed its report, the messages that wait each way (`{toFrame, fromFrame}`), else null.
     const slot = { frame, nonce, mode, try: attempt, loads: 0, ready: false, dead: false, timer: null, held: null };
     frame.addEventListener('load', () => onLoad(slot));
     if (current) next = slot;
@@ -236,8 +182,6 @@ export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap,
     mount.append(frame);
   }
 
-  // No first `ready` in time, or a navigation's grace ran out. A next slot goes; a dead current one stays until a swap,
-  // and while a next slot waits nothing else is loaded: that one swaps in when it is ready, or fails on its own.
   function fail(slot) {
     slot.timer = null;
     slot.held = null;
@@ -255,19 +199,12 @@ export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap,
     else onLost({ mode });
   }
 
-  // Each frame load must be the doc's own, which its bridge reports as `loaded`; a load with no report is a page that
-  // left (R16), even one that left after its own load: stop believing it, and wait NAV_GRACE_MS for a report that lost
-  // the race with this load (out-of-process frames do not order the two). A load before the first `ready` is counted
-  // too (it is usually the doc's own, delivered before its `ready`), but only that `ready` acts on it (READY_TIMEOUT_MS
-  // covers a doc with no bridge). A load on a dead slot is counted as well, so a report owed for an earlier load cannot
-  // pay for it, but it never stretches the grace already running.
   function onLoad(slot) {
     if (!isLive(slot)) return;
     slot.loads -= 1;
     if (!slot.dead && slot.ready && slot.loads < 0) owe(slot);
   }
 
-  // Stop believing the slot until a report pays what is owed: hold what passes either way, and fail after the grace.
   function owe(slot) {
     slot.dead = true;
     slot.held = { toFrame: [], fromFrame: [] };
@@ -279,8 +216,6 @@ export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap,
     slot.frame.contentWindow.postMessage({ ...fields, ns: FRAME_NS, v: VERSION, n: slot.nonce, t }, '*');
   }
 
-  // The doc's own window `load`: it pays for a frame load, the one before it or the next. Within the grace it brings a
-  // dead slot back once nothing is owed; after the grace, or before the first `ready`, it says nothing.
   function onLoaded(slot, msg) {
     if (msg.mode !== slot.mode || !slot.ready || (slot.dead && slot.timer === null)) return;
     slot.loads += 1;
@@ -299,12 +234,6 @@ export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap,
   function onReady(slot, msg) {
     if (msg.mode !== slot.mode) return;
     if (slot.dead) {
-      // A self-reload whose `ready` lost the race with its `load` (out-of-process frames do not order the two): the
-      // stage still gets the `ready`, and its replies wait for the report, as at a first `ready`. The `ready` brings
-      // nothing back: a page that left while a report was owed has a load of its own counted, so only `loaded` reports
-      // that pay every load owed do, within the grace still running (review cycle 4). What waited for the old doc is
-      // dropped: the reloaded doc gets all it needs from its `ready`. A slot that failed (its grace ran out, or it never
-      // said `ready` in time) stays dead.
       if (slot.timer === null) return;
       slot.held = { toFrame: [], fromFrame: [] };
       onMessage(msg);
@@ -320,8 +249,6 @@ export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap,
         slot.frame.classList.remove('is-next');
       }
       onSwap({ mode: msg.mode, vw: msg.vw, vh: msg.vh, dpr: msg.dpr });
-      // A load came before this `ready` with no report yet: the stage still gets the `ready`, and its replies wait
-      // for the report.
       if (slot.loads < 0) owe(slot);
     }
     onMessage(msg);
@@ -356,8 +283,6 @@ export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap,
       wanted = mode;
       await start(mode, 0);
     },
-    // The C-6 envelope to the current doc, only once it is ready and while it is believed; while a load waits for its
-    // report it waits too (true), and a doc no longer believed gets nothing (false).
     send(t, fields = {}) {
       const slot = current;
       if (!slot || !slot.ready || destroyed) return false;

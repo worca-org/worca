@@ -1,4 +1,3 @@
-// src/cli/metrics.mjs — `worca metrics push|pr-workflow|migrate-actors` (docs/team-metrics.md).
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { argsWith } from './shared.mjs';

@@ -1,25 +1,12 @@
-// src/core/secrets/settings-resolver.mjs — the synchronous resolver for vault references stored in settings.json.
-// settings.mjs imports it statically, so it imports only node:fs and refs.mjs: never vault.mjs or os-store.mjs (no
-// cycle, no keyring load). It holds the process's decrypted settings entries through a reader closure that
-// settings-vault.mjs installs once its async prime has the master key; it decrypts again only when the vault file's
-// signature (inode, size, mtime in ns) changes, so another process's atomic write is seen on the next read. It never
-// calls the OS store. With no reader installed a reference resolves to '' with code `locked`, and a changed vault
-// file calls the registered stale hook once per signature (settings-vault.mjs re-primes off the sync path).
-// Resolution does not check the setting: a primed process keeps resolving if the vault is turned off while it runs.
 import { statSync } from 'node:fs';
 import { isVaultRef, refId } from './refs.mjs';
 
-/** The settings fields whose secrets go into the vault, bound per field kind (never per model id). */
 const PROVIDER_FIELDS = new Set([
   'providers.openai.apiKey', 'providers.anthropic.apiKey', 'providers.copilot.githubToken', 'providers.openrouter.apiKey',
   'providers.speech.stt.apiKey', 'providers.speech.tts.apiKey', 'providers.images.apiKey', 'providers.sound.apiKey',
 ]);
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/**
- * The owner field of a settings secret: `('providers', 'openai', 'apiKey')`, `('providers', 'speech', 'stt',
- * 'apiKey')`, `('models', 'upstream', 'apiKey')` or `('models', 'env', KEY)`. Anything else throws.
- */
 export function settingsSecretField(kind, ...parts) {
   const field = [kind, ...parts].join('.');
   if (kind === 'providers' && PROVIDER_FIELDS.has(field)) return field;
@@ -30,10 +17,10 @@ export function settingsSecretField(kind, ...parts) {
   throw new Error(`unknown settings secret field ${JSON.stringify(field)}`);
 }
 
-let reader = null;      // { file, read } while this process holds the key
-let watched = null;     // the vault file whose changes wake the stale hook while no reader is installed
-let seen;               // the signature last seen while no reader is installed
-let cache = null;       // { sig, entries } of the last good read
+let reader = null;
+let watched = null;
+let seen;
+let cache = null;
 let staleHook = null;
 let decrypts = 0;
 
@@ -46,14 +33,12 @@ function signature(file) {
   }
 }
 
-/** Install the reader: `read()` → `{ keyId, entries } | null`, throwing a VaultError on a bad file. */
 export function installSettingsVaultReader({ file, read }) {
   reader = { file, read };
   watched = file;
   cache = null;
 }
 
-/** Drop the reader (references resolve `locked` again). `file` is the vault file to watch for the stale hook. */
 export function clearSettingsVaultReader({ file } = {}) {
   reader = null;
   cache = null;
@@ -61,28 +46,18 @@ export function clearSettingsVaultReader({ file } = {}) {
   seen = watched ? signature(watched) : undefined;
 }
 
-/**
- * Watch a home that has no vault file yet, with no reader and no store call: the first reference read after the file
- * appears calls `hook`. A reader already installed stays as it is.
- */
 export function watchSettingsVaultFile(file, hook) {
   if (reader) return;
   watched = file;
   // Why: The current signature here would hide a vault made since the caller looked: its keys would read as empty.
-  seen = 'none';   // a file that appeared since the caller looked counts as a change
+  seen = 'none';
   staleHook = hook;
 }
 
-/** Register the hook called (once per vault file signature) when a reference is read with no reader installed. */
 export function onSettingsVaultStale(fn) {
   staleHook = fn;
 }
 
-/**
- * `{ value }` or `{ code }` for reference `ref` read by owner `{ store, field }` (any vault store). Codes: locked,
- * bad-ref, unknown-ref, cross-owner, or the read's VaultError code. The one synchronous read of a decrypted entry:
- * never throws and never touches the store; a failed read is not cached as good.
- */
 export function resolveVaultRefSync(ref, { store, field } = {}) {
   if (!isVaultRef(ref)) return { code: 'bad-ref' };
   if (!reader) {
@@ -91,7 +66,7 @@ export function resolveVaultRefSync(ref, { store, field } = {}) {
       // Why: Without this check every read of a locked secret asks the OS key store: endless unlock prompts.
       if (sig !== seen) {
         seen = sig;
-        try { staleHook(); } catch { /* the hook schedules async work; a throw must not break a read */ }
+        try { staleHook(); } catch {}
       }
     }
     return { code: 'locked' };
@@ -111,19 +86,16 @@ export function resolveVaultRefSync(ref, { store, field } = {}) {
   return { value: e.value };
 }
 
-/** `resolveVaultRefSync` for a settings.json field. */
 export function resolveSettingsRef(ref, field) {
   return resolveVaultRefSync(ref, { store: 'settings', field });
 }
 
-/** A non-reference passes through; a reference resolves to its value, or '' when it does not resolve. */
 export function resolveSettingsSecretSync(value, field) {
   if (!isVaultRef(value)) return value;
   const r = resolveSettingsRef(value, field);
   return r.value ?? '';
 }
 
-/** `{ loaded, generation }`: whether a reader is installed, and the vault file signature (a readiness cache key). */
 export function settingsVaultState() {
   const file = reader?.file ?? watched;
   return { loaded: !!reader, generation: file ? signature(file) : 'none' };
@@ -131,12 +103,6 @@ export function settingsVaultState() {
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
-/**
- * Every secret slot of a settings object, whatever it holds: each provider secret, each model's `upstream.apiKey` and
- * each model `env` value under a valid key name. `{ value, field, path, modelId? }`: the raw value, its owner field,
- * its path in the object and, for a model slot, the model's `id`. Pure; the one walk over settings secret fields.
- * @returns {{ value: any, field: string, path: (string|number)[], modelId?: any }[]}
- */
 export function settingsSecretSlots(settings) {
   const out = [];
   const p = obj(settings?.providers);
@@ -155,16 +121,10 @@ export function settingsSecretSlots(settings) {
   return out;
 }
 
-/**
- * Every vault reference a settings object holds, with its owner field (settingsSecretSlots holding a reference).
- * Pure; the one list of settings secret fields that hold references.
- * @returns {{ ref: string, field: string }[]}
- */
 export function settingsSecretRefs(settings) {
   return settingsSecretSlots(settings).filter((s) => isVaultRef(s.value)).map((s) => ({ ref: s.value, field: s.field }));
 }
 
-/** The references of `before` that `after` no longer holds (compared by reference). Pure. */
 export function refsDropped(before, after) {
   const kept = new Set(after.map((r) => r.ref));
   return before.filter((r) => !kept.has(r.ref));
@@ -172,10 +132,6 @@ export function refsDropped(before, after) {
 
 const noted = new Set();
 
-/**
- * Log once per owner field and code per process that a stored vault reference could not be read. The line names the
- * owner field and the code only: never the value, the reference or a path.
- */
 export function noteUnresolved(field, code, log = (line) => console.warn(line)) {
   const key = `${field}\n${code}`;
   if (noted.has(key)) return;
@@ -183,7 +139,6 @@ export function noteUnresolved(field, code, log = (line) => console.warn(line)) 
   log(`[worca] vault: the saved secret ${field} cannot be read (${code})`);
 }
 
-/** `{ decrypts }`, for tests. */
 export function settingsResolverStats() {
   return { decrypts };
 }

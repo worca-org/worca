@@ -1,4 +1,3 @@
-// test/page-capture.test.mjs — the headless capture path (issue 1064 slice 3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -17,10 +16,6 @@ test('padClip: padded, clamped to the viewport, null when nothing is left', () =
   assert.equal(padClip({ x: NaN, y: 0, width: 1, height: 1 }, vp), null);
 });
 
-/**
- * A fake playwright browser: records the route rule's verdicts for `probe` URLs, emits `hops` (redirected requests,
- * which real playwright never routes) as context `request` events during goto, then "loads" the page.
- */
 function fakeBrowser({ probe = [], hops = [], headers = {}, painted = true, text = 'Hello', boom = null } = {}) {
   const seen = { verdicts: [], closedCtx: 0 };
   const listeners = {};
@@ -110,7 +105,6 @@ test('real Chrome: a local page is captured, its text and console error read, a 
     assert.ok(r.console.some((l) => /boom/.test(l)));
     assert.equal(r.png.subarray(1, 4).toString(), 'PNG');
     assert.equal(blockedHit, false, 'the rule kept the page off another loopback port');
-    // playwright routes only the first URL of a redirect chain: the hop check is what refuses this one
     await assert.rejects(cap.capture({ url: `${origin}/r`, allow, viewport: { width: 640, height: 400 }, shot: true, text: true }), { code: 'REFUSED' });
   } finally { await cap.close(); site.close(); blocked.close(); }
 });

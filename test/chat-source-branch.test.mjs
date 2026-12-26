@@ -1,6 +1,3 @@
-// test/chat-source-branch.test.mjs — the "Chat runs: source branch" shared module (src/shared/chat-source-branch.mjs):
-// its modes, labels and every sentence the card, the settings pages and the proposal check show, plus the one
-// named copy of the labels in the chat's tool texts (no imports there) and the empty settings.html shell.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -85,7 +82,6 @@ test('a crafted name stays data: one line, only inside its JSON quotes', () => {
 });
 
 test('R-arch-10/11: the chat tools name each label as the settings do; settings.html carries none', () => {
-  // The files with the chat's tools import nothing (test/ask-tools.test.mjs), so the labels are typed there once more.
   const tools = JSON.stringify(createAskTools({ limits: ASK_LIMITS, redact: (s) => s }).list());
   for (const label of Object.values(CHAT_SOURCE_BRANCH_LABELS)) assert.ok(tools.includes(label), `a tool names "${label}"`);
   const html = read('ui/public/settings/settings.html');

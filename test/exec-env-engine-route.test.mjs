@@ -1,7 +1,3 @@
-// test/exec-env-engine-route.test.mjs
-// engineModelRoute (src/core/exec-env/relay-route.mjs): where a sandboxed Codex, Copilot or Cursor spawn's model calls
-// go, how worca signs them, what the CLI is given instead of a credential; and the relay's per-API usage meters
-// (relay-usage.mjs). No network: fetch is a stub.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
@@ -112,7 +108,7 @@ test('cursor: the API key is exchanged once for an access token, cached until sh
   await again.authHeaders({});
   assert.equal(exchanges.length, 1, 'another spawn of the env reuses the cached token');
   assert.ok(again.secrets.includes(token), 'and still scrubs it');
-  now += 3600_000 - 4 * 60_000;   // inside the 5-minute margin
+  now += 3600_000 - 4 * 60_000;
   token = exp(now + 3600_000);
   await r.authHeaders({});
   assert.equal(exchanges.length, 2, 'exchanged again before it expires');
@@ -120,10 +116,7 @@ test('cursor: the API key is exchanged once for an access token, cached until sh
   await r.authHeaders({});
   assert.equal(exchanges.length, 3, 'a rejected token is exchanged again');
   assert.equal(r.secrets.filter((s) => s === 'refresh-0123456789').length, 1, 'secrets do not pile up');
-  // Paths: Cursor's HTTP/1.1 Connect calls only, never its key exchange or the HTTP/2 agent stream.
   for (const p of ['/aiserver.v1.AiService/GetUsableModels', '/aiserver.v1.DashboardService/GetMe', '/aiserver.v1.BidiService/BidiAppend', '/agent.v1.AgentService/RunSSE']) assert.ok(allowed(r, 'POST', p), p);
-  // Exact: every allowed call is signed with the person's token and only RunSSE is metered, so no other method of a
-  // listed service passes.
   for (const p of ['/auth/exchange_user_api_key', '/agent.v1.AgentService/Run', '/aiserver.v1.FileSyncService/Sync',
     '/aiserver.v1.DashboardService/GetTeams', '/aiserver.v1.AiService/StreamChat', '/aiserver.v1.ServerConfigService/GetServerConfig']) assert.equal(allowed(r, 'POST', p), false, p);
   assert.ok(r.allow.every(([, p]) => typeof p === 'string'), 'exact paths, no pattern');
@@ -143,7 +136,6 @@ test('cursor: a failed exchange rejects (not cached) and names no secret; no key
   refusal(() => engineModelRoute({ engine: 'gemini', label }), /no model route/);
 });
 
-// ── meters ──
 const sse = (events) => Buffer.from(events.map((e) => `data: ${typeof e === 'string' ? e : JSON.stringify(e)}\n\n`).join(''));
 const feed = (meter, path, buf, step = 7) => { const m = meter.reply(path); for (let i = 0; i < buf.length; i += step) m.push(buf.subarray(i, i + step)); m.end(); };
 
@@ -153,7 +145,7 @@ test('meters: OpenAI Responses and Chat Completions usage, cached reads apart, b
     { type: 'response.completed', response: { model: 'gpt-5.5', usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 30 }, output_tokens: 9 } } }]));
   feed(meter, '/v1/responses', Buffer.from(JSON.stringify({ object: 'response', model: 'gpt-5.5', usage: { input_tokens: 10, output_tokens: 1 } })));
   feed(meter, '/chat/completions', Buffer.concat([sse([{ model: 'gpt-4.1', choices: [] }, { model: 'gpt-4.1', choices: [], usage: { prompt_tokens: 50, completion_tokens: 6, prompt_tokens_details: { cached_tokens: 10 } } }]), Buffer.from('data: [DONE]\n\n')]));
-  feed(meter, '/chat/completions', sse([{ model: 'gpt-4.1', choices: [] }]));   // no usage: nothing booked
+  feed(meter, '/chat/completions', sse([{ model: 'gpt-4.1', choices: [] }]));
   const got = meter.take();
   assert.equal(got.messages, 3);
   assert.deepEqual([got.byModel['gpt-5.5'].input_tokens, got.byModel['gpt-5.5'].cache_read_input_tokens, got.byModel['gpt-5.5'].output_tokens], [80, 30, 10]);

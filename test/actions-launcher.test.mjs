@@ -1,7 +1,3 @@
-// test/actions-launcher.test.mjs — the Editor / Terminal command lines of Settings › Runs › Actions
-// (src/core/actions/launcher.mjs): the shell command per OS, {folder} and the other placeholders, the
-// conveniences (a macOS .app, an unquoted path with spaces), the label, the save warning, what "Choose…"
-// lists, and the watched launch. Every OS is tested from any OS (injected fs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -83,10 +79,8 @@ test('Windows: cmd.exe /d /s /c with the whole line quoted; an unquoted C:\\Prog
   assert.equal(c.line, `"${exe}" --new-window "C:\\Users\\ada\\runs\\repo"`);
   assert.deepEqual(c.args, ['/d', '/s', '/c', `"${c.line}"`]);
   assert.equal(c.opts.windowsVerbatimArguments, true);
-  // %VAR% paths are looked up expanded and written as typed (cmd expands them).
   const viaVar = buildLauncherCommand('%LOCALAPPDATA%\\Programs\\My Ed\\ed.exe', { folder: 'C:\\r', ...WIN, exists: has(['C:\\Users\\ada\\AppData\\Local\\Programs\\My Ed\\ed.exe']) });
   assert.equal(viaVar.line, '"%LOCALAPPDATA%\\Programs\\My Ed\\ed.exe" "C:\\r"');
-  // A folder is never taken as the program on Windows.
   assert.equal(quoteLeadingPath('C:\\Program Files\\x', { ...WIN, exists: () => true }), 'C:\\Program Files\\x');
   assert.equal(buildLauncherCommand('start "" /D {folder} cmd', { folder: 'C:\\r', ...WIN, exists: () => false }).line, 'start "" /D "C:\\r" cmd');
 });
@@ -136,8 +130,6 @@ test('installedLaunchers per OS (macOS, Windows, Linux)', async () => {
     } },
   ]);
 });
-
-// ── the watched launch ───────────────────────────────────────────────────────
 
 function fakeSpawn(script) {
   const calls = [];

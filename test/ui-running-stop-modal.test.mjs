@@ -1,11 +1,3 @@
-// test/ui-running-stop-modal.test.mjs — the dedicated "Stop this run?" confirm
-// modal (design §6 / D5). Opened from the run page header's .rd-stop (the Runs list
-// rows carry no controls), which stamps the target runId. Keep running cancels, Stop
-// pipeline POSTs /api/stop, a failure renders inline, Escape + backdrop close it, and
-// Escape while it is open must NOT also navigate the detail screen back to the list.
-//
-// The real app.js is loaded once for this file (test/helpers/shared-app-boot.mjs). boot() resets it and names a new run:
-// the app remembers which runs stopped, so no two pages share one.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -17,7 +9,7 @@ import { backdropClick, dragOut } from './helpers/popups.mjs';
 const app = useSharedApp({ before, beforeEach: () => {}, after });
 const openPage = runPageOn(app);
 
-let runId = null;       // the run of the page boot() opened last
+let runId = null;
 let pipelineId = null;
 async function boot(options) {
   runId = app.uid('run-stop-');
@@ -27,8 +19,6 @@ async function boot(options) {
 
 const BRANCH = 'worca-cc/chat-connectivity-followups-9c21ae44';
 
-// Open the WS, seed one running pipeline, land on Running, then give it a branch
-// (r.branchFeature is only ever set from a `state` frame — app.js:1525-1527).
 function seed(ctx) {
   ctx.wsBox.ws.dispatch('open', {});
   ctx.dispatch({
@@ -51,7 +41,6 @@ function openDetail(ctx) {
   ctx.window.location.hash = `running/${runId}`;
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
 }
-// Open the run page and press its header Stop pill (the list row has no Stop).
 async function openStop(ctx) {
   openDetail(ctx);
   await new Promise((r) => setTimeout(r, 0));
@@ -87,7 +76,6 @@ test('the run page Stop pill opens #stop-modal with the run identity and POSTs n
   assert.equal(stopPosts(ctx).length, 0, 'opening the modal must not stop anything');
 });
 
-// One page: each row opens the modal from the run page again.
 test('"Keep running" and a backdrop click close the modal without POSTing /api/stop; a click inside the card does not close it', async () => {
   const ctx = await boot();
   seed(ctx);
@@ -105,8 +93,8 @@ test('"Keep running" and a backdrop click close the modal without POSTing /api/s
     { name: 'a backdrop click (press and release on the overlay) closes; a click inside the card, or a selection dragged out of it, does not', run: async () => {
       await openStop(ctx);
       const modal = ctx.window.document.getElementById('stop-modal');
-      click(ctx.window, modal.querySelector('.stop-ident'));                 // inside the dialog card
-      dragOut(ctx.window, modal.querySelector('.stop-ident'), modal);       // a selection dragged out
+      click(ctx.window, modal.querySelector('.stop-ident'));
+      dragOut(ctx.window, modal.querySelector('.stop-ident'), modal);
       assert.equal(modal.classList.contains('hidden'), false, 'neither closes it');
       backdropClick(ctx.window, modal);
       assert.ok(modal.classList.contains('hidden'), 'a real outside click is the safe "Keep running"');
@@ -162,10 +150,6 @@ test('a failed /api/stop renders inline in the modal and re-arms the button', as
   assert.equal(modal.querySelector('.stop-cancel').disabled, false, 'Keep running is armed again');
 });
 
-// Nothing aborts the POST, so a cancel taken after it left the browser cannot
-// undo it: closing the dialog would only suppress the UI feedback while the
-// orchestrator stopped the run anyway — the exact outcome the confirmation
-// exists to prevent. Once Stop is under way the cancel affordance is withdrawn.
 test('cancel, Escape and backdrop are inert while the stop POST is in flight', async () => {
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -189,7 +173,7 @@ test('cancel, Escape and backdrop are inert while the stop POST is in flight', a
   assert.equal(modal.classList.contains('hidden'), false, 'cancel mid-flight does not fake a cancellation');
   esc(ctx.window);
   assert.equal(modal.classList.contains('hidden'), false, 'Escape mid-flight is ignored');
-  backdropClick(ctx.window, modal);   // backdrop: press and release
+  backdropClick(ctx.window, modal);
   assert.equal(modal.classList.contains('hidden'), false, 'backdrop mid-flight is ignored');
 
   release();
@@ -199,16 +183,9 @@ test('cancel, Escape and backdrop are inert while the stop POST is in flight', a
   assert.equal(stopPosts(ctx).length, 1, 'exactly one POST /api/stop');
 });
 
-// The Running detail screen's Escape handler is CAPTURE-phase (Task 5, modelled on
-// History's at app.js:10734-10744), and openStopModal's own Escape listener is
-// bubble-phase. Capture therefore runs FIRST: without an explicit `#stop-modal`
-// guard in that handler, one Escape would close the modal AND navigate the detail
-// screen back to the list. The next case locks the guard down.
 test('Escape closes the modal and does NOT also navigate the detail back', async (t) => {
   const ctx = await boot();
   seed(ctx);
-  // The narrow (slide) layout, where Escape on the glance DOES go back to the list: side by
-  // side it does nothing, so "the hash did not change" would prove nothing (rule 4).
   const shell = ctx.window.document.getElementById('runs-shell');
   const layout = shell.dataset.layout;
   t.after(() => { if (layout === undefined) delete shell.dataset.layout; else shell.dataset.layout = layout; });
@@ -224,17 +201,11 @@ test('Escape closes the modal and does NOT also navigate the detail back', async
   assert.equal(ctx.window.location.hash.replace(/^#/, ''), `running/${runId}`,
     'the modal owns Escape — the detail screen stays open');
 
-  // A second Escape, with no modal open, belongs to the detail screen again.
   esc(ctx.window);
   assert.equal(ctx.window.location.hash.replace(/^#/, ''), 'runs',
     'once the modal is gone Escape navigates back to the list');
 });
 
-// Leaving Runs entirely. closeRunDetail's teardown sits BELOW its `detail-open`
-// early return, and the same early return is on the leave-guard path, so leaving
-// the view used to strand a `position:fixed;inset:0` overlay and a live document
-// keydown listener over the next view. The modal now only opens from the run page.
-// Each row opens a page of its own.
 test('leaving the run page or the Runs view while the modal is open tears the overlay down', async () => {
   await checkRows([
     { name: 'leaving the detail while the modal is open tears the overlay down', run: async () => {
@@ -247,7 +218,6 @@ test('leaving the run page or the Runs view while the modal is open tears the ov
       const modal = ctx.window.document.getElementById('stop-modal');
       assert.equal(modal.classList.contains('hidden'), false);
 
-      // Leave through another view: side by side a bare #runs would keep this run open (rule 1).
       ctx.window.location.hash = 'new';
       ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
       await new Promise((r) => setTimeout(r, 0));
@@ -271,7 +241,6 @@ test('leaving the run page or the Runs view while the modal is open tears the ov
       assert.equal(ctx.window.document.getElementById('run-shell').classList.contains('detail-open'), false,
         'leaving the view closed the detail');
       assert.ok(modal.classList.contains('hidden'), 'the overlay does not float over the next view');
-      // Its document keydown listener went with it: Escape now belongs to the next view.
       esc(ctx.window);
       assert.ok(modal.classList.contains('hidden'), 'and stays down');
       assert.equal(ctx.window.location.hash, '#new', 'Escape did not route anywhere through the dead modal');
@@ -279,7 +248,6 @@ test('leaving the run page or the Runs view while the modal is open tears the ov
   ]);
 });
 
-// A paused run: a seed of its own (status paused, a pipeline id) — the run page still offers Stop.
 function seedPaused(ctx, { status = 'paused' } = {}) {
   ctx.wsBox.ws.dispatch('open', {});
   ctx.dispatch({
@@ -287,8 +255,6 @@ function seedPaused(ctx, { status = 'paused' } = {}) {
     runs: [{ runId, title: 'Parked work', projectDir: '/tmp/p', status,
       startedAt: '2026-01-01T00:00:00Z', kind: 'run', pipelineId }],
   });
-  // What a tab really holds for a paused run: it went through done(paused) — finishRun marked
-  // it _finished — like every paused run a tab learns of (a live frame or the backfill replay).
   if (status === 'paused') ctx.dispatch({ type: 'done', runId, status: 'paused' });
   ctx.showRunning();
 }
@@ -338,7 +304,6 @@ test('a paused run stopped on the same runId finishes like a live stop: Needs yo
   for (let i = 0; i < 6; i++) await tick();
   const needs = ctx.window.document.getElementById('nav-needs-count');
   assert.equal(needs.hidden, false, 'paused: it needs you');
-  // The frames the server sends on the run's own runId: no POST answer will finish it here.
   ctx.dispatch({ type: 'state', runId, status: 'stopped', id: pipelineId });
   ctx.dispatch({ type: 'done', runId, status: 'stopped' });
   for (let i = 0; i < 4; i++) await tick();
@@ -363,10 +328,8 @@ test('an INTERRUPTED run offers no working Stop on its page (it stays resumable)
   seedPaused(ctx, { status: 'interrupted' });
   openDetail(ctx);
   await new Promise((r) => setTimeout(r, 0));
-  // The one run model never lists Stop for an interrupted run: it offers Resume and Archive.
   const stop = ctx.window.document.querySelector('#run-detail .rd-stop');
   assert.equal(stop.hidden, true);
-  // Slice 2: Archive lives in the run page's ⋯, never in its bar.
   const doc = ctx.window.document;
   doc.querySelector('#run-detail .rd-bar-more').dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));
   const archive = [...doc.querySelectorAll('body > .wfv-menu .menu-item')].find((b) => b.querySelector('.wfv-menu-l').textContent === 'Archive');

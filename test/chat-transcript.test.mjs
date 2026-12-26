@@ -1,6 +1,3 @@
-// test/chat-transcript.test.mjs — the messages of the open chat on a ctx of their own: which elements stay when the rows change, when a card
-// is built again, which late answer may paint, and when the one-second tick runs. What a message looks like is pinned by
-// ask-panel-render, ask-panel-commands and ask-panel-card.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';
@@ -16,7 +13,6 @@ const reply = (id, blocks = [], more = {}) => ({ id, role: 'assistant', text: `a
 const card = (id, state = 'proposed', more = {}) => ({ kind: 'card', id, state, card: { type: 'demo' }, ...more });
 const command = (id) => ({ kind: 'card', id: `c_${id}`, state: 'started', textAt: 0, card: { type: 'command', blockId: id, sessionId: `s_${id}`, command: 'ls' } });
 
-/** The panel as the transcript sees it. `builder` is what an extension registered for its cards; `text` is what an answer renders to. */
 function rig({ ctx = {}, st: over = {}, builder = () => null, ready = true } = {}) {
   page.body('<div id="page"><div id="col"></div></div>');
   const make = (tag, cls, text) => { const n = page.document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -35,7 +31,6 @@ function rig({ ctx = {}, st: over = {}, builder = () => null, ready = true } = {
   const rows = () => [...page.$('#col').children];
   return { transcript, st, asked, names, load, rows, shown, clock, el: deps.el, loaded: (ok) => loaded(ok), of: (n) => asked.filter((a) => a[0] === n) };
 }
-/** An extension's builder: every element it made, and what it was told afterwards. */
 function demo({ handle = {}, el = () => page.document.createElement('button') } = {}) {
   const built = []; const gone = [];
   return { built, gone, builder: (b) => (b.card?.type === 'demo' ? make : null) };
@@ -63,7 +58,7 @@ test('a card is one element: built once per pass, kept while its state holds, an
   assert.deepEqual([d.built.length, d.gone, page.$('#c1') === d.built[1]], [2, ['c1'], true], 'asked for twice in one pass, built once');
   r.load(reply('m1')); assert.deepEqual([d.gone, r.st.cardEls.size], [['c1', 'c1'], 0]);
   let builds = 0; const plain = rig({ ctx: { isProgressBlock: () => { builds += 1; return false; } } });
-  const ended = card('c9', 'dismissed', { card: { title: 'Ended' } });   // a card the cache never keeps
+  const ended = card('c9', 'dismissed', { card: { title: 'Ended' } });
   plain.load(reply('m1', [ended])); builds = 0; plain.load(reply('m1', [ended], { text: 'more' }));
   assert.deepEqual([builds, page.$('.ask-card-stub').textContent], [1, 'Ended'], 'asked for twice in one pass, built once');
 });

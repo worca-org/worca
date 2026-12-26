@@ -1,6 +1,3 @@
-// test/helpers/tar-writer.mjs — a minimal ustar + gzip writer for crafted archives (P6). '0' file, '1' hardlink,
-// '2' symlink, '3' char device, '5' directory, 'g' / 'x' a global / per-entry pax header (its body: pax records).
-// Paths ≤ 100 bytes (no long-path records), which every caller here keeps to.
 import { gzipSync } from 'node:zlib';
 
 function header({ path, type = '0', size = 0, linkpath = '', mode = type === '5' ? 0o755 : 0o644 }) {

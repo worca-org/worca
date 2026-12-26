@@ -1,7 +1,3 @@
-// test/ui-design-chat.test.mjs — the Design chat's dock (ui/public/design/chat.mjs, createDesignChat) in jsdom over a
-// fake fetch, as a chat with a design on the Chat page holds it: the chat draws the messages, the dock draws the
-// design's cards into the hosts the chat hands it, and shows the plan, the mid-build questions and the build's feed;
-// its pins, Point and gear sit in the chat's composer.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -22,31 +18,11 @@ const settle = async (n = 4) => { for (let i = 0; i < n; i += 1) await new Promi
 const DID = 'd_00000000a001';
 const Q = { id: 'tone', text: 'Which tone?', options: [{ value: 'plain', label: 'Plain' }, { value: 'bold', label: 'Bold', recommended: true }] };
 let rowSeq = 0;
-/** A finished assistant row holding these blocks. */
 const assistantWith = (...blocks) => {
   rowSeq += 1;
   return { id: `msg_a${String(rowSeq).padStart(7, '0')}`, role: 'assistant', text: '', blocks, status: 'done' };
 };
 
-/**
- * The dock on a design row of `{id: DID, threadId: 'ask_00000001', kind: 'web', fast: false, status: 'done', version: 2,
- * ...o.design}`, its thread serving `o.messages`. `host` is the page around it: the transcript, one `.dsc-card-host` per
- * design card of those messages (`cardHost(id)`), then the dock's `slot`; and the composer, holding what the dock lends
- * (`lead`, `nodes`, `endNodes`). As on the Chat page, each card is drawn by `paintCard`, and again on every `onCards`
- * (`paints()` counts those: one per repaint of the dock); `pushMessage(row)` is a changed message, in the dock's thread
- * and in its cards. Records `setPicks`, `unpins`, `confirms` (answering yes), `restored`, `busy` (what `onBusy` told) and
- * `givenBack` (the words `restore` handed to the composer); `posts` holds `{url, body}` per POST and `{url, method, body}`
- * per other write, `gets` each GET's url. `o.restoreStatus`/`o.restoreError` refuse the restore, `o.patchError` every
- * PATCH of the design (409 with those words), `o.patchStatus` with that status and a null body, `o.patchThrow` by
- * rejecting; `o.images` is the 200 body of GET /api/images (absent: 404), and `imagesGets()` counts those GETs;
- * `o.confirm(opts)` answers the confirm instead of yes; `o.withPlanList` passes a planList of
- * `{ el: <div class="dz-plan-wrap"> }`. `o.initial` is the design start's first message, and `o.refuse` answers it 409
- * with those words; `o.destroyNow` destroys the dock before its thread loads, and `o.pinNow` is a pin put on before it
- * does (the first message carries it). `o.pictures` is the dock's picture log
- * (absent: none). `o.sound` answers GET /api/design/:id/sound: a 200 body, or a function of `reply` that answers (or
- * throws, or holds) itself (absent: 404); `setSound(v)` changes it and `soundGets()` counts those GETs. `o.soundAsk` is
- * `{status, body}` for POST /api/design/:id/sound/ask (absent: 201 `{cardId}`), or `'throw'`.
- */
 async function rigDock(o = {}) {
   const { doc, win } = rig();
   const div = (cls, ...kids) => { const n = doc.createElement('div'); n.className = cls; n.append(...kids); return n; };
@@ -102,8 +78,8 @@ async function rigDock(o = {}) {
     }
     return reply(404, { error: 'no route' });
   };
-  const cardHosts = new Map();   // card id -> its element in the transcript
-  let dock = null;               // the dock's first repaint comes while it is being made: nothing can be drawn yet
+  const cardHosts = new Map();
+  let dock = null;
   let paints = 0;
   function drawCards() {
     if (!dock) return;
@@ -286,7 +262,6 @@ test('css: no accent left edge on the dock', () => {
   for (const r of rules) assert.doesNotMatch(r.body, /border-left/, r.sel);
 });
 
-// The guards the rows above leave open: each row below goes red when its guard is removed.
 const ROUND_2 = { kind: 'card', id: 'card_2', state: 'done', card: { type: 'design-round', round: 2, baseVersion: 1, agents: 1, elapsedMs: 1, costUsd: 0, costKnown: true, summary: 's' } };
 test('Back to before this: Stay posts nothing, two presses ask once, and a build that starts meanwhile wins', async () => {
   let answer = false;
@@ -450,14 +425,11 @@ test('css: the mockup chat column\'s head gap, and the ask card\'s block padding
   assert.match(body('.dz-chat .chat-rc-q .qtext'), /font-size:var\(--fs-body\);/, 'canvas-src-design.css:133');
 });
 
-/** A build question of agent `a_9` in the dock, and its card once it is painted. */
 async function askedBy9({ dock, host, tick }) {
   dock.pushDesignFrame({ type: 'design-question', designId: DID, buildId: 'b_1', agentId: 'a_9', askId: 'as_9', job: 'Hero', heading: 'Hero needs a decision', questions: [Q] });
   await tick();
   return host.querySelector('section.chat-rc-q');
 }
-/** Frames of a building design that change nothing the dock shows: the thread, its question and the focus in it stay as
- *  they are, and the chat's cards are not asked to paint. `extra` adds to the dock's options. */
 async function untouched(extra = {}) {
   const r = await rigDock({ design: { status: 'building', currentBuild: 'b_1' }, ...extra });
   const { dock, host, doc, win, tick, paints } = r;
@@ -466,7 +438,7 @@ async function untouched(extra = {}) {
   pick.focus();
   const before = paints();
   let touched = 0;
-  const mo = new win.MutationObserver((rs) => { touched += rs.length; });   // counted here: a callback takes the records
+  const mo = new win.MutationObserver((rs) => { touched += rs.length; });
   mo.observe(host.querySelector('.dsc-thread'), { childList: true, subtree: true });
   const f = { designId: DID, buildId: 'b_1' };
   dock.pushDesignFrame({ ...f, type: 'design-file', path: 'index.html', sectionId: 'hero', part: 'html', rev: 2, sha256: 'x', bytes: 4, text: '<h1>' });
@@ -581,7 +553,6 @@ test('the focus never falls to the page: the last pin\'s ×, a closed question a
   assert.deepEqual([doc.querySelector('.dz-pic-modal'), doc.activeElement === thread], [null, true]);
 });
 
-// 2026-11-10: design_questions' `fields` shape. The card is the ask-forms renderer inside the ask-card grammar.
 const FORM = {
   answerSchema: { type: 'object', required: ['name', 'tone'], properties: {
     name: { type: 'string', maxLength: 2000 }, tone: { type: 'string', enum: ['calm', 'bold'] }, dark: { type: 'boolean', default: false } } },
@@ -635,13 +606,11 @@ test('Pictures in the dock: asked for when the dock is made and at each open, re
   assert.equal(imagesGets(), 2);
   const sw = host.querySelector('.dz-pics-on input[role=switch]');
   assert.equal(sw.checked, true);
-  sw.click(); sw.click();                                // the second press finds the switch held: no second PATCH
+  sw.click(); sw.click();
   assert.equal(sw.disabled, true, 'held while the PATCH is out');
   await tick();
   assert.deepEqual(posts.filter((p) => p.method === 'PATCH'), [{ url: `/api/design/${DID}`, method: 'PATCH', body: { pictures: false } }]);
   assert.deepEqual([sw.checked, sw.disabled, host.querySelector('.dsc-note').hidden], [false, false, true], 'a saved change stays and frees the switch');
-  // A refusal flips back, says why and frees the switch: the route's own words (routes.mjs ≈96), the status when the
-  // body has none, and a request that never got an answer.
   for (const [o, words] of [[{ patchError: 'design not found' }, 'design not found'], [{ patchStatus: 502 }, 'The Pictures switch was not saved (HTTP 502).'],
     [{ patchThrow: true }, `The Pictures switch may not have been saved. ${UNREACHABLE_DETAIL}`]]) {
     const r = await rigDock({ design: { pictures: false }, images, ...o });
@@ -653,11 +622,9 @@ test('Pictures in the dock: asked for when the dock is made and at each open, re
   }
 });
 
-// The gear's Sound row (SPEC U6): after the Pictures row with its own divider, for a video where sound is available.
 const ON_CALM = { on: true, voice: { id: 'mock-voice-1', name: 'Ana' }, music: { kind: 'calm' } };
 const VIDEO = { kind: 'video' };
 const soundBody = (sound) => ({ available: true, sound, tracks: null });
-/** The row as a person sees it: [its divider shown, the row shown, label, summary, button]. */
 function soundSeen(host) {
   const row = host.querySelector('.dz-sound-row');
   return [!row.previousElementSibling.hidden, !row.hidden, row.querySelector('.switch-label').textContent,
@@ -695,19 +662,19 @@ test('the Sound row keeps its last good answer through a failed request, paints 
   const toggle = async () => { gear.click(); await r.tick(); };
   for (const fail of [(reply) => reply(500, { error: 'boom' }), () => { throw new TypeError('Failed to fetch'); }, (reply) => reply(200, { config: { projects: [] } })]) {
     r.setSound(fail);
-    await toggle(); await toggle();                      // open (asks), close
+    await toggle(); await toggle();
     assert.deepEqual(soundSeen(r.host), [true, true, 'Sound', 'Ana · Calm', 'Change']);
   }
   let release = null;
   r.setSound((reply) => new Promise((res) => { release = () => res(reply(200, soundBody(null))); }));
-  await toggle();                                        // open: the ask is held
+  await toggle();
   r.setSound(soundBody({ ...ON_CALM, voice: { id: 'mock-voice-2', name: 'Ben' } }));
-  await toggle(); await toggle();                        // close, open: a newer ask, answered
+  await toggle(); await toggle();
   assert.equal(r.host.querySelector('.dz-sound-sum').textContent, 'Ben · Calm');
   release(); await r.tick();
   assert.equal(r.host.querySelector('.dz-sound-sum').textContent, 'Ben · Calm', 'the older answer, landing last, is dropped');
   r.setSound({ available: false, sound: null, tracks: null });
-  await toggle(); await toggle();                        // close, open
+  await toggle(); await toggle();
   assert.deepEqual(soundSeen(r.host).slice(0, 2), [false, false]);
 });
 test('Change posts once, held while out: a 201 closes the popover, a 409 closes it with the route\'s words in the note, anything else names the status', async () => {
@@ -717,7 +684,7 @@ test('Change posts once, held while out: a 201 closes the popover, a 409 closes 
   assert.equal(pop.hidden, false);
   const btn = r.host.querySelector('.dz-sound-change');
   btn.click();
-  btn.dispatchEvent(new r.win.Event('click'));           // a second press while the first is out: a plain Event reaches a disabled button
+  btn.dispatchEvent(new r.win.Event('click'));
   assert.equal(btn.disabled, true, 'held while the POST is out');
   await r.tick();
   assert.deepEqual(r.posts.filter((p) => /\/sound\/ask$/.test(p.url)), [{ url: `/api/design/${DID}/sound/ask`, body: {} }]);
@@ -742,7 +709,7 @@ test('while a round runs its pictures land at the end of the thread: a quiet til
   const pictures = createPictureLog({ designId: DID });
   const { host, dock, tick } = await rigDock({ design: { status: 'planning', currentBuild: 'b_1' }, messages: [], pictures });
   const f = { designId: DID, buildId: 'b_1' };
-  const feed = (fr) => { pictures.push(fr); dock.pushDesignFrame(fr); };   // the view's order (pushFrame)
+  const feed = (fr) => { pictures.push(fr); dock.pushDesignFrame(fr); };
   dock.pushDesignFrame({ ...f, type: 'design-build', status: 'planning', round: 1, kind: 'first', waiting: 0 });
   const making = { ...f, type: 'design-picture', round: 1, name: 'hero-studio', shape: 'wide', state: 'making', prompt: 'p' };
   feed(making); await tick();
@@ -799,7 +766,6 @@ const rowOf = (name, shape, id, o = {}) => ({ id, buildId: 'b_1', round: 1, name
   w: 384, h: 256, model: 'gpt-image-2.6-flare', costUsd: 0.04, ms: 5, reason: null, createdAt: `2026-11-11T10:00:0${id}.000Z`, ...o });
 const loaded = (...rows) => { const p = createPictureLog({ designId: DID }); p.load(rows); return p; };
 const FAILED = rowOf('odd-one', 'square', 3, { state: 'failed', file: null, w: null, h: null, costUsd: null, reason: 'the image service refused this description: mock' });
-/** The names on the tiles under a round's receipt row, or null while its card is the row alone. */
 const tilesUnder = (cardHost) => {
   const box = cardHost.querySelector('.dsc-round-box');
   return box ? [...box.querySelectorAll('.dsc-pics .dsc-pic')].map((n) => n.textContent) : null;
@@ -848,15 +814,11 @@ test('while round 2 runs, round 1 keeps its tiles', async () => {
   assert.deepEqual([tilesUnder(cardHost('card_1')), tilesUnder(cardHost('card_2'))], [['hero-studio'], null]);
 });
 
-// The sound cards (sound-card.mjs), drawn through `cached` by their state and step only, so a frame that changes
-// `keyNeeded` keeps the pick and the typed key; replaced, dropped by the chat or taken down with the dock, a card stops
-// its sample.
 const SOUND_ASK = { kind: 'card', id: 'card_00000c01', state: 'asking', card: { type: 'design-sound', step: 'ask', designId: DID,
   heading: 'Sound for this video', summary: 'Sound for this video', keyNeeded: false, pending: { kind: 'design-start', brief: 'A film' } } };
 const SOUND_PICK = { kind: 'card', id: 'card_00000c02', state: 'asking', card: { type: 'design-sound', step: 'pick', designId: DID,
   heading: 'Voice and music', summary: 'Voice and music', pending: null,
   voices: [{ id: 'mock-voice-1', name: 'Ana', about: 'Warm' }, { id: 'mock-voice-2', name: 'Ben', about: 'Low' }] } };
-/** jsdom plays nothing: each play and pause gives the element its own `paused`; `played` lists the elements started. */
 function playable(win) {
   const played = [];
   const own = (el, paused) => Object.defineProperty(el, 'paused', { value: paused, writable: true, configurable: true });
@@ -915,7 +877,6 @@ test('a playing sample stops when its card is answered, when the chat drops the 
   }
 });
 
-// Several designs per chat: the mounted dock draws only its own design's cards.
 test('paintCard declines a round card of another design (returns false, draws nothing) and draws its own', async () => {
   const { dock, doc } = await rigDock();
   const round = (designId) => ({ kind: 'card', id: `card_${designId.slice(-4)}`, state: 'done',

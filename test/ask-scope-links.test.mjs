@@ -1,5 +1,3 @@
-// test/ask-scope-links.test.mjs — a No-project chat's scope from a pasted issue / PR link: the link parser
-// (forge.mjs linkTargetOf) and the pure matcher (src/core/ask/scope-links.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { linkTargetOf, parseGithubIssueUrl } from '../src/core/forge.mjs';
@@ -40,52 +38,35 @@ const SHOP = P('shop', 'https://github.com/Acme/Shop.git');
 const API = P('api', 'git@github.com:Acme/Api.git');
 
 test('scope from links: matcher rows', () => {
-  // a GitHub issue link + an https origin → switch
   assert.deepEqual(decide('see https://github.com/Acme/Shop/issues/12 please', [SHOP, API]), { action: 'switch', projectKey: 'shop', name: 'SHOP' });
-  // a GitHub PR link + an ssh origin, different case → switch
   assert.deepEqual(decide('https://github.com/acme/api/pull/3', [SHOP, API]), { action: 'switch', projectKey: 'api', name: 'API' });
-  // an Azure PR link + an Azure ssh v3 origin → switch
   const AZ = P('az', 'git@ssh.dev.azure.com:v3/acme/Shop/api');
   assert.deepEqual(decide('https://dev.azure.com/acme/Shop/_git/api/pullrequest/9', [SHOP, AZ]), { action: 'switch', projectKey: 'az', name: 'AZ' });
-  // an Azure work item link: exactly one project in the org/project → switch; two → none
   const AZ2 = P('az2', 'https://dev.azure.com/acme/Shop/_git/web');
   const AZX = P('azx', 'https://dev.azure.com/acme/Other/_git/web');
   assert.deepEqual(decide('https://dev.azure.com/ACME/shop/_workitems/edit/5', [AZ, AZX]), { action: 'switch', projectKey: 'az', name: 'AZ' });
   assert.deepEqual(decide('https://dev.azure.com/acme/Shop/_workitems/edit/5', [AZ, AZ2, AZX]), { action: 'none' });
-  // a Bitbucket PR and issue link → switch
   const BB = P('bb', 'git@bitbucket.org:acme/web.git');
   assert.deepEqual(decide('https://bitbucket.org/acme/web/pull-requests/2 and https://bitbucket.org/acme/web/issues/8', [SHOP, BB]), { action: 'switch', projectKey: 'bb', name: 'BB' });
-  // a link to a repo no project has → none
   assert.deepEqual(decide('https://github.com/Other/Thing/issues/1', [SHOP, API]), { action: 'none' });
-  // two projects with the same origin → ask with both, never switch
   const SHOP2 = P('shop2', 'git@github.com:Acme/Shop.git');
   assert.deepEqual(decide('https://github.com/Acme/Shop/issues/12', [SHOP, SHOP2]),
     { action: 'ask', candidates: [{ projectKey: 'shop', name: 'SHOP' }, { projectKey: 'shop2', name: 'SHOP2' }] });
-  // links to two registered repos → ask with both
   assert.deepEqual(decide('https://github.com/Acme/Api/pull/1 https://github.com/Acme/Shop/issues/2', [SHOP, API]),
     { action: 'ask', candidates: [{ projectKey: 'api', name: 'API' }, { projectKey: 'shop', name: 'SHOP' }] });
-  // one matched link + one unregistered link → switch (clarify 2)
   assert.deepEqual(decide('https://github.com/Other/Thing/issues/1 https://github.com/Acme/Shop/issues/2', [SHOP, API]), { action: 'switch', projectKey: 'shop', name: 'SHOP' });
-  // two links into the same repo → switch
   assert.deepEqual(decide('https://github.com/Acme/Shop/issues/1 https://github.com/Acme/Shop/pull/2', [SHOP, API]), { action: 'switch', projectKey: 'shop', name: 'SHOP' });
-  // excluded key, single match → none
   assert.deepEqual(decide('https://github.com/Acme/Shop/issues/1', [SHOP, API], ['shop']), { action: 'none' });
-  // excluded key among 2 → ask with the remaining 1, never switch (D4)
   assert.deepEqual(decide('https://github.com/Acme/Shop/issues/1', [SHOP, SHOP2], ['shop']), { action: 'ask', candidates: [{ projectKey: 'shop2', name: 'SHOP2' }] });
-  // ... and every candidate excluded → none
   assert.deepEqual(decide('https://github.com/Acme/Shop/issues/1', [SHOP, SHOP2], ['shop', 'shop2']), { action: 'none' });
-  // 4 candidates → none; 3 → ask
   const four = ['a', 'b', 'c', 'd'].map((k) => P(k, 'https://github.com/Acme/Shop'));
   assert.deepEqual(decide('https://github.com/Acme/Shop/issues/1', four), { action: 'none' });
   assert.equal(decide('https://github.com/Acme/Shop/issues/1', four.slice(0, 3)).action, 'ask');
-  // exists:false project never matches
   assert.deepEqual(decide('https://github.com/Acme/Shop/issues/1', [P('gone', 'https://github.com/Acme/Shop.git', { exists: false })]), { action: 'none' });
   assert.deepEqual(decide('https://github.com/Acme/Shop/issues/1', [P('gone', 'https://github.com/Acme/Shop.git', { exists: false }), SHOP]),
     { action: 'switch', projectKey: 'shop', name: 'SHOP' });
-  // null / unparsable origin ignored; bad entries skipped
   assert.deepEqual(decide('https://github.com/Acme/Shop/issues/1', [P('x', null), P('y', '/local/path'), null, 'junk', SHOP]),
     { action: 'switch', projectKey: 'shop', name: 'SHOP' });
-  // nothing to decide from
   assert.deepEqual(matchScopeFromLinks({ links: [], projects: [SHOP] }), { action: 'none' });
   assert.deepEqual(matchScopeFromLinks({}), { action: 'none' });
   assert.deepEqual(matchScopeFromLinks(), { action: 'none' });
@@ -105,7 +86,6 @@ test('messageLinkTargets: http links ignored, trailing punctuation stripped, dup
   const got = messageLinkTargets(many);
   assert.equal(got.length, 20);
   assert.equal(got[19].target.repo, 'R19');
-  // a long paste stays linear: one bounded scan
   const t0 = process.cpuUsage();
   messageLinkTargets('https://' + 'a'.repeat(200000) + ' ' + 'x '.repeat(100000));
   const used = process.cpuUsage(t0);

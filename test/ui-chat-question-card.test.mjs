@@ -1,4 +1,3 @@
-// test/ui-chat-question-card.test.mjs — freeform chat D5: the browser renders the `question` card (ask_question).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

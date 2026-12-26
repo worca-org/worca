@@ -1,7 +1,3 @@
-// test/settings-db.test.mjs
-// Guard: settings.mjs stays the file-based bootstrap (no settings table exists),
-// and db.mjs resolves its path through worcaHome() -> getWorcaRoot() with no
-// import cycle. The ONLY setting is `root`, which must live in settings.json.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
@@ -28,9 +24,6 @@ after(async () => {
 });
 
 test('readSettings still reads settings.json from the fixed bootstrap path', async () => {
-  // settingsFile() is ALWAYS under defaultRoot()/.worca-cc (HOME), never the DB dir.
-  // Point HOME at a temp dir so we can write a real settings.json without touching
-  // the developer's home.
   const fakeHome = homes[homes.length - 1];
   const prevHome = process.env.HOME;
   // Why: WORCA_HOME does not move settings.json: without this HOME the raw
@@ -47,8 +40,6 @@ test('readSettings still reads settings.json from the fixed bootstrap path', asy
 });
 
 test('db.mjs locates the file via worcaHome() with no import cycle', () => {
-  // getDb() must open without throwing (proves settings.mjs -> projects.mjs ->
-  // db.mjs -> projects.mjs -> settings.mjs resolves; a cycle would TDZ-throw here).
   const db = getDb();
   assert.ok(db, 'getDb() returns a handle (no cycle / TDZ error)');
   assert.equal(dbPath(), join(worcaHome(), 'worca-cc.db'), 'db path is under worcaHome()');

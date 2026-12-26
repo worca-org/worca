@@ -1,5 +1,3 @@
-// test/cli-proxy.test.mjs — `worca proxy status|login|logout|test` (src/cli/proxy.mjs), in process
-// against the fake NTLM upstream, plus spawned checks of the worca-cc.mjs wiring.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -26,14 +24,13 @@ function echoOrigin() {
   });
 }
 
-/** A temp home, its settings.json and the env of a spawned `worca` in it. */
 function cliHome(t) {
   const home = tmpDir('worca-cli-proxy-spawn-');
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home };
   delete env.WORCA_HOST_PID;
   delete env.NODE_TEST_CONTEXT;
-  for (const k of Object.keys(env)) if (/^WORCA_EGRESS_|_proxy$/i.test(k)) delete env[k];   // a host's own proxy would be reused
+  for (const k of Object.keys(env)) if (/^WORCA_EGRESS_|_proxy$/i.test(k)) delete env[k];
   const file = join(home, '.worca-cc', 'settings.json');
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   return { env, save: (settings) => writeFileSync(file, JSON.stringify(settings)), saved: () => JSON.parse(readFileSync(file, 'utf8')) };
@@ -45,7 +42,6 @@ function stdin(text) {
   return s;
 }
 
-/** CONNECT through the local proxy; resolves with the status line. */
 function connectStatus(url) {
   const { port } = new URL(url);
   return new Promise((resolve, reject) => {
@@ -57,8 +53,6 @@ function connectStatus(url) {
   });
 }
 
-/** A temp home, a fake NTLM upstream for ACME\jdoe / S3cret! and the cmdProxy seams; every line any
- *  stream receives is kept in `seen` for the secret check. */
 async function rig(t) {
   const home = tmpDir('worca-cli-proxy-');
   const origin = await echoOrigin();
@@ -122,7 +116,6 @@ test('test: a wrong login FAILs both hosts for one Type 3, and marks the file', 
   assert.equal(r.lines.filter((l) => /\sFAIL\s/.test(l)).length, 2, r.lines.join('\n'));
   assert.equal(r.fake.stats.type3 - before, 1);
   assert.ok(readProxyLogin({ home: r.home }).rejected);
-  // The marker holds: a second test sends no Type 3 at all.
   assert.equal(await r.run(['test']), 1);
   assert.equal(r.fake.stats.type3 - before, 1);
   assertNoSecrets(r.seen());
@@ -162,11 +155,9 @@ test('login and test work with the proxy off', async (t) => {
   assert.equal(await r.run(['test'], { settings: off }), 0);
 });
 
-// These two need the real command: the order of main()'s start-up, and a proxy that follows the settings file while a
-// command runs, exist only in its process.
 test('spawned: the old flag becomes the setting, then the proxy starts, both before the command runs', async (t) => {
   const { env, save, saved } = cliHome(t);
-  const { server, port } = await echoOrigin();   // holds the fixed port, so the proxy cannot start
+  const { server, port } = await echoOrigin();
   t.after(() => server.close());
   save({ flags: { corporateProxy: true }, networkProxy: { upstream: 'http://127.0.0.1:9', fixedPort: port } });
   const child = spawn(process.execPath, [CLI, 'help'], { env: { ...env, WORCA_EGRESS_MODE: 'allow' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -183,10 +174,10 @@ test('spawned: the old flag becomes the setting, then the proxy starts, both bef
 test('spawned: a running command follows a saved proxy change', async (t) => {
   const { env, save } = cliHome(t);
   const { server, port } = await echoOrigin();
-  await new Promise((done) => server.close(done));   // a free port, for the change
+  await new Promise((done) => server.close(done));
   const networkProxy = { enabled: true, upstream: 'http://127.0.0.1:9' };
   save({ networkProxy });
-  const child = spawn(process.execPath, [CLI, 'workflow', 'import', '-'], { env, stdio: ['pipe', 'ignore', 'pipe'] });   // runs until its stdin ends
+  const child = spawn(process.execPath, [CLI, 'workflow', 'import', '-'], { env, stdio: ['pipe', 'ignore', 'pipe'] });
   const closed = once(child, 'close');
   t.after(() => child.kill());
   let err = '';
@@ -238,7 +229,6 @@ test('a TTY login prompts for the user, then reads the password hidden', async (
   assert.equal(input.isRaw, false, 'raw mode restored');
   const saved = JSON.parse(readFileSync(join(r.home, PROXY_LOGIN_FILE), 'utf8'));
   assert.equal(saved.user, 'jdoe');
-  // The real key store is blocked under the test runner and nothing is vaulted: the hash lands in the file.
   assert.equal(saved.ntHash, ntHash('S3cret!').toString('hex'));
   assert.ok(!prompted.includes('S3cret!'));
   assertNoSecrets(prompted + r.seen());

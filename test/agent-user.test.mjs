@@ -1,7 +1,3 @@
-// test/agent-user.test.mjs
-// src/core/agent-user.mjs + its two callers: pipeline agents (runClaude asAgent) and graph
-// scripts start under WORCA_AGENT_USER through sudo when the container set one up; nothing
-// changes when it is unset. A fake `sudo` on PATH records the argv and runs the command.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, chmod, readFile, mkdir, stat } from 'node:fs/promises';
@@ -80,7 +76,7 @@ test('shareWithAgent: the whole staged folder for the group (sub-folders travers
   shareWithAgent(lone, id);
   assert.equal(await mode(join(root, 'other')), 0o710, 'without stopAt: its direct parent only');
   assert.equal(await mode(root), (await stat(root)).mode & 0o7777);
-  shareWithAgent(lone, { ...id, gid: null });   // no shared group: nothing to do, never a throw
+  shareWithAgent(lone, { ...id, gid: null });
 });
 
 test('V10: shareWithAgent gives staged files to the agent user\'s own group; a non-sticky parent gets traverse only, a sticky one keeps its bits', POSIX, async () => {
@@ -88,7 +84,7 @@ test('V10: shareWithAgent gives staged files to the agent user\'s own group; a n
   const tmpBase = join(root, 'tmp');
   const staged = join(tmpBase, 'copilot', 'spawn-1');
   await mkdir(staged, { recursive: true });
-  await chmod(join(tmpBase, 'copilot'), 0o770);   // what umask 0007 leaves on a folder the server made
+  await chmod(join(tmpBase, 'copilot'), 0o770);
   await writeFile(join(staged, 'mcp-config.json'), '{"env":{"WORCA_ASK_RELAY_TOKEN":"t"}}', { mode: 0o600 });
   const chowns = [];
   const fsOps = { chownSync: (p, _u, g) => chowns.push([p, g]), chmodSync, statSync, readdirSync };
@@ -100,12 +96,10 @@ test('V10: shareWithAgent gives staged files to the agent user\'s own group; a n
   assert.equal(gidOf(join(tmpBase, 'copilot')), 1001, 'the parent: the shared group, for traverse');
   assert.equal(await mode(join(tmpBase, 'copilot')), 0o710, 'never list, never write: no other agent replaces what is inside');
   assert.equal(await mode(join(staged, 'mcp-config.json')), 0o640);
-  // A sticky parent (tmp/ask, 3770 in the image) keeps write and sticky.
   const sticky = join(root, 'tmp2'); const ask = join(sticky, 'ask'); const g = join(ask, 'gemini', 't1', '.gemini');
   await mkdir(g, { recursive: true }); await chmod(ask, 0o1770);
   shareWithAgent(g, id, { stopAt: sticky, fsOps });
   assert.equal(await mode(ask), 0o1770);
-  // Without a pool group, the shared group as before.
   chowns.length = 0;
   shareWithAgent(staged, { ...ID, gid: 1001 }, { stopAt: tmpBase, fsOps });
   assert.equal(gidOf(join(staged, 'mcp-config.json')), 1001);
@@ -141,7 +135,6 @@ test('phases: every role and node asks to run as the agent', () => {
   assert.equal(runOpts({ projectDir: '/p', claudeOpts: {} }, { role: 'implementer', prompt: 'p', systemPrompt: 's' }).asAgent, true);
 });
 
-/** A fake sudo that records its argv, drops the flags up to `--` and runs the rest. */
 async function fakeSudo(dir, log) {
   const bin = join(dir, 'sudo');
   await writeFile(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n`);
@@ -186,9 +179,9 @@ test('runClaude without asAgent, or with no agent user configured, never calls s
   await writeFile(bin, '#!/bin/sh\nexit 0\n');
   await chmod(bin, 0o755);
   await fakeSudo(dir, log);
-  await withAgentEnv(dir, () => runClaude({ cwd: dir, bin, prompt: 'p' }));   // a server-side helper
+  await withAgentEnv(dir, () => runClaude({ cwd: dir, bin, prompt: 'p' }));
   const prev = process.env.PATH;
   process.env.PATH = `${dir}${delimiter}${prev}`;
-  try { await runClaude({ cwd: dir, bin, prompt: 'p', asAgent: true }); } finally { process.env.PATH = prev; }   // no WORCA_AGENT_USER
+  try { await runClaude({ cwd: dir, bin, prompt: 'p', asAgent: true }); } finally { process.env.PATH = prev; }
   await assert.rejects(readFile(log, 'utf8'), { code: 'ENOENT' });
 });

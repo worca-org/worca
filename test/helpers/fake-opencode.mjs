@@ -1,12 +1,7 @@
-// test/helpers/fake-opencode.mjs — a POSIX stand-in for the opencode binary. `run` records its argv, env, cwd and
-// stdin, then prints a canned `--format json` run. `--version` prints a version; `providers list` prints
-// `providersText`, `auth list --standalone --format json` prints `authText` (2.x, a JSON array);
-// `export <id>` / `session export <id>` print `exportDoc` (a sub-session) and record the id.
 import { writeFileSync, chmodSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { shq } from '../../src/core/exec-env/shell.mjs';
 
-/** The `--format json` lines of one successful OpenCode run whose reply is `text`. */
 export function opencodeReplyLines(text, sessionID = 'ses_fake0000000000000000000001', { cost = 0.0123, tokens = null } = {}) {
   const t = tokens || { total: 130, input: 100, output: 20, reasoning: 5, cache: { write: 0, read: 5 } };
   return [
@@ -16,14 +11,6 @@ export function opencodeReplyLines(text, sessionID = 'ses_fake000000000000000000
   ];
 }
 
-/**
- * @param {string} dir
- * @param {string|null} reply
- * @param {{lines?:object[]|null, exit?:number, stderr?:string, providersText?:string, authText?:string,
- *   modelsText?:string, exportDoc?:object|null, version?:string|null, exportCommand?:string}} [o]
- *   authText: the 2.x `auth list` JSON document; modelsText: what `opencode models` prints (one provider/model per
- *   line); exportCommand: 'export' (1.x) or 'session-export' (2.x) — which subcommand answers a sub-session export.
- */
 export function fakeOpencode(dir, reply, { lines: given = null, exit = 0, stderr = '', providersText = '1 credentials\n0 environment variables',
   authText = null, modelsText = null, exportDoc = null, version = '1.18.23', exportCommand = 'export' } = {}) {
   const bin = join(dir, 'opencode');
@@ -36,7 +23,6 @@ export function fakeOpencode(dir, reply, { lines: given = null, exit = 0, stderr
   writeFileSync(out, (given || opencodeReplyLines(reply)).map((l) => JSON.stringify(l)).join('\n') + '\n');
   writeFileSync(err, stderr);
   writeFileSync(exp, exportDoc ? JSON.stringify(exportDoc) : '');
-  // Write modelsText VERBATIM (real newlines, not printf-escaped) so the `models` output parses like the CLI's.
   writeFileSync(models, modelsText ?? '');
   const record = `const fs=require("fs");let s="";try{s=fs.readFileSync(0,"utf8")}catch{}` +
     `fs.writeFileSync(${JSON.stringify(rec)},JSON.stringify({args:process.argv.slice(1),env:process.env,cwd:process.cwd(),stdin:s}))`;

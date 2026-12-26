@@ -1,6 +1,3 @@
-// test/api-ticket-updates-trackers.test.mjs — Ticket updates' routes and New run's project list for github-source
-// (plans/ticket-updates-pr2-plan.md decisions 1 and 7) on the real server in mock mode: GitHub keys a project as owner/repo, a
-// single-profile source saves under `default`, and the Repository input lists the projects you work on.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +48,6 @@ test('decision 1: a project may be owner/repo: its statuses, a save and the GET 
   const got = (await call('GET', `${TU}?sourceId=github`)).json;
   assert.deepEqual([got.available, got.connection, got.profile, got.saved, got.rules[1].project],
     [true, 'saved', { id: 'default', label: 'GitHub Issues' }, true, 'Acme/API']);
-  // %252e%252e arrives as "%2e%2e": a key never has "%", and no part of it is "." or ".."
   for (const bad of ['a/b/c', '/a', 'a/', 'a//b', 'a/..', './a', 'a/%252e%252e', 'a\\b/c']) {
     assert.deepEqual(await call('GET', `${TU}/statuses?sourceId=github&project=${bad.includes('%') ? bad : enc(bad)}`).then((x) => [x.status, x.json]),
       [400, { error: 'project is not a project key' }], bad);

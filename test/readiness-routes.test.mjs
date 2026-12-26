@@ -1,7 +1,3 @@
-// test/readiness-routes.test.mjs
-// The agent-readiness routes in ui/server.mjs: GET /api/projects/:key/readiness (kill switch, 404,
-// missing folder, ?refresh=1), the cache-only `readiness` summary on GET /api/projects, and the
-// readiness-changed WebSocket frame bridged from the cache's `changed` event.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -57,7 +53,7 @@ function freshRepo(files = {}) {
 function openWs() {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }

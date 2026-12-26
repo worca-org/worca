@@ -1,5 +1,3 @@
-// test/ui-artifact-picker.test.mjs — the past-run artifact picker (W2/W9, C6) and the
-// File… source, both wired into the bench's input rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -186,8 +184,6 @@ test('readInputFile: the text, the 256 KiB cap and a reader failure', async () =
     { message: '"plan.md" could not be read.' });
 });
 
-// ---- the bench's input rows ------------------------------------------------
-
 const META = {
   key: 'runTests', displayName: 'Run tests', origin: 'user', runtime: 'node', timeoutMs: 20000, params: [],
   inputs: [{ id: 'plan', type: 'md', required: false }, { id: 'done', type: 'void', required: false }],
@@ -254,7 +250,7 @@ test('the modal shell`s OWN Close (header button, Escape) settles the picker, an
   const picked = openArtifactPicker({ doc, api: fakeApi(), types: ['md'], modal });
   await flush();
   assert.equal(modal.shell.hooked, 1);
-  modal.shell.closeHook();                       // what app.js wires to #plugin-modal-close and Escape
+  modal.shell.closeHook();
   assert.equal(await picked, null);
   assert.equal(modal.shell.unhooked, 1, 'no listener left behind for the next open to stack on');
   assert.equal(modal.shell.closed, 1);

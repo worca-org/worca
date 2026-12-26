@@ -1,4 +1,3 @@
-// test/ui-project-add.test.mjs — the Add project dialog: New · Folder · Clone from URL, Use git, the live checks.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -10,7 +9,6 @@ import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRAN
 
 const json = (status, body) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
 const DEFAULT_PROJECTS = [{ name: 'alpha', path: '/data/projects/alpha', exists: true, key: 'alpha-00000001', vcs: 'git' }];
-// One made-up server: its projects, its answers and what it was asked. gitOff: it says git is not installed.
 function makeServer({ picker = false, pick, gitOff = false, create, probe, clone, projects = DEFAULT_PROJECTS } = {}) {
   let list = projects; const calls = [];
   const handle = (u, opts) => {
@@ -36,8 +34,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   setup: (window) => { window.requestAnimationFrame = globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0); },
 });
 
-/** The Projects page on the test's own server. The last test's dialog and clone end first, and New run lets go of its
- *  project (an empty list), so the project list is read as on a first load: `storage` decides what it selects. */
 async function boot({ storage = {}, projects = DEFAULT_PROJECTS, ...opts } = {}) {
   const { window, document: doc, recv } = app;
   if (!$(doc, '#project-add-modal').classList.contains('hidden')) {
@@ -103,7 +99,7 @@ test('Add project opens on New (canvas AddNew) — Name, Location from the dry r
   const made = { key: 'site-00000001', name: 'site', path: `${R}/site`, displayPath: '~/.worca-cc/projects/site', exists: true, vcs: 'none' };
   const { window, doc, calls } = await boot({ create: (b, { setProjects }) => {
     const roots = { root: R, rootDisplay: '~/.worca-cc/projects' };
-    if (b.dryRun && !b.name) return json(400, { error: 'a project name is required', code: 'INVALID', ...roots });   // Task 4's route
+    if (b.dryRun && !b.name) return json(400, { error: 'a project name is required', code: 'INVALID', ...roots });
     if (b.dryRun) return json(200, { ok: true, ...roots, path: `${R}/${b.name}`, displayPath: `~/.worca-cc/projects/${b.name}`, name: b.name });
     setProjects([made]);
     return json(201, { project: made, projects: [made], ...roots });
@@ -399,7 +395,7 @@ test('git going missing while the Folder pane shows re-checks the path: no `No g
   click(window, $(doc, '#proj-add-tab-folder'));
   type(window, $(doc, '#proj-add-path'), '/x/tax'); await settle();
   assert.deepEqual(chips(doc), ['Folder', 'No git', '214 files']);
-  recv({ type: 'git', git: { available: false, version: null } }); await settle();   // P0's frame (app.js applyGit(msg.git))
+  recv({ type: 'git', git: { available: false, version: null } }); await settle();
   assert.deepEqual(chips(doc), ['Folder', '214 files']);
   assert.equal($(doc, '#proj-add-git-row').hidden, true);
 });
@@ -411,7 +407,7 @@ test('Enter while a save is in flight sends one request, and the save drops the 
     : slow.then(() => json(201, { project: made, projects: [made], root: '/w/p' }))) });
   await openAdd(window, doc); await settle();
   const enter = () => $(doc, '#proj-add-name').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  type(window, $(doc, '#proj-add-name'), 'site');             // no settle: the debounced dry run is still pending
+  type(window, $(doc, '#proj-add-name'), 'site');
   enter(); await tick(); enter(); await tick();
   await settle();
   const creates = calls.filter((c) => c.u.endsWith('/api/projects/create'));
@@ -426,7 +422,7 @@ test('closing the dialog drops a live check still in flight', async () => {
   const { window, doc } = await boot({ create: (b) => (b.dryRun && b.name === 'CON'
     ? slow.then(() => json(400, { error: '"CON" is a reserved name on Windows', code: 'INVALID', root: '/w/p' })) : json(200, { ok: true, root: '/w/p' })) });
   await openAdd(window, doc); await settle();
-  type(window, $(doc, '#proj-add-name'), 'CON'); await settle();   // its dry run is in flight
+  type(window, $(doc, '#proj-add-name'), 'CON'); await settle();
   click(window, $(doc, '#proj-add-cancel'));
   release(); await tick(); await tick();
   assert.equal($(doc, '#proj-add-msg').textContent, '');
@@ -449,7 +445,7 @@ test('git going missing during a clone: its error stays in the dialog, and a reo
   await start();
   click(window, $(doc, '#proj-add-cancel'));
   recv({ type: 'git', git: { available: false, version: null } }); await tick();
-  const realFetch = globalThis.fetch;                          // the reopen's refreshGit() must see no git either
+  const realFetch = globalThis.fetch;
   globalThis.fetch = window.fetch = (u, o) => (String(u).startsWith('/api/git')
     ? json(200, { available: false, version: null, reason: 'not-on-path', checkedAt: 0 }) : realFetch(u, o));
   await window.__projects.addProjectFlow(); await settle();
@@ -615,7 +611,7 @@ test('Folder: back from New, an Add before the re-probe answers still waits for 
   assert.deepEqual(chips(doc), ['Not found']);
   click(window, $(doc, '#proj-add-tab-new')); await settle();
   hold = true;
-  click(window, $(doc, '#proj-add-tab-folder')); await tick(); await tick();   // its re-probe is in flight
+  click(window, $(doc, '#proj-add-tab-folder')); await tick(); await tick();
   $(doc, '#proj-add-name').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await tick(); await tick();
   rel(); await settle();
   assert.deepEqual(calls.filter((c) => c.u.endsWith('/api/projects') && c.method === 'POST').map((c) => c.body), [], 'Not found still blocks Add after a segment switch');
@@ -767,7 +763,6 @@ test('New: a late refusal for a name the user changed while Create was in flight
   assert.equal($(doc, '#project-add-modal').classList.contains('hidden'), true);
 });
 
-// ── Chat runs: source branch ───────────────────────────────────────────────────
 const sbField = (doc) => $(doc, '#proj-add-source-branch-field');
 const sbSelect = (doc) => $(doc, '#proj-add-source-branch');
 const change = (window, node, patch) => { Object.assign(node, patch); node.dispatchEvent(new window.Event('change', { bubbles: true })); };

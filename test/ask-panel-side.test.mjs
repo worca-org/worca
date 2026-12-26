@@ -1,5 +1,3 @@
-// test/ask-panel-side.test.mjs — Ask worca beside the page on the panel alone (ask-panel-harness): the composer's page
-// chips, "Leave … out" and the "on <page>" caption (Task 4), then the side column host (Task 5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, key, deleteFromList, userScroll } from './helpers/ask-panel-harness.mjs';
@@ -18,7 +16,6 @@ const threadRow = (title = null, context = null) => ({ id: TID, title, createdAt
 const userRow = (id, seq, text, blocks = []) => ({ id, threadId: TID, seq, role: 'user', text, blocks, status: null, reason: null, model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: 't' });
 const snapOf = (messages = [], context = null) => ({ thread: threadRow('Deck chat', context), messages, attachments: [], runLinks: [], worktrees: [], inFlight: null });
 
-/** Records the message POST bodies, the MCP preview bodies and the chat GETs; `state.snap` answers the chat's GET. */
 function api(state) {
   state.bodies ||= [];
   state.previews ||= [];
@@ -45,7 +42,6 @@ const send = async (ctx, text) => {
   ctx.doc.querySelector('[data-ask-send]').click();
   await ticks(ctx, 4);
 };
-/** A page the test moves between: `page.set(next)` then a hashchange, as app.js routes. */
 function pageOf(initial) {
   const page = { ctx: initial.ctx, chips: initial.chips };
   return {
@@ -134,7 +130,7 @@ test('a chip left out stays out through a send and the next message; a later vis
   const p = pageOf({ ctx: RUN, chips: RUN_CHIPS });
   const ctx = makePanel({ fetchHandler: api(state), ...p.deps });
   ctx.panel.open();
-  ctx.doc.querySelectorAll('.ask-page-chip-x')[1].click();          // the file left out
+  ctx.doc.querySelectorAll('.ask-page-chip-x')[1].click();
   await send(ctx, 'one');
   assert.deepEqual(chipIds(ctx.doc), ['run:aaaa1111'], 'still out after the send');
   let seq = 0;
@@ -160,7 +156,7 @@ test('a file left out on one run is not left out on the next run that shows the 
   ctx.panel.open();
   ctx.doc.querySelectorAll('.ask-page-chip-x')[1].click();
   assert.deepEqual(chipIds(ctx.doc), ['run:aaaa1111']);
-  page.ctx = { ...A, pipelineId: 'bbbb2222' };                     // straight to another run's Diff, same first file
+  page.ctx = { ...A, pipelineId: 'bbbb2222' };
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   assert.deepEqual(chipIds(ctx.doc), ['run:bbbb2222', 'file:bbbb2222:a.mjs'], 'the other run shows its file');
   await send(ctx, 'and here?');
@@ -178,10 +174,10 @@ test('a queued message keeps the page it was typed on, not the page on screen wh
   let seq = 0;
   const push = (bare) => { seq += 1; ctx.panel.pushServerFrame({ ...bare, threadId: TID, messageId: 'askm_00000009', seq }); ctx.flush(); };
   push({ type: 'ask-start', userMessageId: 'askm_u0000009', model: 'm', effort: 'high', startedAt: 't' });
-  ctx.doc.querySelectorAll('.ask-page-chip-x')[1].click();          // the file left out while typing
+  ctx.doc.querySelectorAll('.ask-page-chip-x')[1].click();
   await send(ctx, 'and this run?');
   assert.equal(ctx.doc.querySelectorAll('[data-ask-queue-item]').length, 1, 'queued behind the reply');
-  p.go(ctx, PROJECTS_PAGE);                                         // the person moves on while it waits
+  p.go(ctx, PROJECTS_PAGE);
   push({ type: 'ask-done', text: 'ok', blocks: [], usage: null, costUsd: 0, durationMs: 5, model: 'm', status: 'done', threadTotals: {} });
   await ticks(ctx, 6);
   ctx.flush();
@@ -292,7 +288,6 @@ test('a chat-context block shows collapsed above the bubble: the reply, history 
   ctx.panel.destroy();
 });
 
-// ---- Task 5: the side column host -------------------------------------------------------------------------------
 const OPTIONS = {
   '/api/projects': { projects: [{ key: 'demo-00000001', name: 'Demo', path: '/Users/me/demo', exists: true, vcs: 'git' }] },
   '/api/workflows': { workflows: [] },
@@ -488,7 +483,7 @@ test('moving host mid-reply keeps the live row, its orb and the queue: nothing i
   const gets = state.gets;
   const section = ctx.doc.createElement('section');
   ctx.doc.body.appendChild(section);
-  section.appendChild(ctx.panel.root);                      // chat/side-column.mjs moves the root, then flips the host
+  section.appendChild(ctx.panel.root);
   ctx.panel.setHost('page');
   ctx.panel.pushServerFrame(frames[2]);
   ctx.flush();
@@ -579,11 +574,11 @@ test('moving host keeps a pinned reply at the bottom: a scroller that comes back
   const section = ctx.doc.createElement('section');
   ctx.doc.body.appendChild(section);
   section.appendChild(ctx.panel.root);
-  t.scrollTop = 0;                                          // a browser resets a scroller the DOM move detached
-  ctx.panel.setHost('dock');                                // moved with the chat open (the panel API allows it)
+  t.scrollTop = 0;
+  ctx.panel.setHost('dock');
   assert.equal(t.scrollTop, 1000, 'back at the bottom');
   assert.equal(ctx.doc.querySelector('.ask-jump').hidden, true, 'still pinned: no Jump to latest');
-  ctx.panel.close();                                        // side-column.mjs's own order: hide, move, flip the host, show
+  ctx.panel.close();
   ctx.doc.body.appendChild(ctx.panel.root);
   t.scrollTop = 0;
   ctx.panel.setHost('page');
@@ -597,11 +592,11 @@ test('Open in Chat of a column chat with no row yet keeps that new chat: its pag
   const state = { options: OPTIONS };
   const ctx = makePanel({ fetchHandler: api(state), getPageContext: () => ({ view: 'project-detail', pageProjectKey: 'demo-00000001' }), deps: { getPageScope: () => DEMO } });
   ctx.panel.setHost('dock');
-  ctx.panel.open();                                         // the first show of the session: nothing stored, nothing shown yet
+  ctx.panel.open();
   assert.equal(scopeLabel(ctx.doc), 'Chat scope: Demo');
   ctx.doc.querySelector('textarea.ask-input').value = 'my draft';
   ctx.panel.close();
-  ctx.panel.setHost('page');                                // app.js: the column hides, chat/new routes the Chat page
+  ctx.panel.setHost('page');
   ctx.panel.open({ threadId: null });
   assert.equal(scopeLabel(ctx.doc), 'Chat scope: Demo', 'the same new chat, its scope kept');
   assert.equal(ctx.doc.querySelector('textarea.ask-input').value, 'my draft');
@@ -614,7 +609,7 @@ test("Pinpoint's send on the column's first show waits for the stored chat, then
   const ctx = makePanel({ fetchHandler: api(state) });
   ctx.storage.setItem('worca-cc.ask.thread', TID);
   ctx.panel.setHost('dock');
-  ctx.panel.open();                                         // restores the stored chat: still loading
+  ctx.panel.open();
   assert.equal(ctx.panel.sendQuoted({ quote: { text: 'the span' }, text: 'Go deeper' }), true);
   await ticks(ctx, 8);
   ctx.flush();
@@ -669,7 +664,7 @@ test('the empty state follows the run on screen: its status, its Diff file, and 
   delete p.page.ctx.diffPath;
   ctx.panel.pageChanged();
   assert.deepEqual(optTexts(ctx.doc), ['Why did it stop?', 'What did it change?', 'Start a run after this one']);
-  ctx.doc.querySelector('.ask-page-chip-x').click();                 // the run left out: the page says nothing of it
+  ctx.doc.querySelector('.ask-page-chip-x').click();
   assert.equal(ctx.doc.querySelector('.ask-side-empty-h').textContent, 'Ask worca');
   ctx.panel.destroy();
 });
@@ -807,7 +802,7 @@ test('moving host keeps a reader who scrolled up where they were: no jump to the
   const t = ctx.doc.querySelector('.ask-transcript');
   Object.defineProperty(t, 'scrollHeight', { value: 1000, configurable: true });
   Object.defineProperty(t, 'clientHeight', { value: 400, configurable: true });
-  userScroll(ctx, t, 100);                           // #958: only a scroll the reader makes unpins
+  userScroll(ctx, t, 100);
   ctx.flush();
   assert.equal(ctx.doc.querySelector('.ask-jump').hidden, false, 'precondition: scrolled up, Jump to latest shows');
   const section = ctx.doc.createElement('section');
@@ -820,8 +815,6 @@ test('moving host keeps a reader who scrolled up where they were: no jump to the
 });
 
 test('#958 keeps a reader\'s place from the Chat page to the Chat page only: the side column shows the chat again at the bottom', async () => {
-  // The column slides in from 0px wide and a host move changes the width: a pixel place taken at another width lands on
-  // another message there. side-column.mjs's own order: hide, move, flip the host, show.
   for (const [from, to, top] of [['page', 'page', 700], ['dock', 'dock', 2300], ['page', 'dock', 2300], ['dock', 'page', 2300]]) {
     const state = { snap: snapOf([userRow('askm_u0000001', 1, 'hi')]) };
     const ctx = makePanel({ fetchHandler: api(state) });
@@ -836,8 +829,8 @@ test('#958 keeps a reader\'s place from the Chat page to the Chat page only: the
     userScroll(ctx, t, 700);
     assert.equal(ctx.doc.querySelector('.ask-jump').hidden, false, `${from}: precondition: mid-thread`);
     ctx.panel.close();
-    t.scrollTop = 0;                                          // display:none drops the offset in a browser
-    sh = 2300;                                                // a reply landed meanwhile
+    t.scrollTop = 0;
+    sh = 2300;
     ctx.panel.setHost(to);
     ctx.panel.open(undefined, { focus: false });
     ctx.flush();
@@ -872,7 +865,6 @@ test('leaving the page\'s project out of an empty column chat takes it out of th
   const page = { view: 'project-detail', pageProjectKey: 'demo-00000001', projectKey: 'demo-00000001' };
   const chips = [{ id: 'project:demo-00000001', kind: 'project', caption: 'Project', name: 'Demo', icon: 'project', leaveOut: 'Leave this project out', keys: ['pageProjectKey', 'view'] }];
   const seen = [];
-  // No argument = the whole page (the project); the page minus the left-out chip = nothing to be about.
   const getPageScope = (c) => { seen.push(c); return !c || c.pageProjectKey ? DEMO : null; };
   const ctx = makePanel({ fetchHandler: api({ options: OPTIONS }), getPageContext: () => page, deps: { getPageChips: () => chips, getPageScope } });
   ctx.panel.setHost('dock');
@@ -907,14 +899,13 @@ test('a chat that goes away under the column (all history cleared, a stored chat
   gone.doc.body.appendChild(link2);
   link2.focus();
   gone.panel.setHost('dock');
-  gone.panel.open(undefined, { focus: false });               // a route shows the column: the stored chat is gone
+  gone.panel.open(undefined, { focus: false });
   await ticks(gone, 6);
   assert.equal(gone.panel.threadId(), null);
   assert.equal(gone.doc.activeElement, link2, 'gone: the focus stays on the page');
   gone.panel.destroy();
 });
 
-// ---- v5 (cycle 4): the dot in the column, the toasts' clearance, and the pages the chat opens itself -------------
 const NEWS = 'ask_0000000b';
 const newsFrame = (threadId) => ({ type: 'ask-message', unread: true, threadId, message: { id: 'askm_0000000b', threadId, role: 'system', text: '', blocks: [], createdAt: 't' } });
 
@@ -924,20 +915,20 @@ test('a route that brings the column back keeps the dot for news in another chat
   ctx.panel.setHost('dock');
   ctx.panel.open();
   await ticks(ctx);
-  ctx.panel.close();                                         // a page without the column (Workflows, Chat)
-  ctx.panel.pushServerFrame(newsFrame(NEWS));                // a PR fix run's card lands in another chat
+  ctx.panel.close();
+  ctx.panel.pushServerFrame(newsFrame(NEWS));
   assert.equal(ctx.panel.unreadThreadId(), NEWS);
-  ctx.panel.open(undefined, { focus: false });               // back on a page: the column shows its own new chat
+  ctx.panel.open(undefined, { focus: false });
   assert.equal(ctx.panel.unreadThreadId(), NEWS, 'the news is not on screen: the dot stays');
   assert.deepEqual(dots, [true]);
   ctx.panel.close();
-  ctx.panel.open({ threadId: NEWS });                        // the header button opens that chat (R12)
+  ctx.panel.open({ threadId: NEWS });
   assert.equal(ctx.panel.unreadThreadId(), null);
   assert.deepEqual(dots, [true, false]);
   ctx.panel.close();
   ctx.panel.setHost('page');
   ctx.panel.pushServerFrame(newsFrame('ask_0000000c'));
-  ctx.panel.open();                                          // the Chat page, as before: any show clears it
+  ctx.panel.open();
   assert.equal(ctx.panel.unreadThreadId(), null);
   assert.deepEqual(dots, [true, false, true, false]);
   ctx.panel.destroy();
@@ -958,7 +949,6 @@ test('the docked composer\'s height reaches the body, so the toasts can clear it
   ctx.panel.destroy();
 });
 
-/** A column panel whose side actions record each uncover with the address at that moment (it must come first). */
 function sidePanel(state, over = {}) {
   const calls = [];
   const holder = {};
@@ -998,8 +988,6 @@ test('Manage on the Connectors page steps a covering column aside before it rout
   ctx.panel.destroy();
 });
 
-// Chat flow C18: a run is one line; its View run hands the run to chatDeps.openRun (C14), the app's opener, which routes and
-// steps a covering column aside itself (test/ui-ask-side-shell.test.mjs). The panel routes nothing of its own here.
 test('a run line\'s View run hands the run to the app\'s opener (which steps the column aside), and routes nothing itself', async () => {
   const STARTED = { kind: 'card', id: 'card_00000001', state: 'started', runId: 'run-uuid-1', card: { target: 'project', projectKey: 'demo-00000001', projectName: 'Demo', projectDir: '/Users/me/demo', title: 'Fix login', brief: 'b', workflowId: 'wf_default', guardrailsId: 'normal' } };
   const state = { snap: snapOf([userRow('askm_u0000001', 1, 'hi'), { ...userRow('askm_00000002', 2, 'ok', [STARTED]), role: 'assistant', status: 'done' }]) };
@@ -1018,25 +1006,24 @@ test('a run line\'s View run hands the run to the app\'s opener (which steps the
   ctx.panel.destroy();
 });
 
-// ---- v6 (cycle 5): the field after the slide-in, the dot on a deleted chat, the recent rows across repaints ------------
 test('the column\'s composer fits its field again when the field\'s width changes: the slide-in from 0px leaves no tall empty box', async () => {
   const ctx = makePanel({ fetchHandler: api({}), resizeObserver: true });
   const input = ctx.doc.querySelector('textarea.ask-input');
   const box = { w: 0 };
   Object.defineProperty(input, 'clientWidth', { get: () => box.w, configurable: true });
-  Object.defineProperty(input, 'scrollHeight', { get: () => (box.w < 200 ? 400 : 35), configurable: true });   // the placeholder wraps in a squeezed field
+  Object.defineProperty(input, 'scrollHeight', { get: () => (box.w < 200 ? 400 : 35), configurable: true });
   ctx.panel.setHost('dock');
-  ctx.panel.open();                                          // the column is still sliding in from 0px wide
+  ctx.panel.open();
   await ticks(ctx);
   assert.equal(input.style.height, '120px', 'precondition: measured while squeezed');
   const sheet = ctx.doc.querySelector('.chat-convo');
   const ro = ctx.resizeObservers.find((o) => o.targets.includes(sheet));
   assert.ok(ro, 'the conversation column is observed');
-  box.w = 400;                                               // the slide-in ends
+  box.w = 400;
   ro.cb([]);
   assert.equal(input.style.height, '35px', 'fitted at the column\'s width');
   input.style.height = '50px';
-  ro.cb([]);                                                 // a reply growing the transcript: same width, nothing to fit
+  ro.cb([]);
   assert.equal(input.style.height, '50px');
   ctx.panel.destroy();
 });
@@ -1048,9 +1035,9 @@ test('deleting the chat the dot is lit for clears the dot: the button never open
   ctx.panel.setHost('dock');
   ctx.panel.open();
   await ticks(ctx);
-  ctx.panel.pushServerFrame(newsFrame(NEWS));                // news in another chat while the column shows a new chat
+  ctx.panel.pushServerFrame(newsFrame(NEWS));
   assert.equal(ctx.panel.unreadThreadId(), NEWS, 'precondition: the dot is lit for it');
-  ctx.doc.querySelector('[data-ask-side-thread]').click();   // the chats menu
+  ctx.doc.querySelector('[data-ask-side-thread]').click();
   await ticks(ctx, 4);
   state.list = [listRow(TID, 'Deck chat')];
   await deleteFromList(ctx, NEWS);
@@ -1071,7 +1058,7 @@ test('the recent chats keep their rows and their focus across a repaint that cha
   const before = recentRows(ctx.doc);
   assert.equal(before.length, 3);
   before[1].focus();
-  for (let i = 0; i < 5; i++) ctx.panel.pageChanged();      // the run store's subscription: one per frame
+  for (let i = 0; i < 5; i++) ctx.panel.pageChanged();
   const after = recentRows(ctx.doc);
   assert.ok(after.length === 3 && after.every((n, i) => n === before[i]), 'the same rows');
   assert.equal(ctx.doc.activeElement, before[1], 'the focus stays on the row');
@@ -1089,8 +1076,8 @@ test('the recent chats repaint when the list changes, even after their list left
   process.on('unhandledRejection', onRejection);
   try {
     state.list = [listRow('ask_00000005', 'Fresh'), ...RECENT];
-    ctx.doc.querySelector('.ask-side-recent-list').remove();    // test/helpers/jsdom-release.mjs takes the page apart like this
-    ctx.doc.querySelector('[data-ask-side-thread]').click();    // the chats menu refetches the list
+    ctx.doc.querySelector('.ask-side-recent-list').remove();
+    ctx.doc.querySelector('[data-ask-side-thread]').click();
     await ticks(ctx, 8);
     await new Promise((r) => setTimeout(r, 20));
   } finally { process.off('unhandledRejection', onRejection); }
@@ -1099,7 +1086,6 @@ test('the recent chats repaint when the list changes, even after their list left
   ctx.panel.destroy();
 });
 
-// ---- v7 (cycle 6): the dot across other deletes, the recent rows' content, the focus a pick or a route leaves -----------
 test('deleting another chat leaves the dot lit for the chat with the news', async () => {
   const dots = [];
   const state = { list: [listRow(TID, 'Deck chat'), listRow(NEWS, 'News chat')] };
@@ -1107,12 +1093,12 @@ test('deleting another chat leaves the dot lit for the chat with the news', asyn
   ctx.panel.setHost('dock');
   ctx.panel.open();
   await ticks(ctx);
-  ctx.panel.pushServerFrame(newsFrame(NEWS));                // news in another chat while the column shows a new chat
+  ctx.panel.pushServerFrame(newsFrame(NEWS));
   assert.equal(ctx.panel.unreadThreadId(), NEWS, 'precondition: the dot is lit for it');
-  ctx.doc.querySelector('[data-ask-side-thread]').click();   // the chats menu
+  ctx.doc.querySelector('[data-ask-side-thread]').click();
   await ticks(ctx, 4);
   state.list = [listRow(NEWS, 'News chat')];
-  await deleteFromList(ctx, TID);                            // a chat that is not the news
+  await deleteFromList(ctx, TID);
   await ticks(ctx, 8);
   assert.equal(ctx.panel.unreadThreadId(), NEWS, 'its news is still unseen');
   assert.deepEqual(dots, [true]);
@@ -1132,21 +1118,21 @@ test('a chat the person declines to delete, or whose delete the server refuses, 
   ctx.panel.setHost('dock');
   ctx.panel.open();
   await ticks(ctx);
-  ctx.panel.pushServerFrame(newsFrame(NEWS));                // news in another chat while the column shows a new chat
-  ctx.doc.querySelector('[data-ask-side-thread]').click();   // the chats menu
+  ctx.panel.pushServerFrame(newsFrame(NEWS));
+  ctx.doc.querySelector('[data-ask-side-thread]').click();
   await ticks(ctx, 4);
-  await deleteFromList(ctx, NEWS);                           // declined in the dialog
+  await deleteFromList(ctx, NEWS);
   await ticks(ctx, 6);
   assert.equal(ctx.panel.unreadThreadId(), NEWS, 'declined: the chat stays, so does its dot');
   box.confirm = true;
   box.fail = true;
-  await deleteFromList(ctx, NEWS);                           // confirmed, the server answers 500
+  await deleteFromList(ctx, NEWS);
   await ticks(ctx, 8);
   assert.equal(ctx.panel.unreadThreadId(), NEWS, 'refused: the chat is still there');
   assert.deepEqual(dots, [true]);
   box.fail = false;
   state.list = [listRow(TID, 'Deck chat')];
-  await deleteFromList(ctx, NEWS);                           // and now it goes
+  await deleteFromList(ctx, NEWS);
   await ticks(ctx, 8);
   assert.equal(ctx.panel.unreadThreadId(), null);
   assert.deepEqual(dots, [true, false]);
@@ -1165,10 +1151,10 @@ test('the recent chats repaint for a rename or a new meter (same ids), and as th
   assert.equal(row().querySelector('.ask-side-recent-t').textContent, 'Deck chat');
   assert.equal(row().querySelector('.ask-side-recent-when').textContent, 'just now');
   clock.t = at + 5 * 60_000;
-  ctx.panel.pageChanged();                                   // nothing but the time moved
+  ctx.panel.pageChanged();
   assert.equal(row().querySelector('.ask-side-recent-when').textContent, '5m ago');
   state.list = [{ ...RECENT[0], title: 'Renamed chat', totals: { costUsd: 1.5 } }, ...RECENT.slice(1)];
-  ctx.doc.querySelector('[data-ask-side-thread]').click();   // the chats menu refetches the list
+  ctx.doc.querySelector('[data-ask-side-thread]').click();
   await ticks(ctx, 8);
   assert.equal(row().querySelector('.ask-side-recent-t').textContent, 'Renamed chat');
   assert.match(row().querySelector('.ask-side-recent-meter').textContent, /\$1\.5/);
@@ -1198,7 +1184,7 @@ test('beside the page (the column stays), a topic row chosen by keyboard hands t
   ctx.doc.querySelector('[data-ask-ctx-btn]').click();
   const row = ctx.doc.querySelector('.ask-pop-ctx .ask-ctx-topic');
   row.focus();
-  row.click();                                               // the menu closes with the row in it (focusTrigger: false)
+  row.click();
   assert.equal(ctx.window.location.hash, '#schedules');
   assert.deepEqual(calls, [['uncover', '']], 'asked to step aside: beside the page that is a no-op');
   assert.equal(ctx.doc.activeElement, ctx.doc.querySelector('textarea.ask-input'));
@@ -1211,12 +1197,11 @@ test('under a dialog the History overlay takes no focus: a welcome or a confirm 
   modal.className = 'viewer-modal';
   ctx.doc.body.appendChild(modal);
   ctx.panel.setHistoryOpen(true, { persist: false });
-  ctx.panel.open();                                          // the composer refuses (the dialog and the overlay)
+  ctx.panel.open();
   assert.equal(ctx.doc.activeElement, ctx.doc.body, 'the focus stays for the dialog');
   ctx.panel.destroy();
 });
 
-// ---- the merge with the Chats column (#948): its menus, its keys and its views beside the page ----------------------------
 test('beside the page a press in a menu the Chats column opened keeps the chats menu open; a press on the page closes it', async () => {
   const ctx = makePanel({ fetchHandler: api({ list: [listRow(TID, 'Deck chat')] }) });
   ctx.panel.setHost('dock');
@@ -1281,7 +1266,7 @@ test('a recent chat deleted from the Needs you view leaves the recent chats, eve
     if (url.startsWith('/api/ask/threads?') && /[?&]show=needs/.test(url)) return { ok: true, status: 200, json: async () => ({ threads: state.list.filter((t) => t.waiting), total: 1 }) };
     if (url === '/api/ask/threads/ask_00000005' && o && o.method === 'DELETE') {
       state.list = state.list.filter((t) => t.id !== 'ask_00000005');
-      state.down = true;                                     // only the delete itself can take the row out
+      state.down = true;
       return { ok: true, status: 200, json: async () => ({ ok: true }) };
     }
     return api(state)(url, o);
@@ -1320,7 +1305,7 @@ test('Delete group (the Chats column) clears the dot and the recent row of a cha
     if (url === '/api/ask/groups') return { ok: true, status: 200, json: async () => ({ groups: state.list.some((t) => t.groupId) ? [{ id: GID, name: 'Release prep', count: 1, total: 1 }] : [] }) };
     if (url === `/api/ask/groups/${GID}?deleteChats=true` && o.method === 'DELETE') {
       state.list = state.list.filter((t) => t.groupId !== GID);
-      state.down = true;                                     // the list's re-read fails: only the ids it names take the row out
+      state.down = true;
       return { ok: true, status: 200, json: async () => ({ threadIds: [NEWS] }) };
     }
     if (state.down && url.startsWith('/api/ask/threads?')) return { ok: false, status: 500, json: async () => ({}) };
@@ -1329,10 +1314,10 @@ test('Delete group (the Chats column) clears the dot and the recent row of a cha
   ctx.panel.setHost('dock');
   ctx.panel.open();
   await ticks(ctx, 4);
-  ctx.panel.pushServerFrame(newsFrame(NEWS));                // news in a grouped chat while the column shows a new chat
+  ctx.panel.pushServerFrame(newsFrame(NEWS));
   assert.equal(ctx.panel.unreadThreadId(), NEWS, 'precondition: the dot is lit for it');
   assert.ok([...ctx.doc.querySelectorAll('.ask-side-recent-t')].some((n) => n.textContent === 'News chat'), 'precondition: a recent row');
-  ctx.doc.querySelector('[data-ask-side-thread]').click();   // the chats menu
+  ctx.doc.querySelector('[data-ask-side-thread]').click();
   await ticks(ctx, 4);
   ctx.doc.querySelector(`[data-chat-history] .runs-item[data-row-key="cgroup:${GID}"] .runs-more`).click();
   [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitem"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === 'Delete group…').click();
@@ -1343,8 +1328,6 @@ test('Delete group (the Chats column) clears the dot and the recent row of a cha
   ctx.panel.destroy();
 });
 
-// ---- the side column's Recent chats whatever view the Chats column was left on (merge review cycle 1, M2) ----------
-/** A storage holding the Chats view the person left the list on (chats-list.mjs CHATS_VIEW_KEY). */
 const savedView = (view) => {
   const map = new Map([['worca-cc.chats.view', JSON.stringify(view)]]);
   return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => { map.set(k, String(v)); }, removeItem: (k) => { map.delete(k); } };
@@ -1430,7 +1413,7 @@ test('the Chat page asks nothing apart for the recent rows; the side column asks
     return base(url, o);
   } });
   const apart = () => ctx.fetchCalls.filter((c) => c.url.startsWith('/api/ask/threads?show=all&sort=activity')).length;
-  ctx.panel.open();                                          // the Chat page
+  ctx.panel.open();
   await ticks(ctx, 6);
   assert.ok(ctx.doc.querySelector('[data-chat-history] a.runs-row[data-row-key="chat:ask_00000005"]'), 'precondition: the Needs you list loaded');
   assert.equal(apart(), 0, 'the Chat page shows no recent rows: nothing asked');
@@ -1450,7 +1433,7 @@ test('an apart answer for the recent rows that lands after the All view loaded n
   let release = null;
   const ctx = makePanel({ storage: savedView({ show: 'needs' }), fetchHandler: (url, o = {}) => {
     if (url.startsWith('/api/ask/threads?') && /[?&]show=needs/.test(url)) return { ok: true, status: 200, json: async () => ({ threads: [], total: 0 }) };
-    if (!release && url.startsWith('/api/ask/threads?show=all')) {   // the first apart fetch: held
+    if (!release && url.startsWith('/api/ask/threads?show=all')) {
       return new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ threads: [listRow('ask_00000009', 'Stale')], total: 1 }) }); });
     }
     return base(url, o);

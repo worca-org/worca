@@ -1,6 +1,3 @@
-// test/requirements-attach-new-run.test.mjs — Requirements features attached to New run, in the real app: the button and
-// its picker, the `#` search in both prompt boxes, the Target guard, what Start sends, and when the list is read, kept
-// and spent. The attach modules have their own tests (requirements-attach-*.test.mjs).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyFlags } from '../ui/public/flags.mjs';
@@ -21,17 +18,16 @@ const JIRA = { type: 'plugin', plugin: 'jira', sourceId: 'jira', displayName: 'J
   inputs: [{ key: 'task', type: 'task-browser', label: 'Task', options: [], optionsFrom: null, default: null }] };
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
-const posts = [];      // the body of every POST /api/run
-const searches = [];   // the query of every feature search
-const resolves = [];   // the body of every revalidation
-let answer;            // what POST /api/run answers
-let statusOf;          // seq -> the status the server gives an attached feature
-let sources;           // the plugin task sources
+const posts = [];
+const searches = [];
+const resolves = [];
+let answer;
+let statusOf;
+let sources;
 
 const app = useSharedApp({ before, beforeEach, after }, {
   resetHash: 'new',
   flags: { requirements: true },
-  // The list is read from the session once, when the page loads.
   session: { [STORE_KEY]: JSON.stringify({ items: [FEATURES[0]], scope: null }) },
   fetchHandler: (url, opts) => {
     const u = new URL(url, 'http://localhost:4317');
@@ -84,14 +80,12 @@ async function key(id, name) {
   $(id).dispatchEvent(new app.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
   await app.settle(6);
 }
-/** Attach features the way a person does: `#` in the prompt, Enter on the match. */
 async function attach(...titles) {
   for (const title of titles) {
     await type('prompt', `#${title}`);
     await key('prompt', 'Enter');
   }
 }
-/** Remove every attached feature by its own button; one pass, so a remove that does nothing fails here instead of looping. */
 function detachAll() {
   for (const seq of chips()) app.document.querySelector(`#attach-cards [data-seq="${seq}"] .ask-chip-x`).click();
   assert.deepEqual(chips(), [], 'no feature is attached any more');
@@ -104,14 +98,13 @@ async function openForm() {
   app.go('new');
   await app.settle(6);
 }
-/** The Workspace target on workspace A. */
 async function toWorkspace() {
   segment('workspace').click();
   await app.settle(4);
   await choose('workspaceSelect', 'ws-a');
 }
 
-let atBoot;   // what the page showed before any test
+let atBoot;
 before(async () => {
   statusOf = () => 'ok';
   sources = [];
@@ -189,7 +182,6 @@ test('with the # search and the @ menu both open, Enter goes to the # search', a
   assert.deepEqual([chips(), $('prompt').value], [[8], '']);
 });
 
-// The three ways to change the run target from the form. `now` reads the target back.
 const CHANGES = [
   { name: 'the project select', setup: async () => {}, change: () => choose('projectSelect', '/a/api'), now: () => $('projectSelect').value, was: '/a/shop', next: '/a/api' },
   { name: 'the target segment', setup: async () => {}, change: async () => { segment('workspace').click(); await app.settle(4); }, now: target, was: 'project', next: 'workspace' },

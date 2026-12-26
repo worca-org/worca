@@ -1,36 +1,13 @@
-// src/core/env-proxy.mjs
-// Node's built-in fetch() ignores HTTP_PROXY / HTTPS_PROXY / NO_PROXY unless the process
-// opts in (--use-env-proxy or NODE_USE_ENV_PROXY=1, both read only at startup). On a
-// network whose only way out is a proxy (a corporate LAN), every outbound call then died
-// with "fetch failed" (ENOTFOUND github.com: Copilot sign-in) while curl and git, which
-// honor the variables, worked. Each process entry point (ui/server.mjs, the CLI, the
-// plugin connector and chat channel children) calls useEnvProxy() once at boot. A Node
-// with http.setGlobalProxyFromEnv uses it (fetch and the http(s) global agents); every
-// other supported Node (22.x, 24.x LTS today) gets undici's EnvHttpProxyAgent as fetch's
-// global dispatcher (undici 8: Node 22.19 on, the app's floor).
-//
-// Loopback always bypasses the proxy: the app calls itself (the model bridge, the UI
-// probe, the broker on this host), and a machine with HTTP_PROXY but no NO_PROXY would
-// otherwise send those calls to the proxy. Nothing here throws: no proxy set or a
-// malformed proxy URL leaves fetch exactly as it was.
-//
-// No worca imports, and node:http loads only once a proxy is set: the plugin children
-// run with no WORCA_HOME (a store import would resolve wrong paths), and every connector
-// op starts one (the plugin-shim and channel-host tests pin their import closures).
-
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
-/** The loopback names (remote-access.mjs LOCAL_HOSTNAMES), always appended to NO_PROXY. */
 const LOOPBACK = ['localhost', '127.0.0.1', '::1', '[::1]'];
 
-/** undici is CommonJS, so it loads synchronously; null when it can't be loaded. */
 export function loadUndici() {
   try { return require('undici'); } catch { return null; }
 }
 
-/** The entries of no_proxy and NO_PROXY merged, in that order (Node and undici read no_proxy first), each once. */
 export function noProxyEntries(env) {
   const listed = [];
   for (const v of [env.no_proxy, env.NO_PROXY]) {
@@ -41,23 +18,12 @@ export function noProxyEntries(env) {
   return listed;
 }
 
-/** noProxyEntries with loopback appended. */
 function noProxyList(env) {
   const listed = noProxyEntries(env);
   return [...listed, ...LOOPBACK.filter((h) => !listed.includes(h))];
 }
 
-/**
- * Whether a NO_PROXY list sends host:port direct: the one meaning worca gives NO_PROXY. An entry
- * is `*`, a host, or a domain (`example.com`, `.example.com` and `*.example.com` all cover it
- * and its subdomains), each with an optional `:port` that limits it to that port. A CIDR range
- * never matches. Without a `port` the entries' ports are not checked.
- * @param {string} host
- * @param {number|undefined} port
- * @param {string[]} entries
- */
 export function noProxyCovers(host, port, entries) {
-  // A trailing dot names the same host (docs.example.com. = docs.example.com, as the allowlist reads it).
   const h = String(host).toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   for (const raw of entries || []) {
     const e = String(raw).trim().toLowerCase();
@@ -70,39 +36,20 @@ export function noProxyCovers(host, port, entries) {
   return false;
 }
 
-/** Whether a request to host:port skips the env's proxy: no_proxy and NO_PROXY both count, and loopback always does. */
 export function bypassesProxy(host, port, env = process.env) {
   return noProxyCovers(host, port, noProxyList(env));
 }
 
-/**
- * The proxy URL an https request to host:port goes through, or null for direct: no proxy is
- * set, or NO_PROXY (with loopback appended) covers the host (noProxyCovers). HTTPS_PROXY first,
- * else HTTP_PROXY, as undici's EnvHttpProxyAgent does. For the callers that cannot use fetch or
- * a global agent (Ask's web_fetch dials its own pinned sockets).
- * @param {string} host
- * @param {{env?: Record<string, string|undefined>, port?: number}} [opts]
- * @returns {string|null}
- */
 export function httpsProxyFor(host, { env = process.env, port = 443 } = {}) {
   const proxy = env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY;
   if (!proxy || bypassesProxy(host, port, env)) return null;
   return proxy;
 }
 
-/**
- * Route this process's fetch() through the proxy named by the environment, with loopback
- * always direct.
- * @param {{env?: Record<string, string|undefined>, api?: {setGlobalProxyFromEnv?: Function}, undici?: object|null}} [opts]
- *   `api` defaults to node:http.
- * @returns {{status: 'off'|'on'|'unsupported'|'invalid', error?: string, restore: () => void}}
- */
 export function useEnvProxy({ env = process.env, api, undici } = {}) {
   const none = () => {};
   const proxied = env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY;
   if (!proxied) return { status: 'off', restore: none };
-  // Node and undici read `*.name` as the subdomains only, while worca (noProxyCovers) and curl count the name itself
-  // too; `.name` means that to both, so fetch and the rest of worca agree on which hosts go direct.
   const noProxy = noProxyList(env).map((e) => e.replace(/^\*\./, '.')).join(',');
   const http = api === undefined ? require('node:http') : api;
   try {
@@ -129,17 +76,11 @@ export function useEnvProxy({ env = process.env, api, undici } = {}) {
   }
 }
 
-/** D8: the proxy variables changed at runtime: undo the previous install, then install from env again. */
 export function reinstallEnvProxy(prev, opts = {}) {
-  try { prev?.restore?.(); } catch { /* the old dispatcher is gone */ }
+  try { prev?.restore?.(); } catch {}
   return useEnvProxy(opts);
 }
 
-/**
- * The one line an entry point prints about useEnvProxy()'s result, or null for 'off'.
- * @param {{status: string, error?: string}} result
- * @returns {{level: 'info'|'warn', text: string}|null}
- */
 export function proxyNotice(result) {
   switch (result.status) {
     case 'on': return { level: 'info', text: 'outbound requests use the proxy from HTTP(S)_PROXY (NO_PROXY and loopback go direct)' };
@@ -149,7 +90,6 @@ export function proxyNotice(result) {
   }
 }
 
-/** The proxy URL variables. A login in any of them is a password a child must never get. */
 export const PROXY_URL_NAMES = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']);
 
 // Why: Do not parse here: new URL() finds no login in user:password@host, and a plugin would get it.
@@ -157,15 +97,8 @@ export function proxyUrlHasLogin(env = process.env) {
   return PROXY_URL_NAMES.some((k) => String(env[k] || '').includes('@'));
 }
 
-/** A variable named like a proxy setting (ALL_PROXY, FTP_PROXY, npm_config_https_proxy,
- *  GLOBAL_AGENT_HTTP_PROXY, ...) whose value carries a login. */
 const loginBearingProxyVar = (k, v) => /proxy/i.test(k) && !/^no_proxy$/i.test(k) && String(v ?? '').includes('@');
 
-/** `env` without proxy URLs that carry a login (a copy; `env` itself when there is none). Every
- *  proxy-named variable with a login goes (ALL_PROXY and the tool-specific ones too). When one of
- *  HTTP(S)_PROXY carries one, all four go, because one left alone would half-route the child.
- *  NO_PROXY and the CA paths stay. With the corporate proxy on, egress-policy.mjs has already swapped
- *  every login-bearing URL for the local proxy, so this only acts when it is off. */
 export function withoutProxyLogin(env) {
   const drop = Object.keys(env).filter((k) => loginBearingProxyVar(k, env[k]));
   if (!drop.length) return env;

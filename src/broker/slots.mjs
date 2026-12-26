@@ -1,9 +1,3 @@
-// src/broker/slots.mjs
-// Credential slots (plans/credential-broker-design.html §5.3, §6.3): one kind of
-// credential with ONE pinned destination. A request names a slot, never a host, so
-// nothing on worca's side (the catalog, an Ask proposal, an agent's env) can send a
-// key anywhere else (guarantee K2). Pure.
-
 import { isIP } from 'node:net';
 import { gheTenantOfUrl } from '../core/ghe-host.mjs';
 import { classifyAddress } from '../core/net-address.mjs';
@@ -11,7 +5,6 @@ import { classifyAddress } from '../core/net-address.mjs';
 export const PROTOCOLS = Object.freeze(['anthropic', 'openai', 'github']);
 export const AUTH_STYLES = Object.freeze(['x-api-key', 'bearer', 'copilot', 'github-user', 'none']);
 const HEADER_NAME_RE = /^[a-z0-9-]{1,64}$/;
-/** Request headers Copilot's gateway needs beyond the common allowlist (the editor identity). */
 const COPILOT_HEADERS = Object.freeze([
   'copilot-integration-id', 'editor-version', 'editor-plugin-version', 'openai-intent',
   'x-github-api-version', 'x-request-id', 'x-initiator', 'copilot-vision-request',
@@ -30,17 +23,9 @@ const OPENAI_PATHS = Object.freeze([
   ['GET', '/v1/models'],
 ]);
 
-/**
- * The built-in slots. `local` exists only when the operator names its upstream. `github`
- * ("push as me") exists in multi mode, and in single mode only with a GitHub App or OAuth
- * App: a pasted token needs no app, the "Sign in with GitHub" flow (and the renewal of an
- * expiring GitHub App user token) needs its client ID.
- */
 export function builtinSlots({ localUrl = null, github = null, multi = false } = {}) {
   const slots = [
     {
-      // An API key (sk-ant-api…) or a Claude subscription token from `claude setup-token`
-      // (sk-ant-oat…): the broker tells them apart and sends each the way it must be sent.
       id: 'anthropic', label: 'Anthropic API key or Claude subscription', protocol: 'anthropic',
       upstream: 'https://api.anthropic.com', auth: 'x-api-key', credential: 'per-person',
       paths: ANTHROPIC_PATHS, verify: { method: 'GET', path: '/v1/models' },
@@ -60,8 +45,6 @@ export function builtinSlots({ localUrl = null, github = null, multi = false } =
       keyHint: 'sk-or-…',
     },
     {
-      // The upstream is where the token exchange says Copilot's API lives (always a
-      // *.githubcopilot.com host, src/broker/copilot.mjs); this is only the fallback.
       id: 'copilot', label: 'GitHub Copilot', protocol: 'openai',
       upstream: 'https://api.githubcopilot.com', auth: 'copilot', credential: 'per-person',
       paths: Object.freeze([['POST', '/chat/completions'], ['POST', '/responses'], ['POST', '/v1/messages'], ['GET', '/models']]),
@@ -70,9 +53,6 @@ export function builtinSlots({ localUrl = null, github = null, multi = false } =
   ];
   const signIn = !!(github && github.clientId);
   if (signIn || multi) {
-    // Never proxied (no paths): worca asks the broker for a short-lived token for ONE
-    // git or gh call of the acting person (/internal/github-token), and makes the call.
-    // Without a client ID it is paste-only: no sign-in flow, so /device answers 404.
     slots.push({
       id: 'github', label: 'GitHub (push as me)', protocol: 'github',
       upstream: 'https://api.github.com', auth: 'github-user', credential: 'per-person',
@@ -94,14 +74,11 @@ export function builtinSlots({ localUrl = null, github = null, multi = false } =
 
 function isPrivateHost(host) {
   const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
-  // An address is judged by what it reaches, in either family and in any spelling: a public IPv6 or a v4-mapped
-  // public address has no dot either, and must not pass as a bare service name.
   if (isIP(h)) return ['loopback', 'private'].includes(classifyAddress(h));
   if (h === 'localhost' || h === 'host.docker.internal' || h.endsWith('.internal') || h.endsWith('.local')) return true;
-  return !h.includes('.');                  // a bare service name on a private network ("ollama")
+  return !h.includes('.');
 }
 
-/** An upstream must be an origin: https anywhere, http only on a private network. */
 export function upstreamIssue(v) {
   let u;
   try { u = new URL(String(v || '').trim()); } catch { return 'upstream is not a URL'; }
@@ -123,11 +100,6 @@ function normPaths(paths, where) {
   }));
 }
 
-/**
- * Merge the operator's slots file over the built-ins: an entry with a built-in id
- * overrides it field by field, a new id adds a slot. Throws with a message naming
- * the entry.
- */
 export function mergeSlots(builtins, extra) {
   const byId = new Map(builtins.map((s) => [s.id, { ...s }]));
   if (extra !== undefined && extra !== null) {
@@ -145,7 +117,6 @@ export function mergeSlots(builtins, extra) {
       const issue = upstreamIssue(s.upstream);
       if (issue) throw new Error(`${where}: ${issue}`);
       s.upstream = new URL(s.upstream).origin;
-      // A GitHub ("push as me") slot is never proxied: it keeps no paths.
       s.paths = s.auth === 'github-user' ? Object.freeze([]) : normPaths(s.paths || (s.protocol === 'openai' ? OPENAI_PATHS : ANTHROPIC_PATHS), where);
       s.label = typeof s.label === 'string' && s.label.trim() ? s.label.trim() : s.id;
       if (s.verify && (typeof s.verify !== 'object' || (!s.verify.path && !s.verify.exchange && !s.verify.github))) throw new Error(`${where}: verify must be {method, path}`);
@@ -161,12 +132,10 @@ export function mergeSlots(builtins, extra) {
         const issue = upstreamIssue(origin);
         if (issue) throw new Error(`${where}: ${k}: ${issue}`);
       }
-      // A Copilot slot names its GHE.com tenant through these URLs (the broker derives its trusted gateway from them).
       if (s.auth === 'copilot') {
         const t1 = gheTenantOfUrl(s.exchangeUrl); const t2 = gheTenantOfUrl(s.deviceBaseUrl);
         if (t1 && t2 && t1 !== t2) throw new Error(`${where}: exchangeUrl and deviceBaseUrl name different GHE.com tenants`);
       }
-      // "Push as me" signs in only through the operator's app: no client ID, no sign-in.
       if (s.auth === 'github-user' && !s.clientId) delete s.signIn;
       byId.set(s.id, s);
     }
@@ -174,18 +143,9 @@ export function mergeSlots(builtins, extra) {
   return [...byId.values()].map((s) => Object.freeze(s));
 }
 
-/** Slot ids worca derives from enabled plugins' models start with this; nothing else may. */
 export const PLUGIN_SLOT_PREFIX = 'p-';
 export const MAX_PLUGIN_SLOTS = 64;
 
-/**
- * Validate the plugin slots worca registers (PUT /internal/plugin-slots). Plugins are
- * curated, trusted configuration on a shared instance, so worca may add slots, but only
- * narrow ones: per-person, a plain key header, a `p-` id that can't shadow a built-in or
- * operator slot, and an explicit path allowlist. Throws naming the entry.
- * @param {unknown} list
- * @param {Set<string>|string[]} [takenIds] ids of the built-in and operator slots
- */
 export function validatePluginSlots(list, takenIds = []) {
   if (!Array.isArray(list)) throw new Error('plugin slots must be a JSON array');
   if (list.length > MAX_PLUGIN_SLOTS) throw new Error(`at most ${MAX_PLUGIN_SLOTS} plugin slots`);
@@ -207,7 +167,6 @@ export function validatePluginSlots(list, takenIds = []) {
     if (e.verify !== undefined && e.verify !== null) {
       const vp = e.verify?.path;
       if (typeof vp !== 'string' || !vp.startsWith('/') || pathIssue(vp)) throw new Error(`${where}: verify must be {path}`);
-      // A gateway may not list models: a 404/405 there doesn't make a key wrong.
       verify = Object.freeze({ method: 'GET', path: vp, lenient: true });
     }
     const text = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max) : '');
@@ -219,11 +178,6 @@ export function validatePluginSlots(list, takenIds = []) {
   });
 }
 
-/**
- * Why a request path is unsafe to forward, or null. Rejects anything a
- * normalising upstream could read as a different path: dot segments, empty
- * segments, encoded slashes/backslashes/dots, backslashes and control chars.
- */
 export function pathIssue(path) {
   const p = String(path);
   if (!p.startsWith('/')) return 'path must start with /';
@@ -234,7 +188,6 @@ export function pathIssue(path) {
   return null;
 }
 
-/** Whether `method path` (path WITHOUT the query) is on the slot's allowlist. */
 export function isAllowedPath(slot, method, path) {
   if (pathIssue(path)) return false;
   const m = String(method || '').toUpperCase();

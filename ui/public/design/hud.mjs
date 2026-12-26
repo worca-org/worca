@@ -1,13 +1,3 @@
-// The Design stage's HUD (SPEC section 3, L4.6, L4.15, L4.17): the dark bar under the stage. It paints the plain object
-// `selectHud` returns: dots (one per cursor), the text, the line, the cost and the actions of each phase (`plan`,
-// `build`, `end`, `halt`; `none` hides it). Stop asks in place ("Stop 13 agents?" with Keep building and Stop), Resume
-// and Stop show their pending word and their refusal, and × hides the bar until the phase leaves `end`/`halt` or the
-// `buildId` changes (a Continue keeps the id). It has no import-time side effects and starts no timer.
-//
-// The bar is `role="group"`; one `.sr-only` polite line speaks the state word when it changes, never the numbers,
-// which change at 2 Hz (L4.17). Its parts (zones) are rebuilt only when the phase, the question or `followOff`
-// changes; every other paint updates them in place, so a paint never swaps a button under the pointer.
-
 import { failedTitle } from '../action-errors.mjs';
 import { button as make, h } from '../dom.mjs';
 import { icon } from '../icons.mjs';
@@ -16,7 +6,6 @@ const PHASES = new Set(['none', 'plan', 'build', 'end', 'halt']);
 const LIVE = new Set(['plan', 'build']);
 const CLOSABLE = new Set(['end', 'halt']);
 const PCT_RE = /^(?:100|\d{1,2})(?:\.\d+)?%$/;
-// A dot's colour is a crew token name (`CREW_TOKENS`), never a colour value from a frame.
 const TOKEN_RE = /^--[a-z][a-z0-9-]*$/;
 
 const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
@@ -24,17 +13,6 @@ const phaseOf = (hud) => (hud && PHASES.has(hud.phase) ? hud.phase : 'none');
 const pctOf = (v) => (typeof v === 'string' && PCT_RE.test(v) ? v : '0%');
 const messageOf = (err) => str(err && typeof err === 'object' ? err.message : err);
 
-/**
- * The HUD, appended to `host`. `onStop` and `onResume` return promises: a rejection shows `Could not stop` or
- * `Could not resume` with its message as the text's `title`, kept through later paints until the person acts or the
- * phase changes; a resolved Stop closes the question, a resolved Resume puts its button back, enabled. Without
- * `onExport` the Export button is disabled and says why (L4.15).
- * @param {{doc: Document, host?: Element, onStop?: () => Promise<unknown>, onResume?: () => Promise<unknown>,
- *   onExport?: () => void, onFollow?: () => void, onHide?: () => void, onDot?: (agentId: string) => void,
- *   onDotHover?: (agentId: string|null) => void}} opts
- * @returns {{el: HTMLElement, paint: (hud: object, o?: {hidden?: boolean}) => void, closeConfirm: () => void,
- *   confirmOpen: () => boolean, destroy: () => void}}
- */
 export function createHud({ doc, host, onStop, onResume, onExport, onFollow, onHide, onDot, onDotHover } = {}) {
   const el = doc.createElement('div');
   el.className = 'dz-hud is-none';
@@ -49,10 +27,10 @@ export function createHud({ doc, host, onStop, onResume, onExport, onFollow, onH
   let hud = null;
   let hidden = false;
   let confirm = false;
-  let pending = null; // 'stop' | 'resume' while its promise is out
-  let error = null; // {kind: 'stop'|'resume', message}
-  let closed = null; // {buildId} after ×
-  let act = 0; // bumped when a pending action's result no longer has a place to land
+  let pending = null;
+  let error = null;
+  let closed = null;
+  let act = 0;
   let hoverId = null;
   let destroyed = false;
   let zone = { key: '', nodes: [], dots: null, dotEls: new Map() };
@@ -68,7 +46,6 @@ export function createHud({ doc, host, onStop, onResume, onExport, onFollow, onH
     onDotHover?.(null);
   };
 
-  // The question closes; a Stop still out lands nowhere and a refusal shown in it goes with it.
   const closeQuestion = () => {
     if (!confirm) return false;
     confirm = false;
@@ -77,7 +54,6 @@ export function createHud({ doc, host, onStop, onResume, onExport, onFollow, onH
     return true;
   };
 
-  // The button that keeps the keyboard's place when a zone is rebuilt under it.
   const mainButton = () => zone.keep || zone.stop || zone.resume || (zone.exp && !zone.exp.disabled ? zone.exp : zone.close) || null;
 
   function openQuestion() {
@@ -205,7 +181,6 @@ export function createHud({ doc, host, onStop, onResume, onExport, onFollow, onH
       seen.add(id);
       want.push([id, d]);
     }
-    // Gone dots go first: one left in place would move every later dot, and a moved dot loses its focus.
     for (const [id, b] of zone.dotEls) {
       if (seen.has(id)) continue;
       b.remove();

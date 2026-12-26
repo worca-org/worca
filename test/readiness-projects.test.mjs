@@ -1,5 +1,3 @@
-// test/readiness-projects.test.mjs — src/core/repo-readiness/projects.mjs and the run-start snapshot on a Folder project
-// (vcs 'none', or no git installed): its runs work on a copy of the folder, and worca never runs git in it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -14,7 +12,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 const POSIX = { skip: process.platform === 'win32' ? 'the git shim is a POSIX shell script' : false };
 
-/** Runs `fn` with a `git` on PATH that logs each call's cwd, then calls the real git. */
 async function withGitShim(fn) {
   const shim = tmpDir('readiness-gitshim-');
   const log = join(shim, 'calls.tsv');

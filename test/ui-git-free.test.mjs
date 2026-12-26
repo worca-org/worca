@@ -1,5 +1,3 @@
-// test/ui-git-free.test.mjs — Needs git inside the action's own dialog, the GitHub repository field, and the four
-// git-free surfaces still on screen without git (P6 Task 12).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -41,7 +39,6 @@ test('Marketplace card: Needs git in place of Refresh; the consent dialog names 
   assert.deepEqual([!!hub.querySelector('.mk-mkt-refresh'), hub.querySelector('.pl-needs-git')], [true, null]);
   const consent = renderInstallConsent({ repoUrl: 'https://gitlab.com/a/m', sha: 'a'.repeat(40) }, {}, { doc, needsGit: true });
   assert.equal(consent.querySelector('.pl-consent-src .pl-needs-git').textContent, 'Needs git');
-  // The source line is .mono (an ancestor rule sets the monospace font): the chip keeps the UI font every badge has.
   assert.ok(readStyleCss().includes('\n.pl-consent-src .pl-needs-git{font-family:var(--sans);}\n'), 'style.css: .pl-consent-src .pl-needs-git{font-family:var(--sans);}');
 });
 
@@ -164,7 +161,6 @@ test('app: Set up team metrics posts the typed repo; Needs git disables Create b
   assert.equal(d.querySelector('#plugin-modal-body .sub .pl-needs-git').textContent, 'Needs git');
 });
 
-// ---- Killers (refiner lane D): rules the six tests above leave unpinned ----
 import { createMcpView } from '../ui/public/mcp-view.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -227,7 +223,7 @@ test('app: an install answered after its dialog was closed leaves the dialog the
   });
   d.defaultView.location.hash = '#marketplace';
   await settle();
-  d.documentElement.dataset.git = 'off';   // the dialog then waits for the answer before it closes
+  d.documentElement.dataset.git = 'off';
   const install = d.createElement('button'); install.className = 'pl-policy-install'; install.dataset.name = 'gl-plugin'; install.dataset.marketplace = 'gl';
   d.querySelector('section[data-view="team-policy"]').append(install);
   install.click();
@@ -304,7 +300,7 @@ test('app: team metrics with git posts no repo; the typed repo survives a repain
   const typed = d.querySelector('#plugin-modal-body input.tm-repo');
   typed.value = ' acme/billing ';
   typed.dispatchEvent(new d.defaultView.Event('input', { bubbles: true }));
-  for (const v of ['delegate', 'here']) {   // the "Where to record" radio repaints the body
+  for (const v of ['delegate', 'here']) {
     const r = d.querySelector(`#plugin-modal-body input[name="tm-where"][value="${v}"]`);
     r.checked = true;
     r.dispatchEvent(new d.defaultView.Event('change', { bubbles: true }));
@@ -427,7 +423,7 @@ test('app: a typed repository off GitHub answers 409 GIT_MISSING: both setup dia
     input.dispatchEvent(new d.defaultView.Event('input', { bubbles: true }));
     d.querySelector(`#plugin-modal .${cls}-enable-submit`).click();
     await settle();
-    const err = d.querySelector('#plugin-modal-body .tm-enable-err');   // both dialogs share the error line's class
+    const err = d.querySelector('#plugin-modal-body .tm-enable-err');
     assert.deepEqual([err.hidden, err.querySelector('.pl-needs-git')?.className, err.textContent], [false, 'badge waiting pl-needs-git', 'Needs git'], cls);
     assert.equal(d.getElementById('plugin-modal').classList.contains('hidden'), false, cls);
     d.getElementById('plugin-modal-close').click();
@@ -446,13 +442,13 @@ test('app: an Add marketplace that succeeds after a 409 takes the Add dialog\'s 
   });
   d.defaultView.location.hash = '#marketplace';
   await settle();
-  const form = d.querySelector('.mk-panel[data-tab="browse"] form.mk-empty-add');   // no marketplaces: Browse's header is empty
+  const form = d.querySelector('.mk-panel[data-tab="browse"] form.mk-empty-add');
   form.querySelector('input').value = 'https://gitlab.com/a/m';
   form.dispatchEvent(new d.defaultView.Event('submit', { bubbles: true, cancelable: true }));
   await settle();
   assert.equal(d.querySelectorAll('#mk-dialog .pl-needs-git').length, 1);
   const url = d.getElementById('mk-add-url');
-  url.value = 'https://github.com/a/m';   // no input event: the success itself clears the chip
+  url.value = 'https://github.com/a/m';
   d.querySelector('#mk-dialog .mk-add-primary').click();
   await settle();
   assert.deepEqual([posts, d.querySelector('#mk-dialog .pl-needs-git'), d.getElementById('mk-dialog').dataset.state], [2, null, 'result']);
@@ -484,18 +480,17 @@ test('Getting started: with Needs git in the setup dialog the team tours end on 
       '/api/policy/scopes': () => json({ projects: [{ ...gl, present: false, carries: false }], workspaces: [], scopes: { projects: [], workspaces: [] }, homes: [], requirements: [], blockedPlugins: [], anyEnabled: false }),
       '/api/projects': () => json({ projects: [{ name: 'billing', path: '/tmp/billing', key: 'k1', exists: true }] }),
     }, { level: 'expert' });
-    d.defaultView.Element.prototype.getBoundingClientRect = function () {   // jsdom has no layout: guide-spot rings only a control with a box
+    d.defaultView.Element.prototype.getBoundingClientRect = function () {
       const n = this.isConnected && !this.closest('[hidden], .hidden') ? 20 : 0;
       return { x: 10, y: 10, top: 10, left: 10, width: n, height: n, right: 10 + n, bottom: 10 + n };
     };
     const lit = () => d.querySelector('.guide-layer')?.dataset.target || '';
     const submit = `#plugin-modal .${cls}-enable-submit`;
-    // The closing stop rings the chip on the dialog's origin line: scrolled into view, it says why the submit is off.
     const chip = '#plugin-modal .pl-needs-git';
     d.querySelector('.gs-pill').click();
     await settle();
     d.querySelector(`.gs-tile[data-step="${step}"]`).click();
-    for (let i = 0; i < 8 && !d.querySelector(`${chip}.guide-target`); i++) {   // the Projects row, the project, the Team tab, Set up…
+    for (let i = 0; i < 8 && !d.querySelector(`${chip}.guide-target`); i++) {
       for (let w = 0; w < 100 && !(lit() && d.querySelector(lit())); w++) await new Promise((r) => setTimeout(r, 20));
       const at = lit();
       d.querySelector(at).click();

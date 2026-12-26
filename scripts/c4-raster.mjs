@@ -1,9 +1,3 @@
-// scripts/c4-raster.mjs — SVG → JPEG/PNG for the c4Render card, through a headless Chrome-family
-// browser driven over the DevTools protocol with Node's own WebSocket. No Playwright, no npm
-// dependency, no shell: the browser is found by path on macOS, Windows and Linux (WORCA_CHROME
-// overrides), launched with `--remote-debugging-port=0`, and its port read back from the
-// DevToolsActivePort file it writes into the throwaway profile — the one handshake that works the
-// same on every OS. The page embeds worca's own webfonts, so a JPEG matches the screen.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +10,6 @@ const FONT_FILES = [
   ['JetBrains Mono', 400, 'jetbrains-mono-latin-400-normal.woff2'],
 ];
 
-/** Candidate browser executables for this OS, most specific first. Pure apart from env reads. */
 export function browserCandidates(platform = process.platform, env = process.env) {
   const out = [];
   if (env.WORCA_CHROME) out.push(env.WORCA_CHROME);
@@ -43,15 +36,13 @@ export function browserCandidates(platform = process.platform, env = process.env
   return out;
 }
 
-/** The first candidate that exists as a file, or null. */
 export function findBrowser(platform = process.platform, env = process.env) {
   for (const p of browserCandidates(platform, env)) {
-    try { if (p && existsSync(p) && statSync(p).isFile()) return p; } catch { /* next */ }
+    try { if (p && existsSync(p) && statSync(p).isFile()) return p; } catch {}
   }
   return null;
 }
 
-/** Why there are no images, in the words that fix it: the slim container image ships no browser. */
 export function noBrowserReason(env = process.env) {
   if (env.WORCA_CONTAINER === '1') return 'no browser in this image: run the -full image (it ships Chromium) or set WORCA_CHROME';
   return 'no Chrome, Chromium or Edge found (set WORCA_CHROME to its executable)';
@@ -63,7 +54,7 @@ function fontFaces() {
     try {
       const b64 = readFileSync(new URL(file, FONTS_DIR)).toString('base64');
       faces.push(`@font-face{font-family:'${family}';font-weight:${weight};font-style:normal;src:url(data:font/woff2;base64,${b64}) format('woff2')}`);
-    } catch { /* a missing font falls back to the system's */ }
+    } catch {}
   }
   return faces.join('');
 }
@@ -78,13 +69,12 @@ async function waitForPort(profile, child, timeoutMs) {
     try {
       const [port, path] = readFileSync(file, 'utf8').split(/\r?\n/);
       if (port && path) return `ws://127.0.0.1:${port.trim()}${path.trim()}`;
-    } catch { /* not written yet */ }
+    } catch {}
     await sleep(50);
   }
   throw new Error('the browser did not open its debugging port in time');
 }
 
-/** A minimal CDP client over one browser-level WebSocket, flattened sessions. */
 function cdpClient(ws) {
   let id = 0;
   const pending = new Map();
@@ -112,11 +102,6 @@ function cdpClient(ws) {
   };
 }
 
-/**
- * Open a headless browser for a batch of captures. Returns null (with `reason`) when no browser
- * is available or it will not start, so the caller ships SVG and says why.
- * @returns {Promise<{capture(svg:string, o:{width:number,height:number,scale:number,format:'jpeg'|'png',background:string}):Promise<Buffer>, close():Promise<void>}|{reason:string}>}
- */
 export async function openRaster({ timeoutMs = 20000 } = {}) {
   if (typeof WebSocket !== 'function') return { reason: 'this Node has no WebSocket (needs Node 22+)' };
   const exe = findBrowser();
@@ -125,14 +110,14 @@ export async function openRaster({ timeoutMs = 20000 } = {}) {
   const args = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', '--mute-audio',
     // Why: Without these two flags Chrome asks for the macOS login keychain, and its dialog can block the run.
-    '--use-mock-keychain', '--password-store=basic', 'about:blank'];   // never the macOS login keychain (a temp HOME raises a dialog)
+    '--use-mock-keychain', '--password-store=basic', 'about:blank'];
   if (process.platform === 'linux' && (process.getuid?.() === 0 || process.env.CHROME_NO_SANDBOX === '1')) args.unshift('--no-sandbox', '--disable-dev-shm-usage');
   const child = spawn(exe, args, { stdio: 'ignore', windowsHide: true });
   const cleanup = async () => {
-    try { child.kill(); } catch { /* gone */ }
+    try { child.kill(); } catch {}
     for (let i = 0; i < 20 && child.exitCode === null; i += 1) await sleep(50);
     // Why: Windows can hold the profile for a moment: a throw here would fail a render that is already done.
-    try { rmSync(profile, { recursive: true, force: true }); } catch { /* Windows may hold a lock briefly */ }
+    try { rmSync(profile, { recursive: true, force: true }); } catch {}
   };
   let ws;
   try {
@@ -157,7 +142,6 @@ export async function openRaster({ timeoutMs = 20000 } = {}) {
         const { frameTree } = await cdp.send('Page.getFrameTree', {}, sessionId);
         const html = `<!doctype html><html><head><meta charset="utf-8"><style>${faces}html,body{margin:0;background:${background}}svg{display:block}</style></head><body>${svg}</body></html>`;
         await cdp.send('Page.setDocumentContent', { frameId: frameTree.frame.id, html }, sessionId);
-        // the fonts are data: URLs, so this resolves as soon as they are decoded
         await cdp.send('Runtime.evaluate', { expression: 'document.fonts.ready.then(() => true)', awaitPromise: true }, sessionId);
         const shot = await cdp.send('Page.captureScreenshot', {
           format, ...(format === 'jpeg' ? { quality: 85 } : {}),
@@ -169,8 +153,8 @@ export async function openRaster({ timeoutMs = 20000 } = {}) {
       }
     },
     async close() {
-      try { await cdp.send('Browser.close'); } catch { /* already gone */ }
-      try { ws.close(); } catch { /* closed */ }
+      try { await cdp.send('Browser.close'); } catch {}
+      try { ws.close(); } catch {}
       await cleanup();
     },
   };

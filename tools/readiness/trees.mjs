@@ -1,12 +1,9 @@
-// tools/readiness/trees.mjs — #919 slice 3: the scratch trees of a readiness run. Shared clones (never worktrees: the
-// user's worktree list and refs stay as they are), detached at the dev SHA and marked as scratch. The split itself is
-// slice 1's planSplit + writeFiles, loaded from a scratch tree so it is that commit's own code.
 import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
-export const MARKER = 'worca-readiness-scratch';   // in .git/: written by cloneAt, required by assertScratch
+export const MARKER = 'worca-readiness-scratch';
 const IDENT = ['-c', 'user.name=worca readiness', '-c', 'user.email=readiness@worca.invalid'];
 const must = (r, what) => { if (r.code !== 0) throw new Error(`${what}: exit ${r.code}: ${r.stderr.trim()}`); return r.stdout; };
 
@@ -23,7 +20,6 @@ export function npmCi(runLogged, dir, log) {
   if (r.code !== 0) throw new Error(`npm ci in ${dir}: exit ${r.code}`);
 }
 
-/** The split only writes into a marked, detached, clean scratch clone. */
 export function assertScratch(run, dir) {
   if (!existsSync(join(dir, '.git', MARKER))) throw new Error(`refusing to split ${dir}: it is not a readiness scratch clone (no .git/${MARKER})`);
   const head = run('git', ['-C', dir, 'symbolic-ref', '-q', 'HEAD']);
@@ -33,8 +29,6 @@ export function assertScratch(run, dir) {
 
 export const hasSplitter = (dir) => existsSync(join(dir, 'tools/split-by-feature.mjs'));
 
-/** `splitter` is the tree whose tools/split-by-feature.mjs runs (default: dir itself). The catch-up recipe passes a
- *  clone at M^, so a PR branch's own copy of the splitter is never executed. */
 export async function applySplit(run, dir, { splitter = dir } = {}) {
   // Why: The split overwrites and deletes files: run on a checkout with your own work, it would destroy that work.
   assertScratch(run, dir);
@@ -42,16 +36,15 @@ export async function applySplit(run, dir, { splitter = dir } = {}) {
   // Why: Not from `dir`: a pull request's own copy of the splitter would then run on this machine.
   const mod = await import(pathToFileURL(join(splitter, 'tools/split-by-feature.mjs')).href);
   // Why: The splitter of a commit from before the split exports only assertExpress4.
-  (mod.assertExpress ?? mod.assertExpress4)(dir);   // an older splitter (M^'s) knows Express 4 only
+  (mod.assertExpress ?? mod.assertExpress4)(dir);
   const plan = mod.planSplit({ root: dir });
   if (plan.alreadySplit) throw new Error(`${dir} is already split`);
   if (plan.problems.length) throw new Error(`the split plan has ${plan.problems.length} problem(s):\n${plan.problems.join('\n')}`);
   // Why: writeFiles lowers the caps file, so a ceiling read after it is the wrong one.
-  const ceiling = typeof mod.serverCeiling === 'function' ? (mod.serverCeiling(dir) ?? null) : null;   // before the write
+  const ceiling = typeof mod.serverCeiling === 'function' ? (mod.serverCeiling(dir) ?? null) : null;
   return { plan, ceiling, changed: mod.writeFiles(dir, plan.files) };
 }
 
-/** Slice 1's served-output and route-table equivalence, from the migrated tree's own equivalence.mjs. */
 export async function sliceOneEquivalence(baseDir, migDir) {
   const { compareTrees } = await import(pathToFileURL(join(migDir, 'tools/split-by-feature/equivalence.mjs')).href);
   const homes = [];
@@ -65,23 +58,18 @@ export function treeHash(run, dir) {
   return must(run('git', ['-C', dir, 'write-tree']), 'git write-tree').trim();
 }
 
-/** Back to `sha`; node_modules (ignored) stays, so no second npm ci. */
 export function resetTree(run, dir, sha) {
   must(run('git', ['-C', dir, 'reset', '--quiet', '--hard', sha]), 'git reset --hard');
   // Why: With -x, clean would also delete node_modules, and the next split could not start.
   must(run('git', ['-C', dir, 'clean', '-fdq']), 'git clean');
 }
 
-/** Commits the split as one migration commit. applySplit only writes files, so stage everything first. */
 export function commitMigration(run, dir) {
   must(run('git', ['-C', dir, 'add', '-A']), 'git add -A');
   must(run('git', ['-C', dir, ...IDENT, 'commit', '--quiet', '-m', 'Split large files by feature (#919): readiness dry run']), 'git commit');
   return must(run('git', ['-C', dir, 'rev-parse', 'HEAD']), 'git rev-parse').trim();
 }
 
-/** Procedure A of the runbook on the scratch tree. The suite and parity already ran in this tree, so whatever they left
- *  (untracked files, edits) is recorded in `cleaned` and removed first; ignored files such as node_modules stay. Then
- *  revert the migration commit; the tree must equal the dev SHA. */
 export function rehearseRollback(run, dir, sha, migration) {
   const cleaned = must(run('git', ['-C', dir, 'status', '--porcelain']), 'git status');
   // Why: The suite and parity ran in this tree: files they left behind would fail the revert.
@@ -93,7 +81,6 @@ export function rehearseRollback(run, dir, sha, migration) {
   return { ok: diff === '' && status === '', reverted, diff, status, cleaned };
 }
 
-/** Served output of the migrated tree vs the dev tree: CSS bytes, index.html bytes, ordered route table. */
 export async function servedEquivalence(baseDir, migDir, list) {
   const { assemble } = await import(pathToFileURL(join(migDir, 'src/core/public-assets.mjs')).href);
   const pub = (d) => join(d, 'ui', 'public');
@@ -107,10 +94,7 @@ export async function servedEquivalence(baseDir, migDir, list) {
     firstDiff: routes ? null : { index: firstDiff, a: a[firstDiff] ?? null, b: b[firstDiff] ?? null } };
 }
 
-// the feature index.mjs files are wiring, like ui/routes/index.mjs: no feature-files.md line
 const MOVED = /^ui\/(?:routes\/[a-z0-9-]+\/(?!index\.mjs$)[a-z0-9-]+\.mjs|public\/[a-z0-9-]+\/[a-z0-9-]+\.(?:css|html))$/;
-/** The migration's own doc and package edits: design-system.md names the :root part, feature-files.md lists every moved
- *  file, and npm pack lists ui/routes/ and every ui/public feature folder. */
 export function docsAndPackage(run, migDir, plan) {
   const ds = readFileSync(join(migDir, 'docs/design-system.md'), 'utf8');
   const designOk = !ds.includes('`:root` of `ui/public/style.css`') && /`:root` of `ui\/public\/[a-z0-9-]+\/[a-z0-9-]+\.css`/.test(ds);

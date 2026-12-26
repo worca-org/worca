@@ -1,11 +1,3 @@
-// A tolerant XML element scanner for build manifests (pom.xml, *.csproj). Not a
-// parser: it walks tags with a stack and reports every LEAF element's text with its
-// element path and line. Comments, CDATA, <? ?> and <! > are skipped. Linear by
-// construction: one forward pass with indexOf; an unterminated comment / CDATA / tag
-// ends the scan (no regex ever re-scans the rest of the file from each '<'), and so
-// does nesting deeper than MAX_DEPTH (paths are joined per element; unbounded depth
-// would make that quadratic). Unbalanced input never throws; a stray close tag pops
-// to its nearest match.
 import { lineIndex } from './text.mjs';
 
 const ATTR_RE = /(?<![\w.:-])([A-Za-z_][\w.:-]*)\s*=\s*("([^"]*)"|'([^']*)')/g;
@@ -24,7 +16,6 @@ function attrLines(raw, offset, lineOf) {
   return out;
 }
 
-/** Index of the '>' closing the tag opened at `i`, skipping quoted attribute values; -1 if none. */
 function tagEnd(t, i) {
   let q = null;
   for (let j = i + 1; j < t.length; j += 1) {
@@ -34,9 +25,6 @@ function tagEnd(t, i) {
   return -1;
 }
 
-/** → { leaves: [{ path: 'project/dependencies/dependency/artifactId', name, text, line, parent }],
- *       elements: [{ path, name, attrs, attrLines, line }] }  (elements = every open/self-closing tag;
- *  leaf.parent = index into elements of the enclosing element, -1 at the root) */
 export function scanXml(text) {
   const t = String(text ?? '');
   const lineOf = lineIndex(t);

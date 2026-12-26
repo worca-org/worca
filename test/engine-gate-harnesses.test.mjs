@@ -1,6 +1,3 @@
-// test/engine-gate-harnesses.test.mjs — the start checks cover every harness a run's steps use (_harnessPlan's U):
-// each non-Claude harness's gate, the Claude sign-in whenever Claude Code is in U, the credential broker; on a run that
-// uses more than one harness each line names the harness and its steps, a one-harness run keeps today's lines.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,8 +15,7 @@ afterEach(() => { if (prevMock === undefined) delete process.env.WORCA_MOCK; els
 
 const orch = (claude = {}) => createOrchestrator({ projectDir: '/tmp/gate-proj', guardrailsId: 'permissive', claude: { mock: true, ...claude } });
 const withNodes = (o, nodes) => { o.resolved = { nodeCtx: nodes }; return o; };
-const RULES = { deny: ['Bash(curl:*)', 'Read(.env*)'] };   // a command codex can hold, a path it cannot
-
+const RULES = { deny: ['Bash(curl:*)', 'Read(.env*)'] };
 
 const NODES = () => ({
   n_plan: { nodeId: 'n_plan', kind: 'agent', key: 'planner', meta: { displayName: 'Plan' }, model: 'gpt-5.5', engine: 'codex', tools: [] },
@@ -72,7 +68,6 @@ test('the memory block is worded per harness; every harness\'s project files are
   const o = withNodes(orch(), NODES());
   o.memory = { dirs: [{ label: 'Project', rel: 'project' }], mount: '/m', rules: null, team: [], entries: null };
   o._refreshMemoryBlock();
-  // A local ordinary run: text L on every harness (C5).
   assert.ok(o._memoryBlockFor('planner', 'codex').includes(MEMORY_BLOCK_INTRO_READ_LOCAL));
   assert.ok(o._memoryBlockFor('implementer').includes(MEMORY_BLOCK_INTRO_LOCAL));
   const wt = tmpDir('psh-cfg-');

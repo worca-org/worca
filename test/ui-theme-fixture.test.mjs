@@ -1,5 +1,3 @@
-// test/ui-theme-fixture.test.mjs — the theme proof draws the library's own kit page (tools/kit, plan Step 3b), not a
-// hand-kept fixture, so a class the proof shows is a class style.css really styles and the proof cannot rot silently.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -14,10 +12,9 @@ import { SPECIMENS } from '../tools/kit/specimens.mjs';
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 const css = readStyleCss();
 const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
-// The fragment the proof injects: no pseudo-state mirrors, they need the pane's script (tools/verify-theme-cdp.mjs).
 const doc = new JSDOM(`<body>${renderKit({ components: COMPONENTS, specimens: SPECIMENS, pseudo: [] })}</body>`).window.document;
-const classes = new Set([...doc.querySelectorAll('[class]')].flatMap((e) => [...e.classList]).filter((c) => !c.startsWith('kit-')));   // kit-* is tools/kit/kit.css's
-const styled = (c) => new RegExp('\\.' + c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![-\\w])').test(bare);   // .on must not pass via .online
+const classes = new Set([...doc.querySelectorAll('[class]')].flatMap((e) => [...e.classList]).filter((c) => !c.startsWith('kit-')));
+const styled = (c) => new RegExp('\\.' + c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![-\\w])').test(bare);
 
 test('the theme proof draws the kit fragment: the old kitchen-sink fixture is gone, every class the fragment uses is styled by style.css, and it covers every log level, status family and diff/syntax class', async () => {
   await checkRows([

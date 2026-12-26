@@ -1,5 +1,3 @@
-// test/actions-port-problem.test.mjs — a port of an Actions setup (src/shared/actions-ports.mjs) as its two readers
-// answer it: the setup form while a person types, and the server's save.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validatePortValue } from '../src/core/actions/model.mjs';

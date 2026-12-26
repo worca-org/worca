@@ -1,5 +1,3 @@
-// test/preview-proxy.test.mjs — the Browser tab's preview proxy (issue 1064): loopback only, allowed ports only, a
-// live token per port, sandboxed pages, root-relative URLs moved under the prefix, and WebSocket upgrades (HMR).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -16,7 +14,7 @@ import { createPageCapture } from '../src/core/page-capture.mjs';
 import { loadFindTools } from '../src/core/graph/media-preflight.mjs';
 import { sleep, waitFor } from './helpers/wait.mjs';
 
-const TOK = 'abcdefghijklmnopqrstuvwx';   // 24 chars, the minted shape
+const TOK = 'abcdefghijklmnopqrstuvwx';
 const chrome = (await loadFindTools()).findChrome({ env: process.env });
 
 test('parsePreviewPath: port, token and the rest with its query; refusals for anything else', () => {
@@ -195,7 +193,6 @@ test('headers: no Worca credential goes up; nothing unsafe comes down; the page 
   assert.doesNotMatch(SANDBOX_CSP, /allow-same-origin/);
 });
 
-// ── through a real socket ─────────────────────────────────────────────────────────────────────────
 const closers = [];
 after(async () => { for (const c of closers.reverse()) await c(); });
 const listen = (srv, host = '127.0.0.1') => new Promise((r) => srv.listen(0, host, () => { closers.push(() => new Promise((d) => { srv.closeAllConnections?.(); srv.close(() => d()); })); r(srv.address().port); }));
@@ -231,7 +228,7 @@ async function rig({ upstreamHost = '127.0.0.1', isWorca, hostCacheMs } = {}) {
   const front = http.createServer((req, res) => proxy.handle(req, res));
   front.on('upgrade', (req, socket, head) => proxy.upgrade(req, socket, head));
   const port = await listen(front);
-  closers.push(async () => proxy.closeAll());   // first at teardown: server.close() never ends upgraded sockets
+  closers.push(async () => proxy.closeAll());
   return { seen, target, tokens, held, port, token: tokens.issue(target), proxy };
 }
 function get(port, path, { method = 'GET', headers = {}, body } = {}) {
@@ -293,10 +290,6 @@ test('proxy: an HTML page is rewritten and sandboxed; scripts stream; bodies and
   assert.equal(bare.headers.location, `${base}?a=1`);
 });
 
-/**
- * A dev server that answers an upload with `answer` before it reads it, the preview proxy before it, and a raw client that
- * has sent the first half of `size` bytes. `isWorca`: see createPreviewProxy.
- */
 async function earlyUpload(answer, { isWorca, headers = '', size = 1_000_000 } = {}) {
   const got = { bytes: 0, whole: false, requests: 0, text: '' };
   const app = http.createServer((req, res) => {
@@ -306,7 +299,7 @@ async function earlyUpload(answer, { isWorca, headers = '', size = 1_000_000 } =
     req.on('error', () => {});
     answer(res);
   });
-  app.keepAliveTimeout = 0;   // it never closes an idle connection by itself: who does is what the rows ask
+  app.keepAliveTimeout = 0;
   const target = await listen(app);
   const tokens = createPreviewTokens();
   const proxy = createPreviewProxy({ tokens, refuse: (p) => portRefusal(p, { held: [target] }), isWorca });
@@ -326,7 +319,7 @@ test('proxy: an upload whose answer comes first reaches the dev server whole', a
   const { got, client, half } = await earlyUpload((res) => res.writeHead(202).end('later'));
   try {
     await waitFor(() => got.text.includes('later'));
-    await sleep(50);   // the answer is over: now the rest of the upload
+    await sleep(50);
     client.write(half);
     await waitFor(() => got.whole);
     assert.equal(got.bytes, 1_000_000);
@@ -336,14 +329,13 @@ test('proxy: an upload whose answer comes first reaches the dev server whole', a
 test('proxy: an upload the dev server refuses before it was read holds no later request of that connection', async () => {
   const { got, client, half, url } = await earlyUpload((res) => res.writeHead(503, { connection: 'close' }).end('busy'));
   try {
-    await waitFor(() => /busy|HTTP\/1\.1 502/.test(got.text));   // the server closes with bytes unread: its reset may overtake the 503
+    await waitFor(() => /busy|HTTP\/1\.1 502/.test(got.text));
     await sleep(50);
     client.write(`${half}GET ${url} HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n`);
     await waitFor(() => got.text.match(/HTTP\/1\.1 \d+/g).length === 2);
   } finally { client.destroy(); }
 });
 
-// The second answer is one the proxy does not pass on: its note is over while the dev server still sends.
 for (const [what, answer, opts, shown] of [
   ['half sent', (res) => res.writeHead(202).end('later'), {}, 'later'],
   ['half sent, whose page is refused in a frame,', (res) => { res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY' }); res.write('<p>'); }, { headers: 'sec-fetch-dest: iframe\r\n' }, 'FRAME_REFUSED'],
@@ -351,7 +343,7 @@ for (const [what, answer, opts, shown] of [
   test(`proxy: a client that leaves an answered upload ${what} leaves no connection to the dev server behind`, async () => {
     const { got, client, open } = await earlyUpload(answer, opts);
     await waitFor(() => got.text.includes(shown));
-    await sleep(50);   // the answer is over
+    await sleep(50);
     client.destroy();
     await waitFor(async () => (await open()) === 0, { timeout: 3000 });
   });
@@ -360,12 +352,12 @@ for (const [what, answer, opts, shown] of [
 test('proxy: a client that left while its port was checked opens no connection to the dev server', async () => {
   let checked = null;
   const { got, client, open, clients } = await earlyUpload((res) => res.end('later'), { isWorca: () => new Promise((r) => { checked = r; }),
-    size: 1000 });   // a few bytes: a full buffer would hide that the client left
+    size: 1000 });
   await waitFor(() => checked);
   client.destroy();
   await waitFor(async () => (await clients()) === 0);
   checked(false);
-  await sleep(100);   // nothing shows that no connection comes
+  await sleep(100);
   assert.equal(got.requests, 0);
   assert.equal(await open(), 0);
 });
@@ -445,7 +437,6 @@ test('proxy: a status below 100, or a 101 to a plain request, gets a 502 note, a
   const base = previewPrefix(target, tokens.issue(target));
   const odd = await get(port, `${base}odd`);
   assert.equal(odd.status, 502, 'writeHead(99) would throw in the response listener and end Worca');
-  // Bounded: with no answer at all, a plain await would hang to the file's timeout instead of failing.
   const sw = await Promise.race([get(port, `${base}switch`), new Promise((r) => setTimeout(() => r({ status: 'no answer in 2 s', text: '' }), 2000))]);
   assert.deepEqual([sw.status, /"UPSTREAM"/.test(sw.text)], [502, true], 'a 101 emits neither response nor error');
   assert.equal((await get(port, `${base}fine`)).text, 'ok', 'still serving');
@@ -455,7 +446,7 @@ test('proxy: a tab that leaves mid-handshake leaves no socket open at the dev se
   let upstreamSocket = null;
   let ended = false;
   const slow = http.createServer();
-  slow.on('upgrade', (req, socket) => {   // never answers
+  slow.on('upgrade', (req, socket) => {
     upstreamSocket = socket;
     socket.on('error', () => {});
     socket.once('end', () => { ended = true; });
@@ -499,7 +490,6 @@ test('proxy: a streamed answer the dev server cuts mid-body (a restart under SSE
     res.once('close', () => { settled = true; });
   });
   r.on('error', () => { settled = true; });
-  // A flag, not an await: without the fix the response never ends, and an await would hang to the file's timeout.
   for (let i = 0; i < 100 && !settled; i++) await new Promise((d) => setTimeout(d, 10));
   r.destroy();
   assert.equal(status, 200, 'precondition: the stream started');
@@ -514,9 +504,9 @@ test('proxy: a Worca that starts later on a token\'s port is refused once the ho
   assert.equal((await get(r.port, prefix)).status, 200, 'a dev server: served');
   assert.deepEqual(asked, [['127.0.0.1', r.target]], 'asked on the host it dials');
   assert.equal(await r.proxy.worcaAt(r.target), false);
-  worca = true;   // the dev server went, a Worca now answers on the port
+  worca = true;
   assert.equal(await r.proxy.worcaAt(r.target), true, 'the mint\'s check asks afresh');
-  await new Promise((d) => setTimeout(d, 60));   // past the host cache
+  await new Promise((d) => setTimeout(d, 60));
   const before = r.seen.length;
   const page = await get(r.port, prefix, { headers: { origin: 'null' } });
   assert.equal(page.status, 409);
@@ -528,7 +518,7 @@ test('proxy: a Worca that starts later on a token\'s port is refused once the ho
 
 test('proxy: forget(port) drops the cached host at once (the next request resolves it again, as after hostCacheMs)', async () => {
   let worca = false;
-  const r = await rig({ isWorca: async () => worca });   // the default 5 s cache: only forget can end it this fast
+  const r = await rig({ isWorca: async () => worca });
   const prefix = previewPrefix(r.target, r.token);
   assert.equal((await get(r.port, prefix)).status, 200);
   worca = true;
@@ -556,13 +546,13 @@ test('Pick shim: the parent turns it on; a click picks the element (the page nev
   w.addEventListener('message', (e) => { if (e.data && String(e.data.type).startsWith('worca-preview:pick')) got.push(e.data); });
   let pageClicks = 0;
   let winClicks = 0;
-  w.addEventListener('click', () => { winClicks += 1; }, true);   // the page's own capture listener on window, after the shim's
+  w.addEventListener('click', () => { winClicks += 1; }, true);
   const btn = w.document.querySelector('button');
   btn.addEventListener('click', () => { pageClicks += 1; });
-  w.document.elementFromPoint = () => btn;   // jsdom lays nothing out
+  w.document.elementFromPoint = () => btn;
   const fromParent = (data) => w.dispatchEvent(new w.MessageEvent('message', { data, source: w }));
   const fromPage = (data) => w.dispatchEvent(new w.MessageEvent('message', { data, source: null }));
-  fromPage({ type: 'worca-preview:pick', on: true });                    // not the parent: ignored
+  fromPage({ type: 'worca-preview:pick', on: true });
   btn.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
   assert.equal(pageClicks, 1);
   fromParent({ type: 'worca-preview:pick', on: true });
@@ -715,7 +705,6 @@ test('the shim makes scripts and links a script adds under the prefix CORS reque
   w.close();
 });
 
-/** A shimmed preview window. */
 function shimmed() {
   const prefix = previewPrefix(5173, TOK);
   const dom = new JSDOM('<!doctype html><head></head><body></body>', { url: `http://127.0.0.1:4317${prefix}`, runScripts: 'outside-only' });
@@ -771,7 +760,6 @@ test('the shim moves markup put in through outerHTML, insertAdjacentHTML, a shad
   range.selectNodeContents(d.body);
   check(range.createContextualFragment(link('frag')), 'frag');
 
-  // Text targets: the markup is text there, so nothing is put into it (the prefix pass stays as it was).
   const js = 'var s="<link href=/x.css>"';
   const moved = `var s="<link href=${prefix}x.css>"`;
   for (const tag of ['script', 'style', 'textarea', 'title']) {
@@ -790,7 +778,6 @@ test('the shim moves markup put in through outerHTML, insertAdjacentHTML, a shad
   ta.insertAdjacentHTML('afterend', link('beside'));
   check(d.body, 'beside');
 
-  // null reaches the native sink as it is.
   const el = d.createElement('div');
   el.innerHTML = null;
   assert.equal(el.innerHTML, '');
@@ -816,13 +803,10 @@ test('the shim\'s markup pass agrees with rewriteHtml tag for tag', () => {
   const served = new JSDOM(`<body>${rewriteHtml(corpus, { prefix, port: 5173, inject: false })}`);
   const div = d.createElement('div');
   div.innerHTML = corpus;
-  // The corpus starts with <script>, which a document parser puts in <head>.
   assert.deepEqual(list(div), list(served.window.document).filter(([n]) => n !== 'head' && n !== 'body' && n !== 'html'));
   w.close();
 });
 
-/** The first `>` is inside the quoted value, so the tag slice ends before the closing quote. Dropping the opening quote
- *  would turn the value's text into markup. */
 const UNCLOSED = '<link href="a.css" crossorigin="use-credentials><script>alert(1)</script><p title="x">';
 
 test('rewriteHtml: an app\'s own use-credentials script or stylesheet loads as anonymous; a foreign one keeps it', () => {
@@ -909,7 +893,7 @@ test('the markup passes stay linear on hostile input', () => {
   for (const html of inputs) {
     const server = cpu(() => rewriteHtml(html, { prefix, port: 5173, inject: false }));
     assert.ok(server < 2000, `rewriteHtml ${Math.round(server)} ms: ${html.slice(0, 40)}`);
-    const native = cpu(() => { bare.innerHTML = html; });   // jsdom's own parse of the same input, no shim
+    const native = cpu(() => { bare.innerHTML = html; });
     const shim = cpu(() => { div.innerHTML = html; });
     assert.ok(shim < 2000 + 3 * native, `shim ${Math.round(shim)} ms, native ${Math.round(native)} ms: ${html.slice(0, 40)}`);
   }
@@ -951,7 +935,6 @@ test('real Chrome, the headless capture path: a Next-style page through the prox
 
 test('real Chrome: stylesheets put in through innerHTML, outerHTML and insertAdjacentHTML, and use-credentials scripts of the app\'s own, load from a Next-style dev server', { skip: !chrome, timeout: 90_000 }, async () => {
   const C = '/_next/static/chunks/';
-  // `<li'+'nk`: the served-page pass also reads inline script text, and would give a literal `<link` its crossorigin.
   const sheet = (f) => `<li'+'nk rel="stylesheet" href="${C}${f}">`;
   const stub = await startNextDevStub({ pages: {
     '/': { type: 'text/html', body: '<!doctype html><html><head></head><body><div id="y">y </div><div id="h"></div><div id="o"></div><div id="i"></div>'

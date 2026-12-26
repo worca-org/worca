@@ -1,8 +1,3 @@
-// test/ask-panel-voice.test.mjs
-// The composer's mic (docs/speech.md): click = dictation, long-press / caret menu
-// = hands-free, state in the input's placeholder + live region + aria-pressed, transcript → composer (+ auto-send),
-// deferred send after a barge-in stop, frames forwarded to the controller, and
-// voice off on close / New chat / thread switch / destroy. No mic without the dep.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -11,7 +6,6 @@ import { stampFrames } from './helpers/ask-frames.mjs';
 import { createVoiceController } from '../ui/public/ask-voice.mjs';
 
 function fakeVoiceFactory() {
-  // `speaks` = null follows the mode (hands-free speaks); true/false overrides it (TTS off, still loading).
   const f = { hooks: null, calls: [], active: false, frames: [], spoken: [], modeNow: null, speaks: null, noted: [] };
   f.create = (hooks) => {
     f.hooks = hooks;
@@ -163,7 +157,6 @@ test('a voice error puts the placeholder back at rest, shows the detail under th
   ]);
 });
 
-// ---- a loaded thread (the openWith() rig of test/ask-panel-stream.test.mjs) ----
 const TID = 'ask_00000001';
 const TID2 = 'ask_00000002';
 const MID = 'askm_00000001';
@@ -177,7 +170,6 @@ function snapBody(id = TID, over = {}) {
   };
 }
 
-/** Snapshots per thread, the History list, and a scripted /messages answer. */
 function handlerFor(ref) {
   return (url) => {
     if (/\/messages$/.test(url)) return ref.messages ? ref.messages(url) : { ok: true, status: 202, json: async () => ({ userMessageId: 'askm_u0000009', assistantMessageId: 'askm_00000009' }) };
@@ -211,7 +203,6 @@ const posts = (ctx, re) => ctx.fetchCalls.filter((c) => re.test(c.url) && c.opts
 test('voice over a suggestion: the state owns the placeholder, Tab takes nothing; voice off brings the suggestion back', async () => {
   const f = fakeVoiceFactory();
   const ctx = await openWith({ body: snapBody() }, { deps: { createVoice: f.create } });
-  // A finished turn, then its suggestion (test/ask-panel-stream.test.mjs finishedTurn() + suggest()).
   for (const fr of stampFrames([
     { type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't' },
     { type: 'ask-done', text: 'Here is the diff summary.', blocks: [], usage: null, costUsd: 0, durationMs: 1, model: 'm', status: 'done' },
@@ -270,7 +261,7 @@ test('voice turns off on close, New chat and thread switch; destroy tears it dow
 
   await openThread(ctx, 0);
   await startHandsFree(ctx);
-  ctx.panel.onHello([]);                         // a reconnect re-loads the SAME thread
+  ctx.panel.onHello([]);
   await ctx.tick(); await ctx.tick();
   assert.deepEqual(f.calls.at(-1), ['start', 'handsfree'], 'a resync of the same thread keeps voice on');
   await openThread(ctx, 1);
@@ -367,7 +358,7 @@ test('a voice merge stops the turn the panel has not seen start yet, and sends t
       await ctx.tick(); await ctx.tick(); await ctx.tick();
       const order = ctx.fetchCalls.filter((c) => c.opts.method === 'POST' && /\/(messages|stop)$/.test(c.url)).map((c) => c.url.replace(/^.*\//, ''));
       assert.deepEqual(order, ['messages', 'stop']);
-      f.hooks.onTranscript('again', { autoSend: true });       // the flag is spent: the next send stops nothing
+      f.hooks.onTranscript('again', { autoSend: true });
       await ctx.tick(); await ctx.tick(); await ctx.tick();
       assert.equal(posts(ctx, /\/stop$/).length, 1);
     } },
@@ -403,7 +394,6 @@ test('a voice merge stops the turn the panel has not seen start yet, and sends t
       const merged = 'Show me the runs and the failed ones.';
       const create = (hooks) => {
         const v = f.create(hooks);
-        // like createVoiceController: the pending merge is sent synchronously inside onFrame(ask-done)
         v.onFrame = (fr) => { if (fr.type === 'ask-done' && fr.messageId === MID) hooks.onTranscript(merged, { autoSend: true }); };
         return v;
       };
@@ -418,7 +408,7 @@ test('a voice merge stops the turn the panel has not seen start yet, and sends t
       ctx.doc.querySelector('.ask-input').dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       await ctx.tick();
       assert.equal(ctx.doc.querySelectorAll('[data-ask-queue-item]').length, 1);
-      f.hooks.onBargeIn();                                  // the controller's stopForMerge
+      f.hooks.onBargeIn();
       ctx.panel.pushServerFrame(done);
       for (let i = 0; i < 8; i++) await ctx.tick();
       assert.equal(f.calls.some((c) => c[0] === 'fail'), false, 'voice is not failed');
@@ -448,7 +438,7 @@ test('hands-free voice: only a send while hands-free really speaks carries hands
       await ctx.tick();
       assert.deepEqual(f.calls[0], ['start', mode]);
     } else {
-      ctx.doc.querySelector('[data-ask-mic]').click();         // create the controller, then turn it off again
+      ctx.doc.querySelector('[data-ask-mic]').click();
       await ctx.tick();
       ctx.doc.querySelector('[data-ask-mic]').click();
       assert.equal(f.active, false);
@@ -491,8 +481,6 @@ test('frames of the current thread reach the controller with the model\'s live s
   assert.deepEqual(f.frames.at(-1), ['ask-delta', 'Full.']);
 });
 
-// ---- a voice merge replaces the fragment turn (docs/speech.md) ----
-/** /messages answers: the first send is askm_u0000009, later ones askm_u000000a… ; `answers[i]` overrides call i. */
 function mergeRef(answers = {}) {
   let n = 0;
   return {
@@ -557,7 +545,7 @@ test('merged sends carry handsFree and supersedes (ended, pending, queued)', asy
       const [start, delta, done] = turnFrames('askm_u0000009', 'askm_00000009', 'stopped');
       ctx.panel.pushServerFrame(start);
       ctx.panel.pushServerFrame(delta);
-      f.hooks.onBargeIn();                                  // the controller's stopForMerge
+      f.hooks.onBargeIn();
       f.hooks.onTranscript(MERGED, { autoSend: true, supersede: true });
       await ticks(ctx);
       assert.equal(ctx.doc.querySelectorAll('[data-ask-queue-item]').length, 1, 'queued behind the running turn');
@@ -672,7 +660,6 @@ test('typed text in the composer: the merge is a plain send', async () => {
   assert.equal('supersedes' in b[1], false);
 });
 
-// ---- the panel tells the controller which server turn answers a voice send (noteSent after the 202) ----
 const NOTED_9 = { sendId: 'v1', userMessageId: 'askm_u0000009', assistantMessageId: 'askm_00000009' };
 
 test('a voice send is bound to its server turn after the 202 (PV1-PV5)', async () => {
@@ -756,11 +743,6 @@ test('a voice send is bound to its server turn after the 202 (PV1-PV5)', async (
   ]);
 });
 
-/**
- * The REAL controller behind the panel. The panel passes only its four hooks; the wrapper adds a controller-side
- * window (jsdom's fails voiceSupport), its own /api/speech (the default browser engines), a fake VAD, a player that
- * records what it plays, and browser engines that transcribe and speak (sentence i renders as i+1 samples).
- */
 function realVoiceRig() {
   const rig = { vad: null, played: [], current: null, spoken: [] };
   const lib = { MicVAD: { new: async (o) => { rig.vad = o; return { start: async () => {}, pause: async () => {}, destroy: async () => {}, setOptions: () => {} }; } } };
@@ -805,7 +787,6 @@ test('PV6: in the real panel, a hands-free utterance is sent with handsFree, its
   const b = bodies(ctx);
   assert.equal(b.length, 1);
   assert.deepEqual([b[0].text, b[0].handsFree], ['what failed?', true]);
-  // Another turn in the chat (an event, another tab) after the 202: never spoken as this send's answer.
   for (const fr of stampFrames([
     { type: 'ask-start', userMessageId: 'askm_u00000e1', model: 'm', effort: 'high', startedAt: '2026-09-29T00:00:00.000Z' },
     { type: 'ask-spoken', text: 'Event news. ' },

@@ -1,6 +1,3 @@
-// test/after-options.test.mjs — the New schedule dialog's After a run list (src/core/after-options.mjs):
-// a line of runs is offered by its last run with how far along the row is, timed and waiting options
-// say when they start, and recently finished runs of the same target are offered too.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -24,7 +21,6 @@ beforeEach(() => {
   getDb().exec('DELETE FROM scheduled_runs; DELETE FROM schedules; DELETE FROM pipelines;');
 });
 
-// Literals in the shapes the route hands over.
 const run = (pipelineId, status = 'running', title = pipelineId) => ({ pipelineId, runId: null, title, status });
 const timed = (id, runAt, title = id) => ({ id, title, status: 'scheduled', runAt, after: null });
 const waits = (id, afterTitle, title = id) => ({ id, title, status: 'scheduled', runAt: SENTINEL, after: { kind: 'ticket', id: 'x', policy: 'done', title: afterTitle, status: 'scheduled', pipelineId: null } });
@@ -42,7 +38,6 @@ test('the constants: seven days, three runs', () => {
 });
 
 test('a line of 12 is offered by its last run only, with size 12, run 3 current and running', () => {
-  // Runs 1-2 done, run 3 going, runs 4-12 waiting tickets.
   const runs = [run('p3', 'running', 'Run 3')];
   const tickets = [];
   const ms = [];
@@ -61,42 +56,35 @@ test('a line of 12 is offered by its last run only, with size 12, run 3 current 
   assert.equal(o.finishedAt, null);
   assert.equal(o.branchGone, false);
   assert.deepEqual(Object.keys(o).sort(), ['branchGone', 'finishedAt', 'id', 'kind', 'row', 'startsAt', 'status', 'title', 'waitsFor']);
-  // A current member that is not in `runs` (another host's fired ticket, not linked yet) reads running.
   const gone = afterOptions({ runs: [], tickets, finished: [], chains: [line(...ms)] });
   assert.deepEqual(gone.find((x) => x.id === 't12').row, { size: 12, current: 3, currentStatus: 'running' });
-  // No current member: current and currentStatus are null.
   const idle = ms.map((m) => (m.state === 'current' ? { ...m, state: 'done' } : m));
   assert.deepEqual(afterOptions({ runs, tickets, finished: [], chains: [line(...idle)] }).find((x) => x.id === 't12').row, { size: 12, current: null, currentStatus: null });
 });
 
 test('a line whose head is timed gives startsAt; one whose head waits gives waitsFor', () => {
   const at = iso(NOW + 11 * HOUR);
-  // Head in this target's ticket list.
   let opts = afterOptions({
     runs: [], tickets: [timed('h1', at, 'Head'), waits('e1', 'Head', 'End')], finished: [],
     chains: [line({ ticketId: 'h1', title: 'Head' }, { ticketId: 'e1', title: 'End' })],
   });
   assert.deepEqual(opts.map((o) => [o.id, o.startsAt, o.waitsFor, o.row && o.row.size]), [['e1', at, null, 2]]);
-  // Head not in the list (another target's ticket): read from the store.
   const head = createTicket({ projectDir: OTHER, title: 'Elsewhere', runAtMs: NOW + 5 * HOUR, request: { prompt: 'x' }, now: NOW });
   opts = afterOptions({
     runs: [], tickets: [waits('e2', 'Elsewhere', 'End 2')], finished: [],
     chains: [line({ ticketId: head.id, title: 'Elsewhere' }, { ticketId: 'e2', title: 'End 2' })],
   });
   assert.deepEqual(opts.map((o) => [o.id, o.startsAt, o.waitsFor]), [['e2', iso(NOW + 5 * HOUR), null]]);
-  // Head waits for a run outside the chain: waitsFor is that title, and its sentinel runAt is never read.
   opts = afterOptions({
     runs: [], tickets: [waits('h3', 'Nightly', 'Head 3'), waits('e3', 'Head 3', 'End 3')], finished: [],
     chains: [line({ ticketId: 'h3', title: 'Head 3', waitsFor: { title: 'Nightly' } }, { ticketId: 'e3', title: 'End 3' })],
   });
   assert.deepEqual(opts.map((o) => [o.id, o.startsAt, o.waitsFor]), [['e3', null, 'Nightly']]);
-  // A head that waits but whose predecessor's title is gone: 'another run', never the sentinel.
   opts = afterOptions({
     runs: [], tickets: [waits('h4', null, 'Head 4'), waits('e4', 'Head 4', 'End 4')], finished: [],
     chains: [line({ ticketId: 'h4', title: 'Head 4' }, { ticketId: 'e4', title: 'End 4' })],
   });
   assert.deepEqual(opts.map((o) => [o.id, o.startsAt, o.waitsFor]), [['e4', null, 'another run']]);
-  // A head that already started no longer "starts": no startsAt from its old slot (the stored ticket has one).
   const h5 = createTicket({ projectDir: DIR, title: 'Head 5', runAtMs: NOW - HOUR, request: { prompt: 'x' }, now: NOW - 2 * HOUR });
   opts = afterOptions({
     runs: [run('p5', 'running', 'Head 5')], tickets: [waits('e5', 'Head 5', 'End 5')], finished: [],
@@ -106,7 +94,6 @@ test('a line whose head is timed gives startsAt; one whose head waits gives wait
 });
 
 test('a forked chain\'s members are offered plain', () => {
-  // Root R, then A and B both after R (after === 1 for both): a fork, not a line.
   const opts = afterOptions({
     runs: [run('pR', 'running', 'Root')],
     tickets: [waits('tA', 'Root', 'A'), waits('tB', 'Root', 'B')], finished: [],
@@ -120,7 +107,6 @@ test('a forked chain\'s members are offered plain', () => {
 });
 
 test('a line whose last member has no option keeps its members plain', () => {
-  // The last member was missed (left out of the tickets): nothing to put the row on.
   const opts = afterOptions({
     runs: [run('p1', 'running', 'One')], tickets: [waits('t2', 'One', 'Two')], finished: [],
     chains: [line({ pipelineId: 'p1', state: 'current', title: 'One' }, { ticketId: 't2', title: 'Two' }, { ticketId: 't3', title: 'Three', state: 'failed' })],
@@ -154,11 +140,11 @@ test('finishedRunsFor keeps done, same-target, unarchived, non-test runs from th
     seedPipelineRow({ id, title: `T ${id}`, status, projectKey: k, target, workspaceKey, startedAt: iso(NOW - 10 * DAY), updatedAt });
     if (finishedAt) getDb().prepare('UPDATE pipelines SET finished_at = ? WHERE id = ?').run(finishedAt, id);
   };
-  seed('f1', { finishedAt: iso(NOW - 2 * HOUR), updatedAt: iso(NOW - 8 * DAY) });   // finished_at wins over an old updated_at
-  seed('f2', { updatedAt: iso(NOW - 3 * HOUR) });                                    // no finished_at: updated_at
+  seed('f1', { finishedAt: iso(NOW - 2 * HOUR), updatedAt: iso(NOW - 8 * DAY) });
+  seed('f2', { updatedAt: iso(NOW - 3 * HOUR) });
   seed('f3', { finishedAt: iso(NOW - 6 * DAY) });
-  seed('f4', { finishedAt: iso(NOW - 6.5 * DAY) });                                  // 4th newest: cut by max
-  seed('old', { finishedAt: iso(NOW - 9 * DAY), updatedAt: iso(NOW - HOUR) });        // finished 9 days ago
+  seed('f4', { finishedAt: iso(NOW - 6.5 * DAY) });
+  seed('old', { finishedAt: iso(NOW - 9 * DAY), updatedAt: iso(NOW - HOUR) });
   seed('arch', { finishedAt: iso(NOW - HOUR) });
   getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(iso(NOW), 'arch');
   seed('try', { finishedAt: iso(NOW - HOUR) });
@@ -174,7 +160,6 @@ test('finishedRunsFor keeps done, same-target, unarchived, non-test runs from th
   ]);
   assert.deepEqual(finishedRunsFor({ projectDir: DIR, now: NOW, max: 10 }).map((r) => r.pipelineId), ['f1', 'f2', 'f3', 'f4']);
   assert.deepEqual(finishedRunsFor({ projectDir: DIR, now: NOW, keepMs: 4 * HOUR }).map((r) => r.pipelineId), ['f1', 'f2']);
-  // A workspace target reads workspace_key only.
   assert.deepEqual(finishedRunsFor({ workspaceId: 'wks-1', now: NOW }).map((r) => r.pipelineId), ['wsrun']);
 });
 
@@ -234,24 +219,21 @@ test('the order: going, paused, timed by time, waiting, finished', () => {
     { pipelineId: 'fNew', title: 'Newer', finishedAt: iso(NOW - HOUR) },
   ];
   const chains = [
-    // A row whose current run is going sorts with the going runs, in the route's order (after rStart).
     line({ pipelineId: 'rLine', state: 'current', title: 'Line head' }, { ticketId: 'lineEnd', title: 'Line end' }),
   ];
   const opts = afterOptions({ runs, tickets, finished, chains });
   assert.deepEqual(opts.map((o) => o.id), [
-    'rGo', 'rStart', 'lineEnd',        // (a) going, route order
-    'rPaused', 'rInt',                 // (b) paused and interrupted
-    'tFiring', 'tEarly', 'pHead', 'tLate', // (c) by start time (a firing ticket's slot is past, so first)
-    'wA', 'wZ',                        // (d) by the title it waits for
-    'fNew', 'fOld',                    // (f) finished, newest first
+    'rGo', 'rStart', 'lineEnd',
+    'rPaused', 'rInt',
+    'tFiring', 'tEarly', 'pHead', 'tLate',
+    'wA', 'wZ',
+    'fNew', 'fOld',
   ]);
-  // A row whose current run is paused sorts with the paused runs.
   const pausedRow = afterOptions({
     runs: [run('rGo', 'running', 'Going'), run('pp', 'paused', 'PP')], tickets: [waits('pe', 'PP', 'PE')], finished: [],
     chains: [line({ pipelineId: 'pp', state: 'current', title: 'PP' }, { ticketId: 'pe', title: 'PE' })],
   });
   assert.deepEqual(pausedRow.map((o) => o.id), ['rGo', 'pe']);
-  // Anything else (e): a ticket with neither a time nor a predecessor sits between waiting and finished.
   const odd = afterOptions({
     runs: [], tickets: [{ id: 'odd', title: 'Odd', status: 'scheduled', runAt: null, after: null }, waits('w', 'W', 'W1')],
     finished: [{ pipelineId: 'f', title: 'F', finishedAt: iso(NOW - HOUR) }], chains: [],

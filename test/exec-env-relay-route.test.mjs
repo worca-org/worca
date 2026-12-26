@@ -1,6 +1,3 @@
-// test/exec-env-relay-route.test.mjs
-// remoteModelRoute (src/core/exec-env/relay-route.mjs): which upstream and which auth headers worca adds
-// for one remote Claude spawn, or a refusal. Pure function; no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -137,7 +134,6 @@ test('a base URL with userinfo is refused', () => {
   refusal({ spawnEnv: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com@evil.example' }, serverEnv: OAUTH }, /user name or password/);
 });
 
-// I3: a worca server whose own env names a gateway (ANTHROPIC_BASE_URL) signs it with the server's own gateway key.
 const GW = 'https://gw.example/v1';
 
 test('server-env gateway: the server\'s ANTHROPIC_AUTH_TOKEN as Bearer, trimmed, a secret (I3)', () => {
@@ -163,12 +159,10 @@ test('server-env gateway without a gateway key is refused, and the OAuth token i
 });
 
 test('the server-env gateway rule needs the same URL and no model base URL (I3)', () => {
-  // A model entry naming the same gateway itself is the entry's route: keyless, never the server's key.
   const own = route({ spawnEnv: { ANTHROPIC_BASE_URL: GW }, modelEnv: { ANTHROPIC_BASE_URL: GW }, serverEnv: { ANTHROPIC_BASE_URL: GW, ANTHROPIC_API_KEY: 'gw-key-1' } });
   assert.deepEqual(own.authHeaders({}), {}); assert.equal(own.signed, false);
   const other = route({ spawnEnv: { ANTHROPIC_BASE_URL: 'https://other.example' }, serverEnv: { ANTHROPIC_BASE_URL: GW, ANTHROPIC_API_KEY: 'gw-key-1' } });
   assert.deepEqual(other.authHeaders({}), {});
-  // The server env pointing at api.anthropic.com is the first-party route, OAuth included.
   const first = route({ spawnEnv: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }, serverEnv: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com', ...OAUTH } });
   assert.equal(first.authHeaders({}).authorization, 'Bearer sk-ant-oat01-x');
 });

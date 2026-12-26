@@ -1,37 +1,19 @@
-// ui/public/design/designs-grid.mjs — the designs list (the Chat home's Your designs, chat/home-features.mjs): the
-// newest ten as tiles (a picture or the kind's icon, the name, one meta line), More designs under them adding ten more
-// in place, and a Search designs field, placed by the caller, that looks through every design by its title and its
-// kind; it shows only past ten designs. No designs: one line in place of the tiles. Loading and failure follow
-// docs/design-system.md › Empty, loading, error: nothing for 300 ms, then one line; `Could not load designs` in red with
-// `Nothing changed.` and Try again. Every string reaches the DOM through `textContent`. Nothing runs at load time: the
-// window's timers are reached only through `win`.
-
 import { KIND_ICONS, kindWord, tileMeta } from './library.mjs';
 import { h } from '../dom.mjs';
 import { END_BUILD_STATUSES, OPEN_BUILD_STATUSES } from '../../../src/shared/design-names.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
 
-/** The designs shown at first, and how many more each More designs adds: two rows of five. */
 export const PAGE = 10;
-/** The line in place of the tiles when a good answer holds no design. */
 const NO_DESIGNS = 'No designs yet. Pick a format above to start one.';
 
 const LOADING_DELAY_MS = 300;
 const REFETCH_MS = 200;
 const LIST_URL = '/api/design';
 
-/** A tile's title: the design's own, else `Untitled design`. */
 const titleOf = (row) => (isObj(row) && typeof row.title === 'string' && row.title ? row.title : 'Untitled design');
 
-let gridSeq = 0;   // ids for the grids on one page (the button's aria-controls)
+let gridSeq = 0;
 
-/**
- * Rows whose title and kind word hold every whitespace-separated word of `query`, ignoring case. A blank query keeps
- * all. The query is plain text: matched with `includes`, never as a pattern.
- * @param {object[]} rows
- * @param {string} query
- * @returns {object[]}
- */
 export function filterDesigns(rows, query) {
   const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return rows.slice();
@@ -41,35 +23,14 @@ export function filterDesigns(rows, query) {
   });
 }
 
-/**
- * What the grid draws and whether More designs shows. A non-blank query: every match, no button. Else the first
- * `count` rows, and the button while there are more.
- * @param {object[]} rows
- * @param {{query?: string, count?: number}} [opts]
- * @returns {{list: object[], more: boolean}}
- */
 export function shownDesigns(rows, { query = '', count = PAGE } = {}) {
   if (String(query ?? '').trim()) return { list: filterDesigns(rows, query), more: false };
   return { list: rows.slice(0, count), more: rows.length > count };
 }
 
-/**
- * The designs block: `div.dz-designs > .dz-lib-body > .dz-grid + .dz-lib-foot`, one `a.dz-tile` per shown design,
- * the no-match (or no-designs) line after the grid, then the loading or failure line after the body. `find` is the
- * Search designs field: the caller places it; the grid hides it while there are no more than PAGE designs (and clears
- * its query when it hides it). `open()` loads the list (again, keeping how many show) and resolves once it is painted.
- * `reset()` goes back to the first ten with no query, painted at once. A tile click with no modifier key opens its
- * design through `navigate('#design/<id>')`. `pushFrame(f)` takes the C-5 frames: a thumbnail or an open build's
- * status changes its row (and its tile, when it is drawn) in place, and a round's end or a restore loads the list once
- * more. `destroy()` removes the block and the field.
- * @param {{doc: Document, win: Window, fetch: Function, navigate: (hash: string) => void, now?: () => number}} deps
- * @returns {{el: HTMLElement, find: HTMLInputElement, open: () => Promise<void>, reset: () => void,
- *   pushFrame: (f: object) => void, destroy: () => void}}
- */
 export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = () => Date.now() }) {
   const make = (tag, cls, text) => h(doc, tag, cls, text);
 
-  // The body stays hidden until the first good answer.
   const el = make('div', 'dz-designs');
   const body = make('div', 'dz-lib-body');
   const find = make('input', 'input dz-find');
@@ -79,7 +40,7 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
   find.hidden = true;
   const grid = make('div', 'dz-grid');
   grid.id = `dz-grid-${++gridSeq}`;
-  const none = make('p', 'empty-line dz-find-none');   // while a query matches nothing, or there are no designs
+  const none = make('p', 'empty-line dz-find-none');
   const foot = make('div', 'dz-lib-foot');
   const button = make('button', 'btn btn-sm', 'More designs');
   button.type = 'button';
@@ -94,12 +55,12 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
   let seq = 0;
   let loadingTimer = null;
   let refetchTimer = null;
-  let loadLine = null;     // p.dz-lib-load, while a load is out past 300 ms
-  let errLine = null;      // p.dz-lib-err, after a failed load until the next answer
-  let rows = [];           // every design, newest first; a frame changes them in place
-  let painted = null;      // JSON of `rows`, frames' changes in it: an answer that equals it paints nothing
-  let count = PAGE;        // how many show without a query: More designs adds PAGE, reset() goes back
-  const tiles = new Map(); // design id -> { row, thumb, meta }, for the shown rows only
+  let loadLine = null;
+  let errLine = null;
+  let rows = [];
+  let painted = null;
+  let count = PAGE;
+  const tiles = new Map();
 
   function noPicture(kind) {
     const icon = make('span', 'dz-thumb-none');
@@ -107,7 +68,6 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
     return icon;
   }
 
-  /** The tile's picture, or the kind's icon when there is none or it does not load. */
   function paintThumb(span, row) {
     if (typeof row.thumb !== 'string' || !row.thumb) {
       span.replaceChildren(noPicture(row.kind));
@@ -132,7 +92,6 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
     tile.append(thumb, make('span', 'dz-tile-t', titleOf(row)), meta);
     paintThumb(thumb, row);
     tile.addEventListener('click', (e) => {
-      // A modifier or another button keeps the browser's own behaviour (a new tab, a new window).
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
       navigate?.(href);
@@ -141,13 +100,10 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
     return tile;
   }
 
-  /** The field, the tiles, the line after them and the button, for the rows, the query and the count as they are now.
-   *  A button that goes while it holds the focus hands it to the tile at `focusTo` (the first one a More designs click
-   *  added), else to the last tile: never to <body>. */
   function paint(focusTo = null) {
-    const answered = painted !== null;   // only paintList sets it: nothing shows before the first good answer
+    const answered = painted !== null;
     const few = rows.length <= PAGE;
-    if (few) find.value = '';           // a hidden field never filters
+    if (few) find.value = '';
     find.hidden = few;
     const query = find.value.trim();
     const { list, more } = shownDesigns(rows, { query, count });
@@ -175,8 +131,6 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
     paint();
   }
 
-  /** A frame's change to one design, drawn or not; its tile, when drawn, changes in place. The JSON follows, so an
-   *  answer equal to it paints nothing. */
   function patchRow(designId, patch) {
     const row = rows.find((r) => r.id === designId);
     if (!row) return;
@@ -221,7 +175,6 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
   async function load() {
     if (destroyed) return;
     const my = ++seq;
-    // One line for every load that is out: a newer load keeps the line or the timer an older one started.
     if (!loadLine && loadingTimer === null) loadingTimer = win.setTimeout(showLoading, LOADING_DELAY_MS);
     let list = null;
     try {
@@ -241,8 +194,6 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
     }
   }
 
-  /** One load for any number of round ends and restores within 200 ms; none once the list is hidden (closed, another
-   *  tab, a page off screen): showing it again loads it anyway. */
   function refetchSoon() {
     if (refetchTimer !== null) return;
     refetchTimer = win.setTimeout(() => {
@@ -253,16 +204,12 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
 
   find.addEventListener('input', () => paint());
   find.addEventListener('keydown', (e) => {
-    // Something before the search took this Escape (a composer popover, an open flyout): one Escape closes one thing.
-    // An empty search leaves Escape to the page, and an IME keeps its own (mid-composition, or WebKit's committing
-    // keydown: keyCode 229).
     if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.defaultPrevented || find.value === '') return;
     find.value = '';
     paint();
     e.preventDefault();
   });
   button.addEventListener('click', () => {
-    // The tiles shown before the click: the first one it adds sits at that index.
     const from = grid.children.length;
     count += PAGE;
     paint(from);
@@ -273,7 +220,6 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
     el,
     find,
     open: () => load(),
-    /** The first ten again, with no query, painted at once (an equal answer later paints nothing). */
     reset() {
       if (destroyed) return;
       count = PAGE;
@@ -283,7 +229,6 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
     pushFrame(f) {
       if (destroyed || !isObj(f)) return;
       if (f.type === 'design-build') {
-        // An open build moves its tile in place; the end of a round fetches the list again (cost, time, picture).
         if (OPEN_BUILD_STATUSES.includes(f.status)) patchRow(f.designId, { status: f.status });
         else if (END_BUILD_STATUSES.includes(f.status)) refetchSoon();
       } else if (f.type === 'design-thumb') {

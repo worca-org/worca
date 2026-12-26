@@ -1,7 +1,3 @@
-// test/chat-widgets-reach.test.mjs
-// O4 (plan 01 D1, 01-3): every agent that speaks in a chat gets set_widgets and get_widgets — each chat engine's turn
-// hands the worca server the switch and the turn's origin, the real tool child lists the tools with the switch and not
-// without, the relay builds them in the server, and a sub-agent's write pokes the browser like the assistant's.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -30,7 +26,6 @@ test('every chat engine\'s turn hands the worca server the widget switch and the
   }
 });
 
-// The real child (as test/ask-mcp-stdio.test.mjs runs it; its runChild is not exported).
 function rpc(child, msg) { child.stdin.write(`${JSON.stringify(msg)}\n`); }
 function runChild(args, lines, { env = {} } = {}) {
   return new Promise((resolve, reject) => {
@@ -64,7 +59,6 @@ test('the real tool child lists them with the switch and not without', async () 
 
 test('agent isolation: the relay builds them in the server', async () => {
   const thread = createThread();
-  // The relay's private env copy (ui/server.mjs askAgentRelay): the server's env, the switch, and never an origin.
   const env = { ...process.env, WORCA_ASK_WIDGETS: '1', WORCA_ASK_TURN: '' };
   const out = [];
   const srv = createAskToolServer({ threadId: thread.id, env, turnOrigin: 'person', write: (s) => out.push(s), log: () => {} });
@@ -84,7 +78,7 @@ test('agent isolation: the relay builds them in the server', async () => {
 test('a sub-agent\'s write pokes the browser', () => {
   const seen = [];
   const r = createTurnReducer({ onFrame: () => {}, onWidgetMutation: (e) => seen.push(e), setTimeout: () => 0, clearTimeout: () => {} });
-  const ev = (raw) => ({ type: raw.type, raw: { ...raw, session_id: 's' } });   // the runner's envelope
+  const ev = (raw) => ({ type: raw.type, raw: { ...raw, session_id: 's' } });
   const tool = (msg, id, name, ptu) => ev({ type: 'assistant', parent_tool_use_id: ptu, message: { id: msg, role: 'assistant', model: 'm', content: [{ type: 'tool_use', id, name, input: {}, caller: { type: 'direct' } }] } });
   const res = (id, text, ptu) => ev({ type: 'user', parent_tool_use_id: ptu, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] } });
   r.push(tool('msg_1', 'toolu_agent', 'Task', null));

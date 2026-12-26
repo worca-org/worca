@@ -1,4 +1,3 @@
-// Bounded, DOM-free syntax highlighting helpers for the History diff viewer.
 import { BY_EXT, BY_NAME, SUPPORTED_LANGUAGE_IDS } from '../../src/shared/hljs-languages.mjs';
 
 export const MAX_HIGHLIGHT_INPUT_BYTES = 100_000;

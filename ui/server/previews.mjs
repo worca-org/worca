@@ -1,5 +1,3 @@
-// ui/server/previews.mjs — a Browser tab of the page: the proxy in front of a run's dev server, and the tabs a chat opens
-// and reads.
 import process from 'node:process';
 import { flagEnabled } from '../../src/core/flags.mjs';
 import { actionsSettings } from '../../src/core/settings.mjs';
@@ -16,18 +14,9 @@ import { chatScopeOf } from '../../src/core/ask/scope.mjs';
 import { readWorkspace } from '../../src/core/workspaces.mjs';
 
 export function createPreviews(ctx) {
-// ── The Browser tab's preview proxy (issue 1064, src/core/preview-proxy.mjs) ─────────────────────────────────────────
-// /preview/<port>/<token>/… forwards to 127.0.0.1 (then ::1) only. Allowed ports: every loopback port by default, or
-// the Actions range and running instances' ports (Settings › Runs › Actions › Preview ports); a hosted Worca is always
-// "Actions range only" — any loopback port there reaches the server's own internal services. Never Worca's own port.
-// Same gates as the Actions routes: hosted Worca proxies only with WORCA_ACTIONS_REMOTE=1. A token is minted per tab
-// (ui/routes/tool-panel, an exact-origin /api request) and names one port; the frame's own requests carry no cookie (opaque
-// origin), so the token is their auth.
 const isPreviewPath = (p) => typeof p === 'string' && p.startsWith('/preview/');
-/** The host guard without its Origin half: a preview page's Origin is `null` on purpose. */
 const previewHostOk = (req) => ctx.hostGuard({ headers: { host: req.headers.host } });
 const previewTokens = createPreviewTokens();
-/** 'all' | 'range' — what the proxy applies. Hosted is ENFORCED to 'range': no stored setting can lift it. */
 const previewPortMode = () => (ctx.REMOTE_MODE ? 'range' : actionsSettings().previewPorts);
 const previewRefusal = (port, { model = false } = {}) => portRefusal(port, { all: !model && previewPortMode() === 'all',
   range: parsePortRange(actionsSettings()), held: ctx.actions.running().flatMap((s) => Object.values(s.ports || {})), self: ctx.updatePort() });
@@ -36,8 +25,6 @@ const previewProxy = createPreviewProxy({
   refuse: previewRefusal,
   pageOrigins: (req) => (req.headers.host ? [`http://${req.headers.host}`, `https://${req.headers.host}`] : []),
   drop: () => [UI_TOKEN_HEADER, String(process.env.WORCA_IDENTITY_HEADER || '').trim()],
-  // Another Worca (a run's Action of worca itself): asked again whenever the proxy re-resolves a port's host, so a token
-  // minted for a dev server is refused once a Worca answers on that port instead.
   isWorca: async (host, port) => (await probeUi({ host, port, timeoutMs: 1000 })).state === 'worca',
 });
 const PREVIEW_ACTIONS_OFF = 'Actions are turned off on this hosted deployment, and local previews with them. An administrator can enable them with WORCA_ACTIONS_REMOTE=1.';
@@ -74,11 +61,7 @@ const PREVIEW_REFUSED = {
   }],
 };
 
-// ── The tool panel's tabs for the chat (issue 1064 slice 3, src/core/tab-tools.mjs) ───────────────────────────────
-// The page mirrors its chat and project tabs (PUT /api/tools/tabs); open_tab adds the assistant's; screenshot_tab,
-// read_tab and Pick element load a page in headless Chrome through the same preview rules the Browser tab follows.
 const toolTabs = createToolTabsMirror();
-/** Who owns a chat's mirrored tabs: its creator on a shared deployment, '' otherwise (askViewer(req) on the page side). */
 const tabOwnerOf = (t) => (ctx.askSharedOwner(t) ? t.createdBy : '');
 const PREVIEW_ACTIONS_OFF_SHORT = 'Actions are turned off on this hosted deployment, and local previews with them.';
 const tabTools = createTabTools({
@@ -98,8 +81,6 @@ const tabTools = createTabTools({
     if (await previewProxy.worcaAt(port)) return 'This port runs a Worca. Open it in a browser tab of its own.';
     return null;
   },
-  // Headless Chrome on THIS machine reaches Worca's own loopback listener (the command bridge's address). The token
-  // is the capture's own and is revoked when the capture ends (done), so captures never evict a live tab's token.
   previewBase: async (port) => {
     const token = previewTokens.issue(port);
     return { origin: `http://127.0.0.1:${ctx.updatePort()}`, prefix: previewPrefix(port, token), done: () => previewTokens.revoke(token) };
@@ -114,10 +95,8 @@ const tabTools = createTabTools({
     return { id: att.id, name: att.name, bytes: att.bytes };
   },
   // Why: Only ask-* frames stay with the chat's owner: under another name every signed-in person gets it.
-  notify: (threadId, extra = {}) => ctx.broadcast({ type: 'ask-tool-tabs', threadId, ...extra }),   // ask-*: askFrameOwner keeps it to the chat's owner
-  // open_tab files (issue 1064 §1): the chat's link root, checked by chat-links.mjs; its refusals reach the assistant.
+  notify: (threadId, extra = {}) => ctx.broadcast({ type: 'ask-tool-tabs', threadId, ...extra }),
   fileTarget: async (threadId, input) => {
-    // a workspace chat's member (open_tab projectKey): that member's folder is the only root
     const mf = input.member ? await ctx.chatToolFolder(threadId, null, { trusted: true, member: input.member }) : null;
     const r = mf ? (mf.gone || mf.error ? mf : { roots: [{ kind: 'dir', dir: mf.dir, root: null, member: input.member, label: mf.label }] })
       : await ctx.chatLinkRoots(threadId, null, { trusted: true });
@@ -128,8 +107,7 @@ const tabTools = createTabTools({
   },
 });
 
-// The tab bridge (classic mode only: relay mode is agent isolation, where the preview proxy refuses agent callers).
-const askTabsEnabled = () => !agentIdentity(), toolPanelOn = () => flagEnabled('toolPanel');   // toolPanel: the tab tools (Labs)
+const askTabsEnabled = () => !agentIdentity(), toolPanelOn = () => flagEnabled('toolPanel');
 
 return {
   isPreviewPath, previewHostOk, previewTokens, previewPortMode, previewRefusal, previewProxy, handlePreview, upgradePreview, closePreviewSockets,

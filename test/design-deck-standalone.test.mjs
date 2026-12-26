@@ -1,8 +1,3 @@
-// test/design-deck-standalone.test.mjs — Design P7 Task 12: a deck's HTML export is one offline file built by the
-// deck kit's own bundler. The assembler hands it a doc whose code is all sibling `<script src>` files (`scriptFiles`),
-// every asset already embedded by P1's inliner; `assembleDeckStandalone` bundles it in a private temp folder with the
-// package's `build-standalone.mjs` (no shell, a scrubbed env), checks nothing was left out, and always removes the
-// folder. Thumbnails of decks and films stay visible with no script run (`thumbStillCss`).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -27,10 +22,9 @@ const BASE = { 'shell.html': SHELL, 'tokens.css': ':root{--a:1}', 'global.js': '
   'sections/s2/index.html': '<section data-section="s2" data-label="Two"><h1>Two</h1></section>', 'sections/s2/style.css': '[data-section="s2"] h1{top:0}' };
 
 const dirs = []; after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-const awkward = () => { const d = tmpDir("worca deck 'q$-"); dirs.push(d); return d; };   // also each row's tmpRoot: the bundler's own folder is awkward too
+const awkward = () => { const d = tmpDir("worca deck 'q$-"); dirs.push(d); return d; };
 const empty = (root) => assert.deepEqual(readdirSync(root), [], 'nothing left behind');
 const PNG = Buffer.from([1, 2, 3]); const B64 = PNG.toString('base64');
-/** work/ under `root`: BASE, assets/logo.png and `extra`, with the pitch kit staged as a round stages it. */
 async function deckWorld(extra = {}, root = awkward()) {
   const work = join(root, 'work');
   const put = (rel, data) => { mkdirSync(dirname(join(work, rel)), { recursive: true }); writeFileSync(join(work, rel), data); };
@@ -48,12 +42,12 @@ test('the real bundler from an awkward folder: one file, every asset form embedd
   const plan = { ...DECK, sections: [{ ...DECK.sections[0], parts: ['html', 'css', 'js'] }, DECK.sections[1]] };
   const r = await assembleDeckStandalone({ workDir: work, plan, tmpRoot });
   assert.deepEqual(r.problems, []);
-  const still = new JSDOM(r.html).window.document;   // no scripts run: the kit's own comments quote `<script src=…>` and `no-rail` (deck-stage.js:57, :25)
+  const still = new JSDOM(r.html).window.document;
   assert.equal(still.querySelectorAll('script[src]').length, 0);
   assert.equal(still.querySelector('body deck-stage').hasAttribute('no-rail'), false);
   assert.ok(r.html.includes('window.__DECK_EXPORTED=true'), 'went through the kit');
   assert.ok(r.html.includes("customElements.define('deck-stage'"));
-  for (const form of [`src="data:image/png;base64,${B64}"`, `${B64} 2x`, 'poster="data:', `url(data:image/png;base64,${B64})`]) assert.ok(r.html.includes(form), form);   // P1's inliner keeps url() unquoted; the kit skips data: URLs
+  for (const form of [`src="data:image/png;base64,${B64}"`, `${B64} 2x`, 'poster="data:', `url(data:image/png;base64,${B64})`]) assert.ok(r.html.includes(form), form);
   assert.equal(r.html.includes('data-worca-'), false); assert.equal(r.html.includes(BRIDGE_MARKER), false);
   empty(tmpRoot);
   const win = new JSDOM(r.html, { url: 'http://localhost/deck.html', runScripts: 'dangerously', pretendToBeVisual: true, beforeParse(w) { w.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} }; w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }; } }).window;
@@ -66,27 +60,20 @@ test('the real bundler from an awkward folder: one file, every asset form embedd
 test('problems survive; a remote the kit embedded leaves the list', async () => {
   const r = await assembleDeckStandalone({ workDir: await deckWorld({ 'sections/s1/index.html': '<section data-section="s1" data-label="One"><img src="assets/gone.png"><img src="https://x.dev/a.png"></section>' }), plan: DECK, tmpRoot: awkward() });
   assert.deepEqual(r.problems.map((p) => p.why).sort(), ['missing', 'remote']);
-  // The kit embeds only a Google Fonts link (build-standalone.mjs:345), here the real kit with its fetch stubbed, and the
-  // preconnects are gone before it runs. A remote it leaves stays, its `&` held as `&amp;` in the raw output.
   const dir = awkward(); const preload = join(dir, 'fonts.mjs'); writeFileSync(preload, REALPATH_PRELOAD);
   const kit = (cmd, args, opts) => spawn(cmd, ['--import', pathToFileURL(preload).href, ...args], { ...opts, env: { ...opts.env, REALPATH_LOG: join(dir, 'log') } });
   const two = await deckWorld({ 'sections/s1/index.html': `<section data-section="s1" data-label="One">${FONTS}<img src="https://x.dev/b?c=1&amp;d=2"></section>` });
   const kept = await assembleDeckStandalone({ workDir: two, plan: DECK, tmpRoot: awkward(), spawnImpl: kit });
   assert.ok(kept.html.includes('data:font/woff2;base64,') && !kept.html.includes('fonts.googleapis.com'), 'the kit embedded the fonts');
   assert.deepEqual(kept.problems, [{ ref: 'https://x.dev/b?c=1&d=2', why: 'remote' }]);
-  // Offline the kit keeps the font link, so its remote stays; the preconnects are gone either way.
   const offline = await assembleDeckStandalone({ workDir: two, plan: DECK, tmpRoot: awkward(), spawnImpl: passes() });
   assert.deepEqual(offline.problems.map((p) => p.ref), ['https://fonts.googleapis.com/css2?family=Inter&display=swap', 'https://x.dev/b?c=1&d=2']);
 });
-// Review cycle 4: P1 reports decoded refs, so a search of the raw output misses a remote spelled with an entity, and one
-// search per problem is quadratic. A remote leaves only when the export lost it whole (a preconnect, the font link) and
-// the output, read as P1 reads a page, loads it nowhere.
 test('a remote the output still loads stays: an entity in its URL, another tag loading it, a value the export reshaped', async () => {
   const work = await deckWorld({ 'sections/s1/index.html': String.raw`<section data-section="s1" data-label="One"><img src="https://x&#46;dev/one.png"><link rel="preconnect" href="https://cdn.x.dev/two.png"><img src=" https://cdn&#x2E;x.dev/two.png "><link href="https://fonts.googleapis.com/css2?family=Inter" rel="stylesheet"><style>@import url("https://fonts.googleapis.com/css2?family=Inter");</style><img src="https://x.dev/ src=a\b"></section>` });
   const r = await assembleDeckStandalone({ workDir: work, plan: DECK, tmpRoot: awkward(), spawnImpl: embedsFonts });
   assert.equal(r.html.includes('<link href="https://fonts.googleapis.com'), false, 'the font link was embedded');
   assert.deepEqual(r.problems, ['https://x.dev/one.png', 'https://cdn.x.dev/two.png', 'https://fonts.googleapis.com/css2?family=Inter', String.raw`https://x.dev/ src=a\b`].map((ref) => ({ ref, why: 'remote' })));
-  // An output the walk cannot read whole loses no remote.
   const deep = await deckWorld({ 'sections/s1/index.html': `<section data-section="s1" data-label="One">${FONTS}${'<div>'.repeat(600)}x${'</div>'.repeat(600)}</section>` });
   const d = await assembleDeckStandalone({ workDir: deep, plan: DECK, tmpRoot: awkward(), spawnImpl: embedsFonts });
   assert.deepEqual(d.problems.map((p) => p.ref), ['https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'https://fonts.googleapis.com/css2?family=Inter&display=swap', 'index.html']);
@@ -100,21 +87,16 @@ test('20,000 remotes spelled with an entity keep their problems, in well under a
   assert.ok((used.user + used.system) / 1000 < 1000, `${(used.user + used.system) / 1000} ms of CPU`);
   assert.deepEqual([r.problems.length, r.problems[0], r.problems.at(-1)], [20000, { ref: 'https://x.dev/0.png', why: 'remote' }, { ref: 'https://x.dev/19999.png', why: 'remote' }]);
 });
-/** A bundler that inlines nothing and drops our live script tags, keeping its input page as `seen.page`. */
 const passes = (seen = {}) => (cmd, args) => {
   seen.page = readFileSync(args[1], 'utf8');
   writeFileSync(args[3], seen.page.replace(/<script src="[^"]+"><\/script>/g, ''));
   const c = new EventEmitter(); c.stderr = new EventEmitter(); queueMicrotask(() => c.emit('close', 0, null)); return c;
 };
-/** The Google Fonts snippet: two preconnects and the stylesheet link the kit embeds. */
 const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter&amp;display=swap" rel="stylesheet">';
-/** `passes`, and the first Google Fonts link swapped for a style block, by the kit's own matcher (build-standalone.mjs:345, :367). */
 const embedsFonts = (cmd, args) => {
   writeFileSync(args[3], readFileSync(args[1], 'utf8').replace(/<script src="[^"]+"><\/script>/g, '').replace(/<link[^>]+href="(https:\/\/fonts\.googleapis\.com\/css2[^"]+)"[^>]*>/, '<style>\n@font-face{font-family:Inter}\n</style>'));
   const c = new EventEmitter(); c.stderr = new EventEmitter(); queueMicrotask(() => c.emit('close', 0, null)); return c;
 };
-// Review C1: the bundler realpaths a local ref before its confinement check, and on Windows `\\host\share` is an SMB
-// connection with the user's credentials. A stylesheet link to one of our scripts would make it scan that code for url().
 test('the bundler gets no backslash ref and no stylesheet link into its folder; the problems stay', async () => {
   const seen = {};
   const work = await deckWorld({
@@ -129,10 +111,6 @@ test('the bundler gets no backslash ref and no stylesheet link into its folder; 
     String.raw`escaped \\h\s\c.png`, String.raw`escaped \\h\s\d.png`, String.raw`escaped \\h\s\e.png`, String.raw`escaped \\h\s\g.png`, String.raw`escaped \\h\s\p.png`, String.raw`escaped \\h\s\x.png`, 'missing ./deck-enhance.js?v=1', 'missing deck-stage.js',
     String.raw`remote https://x.dev/a\b.png`, 'remote https://x.dev/f.css']);
 });
-// Review C1, cycle 2: the bundler takes the first `\ssrc` of a tag even inside another attribute's value, reads url()
-// per style block, and reshapes the page between its passes (url() embeds, the export flag before `</head>`, the font
-// link and preconnect swaps). The real bundler runs under a preload that logs every realpathSync of a path holding a
-// backslash, with a Google Fonts stub so the font path runs offline.
 const REALPATH_PRELOAD = `import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 const real = fs.realpathSync;
@@ -171,8 +149,7 @@ test('the real bundler never realpaths a backslash path, whatever the page nests
   assert.deepEqual(leaked, [], 'no backslash path reached realpathSync');
 });
 test('a page the passes cannot settle is refused before the bundler runs', async () => {
-  const nested = (n) => ({ 'sections/s1/index.html': `<section data-section="s1" data-label="One">${'<link rel="pre'.repeat(n)}<link rel="preconnect">${'connect">'.repeat(n)}</section>` });   // each pass's removal makes the next one
-  // Review cycle 4: four passes at most, so a crafted page costs four linear passes, never 32. Two layers settle in three.
+  const nested = (n) => ({ 'sections/s1/index.html': `<section data-section="s1" data-label="One">${'<link rel="pre'.repeat(n)}<link rel="preconnect">${'connect">'.repeat(n)}</section>` });
   for (const n of [40, 3]) {
     const tmpRoot = awkward();
     await assert.rejects(assembleDeckStandalone({ workDir: await deckWorld(nested(n)), plan: DECK, tmpRoot, spawnImpl: () => { throw new Error('spawned'); } }), (e) => e.code === 'IO' && /could not be made safe/.test(e.message), `${n} layers`);
@@ -182,12 +159,9 @@ test('a page the passes cannot settle is refused before the bundler runs', async
   await assembleDeckStandalone({ workDir: await deckWorld(nested(2)), plan: DECK, tmpRoot: awkward(), spawnImpl: passes(seen) });
   assert.equal(seen.page.includes('preconnect'), false, 'two layers settle');
 });
-// Review cycle 3, issue 2: `bundlerSafe` and the output checks run on the server's event loop over text the model wrote.
-// The bundler's own regexes backtrack from every `url(` (cubic on `url(` + spaces), and rescan to the end from every
-// `<style`, `<link` and `<!--` that nothing closes, so the export reads the same matches with linear scans.
 test('pages built to make the bundler\'s matchers backtrack bundle in well under a second of CPU', async () => {
-  const tail = `${'<style>'.repeat(40000)}${'<link rel="preconnect" '.repeat(20000)}${'<!--'.repeat(80000)}`;   // nothing closes them
-  const work = await deckWorld({ 'shell.html': SHELL + tail, 'sections/s1/style.css': `[data-section="s1"]{background:url(${' '.repeat(20000)}}`, 'sections/s2/style.css': `[data-section="s2"]{}${'url('.repeat(200000)}'${' '.repeat(200000)}x` });   // every url( stops at one quote
+  const tail = `${'<style>'.repeat(40000)}${'<link rel="preconnect" '.repeat(20000)}${'<!--'.repeat(80000)}`;
+  const work = await deckWorld({ 'shell.html': SHELL + tail, 'sections/s1/style.css': `[data-section="s1"]{background:url(${' '.repeat(20000)}}`, 'sections/s2/style.css': `[data-section="s2"]{}${'url('.repeat(200000)}'${' '.repeat(200000)}x` });
   const seen = {};
   const cpu = process.cpuUsage();
   await assembleDeckStandalone({ workDir: work, plan: DECK, tmpRoot: awkward(), spawnImpl: passes(seen) });
@@ -195,8 +169,6 @@ test('pages built to make the bundler\'s matchers backtrack bundle in well under
   assert.ok((used.user + used.system) / 1000 < 1000, `${(used.user + used.system) / 1000} ms of CPU`);
   assert.ok(seen.page.endsWith(tail) && seen.page.includes('url(    ') && seen.page.includes('url(url(url('), 'nothing to make safe, so the page went as written');
 });
-// The seed and the bundler's own regexes (build-standalone.mjs :178, :239, :272, :325, :366): each linear scan returns
-// exactly their matches.
 test('the linear scans find exactly what the bundler\'s regexes match', () => {
   const { cssUrls, styleBlocks, linkTags, preconnectLinks, htmlComments } = deckStandalone._testing;
   let seed = 7;
@@ -224,19 +196,17 @@ test('the linear scans find exactly what the bundler\'s regexes match', () => {
     assert.ok(matched > 1000, `${re}: the fuzz reaches matches (${matched})`);
   }
 });
-// Review M3: P1's ref is often not raw output text, so only a remote, the one kind the bundler can embed, may leave the list.
 test('a missing, escaped or too-large problem stays, whatever the output holds', async () => {
   const gone = await deckWorld({ 'sections/s1/index.html': '<section data-section="s1" data-label="One"><div style="background:url(&quot;assets/gone.png&quot;)"></div><img src="assets/gone&#46;jpg"><img src="https://x.dev/kept.png"><link rel="preconnect" href="assets/pre.png"></section>' });
   const r = await assembleDeckStandalone({ workDir: gone, plan: DECK, tmpRoot: awkward(), spawnImpl: passes() });
-  assert.deepEqual(r.problems.map((p) => p.why).sort(), ['missing', 'missing', 'missing', 'remote']);   // the preconnect the export removed too
+  assert.deepEqual(r.problems.map((p) => p.why).sort(), ['missing', 'missing', 'missing', 'remote']);
   const deep = await deckWorld({ 'sections/s1/index.html': `<section data-section="s1" data-label="One">${'<div>'.repeat(600)}<img src="assets/logo.png">${'</div>'.repeat(600)}</section>` });
   const d = await assembleDeckStandalone({ workDir: deep, plan: DECK, tmpRoot: awkward(), spawnImpl: passes() });
   assert.deepEqual(d.problems, [{ ref: 'index.html', why: 'too-large' }]);
 });
-// Review M4: the bundler skips a tag inside a comment, so the output keeps it as written; that is not a script left out.
 test('a script tag in a comment is no script left out; one more than the comments hold is', async () => {
   const work = await deckWorld({ 'sections/s1/index.html': '<section data-section="s1" data-label="One"><!-- <script src="global.js"></script> --><h1>One</h1></section>' });
-  const r = await assembleDeckStandalone({ workDir: work, plan: DECK, tmpRoot: awkward() });   // the real bundler
+  const r = await assembleDeckStandalone({ workDir: work, plan: DECK, tmpRoot: awkward() });
   assert.ok(r.html.includes('<!-- <script src="global.js"></script> -->'));
   assert.ok(r.html.includes('window.G=1;'), 'the live one was inlined');
   const keeps = (cmd, args) => { writeFileSync(args[3], readFileSync(args[1], 'utf8').replace(/<script src="(?!global\.js")[^"]+"><\/script>/g, '')); const c = new EventEmitter(); c.stderr = new EventEmitter(); queueMicrotask(() => c.emit('close', 0, null)); return c; };

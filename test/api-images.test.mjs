@@ -1,7 +1,3 @@
-// test/api-images.test.mjs
-// Design pictures' routes (src/core/images.mjs) against a stubbed upstream image service: the
-// state with no key, the PATCH and its own refusals, the order before PATCH /api/providers/:name,
-// the global guards only for a signed-in person, and the Test picture.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -23,7 +19,6 @@ const jfetch = async (path, opts) => { const r = await realFetch(`${base}${path}
 const post = (path, body) => jfetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 const patch = (path, body) => jfetch(path, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-/** A PNG header: signature, IHDR length 13, `IHDR`, w at 16, h at 20 (33 bytes), then `pad` zeros. */
 function png(w, h, pad = 0) {
   const b = Buffer.alloc(33 + pad);
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0);
@@ -35,7 +30,6 @@ function png(w, h, pad = 0) {
 }
 
 before(async () => {
-  // tools/test.mjs passes the mock flags through; with either set generatePicture never calls upstream.
   delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK;
   homeDir = tmpDir('worca-cc-apiimages-home-');
   worcaHomeDir = tmpDir('worca-cc-apiimages-whome-');
@@ -73,7 +67,7 @@ test('PATCH /api/providers/images: the price rule is a 400 in its own words; mas
 });
 test('a signed-in person reads GET /api/images exactly as GET /api/speech: the global guards only, never a key', async () => {
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // as test/api-chat-home-pins.test.mjs ≈68
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   try {
     const as = { headers: { 'x-test-user': 'ada@example.com' } };
     assert.equal((await jfetch('/api/speech', as)).status, 200);

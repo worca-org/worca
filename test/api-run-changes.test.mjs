@@ -1,7 +1,3 @@
-// test/api-run-changes.test.mjs — Ask for changes on a plain run over the server (plan 08, C5): the /changes route,
-// a round's start and marker, propose_changes, a Watch PR fix round and the guardrails a card-started run inherits.
-// The route cases of api-shape-first that need no feature moved here (08-3, Δ4), with its boot and helpers.
-// Boot = the server-mock-mode recipe (temp home + WORCA_MOCK BEFORE the dynamic import; listen on the MODULE server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -61,8 +57,6 @@ async function pipelineOfRun(runId, ms = 90000) {
   throw new Error(`run ${runId} has no pipeline`);
 }
 const branchRow = (pid) => JSON.parse(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(pid)?.branch || 'null');
-/** The run's branch record once its worktree is set up, then the run is stopped: these cases read only the stored
- *  marker, and a run under the suite's fresh HOME waits at its Clarify questions. */
 async function branchThenStop(runId, ms = 90000) {
   const pid = await pipelineOfRun(runId, ms);
   const t0 = Date.now();
@@ -72,7 +66,6 @@ async function branchThenStop(runId, ms = 90000) {
   await untilSettled(runId);
   return { pid, branch: branchRow(pid) };
 }
-/** A finished plain run on `feat/x` in a real repo, with PR 41 open and a thread that follows it. */
 async function doneRunWithPr(tag) {
   const { persistPrState } = await import('../src/core/artifacts.mjs');
   const dir = gitDir(tag);
@@ -115,7 +108,6 @@ test('s5: a round starts tag-exempt with its origin\'s bare-key tag (saved befor
   assert.deepEqual([block.state, block.card.result.round, block.card.result.pr], ['applied', 2, 41]);
   const { branch } = await branchThenStop(block.card.result.runId);
   assert.deepEqual(branch.roundOf, { pipelineId: id, round: 2, request: 'make it blue' });
-  // The HTTP body cannot claim either: `_cardStart` from a body is not the exemption, `roundOf` from a body is no marker.
   const dir = gitDir('s5-body');
   const bad = await post('/api/run', { prompt: 'x', projectDir: dir, _cardStart: true, tags: ['acme'] });
   assert.equal(bad.status, 400, await bad.clone().text());
@@ -164,9 +156,6 @@ test('the turn context follows the chat\'s newest run link: ctx.followed holds i
   assert.equal(Object.hasOwn(await t.resolveAskContext(createThread().id, {}), 'followed'), false, 'a chat that follows no run has no line');
 });
 
-// Plan 08, C7 (08-5, D18): features are closed, so every finished run takes Ask for changes as a plain run.
-/** Make the run slice 1 of a shipped old Shaper feature, by its rows (the Shaper's own code is not needed). The tables
- *  are an older home's: a fresh one has none since 08-12a. */
 function shippedFeatureOf(pid, fid) {
   addV60Shaper(getDb());
   const now = new Date().toISOString();
@@ -204,7 +193,7 @@ test('s5: a Watch PR fix run started through prWatcherDeps is stored as round 2 
   const before = blocksOf(thread.id).length;
   const runId = `fix-${id}`;
   const r = await testing.prWatcherDeps.startRun({ prompt: 'fix it', projectDir: dir, mock: true, featureBranch: 'feat/x', syncBeforeStart: false },
-    { startedBy: 'pr-watch', runId, roundOf: { pipelineId: id, request: 'fix failing checks', kinds: ['checks'] } });   // no pr_watch_runs reservation here
+    { startedBy: 'pr-watch', runId, roundOf: { pipelineId: id, request: 'fix failing checks', kinds: ['checks'] } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const { pid, branch } = await branchThenStop(runId);
   assert.deepEqual(branch.roundOf, { pipelineId: id, round: 2, request: 'fix failing checks', by: 'watch', kinds: ['checks'] });
@@ -213,14 +202,11 @@ test('s5: a Watch PR fix run started through prWatcherDeps is stored as round 2 
   assert.equal(blocksOf(thread.id).length, before);
 });
 
-// ── Guardrails of card-started runs: inherited from the run they change; a Chat card never lands on Permissive by default ──
-/** Run `fn` on an install whose default set is Permissive (a pre-v81 install). */
 async function onPermissiveDefault(fn) {
   dbPrepare('INSERT OR REPLACE INTO store_meta (key, kind, data) VALUES (?, ?, ?)').run(GUARDRAILS_DEFAULT_META_KEY, 'setting', JSON.stringify('permissive'));
   try { return await fn(); } finally { dbPrepare('DELETE FROM store_meta WHERE key = ?').run(GUARDRAILS_DEFAULT_META_KEY); }
 }
 const setGuardrails = (pid, id) => getDb().prepare('UPDATE pipelines SET guardrails_id = ? WHERE id = ?').run(id, pid);
-/** The set the started run's orchestrator holds, and the note it got about a refused Permissive default; then stop it. */
 async function startedGuardrails(runId) {
   const e = runs.get(runId);
   const got = { id: e.orch.guardrailsId, note: e.orch._guardrailsNote || null };

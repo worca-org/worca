@@ -1,11 +1,3 @@
-// test/ui-log-filter-node-axis.test.mjs
-// P6b — the shared log-filter bar on a v2 (graph) run: the `.log-f-step` select
-// re-purposed as the node select, the `.log-f-exec` execution chip, and the ONE
-// setter behind a footer-row click (applyRunLogFilter) on the run page's Logs tab
-// and the History detail. Own boot idiom (a copy of
-// test/ui-subagent-cycle-split.test.mjs:11-26) plus a WebSocket driver for the
-// Running detail and a fetch-armed History detail (the arm order is the one
-// test/ui-history-graph-log-link.test.mjs:200-215 documents as load-bearing).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,7 +7,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECT = '/tmp/proj';
@@ -49,10 +40,6 @@ const change = (window, el) => el.dispatchEvent(new window.Event('change', { bub
 const $ = (window, sel) => window.document.querySelector(sel);
 const lines = (root) => [...root.querySelectorAll('.log .log-line')].map((n) => n.textContent);
 
-// ── fixtures ────────────────────────────────────────────────────────────────
-// A real-shaped v2 manifest (buildGraphManifest's node/wire cells): when P6a's
-// graph renderer is present it mounts this on the History/Running hosts, so the
-// cells carry everything the shared view reads (ports, x/y, colour).
 const agent = (id, key, label, color) => ({ id, kind: 'agent', key, label, color, x: 0, y: 0, uiPhase: key,
   ports: { inputs: [{ id: 'task', type: 'md', required: true, loop: false, expands: false }], outputs: [{ id: 'out', type: 'md', when: 'always' }], await: true } });
 const MANIFEST = { version: 2, template: { id: 'wf_t', name: 'T' }, graph: {
@@ -63,13 +50,11 @@ const MANIFEST = { version: 2, template: { id: 'wf_t', name: 'T' }, graph: {
     { id: 'w2', from: { node: 'n_b', port: 'out' }, to: { node: 'n_end', port: 'result' }, loop: false }] } };
 const row = (id, nodeId, ordinal, over = {}) => ({ key: id, executionId: id, nodeId, kind: 'cycle', ordinal, cycle: ordinal,
   status: 'done', activeMs: 1, runningSince: null, trigger: { wireIds: [], freshPorts: [] }, ...over });
-// Today's bookend shape (key only, no executionId) + a loop (two Planner rows) + a task slice.
 const STEPS = [
   { key: 'preflight', phase: 'preflight', cycle: 0, status: 'done', activeMs: 5, runningSince: null },
   row('x:n_a:1', 'n_a', 1), row('x:n_a:2', 'n_a', 2), row('x:n_b:1', 'n_b', 1),
   row('x:n_b:1:p1t2', 'n_b', 1, { kind: 'task', title: 'Add schema', parentExecutionId: 'x:n_b:1' }),
 ];
-// The engine's v2 log shape: attributed lines carry nodeId + executionId + cycle (= ordinal); preflight carries none.
 const LINES = [
   { source: 'preflight', level: 'info', text: 'checks', ts: 1 },
   { source: 'planner', level: 'info', text: 'first pass', ts: 2, nodeId: 'n_a', executionId: 'x:n_a:1', cycle: 1 },
@@ -77,9 +62,6 @@ const LINES = [
   { source: 'implementer', level: 'info', text: 'building', ts: 4, nodeId: 'n_b', executionId: 'x:n_b:1:p1t2', cycle: 1 },
 ];
 
-// A registered run with the manifest, the ledger and (optionally) the lines
-// already arrived, opened on its run page's Logs tab (the Running list card no
-// longer carries a log or a filter bar). Returns the `.rd-sec-logs` pane.
 async function liveRun(ctx, { id = 'r1', withLines = true } = {}) {
   const { window, recv } = ctx;
   const np = window.__np;
@@ -88,14 +70,12 @@ async function liveRun(ctx, { id = 'r1', withLines = true } = {}) {
   const r = np.getRun(id);
   np.onState(r, { status: 'running', stepper: MANIFEST, active: [], steps: STEPS });
   if (withLines) for (const l of LINES) np.onLog(r, l);
-  go(window, `running/${id}/details/logs`);   // Details › Live log (the glance is the default)
+  go(window, `running/${id}/details/logs`);
   await settle();
   const sec = $(window, '#run-detail .rd-sec-logs');
   assert.ok(sec, 'the run page has its Live log tab');
   return { np, r, sec };
 }
-
-// ── the run page's Logs tab ─────────────────────────────────────────────────
 
 test('the live record keeps executionId, and the Logs bar re-purposes the step select as the node select', async () => {
   const ctx = await boot();
@@ -110,8 +90,6 @@ test('the live record keeps executionId, and the Logs bar re-purposes the step s
   assert.equal(np.readLogFilterFrom(sec).step, '', 'the step axis is empty in node mode');
   assert.equal(sec.querySelector('.log-f-exec').hidden, true, 'the chip ships hidden');
   assert.equal(np.readLogFilterFrom(sec).execution, '');
-  // A node that first logs AFTER the tab is open: the node facet key is the ONLY
-  // thing that can rebuild the dropdowns (source, level and cycle were seen before).
   np.onLog(r, { source: 'planner', level: 'info', text: 'bound', ts: 5, nodeId: 'n_end', executionId: 'x:n_end:1', cycle: 1 });
   assert.deepEqual([...sel.options].map((o) => o.textContent), ['all nodes', 'Planner', 'Implementer', 'End']);
 });
@@ -159,7 +137,6 @@ test('a manual node or cycle pick on the Logs bar clears the execution chip and 
   assert.equal(sec.querySelector('.log-f-exec').hidden, true);
   assert.equal(sel.value, 'n_b');
   assert.deepEqual(lines(sec).map((t) => /building/.test(t)), [true]);
-  // A level pick is not a broader pick: it leaves the chip alone.
   np.applyRunLogFilter(r, { execution: 'x:n_a:2', node: 'n_a' });
   const lvl = sec.querySelector('.log-f-level');
   lvl.value = 'info';
@@ -176,10 +153,6 @@ test('node-axis repaint rules: a pre-P6 filter literal does not force a repaint 
       r.logFilter = { source: '', level: '', step: '', cycle: '', search: '' };
       assert.equal(np.paintLogFilters(r, sec), false);
     } },
-    // P6a seam (found by the merged-tree CDP run): the footer rows a click comes from
-    // are painted from the LEDGER, while facets.nodes comes from r.logLines. A pick on
-    // a node that has not logged yet must keep the node axis and offer its own option,
-    // or readLogFilterFrom reads `node: ''` back and the reconcile wipes the pick.
     { name: 'a node pick that the log has not produced yet keeps the node axis and survives the next paint', run: async () => {
       const { np, r, sec } = await liveRun(ctx, { id: 'r9', withLines: false });
       assert.deepEqual(r.logLines, [], 'no line has arrived: facets.nodes is empty');
@@ -196,8 +169,6 @@ test('node-axis repaint rules: a pre-P6 filter literal does not force a repaint 
     } },
   ]);
 });
-
-// ── the History detail ──────────────────────────────────────────────────────
 
 const KEY = 'proj-alpha-abcd1234';
 const ID = 'fcec04e8';
@@ -240,7 +211,6 @@ async function openLogsTab(window) {
   return $(window, '#hist-detail .hd-sec[data-sec="logs"]');
 }
 
-// Each row opens its own History boot: the parked-intent row needs a Logs tab nobody built yet.
 test('History Logs: manifest labels on the node select, __setLogFilter drives node + chip (cleared by chip/manual pick), and an intent parked before the fetch drains exactly once', async () => {
   await checkRows([
     { name: 'History Logs: manifest labels on the node select; __setLogFilter drives node + chip; chip click and a manual pick clear it', run: async () => {
@@ -267,7 +237,6 @@ test('History Logs: manifest labels on the node select, __setLogFilter drives no
       assert.equal(chip.hidden, true, 'a manual node pick clears the chip');
       assert.equal(sel.value, 'n_b', 'and the pick survives');
       assert.deepEqual(lines(sec).map((t) => /building/.test(t)), [true]);
-      // A node the run never logged under is offered (once) so the empty pane reads honestly.
       sec.__setLogFilter({ node: 'n_end' });
       sec.__setLogFilter({ node: 'n_end' });
       assert.equal([...sel.options].filter((o) => o.value === 'n_end').length, 1);
@@ -293,9 +262,6 @@ test('History graph: a v2 card (.node[data-node-id]) is a labelled link whose cl
   const held = new Promise((res) => { release = res; });
   const { window } = await boot({ fetchHandler: historyArms({ detail: () => held.then(() => ok(DETAIL)) }) });
   go(window, `history/${KEY}/${ID}`);
-  // openHistDetail mounts the screen synchronously; the painter is parked on the
-  // detail fetch. Plant a v2 card the way P6a's renderer stamps one, THEN let the
-  // fetch land so wireHdGraphLogLinks' a11y pass sees it.
   const graph = $(window, '#hist-detail .hd-graph');
   const card = window.document.createElement('div');
   card.className = 'node node-agent run-node';
@@ -310,7 +276,6 @@ test('History graph: a v2 card (.node[data-node-id]) is a labelled link whose cl
   assert.equal(card.getAttribute('aria-label'), 'Show the log of Planner below the workflow');
   const sec = $(window, '#hist-detail .hd-sec[data-sec="logs"]');
   assert.equal(sec.dataset.loaded, undefined, 'the Logs tab starts unbuilt (parked-intent path)');
-  // The drawer follows the Logs tab's level: History Logs is Expert, so Advanced gets nothing.
   const level = window.document.documentElement.dataset.level;
   window.document.documentElement.dataset.level = 'advanced';
   click(window, card);

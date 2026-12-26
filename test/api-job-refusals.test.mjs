@@ -1,6 +1,3 @@
-// test/api-job-refusals.test.mjs — a job with no model (Claude Code signed out, its role empty) answers 409
-// model-role-unset on the run overview and PR description routes, and generateOverview itself throws the refusal.
-// In-process like test/api-pinpoint-model.test.mjs; nothing is spawned (the refusal comes before any runner call).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

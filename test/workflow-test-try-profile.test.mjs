@@ -1,5 +1,3 @@
-// test/workflow-test-try-profile.test.mjs — what a workflow test's try changes about a run (try-profile.mjs): asked on
-// every run, "nothing" for one that is no try, and still in force when a paused try is stopped from its saved row.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +15,6 @@ import { tryProfileOf } from '../src/core/workflow-tests/try-profile.mjs';
 useTempHome(after);
 const engine = ENGINES[0];
 
-/** A run paused in its first step, in a project whose own pre-commit hook leaves a file beside the repository. */
 async function pausedRun(extra) {
   const dir = templateRepo('tryprofile', { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' } });
   const ran = join(dir, '.git', 'the-hook-ran');
@@ -47,7 +44,6 @@ test('stopping a paused try commits its work with git under the guard: the copy\
     { name: 'any other run', extra: {}, hookRuns: true },
   ].map(({ name, extra, hookRuns }) => ({ name, run: async () => {
     const { dir, id, feature, ran } = await pausedRun(extra);
-    // What the stop route does: a harness that gets the saved row and none of the options the try was started with.
     const stopper = engine.create({ projectDir: dir, auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
     assert.equal(stopper.opts.workflowTest, undefined);
     assert.equal((await stopper.stopPaused('local')).status, 'stopped');

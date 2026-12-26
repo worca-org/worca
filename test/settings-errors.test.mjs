@@ -1,6 +1,3 @@
-// test/settings-errors.test.mjs
-// POST /api/settings answers (#555): settingsErrorReply maps a src/core validator message, given
-// the body key being validated, to { error: <the user's words>, field: <body path> }.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { settingsErrorReply, SETTINGS_FIELD_LABELS } from '../src/core/settings-errors.mjs';
@@ -8,7 +5,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 
 const NO_KEY = /\b[a-z]+[A-Z][a-z]\w*\b|\b(?:askWeb|memoryDefrag|workspaceScan|nightMode|actions|sync|schedule|criteria|chat|search)\.\w+/;
-// [raw validator message (verbatim from src/core), ctx, field, error]
 const cases = [
   ['actions: the low port must not be above the high port', 'actions', 'actions.portRange', 'The low port can’t be higher than the high port.'],
   ['actions.portLow must be a whole number from 1024 to 65535', 'actions', 'actions.portLow', '“Low port” must be a whole number from 1024 to 65535.'],

@@ -1,8 +1,3 @@
-// test/skills-pipeline-engine.test.mjs — skills registry design §4.3 on another engine: a Codex, Copilot or
-// Cursor run gets its set skills in the checkout's `.agents/skills`, mounted by the run-context assembly with
-// every other skill (renamed `<set slug>-<name>` on a clash, recorded in injectedPaths, kept out of commits,
-// removed at teardown, mounted again on resume). Mock runs through the real dispatcher; sets built through the
-// real store and library APIs under a temp WORCA_HOME. No engine binary is spawned.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -19,12 +14,10 @@ import { skillLayerText, skillHooksIgnoredText } from '../src/core/skills-regist
 
 useTempHome(after);
 
-const WIN_SYMLINK = { skip: process.platform === 'win32' };   // a folder link needs a privilege there
+const WIN_SYMLINK = { skip: process.platform === 'win32' };
 const AGENTS = join('.agents', 'skills');
 const auditOf = async (orch) => (await readPipeline(orch.projectDir, orch.state.id)).auditMarkdown;
 
-/** Runners that record, at spawn time, the plugin dirs a dispatch carries and the set skills in the checkout.
- *  `pause`: the first producer dispatch pauses the run and hangs until aborted (test/mcp-pipeline-run.test.mjs). */
 function runners(seen, holder, names, { pause = false } = {}) {
   let hang = pause;
   const record = (ctx) => {
@@ -48,7 +41,6 @@ function runners(seen, holder, names, { pause = false } = {}) {
   };
 }
 
-/** A mock run on `engine` over a fixture project; `names` are the folders to look for in `.agents/skills`. */
 function codexRun(dir, names, { engine = 'codex', pause = false, ...opts } = {}) {
   const seen = [];
   const holder = { key: projectKey(dir) };
@@ -104,7 +96,6 @@ test('a set skill whose SKILL.md declares hooks still mounts; the run warns once
   const { orch, seen } = codexRun(dir, ['deploy-checklist'], { engine: 'cursor' });
   const hooked = skillFolder('deploy-checklist');
   writeFileSync(join(hooked, 'SKILL.md'), '---\nname: deploy-checklist\ndescription: d\nhooks:\n  PreToolUse: []\n---\n');
-  // The resolver's row points at a folder whose frontmatter declares hooks (the library import keeps it as is).
   const real = orch._skillRegistry.bind(orch);
   orch._skillRegistry = async (o) => {
     const r = await real(o);
@@ -123,7 +114,7 @@ test('resume mounts them again before the first spawn, like every other skill la
   const { orch, seen: before } = codexRun(dir, ['deploy-checklist'], { pause: true });
   assert.equal((await orch.run()).status, 'paused');
   assert.deepEqual(before[0].mounted, ['deploy-checklist']);
-  rmSync(join(before[0].wt, AGENTS), { recursive: true, force: true });   // a mount lost while the run sat paused
+  rmSync(join(before[0].wt, AGENTS), { recursive: true, force: true });
   const seen = [];
   const holder = { key: projectKey(dir) };
   holder.orch = createOrchestrator({ projectDir: dir, auto: true, guardrailsId: 'permissive', claude: { mock: true, engine: 'codex' }, runners: runners(seen, holder, ['deploy-checklist']),
@@ -161,7 +152,6 @@ test('a Claude-default run with a step on Codex mounts the set skills in .agents
 
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'core.quotePath=false', ...args], { encoding: 'utf8' });
 const skillText = (name, body = 'ours') => `---\nname: ${name}\ndescription: d\n---\n${body}\n`;
-/** A project that commits a skill in each folder of `skills`, and `local`, one it does not commit: Worca mounts that one. */
 function shipsSkills(skills, { local, link = null }) {
   const dir = gitDir('skills-own');
   const put = (at, name) => { mkdirSync(join(dir, at), { recursive: true }); writeFileSync(join(dir, at, 'SKILL.md'), skillText(name)); };
@@ -174,7 +164,6 @@ function shipsSkills(skills, { local, link = null }) {
 }
 
 test('a finished run keeps the project\'s own skills in its commit, wherever a link leads worca\'s mounts to', WIN_SYMLINK, async () => {
-  /** Runs the project, `act(checkout)` in its first step, and answers what the kept branch holds. */
   const finished = async (dir, engine, act, { pause = false } = {}) => {
     let acted = false; let mounted = null; let hang = pause;
     const step = (orch) => async (ctx) => {

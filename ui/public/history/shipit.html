@@ -1,19 +1,9 @@
-    <!-- ===== "Create PR" confirm modal (History detail) ===== -->
-    <!-- No z-index of its own: #confirm-modal.viewer-modal{z-index:60} (design-system/viewer-modal.css)
-         exists because #confirm-modal precedes #plugin-modal in the DOM, and this
-         dialog never coexists with another overlay — the Escape guard and the
-         double-open guard keep them mutually exclusive. -->
     <div id="shipit-modal" class="viewer-modal hidden" role="dialog" aria-modal="true" aria-label="Create PR">
       <div class="card shipit-card dlg">
         <div class="dlg-head">
           <h2 class="shipit-title">Create PR</h2>
         </div>
         <div class="dlg-body">
-          <!-- Zone 2, Into: base remote and base branch on one row; with one remote only the branch (D5).
-               `.shipit-remotes` is filled from GET /api/pr/remotes on open; hidden until the list arrives and stays
-               hidden when it cannot be loaded (the server then applies its own defaults). The base-branch pick
-               replaces the plain `.shipit-base` name once the choices are known; while it is hidden the POST omits
-               baseBranch. -->
           <section class="shipit-zone shipit-into" aria-labelledby="shipit-into-label">
             <span class="shipit-zone-label" id="shipit-into-label">Into</span>
             <div class="shipit-into-row" data-cols="1">
@@ -34,13 +24,9 @@
               </span>
             </div>
             <small class="shipit-remotes-hint hint"></small>
-            <!-- Sync before run (#527): the base moved on the remote since this run started. -->
             <small class="hint warn" id="shipit-base-warn" hidden></small>
-            <!-- Base conflicts (#620): the stored local check while no PR exists. Painted by paintShipItBaseCheck. -->
             <small class="hint shipit-basecheck" hidden></small>
           </section>
-          <!-- One ship flow (slice 2): a chain's or a user group's PRs, One or N stacked, with the suggestion under it.
-               Painted by ship-group-dialog.mjs; hidden for a single run and a workspace run. -->
           <section class="shipit-zone shipit-prs" aria-labelledby="shipit-prs-label" hidden>
             <span class="shipit-zone-label" id="shipit-prs-label">Pull requests</span>
             <div class="shipit-prs-opts" role="radiogroup" aria-labelledby="shipit-prs-label" aria-describedby="shipit-prs-hint">
@@ -50,13 +36,7 @@
             <small class="hint shipit-prs-one-why" id="shipit-prs-one-why" hidden></small>
             <small class="hint shipit-prs-hint" id="shipit-prs-hint" hidden></small>
           </section>
-          <!-- Workspace runs: one row per affected member repo (tick box, branch → base,
-               push/base remotes, per-repo status). Built by openShipItWsModal. -->
           <div id="shipit-repos" class="shipit-repos" hidden></div>
-          <!-- Zone 3, the PR itself: title, description (Write / Preview / Generate), Draft. The description is
-               optional and reset to empty on every open; empty = the PR body is the title, as before. Its own error
-               line keeps a failed draft off "Not shipped". Draft is opt-in per PR (off on every open); the
-               "Will close" line names the run's GitHub issue source (GET /api/pr/remotes `issue`). -->
           <section class="shipit-zone shipit-desc" aria-labelledby="shipit-pr-label">
             <span class="shipit-zone-label" id="shipit-pr-label">Title and description</span>
             <input id="shipit-title-input" class="input shipit-title-input" type="text" maxlength="256" aria-label="PR title" />
@@ -68,9 +48,6 @@
               <button type="button" class="shipit-generate-stop btn btn-sm" hidden>Stop</button>
               <button type="button" class="shipit-generate btn btn-sm btn-quiet">Generate</button>
             </div>
-            <!-- The editor and its preview share one box so the Generate veil can lie over whichever is showing: a
-                 shimmer sweep that also swallows clicks while the textarea is read-only. `.is-generating` +
-                 aria-busy toggle it (setShipItGenerating); the veil itself is decoration. -->
             <div class="shipit-desc-field" aria-busy="false">
               <textarea id="shipit-desc-input" class="shipit-desc-input textarea" rows="5" aria-label="Description" placeholder="Describe this change, or use Generate"></textarea>
               <div class="shipit-desc-preview md-preview viewer" hidden></div>
@@ -82,11 +59,7 @@
               <small class="shipit-closes hint" hidden></small>
             </div>
           </section>
-          <!-- The per-run note stands in for the hidden Title and description zone (ship-group-dialog.mjs). -->
           <p class="shipit-slice-note" hidden></p>
-          <!-- Zone 4, After it opens: Watch PR (starts from the project's Watch new pull requests setting, s4), and
-               the Shaper s4 release row (history/release-row.mjs), collapsed on every open; the workspace dialog hides
-               it. No data-min-level: the controls show wherever the modal does (docs/ui-levels.md, History). -->
           <section class="shipit-zone shipit-after" aria-labelledby="shipit-after-label">
             <span class="shipit-zone-label" id="shipit-after-label">After it opens</span>
             <label class="switch-row" for="shipit-watch-input"><input id="shipit-watch-input" class="sw-input shipit-watch-input" type="checkbox" role="switch" aria-describedby="shipit-watch-help" /><span class="switch" aria-hidden="true"></span><span class="switch-label">Watch PR</span></label>
@@ -105,9 +78,6 @@
       </div>
     </div>
 
-    <!-- ===== Publish branch modal (History detail, #618) ===== -->
-    <!-- One row per repo whose branch is here (a workspace run: per member, each with a tick);
-         the push remote is the Ship-it dialog's default (GET /api/pr/remotes). No PR opens. -->
     <div id="publish-modal" class="viewer-modal hidden" role="dialog" aria-modal="true" aria-label="Publish branch">
       <div class="card publish-card dlg">
         <div class="dlg-head">

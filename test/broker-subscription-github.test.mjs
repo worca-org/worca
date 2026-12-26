@@ -1,11 +1,3 @@
-// test/broker-subscription-github.test.mjs
-// Two per-person credentials beyond API keys (docs/credential-broker.md):
-//  - a Claude subscription token (sk-ant-oat…): sent as a Bearer with the OAuth beta,
-//    verified with a one-token message, recorded without a price, and in multi mode only
-//    used by spawns that run under their person's own agent user;
-//  - "push as me": a person's GitHub user token, handed to worca for one git/gh call
-//    (/internal/github-token), renewed when it is about to expire, never proxied to agents.
-// A fake provider and a fake GitHub stand in for the real ones.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -184,7 +176,6 @@ test('/internal/github-token: not connected, then a pasted token, then an expiri
   assert.equal(r.body.token, PAT);
   assert.equal(r.body.expiresAt, null);
 
-  // A GitHub App user token that expires in a minute: the broker renews it with the refresh token.
   const nearly = githubSecretOf({ token: GH_OLD, refreshToken: 'ghr_1', expiresIn: 60 });
   assert.equal((await broker.service.saveCredential('dee@acme.dev', 'github', nearly)).ok, true);
   r = await internal('POST', '/internal/github-token', { person: 'dee@acme.dev' });
@@ -192,7 +183,6 @@ test('/internal/github-token: not connected, then a pasted token, then an expiri
   assert.equal(r.body.token, GH_NEW);
   const refresh = ghCalls.filter((c) => c.url === '/login/oauth/access_token').at(-1);
   assert.equal(JSON.parse(refresh.body).client_id, 'Iv23liTestClient');
-  // Stored renewed: the next call needs no refresh.
   const before = ghCalls.length;
   r = await internal('POST', '/internal/github-token', { person: 'dee@acme.dev' });
   assert.equal(r.body.token, GH_NEW);
@@ -240,7 +230,6 @@ test('store: an older database gains the new columns without losing rows', async
     const s1 = openStore(path);
     s1.insertUsage({ billTo: 'ada@acme.dev', slot: 'anthropic', usd: 1.5 });
     s1.close();
-    // Simulate the first release's schema: drop the added columns.
     const db = new DatabaseSync(path);
     db.exec('ALTER TABLE usage DROP COLUMN plan; ALTER TABLE credentials DROP COLUMN kind; ALTER TABLE tokens DROP COLUMN isolated;');
     db.close();

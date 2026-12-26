@@ -1,6 +1,3 @@
-// ui/public/marketplace/install-sheet.mjs — the plugin sheet in install mode (marketplace P4): Review → Install → Set up →
-// Done for one CatalogItem, on P3's shared sheet host (createSheet). Errors stay inside the sheet; every dependency is
-// injected (CONTRACT §3.5), so the tests drive it with a fake page and api.
 import { failedTitle } from '../action-errors.mjs';
 import { createSheet } from '../design-system/layers.mjs';
 import { withButton, fieldError, clearFieldErrors } from '../feedback.mjs';
@@ -12,17 +9,15 @@ export const STALE_SNAPSHOT = 'This plugin snapshot is stale; Refresh the market
 const STALE_RE = /not a valid object name|not a tree object|does not exist/;
 const list = (v) => (Array.isArray(v) ? v : []);
 
-/** The install sheet controller. open(target) takes a CatalogItem or { name, marketplace }; it returns true when the
- *  sheet opened (false: installed → openManage, or not found → a toast). */
 export function createInstallSheet({ doc, win, page, deps }) {
   let sheet = null;
   let item = null;
   let needsGit = false;
-  let saved = {};            // channelId -> the values its Save sent (Done's "Notifies …" line)
-  let names = {};            // task source id -> displayName (Set up headings)
-  let epoch = 0;             // bumped by open(): an answer from an earlier opening paints and sends nothing
-  let installing = false;    // an install POST is out, or its Set up still loads: one at a time (LC-P4-30)
-  const edited = new WeakSet();   // .mk-setup sections typed in since they were rendered
+  let saved = {};
+  let names = {};
+  let epoch = 0;
+  let installing = false;
+  const edited = new WeakSet();
 
   const mine = () => !!sheet && sheet.panel.dataset.mode === 'install';
   const live = (e = epoch) => mine() && sheet.isOpen() && e === epoch;
@@ -43,7 +38,6 @@ export function createInstallSheet({ doc, win, page, deps }) {
     return same[0] ?? null;
   }
 
-  // Safari leaves focus on <body> after a mouse click: the opener is then the tile that carries the item's key.
   function openerFor(key) {
     const active = doc.activeElement;
     if (active && active !== doc.body) return active;
@@ -51,9 +45,6 @@ export function createInstallSheet({ doc, win, page, deps }) {
     return active;
   }
 
-  // One repaint: head (steps), body, foot. Focus goes to `focus`, else — when the repaint took it out of the sheet's
-  // controls (or holdFocus parked it on the panel) — to the foot's last action, so it never falls to the page behind
-  // the modal sheet (review B M4).
   function paint(step, body, buttons, { focus = null } = {}) {
     sheet.replace({ head: renderSheetHead(doc, item, { step }), body, foot: buttons });
     sheet.setKind(step === 2 ? 'form' : 'viewer');
@@ -63,7 +54,6 @@ export function createInstallSheet({ doc, win, page, deps }) {
     target?.focus();
   }
 
-  // Chromium moves focus to <body> when the focused button turns disabled (busy): park it on the panel instead.
   function holdFocus() {
     const a = doc.activeElement;
     if (!a || a === doc.body || a.disabled) sheet.panel.focus();
@@ -71,17 +61,17 @@ export function createInstallSheet({ doc, win, page, deps }) {
 
   function paintReview({ step = 0, error = null, retry = false } = {}) {
     const cancel = button(doc, 'Cancel', { variant: 'quiet', data: { act: 'cancel' } });
-    const canInstall = !needsGit && !!item.source?.sha && !installing;   // another install still out: Cancel only (LC-P4-30)
+    const canInstall = !needsGit && !!item.source?.sha && !installing;
     const buttons = canInstall ? [cancel, button(doc, retry ? 'Try again' : 'Install', { variant: 'primary', data: { act: 'install' } })] : [cancel];
     paint(step, renderReview(doc, item, { needsGit, error }), buttons);
   }
 
   async function install(ev) {
     // Why: The second click of a double click on a tile can land on Install and install the plugin unseen.
-    if (ev.detail > 1 || ev.target.closest?.('[data-act]')?.dataset.fbState) return;   // a dblclick's 2nd half; ✓ Install until Set up paints
+    if (ev.detail > 1 || ev.target.closest?.('[data-act]')?.dataset.fbState) return;
     const e = epoch;
     const it = item;
-    if (installing) return;   // one install at a time (LC-P4-30): SM70 may close the sheet mid-install, ✓ Install turns idle
+    if (installing) return;
     installing = true;
     try {
       const cancel = button(doc, 'Cancel', { variant: 'quiet', data: { act: 'cancel' } });
@@ -97,7 +87,7 @@ export function createInstallSheet({ doc, win, page, deps }) {
       }, { busy: 'Installing…', done: 'Install' });
       if (e === epoch) { sheet.setBusy(false); cancel.disabled = false; }
       const r = out.r;
-      if (!r?.ok) installing = false;   // a refusal frees it before the repaint offers Try again
+      if (!r?.ok) installing = false;
       if (r?.ok) {
         deps.invalidateAgentCaches?.();
         void page.load();
@@ -107,7 +97,7 @@ export function createInstallSheet({ doc, win, page, deps }) {
       if (!live(e)) return;
       if (r?.status === 409 && r.data?.code === 'GIT_MISSING') { needsGit = true; paintReview(); return; }
       const msg = r?.data?.error || '';
-      if (/is already installed/.test(msg)) {   // the catalog was stale (installed elsewhere): manage it (LC-P4-19)
+      if (/is already installed/.test(msg)) {
         void page.load();
         close();
         page.act('openManage', it.name);
@@ -140,7 +130,7 @@ export function createInstallSheet({ doc, win, page, deps }) {
     const it = item;
     const body = sheet.body;
     const skip = sheet.foot.querySelector('[data-act="skip"]');
-    if (skip) skip.disabled = true;      // Skip closes at once (layer.close ignores busy): never while a save is out
+    if (skip) skip.disabled = true;
     sheet.setBusy(true);
     const r = await withButton(btn, async () => {
       holdFocus();
@@ -158,7 +148,7 @@ export function createInstallSheet({ doc, win, page, deps }) {
           if (!live(e)) return { ok: false };
           if (!p?.ok) { fieldError(el.querySelector('.mk-profile-id'), p?.data?.error || 'could not create the profile'); return { ok: false }; }
         }
-        const { newProfile, ...req } = c;   // model secrets: { target, values }
+        const { newProfile, ...req } = c;
         const put = await deps.api('PUT', url(it, '/config'), req);
         if (!live(e)) return { ok: false };
         if (!put?.ok) {
@@ -174,8 +164,8 @@ export function createInstallSheet({ doc, win, page, deps }) {
     if (e !== epoch) return;
     sheet.setBusy(false);
     if (skip) skip.disabled = false;
-    if (doc.activeElement === sheet.panel) btn.focus();       // a refused PUT: back on Save
-    if (r.ok && live(e)) { sheet.setKind('form'); await goDone(e); }   // saved: Escape no longer asks while Done loads
+    if (doc.activeElement === sheet.panel) btn.focus();
+    if (r.ok && live(e)) { sheet.setKind('form'); await goDone(e); }
   }
 
   async function switchProfile(sel) {
@@ -198,8 +188,8 @@ export function createInstallSheet({ doc, win, page, deps }) {
     }
     const fresh = renderSetupFields(doc, next, { mode: 'install' });
     sec.replaceWith(fresh);
-    fresh.querySelector('.mk-profile-sel')?.focus();         // the old select left with focus (review B M4)
-    if (![...sheet.body.querySelectorAll('.mk-setup')].some((x) => edited.has(x))) sheet.setKind('form');   // a switch reads; it is no edit
+    fresh.querySelector('.mk-profile-sel')?.focus();
+    if (![...sheet.body.querySelectorAll('.mk-setup')].some((x) => edited.has(x))) sheet.setKind('form');
   }
 
   async function goDone(e) {
@@ -240,7 +230,6 @@ export function createInstallSheet({ doc, win, page, deps }) {
 
   function close() { sheet?.close(); }
 
-  // SM70: leaving #marketplace (Back, a shortcut) closes the sheet; an install already out still finishes server-side.
   function onHash() {
     if (live() && !String(win.location?.hash ?? '').startsWith('#marketplace')) close();
   }
@@ -257,16 +246,16 @@ export function createInstallSheet({ doc, win, page, deps }) {
       close();
       page.act('browse', { adds: item.iconKind });
     } else {
-      close();                 // landing / connectors: the link navigates on its own (SM70)
+      close();
     }
   }
 
   function onClick(ev) {
-    if (!mine()) return;       // SM55: P6's manage and update sheets share this panel
+    if (!mine()) return;
     const a = ev.target.closest?.('[data-link]');
     if (a && sheet.panel.contains(a)) { onLink(ev, a); return; }
     const b = ev.target.closest?.('[data-act]');
-    if (!b || !sheet.panel.contains(b) || b.dataset.act === 'close') return;   // P3's closeButton closes the layer itself
+    if (!b || !sheet.panel.contains(b) || b.dataset.act === 'close') return;
     const act = b.dataset.act;
     if (act === 'cancel' || act === 'done') close();
     else if (act === 'install') void install(ev);
@@ -276,7 +265,7 @@ export function createInstallSheet({ doc, win, page, deps }) {
   }
 
   function onInput(ev) {
-    if (!mine() || ev.target.classList?.contains('mk-profile-sel')) return;   // a select fires input too
+    if (!mine() || ev.target.classList?.contains('mk-profile-sel')) return;
     const sec = ev.target.closest?.('.mk-setup');
     if (sec) edited.add(sec);
   }
@@ -289,12 +278,12 @@ export function createInstallSheet({ doc, win, page, deps }) {
     const found = resolve(target);
     if (!found) {
       const name = target?.name;
-      if (name && list(page.state.plugins).some((p) => p?.name === name)) { page.act('openManage', name); return false; }   // installed; no marketplace lists it now
+      if (name && list(page.state.plugins).some((p) => p?.name === name)) { page.act('openManage', name); return false; }
       const hint = target?.marketplace || '';
       if (name) deps.notify({ tone: 'err', title: name, detail: `not found in a synced marketplace; refresh marketplaces${hint ? ` (the policy names ${hint})` : ''}.` });
       return false;
     }
-    if (live() && item?.key === found.key) return true;   // already on screen for it: keep its step and what was typed (LC-P4-31)
+    if (live() && item?.key === found.key) return true;
     if (found.installed) { page.act('openManage', found.name); return false; }
     const opener = openerFor(found.key);
     item = found;
@@ -309,7 +298,7 @@ export function createInstallSheet({ doc, win, page, deps }) {
       sheet.panel.addEventListener('input', onInput);
       sheet.panel.addEventListener('change', onChange);
     }
-    sheet.setBusy(false);                 // a busy flag left by an opening another controller took over
+    sheet.setBusy(false);
     sheet.panel.dataset.mode = 'install';
     paintReview();
     sheet.open(opener);

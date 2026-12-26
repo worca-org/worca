@@ -1,15 +1,11 @@
-// test/run-needs.test.mjs — the row that needs you (run page restyle plan 2, C3): the one arbiter, ui/public/run-needs.mjs,
-// that lists every true case most urgent first; the Progress card paints the first. Pure: no DOM, no clock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-// Loaded per test, so a missing export fails each test by name instead of the whole file at once.
 const load = () => import('../ui/public/run-needs.mjs');
 
 const ORDER = ['question', 'kept', 'cost', 'usage-limit', 'error-pause', 'paused', 'failed', 'stopped', 'watch-stopped', 'fixing',
   'conflicts', 'checks-failing', 'sandbox-review', 'network', 'away', 'warnings', 'scope'];
 const ids = (needs) => needs.map((n) => n.id);
-/** Each action as [id, kind, label, title, minLevel, disabled, menuLabel]: what it says, and who may see and press it (I12). */
 const acts = (need) => need.actions.map((a) => [a.id, a.kind, a.label, a.title, a.minLevel, a.disabled, a.menuLabel]);
 const find = (needs, id) => needs.find((n) => n.id === id) || null;
 
@@ -46,7 +42,6 @@ test('the shapes: every need and every action carries every field', async () => 
     'menuLabel', 'minLevel', 'title']);
 });
 
-// ── one test per case, with the canvas's samples ──────────────────────────────────────────────────────────────────
 test('case 1 question: the quote on one line, +1 more, a plain Answer', async () => {
   const { runNeed } = await load();
   const n = runNeed({ status: 'running', state: 'needs-you', ask: ASK() });
@@ -75,7 +70,6 @@ test('case 2 kept: the changes could not be committed, with the patch, Discard a
   assert.equal(n.actions[0].download, PATCH.download);
 });
 
-// 11b (M4 x run 07): kept work the run's steps never write says so, as the head does; Discard and Apply stay.
 test('kept, not written: the row says the steps do not change the project, with Discard and Apply', async () => {
   const { runNeed } = await load();
   const NOT_WRITTEN = 'The changes were left uncommitted: this run\'s steps do not change the project.';
@@ -245,8 +239,6 @@ test('case 17 scope: 1 step touched 2 files outside the checkout, some in anothe
   assert.deepEqual(n.details, { kind: 'scope', scope: SCOPE });
 });
 
-// ── priority ────────────────────────────────────────────────────────────────────────────────────────────────────
-/** One input per case, true on its own. Each input names the fields that make it true; `status` is chosen per pair. */
 const PARTS = {
   question: { ask: ASK() },
   kept: { kept: { provisional: false, patch: PATCH } },
@@ -266,7 +258,6 @@ const PARTS = {
   warnings: { warnings: ['w1'] },
   scope: { scope: SCOPE },
 };
-/** The statuses a case can be true at. */
 const ANY = ['done', 'running', 'paused', 'interrupted', 'error', 'stopped'];
 const STATUSES = {
   question: ['running', 'paused'], kept: ANY, cost: ['paused', 'interrupted'], 'usage-limit': ['paused'],
@@ -274,7 +265,6 @@ const STATUSES = {
   fixing: ['done'], conflicts: ['done'], 'checks-failing': ['done'], 'sandbox-review': ANY, network: ['running'], away: ANY,
   warnings: ANY, scope: ANY,
 };
-/** Two inputs that cannot be merged into one (one pause reason, one watch, one PR problem). */
 const clash = (a, b) => ['pause', 'watch', 'pr'].some((k) => k in PARTS[a] && k in PARTS[b]);
 
 test('priority: for every pair that can both be true, the more urgent case comes first', async () => {
@@ -300,7 +290,6 @@ test('priority: the pairs the table names, including the ones a merged input can
   assert.deepEqual(ids(runNeeds({ status: 'error', ...kept })), ['kept', 'failed']);
   assert.deepEqual(ids(runNeeds({ status: 'stopped', ...kept })), ['kept', 'stopped']);
   assert.deepEqual(ids(runNeeds({ status: 'paused', pause: { reason: 'cost_total', line: 'Paused' } })), ['cost', 'paused']);
-  // 9 and 11: a stopped watch on a PR that conflicts; 10 and 12: a fixing watch on a PR whose checks fail.
   assert.deepEqual(ids(runNeeds({ status: 'done', pr: { ...OPEN, problem: 'conflicts' }, watch: WATCH({ status: 'needs-person', reason: 'base-not-merged' }) })),
     ['watch-stopped', 'conflicts']);
   assert.deepEqual(ids(runNeeds({ status: 'done', pr: { ...OPEN, problem: 'failing' }, watch: WATCH({ watching: true, status: 'fixing' }) })),
@@ -318,7 +307,6 @@ test('priority: two whole inputs', async () => {
     scope: SCOPE, end: { step: 'Implementation', at: '14:19' } })), ['kept', 'failed', 'warnings', 'scope']);
 });
 
-// ── per case ────────────────────────────────────────────────────────────────────────────────────────────────────
 test('question: Answer is a plain button; the gate, one question, a quote with no words or no count, a Prototype ask and an ended run', async () => {
   const { runNeed, runNeeds } = await load();
   const gate = runNeed({ status: 'running', ask: ASK({ kind: 'gate', who: 'Review Implementation', questions: 0, issues: 5, quote: '' }) });
@@ -337,7 +325,6 @@ test('question: Answer is a plain button; the gate, one question, a quote with n
   assert.equal(runNeed({ status: 'running', ask: ASK({ who: '' }) }).text, `A question: "${Q}"`);
   const form = runNeed({ status: 'running', ask: ASK({ kind: 'form', questions: 0, quote: '', heading: 'Plan needs your input' }) });
   assert.deepEqual([form.text, form.more, form.oneLine], ['Plan needs your input', '', false]);
-  // A quote needs both a question and its words: either alone reads the heading.
   const noWords = runNeed({ status: 'running', ask: ASK({ quote: ' \n ' }) });
   assert.deepEqual([noWords.text, noWords.more, noWords.oneLine], ['A question from Implementation', '', false]);
   const noCount = runNeed({ status: 'running', ask: ASK({ kind: 'form', questions: 0, heading: 'Plan needs your input' }) });
@@ -357,7 +344,6 @@ test('question: a quote is cut to 140 code points (an emoji stays whole), one of
   assert.equal(quoteOf(long), `${'x'.repeat(139)}…`);
   const exact = runNeed({ status: 'running', ask: ASK({ quote: 'y'.repeat(140) }) });
   assert.equal(quoteOf(exact), 'y'.repeat(140));
-  // Characters are code points: an emoji is one, and the cut never splits it into a lone surrogate.
   const emoji = String.fromCodePoint(0x1F600);
   const split = runNeed({ status: 'running', ask: ASK({ quote: `${'x'.repeat(138)}${emoji}${'y'.repeat(10)}` }) });
   assert.equal(quoteOf(split), `${'x'.repeat(138)}${emoji}…`, 'the emoji at 139 is kept whole');
@@ -426,13 +412,10 @@ test('conflicts: the watch, canResolvePr, a fixing watch, the base branch and it
   assert.equal(runNeed({ status: 'done', pr: null, base, level: 'nonsense' }).id, 'conflicts', 'an unknown level reads Expert');
   assert.equal(runNeed({ status: 'done', pr: null, base: { ...base, prOpen: true } }), null, 'base.prOpen gives no base branch');
   assert.equal(runNeed({ status: 'done', pr: null, base: { ...base, canResolve: false } }), null);
-  // Issue 1741: a fix run holding the branch keeps the row and drops Fix conflicts.
   const held = runNeed({ status: 'done', pr: null, base: { ...base, fixing: true } });
   assert.deepEqual([held.id, held.text, held.actions], ['conflicts', 'This branch conflicts with main. A fix run is merging it in.', []]);
-  // A Resolve with Watch off: case 10 names the fix run, and case 11 offers no second one.
   const offFixing = runNeeds({ status: 'done', pr, watch: WATCH({ watching: false, status: 'fixing', resolving: true }) });
   assert.deepEqual(offFixing.map((n) => [n.id, n.actions.map((a) => a.id)]), [['fixing', ['watch']], ['conflicts', []]]);
-  // The PR branch needs an open PR; the base branch needs none open.
   assert.deepEqual(ids(runNeeds({ status: 'done', pr: { ...OPEN, open: false, problem: 'conflicts' }, watch: WATCH() })), [],
     'a closed PR raises no PR branch');
   const closed = runNeed({ status: 'done', pr: { ...OPEN, open: false, problem: 'conflicts' }, watch: WATCH(), base });
@@ -442,7 +425,6 @@ test('conflicts: the watch, canResolvePr, a fixing watch, the base branch and it
     assert.equal(runNeeds({ status: 'done', pr: { ...OPEN, problem }, watch: WATCH(), base }).some((n) => n.id === 'conflicts'), false,
       `an open PR (problem "${problem}") raises no base branch`);
   }
-  // {base} is pr.base, else base.name, else the base branch.
   assert.equal(runNeed({ status: 'done', pr, watch: WATCH(), base: { name: 'main', canResolve: false } }).text,
     'This branch conflicts with dev. The pull request cannot merge until that is fixed.', 'pr.base wins over base.name');
   assert.equal(runNeed({ status: 'done', pr: { ...pr, base: '' }, watch: WATCH(), base: { name: 'main', canResolve: false } }).text,
@@ -465,7 +447,6 @@ test('conflicts: Fix in terminal only with base.canResolve at Advanced or Expert
     assert.deepEqual(onPr(null, level), plain, `no base at ${level}`);
   }
   assert.deepEqual(onPr({ name: 'dev', canResolve: true, prOpen: true }, 'simple'), plain, 'not at Simple, even with canResolve');
-  // The base branch is true only with canResolve at Advanced or Expert, so it always carries the item.
   for (const level of ['advanced', 'expert']) {
     assert.deepEqual(shape(runNeed({ status: 'done', pr: null, base: { name: 'main', canResolve: true, prOpen: false }, level })), split, level);
   }
@@ -591,12 +572,10 @@ test('notices: sandbox review, network, warnings, scope and away', async () => {
   assert.equal(runNeeds({ status: 'done', away: { answers: 0, checks: 0 } }).length, 0);
 });
 
-/** Deep-freeze a plain object. */
 function freeze(o) {
   if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) freeze(v); }
   return o;
 }
-/** Every object reachable from `o`. */
 function objectsOf(o, into = new Set()) {
   if (o && typeof o === 'object' && !into.has(o)) { into.add(o); for (const v of Object.values(o)) objectsOf(v, into); }
   return into;
@@ -613,7 +592,6 @@ test('the function is pure (I15): the same input twice gives deep-equal, fresh o
   assert.deepEqual(a, b);
   assert.deepEqual(frozen, freeze(input()), 'the input is unchanged');
   assert.notEqual(a[0], b[0], 'a fresh output each call');
-  // No object is shared with another call or taken from the input, except the scope that the scope need hands on (C3).
   const own = (needs) => objectsOf(needs.map((n) => (n.id === 'scope' ? { ...n, details: null } : n)));
   const inA = own(a);
   const inInput = objectsOf(frozen);

@@ -1,4 +1,3 @@
-// test/ask-workflow-tool.test.mjs — the propose_workflow handler over a fake deps.workflow (spec §8.1, plan PD1/PD17).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAskTools } from '../src/core/ask/tools.mjs';

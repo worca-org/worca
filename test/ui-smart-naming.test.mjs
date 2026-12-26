@@ -1,6 +1,3 @@
-// test/ui-smart-naming.test.mjs — Smart run naming on the New run form (flag smartRunNaming): flag off is inert;
-// flag on: suggested / loading / edited / failed states, the type select, the Start markers, prefill. The manual trigger is in
-// newpipeline-config-first-load.test.mjs: the form keeps the first config it reads, and here that is the debounce one.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -17,9 +14,8 @@ const PROJECTS = [{ name: 'svc-iam', path: '/a/svc-iam', exists: true }];
 const TASK = 'Login redirects back to /login after SSO on Safari';
 const SUGGESTION = { source: 'model', title: 'Fix Safari SSO redirect loop', type: 'fix', slug: 'safari-sso-redirect-loop', branch: 'fix/safari-sso-redirect-loop',
   reason: 'the task reports broken behaviour', types: ['feat', 'fix'], pattern: '{type}/{slug}' };
-const DEBOUNCE_MS = 1000;   // smart-naming.mjs: the pause after the last key
+const DEBOUNCE_MS = 1000;
 
-/** One made-up server, and what it was asked. */
 function makeServer({ suggest = () => SUGGESTION } = {}) {
   const runBodies = []; const calls = [];
   const json = (data, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => data });
@@ -41,8 +37,6 @@ let server = makeServer();
 const app = useSharedApp({ before, beforeEach, after }, {
   resetHash: 'new',
   fetchHandler: (u, opts) => server.handle(u, opts),
-  // A browser throws "Illegal invocation" when setTimeout / clearTimeout run with a `this` that is not the window; Node
-  // and jsdom do not, so this stands in for Chrome, from before the app is loaded.
   setup: () => {
     const strict = (fn) => function (...args) {
       if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
@@ -53,8 +47,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   },
 });
 
-/** New run on a server of the test's own, the project picked and the form empty: a start is what empties it, and it ends
- *  what the last test's suggestions left behind. */
 async function boot({ suggest, on = true } = {}) {
   const { window, document: doc } = app;
   server = makeServer();
@@ -74,12 +66,11 @@ async function boot({ suggest, on = true } = {}) {
 const type = (ctx, el, v) => { el.value = v; el.dispatchEvent(new ctx.window.Event('input', { bubbles: true })); };
 const $ = (ctx, id) => ctx.doc.getElementById(id);
 const chips = (ctx) => ctx.doc.querySelectorAll('.sn-chip').length;
-/** Type the task and let the debounce run out on the test's clock: the call goes out then, not a moment before. */
 async function typeTask(ctx, t) {
   const timers = useAppTimers(t);
   const before = ctx.naming().length;
   type(ctx, $(ctx, 'prompt'), TASK);
-  await timers.settle();                       // the debounce is armed once /api/naming/config answered
+  await timers.settle();
   await timers.advance(DEBOUNCE_MS - 1);
   assert.equal(ctx.naming().length, before, 'no call before the debounce ran out');
   await timers.advance(1);
@@ -167,7 +158,7 @@ test('failed: title stays empty, the branch shows today\'s name without a chip, 
   await timers.settle(10);
   assert.equal(ctx.runBodies[0].featureBranchFallback, true);
   assert.equal('featureBranchSuggested' in ctx.runBodies[0], false);
-  $(ctx, 'featureBranch').value = '';                  // the start emptied the task: the same again, the branch edited
+  $(ctx, 'featureBranch').value = '';
   type(ctx, $(ctx, 'prompt'), TASK);
   await timers.settle();
   await timers.advance(DEBOUNCE_MS);
@@ -214,8 +205,6 @@ test('the clear button empties a suggestion and keeps it from coming back', asyn
   assert.equal($(ctx, 'title').value, '', 'an emptied title is the person\'s choice');
 });
 
-// reset() runs after every Start, flag on or off (1.13.0 regression: the form said "Run not started" for a run that had
-// started). The strict timers above are the browser's; real time, so the app's own timer calls run through them.
 test('browser timers: Start clears the task and reports no error, flag off and on', async () => {
   for (const on of [false, true]) {
     const ctx = await boot({ on });

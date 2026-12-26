@@ -1,6 +1,3 @@
-// test/ui-how-it-works-dialog.test.mjs — the shared "How it works" dialog shell (openGuideDialog)
-// in a bare jsdom: navigation, the last screen's buttons, every close reason, teardown order,
-// the backdrop grace window, key isolation and focus return.
 import { test, describe, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -190,7 +187,6 @@ function boot({ status = { guidesSeen: {} }, postResult = {} } = {}) {
     log: (...a) => state.logs.push(a),
   });
   hiw.mount();
-  // The page's own button: the one its slot was given (the Chats list's follows the route, so it is found by slot).
   const page = (area) => doc.querySelector(`[data-howto-slot="${area}"] > .page-howto`);
   return { window, doc, state, hiw, page, wf: doc.getElementById('wfv-howto-btn'), ws: doc.getElementById('ws-howto-btn'), modal: () => doc.getElementById('how-it-works-modal') };
 }
@@ -213,7 +209,6 @@ describe('howto button', () => {
     assert.equal(b.getAttribute('aria-label'), 'How Runs works');
     assert.equal(b.querySelector('.howto-label'), null);
     assert.equal(b.querySelector('.howto-new').hidden, true);
-    // No text in the dot: it would count as a word of the label and as text on the dot's slate.
     assert.equal(b.querySelector('.howto-new').textContent, '');
     assert.equal(b.querySelector('.howto-new').getAttribute('aria-hidden'), 'true');
     paintHowtoMark(b, true);
@@ -224,7 +219,6 @@ describe('howto button', () => {
     assert.equal(b.dataset.new, 'false');
     assert.equal(b.querySelector('.howto-new').hidden, true);
     assert.equal(b.getAttribute('aria-label'), 'How Runs works');
-    // 32px, for a row whose buttons are 32px: no btn-sm.
     doc.body.innerHTML = howtoButtonHtml({ cls: 'page-howto', area: 'models', label: 'How Models works' });
     assert.deepEqual([...doc.querySelector('button').classList], ['btn', 'btn-quiet', 'btn-icon', 'page-howto']);
   });

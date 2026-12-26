@@ -1,8 +1,3 @@
-// test/ask-script-deps.test.mjs
-// The chat's script bundle (scripts-workbench-design.md §9.1, W19/W20) over a fake io:
-// the user-layer save rules, the overwrite argument, cases normalized before any write,
-// the bench request, the stop-on-abort guard and the trimming a model reads.
-// No store, no bench child, no python probe, no claude.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -31,7 +26,7 @@ const BENCH_RESULT = {
 
 function fakeIo(over = {}, { signal = null } = {}) {
   const calls = [];
-  const rows = new Map();                       // key -> { meta, source, cases }
+  const rows = new Map();
   const io = {
     enabled: () => true,
     userScriptsDir: () => '/h/.worca-cc/scripts',
@@ -156,7 +151,7 @@ test('save: a credential get_script hid is never replaced by the mark it was sho
       const key = `-----BEGIN PRIVATE KEY-----\n${`${'MIIEkeymaterial'.repeat(4)}\n`.repeat(3)}-----END PRIVATE KEY-----`;
       const source = `RO=postgres://ro:a1@db/app\nRW=1\npsql postgres://ro:a1@db/app\npsql -w\npsql postgres://rw:b2@db/app\ncat <<'K'\n${key}\nK\n`;
       const win = `psql postgres://win:c3@db/app\r\n${key.replace(/\n/g, '\r\n')}\r\npause\r\n`;
-      const mine = { id: 'mine', name: 'Mine', inputs: { url: { text: 'amqp://me:d4@mq/x' } } };   // a person's own case, kept beside the script's
+      const mine = { id: 'mine', name: 'Mine', inputs: { url: { text: 'amqp://me:d4@mq/x' } } };
       const cases = [{ id: 'ro', name: 'Reader', inputs: { url: { text: 'postgres://ro:a1@db/app' } } }, { id: 'rw', name: 'Writer', inputs: { url: { text: 'postgres://rw:b2@db/app' } } }];
       const params = [{ id: 'ro', label: 'Reader', default: 'postgres://ro:a1@db/app' }, { id: 'rw', label: 'Writer', default: 'postgres://rw:b2@db/app' }];
       const shown = (v) => JSON.parse(JSON.stringify(v), (_k, x) => (typeof x === 'string' ? redactTagged(x) : x));
@@ -164,7 +159,6 @@ test('save: a credential get_script hid is never replaced by the mark it was sho
       await f.s.save({ key: 'runTests', meta: META({ params }), source, sourceWin32: win, cases });
       f.rows.get('runTests').userCases = [mine];
       const save = (more) => f.s.save({ key: 'runTests', meta: META({ params: shown(params) }), source: shown(source).replace('RW=1', 'RW=2'), sourceWin32: shown(win), cases: shown(cases), overwrite: true, ...more });
-      // The lists may come back in another order: an entry is known by its id.
       const out = await save({ meta: META({ params: shown(params).reverse() }), cases: [...shown(cases).reverse(), shown(mine)] });
       assert.equal(out.ok, true, JSON.stringify(out));
       const [, , meta, sent, sentWin] = written(f)[0];
@@ -197,7 +191,7 @@ test('save: a credential get_script hid is never replaced by the mark it was sho
       assert.deepEqual(await f.s.save({ key: 'copy', meta: META({ key: 'copy', description: `Logs in with ${HIDDEN}` }), source: 'x\n', dryRun: true }), refused);
       assert.equal(written(f).length, 0);
       assert.equal(f.rows.has('copy'), false);
-      f.rows.get('runTests').source = 'echo "AKIA***"\nnpm test\n';   // a person wrote it on the Scripts page
+      f.rows.get('runTests').source = 'echo "AKIA***"\nnpm test\n';
       const out = await f.s.save({ key: 'runTests', meta: META(), source: 'echo "AKIA***"\nnpm run all\n', overwrite: true });
       assert.equal(out.ok, true, JSON.stringify(out));
       assert.equal(written(f)[0][3], 'echo "AKIA***"\nnpm run all\n');
@@ -231,20 +225,16 @@ test('test: the bench request, the collected lines, and a refusal that names wha
   assert.deepEqual(out.result.fired, ['log', 'fail']);
   assert.equal(out.result.log.text, 'npm test\n3 failing');
   assert.equal(out.result.log.lines, 2);
-  // P1c Task 3's own transport sentences — this bundle passes them through unchanged.
   for (const [msg, code] of [['script not found: ghost', 'NOT_FOUND'],
     ['at most 2 bench runs at once — wait for one to finish', 'BUSY']]) {
     const refused = fakeIo({ runBenchOnce: async () => { throw coded(msg, code); } });
     assert.deepEqual(await refused.s.test({ key: 'runTests', cwd: { kind: 'scratch' } }), { ok: false, errors: [msg] });
   }
-  // An execution failure is a RESULT, not a refusal: the model must read it.
   const errored = fakeIo({ runBenchOnce: async () => ({ ...BENCH_RESULT, status: 'error', exitCode: null, error: { message: 'no package.json in cwd', tail: ['npm ERR!'] } }) });
   const bad = await errored.s.test({ key: 'runTests', cwd: { kind: 'scratch' } });
   assert.equal(bad.ok, true);
   assert.equal(bad.result.status, 'error');
   assert.deepEqual(bad.result.error, { message: 'no package.json in cwd', tail: ['npm ERR!'] });
-  // A bare string or a number where { text } belongs is refused HERE: the bench leaves it unbound and
-  // the program then throws on inputs.<port>.path, which reads as the model's bug, not the call's.
   const shape = fakeIo();
   assert.deepEqual(await shape.s.test({ key: 'runTests', inputs: { plan: '# Plan', done: { fired: true }, n: 7 }, cwd: { kind: 'scratch' } }),
     { ok: false, errors: [SCRIPT_ERRORS.inputShape('plan'), SCRIPT_ERRORS.inputShape('n')] });
@@ -282,8 +272,6 @@ test('test: caseId runs the CASE as saved — its folder must be scratch or the 
   await s.save({ key: 'runTests', meta: META(), source: 'npm test\n' });
   rows.get('runTests').cases = cases;
   rows.get('runTests').userCases = [{ id: 'mine', name: 'user layer', inputs: {}, cwd: { kind: 'scratch' }, timeoutMs: null, expect: null }];
-  // The bench ignores the request's cwd/timeout for a case, so the tool's resolved cwd is NOT what runs:
-  // a case in a project other than the pinned one is refused before the bench sees it.
   assert.deepEqual(await s.test({ key: 'runTests', caseId: 'proj', cwd: { kind: 'scratch' }, timeoutMs: 120000, pinnedProjectKey: null }),
     { ok: false, errors: ['case "proj" runs in project "other-00000000", which is not the project pinned for this chat — pin it, or run the case\'s inputs without caseId'] });
   assert.equal((await s.test({ key: 'runTests', caseId: 'proj', cwd: { kind: 'scratch' }, timeoutMs: 120000, pinnedProjectKey: 'mine-00000000' })).ok, false);
@@ -293,7 +281,6 @@ test('test: caseId runs the CASE as saved — its folder must be scratch or the 
   assert.equal(calls.find((c) => c[0] === 'runBenchOnce')[1].caseId, 'proj', 'the case runs through the bench, so expect is evaluated there');
   assert.equal((await s.test({ key: 'runTests', caseId: 'here', cwd: { kind: 'scratch' }, timeoutMs: 120000 })).ok, true);
   assert.equal((await s.test({ key: 'runTests', caseId: 'mine', cwd: { kind: 'scratch' }, timeoutMs: 120000 })).ok, true, 'user-layer cases count too');
-  // The case's timeout (else the script's) replaces the tool's: past the ceiling it is refused, not run.
   assert.deepEqual(await s.test({ key: 'runTests', caseId: 'slow', cwd: { kind: 'scratch' }, timeoutMs: 120000 }),
     { ok: false, errors: ['case "slow" would run for up to 86400 s (its own or the script\'s timeoutMs) — test_script allows 600; lower that timeoutMs or run the case\'s inputs without caseId'] });
   rows.get('runTests').meta.timeoutMs = 601_000;
@@ -357,7 +344,6 @@ test('trimBenchResult caps the verdict, warnings, diffs, error tail, log tail an
       assert.equal(r.outputs.log.bytes, 40000, 'the real size is still reported');
       assert.equal('path' in r.outputs.log, false);
       for (const k of ['envelopePath', 'benchDir']) assert.equal(k in r, false, `${k} is this machine's business`);
-      // The byte cap on a multi-byte log never cuts inside a character.
       const wide = trimBenchResult(BENCH_RESULT, ['é'.repeat(9000)]);
       assert.ok(Buffer.byteLength(wide.log.text, 'utf8') <= ASK_LIMITS.scriptLogMaxBytes);
       assert.equal(wide.log.text.includes('�'), false);
@@ -365,8 +351,6 @@ test('trimBenchResult caps the verdict, warnings, diffs, error tail, log tail an
       assert.deepEqual(clean.outputs.pass, { type: 'void' });
       assert.deepEqual(clean.log, { text: 'one', lines: 1, truncated: false });
       assert.deepEqual(trimBenchResult(null, []).outputs, {});
-      // A case passes only when its run FINISHES: the engine's evaluateExpect is satisfied by { fired: [] }
-      // on a timeout, a stop or an execution error (probed: status 'timeout' beside expect.pass true).
       for (const status of ['timeout', 'stopped', 'error']) {
         const cut = trimBenchResult({ ...BENCH_RESULT, status, expect: { pass: true, diffs: [] } }, []);
         assert.equal(cut.expect.pass, false, `${status} cannot pass`);

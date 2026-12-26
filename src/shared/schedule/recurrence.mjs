@@ -1,22 +1,3 @@
-// src/shared/schedule/recurrence.mjs
-// Recurrence rules for scheduled runs — ONE source for the server, the CLI and the
-// browser (served under /src/shared, like the graph model). Pure: no node: imports,
-// no Date.now() — every function takes its instant.
-//
-// A rule is wall-clock time in an IANA timezone, never a UTC instant: "02:00 every
-// night" must stay 02:00 across daylight-saving changes.
-//
-//   { freq: 'daily'|'weekly'|'monthly', interval: 1..,
-//     weekdays: ['mo',..]            (weekly)
-//     monthDay: 1..31 | 'last'       (monthly)
-//     ONE of:  time: 'HH:MM'                              (once a day)
-//              times: ['HH:MM', ...]                      (2..96 fixed times a day)
-//              step: { minutes: 15..1440, from: 'HH:MM', to: 'HH:MM' }   (every N minutes in a daily range)
-//     tz: 'Europe/Berlin',
-//     anchor: 'YYYY-MM-DD'           (local date the interval counts from)
-//     end: { type:'never' } | { type:'until', until:'YYYY-MM-DD' } | { type:'count', count:n } }
-// Runs of one series are at least MIN_SPACING_MINUTES apart, across midnight too.
-
 export const WEEKDAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'];
 const WD_LONG = { mo: 'Monday', tu: 'Tuesday', we: 'Wednesday', th: 'Thursday', fr: 'Friday', sa: 'Saturday', su: 'Sunday' };
 const WD_SHORT = { mo: 'Mon', tu: 'Tue', we: 'Wed', th: 'Thu', fr: 'Fri', sa: 'Sat', su: 'Sun' };
@@ -26,12 +7,9 @@ export const MISSED_POLICIES = ['run', 'skip'];
 const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MAX_SCAN_DAYS = 366 * 12;
-/** The smallest gap between two runs of one series, in minutes. */
 export const MIN_SPACING_MINUTES = 15;
-/** At most this many fixed times a day (96 = one every 15 minutes). */
 const MAX_TIMES = 96;
 
-/** True when `tz` is a timezone Intl accepts. */
 export function isValidTimeZone(tz) {
   if (typeof tz !== 'string' || !tz) return false;
   try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
@@ -50,7 +28,6 @@ function partsFormatter(tz) {
   return f;
 }
 
-/** Wall-clock parts of instant `ms` in `tz`: { y, m (1-12), d, hh, mm, ss }. */
 export function zonedParts(ms, tz) {
   const out = {};
   for (const p of partsFormatter(tz).formatToParts(new Date(ms))) {
@@ -59,20 +36,13 @@ export function zonedParts(ms, tz) {
   return { y: out.year, m: out.month, d: out.day, hh: out.hour % 24, mm: out.minute, ss: out.second };
 }
 
-/** Offset (ms) of `tz` from UTC at instant `ms` (positive east of Greenwich). */
 function tzOffsetMs(ms, tz) {
   const p = zonedParts(ms, tz);
   return Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm, p.ss) - Math.floor(ms / 1000) * 1000;
 }
 
-/**
- * The UTC instant of a wall-clock time in `tz`. A time that does not exist (spring
- * forward) moves FORWARD past the gap; a time that occurs twice (autumn) resolves to
- * the FIRST occurrence, so a rule fires once.
- */
 export function zonedToUtc({ y, m, d, hh, mm }, tz) {
   const wall = Date.UTC(y, m - 1, d, hh, mm, 0);
-  // The offsets a day either side of the wall time cover every transition.
   const offs = [...new Set([tzOffsetMs(wall - 86400000, tz), tzOffsetMs(wall + 86400000, tz), tzOffsetMs(wall, tz)])];
   const hits = [];
   for (const off of offs) {
@@ -81,36 +51,27 @@ export function zonedToUtc({ y, m, d, hh, mm }, tz) {
     if (p.y === y && p.m === m && p.d === d && p.hh === hh && p.mm === mm) hits.push(t);
   }
   if (hits.length) return Math.min(...hits);
-  // Non-existent local time: read it with the offset in force BEFORE the jump, which
-  // lands the same distance past the gap.
   return wall - Math.min(...offs);
 }
 
 function daysInMonth(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
-/** True when y-m-d is a calendar date that exists (month 1-12, day within the month; leap years included). */
 export function isRealDate(y, m, d) {
   return Number.isInteger(y) && Number.isInteger(m) && Number.isInteger(d) && m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(y, m);
 }
 const notRealDate = (label, y, m, d) => `${label}: "${y}-${pad(m)}-${pad(d)}" is not a valid date`;
-function dowIndex(y, m, d) { return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; } // Monday = 0
+function dowIndex(y, m, d) { return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; }
 function weekdayKey(y, m, d) { return WEEKDAYS[dowIndex(y, m, d)]; }
 function civilDayNumber(y, m, d) { return Math.floor(Date.UTC(y, m - 1, d) / 86400000); }
 function parseDate(s) { const r = DATE_RE.exec(String(s || '')); return r ? { y: +r[1], m: +r[2], d: +r[3] } : null; }
 function pad(n) { return String(n).padStart(2, '0'); }
-/** 'YYYY-MM-DD' of civil parts. */
 export function civilDate({ y, m, d }) { return `${y}-${pad(m)}-${pad(d)}`; }
-/** Today's local date ('YYYY-MM-DD') in `tz` at instant `ms`. */
 export function localDate(ms, tz) { return civilDate(zonedParts(ms, tz)); }
 
-/** 'HH:MM' -> minutes after midnight, or null. */
 function toMinutes(s) { const r = TIME_RE.exec(String(s ?? '')); return r ? Number(r[1]) * 60 + Number(r[2]) : null; }
-/** Minutes after midnight -> 'HH:MM'. */
 function hhmm(min) { return `${pad(Math.floor(min / 60))}:${pad(min % 60)}`; }
 
-/** True when the rule runs more than once a day (a `times` list or a `step`). */
 export function isSubDaily(rule) { return !!(rule && (Array.isArray(rule.times) || rule.step)); }
 
-/** The rule's run times on a matching day, as minutes after local midnight, ascending. */
 export function daySlots(rule) {
   if (Array.isArray(rule.times)) return rule.times.map(toMinutes);
   if (rule.step) {
@@ -121,18 +82,16 @@ export function daySlots(rule) {
   return [toMinutes(rule.time)];
 }
 
-/** True when two matching days can be back to back (the last run of one day meets the first of the next). */
 function hasConsecutiveDays(rule) {
   if (rule.freq === 'daily') return rule.interval === 1;
   if (rule.freq === 'weekly') {
     const idx = rule.weekdays.map((d) => WEEKDAYS.indexOf(d));
     if (idx.some((i) => idx.includes(i + 1))) return true;
-    return rule.interval === 1 && idx.includes(6) && idx.includes(0); // Sunday -> Monday
+    return rule.interval === 1 && idx.includes(6) && idx.includes(0);
   }
-  return false; // monthly: one day a month
+  return false;
 }
 
-/** Why the rule's runs come closer than MIN_SPACING_MINUTES, or null. */
 function spacingError(rule) {
   const head = `Runs must be at least ${MIN_SPACING_MINUTES} minutes apart`;
   if (rule.step && rule.step.minutes < MIN_SPACING_MINUTES) return `${head}: every ${rule.step.minutes} minute${rule.step.minutes === 1 ? '' : 's'} is too often`;
@@ -148,10 +107,6 @@ function spacingError(rule) {
   return null;
 }
 
-/**
- * Validate + normalise a rule. Returns { ok:true, rule } or { ok:false, error }.
- * `todayLocal` ('YYYY-MM-DD') seeds a missing anchor.
- */
 export function normalizeRule(input, { todayLocal = null } = {}) {
   const r = input && typeof input === 'object' && !Array.isArray(input) ? input : null;
   if (!r) return { ok: false, error: 'repeat.rule must be an object' };
@@ -169,7 +124,7 @@ export function normalizeRule(input, { todayLocal = null } = {}) {
     if (mins.some((x) => x == null)) return { ok: false, error: 'rule.times must be HH:MM (24-hour) times' };
     const uniq = [...new Set(mins)].sort((a, b) => a - b);
     if (uniq.length > MAX_TIMES) return { ok: false, error: `rule.times takes at most ${MAX_TIMES} times` };
-    if (uniq.length === 1) out.time = hhmm(uniq[0]); // one time a day is the classic rule
+    if (uniq.length === 1) out.time = hhmm(uniq[0]);
     else out.times = uniq.map(hhmm);
   } else if (r.step != null) {
     const st = r.step && typeof r.step === 'object' && !Array.isArray(r.step) ? r.step : null;
@@ -230,12 +185,10 @@ function matchesDate(rule, y, m, d, anchor) {
   if (rule.freq === 'weekly') {
     if (!rule.weekdays.includes(weekdayKey(y, m, d))) return false;
     if (civilDayNumber(y, m, d) < civilDayNumber(anchor.y, anchor.m, anchor.d)) return false;
-    // Week index counted from the Monday of the anchor's week.
     const monday = (yy, mm2, dd) => civilDayNumber(yy, mm2, dd) - dowIndex(yy, mm2, dd);
     const diff = (monday(y, m, d) - monday(anchor.y, anchor.m, anchor.d)) / 7;
     return diff % rule.interval === 0;
   }
-  // monthly — a day past the month's end clamps to its last day.
   const months = (y - anchor.y) * 12 + (m - anchor.m);
   if (months < 0 || months % rule.interval !== 0) return false;
   const dim = daysInMonth(y, m);
@@ -243,12 +196,6 @@ function matchesDate(rule, y, m, d, anchor) {
   return d === want;
 }
 
-/**
- * Every run instant strictly after `afterMs`, ascending (ignores end.count; stops at
- * end.until). Slots are wall-clock: a sub-daily slot that does not exist (the spring
- * gap) has no run, and a repeated autumn time runs once (zonedToUtc picks the first).
- * A one-time-a-day rule keeps the classic behaviour: a missing time moves past the gap.
- */
 function* instantsAfter(rule, afterMs) {
   const anchor = parseDate(rule.anchor);
   const until = rule.end?.type === 'until' ? parseDate(rule.end.until) : null;
@@ -272,20 +219,12 @@ function* instantsAfter(rule, afterMs) {
   }
 }
 
-/**
- * The first occurrence strictly after `afterMs`, as a UTC ms instant, or null when
- * the rule has ended (`firedCount` feeds end.type 'count').
- */
 export function nextOccurrence(rule, afterMs, { firedCount = 0 } = {}) {
   if (rule.end?.type === 'count' && firedCount >= rule.end.count) return null;
   for (const t of instantsAfter(rule, afterMs)) return t;
   return null;
 }
 
-/**
- * How many slots fall in (afterMs, untilMs], and the last of them (null when none).
- * The scheduler's catch-up uses it to name the slots a downtime swallowed.
- */
 export function countOccurrences(rule, afterMs, untilMs) {
   let count = 0, last = null;
   if (!(untilMs > afterMs)) return { count, last };
@@ -296,11 +235,6 @@ export function countOccurrences(rule, afterMs, untilMs) {
   return { count, last };
 }
 
-/**
- * Every slot in (afterMs, untilMs), ascending, at most `max`, in ONE pass over the days (nextOccurrence per step
- * rescans each day's slots from midnight: quadratic for a sub-daily rule). Ignores end.count, as nextOccurrence's
- * steps after the first do.
- */
 export function occurrencesBetween(rule, afterMs, untilMs, max = Infinity) {
   const out = [];
   if (!(untilMs > afterMs)) return out;
@@ -311,7 +245,6 @@ export function occurrencesBetween(rule, afterMs, untilMs, max = Infinity) {
   return out;
 }
 
-/** The next `n` occurrences after `afterMs` (for the editor preview). */
 export function previewOccurrences(rule, afterMs, n = 3, { firedCount = 0 } = {}) {
   const out = [];
   let t = afterMs, fired = firedCount;
@@ -326,7 +259,6 @@ export function previewOccurrences(rule, afterMs, n = 3, { firedCount = 0 } = {}
 function listJoin(xs) { return xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`; }
 function ordinal(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
 
-/** The days part of a sub-daily sentence: '' (every day), 'weekdays', 'on Monday and Friday', … */
 function daysPhrase(rule) {
   const n = rule.interval || 1;
   if (rule.freq === 'daily') return n === 1 ? '' : `every ${n} days`;
@@ -340,7 +272,6 @@ function daysPhrase(rule) {
   return n === 1 ? `on ${day} of every month` : `on ${day} of every ${n} months`;
 }
 
-/** The plain-language sentence of a rule: "Every weekday at 02:00", "Every 15 minutes, 09:00–18:00, weekdays". */
 export function describeRule(rule, { withTz = false } = {}) {
   if (!rule) return '';
   const n = rule.interval || 1;
@@ -373,12 +304,6 @@ export function describeRule(rule, { withTz = false } = {}) {
   return s;
 }
 
-/**
- * The stamp a series' occurrence adds to its feature branch: 'YYYYMMDD' in the rule's
- * zone, plus '-HHMM' when the rule runs several times a day (two runs, two branches).
- * A Run now extra (`extra`) stamps 'YYYYMMDD-HHMMSS': it never meets a slot's stamp, so
- * it never lands on that day's (or that slot's) branch, nor on an earlier extra's (#1486).
- */
 export function occurrenceStamp(ms, rule, { extra = false } = {}) {
   const p = zonedParts(ms, rule.tz);
   const day = `${p.y}${pad(p.m)}${pad(p.d)}`;
@@ -386,14 +311,12 @@ export function occurrenceStamp(ms, rule, { extra = false } = {}) {
   return isSubDaily(rule) ? `${day}-${pad(p.hh)}${pad(p.mm)}` : day;
 }
 
-/** "Sat Sep 19, 02:00" in `tz`: the 24-hour words of the schedules, which name times as their rules do (`time: '02:00'`). */
 export function formatInstant(ms, tz, { withYear = false } = {}) {
   const p = zonedParts(ms, tz);
   const wd = WD_SHORT[weekdayKey(p.y, p.m, p.d)];
   return `${wd} ${MONTHS[p.m - 1]} ${p.d}${withYear ? ` ${p.y}` : ''}, ${pad(p.hh)}:${pad(p.mm)}`;
 }
 
-/** "7h 12m" / "3d 4h" / "45s" — the distance to a future instant ('' when past). */
 export function formatCountdown(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return '';
   const s = Math.floor(ms / 1000);
@@ -405,7 +328,6 @@ export function formatCountdown(ms) {
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
-/** "15m" / "15 minutes" / "2h" / "hour" at the head of an `--every` phrase -> minutes (consumes its tokens), else null. */
 function takeStep(toks) {
   const UNIT = /^(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)$/;
   const mins = (n, u) => (u[0] === 'h' ? n * 60 : n);
@@ -416,7 +338,6 @@ function takeStep(toks) {
   return null;
 }
 
-/** The days part of an `--every` phrase -> { freq, weekdays? } (null when unreadable). */
 function readDays(tok) {
   if (['day', 'days', 'daily'].includes(tok)) return { freq: 'daily' };
   if (tok === 'weekdays') return { freq: 'weekly', weekdays: ['mo', 'tu', 'we', 'th', 'fr'] };
@@ -425,13 +346,6 @@ function readDays(tok) {
   return d.length && d.every((x) => WEEKDAYS.includes(x)) ? { freq: 'weekly', weekdays: d } : null;
 }
 
-/**
- * Parse the CLI's `--every` shorthand into a rule (tz/anchor filled by the caller):
- *   "day 03:30" · "3 days 02:00" · "weekdays 02:00" · "weekends 09:00"
- *   "mon,wed,fri 02:00" · "2 weeks mon 02:00" · "month 1 02:00" · "3 months last 02:00"
- *   several times a day: "day 09:00,13:00,17:00" · "weekdays 08:00,20:00"
- *   every N minutes/hours: "15m" · "30 minutes 09:00-18:00" · "2h weekdays" · "hour 08:00-20:00 mon,wed"
- */
 export function parseEvery(text) {
   const toks = String(text || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (toks[0] === 'every') toks.shift();
@@ -483,7 +397,6 @@ export function parseEvery(text) {
   return { ok: false, error: `--every: cannot read "${text}"; try "day 03:30", "weekdays 02:00", "day 09:00,17:00" or "15m 09:00-18:00"` };
 }
 
-/** One cron field -> the sorted values it names in [lo, hi], or null when unreadable. */
 function cronValues(field, lo, hi) {
   const set = new Set();
   for (const part of field.split(',')) {
@@ -498,11 +411,6 @@ function cronValues(field, lo, hi) {
   return [...set].sort((x, y) => x - y);
 }
 
-/**
- * Translate a 5-field cron line when a rule can express it: the minute and hour fields
- * become one time, a list of times, or an every-N-minutes step with a time range; the
- * day fields become a day-of-week set or one day-of-month. Anything else is refused.
- */
 export function parseCron(text) {
   const f = String(text || '').trim().split(/\s+/);
   if (f.length !== 5) return { ok: false, error: '--cron needs five fields: minute hour day-of-month month day-of-week' };
@@ -520,7 +428,6 @@ export function parseCron(text) {
     const plainLists = !/[*/-]/.test(min + hour);
     if (even && !plainLists) {
       at = { step: { minutes: gap, from: hhmm(slots[0]) } };
-      // The range ends at the last slot, unless the grid simply runs to midnight.
       if (!(slots[0] === 0 && slots[slots.length - 1] + gap >= 1440)) at.step.to = hhmm(slots[slots.length - 1]);
       else delete at.step.from;
     } else if (slots.length <= MAX_TIMES) at = { times: slots.map(hhmm) };
@@ -534,7 +441,7 @@ export function parseCron(text) {
       if (!r) return { ok: false, error: `--cron: cannot read day-of-week "${dow}"${hint}` };
       const a = +r[1], b = r[2] == null ? a : +r[2];
       if (a > 7 || b > 7 || b < a) return { ok: false, error: `--cron: cannot read day-of-week "${dow}"${hint}` };
-      for (let i = a; i <= b; i++) set.add(WEEKDAYS[((i % 7) + 6) % 7]); // cron 0/7 = Sunday
+      for (let i = a; i <= b; i++) set.add(WEEKDAYS[((i % 7) + 6) % 7]);
     }
     return { ok: true, rule: { freq: 'weekly', interval: 1, weekdays: WEEKDAYS.filter((d) => set.has(d)), ...at } };
   }
@@ -542,11 +449,6 @@ export function parseCron(text) {
   return { ok: false, error: `--cron: this pattern cannot be expressed${hint}` };
 }
 
-/**
- * Parse a one-shot `--at` value into a UTC ms instant. Local forms are read in `tz`:
- *   "02:00" (next occurrence) · "today 22:00" · "tomorrow 02:00" · "+90m" "+2h" "+1d"
- *   "2026-09-19 02:00" · "2026-09-19T02:00" · ISO 8601 with an offset or Z
- */
 export function parseAt(text, { nowMs, tz }) {
   const s = String(text || '').trim();
   if (!s) return { ok: false, error: '--at needs a time' };
@@ -572,7 +474,7 @@ export function parseAt(text, { nowMs, tz }) {
       return zonedToUtc({ y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate(), hh: +tm[1], mm: +tm[2] }, tz);
     };
     let ms = mk(base);
-    if (!r[1] && ms <= nowMs) ms = mk(base + 1); // a bare time means its NEXT occurrence
+    if (!r[1] && ms <= nowMs) ms = mk(base + 1);
     return { ok: true, ms };
   }
   r = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})(?::\d{2})?$/.exec(s);
@@ -584,10 +486,6 @@ export function parseAt(text, { nowMs, tz }) {
   return { ok: false, error: `--at: cannot read "${s}"; try "02:00", "tomorrow 02:00", "+90m" or "2026-09-19 02:00"` };
 }
 
-/**
- * Parse an API `scheduledFor`: ISO 8601 WITH an offset or Z only — the server cannot
- * know the caller's zone. Returns { ok, ms } or { ok:false, error }.
- */
 export function parseScheduledFor(value) {
   if (typeof value !== 'string' || !value.trim()) return { ok: false, error: 'scheduledFor must be an ISO 8601 string' };
   const s = value.trim();

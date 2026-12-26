@@ -1,6 +1,3 @@
-// test/kit-compare-styles.test.mjs — the pure logic of tools/kit/compare-styles.mjs (npm run verify:styles): argument and
-// pair parsing, the assembled sheet, which rules moved or changed, rules a browser run cannot reach, and the property diff.
-// No browser: the page walk itself is exercised by running the tool with --base HEAD.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -15,7 +12,7 @@ test('parseArgs: --base and --pairs take a value, anything else is refused', () 
   assert.throws(() => parseArgs(['--base']), /--base needs a value/);
   assert.throws(() => parseArgs(['--base', '--pairs', 'x']), /--base needs a value/);
   assert.throws(() => parseArgs(['--bogus']), /unknown argument --bogus/);
-  assert.throws(() => parseArgs(['--base', '-x; rm']), /not a git ref/);   // the ref reaches git's argv
+  assert.throws(() => parseArgs(['--base', '-x; rm']), /not a git ref/);
 });
 
 test('parsePairs: a list of { name, before, after } strings, names unique', () => {
@@ -38,7 +35,7 @@ test('changedSelectors: a changed, added, removed or moved rule names its select
   const base = '.a{color:red}.b:hover{color:blue}.c{margin:0}.d{top:0}.e{top:1px}';
   const cur = '.a{color:green}.b:hover{color:navy}.c{margin:0}.e{top:1px}.d{top:0}.f::before{content:""}';
   const sels = changedSelectors(base, cur).sort();
-  assert.deepEqual(sels, ['.a', '.b', '.d', '.e', '.f']);          // .c is untouched; .d/.e swapped order (a cascade change)
+  assert.deepEqual(sels, ['.a', '.b', '.d', '.e', '.f']);
   assert.deepEqual(changedSelectors(base, base), []);
   assert.deepEqual(changedSelectors('.x,.y{a:b}', '.x,.y{a:c}').sort(), ['.x', '.y']);
 });
@@ -56,10 +53,8 @@ test('unreachableDiff compares rules a browser pass cannot reach as text and ord
   const edited = head.replace('4px', '6px');
   assert.deepEqual(unreachableDiff(head, edited).map((d) => d.media), ['(pointer: coarse)']);
   const reordered = '@media print{.b{display:none}}@media (pointer: coarse){.a{padding:4px}}@media (forced-colors: active){.c{border:1px solid}}';
-  assert.equal(unreachableDiff(head, reordered).length, 2);          // order is part of the text
-  // a rule a normal pass reaches is not listed
+  assert.equal(unreachableDiff(head, reordered).length, 2);
   assert.deepEqual(unreachableDiff('.a{x:1}@media (min-width: 900px){.a{x:2}}', '.a{x:9}@media (min-width: 900px){.a{x:8}}'), []);
-  // short windows count as unreachable: the tool runs at 800px tall
   assert.equal(unreachableDiff('@media (max-height: 600px){.a{x:1}}', '@media (max-height: 600px){.a{x:2}}').length, 1);
 });
 

@@ -1,7 +1,3 @@
-// test/run-log-tail.test.mjs
-// The saved-log routes (a project run's and a workspace run's): `?tail=N` answers the last N whole lines read from the
-// file end, with the file size and whether lines were left out; with no `tail` the whole file is streamed. The file is
-// never read through a link at its name.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, constants, openSync, readFileSync, readdirSync } from 'node:fs';
@@ -46,7 +42,6 @@ after(async () => {
   await rm(proj, { recursive: true, force: true });
 });
 
-// Mostly 3-byte characters, so the edges of the reads from the file end fall inside a character.
 const line = (i, pad = '') => JSON.stringify({ source: 'planner', level: 'info', text: `${i} 日本語のログ行 ✓ ${'界'.repeat(i % 7)}${pad}` });
 const lines = (n, pad) => Array.from({ length: n }, (_, i) => line(i, pad));
 const logUrl = (q = '') => `${base}/api/history/${key}/${id}/log${q}`;
@@ -120,7 +115,7 @@ test('an empty log streams as an empty answer, and a log that grows while it is 
   const later = `${line(51)}\n`;
   const files = watchOpens((file) => file.endsWith('live-log.ndjson'), (fh) => {
     const stat = fh.stat.bind(fh);
-    fh.stat = async () => { const st = await stat(); await appendFile(join(dir, 'live-log.ndjson'), later); return st; };   // right after it was sized
+    fh.stat = async () => { const st = await stat(); await appendFile(join(dir, 'live-log.ndjson'), later); return st; };
   });
   try { r = await fetch(logUrl()); assert.equal(await r.text(), text + later); } finally { await files.stop(); }
   assert.equal(r.headers.get('x-log-total-bytes'), String(size));
@@ -163,7 +158,6 @@ test('a log file that is a link or a folder answers 404, with or without a tail'
     assert.deepEqual(await r.json(), { error: 'no log' });
   }
   await rm(file, { force: true });
-  // A folder opens fine for reading; only what the open handle is tells it apart from a log.
   await mkdir(file);
   for (const q of ['', '?tail=10']) {
     const r = await fetch(logUrl(q));
@@ -187,7 +181,6 @@ test('a pipe planted as the log file answers 404 at once, with or without a tail
       assert.deepEqual(await r.json(), { error: 'no log' });
     }
   } finally {
-    // A reader stuck opening the pipe is let go by this second end, so a failure here does not hang the file.
     closeSync(openSync(file, constants.O_RDWR | constants.O_NONBLOCK));
     await rm(file, { force: true });
   }
@@ -218,7 +211,6 @@ test('the run folder\'s other files are read past no link either: the saved diff
     assert.equal(await read(), null, name);
     await rm(file);
   }
-  // Nor through a folder on the way to one.
   await mkdir(join(proj, 'away'));
   await writeFile(join(proj, 'away', 'x.md'), 'canary');
   await symlink(join(proj, 'away'), join(dir, 'sub'));

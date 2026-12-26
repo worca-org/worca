@@ -1,6 +1,3 @@
-// test/cli-bare-run.test.mjs — what `worca "<task>"` checks before it starts anything (src/cli/bare-run.mjs), run in this
-// process with a `fail` that throws: each refusal, its words, and the order they come in. The runs themselves are in the
-// spawned CLI tests (cli-args, cli-plan, cli-schedule, …).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -33,10 +30,8 @@ const saved = {};
 const realFstat = fs.fstatSync;
 let proj; let folder; let gone; let spentRun;
 
-/** `worca <argv>` up to its first refusal: `{ code, refused, out, err }`. `refused` is what `fail` got (exit 2). */
 async function worca(t, argv) {
   const got = { code: null, refused: null, out: [], err: '' };
-  // The test runner reports over the same stdout, in Buffers: only text is ours.
   const real = process.stdout.write.bind(process.stdout);
   const mocks = [
     t.mock.method(process.stdout, 'write', (s, ...rest) => (typeof s === 'string' ? got.out.push(s) > 0 : real(s, ...rest))),
@@ -52,7 +47,6 @@ async function worca(t, argv) {
   } finally { for (const m of mocks) m.mock.restore(); }
   return got;
 }
-/** The rows of a table: [name, argv, what `fail` is given]. A string is compared whole. */
 const refusals = (t, rows) => checkRows(rows.map(([name, argv, want]) => ({ name, run: async () => {
   const got = await worca(t, argv);
   if (want instanceof RegExp) assert.match(String(got.refused), want); else assert.equal(got.refused, want);
@@ -119,7 +113,7 @@ test('everything wrong at once, put right one thing at a time: the checks come i
     wait: ['--wait'], after: ['--after-any'], workflow: ['--workflow', 'wf_gone'], guardrails: ['--guardrails', 'gs_gone'], memory: ['--memory-scope', 'project'],
   };
   const start = written();
-  const steps = [   // [the refusal, exit code when it is no `fail`, what puts it right]
+  const steps = [
     ['Unknown flag: --nope', () => { delete args.unknown; }],
     ['--tag: "plain": a tag is key:value, for example client:acme', () => { args.tag = ['--tag', 'team:web']; }],
     ['--force only applies to --install <targetDir>.', () => { delete args.force; }],
@@ -169,7 +163,6 @@ test('the command line: values, words and pairs that do not go together', async 
     ['a group word', [...on, 'projects', 'add', 'x'],
       'unknown subcommand "projects add x"; did you mean "add"? The project commands are top-level: worca add | list | remove (to run a prompt, use --prompt "…")'],
   ]);
-  // The same words as a task: these get as far as the next check.
   const asTask = [...on, '--wait'];
   await refusals(t, [
     ['a sentence that starts with a group word', [...asTask, 'project', 'add', 'caching', 'please'], '--wait needs --at "<when>"'],
@@ -224,7 +217,6 @@ test('the budget and the team total stop a run, and only warn a schedule', async
   const past = await worca(t, [...on, '--past-team-cap', '--workflow', 'wf_gone']);
   assert.equal(past.code, 1);
   assert.equal(past.err, 'worca: the team policy on acme/gateway requires a reason to continue past its total cap. Add --reason "<why>" with --past-team-cap.\n');
-  // Nobody can answer under --yes, and a reason is an answer: both go on to the next check.
   for (const more of [['--yes'], ['--past-team-cap', '--reason', 'hotfix']]) {
     assert.match((await worca(t, [...on, ...more, '--workflow', 'wf_gone'])).refused, /wf_gone/, more[0]);
   }
@@ -243,7 +235,6 @@ test('from a project\'s folder in another spelling than the registered one: the 
 
 test('the workflow, its plan, the guardrail set and the memory flags', async (t) => {
   const on = ['--project', proj];
-  // An untagged run is refused after all of these, so a flag that passes shows as that refusal.
   await setUserTagDimensions([{ key: 'cc', label: 'Cost centre', values: [], required: true }]);
   await setUserEnforceTags(true);
   const untagged = 'Add Cost centre to start';
@@ -288,8 +279,6 @@ test('the tags: a run after another one answers for the tags it will take over',
   assert.deepEqual(newest(), ['cc:7']);
 });
 
-// `resume` lives in the entry file, which runs `main` when it loads, so this one is spawned. The total limit has its row
-// in cli-budget-gates.
 test('worca resume asks for the team total too, in its own words', async () => {
   const { id } = await seedPipeline(proj, { title: 'paused', status: 'paused', branch: { source: 'main', feature: 'f', worktreeDir: join(proj, 'gone-wt') },
     resumePoint: { version: 2, kind: 'boundary', stepIndex: 0, workflowId: 'wf_default', nodes: [], pipelineDir: proj } });

@@ -1,4 +1,3 @@
-// test/ui-settings.test.mjs
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,7 +7,6 @@ import { applyFlags } from '../ui/public/flags.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -49,14 +47,12 @@ test('Settings sits in the account menu (not the page list), loads root, and sav
   });
   const { window } = ctx;
 
-  // (1) Settings left the page list for the account menu: its last row, after the hidden team-setup row and Interface mode.
   const doc = window.document;
   assert.equal(doc.querySelector('.nav [data-nav="settings"]'), null, 'not a sidebar page any more');
   const rows = [...doc.querySelectorAll('#acct-menu > .msect > button')].map((el) => el.id);
   assert.deepEqual(rows, ['acct-usage', 'acct-away', 'acct-keepawake', 'acct-team-setup', 'acct-lvl', 'acct-settings'], 'Usage (hidden until a reading), the two switches, the team-setup row, Interface mode, then Settings');
   assert.equal(doc.getElementById('acct-settings').dataset.nav, 'settings');
 
-  // (2) navigating to it loads the current root (default shown as placeholder).
   window.location.hash = 'settings';
   window.dispatchEvent(new window.Event('hashchange'));
   await new Promise((r) => setTimeout(r, 0));
@@ -65,13 +61,11 @@ test('Settings sits in the account menu (not the page list), loads root, and sav
   assert.equal(input.value, '');
   assert.equal(input.placeholder, '/home/me', 'default shown as placeholder');
 
-  // (3) typing a new root + Save POSTs it.
   input.value = '/Volumes/ext';
   window.document.querySelector('#settingsSave').dispatchEvent(new window.Event('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 0));
   assert.ok(posted && posted.root === '/Volumes/ext', 'Save POSTs the typed root');
 
-  // (4) Reset posts an empty root.
   posted = null;
   window.document.querySelector('#settingsReset').dispatchEvent(new window.Event('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 0));
@@ -80,7 +74,6 @@ test('Settings sits in the account menu (not the page list), loads root, and sav
 
 const okJson = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const tick = () => new Promise((r) => setTimeout(r, 0));
-/** Boot and open Settings › Tags. `settings` is the GET body; `team` the machine-wide lock. */
 async function openTags({ settings = {}, team = null, posts = [] } = {}) {
   const ctx = await boot({
     fetchHandler: (url, opts) => {
@@ -121,7 +114,7 @@ test('Settings › Tags: rows, Values chips, Default picker, Mandatory, Save pos
   doc.getElementById('tagsEnforce').click();
   doc.getElementById('tagDimsSave').click();
   for (let i = 0; i < 6 && !posts.length; i++) await tick();
-  for (let i = 0; i < 6; i++) await tick();   // let the save settle (it raises the Saved toast) before the DOM is released
+  for (let i = 0; i < 6; i++) await tick();
   assert.deepEqual(posts.at(-1), { enforceTags: true, tagDimensions: [{ key: 'cost-centre', label: 'Cost centre', values: ['4410', '4420'], required: true, default: '4420' }] });
 });
 
@@ -148,7 +141,7 @@ test('Settings › Tags: a values-only edit makes the card dirty and saves the n
   assert.equal(save.disabled, false);
   save.click();
   for (let i = 0; i < 6 && !posts.length; i++) await tick();
-  for (let i = 0; i < 6; i++) await tick();   // let the save settle before the DOM is released
+  for (let i = 0; i < 6; i++) await tick();
   assert.deepEqual(posts.at(-1).tagDimensions[0].values, ['4410', '4420']);
 });
 
@@ -176,7 +169,6 @@ test('Settings › Tags: the switch is off by default; on with no tag ticked Man
 
 async function openLabels({ flags = { runLabels: true }, labels = [], sent = [], answer = () => okJson({}) } = {}) {
   const ctx = await boot({ fetchHandler: (url, opts) => {
-    // as openTags: the Settings view reads its settings before painting the tags pane
     if (url.includes('/api/settings')) return okJson({ root: '', default: '/home/me', tagDimensions: [], enforceTags: false });
     if (url === '/api/labels') { sent.push(['GET', url]); return okJson({ labels }); }
     if (url.startsWith('/api/labels/')) { sent.push([opts.method || 'GET', url, opts.body ? JSON.parse(opts.body) : null]); return answer(url, opts); }

@@ -1,25 +1,8 @@
-// src/core/ask/sequence-tools.mjs
-// The chat's run sequence tool (plan 05 C15, README S19), a tool family tools.mjs adds to its own (deps.toolFamilies),
-// as security-tools.mjs is:
-//   propose_run_sequence   several runs in a row: one card, which Worca starts by itself when the person asked for
-//                          the work (chat flow C3: the answer's start), else the person's one Start
-// No imports: the check comes in through deps.sequences (sequence-deps.mjs). The handler repeats propose_run's scope
-// steps (a named target outside the chat's scope is refused; no target takes the chat's scope, No project in a chat with
-// none; `replaces` checked with the parent's words); the parent's turn checks the input again (checkThreadProposal) and
-// alone makes the card. A refusal is an ordinary result ({ ok: false, errors }), as propose_run's is; an ok answer
-// carries start through tools.mjs's withStart.
-
-/** The description (plan 05 C15, chat flow C3; exact). */
 export const PROPOSE_RUN_SEQUENCE_DESCRIPTION = 'Propose several runs in a row. Worca starts them by itself when the person asked for the work in their message (the answer says start "now"); otherwise it becomes a card the person starts (start "card", with why). Each run builds one plan and starts on the branch of the run before it; if one fails, the rest wait. Give plansFirst (a large task: a workflow that writes plans runs first, then each plan is built), fromRun (a run that left a plan index, plans.json) or plans (2 to 20, each with a plan or a brief). One plan is one run: use propose_run with plan. One Git project only. Returns {ok:true, card, start} or {ok:false, errors}.';
 
-/**
- * @param {{deps: object, SCHEMA: object, targetOf: (input:any) => object|null, scopeError: Function, pinnedScope: Function, withStart: Function}} h  tools.mjs's helpers
- * @returns {{defs: object[], handlers: Record<string, Function>}}
- */
 export function sequenceToolFamily({ deps, SCHEMA, targetOf, scopeError, pinnedScope, withStart = (r) => r }) {
   const seq = deps && deps.sequences && typeof deps.sequences === 'object' && typeof deps.sequences.validate === 'function' ? deps.sequences : null;
   if (!seq) return { defs: [], handlers: {} };
-  // A plan as propose_run takes it (Plan 03 C9); its 32000 cap is RUN_PLAN_CARD_TEXT_MAX, written out: no imports here.
   const PLAN = { type: 'object', additionalProperties: true,
     description: 'a plan to build as written: {artifact: {run, path}, files?} (a file another run left), {file} (a path inside the project) or {text} (at most 32000 characters)' };
   const defs = [
@@ -62,7 +45,6 @@ export function sequenceToolFamily({ deps, SCHEMA, targetOf, scopeError, pinnedS
   const handlers = {
     async propose_run_sequence(input) {
       const raw = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-      // propose_run's scope steps (tools.mjs), word for word in effect: the parent checks the same way.
       const named = raw.noProject === true ? null : targetOf(raw);
       if (named) {
         const err = await scopeError(named);

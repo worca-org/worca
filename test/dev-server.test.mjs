@@ -1,5 +1,3 @@
-// test/dev-server.test.mjs — the Browser tab's dev server offer (issue 1064): package.json scripts (dev, then start),
-// the package manager, the tool's port flag when it ignores PORT, and the project Action "Use this" saves.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, rmSync, openSync, closeSync, constants as fsc } from 'node:fs';
@@ -102,7 +100,7 @@ test('detectDevServer: a FIFO named package.json is refused at once, never waite
   const got = detectDevServer(dir).then((v) => { settled = true; return v; });
   await new Promise((r) => setTimeout(r, 300));
   const done = settled;
-  if (!done) { try { closeSync(openSync(fifo, fsc.O_WRONLY | fsc.O_NONBLOCK)); } catch { /* frees a blocked reader */ } }
+  if (!done) { try { closeSync(openSync(fifo, fsc.O_WRONLY | fsc.O_NONBLOCK)); } catch {} }
   assert.equal(done, true, 'a blocking open would hold a thread until something writes');
   assert.equal(await got, null);
 });

@@ -1,5 +1,3 @@
-// test/run-telemetry-recorder.test.mjs — src/core/telemetry/recorder.mjs: normalized agent events and
-// harness work in, compact NDJSON records out; never throws into the run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTelemetryRecorder, usageFields, shellKind } from '../src/core/telemetry/recorder.mjs';
@@ -35,7 +33,6 @@ test('a Claude-shaped step: one call per message id, its tools, tool time, sub-a
   rec.observe({ type: 'session', sessionId: null, model: 'claude-opus-5-5', init: true }, ATTR);
   rec.observe({ type: 'session', sessionId: 'S1' }, ATTR);
   tick(2000);
-  // The CLI repeats a message's usage on every content block: one call, latest usage kept.
   rec.observe({ type: 'usage', messageId: 'm1', parentId: null, phase: 'message', model: 'claude-opus-5-5', usage: u(5, 1000, 100, 1) }, ATTR);
   rec.observe({ type: 'tool', parentId: null, messageId: 'm1', calls: [{ name: 'Bash', toolUseId: 'tu1' }, { name: 'Agent', toolUseId: 'tu2' }] }, ATTR);
   rec.observe({ type: 'usage', messageId: 'm1', parentId: null, phase: 'message', model: 'claude-opus-5-5', usage: u(5, 1000, 100, 40) }, ATTR);
@@ -48,7 +45,6 @@ test('a Claude-shaped step: one call per message id, its tools, tool time, sub-a
   rec.observe({ type: 'compact', parentId: null, trigger: 'auto', preTokens: 150000 }, ATTR);
   tick(1000);
   rec.observe({ type: 'usage', messageId: 'm2', parentId: null, phase: 'message', usage: u(2, 1100, 0, 7) }, ATTR);
-  // start/delta usage only exists on partial-message streams: never a call of its own.
   rec.observe({ type: 'usage', messageId: 'm3', parentId: null, phase: 'start', usage: u(1, 1, 1, 1) }, ATTR);
   rec.observe({ type: 'result', usage: u(7, 2100, 100, 47), costUsd: 0.12, cumulativeCost: true, numTurns: 2 }, ATTR);
   rec.stepStatus('x:n_impl:1', 'n_impl', 'done');
@@ -89,7 +85,7 @@ test('a call still open when a new spawn names its session keeps the old session
   rec.bind('/d');
   rec.observe({ type: 'session', sessionId: 'S1' }, ATTR);
   rec.observe({ type: 'usage', messageId: 'm1', parentId: null, phase: 'message', usage: u(1, 0, 0, 1) }, ATTR);
-  rec.observe({ type: 'session', sessionId: 'S2' }, ATTR);   // a retry: the first spawn never closed m1
+  rec.observe({ type: 'session', sessionId: 'S2' }, ATTR);
   rec.observe({ type: 'usage', messageId: 'm2', parentId: null, phase: 'message', usage: u(2, 0, 0, 1) }, ATTR);
   rec.stepStatus('x:n_impl:1', 'n_impl', 'done');
   assert.deepEqual(lines.filter((r) => r.t === 'call').map((r) => [r.msg, r.session]), [['m1', 'S1'], ['m2', 'S2']]);
@@ -109,7 +105,6 @@ test('a late content block of a written call is not a second call; a session tot
 test('a tool result between two content blocks of one message: one call with both blocks\' tools', () => {
   const { rec, lines } = setup();
   rec.bind('/d');
-  // Claude Code 2.1.310: Read runs and returns before the frame with the same message's Bash block.
   rec.observe({ type: 'usage', messageId: 'P', parentId: null, phase: 'message', usage: u(1, 900, 0, 5) }, ATTR);
   rec.observe({ type: 'tool', parentId: null, messageId: 'P', calls: [{ name: 'Read', toolUseId: 'r1' }] }, ATTR);
   rec.observe({ type: 'toolResult', parentId: null, results: [{ toolUseId: 'r1' }] }, ATTR);
@@ -164,7 +159,7 @@ test('a failing writer never throws into the run', async () => {
     rec.observe({ type: 'usage', messageId: 'm', parentId: null, phase: 'message', usage: u(1, 0, 0, 1) }, ATTR);
     rec.stepStatus('x:n_impl:1', 'n_impl', 'done');
     rec.persisted(1, 1);
-    rec.stateEmitted({ a: 1n });   // BigInt: JSON.stringify throws
+    rec.stateEmitted({ a: 1n });
   });
   await assert.doesNotReject(() => Promise.resolve(rec.close()));
 });
@@ -204,10 +199,10 @@ test('a harness window carries the machine load (where the OS reports one) and G
   rec.bind('/d');
   rec.persisted(1, 1);
   const junk = [];
-  for (let i = 0; i < 200_000; i++) junk.push({ i, s: `x${i}` });   // enough garbage for a GC
+  for (let i = 0; i < 200_000; i++) junk.push({ i, s: `x${i}` });
   junk.length = 0;
   if (globalThis.gc) globalThis.gc();
-  await new Promise((r) => setTimeout(r, 50));   // the observer reports asynchronously
+  await new Promise((r) => setTimeout(r, 50));
   await rec.close();
   const h = lines.find((r) => r.t === 'harness');
   if (process.platform !== 'win32') assert.ok(h.load1 > 0, `load1 ${h.load1}`);

@@ -1,6 +1,3 @@
-// The workflows Worca ships as rows of the workflows table (src/core/graph/*-workflow.mjs). A row is inserted once, at
-// its own schema version; every later version bump only brings an unedited row up to the current shape. So a workflow a
-// person deleted stays deleted, and a seed file that is not on the list is never brought up to date.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -15,7 +12,6 @@ useTempHome(after);
 const GRAPH_DIR = new URL('../src/core/graph/', import.meta.url);
 const SEED_FILES = readdirSync(GRAPH_DIR).filter((f) => f.endsWith('-workflow.mjs')).sort();
 
-/** What one seed file exports: its graph and the shapes it was shipped as before. */
 async function seedOf(file) {
   const exported = Object.entries(await import(new URL(file, GRAPH_DIR).href));
   const one = (re) => {

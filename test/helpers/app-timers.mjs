@@ -1,4 +1,3 @@
-// test/helpers/app-timers.mjs
 import { setImmediate as realImmediate } from 'node:timers';
 // Why: On mock time sleep(), settle() and waitFor() of wait.mjs never end: use the settle returned here.
 export function useAppTimers(t, { now = Date.now() } = {}) {

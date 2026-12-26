@@ -1,10 +1,3 @@
-// test/ask-voice.test.mjs
-// The voice controller (docs/speech.md) with a fake VAD, fake fetch and fake
-// audio: support gating, dictation, the hands-free loop, sentence-level TTS as
-// frames stream, gating while thinking, barge-in, text-only fallback, stop,
-// the hands-free acknowledgement, the Web Audio player that Safari needs for
-// replies spoken after the click, and turn-taking: the adaptive pause, early
-// transcription, and merging a continuation into the message just sent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -33,7 +26,7 @@ function fakeAudioContext({ allowed = true } = {}) {
   const log = { made: 0, resumes: 0, closed: 0, started: [], stopped: 0, current: null };
   function Ctx() {
     log.made += 1;
-    this.state = 'suspended';                          // what a context made outside a gesture starts as
+    this.state = 'suspended';
     this.destination = {};
     this.resume = () => { log.resumes += 1; if (!allowed) return new Promise(() => {}); this.state = 'running'; return Promise.resolve(); };
     this.close = () => { log.closed += 1; this.state = 'closed'; return Promise.resolve(); };
@@ -50,13 +43,8 @@ const win = {
   isSecureContext: true, navigator: { mediaDevices: { getUserMedia() {} } }, AudioContext: function () {},
   setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return t; }, clearTimeout,
 };
-/** What a controller takes to run its timers on `timers`, a fakeClock (test/helpers/design-clock.mjs). */
 const timersOf = (timers) => (timers ? { setTimeout: timers.set, clearTimeout: timers.clear } : {});
-/** A fakeClock whose `now` stands still while its timers run: a wall clock set back must not keep a due timer from acting. */
 const clockSetBack = () => ({ ...fakeClock(), now: 0 });
-/** advance(ms): let what is under way settle, walk `timers` forward by ms, and settle again. Settling first arms the timers
- *  that are to run inside those ms; one that falls due while it settles fires, as a real one would. On the real clock (no
- *  `timers`) it only settles. */
 const advancer = (timers) => {
   const settle = async () => { for (let i = 0; i < 6; i++) { await tick(); timers?.tick(0); } };
   return async (ms = 0) => {
@@ -65,7 +53,6 @@ const advancer = (timers) => {
   };
 };
 
-/** timers: a fakeClock for the controller's timers and `now` instead of the real clock; drive it with t.advance(ms). */
 function setup({ tts = true, fetchOverride, ackPhrases = [], ackAfterMs = 60_000, random, unfinishedHoldMs = 0, timers = null } = {}) {
   const vad = fakeVad();
   const audio = fakeAudio();
@@ -110,7 +97,7 @@ test('modes: dictation lands one utterance without sending then turns off; talk 
       await tick(); await tick();
       assert.deepEqual(t.transcripts, [['hello worca', false]]);
       assert.equal(t.v.state(), 'off');
-      assert.equal(t.vad.destroyed, 1);                    // the mic is released; the next start opens a fresh VAD
+      assert.equal(t.vad.destroyed, 1);
       await t.v.start('dictate');
       assert.equal(t.vad.created, 2);
     } },
@@ -130,7 +117,7 @@ test('modes: dictation lands one utterance without sending then turns off; talk 
       assert.equal(t.calls.includes('/api/speech/synthesize'), false);
       assert.equal(t.v.state(), 'listening');
       t.vad.opts.onSpeechEnd(new Float32Array(1600)); await tick(); await tick();
-      assert.equal(t.transcripts.length, 2);             // the next question, straight away
+      assert.equal(t.transcripts.length, 2);
     } },
   ]);
 });
@@ -142,7 +129,7 @@ test('hands-free: transcript auto-sends, thinking ignores speech, reply spoken p
   await tick(); await tick();
   assert.deepEqual(t.transcripts, [['hello worca', true]]);
   assert.equal(t.v.state(), 'thinking');
-  t.vad.opts.onSpeechEnd(new Float32Array(1600));           // noise while thinking: ignored
+  t.vad.opts.onSpeechEnd(new Float32Array(1600));
   await tick();
   assert.equal(t.transcripts.length, 1);
   t.v.onFrame(frame('ask-start'), '');
@@ -171,7 +158,7 @@ test('barge-in while speaking stops playback, asks the panel to stop the turn, a
   await tick();
   assert.equal(t.bargeIns(), 1);
   assert.equal(t.v.state(), 'listening');
-  t.v.onFrame(frame('ask-delta'), 'One. Two. Three. Four. ');   // the stopped turn's tail is not spoken
+  t.v.onFrame(frame('ask-delta'), 'One. Two. Three. Four. ');
   await tick();
   assert.deepEqual(t.audio.played, ['One.']);
 });
@@ -241,7 +228,7 @@ test('text-only mode: TTS unconfigured/off, and a TTS, playback or acknowledgeme
       await tick(); await tick(); await tick();
       assert.equal(t.notices.length, 1);
       assert.match(t.notices[0], /text only.*unreachable/);
-      assert.equal(t.v.state(), 'thinking');                // still waiting for the sent turn
+      assert.equal(t.v.state(), 'thinking');
       t.v.onFrame(frame('ask-done', { text: 'Not spoken.', status: 'done' }), null);
       await tick();
       assert.deepEqual(t.audio.played, []);
@@ -278,11 +265,11 @@ test('after a barge-in, the stopped turn ending does not reopen listening before
   t.v.onFrame(frame('ask-start'), '');
   t.v.onFrame(frame('ask-delta'), 'One. Two. ');
   await tick(); await tick();
-  t.vad.opts.onSpeechRealStart();                      // barge-in
+  t.vad.opts.onSpeechRealStart();
   t.vad.opts.onSpeechEnd(new Float32Array(10)); await tick(); await tick();
-  assert.equal(t.v.state(), 'thinking');               // transcript handed to the panel (deferred send)
+  assert.equal(t.v.state(), 'thinking');
   t.v.onFrame(frame('ask-done', { text: 'One. Two.', status: 'stopped' }), null);
-  assert.equal(t.v.state(), 'thinking');               // NOT listening: the new turn has not started
+  assert.equal(t.v.state(), 'thinking');
   t.v.onFrame(frame('ask-start', { messageId: 'm2' }), '');
   t.v.onFrame(frame('ask-delta', { messageId: 'm2' }), 'Fresh answer. ');
   await tick(); await tick();
@@ -296,14 +283,14 @@ test('a resync replay of the same turn (ask-start again, text rewound) never re-
   t.v.onFrame(frame('ask-start'), '');
   t.v.onFrame(frame('ask-delta'), 'One. ');
   await tick(); await tick();
-  t.v.onFrame(frame('ask-start'), '');                 // replay after reconnect
+  t.v.onFrame(frame('ask-start'), '');
   t.v.onFrame(frame('ask-delta'), 'One. ');
   t.v.onFrame(frame('ask-delta'), 'One. Two. ');
   t.audio.current.end(); await tick(); await tick();
   assert.deepEqual(t.audio.played, ['One.', 'Two.']);
   t.v.onFrame(frame('ask-done', { text: 'One. Two.', status: 'done' }), null);
   t.audio.current.end(); await tick(); await tick();
-  t.v.onFrame(frame('ask-start'), '');                 // a late replay of the finished turn
+  t.v.onFrame(frame('ask-start'), '');
   t.v.onFrame(frame('ask-delta'), 'One. Two. ');
   await tick();
   assert.deepEqual(t.audio.played, ['One.', 'Two.']);
@@ -328,7 +315,7 @@ test('browser engines (the default): Whisper transcribes and Kokoro speaks in th
     speak: async (text, opts) => { engine.spoken.push([text, opts]); return { audio: new Float32Array(240), rate: 24000 }; },
   });
   const v = createVoiceController({
-    win: { ...win, Blob }, fetch, loadVad: async () => vad.lib, browserSpeech, ackPhrases: [], unfinishedHoldMs: 0,   // no end punctuation: not held here
+    win: { ...win, Blob }, fetch, loadVad: async () => vad.lib, browserSpeech, ackPhrases: [], unfinishedHoldMs: 0,
     playAudio: (blob) => { played.push(blob); return { ended: Promise.resolve('ended'), stop() {} }; },
     onState: (s, info) => states.push([s, info.detail]),
     onTranscript: (t, o) => transcripts.push([t, o.autoSend]),
@@ -336,7 +323,7 @@ test('browser engines (the default): Whisper transcribes and Kokoro speaks in th
   });
   await v.start('handsfree');
   assert.equal(v.state(), 'listening');
-  assert.deepEqual(engine.loads.sort(), ['stt', 'tts']);        // the voice warms up while the mic starts
+  assert.deepEqual(engine.loads.sort(), ['stt', 'tts']);
   assert.ok(states.some(([s, d]) => s === 'loading' && d === 'Downloading speech model… 42 MB'));
   vad.opts.onSpeechEnd(new Float32Array(1600));
   await tick(); await tick();
@@ -368,7 +355,7 @@ test('browser models: preload warms only downloaded engines; kept warm between s
       await v.start('handsfree');
       await v.stop();
       timers.tick(19);
-      await v.start('dictate');                          // restarted within the delay: same engines, nothing released
+      await v.start('dictate');
       assert.equal(made.length, 2);
       timers.tick(40);
       assert.deepEqual(made.map((e) => e.released), [0, 0]);
@@ -388,7 +375,7 @@ test('browser models: preload warms only downloaded engines; kept warm between s
       const browserSpeech = (kind) => ({ load: async () => { loads.push(kind); }, release() {} });
       const v = createVoiceController({ win, fetch, loadVad: async () => fakeVad().lib, browserSpeech, onState() {}, onTranscript() {}, onBargeIn() {}, onNotice() {} });
       await v.preload();
-      assert.deepEqual(loads, ['stt']);                  // Kokoro not downloaded yet: no silent 325 MB fetch
+      assert.deepEqual(loads, ['stt']);
       downloaded = { stt: false, tts: false };
       await v.preload();
       assert.deepEqual(loads, ['stt']);
@@ -400,9 +387,9 @@ test('browser models: preload warms only downloaded engines; kept warm between s
 test('hands-free unlocks audio output synchronously, inside the click that started it (Safari plays nothing later otherwise)', async () => {
   const t = setup();
   const starting = t.v.start('handsfree');
-  assert.equal(t.audio.unlocks, 1);                  // before the first await: the gesture is still live
+  assert.equal(t.audio.unlocks, 1);
   await starting;
-  await t.v.start('talk');                           // text replies: nothing to unlock
+  await t.v.start('talk');
   await t.v.start('dictate');
   assert.equal(t.audio.unlocks, 1);
   await t.v.destroy();
@@ -448,10 +435,10 @@ test('hands-free acknowledgement: when it is (and is not) said, once per turn an
       const t = setup({ ackPhrases: ['On it.'], ackAfterMs: 30, timers: fakeClock() });
       await t.v.start('handsfree');
       await tick();
-      assert.deepEqual(t.synthesized, ['On it.']);          // rendered ahead while the user talks, in case it is needed
+      assert.deepEqual(t.synthesized, ['On it.']);
       t.vad.opts.onSpeechEnd(new Float32Array(10)); await t.advance(29);
       assert.deepEqual(t.transcripts, [['hello worca', true]]);
-      assert.deepEqual(t.audio.played, []);                  // nothing said yet: it may be quick
+      assert.deepEqual(t.audio.played, []);
       t.v.onFrame(frame('ask-start'), '');
       t.v.onFrame(frame('ask-delta'), 'I can look up runs. ');
       await t.advance(50);
@@ -486,17 +473,17 @@ test('hands-free acknowledgement: when it is (and is not) said, once per turn an
       t.v.onFrame(frame('ask-start'), '');
       await t.advance(40);
       assert.deepEqual(t.audio.played, ['On it.']);
-      assert.equal(t.v.state(), 'thinking');                // the chip does not claim the reply is playing
+      assert.equal(t.v.state(), 'thinking');
       t.v.onFrame(frame('ask-delta'), 'First sentence. ');
       await t.advance();
-      assert.deepEqual(t.audio.played, ['On it.']);          // the reply waits for the acknowledgement
+      assert.deepEqual(t.audio.played, ['On it.']);
       t.audio.current.end(); await t.advance();
       assert.deepEqual(t.audio.played, ['On it.', 'First sentence.']);
       assert.equal(t.v.state(), 'speaking');
       t.v.onFrame(frame('ask-done', { text: 'First sentence.', status: 'done' }), null);
       t.audio.current.end(); await t.advance();
       assert.equal(t.v.state(), 'listening');
-      assert.deepEqual(t.synthesized, ['On it.', 'First sentence.']);   // rendered once, then reused
+      assert.deepEqual(t.synthesized, ['On it.', 'First sentence.']);
     } },
     { name: 'research: a tool starting before anything was said is acknowledged at once', run: async () => {
       const t = setup({ ackPhrases: ['On it.'] });
@@ -506,10 +493,10 @@ test('hands-free acknowledgement: when it is (and is not) said, once per turn an
       t.v.onFrame(toolFrame(), '');
       await tick(); await tick();
       assert.deepEqual(t.audio.played, ['On it.']);
-      t.v.onFrame(toolFrame('tu1', { block: { kind: 'tool', id: 'tu1', status: 'done' } }), '');   // the same tool finishing
-      t.v.onFrame(toolFrame('tu2'), '');                                                           // a second tool
+      t.v.onFrame(toolFrame('tu1', { block: { kind: 'tool', id: 'tu1', status: 'done' } }), '');
+      t.v.onFrame(toolFrame('tu2'), '');
       t.audio.current.end(); await tick(); await tick();
-      assert.deepEqual(t.audio.played, ['On it.']);          // said once per turn
+      assert.deepEqual(t.audio.played, ['On it.']);
     } },
     { name: 'the acknowledgement rotates: never the same phrase twice running', run: async () => {
       const t = setup({ ackPhrases: ['Okay.', 'On it.'], random: () => 0 });
@@ -533,7 +520,7 @@ test('hands-free acknowledgement: when it is (and is not) said, once per turn an
       t.v.onFrame(frame('ask-start'), '');
       t.v.onFrame(frame('ask-delta'), "I'll check the runs.");
       await t.advance();
-      assert.deepEqual(t.audio.played, []);                  // no space after the period yet: could still be mid-sentence
+      assert.deepEqual(t.audio.played, []);
       t.v.onFrame(toolFrame(), "I'll check the runs.");
       await t.advance();
       assert.deepEqual(t.audio.played, ["I'll check the runs."]);
@@ -554,7 +541,7 @@ test('hands-free acknowledgement: when it is (and is not) said, once per turn an
       t.vad.opts.onSpeechEnd(new Float32Array(10)); await tick(); await tick();
       assert.equal(t.bargeIns(), 0);
       assert.equal(t.transcripts.length, 1);
-      assert.equal(t.vad.setOptionsCalls.length, 0);        // listen thresholds throughout: it is not 'speaking'
+      assert.equal(t.vad.setOptionsCalls.length, 0);
       assert.equal(t.v.state(), 'thinking');
     } },
     { name: 'stopping voice while an acknowledgement is pending: it is never said', run: async () => {
@@ -587,13 +574,11 @@ test('hands-free acknowledgement: when it is (and is not) said, once per turn an
   ]);
 });
 
-// ---- adaptive pause, early transcription and merge (docs/speech.md "Using it") ----
-// Frames are what vad-web's onFrameProcessed hands over: 512 samples (32 ms) each.
 function feed(t, pattern) {
   for (const ch of pattern) t.vad.opts.onFrameProcessed({ isSpeech: ch === 'S' ? 0.9 : 0.1 }, new Float32Array(512));
 }
 const SPEECH = 'S'.repeat(10);
-const SHORT_PAUSE = '.'.repeat(22);          // 704 ms: past the 0.7 s finished-sentence pause
+const SHORT_PAUSE = '.'.repeat(22);
 function deferred() {
   let resolve, reject;
   const p = new Promise((a, b) => { resolve = a; reject = b; });
@@ -602,16 +587,6 @@ function deferred() {
 }
 const ticks = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 
-/**
- * A controller over the in-browser Whisper (or "Your server" with sttEngine 'server'). transcribe(i, audioLength) answers
- * the i-th transcription (a string or a promise); every call's audio length is logged in t.stt.
- * tts: on/off; ttsEngine picks 'server' or 'browser' (Kokoro: speak() renders sentence i as i+1 samples, read back by
- * FakeBlob); ttsConfigured false drops `configured` like the default /api/speech. speakGate(i) → a promise holding
- * render i, or null; an abort rejects it with an AbortError like speech-browser.mjs. bind: when t.frame binds the
- * oldest unbound send (noteSent, the panel's 202) to a new messageId — 'before' or 'after' its first frame, 'none' never.
- * timers: a fakeClock (test/helpers/design-clock.mjs) that runs the controller's timers and `now` instead of the real
- * clock; drive it with t.advance(ms).
- */
 function setupBrowser({ pause = 0.7, transcribe = () => 'hello worca', sttEngine = 'browser', tts = false, ttsEngine = 'server', ttsConfigured = true, speakGate = null, ackPhrases = [], ackAfterMs = 60_000, synthGate = null, unfinishedHoldMs = 0, holdBackstopMs, bind = 'none', timers = null } = {}) {
   const vad = fakeVad();
   const audio = fakeAudio();
@@ -651,7 +626,6 @@ function setupBrowser({ pause = 0.7, transcribe = () => 'hello worca', sttEngine
     return { audio: new Float32Array(i + 1), rate: 16000 };
   };
   const browserSpeech = () => ({ load: async () => {}, release() {}, transcribe: async (a) => run(a.length), speak });
-  // encodeWav: 2 bytes per sample, the data size at byte 40; sentence i was rendered as i+1 samples.
   class FakeBlob {
     constructor(parts) {
       const p = parts[0];
@@ -676,7 +650,6 @@ function setupBrowser({ pause = 0.7, transcribe = () => 'hello worca', sttEngine
     const sendId = sendIds[nextBind++];
     v.noteSent?.({ sendId, userMessageId: `u-${fr.messageId}`, assistantMessageId: fr.messageId });
   };
-  /** A job frame as the panel passes it, binding a new messageId to the oldest unbound send per `bind`. */
   const frameFn = (fr, live, sp) => {
     const fresh = !!fr.messageId && !seen.has(fr.messageId);
     if (fresh) seen.add(fr.messageId);
@@ -687,7 +660,6 @@ function setupBrowser({ pause = 0.7, transcribe = () => 'hello worca', sttEngine
   return { v, vad, audio, states, transcripts, sends, calls, stt, clock, spoken, notices, sendIds, speaksAtSend, frame: frameFn, bargeIns: () => bargeIns, advance: advancer(timers) };
 }
 const redemptions = (t) => t.vad.setOptionsCalls.filter((o) => 'redemptionMs' in o).map((o) => o.redemptionMs);
-/** One utterance with no frames (no draft): the VAD's real start (when asked) and its end. */
 async function say(t, { realStart = true } = {}) {
   if (realStart) t.vad.opts.onSpeechRealStart();
   t.vad.opts.onSpeechEnd(new Float32Array(1600));
@@ -718,7 +690,7 @@ test('adaptive pause: the VAD waits per path, a finished draft ends the utteranc
       t.vad.opts.onSpeechEnd(new Float32Array(32 * 512));
       await ticks();
       assert.equal(t.stt.length, 1);
-      assert.deepEqual(redemptions(t), [700, 1750]);       // I11: the long pause is back before the next segment
+      assert.deepEqual(redemptions(t), [700, 1750]);
       assert.deepEqual(t.transcripts, [['Show me the runs.', true]]);
     } },
     { name: 'T3: an unfinished draft waits for the long pause and is reused', run: async () => {
@@ -740,7 +712,7 @@ test('adaptive pause: the VAD waits per path, a finished draft ends the utteranc
       feed(t, 'SSSS');
       d.resolve('Show me the runs.');
       await ticks();
-      assert.deepEqual(redemptions(t), []);                 // a stale draft never ends the segment
+      assert.deepEqual(redemptions(t), []);
       t.vad.opts.onSpeechEnd(new Float32Array(9999));
       await ticks();
       assert.deepEqual(t.stt, [32 * 512, 9999]);
@@ -766,7 +738,7 @@ test('adaptive pause: the VAD waits per path, a finished draft ends the utteranc
       for (const [i, id] of [[0, 'm1'], [1, 'm2']]) {
         feed(t, SPEECH); t.vad.opts.onSpeechRealStart(); feed(t, SHORT_PAUSE);
         await ticks();
-        t.clock.t += 2000;                                 // slower than 1750 − 700 ms
+        t.clock.t += 2000;
         ds[i].resolve(`Draft ${i}.`);
         await ticks();
         t.vad.opts.onSpeechEnd(new Float32Array(100));
@@ -864,7 +836,7 @@ test('merge: speech that continues a sent message stops the turn and sends one j
       await t.v.start('talk');
       await say(t, { realStart: false });
       t.vad.opts.onSpeechRealStart();
-      t.v.onFrame(frame('ask-start'), '');                 // the chip says thinking again
+      t.v.onFrame(frame('ask-start'), '');
       t.vad.opts.onSpeechEnd(new Float32Array(1600)); await ticks();
       assert.equal(t.bargeIns(), 1);
       t.v.onFrame(frame('ask-done', { text: 'x', status: 'stopped' }), null);
@@ -892,7 +864,7 @@ test('merge: speech that continues a sent message stops the turn and sends one j
       await ticks();
       assert.deepEqual(t.audio.played, ['One.']);
       t.audio.current.end(); await ticks();
-      assert.equal(t.v.state(), 'thinking');             // the turn still runs (a tool, say)
+      assert.equal(t.v.state(), 'thinking');
       await say(t);
       await say(t);
       assert.equal(t.bargeIns(), 1);
@@ -940,7 +912,7 @@ test('merge: speech that continues a sent message stops the turn and sends one j
       t.v.onFrame(frame('ask-start'), '');
       await say(t);
       assert.equal(t.bargeIns(), 1);
-      t.v.onFrame(frame('ask-start'), '');               // the replay
+      t.v.onFrame(frame('ask-start'), '');
       t.v.onFrame(frame('ask-delta'), 'Old answer. ');
       await ticks();
       assert.deepEqual(t.audio.played, []);
@@ -1056,7 +1028,7 @@ test('merge: a misfire, a filler or noise cancels nothing; a hold defers the rep
       const t = setupBrowser({ tts: true, ackPhrases: ['On it.'], ackAfterMs: 30, timers: clockSetBack(), transcribe: texts('Show me the runs.', 'Thank you.') });
       await t.v.start('handsfree');
       await say(t, { realStart: false });
-      t.vad.opts.onSpeechRealStart();                    // the hold disarms the acknowledgement
+      t.vad.opts.onSpeechRealStart();
       await t.advance(50);
       assert.deepEqual(t.audio.played, []);
       t.vad.opts.onSpeechEnd(new Float32Array(1600)); await t.advance();
@@ -1427,9 +1399,6 @@ test('speaks(): true only for hands-free with text-to-speech on (not while loadi
   assert.equal(broken.v.speaks(), false, 'after ttsFailed');
 });
 
-// ---- unfinished endings wait the hold (H1), merges supersede, short spoken replies (docs/speech.md) ----
-// The clock stands still between advances, so what is left of the hold is unfinishedHoldMs minus the VAD's silence
-// (1200 ms on "Your server", 1750 ms adaptive): 1240 leaves a 40 ms timer.
 test('unfinished ending: an ellipsis waits the hold, then one joined message (U1–U6)', async () => {
   await checkRows([
     { name: 'U1: server STT, "Do you know how...": nothing is sent before the hold, one send after it', run: async () => {
@@ -1517,9 +1486,9 @@ test('unfinished ending: an ellipsis waits the hold, then one joined message (U1
       await say(t, { realStart: false });
       t.v.onFrame(frame('ask-start'), '');
       await say(t);
-      await say(t);                                         // "and the ones from," is held
-      t.vad.opts.onSpeechRealStart();                       // they go on talking…
-      await t.advance(70);                                  // …past the hold
+      await say(t);
+      t.vad.opts.onSpeechRealStart();
+      await t.advance(70);
       t.v.onFrame(frame('ask-done', { text: 'x', status: 'stopped' }), null);
       assert.equal(t.transcripts.length, 1, 'the merge still waits for the words being spoken');
       t.vad.opts.onSpeechEnd(new Float32Array(1600));
@@ -1531,8 +1500,8 @@ test('unfinished ending: an ellipsis waits the hold, then one joined message (U1
       await t.v.start('talk');
       await say(t);
       assert.deepEqual(t.transcripts, [], 'held');
-      t.v.onFrame(frame('ask-start', { messageId: 'typed1' }), '');   // a typed message's turn: the state leaves listening
-      await say(t);                                                    // not delivered (not listening, no resume)
+      t.v.onFrame(frame('ask-start', { messageId: 'typed1' }), '');
+      await say(t);
       await t.advance(150);
       assert.deepEqual(t.transcripts, [['Do you know how', true]], 'the hold still ran out and sent the held words');
       t.v.onFrame(frame('ask-done', { messageId: 'typed1', text: 'x' }), null);
@@ -1545,13 +1514,13 @@ test('unfinished ending: an ellipsis waits the hold, then one joined message (U1
       await say(t, { realStart: false });
       t.v.onFrame(frame('ask-start'), '');
       await t.advance(MERGE_GRACE_MS - 1000);
-      await say(t);                                                    // held for 2000 ms, inside the grace
+      await say(t);
       assert.equal(t.sends.length, 1, 'held');
       t.v.onFrame(frame('ask-delta'), 'There are three runs.');
       t.v.onFrame(frame('ask-done', { text: 'There are three runs.' }), null);
       await t.advance(1999);
       assert.equal(t.sends.length, 1, 'still held');
-      await t.advance(100);                                            // the hold ends past the grace
+      await t.advance(100);
       assert.deepEqual(t.sends.slice(1), [['Show me the runs and do you know how', { autoSend: true, supersede: true }]]);
     } },
     { name: 'U11: held words carried behind a newer segment stay held: the stopped turn ending meanwhile sends nothing early', run: async () => {
@@ -1560,12 +1529,12 @@ test('unfinished ending: an ellipsis waits the hold, then one joined message (U1
       await t.v.start('talk');
       await say(t, { realStart: false });
       t.v.onFrame(frame('ask-start'), '');
-      await say(t);                                                    // a finished continuation: the merge stops the turn
-      await say(t);                                                    // "and the ones from" is held
-      t.vad.opts.onSpeechRealStart();                                  // B
-      t.vad.opts.onSpeechEnd(new Float32Array(1600)); await ticks(2);  // B is being transcribed
-      t.vad.opts.onSpeechRealStart();                                  // C starts meanwhile
-      rB('of'); await t.advance();                                     // B is carried behind C
+      await say(t);
+      await say(t);
+      t.vad.opts.onSpeechRealStart();
+      t.vad.opts.onSpeechEnd(new Float32Array(1600)); await ticks(2);
+      t.vad.opts.onSpeechRealStart();
+      rB('of'); await t.advance();
       t.v.onFrame(frame('ask-done', { text: 'x', status: 'stopped' }), null);
       assert.equal(t.sends.length, 1, 'nothing sent before C is heard');
       t.vad.opts.onSpeechEnd(new Float32Array(1600)); await t.advance();
@@ -1701,8 +1670,6 @@ test('no spoken marker: at most two sentences, or the short line (F1–F6)', asy
   ]);
 });
 
-// ---- hands-free end to end: a real sequence from the utterance to play() (H1–H9) ----
-// Each row: an utterance is sent, the turn's frames arrive as the panel passes them (t.frame), each played item ends.
 const startOf = (messageId = 'm1') => frame('ask-start', { messageId, userMessageId: `u-${messageId}` });
 const spokenOf = (messageId = 'm1') => frame('ask-spoken', { messageId });
 const doneOf = (messageId = 'm1', text = 'x', status = 'done') => frame('ask-done', { messageId, text, status });
@@ -1768,7 +1735,7 @@ test('hands-free end to end: replies and acks are heard (H1-H9)', async () => {
       const t = setupBrowser({ tts: true, ackPhrases: ['On it.'], ackAfterMs: 30, timers: clockSetBack(), transcribe: texts('Show me the runs.', '') });
       await t.v.start('handsfree');
       await say(t, { realStart: false });
-      t.vad.opts.onSpeechRealStart();                    // the blip holds the acknowledgement
+      t.vad.opts.onSpeechRealStart();
       await t.advance(50);
       assert.deepEqual(t.audio.played, []);
       t.vad.opts.onSpeechEnd(new Float32Array(1600)); await t.advance();
@@ -1800,7 +1767,7 @@ test('hands-free end to end: replies and acks are heard (H1-H9)', async () => {
       await t.v.start('handsfree');
       await say(t, { realStart: false });
       t.frame(startOf(), '', null);
-      t.vad.opts.onSpeechRealStart();                    // onSpeechEnd never comes
+      t.vad.opts.onSpeechRealStart();
       t.frame(spokenOf(), '', 'Two runs. ');
       t.frame(doneOf(), null, null);
       await t.advance();
@@ -1829,7 +1796,7 @@ test('hands-free end to end: replies and acks are heard (H1-H9)', async () => {
       t.frame(spokenOf(), '', 'Here are the runs. ');
       await ticks();
       assert.deepEqual(t.audio.played, []);
-      await say(t);                                      // the continuation stops the turn
+      await say(t);
       assert.equal(t.bargeIns(), 1);
       assert.deepEqual(t.notices, []);
       assert.equal(t.v.speaks(), true);
@@ -1850,7 +1817,7 @@ test('hands-free end to end: replies and acks are heard (H1-H9)', async () => {
       assert.deepEqual(t.audio.played, ['One.']);
       t.audio.current.end(); await ticks();
       assert.equal(t.v.state(), 'speaking', 'the second sentence is still rendering');
-      t.vad.opts.onSpeechRealStart();                    // the reply's own echo is enough
+      t.vad.opts.onSpeechRealStart();
       await ticks();
       assert.equal(t.bargeIns(), 1);
       assert.deepEqual(t.notices, []);
@@ -1865,8 +1832,6 @@ test('hands-free end to end: replies and acks are heard (H1-H9)', async () => {
   ]);
 });
 
-// The backstop is a timer: these rows run the controller on a fake clock, so each one fires at an exact time
-// whatever the machine's load (real waits measured against Date.now() failed under CI load).
 test('the speech hold always ends (K1-K5)', async () => {
   await checkRows([
     { name: 'K1: the backstop fires once while onSpeechEnd never comes: the queued reply plays and the chip follows the turn', run: async () => {
@@ -1892,7 +1857,7 @@ test('the speech hold always ends (K1-K5)', async () => {
       await say(t, { realStart: false });
       t.frame(startOf(), '', null);
       t.vad.opts.onSpeechRealStart();
-      t.vad.opts.onSpeechEnd(new Float32Array(1600)); await t.advance(0);   // the blip ends: the hold is released
+      t.vad.opts.onSpeechEnd(new Float32Array(1600)); await t.advance(0);
       assert.equal(t.v.state(), 'thinking');
       const before = [...t.states];
       await t.advance(80);
@@ -1922,10 +1887,10 @@ test('the speech hold always ends (K1-K5)', async () => {
       await t.v.start('handsfree');
       await say(t, { realStart: false });
       t.frame(startOf(), '', null);
-      t.vad.opts.onSpeechRealStart();                    // the hold starts: its backstop is due at 100 ms
+      t.vad.opts.onSpeechRealStart();
       t.frame(spokenOf(), '', 'Reply one. ');
       await t.advance(60);
-      feed(t, SPEECH + SHORT_PAUSE);                     // the draft, 60 ms into the hold
+      feed(t, SPEECH + SHORT_PAUSE);
       await t.advance(0);
       assert.equal(t.stt.length, 2, 'the draft ran');
       await t.advance(39);
@@ -1943,11 +1908,11 @@ test('the speech hold always ends (K1-K5)', async () => {
       await t.v.start('handsfree');
       await say(t, { realStart: false });
       t.frame(startOf(), '', null);
-      t.vad.opts.onSpeechRealStart();                    // segment 1: the hold starts, its backstop due at 200 ms
-      t.vad.opts.onSpeechEnd(new Float32Array(1600)); await t.advance(0);   // unfinished: carried, the hold stays
+      t.vad.opts.onSpeechRealStart();
+      t.vad.opts.onSpeechEnd(new Float32Array(1600)); await t.advance(0);
       assert.equal(t.sends.length, 1);
       await t.advance(100);
-      t.vad.opts.onSpeechRealStart();                    // segment 2, 100 ms into the hold
+      t.vad.opts.onSpeechRealStart();
       t.frame(spokenOf(), '', 'Reply one. ');
       await t.advance(199);
       assert.deepEqual(t.audio.played, [], 'not from the hold\'s start');
@@ -1959,7 +1924,7 @@ test('the speech hold always ends (K1-K5)', async () => {
       await t.v.start('handsfree');
       await say(t, { realStart: false });
       t.frame(startOf(), '', null);
-      t.vad.opts.onSpeechRealStart();                    // the segment stays open
+      t.vad.opts.onSpeechRealStart();
       t.frame(spokenOf(), '', 'Reply one. Reply two. ');
       t.frame(doneOf(), null, null);
       await t.advance(40);
@@ -1996,7 +1961,7 @@ test('turns are bound by id (P1-P9)', async () => {
     const t = setupBrowser({ tts: true, bind, transcribe: texts('Show me the runs and', 'the failed ones.') });
     await t.v.start('handsfree');
     await say(t, { realStart: false });
-    await say(t);                                        // the merge stops m1 before its ask-start
+    await say(t);
     assert.equal(t.bargeIns(), 1);
     t.frame(startOf('m1'), '', null);
     t.frame(spokenOf('m1'), '', 'Old answer. ');
@@ -2022,8 +1987,8 @@ test('turns are bound by id (P1-P9)', async () => {
       await t.v.start('handsfree');
       await say(t, { realStart: false });
       t.frame(startOf('m1'), '', null);
-      await say(t);                                      // stops m1
-      await say(t);                                      // "and the ones from," is held
+      await say(t);
+      await say(t);
       t.frame(doneOf('m1', 'x', 'stopped'), null, null);
       assert.equal(t.sends.length, 1, 'still held');
       await t.advance(70);
@@ -2041,9 +2006,9 @@ test('turns are bound by id (P1-P9)', async () => {
       const t = setupBrowser({ sttEngine: 'server', timers: clockSetBack(), transcribe: texts('Show me the runs.', 'that failed.', 'and the ones from,'), unfinishedHoldMs: 1240 });
       await t.v.start('talk');
       await say(t, { realStart: false });
-      await say(t);                                      // stops the turn before its ask-start
+      await say(t);
       assert.equal(t.bargeIns(), 1);
-      await say(t);                                      // held
+      await say(t);
       assert.equal(t.v.state(), 'listening');
       t.frame(doneOf('m1', 'x', 'stopped'), null, null);
       assert.equal(t.sends.length, 1);
@@ -2059,10 +2024,10 @@ test('turns are bound by id (P1-P9)', async () => {
       await say(t, { realStart: false });
       t.frame(startOf('m1'), '', null);
       t.vad.opts.onSpeechRealStart();
-      t.vad.opts.onSpeechEnd(new Float32Array(1600)); await ticks(2);  // A is being transcribed
-      t.vad.opts.onSpeechRealStart();                                  // B starts before anything stopped the turn
-      a.resolve('that failed.'); await t.advance();                    // A is carried behind B
-      t.vad.opts.onSpeechEnd(new Float32Array(1600)); await t.advance();  // B is unfinished: held
+      t.vad.opts.onSpeechEnd(new Float32Array(1600)); await ticks(2);
+      t.vad.opts.onSpeechRealStart();
+      a.resolve('that failed.'); await t.advance();
+      t.vad.opts.onSpeechEnd(new Float32Array(1600)); await t.advance();
       assert.equal(t.bargeIns(), 0);
       await t.advance(70);
       assert.equal(t.bargeIns(), 1, 'the hold ran out: the merge stops the turn');
@@ -2096,7 +2061,7 @@ test('turns are bound by id (P1-P9)', async () => {
       await t.v.start('handsfree');
       await say(t, { realStart: false });
       t.frame(startOf('m2'), '', null);
-      await say(t);                                      // the merge stops m2
+      await say(t);
       assert.equal(t.bargeIns(), 1);
       bindM2(t);
       t.frame(eventStart('m9'), '', null);
@@ -2134,9 +2099,9 @@ test('turns are bound by id (P1-P9)', async () => {
       const t = setupBrowser({ tts: true, transcribe: texts('Show me the runs.', '') });
       await t.v.start('handsfree');
       await say(t, { realStart: false });
-      t.frame(eventStart('m9'), '', null);              // adopted by order
+      t.frame(eventStart('m9'), '', null);
       t.frame(startOf('m2'), '', null);
-      t.vad.opts.onSpeechRealStart();                    // a sound: held, listening
+      t.vad.opts.onSpeechRealStart();
       const n = t.states.length;
       bindM2(t);
       assert.deepEqual(t.states.slice(n), []);
@@ -2156,7 +2121,7 @@ test('turns are bound by id (P1-P9)', async () => {
       for (const arg of [undefined, null, {}, { sendId: 'v999', userMessageId: 'u-m2', assistantMessageId: 'm2' },
         { sendId: t.sendIds[0], userMessageId: 'u-m2' }, { sendId: t.sendIds[0], userMessageId: 7, assistantMessageId: 'm2' }]) t.v.noteSent(arg);
       assert.equal(t.states.length, n);
-      t.frame(startOf('m1'), '', null);                  // still unbound: adopted by order
+      t.frame(startOf('m1'), '', null);
       t.frame(spokenOf('m1'), '', 'Two runs. ');
       await ticks();
       assert.deepEqual(t.audio.played, ['Two runs.']);
@@ -2211,13 +2176,13 @@ test('turns are bound by id (P1-P9)', async () => {
       const t = setupBrowser({ tts: true, transcribe: texts('Show me the runs and', 'the failed ones.') });
       await t.v.start('handsfree');
       await say(t, { realStart: false });
-      t.frame(eventStart('m9'), '', null);              // adopted by order, spoken, ended
+      t.frame(eventStart('m9'), '', null);
       t.frame(frame('ask-spoken', { messageId: 'm9' }), '', 'Event news. ');
       t.frame(doneOf('m9', 'Event news.'), null, null);
       await ticks();
       t.audio.current.end(); await ticks();
       assert.deepEqual(t.audio.played, ['Event news.']);
-      bindM2(t);                                         // the 202: the send's turn is m2, still running
+      bindM2(t);
       assert.equal(t.v.state(), 'thinking');
       await say(t);
       assert.equal(t.bargeIns(), 1, 'm2 is stopped');
@@ -2234,7 +2199,7 @@ test('turns are bound by id (P1-P9)', async () => {
       await t.v.start('handsfree');
       await say(t, { realStart: false });
       t.frame(eventStart('m9'), '', null);
-      t.frame(writeTool('m9'), '', null);                // the event turn wrote something: m9 is unsafe, m2 is not
+      t.frame(writeTool('m9'), '', null);
       t.frame(doneOf('m9', 'Saved.'), null, null);
       await ticks();
       t.audio.current.end(); await ticks();
@@ -2250,14 +2215,14 @@ test('turns are bound by id (P1-P9)', async () => {
       const t = setupBrowser({ tts: true, transcribe: texts('Show me the runs and', 'the failed ones.') });
       await t.v.start('handsfree');
       await say(t, { realStart: false });
-      t.frame(eventStart('m9'), '', null);              // adopted by order, ended unspoken
+      t.frame(eventStart('m9'), '', null);
       t.frame(doneOf('m9', ''), null, null);
-      t.frame(startOf('m2'), '', null);                  // the send's own turn starts before the 202
+      t.frame(startOf('m2'), '', null);
       t.frame(spokenOf('m2'), '', 'Two runs. ');
       await ticks();
       t.audio.current.end(); await ticks();
       assert.deepEqual(t.audio.played, ['Two runs.']);
-      bindM2(t);                                         // the correction keeps "the reply was heard"
+      bindM2(t);
       await say(t);
       assert.equal(t.bargeIns(), 1, 'm2 is stopped');
       t.frame(doneOf('m2', 'Two runs.', 'stopped'), null, null);
@@ -2268,12 +2233,12 @@ test('turns are bound by id (P1-P9)', async () => {
       const t = setupBrowser({ sttEngine: 'server', timers: clockSetBack(), transcribe: texts('Show me the runs.', 'that failed.', 'and the ones from,'), unfinishedHoldMs: 1240 });
       await t.v.start('talk');
       await say(t, { realStart: false });
-      await say(t);                                      // stops the turn before its ask-start
+      await say(t);
       assert.equal(t.bargeIns(), 1);
-      await say(t);                                      // held
-      t.frame(eventStart('m9'), '', null);              // claimed by order as the stopped turn
+      await say(t);
+      t.frame(eventStart('m9'), '', null);
       t.frame(doneOf('m9', 'x'), null, null);
-      bindM2(t);                                         // the stopped turn is really m2, still running
+      bindM2(t);
       await t.advance(70);
       assert.equal(t.sends.length, 1, 'the held flush waits for m2');
       t.frame(doneOf('m2', 'x', 'stopped'), null, null);
@@ -2283,10 +2248,10 @@ test('turns are bound by id (P1-P9)', async () => {
       const t = setupBrowser({ tts: true, transcribe: texts('Show me the runs and', 'the failed ones.') });
       await t.v.start('handsfree');
       await say(t, { realStart: false });
-      t.frame(eventStart('m9'), '', null);              // adopted by order, ended unspoken
+      t.frame(eventStart('m9'), '', null);
       t.frame(doneOf('m9', ''), null, null);
-      t.frame(startOf('m2'), '', null);                  // the send's own turn starts before the 202
-      t.frame(writeTool('m2'), '', null);                // and changes something while the send still names m9
+      t.frame(startOf('m2'), '', null);
+      t.frame(writeTool('m2'), '', null);
       bindM2(t);
       await say(t);
       assert.equal(t.bargeIns(), 1, 'm2 is stopped');
@@ -2298,10 +2263,10 @@ test('turns are bound by id (P1-P9)', async () => {
       const t = setupBrowser({ tts: true, transcribe: texts('Show me the runs and', 'the failed ones.') });
       await t.v.start('handsfree');
       await say(t, { realStart: false });
-      await say(t);                                      // the merge stops the turn before its ask-start
+      await say(t);
       assert.equal(t.bargeIns(), 1);
-      t.frame(eventStart('m9'), '', null);              // claimed by order as the stopped turn
-      t.frame(startOf('m2'), '', null);                  // the stopped turn is really m2
+      t.frame(eventStart('m9'), '', null);
+      t.frame(startOf('m2'), '', null);
       t.frame(writeTool('m2'), '', null);
       bindM2(t);
       assert.equal(t.sends.length, 1, 'nothing goes out while m2 runs');

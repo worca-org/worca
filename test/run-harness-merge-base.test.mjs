@@ -1,10 +1,3 @@
-// test/run-harness-merge-base.test.mjs
-// A run's diff counts only its own work when its branch picks up base-branch commits during the run. A merge of a
-// commit a base ref contains (the source branch, the default branch, their remote-tracking refs, a conflict run's
-// `mergeIn`) moves the diff base to a deterministic synthetic commit whose tree is `git merge-tree --write-tree
-// <start> <theirs>`; a fast-forward moves it to the newest base commit; a rebase or reset onto a newer base moves it to
-// git's own replay of the start onto that base, or the base itself. Its own world (bare origin + clone A + teammate),
-// so a new file: run-harness-sync is about Sync.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, existsSync, readFileSync, rmSync, mkdirSync, renameSync } from 'node:fs';
@@ -49,9 +42,6 @@ const lines = (prefix, n) => Array.from({ length: n }, (_, i) => `${prefix}${i}`
 const SHARED = (mid) => ['s0', 's1', 's2', 's3', 's4', mid, 's6', 's7', 's8', 's9'].join('\n') + '\n';
 const MATES = ['mate1.txt', 'mate2.txt', 'mate3.txt', 'mate4.txt', 'mate5.txt'];
 
-/** The template: origin (dev, feat), clone A (`proj`, on dev, fetched) and teammate clone B.
- *  `feat` forks from dev's seed with 30 PR lines and an edit of shared.txt; the teammate pushes 400 lines in 5 files
- *  plus the conflicting edit of shared.txt; A has a local `side` branch that merges cleanly into feat. */
 function buildWorld(root) {
   const origin = join(root, 'origin.git');
   const a = join(root, 'proj');
@@ -90,7 +80,6 @@ function world() {
   renameSync(join(root, 'proj'), a);
   return { root, a, b: join(root, 'teammate'), key: projectKey(a) };
 }
-/** The teammate pushes one more file to dev; A fetches it. */
 function teammateAgain(w, file = 'late.txt') {
   writeFileSync(join(w.b, file), lines(file, 7));
   git(w.b, ['add', '-A']); git(w.b, ['commit', '-qm', `add ${file}`]); git(w.b, ['push', '-q', 'origin', 'dev']);
@@ -100,7 +89,6 @@ function teammateAgain(w, file = 'late.txt') {
 const ok = (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: 'x' });
 const codeExpect = (files, ls) => Math.round((0.5 + 0.1 * files + Math.pow(ls, 0.85) / 25) * 100) / 100;
 
-/** `git merge --no-ff <ref>` in the worktree, then the resolution of shared.txt, staged. → merge exit status */
 function mergeAndResolve(dir, ref = 'origin/dev') {
   const st = gitStatus(dir, ['merge', '--no-ff', '--no-edit', ref]);
   writeFileSync(join(dir, 'shared.txt'), SHARED('FEAT+DEV'));
@@ -108,8 +96,6 @@ function mergeAndResolve(dir, ref = 'origin/dev') {
   return st;
 }
 
-/** One run on the reused `feat` of world `w` through the PR fix workflow (implementer → reviewer). `implement(ctx, orch)`
- *  does the implementer's git work once; the reviewer passes and records the code cursor it started from. */
 function orchFor(w, { implement, mergeIn = { ref: 'origin/dev' }, extra = {} } = {}) {
   const seen = { reviewPrev: null, implemented: false };
   let orch;
@@ -138,7 +124,6 @@ const auditText = (id) => getDb().prepare('SELECT text FROM pipeline_events WHER
 const stepRow = (id, key) => getDb().prepare('SELECT human_hours, human_signals FROM pipeline_steps WHERE pipeline_id = ? AND agent_key = ? ORDER BY rowid').all(id, key)[0];
 const resultsOf = (dir) => JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'));
 const patchOf = (dir) => (existsSync(join(dir, 'diff-patch.patch')) ? readFileSync(join(dir, 'diff-patch.patch'), 'utf8') : '');
-/** `git diff --numstat a b` → { files, added, removed, paths } */
 function numstat(cwd, a, b) {
   const rows = git(cwd, ['diff', '--numstat', a, b]).split('\n').filter(Boolean).map((l) => l.split('\t'));
   return { files: rows.length, added: rows.reduce((t, r) => t + Number(r[0]), 0), removed: rows.reduce((t, r) => t + Number(r[1]), 0), paths: rows.map((r) => r[2]).sort() };
@@ -155,7 +140,6 @@ test('validMergeIn refuses \'-x\', \'a..b\', a non-string; a fresh branch record
   }
   const good = createOrchestrator({ projectDir: w.a, prompt: 'x', auto: true, claude: { mock: true }, branch: { feature: 'feat', source: 'dev', mergeIn: { ref: 'origin/dev', at: 'zz' } } });
   assert.deepEqual(good.branchOpts.mergeIn, { ref: 'origin/dev' });
-  // A fresh branch starts from the source: merging the source would be a no-op, so nothing is recorded.
   const { orch } = orchFor(w, { implement: () => {}, extra: { branch: { feature: 'brand-new', source: 'dev', mergeIn: { ref: 'origin/dev' } } } });
   const res = await orch.run();
   assert.equal(res.status, 'done', JSON.stringify(res));
@@ -174,7 +158,7 @@ test('A: merging origin/dev and committing: results.json, the patch and the impl
   assert.equal(res.status, 'done', JSON.stringify(res));
   const st = orch.getState();
   const tip = sha(w.a, 'feat');
-  const m = tip;                                          // the merge commit
+  const m = tip;
   assert.equal(git(w.a, ['rev-list', '--parents', '-n', '1', m]).split(' ').length, 3);
   assert.equal(st.branch.mergeIn.ref, 'origin/dev');
   assert.equal(st.branch.mergeIn.at, devAt);
@@ -203,7 +187,6 @@ test('A: merging origin/dev and committing: results.json, the patch and the impl
   const impl = JSON.parse(stepRow(st.id, 'implementer').human_signals);
   assert.equal(impl.code, codeExpect(1, want.added + want.removed), 'the implementer is credited the resolution, not 0');
   assert.equal(seen.reviewPrev.insertions + seen.reviewPrev.deletions, want.added + want.removed, 'the reviewer reads the resolution');
-  // A diff read after teardown removed the checkout (a late live-diff poll) leaves the frozen base alone.
   await orch.liveDiff().catch(() => null);
   assert.equal(orch.checkpointRef, W);
   assert.doesNotMatch(auditText(st.id), /moved back/);
@@ -307,7 +290,7 @@ test('E: resume keeps the moved base', { timeout: 120000 }, async () => {
     if (ctx.node.key !== 'implementer' || paused) return ok(ctx);
     mergeAndResolve(ctx.projectDir);
     git(ctx.projectDir, ['commit', '-q', '--no-edit']);
-    await getOrch().liveDiff();                       // the base moves before the pause, so the point carries W
+    await getOrch().liveDiff();
     paused = true;
     queueMicrotask(() => getOrch().pause());
     return new Promise((_r, rej) => {
@@ -408,7 +391,7 @@ test('H: teardown removes refs/worca/diff-base/<id>/* (detached and legacy run r
 test('J: _buildResults refreshes first: a merge nothing measured yet is still counted from git\'s own merge', { timeout: 60000 }, async () => {
   const w = world();
   git(w.a, ['checkout', '-q', 'feat']);
-  mergeAndResolve(w.a);                                   // pending: MERGE_HEAD = origin/dev
+  mergeAndResolve(w.a);
   const fork = sha(w.a, 'dev');
   const dir = mkdtempSync(join(scratch, 'pipe-'));
   const h = Object.create(RunHarness.prototype);
@@ -442,7 +425,7 @@ test('K: a paused setup\'s replay keeps mergeIn (resume passes no branch options
     let blocker = null;
     orch._ensureGitCheckpoint = async () => {
       await realCp();
-      blocker = join(w.a, '.worca-cc', 'worktrees', orch.pipeline.id);   // createWorktree finds the path taken: a pausable failure
+      blocker = join(w.a, '.worca-cc', 'worktrees', orch.pipeline.id);
       mkdirSync(blocker, { recursive: true });
       writeFileSync(join(blocker, 'block'), 'x');
     };
@@ -450,7 +433,7 @@ test('K: a paused setup\'s replay keeps mergeIn (resume passes no branch options
     assert.equal(res.status, 'paused', JSON.stringify(res));
     assert.deepEqual(orch.getState().branch.mergeIn, { ref: 'origin/dev', at: devAt }, 'the pending record carries it');
     rmSync(blocker, { recursive: true, force: true });
-    teammateAgain(w);                                       // the ref moves while paused: `at` is the setup's answer
+    teammateAgain(w);
     const saved = readPipelineForResume(orch.pipeline.id);
     const orch2 = createOrchestrator({ projectDir: w.a, auto: true, claude: { mock: true }, resume: saved,
       runners: { producer: async (ctx) => ok(ctx), verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }) } });
@@ -479,7 +462,7 @@ test('I: per member: a two-member harness moves only the member with mergeIn', {
   h._log = () => {};
   h.state = { branches: {
     a: { worktreeDir: w1.a, diffBase: fork, startHead: sha(w1.a, 'feat^1'), mergeIn: { ref: 'origin/dev', at: sha(w1.a, 'origin/dev') } },
-    b: { worktreeDir: w2.a, diffBase: fork },                // a record from before startHead without mergeIn: left alone
+    b: { worktreeDir: w2.a, diffBase: fork },
   } };
   const changed = await h._refreshMergeBases();
   assert.deepEqual([...changed], ['a']);
@@ -491,8 +474,6 @@ test('I: per member: a two-member harness moves only the member with mergeIn', {
   assert.deepEqual(h.state.checkpointRefs, h.checkpointRefs);
   assert.deepEqual([...(await h._refreshMergeBases())], [], 'a second refresh moves nothing');
   assert.equal(git(w2.a, ['for-each-ref', '--format=%(refname)', 'refs/worca/']), '');
-  // Teardown removed a member's checkout but has not dropped its workDirs entry yet: a refresh in that window keeps
-  // the frozen base (no "moved back" to the fork point).
   const gone = join(w1.root, 'removed-checkout');
   h.workDirs.set('a', gone);
   h.state.branches.a.worktreeDir = gone;
@@ -501,10 +482,8 @@ test('I: per member: a two-member harness moves only the member with mergeIn', {
   assert.equal(h.checkpointRefs.a, frozen);
 });
 
-// ── Base-branch merges and rebases on any run (no mergeIn) ────────────────────────────────────────────────────
 const REBASED_RE = /Diff base for `[^`]+` moved to `[0-9a-f]{10}`: the branch (?:was rebased or reset|moved) onto `([^`]+)` at `[0-9a-f]{10}`/;
 
-/** A fresh-branch run off `source` (no mergeIn): `implement(ctx, orch)` is the implementer's git work. */
 function freshOrch(w, { source = 'dev', implement, runners = null } = {}) {
   return orchFor(w, { mergeIn: null, implement, extra: { branch: { feature: 'brand-new', source }, ...(runners ? { runners } : {}) } });
 }
@@ -518,7 +497,7 @@ test('L: merge by the agent on a fresh branch: dev moved during the run, the age
   const live = {};
   const { orch } = freshOrch(w, { implement: async (ctx, o) => {
     commitFile(ctx.projectDir, 'own.txt', 9);
-    teammateAgain(w);                                       // dev moves while the run works
+    teammateAgain(w);
     git(ctx.projectDir, ['merge', '--no-ff', '--no-edit', 'origin/dev']);
     const d = await o.liveDiff();
     live.paths = [...d.results.newFiles, ...d.results.changedFiles].map((f) => f.path);
@@ -651,7 +630,7 @@ test('Q: a merge of another branch that already contains newer dev: dev\'s commi
     const dir = ctx.projectDir;
     commitFile(dir, 'own.txt', 9);
     teammateAgain(w);
-    git(dir, ['branch', 'carrier', 'origin/dev']);         // someone else's branch, cut from the newer dev
+    git(dir, ['branch', 'carrier', 'origin/dev']);
     git(dir, ['checkout', '-q', 'carrier']);
     commitFile(dir, 'carrier.txt', 4);
     git(dir, ['checkout', '-q', '-']);
@@ -674,7 +653,7 @@ test('R: a merge with the parents swapped (dev merged into, the branch reset to 
     teammateAgain(w);
     const run = git(dir, ['rev-parse', 'HEAD']);
     git(dir, ['checkout', '-q', '--detach', 'origin/dev']);
-    gitStatus(dir, ['merge', '--no-ff', '--no-edit', run]);   // shared.txt conflicts: dev is the first parent
+    gitStatus(dir, ['merge', '--no-ff', '--no-edit', run]);
     writeFileSync(join(dir, 'shared.txt'), SHARED('FEAT+DEV'));
     git(dir, ['add', 'shared.txt']);
     git(dir, ['commit', '-q', '--no-edit']);

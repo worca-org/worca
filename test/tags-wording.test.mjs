@@ -1,6 +1,3 @@
-// test/tags-wording.test.mjs — one name on the surface: run tags are "Tags" (a key with a value) and "free tags", never
-// "cost tags" or "Labels". Scans the feature docs and every script and page under ui/public for the old names, then reads
-// the words of the free-tag screens off the screens themselves.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -21,8 +18,8 @@ test('no "cost tag", "Labels & cost tags" or "Run labels" in the docs and UI tha
   const hits = [];
   for (const f of FILES) {
     readFileSync(new URL(`../${f}`, import.meta.url), 'utf8').split('\n').forEach((line, i) => {
-      if (/^\s*(\/\/|\/\*|\*|<!--)/.test(line)) return;   // comments name history, not words on a screen
-      if (/\balts:/.test(line)) return;   // the search index keeps the old words so they still find Tags
+      if (/^\s*(\/\/|\/\*|\*|<!--)/.test(line)) return;
+      if (/\balts:/.test(line)) return;
       for (const re of BAD) if (re.test(line)) hits.push(`${f}:${i + 1}: ${line.trim().slice(0, 100)}`);
     });
   }
@@ -78,7 +75,7 @@ test('the Runs bar: a refused tag says so; runs that cannot be tagged say why', 
     await app.settle();
   };
   const button = () => doc.querySelector('#runs-bulk [data-bulk="label"]');
-  await tick('Starting');                                   // no pipeline id yet: nothing to tag
+  await tick('Starting');
   assert.deepEqual([button().disabled, button().title], [true, 'None of the selected runs can be tagged yet']);
   await tick('llll0001');
   assert.deepEqual([button().disabled, button().title], [false, '']);

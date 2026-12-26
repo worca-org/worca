@@ -1,4 +1,3 @@
-// test/ui-chat-links-app-panel.test.mjs — chat links in the real app, part 2 (issue 1064): the PDF tab, the settings Switch, refused origins, the side column and the tool panel per scope.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PK, TID, until, boot, KIND_CARD } from './helpers/chat-links-boot.mjs';
@@ -31,7 +30,7 @@ test('row 13: the settings card shows the library Switch and saves it at once', 
 test('row 14: a refused origin in sessionStorage: the assistant\'s Browser tab shows the note, no iframe, no frame-check', async () => {
   const a = await boot({ session: { 'worca-cc.frameRefused': '["https://docs.example.org"]' },
     serverTabs: () => [{ id: 'tab_r1', kind: 'browser', url: 'https://docs.example.org/x', delivered: false }] });
-  let framed = 0;   // an iframe added and removed again in one tick still counts (the cached verdict would hide it)
+  let framed = 0;
   new a.window.MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeName === 'IFRAME' || n.querySelector?.('iframe')) framed += 1; })
     .observe(a.doc.querySelector('.tool-panel'), { childList: true, subtree: true });
   a.doc.querySelector('.tool-icon[data-tool-kind="browser"]')?.click();
@@ -111,7 +110,6 @@ test('the settings read fails: chat links still come on (the catch arm)', async 
   assert.ok(await until(() => a.doc.querySelector('.ask-md button.ask-file-link')), 'links on after a failed read');
 });
 
-// ── the tool panel opens only for the person, per scope (real app) ────────────────────────────────────────────
 test('tool panel per scope (a): a first start with the old terminal pane\'s open flag stays closed; its width carries over', async () => {
   const a = await boot({ local: { 'worca-cc.terminal.open': '1', 'worca-cc.terminal.width': '520' } });
   assert.equal(a.doc.querySelector('.tool-panel').hidden, true);

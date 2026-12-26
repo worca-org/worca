@@ -1,5 +1,3 @@
-// test/deps-passed.test.mjs — every dep a function of the browser that takes `{ deps }` or `deps` reads is handed to it, and nothing is
-// handed over for nothing (test/helpers/passed-deps.mjs). The same for what the parts of the New run form share.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -8,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { passedDeps, sharedParts } from './helpers/passed-deps.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../ui/public/', import.meta.url));
-/** Every script of the browser, by its path. */
 const sources = () => {
   const files = {};
   for (const name of readdirSync(PUBLIC, { recursive: true }).map((n) => String(n).replaceAll('\\', '/'))) {
@@ -78,11 +75,9 @@ test('the check: a function that takes deps itself, in any place, and one writte
 test('every function under ui/public that takes deps gets the ones it reads, and only those', () => {
   const { found: points, checked, skipped, whole } = passedDeps(sources());
   assert.ok(checked > 70, `only ${checked} calls were read: the check no longer knows how the app hands its deps over`);
-  // Lists that a function makes for several callers, or that a table of renderers hands on.
   assert.deepEqual(skipped.sort(), ['ui/public/app.js renderMarkdown', 'ui/public/artifacts/render.mjs renderMarkdown', 'ui/public/chat/open-links.mjs openArtifactViewer',
     'ui/public/run-page/open-artifact.mjs openArtifactViewer', 'ui/public/team-policy/required-plugins.mjs handleTeamSkillClick', 'ui/public/team-policy/required-plugins.mjs handleTeamSkillClick', 'ui/public/tool-files.mjs loadPreview'],
     'write the deps out as an object where the function is called, so that this test can read them');
-  // A preview picks its renderer from a table, and loads the Office one on demand.
   assert.deepEqual(whole.sort(), ['ui/public/artifacts/preview.mjs renderPreview', 'ui/public/artifacts/render.mjs renderArtifact', 'ui/public/artifacts/stage.mjs officeLite'],
     'read each dep by its name (`deps.x`, `const { x } = deps`) and hand `deps` only to a function this test can find: else a value nobody reads goes unnoticed');
   assert.equal(points.map((p) => `${p.kind}: ${p.name}, ${p.at}`).join('\n'), '',

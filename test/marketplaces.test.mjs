@@ -1,5 +1,3 @@
-// test/marketplaces.test.mjs — persisted marketplace registry. Real local git
-// fixture repos (offline); WORCA_HOME sandboxed via useTempHome.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -69,12 +67,12 @@ test('normalizeMarketplaceUrl + marketplaceId: shorthand, trailing junk, local p
       assert.equal(normalizeMarketplaceUrl('https://github.com/o/r.git'), 'https://github.com/o/r');
       assert.equal(normalizeMarketplaceUrl('https://github.com/o/r/'), 'https://github.com/o/r');
       assert.equal(normalizeMarketplaceUrl(''), null);
-      assert.equal(normalizeMarketplaceUrl(scratch), scratch); // absolute local path stays
-      assert.equal(normalizeMarketplaceUrl('git@github.com:o/r.git'), 'git@github.com:o/r'); // scp-style SSH (C2)
+      assert.equal(normalizeMarketplaceUrl(scratch), scratch);
+      assert.equal(normalizeMarketplaceUrl('git@github.com:o/r.git'), 'git@github.com:o/r');
     } },
     { name: 'marketplaceId equals repoSlug of the normalized url (E5)', run: () => {
       assert.equal(marketplaceId('owner/repo'), repoSlug('https://github.com/owner/repo'));
-      assert.match(marketplaceId('owner/repo'), /^github\.com-owner-repo-/); // readable prefix survives
+      assert.match(marketplaceId('owner/repo'), /^github\.com-owner-repo-/);
     } },
   ]);
 });
@@ -82,11 +80,11 @@ test('normalizeMarketplaceUrl + marketplaceId: shorthand, trailing junk, local p
 test('read tolerates a garbage file and returns a prototype-free map; write is atomic and round-trips', async () => {
   await checkRows([
     { name: 'read tolerates a garbage file; write is atomic and round-trips', run: () => {
-      mkdirSync(dirname(marketplacesFile()), { recursive: true }); // B2: first write predates the plugins dir
+      mkdirSync(dirname(marketplacesFile()), { recursive: true });
       writeFileSync(marketplacesFile(), '{broken', 'utf8');
       const empty = readMarketplaces();
       assert.equal(empty.seededBuiltin, false);
-      assert.deepEqual({ ...empty.marketplaces }, {}); // A5: null-proto map -> spread to compare under assert/strict
+      assert.deepEqual({ ...empty.marketplaces }, {});
       const state = { seededBuiltin: true, marketplaces: { x: { id: 'x', url: '/tmp/x', name: 'X', plugins: [], warnings: [], lastSync: null, addedAt: 'now' } } };
       assert.throws(() => writeMarketplaces(state), { code: 'JSON_UNREADABLE' }, 'no write goes over it');
       rmSync(marketplacesFile());
@@ -112,13 +110,13 @@ test('addMarketplace: syncs the snapshot; duplicate add -> EXISTS; junk url not 
   assert.deepEqual(entry.plugins.map((p) => ({ name: p.name, subdir: p.subdir })),
     [{ name: 'aa', subdir: 'plugins/aa' }, { name: 'bb', subdir: 'plugins/bb' }]);
   assert.equal(entry.plugins[0].inventory.taskSources[0].id, 'main');
-  assert.equal(entry.plugins[0].description, 'aa fixture'); // E8: discovery carries manifest fields
+  assert.equal(entry.plugins[0].description, 'aa fixture');
   assert.equal(entry.plugins[0].version, '0.1.0');
   await assert.rejects(() => addMarketplace(root), (e) => e.code === 'EXISTS');
   await assert.rejects(() => addMarketplace(join(scratch, 'no-such-repo')),
     (e) => e.code === 'BAD_REQUEST' && e.syncError?.code === 'UNREACHABLE' && /does not exist/.test(e.syncError.message));
   assert.equal(readMarketplaces().marketplaces[marketplaceId(join(scratch, 'no-such-repo'))], undefined,
-    'failed add records nothing'); // B3: order-independent (no length-vs-polluted-state coupling)
+    'failed add records nothing');
 });
 
 test('syncMarketplace: picks up new commits; failure keeps stale snapshot + warning', async () => {
@@ -135,13 +133,13 @@ test('syncMarketplace: picks up new commits; failure keeps stale snapshot + warn
   const synced = await syncMarketplace(entry.id);
   assert.equal(synced.lastError, null, 'G12: a good sync has no lastError');
   assert.deepEqual(synced.plugins.map((p) => p.name), ['cc', 'dd']);
-  assert.equal(synced.lastSync.sha, sha2); // E3
-  rmSync(root, { recursive: true, force: true }); // repo vanishes
-  rmSync(repoCacheDir(root), { recursive: true, force: true }); // and its cache
+  assert.equal(synced.lastSync.sha, sha2);
+  rmSync(root, { recursive: true, force: true });
+  rmSync(repoCacheDir(root), { recursive: true, force: true });
   const stale = await syncMarketplace(entry.id);
   assert.deepEqual(stale.plugins.map((p) => p.name), ['cc', 'dd'], 'stale snapshot kept');
-  assert.equal(stale.lastSync.sha, sha2, 'stale sync keeps the last good sha'); // E3
-  assert.match(stale.warnings.join('\n'), /refresh failed:/); // C4 wording
+  assert.equal(stale.lastSync.sha, sha2, 'stale sync keeps the last good sha');
+  assert.match(stale.warnings.join('\n'), /refresh failed:/);
   assert.match(stale.warnings.join('\n'), /last sync|never synced/);
   assert.equal(stale.lastError.code, 'UNREACHABLE', 'G12: a vanished repo cannot be reached');
   assert.match(stale.lastError.message, /does not exist|does not appear to be a git repository/);
@@ -150,12 +148,10 @@ test('syncMarketplace: picks up new commits; failure keeps stale snapshot + warn
 test('removeMarketplace: entry gone, installed plugins keep the cache; unknown -> NOT_FOUND', async () => {
   const { root } = await makeMarketRepo('m3', ['ee']);
   const entry = await addMarketplace(root);
-  // simulate an installed plugin from this repo
   writePluginsLock({ ee: { repo: root, subdir: 'plugins/ee', pinnedSha: 'x'.repeat(40), version: '0.1.0', enabled: true, installedAt: 'now' } });
   removeMarketplace(entry.id);
   assert.ok(!readMarketplaces().marketplaces[entry.id]);
   assert.ok(existsSync(repoCacheDir(root)), 'cache kept while a lock entry references the repo');
-  // no lock reference -> cache goes too
   writePluginsLock({});
   const entry2 = await addMarketplace(root);
   removeMarketplace(entry2.id);
@@ -178,15 +174,12 @@ test('resolveInstallSource: lock first, then unique marketplace hit, ambiguity -
   assert.equal(resolveInstallSource('ghost', {}), null);
 });
 
-// v2 additions (E2/E5/E9/B7/C8/E15/A5). repoSlug (plugin-repo), readdirSync (node:fs)
-// and pluginsRoot (plugins-lock) are wired into the imports at the top of this file.
 test('refreshAllMarketplaces re-syncs every registered marketplace, picking up new commits (E2)', async () => {
-  writeMarketplaces({ seededBuiltin: false, marketplaces: {} }); // isolate from earlier tests' shared registry
+  writeMarketplaces({ seededBuiltin: false, marketplaces: {} });
   const a = await makeMarketRepo('m5a', ['xa']);
   const b = await makeMarketRepo('m5b', ['xb']);
   await addMarketplace(a.root);
   await addMarketplace(b.root);
-  // add a NEW plugin to `a` AFTER its first sync — a real re-sync (not a stale return) must find it
   mkdirSync(join(a.root, 'plugins', 'xa2'), { recursive: true });
   writeFileSync(join(a.root, 'worca-cc-marketplace.json'),
     JSON.stringify({ name: 'm5a market', plugins: ['plugins/xa', 'plugins/xa2'] }));
@@ -203,11 +196,6 @@ test('refreshAllMarketplaces re-syncs every registered marketplace, picking up n
 test('syncMarketplace drops its write when the entry is removed mid-sync (B7)', async () => {
   const { root } = await makeMarketRepo('m-race', ['zz']);
   const entry = await addMarketplace(root);
-  // TRUE race: syncMarketplace reads `cur`, then runs syncEntry (git work via exec);
-  // the injected exec removes the entry DURING that work, so the trailing mutateEntry
-  // sees a vanished entry and must refuse to write it back (never resurrect it).
-  // This exercises the mutateEntry-returns-null branch — the marquee concurrency guard —
-  // which a remove-BEFORE-sync test can't reach (that hits the early `if (!cur)` throw).
   let removed = false;
   const exec = (cmd, args, opts) => {
     if (!removed) { removed = true; removeMarketplace(entry.id); }
@@ -219,8 +207,6 @@ test('syncMarketplace drops its write when the entry is removed mid-sync (B7)', 
 });
 
 test('addMarketplace does not resurrect a marketplace removed during its sync (B8)', async () => {
-  // Same shape as B7 but for the ADD path: the insert must re-read the registry
-  // AFTER the long git sync, not write back the pre-sync snapshot.
   const other = await makeMarketRepo('m-b8-other', ['q1']);
   const otherEntry = await addMarketplace(other.root);
   const { root } = await makeMarketRepo('m-b8', ['q2']);
@@ -253,7 +239,7 @@ test('addMarketplace of a manifest-less repo falls back to the scan (E15)', asyn
   await git(root, 'add', '-A');
   await git(root, 'commit', '-qm', 'c1');
   const entry = await addMarketplace(root);
-  assert.equal(entry.plugins.length, 1); // discovered by the depth 0-1 scan
+  assert.equal(entry.plugins.length, 1);
   assert.equal(entry.plugins[0].name, 'solo');
   assert.equal(entry.name, 'no-manifest', 'G6: no marketplace manifest -> the folder name, never the hashed id');
   assert.equal(readMarketplaces().marketplaces[entry.id].name, 'no-manifest', 'stored on add');
@@ -287,8 +273,6 @@ test('refresh-all without git keeps an off-GitHub marketplace as a read shows it
   }
 });
 
-// The builtin marketplace is this package's GitHub repo on its `dev` branch — never the checkout
-// worca runs from — so npm and container installs get it too. Seeding does no git work.
 const GH = { url: 'https://github.com/o/worca', ref: 'dev' };
 
 test('builtinMarketplaceSource: the package repository on GitHub, branch dev; WORCA_BUILTIN_MARKETPLACE replaces it at HEAD', () => {
@@ -429,7 +413,7 @@ test('a marketplace with a ref discovers that branch, not HEAD; a missing branch
   await git(root, 'add', '-A');
   await git(root, 'commit', '-qm', 'dev only');
   const devSha = await git(root, 'rev-parse', 'HEAD');
-  await git(root, 'checkout', '-q', 'main'); // HEAD, the default branch, lags dev
+  await git(root, 'checkout', '-q', 'main');
   writeMarketplaces({ seededBuiltin: false, marketplaces: {} });
   const { id } = seedBuiltinMarketplace({ source: { url: root, ref: 'dev' } });
   const synced = await syncMarketplace(id);

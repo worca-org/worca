@@ -1,21 +1,3 @@
-// test/claude-argv-snapshot.test.mjs
-// THE spawn pin: what the `claude` binary actually receives, per shipped agent
-// role and per option family. Every case drives the REAL production path, the
-// graph executor (prepare -> runOpts -> runClaude -> runReal), or the Ask Worca
-// and title builders, against a fake `claude` that records its argv, stdin and
-// any staged files, and snapshots that record against
-// test/fixtures/argv-snapshots/<case>.json.
-//
-// What is pinned: every flag, its order, every flag value (the --settings JSON,
-// the tool lists, the host-guard preamble), stdin, staged files, and the env
-// keys the runner adds or changes. What is NOT pinned byte for byte: the task
-// prompt and the agent's system prompt. test/graph-prompt-parity.test.mjs owns
-// those, so here they are replaced by <PROMPT> / <SYSTEM_PROMPT> only when they
-// equal what their own builders produce; any other text stays literal and fails
-// the snapshot.
-//
-// Regenerating (after a DELIBERATE argv change, review the diff):
-//   UPDATE_ARGV_SNAPSHOTS=1 WORCA_HOME=$(mktemp -d) node --test test/claude-argv-snapshot.test.mjs
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, readFileSync, writeFileSync, mkdirSync, chmodSync, existsSync } from 'node:fs';
@@ -67,8 +49,6 @@ const pipelineDir = tmp('worca-argv-pipe-');
 const shimDir = tmp('worca-argv-shim-');
 const RECORD = join(shimDir, 'record.json');
 
-// The fake claude: records what it was given, then answers like a finished run.
-// Staged files (GH #380) are read here because runReal deletes them on exit.
 const SHIM = join(shimDir, 'claude');
 writeFileSync(SHIM, `#!/usr/bin/env node
 const fs = require('fs');
@@ -86,13 +66,10 @@ process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_err
 `, 'utf8');
 chmodSync(SHIM, 0o755);
 
-// Everything that steers the runner, plus every ambient key the runner may set
-// itself (model routing env): cleared per case so envAdded is the same on every
-// machine, whatever the developer's shell exports.
 const ENV_KEYS = [
   'WORCA_MOCK', 'ORCH_MOCK', 'WORCA_SUBAGENT_HOOKS', 'WORCA_HOST_GUARD', 'WORCA_EFFORT_FLAG', 'WORCA_DEBUG_SPAWN', 'WORCA_AGENT_USER',
-  'WORCA_TEST_CONCURRENCY',   // an agent shell inherits it; the runner then sets its own value, which envAdded must record
-  'ENABLE_TOOL_SEARCH', 'PWTEST_SOCKETS_DIR', ...STREAM_TIMEOUT_ENV_KEYS,   // API_TIMEOUT_MS & co. are set only when the shell has not (Claude Code exports one)
+  'WORCA_TEST_CONCURRENCY',
+  'ENABLE_TOOL_SEARCH', 'PWTEST_SOCKETS_DIR', ...STREAM_TIMEOUT_ENV_KEYS,
   ...Object.keys(process.env).filter((k) => k.startsWith('ANTHROPIC_') || k.startsWith('CLAUDE_')),
 ];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
@@ -103,8 +80,6 @@ function cleanEnv(over = {}) {
 afterEach(() => {
   for (const k of ENV_KEYS) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
 });
-
-// ── the graph ctx, assembled the way the orchestrator hands it to the executor ──
 
 const nodeId = (key) => `n_${key}`;
 const TPL = {
@@ -163,8 +138,6 @@ function ctxFor(key, { claudeOpts = {}, taskPrompt = 'BUILD THE THING', extra = 
   };
 }
 
-// ── capture + normalisation ──────────────────────────────────────────────────
-
 function readRecord() {
   assert.ok(existsSync(RECORD), 'the fake claude was spawned');
   const rec = JSON.parse(readFileSync(RECORD, 'utf8'));
@@ -172,14 +145,13 @@ function readRecord() {
   return rec;
 }
 
-/** Placeholders for everything that differs per machine or per run. Longest first. */
 function scrubber(extra = []) {
   const subs = [
     ...extra,
     [process.execPath, '<NODE>'],
     [worcaHome(), '<WORCA_HOME>'],
-    [agentHome(), '<AGENT_HOME>'],   // the throwaway WORCA_HOME every agent gets (a per-process temp folder)
-    [playwrightSocketsDir(), '<PW_SOCKETS_DIR>'],   // Playwright's socket folder, in this machine's temp dir
+    [agentHome(), '<AGENT_HOME>'],
+    [playwrightSocketsDir(), '<PW_SOCKETS_DIR>'],
     [pipelineDir, '<PIPELINE_DIR>'],
     [projectDir, '<PROJECT_DIR>'],
     [projectKey(projectDir), '<STORE_KEY>'],
@@ -195,12 +167,10 @@ function scrubber(extra = []) {
   };
 }
 
-/** The env the runner ADDED or CHANGED relative to this process (never the ambient env). */
 function envDelta(childEnv, scrub, secrets = []) {
   const out = {};
   for (const [k, v] of Object.entries(childEnv).sort(([a], [b]) => a.localeCompare(b))) {
     if (process.env[k] === v) continue;
-    // WORCA_TEST_CONCURRENCY defaults to half this machine's cores: the snapshot records that it is set, not the count.
     out[k] = secrets.includes(v) ? '<SECRET>' : v === String(process.pid) ? '<PID>' : k === 'WORCA_TEST_CONCURRENCY' ? '<N>' : scrub(v);
   }
   return out;
@@ -222,8 +192,6 @@ function snapshotOf(rec, { prompt, systemPrompt, secrets = [] }) {
 function assertSnapshot(name, actual) {
   const file = join(SNAPSHOT_DIR, `${name}.json`);
   const text = `${JSON.stringify(actual, null, 2)}\n`;
-  // The run's own temp paths (every tmp() dir, the shim's included, and the stage dirs), not tmpdir() itself: where that
-  // is /tmp, it is also a substring of the Ask deny rule Read(//**/.worca-cc/tmp/**), which is correct output.
   for (const leak of [...scratch, join(tmpdir(), 'worca-claude-'), `PID ${process.pid}`]) {
     assert.equal(text.includes(leak), false, `${name}: un-normalised value leaked: ${leak}`);
   }
@@ -237,17 +205,14 @@ function assertSnapshot(name, actual) {
     `${name}: the claude argv changed. If deliberate, review the diff and regenerate with UPDATE_ARGV_SNAPSHOTS=1.`);
 }
 
-/** Run one graph node through the real executor and return its spawn record. */
 async function spawnNode(key, opts = {}) {
   const ctx = ctxFor(key, opts);
   const run = REGISTRY[key].runnerType === 'clarifier' ? runClarifierExecution : runAgentExecution;
-  try { await run(ctx); } catch { /* post-spawn reads may miss the files a real agent would write */ }
+  try { await run(ctx); } catch {}
   const rec = readRecord();
   const systemPrompt = buildSystemPrompt(ctx.toolInstruction, withCommentRule(resolveAgentBody(ctx, key), REGISTRY[key]), key, ctx.workspace, ctx.memoryBlock);
   return { rec, prompt: buildAgentPrompt(ctx), systemPrompt };
 }
-
-// ── the cases ────────────────────────────────────────────────────────────────
 
 test('the pin covers exactly the 36 shipped builtins', () => {
   assert.deepEqual(BUILTIN_KEYS, [
@@ -279,7 +244,6 @@ test('implementer with every pipeline option set', POSIX, async () => {
     },
     extra: {
       resumeSessionId: 'sess-resume-1',
-      // A detached run whose mcp.json holds every granted server: --strict-mcp-config (phases.mjs strictMcpFor).
       runRoot: '/abs/run', mcpConfigServers: ['github', 'worca'],
       mcpConfigPath: '/abs/run/mcp.json', mcpServerGrants: ['mcp__worca', 'mcp__github'],
       memoryMount, memoryBlock: '## Worca memory\n\nRules live in .claude/rules/worca.',
@@ -312,7 +276,6 @@ test('planner over the inline argv limit is staged (prompt on stdin, files for t
 
 test('implementer on a translated (bridged) model', POSIX, async () => {
   cleanEnv();
-  // The global model catalog lives under the OS home: sandbox it for this case.
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
   const home = tmp('worca-argv-home-');
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

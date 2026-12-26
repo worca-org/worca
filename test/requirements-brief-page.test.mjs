@@ -1,5 +1,3 @@
-// The Product brief page on its own (ui/public/requirements/brief-page.mjs), over a stand-in page: what Create, Refresh, an edit and the
-// notes send, what a repaint keeps, and that an answer for a brief that is no longer shown paints nothing.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';
@@ -19,7 +17,6 @@ const DEFAULT = { choice: { engine: 'claude', model: 'claude-opus-5-5', effort: 
 
 const held = () => { let give; const p = new Promise((r) => { give = r; }); return { route: () => p, give }; };
 
-/** The brief page of the shop over a stand-in page. `state.server` is what a repaint reads. */
 function rig(data = body()) {
   page.body('<main id="host"></main>');
   const host = page.$('#host');
@@ -39,7 +36,7 @@ function rig(data = body()) {
   paint(data);
   const ui = (key) => page.document.querySelector(`[data-ui="${key}"]`);
   const type = (key, text) => { ui(key).value = text; };
-  const press = (key) => ui(key).dispatchEvent(new page.window.Event('click'));   // reaches a disabled button too
+  const press = (key) => ui(key).dispatchEvent(new page.window.Event('click'));
   const button = (words) => [...page.document.querySelectorAll('button')].find((b) => b.textContent === words);
   return { part, host, state, paint, close, ui, type, press, button, $: (sel) => page.document.querySelector(sel) };
 }

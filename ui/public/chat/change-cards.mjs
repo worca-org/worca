@@ -1,24 +1,16 @@
-// ui/public/chat/change-cards.mjs — the cards on which Chat proposes a change to something stored (a schedule, a model, a
-// workspace, a setting ...) and a person applies or declines it. One shell draws the frame, the head, the error line and the
-// buttons; each type below says its words, its rows and what its buttons send. ask-panel.mjs draws a type with these when
-// no extension registered a card for it. A card never changes itself: the server answers a press with a new block state,
-// and the panel builds the card again. Every value from a card is written as text, never as markup.
 import { button, h } from '../dom.mjs';
 import { setRunButton, strokeSvg } from '../icons.mjs';
 import { kindChip } from '../run-kind.mjs';
 import { browserTimeZone } from '../schedule-sheet.mjs';
 import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
 
-/** The tick of a finished card and the tick on a button that saves; the workflow card draws the same two. */
 export const CARD_ICO = Object.freeze({ check: 'M5 13l4 4L19 7', save: 'M5 12l5 5L20 7' });
 
 const capital = (s) => s[0].toUpperCase() + s.slice(1);
 const listOf = (v) => (Array.isArray(v) ? v : []);
-/** The chip and the button of a kind. A kind this page has no words for shows its raw name and a plain Apply. */
 const wordsOf = (table, kind) => (Object.hasOwn(table, kind) ? table[kind] : { chip: kind || '', apply: 'Apply' });
 const localWhen = (iso) => { const ms = Date.parse(iso || ''); return Number.isFinite(ms) ? formatInstant(ms, browserTimeZone()) : 'later'; };
 
-/** What a type fills its body `el` with. A line or a list with nothing in it is not drawn; `rows` always draws its list. */
 function bodyKit(doc, el, block) {
   const make = (tag, cls, text) => h(doc, tag, cls, text);
   const result = block.card.result || {};
@@ -37,7 +29,6 @@ function bodyKit(doc, el, block) {
       const ul = el.appendChild(make('ul', cls));
       for (const item of items) ul.appendChild(make('li', null, text(item)));
     },
-    /** Label and values, one row each; a row with an `op` is one stored command (added, changed or removed). */
     rows(rows) {
       const ul = el.appendChild(make('ul', 'ask-mcard-changes'));
       for (const { label, values, title, op } of rows) {
@@ -51,16 +42,13 @@ function bodyKit(doc, el, block) {
     },
     before: (text) => make('span', 'ask-mcard-before', text),
     after: (text) => make('span', 'ask-mcard-after', text),
-    /** before → after, where a side with no value reads `unset`. */
     change: (before, after) => [make('span', before ? 'ask-mcard-before' : 'ask-mcard-before is-unset', before || 'unset'),
       make('span', 'ask-mcard-arrow', '→'), make('span', after ? 'ask-mcard-after' : 'ask-mcard-after is-unset', after || 'unset')],
-    /** What to know before applying: the warnings, then what applying does. */
     cautions() {
       if (!kit.proposed) return;
       kit.list('ask-mcard-effects ask-wscard-warn', block.card.warnings);
       kit.list('ask-mcard-effects ask-wscard-effects', block.card.effects);
     },
-    /** How it ended: why it failed (the line is returned), or what `done` says of an applied card. */
     outcome({ verb = 'apply', done = () => kit.line('ask-mcard-detail', result.detail) } = {}) {
       if (block.state === 'failed') return kit.line('ask-mcard-failed', `Could not ${verb}: ${block.error || result.error || 'unknown error'}`);
       if (kit.applied) done();
@@ -74,8 +62,6 @@ function bodyKit(doc, el, block) {
   return kit;
 }
 
-/** The buttons of a proposed card: decline first, then each answer. `ctx.pressCard` holds the pressed button while its
- *  request is out and writes a refusal on the card. */
 function buttonRow(block, ctx, root, { decline, answers }) {
   const row = h(ctx.doc, 'div', 'ask-mcard-actions');
   row.appendChild(h(ctx.doc, 'span', 'ask-card-actions-spacer'));
@@ -91,18 +77,6 @@ function buttonRow(block, ctx, root, { decline, answers }) {
   return row;
 }
 
-/**
- * The shell: build(block, ctx) of the chat's card contract, given what is a type's own. A declined card is one line.
- * spec:
- *   summary   what is proposed, for the declined line (the body writes its own first line)
- *   noun      'schedule change': the title is Proposed / Applied {noun}, or {Noun} failed; `title` replaces all three
- *   look      the type's own class, beside the shared ones
- *   hook      the attribute that names the type and holds the state
- *   chip      the small word at the head's right; left out, there is none
- *   body      (el, kit) => void: the rows and their order
- *   decline   { hook, label }
- *   answers   [{ hook, label, variant, tick, run, title, send }]: `send(root)` is the body a press posts
- */
 export function buildChangeCard(block, ctx, spec) {
   const make = (tag, cls, text) => h(ctx.doc, tag, cls, text);
   const { state } = block;
@@ -120,7 +94,6 @@ export function buildChangeCard(block, ctx, spec) {
   return { el: root };
 }
 
-// ---- team metrics and team policy (docs/team-metrics.md, docs/team-policy.md "Chat"): one card, other words -------------
 const METRICS_WORDS = Object.freeze({
   enable: { chip: 'Enable team metrics', apply: 'Enable' },
   record: { chip: 'Include my runs', apply: 'Apply' },
@@ -157,7 +130,6 @@ function buildMetricsCard(block, ctx) {
     answers: [{ hook: 'data-ask-mc-apply', label: policy && card.kind === 'enable' && card.mode === 'follow' ? 'Follow' : words.apply }],
   });
 }
-/** What became of each member a change was routed to. */
 function routeResults(el, { make, result }) {
   if (!listOf(result.results).length) return;
   const ul = el.appendChild(make('ul', 'ask-mcard-results'));
@@ -169,7 +141,6 @@ function routeResults(el, { make, result }) {
   }
 }
 
-// ---- schedules (docs/scheduled-runs.md "Chat"): a change to a schedule that exists ---------------------------------------
 const SCHEDULE_WORDS = Object.freeze({
   run_now: { chip: 'Run now', apply: 'Run now' },
   move: { chip: 'Change time', apply: 'Move' },
@@ -201,7 +172,6 @@ function buildScheduleCard(block, ctx) {
       variant: card.action === 'cancel' || card.action === 'delete' ? 'danger' : 'primary' }],
   });
 }
-/** The times a schedule card compares, [label, value]; one with no value is left out. */
 function scheduleTimes(card) {
   const before = card.before || {};
   const after = card.after || {};
@@ -209,12 +179,10 @@ function scheduleTimes(card) {
     return [['Now', before.sentence], ['Becomes', after.sentence !== before.sentence && after.sentence],
       ['Next runs', listOf(after.next).map((n) => localWhen(n.at)).join(' · ')]];
   }
-  // A run that waits for another run has no time of its own, on either side: say what it waits for.
   if (card.action === 'move') return [['From', before.at ? localWhen(before.at) : before.when], ['To', after.at ? localWhen(after.at) : after.text]];
   return [[card.itemKind === 'recurring' ? 'Next run' : 'Scheduled for', before.at && localWhen(before.at)]];
 }
 
-// ---- models (docs/models.md "Chat"): a catalog or provider change --------------------------------------------------------
 const MODEL_WORDS = Object.freeze({
   add_model: { chip: 'Add model', apply: 'Add' },
   edit_model: { chip: 'Edit model', apply: 'Apply' },
@@ -245,7 +213,6 @@ function buildModelCard(block, ctx) {
   });
 }
 
-// ---- web access: the exact URL is shown, so a request that smuggles data out is visible before the press -----------------
 function buildWebCard(block, ctx) {
   const { card, state } = block;
   const host = card.host || 'a website';
@@ -258,7 +225,7 @@ function buildWebCard(block, ctx) {
       kit.line('ask-mcard-note', card.reason);
       // Why: A secret can sit at the end of a long URL: show it in full, never shortened, before the person allows it.
       kit.rows([{ label: 'URL', values: [kit.after(card.url || '')] }]);
-      kit.outcome({ verb: 'allow', done() {} });   // the title says how it was allowed
+      kit.outcome({ verb: 'allow', done() {} });
     },
     decline: { hook: 'data-ask-web-decline', label: 'Deny' },
     answers: [
@@ -269,7 +236,6 @@ function buildWebCard(block, ctx) {
   });
 }
 
-// ---- clone a repository: the one card with a state of its own between the press and the end (`cloning`) ------------------
 const CLONE_TITLES = Object.freeze({ applied: 'Project cloned', failed: 'Clone failed', cloning: 'Cloning…' });
 function buildCloneCard(block, ctx) {
   const { card } = block;
@@ -293,7 +259,6 @@ function buildCloneCard(block, ctx) {
   });
 }
 
-// ---- projects: New makes a folder by name, Folder adds one that exists. Paths are shown as sent, never parsed. -----------
 function buildProjectCard(block, ctx) {
   const { card, state } = block;
   const add = card.kind === 'add';
@@ -319,7 +284,6 @@ function buildProjectCard(block, ctx) {
   });
 }
 
-// ---- workspaces: create, add or remove members, rename -------------------------------------------------------------------
 const WORKSPACE_WORDS = Object.freeze({
   create: { chip: 'Create', apply: 'Create' },
   add_members: { chip: 'Add members', apply: 'Add' },
@@ -367,11 +331,9 @@ function buildWorkspaceCard(block, ctx) {
       } }],
   });
 }
-/** Removing a member: which re-scan Worca recommends and why (said only here), and the three to pick from. */
 function rescanChoice({ make }, { id, card }) {
   const { level, reason, partialAvailable } = card.recommendation;
   const offered = RESCANS.filter((r) => r.level !== 'partial' || partialAvailable);
-  // The card's own pick when it is on offer, else the recommended one, so the group is never without a choice.
   const chosen = offered.some((r) => r.level === card.rescan) ? card.rescan : level;
   const box = make('fieldset', 'ask-wscard-rescan');
   box.setAttribute('data-ask-ws-rescan', '');
@@ -391,7 +353,6 @@ function rescanChoice({ make }, { id, card }) {
 }
 
 // Why: The person approves commands that will run on this computer: show each one in full, never shortened.
-/** `beforeStays`: a card that is no longer proposed still shows the old command of a row that has no new one. */
 function commandRows(kit, changes, { labelOf, beforeStays }) {
   kit.rows(listOf(changes).map((c) => {
     const both = c.before != null && c.after != null;
@@ -449,8 +410,6 @@ function buildMcpCard(block, ctx) {
       kit.line('ask-mcard-note', card.note);
       commandRows(kit, card.changes, { labelOf: (c) => c.label, beforeStays: true });
       kit.cautions();
-      // Servers found on this computer that Worca has already: the card adds none of them. ask-mcard-present is a test hook
-      // only; the list takes the effects styling it rides on.
       if (kit.proposed) {
         kit.list('ask-mcard-effects ask-wscard-effects ask-mcard-present', card.alreadyPresent, (s) => `Already in worca: ${s.name || ''} (${s.from || ''})`);
       }
@@ -463,13 +422,11 @@ function buildMcpCard(block, ctx) {
   });
 }
 
-// ---- Away mode: the summary lines before and after with the changed words marked, then one line per changed field ---------
 function buildAwayCard(block, ctx) {
   const { card } = block;
   return buildChangeCard(block, ctx, {
     summary: card.summary || 'Away mode change', title: 'Change Away mode?', look: 'ask-awcard', hook: 'data-ask-awcard',
     body(el, kit) {
-      // The scope is a line of its own, as on the other cards: a long project name never widens the title.
       kit.line('ask-mcard-target', card.level === 'project' ? `project ${card.projectName || card.projectKey || ''}` : 'user settings');
       kit.line('ask-mcard-note', card.note);
       const before = listOf(card.before);
@@ -487,7 +444,6 @@ function buildAwayCard(block, ctx) {
     answers: [{ hook: 'data-ask-ac-apply', label: 'Apply' }],
   });
 }
-/** An After line, each word its Before line lacks in a <mark>. */
 function markedLine({ doc, make }, after, before) {
   const line = make('div', 'ask-awcard-line');
   const had = new Set(String(before || '').split(/\s+/));
@@ -498,11 +454,9 @@ function markedLine({ doc, make }, after, before) {
   return line;
 }
 
-// ---- the network proxy ---------------------------------------------------------------------------------------------------
 const PROXY_LIVE = 'New connections use it now.';
 function buildProxyCard(block, ctx) {
   const { card } = block;
-  // A card stored while the proxy was a switch in Labs (`flag`) turns it on as an `enable` does, so it reads as one.
   const labs = card.kind === 'flag';
   const note = labs ? PROXY_LIVE : (card.restartNote || PROXY_LIVE);
   const changes = labs ? [{ label: 'Network proxy', before: 'Off', after: 'On' }] : listOf(card.changes);
@@ -524,9 +478,6 @@ function buildProxyCard(block, ctx) {
   });
 }
 
-/** type → build(block, ctx): the page's row of each kind of src/core/ask/proposal-kinds.mjs. The other two, `environment`
- *  (environment-card.mjs) and `script-approval`, draw their own cards. Read it with a type from CHANGE_CARD_TYPES only: a
- *  card's type is text from a model. */
 export const CHANGE_CARD_BUILDERS = Object.freeze({
   metrics: buildMetricsCard,
   policy: buildMetricsCard,
@@ -542,5 +493,4 @@ export const CHANGE_CARD_BUILDERS = Object.freeze({
   proxy: buildProxyCard,
 });
 
-/** The types drawn here. */
 export const CHANGE_CARD_TYPES = Object.freeze(Object.keys(CHANGE_CARD_BUILDERS));

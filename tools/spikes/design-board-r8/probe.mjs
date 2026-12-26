@@ -1,22 +1,3 @@
-// tools/spikes/design-board-r8/probe.mjs — Design P7 Task 1 (risk R8): does a board tile, a 1920×1080 slide or scene
-// scaled into a fixed grid track by `boardCss`, report true geometry in a real, opaque, sandboxed frame? Measured for
-// both scales (`transform` and `zoom`), so BOARD_SCALE is a measured choice. Standalone: node:http, playwright-core,
-// and Chrome from findChrome(). manual: needs a real browser, not part of npm test (M14).
-//
-//   node tools/spikes/design-board-r8/probe.mjs --browser chromium|firefox|webkit [--dpr <n>]
-//   node tools/spikes/design-board-r8/probe.mjs --serve        # prints a URL; open it in real Safari
-//
-// The shell page `/` carries worca's shell CSP and frames one doc per (scale, case) as P4 frames the build doc:
-// `sandbox="allow-scripts"`, `referrerpolicy="no-referrer"`, a served URL `/doc?scale=<mode>&s=<s>&case=<id>` under
-// C-7's build CSP with a nonced script. Each doc is `boardCss(mode)` over the build doc's board (`<deck-stage
-// data-worca-board>` or `<div data-film data-worca-board>`, sections and `data-worca-slot` tiles, the sections
-// comment inside), sets the `--worca-board-*` variables on its document element the way the bridge's `board` message
-// does, measures what the bridge measures, and reports to the parent by postMessage. The `ref` case lays the same
-// tiles out at s = 1: it is the authored layout every other case is compared against.
-//
-// Prints `ok|FAIL <scale>.<id> <detail>` per check (rows r1-r7) after `#` header lines, then
-// `verdict: <first scale with no FAIL, or none>`. Exit 0 when the shipped BOARD_SCALE has no FAIL, 1 when it has one,
-// 2 when --serve got no report in time (`not reached`).
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { chromium, firefox, webkit } from 'playwright-core';
@@ -37,8 +18,6 @@ const TEXT_W = [620, 820, 1040, 1560];
 
 const DECK_VARS = { cols: 3, s: 0.178703, gap: 12, pad: 16, padB: 76, r: 8, bg: '#101217' };
 const RAIL_VARS = { gap: 8, pad: 0, padB: 0, r: 4, bg: '#0B0D11', cols: 1 };
-// The boards the stage posts (plan Task 9's 12-slide, 3-slide and video boards in a 1096×900 frame, Task 10's rail
-// at 12 and 40 slides as a frame one fractional tile wide), the 12-slide board scrolled by 300 px, and the reference.
 const CASES = [
   { id: 'ref', root: 'deck', n: 12, frame: [1920, 1080], vars: { cols: 1, s: 1, gap: 0, pad: 0, padB: 0, r: 8, bg: '#101217' }, ref: true },
   { id: 'deck12', root: 'deck', n: 12, frame: [1096, 900], vars: DECK_VARS },
@@ -50,12 +29,8 @@ const CASES = [
 ];
 const CASE_BY_ID = new Map(CASES.map((c) => [c.id, c]));
 
-// Tile content repeats every 12 tiles (k = i % 12); its shape walks the pattern by 5, so 3- and 8-tile boards still
-// hold a full-bleed tile, plain tiles, a slot and (8) an overflow.
 const PATTERN = ['full', 'fit', 'fit', 'fit', 'fit', 'fit', 'fit', 'over-y', 'over-x', 'over-xy', 'slot', 'slot'];
 const shapeOf = (k) => PATTERN[(k * 5) % 12];
-// The extra child each shape carries, as an authored [left, top, width, height]: exactly the tile, 4 px past the
-// bottom, 4 px past the right, or well past both.
 const OVER = { full: [0, 0, 1920, 1080], 'over-y': [300, 1000, 200, 84], 'over-x': [1824, 300, 100, 100], 'over-xy': [1800, 1000, 300, 300] };
 const OVERFLOWS = { full: [false, false], fit: [false, false], slot: [false, false], 'over-y': [false, true], 'over-x': [true, false], 'over-xy': [true, true] };
 const boxOf = (k) => [40 + 13 * k, 24 + 7 * k, 400 + 31 * k, 20 + 3 * k];
@@ -89,8 +64,6 @@ function tileHtml(root, i) {
     : `<section data-label="Slide ${i + 1}" data-section="${id}" ${attrs}>${body}</section>`;
 }
 
-// The design's own CSS, which the board style (last in the head, as the assembler puts it) must override: a slide
-// placed over the whole stage, padded, as a kit's authored layout would.
 const AUTHORED_CSS = 'deck-stage{display:block;position:relative;width:1920px;height:1080px;overflow:hidden}'
   + 'section[data-label],[data-scene]{position:absolute;inset:0;padding:64px;background:#090C12;color:#EEF1F5}'
   + '[data-probe-box],[data-probe-over]{position:absolute;background:rgba(47,128,255,.35)}'
@@ -102,10 +75,8 @@ function docMain(cfg) {
   const de = document.documentElement;
   const units = { cols: '', s: '', gap: 'px', pad: 'px', padB: 'px', r: 'px', bg: '' };
   const names = { padB: 'pad-b' };
-  // As the bridge's `board` message: one custom property per field, on the document element.
   for (const k of Object.keys(cfg.vars)) de.style.setProperty(`--worca-board-${names[k] || k}`, String(cfg.vars[k]) + units[k]);
   const post = (m) => parent.postMessage(m, '*');
-  // C-6's [x, y, w, h] in document coordinates, as the bridge's docRect (unrounded).
   const doc = (r) => [r.x + scrollX, r.y + scrollY, r.width, r.height];
   const rectOf = (el) => doc(el.getBoundingClientRect());
   const textNode = (p) => [...p.childNodes].find((n) => n.nodeType === 3) || null;
@@ -119,7 +90,6 @@ function docMain(cfg) {
     for (const y of tops) if (y - last > apart) { n += 1; last = y; }
     return n;
   };
-  // The bridge's tail: a Range over the last character of the last text.
   const tail = (p) => {
     const t = textNode(p);
     const range = document.createRange();
@@ -254,7 +224,6 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const fmt = (a) => `[${a.map(r2).join(',')}]`;
 const dev = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
 
-/** Where the grid tracks put tile i, and the grid's height, from the case's variables and the doc's client width. */
 function gridOf(c, m) {
   const v = c.vars;
   const W = 1920 * v.s;
@@ -267,14 +236,12 @@ function gridOf(c, m) {
   };
 }
 
-/** A worst-case tracker: `add(d, where)` keeps the largest deviation and where it was. */
 function worst() {
   const w = { d: 0, where: '', n: 0 };
   w.add = (d, where) => { w.n += 1; if (d > w.d || !w.where) { w.d = d; w.where = where; } };
   return w;
 }
 
-/** One scale's rows (r1-r7), keyed in print order, from the parent's report. Pure. */
 function modeRows(mode, report) {
   const rows = [];
   const add = (ok, id, detail) => rows.push({ ok: Boolean(ok), id: `${mode}.${id}`, detail: detail.replace(/\s+/g, ' ').trim() });
@@ -411,7 +378,6 @@ async function probeBrowser({ name, dpr }) {
   const port = await listen(server);
   const browser = await { chromium, firefox, webkit }[name].launch(launchOptions(name));
   try {
-    // bypassCSP stays false: the build CSP applies, as in the product.
     const ctx = await browser.newContext({ bypassCSP: false, deviceScaleFactor: dpr, viewport: { width: 1280, height: 800 } });
     const page = await ctx.newPage();
     await page.goto(`http://localhost:${port}/`, { waitUntil: 'load', timeout: PAGE_WAIT_MS });

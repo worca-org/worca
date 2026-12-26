@@ -1,6 +1,3 @@
-// test/config-steps-reload.test.mjs
-// agentSteps() recomputes from the layered registry per call, so a user agent
-// dropped into ~/.worca-cc/agents shows up WITHOUT a process restart.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';

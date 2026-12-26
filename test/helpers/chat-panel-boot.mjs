@@ -1,7 +1,3 @@
-// test/helpers/chat-panel-boot.mjs — boot the REAL app.js against the REAL index.html under jsdom with
-// the Chat page (worca Chat P1); a run from a chat opens on the Runs page (chat flow C14). One fetch stub serves History
-// (rows + one saved detail), Ask, answers, resume, stop and archive, and records what was posted; `url`
-// deep-links the boot. Same shape as test/helpers/run-page-boot.mjs (the house boot).
 import { afterEach } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
@@ -10,7 +6,6 @@ import { settle as settleWindow } from './wait.mjs';
 import { KEY, ROW, DETAIL, TABS_DETAIL, PAUSED_DETAIL } from './history-detail-boot.mjs';
 import { readIndexHtml } from '../../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 const appPath = fileURLToPath(new URL('../../ui/public/app.js', import.meta.url));
 
@@ -20,12 +15,6 @@ export const DETAIL_URL = `/api/history/${KEY}/${ROW.id}`;
 export const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 export const fail = (status, body) => Promise.resolve({ ok: false, status, json: async () => body });
 
-// `matchMedia`: a stub installed BEFORE app.js loads (jsdom has none), e.g. a phone-width nav for the drawer test.
-// `local`: localStorage items set before app.js loads (a remembered choice, e.g. the side column left open).
-// `innerWidth`: the window's width before app.js loads (jsdom's is 1024).
-// `hooks`: window.__worcaTestHooks before app.js loads (e.g. `askMarkdown`, the markdown loader the viewers use).
-// `jsdom`: extra JSDOM options (e.g. `runScripts: 'outside-only'` for a test that evaluates vendor scripts); default none.
-// `flags`: the page's flags (<html data-flags>); default the Tool panel flag on, which these chat tests exercise.
 export async function bootChat({ rows = [], detail = DETAIL, url = 'http://localhost:4317/', arms = null, matchMedia = null, local = null, session = null, innerWidth = null, hooks = null, jsdom = null, flags = ['toolPanel'] } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url, ...(jsdom || {}) }));
   const { window } = dom;
@@ -46,7 +35,6 @@ export async function bootChat({ rows = [], detail = DETAIL, url = 'http://local
     dispatch(type, evt) { (this._listeners[type] || []).forEach((fn) => fn(evt)); }
   };
 
-  // Most specific first; history arms match with endsWith (the detail URL prefixes /diff and /log).
   const box = { rows, detail, answers: [], resumed: [], stops: [], deleted: [] };
   const calls = [];
   window.fetch = (u, opts = {}) => {
@@ -72,13 +60,13 @@ export async function bootChat({ rows = [], detail = DETAIL, url = 'http://local
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
     try {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
-    } catch { /* read-only global already present — leave it */ }
+    } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await settleWindow(window, 1);   // app.js's microtasks (the chat wiring) have run
+  await settleWindow(window, 1);
   wsBox.ws.dispatch('open', {});
   const settle = (n = 4) => settleWindow(window, n);
   const dispatch = (msg) => wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
@@ -94,7 +82,6 @@ export const liveRun = (extra = {}) => ({
 export const hello = (ctx, runs) => ctx.dispatch({ type: 'hello', runs });
 export const pageOf = (ctx) => ctx.window.document.querySelector('[data-chat-page]');
 export const click = (ctx, node) => node.dispatchEvent(new ctx.window.Event('click', { bubbles: true }));
-// Cancelable, so a test can read `defaultPrevented` off the returned event.
 export const esc = (ctx, target) => {
   const ev = new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
   target.dispatchEvent(ev);

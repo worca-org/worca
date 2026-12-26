@@ -23,7 +23,6 @@ test('every rule is keyed on the row mark or is one of the three named class rul
 test('the tooltip: no box at rest (R10); drawn from data-tip above the button on hover and keyboard focus after .3s; never while a menu of the row is open', () => {
   assert.ok(part.includes(`${BAR} [data-tip]{position:relative;}`), 'every tip and the dot are placed from their button');
   assert.ok(part.includes(`${BAR} [data-tip]::after{content:attr(data-tip);display:none;position:absolute;`));
-  // A long tip (a 42-character project) never widens a narrow page: the Chat home scrolls on x too.
   assert.match(part, new RegExp(`${BAR.replace(/[.[\]"]/g, '\\$&')} \\[data-tip\\]::after\\{[^}]*max-width:min\\(320px, calc\\(100vw - 32px\\)\\);overflow:hidden;text-overflow:ellipsis;`));
   assert.ok(part.includes(`${BAR} [data-tip]:is(:hover,:focus-visible)::after{display:block;animation:ask-bar-tip .12s .3s both;}`));
   assert.ok(part.includes('@keyframes ask-bar-tip{from{opacity:0;}}'));
@@ -37,8 +36,6 @@ test('left group: btn-sm height (28px, R1), icon squares; hidden buttons stay hi
   assert.ok(part.includes(`${BAR} > :is(.ask-scope-btn,.ask-pull-btn).is-bare{width:28px;padding:0;}`));
   assert.ok(part.includes(`${BAR} > [data-ask-scope-btn].is-compact{width:28px;padding:0;}`));
   assert.ok(part.includes(`${BAR} > [data-ask-scope-btn].is-bare > .ask-scope-label{display:none;}`), 'no project: the dashed folder alone');
-  // Sets keeps .ask-scope-btn, which chat-shell.css makes shrinkable; squeezed, its count would vanish before any fit
-  // tier is raised (the row only overflows once every shrinkable item is at its minimum).
   assert.ok(part.includes(`${BAR} > .ask-sets-btn{flex:none;}`), 'the Sets count never shrinks away');
   assert.ok(part.includes('.ask-scope-dot{display:none;position:absolute;'), 'the dot is hidden at rest');
   assert.ok(part.includes(`.chat-page[data-host="dock"] ${BAR} > [data-ask-scope-btn]{width:28px;padding:0;}`), 'L9: the side chat shows the project as its icon');
@@ -79,8 +76,6 @@ test('fit tiers: today\'s width-only hiding is undone for the compact row\'s own
   assert.ok(part.includes(`${P}:is([data-fit="2"],[data-fit="3"],[data-fit="4"],[data-fit="5"],[data-fit="6"]) > .ask-model-btn > .ask-model-btn-effort{display:none;}`));
   assert.ok(part.includes(`${P}:is([data-fit="3"],[data-fit="4"],[data-fit="5"],[data-fit="6"]) > .ask-meter{display:none;}`));
   assert.ok(part.includes(`${P}:is([data-fit="5"],[data-fit="6"]) > .ask-model-btn > .ask-model-btn-label{min-width:0;overflow:hidden;text-overflow:ellipsis;}`));
-  // Tier 6, the last rule: Sets (flex:none above) may shrink only once the model name has given all it can, so the
-  // row's floor is no wider than before the count was kept whole (impl review 2, M1).
   const sets = `${P}[data-fit="6"] > .ask-sets-btn{flex:0 1 auto;}`;
   assert.ok(part.trimEnd().endsWith(sets), 'the Sets count is the last part to go');
   assert.equal(part.match(/\[data-fit="6"\]\) > |\[data-fit="6"\] > /g).length, 6, 'tier 6 keeps every tier-2..5 rule and adds only Sets');
@@ -90,8 +85,6 @@ test('fit tiers: today\'s width-only hiding is undone for the compact row\'s own
 });
 
 test('the lent gear\'s Lead and Builders pickers keep their words and efforts in a narrow conversation (R5, Task 7 browser proof)', () => {
-  // chat-shell.css's @container chat-convo (max-width:520px) and its phone rules hide every
-  // .chat-page .ask-model-btn-engine/-effort, which reaches the gear's popup (composer-settings.mjs) inside the row.
   const rule = `${BAR} .dz-set-pop .dz-model-btn > :is(.ask-model-btn-engine,.ask-model-btn-effort):not([hidden]){display:inline;}`;
   assert.ok(part.includes(rule));
   assert.ok(part.indexOf(rule) < part.indexOf('[data-fit]'), 'not a fit-tier rule: it sits above the Fit block');

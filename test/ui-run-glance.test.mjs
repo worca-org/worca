@@ -1,5 +1,3 @@
-// test/ui-run-glance.test.mjs — what the run pages and the run rows read off a run (ui/public/run-glance.mjs):
-// the glance state, the steps running now, the preflight, and a finished run's headline.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nowRows, glanceState, dotState, preflightOpen, doneHeadline, nodeLabel } from '../ui/public/run-glance.mjs';
@@ -31,14 +29,14 @@ const loopedBranched = {
   status: 'running',
   stepper,
   steps: [
-    { key: 'preflight', phase: 'preflight', cycle: 0 },          // bookend: dropped
+    { key: 'preflight', phase: 'preflight', cycle: 0 },
     row('n_clarify', 1, 0, 1),
     row('n_plan', 1, 1, 3),
     row('n_refine', 1, 3, 4),
-    row('n_refine', 2, 4, 5),                                   // loop re-fire
-    row('n_or', 1, 5, null, 'start'),                           // flow node: never a Now row
+    row('n_refine', 2, 4, 5),
+    row('n_or', 1, 5, null, 'start'),
     row('n_impl', 1, 5, null, 'start', { runningSince: at(5) }),
-    row('n_docs', 1, 5, null, 'start'),                         // parallel with impl
+    row('n_docs', 1, 5, null, 'start'),
   ],
   active: [{ nodeId: 'n_impl' }, { nodeId: 'n_docs' }],
 };
@@ -88,8 +86,6 @@ test('doneHeadline: where a finished run stands now; the pull request outranks t
 });
 
 test('a finished row in the Runs list says what the glance headline says (D12): same inputs, same word', () => {
-  // The inputs a History row carries into the list: the glance's PR input (glancePrInput), the
-  // review's `checks` and the changed `files` (both from the server row).
   const cases = [
     { pr: 'MERGED' }, { pr: 'OPEN', checks: 3 }, { pr: 'CLOSED' },
     { pr: 'NONE', checks: 0, files: 2 }, { pr: 'NONE', checks: 2, files: 2 },
@@ -104,9 +100,7 @@ test('a finished row in the Runs list says what the glance headline says (D12): 
     assert.equal(st.icon, 'done');
     leads.push(lead);
   }
-  // Every headline of the done branch is reached, so this is not one word compared ten times.
   assert.deepEqual([...new Set(leads)].sort(), ['Finished', 'In review', 'Merged', 'PR closed', 'Ready to review', 'Ready to ship']);
-  // History's synonyms for done read the same headline.
   assert.equal(histRowState({ status: 'completed', pr: 'MERGED' }).word, 'Merged');
 });
 

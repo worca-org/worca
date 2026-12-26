@@ -1,5 +1,3 @@
-// test/ui-router.test.mjs — a page change closes what the page it leaves had open. The real app.js under jsdom, booted
-// once: one row per close, each opening the thing by hand (or through its own button) and changing the page.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -10,7 +8,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   level: 'expert',
   flags: { design: true, requirements: true },
   resetHash: 'getting-started',
-  // Every page reads something on entry; what these rows look at needs none of it.
   fetchHandler: (u) => {
     const path = u.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
     const body = { '/api/projects': { projects: [PROJECT] }, '/api/run': { runId: 'run_started' }, '/api/workspaces': { workspaces: [] }, '/api/config': { config: { steps: {}, customModels: [] }, models: [], efforts: [] } }[path];
@@ -22,10 +19,8 @@ const $ = (sel) => app.document.querySelector(sel);
 const shown = (sel) => { const n = $(sel); return !!n && !n.classList.contains('hidden') && !n.hidden; };
 const show = (sel) => { const n = $(sel); n.classList.remove('hidden'); n.hidden = false; };
 const click = (n) => n.dispatchEvent(new app.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
-/** One plain change of the address, as a link makes it: the page hears its own hashchange. */
 async function go(hash) { app.window.location.hash = hash; await app.settle(4); }
 
-/** An info tip shown by hovering a planted icon; the bubble lives on <body>, outside every page. */
 function openTip() {
   const host = app.document.createElement('button');
   host.className = 'info-tip';
@@ -37,7 +32,6 @@ function openTip() {
 }
 const tipGone = () => assert.ok(!shown('#info-bubble'), 'the tip is gone');
 
-/** A page's detail shell as its open page leaves it: the class is what a close looks at. */
 const parked = (shell) => ({
   open: () => $(shell).classList.add('detail-open'),
   gone: () => assert.ok(!$(shell).classList.contains('detail-open'), `${shell} is put back`),
@@ -137,7 +131,7 @@ test('the run on screen and its Stop dialog close with the page; a finished hop 
   click($('#run-detail .rd-stop, #run-detail [data-act="stop"], #run-detail .btn-danger'));
   await app.settle(1);
   assert.ok(shown('#stop-modal'));
-  $('#run-shell').classList.remove('detail-open');   // the run page is on its way out already
+  $('#run-shell').classList.remove('detail-open');
   await go('getting-started');
   assert.ok(!shown('#stop-modal'), 'the dialog goes all the same');
 });

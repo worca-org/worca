@@ -1,4 +1,3 @@
-// test/ui-workflows-chat.test.mjs — the Workflows chat: its client, its cards, its dock.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -52,7 +51,6 @@ test('frames of other threads are dropped; a stored non-composer thread is forgo
   const b = createComposerChatClient({ fetch: live.fn, storage: memStore(), onChange: (k) => changes.push(k) });
   assert.equal((await b.send('one', { composer: CANVAS })).ok, true);
   changes.length = 0;
-  // An Ask chat's frame — even one naming the message this dock waits for — never reaches the composer thread.
   b.pushFrame({ type: 'ask-start', threadId: 'ask_0000ffff', messageId: 'msg_0000bbbb', userMessageId: 'msg_0000aaaa', seq: 1 });
   assert.deepEqual(changes, [], 'no repaint');
   assert.equal(b.model().live(), null);
@@ -76,21 +74,17 @@ test('Settings › "Delete all chat history" (ask-history-cleared) drops the doc
   const changes = [];
   const c = createComposerChatClient({ fetch: f.fn, storage, onChange: (k) => changes.push(k) });
   assert.equal((await c.send('one', { composer: CANVAS })).ok, true);
-  // A shared deployment's clear names the threads it removed: someone else's never resets this dock.
   c.pushFrame({ type: 'ask-history-cleared', threadIds: ['ask_0000ffff'] });
   assert.equal(c.threadId(), THREAD.id, 'another person\'s clear keeps this chat');
   changes.length = 0;
-  // The bulk delete removes composer chats too (D1: listThreadIds is unfiltered): the dock must not keep a dead thread.
   c.pushFrame({ type: 'ask-history-cleared', threadIds: [THREAD.id] });
   assert.equal(c.threadId(), null, 'the deleted thread is dropped');
   assert.equal(c.model(), null);
   assert.equal(storage.getItem(THREAD_KEY), null, 'and forgotten across reloads');
   assert.equal(c.busy(), false, 'the 202 it waited for belongs to the deleted thread');
   assert.deepEqual(changes, ['structure'], 'the dock repaints empty once');
-  // The next message starts a NEW composer thread instead of posting to the deleted one (a sticky 404 "thread not found").
   assert.equal((await c.send('two', { composer: CANVAS })).ok, true);
   assert.equal(f.calls.filter((x) => x.method === 'POST' && /\/api\/ask\/threads$/.test(x.url)).length, 2);
-  // A single-user clear carries no list: it resets too.
   c.pushFrame({ type: 'ask-history-cleared' });
   assert.equal(c.threadId(), null);
 });
@@ -147,7 +141,6 @@ test('a seq gap reloads the thread ONCE, however many frames arrive before the r
   assert.equal(gets, 1, 'every frame after a gap gaps too: one GET per frame would flood the server');
   release();
   for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
-  // The reload landed: the next gap may reload again.
   gate = Promise.resolve();
   c.pushFrame({ type: 'ask-start', threadId: THREAD.id, messageId: 'msg_0000dddd', userMessageId: 'msg_0000cccc', seq: 1 });
   c.pushFrame({ type: 'ask-delta', threadId: THREAD.id, messageId: 'msg_0000dddd', seq: 9, text: 'x' });
@@ -165,7 +158,6 @@ test('a chat the server locked to an engine keeps sending that engine\'s default
     ['POST', /\/messages$/, () => [202, { userMessageId: 'msg_0000aaaa', assistantMessageId: 'msg_0000bbbb' }]],
   ]);
   const c = createComposerChatClient({ fetch: f.fn, storage });
-  // No open(): send loads the stored chat itself (offline at open), and picks only after that load.
   assert.equal((await c.send('one', { composer: CANVAS })).ok, true);
   const posted = f.calls.filter((x) => /\/messages$/.test(x.url)).map((x) => [x.body.model, x.body.effort]);
   assert.deepEqual(posted, [['gpt-5.5', 'low']], 'the Codex chat keeps Codex (the server refuses another engine: "this chat runs on Codex")');
@@ -227,7 +219,7 @@ test('inline Undo stands down once the canvas moved on, even when the undo depth
   const cc = createCardController({ doc: dom.window.document, composer, sessionId: 'cs_ab12cd34', blocks: () => blocks,
     client: { postCard: async () => ({ ok: true }) } });
   await cc.sweep();
-  graph = 'B';               // ⌘Z on the chat edit, then an edit of the user's own: the SAME depth, another graph
+  graph = 'B';
   const undo = [...cc.render({ ...blocks[0], state: 'applied' }).querySelectorAll('button')].find((b) => b.textContent === 'Undo');
   assert.equal(undo.disabled, true, 'Undo would revert the user\'s own edit');
 });
@@ -399,7 +391,7 @@ test('a failed "applied" POST still shows the edit applied with its Undo, and th
     client: { postCard: async (id, body) => { posts.push(body.state); return { ok: up }; } } });
   const before = cc.sig(blocks[0]);
   await cc.sweep();
-  const el = cc.render(blocks[0]);                                       // the server still says proposed
+  const el = cc.render(blocks[0]);
   assert.doesNotMatch(el.textContent, /Applying/);
   assert.equal([...el.querySelectorAll('button')].find((b) => b.textContent === 'Undo').disabled, false);
   up = true;
@@ -407,7 +399,7 @@ test('a failed "applied" POST still shows the edit applied with its Undo, and th
   await cc.sweep();
   assert.deepEqual(posts, ['applied', 'applied'], 'one retry, then nothing');
   assert.equal(composer.log.length, 1, 'never applied twice');
-  composer.undo();                                                       // ⌘Z: the inline Undo stands down
+  composer.undo();
   assert.notEqual(cc.sig(blocks[0]), before, 'the dock must not keep the "Applying…" element');
 });
 
@@ -439,7 +431,6 @@ test('an edit under the open chat counts as off screen: the view fits into the b
   const { createCardController } = await imp('chat-cards.mjs');
   const dom = new JSDOM('<!doctype html><body></body>');
   const doc = dom.window.document;
-  // The stage sits at (100, 50) in the page, 1000 × 600; the open dock covers its lower middle (stage y 300 → 590).
   const STAGE = { left: 100, top: 50, width: 1000, height: 600 };
   const DOCK = { left: 400, top: 350, width: 500, height: 290, right: 900, bottom: 640 };
   async function run(box, dock = DOCK) {
@@ -479,7 +470,7 @@ test('fit({ insetBottom }) frames the whole graph inside the band above the dock
   const c = createComposer(hostEls, { doc, api, raf: (fn) => { fn(); return 1; }, viewport: () => ({ left: 0, top: 0, width: 1280, height: 560 }), portsFn });
   c.mount();
   c.loadTemplate(fixture());
-  c.fit({ insetBottom: 360 });                                           // a 200 px band above the dock
+  c.fit({ insetBottom: 360 });
   const f = fitBounds(c.view.bounds(60), { width: 1280, height: 200 }, { zoomMin: 0.4, zoomMax: 1 });
   const t = c.view.getTransform();
   assert.ok(Math.abs(t.z - f.z) < 1e-9 && Math.abs(t.x - f.tx) < 1e-6 && Math.abs(t.y - f.ty) < 1e-6, JSON.stringify([t, f]));
@@ -501,7 +492,6 @@ test('an applied edit from another tab or visit has no ⌘Z here: its disabled U
   assert.equal(theirs.disabled, true);
   assert.equal(theirs.title, 'Applied in another tab or visit. Undo it there');
   assert.equal(undoOf(card('card_0000aaaa', 'applied', { type: 'canvas-edit', summary: 'x', ops: [] })).title, 'Use Ctrl+Z on the canvas', 'jsdom names no platform: not a Mac');
-  // The title names the chord this keyboard has: ⌘Z on a Mac, Ctrl+Z on Windows and Linux (the platform check of global-search.mjs shortcutLabel).
   for (const [platform, chord] of [['MacIntel', '⌘Z'], ['iPad', '⌘Z'], ['Win32', 'Ctrl+Z'], ['Linux x86_64', 'Ctrl+Z']]) {
     const host = new JSDOM('<!doctype html><body></body>');
     Object.defineProperty(host.window.navigator, 'platform', { value: platform, configurable: true });
@@ -533,10 +523,10 @@ test('sig() holds while nothing a card shows changed and moves when something do
   [...cc.render(build).querySelectorAll('button')].find((b) => b.textContent === 'Apply to canvas').click();
   await new Promise((r) => setTimeout(r, 0)); await new Promise((r) => setTimeout(r, 0));
   const applied = { ...build, state: 'applied' };
-  graph = 'B';                                                           // an own edit: Undo stands down, Save stays
+  graph = 'B';
   const edited = cc.sig(applied);
   assert.ok([...cc.render(applied).querySelectorAll('button')].some((b) => b.textContent === 'Save as workflow'));
-  composer.setTok('d_other001');                                         // another workflow opened: Save must go
+  composer.setTok('d_other001');
   assert.notEqual(cc.sig(applied), edited);
   assert.ok(![...cc.render(applied).querySelectorAll('button')].some((b) => b.textContent === 'Save as workflow'));
 });
@@ -559,7 +549,6 @@ test('Apply to canvas and the build\'s Undo frame the workflow in the band above
     assert.deepEqual(composer.log.map((l) => l[0]), ['loadDraft', 'loadTemplate'], 'precondition: Apply opened the build, Undo brought the canvas back');
     return fits;
   }
-  // The open dock covers the stage's lower half (stage y 300 → 600): both fits frame the graph in the 284 px above it.
   assert.deepEqual(await run({ left: 250, top: 300, width: 500, height: 300 }), [316, 316], '600 − dock top 300 + 16');
   assert.deepEqual(await run(null), [0, 0], 'no dock: the whole stage');
   assert.deepEqual(await run({ left: 250, top: 300, width: 500, height: 300 }, { left: 0, top: 0, width: 0, height: 0 }), [0, 0], 'a hidden stage measures nothing: the whole stage');
@@ -602,7 +591,6 @@ test('a "Save & add" whose add the canvas refuses still saves, and the card says
 const docks = [];
 afterEach(() => { for (const x of docks.splice(0)) { x.dock.destroy(); x.win.close(); } });
 
-/** `opts` (or `opts(shell)`) overrides createChatDock's arguments: storage, projects, the stage/cluster/plus. */
 async function bootDock(routes = [], opts = {}) {
   const { bootShell } = await import('./helpers/workflows-shell.mjs');
   const s = await bootShell();
@@ -621,8 +609,6 @@ async function bootDock(routes = [], opts = {}) {
   return { ...s, dock, f };
 }
 
-// Files in jsdom: a File, the picker's change, a drag and a paste. jsdom has no DataTransfer: the fakes carry what the
-// dock reads (types, files, dropEffect, getData).
 const mkFile = (s, name, body, type = 'text/plain') => new s.win.File([body], name, { type });
 const pngFile = (s, name = 'flow.png') => new s.win.File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type: 'image/png' });
 function pickFiles(s, list) {
@@ -642,10 +628,8 @@ function firePaste(s, target, clipboardData) {
   target.dispatchEvent(ev);
   return ev;
 }
-/** The engine lookup, the file reads and the repaint are a few promise hops: let them all land. */
 const settle = async (n = 8) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 const chipNames = (root) => [...root.querySelectorAll('.wfc-file-name')].map((x) => x.textContent);
-/** A fetch whose `first` routes win over the defaults (fakeFetch takes the first match), for createChatDock's `fetch`. */
 const fetchWith = (first) => fakeFetch([...first,
   ['GET', /\/api\/ask\/models$/, () => [200, { default: { model: 'claude-opus-5-5', effort: 'high' } }]],
   ['GET', /\/api\/projects$/, () => [200, { projects: [] }]],
@@ -842,7 +826,6 @@ test('a chat the client drops by itself starts in No project too (U5): a stored 
   assert.equal(b.dock.client.threadId(), null);
   assert.equal(scopeText(b), 'No project', 'Settings › Delete all chat history');
   assert.deepEqual(JSON.parse(cleared.getItem(KEY)), { pinned: false });
-  // Enter before the stored chat's 404 lands: the message goes out with the pin the pill shows, and the fresh chat keeps it.
   const racing = pinned();
   const c = await bootDock([['GET', GET_THREAD, () => [404, { error: 'thread not found' }]]], { storage: racing });
   const input = c.g('wfc').querySelector('#wfc-input');
@@ -853,7 +836,6 @@ test('a chat the client drops by itself starts in No project too (U5): a stored 
   assert.deepEqual(c.f.calls.find((x) => /\/messages$/.test(x.url)).body.context, { view: 'workflows', pinned: true, projectKey: 'worca-1a2b3c4d' });
   assert.equal(scopeText(c), 'worca', 'the pill still says what the message carried');
   assert.deepEqual(JSON.parse(racing.getItem(KEY)), { pinned: true, projectKey: 'worca-1a2b3c4d', label: 'worca' });
-  // A chat this page started (no stored thread at boot), then cleared: it was a chat, so the next one starts in No project.
   const fresh = memStore();
   fresh.setItem(KEY, JSON.stringify({ pinned: true, projectKey: 'worca-1a2b3c4d', label: 'worca' }));
   const d = await bootDock([], { storage: fresh });
@@ -936,19 +918,19 @@ test('a reader at the bottom follows the streaming text; one who scrolled up sta
   const thread = s.g('wfc').querySelector('.wfc-thread');
   let top = 0;
   const text = () => (s.g('wfc').querySelector('.wfc-text') || { textContent: '' }).textContent;
-  Object.defineProperty(thread, 'scrollHeight', { configurable: true, get: () => 600 + 10 * text().length });   // each char adds 10 px
+  Object.defineProperty(thread, 'scrollHeight', { configurable: true, get: () => 600 + 10 * text().length });
   Object.defineProperty(thread, 'clientHeight', { configurable: true, get: () => 200 });
   Object.defineProperty(thread, 'scrollTop', { configurable: true, get: () => top, set: (v) => { top = v; } });
   const T = THREAD.id; const M = 'msg_0000bbbb';
   s.dock.pushFrame({ type: 'ask-start', threadId: T, messageId: M, userMessageId: 'msg_0000aaaa', seq: 1 });
   await new Promise((r) => setTimeout(r, 0));
   const answer = s.g('wfc').querySelector('.wfc-text');
-  top = 400;                                                // at the bottom: 600 - 400 - 200 = 0
+  top = 400;
   s.dock.pushFrame({ type: 'ask-delta', threadId: T, messageId: M, seq: 2, text: 'Hello ' });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(s.g('wfc').querySelector('.wfc-text'), answer, 'the text-only path ran');
   assert.equal(top, 660, 'followed the six new characters');
-  top = 100;                                                // scrolled up to read
+  top = 100;
   s.dock.pushFrame({ type: 'ask-delta', threadId: T, messageId: M, seq: 3, text: 'world' });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(top, 100);
@@ -957,7 +939,6 @@ test('a reader at the bottom follows the streaming text; one who scrolled up sta
 test('the dock fits the stage less everything beside the pill, and lifts the bottom-right bars clear of itself whenever the two meet', async () => {
   const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top });
   const s = await bootDock([], (b) => {
-    // 1280 x 900 with the Library open: the stage is 956 px wide; the bars sit at its right edge.
     const stage = b.g('wfv-stage');
     const cluster = b.doc.createElement('div');
     cluster.id = 'wfv-br';
@@ -965,9 +946,9 @@ test('the dock fits the stage less everything beside the pill, and lifts the bot
     Object.defineProperty(stage, 'clientWidth', { configurable: true, value: 956 });
     stage.getBoundingClientRect = () => rect(8, 8, 956, 884);
     Object.defineProperty(b.g('wfv-add'), 'offsetWidth', { configurable: true, value: 40 });
-    const autoBar = b.doc.createElement('div');                // the Auto-layout tile between the "+" and the pill
+    const autoBar = b.doc.createElement('div');
     Object.defineProperty(autoBar, 'offsetWidth', { configurable: true, value: 40 });
-    const gone = b.doc.createElement('div');                   // not laid out (jsdom: offsetWidth 0): takes no room
+    const gone = b.doc.createElement('div');
     cluster.getBoundingClientRect = () => rect(752, 838, 200, 40);
     const open = () => b.g('wfc').querySelector('.wfc-shell').dataset.open === 'true';
     b.g('wfc').getBoundingClientRect = () => (open() ? rect(220, 500, 580, 377) : rect(290, 837, 440, 40));
@@ -994,7 +975,7 @@ test('the input grows with its text only while open: empty or collapsed it keeps
   const s = await bootDock();
   const root = s.g('wfc');
   const input = root.querySelector('#wfc-input');
-  let sh = 120;                                              // Chrome counts a wrapping placeholder in scrollHeight
+  let sh = 120;
   Object.defineProperty(input, 'scrollHeight', { configurable: true, get: () => sh });
   input.dispatchEvent(new s.win.Event('focus'));
   assert.equal(root.querySelector('.wfc-shell').dataset.open, 'true');
@@ -1031,7 +1012,6 @@ test('the dock is the card controller\'s occluder: an edit landing under the ope
   const s = await bootDock([['POST', /\/cards\//, () => [200, { block: {} }]]]);
   const fits = [];
   s.c.fit = (o) => fits.push(o || {});
-  // The open panel sits over the stage's lower middle (stage 1280 × 720 at 0,0): x 300 → 800, y 380 → 720.
   s.g('wfc').querySelector('.wfc-shell').getBoundingClientRect = () => ({ left: 300, top: 380, width: 500, height: 340, right: 800, bottom: 720, x: 300, y: 380 });
   const input = s.g('wfc').querySelector('#wfc-input');
   input.value = 'Add Plan';
@@ -1050,7 +1030,6 @@ test('the dock is the card controller\'s occluder: an edit landing under the ope
   assert.deepEqual(fits.map((o) => o.insetBottom), [356], 'fit into the band above the dock: 720 − 380 + 16');
 });
 
-/** Send one message and open its turn, then deliver `blocks` as cards and (unless `live`) end the turn. */
 async function draftTurn(s, blocks, { live = false } = {}) {
   const input = s.g('wfc').querySelector('#wfc-input');
   input.value = 'Create an agent';
@@ -1069,7 +1048,6 @@ const agentDraft = (id, key, name, state = 'proposed', then = null) => ({ kind: 
 test('New chat asks first while the chat holds an unsaved draft: Cancel keeps the thread, its cards and the focus on New chat', async () => {
   const asked = [];
   let answer = false;
-  // The modal takes the focus (confirmModal focuses its OK button) and restores none.
   const s = await bootDock([], { confirm: async (o) => { asked.push(o); s.doc.activeElement.blur(); return answer; } });
   await draftTurn(s, [agentDraft('card_0000dddd', 'releaseNotes', 'Release Notes')]);
   const nb = s.g('wfc').querySelector('#wfc-new');
@@ -1123,7 +1101,7 @@ test('a reply that starts while the New chat question is open holds the chat: St
   s.g('wfc').querySelector('#wfc-new').click();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(typeof yes, 'function', 'New chat asked');
-  s.dock.pushFrame({ type: 'ask-start', threadId: THREAD.id, messageId: 'msg_0000ffff', userMessageId: 'msg_0000eeee', seq: 4 });   // another tab sent
+  s.dock.pushFrame({ type: 'ask-start', threadId: THREAD.id, messageId: 'msg_0000ffff', userMessageId: 'msg_0000eeee', seq: 4 });
   await new Promise((r) => setTimeout(r, 0));
   yes(true);
   for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0));
@@ -1140,7 +1118,7 @@ test('a refused "Save & add" is said: the card and the live region tell why the 
   [...s.g('wfc').querySelectorAll('button')].find((b) => b.textContent === 'Add to canvas').click();
   for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(s.f.calls.filter((c) => /\/cards\//.test(c.url)).at(-1).body, { state: 'saved', card: { savedKey: 'releaseNotes' } }, 'saved all the same');
-  s.dock.pushFrame({ type: 'ask-card', threadId: THREAD.id, messageId: 'msg_0000bbbb', seq: 3, block: { ...draft, state: 'saved' } });   // the server's flip
+  s.dock.pushFrame({ type: 'ask-card', threadId: THREAD.id, messageId: 'msg_0000bbbb', seq: 3, block: { ...draft, state: 'saved' } });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(s.g('wfc').querySelector('.wfc-sr').textContent, 'Saved agent: Release Notes. Not added to the canvas: it would add an error: Release Notes needs an input');
   assert.equal(s.g('wfc').querySelector('[data-card-id="card_0000dddd"] .wfc-err').textContent, 'Not added to the canvas: it would add an error: Release Notes needs an input');
@@ -1154,20 +1132,18 @@ test('a clicked Send or Stop never keeps the focus on a button the turn hides: S
   input.dispatchEvent(new s.win.Event('input', { bubbles: true }));
   const send = root.querySelector('#wfc-send');
   const stop = root.querySelector('#wfc-stop');
-  send.focus();                                             // Chrome focuses a clicked button
+  send.focus();
   send.click();
   for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
   const T = THREAD.id; const M = 'msg_0000bbbb';
   s.dock.pushFrame({ type: 'ask-start', threadId: T, messageId: M, userMessageId: 'msg_0000aaaa', seq: 1 });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(send.hidden, true, 'precondition: the live turn hid Send');
-  // A hidden focused button drops the focus to <body> in Chrome, where the canvas takes the next Delete (the selected card).
   assert.equal(s.doc.activeElement, stop, 'the focus is on Stop');
   s.dock.pushFrame({ type: 'ask-done', threadId: T, messageId: M, seq: 2, text: 'Done.', blocks: [] });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(stop.hidden, true, 'precondition: the finished turn hid Stop');
   assert.equal(s.doc.activeElement, send, 'and back on Send');
-  // A focus elsewhere is never pulled to the buttons.
   input.focus();
   input.value = 'Again';
   input.dispatchEvent(new s.win.Event('input', { bubbles: true }));
@@ -1189,13 +1165,13 @@ test('another workflow opened while a draft\'s registry reload runs takes none o
   const cc = createCardController({ doc: dom.window.document, composer, sessionId: 'cs_ab12cd34', blocks: () => [b],
     client: { postCard: async (id, body) => { posts.push(body); return { ok: true }; } },
     actions: { saveAgentDraft: async (d) => ({ ok: true, key: d.key }), notify: (o) => notes.push(o.title),
-      reloadRegistry: async () => { composer.setTok('d_other001'); } } });   // the user opened another workflow meanwhile
+      reloadRegistry: async () => { composer.setTok('d_other001'); } } });
   [...cc.render(b).querySelectorAll('button')].find((x) => x.textContent === 'Add to canvas').click();
   for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(composer.log, [], 'the other workflow takes no node');
   assert.deepEqual(posts.at(-1), { state: 'saved', card: { savedKey: 'releaseNotes' } }, 'saved all the same');
   assert.equal(cc.notAdded(b.id), 'another workflow was opened meanwhile');
-  composer.setTok('d_ab12cd34');                                         // back on the draft's workflow: the saved card offers Add to canvas
+  composer.setTok('d_ab12cd34');
   [...cc.render({ ...b, state: 'saved' }).querySelectorAll('button')].find((x) => x.textContent === 'Add to canvas').click();
   for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(composer.log, [], 'its reload switched documents again: nothing applied');
@@ -1204,17 +1180,14 @@ test('another workflow opened while a draft\'s registry reload runs takes none o
   dom.window.close();
 });
 
-// Review cycle 2 m6 / m7: a focused header control that turns disabled (New chat when a reply starts, from another tab)
-// or hides (the @ chip once its card is no longer selected) drops the focus to <body> in Chrome, where the canvas owns
-// Delete and the arrows. It goes to Minimize, the header's next control.
 test('New chat losing its turn while focused, or the @ chip hiding while focused, hands the focus to Minimize', async () => {
   const s = await bootDock();
-  await draftTurn(s, []);                                       // a thread exists, its turn has ended
+  await draftTurn(s, []);
   const nb = s.g('wfc').querySelector('#wfc-new');
   const min = s.g('wfc').querySelector('#wfc-min');
   assert.equal(nb.disabled, false, 'precondition: New chat is live');
   nb.focus();
-  s.dock.pushFrame({ type: 'ask-start', threadId: THREAD.id, messageId: 'msg_0000ffff', userMessageId: 'msg_0000eeee', seq: 4 });   // another tab sent
+  s.dock.pushFrame({ type: 'ask-start', threadId: THREAD.id, messageId: 'msg_0000ffff', userMessageId: 'msg_0000eeee', seq: 4 });
   for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0));
   assert.equal(nb.disabled, true);
   assert.equal(s.doc.activeElement, min, 'New chat turned disabled under the focus');
@@ -1273,7 +1246,6 @@ test('engine(): the chat\'s lock once it has a reply, else the engine of the mod
 
 test('engine(): the lock wins even when the catalog has no default for the locked engine (the next message still takes Ask\'s)', async () => {
   const { createComposerChatClient, THREAD_KEY } = await imp('chat-client.mjs');
-  // No `defaults`: defaultPick() returns the Codex default, so only the chat's own lock can say Claude.
   const cat = { default: { model: 'gpt-5.5', effort: 'low' }, models: [{ id: 'claude-opus-5-5' }, { id: 'gpt-5.5', engine: 'codex' }] };
   const storage = memStore();
   storage.setItem(THREAD_KEY, THREAD.id);
@@ -1296,7 +1268,6 @@ test('engine() reads a stored chat that is not loaded yet: a file dropped right 
     { id: 'msg_0000a002', threadId: THREAD.id, seq: 2, role: 'assistant', text: 'hello', blocks: [], status: 'done', model: 'gpt-5.5' }] };
   const c = createComposerChatClient({ storage, fetch: fakeFetch([['GET', /\/api\/ask\/models$/, () => [200, cat]],
     ['GET', /\/api\/ask\/threads\/ask_0000abcd$/, () => [200, snap]]]).fn });
-  // No open(): the dock's expand() starts it without waiting, so the drop's engine() may run first.
   assert.equal(await c.engine(), 'codex', 'not Ask\'s Claude default');
 });
 
@@ -1309,7 +1280,6 @@ test('the paperclip opens the picker and the chat; picked files become chips (an
   root.querySelector('#wfc-attach').click();
   assert.equal(opened, 1, 'the paperclip opens the file picker');
   assert.equal(root.querySelector('.wfc-shell').dataset.open, 'true', 'and the chat, where the chips show');
-  // jsdom's `files` override leaves the element's own list empty, so `value` reads '' whatever the code does: spy the setter.
   const valueSets = [];
   const value = Object.getOwnPropertyDescriptor(s.win.HTMLInputElement.prototype, 'value');
   Object.defineProperty(fileInput, 'value', { configurable: true, get() { return value.get.call(this); },
@@ -1323,8 +1293,6 @@ test('the paperclip opens the picker and the chat; picked files become chips (an
   assert.equal(root.querySelector('.wfc-file-thumb').getAttribute('src'), 'data:image/png;base64,iVBORw==');
   assert.equal(root.querySelector('#wfc-attach').dataset.count, '3');
   assert.equal(root.querySelector('.wfc-file-x').getAttribute('aria-label'), 'Remove spec.md');
-  // × removes one; the focus goes to the × now in its place, then the one before, then the input — never <body>,
-  // where the canvas owns Backspace and Delete.
   const xs = () => [...root.querySelectorAll('.wfc-file-x')];
   xs()[1].focus();
   xs()[1].click();
@@ -1427,7 +1395,7 @@ test('files dropped on the dock attach (an overlay while they hover); a Library 
   assert.equal(fireDrag(s, shell, 'dragenter', dt).defaultPrevented, true);
   assert.equal(overlay.hidden, false);
   assert.equal(overlay.textContent, 'Drop files to attach');
-  fireDrag(s, input, 'dragenter', dt);                    // entering a child lands before leaving its parent
+  fireDrag(s, input, 'dragenter', dt);
   fireDrag(s, shell, 'dragleave', dt);
   assert.equal(overlay.hidden, false, 'still over the dock');
   const over = fireDrag(s, input, 'dragover', dt);
@@ -1530,7 +1498,6 @@ test('the chips make the open chat taller: the bars above it re-lift at once', a
     Object.defineProperty(stage, 'clientWidth', { configurable: true, value: 956 });
     stage.getBoundingClientRect = () => rect(8, 8, 956, 884);
     cluster.getBoundingClientRect = () => rect(752, 838, 200, 40);
-    // 34 px taller with a row of chips. jsdom has no layout and no ResizeObserver: only the dock's own place() re-lifts.
     const chips = () => b.g('wfc').querySelector('.wfc-files');
     b.g('wfc').getBoundingClientRect = () => (chips() && !chips().hidden ? rect(220, 466, 580, 411) : rect(220, 500, 580, 377));
     return { stage, cluster, beside: [b.g('wfv-add')] };
@@ -1553,13 +1520,9 @@ test('the attachment UI restates what the house rules would change (focus rings,
   assert.match(css, /\n\.wfc-file-x\{flex:none;\}/, 'the × is the shared .btn-icon (its ring is .btn\'s); only its flex stays');
   assert.match(css, /\.wfc-file\{[^}]*flex:none;/);
   assert.match(css, /\.wfc-uthumb-link:focus-visible\{outline:2px solid var\(--ink\);outline-offset:2px;\}/);
-  // A name pill beside a 110 px thumbnail: the flex default (stretch) draws it as a tall oval with its name cut.
   assert.match(css, /\.wfc-uatts\{[^}]*align-items:flex-end;/);
 });
 
-// A read that waits for a gate: jsdom reads a real File within a few promise hops, so the races the dock guards (an Enter
-// while a screenshot is still being read, two batches at once, a × mid-read, a file added while the POST is out) only
-// show with a read held open.
 const gate = () => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; };
 const slowFile = (name, text, g) => ({ name, size: Buffer.byteLength(text), type: 'text/plain',
   arrayBuffer: async () => { await g.p; return new Uint8Array(Buffer.from(text)).buffer; } });
@@ -1753,7 +1716,7 @@ test('the input-row orb and the line above it: thinking from the send, a tool sw
 
 test('once the chat has a message the hint says "Reply" and stops rotating; New chat brings the examples back', async () => {
   const { PLACEHOLDERS } = await imp('chat-dock.mjs');
-  let rotate = null;                                               // the dock's 4.2 s placeholder tick, run by hand
+  let rotate = null;
   const s = await bootDock([], (b) => { const real = b.win.setInterval.bind(b.win); b.win.setInterval = (fn, ms) => { if (ms === 4200) rotate = fn; return real(() => {}, 1e9); }; return {}; });
   const root = s.g('wfc');
   const input = root.querySelector('#wfc-input');

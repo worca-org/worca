@@ -1,5 +1,3 @@
-// test/db-migrate-v97.test.mjs — pipelines.finished_at (set once when a run first reaches done) and pipelines.credit_key.
-// A comment-only rung: both columns come from INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

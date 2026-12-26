@@ -1,7 +1,3 @@
-// src/core/after-options.mjs — the New schedule dialog's "After a run" list (GET /api/schedules/after-candidates
-// `options`). A line of runs (each starting after the one before it) is offered by its LAST run only, with how far
-// along the row is; a timed or waiting option says when it starts; runs of the same target that finished in the last
-// week are offered too (a schedule after a finished run fires on the scheduler's next tick). Imports nothing from ui/.
 import { getDb } from './db.mjs';
 import { getTicket } from './scheduler.mjs';
 import { projectKey } from './store.mjs';
@@ -10,10 +6,6 @@ import { LIVE_SET, PARKED_SET } from '../shared/run-status.mjs';
 export const FINISHED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 export const FINISHED_MAX = 3;
 
-/**
- * Runs of one target that finished `done` lately, newest first: `[{ pipelineId, title, finishedAt }]`.
- * The target filter is the after-candidates route's own. No target → [].
- */
 export function finishedRunsFor({ projectDir = null, workspaceId = null, now = Date.now(), keepMs = FINISHED_KEEP_MS, max = FINISHED_MAX } = {}) {
   if (!projectDir && !workspaceId) return [];
   const where = workspaceId ? 'workspace_key = ?' : "project_key = ? AND target = 'project'";
@@ -31,17 +23,8 @@ const option = (kind, id, title, status) => ({
   kind, id, title: title || null, status, startsAt: null, waitsFor: null, row: null, finishedAt: null, branchGone: false,
 });
 
-/** A plain line: 2+ members, each one after the one before it (runChains' `after` is the 1-based position). */
 const isLine = (members) => members.length >= 2 && members.every((m, i) => i === 0 || m.after === i);
 
-/**
- * The After a run options. Pure but for one store read: a line's timed head that is not in `tickets` (another
- * target's ticket) is read with getTicket for its time.
- * @param {{ runs: object[], tickets: object[], finished: object[], chains: object[] }} o
- *   runs: the route's merged `{ pipelineId, runId, title, status }`; tickets: listTickets rows (no missed) through
- *   withAfter; finished: finishedRunsFor's answer (newest first; offered up to FINISHED_MAX); chains: runChains({ isLive }), live chains.
- * @returns {object[]} AfterOption[]
- */
 export function afterOptions({ runs = [], tickets = [], finished = [], chains = [] } = {}) {
   const out = [];
   const byPipeline = new Map();
@@ -54,7 +37,6 @@ export function afterOptions({ runs = [], tickets = [], finished = [], chains = 
   }
   for (const t of tickets) {
     const o = option('ticket', t.id, t.title, t.status);
-    // A waiting after-ticket's runAt is the 9999 sentinel: never read it.
     if (t.after) o.waitsFor = t.after.title || 'another run';
     else o.startsAt = t.runAt || null;
     byTicket.set(t.id, o);
@@ -78,7 +60,6 @@ export function afterOptions({ runs = [], tickets = [], finished = [], chains = 
       current: i >= 0 ? i + 1 : null,
       currentStatus: i >= 0 ? (members[i].pipelineId && statusOf.get(members[i].pipelineId)) || 'running' : null,
     };
-    // The row starts when its head does: only a head still waiting starts (a started one's slot is history).
     const head = members[0];
     end.startsAt = null;
     end.waitsFor = null;
@@ -91,8 +72,6 @@ export function afterOptions({ runs = [], tickets = [], finished = [], chains = 
     else end.startsAt = ht.runAt || null;
   }
   const kept = out.filter((o) => !dropped.has(o));
-  // At most FINISHED_MAX finished runs, counted after the chain members and listed runs are left out (the route hands
-  // over more than that, so a row's own finished runs never push a real one off the list).
   let added = 0;
   for (const f of finished) {
     if (added >= FINISHED_MAX) break;

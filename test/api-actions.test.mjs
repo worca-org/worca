@@ -1,10 +1,3 @@
-// test/api-actions.test.mjs — the Actions server surface (issue #529, plan Step 10), local mode.
-// Check out a finished run, run its setup once, start/stop a service on an allocated port,
-// the action-* WS frames with replay, the raw-command and agent-isolation refusals (D4/D5),
-// the project config PUT, queued starts behind setup (D25), setup failure, stop by instance
-// id (D28), discard, and a workspace stack step that runs its member's pending setup (D29).
-// The tests share one checkout and run in file order; discard comes after every test that
-// needs a live checkout. Commands are "<execPath>" "<script>", so nothing depends on a shell tool.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -21,7 +14,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 const prev = { WORCA_HOME: process.env.WORCA_HOME, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 const created = [];
 let homeDir, srv, base, wsBase, repo, key, id, id2, id3, id4, SRV;
-let factsWs, factsMs, factsRun;            // the change-facts workspace run; the 409 guard test reuses it
+let factsWs, factsMs, factsRun;
 const JSONH = { 'Content-Type': 'application/json' };
 const NODE = `"${process.execPath}"`;
 const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -41,7 +34,7 @@ const configure = (setup) => put(`/api/projects/${key}/actions`, { setup, action
 function openWs(query = '') {
   const ws = new WebSocket(`${wsBase}${query}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -59,7 +52,7 @@ before(async () => {
   homeDir = tmpDir('worca-cc-apiact-home-');
   process.env.WORCA_HOME = homeDir;
   // Why: With WORCA_HOME alone, these tests would read the developer's real settings.json.
-  process.env.HOME = homeDir;               // settingsFile() lives under HOME: defaults, never the developer's
+  process.env.HOME = homeDir;
   process.env.USERPROFILE = homeDir;
   _resetForTests();
   SRV = join(homeDir, 'srv.mjs');
@@ -72,7 +65,7 @@ console.log('listening on ' + process.env.PORT);
 
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
   const { addProject, worcaHome } = await import('../src/core/projects.mjs');
-  repo = await realpath(await freshRepo());   // the store records the realpath (macOS /var -> /private/var)
+  repo = await realpath(await freshRepo());
   await addProject({ name: basename(repo), path: repo });
   const seed = async (feature) => {
     git(repo, ['branch', feature]);
@@ -120,26 +113,21 @@ test('checkout runs setup once and streams action-* frames with replay', async (
   const { ws, msgs, opened } = openWs(); await opened;
   const res = await post(`/api/runs/${id}/checkout?projectKey=${key}`, {});
   assert.equal(res.status, 200);
-  await waitFor(() => msgs.some((m) => m.type === 'actions-changed'));   // the strips refetch (audit F-2)
+  await waitFor(() => msgs.some((m) => m.type === 'actions-changed'));
   await waitFor(() => msgs.some((m) => m.type === 'action-status' && m.snapshot.actionId === '__setup' && m.snapshot.status === 'exited'));
-  // The Actions tab follows actions-changed only: once setup has settled (its job gone), one more frame tells it,
-  // so the card leaves "Setting up" without a manual refresh.
   await waitFor(() => msgs.some((m) => m.type === 'actions-changed' && m.action === 'setup-done'));
   const model = await getJson(`/api/runs/${id}/actions?projectKey=${key}`);
   assert.equal(model.members[0].checkout.setup.status, 'ok');
   assert.equal(model.members[0].setupQueued, false, 'the frame comes after the setup job is gone');
   assert.equal(model.members[0].state, 'checked-out');
-  // second checkout: idempotent, setup NOT re-run
   const before = msgs.filter((m) => m.type === 'action-status' && m.snapshot.actionId === '__setup').length;
   assert.equal((await post(`/api/runs/${id}/checkout?projectKey=${key}`, {})).status, 200);
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(msgs.filter((m) => m.type === 'action-status' && m.snapshot.actionId === '__setup').length, before);
-  // replay on reconnect
   const setupId = `act:${id}:${key}:__setup`;
   const again = openWs(); await again.opened;
   again.ws.send(JSON.stringify({ type: 'subscribe', instanceId: setupId }));
   await waitFor(() => again.msgs.some((m) => m.type === 'action-line' && m.instanceId === setupId));
-  // ?instanceId= on connect replays as well
   const third = openWs(`?instanceId=${encodeURIComponent(setupId)}`); await third.opened;
   await waitFor(() => third.msgs.some((m) => m.type === 'action-line' && m.instanceId === setupId && /installing/.test(m.text)));
   ws.close(); again.ws.close(); third.ws.close();
@@ -175,7 +163,6 @@ test('agent isolation: a loopback caller cannot start actions or set the actions
     const s = await post('/api/settings', { actions: { editor: '/tmp/x.sh' } });
     assert.equal(s.status, 403);
     assert.equal((await s.json()).code, 'AGENT_CALLER_BLOCKED');
-    // G1: no part of the API answers a possible agent, other settings included
     assert.equal((await post('/api/settings', { schedule: {} })).status, 403);
     const t = await post('/api/actions/launchers/try', { kind: 'editor', line: 'true' });
     assert.equal(t.status, 403, 'Try runs a command line: the same guard as saving one');
@@ -200,7 +187,6 @@ test('running rows carry histKey; a service stops by instance id without a run s
 });
 
 test('action entries never appear as live runs', async () => {
-  // runs BEFORE the discard test: it needs a live checkout to start a service in
   const s = await (await post(`/api/runs/${id}/actions/run/start?projectKey=${key}`, {})).json();
   assert.ok(s.instanceId);
   const { ws, msgs, opened } = openWs(); await opened;
@@ -232,21 +218,21 @@ test('PUT /api/projects/:key/actions validates and stores; a javascript: open li
 });
 
 test('start while setup is still running is queued (202) and runs after setup (D25)', async () => {
-  await configure(`${NODE} -e "setTimeout(() => {}, 800)"`);          // the PUT test above left actions: []
-  await post(`/api/runs/${id2}/checkout?projectKey=${key}`, {});      // id2: a second done run of the same project
+  await configure(`${NODE} -e "setTimeout(() => {}, 800)"`);
+  await post(`/api/runs/${id2}/checkout?projectKey=${key}`, {});
   const r = await post(`/api/runs/${id2}/actions/run/start?projectKey=${key}`, {});
   assert.equal(r.status, 202);
   const { queued, instanceId } = await r.json();
   assert.equal(queued, true);
   await waitFor(async () => (await getJson('/api/actions/running')).some((x) => x.instanceId === instanceId));
   const model = await getJson(`/api/runs/${id2}/actions?projectKey=${key}`);
-  assert.equal(model.members[0].checkout.setup.status, 'ok');                // setup finished BEFORE the start
+  assert.equal(model.members[0].checkout.setup.status, 'ok');
   await post(`/api/runs/${id2}/actions/run/stop?projectKey=${key}`, {});
 });
 
 test('setup failure blocks start with 409 SETUP_FAILED; POST /setup re-runs it', async () => {
   await configure(`${NODE} -e "process.exit(3)"`);
-  await post(`/api/runs/${id3}/checkout?projectKey=${key}`, {});      // id3: a third done run
+  await post(`/api/runs/${id3}/checkout?projectKey=${key}`, {});
   await waitFor(async () => (await getJson(`/api/runs/${id3}/actions?projectKey=${key}`)).members[0].checkout?.setup?.status === 'failed');
   const r = await post(`/api/runs/${id3}/actions/run/start?projectKey=${key}`, {});
   assert.equal(r.status, 409);
@@ -258,7 +244,7 @@ test('setup failure blocks start with 409 SETUP_FAILED; POST /setup re-runs it',
 test('a queued start whose setup fails sends a snapshot-less action-status with the reason', async () => {
   await configure(`${NODE} -e "setTimeout(() => process.exit(3), 400)"`);
   const { ws, msgs, opened } = openWs(); await opened;
-  await post(`/api/runs/${id4}/checkout?projectKey=${key}`, {});      // id4: a fourth done run
+  await post(`/api/runs/${id4}/checkout?projectKey=${key}`, {});
   const r = await post(`/api/runs/${id4}/actions/run/start?projectKey=${key}`, {});
   assert.equal(r.status, 202);
   const { instanceId } = await r.json();
@@ -269,7 +255,6 @@ test('a queued start whose setup fails sends a snapshot-less action-status with 
   ws.close();
 });
 
-// ── workspace section ───────────────────────────────────────────────────────────────────
 test('a stack step on a member whose setup is pending runs that setup first (D29)', async () => {
   const { createWorkspace, workspaceMembers } = await import('../src/core/workspaces.mjs');
   const { addProject, worcaHome } = await import('../src/core/projects.mjs');
@@ -284,7 +269,6 @@ test('a stack step on a member whose setup is pending runs that setup first (D29
   const branches = {};
   for (const [i, m] of members.entries()) {
     const feature = `worca-cc/ws${i}`;
-    // A commit on the branch: Check out with no members takes only the projects the run changed.
     git(m.projectDir, ['switch', '-q', '-c', feature]);
     git(m.projectDir, ['commit', '-q', '--allow-empty', '-m', 'work']);
     git(m.projectDir, ['switch', '-q', 'main']);
@@ -307,7 +291,6 @@ test('a stack step on a member whose setup is pending runs that setup first (D29
   assert.ok(wsModel.members.every((m) => typeof m.alias === 'string'));
 
   const scope = `workspaceId=${ws.id}`;
-  // Check out (setup runs once), then mark one member `pending`, as a kept-by-policy checkout is.
   assert.equal((await post(`/api/runs/${wsId}/checkout?${scope}`, {})).status, 200);
   await waitFor(async () => (await getJson(`/api/runs/${wsId}/actions?${scope}`)).members.every((m) => m.checkout?.setup?.status === 'ok'));
   setSetupState(wsId, pk, { status: 'pending' });
@@ -326,7 +309,6 @@ test('a stack step on a member whose setup is pending runs that setup first (D29
 });
 
 test('GET /actions carries per-member change facts and a totals object', async () => {
-  // Build a 2-member workspace run, freeze results.json so one member changed and one did not.
   const { createWorkspace, workspaceMembers } = await import('../src/core/workspaces.mjs');
   const { addProject } = await import('../src/core/projects.mjs');
   const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
@@ -354,7 +336,6 @@ test('GET /actions carries per-member change facts and a totals object', async (
 });
 
 test('GET /actions totals: a count no changed member carries is null, not 0', async () => {
-  // A run still going: no git (live:false), so every member is unknown (counts as changed) with no counts.
   const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
   const branches = Object.fromEntries(factsMs.map((m, i) => [m.projectKey, { source: 'main', feature: `worca-cc/f${i}` }]));
   const projects = factsMs.map((m) => ({ projectKey: m.projectKey, projectDir: m.projectDir, projectName: m.name }));
@@ -362,7 +343,6 @@ test('GET /actions totals: a count no changed member carries is null, not 0', as
     projects, projectKeys: factsMs.map((m) => m.projectKey), branches, branch: {} }, projects);
   const r = await getJson(`/api/runs/${going.id}/actions?workspaceId=${factsWs.id}`);
   assert.deepEqual(r.totals, { members: 2, changed: 2, files: null, added: null, removed: null });
-  // and a check out on it is answered by the core's not-finished check, not by the change facts
   const refused = await post(`/api/runs/${going.id}/checkout?workspaceId=${factsWs.id}`, { members: [factsMs[1].projectKey] });
   assert.equal(refused.status, 409);
   assert.equal((await refused.json()).code, 'NOT_FINISHED');
@@ -376,10 +356,8 @@ test('checkout refuses a member the run did not change (409), and an all-members
   assert.equal(body.code, 'NOT_AFFECTED');
   assert.equal(body.error, 'No changes in this project');
   assert.deepEqual(body.members, [factsMs[1].projectKey]);
-  // the changed member still checks out
   assert.equal((await post(`/api/runs/${factsRun.id}/checkout?${scope}`, { members: [factsMs[0].projectKey] })).status, 200);
   await fetch(`${base}/api/runs/${factsRun.id}/checkout?${scope}`, { method: 'DELETE', headers: JSONH, body: JSON.stringify({ force: true }) });
-  // an all-members call (Ship It's "Try it first", History's Try it send {}) means the changed members only
   const all = await post(`/api/runs/${factsRun.id}/checkout?${scope}`, {});
   assert.equal(all.status, 200);
   assert.deepEqual((await all.json()).members.map((m) => m.projectKey), [factsMs[0].projectKey]);
@@ -408,14 +386,12 @@ test('checkout with no members on a workspace run that changed nothing: 409 NOT_
 
 test('a stack step on a member the run did not change checks it out itself, so the 409 guard is not a dead end', async () => {
   const scope = `workspaceId=${factsWs.id}`;
-  const cold = factsMs[1].projectKey;                        // the member whose frozen summary is all zeros
-  // No setup command: the fresh checkout's `pending` stamp settles as `none`, and the step starts.
+  const cold = factsMs[1].projectKey;
   assert.equal((await put(`/api/projects/${cold}/actions`, { setup: '', actions: [RUN] })).status, 200);
   assert.equal((await put(`/api/workspaces/${factsWs.id}/actions`,
     { stacks: [{ id: 'cold', label: 'Cold', kind: 'service', steps: [{ member: cold, action: 'run', env: [] }] }] })).status, 200);
   const before = await getJson(`/api/runs/${factsRun.id}/actions?${scope}`);
   assert.equal(before.members.find((m) => m.projectKey === cold).checkout, null, 'it starts out not checked out');
-  // The tab offers no checkout for it and the route refuses one, so the stack is the only way in.
   assert.equal((await post(`/api/runs/${factsRun.id}/checkout?${scope}`, { members: [cold] })).status, 409);
 
   assert.equal((await post(`/api/runs/${factsRun.id}/stacks/cold/start?${scope}`, {})).status, 200);
@@ -440,7 +416,7 @@ test('a stack step on a member the run did not change checks it out itself, so t
 test('a branch checked out in the project folder: the model names it (heldBy), Check out answers 409 with the holder, useExisting links it', async () => {
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
   const { worcaHome } = await import('../src/core/projects.mjs');
-  git(repo, ['switch', '-q', '-c', 'worca-cc/held']);                 // the person works on the run's branch in the project folder
+  git(repo, ['switch', '-q', '-c', 'worca-cc/held']);
   try {
     const s = await seedPipeline(repo, { status: 'done',
       branch: { source: 'main', feature: 'worca-cc/held', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
@@ -461,7 +437,6 @@ test('a branch checked out in the project folder: the model names it (heldBy), C
     assert.equal(m1.checkout.external, true);
     assert.equal(await realpath(m1.checkout.worktreeDir), repo);
     assert.equal(m1.checkout.setup.status, 'skipped', 'setup never runs by itself in the person\'s folder');
-    // The Editor built-in runs the saved command line through the shell; a failure at once says why.
     assert.equal((await post('/api/settings', { actions: { editor: `${NODE} -e "process.exit(3)"` } })).status, 200);
     const failed = await post(`/api/runs/${s.id}/builtins/editor?${q}`, { member: key });
     assert.equal(failed.status, 409);
@@ -484,7 +459,6 @@ test('launchers: what Choose… lists and the examples for this OS; Try runs a l
   if (process.platform === 'darwin') assert.ok(l.terminal.some((t) => t.label === 'Terminal'));
 
   assert.equal((await post('/api/actions/launchers/try', { kind: 'browser', line: 'x' })).status, 400);
-  // Browse… with no app picker on this machine answers unsupported (the page then lists what it found).
   process.env.WORCA_NO_NATIVE_DIALOG = '1';
   try {
     assert.deepEqual(await (await post('/api/actions/launchers/browse', { kind: 'editor' })).json(), { status: 'unsupported' });
@@ -508,9 +482,6 @@ test('launchers: what Choose… lists and the examples for this OS; Try runs a l
   assert.equal((await post('/api/settings', { actions: { editor: 'x'.repeat(2001) } })).status, 400);
 });
 
-// ── open-in-editor (the Diff tab's open controls) ───────────────────────────────────────
-// The Editor is a Settings line that runs a node script writing its argv to a file, so nothing
-// launches a real IDE and a refusal is proven by the file NOT being written.
 let ARGV_OUT;
 async function useArgvEditor(tail = '{folder} {file} {line}') {
   const script = join(homeDir, 'argv-editor.mjs');
@@ -613,7 +584,7 @@ test('open-in-editor: editor off → 409 DISABLED; no editor → 409 NOT_AVAILAB
 test('open-in-editor: not checked out → 409 and nothing changes; after Check out the file opens in the checkout', async () => {
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
   const { worcaHome } = await import('../src/core/projects.mjs');
-  git(repo, ['switch', '-q', '-c', 'worca-cc/open1']);               // a commit on the branch: Check out offers only a changed run
+  git(repo, ['switch', '-q', '-c', 'worca-cc/open1']);
   git(repo, ['commit', '-q', '--allow-empty', '-m', 'work']);
   git(repo, ['switch', '-q', 'main']);
   const s = await seedPipeline(repo, { status: 'done',
@@ -655,7 +626,7 @@ test('a branch held by a folder that cannot be found: the model offers no such f
     assert.ok(said.error.includes(own.dir) && says.test(said.error), said.error);
   }
   await rm(own.dir, { recursive: true });
-  mkdirSync(join(dirname(own.dir), 'something-else'));   // their disk is there: it was deleted
+  mkdirSync(join(dirname(own.dir), 'something-else'));
   assert.equal((await post(`/api/runs/${s.id}/checkout?${q}`, {})).status, 200);
   assert.equal((await getJson(`/api/runs/${s.id}/actions?${q}`)).members[0].state, 'checked-out');
   assert.equal((await fetch(`${base}/api/runs/${s.id}/checkout?${q}`, { method: 'DELETE', headers: JSONH, body: '{}' })).status, 200);

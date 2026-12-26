@@ -1,5 +1,3 @@
-// test/orchestrator-title-locked.test.mjs — Smart run naming (flag smartRunNaming): a title that was given
-// (typed, or suggested on the form) is kept; only an empty title still gets the generated one.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -47,9 +45,8 @@ test('without titleLocked: today\'s behaviour, the generator runs', async () => 
 
 test('a resume of a locked run (titleProvisional persisted false, no titleLocked option) does not re-run the generator', async () => {
   const { orch, calls } = await make({});
-  orch.state.titleProvisional = false;   // what run() persisted for a locked run
+  orch.state.titleProvisional = false;
   assert.equal(orch.state.titleProvisional, false);
-  // the resume re-kick is guarded by `if (this.state.titleProvisional)`; mirror that guard
   if (orch.state.titleProvisional) orch._kickoffTitleGeneration();
   await orch._titlePromise;
   assert.equal(calls(), 0);

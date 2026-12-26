@@ -57,7 +57,7 @@ test('text: memberForPath resolves against projectDir + file dir, deepest member
 
 test('text: evidence on a long line — in-order facts cost one pass, misses are budgeted (never facts × line length)', () => {
   const keys = Array.from({ length: 60000 }, (_, i) => `k${String(i).padStart(6, '0')}`);
-  const lines = [`{${keys.map((k) => `"${k}":"v"`).join(',')}}`]; // one 840 KB line (a minified JSON)
+  const lines = [`{${keys.map((k) => `"${k}":"v"`).join(',')}}`];
   const t0 = performance.now();
   for (const k of keys) assert.equal(evidence(lines, 1, k).match, k);
   assert.equal(evidence(lines, 1, 'k000005').match, 'k000005', 'a step back is still found');
@@ -166,5 +166,5 @@ test('text: hasCode — tooling, repository config and task-runner files, load a
     '_integration-test/run.py', 'load-test/run.py', 'perf/bench.go', 'k6/script.js', 'locust/run.py', 'benchmarks/b.go', 'docs/build.py', 'examples/demo.py', 'samples/a.go', 'quickstart/a.js', 'tutorials/a.py']) {
     assert.equal(has(f), false, f);
   }
-  for (const f of ['main.go', 'src/app.py', 'src/main/java/com/example/demo/App.java', 'services/docs/app.py', 'app/Main.hs', 'src/config.ts', 'locustfile.py']) assert.equal(has(f), true, f); // a load generator's locustfile is its code
+  for (const f of ['main.go', 'src/app.py', 'src/main/java/com/example/demo/App.java', 'services/docs/app.py', 'app/Main.hs', 'src/config.ts', 'locustfile.py']) assert.equal(has(f), true, f);
 });

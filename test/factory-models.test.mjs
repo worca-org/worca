@@ -1,12 +1,9 @@
-// test/factory-models.test.mjs — Worca's factory model defaults (src/core/factory-models.mjs): the settings layer the
-// built-in graphs used to pin in their templates, the sign-in check, the varied effort, and the warning / refusal texts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FACTORY_MODELS, WORKSPACE_SCAN_DEFAULT_MODELS, factoryNodePick, factoryRolePick, needsClaudeSignIn, variedEffort,
   factoryFallbackLines, signInRefusalText, factoryModelsPayload,
 } from '../src/core/factory-models.mjs';
-// A namespace read, so a missing new export (factorySettingLabel) fails only its own test.
 import * as FACTORY from '../src/core/factory-models.mjs';
 
 const RR = { roles: [{ key: 'product', label: 'Product' }, { key: 'ux', label: 'UX' }], secondOpinion: 'product' };
@@ -74,7 +71,6 @@ test('factoryFallbackLines: one line per setting, labelled', () => {
   assert.deepEqual(factoryFallbackLines(undefined, labels), []);
 });
 
-// ── Effort in place of Care (R-po-3, R-qa-9): the setting label in the fallback warnings ──
 const CARE_NOTE = [{ setting: 'care', wanted: { model: 'claude-opus-5-5' }, used: {} }];
 const CARE_NOTE_TEXT = "Opus 5.5 needs Claude Code sign-in; using Claude's default model";
 

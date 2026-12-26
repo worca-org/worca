@@ -1,9 +1,3 @@
-// src/core/run-merge-bases.mjs — what a live run's diff is measured from. When an agent merges its base branch into the
-// run's branch, or rebases onto it, the commits that came in are not the run's work: the diff base moves so that they
-// are not counted as such.
-//
-// Each function is a method of the run harness (`host`), which keeps the state and one line per method; they call each
-// other through it, so a method replaced on a harness is the one that runs.
 import { resolve } from 'node:path';
 import { appendAudit } from './runs/run-record.mjs';
 import {
@@ -12,9 +6,6 @@ import {
 } from './worktree.mjs';
 import { serialQueue } from './graph/human-evidence.mjs';
 
-/** The names of the refs that count as a member's base: the ref a conflict run was told to merge, the run's source
- *  branch, the repository's default branch, and each one's remote-tracking copy. A merge of a commit one of these
- *  contains, or a rebase onto one, brings in work that is not the run's own. Short names, as `git` resolves them. */
 export async function baseRefNames(host, key, rec) {
   const remote = (typeof rec?.sync?.remote === 'string' && rec.sync.remote) || 'origin';
   if (!host._defaultBranches) host._defaultBranches = new Map();
@@ -28,7 +19,6 @@ export async function baseRefNames(host, key, rec) {
   return [...new Set(names.filter((n) => typeof n === 'string' && n && !n.startsWith('-')))];
 }
 
-/** `{name: sha}` of the member's base refs at setup (recorded as `baseRefs`), for _baseTips after a fetch. */
 export async function baseRefsNow(host, key, dir, rec) {
   const out = {};
   for (const ref of await host._baseRefNames(key, rec)) {
@@ -38,8 +28,6 @@ export async function baseRefsNow(host, key, dir, rec) {
   return out;
 }
 
-/** `{ref, sha}` for every base ref of the member: its sha now and its sha at the run's start (`baseRefs`,
- *  `mergeIn.at`), so a fetch either side of a merge or rebase never hides it. */
 export async function baseTips(host, key, dir, rec) {
   const tips = [];
   const seen = new Set();
@@ -51,8 +39,6 @@ export async function baseTips(host, key, dir, rec) {
   return tips;
 }
 
-/** git's own merge of `ours` and `theirs` (autoMergeBase), cached per pair: deterministic, so a cache miss after a
- *  restart rebuilds the same commit. */
 export async function autoMergeOf(host, dir, key, ours, theirs) {
   if (!host._mergeBaseCache) host._mergeBaseCache = new Map();
   const ck = `${ours}:${theirs}`;
@@ -62,7 +48,6 @@ export async function autoMergeOf(host, dir, key, ours, theirs) {
     if (w) host._mergeBaseCache.set(ck, w);
   }
   if (!w) {
-    // git < 2.38 or any failure: the caller keeps the current base.
     if (!host._mergeBaseWarned) host._mergeBaseWarned = new Set();
     if (!host._mergeBaseWarned.has(ck)) {
       host._mergeBaseWarned.add(ck);
@@ -72,20 +57,6 @@ export async function autoMergeOf(host, dir, key, ours, theirs) {
   return w;
 }
 
-/**
- * The diff base a member's checkout should be measured from now, so base-branch commits the branch picked up
- * during the run never count as its work. The rule is GitHub's (a pull request is measured from the newest base
- * commit its head contains), kept to the run's own start: `start` is where the checkout stood when the run began
- * (`startHead`, else a fresh branch's `baseSha`, else the recorded base), `onto` the newest base commit in HEAD's (or
- * MERGE_HEAD's) history that the start does not have (newestBaseIn over _baseTips). How it got there does not matter.
- * - No such commit: the recorded start (`diffBase` / `baseSha`): a reused branch keeps its fork point.
- * - The start is an ancestor of `onto` (a fast-forward, or a merge into a branch cut from that base): `onto`.
- * - Otherwise git's own merge of the start and `onto`, conflict markers included, so the run's work and its conflict
- *   resolution count and the base's commits do not. When the start has left HEAD's history (a rebase or reset), the
- *   base is whichever is closer to HEAD: that merge or `onto` itself (what the start carried and the result dropped
- *   is not counted as removed).
- * null = keep the current base (git could not build the merge, or the start left the branch with no base commit).
- */
 export async function diffBasePlan(host, key, dir, rec, { head, mergeHead, recordedBase }) {
   const start = rec.startHead || rec.baseSha || recordedBase;
   const tips = await host._baseTips(key, dir, rec);
@@ -110,20 +81,12 @@ export async function diffBasePlan(host, key, dir, rec, { head, mergeHead, recor
   return (a != null && (b == null || a <= b)) ? { want: w.sha, base: { ...base, merged: true } } : { want: r.onto, base };
 }
 
-/**
- * Move each git member's diff base (`checkpointRefs[key]`) to what _diffBasePlan says, so the live diff, the step
- * credit and results.json count only the run's own work when its branch merged or rebased onto a base branch
- * during the run. `rec.diffBase` / `rec.baseSha` are never overwritten, so the plan is recomputed from the same
- * record after a restart. Recomputed only when HEAD or MERGE_HEAD changed. Serialized on `_mergeBaseQueue`
- * (live-diff polls race step-end measurements); one audit line per move. Never throws.
- * @returns {Promise<Set<string>>} the member keys whose base changed
- */
 export async function refreshMergeBases(host) {
   const todo = [];
   for (const [key, dir] of host.workDirs.entries()) {
     const rec = host._diffBaseRecord(key);
     if (!rec?.worktreeDir || host._memberWorkMode(key) !== 'git' || !(rec.diffBase || rec.baseSha)) continue;
-    if (!(rec.startHead || rec.baseSha || rec.mergeIn?.ref)) continue;   // a reused branch's record from before startHead
+    if (!(rec.startHead || rec.baseSha || rec.mergeIn?.ref)) continue;
     todo.push([key, dir]);
   }
   if (!todo.length) return new Set();
@@ -134,7 +97,7 @@ export async function refreshMergeBases(host) {
 
 export async function refreshMergeBasesNow(host, todo) {
   const s = (x) => String(x).slice(0, 10);
-  if (!host._diffBaseSeen) host._diffBaseSeen = new Map();     // key → `head:MERGE_HEAD` last planned
+  if (!host._diffBaseSeen) host._diffBaseSeen = new Map();
   const changed = new Set();
   for (const [key, dir] of todo) {
     try {
@@ -142,7 +105,7 @@ export async function refreshMergeBasesNow(host, todo) {
       const recordedBase = rec?.diffBase || rec?.baseSha || null;
       if (!recordedBase) continue;
       const head = await worktreeHead(dir);
-      if (!head) continue;                                 // the checkout is gone (teardown): the base is frozen
+      if (!head) continue;
       const mergeHead = await commitOf(dir, 'MERGE_HEAD');
       const seenAs = `${head}:${mergeHead || ''}`;
       if (host._diffBaseSeen.get(key) === seenAs) continue;
@@ -177,7 +140,6 @@ export async function refreshMergeBasesNow(host, todo) {
   return changed;
 }
 
-/** Teardown: drop the gc pin of a member's synthetic diff base (results.json is frozen by now). Best-effort. */
 export async function dropMergeBaseRef(host, key) {
   if (!host.pipeline?.id) return;
   const dir = resolve(host.memberByKey?.get(key)?.projectDir || host.projectDir);

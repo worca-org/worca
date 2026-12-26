@@ -1,4 +1,3 @@
-// test/ui-keys-sheet.test.mjs — the one Keyboard shortcuts sheet (issue #948, mock 10)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -81,7 +80,7 @@ test('every sheet row is a key the list keyboard answers (the table and the shee
   for (const s of sheetSections().filter((x) => x.title !== 'Anywhere')) for (const r of s.rows) for (const chord of r.keys) {
     const mods = { shiftKey: chord.includes('shift'), metaKey: chord.includes('mod') };
     const keys = chord.filter((t) => t !== 'shift' && t !== 'mod');
-    for (const k of keys) {   // a two-key chip ("↑ ↓", "→ ←", "J K") lists alternatives; each must map to an action
+    for (const k of keys) {
       const key = tok[k] || (mods.shiftKey ? k.toUpperCase() : k.toLowerCase());
       const a = listKeyAction({ key, altKey: false, ctrlKey: false, targetIsRow: true, inField: false, ...mods },
         { size: 1, list: 'runs', level: 'expert' });
@@ -93,7 +92,6 @@ test('every sheet row is a key the list keyboard answers (the table and the shee
 test('Chat page sheet: 4 sections in order, and every row is a key its own function answers', () => {
   const secs = sheetSections({ page: 'chat' });
   assert.deepEqual(secs.map((s) => s.title), ['Anywhere', 'Chat page', 'Chats list', 'Selection']);
-  // The same token map as the Runs walk above; a chord's non-modifier tokens are alternatives ("↑ ↓", "J K").
   const tok = { ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', Enter: 'Enter',
     Space: ' ', Backspace: 'Backspace', Escape: 'Escape', '.': '.', '\\': '\\' };
   const code = (k) => (k === '\\' ? 'Backslash' : /^[A-Z]$/.test(k) ? `Key${k}` : k);

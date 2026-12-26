@@ -1,7 +1,3 @@
-// test/api-skills-pipeline.test.mjs — skills registry design §4.3, §4.5, §7: POST /api/mcp/preview's
-// `skills` block and set counts, and the skill keys of `mcpOptOut` (validated by the widened
-// membership grammar, unknown ones dropped, the rest reaching the run). App imported (no port bind),
-// real fetch, WORCA_MOCK=1, temp WORCA_HOME, sets and library skills through the real APIs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -89,7 +85,6 @@ test('POST /api/mcp/preview: the Team set\'s required skills come from the cache
     'plugins.required': { kind: 'soft', value: [{ name: 'acme', marketplace: 'acme' }] },
     'skills.required': { kind: 'soft', value: [{ plugin: 'acme', skill: 'deploy-checklist' }] },
   };
-  // What a policy fetch leaves in project_config.extra.teamPolicy (no git, no network).
   writeTeamPolicyPrefs(k, { slug: 'acme/team', hasOrigin: true, present: true, docKnown: true, headSha: 'abc1234', checkedAt: new Date().toISOString(), doc: { schema: 1, title: 'Acme', fields } });
   const body = await (await post('/api/mcp/preview', { target: { projectKey: k } })).json();
   assert.ok(body.deviations.some((d) => d.code === 'skill-missing:acme/deploy-checklist'), JSON.stringify(body.deviations));
@@ -132,7 +127,7 @@ test('POST /api/mcp/preview on another engine: each set skill shows the name .ag
 
 test('POST /api/run: skill keys in mcpOptOut pass validation; unknown ones are dropped; the rest reaches the run', async () => {
   await addSkills(set.id, ['incident-triage']);
-  await addSkills(set.id, ['quiet-hours'], { enabled: false });   // a skipped membership is known too
+  await addSkills(set.id, ['quiet-hours'], { enabled: false });
   const bad = await post('/api/mcp/preview', { target: { projectKey: key }, mcpOptOut: [`${set.id}|skill:library:Bad_Name`] });
   assert.equal(bad.status, 400);
   assert.match((await bad.json()).error, /mcpOptOut must be at most 100 "<setId>\|<serverId>" or "<setId>\|<skillId>" entries/);

@@ -1,6 +1,3 @@
-// test/ui-graph-css.test.mjs — the CSS geometry contract: style.css may express
-// canvas geometry ONLY through the --gv-* variables injectGeometry writes, so
-// the box model can never drift from nodeSize/portAnchor.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -23,7 +20,7 @@ test('every --gv-* variable style.css uses is one injectGeometry writes, and vic
 test('the frosted card is borderless (BORDER 0): every run-status cue rides the 1.5px box-shadow ring, never the border', () => {
   const rules = (css.match(/[^{}]*\.node\.is-(?:active|paused|stopped|error|skipped)\b[^{}]*\{[^}]*\}/g) || [])
     .map((r) => ({ sel: r.slice(0, r.indexOf('{')).trim(), body: r.slice(r.indexOf('{') + 1) }))
-    .filter((r) => !r.sel.includes('::'));               // the corner badges (::after) are not the card
+    .filter((r) => !r.sel.includes('::'));
   assert.ok(rules.length >= 8, `${rules.length} status rules`);
   for (const r of rules) {
     assert.doesNotMatch(r.body, /border-(?:color|style)/, `${r.sel} paints on the 0-width border`);
@@ -40,8 +37,6 @@ test('a moving canvas (.gv-moving) renders its cards without backdrop-filter', (
 });
 
 test('a static run-status ring outranks the card\'s hover / focus ring on a run graph (review m1): scoped like is-error', () => {
-  // `.gv-world .node:hover` / `:focus-visible` are (0,3,0) and come later than `.run-flow .node.is-*` (0,3,0): on a
-  // monitor host (cards take pointer events) hovering a stopped card replaced its red ring.
   const ring = (sel) => new RegExp(`(?:^|[,}\\s])${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[,{]`);
   for (const sel of ['.run-flow.gv-host .gv-world .node.is-stopped', '.run-flow.gv-host .gv-world .node.is-error']) {
     assert.match(css, ring(sel), sel);

@@ -1,8 +1,3 @@
-// test/plugin-models.test.mjs — plugin model contributions (design §9.2–§9.4):
-// manifest reading, cross-plugin dedupe, secret flattening, catalog
-// composition precedence, resolveModelEnv/modelHasBaseUrlRouting extension,
-// and the uninstall-guard refs. Sandboxes HOME (settings.json) and WORCA_HOME
-// (plugins + DB) and opts into the catalog guard, mirroring api-models.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -30,7 +25,6 @@ const prevEnv = {
   WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
 };
 
-/** Fixture-install: current/ as a real dir with a manifest + a lock entry. */
 function installFixture(name, manifest, { enabled = true } = {}) {
   const cur = pluginCurrentDir(name);
   mkdirSync(cur, { recursive: true });
@@ -62,7 +56,7 @@ before(async () => {
   proj = tmpDir('worca-cc-pm-proj-');
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir;
   process.env.WORCA_HOME = worcaHomeDir;
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1'; // catalog guard: HOME sandboxed above
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   _resetForTests();
   installFixture('example-models', DS_MANIFEST);
 });
@@ -130,14 +124,12 @@ test('catalog composition: custom "plugin" + plugin name; global shadows plugin;
   assert.equal(stable.hasEnv, true);
   assert.equal(models.find((m) => m.id === 'ds-fast').hasEnv, false);
 
-  // A user global entry with the same id wins (case-insensitively).
   await addGlobalModel({ id: 'DS-STABLE', label: 'My Stable', env: { OTHER: 'x' } });
   const shadowed = (await listModels('')).find((m) => m.id.toLowerCase() === 'ds-stable');
   assert.equal(shadowed.custom, 'global');
   assert.equal(shadowed.label, 'My Stable');
   await removeGlobalModel('DS-STABLE');
 
-  // A plugin entry with a predefined id shadows the built-in, keeping its casing.
   installFixture('shadow-plug', { models: [{ id: 'CLAUDE-OPUS-5-5', label: 'Opus via proxy', env: { ANTHROPIC_BASE_URL: 'https://p.example' } }] });
   const opus = (await listModels('')).find((m) => m.id.toLowerCase() === 'claude-opus-5-5');
   assert.equal(opus.id, 'claude-opus-5-5', 'predefined casing kept');
@@ -149,8 +141,6 @@ test('catalog composition: custom "plugin" + plugin name; global shadows plugin;
 });
 
 test('resolveModelEnv + modelHasBaseUrlRouting: plugin entries route (secrets, ${} refs); a user global shadow wins outright', async () => {
-  // One DS fixture and ONE global shadow: each step's result is recorded as it
-  // happens, then every row asserts on those records.
   process.env.MY_DS_VAR = 'expanded-ref';
   let env;
   try {
@@ -160,7 +150,6 @@ test('resolveModelEnv + modelHasBaseUrlRouting: plugin entries route (secrets, $
   }
   const routing = { stable: modelHasBaseUrlRouting('ds-stable'), fast: modelHasBaseUrlRouting('ds-fast') };
 
-  // A global shadow WITHOUT env (so without a base URL) means: no routing (the user's copy wins entirely).
   await addGlobalModel({ id: 'ds-stable', label: 'Mine' });
   let shadowEnv, shadowRouting;
   try {
@@ -191,8 +180,6 @@ test('referencedPluginModels: refs block; global-shadow and other-plugin carve-o
   assert.deepEqual(referencedPluginModels('example-models'), []);
   await setNodeModel(proj, 'wf_x', 's1_0', { model: 'ds-stable', effort: 'high' });
 
-  // Carve-out: while BOTH plugins ship the id, uninstalling either leaves the
-  // other resolving it — neither blocks (zz-other is still installed here).
   assert.deepEqual(referencedPluginModels('example-models'), []);
   assert.deepEqual(referencedPluginModels('zz-other'), []);
 
@@ -211,7 +198,6 @@ test('referencedPluginModels: refs block; global-shadow and other-plugin carve-o
   assert.equal(pluginReferences('example-models')[0].count, 2, 'count = step selections + node selections');
   await setStep(proj, 'planner', { model: '' });
 
-  // Carve-out: a user global entry shadows the id — refs keep resolving.
   await addGlobalModel({ id: 'ds-stable', label: 'Mine' });
   assert.deepEqual(referencedPluginModels('example-models'), []);
   await removeGlobalModel('ds-stable');
@@ -220,11 +206,6 @@ test('referencedPluginModels: refs block; global-shadow and other-plugin carve-o
   assert.deepEqual(referencedPluginModels('example-models'), [], 'cleared selection unblocks');
   writePluginsLock({ ...readPluginsLock(), 'zz-other': zz });
 });
-
-// ── manifest-pinned pricing (config.mjs modelCostConfig) ─────────────────────
-// A plugin that ships a model on its OWN endpoint is exactly the case the CLI
-// prices by NAME, so the price must travel WITH the model rather than having to
-// be re-pinned by hand on every machine that installs the plugin.
 
 test('a manifest `cost` reaches the plugin layer and GOVERNS that model\'s spend', () => {
   installFixture('priced-plug', {
@@ -239,7 +220,6 @@ test('a manifest `cost` reaches the plugin layer and GOVERNS that model\'s spend
   assert.deepEqual(byId['pp-rated'].cost, { perMtok: { input: 1, output: 3 } });
   assert.equal(byId['pp-plain'].cost, undefined, 'no cost key when the manifest pins none');
 
-  // The whole point: it actually prices a run.
   assert.deepEqual(modelCostConfig('pp-free'), { free: true });
   assert.equal(modelCostConfig('PP-RATED').perMtok.output, 3, 'case-insensitive, like every other lookup');
   assert.equal(modelCostConfig('pp-plain'), null);
@@ -250,8 +230,6 @@ test('a manifest `cost` reaches the plugin layer and GOVERNS that model\'s spend
 });
 
 test('a user GLOBAL entry shadows the plugin price — even when it pins none (§9.3)', async () => {
-  // Taking over a model id means owning its pricing too: the two layers must
-  // never half-merge (a global label + a plugin price would be untraceable).
   await addGlobalModel({ id: 'pp-rated', label: 'Mine', env: { ANTHROPIC_BASE_URL: 'https://mine' } });
   assert.equal(modelCostConfig('pp-rated'), null, 'the global entry pins no price, so there is none');
   assert.equal(resolveModelCost('pp-rated', 0.4625, {}), 0.4625);

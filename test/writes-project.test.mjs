@@ -1,5 +1,3 @@
-// test/writes-project.test.mjs — 07-3 C18.6: does a run write the project? Asked of the run's own manifest, so a
-// resumed run answers as it started; and the audit sentence for files changed anyway.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AUTOMATION_TEMPLATES } from '../src/core/automation-templates.mjs';

@@ -1,7 +1,3 @@
-// test/ui-settings-engines.test.mjs — engine-settings-view.mjs, the cards Project settings, the setup assistant and
-// Settings › Chat still draw: the setting-id mappers (Claude's helper jobs are its legacy settings keys: titleModel,
-// autoWorkflowModel, prDescriptionModel, memoryDefrag, …), renderEngineSection's cards and renderAskEngineSection.
-// The Models page's Jobs tab (models-menu P6) is test/ui-models-jobs-app.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -27,11 +23,9 @@ test('enginePatchToSettingsBody maps setting ids onto the settings keys', () => 
     stepModels: { codex: { planner: { model: 'gpt-5.5' } }, claude: { reviewer: null } },
     utilityModels: { codex: { title: { model: 'gpt-5.5', effort: 'low' }, memoryDefrag: null } },
   });
-  // Agent generation is Claude's alone, a pair on its own settings key.
   assert.deepEqual(enginePatchToSettingsBody({ 'models.claude.utility.agentGen': { model: 'claude-opus-5-5', effort: 'high' } }),
     { agentGenModel: { model: 'claude-opus-5-5', effort: 'high' } });
   assert.deepEqual(enginePatchToSettingsBody({ 'models.claude.utility.agentGen': null }), { agentGenModel: null });
-  // So is Run naming (Smart run naming's model), on namingModel; Codex has no such slot.
   assert.deepEqual(enginePatchToSettingsBody({ 'models.claude.utility.naming': { model: 'claude-opus-5-5', effort: 'high' } }),
     { namingModel: { model: 'claude-opus-5-5', effort: 'high' } });
   assert.deepEqual(enginePatchToSettingsBody({ 'models.claude.utility.naming': null }), { namingModel: null });
@@ -124,8 +118,6 @@ test('enginePatchToSettingsBody: the old guide job saves nothing (plan 08, 08-12
   assert.deepEqual(enginePatchToSettingsBody({ 'models.claude.utility.guide': { model: 'claude-opus-5-5', effort: 'high' } }), {});
 });
 
-// Scale: one engine card at a time (the default engine's first), and each card lists only the slots set at this
-// level; the rest are summed up in one line, "+ Override a step…" reveals one, Show all reveals every slot.
 test('renderEngineSection: one card at a time, only the changed steps, one-line summary, override and show all', () => {
   const doc = new JSDOM('<!doctype html><div id="h"></div>').window.document;
   const host = doc.getElementById('h');

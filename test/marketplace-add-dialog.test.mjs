@@ -1,4 +1,3 @@
-// test/marketplace-add-dialog.test.mjs — P7: the Add marketplace dialog (boards 2.1–2.3, F9, F10; U3, U4/L1, L6).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -86,7 +85,7 @@ test('adding: real progress lines from the job (U3, board 2.1); done → the res
   assert.equal(ol.closest('[aria-busy]'), null, 'the live region is never inside a busy region (assistive tech may hold its news back)');
   assert.deepEqual([ol.getAttribute('aria-label'), ol.getAttribute('aria-live')], ['Progress', 'polite']);
   assert.deepEqual([h.polls.length, h.polls[0].ms, ADD_POLL_MS], [1, 2000, 2000]);
-  h.dlg.onJob(job({ id: 'mkt_ffffffff', phase: 'checking' }));                 // another dialog's job
+  h.dlg.onJob(job({ id: 'mkt_ffffffff', phase: 'checking' }));
   assert.equal(q('li[aria-current="step"]').textContent, 'Found example/worca-marketplace');
   h.dlg.onJob(job({ phase: 'reading', resolvedUrl: EXAMPLE.url, sha: EXAMPLE.lastSync.sha }));
   assert.deepEqual(qa('ol.mk-progress > li').map((l) => [l.dataset.state, l.textContent]), [
@@ -348,7 +347,7 @@ test('focus, the guard kind, late answers and leaving the page stay right (refin
       ask?.querySelector('.discard-keep').click(); t.dlg.close();
     } },
     { name: 'Add another: a field typed in and cleared again is no change, so Escape closes without asking (cycle 4)', run: async () => {
-      for (const url of ['', 'acme/m']) {   // the first address typed here, or brought by the page
+      for (const url of ['', 'acme/m']) {
         const h = harness({ answers: { 'POST /api/marketplaces': ACCEPTED() } });
         const typed = typedSince(doc);
         if (url) {
@@ -506,9 +505,9 @@ test('frames that land before the 202 are kept: the dialog starts from the furth
       const post = late(ACCEPTED());
       const h = harness({ answers: { 'POST /api/marketplaces': post.fn } });
       h.dlg.open(); type('example/worca-marketplace'); q('.mk-add-primary').click(); await settle();
-      h.dlg.onJob(job({ id: 'mkt_ffffffff', phase: 'checking' }));                 // another tab's job: never shown
+      h.dlg.onJob(job({ id: 'mkt_ffffffff', phase: 'checking' }));
       h.dlg.onJob(job({ phase: 'fetching', resolvedUrl: EXAMPLE.url, sha: EXAMPLE.lastSync.sha }));
-      h.dlg.onJob(job({ phase: 'resolving' }));                                      // an older frame never steps back
+      h.dlg.onJob(job({ phase: 'resolving' }));
       assert.equal(q('li[aria-current="step"]').textContent, 'Found example/worca-marketplace', 'nothing paints before the answer');
       post.release(); await settle();
       assert.deepEqual([q('li[aria-current="step"]').textContent, h.polls.length], ['Fetched 16b6363', 1]);
@@ -518,7 +517,7 @@ test('frames that land before the 202 are kept: the dialog starts from the furth
       const post = late(ACCEPTED());
       const h = harness({ answers: { 'POST /api/marketplaces': post.fn } });
       h.dlg.open(); type('example/worca-marketplace'); q('.mk-add-primary').click(); await settle();
-      h.dlg.onJob(job({ phase: 'saved', resolvedUrl: EXAMPLE.url, sha: EXAMPLE.lastSync.sha }));   // core's last phase, still running
+      h.dlg.onJob(job({ phase: 'saved', resolvedUrl: EXAMPLE.url, sha: EXAMPLE.lastSync.sha }));
       h.dlg.onJob(job({ state: 'done', phase: 'saved', resolvedUrl: EXAMPLE.url, sha: EXAMPLE.lastSync.sha, marketplace: ADDED }));
       post.release(); await settle();
       assert.deepEqual([D().dataset.state, h.polls.length, h.loads()], ['result', 0, 1]);
@@ -538,7 +537,7 @@ test('frames that land before the 202 are kept: the dialog starts from the furth
       const h = harness({ answers: { 'POST /api/marketplaces': ACCEPTED(), [`GET /api/marketplaces/jobs/${JOB}`]: () => R(200, { job: polled }) } });
       h.dlg.open(); type('example/worca-marketplace'); await submit();
       h.dlg.onJob(job({ phase: 'fetching', resolvedUrl: EXAMPLE.url }));
-      h.dlg.onJob(job({ phase: 'fetching', resolvedUrl: EXAMPLE.url, sha: EXAMPLE.lastSync.sha }));   // the same phase, with more: painted
+      h.dlg.onJob(job({ phase: 'fetching', resolvedUrl: EXAMPLE.url, sha: EXAMPLE.lastSync.sha }));
       assert.equal(q('li[aria-current="step"]').textContent, 'Fetched 16b6363');
       h.dlg.onJob(job({ phase: 'checking', resolvedUrl: EXAMPLE.url, sha: EXAMPLE.lastSync.sha, done: 1, total: 3 }));
       await h.polls[0].fn(); await settle();
@@ -710,7 +709,6 @@ test('P7 CSS: progress lines stay readable and whole; long titles wrap; the card
   assert.doesNotMatch(rule('.mk-add-meta'), /flex-wrap/, 'one line: a wrap would leave the icon alone above a long path');
   assert.equal(rule('.mk-add-meta > .mk-add-path'), 'min-width:0;overflow-wrap:anywhere;');
   assert.equal(rule('.mk-add-meta > :not(.mk-add-path)'), 'flex:none;');
-  // Under ~390px the one-line result foot and plugin rows widened the dialog past the screen (cycle 5, measured at 290).
   assert.equal(rule('#mk-dialog[data-kind="add-marketplace"] > .mk-dialog-foot'), 'flex-wrap:wrap;');
   assert.equal(rule('.mk-plist > .mk-prow'), 'flex-wrap:wrap;');
   assert.equal(rule('.mk-plist > .mk-prow > .mk-prow-main'), 'flex:1 1 120px;');
@@ -725,10 +723,10 @@ test('frames that change no line leave the progress list in place; Try again pai
   h.dlg.onJob(checking(1));
   const before = qa('ol.mk-progress > li');
   h.dlg.onJob(checking(2));
-  h.dlg.onJob(checking(2));   // the poll's copy of the socket frame
+  h.dlg.onJob(checking(2));
   assert.deepEqual(qa('ol.mk-progress > li').map((li, i) => li === before[i]), [true, true, true, true], 'the same li nodes');
   h.dlg.onJob(job({ state: 'error', code: 'SYNC_FAILED', error: 'boom', resolvedUrl: EXAMPLE.url })); await settle();
-  q('.mk-add-primary').click(); await settle();   // Try again
+  q('.mk-add-primary').click(); await settle();
   assert.equal(D().dataset.state, 'adding');
   assert.deepEqual(qa('ol.mk-progress > li').map((l) => l.dataset.state), ['current', 'pending', 'pending', 'pending'], 'a new attempt paints its own lines');
   h.dlg.close();

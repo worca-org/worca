@@ -1,8 +1,3 @@
-// test/suite-guard.test.mjs — the suite regression guard: a new test file may not boot ui/public/app.js inside
-// each test, nor cost more than 20 s (test/timings.json), nor read product source as text; today's files that do the
-// first or the last sit on shrink-only lists. Product code may not gain a test seam: their number only shrinks too.
-// No test file may await at its top level below its first test.
-// Rule tests on in-memory fixtures first, then the live check on this tree (the style of test/issue-number-names.test.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -16,7 +11,6 @@ import {
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-// ── fixtures ────────────────────────────────────────────────────────────────
 const HEAD = [
   "import { test, it, describe, before, beforeEach } from 'node:test';",
   "import { fileURLToPath, pathToFileURL } from 'node:url';",
@@ -24,9 +18,7 @@ const HEAD = [
 ].join('\n');
 const BOOT = 'await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);';
 
-// A file whose n tests each boot app.js directly.
 const perTest = (n) => HEAD + '\n' + Array.from({ length: n }, (_, i) => `test('t${i}', async () => { ${BOOT} });`).join('\n');
-// A file that boots once for every test (the s13 target shape).
 const sharedBoot = HEAD + `\nbefore(async () => { ${BOOT} });\n` + Array.from({ length: 5 }, (_, i) => `test('t${i}', () => {});`).join('\n');
 
 const HELPERS = new Map([
@@ -42,15 +34,12 @@ const HELPERS = new Map([
     'export const ok = (body) => Promise.resolve({ ok: true, json: async () => body });',
     'export const bootChat = async (opts) => { ' + BOOT + ' return opts; };',
   ].join('\n')],
-  // A helper that wraps another helper's boot (as test/helpers/chat-links-boot.mjs does).
   ['test/helpers/chat-links-boot.mjs', [
     "import { bootChat, ok } from './chat-panel-boot.mjs';",
     'export const PK = "app-0000aaaa";',
     'export async function boot(opts = {}) { return bootChat({ ...opts, arms: () => ok({}) }); }',
   ].join('\n')],
-  // A helper that only re-exports another helper's boot.
   ['test/helpers/chat-reexport-boot.mjs', "export { bootChat } from './chat-panel-boot.mjs';"],
-  // A helper that imports another module with a cache-bust query: not a boot.
   ['test/helpers/models-view-boot.mjs', [
     "import { pathToFileURL } from 'node:url';",
     "export async function loadView(p) { return import(pathToFileURL(p + '/ui/public/models-view.mjs').href + `?b=${Date.now()}`); }",
@@ -60,7 +49,6 @@ const HELPERS = new Map([
 const boots = () => helperBoots(HELPERS);
 const cls = (src, path = 'test/ui-fixture.test.mjs') => classify(path, src, boots());
 
-// ── classifier: helperBoots ─────────────────────────────────────────────────
 test('BUDGET_S is 20 s and the list lives in test/suite-guard-offenders.json', () => {
   assert.equal(BUDGET_S, 20);
   assert.equal(LIST_FILE, 'test/suite-guard-offenders.json');
@@ -89,7 +77,6 @@ test('helperBoots: a helper that does not parse exports no boot, and its importe
   assert.deepEqual(classify('test/some.test.mjs', src, helperBoots(helpers), helpers).reads, ['src/a.mjs']);
 });
 
-// ── classifier: classify ────────────────────────────────────────────────────
 test('classify: 3 tests that each import app.js through appPath with ?b= offend, bootingTests 3', () => {
   assert.deepEqual(cls(perTest(3)), { offends: true, bootingTests: 3, reads: [] });
 });
@@ -185,20 +172,17 @@ test('classify: unparsable source returns { error }', () => {
   assert.ok(r.error.length > 0);
 });
 
-// ── classifier: what a file reads of product source ─────────────────────────
 const READ_HELPERS = new Map([
   ['test/helpers/css-rules.mjs', [
     "import { readStyleCss } from '../../src/core/read-style-css.mjs';",
     'export function cssRules(text) { return [text]; }',
     'export const styleRules = () => cssRules(readStyleCss());',
   ].join('\n')],
-  // A helper that reads product source by itself, and one that only passes it on.
   ['test/helpers/bridge.mjs', [
     "import { readFileSync } from 'node:fs';",
     "export const BRIDGE = readFileSync(new URL('../../src/core/bridge.js', import.meta.url), 'utf8');",
   ].join('\n')],
   ['test/helpers/bridge-page.mjs', "import { BRIDGE } from './bridge.mjs';\nexport const page = () => '<script>' + BRIDGE;"],
-  // A helper that reads whatever path it is handed, and holds the repo's root.
   ['test/helpers/repo.mjs', [
     "import { readFileSync } from 'node:fs';",
     "import { join } from 'node:path';",
@@ -275,12 +259,10 @@ test('reads: a test that hands cssRules() the assembled sheet itself is still a 
 
 test('reads: a function that calls itself, and a value made from itself, end', () => {
   assert.deepEqual(reads(FS + "let p = 'src'; p = p + '/a.mjs';\nconst down = (f) => { readFileSync(f); down(f + '/x'); };\ndown('src/b.mjs'); readFileSync(p);"), ['src/b.mjs']);
-  // 2 to the 30th strings: the walk stops at a thousand.
   assert.equal(reads(FS + 'readFileSync(`src/' + "${x ? 'a' : 'b'}".repeat(30) + '.mjs`);').length, 1000);
   assert.deepEqual(reads(FS + "let s = { f: 'src/c.mjs' }; s = { ...s, f: s.f };\nreadFileSync(s.f);\nconst grow = (f) => grow(f + '/x');\nreadFileSync(grow('src'));"), ['src/c.mjs']);
 });
 
-// ── classifier: a top-level await below a test ──────────────────────────────
 const A = "test('a', () => {});";
 const B = "test('b', () => {});";
 for (const [what, code, line] of [
@@ -310,22 +292,20 @@ test('late await: everything awaited above the first test, inside a test or a ho
     `const { x } = await import('./x.mjs');\nawait boot();\n${A}\n${B}`,
     `before(async () => { await boot(); });\nafter(async () => { await close(); });\nconst x = await load();\n${A}`,
     "test('a', async () => { await x(); });\ntest('b', async (t) => { await t.test('c', async () => { await y(); }); });",
-    "describe('d', async () => { it('a', () => {}); await 0; it('b', () => {}); });",   // the runner waits for a suite's own promise
+    "describe('d', async () => { it('a', () => {}); await 0; it('b', () => {}); });",
     `${A}\nasync function helper() { await 0; }\nconst go = async () => { await helper(); };\ntest('b', () => go());`,
     `${A}\nasync function warm() { await 0; }\nconst warmed = warm();\ntest('b', () => warmed);`,
     `const skip = !(await probe());\nfor (const n of ['a', 'b']) test(n, { skip }, () => {});`,
     'for (const f of await list()) test(f, () => {});',
-    "const NODE = /^v2[24]/;\nconst old = NODE.test(process.version);\nawait 0;\ntest('a', () => {});",   // a pattern's test() is no test
+    "const NODE = /^v2[24]/;\nconst old = NODE.test(process.version);\nawait 0;\ntest('a', () => {});",
     "test('a', { skip: !(await probe()) }, () => {});",
   ]) assert.equal('lateAwait' in cls(`import { test, it, describe, before, after } from 'node:test';\n${code}`), false, code);
 });
 
-// ── rules: checkSuite ───────────────────────────────────────────────────────
 const L1 = 'test/ui-listed-a.test.mjs';
 const L2 = 'test/ui-listed-b.test.mjs';
 const OK = 'test/plain.test.mjs';
 const list = (...files) => ({ about: 'Per-test app.js boots; shrink-only.', perTestBoot: files, sourceText: {}, seams: 0 });
-// A clean tree: two listed offenders and one plain file, all present at the base.
 const suite = ({ files = {}, timings = {}, headList = list(L1, L2), base } = {}) => checkSuite({
   files: new Map(Object.entries({ [L1]: perTest(2), [L2]: perTest(3), [OK]: "import { test } from 'node:test';\ntest('a', () => {});", ...files })),
   boots: boots(),
@@ -365,7 +345,6 @@ test('A2 (R-qa-3): a new file timed at 25 s fails; untimed, or timed exactly 20 
 });
 
 test('A3 (R-qa-3): removing an offender list entry passes; adding one fails', () => {
-  // L2 converted to one boot in before() and taken off the list.
   assert.deepEqual(suite({ files: { [L2]: sharedBoot }, headList: list(L1) }), []);
   const NEW = 'test/ui-new-thing.test.mjs';
   const added = suite({ files: { [NEW]: perTest(2) }, headList: list(L1, L2, NEW) });
@@ -393,11 +372,9 @@ test('checkSuite: renaming a listed offender fails: the file must be converted f
   const RENAMED = 'test/ui-listed-c.test.mjs';
   const base = { ref: 'abc1234', files: new Set([L1, L2]), list: list(L1, L2) };
   const files = new Map([[L1, perTest(2)], [RENAMED, perTest(3)]]);
-  // The new path added to the list next to the old one.
   const listed = checkSuite({ files, boots: boots(), timings: {}, list: list(L1, L2, RENAMED), base }).join('\n');
   assert.match(listed, /test\/ui-listed-b\.test\.mjs .*no longer exists/);
   assert.match(listed, /test\/ui-listed-c\.test\.mjs was added to test\/suite-guard-offenders\.json/);
-  // A plain git mv with the list untouched.
   const moved = checkSuite({ files, boots: boots(), timings: {}, list: list(L1, L2), base }).join('\n');
   assert.match(moved, /test\/ui-listed-b\.test\.mjs .*no longer exists/);
   assert.match(moved, /test\/ui-listed-c\.test\.mjs boots ui\/public\/app\.js inside each test/);
@@ -421,7 +398,6 @@ test('checkSuite: an unparsable test file is one parse problem naming it, whethe
     assert.equal(problems.length, 1, problems.join('\n'));
     assert.match(problems[0], /^test\/ui-broken\.test\.mjs could not be parsed: /);
   }
-  // A listed file that does not parse gets that one line, not "no longer reads" beside it.
   assert.equal(readers({ files: { [R1]: "test('a', () => { " } }).length, 1);
 });
 
@@ -450,14 +426,12 @@ test('checkSuite: problems come back sorted', () => {
   assert.deepEqual(problems, [...problems].sort());
 });
 
-// ── rules: the source-text list ─────────────────────────────────────────────
 const R1 = 'test/reads-app.test.mjs';
 const R2 = 'test/reads-css.test.mjs';
 const READS_APP = FS + "const APP = new URL('../ui/public/app.js', import.meta.url);\nreadFileSync(APP, 'utf8');";
 const READS_CSS = "import { readStyleCss } from '../src/core/read-style-css.mjs';\nreadStyleCss();";
 const NO_READ = "import { test } from 'node:test';\ntest('a', () => {});";
 const texts = (sourceText) => ({ about: 'x', perTestBoot: [], sourceText, seams: 0 });
-// A clean tree: two listed readers and one plain file.
 const readers = ({ files = {}, now = { [R1]: '', [R2]: 'no behaviour to test' }, was = now, helpers = READ_HELPERS } = {}) => checkSuite({
   files: new Map(Object.entries({ [R1]: READS_APP, [R2]: READS_CSS, [OK]: NO_READ, ...files }).filter(([, src]) => src != null)),
   helpers, boots: boots(), timings: {}, list: texts(now),
@@ -479,7 +453,6 @@ test('source text: a new reader of app.js fails, naming the file and what it rea
     const problems = readers({ files: { [NEW]: src } });
     assert.equal(problems.length, 1, problems.join('\n'));
     assert.ok(problems[0].startsWith(`${NEW} reads product source as text (${what})`), problems[0]);
-    // Listing it is no way out: the base does not hold it.
     const listed = readers({ files: { [NEW]: src }, now: { [NEW]: 'mine', [R1]: '', [R2]: '' }, was: { [R1]: '', [R2]: '' } });
     assert.deepEqual(listed.map((p) => p.split(':')[0]), [`${NEW} was added to "sourceText" in ${LIST_FILE}`]);
   }
@@ -520,7 +493,6 @@ test('listFiles: "perTestBoot" gives the files that boot per test, "sourceText" 
   assert.throws(() => listFiles(repo, 'nope'), /unknown list "nope": perTestBoot or sourceText/);
 });
 
-// ── classifier: the test seams of a product file ────────────────────────────
 for (const [name, src, want] of [
   ['the members of a _testing object, methods and getters too', 'export const _testing = { a: 1, reset() {}, get state() { return 1; }, b };', 4],
   ['a frozen _testing object', 'export const _testing = Object.freeze({ a, b });', 2],
@@ -550,10 +522,8 @@ test('seams: a value made from itself ends', () => {
   assert.equal(countSeams('const a = { ...b, x }, b = { ...a, y };\nexport const _testing = { ...a, z };'), 4);
 });
 
-// ── rules: the number of test seams ─────────────────────────────────────────
 const SRC_A = 'src/core/a.mjs';
 const SRC_B = 'ui/routes/b.mjs';
-// Two modules with three seams between them.
 const PRODUCT = { [SRC_A]: 'export const _testing = { reset, setNow };\nexport const a = 1;', [SRC_B]: 'export function _resetForTests() {}' };
 const seams = ({ product = {}, now = 3, was = now } = {}) => {
   const listed = (n) => ({ about: 'x', perTestBoot: [], sourceText: {}, ...(n === 'no key' ? {} : { seams: n }) });
@@ -615,7 +585,6 @@ test('seams: a product file that does not parse is one problem naming it, with n
   assert.match(problems[0], /^src\/core\/a\.mjs could not be parsed: /);
 });
 
-// ── base resolution: resolveBase ────────────────────────────────────────────
 const stubGit = (ok) => (args) => {
   if (!ok(args)) throw new Error(`git ${args.join(' ')} failed`);
   return 'a'.repeat(40);
@@ -651,7 +620,6 @@ test('resolveBase: locally, the merge-base with origin/dev is the base; a failin
   assert.match(skipped.skip, /origin\/dev/);
 });
 
-// ── live check on this tree ─────────────────────────────────────────────────
 const git = (args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 test('readRepo: the product files are what git tracks or would add; a copy without git is read from the disk', (t) => {

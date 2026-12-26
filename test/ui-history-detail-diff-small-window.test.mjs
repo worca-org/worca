@@ -1,8 +1,3 @@
-// test/ui-history-detail-diff-small-window.test.mjs — the History Diff tab's windowing tests of
-// test/ui-history-detail-diff.test.mjs: show-more steps one window at a time, a window boundary inside a hunk, and rows
-// connected by show-more highlighted. They need a 50-row window and a 2,000-code-unit parse cap, size knobs app.js reads
-// once, when it loads, so they live in their own file, booted with them (test/helpers/shared-app-boot.mjs). Shared
-// fixtures: helpers/history-detail-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -12,9 +7,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { createHljsLoader } from '../ui/public/hljs-loader.mjs';
 
-// The Diff tab's size knobs (window.__worcaTestHooks, read once, when app.js loads): a 50-row window and a 2,000-code-unit
-// parse cap keep the windowing fixtures at ~60 rows. app.js takes its highlighter at load too: the file's hands each
-// language to the test's own loader (bootDetail's hljsLoader), else to a new real one, as each boot of app.js made.
 const WIN = 50;
 const SMALL = { diffWindowLines: WIN, maxSectionCodeUnits: 2000 };
 let hljs = createHljsLoader();
@@ -66,8 +58,6 @@ test('a long diff connects one window plus an honest show-more row that steps on
       assert.equal(button.type, 'button');
       assert.equal(button.textContent, 'Show 10 more lines');
       assert.equal(more, bodyOf(doc).lastElementChild);
-      // The gutter is sized for the WIDEST number in the whole file up front, so
-      // expanding never shifts the columns.
       assert.equal(bodyOf(doc).style.getPropertyValue('--hd-gutter-width'), 'calc(3ch + 16px)');
 
       click(ctx.window, button);
@@ -106,8 +96,6 @@ test('a long diff connects one window plus an honest show-more row that steps on
 });
 
 test('a window boundary inside a hunk continues that hunk; later hunks still get their headers', async () => {
-  // hunk 1 fills the window exactly (WIN lines) and hunk 2 follows: the
-  // first window must not render hunk 2's header as a dangling last row.
   const first = Array.from({ length: WIN }, (_, i) => `+a${i}`);
   const second = ['+b1', '+b2', '+b3'];
   const patch = `diff --git a/two.js b/two.js
@@ -136,9 +124,6 @@ ${second.join('\n')}
 });
 
 test('rows connected by show-more are highlighted once both the rows and the highlighter exist', async () => {
-  // Hunk 1 is ineligible for highlighting (its header count is wrong, so it
-  // stays plain) and fills the first window; hunk 2 is eligible but only
-  // connects after a click. Both orders must end with hunk 2 enhanced.
   const bulk = Array.from({ length: WIN + 5 }, (_, i) => `+x${i}`);
   const patch = `diff --git a/src/a.js b/src/a.js
 --- a/src/a.js
@@ -161,7 +146,6 @@ ${bulk.join('\n')}
     .filter((source) => source.querySelector('.hljs-keyword'))
     .map((source) => source.textContent);
 
-  // Order A: the highlighter finishes first, the click comes later.
   const ready = await bootDetail({
     detail: diffDetail(results), arms: patchArm(patch), hooks: SMALL,
     hljsLoader: { async forLanguage() { return highlighter; } },
@@ -174,7 +158,6 @@ ${bulk.join('\n')}
   assert.deepEqual(enhancedSources(ready.window.document), ['valid']);
   assert.equal(rowsOf(ready.window.document).length, bulk.length + 2);
 
-  // Order B: the click lands while the grammar is still loading.
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   const late = await bootDetail({

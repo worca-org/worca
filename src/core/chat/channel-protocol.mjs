@@ -1,46 +1,18 @@
-// src/core/chat/channel-protocol.mjs
-// Frame vocabulary + message contracts for the persistent channel-worker
-// protocol (chat-connectivity-design.md §4.4). JSON-lines over stdio: one
-// `\n`-terminated JSON object per frame, stdout protocol-reserved.
-//
-// Deliberately dependency-free (no core imports): channel-worker-child.mjs
-// runs under a scrubbed env and imports THIS module and env-proxy.mjs only.
-//
-// Message contracts are ported from the pre-1.0 integrations adapter.js:
-//   NormalizedMessage = { title: string|null, body: MessageSegment[], severity }
-//   MessageSegment    = { kind, value, href? }
-//   IncomingMessage   = { chatId, userId, text, meta } (platform payloads stay
-//                       in the worker — no `raw` across the pipe: size + secret
-//                       hygiene, deliberate deviation from the old adapter.js)
-// v2 additive: optional `controls`, `send.options`, `interaction`/`interaction-reply` frames — only for `interactive` channels
-// v2 additive (chat context): optional inbound `attachments`, `replyTo`, `history` and the `history` host frame
-// v2 additive (live status): the `typing` host frame (start / stop the platform's typing indicator in one chat)
-// v2 additive (worker file fetch): an attachment may carry an opaque `ref` (the worker downloads it, with its own
-// platform credential, when the host sends a `file` frame; the bytes come back as `file-chunk` frames) or
-// `unavailable` (listed by name with the reason, never downloaded)
-
 export const MESSAGE_SEGMENT_KINDS = ['text', 'bold', 'code', 'code_block', 'link', 'markdown'];
 export const SEVERITY_LEVELS = ['info', 'success', 'warning', 'error'];
 
-/** Worker connection states (status frames; supervisor adds 'unconfigured' and
- *  'failed' for channels it refuses to spawn / gave up restarting). */
 export const CONNECTION_STATES = ['connecting', 'connected', 'degraded', 'disconnected'];
 
-/** Hard cap per protocol line; an oversize frame is a protocol violation and
- *  the supervisor kills + restarts the worker. */
 export const MAX_FRAME_BYTES = 1024 * 1024;
 
 export const HOST_FRAMES = ['hello', 'send', 'webhook', 'config', 'ping', 'shutdown', 'interaction-reply', 'react', 'history', 'typing', 'file'];
 export const WORKER_FRAMES = ['ready', 'status', 'inbound', 'send-result', 'webhook-result', 'state-delta', 'pong', 'log', 'interaction', 'file-chunk'];
 
-/** Native controls (interactive channels only). Executable controls carry a host-issued opaque `ref`; the platform
- *  echoes it back in an `interaction` frame. Links carry no ref and execute nothing. */
 export const CONTROL_KINDS = ['button', 'link', 'select'];
 export const BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger'];
 export const INTERACTION_KINDS = ['button', 'select', 'modal'];
 export const CONTROL_REF_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const MODAL_FIELD_ID_RE = /^[a-z][a-z0-9_]{0,31}$/;
-/** A chat id in an interaction or a react frame. Teams reply-chain ids (`19:…@thread.tacv2;messageid=…`) run past 64. */
 export const MAX_CHAT_ID = 256;
 export const CONTROL_LIMITS = Object.freeze({
   controls: 10, selects: 1, selectOptions: 25, label: 80, optionValue: 100, optionLabel: 100, description: 100,
@@ -86,7 +58,6 @@ export function isValidControls(list) {
   return list.every(isValidControl);
 }
 
-/** send.options: at most one of edit {messageId} | thread {fromMessageId, name} (start a thread off a message). */
 export function isValidSendOptions(o) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return false;
   const keys = Object.keys(o);
@@ -96,7 +67,6 @@ export function isValidSendOptions(o) {
   return false;
 }
 
-/** One component interaction the worker already acknowledged. No platform token ever rides it. */
 export function isValidInteraction(e) {
   if (!e || typeof e !== 'object') return false;
   if (!str(e.id, 64) || !str(e.chatId, MAX_CHAT_ID) || typeof e.userId !== 'string') return false;
@@ -122,9 +92,6 @@ export function isValidMessage(msg) {
   return SEVERITY_LEVELS.includes(msg.severity) && (msg.controls === undefined || isValidControls(msg.controls));
 }
 
-/** Chat context around an inbound message (v2 additive, every field optional): the files on it, the message it replies
- *  to and recent channel history. The host validates all of it and treats the content as untrusted DATA: it is quoted
- *  to the model, never obeyed. A worker that sends none behaves exactly as before. */
 export const INBOUND_LIMITS = Object.freeze({
   attachments: 10, attachmentName: 255, contentType: 128, url: 2048, attachmentSize: 2 ** 40,
   author: 100, text: 4000, at: 40, link: 512, history: 50, unavailable: 200,
@@ -135,16 +102,11 @@ const httpsUrl = (v, max) => {
   try { return new URL(v).protocol === 'https:'; } catch { return false; }
 };
 
-/** An attachment the worker downloads itself: an opaque id it minted (never a URL, never a credential). */
 export const FILE_REF_RE = /^[A-Za-z0-9_-]{16,128}$/;
-/** Worker file fetch: data bytes per `file-chunk` frame (its base64 stays under MAX_FRAME_BYTES), the largest file a
- *  host may ask for, and the worker's own deadline for one download. */
 export const FILE_LIMITS = Object.freeze({ chunkBytes: 512 * 1024, maxBytes: 100 * 1024 * 1024, minTimeoutMs: 1000, maxTimeoutMs: 120_000 });
 const FILE_CHUNK_B64_MAX = Math.ceil(FILE_LIMITS.chunkBytes / 3) * 4;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
-/** One file on a message, from exactly one source: `url` (the host downloads it, only from the plugin's declared
- *  attachmentHosts), `ref` (the worker downloads it on a `file` request) or `unavailable` (listed with that reason). */
 export function isValidAttachmentRef(a) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return false;
   if (!str(a.name, IL.attachmentName) || !Number.isSafeInteger(a.size) || a.size < 0 || a.size > IL.attachmentSize) return false;
@@ -157,7 +119,6 @@ export function isValidAttachmentRef(a) {
 }
 const isValidAttachmentList = (list) => Array.isArray(list) && list.length <= IL.attachments && list.every(isValidAttachmentRef);
 
-/** A quoted message (`replyTo`, a `history` entry): who wrote it, when, its text, its link and its files. */
 export function isValidQuotedMessage(q) {
   return !!q && typeof q === 'object' && !Array.isArray(q)
     && str(q.author, IL.author) && str(q.text, IL.text, 0)
@@ -166,7 +127,6 @@ export function isValidQuotedMessage(q) {
     && (q.attachments === undefined || isValidAttachmentList(q.attachments));
 }
 
-/** A history list (oldest first), from an inbound frame or a `history` RPC answer. */
 export function isValidHistory(list) {
   return Array.isArray(list) && list.length <= IL.history && list.every(isValidQuotedMessage);
 }
@@ -182,15 +142,11 @@ export function isValidIncoming(inc) {
     && (inc.history === undefined || isValidHistory(inc.history));
 }
 
-/** The message without its chat context: what a worker still delivers when only the context was refused. */
 export function withoutInboundContext(inc) {
   const { attachments, replyTo, history, ...rest } = inc || {};
   return rest;
 }
 
-/** Structural check of any protocol frame (either direction). Loose by design:
- *  unknown types are invalid, but extra fields on known types are tolerated so
- *  the protocol can grow additively without breaking old hosts/workers. */
 export function isValidFrame(frame) {
   if (!frame || typeof frame !== 'object' || typeof frame.type !== 'string') return false;
   switch (frame.type) {
@@ -206,26 +162,26 @@ export function isValidFrame(frame) {
     case 'interaction-reply':
       return typeof frame.id === 'string' && typeof frame.interactionId === 'string' && frame.interactionId !== ''
         && typeof frame.text === 'string' && frame.text.length >= 1 && frame.text.length <= CONTROL_LIMITS.replyText;
-    case 'react':   // v2 interactive: add/remove the bot's OWN reaction on one message
+    case 'react':
       return typeof frame.id === 'string'
         && typeof frame.chatId === 'string' && frame.chatId !== '' && frame.chatId.length <= MAX_CHAT_ID
         && typeof frame.messageId === 'string' && frame.messageId !== '' && frame.messageId.length <= 64
         && typeof frame.emoji === 'string' && frame.emoji !== '' && frame.emoji.length <= 32
         && typeof frame.on === 'boolean';
-    case 'history':   // v2 interactive (chat context): the recent messages of one chat before one message
+    case 'history':
       return typeof frame.id === 'string'
         && typeof frame.chatId === 'string' && frame.chatId !== '' && frame.chatId.length <= MAX_CHAT_ID
         && typeof frame.before === 'string' && frame.before !== '' && frame.before.length <= 64
         && Number.isInteger(frame.limit) && frame.limit >= 1 && frame.limit <= INBOUND_LIMITS.history;
-    case 'typing':   // v2 interactive (live status): start (`on`) or stop the typing indicator in one chat; the worker refreshes it
+    case 'typing':
       return typeof frame.id === 'string'
         && typeof frame.chatId === 'string' && frame.chatId !== '' && frame.chatId.length <= MAX_CHAT_ID
         && typeof frame.on === 'boolean';
-    case 'file':   // v2 (worker file fetch): the bytes of one attachment the worker announced with `ref`
+    case 'file':
       return typeof frame.id === 'string' && typeof frame.ref === 'string' && FILE_REF_RE.test(frame.ref)
         && Number.isSafeInteger(frame.maxBytes) && frame.maxBytes >= 1 && frame.maxBytes <= FILE_LIMITS.maxBytes
         && Number.isInteger(frame.timeoutMs) && frame.timeoutMs >= FILE_LIMITS.minTimeoutMs && frame.timeoutMs <= FILE_LIMITS.maxTimeoutMs;
-    case 'file-chunk':   // worker → host: one slice of a `file` answer, in order from seq 0; a send-result ends it
+    case 'file-chunk':
       return typeof frame.id === 'string' && Number.isInteger(frame.seq) && frame.seq >= 0
         && typeof frame.dataB64 === 'string' && frame.dataB64.length >= 1 && frame.dataB64.length <= FILE_CHUNK_B64_MAX
         && B64_RE.test(frame.dataB64);
@@ -264,7 +220,6 @@ export function isValidFrame(frame) {
   }
 }
 
-/** One serialized protocol line (with trailing newline). Throws on oversize. */
 export function encodeFrame(frame) {
   const line = JSON.stringify(frame);
   if (Buffer.byteLength(line, 'utf8') > MAX_FRAME_BYTES) {
@@ -273,7 +228,6 @@ export function encodeFrame(frame) {
   return `${line}\n`;
 }
 
-/** Parse one protocol line -> frame object, or null on any violation. */
 export function decodeFrame(line) {
   if (typeof line !== 'string' || Buffer.byteLength(line, 'utf8') > MAX_FRAME_BYTES) return null;
   let frame;

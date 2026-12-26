@@ -1,7 +1,3 @@
-// test/egress-sidecar.test.mjs — the egress sidecar that holds the corporate proxy login (`worca egress`,
-// src/egress/main.mjs; #1619): it relays AND logs in to the corporate proxy, its internal API is behind the
-// shared secret and write-only, a login is bound to the proxy it was saved for, and an operator's login file
-// turns every write off. Real sockets against the fake NTLM proxy; no Docker.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -15,7 +11,7 @@ import { createLoginSource, createSettingsSource } from '../src/egress/store.mjs
 import { failRenameSyncOnce, patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-const HASH = 'a4f49c406510bdcab6824ee7c30fd852';   // NT hash of "Password", the fake's password
+const HASH = 'a4f49c406510bdcab6824ee7c30fd852';
 const LOGIN = { domain: 'Domain', user: 'User', password: 'Password' };
 const assertNoSecret = (v) => { const t = JSON.stringify(v); assert.ok(!t.includes(HASH) && !t.includes('Password'), `a secret leaked: ${t}`); };
 
@@ -26,8 +22,6 @@ async function rig({ scheme = 'ntlm', env = {}, creds = '' } = {}) {
   return { origin, fake, s, close: async () => { await s.close(); await fake.close(); await origin.close(); } };
 }
 
-/** A rig whose sidecar goes by its settings file to `other`, not to the proxy of the environment (`fake`). `look`: the
- *  sidecar's own poll, `times` times; what it finds counts from the second look on. */
 async function setByFile(t, { login = LOGIN } = {}) {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const r = await rig();
@@ -44,7 +38,6 @@ async function setByFile(t, { login = LOGIN } = {}) {
 test('the sidecar logs in with the saved login: a CONNECT reaches a host only the corporate proxy can reach', async () => {
   const r = await rig();
   try {
-    // Before any login the corporate proxy asks for one, and the sidecar says so.
     const before = await connectVia(r.s.proxyPort, 'origin.acme.invalid:443');
     assert.match(before, /^HTTP\/1\.1 407/);
     assert.match(before, /x-worca-proxy: needs-login/i);
@@ -56,7 +49,6 @@ test('the sidecar logs in with the saved login: a CONNECT reaches a host only th
     assertNoSecret(saved.body);
     await until(async () => /echo:ping/.test(await connectVia(r.s.proxyPort, 'origin.acme.invalid:443')));
     assert.ok(r.fake.stats.type3 >= 1, 'an NTLMv2 Type 3 went to the corporate proxy');
-    // The file: the proxy-credentials record and guards, plus the proxy it is bound to.
     const file = join(r.s.dataDir, 'proxy-login.json');
     assert.equal(statSync(file).mode & 0o777, 0o600);
     const rec = JSON.parse(readFileSync(file, 'utf8'));
@@ -84,7 +76,6 @@ test('plain HTTP goes through the corporate proxy with the login too', async () 
 test('a Basic login in the sidecar\'s HTTPS_PROXY (from .env) is used by the sidecar alone', async () => {
   const r = await rig({ scheme: 'basic', creds: 'Domain%5CUser:Password@', env: {} });
   try {
-    // auth unset and the URL carries the login: the sidecar falls back to Basic as the URL's clients did.
     await until(async () => /echo:ping/.test(await connectVia(r.s.proxyPort, 'origin.acme.invalid:443')));
     assert.ok(r.fake.stats.basic >= 1);
     const st = await r.s.api('GET', '/v1/status');
@@ -110,7 +101,6 @@ test('the API: the shared secret, constant answers without it, JSON only, strict
     assert.equal((await r.s.api('PUT', '/v1/settings', { networkProxy: { fixedPort: 3128 } })).status, 400);
     assert.equal((await r.s.api('PUT', '/v1/settings', { networkProxy: { upstream: 'http://jdoe:pw@proxy.acme.example:8080' } })).status, 400);
     assert.equal((await r.s.api('PUT', '/v1/settings', { networkProxy: { auth: 'kerberos' } })).status, 400);
-    // A hash login (a login moved out of a box) works the same and is never shown again.
     const h = await r.s.api('POST', '/v1/login', { user: 'Domain\\User', ntHash: HASH });
     assert.equal(h.status, 200);
     for (const p of ['/v1/status', '/v1/settings']) assertNoSecret((await r.s.api('GET', p)).body);
@@ -130,7 +120,6 @@ test('bound to its proxy: a new host or port deletes the login, and the saved lo
   const other = await startFakeUpstream({ originPort: r.origin.port });
   try {
     assert.equal((await r.s.api('POST', '/v1/login', LOGIN)).status, 200);
-    // A test against another proxy: the saved login stays home (no Type 3 there), a typed login may go.
     const t = await r.s.api('POST', '/v1/test', { networkProxy: { upstream: `127.0.0.1:${other.port}` } });
     assert.equal(t.status, 200);
     assert.equal(t.body.usedSavedLogin, false);
@@ -138,18 +127,15 @@ test('bound to its proxy: a new host or port deletes the login, and the saved lo
     const typed = await r.s.api('POST', '/v1/test', { networkProxy: { upstream: `127.0.0.1:${other.port}` }, login: LOGIN });
     assert.equal(typed.body.ok, true, JSON.stringify(typed.body));
     assert.equal(existsSync(join(r.s.dataDir, 'proxy-login.json')), true, 'a test writes nothing');
-    // Saving the other proxy deletes the login before it is used there.
     const put = await r.s.api('PUT', '/v1/settings', { networkProxy: { upstream: `127.0.0.1:${other.port}` } });
     assert.equal(put.status, 200, JSON.stringify(put.body));
     assert.equal(put.body.loginDropped, true);
     assert.equal(put.body.status.login, null);
     assert.equal(existsSync(join(r.s.dataDir, 'proxy-login.json')), false);
-    // A timeout change keeps it.
     assert.equal((await r.s.api('POST', '/v1/login', LOGIN)).status, 200);
     const keep = await r.s.api('PUT', '/v1/settings', { networkProxy: { timeouts: { authMs: 20_000 } } });
     assert.equal(keep.body.loginDropped, false);
     assert.equal(keep.body.status.login.label, 'Domain\\User');
-    // A file bound to another proxy (a changed HTTPS_PROXY in .env) is deleted at read, never sent.
     const file = join(r.s.dataDir, 'proxy-login.json');
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), upstream: 'proxy.acme.example:8080' }), { mode: 0o600 });
     const st = await r.s.api('GET', '/v1/status');
@@ -203,7 +189,7 @@ test('a settings file that cannot be read, then a refused login and a logout: th
   look();
   assert.match(await connect(), /^HTTP\/1\.1 407 /);
   await until(() => !!JSON.parse(readFileSync(login, 'utf8')).rejected);
-  look();   // the login file changed: the sidecar takes it in
+  look();
   assert.match(await connect(), /^HTTP\/1\.1 407 [\s\S]*x-worca-proxy: needs-login/);
   assert.equal(s.side.connector().status().upstream, upstream);
   assert.equal(other.stats.type3, 1, 'the refused login is not sent again');
@@ -215,7 +201,6 @@ test('a settings file that cannot be read, then a refused login and a logout: th
   assert.equal(fake.stats.sockets, 0, 'nothing went to the proxy of the environment');
 });
 
-/** What an editor leaves for a moment while it saves the settings file. */
 const GAPS = Object.entries({ empty: (file) => writeFileSync(file, ''), away: (file) => rmSync(file) });
 
 test('a settings file that is empty or away for a moment costs neither the login nor the connection, whatever happens in that moment', async (t) => {
@@ -242,7 +227,6 @@ test('a settings file that is empty or away for a moment costs neither the login
 test('a settings file that is empty or away each time the sidecar looks, and whole in between, costs neither the login nor the connection', async (t) => {
   const { s, settings, login, look } = await setByFile(t);
   const [good, saved, connector] = [readFileSync(settings, 'utf8'), readFileSync(login, 'utf8'), s.side.connector()];
-  // Without a time of its own, as when it is away or on a file system that keeps whole seconds, two looks may meet two moments.
   for (const [gap, [make, times]] of Object.entries({
     'empty, saved every second': [(second) => { writeFileSync(settings, ''); utimesSync(settings, second, second); }, 6],
     'empty, saved twice in one second': [() => { writeFileSync(settings, ''); utimesSync(settings, 7, 7); }, 2],
@@ -253,13 +237,11 @@ test('a settings file that is empty or away each time the sidecar looks, and who
     assert.equal(existsSync(login) && readFileSync(login, 'utf8'), saved, gap);
     assert.equal(s.side.connector(), connector, gap);
   }
-  // An edit counts after two looks, also when the file's time does not show it.
   const { mtime } = statSync(settings);
   writeFileSync(settings, JSON.stringify({ ...JSON.parse(good), timeouts: { authMs: 20_000 } }));
   utimesSync(settings, mtime, mtime);
   look();
   assert.deepEqual((await s.api('GET', '/v1/settings')).body.networkProxy.timeouts, { authMs: 20_000 });
-  // Empty for good, it is no settings any more.
   writeFileSync(settings, '');
   look(3);
   assert.equal(existsSync(login), false);
@@ -289,7 +271,6 @@ test('a login or a Save right after a change by hand is for what the file says n
   const [byEnv, byFile] = [`127.0.0.1:${fake.port}`, `127.0.0.1:${other.port}`];
   const [good, saved, sent] = [readFileSync(settings, 'utf8'), readFileSync(login, 'utf8'), other.stats.type3];
 
-  // To another proxy and, with a Save, back at once: the login saved for the first one is still for it.
   writeFileSync(settings, JSON.stringify({ upstream: byEnv }));
   const back = await s.api('PUT', '/v1/settings', { networkProxy: { upstream: byFile } });
   assert.deepEqual([back.status, back.body.loginDropped, back.body.status.login.label], [200, false, 'Domain\\User']);
@@ -347,7 +328,6 @@ test('a slip in the proxy of the settings file is a damaged file, not a file wit
     const { state, warnings } = (await s.api('GET', '/v1/status')).body;
     assert.deepEqual([state, warnings], ['off', []], 'a proxy that is turned off may be any');
   }
-  // What a Save would write is checked too, or the sidecar would refuse its own file from then on.
   const off = JSON.stringify({ enabled: false, upstream: 'http://127.0.0.1:808080' });
   writeFileSync(settings, off);
   look();
@@ -371,7 +351,6 @@ test('a login or a Save that waits for the settings file does not undo a call th
     writeFileSync(settings, JSON.stringify({ noProxy: 'some.example' }));
     look();
     rmSync(settings);
-    // The first call has looked at the file, and waits, when the second one is sent.
     let restore;
     const looked = new Promise((resolve) => { restore = patchFs('statSync', (orig) => (file, ...rest) => { if (file === settings) resolve(); return orig(file, ...rest); }, fs); });
     const first = what === 'a Save' ? s.api('PUT', '/v1/settings', { networkProxy: { noProxy: 'old.example' } }) : s.api('POST', '/v1/login', LOGIN);
@@ -399,7 +378,6 @@ test('a settings file changed by hand right after a Save, or right before a logi
   assert.equal(existsSync(login), false);
 });
 
-/** Runs `fn` while the reads of `file` that `which` picks (by number, from 1) fail with `code`; resolves how many there were. */
 async function withFailingReads(file, which, fn, code = 'EMFILE') {
   let reads = 0;
   const fails = (orig) => (path, ...rest) => {
@@ -414,7 +392,6 @@ async function withFailingReads(file, which, fn, code = 'EMFILE') {
 test('one read of the settings file that fails costs neither the login nor the connection', async (t) => {
   const { s, settings, login, look } = await setByFile(t);
   const [saved, connector] = [readFileSync(login, 'utf8'), s.side.connector()];
-  // Whichever read it is: the poll's, or the one of a status, a test or a change of the login file.
   for (let failing = 1, reads = 1; failing <= reads; failing++) {
     reads = await withFailingReads(settings, (n) => n === failing, async () => {
       look(1);
@@ -448,7 +425,6 @@ test('a sidecar that starts with a settings file that cannot be read never conne
   const [byFile, byEnv] = [await startFakeUpstream({ originPort: origin.port }), await startFakeUpstream({ originPort: origin.port })];
   t.after(async () => { await byFile.close(); await byEnv.close(); await origin.close(); });
   const good = JSON.stringify({ upstream: `127.0.0.1:${byFile.port}` });
-  /** Starts with a login saved for `proxy` and `text` in the settings file (null: no file), damaged unless said. */
   const start = async (env, proxy, text = good.slice(0, -1)) => {
     const dataDir = tmpDir('worca-egress-');
     const login = join(dataDir, 'proxy-login.json');
@@ -460,7 +436,6 @@ test('a sidecar that starts with a settings file that cannot be read never conne
   };
   const target = 'origin.acme.invalid:443';
 
-  // No proxy in the environment: it cannot tell which one to use, so it connects to nothing and says why.
   const none = await start({}, byFile);
   const direct = `127.0.0.1:${origin.port}`;
   const refused = await connectVia(none.s.proxyPort, direct);
@@ -480,7 +455,6 @@ test('a sidecar that starts with a settings file that cannot be read never conne
   assert.match(await connectVia(none.s.proxyPort, target), /echo:ping/, 'corrected, the file counts and so does its login');
   assert.equal(byFile.stats.type3, 1);
 
-  // The proxy of the environment is the operator's own: it is used, and gets only a login that was saved for it.
   const other = await start({ HTTPS_PROXY: byEnv.url() }, byFile);
   await connectVia(other.s.proxyPort, target);
   assert.deepEqual([byEnv.stats.sockets > 0, byEnv.stats.type3], [true, 0]);
@@ -492,7 +466,6 @@ test('a sidecar that starts with a settings file that cannot be read never conne
   const same = await start({ HTTPS_PROXY: byEnv.url() }, byEnv);
   assert.match(await connectVia(same.s.proxyPort, target), /echo:ping/);
 
-  // Moved away, as the message says, the file is no settings any more: a new sidecar without a corporate proxy.
   const moved = await start({}, byFile);
   assert.equal((await moved.s.api('POST', '/v1/logout', {})).body.state, 'error');
   assert.match((await moved.s.api('POST', '/v1/test', {})).body.error, /proxy-settings\.json is not valid JSON/);
@@ -501,11 +474,9 @@ test('a sidecar that starts with a settings file that cannot be read never conne
   assert.equal((await moved.s.api('GET', '/v1/status')).body.state, 'not-configured');
   assert.match(await connectVia(moved.s.proxyPort, direct), /echo:ping/);
 
-  // A slip in the name of the proxy is damage too.
   const slip = await start({}, byFile, JSON.stringify({ upstream: 'http://127.0.0.1:808080' }));
   assert.match(await connectVia(slip.s.proxyPort, direct), /^HTTP\/1\.1 502 [\s\S]*names a proxy that cannot be used/);
 
-  // The first look may fall in the moment an editor saves the file, so only the second one ends a login.
   const early = await start({ HTTPS_PROXY: byEnv.url() }, byFile, '');
   await early.s.api('GET', '/v1/status');
   early.correct();
@@ -567,7 +538,6 @@ test('a wrong password trips the lockout breaker once: proxy needs login, no sec
     assert.match(await connectVia(r.s.proxyPort, 'origin.acme.invalid:443'), /^HTTP\/1\.1 407/);
     assert.equal(r.fake.stats.type3, n, 'no credentials after the trip');
     assert.ok(JSON.parse(readFileSync(join(r.s.dataDir, 'proxy-login.json'), 'utf8')).rejected, 'the breaker is remembered in the file');
-    // A new login reopens it.
     assert.equal((await r.s.api('POST', '/v1/login', LOGIN)).status, 200);
     await until(async () => /echo:ping/.test(await connectVia(r.s.proxyPort, 'origin.acme.invalid:443')));
   } finally { await r.close(); }
@@ -647,7 +617,6 @@ test('managed mode: a new login file is used when it reads the same twice, and o
   write('User');
   look(1);
   assert.equal(inUse(), 'Domain\\Second');
-  // The proxy refuses the old login while the new file is already there: that says nothing about the new one.
   assert.equal((await r.s.api('GET', '/v1/status')).body.login.label, 'Domain\\User');
   assert.match(await connectVia(r.s.proxyPort, 'origin.acme.invalid:443'), /^HTTP\/1\.1 407 /);
   look(1);

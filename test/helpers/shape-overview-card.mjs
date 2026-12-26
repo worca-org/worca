@@ -1,10 +1,6 @@
-// test/helpers/shape-overview-card.mjs — fixtures of the feature page's Overview card: a marked feature as featureView
-// sends it (with its `overview` key) and the group row the page paints beside it, built from the recorded wf_default
-// replay, so the current run carries a real Plan / Build stage.
 import { groupModel } from '../../src/shared/run-model.mjs';
 import { REPLAY_FRAMES, NOW } from './run-states.mjs';
 
-/** Raw member runs by name. `working` is in Build, `asking` waits for an answer in Plan, `paused` stopped in Build. */
 export const RUN = Object.freeze({
   done: { status: 'done', endReached: true },
   working: REPLAY_FRAMES[15],
@@ -19,7 +15,6 @@ const SLICE_STATE = { done: 'done', working: 'running', asking: 'questions', sta
 
 export const prOf = (number, over = {}) => ({ url: `https://github.com/me/repo/pull/${number}`, number, state: 'OPEN', draft: false, ...over });
 
-/** The feature's group row (runs-list.mjs groupRow's shape) over the runs named in `names`. `prs`: {run number → PR}. */
 export function rowOf(names, { prs = {}, hold = null, checks = null } = {}) {
   const model = groupModel({ kind: 'feature', title: 'Run tags', planning: RUN.done, ...(hold ? { hold } : {}), ...(checks ? { checks } : {}),
     members: names.map((n, i) => ({ ...RUN[n], ...(prs[i + 1] ? { pr: prs[i + 1] } : {}) })) }, { now: NOW });
@@ -36,13 +31,6 @@ const confirmedEntry = ({ id, role, state = 'waiting', shown = true, mark = null
     ...(shown ? { shown: { owner: 'confirmed by a person', role, word: met ? 'met' : role, text: `confirmed by a person · ${met ? 'met' : role}`, mark: mark || (met ? 'check' : 'wait') } } : {}) };
 };
 
-/**
- * A marked feature's view. `runs`: names of RUN, one per run. `ledger`: [{id, built?, run?}] owned by a run (`run`
- * defaults to its place among the owned ones), or
- * [{id, role, state?}] confirmed by a person, in agreed order; either may name its `shown.mark` as `mark`. `overview`:
- * featureView's new key (null omits it). `slices`: per run, in run order, what to lay over that slice: `state`, `stop`,
- * `requirements: { ids }` (the ids the run builds).
- */
 export function featureOf({ runs = ['done', 'done', 'done', 'working', 'scheduled'], prs = {}, ledger = [{ id: 'R-po-1', built: true }, { id: 'R-ux-1' }],
   overview = { goal: 'People tag runs and filter by tag.', branch: 'feat/p3', started: 'dev', reason: 'Worca picks Thorough: it touches payments' },
   care = { position: 'balanced', chosenBy: 'person', worcaPick: 'thorough' }, base = 'main', held = null, mode = null, ready = null,
@@ -65,19 +53,14 @@ export function featureOf({ runs = ['done', 'done', 'done', 'working', 'schedule
   };
 }
 
-/** R-po-2's example ledger: 9 requirements, 4 built (3 runs are done in the page that goes with it). */
 export const NINE_FOUR_BUILT = Object.freeze([...['R-po-1', 'R-po-2', 'R-ux-1', 'R-arch-1'].map((id) => ({ id, built: true })),
   ...['R-po-3', 'R-ux-2', 'R-arch-2', 'R-qa-1'].map((id) => ({ id })), { id: 'R-comp-1', role: 'compliance' }]);
 
-// ── DOM readers ──────────────────────────────────────────────────────────────────────────────────────────────────────
-/** [place, second line, row state] of each "Where the work is" row. */
 export const routeRows = (root) => [...root.querySelectorAll('.gpage-card .gpage-route .rd-route-row')].map((r) => [
   r.querySelector('.rd-route-place').textContent, r.querySelector('.rd-route-second').textContent,
   [...r.classList].find((c) => c.startsWith('is-') && c !== 'is-linked').slice(3)]);
 export const routeRow = (root, place) => [...root.querySelectorAll('.gpage-card .gpage-route .rd-route-row')]
   .find((r) => r.querySelector('.rd-route-place').textContent === place) || null;
-/** A label row (Goal, Effort, Requirements) by its fact key. */
 export const labelRow = (root, key) => root.querySelector(`.gpage-card > .gpage-labels > .rd-kv-row[data-fact="${key}"]`);
 export const labelValue = (root, key) => labelRow(root, key)?.querySelector('.rd-kv-v').textContent ?? null;
-/** Every primary a reader can see under \`root\`: a \`.btn-primary\` with no \`[hidden]\` on itself or an ancestor. */
 export const visiblePrimaries = (root) => [...root.querySelectorAll('.btn-primary')].filter((b) => !b.closest('[hidden]'));

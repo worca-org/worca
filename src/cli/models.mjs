@@ -1,11 +1,3 @@
-// src/cli/models.mjs
-// `worca models …` (model-bridge-design.md §6.5): the provider operations the
-// Providers tab offers, for a terminal — sign in to GitHub Copilot with the
-// device flow, sign out, import Copilot models into the catalog, list the
-// catalog with its bridge facts, and show provider state. Pure helpers are
-// exported for tests; cmdModels takes its I/O injected (the schedule.mjs
-// precedent) so nothing here touches process.stdout directly.
-
 import { createInterface } from 'node:readline';
 import {
   providersState, beginCopilotLogin, pollCopilotLogin, copilotLogout,
@@ -54,19 +46,16 @@ Notes:
   each imported entry; the provider's key is only ever sent to the provider's own host.
 `;
 
-/** `worca models import gemini|qwen`: the endpoint and the key reference each defaults to. */
 const HOSTED_IMPORTS = Object.freeze({
   gemini: Object.freeze({ baseUrl: GEMINI_OPENAI_BASE_URL, apiKey: '${GEMINI_API_KEY}' }),
   qwen: Object.freeze({ baseUrl: QWEN_OPENAI_BASE_URL, apiKey: '${DASHSCOPE_API_KEY}' }),
 });
 
-/** This subcommand's flags, with the words `worca` uses for a bad one. A switch counts whatever stands after its `=`. */
 export function modelsArgs(argv, valueFlags = [], boolFlags = [], fail = (m) => { throw new Error(m); }) {
   return flagArgs(argv, { value: valueFlags, bool: boolFlags }, ({ kind, flag }) =>
     kind === 'inline' || fail(kind === 'missing' ? `Flag ${flag} requires a value.` : `Unknown flag: ${flag}`));
 }
 
-/** One catalog line: "id  label  [bridged: copilot → gpt-5]  [needs sign-in]". Pure. */
 export function formatModelLine(m) {
   const bits = [m.id];
   if (m.label && m.label !== m.id) bits.push(`(${m.label})`);
@@ -82,7 +71,6 @@ export function formatModelLine(m) {
   return bits.join('  ');
 }
 
-/** Provider state lines. Pure. */
 export function formatProviders(p) {
   const c = p.copilot || {};
   const lines = [
@@ -95,7 +83,6 @@ export function formatProviders(p) {
     const k = p[name] || {};
     lines.push(`${name.padEnd(11)} ${k.configured ? 'key set' : k.keySet ? 'key ${VAR} NOT SET' : 'no key'}${k.keySource === 'env' ? ` (${k.keyRef})` : ''}  baseUrl=${k.baseUrl || '-'}  maxConcurrent=${k.maxConcurrent}`);
   }
-  // OpenRouter's own block, last so the lines above keep their positions. Its keySet means the key resolves.
   const o = p.openrouter;
   if (o) {
     const key = o.legacyKey && o.keySet ? 'key from openai' : o.keySet ? 'key set' : o.keySource === 'env' ? `key \${VAR} NOT SET (${o.keyRef})` : 'no key';
@@ -119,20 +106,11 @@ export async function confirm(msg, yes, { c }) {
 
 const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); });
 
-/**
- * The `worca models` entry point.
- * @param {string[]} argv  tokens after `models`
- * @param {{out:(s:string)=>void, c:(name:string,s:string)=>string, fail:(m:string)=>never, sleep?:Function}} io
- * @returns {Promise<number>} exit code
- */
 export async function cmdModels(argv, { out, c, fail, sleep: wait = sleep }) {
   const args = modelsArgs(argv, ['--pick', '--base-url', '--api-key', '--search', '--min-context'], ['--all', '--yes', '--free', '--tools', '-h', '--help'], fail);
   const [verb, ...rest] = args._;
-  // `import openrouter` lists and imports through the openai provider at OpenRouter's URL (the key
-  // comes from OpenRouter's own block); `test` and `set` treat `openrouter` as that block itself.
   const viaOpenRouter = verb === 'import' && rest[0] === 'openrouter';
   if (viaOpenRouter) rest[0] = 'openai';
-  // `gemini` and `qwen` (import only) are the openai provider at Google's / Alibaba's endpoint, with a key of their own.
   const viaHosted = verb === 'import' && HOSTED_IMPORTS[rest[0]] ? HOSTED_IMPORTS[rest[0]] : null;
   if (viaHosted) rest[0] = 'openai';
   const baseUrlArg = args['base-url'] || (viaOpenRouter ? OPENROUTER_BASE_URL : viaHosted ? viaHosted.baseUrl : '');
@@ -177,8 +155,6 @@ export async function cmdModels(argv, { out, c, fail, sleep: wait = sleep }) {
   }
 
   if (verb === 'import' && provider === 'openai') {
-    // §8.4 for a server you run: the endpoint is asked what it serves, and only a window it
-    // really serves becomes a prompt limit — the rest is printed for the user to judge.
     let minCtx = 0;
     if (args['min-context'] !== undefined) {
       const mm = /^(\d+(?:\.\d+)?)([km]?)$/i.exec(String(args['min-context']).trim());
@@ -188,7 +164,6 @@ export async function cmdModels(argv, { out, c, fail, sleep: wait = sleep }) {
     let out0;
     try { out0 = await endpointModelsForImport({ baseUrl: baseUrlArg, apiKey: apiKeyArg }); } catch (err) { return fail(err.message || String(err)); }
     const fmtCtx = (m) => (m.servedContext ? `${Math.round(m.servedContext / 1000)}k` : m.trainedContext ? `?/${Math.round(m.trainedContext / 1000)}k` : '-');
-    // A hosted catalog is hundreds of rows: the filters narrow the listing AND what --all takes.
     const q = String(args.search || '').trim().toLowerCase();
     const shown = out0.models.filter((m) => (!q || m.id.toLowerCase().includes(q) || String(m.name || '').toLowerCase().includes(q))
       && (!args.free || m.free === true) && (!args.tools || m.toolCalls === true) && (!minCtx || (m.servedContext || 0) >= minCtx));
@@ -198,7 +173,6 @@ export async function cmdModels(argv, { out, c, fail, sleep: wait = sleep }) {
     else if (args.all) ids = shown.filter((m) => m.importable).map((m) => m.id);
     else {
       out(`${out0.serverLabel} at ${out0.baseUrl} (pass --all, or --pick id,id,…)${shown.length < out0.models.length ? `: ${shown.length} of ${out0.models.length} match` : ''}:`);
-      // One id column as wide as the longest shown id (OpenRouter's run past 34).
       const idWidth = Math.max(34, ...shown.map((m) => m.id.length));
       for (const m of shown) {
         out(`  ${m.id.padEnd(idWidth)} ${fmtCtx(m).padStart(7)}  ${m.toolCalls ? 'tools' : m.toolCalls === null ? 'tools?' : '     '} ${m.vision ? 'vision' : '      '}${m.loaded === true ? ' loaded' : ''}${hosted && m.detail ? `  ${m.detail}` : ''}${m.inCatalog ? '  (in catalog)' : ''}${m.importable ? '' : `  (${m.blocked})`}`);
@@ -259,8 +233,6 @@ export async function cmdModels(argv, { out, c, fail, sleep: wait = sleep }) {
       const i = kv.indexOf('=');
       if (i <= 0) return fail(`expected key=value, got ${JSON.stringify(kv)}`);
       const k = kv.slice(0, i); const v = kv.slice(i + 1);
-      // OpenRouter's block keeps strings (an empty value clears a field; the block itself validates
-      // and splits `order`): only a set cap becomes a number and true/false become booleans.
       if (toOpenRouter) patch[k] = k === 'maxConcurrent' && v !== '' ? Number(v) : k === 'allowFallbacks' && (v === 'true' || v === 'false') ? v === 'true' : v;
       else patch[k] = k === 'maxConcurrent' ? Number(v) : v;
     }

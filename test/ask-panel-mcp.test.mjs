@@ -1,7 +1,3 @@
-// test/ask-panel-mcp.test.mjs — the per-chat MCP picker (MCP registry §9.4, Appendix B 10): the composer chip
-// `Sets · N` (skills registry §6.8; skill rows: ask-panel-skills), level 1 (a switch + a › drill button per set in play), level 2 (per membership; skipped rows
-// disabled with their reason), the choices (held by the composer and sent with every message, PATCHed in order
-// once a thread exists), the notice link.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -10,7 +6,7 @@ import { checkRows } from './helpers/rows.mjs';
 
 const TID = 'ask_00000001';
 const copy = (setId, setName, name, serverId) => ({ name, copy: name, setId, setName, serverId, projects: [], description: '', renamedFrom: null, provisional: false });
-const PREVIEW = {   // Appendix B 10: pinned billing, an open worktree on shop, the acme/platform Team set
+const PREVIEW = {
   sets: [
     { id: 'general', name: 'General', group: 'general', routes: [], members: 2, started: 2 },
     { id: 'billing', name: 'Billing', group: 'set', routes: [{ project: 'billing-00000001', route: 'pinned' }], members: 3, started: 2 },
@@ -69,10 +65,9 @@ test('MCP picker levels: set rows (switch + drill), membership rows, skipped/dis
         assert.equal(r.children[1].getAttribute('role'), 'menuitem');
       }
       assert.deepEqual(rows.map((r) => { const n = r.children[1].querySelector('.ask-model-name'); return [n.firstChild.textContent, n.querySelector('small').textContent]; }),
-        [['General', '2 servers'], ['Billing', '3 servers · pinned'], ['Shop', '2 servers · open worktree'], ['Team · acme/platform', '3 servers']]);   // skills registry §6.8
+        [['General', '2 servers'], ['Billing', '3 servers · pinned'], ['Shop', '2 servers · open worktree'], ['Team · acme/platform', '3 servers']]);
       assert.deepEqual(rows.map((r) => r.children[1].querySelector('.ask-pop-row-value').textContent), ['2/2', '2/3', '2/2', '1/3']);
       assert.match(pop(ctx).textContent, /Manage on the Connectors page/);
-      // the keyboard walks the switches too (menuItems() is widened to menuitemcheckbox)
       assert.equal(ctx.doc.activeElement, rows[0].children[0], 'the first switch takes focus on open');
       rows[0].children[1].focus();
       key(ctx.window, rows[0].children[1], 'ArrowDown');
@@ -85,7 +80,7 @@ test('MCP picker levels: set rows (switch + drill), membership rows, skipped/dis
       const { ctx } = setup({ preview: { ...PREVIEW,
         copies: PREVIEW.copies.map((c) => (c.name === 'sentry_billing' ? { ...c, provisional: true } : c)),
         skippedTools: [{ name: 'postgres-ro_billing', tool: 'run_query', reason: 'tool-name-too-long:run_query' }],
-        skipped: [   // out of order on purpose: rows sort by the name each shows
+        skipped: [
           { setId: 'billing', setName: 'Billing', serverId: 'manual:gone', copy: null, reason: 'missing-server', why: 'the server is no longer installed' },
           { setId: 'billing', setName: 'Billing', serverId: 'manual:linear', copy: 'linear_billing', reason: 'off', why: 'off' },
           ...PREVIEW.skipped],
@@ -94,7 +89,7 @@ test('MCP picker levels: set rows (switch + drill), membership rows, skipped/dis
       await settle(ctx);
       btn(ctx).click();
       await settle(ctx);
-      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[1].click();          // drill into Billing
+      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[1].click();
       const p = pop(ctx);
       assert.equal(p.querySelector('[data-ask-pane-back]').textContent, '‹ Billing');
       const members = [...p.querySelectorAll('.ask-mcp-row')].map((r) => [r.querySelector('.ask-mcp-copy').textContent, r.querySelector('[role="menuitemcheckbox"]').getAttribute('aria-checked')]);
@@ -103,13 +98,13 @@ test('MCP picker levels: set rows (switch + drill), membership rows, skipped/dis
       const skipped = [...p.querySelectorAll('.ask-mcp-member.is-skipped')].map((b) => [b.textContent, b.disabled, b.classList.contains('is-problem')]);
       assert.deepEqual(skipped, [
         ['jira_billingAPI token not set', true, true],
-        ['linear_billingoff', true, false],                                     // a choice (§5.7): muted
-        ['manual:gonethe server is no longer installed', true, true],           // no copy name: its id stands in
+        ['linear_billingoff', true, false],
+        ['manual:gonethe server is no longer installed', true, true],
       ]);
       assert.match(p.textContent, /Manage in Connectors › Billing/);
       p.querySelector('[data-ask-pane-back]').click();
       assert.equal(pop(ctx).querySelectorAll('.ask-mcp-row').length, 4, 'back to level 1');
-      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[1].click();          // Billing again
+      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[1].click();
       pop(ctx).querySelector('[data-mcp-key="manage"]').click();
       assert.equal(ctx.window.location.hash, '#connectors/sets/billing', 'a set\'s Manage opens that set');
       ctx.panel.destroy();
@@ -120,16 +115,16 @@ test('MCP picker levels: set rows (switch + drill), membership rows, skipped/dis
       await settle(ctx);
       btn(ctx).click();
       await settle(ctx);
-      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[1].click();          // drill into Billing
+      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[1].click();
       const sw = () => [...pop(ctx).querySelectorAll('.ask-mcp-row')].find((r) => r.querySelector('.ask-mcp-copy')?.textContent === 'sentry_billing')?.querySelector('[role="menuitemcheckbox"]');
       state.preview = { ...PREVIEW, started: 6, copies: PREVIEW.copies.filter((c) => c.name !== 'sentry_billing'),
         skipped: [...PREVIEW.skipped, { setId: 'billing', setName: 'Billing', serverId: 'plugin:acme-tools/sentry', copy: 'sentry_billing', reason: 'chat-off', why: 'switched off for this chat' }] };
-      sw().click();                                                              // off; the preview now reports it chat-off
+      sw().click();
       await settle(ctx);
       assert.ok(sw(), 'still a switch row');
       assert.equal(sw().disabled, false);
       assert.equal(sw().getAttribute('aria-checked'), 'false');
-      sw().click();                                                              // back on
+      sw().click();
       await settle(ctx);
       assert.deepEqual(state.previews.at(-1).mcpOff, { sets: [], members: [] });
       ctx.panel.destroy();
@@ -140,9 +135,9 @@ test('MCP picker levels: set rows (switch + drill), membership rows, skipped/dis
       await settle(ctx);
       btn(ctx).click();
       await settle(ctx);
-      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();          // Billing off
+      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();
       await settle(ctx);
-      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[1].click();          // drill into Billing
+      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[1].click();
       const sws = [...pop(ctx).querySelectorAll('.ask-mcp-row [role="menuitemcheckbox"]')];
       assert.equal(sws.length, 2);
       for (const sw of sws) {
@@ -158,13 +153,13 @@ test('MCP picker levels: set rows (switch + drill), membership rows, skipped/dis
       await settle(ctx);
       btn(ctx).click();
       await settle(ctx);
-      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[1].click();          // drill into Billing
+      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[1].click();
       const kinds = [...pop(ctx).children].filter((n) => n.classList.contains('ask-mcp-row') || n.classList.contains('is-skipped'))
         .map((n) => (n.classList.contains('is-skipped') ? 'skipped' : 'switch'));
       assert.deepEqual(kinds, ['switch', 'switch', 'skipped']);
-      btn(ctx).click();                                                          // close
+      btn(ctx).click();
       state.preview = { sets: [], copies: [], skipped: [], skippedTools: [], started: 0, newer: true };
-      btn(ctx).click(); await settle(ctx);                                       // reopen (e.g. from a notice): the preview lands empty
+      btn(ctx).click(); await settle(ctx);
       assert.match(pop(ctx).textContent, /No sets in play\./);
       assert.doesNotMatch(pop(ctx).textContent, /Loading/);
       ctx.panel.destroy();
@@ -180,23 +175,23 @@ test('choices: held before a thread exists and sent with the first message, PATC
       await settle(ctx);
       btn(ctx).click();
       await settle(ctx);
-      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();          // Billing off
+      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();
       await settle(ctx);
       assert.equal(state.patches.length, 0, 'no thread yet');
       assert.deepEqual(state.previews.at(-1).mcpOff, { sets: ['billing'], members: [] });
       assert.equal(pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].getAttribute('aria-checked'), 'false');
-      pop(ctx).querySelectorAll('.ask-mcp-row')[2].children[1].click();          // drill into Shop
-      pop(ctx).querySelector('.ask-mcp-row [role="menuitemcheckbox"]').click();  // postgres-ro_shop off
+      pop(ctx).querySelectorAll('.ask-mcp-row')[2].children[1].click();
+      pop(ctx).querySelector('.ask-mcp-row [role="menuitemcheckbox"]').click();
       await settle(ctx);
       assert.deepEqual(state.previews.at(-1).mcpOff, { sets: ['billing'], members: ['shop|manual:postgres-ro'] });
-      btn(ctx).click();                                                          // close the picker
+      btn(ctx).click();
       assert.equal(pop(ctx), null);
       ctx.doc.querySelector('textarea.ask-input').value = 'hello';
       ctx.doc.querySelector('[data-ask-send]').click();
       await settle(ctx);
       assert.deepEqual(state.bodies[0].mcpOff, { sets: ['billing'], members: ['shop|manual:postgres-ro'] }, 'the first message stores them');
       btn(ctx).click(); await settle(ctx);
-      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();          // Billing back on — the thread exists now
+      pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();
       await settle(ctx);
       assert.deepEqual(state.patches.at(-1), { mcpOff: { sets: [], members: ['shop|manual:postgres-ro'] } });
       assert.equal(state.previews.at(-1).threadId, TID);
@@ -289,7 +284,6 @@ test('a model pick, or a catalog repair of the composer model, re-previews with 
       ctx.panel.destroy();
     } },
     { name: 'a catalog that repairs the composer model re-previews with the repaired model (it sets the §5.6 tool-name limit)', run: async () => {
-      // The backend default (D8) is not the cold-start pick: the first preview leaves before the catalog lands.
       const CAT = { models: [{ id: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: ['high'], custom: false }], efforts: ['high'], default: { model: 'claude-haiku-4-5', effort: 'high' } };
       const state = { previews: [], patches: [], bodies: [], preview: PREVIEW, snap: null };
       const base = handler(state);
@@ -314,7 +308,7 @@ test('choices: a refused first message (429) leaves no thread-stored choice behi
   ctx.panel.open();
   await settle(ctx);
   btn(ctx).click(); await settle(ctx);
-  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();          // Billing off, held (no thread yet)
+  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();
   btn(ctx).click();
   for (const text of ['first', 'again']) {
     ctx.doc.querySelector('textarea.ask-input').value = text;
@@ -343,8 +337,8 @@ test('choices: toggle PATCHes go one at a time, in order — the stored value is
   await settle(ctx);
   btn(ctx).click(); await settle(ctx);
   const sw = (i) => pop(ctx).querySelectorAll('.ask-mcp-row')[i].children[0];
-  sw(0).click(); await settle(ctx);                                          // General off
-  sw(1).click(); sw(2).click(); await settle(ctx);                           // Billing, Shop off while that PATCH is out
+  sw(0).click(); await settle(ctx);
+  sw(1).click(); sw(2).click(); await settle(ctx);
   assert.equal(state.patches.length, 1, 'one PATCH in flight at a time');
   while (held.length) { held.shift()(); await settle(ctx); }
   assert.deepEqual(state.patches.map((p) => p.mcpOff.sets), [['general'], ['general', 'billing'], ['general', 'billing', 'shop']]);
@@ -359,7 +353,7 @@ test('a failed preview says so in the open picker and keeps the chip so it can b
       await settle(ctx);
       btn(ctx).click();
       await settle(ctx);
-      state.preview = null;                                                      // the next preview answers no body
+      state.preview = null;
       ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
       await settle(ctx);
       assert.match(pop(ctx).textContent, /Could not load the sets\. Reopen to retry\./);
@@ -371,14 +365,14 @@ test('a failed preview says so in the open picker and keeps the chip so it can b
       await settle(ctx);
       btn(ctx).click();
       await settle(ctx);
-      state.preview = null;                                                      // the next preview fails
+      state.preview = null;
       ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
       await settle(ctx);
       assert.match(pop(ctx).textContent, /Reopen to retry/);
       assert.equal(btn(ctx).hidden, false, 'the chip the message tells the user to reopen is still there');
       assert.equal(btn(ctx).textContent.trim(), '?');
       state.preview = PREVIEW;
-      btn(ctx).click(); btn(ctx).click();                                        // close, reopen: a fresh preview
+      btn(ctx).click(); btn(ctx).click();
       await settle(ctx);
       assert.equal(pop(ctx).querySelectorAll('.ask-mcp-row').length, 4);
       assert.equal(btn(ctx).textContent.trim(), '7');
@@ -404,9 +398,9 @@ test('choices: a reconnect resync of the same thread keeps the choices the picke
   ctx.panel.open();
   await settle(ctx);
   btn(ctx).click(); await settle(ctx);
-  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();          // Billing off; its PATCH has not landed
+  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click();
   await settle(ctx);
-  ctx.panel.onHello([]);                                                     // a reconnect: resync → loadThread of the same thread
+  ctx.panel.onHello([]);
   await settle(ctx); ctx.flush(); await settle(ctx);
   assert.deepEqual(state.previews.at(-1).mcpOff, { sets: ['billing'], members: [] }, 'the resync kept the held choice');
   ctx.doc.querySelector('textarea.ask-input').value = 'hi';
@@ -438,11 +432,11 @@ test('choices: a queued toggle PATCH still goes to the thread it was made in aft
   ctx.panel.open();
   await settle(ctx);
   btn(ctx).click(); await settle(ctx);
-  pop(ctx).querySelectorAll('.ask-mcp-row')[0].children[0].click(); await settle(ctx);   // General off (its PATCH held)
-  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click(); await settle(ctx);   // Billing off (queued behind it)
-  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click(); await settle(ctx);               // New chat
+  pop(ctx).querySelectorAll('.ask-mcp-row')[0].children[0].click(); await settle(ctx);
+  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click(); await settle(ctx);
+  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click(); await settle(ctx);
   ctx.doc.querySelector('textarea.ask-input').value = 'hi';
-  ctx.doc.querySelector('[data-ask-send]').click(); await settle(ctx);                  // creates thread B
+  ctx.doc.querySelector('[data-ask-send]').click(); await settle(ctx);
   while (held.length) { held.shift()(); await settle(ctx); }
   assert.deepEqual(urls, [`/api/ask/threads/${TID}`, `/api/ask/threads/${TID}`], 'both toggles PATCH the thread they were made in');
   ctx.panel.destroy();
@@ -468,9 +462,9 @@ test('choices: a toggle made while a message POST is out is PATCHed again after 
   ctx.panel.open();
   await settle(ctx);
   ctx.doc.querySelector('textarea.ask-input').value = 'hi';
-  ctx.doc.querySelector('[data-ask-send]').click(); await settle(ctx);      // the POST is out with every server on
+  ctx.doc.querySelector('[data-ask-send]').click(); await settle(ctx);
   btn(ctx).click(); await settle(ctx);
-  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click(); await settle(ctx);   // Billing off while it is out
+  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click(); await settle(ctx);
   order.push(['202']);
   release(); await settle(ctx);
   assert.deepEqual(order, [

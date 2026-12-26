@@ -1,5 +1,3 @@
-// test/helpers/marketplace-install-fixtures.mjs — P4: CatalogItems (CONTRACT §3.4) for the install sheet, the config
-// payloads (GET /api/plugins/:name/config, S3 §1.1 + P1's `advanced`) they set up with, and a fake page + api.
 import { settle as settleWindow } from './wait.mjs';
 
 export const SHA = '735b354' + 'c'.repeat(33);
@@ -40,7 +38,6 @@ export const EMPTY_CONFIG = { sources: [], channels: [] };
 export const MKTS = [{ id: 'official', name: 'Worca CC Official', url: 'https://github.com/worca-org/worca',
   lastSync: { sha: SHA, at: '2026-10-20T08:00:00.000Z' }, plugins: [], warnings: [] }];
 export const ok = (data = { ok: true }) => ({ ok: true, status: 200, data });
-/** routes: { 'METHOD /url': (body) => {ok,status,data} | Promise }. Records every call as [method, url, body]. */
 export function fakeApi(routes = {}) {
   const calls = [];
   const api = async (method, url, body) => {

@@ -1,10 +1,3 @@
-// test/ui-plugin-settings-errors.test.mjs — a failure inside the plugin Settings
-// modal is reported INSIDE it, and the user's typing survives:
-//   1. a rejected Save keeps the modal open and shows the error in it (it used
-//      to close the modal and post the error on the Plugins page behind it);
-//   2. a rejected profile Add re-asks with the typed id and the error, instead
-//      of dropping both and posting the error behind the Settings modal;
-//   3. a rejected profile Remove is reported in the Settings modal too.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,7 +8,6 @@ import { discardChanges, discardPrompt, openTypedForm, pressEscape } from './hel
 import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -23,7 +15,6 @@ const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const json = (body, status = 200) =>
   Promise.resolve({ ok: status < 400, status, json: async () => body });
 
-// Boot app.js in jsdom with a controllable fetch (mirrors ui-plugin-connect).
 async function boot(handlers) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4319/' }));
   const { window } = dom;
@@ -62,7 +53,6 @@ async function waitFor(fn, what, { timeoutMs = 3000, everyMs = 10 } = {}) {
   }
 }
 
-// Team policy › Configure… opens the plugin's Settings modal (LEAD-CALLS L2): the section's own delegated listener.
 function openSettings(doc, name) {
   const btn = doc.createElement('button');
   btn.className = 'pl-policy-configure';
@@ -254,7 +244,6 @@ test('a refused Save of untouched plugin settings leaves nothing to discard: ano
   await waitFor(() => /profile=b/.test(reads.at(-1)), 'the other profile, asked for at once');
 });
 
-// The dialog is gone, so its error line is too: what a Save or a Connect did after that is a toast.
 test('a Save or Connect whose dialog was closed says what became of it: saved in part, refused, or saved', async () => {
   const src = (id) => ({ id, schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} });
   const saved = { ok: true };
@@ -268,7 +257,6 @@ test('a Save or Connect whose dialog was closed says what became of it: saved in
     { label: 'Save', sources: ['a'], answers: [null], sent: ['a'], toast: ['err', 'Settings of two may not have been saved', UNREACHABLE_DETAIL] },
     { label: 'Save', sources: ['a'], answers: [saved], sent: ['a'], toast: ['ok', 'Settings saved.', ''] },
     { label: 'Connect', sources: ['a'], answers: [saved], sent: ['a'], toast: ['ok', 'Settings saved.', ''] },
-    // The first form went through while the dialog stood; the second one's refusal came after it closed.
     { label: 'Save', leaveAt: 1, answers: [saved, refused], sent: ['a', 'b'], toast: ['err', 'Settings of two were saved in part', `1 of 2 groups was saved. ${refused.error}`] },
   ].map((row) => ({ ...row, answers: row.answers.map((a, i) => ({ a, leaves: i === (row.leaveAt || 0) })) }))) {
     const puts = [];
@@ -303,7 +291,7 @@ test('a Save or Connect whose dialog was closed says what became of it: saved in
 });
 
 test('an edit Connect saved is not asked about; one made while the write is out, or while it waits for a sign-in, is', async () => {
-  let gate = Promise.resolve();             // a write is answered once it opens
+  let gate = Promise.resolve();
   let puts = 0;
   let refused = false;
   const { window } = await boot({
@@ -455,8 +443,6 @@ test('a profile being added or removed holds the Settings modal: no way out unti
   }
 });
 
-// The prompt's required-field guard listens for `input`; a bare .value write
-// would leave Create disabled.
 function type(doc, id, value) {
   const inp = doc.getElementById(id);
   inp.value = value;
@@ -509,8 +495,6 @@ test('a rejected profile Add re-asks with the typed id and the error; nothing la
   await waitFor(() => posts.length === 2 && !modalOpen(doc, 'confirm-modal'), 'the second attempt');
   assert.deepEqual(posts[1], { sourceId: 'jira', id: 'good-id', label: 'My label' });
   assert.equal(doc.getElementById('plugins-msg').textContent, '');
-  // The confirm modal is shared: the err tone must be dropped when the prompt
-  // closes, so the next ordinary confirm is not painted red.
   assert.equal(doc.getElementById('confirm-message').classList.contains('err'), false,
     'the err tone is cleared when the prompt closes');
   await waitFor(() => modalOpen(doc, 'plugin-modal') && doc.querySelector('.pl-profile-del'),

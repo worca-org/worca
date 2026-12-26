@@ -1,6 +1,3 @@
-// test/real-folder.test.mjs
-// A run's pipeline folder and a memory mount are folders an agent can write in, so it can plant a link at any folder
-// name Worca writes below them. Every writer refuses such a link: nothing is made, changed or removed behind it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, constants as fsc, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -27,7 +24,6 @@ import { patchFs, withDiskError } from './helpers/fs-gate.mjs';
 const POSIX = { skip: process.platform === 'win32' };
 const MEMBER = 'notes-9c8d7e6f';
 
-/** Runs `write(base)` with a link to a folder of someone else's at `<base>/<at>`; what that folder holds afterwards. */
 async function behindLink(at, write, { holds = {} } = {}) {
   const base = tmpDir('worca-real-folder-');
   const away = tmpDir('worca-real-folder-away-');
@@ -54,7 +50,6 @@ const record = async (base) => {
 const answer = (base) => snapshotAskFiles({ refs: [{ path: 'data.a', rel: 'notes.md' }], roots: [work()], destDir: join(base, 'ask-files', 'ask1') });
 const member = (base) => folderMemberFiles(base, MEMBER);
 
-/** [the writer, where the link stands, what it does, whether the caller must hear of it] */
 const WRITERS = [
   ['an answer\'s files', 'ask-files', answer, true],
   ['an answer\'s files, one level down', 'ask-files/ask1', answer, true],
@@ -97,7 +92,6 @@ test('a memory mount is never filled or swept through a planted link', POSIX, as
     const team = await behindLink(at, (base) => writeTeamDir(join(base, 'memory', 'rules', 'global'), [{ name: 'ours', text: 'ours' }], { base }), { holds });
     assert.deepEqual([team.left, team.error?.code], [{ ...holds, global: 'folder' }, 'ENOTDIR'], `team notes, a link at ${at}`);
     if (at === 'memory/rules/global') continue;
-    // The whole team layer: one project's failure is a warning, so only what stands behind the link tells.
     const dirs = [{ scope: projectScope(MEMBER), rel: 'project' }];
     const plans = new Map([[MEMBER, { load: 'team', team: [{ name: 'ours', text: 'ours' }] }]]);
     const layer = await quiet(() => behindLink(at, (base) => mountTeamLayer({ rules: join(base, 'memory', 'rules'), base, dirs, plans }), { holds }));
@@ -116,7 +110,6 @@ test('inRealFolder: makes the levels that are missing, and refuses a file and a 
   assert.deepEqual([existsSync(join(base, 'other')), existsSync(join(base, 'none'))], [false, false]);
 });
 
-/** real-folder.mjs as it is on `platform`, on any machine: how it reaches a folder is chosen when it loads. */
 async function realFolderOn(platform) {
   const was = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { ...was, value: platform });
@@ -129,7 +122,6 @@ test('openFolder: "no folder" only when nothing, a file or a link stands there; 
   for (const platform of ['linux', 'darwin', 'win32']) {
     const { openFolder } = await realFolderOn(platform);
     let left = 0;
-    /** The answer for `<base>/r1`, or for the base itself, when the disk says `code` there. */
     const ask = async (code, { atBase = false, create = false } = {}) => {
       const hit = (p) => (String(p) === BASE) === atBase;
       const no = (p) => { throw Object.assign(new Error(`${code}: '${p}'`), { code, syscall: 'open' }); };
@@ -213,7 +205,6 @@ test('copyTreeEntry: a tree within its limits, never into a folder behind a link
   assert.equal(cut.split('/').length, 66, 'the first folder past the depth limit');
 });
 
-/** Runs `fn` with console.warn off. */
 async function quiet(fn) {
   const warn = console.warn;
   console.warn = () => {};
@@ -252,7 +243,7 @@ test('a hook file swapped for a link or a pipe is removed unread, and never wait
       writeFileSync(theirs, hit);
       let fd = null;
       if (kind === 'link') symlinkSync(theirs, file);
-      else { assert.equal(spawnSync('mkfifo', [file]).status, 0); fd = openSync(file, fsc.O_RDWR | fsc.O_NONBLOCK); }   // a writer held open: a plain read would wait
+      else { assert.equal(spawnSync('mkfifo', [file]).status, 0); fd = openSync(file, fsc.O_RDWR | fsc.O_NONBLOCK); }
       const tally = createUsageTally();
       let timer;
       try {

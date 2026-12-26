@@ -1,4 +1,3 @@
-// test/secrets-os-store-fake.test.mjs — the six-state OS key store fake, in memory and file-backed.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, statSync } from 'node:fs';
@@ -16,7 +15,6 @@ const statePath = () => join(ROOT, `state-${++n}.json`);
 const KEY = randomBytes(32);
 const settles = (p, ms = 100) => Promise.race([p.then(() => 'resolved', () => 'rejected'), new Promise((r) => setTimeout(() => r('pending'), ms))]);
 
-// Both backings, built in one state.
 const backings = {
   memory: (opts) => {
     const s = createFakeOsStore(opts);

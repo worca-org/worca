@@ -1,5 +1,3 @@
-// test/chat-inbound-context.test.mjs — chat context (discord-chat 0.4.0): which files a message brings, downloading them
-// from the plugin's declared hosts under the chat caps (mock fetch), the chat-context block and how the model reads it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planChatFiles, fetchChatFiles, fitChatContext, chatContextBlock, isAllowedFileUrl, nameByImageBytes, CHAT_FILE_LIMITS, CHAT_CONTEXT_TEXT_BUDGET } from '../src/core/chat/inbound-context.mjs';
@@ -144,7 +142,6 @@ test('fetchChatFiles: a file over the cap releases its connection, declared too 
   assert.deepEqual(cancelled, [declared.url, streamed.url]);
   assert.deepEqual(pulled, [], 'a declared size over the cap is never read');
 
-  // A response with no stream to read (a plain body): a declared size over the cap is not read either.
   const plain = ref('plain.md', 1);
   const bufferReads = [];
   const plainRes = (url) => ({

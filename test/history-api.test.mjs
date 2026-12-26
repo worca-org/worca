@@ -1,10 +1,3 @@
-// test/history-api.test.mjs
-// Phase 3.7 — the server's /api/history + /api/history/:key/:id routes now read
-// the DB (listAllPipelines / readPipelineByKey). Fixtures seed pipelines rows via the
-// production writers (seedPipeline -> createPipeline + writeState) + store_meta
-// (writeStoreMeta) instead of state.json / meta.json files. The response shapes are
-// unchanged. Keys/ids are content-derived/minted (A15(3)) — assert on the RETURNED
-// key/id (kept in module vars), not the legacy literal labels.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -20,18 +13,13 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 let homeDir, srv, base, prevHome, alphaKey, alphaId, alphaDir, proj;
 
-// The server shares the git-info runner singleton; reset it (and the hasGh memo)
-// before each test so a stub from one test never bleeds into the next.
 beforeEach(() => gitInfo.reset());
 
 before(async () => {
   homeDir = tmpDir('worca-cc-histapi-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  _resetForTests(); // open the DB under this temp home
-  // Seed via the production writer; pin the store_meta name to 'Alpha' so the
-  // projectName assertion is deterministic (createPipeline's ensureMeta would derive
-  // the temp-dir basename otherwise).
+  _resetForTests();
   proj = tmpDir('worca-cc-histapi-proj-');
   const seeded = await seedPipeline(proj, { title: 'Alpha run', status: 'done',
     startedAt: '2026-06-01T00:00:00Z', updatedAt: '2026-06-01T00:00:00Z' });
@@ -74,7 +62,6 @@ test('GET /api/history/:key/:id rejects a traversing/malformed key -> 404', asyn
 });
 
 test('GET /api/history is PR-light: rows carry no `pr` field and `gh pr list` never runs', async () => {
-  // Seed a surviving-branch pipeline so the OLD withPr:true path WOULD have run gh.
   const branchProj = tmpDir('worca-cc-histapi-branch-');
   const { id: branchId } = await seedPipeline(branchProj, { title: 'Branchy', status: 'done',
     startedAt: '2026-06-03T00:00:00Z', updatedAt: '2026-06-03T00:00:00Z',
@@ -107,9 +94,7 @@ test('POST /api/history/pr returns 200 {ok:true} and leaks no gh work', async ()
   assert.deepEqual(await r.json(), { ok: true });
 });
 
-// ── M1.2 — detail endpoint surfaces clarify + reviews from the DB ────────────────
 test('GET /api/history/:key/:id includes clarify Q&A and per-cycle reviews', async () => {
-  // alphaId/alphaKey were seeded in `before` via the production writer; write its extras.
   await writeClarify(alphaId, {
     questions: { questions: [{ id: 'q1', question: 'Postgres or SQLite?', options: ['pg', 'sqlite', ''], allowFreeText: true }] },
   });
@@ -132,28 +117,21 @@ test('GET /api/history/:key/:id includes clarify Q&A and per-cycle reviews', asy
   assert.equal(j.reviews[0].issues[0].location, 'src/x.mjs:10');
 });
 
-// ── Task 2 — inline diff-patch routes ────────────────────────────────────────────
 test('GET /api/history/:key/:id/diff serves the persisted patch inline', async () => {
   const patch = 'diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -1 +1 @@\n-a\n+b\n';
   await writeFile(join(alphaDir, 'diff-patch.patch'), patch);
   const r = await fetch(`${base}/api/history/${alphaKey}/${alphaId}/diff`);
   assert.equal(r.status, 200);
-  assert.match(r.headers.get('content-type'), /text\/x-diff/); // express appends "; charset=utf-8"
-  assert.equal(r.headers.get('content-disposition'), null);    // inline, not attachment
+  assert.match(r.headers.get('content-type'), /text\/x-diff/);
+  assert.equal(r.headers.get('content-disposition'), null);
   assert.equal(await r.text(), patch);
 
-  // The orchestrator no longer persists an empty patch (orchestrator.mjs:3474).
-  // This pins the ROUTE's `text == null` semantics for a hand-written or legacy
-  // 0-byte artifact, which is still readable and must still answer 200-empty.
   await writeFile(join(alphaDir, 'diff-patch.patch'), '');
   const empty = await fetch(`${base}/api/history/${alphaKey}/${alphaId}/diff`);
   assert.equal(empty.status, 200);
   assert.equal(await empty.text(), '');
 });
 
-// The route is status-agnostic and always was; this pins that, because the
-// orchestrator now persists the artifact on the stopped/error paths too and the
-// Diff tab for those runs depends on the route serving it.
 test('GET /api/history/:key/:id/diff: a STOPPED run is served; absent, unknown and traversing keys 404', async () => {
   await checkRows([
     { name: 'GET /api/history/:key/:id/diff serves the patch for a STOPPED run', run: async () => {
@@ -161,7 +139,6 @@ test('GET /api/history/:key/:id/diff: a STOPPED run is served; absent, unknown a
       const seeded = await seedPipeline(stoppedProj, { title: 'Halted', status: 'stopped',
         startedAt: '2026-06-04T00:00:00Z', updatedAt: '2026-06-04T00:00:00Z' });
 
-      // Absent artifact first: a stopped run with no patch must still 404, not 200-empty.
       assert.equal((await fetch(`${base}/api/history/${seeded.key}/${seeded.id}/diff`)).status, 404);
 
       const patch = 'diff --git a/p.js b/p.js\n--- a/p.js\n+++ b/p.js\n@@ -1 +1 @@\n-a\n+partial\n';
@@ -172,7 +149,7 @@ test('GET /api/history/:key/:id/diff: a STOPPED run is served; absent, unknown a
       assert.equal(await r.text(), patch);
     } },
     { name: 'GET /api/history/:key/:id/diff -> 404 when absent / malformed key', run: async () => {
-      gitInfo.reset(); // the beforeEach reset each of these tests had
+      gitInfo.reset();
       assert.equal((await fetch(`${base}/api/history/${alphaKey}/no-such-id/diff`)).status, 404);
       assert.equal((await fetch(`${base}/api/history/..%2fevil/x/diff`)).status, 404);
     } },
@@ -182,15 +159,11 @@ test('GET /api/history/:key/:id/diff: a STOPPED run is served; absent, unknown a
 test('workspace /diff route: key validation + concatenated patch round-trip', async () => {
   assert.equal((await fetch(`${base}/api/workspaces/..%2fevil/runs/x/diff`)).status, 404);
 
-  // seedWorkspacePipeline(primaryDir, workspaceKey, state, projects) -> { id, dir }
-  // (no `key` in the return, unlike seedPipeline's { id, dir, key }).
   const wk = 'wks-team-a-00000001';
   const seeded = await seedWorkspacePipeline(
     proj, wk, { title: 'ws run', status: 'done' },
     [{ projectKey: alphaKey, projectDir: proj, projectName: 'alpha' }],
   );
-  // Byte-for-byte the shape the workspace-marker parsing consumes
-  // (orchestrator.mjs:3443 joins members as `# <projectKey>\n<patch>` with '\n\n').
   const patch = `# ${alphaKey}\ndiff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-x\n+y\n`;
   await writeFile(join(seeded.dir, 'diff-patch.patch'), patch);
   const r = await fetch(`${base}/api/workspaces/${wk}/runs/${seeded.id}/diff`);
@@ -221,7 +194,6 @@ test('a run reads the same in its project\'s list and in the list of all runs, f
   const { projectKey, projectName, projectDir, ...listed } = (await listAllPipelines()).find((p) => p.id === id);
   assert.equal(projectKey, key);
   assert.deepEqual(listed, own, 'the list of all runs adds only which project a run is of');
-  // resumable is false, not absent: there is a resume point, but this project is not onboarded.
   const facts = { pauseReason: 'usage_limit', pauseDetail: 'You hit your limit', limitEngine: 'codex', limitResetAt: '2026-06-03T15:00:00.000Z',
     limitScope: 'model', limitModel: 'gpt-5.5-codex', modelConfirm, resumable: false, runEngine: 'codex', runEngines: ['codex', 'claude'],
     openIssueCount: 3, endReached: false, reviewStop: { reason: 'not safe' }, totalCostUsd: 1.5, totalActiveMs: 4000 };

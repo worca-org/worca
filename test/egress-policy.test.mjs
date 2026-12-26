@@ -1,8 +1,3 @@
-// test/egress-policy.test.mjs — a hosting platform's outbound network policy
-// (WORCA_EGRESS_MODE / _ALLOW / _DENY): parsing, matching, the proxy's decisions on a real
-// socket, and the child environment worca hands out only while it enforces a policy.
-// The Docker overlay's own behaviour (no mode) is in test/docker-files.test.mjs.
-
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -24,8 +19,6 @@ import { buildSpawnEnv } from '../src/core/claude-runner.mjs';
 
 const PLATFORM_ALLOW = 'app.worca.dev,worca-run-broker.railway.internal';
 
-// Settings and the saved proxy login live under HOME, which the whole suite shares: this file reads its own, so a
-// proxy another test file saves there cannot change these results.
 const OWN_HOME = tmpDir('worca-egress-home-');
 // Why: A proxy login another test file saves in the suite's shared HOME would change these results.
 process.env.HOME = OWN_HOME; process.env.USERPROFILE = OWN_HOME;
@@ -57,12 +50,10 @@ test('lists: comma-separated, trimmed, lower-cased; blanks, duplicates, ports an
   assert.deepEqual(parseHostList(''), []);
   assert.deepEqual(parseHostList(undefined), []);
   assert.deepEqual(parseHostList(',,  ,'), []);
-  // The platform's empty blocklist placeholder is an ordinary entry that matches nothing real.
   const p = readEgressPolicy({ WORCA_EGRESS_MODE: 'block', WORCA_EGRESS_DENY: '.invalid' });
   assert.deepEqual(p.deny, ['.invalid']);
   assert.equal(decide('example.com', p).ok, true);
   assert.equal(decide('github.com', p).ok, true);
-  // DEFAULT_ALLOW belongs to the Docker overlay only: a mode never falls back to it.
   const a = readEgressPolicy({ WORCA_EGRESS_MODE: 'allow', WORCA_EGRESS_ALLOW: '', WORCA_EGRESS_DENY: '.invalid' });
   assert.deepEqual(a.allow, []);
   for (const h of DEFAULT_ALLOW.filter((x) => !x.startsWith('.'))) assert.equal(decide(h, a).ok, false, h);
@@ -76,7 +67,6 @@ test('matching: a leading dot is subdomains only under a mode; the overlay still
   assert.equal(hostMatches('notexample.com', '.example.com', { subdomainsOnly: true }), false, 'dot boundary');
   assert.equal(hostMatches('example.com', '.example.com'), true, 'legacy: the apex too');
   assert.equal(isAllowed('github.com', ['.github.com']), true, 'overlay behaviour unchanged');
-  // Exact entries, case, trailing dot.
   assert.equal(hostMatches('API.Example.COM.', 'api.example.com', { subdomainsOnly: true }), true);
   assert.equal(hostMatches('evil-api.example.com', 'api.example.com', { subdomainsOnly: true }), false);
   assert.equal(hostMatches('x.api.example.com', 'api.example.com', { subdomainsOnly: true }), false);
@@ -129,8 +119,6 @@ test('refusal text names the host and the organization\'s outbound policy', () =
   assert.equal(refusalText('x.example', null), 'egress denied: x.example\n', 'the overlay keeps its text');
 });
 
-// --- the proxy on a real socket ---------------------------------------------------------------
-
 function origin() {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => res.end(`origin saw ${req.url}`));
@@ -145,7 +133,6 @@ function rawRequest(port, text) {
     sock.on('data', (d) => { out += d; });
     sock.on('end', () => res(out));
     sock.on('error', rej);
-    // Every request here is answered and closed; the limit only ends a request that hangs, so it can be long.
     setTimeout(() => { sock.destroy(); res(out); }, 10_000).unref();
   });
 }
@@ -208,8 +195,6 @@ test('proxy, block mode: DENY refuses both CONNECT and HTTP, everything else rel
   }
 });
 
-// --- enforcement in worca's own process -------------------------------------------------------
-
 test('child env: proxy variables only while enforcing; loopback is the only bypass', async () => {
   for (const mode of [undefined, '', 'open']) {
     const env = { WORCA_EGRESS_MODE: mode, WORCA_EGRESS_ALLOW: PLATFORM_ALLOW, WORCA_EGRESS_DENY: '.invalid', PATH: '/bin' };
@@ -233,13 +218,11 @@ test('child env: proxy variables only while enforcing; loopback is the only bypa
     assert.equal(inheritsEgressProxy(env), true);
     assert.match(egressNotice(r).text, /outbound network policy: allow \(allow 2 hosts, deny 0 hosts\)/);
 
-    // A worca started under this one reuses the proxy instead of starting a second.
     const child = { ...env };
     const again = await startEgressPolicy({ env: child });
     assert.equal(again.status, 'inherited');
     assert.equal(child.HTTPS_PROXY, r.url);
 
-    // The proxy actually answers with the policy.
     const port = Number(new URL(r.url).port);
     const denied = await rawRequest(port, 'CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n');
     assert.match(denied, /^HTTP\/1\.1 403/);
@@ -291,8 +274,6 @@ test('the proxy module stays standalone: the image runs it as one file outside t
   for (const i of imports) assert.match(i, /^node:/, `${i} would not resolve from /usr/local/lib`);
 });
 
-// --- denial of service: nothing a client or an upstream does may take the proxy (and worca) down --
-
 import { PROXY_LIMITS } from '../src/core/egress-proxy.mjs';
 import { superviseProxy } from '../src/core/egress-policy.mjs';
 
@@ -320,7 +301,6 @@ test('DoS: malformed CONNECT and request lines get 400, never an exception', asy
   const proxy = createProxy({ policy: BLOCK });
   const pport = await listen(proxy);
   try {
-    // An out-of-range port used to throw ERR_SOCKET_BAD_PORT from net.connect and kill the process.
     for (const target of ['example.com:99999', 'example.com:0', ':443', '[]:443', 'example.com:-1']) {
       const r = await rawRequest(pport, `CONNECT ${target} HTTP/1.1\r\nHost: x\r\n\r\n`);
       assert.match(r, /^HTTP\/1\.1 400/, target);
@@ -342,7 +322,6 @@ test('DoS: an oversized request head is refused (431) and a slow one times out',
   try {
     const big = await rawRequest(pport, `GET http://127.0.0.1:${o.port}/ HTTP/1.1\r\nHost: x\r\nX-Pad: ${'a'.repeat(4096)}\r\n\r\n`);
     assert.match(big, /^HTTP\/1\.1 431/);
-    // Slow loris: half a head, then silence. The proxy must hang up by itself.
     const closed = await new Promise((res) => {
       const sock = net.connect(pport, '127.0.0.1', () => sock.write('GET http://127.0.0.1/ HTTP/1.1\r\nHost: x\r\n'));
       sock.on('error', () => {});
@@ -364,7 +343,6 @@ test('DoS: an upstream that refuses or never answers is a 502/504, not a crash o
     assert.match(c, /^HTTP\/1\.1 502/);
     const h = await rawRequest(pport, `GET http://127.0.0.1:${dead}/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
     assert.match(h, /^HTTP\/1\.1 502/);
-    // A blackholed address: either the connect timeout (504) or an unreachable network (502).
     const t0 = Date.now();
     const t = await rawRequest(pport, 'CONNECT 10.255.255.1:443 HTTP/1.1\r\nHost: x\r\n\r\n');
     assert.match(t, /^HTTP\/1\.1 50[24]/);
@@ -402,12 +380,10 @@ test('DoS: idle tunnels are closed, connections are capped, the proxy refuses to
       sock.on('close', () => res({ sock, got, closed: true }));
       setTimeout(() => res({ sock, got, closed: false }), 1500).unref();
     });
-    // An idle tunnel: established, then silent. It must be closed by the idle timeout.
     const idle = await open(`CONNECT 127.0.0.1:${o.port} HTTP/1.1\r\nHost: x\r\n\r\n`);
     assert.match(idle.got, /200 Connection Established/);
     assert.equal(idle.closed, true, 'idle tunnel closed');
 
-    // Two held connections fill the cap; a third is dropped at accept.
     const held = [];
     for (let i = 0; i < 2; i++) {
       held.push(await new Promise((res) => { const s = net.connect(pport, '127.0.0.1', () => res(s)); s.on('error', () => {}); }));
@@ -443,7 +419,7 @@ test('supervisor: a proxy that stops listening comes back on the same port; stop
   const lines = [];
   const sup = superviseProxy(proxy, pport, { log: (l) => lines.push(l), baseDelayMs: 20 });
   try {
-    proxy.close();   // something closed it behind worca's back
+    proxy.close();
     const back = await new Promise((res) => {
       const t0 = Date.now();
       const poll = () => (proxy.listening ? res(true) : Date.now() - t0 > 3000 ? res(false) : setTimeout(poll, 20));
@@ -453,7 +429,7 @@ test('supervisor: a proxy that stops listening comes back on the same port; stop
     assert.equal(proxy.address().port, pport, 'children keep the address they were given');
     assert.equal(sup.restarts(), 1);
     await alive(pport, o);
-    proxy.emit('error', new Error('EMFILE'));   // an error while listening is only logged
+    proxy.emit('error', new Error('EMFILE'));
     assert.ok(lines.some((l) => /EMFILE/.test(l)));
     assert.equal(proxy.listening, true);
   } finally {
@@ -463,8 +439,6 @@ test('supervisor: a proxy that stops listening comes back on the same port; stop
     o.server.close();
   }
 });
-
-// --- the corporate proxy (settings networkProxy.enabled) ----------------------------------------
 
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -512,7 +486,7 @@ test('corporate proxy, flag on: HTTP(S)_PROXY becomes the upstream and children 
   const fake = await startFakeUpstream({ scheme: 'ntlm', originPort: o.port });
   const corpUrl = fake.url('Domain%5CUser:Password@');
   const env = { HTTPS_PROXY: corpUrl, NO_PROXY: 'intranet.example', ALL_PROXY: corpUrl, npm_config_https_proxy: corpUrl,
-    npm_config_proxy: corpUrl.replace('%5C', '%5c'), PATH: '/bin' };   // a differently encoded copy is caught too
+    npm_config_proxy: corpUrl.replace('%5C', '%5c'), PATH: '/bin' };
   const r = await startEgressPolicy({ env, proxyOn: FLAG_ON, settings: () => ({}) });
   try {
     assert.equal(r.status, 'on');
@@ -570,14 +544,11 @@ test('corporate proxy end to end: a child process fetch with the child env reach
     const envProxy = pathToFileURL(fileURLToPath(new URL('../src/core/env-proxy.mjs', import.meta.url))).href;
     const script = `import { useEnvProxy } from ${JSON.stringify(envProxy)}; useEnvProxy();
       const res = await fetch('http://example.test/x'); console.log(\`\${res.status} \${await res.text()}\`);`;
-    // async execFile, never spawnSync: the local proxy runs on THIS process's event loop.
     const out = await new Promise((resolve, reject) => {
       execFile(process.execPath, ['--input-type=module', '-e', script],
         { env: { ...process.env, ...env, WORCA_HOST_PID: '' }, timeout: 20_000 },
         (err, stdout, stderr) => (err ? reject(new Error(`${err.message}\n${stderr}`)) : resolve(stdout.trim())));
     });
-    // undici before v7 (Node 22) tunnels http:// targets with CONNECT, so the fake relays the GET to the origin;
-    // later undici (Node 26) sends a plain proxy GET, which the fake answers itself. Either way it went upstream.
     const heads = JSON.stringify(fake.stats.heads);
     if (out === '200 origin saw /x') assert.ok(fake.stats.heads.some((h) => h.line === 'CONNECT example.test:80 HTTP/1.1'), heads);
     else {
@@ -603,8 +574,6 @@ test('corporate proxy, flag on: no upstream anywhere is off; a bad one is a warn
   assert.doesNotMatch(n.text, /s3cret|corp\.example:8443/);
 });
 
-// --- the saved login (worca proxy login, src/core/proxy-credentials.mjs) ------------------------
-
 import { rmSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { saveProxyLogin, readProxyLogin, markLoginRejected, PROXY_LOGIN_FILE } from '../src/core/proxy-credentials.mjs';
@@ -621,7 +590,6 @@ async function untilTrue(cond, ms = 3000, step = 10) {
   }
 }
 
-/** A fake NTLM upstream for ACME\jdoe / S3cret!, a temp home, and a policy started on it. */
 async function savedLoginRig(t, { fakeOpts = {}, networkProxy = {}, password = 'S3cret!', marked = false, policyOpts = {} } = {}) {
   const home = tmpDir('worca-egress-login-');
   const o = await origin();
@@ -668,7 +636,7 @@ test('saved login: the boot line names it, and reloadLogin picks up a new save',
 
 test('saved login: a marker written by a second process trips the running connector', async (t) => {
   const { r, home, fake, port, saved } = await savedLoginRig(t);
-  assert.equal(markLoginRejected(saved.id, { home, upstream: 'x' }), true);   // e.g. worca proxy test
+  assert.equal(markLoginRejected(saved.id, { home, upstream: 'x' }), true);
   assert.equal(r.reloadLogin(), true);
   assert.equal(r.connector.status().state, 'tripped');
   const before = fake.stats.authHeaders.length;
@@ -701,7 +669,7 @@ test('saved login: the default watcher swaps a new login in without a restart', 
     rmSync(home, { recursive: true, force: true });
   });
   assert.equal(r.connector.status().state, 'none', 'no login at boot');
-  await saveProxyLogin(ACME);   // the default home: WORCA_HOME/.worca-cc
+  await saveProxyLogin(ACME);
   await untilTrue(() => r.connector.status().state === 'unverified', 3000, 25);
   assert.equal(r.connector.status().auth, 'auto');
 });
@@ -759,10 +727,6 @@ test('sourceEnv: the proxy variables before the swap, and never a parent\'s loca
   assert.deepEqual(off.sourceEnv, { PATH: '/bin' });
 });
 
-// ── Fixed local port (slice 3, D11-D14) ──
-// `closedPort()` gives a port nothing listens on. A parallel process can take that port between
-// closedPort() and the listen (an accepted, rare race: the test then fails with the EADDRINUSE
-// message itself, and a re-run passes).
 import { cmdProxy } from '../src/cli/proxy.mjs';
 import { CORPORATE_PROXY_VAR } from '../src/core/proxy-credentials.mjs';
 
@@ -830,7 +794,6 @@ test('fixedPort held by another Worca: this one falls back to a free port and sa
 test('fixedPort, flag off with an enforced policy: the policy proxy starts on another port and settings are not read', async (t) => {
   const port = await closedPort();
   let reads = 0;
-  // An enforced policy starts a local proxy even with the flag off: the case where fixedPort could leak in.
   const r = await startEgressPolicy({ env: { WORCA_EGRESS_MODE: 'block', HTTPS_PROXY: 'http://corp.example:8080' }, proxyOn: FLAG_OFF,
     settings: () => { reads += 1; return { networkProxy: { fixedPort: port } }; } });
   t.after(() => r.close());
@@ -846,13 +809,11 @@ test('fixedPort, flag off with an enforced policy: the policy proxy starts on an
   assert.equal(refused, true);
 });
 
-// ── Live changes (setup assistant slice 2, D7–D10): swap the upstream without a restart ──
 import { mock } from 'node:test';
 import { writeFileSync } from 'node:fs';
 import { createUpstreamConnector, resolveUpstream } from '../src/core/upstream-proxy.mjs';
 import { setNetworkProxy, settingsFile } from '../src/core/settings.mjs';
 
-/** Open a CONNECT tunnel and keep it; send() writes one keep-alive GET and resolves with the reply. */
 function openTunnel(port, target) {
   return new Promise((resolve, reject) => {
     const sock = net.connect(port, '127.0.0.1', () => sock.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
@@ -974,7 +935,7 @@ test('AC-2.6: a second process watching settings.json swaps within 5 s', async (
   const live = await startLiveEgress({ env: { PATH: '/bin' }, login: () => null, pollMs: 200 });
   try {
     assert.equal(live.current().upstream.upstream, `127.0.0.1:${a.port}`);
-    await setNetworkProxy({ upstream: b.url() });          // as the server's save, from another process
+    await setNetworkProxy({ upstream: b.url() });
     const t0 = Date.now();
     while (live.current().upstream?.upstream !== `127.0.0.1:${b.port}` && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 50));
     assert.equal(live.current().upstream.upstream, `127.0.0.1:${b.port}`);
@@ -1006,7 +967,6 @@ test('AC-2.7 (core): a fixedPort change switches at once; the old port keeps ans
 
 test('AC-2.7 (core): a new fixedPort that another program holds is said at once; the proxy stays where it was', async () => {
   const fake = await startFakeUpstream({ scheme: 'none', originPort: 1 });
-  // The holder binds first: freePort() releases its port, so a holder bound after it could be handed that same port.
   const holder = net.createServer().listen(0, '127.0.0.1'); await once(holder, 'listening');
   const taken = holder.address().port;
   const p1 = await freePort();
@@ -1065,7 +1025,7 @@ test('R-sec-6: after a swap to a credentialed upstream, only the local URL is in
   const env = { PATH: '/bin' };
   const live = await startLiveEgress({ env, settings: () => ({ networkProxy: { enabled: true, upstream: a.url() } }), login: () => null, watch: () => () => {} });
   try {
-    env.MY_TOOL_PROXY = `http://u:secret@127.0.0.1:${b.port}`;   // set after boot, under a non-proxy name
+    env.MY_TOOL_PROXY = `http://u:secret@127.0.0.1:${b.port}`;
     assert.match(env.MY_TOOL_PROXY, /secret/, 'precondition: the credentialed value is in env before the swap');
     const out = await live.apply({ enabled: true, upstream: `http://u:secret@127.0.0.1:${b.port}`, auth: 'basic' });
     assert.equal(out.changed, true, 'the swap really happened (security-2-1: never pass vacuously)');
@@ -1074,8 +1034,6 @@ test('R-sec-6: after a swap to a credentialed upstream, only the local URL is in
     for (const [k, v] of Object.entries(env)) assert.doesNotMatch(String(v), /secret/, `${k} carries no userinfo`);
   } finally { await live.close(); await a.close(); await b.close(); o.server.close(); }
 });
-
-// --- a login in HTTP(S)_PROXY with networkProxy.enabled unset: the proxy starts anyway ----------------
 
 for (const scheme of ['ntlm', 'basic', 'digest']) {
   test(`credentialed HTTPS_PROXY, enabled unset (${scheme} upstream): the proxy starts, children get no password, requests go through`, async () => {
@@ -1199,7 +1157,6 @@ test('opted out at boot: clearing networkProxy.enabled auto-starts without a res
   } finally { await live.close(); await fake.close(); o.server.close(); }
 });
 
-// ── GHE.com tenant (Copilot data residency): worca adds the configured tenant to ITS OWN allow policy ──
 import { copilotTenantAllow } from '../src/core/egress-policy.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -1269,7 +1226,7 @@ test('live: a settings change adds, swaps and removes the tenant entries without
     assert.equal(allowed('api.acme.ghe.com'), false);
     assert.equal(allowed('copilot-api.other.ghe.com'), true);
     const n = logs.filter((l) => /Egress: allowing/.test(l)).length;
-    tick();                                                           // unchanged: no repeat line
+    tick();
     assert.equal(logs.filter((l) => /Egress: allowing/.test(l)).length, n);
     stored = tenantSettings(null, 'individual'); tick();
     assert.equal(allowed('copilot-api.other.ghe.com'), false);
@@ -1279,8 +1236,6 @@ test('live: a settings change adds, swaps and removes the tenant entries without
   } finally { await live.close(); }
 });
 
-// ── sandbox egress (plan Task 13, core-3): the E2B allowlist an `allow` project gets, from the same list ──
-// Kept in its own block with its own import so the catalog work on this file rebases cleanly.
 const sandboxPolicy = () => import('../src/core/sandbox-egress.mjs');
 const ALL = ['0.0.0.0/0'];
 
@@ -1322,7 +1277,6 @@ test('sandboxAllowList: the sandbox variable wins when set, even empty; ".invali
     ['only the sandbox variable', { WORCA_SANDBOX_EGRESS_ALLOW: 'git.acme.example, .acme.example' }, { allow: ['git.acme.example', '.acme.example'], deny: [] }],
     ['both', { WORCA_SANDBOX_EGRESS_ALLOW: 'git.acme.example', WORCA_EGRESS_ALLOW: 'pypi.org' }, { allow: ['git.acme.example'], deny: [] }],
     ['the sandbox variable set empty', { WORCA_SANDBOX_EGRESS_ALLOW: '', WORCA_EGRESS_ALLOW: 'pypi.org' }, { allow: DEFAULTS, deny: [] }],
-    // Dropping it from the allow list would leave that list empty, which means the default hosts: "nothing" would open them.
     ['the platform\'s "nothing listed" in both lists', { WORCA_EGRESS_ALLOW: '.invalid', WORCA_EGRESS_DENY: '.invalid, evil.example' }, { allow: ['.invalid'], deny: ['evil.example'] }],
   ];
   for (const [what, env, want] of rows) assert.deepEqual(sandboxAllowList(env), want, what);
@@ -1332,10 +1286,8 @@ test('sandbox egress: a denied host name leaves allowOut; IP and CIDR denies go 
   const { sandboxEgress } = await sandboxPolicy();
   const env = { WORCA_EGRESS_ALLOW: 'github.com,.github.com,registry.npmjs.org,1.1.1.1', WORCA_EGRESS_DENY: 'registry.npmjs.org, .github.com, 9.9.9.0/24, .invalid' };
   assert.deepEqual(sandboxEgress({ egress: 'allow' }, env), { allowOut: ['github.com', '1.1.1.1'], denyOut: [...ALL, '9.9.9.0/24'] });
-  // A name under a wildcard cannot be carved out of it in E2B: the wildcard stays, and the caller hears which.
   assert.deepEqual(sandboxEgress({ egress: 'allow' }, { WORCA_EGRESS_ALLOW: '.github.com', WORCA_EGRESS_DENY: 'gist.github.com' }),
     { allowOut: ['github.com', '*.github.com'], denyOut: ALL, unheldDeny: ['gist.github.com'] });
-  // An exactly allowed name under a denied wildcard leaves allowOut too.
   assert.deepEqual(sandboxEgress({ egress: 'allow' }, { WORCA_EGRESS_ALLOW: 'api.github.com', WORCA_EGRESS_DENY: '.github.com' }), { denyOut: ALL });
 });
 
@@ -1357,7 +1309,7 @@ test('importing the sandbox allow list leaves a piped stdin blocking: readFileSy
     c.on('error', reject);
     c.on('exit', (code) => (code === 0 ? resolve(stdout) : reject(new Error(`child exited ${code}: ${stderr}`))));
     c.stdin.write('x'.repeat(1024));
-    setTimeout(() => c.stdin.end('y'.repeat(1024)), 300);   // the child reads an empty pipe in between
+    setTimeout(() => c.stdin.end('y'.repeat(1024)), 300);
   });
   assert.equal(out, '2048');
 });
@@ -1373,7 +1325,6 @@ test('vault on: the connector gets the vaulted NT hash through the real readers,
   const { watchProxyLogin } = await import('../src/core/proxy-credentials.mjs');
   const { isVaultRef } = await import('../src/core/secrets/refs.mjs');
   const { worcaHome } = await import('../src/core/projects.mjs');
-  // The default Worca home, as in production: startEgressPolicy primes the vault of worcaHome().
   const dir = tmpDir('worca-egress-vault-');
   const prev = process.env.WORCA_HOME;
   process.env.WORCA_HOME = dir;
@@ -1415,7 +1366,7 @@ test('vaultSettled starts with no vault prime; without it the prime is bounded a
   const start = async (name, extra) => {
     const home = join(dir, name);
     mkdirSync(join(home, '.worca-cc'), { recursive: true });
-    writeFileSync(join(home, '.worca-cc', 'worca-vault.enc'), '{}');   // a vault file: the prime has something to ask for
+    writeFileSync(join(home, '.worca-cc', 'worca-vault.enc'), '{}');
     Object.assign(process.env, { WORCA_HOME: home, WORCA_TEST_OS_STORE: state, WORCA_TEST_STORE_TIMEOUT_MS: '200' });
     const t0 = Date.now();
     const r = await startEgressPolicy({ env: {}, unref: true, proxyOn: () => true, login: () => null, watchLogin: () => () => {},

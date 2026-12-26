@@ -1,5 +1,3 @@
-// test/ui-chat-question.test.mjs — Projects, any way P4b: the chat question card, built from data alone (no run): the
-// Runs page's ask-card grammar, keyboard picks, the submit and its error, the answered card, the closed line, focus kept.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -178,10 +176,10 @@ test('keepFocus (#958): a control moved inside the root gets the focus back when
   const keeper = keepFocus(root, doc);
   const opt = el.querySelectorAll('.qopt')[1];
   opt.focus();
-  b.appendChild(el);                                   // moved into another row
+  b.appendChild(el);
   await tick();
   assert.equal(doc.activeElement, opt, 'moved to another row: refocused');
-  a.appendChild(el); a.removeChild(el); a.appendChild(el);   // out and back into the same row
+  a.appendChild(el); a.removeChild(el); a.appendChild(el);
   await tick();
   assert.equal(doc.activeElement, opt, 'back in the same row: refocused');
   keeper.destroy();
@@ -192,7 +190,6 @@ test('keepFocus (#958): a control moved inside the root gets the focus back when
   root.remove();
 });
 
-// Requirements card (U7): opt-in spec fields; absent, the markup and keys are today's.
 function decisionsSpec(doc, over = {}) {
   return spec(doc, {
     heading: '2 need you',
@@ -244,7 +241,7 @@ test('U7: preset pre-picks a tile (.sel, aria-pressed, data-preset) and picks() 
   assert.deepEqual([tile('d-1', 'leave-out').classList.contains('sel'), tile('d-1', 'leave-out').getAttribute('aria-pressed'), tile('d-1', 'leave-out').dataset.preset], [true, 'true', '1']);
   assert.equal(tile('d-1', 'include').hasAttribute('data-preset'), false);
   const before = tile('d-1', 'leave-out').cloneNode(true);
-  tile('d-1', 'leave-out').click();                               // re-pick the recommended value
+  tile('d-1', 'leave-out').click();
   const after = tile('d-1', 'leave-out');
   assert.equal(after.hasAttribute('data-preset'), false);
   before.removeAttribute('data-preset');

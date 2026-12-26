@@ -1,6 +1,3 @@
-// test/kit-dock.test.mjs — the jig's token dock (tools/kit/dock.mjs) in jsdom: sliders write --r-* / --h-* to the root's
-// inline style, Reset removes exactly what the dock set, Copy puts :root{…} with the changed tokens only, and the dock's
-// events are hidden from a document-capture listener (without preventDefault) while its buttons still work. Plan Step 5c.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,7 +9,7 @@ function page({ clipboard, url, stored } = {}) {
   const dom = new JSDOM('<body><button id="app">app</button></body>', { pretendToBeVisual: true, ...(url ? { url } : {}) });
   if (stored) dom.window.localStorage.setItem(COLLAPSED_KEY, stored);
   const win = dom.window;
-  win.document.documentElement.style.setProperty('--h-md', '33px'); // an inline value the dock did not set
+  win.document.documentElement.style.setProperty('--h-md', '33px');
   const copied = [];
   const clip = clipboard ?? { writeText: async (t) => { copied.push(t); } };
   const dock = createDock({ win, clipboard: clip });
@@ -37,8 +34,8 @@ test('one slider per token, starting at the current value, the host on top of ev
   const { slider, dock, win } = page();
   assert.deepEqual(TOKENS.map((t) => t.name), ['--r-xs', '--r-sm', '--r-md', '--r-lg', '--h-sm', '--h-md', '--h-lg']);
   for (const t of TOKENS) assert.ok(slider(t.name), t.name);
-  assert.equal(slider('--h-md').value, '33'); // read from the root, not from a table
-  assert.equal(slider('--r-sm').value, '6');  // jsdom has no stylesheet: the documented default
+  assert.equal(slider('--h-md').value, '33');
+  assert.equal(slider('--r-sm').value, '6');
   assert.match(dock.host.shadowRoot.querySelector('style').textContent, /z-index:\s*2147483647/);
   assert.equal(dock.host.parentNode, win.document.documentElement);
 });
@@ -73,7 +70,7 @@ test('Copy puts :root{…} with only the changed tokens on the clipboard', async
   const { move, press, copied } = page();
   move('--r-sm', 10);
   move('--h-lg', 44);
-  move('--r-md', 8); // moved back to its start value: not a change
+  move('--r-md', 8);
   press('copy');
   await tick();
   assert.deepEqual(copied, [':root{--r-sm:10px;--h-lg:44px}']);
@@ -98,7 +95,6 @@ test('a failing clipboard is reported, not thrown', async () => {
 test('dock events are hidden from a document-capture listener, and never default-prevented', () => {
   const { win, shadow, slider, press } = page();
   const seen = [];
-  // a fixed list, not HIDDEN: dropping a type from HIDDEN must fail this test, not silence its own listener
   const TYPES = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'focusin', 'keydown', 'keyup'];
   for (const t of TYPES) win.document.addEventListener(t, (e) => seen.push(e.type), true);
   const fire = (target, type, Ctor = win.MouseEvent) => {
@@ -116,7 +112,6 @@ test('dock events are hidden from a document-capture listener, and never default
   assert.deepEqual(seen, [], 'the app saw nothing');
   assert.equal(press('reset').defaultPrevented, false);
   assert.deepEqual(seen, []);
-  // an event outside the dock still reaches the app
   fire(win.document.getElementById('app'), 'click');
   assert.deepEqual(seen, ['click']);
 });

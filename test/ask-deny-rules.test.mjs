@@ -1,4 +1,3 @@
-// test/ask-deny-rules.test.mjs — one deny list, one matcher (cascading-settings-design.md D13, §8 test 15).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ASK_DENY_RULES, RUN_READ_DENY_RULES, REQUIREMENTS_READ_DENY_RULES, askDenyGlobs, askPathDenied, globMatcher } from '../src/core/ask/deny-rules.mjs';
@@ -6,7 +5,6 @@ import { ASK_DENY_RULES as SPAWN_RULES, buildAskSpawnOptions } from '../src/core
 
 const HOME = '/Users/zed';
 const W = '/Users/zed/.worca-cc';
-// One denied sample per Read(...) rule: a new rule without a case fails the coverage test below.
 const CASES = [
   ['Read(//**/worca-cc.db*)', `${W}/worca-cc.db-wal`],
   ['Read(//**/worca.db*)', `${W}/worca.db`],
@@ -32,7 +30,6 @@ const CASES = [
   ['Read(~/.npmrc)', `${HOME}/.npmrc`],
   ['Read(~/.config/gh/**)', `${HOME}/.config/gh/hosts.yml`],
   ['Read(//proc/**)', '/proc/1/environ'],
-  // The corporate proxy login (an NT hash) wherever it is, Docker secrets under both names, the egress sidecar's data.
   ['Read(//**/proxy-login.json*)', `${W}/proxy-login.json`],
   ['Read(//run/secrets/**)', '/run/secrets/proxy_login'],
   ['Read(//var/run/secrets/**)', '/var/run/secrets/proxy_login'],
@@ -89,15 +86,11 @@ test('globMatcher: a glob the model writes never backtracks — *a*a*… against
   assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`);
 });
 
-// Windows: a drive path (C:\…) has no POSIX root, so the `//**/…` rules once matched nothing there and the Copilot /
-// Codex files server read .env and secrets.json under its roots. The same samples, written as Windows paths under a
-// Windows home, must be denied by the same rule, on every platform (the matcher is plain string work).
 const WIN_HOME = String.raw`C:\Users\zed`;
 const win = (p) => (p.startsWith(HOME) ? WIN_HOME + p.slice(HOME.length) : `C:${p}`).replaceAll('/', '\\');
 
 test('Windows drive paths: each rule denies its sample written as a C: path, under a Windows home', () => {
   for (const [rule, path] of CASES) {
-    // POSIX root folders, not folders on every drive.
     if (['Read(//proc/**)', 'Read(//run/secrets/**)', 'Read(//var/run/secrets/**)', 'Read(//worca/egress/**)'].includes(rule)) continue;
     assert.equal(askPathDenied(win(path), { home: WIN_HOME }), rule, win(path));
   }

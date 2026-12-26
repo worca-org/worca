@@ -1,5 +1,3 @@
-// src/core/draft-release.mjs — the release row's server half. The version hint for the Ship it dialog, the single
-// run's stored choice, and the pass the PR-state poller runs: a run's PR seen MERGED gets exactly one DRAFT release.
 import { join } from 'node:path';
 import { getDb } from './db.mjs';
 import { findPipelineRowById } from './runs/run-rows.mjs';
@@ -10,18 +8,16 @@ import { suggestReleaseVersion } from '../shared/release-version.mjs';
 
 const iso = (ms) => new Date(ms).toISOString();
 
-/** { version, from:'tag'|'package'|null, lastTag, packageVersion }; never throws. */
 export async function releaseVersionHint(repoDir) {
   let lastTag = null; let packageVersion = null;
-  try { lastTag = repoDir ? await latestTag(repoDir) : null; } catch { /* no tag */ }
+  try { lastTag = repoDir ? await latestTag(repoDir) : null; } catch {}
   try {
     const p = JSON.parse(await readRegularText(join(repoDir, 'package.json'), { follow: true }));
     if (typeof p.version === 'string' && p.version.trim()) packageVersion = p.version.trim();
-  } catch { /* no package.json */ }
+  } catch {}
   return { ...suggestReleaseVersion({ lastTag, packageVersion }), lastTag, packageVersion };
 }
 
-/** The single-run Ship it dialog's choice; ignored once a release was claimed for the run. */
 export function recordRunRelease(pipelineId, { version, target = null }) {
   return getDb().prepare(`UPDATE pipelines SET release_version = ?, release_target = ?, release_error = NULL
       WHERE id = ? AND release_at IS NULL`).run(version, target, String(pipelineId)).changes > 0;
@@ -36,7 +32,6 @@ function pendingReleases() {
 }
 
 let busy = false;
-/** One pass. → { created:[{id,url}], failed:[{id,error}] } (null when a pass is already running). */
 export async function draftReleasesOnMerge({ prState = prLifecycleState, createRelease = createDraftRelease, now = Date.now } = {}) {
   if (busy) return null;
   busy = true;

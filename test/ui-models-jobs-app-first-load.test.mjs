@@ -1,7 +1,3 @@
-// test/ui-models-jobs-app-first-load.test.mjs — the cases of test/ui-models-jobs-app.test.mjs that need a Jobs tab nobody
-// has opened yet: its first read picks the harness it shows and brings the broker's locks, and its lists start folded. The
-// tab keeps all of it for the session, so each row loads the app itself; they are the rows of one test, so the file stays
-// one booting test.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,7 +9,6 @@ import { settle } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { ENGINE_NAMES, engineLabel } from '../src/shared/engine-switch.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 const page = readIndexHtml().replace('<html lang="en" data-theme="system">', '<html lang="en" data-theme="system" data-level="expert">');
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -22,8 +17,6 @@ const ALL_READY = ENGINE_NAMES.map((name) => ({ name, label: engineLabel(name), 
 const GEMINI_LOCKED = ENGINE_NAMES.map((name) => ({ name, label: engineLabel(name), ready: name !== 'gemini',
   ...(name === 'gemini' ? { reason: 'Off while the credential broker is on', broker: true } : {}) }));
 
-/** The app loaded on `hash`. `runEngine`: the settings' default harness. `engines`: the GET /api/engines rows.
- *  `models`: the GET /api/models answer. `steps`: the steps GET /api/config lists. */
 async function boot({ hash = 'models/jobs', runEngine = null, engines = ALL_READY, models = { status: 200, body: { models: [], predefined: [], efforts: [] } }, steps = null } = {}) {
   const { window } = trackDom(new JSDOM(page, { url: `http://localhost:4317/#${hash}` }));
   const { wsBox } = installAppDom(window);

@@ -1,4 +1,3 @@
-// Helper-call profiles per harness (plans/requirements-9c-design.md D4, D6, D11, D12, D13, D18).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

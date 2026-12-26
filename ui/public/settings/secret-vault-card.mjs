@@ -1,9 +1,3 @@
-// ui/public/settings/secret-vault-card.mjs — Settings › General › Secret vault (#secret-vault-card;
-// docs/secrets.md). It replaces the About card's one Secrets row. Divided rows (docs/design-system.md): State
-// (one `.badge`, the tone from src/shared/secret-vault-view.mjs), Key store, In the vault and Still in files (counts by
-// kind, never a value or a name), Last check; then the pending message about moved keys (Got it); then one action
-// row with at most one primary. Turn on, Check now and Reset call /api/secrets/*; Export is CLI only (it refuses while
-// the app runs), so its confirm hands over the command. Errors go to the card's alert (cardAlert).
 import { notify as realNotify, cardAlert } from '../feedback.mjs';
 import { docsLink } from '../docs-links.mjs';
 import { copyButton, copyFromButton } from '../copy-button.mjs';
@@ -33,7 +27,6 @@ function drow(doc, { id, label, help, control, title }) {
 
 const defaultJson = (url, body) => jsonFetch(body === undefined ? 'GET' : 'POST', url, body);
 
-/** The confirm text for Turn on and Finish moving: what moves, by kind. */
 export function moveMessage(status) {
   const text = moveText(status);
   return status?.settingsKeys === false ? `${text} ${SETTINGS_KEYS_IN_FILE_TEXT}` : text;
@@ -48,10 +41,6 @@ function moveText(status) {
   return `These move into the vault: ${what}. ${check} Their files then keep a reference instead of the value. ${back}`;
 }
 
-/**
- * Paint `status` (GET /api/secrets/status, with `counts`) and `notice` into the card body. `act(name)` runs an action;
- * `now` is for the Last check words. Returns the model painted.
- */
 export function paintSecretVault(card, status, { notice = null, act = () => {}, now = Date.now(), busy = null } = {}) {
   const body = card?.querySelector('#secretVaultBody');
   if (!body) return null;
@@ -65,7 +54,6 @@ export function paintSecretVault(card, status, { notice = null, act = () => {}, 
   card.dataset.state = m.state;
   const list = el(doc, 'div', 'drows sv-rows');
   list.append(drow(doc, { id: 'state', label: 'State', help: m.detail, control: badge(doc, m.value, m.tone) }));
-  // Off with nothing vaulted: no key store was asked, so only the state and what is still in files.
   const unused = status.state === 'off';
   if (unused) {
     const inFiles = totalOf(status.counts?.files);
@@ -114,19 +102,11 @@ function paintNotice(doc, body, notice, act) {
   body.append(box);
 }
 
-/**
- * Load and paint the card each time Settings opens; wire its actions. `confirm(opts)` is the app's confirmModal.
- * `json(url, body?)` GETs (no body) or POSTs, and a refusal it throws holds the server's answer as `data`; `notify` is
- * injectable for tests.
- */
 export async function loadSecretVaultCard(doc, { confirm = async () => false, json = defaultJson, notify = realNotify, now = () => Date.now() } = {}) {
   const card = doc.getElementById('secret-vault-card');
   if (!card) return null;
   let status = null; let notice = null; let busy = null; let alert = null;
-  // The alert is state: a repaint rebuilds the body and puts it back above the action row.
   const paint = () => { const m = paintSecretVault(card, status, { notice, act, now: now(), busy }); cardAlert(card, alert); return m; };
-  // A MOVE_… refusal comes after the vault was turned on, so its own text stands alone.
-  // Without an answer nobody knows: `lost` is the title then.
   const fail = (title, err, { lost = title, detail = UNREACHABLE_DETAIL } = {}) => {
     if (!err?.status) { alert = { tone: 'err', title: lost, detail }; return; }
     const kept = String(err.data?.code || '').startsWith('MOVE_') ? '' : ' Nothing changed.';
@@ -167,7 +147,7 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
           const title = !r.moved && name === 'turn-on' ? 'Secret vault on' : 'Keys moved into the vault';
           notify({ tone: 'ok', title, detail: r.note || (r.moved ? `${r.moved} saved ${r.moved === 1 ? 'secret' : 'secrets'} moved.` : 'Nothing was left to move.') }, { doc });
           // Why: Without this catch a failed read of the notice says "Keys not moved", and they were moved.
-          try { notice = (await json('/api/secrets/notice'))?.notice ?? null; } catch { /* keep */ }
+          try { notice = (await json('/api/secrets/notice'))?.notice ?? null; } catch {}
         } catch (err) { if (err?.data?.status) status = err.data.status; fail('Keys not moved', err, { lost: 'The keys may not have been moved' }); }
       });
       return;

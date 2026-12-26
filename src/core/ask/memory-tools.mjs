@@ -1,17 +1,7 @@
-// src/core/ask/memory-tools.mjs
-// The chat's memory tools: list and read the durable rules agents and chats keep, save one, remove one.
-// No imports: the store comes in through deps.memory (memory-deps.mjs).
-
-/** The memory tools. Listed in every chat; without deps.memory each says it is unavailable. */
 export function memoryToolFamily({ deps, SCHEMA, str, AskToolError, hasChat, pinnedScope, scopeError, scopeRefusalText, tagged, MARKS_NOTE }) {
-  // Agent memory (§9.1): one scope resolver for the four memory tools. Order: an explicit
-  // projectKey (a write's must be in the chat scope, P4) → the chat's PROJECT (a workspace scope
-  // is not a project) → a pointed error. `scopeObj` is the store's scope object; `key` its store key.
   const MEMORY_SCOPES = ['global', 'project'];
   const memoryError = (tool, err) => (err && err.name === 'MemoryError' ? new AskToolError(`${tool}: ${String(err.message).replace(/^memory: /, '')}`) : err);
   const memoryOf = () => { if (!deps.memory) throw new AskToolError('memory tools are unavailable'); return deps.memory; };
-  /** A pinned or page-following key is whatever the thread row stored: a project unregistered
-   *  since then must not get a memory scope of its own (I2-#6). */
   const memoryRegistered = async (tool, key) => {
     const p = await memoryOf().projectByKey(key);
     if (!p) throw new AskToolError(`${tool}: project "${key}" is no longer registered — use list_projects`);
@@ -26,7 +16,7 @@ export function memoryToolFamily({ deps, SCHEMA, str, AskToolError, hasChat, pin
     const explicit = str(input.projectKey);
     if (explicit) {
       if (WRITE) {
-        const err = await scopeError({ projectKey: explicit });   // P4: a write acts only in the chat scope; reads stay open
+        const err = await scopeError({ projectKey: explicit });
         if (err) throw new AskToolError(`${tool}: ${err}`);
       }
       const p = await memoryOf().projectByKey(explicit);
@@ -36,14 +26,11 @@ export function memoryToolFamily({ deps, SCHEMA, str, AskToolError, hasChat, pin
     const pin = pinnedScope();
     if (pin && pin.projectKey) return project(await memoryRegistered(tool, pin.projectKey));
     if (pin && pin.workspaceId) throw new AskToolError(`${tool}: the pinned scope is a workspace — pass projectKey for the member project this belongs to`);
-    if (WRITE && hasChat) throw new AskToolError(`${tool}: ${scopeRefusalText(null)}`);   // P4: No project has no project memory
+    if (WRITE && hasChat) throw new AskToolError(`${tool}: ${scopeRefusalText(null)}`);
     throw new AskToolError(`${tool}: which project? pass projectKey (see list_projects) or pin a project for this chat`);
   }
   const shapeMemoryFile = (e) => ({ name: e.name, description: tagged(e.description), paths: e.paths, source: e.source, updated: e.updated, bytes: e.bytes });
-  // Team memory (phase 1a): an opted-in project's teammates' notes, read-only here. deps.memory.listTeam / readTeam are
-  // optional; absent — or null, the project is off — the results keep exactly their earlier shape.
   const teamRowsOf = async (projectKey) => {
-    // A broken team snapshot never costs list_memory its local half: no team rows, as when the project is off.
     let rows = null;
     try { rows = typeof memoryOf().listTeam === 'function' ? await memoryOf().listTeam(projectKey) : null; } catch { rows = null; }
     return Array.isArray(rows) ? { team: rows.map((e) => ({ name: e.name, description: tagged(e.description), paths: e.paths, updated: e.updated, author: e.author, shadowed: e.shadowed })) } : {};
@@ -77,7 +64,7 @@ export function memoryToolFamily({ deps, SCHEMA, str, AskToolError, hasChat, pin
       if (!which || which === 'project') {
         let r = null;
         try { r = await memoryScopeOf('list_memory', { ...input, scope: 'project' }); }
-        catch (err) { if (which === 'project') throw err; }                 // "both" with no project: project is null, never an error
+        catch (err) { if (which === 'project') throw err; }
         out.project = r ? { projectKey: r.projectKey, files: (await memoryOf().list(r.scopeObj)).map(shapeMemoryFile), ...(await teamRowsOf(r.projectKey)) } : null;
       }
       return out;
@@ -93,8 +80,6 @@ export function memoryToolFamily({ deps, SCHEMA, str, AskToolError, hasChat, pin
         if (t) return { scope: r.scope, projectKey: r.projectKey, name: t.name || name, layer: 'team', readOnly: true, description: tagged(t.meta.description), paths: t.meta.paths, author: t.author ?? null, updated: t.meta.updated, body: tagged(t.body) };
         throw new AskToolError(`read_memory: no memory file "${name}" in ${r.scope}`);
       }
-      // B24: the parsed meta + the body, redacted — no `text`: the fence would be a second copy
-      // of what the meta already spells out (the REST route keeps it for the editor).
       return { scope: r.scope, projectKey: r.projectKey, name, description: tagged(f.meta.description), paths: f.meta.paths, source: f.meta.source, updated: f.meta.updated, body: tagged(f.body) };
     },
     async remember(input) {
@@ -107,13 +92,11 @@ export function memoryToolFamily({ deps, SCHEMA, str, AskToolError, hasChat, pin
       if (!body.trim()) throw new AskToolError('remember: body is required');
       const fields = {
         name, body, mode,
-        // null is "omitted" (models send JSON null for optionals): only a real value replaces meta.
         description: input.description == null ? undefined : str(input.description),
         paths: input.paths == null ? undefined : normalizePaths(input.paths),
       };
       let w;
       try { w = await memoryOf().remember(r.scopeObj, fields); } catch (err) { throw memoryError('remember', err); }
-      // w.name: the team's spelling when this changed a teammate's note under a case variant of its name.
       return { scope: r.scope, projectKey: r.projectKey, scopeKey: r.key, name: w.name || name, bytes: w.bytes, created: w.created, mode };
     },
     async forget(input) {

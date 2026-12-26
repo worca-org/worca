@@ -1,5 +1,3 @@
-// ui/public/marketplace/remove-view.mjs — Pure DOM for board 3.4: the Remove and Blocked dialogs, and the Purge confirm
-// of Leftover data (L11). installed.mjs opens them in createDialog.
 import { kindTile, glyphTile, chip } from './kinds.mjs';
 import { button, h } from '../dom.mjs';
 import { icon } from '../icons.mjs';
@@ -7,7 +5,6 @@ import { glyphOf } from './installed-model.mjs';
 
 const list = (v) => (Array.isArray(v) ? v : []);
 
-// [tile, h2#mk-dialog-title, Close]: P3's dialog draws no Close of its own (SM40); its head is header.mk-dialog-head.
 function head(doc, tile, title) {
   const t = h(doc, 'h2', 'section-title', title);
   t.id = 'mk-dialog-title';
@@ -18,7 +15,6 @@ function head(doc, tile, title) {
   return [tile, t, close];
 }
 
-// [Cancel, the danger button]
 function foot(doc, act, label, disabled = false) {
   const cancel = button(doc, 'Cancel', { variant: 'quiet' });
   cancel.dataset.dlg = 'cancel';
@@ -28,7 +24,6 @@ function foot(doc, act, label, disabled = false) {
   return [cancel, go];
 }
 
-// The dialog's error line, hidden until an error (P7's hook).
 function err(doc) {
   const p = h(doc, 'p', 'hint err mk-dlg-err');
   p.setAttribute('role', 'alert');
@@ -36,7 +31,6 @@ function err(doc) {
   return p;
 }
 
-// section.mk-sec[aria-labelledby=<id>] > h3.subsection-title#<id>
 function sec(doc, id, title) {
   const s = h(doc, 'section', 'mk-sec');
   s.setAttribute('aria-labelledby', id);
@@ -46,7 +40,6 @@ function sec(doc, id, title) {
   return s;
 }
 
-/** Remove {plugin}?: Goes away, Changes, the purge box with "Cannot be undone.", Cancel / Remove. */
 export function renderRemoveDialog(doc, { name, iconKind, goesAway = [], changes = [] }) {
   const body = h(doc, 'div', 'mk-dlg-body');
   const goes = list(goesAway);
@@ -84,7 +77,6 @@ export function renderRemoveDialog(doc, { name, iconKind, goesAway = [], changes
   return { head: head(doc, kindTile(doc, iconKind, { size: 'md' }), `Remove ${name}?`), body, foot: foot(doc, 'remove', 'Remove') };
 }
 
-/** {plugin} is still in use: Used by rows (P4's list rows) with Open links, the note, Remove disabled. */
 export function renderBlockedDialog(doc, { name, iconKind, rows = [], note = '' }) {
   const body = h(doc, 'div', 'mk-dlg-body');
   const s = sec(doc, 'mk-dlg-used', 'Used by');
@@ -108,7 +100,6 @@ export function renderBlockedDialog(doc, { name, iconKind, rows = [], note = '' 
   return { head: head(doc, kindTile(doc, iconKind, { size: 'md' }), `${name} is still in use`), body, foot: foot(doc, 'remove', 'Remove', true) };
 }
 
-/** Purge {plugin}? (L11): the removed plugin's glyph on a neutral tile, what goes, "Cannot be undone.", Cancel / Purge. */
 export function renderPurgeDialog(doc, { name, iconKind }) {
   const body = h(doc, 'div', 'mk-dlg-body');
   body.append(h(doc, 'p', null, 'Deletes its config, secrets and state.'), h(doc, 'p', 'mk-meta mk-consequence', 'Cannot be undone.'), err(doc));

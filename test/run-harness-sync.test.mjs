@@ -1,8 +1,3 @@
-// test/run-harness-sync.test.mjs
-// #527 Phase C: the run harness's Sync bookend stage. Each world is a bare origin, clone A
-// (the run's projectDir, on `dev`) and a teammate clone B that pushes. Sync is OFF unless
-// opts.sync.members[projectKey].enabled (D4). The diff base (checkpointRefs) is always the
-// worktree's start (a reused branch: its fork point vs `<remote>/<source>`).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, existsSync, readFileSync, rmSync, mkdirSync, renameSync } from 'node:fs';
@@ -24,7 +19,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// Sandbox HOME (settings.json lives under it) and git's global config.
 const scratch = tmpDir('worca-cc-rhs-');
 const envKeys = ['HOME', 'USERPROFILE', 'WORCA_RUN_ROOT', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'];
 const prevEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
@@ -39,7 +33,6 @@ after(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-// Count git-sync's fetches (and optionally delay them) through its runner seam.
 let fetches = 0;
 let fetchDelayMs = 0;
 function installRunner() {
@@ -53,7 +46,6 @@ function installRunner() {
 }
 installRunner();
 afterEach(() => { gitSync.reset(); fetches = 0; fetchDelayMs = 0; installRunner(); });
-/** The fetches up to the run's done frame (`.n`): the post-run base check (#620) fetches again after teardown. */
 function fetchesUntilDone(orch) {
   const box = { n: null };
   orch.on('done', () => { box.n = fetches; });
@@ -69,7 +61,6 @@ function git(cwd, args) {
 const sha = (cwd, ref) => git(cwd, ['rev-parse', ref]);
 let n = 0;
 
-/** The template: bare origin + clone A (`proj`, on dev) + teammate clone B. */
 function buildWorld(root) {
   const origin = join(root, 'origin.git');
   const a = join(root, 'proj');
@@ -84,15 +75,13 @@ function buildWorld(root) {
 }
 const worlds = [];
 after(() => { for (const d of worlds) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
-/** bare origin + clone A (projectDir `proj<n>`, on dev) + teammate clone B, copied from the template. */
 function world() {
   const root = templateWorld('run-harness-sync', buildWorld, 'rhs');
   worlds.push(root);
   const a = join(root, `proj${++n}`);
-  renameSync(join(root, 'proj'), a); // nothing in git metadata names A's own path
+  renameSync(join(root, 'proj'), a);
   return { root, origin: join(root, 'origin.git'), a, b: join(root, 'teammate'), key: projectKey(a) };
 }
-/** Teammate commits `files` on `branch` (created off dev when new) and pushes. */
 function teammate(w, files, branch = 'dev') {
   git(w.b, ['fetch', '-q', 'origin']);
   const exists = spawnSync('git', ['rev-parse', '--verify', '-q', `origin/${branch}`], { cwd: w.b }).status === 0;
@@ -109,8 +98,6 @@ function localCommit(dir, file) {
   git(dir, ['add', '-A']); git(dir, ['commit', '-qm', `local ${file}`]);
 }
 const on = (key, extra = {}) => ({ members: { [key]: { enabled: true, ...extra } } });
-/** Task -> implementer -> End. Sync, the checkpoint and the diff base are setup work, the same
- *  under any graph; the mock implementer still writes files, so every run has a real diff. */
 const SYNC_WF = {
   id: 'wf_rhs_sync', name: 'Sync demo', domain: 'coding',
   nodes: [
@@ -127,21 +114,17 @@ before(() => writeGraphWorkflow(SYNC_WF));
 function orchFor(w, extra = {}) {
   return createOrchestrator({ projectDir: w.a, prompt: 'sync demo', auto: true, claude: { mock: true }, workflowId: SYNC_WF.id, ...extra });
 }
-/** Everything the run persisted as its diff (results.json + diff-patch.patch), as one string. */
 function diffText(pipelineDir) {
   return ['results.json', 'diff-patch.patch'].map((f) => join(pipelineDir, f))
     .filter((p) => existsSync(p)).map((p) => readFileSync(p, 'utf8')).join('\n');
 }
 const syncRow = (orch) => orch.getState().steps.find((s) => s.key === 'x:sync:1');
-/** Block createWorktree: under legacy the worktree path is <projectDir>/.worca-cc/worktrees/<id>. */
 function blockWorktree(orch, w) {
   const p = join(w.a, '.worca-cc', 'worktrees', orch.pipeline.id);
   mkdirSync(p, { recursive: true });
   writeFileSync(join(p, 'block'), 'x');
   return p;
 }
-/** Prepare a harness the way run() does up to the worktree step (for direct _setupRunRoot calls),
- *  as test/graph-build.test.mjs does: a hand-set pipeline, then the real checkpoint. */
 async function upToSetup(orch) {
   const dir = mkdtempSync(join(scratch, 'pipe-'));
   orch.pipeline = { id: `p${++n}${Date.now().toString(16).slice(-6)}`, dir, promptText: 'x' };
@@ -151,7 +134,6 @@ async function upToSetup(orch) {
 }
 const auditText = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(id).map((r) => r.text).join('\n');
 
-// ── single project ──────────────────────────────────────────────────────────
 test('behind + sync on: fast-forwards dev, moves the diff base, records the sync (fetch time charged to x:sync:1), keeps preflight ticking', { timeout: 60000 }, async () => {
   const w = world();
   const pre = sha(w.a, 'HEAD');
@@ -242,13 +224,11 @@ test('sync off (no opts.sync): nothing is fetched or moved; baseSha still record
   assert.equal(syncRow(orch), undefined);
 });
 
-// RC1: the diff base used to be the PROJECT CHECKOUT's HEAD. With the checkout on another branch than
-// sourceBranch, every commit between the two showed up as the run's own change.
 test('checkout on another branch than the source: the diff base is the worktree start, not the checkout HEAD', { timeout: 90000 }, async () => {
   const onOther = () => {
     const w = world();
     git(w.a, ['checkout', '-q', '-b', 'other']);
-    localCommit(w.a, 'other.txt');                     // the checkout now sits one commit off dev
+    localCommit(w.a, 'other.txt');
     return w;
   };
   await checkRows([
@@ -279,14 +259,12 @@ test('checkout on another branch than the source: the diff base is the worktree 
   ]);
 });
 
-// RC1 / sourceFromPrevious: the source is the previous run's LOCAL feature branch (no origin copy →
-// sync `no-upstream`). The previous run's commits are its own diff, never this run's.
 test('source = the previous run\'s local feature branch (sync on, no-upstream): its commits are not in this run\'s diff', { timeout: 60000 }, async () => {
   const w = world();
   git(w.a, ['checkout', '-q', '-b', 'worca-cc/prev-run']);
   localCommit(w.a, 'prev.txt');
   const prevTip = sha(w.a, 'HEAD');
-  git(w.a, ['checkout', '-q', 'dev']);                 // the user's checkout is back on dev
+  git(w.a, ['checkout', '-q', 'dev']);
   const orch = orchFor(w, { branch: { source: 'worca-cc/prev-run' }, sync: on(w.key) });
   const res = await orch.run();
   assert.equal(res.status, 'done', JSON.stringify(res));
@@ -401,7 +379,6 @@ exec "${real}" "$@"
     const apart = await run(asks, { diverged: true });
     assert.deepEqual([apart.status, /dev has diverged from origin\/dev/.test(apart.error), apart.sync], ['error', true, 'diverged'], JSON.stringify(apart));
   }
-  // Nothing to sync: a resume does the same as the start, so that is a pause as before.
   assert.equal((await run(top, { always: true, sync: null })).status, 'paused');
 });
 
@@ -416,7 +393,6 @@ test('remote-only source (sync off): a local tracking branch is created and the 
   assert.equal(git(w.a, ['rev-parse', '--abbrev-ref', 'feat/new@{upstream}']), 'origin/feat/new');
   const st = orch.getState();
   assert.equal(st.branch.source, 'feat/new');
-  // A git that gives no answer has not said that the branch is missing: the setup stops, it does not go on without it.
   gitSync.setRunner((args, o) => (args.includes('refs/heads/feat/new^{commit}') ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : gitSync.defaultRun(args, o)));
   await assert.rejects(orchFor(w)._ensureLocalSource({ projectKey: w.key, projectDir: w.a }, 'feat/new'), /^Error: git gave no answer in /);
   assert.equal(st.checkpointRef, tip);
@@ -425,9 +401,8 @@ test('remote-only source (sync off): a local tracking branch is created and the 
 
 test('source first seen by the Sync fetch: result created, diff base at origin/feat/late', { timeout: 60000 }, async () => {
   const w = world();
-  const tip = teammate(w, ['late.txt'], 'feat/late');   // pushed after A's last fetch
+  const tip = teammate(w, ['late.txt'], 'feat/late');
   const orch = orchFor(w, { branch: { source: 'feat/late' }, sync: on(w.key) });
-  // _ensureLocalSource's view is stale: its miss fetch answers without fetching.
   const realEnsure = orch._ensureLocalSource.bind(orch);
   orch._ensureLocalSource = async () => {};
   const res = await orch.run();
@@ -455,7 +430,7 @@ test('feature == source is refused: before any fetch when behind, and on the rem
       assert.equal((list.match(/branch refs\/heads\/dev$/gm) || []).length, 1, 'dev is checked out only in the project dir');
     } },
     { name: 'feature == source + sync on + behind: refused before the sync (0 fetches, dev not moved)', run: async () => {
-      gitSync.reset(); fetches = 0; fetchDelayMs = 0; installRunner();   // the file's afterEach, once per former test
+      gitSync.reset(); fetches = 0; fetchDelayMs = 0; installRunner();
       const w = world();
       teammate(w, ['mate.txt']);
       const before = sha(w.a, 'dev');
@@ -471,7 +446,7 @@ test('feature == source is refused: before any fetch when behind, and on the rem
 
 test('reused feature branch + behind + sync on: base moves, diff base = the fork point', { timeout: 60000 }, async () => {
   const w = world();
-  git(w.a, ['branch', 'feat/x']);                       // off the old dev
+  git(w.a, ['branch', 'feat/x']);
   teammate(w, ['mate1.txt', 'mate2.txt']);
   const orch = orchFor(w, { branch: { source: 'dev', feature: 'feat/x' }, sync: on(w.key) });
   let preSync = null;
@@ -489,8 +464,6 @@ test('reused feature branch + behind + sync on: base moves, diff base = the fork
   assert.doesNotMatch(diffText(res.pipelineDir), /mate1\.txt|mate2\.txt/);
 });
 
-// RC2: a reused branch's diff = every unmerged change on it vs <remote>/<source> (+ uncommitted work).
-// dev moving on after the fork must never read as deletions by this run.
 test('reused feature branch: base = merge-base(feature, origin/dev); earlier unmerged work shows, newer dev commits do not', { timeout: 90000 }, async () => {
   await checkRows([
     { name: 'reused branch, dev moved on (pushed), sync off: diffBase = fork point vs origin/dev', run: async () => {
@@ -573,7 +546,7 @@ test('memory-defrag and scan runs never fetch or create branches even with the m
       assert.equal(fetches, 0);
     } },
     { name: 'scan run: no fetch and no branch creation even with the member enabled', run: async () => {
-      gitSync.reset(); fetches = 0; fetchDelayMs = 0; installRunner();   // the file's afterEach, once per former test
+      gitSync.reset(); fetches = 0; fetchDelayMs = 0; installRunner();
       const w1 = world();
       teammate(w1, ['late.txt'], 'feat/late');
       git(w1.a, ['fetch', '-q', 'origin']);
@@ -589,7 +562,6 @@ test('memory-defrag and scan runs never fetch or create branches even with the m
   ]);
 });
 
-// ── paused setup and replay ─────────────────────────────────────────────────
 test('paused setup keeps the re-pointed diff base; replay never fetches', { timeout: 60000 }, async () => {
   const w = world();
   const tip = teammate(w, ['mate.txt']);
@@ -687,7 +659,6 @@ test('paused setup with a pre-existing feature branch: diff base never moves; a 
   assert.doesNotMatch(diffText(res2.pipelineDir || res.pipelineDir), /mate1\.txt/);
 });
 
-// ── workspace ───────────────────────────────────────────────────────────────
 function wsOpts(dirs, { branch = { source: 'dev' } } = {}) {
   const projects = dirs.map((d) => ({ projectDir: d, projectKey: projectKey(d), projectName: basename(d) }))
     .sort((x, y) => (x.projectKey < y.projectKey ? -1 : x.projectKey > y.projectKey ? 1 : 0));
@@ -695,14 +666,12 @@ function wsOpts(dirs, { branch = { source: 'dev' } } = {}) {
   return { workspace: { id, key: id, name: 'Sync WS', description: '', projects: projects.map((p) => ({ ...p, branch })) }, branch, workflowId: SYNC_WF.id };
 }
 
-// RC1 / workspace: every member's base is ITS OWN worktree start — including a member that fell back to
-// its default branch because its named source exists nowhere.
 test('workspace: each member diffs from its own worktree start (checkout elsewhere; fallback member)', { timeout: 90000 }, async () => {
   const w1 = world(); const w2 = world();
   git(w1.a, ['checkout', '-q', '-b', 'other']); localCommit(w1.a, 'other1.txt');
   git(w2.a, ['checkout', '-q', '-b', 'tmp']); localCommit(w2.a, 'other2.txt'); git(w2.a, ['checkout', '-q', '--detach', 'tmp']);
   const ws = wsOpts([w1.a, w2.a]);
-  ws.workspace.projects.find((p) => p.projectDir === w2.a).branch = { source: 'feat/ghost' };   // falls back (sync off: no fetch)
+  ws.workspace.projects.find((p) => p.projectDir === w2.a).branch = { source: 'feat/ghost' };
   const orch = createOrchestrator({ ...ws, prompt: 'x', auto: true, claude: { mock: true } });
   const res = await orch.run();
   assert.equal(res.status, 'done', JSON.stringify(res));
@@ -788,7 +757,7 @@ test('scheduled workspace member source pushed after a fresh fetch: fetched once
   assert.equal(fetches, 0);
 });
 
-const dirty = (dir) => writeFileSync(join(dir, 'seed.txt'), 'local edit\n');   // seed.txt is tracked (world())
+const dirty = (dir) => writeFileSync(join(dir, 'seed.txt'), 'local edit\n');
 
 const SAME = { branch: { source: 'dev', sameAsSource: true } };
 

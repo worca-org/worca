@@ -1,5 +1,3 @@
-// test/builtin-models.test.mjs — the built-in models, one row each in src/shared/builtin-models.mjs: every table read
-// from those rows, as the literal ids, values and order the pickers, the price estimates and the broker rely on.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PREDEFINED_MODELS } from '../src/core/config.mjs';
@@ -40,7 +38,6 @@ test('PREDEFINED_MODELS: the Claude built-ins in picker order, each exactly { id
 });
 
 test('PREDEFINED_LIST_PRICES: one row per Claude base id, USD per million tokens; a [1m] twin has none of its own', () => {
-  // The order of the ids is no part of the contract: every reader looks an id up.
   assert.deepEqual(PREDEFINED_LIST_PRICES, {
     'claude-fable-5-2': { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10, cacheWrite1h: 16 },
     'claude-fable-5-1': { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5, cacheWrite1h: 20 },

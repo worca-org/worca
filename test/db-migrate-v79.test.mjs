@@ -1,4 +1,3 @@
-// test/db-migrate-v79.test.mjs — run_groups.name_source (Add to group: Smart naming for run groups).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

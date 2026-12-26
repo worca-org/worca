@@ -1,14 +1,8 @@
-// src/core/broker-guard.mjs
-// Guarantee K1 (plans/credential-broker-design.html §6.8): with the credential
-// broker on, no model credential may exist anywhere an agent can reach. worca
-// refuses to start while one does, and names each finding by WHERE it is — never by
-// its value. The pure part takes everything as input; the boot wrapper gathers it.
 import { existsSync, readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { classifyAddress } from './net-address.mjs';
 
-/** Env vars that authenticate a model provider. Empty values (as Compose sets them) don't count. */
 export const MODEL_CREDENTIAL_ENV_KEYS = Object.freeze([
   'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN',
   'OPENAI_API_KEY', 'OPENROUTER_API_KEY',
@@ -17,7 +11,6 @@ export const MODEL_CREDENTIAL_ENV_KEYS = Object.freeze([
   'CODEX_API_KEY', 'CURSOR_API_KEY',
 ]);
 
-// ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY, … — but not *_MAX_OUTPUT_TOKENS (same rule as ask/model-proposal.mjs).
 const SECRET_ENV_RE = /(^|_)(TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(_|$)/i;
 const SECRET_HEADER_RE = /authorization|api[-_]?key|token|secret|cookie|password/i;
 const LOOPBACK_RE =/^https?:\/\/(127\.\d+\.\d+\.\d+|localhost|\[::1\])(:\d+)?(\/|$)/i;
@@ -25,15 +18,6 @@ const LOOPBACK_RE =/^https?:\/\/(127\.\d+\.\d+\.\d+|localhost|\[::1\])(:\d+)?(\/
 // Why: Never print a key's value: these lines go to the server log, where others can read it.
 const describe = (v) => `(set, ${String(v).length} chars)`;
 
-/**
- * @param {{env?:Record<string,string|undefined>, files?:{path:string, kind:'login'|'codex-login'|'settings'|'secret', content?:string}[],
- *          models?:object[], providers?:Record<string,object>, brokerUrl?:string, slotOrigins?:string[],
- *          brokeredModels?:string[], pluginSecrets?:{plugin:string, key:string}[]}} o
- *   brokeredModels: lower-cased ids of plugin models that spend from their own plugin slot
- *     (their ANTHROPIC_BASE_URL is pinned there, not a way around the broker)
- *   pluginSecrets: plugin Model secrets that hold a value (never read: the broker replaces them)
- * @returns {string[]} findings, one line each
- */
 export function findLocalCredentials({ env = {}, files = [], models = [], providers = {}, brokerUrl = '', slotOrigins = [], brokeredModels = [], pluginSecrets = [] } = {}) {
   const brokered = new Set(brokeredModels);
   const out = [];
@@ -62,11 +46,9 @@ export function findLocalCredentials({ env = {}, files = [], models = [], provid
     const up = m?.upstream;
     if (up && typeof up === 'object') {
       if (typeof up.apiKey === 'string' && up.apiKey.trim()) out.push(`catalog model ${id}: upstream.apiKey`);
-      // A remote endpoint is fine when a broker slot pins its origin (the bridge goes there
-      // through the broker); a keyless local one is reached directly and holds no key.
       if (typeof up.baseUrl === 'string' && up.baseUrl.trim() && !LOOPBACK_RE.test(up.baseUrl.trim()) && !isPrivateUrl(up.baseUrl)) {
         let origin = null;
-        try { origin = new URL(up.baseUrl).origin; } catch { /* reported below */ }
+        try { origin = new URL(up.baseUrl).origin; } catch {}
         if (!origin || !slotOrigins.includes(origin)) {
           out.push(`catalog model ${id}: upstream.baseUrl ${origin ? new URL(origin).host : up.baseUrl} has no credential slot on the broker (add one to WORCA_BROKER_SLOTS_FILE)`);
         }
@@ -90,21 +72,17 @@ export function findLocalCredentials({ env = {}, files = [], models = [], provid
 function isPrivateUrl(u) {
   try {
     const h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    // The same rule as the broker's own slots: an address counts by what it reaches (a public IPv6 has no dot
-    // either), a name by the private-network spellings.
     if (isIP(h)) return ['loopback', 'private'].includes(classifyAddress(h));
     return h === 'host.docker.internal' || h.endsWith('.internal') || h.endsWith('.local') || !h.includes('.');
   } catch { return false; }
 }
 
-/** The files the guard looks at under each HOME that agents or the server run with. */
 export function credentialFiles(homes, { exists = existsSync, read = (p) => readFileSync(p, 'utf8') } = {}) {
   const out = [];
   for (const home of [...new Set(homes.filter(Boolean))]) {
     const dir = process.env.CLAUDE_CONFIG_DIR && home === process.env.HOME ? process.env.CLAUDE_CONFIG_DIR : join(home, '.claude');
     const login = join(dir, '.credentials.json');
     if (exists(login)) out.push({ path: login, kind: 'login' });
-    // Codex's ChatGPT sign-in (or a stored API key): its refresh token is readable by whoever owns the HOME.
     const codexDir = process.env.CODEX_HOME && home === process.env.HOME ? process.env.CODEX_HOME : join(home, '.codex');
     const codexLogin = join(codexDir, 'auth.json');
     if (exists(codexLogin)) out.push({ path: codexLogin, kind: 'codex-login' });
@@ -119,7 +97,6 @@ export function credentialFiles(homes, { exists = existsSync, read = (p) => read
   return out;
 }
 
-/** The one-paragraph refusal the server prints before exiting 78. */
 export function guardMessage(findings, keyPage) {
   return [
     'worca: the credential broker is on, but model credentials are still reachable by agents:',

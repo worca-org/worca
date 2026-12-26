@@ -1,16 +1,6 @@
-// src/core/ask/metrics-tools.mjs
-// The chat's team metrics tools (docs/team-metrics.md "Chat"): read a scope's numbers and the runs behind them, push the
-// pending records, and a card that changes the setup.
-// No imports: the readers and the check of a change come in through deps.metrics (metrics-deps.mjs).
-
-/** The team metrics tools. Listed in every chat; without deps.metrics each says it is unavailable. */
 export function metricsToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolError, targetOf, withPin, scopeError, tmScopeOf, tmError }) {
-  // The team-metrics tools' tag filter: one shared property in both tools' own filter schemas.
   const TM_TAGS_FILTER = { type: 'array', items: { type: 'string' }, description: 'keep runs carrying every listed tag, e.g. ["client:acme"]; a bare key ("client") matches any value' };
-  // ---- team metrics (docs/team-metrics.md "Chat") ------------------------------------------
-  // Domain-level by design: the model sees scopes, ranges, homes and routing, never slug
-  // directories, outboxes or worktrees. deps.metrics (metrics-deps.mjs) is optional: a bundle
-  // without it (tests, a future read-only host) still lists the tools and answers "unavailable".
+
   const tmRequire = (tool) => {
     if (!deps.metrics || typeof deps.metrics !== 'object') throw new AskToolError(`${tool}: team metrics are unavailable in this session`);
     return deps.metrics;
@@ -31,7 +21,6 @@ export function metricsToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolError
     kind: read.scope.kind, id: read.scope.id, name: deps.redact(String(read.scope.name ?? '')),
     ...(read.scope.kind === 'project' ? { slug: read.scope.slug ?? null, recordedIn: read.scope.recordedIn ?? null } : { home: read.scope.home ?? null, sources: read.scope.sources ?? [] }),
   });
-  // What the numbers rest on: pending pushes and fetch failures are why a team figure can lag.
   const tmSync = (read) => ({
     sources: (read.sync || []).map((x) => ({ slug: x.slug, pending: x.pending ?? 0, lastSyncAt: x.lastSyncAt ?? null, fetchedAt: x.fetchedAt ?? null,
       lastError: x.lastError ? deps.redact(String(x.lastError)) : null, hint: x.hint ?? null, error: x.error ? deps.redact(String(x.error)) : null })),
@@ -41,7 +30,6 @@ export function metricsToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolError
   });
 
   const defs = [
-    // ---- team metrics (docs/team-metrics.md "Chat"): domain-level tools — scopes, ranges, homes, routing — never git-level.
     { name: 'get_team_metrics',
       description: 'Team-wide run metrics for one scope (a project or a workspace: exactly one of projectKey / workspaceId; omitting both uses the scope pinned for this chat), read from the team\'s shared worca-metrics branch: KPIs (spend, runs, success rate, cost per run, duration, autonomy, review cycles), the previous period and deltas, breakdowns by workflow / source / actor / project (workspace scopes: the runs that touched each project — a run\'s cost is never split across projects) / models, spend and runs per week, the team-policy counts (offPolicyRuns, capOverrides, deviations, policyRuns — runs recorded under a team policy; breakdown rows carry overrides and offPolicy), and the sync state (pending pushes, fetch errors). These are TEAM numbers over the given range — every teammate\'s runs, asynchronous (pushed after each run, fetched at most once a minute) — and they differ from get_run / list_runs, which see this machine only. range: this-month (default), last-month, quarter, year, all, or custom with from/to (YYYY-MM-DD). groupBy (the weekly stacks): workflow (default), result, actor, or tag:client (one stack per value of that run-tag key plus "(no client)"; breakdowns.tag then has the same rows). filter narrows to one key per dimension, taken from a breakdown row\'s key, and filter.tags keeps runs carrying every listed tag. actor breakdowns are null when attribution is off. Read-only.',
       inputSchema: SCHEMA.obj({ projectKey: SCHEMA.s('project key from list_projects'), workspaceId: SCHEMA.s('workspace id from list_projects'),
@@ -122,7 +110,7 @@ export function metricsToolFamily({ deps, L, SCHEMA, str, clampInt, AskToolError
     async propose_metrics_change(input) {
       const m = tmRequire('propose_metrics_change');
       try {
-        const err = await scopeError(targetOf(input));   // P4: a named target outside the chat scope is refused
+        const err = await scopeError(targetOf(input));
         if (err) return { ok: false, errors: [err] };
         return await m.validateChange(withPin('metrics', input));
       } catch (err) { throw tmError('propose_metrics_change', err); }

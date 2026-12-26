@@ -1,4 +1,3 @@
-// test/file-refs.test.mjs — which words of a chat answer are file-path candidates (issue 1064 §2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileRefsInText, fileRefFromCode, normalizeLinkPath, clampLines, FILE_PATH_MAX } from '../src/shared/file-refs.mjs';

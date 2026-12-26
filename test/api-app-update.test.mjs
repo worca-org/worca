@@ -1,8 +1,3 @@
-// test/api-app-update.test.mjs
-// The manual update endpoints (issue #841): eligibility, the shared / cross-origin / agent gates,
-// version validation, the handoff record + onShutdown('update'), the preview, the version list and
-// the last result. App imported (no port bind) on an ephemeral http server; no network: the version
-// fetcher and the npm probe are fakes, and onShutdown is a stub, so nothing drains for real.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -14,8 +9,6 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { COMMENT_RULE } from '../src/core/comment-rule.mjs';
 import { readUpdateRecord, writeUpdateRecord } from '../src/core/ui-update.mjs';
 const HOME_DIR = useTempHome(after);
-// settings.json lives under $HOME, not WORCA_HOME: sandbox it BEFORE the server import, so
-// updateCheckEnabled() reads the default (true) instead of the developer's real setting.
 process.env.HOME = HOME_DIR; process.env.USERPROFILE = HOME_DIR;
 
 const DOC = { 'dist-tags': { latest: '9.1.0', rc: '9.2.0-rc.1' }, versions: { '1.13.1': {}, '9.0.0': {}, '9.1.0': {}, '9.2.0-rc.1': {} }, time: {} };
@@ -38,10 +31,10 @@ function eligibleRig() {
   T.setUpdateDeployment('local');
   T.setVersionsFetcher(async () => (await import('../src/core/update-check.mjs')).parseVersionList(DOC));
   T.setNpmProbe(() => ({ root: '/g', underRoot: true, writable: true, unwritable: [] }));
-  T.setUpdateMockOverride(false);     // mock mode would refuse with reason 'mock'
+  T.setUpdateMockOverride(false);
   T.uiControl.token = 'a'.repeat(64);
   T.uiControl.onShutdown = (why) => shutdowns.push(why);
-  process.env.WORCA_UI_SUPERVISOR = String(process.ppid);   // what a real `worca ui` parent would pass
+  process.env.WORCA_UI_SUPERVISOR = String(process.ppid);
 }
 afterEach(() => {
   T.setUpdateDeployment(null); T.setVersionsFetcher(null); T.setNpmProbe(null); T.setUpdateMockOverride(null);
@@ -52,7 +45,7 @@ afterEach(() => {
 });
 
 const post = (body, headers = {}) => fetch(`${base}/api/app/update`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
-function rawPost(path, body, headers) {           // fetch drops a caller-set Origin/Host; use http.request
+function rawPost(path, body, headers) {
   return new Promise((res, rej) => {
     const data = JSON.stringify(body);
     const r = http.request({ host: '127.0.0.1', port, path, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data), ...headers } },
@@ -86,7 +79,7 @@ test('shared (container deployment or WORCA_IDENTITY_HEADER) → GET says shared
 test('cross-origin page → 403', async () => {
   eligibleRig();
   const r = await rawPost('/api/app/update', { version: '9.1.0' }, { origin: 'http://localhost:9999' });
-  assert.equal(r.status, 403);   // G10: the global Origin check refuses it before the update route's own check
+  assert.equal(r.status, 403);
   assert.deepEqual(shutdowns, []);
 });
 
@@ -95,7 +88,7 @@ test('possible agent caller → 403 AGENT_CALLER_BLOCKED', async () => {
   process.env.WORCA_AGENT_USER = 'worca-agent';
   process.env.WORCA_AGENT_HOME = join(process.env.WORCA_HOME, 'agent');
   const r = await post({ version: '9.1.0' });
-  assert.deepEqual([r.status, (await r.json()).code], [403, 'AGENT_CALLER_BLOCKED']);   // G1: the global gate answers first
+  assert.deepEqual([r.status, (await r.json()).code], [403, 'AGENT_CALLER_BLOCKED']);
 });
 
 test('bad / unknown / same version → 400; not supervised → 409 with reason', async () => {
@@ -103,7 +96,7 @@ test('bad / unknown / same version → 400; not supervised → 409 with reason',
   for (const v of ['latest', '9.9.9', '1.0.0 && x']) assert.equal((await post({ version: v })).status, 400, v);
   const same = await post({ version: T.pkgVersion });
   assert.equal((await same.json()).code, 'UPDATE_SAME_VERSION');
-  for (const flag of [undefined, '1']) {            // missing, or inherited from a supervisor further up
+  for (const flag of [undefined, '1']) {
     if (flag === undefined) delete process.env.WORCA_UI_SUPERVISOR; else process.env.WORCA_UI_SUPERVISOR = flag;
     const r = await post({ version: '9.1.0' });
     const j = await r.json();
@@ -162,7 +155,6 @@ test('existing /api/app/version payload is unchanged (decision 4)', async () => 
   assert.deepEqual(Object.keys(j).sort(), ['checkedAt', 'current', 'enabled', 'latest', 'links', 'status']);
 });
 
-// POST /api/install writes into the project as the server's user, where an agent of another OS user may have planted a link.
 test('the agents and the skill are installed into the project, never through a link where agents run as another user', { skip: process.platform === 'win32' }, async () => {
   const install = (projectDir) => fetch(`${base}/api/install`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-worca-ui-token': T.uiToken() }, body: JSON.stringify({ projectDir }) });
   const project = () => { const dir = join(realpathSync(HOME_DIR), `app-${Math.random().toString(16).slice(2)}`); mkdirSync(dir); return dir; };
@@ -184,7 +176,6 @@ test('the agents and the skill are installed into the project, never through a l
     assert.equal(refused.status, 409, plant.join('/'));
     assert.match((await refused.json()).error, /not a real folder/);
     assert.deepEqual(readdirSync(away), [], plant.join('/'));
-    // A person's own link is followed, and stays.
     const own = linked();
     assert.equal((await install(own)).status, 200, plant.join('/'));
     assert.notDeepEqual(readdirSync(away), [], plant.join('/'));

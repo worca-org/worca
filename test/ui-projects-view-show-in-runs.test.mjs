@@ -1,7 +1,3 @@
-// test/ui-projects-view-show-in-runs.test.mjs
-// The test of test/ui-projects-view.test.mjs whose Runs list starts with the project's group folded: the list reads
-// its folded groups from storage when app.js loads, so with one app boot per file this test lives in its own file,
-// booted with that storage (test/helpers/shared-app-boot.mjs, C5). Its fixtures are the original file's.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -18,7 +14,7 @@ const HISTORY = [
 ];
 
 const FOLDED = {
-  'worca-cc.runs.collapsed': JSON.stringify(['project:alpha-00000001']),   // Group by Project sections fold by project:KEY
+  'worca-cc.runs.collapsed': JSON.stringify(['project:alpha-00000001']),
   'worca-cc.runs.view': JSON.stringify({ show: 'all', groupBy: 'project' }),
 };
 const defaultFetch = (u) => {
@@ -37,7 +33,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: defaultFetch,
 });
 
-// The file booted with the folded group; the test's `storage` is that same seed, put back by each reset.
 async function boot({ fetchHandler, storage = {} } = {}) {
   assert.deepEqual(storage, FOLDED, 'this file loads app.js with the folded group');
   await app.fresh(fetchHandler ? { fetchHandler } : {});
@@ -53,8 +48,6 @@ async function goHash(window, hash) {
 }
 
 test('Show in Runs unfolds the project group and goes to it; New pipeline selects the project, lands on #new and issues ONE config load for it', async () => {
-  // One boot walks Show in Runs, then New pipeline; each step's state is recorded as it
-  // happens, and the rows read the records.
   const cfgDirs = [];
   const { window } = await boot({
     storage: FOLDED,
@@ -70,7 +63,7 @@ test('Show in Runs unfolds the project group and goes to it; New pipeline select
   const afterHistory = { hash: window.location.hash, collapsed: JSON.parse(window.localStorage.getItem('worca-cc.runs.collapsed')) };
   await tick(); await tick(); await tick();
   const other = doc.querySelector('.runs-sec[data-section="project:beta-00000002"]');
-  other.querySelector('button').click();                    // folds it: the list is drawn again
+  other.querySelector('button').click();
   await tick();
   window.Element.prototype.scrollIntoView = scrollIntoView;
   await goHash(window, 'projects/alpha-00000001');

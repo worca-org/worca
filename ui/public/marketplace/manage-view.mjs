@@ -1,6 +1,3 @@
-// ui/public/marketplace/manage-view.mjs — P6: the installed plugin sheet's pure renderers (board 3.3): the head with the
-// Enabled switch and the update row, Health (Doctor), Adds, Source, the Remove row and a Test connection result. Pure:
-// every function takes `doc` and returns detached DOM; no fetch, no state, no listeners.
 import { KINDS, kindCounts, pluginIconKind, kindTile, chip, landing } from './kinds.mjs';
 import { icon } from '../icons.mjs';
 import { addsRows } from './install-view.mjs';
@@ -14,7 +11,6 @@ function secHead(doc, id, label) {
   return h;
 }
 
-/** P3's head slot for the manage sheet: icon, name, "version · marketplace", the Enabled switch, then the update row. */
 export function renderManageHead(doc, row) {
   const head = make(doc, 'div', 'mk-manage-head');
   const id = make(doc, 'div', 'mk-sheet-id');
@@ -47,7 +43,6 @@ export function renderManageHead(doc, row) {
   return head;
 }
 
-// The head's update row (chip + Review update), or null without `row.latest`.
 function renderUpdateRow(doc, row) {
   if (!row?.latest) return null;
   const upd = make(doc, 'div', 'mk-manage-upd');
@@ -57,14 +52,12 @@ function renderUpdateRow(doc, row) {
   return upd;
 }
 
-/** Doctor's report in numbers: passed / total, ok only when the report is ok and every check passed. */
 export function healthSummary(report) {
   const checks = Array.isArray(report?.checks) ? report.checks : [];
   const passed = checks.filter((c) => c?.ok).length;
   return { passed, total: checks.length, ok: !!report?.ok && passed === checks.length };
 }
 
-/** section.mk-sec[data-sec=health]: the run button, the summary chip, one row per check in Doctor order. */
 export function renderHealth(doc, { report = null, running = false } = {}) {
   const sec = make(doc, 'section', 'mk-sec');
   sec.dataset.sec = 'health';
@@ -100,7 +93,6 @@ export function renderHealth(doc, { report = null, running = false } = {}) {
   return sec;
 }
 
-/** section.mk-sec[data-sec=adds]: one neutral-wash row per contribution (P4's addsRows), or null when there is none. */
 export function renderAdds(doc, inventory) {
   const rows = addsRows(inventory || {});
   if (!rows.length) return null;
@@ -126,7 +118,6 @@ export function renderAdds(doc, inventory) {
   return sec;
 }
 
-/** "host/path · subdir" of the pinned source (board 3.3), or null for a plugin without a repo (linked). */
 export function sourceLine(detail) {
   const repo = detail?.repo;
   if (!repo) return null;
@@ -134,7 +125,6 @@ export function sourceLine(detail) {
   return detail.subdir ? `${url} · ${detail.subdir}` : url;
 }
 
-/** section.mk-sec[data-sec=source]: P4's source row (url, @ sha7, View on GitHub), or the linked chip. */
 export function renderSource(doc, detail) {
   const sec = make(doc, 'section', 'mk-sec');
   sec.dataset.sec = 'source';
@@ -162,7 +152,6 @@ export function renderSource(doc, detail) {
   return sec;
 }
 
-/** div.mk-sec.mk-remove-row: the danger button that opens P5's Remove dialog. */
 export function renderRemoveRow(doc, name) {
   const row = make(doc, 'div', 'mk-sec mk-remove-row');
   const b = make(doc, 'button', 'btn btn-danger mk-remove');
@@ -173,7 +162,6 @@ export function renderRemoveRow(doc, name) {
   return row;
 }
 
-/** div.mk-test-out: a validateConfig result (or { testing: true }); errors on a field listed in `placed` are left out. */
 export function renderTestResult(doc, result, { placed = [] } = {}) {
   const r = result || {};
   const out = make(doc, 'div', 'mk-test-out');
@@ -194,8 +182,6 @@ export function renderTestResult(doc, result, { placed = [] } = {}) {
     return out;
   }
   out.append(chip(doc, 'bad', 'Not connected', { icon: 'alert' }));
-  // A connector failure rides the 200 envelope as { error: { kind, message } }; a caller error (400 / 404 / 500) is
-  // { error: '<string>' }.
   const errors = Array.isArray(r.errors) && r.errors.length ? r.errors
     : [{ message: (typeof r.error === 'string' ? r.error : r.error?.message) || r.message || 'connection failed' }];
   const skip = new Set(placed);

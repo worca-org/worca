@@ -1,9 +1,3 @@
-// test/graph-script-runner.test.mjs
-// The script runtime (spec §4–§6): the envelope and env are PURE and pinned; the
-// spawn cases use `process.execPath` fixtures only (Windows CI, §14): clean,
-// blocking, error exit, garbage frame, missing output, `value` fallback, timeout
-// + tree kill, abort, stream order, capture cap, mock. Every thrown error carries
-// errorClass:null (D9) so classifyError can never read "timed out" as network.
 import { test, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
@@ -24,8 +18,6 @@ import { AWAIT_PORT, PARAMS_PORT } from '../src/shared/graph/constants.mjs';
 import { probePython, resetPythonProbe } from '../src/core/graph/python-probe.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// mockEnabled() also reads the environment; these tests pin `ctx.mock === false` and WORCA_MOCK=0, so an
-// ambient flag (a developer shell, a smoke run's leftovers) must not leak in (v2 R9).
 delete process.env.WORCA_MOCK;
 delete process.env.ORCH_MOCK;
 const PROBE = await probePython();
@@ -34,7 +26,7 @@ const pySkip = PROBE.ok ? false : `no python on this host: ${PROBE.reason}`;
 const scratch = [];
 const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
-const NODE = JSON.stringify(process.execPath);                    // quoted for sh / cmd
+const NODE = JSON.stringify(process.execPath);
 
 const PORTS = {
   inputs: [{ id: 'done', type: 'void', required: false }, { id: 'planMd', type: 'md', required: true }, AWAIT_PORT],
@@ -45,7 +37,6 @@ const PORTS = {
   verdict: { filename: 'tests-cycle{cycle}.json' },
 };
 
-/** A runner ctx the way _execCtx builds it, over a temp pipeline dir. */
 function ctxFor({ meta, params = {}, file = null, command = null, timeoutMs = 20000, mock = null, ports = PORTS, bindings, signal, claudeOpts = {}, events = [],
   pipelineDir = tmp('worca-sr-pipe-'), cwd = tmp('worca-sr-cwd-'), execEnv }) {
   const ordinal = 2;
@@ -104,7 +95,6 @@ test('buildEnvelope: bound inputs only (await never), fresh mirrors the trigger,
   assert.equal(envelopeAuditPath({ ...ctx, slice: { id: 'p1t2' } }), join(ctx.pipelineDir, 'scripts', 'n_tests-c2-p1t2.envelope.json'));
 });
 
-// wsmap P2: the harness channel as _workspaceChannel builds it (test/workspace-channel.test.mjs).
 const WS_CHANNEL = {
   kind: 'metadata', workspaceDescription: '', workspaceId: 'wks-shop-1234abcd', workspaceName: 'Shop',
   projects: [
@@ -236,7 +226,6 @@ export default async function ({ inputs, outputs, params, ctx, log, execution })
   assert.deepEqual({ ...result.raw, durationMs: 0 }, { type: 'result', script: true, exitCode: 0, durationMs: 0 });
 });
 
-/** Records when each event reaches the host, so a test can tell a live line from one replayed at the end. */
 function timedEvents(ctx) {
   const seen = [];
   ctx.onEvent = (e) => seen.push({ e, at: Date.now() });
@@ -263,8 +252,6 @@ test('node runtime: log() lines stream live, long before the result frame', asyn
 });
 
 test('node runtime, blocking verdict and a thrown error; a verdict file the script writes itself wins', async () => {
-  // v3 S2: the default PORTS declare the `report` json output, and none of these fixtures writes it — v2 ran them
-  // against PORTS and every one died with `output "report" was not written` before its own assertion was reached.
   const ports = { ...PORTS, outputs: PORTS.outputs.filter((o) => o.id !== 'report') };
   const dir = tmp('worca-sr-prog-');
   const failing = writeProgram(dir, `export default async function ({ outputs }) {
@@ -335,7 +322,6 @@ test('shell runtime: exit 0 clean, exit 1 blocking with a synthesized major issu
   assert.deepEqual(clean.verdict, { issues: [], summary: 'Shell exited 0' });
   const report = readFileSync(clean.outputs.log.path, 'utf8');
   assert.match(report, /^# Shell: cycle 2\n\nCommand: `.*-e .*`\nExit code: 0 · \d+\.\d s · \w+\n\n```text\n(?:[123]\n){3}```\n$/);
-  // stdout and stderr are two pipes: arrival order across them is not pinned, only that every line arrived once.
   assert.deepEqual(cleanCtx.events.filter((e) => e.type === 'text').map((e) => e.text).sort(), ['1', '2', '3']);
   assert.deepEqual(clean.warnings, []);
   assert.match(clean.summary, /^Shell: exit 0 in \d+\.\d s$/);
@@ -347,13 +333,10 @@ test('shell runtime: exit 0 clean, exit 1 blocking with a synthesized major issu
   assert.equal(readFileSync(blocking.outputs.fail.path, 'utf8'), readFileSync(blocking.outputs.log.path, 'utf8'));
   await assert.rejects(runScriptExecution(ctxFor({ meta: shellMeta(), params: { command: cmdOf(2) }, ports: { ...PORTS, outputs: PORTS.outputs.filter((o) => o.id !== 'report') } })),
     (e) => /^script "sh" exited 2/.test(e.message) && e.errorClass === null);
-  // The json output must be written by the command: the report port is unwritten here.
   await assert.rejects(runScriptExecution(ctxFor({ meta: shellMeta(), params: { command: cmdOf(0) } })), /output "report" was not written/);
 });
 
 test('a re-run of the SAME execution starts from scratch: stale outputs and a stale verdict never stand (D22, v2 R6)', async () => {
-  // A paused-then-resumed execution keeps its executionId, ordinal and therefore its PATHS. Attempt 1 exits 2 (an
-  // error): its report is on disk, and here a stale verdict too. Attempt 2 must publish ITS OWN report and verdict.
   const ports = { ...PORTS, outputs: PORTS.outputs.filter((o) => o.id !== 'report') };
   const first = ctxFor({ meta: shellMeta(), params: { command: `${NODE} -e "console.log('ATTEMPT ONE');process.exit(2)"` }, ports });
   await assert.rejects(runScriptExecution(first), /exited 2/);
@@ -365,7 +348,6 @@ test('a re-run of the SAME execution starts from scratch: stale outputs and a st
   assert.match(md, /ATTEMPT TWO/);
   assert.doesNotMatch(md, /ATTEMPT ONE/, 'the failed attempt`s report must not be published as this attempt`s output');
   assert.deepEqual(r.verdict.issues, [], 'the stale verdict file was cleared, so exit 0 synthesizes a clean verdict');
-  // Inputs are never touched: only this execution's ALLOCATED output/verdict paths are cleared.
   const dir = tmp('worca-sr-prog-');
   const planMd = join(second.pipelineDir, 'plan.md');
   writeFileSync(planMd, '# plan\n');
@@ -402,7 +384,6 @@ test('capture cap: a 2 MiB stream keeps the first 256 KiB and the last 768 KiB w
 
 test('v4 T1: one child cannot flood the host — a newline-free blob is cut into bounded lines, the live stream stops at STREAM_MAX, the frame at FRAME_MAX', { timeout: 60000 }, async () => {
   const ports = { ...PORTS, outputs: PORTS.outputs.filter((o) => o.id !== 'report') };
-  // 6 MiB with NO newline: v3 re-scanned its growing line buffer on every chunk (quadratic; 600 MiB pinned the host for 120 s).
   const blob = `${NODE} -e "const b=Buffer.alloc(1048576,120);for(let i=0;i<6;i++)process.stdout.write(b);console.log('');console.log('END')"`;
   const ctx = ctxFor({ meta: shellMeta(), params: { command: blob }, ports });
   const t0 = Date.now();
@@ -416,7 +397,6 @@ test('v4 T1: one child cannot flood the host — a newline-free blob is cut into
   assert.ok(texts.reduce((n, t) => n + t.length, 0) <= STREAM_MAX + MAX_LINE, 'the live stream is bounded');
   assert.equal(texts.includes('END'), false, 'nothing is streamed after the cut');
   assert.match(readFileSync(r.outputs.log.path, 'utf8'), /END\n```\n$/, 'the report still has the tail');
-  // node runtime: stdout is the frame. A program whose own child inherits stdout can dump anything into it.
   const flood = writeProgram(tmp('worca-sr-prog-'), `export default async function ({ outputs }) {
   const fs = await import('node:fs'); fs.writeFileSync(outputs.log.path, 'x');
   const b = Buffer.alloc(1048576, 120); for (let i = 0; i < 9; i++) process.stdout.write(b);
@@ -429,14 +409,12 @@ test('v4 T1: one child cannot flood the host — a newline-free blob is cut into
 
 test('v4 T3: a timeout past the timer range is clamped to 24 h, not fired after one millisecond', async () => {
   const ports = { ...PORTS, outputs: PORTS.outputs.filter((o) => o.id !== 'report') };
-  // setTimeout(fn, 3e9) overflows to a 1 ms delay: v3 killed this command at once with "timed out after 3000000 s".
   const r = await runScriptExecution(ctxFor({ meta: shellMeta(), params: { command: `${NODE} -e "setTimeout(()=>console.log('SLOW OK'),300)"` }, ports, timeoutMs: 3000000000 }));
   assert.equal(r.exitCode, 0);
   assert.match(readFileSync(r.outputs.log.path, 'utf8'), /SLOW OK/);
 });
 
 test('v4 T4: a script child does not outlive its host — a normal host exit reaps the process group', { timeout: 60000 }, async () => {
-  // POSIX script children lead their OWN group, so a terminal Ctrl+C never reaches them; the runner reaps them on 'exit'.
   const dir = tmp('worca-sr-host-');
   const pidFile = join(dir, 'child.pid');
   const runner = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'core', 'graph', 'script-runner.mjs')).href;
@@ -568,10 +546,6 @@ test('W12: ctx.bench rides the envelope and WORCA_BENCH the shell env; a pipelin
 test('the node child flushes STDERR before it exits: a slow host loses no live line', { timeout: 60000 }, async () => {
   const ports = { ...PORTS, outputs: PORTS.outputs.filter((o) => o.id !== 'report') };
   const N = 20000;
-  // console.* rides the child's STDERR, which is ASYNCHRONOUS on a macOS pipe. The
-  // host is the slow end of a chatty script (one broadcast per line, one browser
-  // tab each): the child finished, wrote its frame and exited while ~170 KiB of
-  // stderr were still queued, and 3 of 4 lines never reached the bench.
   const prog = writeProgram(tmp('worca-sr-prog-'), `export default async function ({ outputs }) {
   const fs = await import('node:fs'); fs.writeFileSync(outputs.log.path, 'x');
   for (let i = 0; i < ${N}; i += 1) console.log('line ' + i);
@@ -585,21 +559,14 @@ test('the node child flushes STDERR before it exits: a slow host loses no live l
     texts.push(e.text);
     if (stalled) return;
     stalled = true;
-    const until = Date.now() + 400;                 // the host stalls once, the child runs to completion
-    while (Date.now() < until) { /* busy */ }
+    const until = Date.now() + 400;
+    while (Date.now() < until) {}
   };
   await runScriptExecution(ctx);
   assert.equal(texts.filter((t) => /^line \d+$/.test(t)).length, N, 'every logged line reached the host');
 });
 
 test('…and the flush is BOUNDED: a program that mutes or corks stderr still returns its frame', { timeout: 60000 }, async () => {
-  // The flush above calls whatever `process.stderr.write` IS at exit time, and waits
-  // for a callback the USER program controls. `process.stderr.write = () => true` is
-  // the usual "silence a noisy dependency" line — and this harness routes console.*
-  // to stderr, so that IS how a script quietens its own log; `cork()` is the other
-  // way. The setInterval that holds the loop open then leaves the parent's timeout
-  // kill as the only way out: a PIPELINE run of such a script held a scheduler slot
-  // for its whole timeout and failed, where at the checkpoint it finished in 40 ms.
   const ports = { ...PORTS, outputs: PORTS.outputs.filter((o) => o.id !== 'report') };
   for (const [name, line] of [['mute', 'process.stderr.write = () => true;'], ['cork', 'process.stderr.cork();']]) {
     const prog = writeProgram(tmp('worca-sr-prog-'), `export default async function ({ outputs }) {
@@ -629,16 +596,13 @@ test('…and the bound never outlives the FRAME: a 250 KiB frame survives a host
   ctx.onEvent = (e) => {
     if (e.type !== 'text' || stalled) return;
     stalled = true;
-    const until = Date.now() + 1500;        // past the flush bound, with the frame still on the pipe
-    while (Date.now() < until) { /* busy */ }
+    const until = Date.now() + 1500;
+    while (Date.now() < until) {}
   };
   const res = await runScriptExecution(ctx);
   assert.equal(res.summary, 'big frame', 'the whole frame reached the parent, not its first 64 KiB');
 });
 
-// ── the python runtime (workbench spec §7) ────────────────────────────────────
-
-/** A python sidecar with its program written next to it; `file` is absolute, as the registry stamps it. */
 function pyScript(source, over = {}) {
   const dir = tmp('worca-sr-py-');
   const file = join(dir, 'card.py');
@@ -773,7 +737,6 @@ test('an unknown runtime is still refused by name', async () => {
   await assert.rejects(runScriptExecution(ctxFor({ meta, file: null })), /^Error: script "pyCard": unknown runtime "ruby"$/);
 });
 
-// ---- wired params (the engine `params` port) ----
 const wiredMeta = () => nodeMeta({ params: [{ id: 'ref', type: 'string' }, { id: 'stat', type: 'boolean', default: false }, { id: 'cmd', type: 'command' }] });
 const WIRED_PORTS = { ...PORTS, inputs: [PORTS.inputs[0], PORTS.inputs[1], PARAMS_PORT, AWAIT_PORT] };
 const echoProgram = () => writeProgram(tmp('worca-sr-prog-'), `
@@ -832,7 +795,7 @@ test('wired params: every bad payload refuses the execution by name and spawns n
 test('wired params: a script that DECLARES its own `params` input keeps it, and a mock run never reads the wire', async () => {
   const own = { ...PORTS, inputs: [PORTS.inputs[0], { id: 'params', type: 'json', required: false }, AWAIT_PORT] };
   const ctx = ctxFor({ meta: wiredMeta(), params: { ref: 'master' }, ports: own, bindings: { done: { seq: 1, type: 'void' }, params: { seq: 2, type: 'json', path: '/abs/own.json' } } });
-  const env = buildEnvelope(ctx);                     // ctx.script.paramsPort is unset: hasParamsPort said no (the id is taken)
+  const env = buildEnvelope(ctx);
   assert.deepEqual(env.inputs.params, { type: 'json', path: '/abs/own.json', fresh: false });
   assert.deepEqual(env.params, { ref: 'master' });
   assert.deepEqual(await resolveWiredParams(ctx), { params: { ref: 'master' }, wired: [] });
@@ -844,11 +807,10 @@ test('wired params: a script that DECLARES its own `params` input keeps it, and 
 test('wired params: nothing bound still enforces a required param V22 deferred to the wire; a mock run downgrades a refused payload to a warning', async () => {
   const required = nodeMeta({ params: [{ id: 'ref', type: 'string', required: true }] });
   const bare = wiredCtx(undefined, { meta: required, params: {} });
-  delete bare.bindings.params;                       // a loop wire is excused from the first-run barrier: the card can run before it fires
+  delete bare.bindings.params;
   await assert.rejects(runScriptExecution(bare), /wired params: missing required param 'ref'$/);
   assert.equal(existsSync(bare.outputs.log.path), false, 'the program never ran');
   await assert.rejects(resolveWiredParams(wiredCtx({ seq: 1, type: 'json' })), /wired params: the wire carried no JSON$/);
-  // A card with no mock of its own runs for REAL on a mock run, fed by the mock agent's generic artifact.
   const events = [];
   const res = await runScriptExecution(wiredCtx({ seq: 1, type: 'json', value: { mock: true, note: 'generic artifact' } }, { claudeOpts: { mock: true }, events }));
   assert.deepEqual(res.outputs.report.value.params, { ref: 'master', stat: false, cmd: 'x' }, "the card's own params stand");
@@ -861,7 +823,6 @@ test('wired params: nothing bound still enforces a required param V22 deferred t
 describe('e2b', { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false }, () => {
   const CHILD = fileURLToPath(new URL('../src/core/graph/script-child.mjs', import.meta.url));
   const PY_HARNESS = fileURLToPath(new URL('../src/core/graph/worca_script.py', import.meta.url));
-  /** A started E2bExecEnv on the fake; `ctx(o)` builds a runner ctx over its pipeline dir and worktree. */
   async function e2b(sdkOpts = {}) {
     const f = e2bFixture(tmp);
     const sdk = createFakeE2b({ root: tmp('worca-e2b-root-'), ...sdkOpts });
@@ -922,7 +883,6 @@ export default async function ({ outputs }) {
       () => runScriptExecution(c));
     for (const k of ['WORCA_CWD', 'WORCA_PIPELINE_DIR', 'WORCA_RUN_ID', 'WORCA_OUT_LOG', 'WORCA_PARAM_COMMAND', 'WORCA_ENVELOPE']) assert.ok(envs[k], k);
     for (const k of ['WORCA_HEARTBEAT_TOKEN', 'OTEL_EXPORTER_OTLP_HEADERS', 'E2B_API_KEY', 'E2B_API_URL']) assert.equal(k in envs, false, k);
-    // the program runs in a Linux sandbox and knows it (promo-kit find-tools toolHints); the VM is Chrome's sandbox
     assert.equal(envs.WORCA_PLATFORM, 'linux');
     assert.equal(envs.WORCA_EXEC_ENV, 'e2b');
     assert.equal(envs.CHROME_NO_SANDBOX, '1');

@@ -1,10 +1,3 @@
-// src/core/office-preview.mjs — Office documents (.docx .pptx .xlsx .odt .odp .ods) as PDF for the file viewer, through
-// a headless LibreOffice (`soffice --headless --convert-to pdf`) when one is installed. Detect only: nothing is
-// installed or downloaded (a server image without LibreOffice answers NO_CONVERTER and the viewer offers Download).
-// soffice runs as the server user on files agents may have written, so every conversion is boxed: a private copy in a
-// fresh folder, its own LibreOffice profile (a running desktop LibreOffice never blocks it), a scrubbed env, a time
-// limit with a process-group kill, one conversion at a time, size caps in and out. PDFs are cached by the source's
-// SHA-256 under <worca home>/cache/office-pdf, newest OFFICE_LIMITS.cacheEntries kept.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
@@ -29,7 +22,6 @@ export const NO_CONVERTER_TEXT = 'Install LibreOffice to preview Office files.';
 
 const isRegularFile = (p) => { try { return statSync(p).isFile(); } catch { return false; } };
 
-/** Where LibreOffice is: `soffice` (then `libreoffice`) on PATH, else the standard macOS / Windows install. null = none. */
 export function findSoffice({ env = process.env, platform = process.platform, isFile = isRegularFile } = {}) {
   for (const name of ['soffice', 'libreoffice']) {
     const hit = findOnPath(name, { env, platform, exists: isFile });
@@ -42,7 +34,6 @@ export function findSoffice({ env = process.env, platform = process.platform, is
 }
 
 let probe = { key: null, at: 0, bin: null };
-/** findSoffice for this process, re-probed when PATH changes or after probeTtlMs (installing LibreOffice needs no restart). */
 export function sofficeBin() {
   const key = String(process.env.PATH ?? process.env.Path ?? '');
   const now = Date.now();
@@ -54,15 +45,10 @@ const defaultCacheDir = () => join(worcaHome(), 'cache', 'office-pdf');
 const extOf = (name) => { const b = String(name).split(/[\\/]/).pop() || ''; const d = b.lastIndexOf('.'); return d > 0 ? b.slice(d).toLowerCase() : ''; };
 const sizeOf = async (p) => { try { const s = await stat(p); return s.isFile() ? s.size : null; } catch { return null; } };
 
-const inflight = new Map();          // sha256 -> Promise<void>: one conversion per document, however many ask
+const inflight = new Map();
 // Why: soffice is heavy: several at once can use up the memory of a small server.
-let queue = Promise.resolve();       // one conversion at a time: soffice is heavy, and two share nothing
+let queue = Promise.resolve();
 
-/**
- * The PDF of one Office document's bytes → { path, size, cached }. The caller read `buf` from the handle its own path
- * guard opened; `name` is only for the extension (LibreOffice picks its import filter from it).
- * Throws OfficePreviewError: NOT_OFFICE | TOO_LARGE | NO_CONVERTER | CONVERT_FAILED | TIMEOUT.
- */
 export async function officePdf(buf, name, { bin = sofficeBin(), cacheDir = defaultCacheDir(), timeoutMs = OFFICE_LIMITS.timeoutMs } = {}) {
   if (!isOfficePath(name)) throw fail('NOT_OFFICE', 'Only Office documents convert to PDF.');
   if (buf.length > OFFICE_LIMITS.maxBytes) throw fail('TOO_LARGE', 'This document is too large to preview.');
@@ -71,7 +57,7 @@ export async function officePdf(buf, name, { bin = sofficeBin(), cacheDir = defa
   const hit = await sizeOf(out);
   if (hit != null) {
     const now = new Date();
-    await utimes(out, now, now).catch(() => {});   // recently used: the prune keeps it
+    await utimes(out, now, now).catch(() => {});
     return { path: out, size: hit, cached: true };
   }
   if (!bin) throw fail('NO_CONVERTER', NO_CONVERTER_TEXT);
@@ -102,15 +88,13 @@ async function convert(buf, ext, { bin, out, cacheDir, timeoutMs }) {
     if (!size) throw fail('CONVERT_FAILED', 'LibreOffice could not convert this document.');
     if (size > OFFICE_LIMITS.maxPdfBytes) throw fail('TOO_LARGE', 'This document is too large to preview.');
     // Why: rename needs the same file system, and a copy instead would show a reader half a PDF.
-    await rename(pdf, out);                         // same file system: a reader never sees half a PDF
+    await rename(pdf, out);
     await prune(cacheDir);
   } finally {
     await rm(work, { recursive: true, force: true, maxRetries: 2 }).catch(() => {});
   }
 }
 
-// soffice children still running. Each leads its own process group (detached), so a terminal's Ctrl+C never reaches
-// it and a hung one would outlive the server: the group goes down when this process exits (as script-runner's `live`).
 const running = new Set();
 // Why: A detached soffice gets no Ctrl+C from the terminal: a hung one would outlive the server.
 process.on('exit', () => { for (const c of running) killTree(c); });
@@ -119,7 +103,7 @@ function runSoffice(bin, args, { cwd, timeoutMs }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let child = null;
-    let timer = null;                               // declared first: a synchronous spawn throw calls end() before the timer exists
+    let timer = null;
     const end = (err) => {
       if (settled) return;
       settled = true; clearTimeout(timer); running.delete(child);
@@ -135,7 +119,6 @@ function runSoffice(bin, args, { cwd, timeoutMs }) {
   });
 }
 
-/** Keep the newest `keep` cached PDFs (by mtime; a hit refreshes it). Job folders are never touched here. */
 async function prune(dir, keep = OFFICE_LIMITS.cacheEntries) {
   const pdfs = [];
   for (const name of await readdir(dir).catch(() => [])) {

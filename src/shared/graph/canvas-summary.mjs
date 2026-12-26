@@ -1,7 +1,3 @@
-// src/shared/graph/canvas-summary.mjs
-// The [composer canvas] block the composer chat reads at the top of each turn (D11): the open workflow
-// as the user sees it — nodes with their ports and what feeds them, wires, what is broken, what is still
-// to wire, the warnings worth acting on, and the selection. Compact; clipped; pure.
 import { portsOf } from './ports.mjs';
 import { validateGraph, CANVAS_WARNING_CODES, SESSION_ISSUE_CODES } from './validate.mjs';
 import { classifyLoops } from './loops.mjs';
@@ -9,25 +5,13 @@ import { sessionsOf } from './sessions.mjs';
 import { DEFAULT_MAX_CYCLES } from './constants.mjs';
 
 const CONFIG_KEYS = ['model', 'effort', 'fanOut', 'askQuestions', 'awaitAll', 'subagentModel', 'timeoutMs', 'arity', 'planStoreSeed', 'session'];
-/** The block's last line: the model reads the canvas up to here, and the user's message after it. */
 export const CANVAS_BLOCK_END = '[/composer canvas]';
-// Every value in the block is the user's or the model's (names, ids, keys, ports, settings): one line, capped. C0,
-// DEL, C1 (U+0085) and U+2028/U+2029 all break a line somewhere downstream (prompt.mjs flattenBreaks).
 const one = (s, n = 80) => String(s ?? '').replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, n);
-// The markers are the one piece of syntax the block owns (and Ask's header and event lines beside it): a line spelling
-// one — in a value, or across two values side by side — gets it rewritten, so nothing inside can close the block, open
-// another or pass for something that happened.
 export const MARKER_RE = /\[\/?(composer canvas|worca context|worca event)\]/gi;
 // Why: Every value goes through one() and every line through line(): a line break or a
 // marker in a name would close the block and pass for an order.
 const line = (s) => s.replace(MARKER_RE, '($1)');
 
-/**
- * @param {object} tpl
- * @param {Function} portsFn
- * @param {{selection?:{kind,id}|null, maxChars?:number}} [o]
- * @returns {string}
- */
 export function summarizeCanvas(tpl, portsFn, { selection = null, maxChars = 6000 } = {}) {
   const nodes = Array.isArray(tpl && tpl.nodes) ? tpl.nodes : [];
   const wires = Array.isArray(tpl && tpl.wires) ? tpl.wires : [];
@@ -49,8 +33,6 @@ export function summarizeCanvas(tpl, portsFn, { selection = null, maxChars = 600
     const cfg = CONFIG_KEYS.filter((k) => n.config && n.config[k] !== undefined).map((k) => `${k}=${one(typeof n.config[k] === 'object' ? JSON.stringify(n.config[k]) : n.config[k])}`).join(' ');
     return line(`- ${one(n.id, 40)} ${one(n.kind, 16)}${n.key ? ` ${one(n.key, 64)}` : ''}${title}${p.known === false ? ' (unknown key)' : ''}${ins ? ` · in ${ins}` : ''}${outs ? ` · out ${outs}` : ''}${cfg ? ` · ${cfg}` : ''}`);
   });
-  // One line per session, and only when the canvas has one (an ungrouped block is byte-for-byte what it was): the
-  // label and the members in step order, so the model can extend, leave or dissolve it by id.
   const specs = sessionsOf({ ...tpl, nodes, wires }, portsFn);
   const sessionLines = specs.length ? [`sessions (${specs.length}):`,
     ...specs.map((s) => line(`- session ${one(s.sid, 40)} (${one(s.settings.label, 60)}): ${s.members.map((m) => one(m, 40)).join(', ')}`))] : [];
@@ -58,7 +40,6 @@ export function summarizeCanvas(tpl, portsFn, { selection = null, maxChars = 600
   const real = report.errors.filter((e) => !e.incomplete);
   const todo = report.errors.filter((e) => e.incomplete);
   const warns = report.warnings.filter((w) => CANVAS_WARNING_CODES.includes(w.code) || SESSION_ISSUE_CODES.includes(w.code));
-  // Some messages never name their node (V4 "unknown agent …"): the model needs the id to act on it.
   const at = (e) => (e.nodeId && !String(e.message || '').includes(e.nodeId) ? ` (node ${one(e.nodeId, 40)})` : '');
   const tail = [
     `wires (${wires.length}):`, ...wireLines,

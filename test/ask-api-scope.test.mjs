@@ -1,4 +1,3 @@
-// test/ask-api-scope.test.mjs — P4 chat scope on the server (CONTRACT §4). Harness = ask-api-threads.test.mjs's.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -36,10 +35,6 @@ before(async () => {
 
 after(async () => {
   if (srv) {
-    // A RED WS test never reaches ws.close(), and an upgraded socket is NOT
-    // destroyed by closeAllConnections() — server.close()'s callback then never
-    // fires and the file hangs in teardown. Bound the wait so the failures
-    // actually print (pair the red run with --test-force-exit).
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
       new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
@@ -54,18 +49,17 @@ after(async () => {
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const patch = (p, body) => fetch(`${base}${p}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify(body) });
 const del = (p) => fetch(`${base}${p}`, { method: 'DELETE' });
-// Mock turns started by earlier tests may still be running; the global cap (3) answers 429 until they end.
 const idle = async () => {
   for (let i = 0; i < 500 && [...mod._testing.askJobs.values()].some((j) => j.status === 'running'); i++) await new Promise((r) => setTimeout(r, 10));
 };
 
-let store, android, ios, androidDir, iosDir;   // set in before(), after the dynamic server import (same module instances); after() removes the two dirs
+let store, android, ios, androidDir, iosDir;
 const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
 const ROOM = 'The room photo on the booking screen is tiny on tablets. Make it bigger.';
 function openWs() {
   const frames = [];
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* binary */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   return { ws, frames, opened: new Promise((r) => ws.once('open', r)) };
 }
 const waitFor = async (fn, ms = 5000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 10)); } };
@@ -160,7 +154,7 @@ test('P4 switchThreadScope: the stored scope, a "Switched to <name>" divider row
         const n = store.listMessages(t.id).length;
         await mod._testing.switchThreadScope(t.id, { pinned: true, projectKey: ios.key }, { divider: false });
         assert.equal(store.listMessages(t.id).length, n, 'divider:false adds no row');
-        await waitFor(() => w.frames.some((f) => f.type === 'ask-scope' && f.threadId === t.id && f.label === 'Shop IOS'));   // the frame goes out without a divider too
+        await waitFor(() => w.frames.some((f) => f.type === 'ask-scope' && f.threadId === t.id && f.label === 'Shop IOS'));
         assert.deepEqual(store.getThread(t.id).context, { view: 'chat', pipelineId: '4e1f2a9b', pinned: true, projectKey: ios.key });
         await assert.rejects(mod._testing.switchThreadScope(t.id, { pinned: true }), { code: 'BAD_SCOPE' });
       } finally { w.ws.close(); }
@@ -221,7 +215,7 @@ test('P4 switchThreadScope: the stored scope, a "Switched to <name>" divider row
         await idle();
         assert.deepEqual(store.listMessages(fresh.id).map((m) => m.role), ['user', 'assistant'], 'an empty chat gets no divider');
         assert.equal(store.getThread(fresh.id).context.projectKey, android.key);
-        await waitFor(() => w.frames.some((f) => f.type === 'ask-scope' && f.threadId === fresh.id && f.label === 'Shop Android'));   // every tab's pill follows
+        await waitFor(() => w.frames.some((f) => f.type === 'ask-scope' && f.threadId === fresh.id && f.label === 'Shop Android'));
       } finally { w.ws.close(); }
     } },
   ]);
@@ -392,8 +386,6 @@ test('P4 the scope card: a pick switches the chat and continues the same message
       assert.deepEqual(store.listMessages(t.id).map((m) => m.role), ['user', 'user', 'assistant'], 'no divider row for the same scope');
     } },
     { name: 'no model can continue the message: the pick still switches the chat (CONTRACT §4) — at once, or after the running reply — and the chat says the reply failed', run: async () => {
-      // A chat locked to Codex whose model left the catalog, with the credential broker on (it refuses Codex): askEventPick
-      // finds no model. The env is set only around the answer: the model is picked when the card is answered.
       const noModel = async (t, body) => {
         store.updateThread(t.id, { engine: 'codex', model: 'gpt-retired-9', effort: 'low' });
         const prev = process.env.WORCA_BROKER_URL;
@@ -421,8 +413,6 @@ test('P4 the scope card: a pick switches the chat and continues the same message
   ]);
 });
 
-// Ask worca beside the page (Task 2): the project / workspace PAGE on screen reaches the header and the topics unless
-// it is the chat's scope; it is stored with the chat (not a target key) and never becomes the scope.
 test('the project or workspace page on screen: named apart from the scope, a topic chip, never the scope', async () => {
   await idle();
   const { createWorkspace } = await import('../src/core/workspaces.mjs');
@@ -446,7 +436,7 @@ test('the project or workspace page on screen: named apart from the scope, a top
   const none = await mod._testing.resolveAskContext(t.id, { view: 'project-detail', pinned: false, pageProjectKey: 'no-project-00000000' }, []);
   assert.equal(none.pageProject, undefined, 'No project is never a page on screen');
   // Why: A turn that outlives after(), which drops WORCA_MOCK, starts the real claude.
-  await idle();   // the mock turn (and its title job) ends before after() drops WORCA_MOCK: a later title spawn would be the real CLI
+  await idle();
 });
 
 test('scope from a pasted link: a No-project send switches to the one project the link matches; a pinned scope, a declined card, a switch-back and a composer chat never do; two matches give a hint; a remote login never leaves the server', async () => {
@@ -504,7 +494,6 @@ test('scope from a pasted link: a No-project send switches to the one project th
         await idle();
         assert.deepEqual(store.listMessages(thread.id).map((m) => [m.role, m.text]).slice(0, 2), [['system', 'Switched to Shop'], ['user', ISSUE]]);
       } },
-      // The switch notice is written before the person's message, so that message is seq 2: the chat is titled anyway.
       { name: 'R1c a new chat whose FIRST message links a project is titled from that message: the generated title is stored and announced (ask-title)', run: async () => {
         await idle();
         const asked = [];
@@ -661,7 +650,7 @@ test('scope from a pasted link: a No-project send switches to the one project th
   } finally {
     const { removeProject } = await import('../src/core/projects.mjs');
     for (const name of ['Shop', 'Twin A', 'Twin B', 'Vault', 'Odd']) {
-      try { await removeProject(name, { pruneWaitMs: 0 }); } catch { /* not added */ }
+      try { await removeProject(name, { pruneWaitMs: 0 }); } catch {}
     }
     for (const d of dirs) await rm(d, { recursive: true, force: true });
   }

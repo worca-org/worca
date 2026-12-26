@@ -1,9 +1,6 @@
-// test/closing-refs.test.mjs — src/shared/closing-refs.mjs: a reference after a closing keyword is made inert, so a merge
-// closes no issue. Moved out of the commit message (D19), whose own tests pin its behaviour there. Pure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-// Imported per test, so each behaviour fails on its own while the module is missing.
 const inert = async (text) => {
   const { inertClosingRefs } = await import('../src/shared/closing-refs.mjs');
   return inertClosingRefs(text);

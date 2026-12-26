@@ -1,5 +1,3 @@
-// test/git-missing-features.test.mjs — U2a features stay; with git missing their git actions refuse GIT_MISSING
-// before any spawn (the injected exec / fetchGit / spawnImpl count 0).
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, existsSync } from 'node:fs';
@@ -23,7 +21,6 @@ import { writePluginsLock } from '../src/core/plugins-lock.mjs';
 import { _testing as ghTesting } from '../src/core/git-free/github.mjs';
 
 useTempHome(after);
-// P6: GitHub sources are read over HTTPS without git — no row may reach the network.
 ghTesting.setFetch(async () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('getaddrinfo ENOTFOUND api.github.com'), { code: 'ENOTFOUND' }) }); });
 after(() => ghTesting.reset());
 afterEach(() => { cap.reset(); teamGit.reset(); });
@@ -36,7 +33,7 @@ test('U2a features while git is missing', async (t) => {
     { name: 'plugins: repo add, update check, export and inventory refuse GIT_MISSING, no exec', run: async () => {
       const x = counting();
       await assert.rejects(addPluginRepo(URL_, { exec: x.fn }), { code: 'GIT_MISSING' });
-      writePluginsLock({ p: { repo: URL_, subdir: '', pinnedSha: 'a'.repeat(40), version: '1', enabled: true } });   // a locked plugin: the refusal is about git, not an unknown name
+      writePluginsLock({ p: { repo: URL_, subdir: '', pinnedSha: 'a'.repeat(40), version: '1', enabled: true } });
       await assert.rejects(fetchCandidate('p', { exec: x.fn }), { code: 'GIT_MISSING' });
       await assert.rejects(exportVersion('p', 'a'.repeat(40), { exec: x.fn, repoUrl: URL_ }), { code: 'GIT_MISSING' });
       await assert.rejects(inventoryFromCache(URL_, 'a'.repeat(40), '', { exec: x.fn }), { code: 'GIT_MISSING' });
@@ -71,7 +68,7 @@ test('U2a features while git is missing', async (t) => {
       const repo = gitDir('p0-team'); const g = counting(); teamGit.setGit(g.fn);
       const p = { key: 'p0team-00000001', name: 'p0team', path: repo, exists: true };
       const m = await projectMetricsStatus(p);
-      assert.deepEqual([m.hasOrigin, m.noGit], [false, undefined]);   // P6: "no origin remote", read from .git/config
+      assert.deepEqual([m.hasOrigin, m.noGit], [false, undefined]);
       assert.equal((await projectPolicyStatus(p)).hasOrigin, false);
       await assert.rejects(enableTeamMetrics(repo), { code: 'NO_ORIGIN' });
       await assert.rejects(enableTeamPolicy(repo), { code: 'NO_ORIGIN' });
@@ -87,8 +84,6 @@ test('U2a features while git is missing', async (t) => {
   ]);
 });
 
-// The team-metrics checkout (metrics/repos/<slug>) is the cache the Team metrics page and Ask read offline. Its health
-// check needs git: while git is missing a failed check must not read as "corrupted: remove it and clone again".
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -118,7 +113,7 @@ test('the team-metrics checkout survives git going missing (the page keeps readi
   withNoGit();
   await checkRows([
     { name: 'readScope (GET /api/team-metrics, Ask metrics) serves the checkout\'s records and leaves it in place', run: async () => {
-      const read = await readScope({ kind: 'project', id: key });   // P6: read as it is until a snapshot exists
+      const read = await readScope({ kind: 'project', id: key });
       assert.deepEqual([read.records.map((r) => r.id), read.fetchError], [['p0-cached'], 'git is not installed on this machine']);
       assert.ok(existsSync(dir));
     } },

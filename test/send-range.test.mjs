@@ -1,7 +1,3 @@
-// test/send-range.test.mjs
-// The one sender of an open file by byte range (src/core/stream-handle.mjs sendRange), which the artifact, answer file,
-// design preview and design sound routes share: what each Range gets, which headers go out with it, and that the file
-// handle is closed on every path (a handle garbage collection closes ends the server). And sendStream under it.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -52,7 +48,6 @@ const hit = (path, { range, method = 'GET' } = {}) => new Promise((resolve, reje
     res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) }));
   }).on('error', reject).end();
 });
-/** [status, Content-Range, Content-Length, body, the file's own headers were sent] */
 const row = (r) => [r.status, r.headers['content-range'] ?? null, r.headers['content-length'] ?? null, String(r.body), r.headers['x-name'] === 'ten.txt'];
 
 test('sendRange: the whole file, one range, several ranges and a range it cannot give', async () => {

@@ -1,7 +1,3 @@
-// test/db-migrate-v89.test.mjs — the harness and cost kind of every Requirements step (plans/requirements-9c, Task 2).
-// Fourteen additive nullable columns (INCREMENTAL_COLUMNS): req_features.model_json, req_briefs.{engine, made_cost_usd, made_cost_kind}, req_cost_ledger.{engine, step,
-// cost_kind, input_tokens, output_tokens}, req_turns.{engine, notices_json}, req_helper_messages.{engine, notices_json} and
-// req_attachments.read_engine. A DB at 88 gets them, one stamped past this version without them is repaired.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -48,6 +44,6 @@ test('rows already there read NULL in the new columns', () => {
 
 test('a DB stamped 89 without the columns is repaired', () => {
   assertComplete(fromStamp(DROP, SCHEMA_VERSION));
-  const past = fromStamp(DROP, SCHEMA_VERSION + 1);   // a ladder from another checkout stamped it past this version
+  const past = fromStamp(DROP, SCHEMA_VERSION + 1);
   for (const [t, cs] of Object.entries(NEW)) for (const c of cs) assert.ok(cols(past, t).includes(c), `${t}.${c}`);
 });

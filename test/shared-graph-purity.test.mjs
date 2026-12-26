@@ -1,11 +1,3 @@
-// test/shared-graph-purity.test.mjs
-// src/shared/** is the ONE source of the graph model for server + browser, so
-// it must stay pure ESM: relative imports that never leave src/shared, no
-// node: builtins, no DOM, no module-level mutable state. And every ui/public
-// specifier that leaves the static root must land inside src/shared at a URL
-// equal to its disk path — which is exactly what the /src/shared mount serves.
-// The way back is closed too: the CLI, the core and the server take nothing
-// from ui/public, so a rule both sides need lives in src/shared.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -35,9 +27,6 @@ test('src/shared/** is non-empty (required core files exist) and pure, relative-
       assert.ok(files.length > 0);
       for (const f of files) {
         const src = readFileSync(f, 'utf8');
-        // Specifiers are read from the RAW source; the token rules run on a
-        // comment-stripped copy, so ordinary prose ("the task document.", "the
-        // process.") in a JSDoc block cannot fail the guard.
         const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/.*$/gm, '$1');
         for (const s of specs(src)) {
           assert.match(s, /^\.\.?\//, `${f}: non-relative import "${s}"`);

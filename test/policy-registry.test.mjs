@@ -1,7 +1,3 @@
-// test/policy-registry.test.mjs
-// The team-policy registry (src/core/policy/registry.mjs): document normalisation never throws,
-// drops bad pieces one warning at a time, downgrades `hard`, refuses secrets, and serialises in
-// registry order (team-policy design §5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -58,10 +54,10 @@ test('malformed pieces are dropped one warning each; the rest survives (the read
   const raw = {
     schema: 1,
     fields: {
-      'cost.pipelineLimitUsd': { kind: 'soft', value: -3 },              // bad value
-      'cost.resetPeriod': { kind: 'soft', value: 'monthly' },            // kind not accepted
-      'models.allowed': { kind: 'soft', value: 'claude-opus-5-5' },        // not a list
-      'guardrails.minimum': { kind: 'soft', value: 'normal', onBreach: 'x' }, // attr not on this field: ignored silently
+      'cost.pipelineLimitUsd': { kind: 'soft', value: -3 },
+      'cost.resetPeriod': { kind: 'soft', value: 'monthly' },
+      'models.allowed': { kind: 'soft', value: 'claude-opus-5-5' },
+      'guardrails.minimum': { kind: 'soft', value: 'normal', onBreach: 'x' },
       'bogus.key': { kind: 'default', value: 1 },
       'run.humanInLoop': 'yes',
       'worca.minVersion': { kind: 'soft', value: '1.4.0' },
@@ -143,7 +139,6 @@ test('helpers: tierRank, semverAtLeast, looksLikeSecret', () => {
   assert.equal(semverAtLeast('1.4.0', '1.3.9'), true); assert.equal(semverAtLeast('1.3.0', '1.4.0'), false); assert.equal(semverAtLeast('1.4.0-rc.1', '1.4.0'), true);
   assert.equal(looksLikeSecret('${TOKEN}'), false); assert.equal(looksLikeSecret('https://x'), false);
   assert.equal(looksLikeSecret('sk-ant-' + 'a'.repeat(30)), true); assert.equal(looksLikeSecret('a'.repeat(48)), true);
-  // Both Azure DevOps PAT shapes (84-char with AZDO, 52-char base32): the long opaque token rule covers them.
   assert.equal(looksLikeSecret('A'.repeat(76) + 'AZDO' + 'abcd'), true);
   assert.equal(looksLikeSecret('abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst'), true);
 });
@@ -316,9 +311,8 @@ test('a policy with a Setup group validates; malformed Setup fields are dropped 
     assert.equal(k in bad.doc.fields, false, k);
     assert.ok(bad.warnings.some((w) => w.startsWith(`${k}: `)), `${k}\n${bad.warnings.join('\n')}`);
   }
-  assert.equal(bad.doc.fields['setup.uiLevel'].value, 'advanced');   // the rest still applies
+  assert.equal(bad.doc.fields['setup.uiLevel'].value, 'advanced');
   assert.match(bad.warnings.find((w) => w.startsWith('models.roles')), /role "fast" is not one of deep \| everyday \| quick/);
-  // Each harness has its own efforts: Codex knows `minimal`, Claude does not.
   const roleEffort = (harness, effort) => validateValue(fieldMeta('models.roles'), { [harness]: { deep: { model: 'm-1', effort } } });
   assert.equal(roleEffort('codex', 'minimal'), null);
   assert.match(roleEffort('claude', 'minimal'), /^claude\.deep: effort must be one of low \| medium/);

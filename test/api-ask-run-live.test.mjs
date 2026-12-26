@@ -1,8 +1,3 @@
-// test/api-ask-run-live.test.mjs — chat flow plan C7: GET /api/ask/runs/:id answers, beside the saved row, what the
-// server holds of a live run: what each agent does right now (the run's `→ ` tool lines, kept by wireRun), the open
-// question's words, why a start failed, the setup stage, the wait, the last action, the pause and the clock. A card
-// beside the chat can then show them for a run this browser tab does not hold. The mock engine writes few tool lines,
-// so each live entry is seeded the way test/ask-api-runs.test.mjs seeds one and fed through the real wireRun.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -12,11 +7,11 @@ import { seedPipeline } from './helpers/db-seed.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);                       // WORCA_HOME is a temp dir from here on; db.mjs opens lazily
+useTempHome(after);
 let mod, srv, base;
 const tmpDirs = [];
 before(async () => {
-  mod = await import('../ui/server.mjs');   // DYNAMIC: evaluated after useTempHome() ran
+  mod = await import('../ui/server.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -29,7 +24,6 @@ after(async () => {
 });
 
 const STEPPER = { graph: { nodes: [{ id: 'n_plan', label: 'Plan' }, { id: 'n_impl', label: 'Build' }] } };
-/** Every key of `live` for an entry with no orchestrator state, no question, no tool line and no error. */
 const NULLS = { activity: {}, asking: null, error: null, setupStage: null, execEnvWaiting: null, lastAction: null,
   pauseReason: null, limitResetAt: null, elapsedMs: null, elapsedSince: null };
 
@@ -39,7 +33,6 @@ async function seeded(state = {}) {
   const { id } = await seedPipeline(d, { title: 'Live', status: 'running', steps: [], ...state });
   return { id, dir: d };
 }
-/** A runs-Map entry as test/ask-api-runs.test.mjs:29 builds one, wired through the server's own wireRun. */
 function wired({ id, dir }, overrides = {}) {
   const entry = { id: 'uuid-LIVE', pipelineId: id, orch: new EventEmitter(), projectDir: dir, title: 't', status: 'running',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null, ...overrides };
@@ -63,10 +56,10 @@ test('a live run answers what each agent does now, the question it asks, its set
   try {
     const log = (line) => orch.emit('log', { source: 'planner', ...line });
     log({ level: 'debug', text: '→ Read src/a.mjs', ts: 'T1', nodeId: 'n_plan', executionId: 'x:n_plan:1' });
-    log({ level: 'debug', text: '→ Grep seats', ts: 'T2', executionId: 'x:n_plan:1', sub: true });     // a helper's line
-    log({ level: 'info', text: '→ Edit src/b.mjs', ts: 'T3', executionId: 'x:n_plan:1' });               // not a debug line
-    log({ level: 'debug', text: '[init] model=claude', ts: 'T4', executionId: 'x:n_plan:1' });          // no arrow
-    log({ level: 'debug', text: '→ Write src/c.mjs', ts: 'T5' });                                        // no execution
+    log({ level: 'debug', text: '→ Grep seats', ts: 'T2', executionId: 'x:n_plan:1', sub: true });
+    log({ level: 'info', text: '→ Edit src/b.mjs', ts: 'T3', executionId: 'x:n_plan:1' });
+    log({ level: 'debug', text: '[init] model=claude', ts: 'T4', executionId: 'x:n_plan:1' });
+    log({ level: 'debug', text: '→ Write src/c.mjs', ts: 'T5' });
     log({ level: 'debug', text: '→ Bash npm test', desc: 'Run the invite tests', ts: 'T6', nodeId: 'n_impl', executionId: 'x:n_impl:1' });
     orch.emit('question', { id: 'q1', kind: 'questions', nodeId: 'n_plan', executionId: 'x:n_plan:1',
       questions: [{ id: 'a', question: 'Count pending invites as seats?' }] });
@@ -131,7 +124,6 @@ test('a stray error on a parked run demotes nothing and keeps no message', async
 test('an entry with no state answers nulls', async () => {
   const row = await seeded();
   const { id } = row;
-  // The entry's own pause reason and last action (the hello summary's) are not the live state's: they stay null here.
   const entry = wired(row, { pauseReason: 'cost_pipeline', lastAction: { kind: 'pause', by: 'local', at: '2026-12-05T10:00:00.000Z' } });
   try {
     assert.deepEqual(await liveOf(id), { runId: 'uuid-LIVE', status: 'running', ...NULLS });
@@ -161,7 +153,6 @@ test('a run with no entry answers live === null', async () => {
   assert.equal(await liveOf(id), null);
 });
 
-// Chat widgets fixes C1: `finishing` says the run's saved ending is in and its teardown has not settled yet.
 const finishingOf = async (key) => {
   const r = await fetch(`${base}/api/ask/runs/${key}`);
   assert.equal(r.status, 200);
@@ -183,7 +174,7 @@ test('finishing: true from the saved ending until the run settles; false for a r
   const w = wired(working);
   try {
     assert.equal(await finishingOf(working.id), false, 'a run that still works');
-    w.status = 'done';                                  // _setStatus('done') comes before the row is saved
+    w.status = 'done';
     assert.equal(await finishingOf(working.id), false, 'a live entry already done whose row still says running');
   } finally { mod._testing.ctx.runs.delete(w.id); }
 
@@ -194,8 +185,6 @@ test('finishing: true from the saved ending until the run settles; false for a r
   } finally { mod._testing.ctx.runs.delete(s.id); }
 });
 
-// #1659 / #1493: a stop's frames are state:stopped … exec:error … state:stopped. An `exec` of a settled or pausing run
-// never reads it back as running (a hello sent then would say so).
 test('an exec frame never revives a settled or pausing entry; a starting one becomes running', async () => {
   const row = await seeded();
   for (const [was, want] of [['stopped', 'stopped'], ['done', 'done'], ['error', 'error'], ['paused', 'paused'], ['interrupted', 'interrupted'], ['pausing', 'pausing'], ['starting', 'running']]) {
@@ -208,7 +197,6 @@ test('an exec frame never revives a settled or pausing entry; a starting one bec
   }
 });
 
-// #1659: a `worca stop` rewrites no chat link, so a link still says paused. The chat's header reads the ended run.
 test('a chat\'s linked run reads the ended run row, not the link\'s stored paused', async () => {
   const { createThread, linkRun } = await import('../src/core/ask/store.mjs');
   const { getDb } = await import('../src/core/db.mjs');

@@ -1,9 +1,3 @@
-// src/cli/container-build.mjs
-// `worca container build` — the box image from the projects' environment specs (docs/environment-spec.md,
-// "Building the box image"). FROM the operator's base (WORCA_BASE_IMAGE in the container .env, else the image of
-// WORCA_TAG), plus the union of the specs. A finished image is checked for what Worca needs before the box is
-// pointed at it (WORCA_IMAGE in .env, which adds compose.image.yml); a failed build or check changes nothing.
-// Every runtime call goes through the injectable `exec`, so tests never need Docker.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -52,7 +46,7 @@ function defaultExec(cmd, args, { cwd, capture = false, env, maxBuffer = 16 * 10
 }
 
 function parse(argv) {
-  const o = { box: argv.findLast((w) => w === '--hardened' || w === '--plain')?.slice(2) ?? null };   // the last one counts
+  const o = { box: argv.findLast((w) => w === '--hardened' || w === '--plain')?.slice(2) ?? null };
   const unknown = (word) => { throw new Error(`unknown option ${word} (see: worca container build --help)`); };
   const a = flagArgs(argv, {
     value: ['--dir', '--runtime'], repeat: ['--project'],
@@ -72,7 +66,7 @@ function parse(argv) {
 
 const envReader = (dir) => {
   let body = '';
-  try { body = readFileSync(join(dir, '.env'), 'utf8'); } catch { /* no .env: every value unset */ }
+  try { body = readFileSync(join(dir, '.env'), 'utf8'); } catch {}
   return (key) => {
     const m = new RegExp(`^\\s*(?:export\\s+)?${key}\\s*=(.*)$`, 'm').exec(body);
     return m ? dotenvValue(m[1]) : '';
@@ -82,19 +76,11 @@ const envReader = (dir) => {
 // Why: docker exec skips the entrypoint: without HOME and WORCA_HOME the CLI reads another, empty home.
 const BOX_SPECS_SCRIPT = 'd="${WORCA_DATA_DIR:-/data}"; HOME="$d/home" WORCA_HOME="$d/worca" exec worca exec-env specs --json';
 
-/** The most the box's answer may be (100 tools and 200 packages per project are far below it). */
 export const BOX_SPECS_MAX_BYTES = 1024 * 1024;
 const BOX_SPECS_MAX_PROJECTS = 200;
-/** A tool from the box: a plain mise registry name only. Backend forms (npm:, pipx:, ubi:, cargo:, go:, github:…),
- *  paths, URLs and versions in the name are refused: the build runs on this machine's Docker. */
 const BOX_TOOL_RE = /^[a-z0-9][a-z0-9._+-]{0,63}$/i;
 const NAME_RE = /^[\w .-]{1,64}$/;
 
-/**
- * One project from the box, checked on this side as untrusted input: the key's shape, the spec re-normalized
- * (normalizeEnvSpec, as a stored one) with the same hash it claims, and plain tool names only.
- * @returns {{key: string, name: string, spec: object}} @throws {Error} naming the project and the problem
- */
 export function checkBoxProject(p) {
   if (!p || typeof p !== 'object' || typeof p.key !== 'string' || !PROJECT_KEY_RE.test(p.key)) throw new Error(`the box listed a project with a malformed key ${JSON.stringify(p && p.key)}`);
   const name = typeof p.name === 'string' && NAME_RE.test(p.name) ? p.name : '';
@@ -128,7 +114,6 @@ export function boxSpecs({ exec, bin, dir, env }) {
   try { return list.map(checkBoxProject); } catch (err) { return { error: `${err.message}. Nothing was built` }; }
 }
 
-/** From the box's list: the named projects (key or name), else all of them. */
 function pickFromList(all, names) {
   if (!all.length) throw new Error('no project in the hardened box has an environment spec (set one in the box: Projects › the project › Environment)');
   if (!names.length) return all;
@@ -141,7 +126,6 @@ function pickFromList(all, names) {
   return out;
 }
 
-/** The projects to build for, each with its stored spec: the named ones, else every project with a spec. */
 async function pickProjects(names) {
   const all = await listProjects();
   const nameOf = new Map(all.map((p) => [p.key, p.name]));
@@ -169,7 +153,7 @@ async function pickProjects(names) {
 async function projectsWithSpec() {
   const out = [];
   for (const p of await listProjects()) {
-    try { if (readProjectExecEnv(p.key).spec) out.push({ key: p.key, name: p.name || '' }); } catch { /* skip */ }
+    try { if (readProjectExecEnv(p.key).spec) out.push({ key: p.key, name: p.name || '' }); } catch {}
   }
   return out;
 }
@@ -183,9 +167,6 @@ function proxyHasLogin(v) {
   try { const u = new URL(s.includes('://') ? s : `http://${s}`); return Boolean(u.username || u.password); } catch { return true; }
 }
 
-/** The proxy for the build's own downloads (apt, mise, the tools), from the container .env: never a loopback one, and
- *  never one whose URL carries a login. Third-party install scripts run in the build, and a build argument also stays
- *  in the image's history. */
 function proxyBuildArgs(envFile, out, c) {
   const args = [];
   for (const k of ['HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY']) {
@@ -212,11 +193,6 @@ function describeState(st, record, base) {
   return lines.join('\n');
 }
 
-/**
- * `worca container build …`. Returns the exit code.
- * @param {string[]} argv  tokens after `container build`
- * @param {object} io      { out, c, fail }; `exec`, `dir`, `env` and `now` are injectable for tests
- */
 export async function cmdContainerBuild(argv, { out, c = (_n, s) => s, fail, exec = defaultExec, dir: dirOverride = null, env = process.env, now = () => new Date(),
   stdin = process.stdin, ask: askOverride = null } = {}) {
   let o;
@@ -226,15 +202,13 @@ export async function cmdContainerBuild(argv, { out, c = (_n, s) => s, fail, exe
   if (!existsSync(join(dir, 'compose.yml'))) { fail(`no compose files in ${dir}; run: worca container init`); return 1; }
   const envFile = envReader(dir);
   let base;
-  // WORCA_TAG as compose reads it for the box (shell over .env); WORCA_BASE_IMAGE is the container .env's alone.
   const baseEnv = (k) => (k === 'WORCA_TAG' ? composeValue(k, { env, envFile }) : envFile(k));
   try { base = boxBaseImage(baseEnv); } catch (err) { fail(err.message); return 1; }
   const record = readBoxImageRecord(dir);
   const envImage = envFile('WORCA_IMAGE');
   let state;
-  try { state = readJsonToChange(join(dir, '.worca-container.json')); } catch (err) { fail(err.message); return 1; }   // it names the box
+  try { state = readJsonToChange(join(dir, '.worca-container.json')); } catch (err) { fail(err.message); return 1; }
   const hardened = selectBox(o.box, state) === 'hardened';
-  // The hardened box's specs, read once from inside it (null: the host's projects).
   let inBox = null;
   const readBox = () => {
     const rt = detectRuntime(exec, o.runtime);
@@ -281,7 +255,6 @@ export async function cmdContainerBuild(argv, { out, c = (_n, s) => s, fail, exe
   } catch (err) { fail(err.message); return 1; }
   if (o.dryRun) { out(dockerfile.trimEnd()); return 0; }
   if (hardened) {
-    // The list came from inside the box: show all of it, and build only on a yes (or --yes in a script).
     out(`${c('bold', 'from the box')}  ${picked.map((p) => p.name || p.key).join(', ')}`);
     out(`  tools: ${spec.tools.map((t) => `${t.name}@${t.version}`).join(', ') || 'none'}`);
     out(`  apt:   ${spec.apt.join(', ') || 'none'}`);

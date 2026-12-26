@@ -1,5 +1,3 @@
-// test/requirements-ticket-import.test.mjs — what Worca takes from a ticket (plans/requirements-a61-design.md D5–D9, D14, §4). Pure:
-// no store, no tracker. Server-local dates: the fixtures use midday UTC so the day is the same in every zone the suite runs in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LIMITS } from '../src/core/requirements/spec.mjs';
@@ -166,7 +164,6 @@ test('pickDefaults (D5, D9): every criterion, every comment by a person; attachm
   assert.equal(CAP_BYTES, "Picked files are at 100 MB, a new feature's limit. Add more on the feature page.");
 });
 
-// ---- fix round 1: redaction before splitting and clipping, well-formed cuts, tolerant input ----
 const PEM = '-----BEGIN RSA PRIVATE KEY-----\nMIIabc\nMIIdef\n-----END RSA PRIVATE KEY-----';
 
 test('processTicket: a PEM block under "AC:" is hidden whole, not one line per item', () => {
@@ -193,7 +190,7 @@ test('processTicket: the title is redacted too and counted', () => {
 
 test('a cut never leaves half of an emoji', () => {
   const emoji = '\u{1F600}';
-  const d = clipDescription(emoji.repeat(LIMITS.description));   // 40,000 UTF-16 units, no paragraph break
+  const d = clipDescription(emoji.repeat(LIMITS.description));
   assert.ok(d.text.isWellFormed());
   const p = processTicket({ ...RAW(), title: `${'a'.repeat(LIMITS.title - 1)}${emoji}`, criteria: null, description: `## AC\n- ${'a'.repeat(LIMITS.item - 1)}${emoji}`,
     comments: [{ id: '1', author: 'Ann Example', created: '2026-10-21T12:00:00.000Z', body: `${'a'.repeat(IMPORT_LIMITS.commentChars - 1)}${emoji}` }] }, { tracker: 'Jira' });

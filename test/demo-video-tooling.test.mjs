@@ -1,5 +1,3 @@
-// test/demo-video-tooling.test.mjs — the demo-video tool's pure pieces: args, ports, ready line + sandbox env,
-// ffconcat/ffmpeg args, key pacing, scenario coverage of the script's prompts, the sample app's self-containment.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -81,7 +79,7 @@ test('every typed prompt has a scripted answer and title (no "[mock]" on camera)
     assert.ok(demoAskReply(p, env)?.answer, `answer for "${p}"`);
     assert.ok(demoAskReply(`Write the title for this task:\n\n${p}`, env)?.title, `title for "${p}"`);
   }
-  assert.match(demoAskReply('Fix the annual price', env).answer, /\$278/);    // the specific entry wins over "fix this"
+  assert.match(demoAskReply('Fix the annual price', env).answer, /\$278/);
 });
 
 test('the scripted "fix this" answer quotes the Team button rule exactly as styles.css has it', () => {

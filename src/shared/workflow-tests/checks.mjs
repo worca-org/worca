@@ -1,24 +1,14 @@
-// src/shared/workflow-tests/checks.mjs
-// Workflow tests (plans/workflow-tests-part2-plan.md D18): what a good result needs. Pure and browser-safe: the Basics,
-// the built-in automatic checks (counted exactly, without AI) and the verdict of one try. A Library script check is
-// only validated and labelled here; src/core/workflow-tests/result.mjs runs it on the script bench.
-
 import { quotesCheck, numbersCheck, personalCheck } from './exact-checks.mjs';
 import { andList } from '../text.mjs';
 
 export const CHECK_KINDS = Object.freeze(['words', 'sections', 'mentions', 'not-mentions', 'file', 'script', 'command', 'under', 'unchanged', 'max-files',
   'quotes', 'numbers', 'no-personal', 'links']);
-/** The kinds that read the main result's text (D25; Part 4 D93 adds three). */
 export const TEXT_KINDS = Object.freeze(['words', 'sections', 'mentions', 'not-mentions', 'quotes', 'numbers', 'no-personal']);
-/** Part 4 (D93): the kinds that compare the result with the example's files and request. */
 export const SOURCE_KINDS = Object.freeze(['quotes', 'numbers']);
-/** Part 4 (D93): the kind that calls the web; result.mjs runs it with the commands and scripts. */
 export const NETWORK_KINDS = Object.freeze(['links']);
-/** Part 4's exact kinds (P4-M1: the check dialog shows them only from Task 19). */
 export const PART4_KINDS = Object.freeze(['quotes', 'numbers', 'no-personal', 'links']);
-/** 3b (Q10, D73): the pure project checks; they read the try's change list. */
 export const SCOPE_KINDS = Object.freeze(['under', 'unchanged', 'max-files']);
-export const PROJECT_KINDS = Object.freeze(['command', ...SCOPE_KINDS]);   // 3a D57, 3b D73: only on an example with a project
+export const PROJECT_KINDS = Object.freeze(['command', ...SCOPE_KINDS]);
 export const CHECK_KIND_LABELS = Object.freeze({
   words: 'Length in words',
   sections: 'Has these sections',
@@ -35,22 +25,15 @@ export const CHECK_KIND_LABELS = Object.freeze({
   'no-personal': 'No personal data',
   links: 'Links work',
 });
-/** Board 33: the file check's name in an example with a project (D59: added, changed or renamed, never removed). */
 export const PROJECT_FILE_KIND_LABEL = 'A file with this name is added or changed';
-/** D57: "Stop the command after" (board 33), in minutes. */
 export const COMMAND_TIMEOUTS = Object.freeze([1, 5, 10, 30]);
-/** D82: when "The command passes" is met: it passes (the default, D57), or it breaks nothing that passed before. */
 export const COMMAND_MET_WHEN = Object.freeze(['passes', 'breaks-nothing']);
 const CMD_MAX = 500;
 const PATHS_MAX = 20;
 export const MAX_FILES_LIMIT = 10_000;
-/** An example's file at most (the store's rule; the editor says it before uploading, pre-merge QA B6). */
 export const EXAMPLE_FILE_MAX_BYTES = 5 * 1024 * 1024;
 const VALUE_PATH_MAX = 100;
-/** A comma-separated text or an array, as trimmed non-empty strings. */
 const listOf = (v) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []).map((x) => String(x ?? '').trim()).filter(Boolean);
-/** A path a person typed, inside the project: forward slashes, no `.` folder (`a/./b` is `a/b`), no repeated `/`; null when it
- *  leaves the project. */
 function insidePath(raw) {
   const s = String(raw).replace(/\\/g, '/').replace(/\/{2,}/g, '/');
   if (s.startsWith('/')) return null;
@@ -58,7 +41,6 @@ function insidePath(raw) {
   if (!p || /^[A-Za-z]:/.test(p) || p.split('/').includes('..') || p.length > TEXT_MAX) return null;
   return p;
 }
-/** G11: no cost limit until the person sets one. */
 export const DEFAULT_BASICS = Object.freeze({ noError: true, noHelp: true, maxCostUsd: null, maxSentBack: null });
 
 const WORDS_MAX = 1_000_000;
@@ -69,17 +51,12 @@ const CHECK_ID_RE = /^c_[a-z0-9]{1,24}$/;
 
 export const fmtUsd = (n) => `$${(Math.round(Number(n || 0) * 100) / 100).toFixed(2)}`;
 
-/** A cost a try, where cents hide it: under $0.10 three significant digits ("$0.0131"), else as fmtUsd. For the compare tiles, rows and progress cost; fmtUsd stays for limits. */
 export function fmtUsdFine(n) {
   const x = Number(n || 0);
   if (!(x > 0) || x >= 0.095) return fmtUsd(x);
   return `$${x.toFixed(Math.min(8, 2 - Math.floor(Math.log10(x))))}`;
 }
 
-/**
- * Dollars a person typed: "$15", "15,50" or "15.50" (a decimal comma or point), "1.234,50" or "1,234.50" (thousands
- * either way). Empty → null. A negative, an exponent, letters or an ambiguous "1,000" (one dollar or a thousand?) → NaN.
- */
 export function parseUsd(raw) {
   let t = String(raw ?? '').trim();
   if (t === '') return null;
@@ -103,24 +80,21 @@ export function parseUsd(raw) {
     whole = t.split(sep).join('');
   } else if (dots || commas) {
     [whole, frac] = t.split(dots ? '.' : ',');
-    if (commas && /^[1-9][0-9]{0,2}$/.test(whole) && frac.length === 3) return Number.NaN;   // "1,000"
+    if (commas && /^[1-9][0-9]{0,2}$/.test(whole) && frac.length === 3) return Number.NaN;
   }
   if (!/^[0-9]*$/.test(whole) || !/^[0-9]*$/.test(frac) || (whole === '' && frac === '')) return Number.NaN;
   return Number(`${whole || '0'}.${frac || '0'}`);
 }
 
-/** Lower case, NFKC, straight quotes, single spaces: how "must mention" texts and section names compare. */
 export function normText(s) {
   return String(s ?? '').normalize('NFKC').replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
     .toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-/** Words = whitespace-separated tokens holding a letter or a digit (markdown marks such as # - | do not count). */
 export function wordCount(text) {
   return String(text ?? '').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 }
 
-/** Drops trailing spaces, colons, dots and dashes in one pass (the regex [\s:.\-–—]+$ is quadratic on long runs). */
 function trimEndMarks(s) {
   let end = s.length;
   while (end > 0 && (/\s/.test(s[end - 1]) || ':.-–—'.includes(s[end - 1]))) end--;
@@ -128,18 +102,13 @@ function trimEndMarks(s) {
 }
 const sectionKey = (s) => trimEndMarks(normText(s).replace(/^\d+[.)]\s*/, '')).trim();
 
-// The heading readers below walk each line once. They give exactly what /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/ and
-// /^\s*\*\*(.+?)\*\*\s*:?\s*$/ gave, but those regexes backtracked cubically on a long run of spaces, and a try's
-// own output could freeze the server with one such line (final review I1).
 const isWs = (ch) => /\s/.test(ch);
-/** What `.` does not match (a line split on \r?\n can still hold these). */
 const isTerm = (ch) => ch === '\r' || ch === '\n' || ch === ' ' || ch === ' ';
 const hasTerm = (s, from, to) => {
   for (let i = from; i < to; i++) if (isTerm(s[i])) return true;
   return false;
 };
 
-/** `# Title ##` → "Title"; null when the line is not an ATX heading. */
 function atxTitle(line) {
   const n = line.length;
   let i = 0;
@@ -150,11 +119,9 @@ function atxTitle(line) {
   const wsStart = i;
   while (i < n && isWs(line[i])) i++;
   if (i === n) {
-    // Only spaces after the marks: the title is one of them (never the first), and it reads as an empty key.
     for (let k = n - 1; k > wsStart; k--) if (!isTerm(line[k])) return line[k];
     return null;
   }
-  // The trailing "  ##  " that is not part of the title: spaces, then closing marks, then spaces, read from the end.
   let end = n;
   while (end > i && isWs(line[end - 1])) end--;
   while (end > i && line[end - 1] === '#') end--;
@@ -163,14 +130,12 @@ function atxTitle(line) {
   return hasTerm(line, i, end) ? null : line.slice(i, end);
 }
 
-/** `**Title**:` → "Title"; null when the line is not only bold. */
 function boldTitle(line) {
   const n = line.length;
   let i = 0;
   while (i < n && isWs(line[i])) i++;
   if (line[i] !== '*' || line[i + 1] !== '*') return null;
   const start = i + 2;
-  // The closing ** may be followed only by spaces, one optional colon and spaces.
   let tail = n;
   while (tail > start && isWs(line[tail - 1])) tail--;
   if (tail > start && line[tail - 1] === ':') tail--;
@@ -181,7 +146,6 @@ function boldTitle(line) {
   return null;
 }
 
-/** The section keys of a markdown text: ATX headings (# …) and lines that are only bold (**…**). */
 export function headingsOf(text) {
   const out = [];
   for (const line of String(text ?? '').split(/\r?\n/)) {
@@ -194,7 +158,6 @@ export function headingsOf(text) {
 const int = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
 const cleanText = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
 const cleanPath = (v) => (typeof v === 'string' ? v.trim() : String(v ?? '').trim()).replace(/\\/g, '/');
-/** D58: a text check's optional file. {file: null} when none; {error} for a path outside the project. */
 function fileOf(raw) {
   if (raw.file == null || String(raw.file).trim() === '') return { file: null };
   const p = cleanPath(raw.file);
@@ -204,21 +167,16 @@ function fileOf(raw) {
   return { file: p };
 }
 
-/**
- * One automatic check, checked and cleaned. A valid `id` (c_…) is kept; the store gives new checks one.
- * @returns {{check: object|null, error: string|null}}
- */
 export function normaliseCheck(raw) {
   if (!raw || typeof raw !== 'object') return { check: null, error: 'a check must be an object' };
   const kind = raw.kind;
   if (!CHECK_KINDS.includes(kind)) return { check: null, error: `unknown check kind "${kind}"` };
   const id = typeof raw.id === 'string' && CHECK_ID_RE.test(raw.id) ? raw.id : null;
-  // D99: a check made from a criterion keeps its words; absent otherwise, so every existing check and fingerprint stays byte for byte.
   const said = typeof raw.said === 'string' ? raw.said.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
   const done = (fields, file = null) => ({ check: { ...(id ? { id } : {}), kind, ...fields, ...(file ? { file } : {}), ...(said ? { said } : {}) }, error: null });
   const f = TEXT_KINDS.includes(kind) ? fileOf(raw) : { file: null };
   if (f.error) return { check: null, error: f.error };
-  if (PART4_KINDS.includes(kind)) return done({}, f.file);   // D93: no fields; the text kinds may read a project file (3a Q11)
+  if (PART4_KINDS.includes(kind)) return done({}, f.file);
   if (kind === 'words') {
     const min = int(raw.min);
     const max = int(raw.max);
@@ -256,7 +214,6 @@ export function normaliseCheck(raw) {
     if (cmd.length > CMD_MAX || /[\r\n]/.test(cmd)) return { check: null, error: `the command must fit on one line of up to ${CMD_MAX} characters` };
     const t = raw.timeoutMin === undefined || raw.timeoutMin === null || raw.timeoutMin === '' ? 10 : Number(raw.timeoutMin);
     if (!COMMAND_TIMEOUTS.includes(t)) return { check: null, error: 'the time limit must be 1, 5, 10 or 30 minutes' };
-    // D82: stored only when it is not the default, so every check and example fingerprint left on "passes" stays byte for byte.
     const mw = raw.metWhen === undefined || raw.metWhen === null || raw.metWhen === '' ? 'passes' : raw.metWhen;
     if (!COMMAND_MET_WHEN.includes(mw)) return { check: null, error: 'pick when the command is met: it passes, or it breaks nothing that passed before' };
     return done({ cmd, timeoutMin: t, ...(mw === 'breaks-nothing' ? { metWhen: mw } : {}) });
@@ -286,7 +243,6 @@ export function normaliseCheck(raw) {
     return done({ patterns });
   }
   if (kind === 'max-files') {
-    // A whole number or a string of digits only: never `true` (1), `[5]` (5) or other values Number() would turn into one.
     const n = typeof raw.max === 'number' ? raw.max : typeof raw.max === 'string' && /^\s*\d+\s*$/.test(raw.max) ? Number(raw.max) : Number.NaN;
     if (!Number.isInteger(n) || n < 0 || n > MAX_FILES_LIMIT) return { check: null, error: `the most files must be a whole number from 0 to ${MAX_FILES_LIMIT}` };
     return done({ max: n });
@@ -305,7 +261,6 @@ export function normaliseCheck(raw) {
   return done({ key, params });
 }
 
-/** The check in plain words, as the editor and the results list it (C5 for a script). */
 export function checkLabel(check, { scriptName = null } = {}) {
   const c = check || {};
   const inFile = (s) => (c.file ? `${s} in ${c.file}` : s);
@@ -313,7 +268,7 @@ export function checkLabel(check, { scriptName = null } = {}) {
     if (c.min !== null && c.max !== null) return inFile(`Length is ${c.min} to ${c.max} words`);
     return inFile(c.min !== null ? `Length is at least ${c.min} words` : `Length is at most ${c.max} words`);
   }
-  if (c.kind === 'sections') return inFile(c.names.length === 1 ? `Has the section ${c.names[0]}` : `Has the sections ${andList(c.names)}`);   // C20
+  if (c.kind === 'sections') return inFile(c.names.length === 1 ? `Has the section ${c.names[0]}` : `Has the sections ${andList(c.names)}`);
   if (c.kind === 'mentions') return inFile(`Mentions "${c.text}"`);
   if (c.kind === 'not-mentions') return inFile(`Does not mention "${c.text}"`);
   if (c.kind === 'file') return `Has a file named ${c.name}`;
@@ -335,8 +290,6 @@ const fileMatches = (want, rel) => {
   return r === w || r.split('/').pop() === w;
 };
 
-/** One name against one pattern segment: `*` any characters, `?` one. Greedy with one backtrack point, no regex (a try's
- *  paths and a person's patterns must never be able to stall the server: final review I1's lesson). */
 function nameMatches(p, s) {
   let i = 0;
   let j = 0;
@@ -352,26 +305,18 @@ function nameMatches(p, s) {
   return i === p.length;
 }
 
-/**
- * D73: does a changed `path` (relative, forward slashes) match a person's `pattern`? As .gitignore: `**` = any folders (also
- * none, in the middle too), `*` and `?` inside one name; a pattern with no `/` (a trailing one aside) = that name at any depth;
- * a trailing `/` or `/**` = everything inside that folder (not a file of that name); a pattern with no `*` or `?` = that path
- * and everything inside it (`test/fixtures` covers `test/fixtures/a.json`). Case-sensitive, as git is.
- * Segment by segment over a set of positions: linear in the path for a fixed pattern.
- */
 export function pathMatches(pattern, path) {
   const raw = String(pattern || '');
   let pat = raw.replace(/\/+$/, '');
   if (!pat) return false;
-  const folder = pat !== raw;   // a trailing `/`: only what is inside
-  if (!pat.includes('/')) pat = `**/${pat}`;   // decided before the trailing `/` becomes `/**`, so `fixtures/` is at any depth too
+  const folder = pat !== raw;
+  if (!pat.includes('/')) pat = `**/${pat}`;
   let ps = pat.split('/');
-  // A trailing `**` stands for at least one name: `dir/**` is what is inside dir. It is dropped and asked for as "inside" below.
   let end = ps.length;
   while (end > 0 && ps[end - 1] === '**') end -= 1;
   const insideOnly = folder || (end > 0 && end < ps.length);
   if (end > 0) ps = ps.slice(0, end);
-  const orInside = insideOnly || !/[*?]/.test(raw);   // no glob: the path itself or what is inside it
+  const orInside = insideOnly || !/[*?]/.test(raw);
   const xs = String(path || '').split('/');
   const n = ps.length;
   const closure = (set) => {
@@ -387,7 +332,7 @@ export function pathMatches(pattern, path) {
   };
   let cur = closure([0]);
   for (const [k, x] of xs.entries()) {
-    if (orInside && k > 0 && cur.has(n)) return true;   // the pattern matched a folder and this name is inside it
+    if (orInside && k > 0 && cur.has(n)) return true;
     const next = new Set();
     for (const i of cur) {
       if (i >= n) continue;
@@ -404,11 +349,6 @@ const clipPath = (p) => (p.length > VALUE_PATH_MAX ? `${p.slice(0, VALUE_PATH_MA
 const changedValue = (bad) => `Changed ${clipPath(bad[0])}${bad.length > 1 ? ` and ${bad.length - 1} more` : ''}`;
 const filesValue = (n) => (n === 0 ? 'No files' : n === 1 ? '1 file' : `${n} files`);
 
-/**
- * A built-in check on one try's result (D25). `changes` (3b D73): the try's change list, `{ touched, total }`, null without a project. `text`: the main result (null when the try left none); `files`: the
- * result folder's paths (`work/…`). A script check is not run here: result.mjs runs it on the bench.
- * @returns {{met: boolean, value: string}}
- */
 export function runCheck(check, { text = null, files = [], changes = null, sources = '' } = {}) {
   if (TEXT_KINDS.includes(check.kind) && (typeof text !== 'string' || !text.trim())) return { met: false, value: 'No result' };
   if (check.kind === 'quotes') return quotesCheck(text, sources);
@@ -444,10 +384,9 @@ export function runCheck(check, { text = null, files = [], changes = null, sourc
       : changes.touched.filter((p) => check.patterns.some((pat) => pathMatches(pat, p)));
     return bad.length ? { met: false, value: changedValue(bad) } : { met: true, value: 'Met' };
   }
-  throw new Error(`runCheck: "${check.kind}" is not a built-in check`);   // script and command: result.mjs runs them
+  throw new Error(`runCheck: "${check.kind}" is not a built-in check`);
 }
 
-/** @returns {{basics: object|null, error: string|null}} */
 export function normaliseBasics(raw) {
   const b = raw && typeof raw === 'object' ? raw : {};
   const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
@@ -468,7 +407,6 @@ export function normaliseBasics(raw) {
 
 const sentBackLabel = (n) => (n === 0 ? 'Never sent back for fixes' : `Sent back for fixes at most ${n === 1 ? 'once' : `${n} times`}`);
 
-/** The Basics an example checks, in board order (only those switched on). */
 export function basicsList(basics) {
   const b = basics || DEFAULT_BASICS;
   const out = [];
@@ -479,24 +417,16 @@ export function basicsList(basics) {
   return out;
 }
 
-/** U-T11 (F5, D10): why a try whose review loop ran out of rounds does not count as finished without an error. */
 const loopLimitText = (rounds) => {
   const n = Number(rounds) || 0;
-  const sent = n === 0 ? 'asked for changes' : `sent it back ${n === 1 ? '1 time' : `${n} times`}`;   // a loop allowed no send-back
+  const sent = n === 0 ? 'asked for changes' : `sent it back ${n === 1 ? '1 time' : `${n} times`}`;
   return `The checker ${sent} and the loop stopped at its limit, so the result is the checker's last review.`;
 };
 
-/**
- * The verdict of one try (D18): it passes only when every Basic switched on and every automatic check is met.
- * @param {{basics: object}} example
- * @param {{status: string, costUsd: number, durationMs: number|null, sentBack: number, help: Array<{kind:string, question:string}>, failReason: string|null}} facts
- * @param {Array<{id:string, label:string, met:boolean, value:string, error?:string}>} [checkResults]
- * @param {{name?: string|null, source?: string|null, words?: number|null}} [result]
- */
 export function judgeTry(example, facts, checkResults = [], result = {}) {
   const f = facts || {};
   const b = (example && example.basics) || DEFAULT_BASICS;
-  const loopLimit = f.loopLimit && typeof f.loopLimit === 'object' ? f.loopLimit : null;   // U-T11 (F5)
+  const loopLimit = f.loopLimit && typeof f.loopLimit === 'object' ? f.loopLimit : null;
   const finished = f.status === 'done' && !f.failReason && !loopLimit;
   const help = Array.isArray(f.help) ? f.help : [];
   const basics = basicsList(b).map(({ key, label }) => {
@@ -519,19 +449,11 @@ export function judgeTry(example, facts, checkResults = [], result = {}) {
     checks,
     facts: { status: f.status || null, costUsd: Number(f.costUsd || 0), durationMs: f.durationMs ?? null,
       sentBack: Number(f.sentBack || 0), help, failReason: f.failReason || null, ...(loopLimit ? { loopLimit } : {}),
-      ...(Array.isArray(f.asked) ? { asked: f.asked } : {}) },   // U-T12 (F23): an older try has none: unknown, not "nothing"
+      ...(Array.isArray(f.asked) ? { asked: f.asked } : {}) },
     result: { name: result.name ?? null, source: result.source ?? null, words: result.words ?? null },
   };
 }
 
-/**
- * D57: the value of a command check (board 36: "213 passed", "212 passed, 1 failed"). node:test's and TAP's counts become
- * that sentence; otherwise the last line that counts passed or failed tests; otherwise the last line. Colours removed.
- */
-/**
- * Boards 36, 40, 44 (mock browser check, finding 5): the tests Worca read from a command's output (test-output.mjs's result) as
- * "2 passed, 1 failed": its counts, else its lists when they name every test. '' when it read nothing it can count.
- */
 export function testsSummary(tests) {
   if (!tests || !tests.format) return '';
   const c = tests.counts;

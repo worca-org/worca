@@ -1,10 +1,3 @@
-// test/ui-design-engine-gate.test.mjs — Design P8 Task 2 (L8.1, L8.3, L8.25): a new design meets the engine gate
-// (library.mjs makeDesign, which startDesign uses for a new design). A 409 `engine-gated` or `engine-refused` from POST
-// /api/design opens one consent dialog; Allow unguarded re-posts the engine the dialog named, Use Claude re-posts
-// `engine: 'claude'`, and the result says what came of it: `{ok: true, id}`, `{ok: false, error}` with the server's
-// words, or `{ok: false, error: '', canceled: true}` for Cancel and Escape. Plain DOM in jsdom with a fake fetch (a queue
-// of POST replies) and a fake clock; nothing reaches a server.
-
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -35,12 +28,6 @@ const created = (id) => [201, { design: { id }, threadId: null }];
 
 const FIRST = { kind: 'web', fast: true, title: 'A landing page' };
 
-// rig(replies) -> {doc, win, tick, posts, run, gate, keydown, dialog, buttons, press}. `replies` is the queue of
-// [status, body] answers to POST /api/design, one per post (a post past the end answers 500); `posts` records each
-// post's body.
-// run(body = FIRST, engine = () => null) -> the promise of makeDesign({doc, fetch, body, engine, onGate: (g) => { gate = g; }});
-// gate() -> the open dialog's handle, or null.
-// Each rig pushes { destroy: () => gate?.close() } onto `made`, so afterEach closes a dialog a test leaves open.
 function rig(replies) {
   const clock = fakeClock();
   const dom = trackDom(new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' }));
@@ -226,7 +213,6 @@ test('startDesign posts kind/fast/title/projectKey, keeps the start and navigate
   const fail = await bad.go({ kind: 'web', text: 'x' });
   assert.equal(fail.ok, false);
   assert.deepEqual(bad.nav, []);
-  // An answer that lands after the page was left (`alive()` false): the design is made, the person stays where they are.
   const left = mk([created('d_c')]);
   assert.deepEqual(await left.go({ kind: 'web', text: 'A tea shop page', alive: () => false }), { ok: true, id: 'd_c' });
   assert.deepEqual(left.nav, [], 'the person is not pulled to the design');

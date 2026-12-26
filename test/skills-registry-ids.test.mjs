@@ -1,4 +1,3 @@
-// test/skills-registry-ids.test.mjs — skill identity (skills registry design §3.1): names, ids, generated-plugin names.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

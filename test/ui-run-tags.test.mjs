@@ -1,6 +1,3 @@
-// test/ui-run-tags.test.mjs — run tags in the web UI: the tag line under the state line on both run pages, its picker,
-// and the Details strip without a Labels or Cost tags cell. The New run form's tests (project defaults, payload, reset after a start, an Ask handoff) are in
-// test/ui-run-tags-new-run.test.mjs, booted with New run's target. The run pages use the shared helpers.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
@@ -64,7 +61,7 @@ test('live run: a missing mandatory key slot opens the picker at that key; choos
     if (url.startsWith('/api/tags')) return okRes({ keys: [], values: {} });
     return null;
   } });
-  helloRun(ctx, { runId: 'run-t3', pipelineId: 'aaaa0003', tags: [], projectDir: '/tmp/tag-dims-proj' });   // a fresh dir: the shared app caches dimensions per dir
+  helloRun(ctx, { runId: 'run-t3', pipelineId: 'aaaa0003', tags: [], projectDir: '/tmp/tag-dims-proj' });
   ctx.go('running/run-t3');
   await ctx.settle(6);
   const doc = ctx.window.document;

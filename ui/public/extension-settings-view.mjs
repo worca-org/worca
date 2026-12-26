@@ -1,5 +1,3 @@
-// ui/public/extension-settings-view.mjs — Settings → General → "Browser extension" (docs/browser-extension.md).
-// A detached element: no fetch, no listeners — app.js owns I/O and the Revoke clicks ([data-revoke]).
 import { copyButton } from './copy-button.mjs';
 import { h } from './dom.mjs';
 
@@ -43,7 +41,6 @@ export function renderExtensionPairings(data, { doc = document } = {}) {
   return root;
 }
 
-/** chrome | edge | firefox from a user agent (Edge's UA also says Chrome, so Edg/ first). Anything else → chrome. */
 export function detectBrowser(ua) {
   const s = String(ua || '');
   if (/\bEdg(e|A|iOS)?\//.test(s)) return 'edge';
@@ -53,8 +50,6 @@ export function detectBrowser(ua) {
 
 const validInstall = (d) => d && typeof d === 'object' && Array.isArray(d.builds) && d.builds.every((b) => b && BROWSERS[b.browser]);
 
-/** Settings → Browser extension → Install. `data` is GET /api/extension/install; `browser` the tab to open on.
- *  Tabs carry [data-xi-browser] and Copy path carries [data-copy-path]: app.js owns the clicks (selectInstallBrowser, clipboard). */
 export function renderExtensionInstall(data, { doc = document, browser = 'chrome' } = {}) {
   const make = (tag, cls, text) => h(doc, tag, cls, text);
   const root = make('div', 'xi');
@@ -122,7 +117,6 @@ export function renderExtensionInstall(data, { doc = document, browser = 'chrome
   return root;
 }
 
-/** Show one browser's panel; the tab state follows (.on + aria-selected, roving tabindex). */
 export function selectInstallBrowser(root, browser) {
   for (const t of root.querySelectorAll('[data-xi-browser]')) {
     const on = t.dataset.xiBrowser === browser;

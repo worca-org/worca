@@ -1,12 +1,3 @@
-// test/ui-settings-ask.test.mjs
-// Settings "Ask Worca" card: the GET paint, the exact save POST body (the two
-// ask keys ALONE — never with root/budget), client-side validation, the server
-// error surfacing, the No-cap checkbox (stored null = no cap) and Use defaults
-// (the '' clear-to-default wire value). Boots the REAL app.js against the REAL
-// index.html under jsdom (boot copied from test/ui-settings-budget.test.mjs:33-71,
-// with its `onPost` hook replaced by a `postResponse` override).
-// Everything is a fetch stub — nothing touches disk, so this suite deliberately
-// does NOT sandbox HOME/WORCA_HOME.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,14 +9,12 @@ import { fieldErrorText, cardAlertOf, edit, lastToast } from './helpers/feedback
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const DAY = 86400000;
 
-// $41.23 of a $50 weekly cap — the /api/budget snapshot the readout renders.
 const okBudget = () => ({
   pipelineLimitUsd: null, totalLimitUsd: 50, resetPeriod: 'weekly',
   windowStartMs: Date.now() - 3 * DAY, windowEndMs: Date.now() + 4 * DAY,
@@ -33,7 +22,6 @@ const okBudget = () => ({
   remainingUsd: 8.77, blocked: false,
 });
 
-// GET /api/settings: the ask keys at their defaults (400 turns, no cost cap), no budget limits.
 const GET_BODY = () => ({
   root: '/w', projectsRoot: '/p', projectsRootDefault: '/p', default: {}, chat: {},
   pipelineCostLimitUsd: null, totalCostLimitUsd: null, costLimitResetPeriod: 'monthly',
@@ -41,8 +29,6 @@ const GET_BODY = () => ({
   askWeb: { enabled: false, allowedDomains: [], search: null },
 });
 
-// The server's storage semantics: '' clears to the default (400 turns / no cap),
-// null stays null ("no cap"), anything else is stored as posted.
 const resolveAsk = (body) => {
   const out = {};
   if ('askMaxTurns' in body) out.askMaxTurns = body.askMaxTurns === '' ? 400 : body.askMaxTurns;
@@ -50,10 +36,6 @@ const resolveAsk = (body) => {
   return out;
 };
 
-// GET /api/ask/history: the counts the "Delete all chat history" flow quotes.
-// `history` is MUTABLE — the DELETE arm zeroes it the way the server would, so
-// the refetch after a delete paints the empty state.
-// `get` overrides keys of the GET /api/settings body (and of the save response built from it).
 async function boot({ postResponse, history = { threads: 3, worktrees: 2, attachments: 5, inFlight: 0 }, deleteResponse, get = {} } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
@@ -92,7 +74,7 @@ async function boot({ postResponse, history = { threads: 3, worktrees: 2, attach
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -141,7 +123,6 @@ test('ui-settings-ask: Save posts exactly the two ask keys', async () => {
 });
 
 test('clearing ask limits: No cap ticked posts null and disables the field, unticked with an empty amount posts the clear value and paints No cap back, Use defaults posts empty strings', async () => {
-  // One boot per row (cuts the count, not the time).
   await checkRows([
     { name: 'ui-settings-ask: No cap unticked with the amount left empty posts the clear value and paints No cap back', run: async () => {
       const { $, posts, tick, openSettings } = await boot();
@@ -205,7 +186,6 @@ test('ui-settings-ask: client validation short-circuits the POST', async () => {
 });
 
 test('a server 400 naming a field (turn limit or a web field) lands verbatim on that input: aria-invalid, focus, no card alert, Save stays enabled for the retry', async () => {
-  // One boot per row (cuts the count, not the time).
   await checkRows([
     { name: 'ui-settings-ask: a server 400 lands verbatim on the field it names', run: async () => {
       const { window, $, tick, openSettings } = await boot({
@@ -242,10 +222,7 @@ test('a server 400 naming a field (turn limit or a web field) lands verbatim on 
   ]);
 });
 
-// ---- Chat history block ("Delete all chat history") ------------------------
-
 test('clearing chat history: the button refetches counts and opens a danger confirm; Cancel deletes nothing, Confirm sends ONE DELETE /api/ask/threads and refreshes the counts', async () => {
-  // One boot per row (cuts the count, not the time).
   await checkRows([
     { name: 'ui-settings-ask: the button refetches the counts, opens a danger confirm, and Cancel deletes nothing', run: async () => {
       const { window, $, historyGets, deletes, tick, openSettings } = await boot({
@@ -356,7 +333,6 @@ test('ui-settings-ask: Start runs without asking sits above the reply switch, pa
 });
 
 test('the web section posts askWeb only when touched (trimmed, blank lines dropped)', async () => {
-  // One boot per row (cuts the count, not the time).
   await checkRows([
     { name: 'ui-settings-ask: web fields paint, and a touched card posts askWeb (trimmed, blank lines dropped)', run: async () => {
       const { window, $, posts, tick, openSettings } = await boot({ get: { askWeb: { enabled: true, allowedDomains: ['docs.example.com', '*.mdn.io'], search: { url: 'https://s.example/?q={query}', key: '${BRAVE_API_KEY}', keyVar: 'BRAVE_API_KEY', keyHeader: 'X-Subscription-Token', keyPrefix: '' } } } });
@@ -382,14 +358,13 @@ test('the web section posts askWeb only when touched (trimmed, blank lines dropp
 });
 
 test('web off posts an explicit off; "Any site, without asking" paints and posts anyHost', async () => {
-  // One boot per row (cuts the count, not the time).
   await checkRows([
     { name: 'ui-settings-ask: toggling web off posts an explicit off', run: async () => {
       const { window, $, posts, tick, openSettings } = await boot();
       await openSettings();
       $('#askWebEnabled').checked = true; $('#askWebEnabled').dispatchEvent(new window.Event('change', { bubbles: true }));
       $('#askWebEnabled').checked = false; $('#askWebEnabled').dispatchEvent(new window.Event('change', { bubbles: true }));
-      edit(window, $('#askMaxTurns'), '55');            // the web toggle is back where it was: make the card dirty
+      edit(window, $('#askMaxTurns'), '55');
       $('#askLimitsSave').click(); await tick();
       assert.deepEqual(posts[0].askWeb, { enabled: false, anyHost: false, allowedDomains: [], search: null });
     } },

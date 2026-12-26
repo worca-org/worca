@@ -1,6 +1,3 @@
-// test/ui-chat-home-app.test.mjs — the Chat home inside the booted app: the feature block mounts in P1's [data-chat-home],
-// its cards arm the composer's intent / design-format add-ons (each registered once, before the page is built), a
-// design send starts a design through POST /api/design, and More actions reads the switches the app fetched.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,7 +11,6 @@ import { _resetDesignStartSettings } from '../ui/public/design/start-settings.mj
 
 const app = useSharedApp({ before, beforeEach, after });
 const openRunPage = runPageOn(app);
-// The run-page ctx, off Chat: the test's own go('chat/new') is then a new visit of the home, which reads every loader.
 const bootApp = async (opts) => {
   const ctx = await openRunPage(opts);
   ctx.go('runs');
@@ -50,7 +46,7 @@ function arms({ history = [], threads = [], settings = { chat: { scriptTools: fa
 const bootChat = async (o = {}, { designOn = null } = {}) => {
   const ctx = await bootApp({ fetchHandler: arms(o) });
   if (designOn != null) applyFlags({ design: designOn }, ctx.window.document);
-  ctx.go('chat/new');                           // P1: #chat/new is always the home (a bare #chat from another page reopens the last chat)
+  ctx.go('chat/new');
   await ctx.settle(6);
   return ctx;
 };
@@ -190,7 +186,6 @@ test('an armed card shows the gear beside the model, its panel opening up and en
   assert.equal(lead().querySelector('.dz-set'), null, 'not in the chip');
   const btn = gear.querySelector('.dz-set-btn');
   assert.deepEqual([typeof btn.dataset.tip, btn.hasAttribute('title')], ['string', false], 'the bar\'s styled tip, no native title');
-  // up-end: the panel's right edge is the gear's (jsdom lays nothing out: the boxes are given).
   btn.getBoundingClientRect = () => ({ left: 600, right: 632, top: 700, bottom: 732, width: 32, height: 32, x: 600, y: 700 });
   Object.defineProperty(gear.querySelector('.dz-set-pop'), 'offsetWidth', { configurable: true, get: () => 264 });
   btn.click();
@@ -354,10 +349,6 @@ test('leaving Chat drops an armed design format: Runs and back shows no chip, an
   assert.equal(lead.querySelector('.chat-design-format'), null, 'New chat drops the format');
 });
 
-// Your designs (the Design tab's foot): the list opens under the cards, on the home. The shared app builds the home
-// once per file and fresh() clears storage but not the block's open state. The design sends above land on #design/d_x,
-// which no design answers, so the app goes on to #design: the list opens. Each case closes it first, and settles and
-// closes it in a finally.
 const TWELVE = Array.from({ length: 12 }, (_, i) => ({ id: `d_${String(i + 1).padStart(12, '0')}`, title: `Design ${i + 1}`, kind: 'web', status: 'done', updatedAt: '2026-11-05T10:00:00Z', costUsd: 0, thumb: null }));
 const designsArms = (list) => (url, opts = {}) => (String(opts.method || 'GET').toUpperCase() === 'GET' && url === '/api/design'
   ? Promise.resolve({ ok: true, status: 200, json: async () => list, text: async () => JSON.stringify(list) }) : arms({})(url, opts));
@@ -397,12 +388,11 @@ test('Your designs opens the list under the cards: the address, the history and 
     ctx.dispatch({ type: 'hello', runs: [] });
     await ctx.settle(6);
     assert.equal(designGets(ctx), base + 2, 'a hello reloads the list');
-    // A tile opens its design's chat through app.js's design navigation (openDesignChat reads the design first).
     const read = () => ctx.calls.filter((c) => c.url === `/api/design/${TWELVE[0].id}`).length;
     assert.equal(read(), 0, 'precondition: the design was not read');
     homeTiles(doc)[0].dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
     assert.equal(read(), 1, 'the tile opens its design');
-    await ctx.settle(6);   // no design answers the read: the home stays with the list open (D12), closed below
+    await ctx.settle(6);
   } finally {
     closeDesigns(doc);
   }
@@ -483,7 +473,7 @@ test('Add project: the More item and the scope menu\'s entry open the dialog on 
   doc.getElementById('proj-add-save').click(); await flush();
   assert.equal(doc.getElementById('project-add-modal').classList.contains('hidden'), true);
   assert.equal(doc.querySelector('[data-chat-page] [data-ask-scope-btn] .ask-scope-label').textContent, 'site', 'askPanel.setScope (P4b)');
-  ctx.window.__projects.openAddProject(); await flush();        // what the scope menu's Add project… calls
+  ctx.window.__projects.openAddProject(); await flush();
   assert.equal(doc.getElementById('project-add-modal').classList.contains('hidden'), false);
   assert.equal(doc.getElementById('proj-add-tab-new').getAttribute('aria-selected'), 'true');
   name.value = 'docs'; name.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
@@ -491,9 +481,6 @@ test('Add project: the More item and the scope menu\'s entry open the dialog on 
   assert.equal(doc.querySelector('[data-chat-page] [data-ask-scope-btn] .ask-scope-label').textContent, 'docs', 'the scope menu path scopes the chat too (S-P2-5)');
 });
 
-// A child that boots app.js onto the Chat home under jsdom and never closes its window — as several app-booting suites
-// do (test/ui-history-workspace-pr.test.mjs). An interval created through the jsdom window is never unref'd, so the child
-// (and `npm test`, which waits for every test file to exit) would hang for ever.
 const CHILD = `
 import { pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
@@ -546,7 +533,7 @@ test('an intent riding a send in flight never follows the logo to a new chat: th
   doc.querySelector('[data-chat-page] [data-ask-send]').click();
   await ctx.settle(8);
   assert.equal(ctx.window.location.hash, '#chat/ask_0000000a', 'the send made its chat; its message POST is still out');
-  ctx.go('chat/new');                                               // the worca logo
+  ctx.go('chat/new');
   await ctx.settle(8);
   assert.equal(doc.querySelector('[data-chat-page] .chat-intent'), null, 'the intent stayed with the chat its send created');
   release();

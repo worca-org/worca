@@ -1,7 +1,3 @@
-// test/api-proxy-sidecar.test.mjs — Settings › Network proxy over HTTP in a container with the egress sidecar (#1619):
-// /api/proxy/status|login|logout|test|settings|detect forward to the sidecar, the password passes through the server
-// in memory only, nothing is written in the box, and agent callers are still refused. Real server, real sidecar,
-// the fake NTLM proxy; no Docker.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -24,7 +20,7 @@ const call = async (method, p, b) => {
   const r = await fetch(`${base}${p}`, { method, headers: { 'Content-Type': 'application/json' }, body: b === undefined ? undefined : JSON.stringify(b) });
   const text = await r.text();
   let body = {};
-  try { body = JSON.parse(text); } catch { /* not JSON */ }
+  try { body = JSON.parse(text); } catch {}
   return { status: r.status, body, text };
 };
 
@@ -40,7 +36,6 @@ before(async () => {
   origin = await echoOrigin();
   fake = await startFakeUpstream({ originPort: origin.port });
   side = await startSidecar({ HTTPS_PROXY: fake.url() });
-  // The box's environment from compose.proxy.yml.
   process.env.WORCA_EGRESS_API_URL = `http://127.0.0.1:${side.apiPort}`;
   process.env.WORCA_EGRESS_SECRET = SECRET;
 });
@@ -88,7 +83,7 @@ test('an agent caller is still refused before anything reaches the sidecar', asy
   try {
     const r = await call('POST', '/api/proxy/login', { domain: 'Domain', user: 'User', password: 'Password' });
     assert.equal(r.status, 403);
-    assert.match(r.body.code, /AGENT/);   // refused by the server's agent guard
+    assert.match(r.body.code, /AGENT/);
   } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; }
   assert.equal((await side.api('GET', '/v1/status')).body.login, null, 'the sidecar never saw it');
 });

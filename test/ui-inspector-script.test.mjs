@@ -1,4 +1,3 @@
-// test/ui-inspector-script.test.mjs — the script inspector (spec §10.3): pure DOM, no composer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

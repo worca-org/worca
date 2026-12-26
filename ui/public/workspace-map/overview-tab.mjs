@@ -1,5 +1,3 @@
-// ui/public/workspace-map/overview-tab.mjs — the first tab of a workspace: its projects and description, its numbers, the team repository
-// it reports to, and the Team tab.
 import { jsonResult, refusalText } from '../http.mjs';
 import { kindChip } from '../run-kind.mjs';
 import { paintMcpResolution } from '../mcp-view.mjs';
@@ -19,8 +17,6 @@ export function createWorkspaceOverview({ deps }) {
     refreshSyncChips, paintWsPolicyLines, wsParamFor, workspaceById,
   } = deps;
 
-  // The open workspace page's metrics block (the members table with the home actions) and its
-  // METRICS HOME card. `w` is the /scopes workspace entry, or undefined when the payload lacks it.
   function paintWdMetrics(w) {
     if (!deps.wsDetail || !deps.wsDetail.screen) return;
     const screen = deps.wsDetail.screen;
@@ -54,11 +50,7 @@ export function createWorkspaceOverview({ deps }) {
   async function openWsHomeSheet(workspaceId) {
     const w = (await loadTmScopes({ force: true })).workspaces.find((x) => x.id === workspaceId);
     if (!w) return;
-    // metrics-scan answers 400 when a member folder is missing — exactly when the page shows
-    // "missing projects" — so an unchecked r.ok opened an empty picker with no explanation.
     const { ok, data: j } = await jsonResult('POST', '/api/workspaces/metrics-scan', { projectPaths: w.projectPaths });
-    // Same defence renderWsMetricsRow applies (`const home = ws.home || { state: 'unset' }`): a
-    // workspace with no home at all has no `home` object, and `w.home.path` would throw here.
     const home = w.home || { state: 'unset', path: null };
     const body = renderMetricsHomePicker(Array.isArray(j.members) ? j.members : [], { selectedPath: home.path ?? null, doc: document });
     if (!ok) {
@@ -66,7 +58,6 @@ export function createWorkspaceOverview({ deps }) {
     }
     let chosen = home.path ?? null;
     body.addEventListener('change', (e) => { if (e.target.name === 'tm-home') chosen = e.target.value; });
-    // "Enable now…" inside the sheet: enable, then reopen the sheet with fresh scan results.
     body.addEventListener('click', (e) => {
       const b = e.target.closest('.tm-enable-now');
       if (!b) return;
@@ -87,13 +78,11 @@ export function createWorkspaceOverview({ deps }) {
     if (ok) { closePluginModal(); await paintWsMetricsRows(true); return; }
     const list = document.querySelector('#plugin-modal .tm-home-list');
     if (!list) return;
-    // One error line, reused, instead of a new node per failed save.
     let err = list.parentElement.querySelector('.tm-home-err');
     if (!err) { err = Object.assign(document.createElement('small'), { className: 'hint err tm-home-err' }); list.after(err); }
     err.textContent = status ? data.error || 'Could not save the metrics home.' : refusalText(status);
   }
 
-  // ---- Overview tab: the stat cards, the projects, the description ----
   function buildWdOverview(sec, id) {
     sec.innerHTML = '';
     sec.classList.add('pd-sec-overview', 'wd-sec-overview');
@@ -103,7 +92,6 @@ export function createWorkspaceOverview({ deps }) {
     const missing = Array.isArray(w.exists) ? w.exists.filter((e) => !e).length : 0;
     const grid = document.createElement('div');
     grid.className = 'pd-ov-grid';
-    // "On disk" is the normal case, so the sub names the members instead and only a missing one is called out.
     const shortNames = paths.map((path, i) => {
       const k = Array.isArray(w.projectKeys) ? w.projectKeys[i] : null;
       const pr = k ? projectByKey(k) : null;
@@ -112,9 +100,7 @@ export function createWorkspaceOverview({ deps }) {
     const projCard = pdStatCard('projects', 'Projects', String(paths.length), missing ? `${missing} missing on disk` : shortNames.join(' · '));
     if (missing) projCard.querySelector('.pd-ov-sub').classList.add('pd-ov-missing');
     grid.appendChild(projCard);
-    // The Workspaces list's rollup sentence, as a card: the worst state up front, Sync all (N).
     grid.appendChild(pdBranchCard('branches', 'Branches'));
-    // The team half: one card each, filled by the scopes painters; a click lands on the Team tab.
     for (const which of ['metrics', 'policy']) {
       const card = pdStatCard(which, which === 'metrics' ? 'Metrics home' : 'Policy home', '…', 'checking…', { tag: 'button' });
       card.classList.add('pd-ov-link');
@@ -122,16 +108,13 @@ export function createWorkspaceOverview({ deps }) {
       card.addEventListener('click', () => { location.hash = `workspaces/${wsParamFor(id, 'team')}`; });
       grid.appendChild(tagLevel(card, 'expert'));
     }
-    // The date alone at card size (a full timestamp wraps to two lines); the time and the creation date ride the sub.
     const [upDate, upTime] = w.updatedAt ? String(fmtDate(w.updatedAt)).split(', ') : ['—', ''];
     grid.appendChild(pdStatCard('updated', 'Updated', upDate, [upTime, w.createdAt ? `created ${String(fmtDate(w.createdAt)).split(', ')[0]}` : ''].filter(Boolean).join(' · ')));
     sec.appendChild(grid);
-    void mountWorkspacePrSetting(sec.appendChild(document.createElement('section')), { workspaceId: id });   // Pull requests: the workspace's own pr.open
-    // wsDetail is set before the tab builds, so the card can paint at once (and again per status read).
+    void mountWorkspacePrSetting(sec.appendChild(document.createElement('section')), { workspaceId: id });
     paintPdBranchCards();
     void refreshSyncChips();
 
-    // Projects: every member once, each a hop to its project page (a registered one).
     const members = document.createElement('section');
     members.className = 'card wd-members';
     const mh = document.createElement('div');
@@ -161,7 +144,6 @@ export function createWorkspaceOverview({ deps }) {
       p.title = path;
       row.append(name, p);
       if (row.tagName === 'BUTTON') { const chev = document.createElement('span'); chev.className = 'wd-member-chev'; chev.innerHTML = CHEVRON_RIGHT_SVG; row.appendChild(chev); }
-      // Remove sits BESIDE the row (the row itself is a button for a registered project).
       const item = document.createElement('div');
       item.className = 'wd-member-item';
       const rm = document.createElement('button');
@@ -177,7 +159,6 @@ export function createWorkspaceOverview({ deps }) {
     if (rescan) members.appendChild(renderWsRescan(rescan));
     sec.appendChild(members);
 
-    // Description: markdown by contract (the scanner template), edited in place.
     const desc = document.createElement('section');
     desc.className = 'card ws-desc wd-desc';
     const dh = document.createElement('div');
@@ -199,11 +180,9 @@ export function createWorkspaceOverview({ deps }) {
       + '<div class="ws-desc-preview md-preview viewer" hidden></div>'
       + '<div class="actions" style="justify-content:flex-end;margin-top:10px">'
       + '<button type="button" class="ws-desc-cancel btn btn-sm">Cancel</button>'
-      + '<button type="button" class="ws-desc-save btn btn-primary btn-sm">Save</button></div>';   // static markup
+      + '<button type="button" class="ws-desc-save btn btn-primary btn-sm">Save</button></div>';
     desc.append(dh, view, pane);
     sec.appendChild(desc);
-    // Sets from member projects (docs/skills.md; a workspace attaches no sets of its own): the servers and skills a run on
-    // this workspace gets — its members' sets and the workspace policy's Team set — each with the member(s) that bring it.
     const mcp = tagLevel(document.createElement('div'), 'advanced');
     mcp.className = 'wd-mcp';
     sec.appendChild(mcp);
@@ -217,16 +196,12 @@ export function createWorkspaceOverview({ deps }) {
     void paintWsMetricsRows();
     void paintWsPolicyLines();
   }
-  // The Overview reads the workspace row; repaint it (and the header) when the row changes and
-  // the tab is built. Never while the editor holds a draft — the description panel would be lost.
   function refreshWdOverview() {
     if (!deps.wsDetail || !deps.wsDetail.screen) return;
     const sec = deps.wsDetail.screen.querySelector('.pd-sec[data-sec="overview"]');
     if (!sec || sec.dataset.loaded !== '1') return;
     const pane = sec.querySelector('.ws-desc-edit');
     if (pane && !pane.hidden) {
-      // Never repaint under an open editor. When the description changed underneath the draft (a
-      // scan finished), say so — Save would replace the new text with the draft.
       const w = workspaceById(deps.wsDetail.id);
       if (w && typeof deps.wsDetail.editBase === 'string' && (w.description || '') !== deps.wsDetail.editBase) {
         setWdError(deps.wsDetail.screen, 'The description changed while you were editing (a scan finished). Cancel shows it; Save replaces it with your draft.');
@@ -243,7 +218,6 @@ export function createWorkspaceOverview({ deps }) {
     if (w && w.description && view && !view.classList.contains('artifact-markdown')) bindMarkdown(view, w.description);
   }
 
-  // ---- Team tab: the members table with the metrics home, and the policy home line ----
   function buildWdTeam(sec, id) {
     sec.innerHTML = '';
     sec.classList.add('pd-sec-team', 'wd-sec-team');

@@ -1,4 +1,3 @@
-// ui/public/workspace-map/workspaces-page.mjs — the Workspaces page: the list, and the page of one workspace with its tabs.
 import { jsonResult, refusalText } from '../http.mjs';
 import { createSlideDetail } from '../detail-shell.mjs';
 import { engineChoiceLabel } from '../../../src/shared/engine-switch.mjs';
@@ -35,9 +34,6 @@ export function buildWorkspaceRow(w, known) {
     stale.textContent = 'missing projects';
     name.append(' ', stale);
   }
-  // Collapsed: the name and one sentence with the counts, then a strip
-  // with an icon per project and the metrics summary. paintSyncChips fills the sync parts;
-  // paintWsMetricsRows rewrites .ws-projects on every team-metrics frame.
   const roll = document.createElement('span');
   roll.className = 'ws-rollup tone-muted';
   const rollDot = document.createElement('span'); rollDot.className = 'ws-rollup-dot'; rollDot.setAttribute('aria-hidden', 'true');
@@ -70,31 +66,22 @@ export function buildWorkspaceRow(w, known) {
   open.type = 'button';
   open.className = 'btn btn-sm btn-quiet btn-icon proj-open ws-open';
   open.setAttribute('aria-label', 'Open workspace details');
-  open.innerHTML = CHEVRON_RIGHT_SVG;   // static markup
+  open.innerHTML = CHEVRON_RIGHT_SVG;
   actions.append(syncAll, toggle, open);
   row.append(main, actions);
-  // The project table sits outside the row, so its buttons never open the workspace page.
   const table = document.createElement('div');
   table.className = 'table-wrap ws-table';
   table.hidden = true;
   table.id = `ws-table-${w.id}`;
   toggle.setAttribute('aria-controls', table.id);
-  // The member strip stays while git is off: paintWsSyncItem paints names + kind chips there.
   for (const x of [roll, syncAll, toggle, table]) x.dataset.needsGit = '';
   item.append(row, table);
   if (!known) item.setAttribute('aria-busy', 'true');
   return item;
 }
 
-// ---------------------------------------------------------------------------
-// Workspace page (#workspaces/<id>[/map|/team]) — the project page's twin: the same two-screen
-// slide, the same header card, pills and stat cards (it rides the pd- classes), and all
-// editing — description, re-scan, delete, metrics home, policy home, routing, the map's overrides —
-// lives here.
-// ---------------------------------------------------------------------------
 const WS_TABS = ['overview', 'map', 'team', 'actions', 'automations'];
-// workspaces-changed actions that can change the Map tab: an override or a scan's save.
-const WD_MAP_ACTIONS = new Set(['map', 'scan-created', 'scan-updated', 'members']);   // members: a removal prunes the map
+const WD_MAP_ACTIONS = new Set(['map', 'scan-created', 'scan-updated', 'members']);
 export function parseWsParam(param = '') {
   const s = String(param || '');
   if (!s) return null;
@@ -105,7 +92,6 @@ export function parseWsParam(param = '') {
 }
 export const wsParamFor = (id, tab = 'overview') => (WS_TABS.includes(tab) && tab !== 'overview' ? `${id}/${tab}` : id);
 
-/** Sends a workspace's waiting records home (`policy-route`, `metrics-route`): the server's list, or why there is none. */
 async function postRoute(id, route) {
   const { ok, status, data } = await jsonResult('POST', `/api/workspaces/${encodeURIComponent(id)}/${route}`);
   return ok ? data : { error: status ? data.error || 'routing failed' : refusalText(status) };
@@ -188,19 +174,11 @@ export function createWorkspacesView({ host: el, deps }) {
   });
   const { scanModelPrompt, putWorkspaceScanModels, changeWsScanModel } = scanModels;
 
-  // ---- Workspaces data load --------------------------------------------------
-
-  // Fetch /api/workspaces into state.workspaces. Clears a stale remembered
-  // selection (and falls back to project target) when its id is gone. Degrades
-  // gracefully to [] when the route 404s / errors.
   async function loadWorkspaces() {
     const { ok, data } = await jsonResult('GET', '/api/workspaces');
     state.workspaces = ok && Array.isArray(data.workspaces) ? data.workspaces : [];
-    deps.askPanel?.pageChanged?.();   // Ask worca beside the page: a workspace page's chip and scope name the workspace now
-    // A re-scan still running (a reload, another tab's change): follow it on the page.
+    deps.askPanel?.pageChanged?.();
     for (const w of state.workspaces) if (w && w.rescan && w.rescan.runId) trackWsRescan(w.id, w.rescan);
-    // Stale selection guard: a remembered workspace id not in the fetched list is
-    // cleared, and we fall back to project target.
     const remembered = localStorage.getItem(LAST_WORKSPACE_KEY) || '';
     if (remembered && !state.workspaces.some((w) => w && w.id === remembered)) {
       localStorage.removeItem(LAST_WORKSPACE_KEY);
@@ -210,16 +188,10 @@ export function createWorkspacesView({ host: el, deps }) {
     return state.workspaces;
   }
 
-  // ---- Workspaces management view --------------------------------------------
-
   function setWsMsg(text, kind) {
     reportStatus(el.wsMsg, 'form-msg', text, kind);
   }
 
-  // ---- Workspaces list ----------------------------------------------------------------------
-  // The Projects page's shape: one card headed "Workspaces · N", one row per workspace — name,
-  // a one-line summary (size, metrics home, what needs attention), the stale badge, a chevron —
-  // and the whole row opens the workspace page. Nothing on the row edits anything.
   function renderWorkspaces() {
     const host = el.wsList;
     if (!host) return;
@@ -240,30 +212,20 @@ export function createWorkspacesView({ host: el, deps }) {
     head.append(b, cnt, syncCheckedNodes());
     const list = document.createElement('div');
     list.className = 'saved-list';
-    // What is known before /scopes answers: this session's payload or the persisted copy paints the
-    // summary at once; a workspace neither knows reads "checking metrics…" rather than a summary
-    // that reads as final.
     const known = peekTmScopes();
     const knownById = new Map(((known && known.workspaces) || []).map((w) => [w.id, w]));
     for (const w of state.workspaces) list.appendChild(buildWorkspaceRow(w, knownById.get(w.id)));
     card.append(head, list);
     host.appendChild(card);
     paintWsMetricsRows();
-    paintWsPolicyLines();                     // team policy: the policy home line on the page
+    paintWsPolicyLines();
     paintSyncChips();
     void refreshSyncChips();
   }
-  // workspaceId → open (true) / closed (false), once someone pressed Show/Hide. Untouched: open
-  // only when a member has diverged, the one state that wants a look before the next run.
   const wsTableOpen = new Map();
 
-  // workspaceId → last "Route all members" payload. Routing emits one team-metrics-changed per
-  // member, and each repaint rebuilds the metrics block — the per-member result list (the only
-  // place push failures are named) must survive those repaints.
   const wsRouteResults = new Map();
 
-  // The metrics side of every open workspace surface: the row summaries, and the open page's
-  // Team block + Overview card. Called on render and on every team-metrics-changed frame.
   async function paintWsMetricsRows(force = false) {
     const data = await loadTmScopes({ force });
     const byId = new Map(data.workspaces.map((w) => [w.id, w]));
@@ -271,7 +233,6 @@ export function createWorkspacesView({ host: el, deps }) {
       const w = byId.get(item.dataset.workspaceId);
       const sum = item.querySelector('.ws-projects');
       const own = state.workspaces.find((x) => x && x.id === item.dataset.workspaceId);
-      // Not in the payload (nothing enabled anywhere, or the call failed): the plain summary.
       if (sum) sum.replaceChildren(renderWsSummary(w || { projectPaths: (own && own.projectPaths) || [], home: { state: 'unset' }, members: [] }, { doc: document }));
       item.removeAttribute('aria-busy');
     }
@@ -279,11 +240,9 @@ export function createWorkspacesView({ host: el, deps }) {
   }
   const workspaceById = (id) => state.workspaces.find((x) => x && x.id === id) || null;
 
-  let wsDetail = null;        // { id, screen } while a page is open
-  let wsReturnFocus = '';     // the id of the row that opened the page; closeWsDetail hands focus back
+  let wsDetail = null;
+  let wsReturnFocus = '';
 
-  // #workspaces entry: refetch the list, paint it, then route the page half of the hash. In-view
-  // hops (list <-> page, tab <-> tab) skip the fetch — showView calls routeWsDetail directly.
   let workspacesLoadToken = 0;
   async function loadWorkspacesView() {
     const token = ++workspacesLoadToken;
@@ -293,9 +252,6 @@ export function createWorkspacesView({ host: el, deps }) {
     const [view, param] = parseHash();
     if (view === 'workspaces') routeWsDetail(param, { instant: true });
   }
-  // A workspaces-changed frame while the page is open: rebuild the list under the user and keep the
-  // open page — unless its workspace went away, which closes it with a note. `action` is the frame's
-  // action: a map override or a finished scan also reloads a built Map tab (WD_MAP_ACTIONS).
   async function refreshWorkspacesPage(action = null) {
     await loadWorkspaces();
     if (router.currentShownView !== 'workspaces') return;
@@ -337,7 +293,6 @@ export function createWorkspacesView({ host: el, deps }) {
     wsDetail = null;
     host.innerHTML = '';
     host.scrollTop = 0;
-    // A re-scan box the user already saw end is not shown again.
     const rescan = wsRescans.get(w.id);
     if (rescan && rescan.seen && WS_RESCAN_ENDED.has(rescan.state)) wsRescans.delete(w.id);
     const screen = $('#ws-detail-tpl').content.firstElementChild.cloneNode(true);
@@ -380,13 +335,11 @@ export function createWorkspacesView({ host: el, deps }) {
     } });
   }
 
-  // ---- tabs ----
   const WD_TABS = [
     { key: 'overview', label: 'Overview', level: 'simple', badge: () => null, visible: () => true, build: (sec, id) => buildWdOverview(sec, id) },
     { key: 'map', label: 'Map', level: 'advanced', badge: () => null, visible: () => true, build: (sec, id) => buildWdMap(sec, id) },
     { key: 'team', label: 'Team', level: 'expert', badge: () => null, visible: () => true, build: (sec, id) => buildWdTeam(sec, id) },
     { key: 'actions', needsGit: true, label: 'Actions', level: 'advanced', badge: () => null, visible: () => true, build: (sec, id) => buildWdActions(sec, id) },
-    // Workspace Git event automations: every member's repository, always shown (Advanced level, needs Git).
     { key: 'automations', needsGit: true, label: 'Automations', level: 'advanced', badge: () => null, visible: () => true, build: (sec, id) => buildWdAutomations(sec, id) },
   ];
   function initWdTabs(screen, w) {
@@ -397,8 +350,6 @@ export function createWorkspacesView({ host: el, deps }) {
       buildArgs: () => [w.id],
       initial: () => 'overview',
     });
-    // Hash-first pills, the project page's idiom: the tab goes into the URL so Back and deep links
-    // agree with the screen; the hashchange echo lands in routeWsDetail -> activateWsTab.
     screen.querySelector('.pd-tabs').addEventListener('click', (e) => {
       const btn = e.target.closest && e.target.closest('button[data-sec]');
       if (!btn || !wsDetail) return;
@@ -412,8 +363,6 @@ export function createWorkspacesView({ host: el, deps }) {
     tabs.activate(tabs.cells.has(tab) && (gitOn() || !tabs.cells.get(tab).tab.needsGit) ? tab : 'overview');
   }
 
-  // Delete, from the page: confirm, then DELETE. 200 closes the page and removes the row;
-  // 409 (live run/scan) keeps the page and shows data.error on its header.
   async function deleteWorkspaceFromPage(id) {
     const w = workspaceById(id);
     if (!w || !wsDetail) return;
@@ -432,9 +381,6 @@ export function createWorkspacesView({ host: el, deps }) {
       if (res.status === 409) { setWdError(screen, data.error || 'Workspace has a live run or scan.'); return; }
       if (!res.ok) { setWdError(screen, refusalText(res.status, data)); return; }
       state.workspaces = state.workspaces.filter((x) => !(x && x.id === w.id));
-      // The server clears workspaceGuideSeen when the last workspace goes;
-      // mirror it now, so a Create pressed before the onboarding refetch lands already sees it.
-      // The explainer map keeps Workspaces seen (the server's rule): only the legacy flag is cleared.
       if (!state.workspaces.length && deps.gs.status) {
         const wasSeen = deps.gs.status.workspaceGuideSeen === true || deps.gs.status.guidesSeen?.workspaces === true;
         deps.gs.status = { ...deps.gs.status, workspaceGuideSeen: false, ...(wasSeen ? { guidesSeen: { ...deps.gs.status.guidesSeen, workspaces: true } } : {}) };
@@ -443,7 +389,6 @@ export function createWorkspacesView({ host: el, deps }) {
       if (localStorage.getItem(LAST_WORKSPACE_KEY) === w.id) localStorage.removeItem(LAST_WORKSPACE_KEY);
       const warnings = Array.isArray(data.warnings) ? data.warnings : [];
       renderWorkspaces();
-      // The list entry (showView) clears the message line on the way in: route first, note after.
       showView('workspaces', '');
       setWsMsg(warnings.length ? `Deleted. Warnings: ${warnings.join('; ')}` : 'Workspace deleted.', warnings.length ? 'warn' : 'ok');
     } finally {
@@ -451,13 +396,6 @@ export function createWorkspacesView({ host: el, deps }) {
     }
   }
 
-  // ---- How workspaces work -----------------------------------------------------------
-  // The walkthrough opens OVER the list, before any route change, so nothing is ever entered or lost
-  // behind it; only Finish/Skip from Create workspace routes on to the wizard. The `#workspace-create`
-  // hash itself (deep links, Back/Forward) is never gated. "Seen" is the server's
-  // onboarding flag (gs.status.workspaceGuideSeen; gs and loadOnboarding are the Getting-started block's,
-  // read at click time only), set on every open and cleared by the server when the last workspace is
-  // deleted.
   const wsGuide = { handle: null, checking: false };
   function knownWorkspaceGuideSeen() {
     const v = deps.gs.status && deps.gs.status.workspaceGuideSeen;
@@ -478,11 +416,11 @@ export function createWorkspacesView({ host: el, deps }) {
     deps.howItWorks.paintMarks();
   }
   async function onCreateWorkspace() {
-    if (wsGuide.handle || wsGuide.checking) return;         // a double click opens one walkthrough
+    if (wsGuide.handle || wsGuide.checking) return;
     wsGuide.checking = true;
     try {
       const seen = await readWorkspaceGuideSeen();
-      if (currentView() !== 'workspaces') return;            // the user moved on while we asked
+      if (currentView() !== 'workspaces') return;
       if (shouldAutoOpenWorkspaceGuide({ seen, workspaceCount: state.workspaces.length })) openWsGuide('create');
       else location.hash = 'workspace-create';
     } finally {
@@ -490,14 +428,12 @@ export function createWorkspacesView({ host: el, deps }) {
     }
   }
 
-  /** The listeners of the page, put on once by app.js. */
   function wire() {
-    // Delegated actions on the workspaces list: a row (or its chevron) opens the page.
     if (el.wsList) {
       const openWsRow = (row) => {
         const item = row.closest('.ws-item');
         if (!item || !item.dataset.workspaceId) return;
-        wsReturnFocus = item.dataset.workspaceId;          // Back / Esc come home to this row
+        wsReturnFocus = item.dataset.workspaceId;
         location.hash = `workspaces/${item.dataset.workspaceId}`;
       };
       el.wsList.addEventListener('click', (e) => {
@@ -513,12 +449,9 @@ export function createWorkspacesView({ host: el, deps }) {
       });
     }
 
-    // Delegated actions on the workspace page: the metrics home sheet and routing, the policy home
-    // sheet and routing, the description editor, a member row, the Map tab.
     if (el.wsDetail) {
       el.wsDetail.addEventListener('click', async (e) => {
         if (!wsDetail) return;
-        // The second click of a double-click lands on the repainted Map tab: a different verdict or another row.
         if (e.detail > 1 && e.target.closest('.wm-actions, .wm-add, .wm-regen, .wm-filters, .wm-coverage, .wm-graph')) return;
         const id = wsDetail.id;
         const w = workspaceById(id);
@@ -528,7 +461,6 @@ export function createWorkspacesView({ host: el, deps }) {
         const rmBtn = e.target.closest('.wd-member-remove');
         if (rmBtn) return void removeWsMember(id, rmBtn.dataset.path);
         if (e.target.closest('.ws-home-change')) return void openWsHomeSheet(id);
-        // Team policy line.
         if (e.target.closest('.wsp-home-change')) return void openWsPolicyHomeSheet(id);
         if (e.target.closest('.wsp-open')) { location.hash = `team-policy/workspace:${id}`; return; }
         if (e.target.closest('.wsp-route')) {
@@ -543,7 +475,7 @@ export function createWorkspacesView({ host: el, deps }) {
           const b = e.target.closest('.ws-route'); b.disabled = true;
           wsRouteResults.set(id, await postRoute(id, 'metrics-route'));
           b.disabled = false;
-          await paintWsMetricsRows(true); // fresh counts + the saved result list
+          await paintWsMetricsRows(true);
           return;
         }
         const pair = e.target.closest('.wm-pair');
@@ -556,7 +488,7 @@ export function createWorkspacesView({ host: el, deps }) {
         if (e.target.closest('.wm-add')) { void addWdManualEdge(e.target.closest('.wm-add')); return; }
         if (e.target.closest('.wm-regen')) { void regenerateWdDescription(e.target.closest('.wm-regen')); return; }
         const rescan = e.target.closest('.wm-rescan');
-        if (rescan) {                       // rescanWorkspace disables only the header's Re-scan
+        if (rescan) {
           if (rescan.disabled) return;
           rescan.disabled = true;
           try { await rescanWorkspace(w); } finally { if (rescan.isConnected) rescan.disabled = false; }
@@ -568,7 +500,6 @@ export function createWorkspacesView({ host: el, deps }) {
         if (e.target.closest('.ws-desc-cancel')) { closeWsEdit(wsDetail.screen); setWdError(wsDetail.screen, ''); refreshWdOverview(); return; }
         if (e.target.closest('.ws-desc-save')) { void saveWsDescription(wsDetail.screen, w); }
       });
-      // Map tab: the four filter selects, and Enter / Space on a focused graph pair.
       el.wsDetail.addEventListener('change', (e) => {
         const s = e.target.closest && e.target.closest('select.wm-filter');
         if (!s || !wsDetail || !['member', 'kind', 'confidence', 'state'].includes(s.dataset.filter)) return;
@@ -593,7 +524,6 @@ export function createWorkspacesView({ host: el, deps }) {
     renderWizardImports, importWizardPaths, renderWizardProjects, startWizardScan, loadWorkspaces, setWsMsg,
     renderWorkspaces, wsTableOpen, paintWsMetricsRows, workspaceById, loadWorkspacesView, refreshWorkspacesPage,
     routeWsDetail, closeWsDetail, wire, load: loadWorkspacesView, paint: renderWorkspaces, show: routeWsDetail,
-    // No timer and no listener outside the page: an open workspace is what there is to end.
     destroy: () => closeWsDetail({ instant: true }),
     get wsDetail() { return wsDetail; },
   };

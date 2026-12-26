@@ -1,8 +1,3 @@
-// test/fanout-concurrency.test.mjs
-// D9 (wsmap spec): every fan-out node's spawn carries CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY — 8, or an
-// operator's own LOWER value — the Claude Code batch limit the Agent tool runs under — through
-// runOpts' `spawnEnv`, never through `modelEnv` (which stays exactly the catalog env). End to end:
-// runOpts -> runClaude -> the child.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, chmod } from 'node:fs/promises';
@@ -16,11 +11,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// The host guard adds WORCA_HOST_PID and a --settings hook to every real spawn; pin it off so the
-// env dump below is about THIS feature only (host-guard-wiring.test.mjs covers the guard).
 process.env.WORCA_HOST_GUARD = '0';
-// runOpts reads the parent env's own cap (min(8, ambient)): start from none, so a developer shell that
-// exports one cannot change what these tests see (the tests that mean an ambient value set it).
 delete process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY;
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
 
@@ -63,9 +54,6 @@ test('runOpts: spawnEnv exactly for fan-out nodes; modelEnv never carries the ca
   assert.equal(runOpts({ ...base, node: { fanOut: true } }, CALL).modelEnv, undefined, 'the cap never rides modelEnv');
 });
 
-/** runOpts(ctx) -> runClaude against a fake `claude` that dumps its env; returns the child's
- *  CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY line ('' when unset), never the whole dump. `ambient` is the
- *  parent's own CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY for the call (undefined = unset). */
 async function childEnvOf(node, ambient) {
   const dir = await tmp();
   const out = join(dir, 'env.txt');
@@ -73,8 +61,8 @@ async function childEnvOf(node, ambient) {
   await writeFile(bin, `#!/bin/sh\nenv > ${JSON.stringify(out)}\nexit 0\n`, 'utf8');
   await chmod(bin, 0o755);
   const prev = { mock: process.env.WORCA_MOCK, cap: process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY };
-  delete process.env.WORCA_MOCK;                                   // must reach runReal, not runMock
-  if (ambient === undefined) delete process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY;   // nothing to mistake for the cap
+  delete process.env.WORCA_MOCK;
+  if (ambient === undefined) delete process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY;
   else process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY = ambient;
   try {
     await runClaude({ ...runOpts({ projectDir: dir, claudeOpts: { bin }, node }, CALL), onEvent: () => {} });
@@ -83,8 +71,6 @@ async function childEnvOf(node, ambient) {
     if (prev.cap === undefined) delete process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY;
     else process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY = prev.cap;
   }
-  // Only the cap line leaves this helper: a failed assertion prints its value, and the child's whole
-  // env can hold a host's tokens.
   // Why: A failed assert on the whole env would print the host's tokens into the log: return only this line.
   return (await readFile(out, 'utf8')).split(/\r?\n/).filter((l) => l.startsWith('CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=')).join('\n');
 }
@@ -95,8 +81,6 @@ test('end to end: the cap reaches a fan-out child (8, or a lower ambient 4) and 
       assert.equal(await childEnvOf({ fanOut: true }), 'CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=8');
       assert.equal(await childEnvOf({ fanOut: false }), '', 'a plain node\'s child never gets the variable');
     } },
-    // The higher (20) and garbage ambient values are fanOutSpawnEnv unit rows above; only the lower
-    // ambient value needs a real child spawn.
     { name: 'end to end: an operator\'s lower ambient cap reaches the child', run: async () => {
       assert.equal(await childEnvOf({ fanOut: true }, '4'), 'CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=4');
     } },

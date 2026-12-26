@@ -1,12 +1,9 @@
-// How a proposed settings card is answered (src/core/ask/apply-card.mjs): the order of the refusals, one apply at a time,
-// and what the card and the chat get when the change lands, fails or has no card left to land on.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyProposedCard, appliedOrDeclined } from '../src/core/ask/apply-card.mjs';
 
 const BAD_STATE = { status: 400, body: { error: 'state must be "applied" or "declined"' } };
 
-/** One proposed card with every step recorded in `log`; `over` replaces steps. */
 function rig(over = {}, { state = 'proposed' } = {}) {
   const log = [];
   const busy = new Set();
@@ -45,7 +42,6 @@ test('a declined card is flipped and told, and no step of the change runs', asyn
 });
 
 test('a change that fails: the card fails with the reason, the chat is told, and nothing follows it as a success', async () => {
-  // Refused by its own answer, thrown, thrown in the first step before anything is awaited, and worded by the kind.
   const refused = { ok: false, error: 'no', code: 'NO' };
   for (const [over, result] of [
     [{ apply: async () => refused }, refused],

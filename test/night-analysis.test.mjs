@@ -1,4 +1,3 @@
-// test/night-analysis.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeAnalysis, buildAnalysisPrompt, runNightAnalysis, readMemoryText, capText } from '../src/core/night/analysis.mjs';
@@ -45,14 +44,11 @@ test('runNightAnalysis parses the reply and reports cost', async () => {
   assert.ok(r.costUsd > 0);
   assert.deepEqual(r.usage, { input_tokens: 10, output_tokens: 5 });
   assert.deepEqual(seen.allowedTools, ['Read', 'Grep', 'Glob'], 'read-only tools only');
-  // Its prompt carries agent-written question text: no MCP servers, user hooks/plugins or
-  // slash commands, no edit mode, and the Ask Worca secret-path denies.
   assert.equal(seen.permissionMode, 'dontAsk');
   assert.equal(seen.strictMcpConfig, true);
   assert.deepEqual(seen.settingSources, ['project']);
   assert.equal(seen.disableSlashCommands, true);
   for (const rule of ['Bash', 'Edit', 'Write', 'Read(~/.ssh/**)', 'Read(//**/.env*)']) assert.ok(seen.permissionRules.deny.includes(rule), rule);
-  // ...but it must still read the run's checkout and its plan files.
   assert.ok(!seen.permissionRules.deny.some((r) => /\.worca-cc\/(store|runs)\//.test(r)), 'the run checkout and plan stay readable');
 });
 
@@ -78,7 +74,7 @@ test('runNightAnalysis runs the model and effort it is given (medium when none),
 
 test('capText cuts at a byte budget, never inside a character, and says why', () => {
   assert.equal(capText('short', 100, 'x'), 'short');
-  const cut = capText('é'.repeat(10), 5, 'the rest is elsewhere');   // 2 bytes each: 2 whole characters fit
+  const cut = capText('é'.repeat(10), 5, 'the rest is elsewhere');
   assert.equal(cut, 'éé\n…(truncated: the rest is elsewhere)');
 });
 
@@ -102,7 +98,6 @@ test('runNightAnalysis reports the fullest its own context got (sub-agent turns 
     turn({ input_tokens: 1000, cache_read_input_tokens: 500, cache_creation_input_tokens: 200 });
     turn({ input_tokens: 300, cache_read_input_tokens: 2700 });
     turn({ input_tokens: 99_999 }, 'toolu_sub');
-    // A partial-message start repeats the call's prompt usage; only completed messages count.
     o.onEvent({ type: 'usage', messageId: 'msg_x', parentId: null, usage: { input_tokens: 88_888 }, phase: 'start' });
     o.onEvent({ type: 'result', text: '', costUsd: 0.01, isError: false, usage: { input_tokens: 1300, output_tokens: 40 } });
     return { text: '{"decisions":[]}' };

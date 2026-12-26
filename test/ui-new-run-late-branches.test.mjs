@@ -1,5 +1,3 @@
-// test/ui-new-run-late-branches.test.mjs — the New run form filled in from a chat card, a preset or a finished run while a branch
-// list is still on its way: the branch that was asked for shows at once, Start sends it, and the list does not replace it.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -7,7 +5,7 @@ import { held } from './helpers/fake-host.mjs';
 import { waitFor } from './helpers/wait.mjs';
 
 const PROJECTS = ['shop', 'docs', 'site', 'files'].map((name) => ({ name, key: `${name}-0a1b2c3d`, path: `/repos/${name}`, exists: true, ...(name === 'files' ? { vcs: 'none', kind: 'folder' } : {}) }));
-const [SHOP, DOCS, SITE, FILES] = PROJECTS;   // the last one is a Folder project: it reads no branch list
+const [SHOP, DOCS, SITE, FILES] = PROJECTS;
 const WORKSPACE = { id: 'wks-all-00000001', name: 'All', description: '', projectPaths: [SHOP.path, DOCS.path], projectKeys: [SHOP.key, DOCS.key], exists: [true, true] };
 const PRESET = { id: 'rp_0a1b2c3d', name: 'Careful', scope: { kind: 'project', ref: DOCS.key }, workflowName: 'Default',
   setup: { workflowId: 'wf_default', guardrailsId: 'normal', engine: 'claude', sourceBranch: 'dev' } };
@@ -15,10 +13,10 @@ const LIST = { branches: ['main', 'dev'], current: 'main', runs: [] };
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
 let posts = [];
-let docsList = null;   // how /repos/docs answers for its branches
-let shopFresh = null;  // how the remote of /repos/shop answers, when it does not say the same as the list
+let docsList = null;
+let shopFresh = null;
 let docsFresh = null;
-let config = null;     // how the setup without a project is read, when not at once
+let config = null;
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url, opts) => {
   const post = opts && opts.method === 'POST';
   if (url.endsWith('/api/projects')) return ok({ projects: PROJECTS });
@@ -37,7 +35,6 @@ const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url, op
   return null;
 } });
 
-/** The form, with the branch list of /repos/docs held back until the returned function is called. */
 async function formWaiting(hash = '#new', level) {
   posts = [];
   const [answer, release] = held({ ok: true, status: 200, json: async () => LIST });
@@ -55,7 +52,7 @@ const target = async (name) => {
   if (name === 'workspace') { $('#workspaceSelect').value = WORKSPACE.id; $('#workspaceSelect').dispatchEvent(new app.window.Event('change', { bubbles: true })); await app.settle(20); }
 };
 const pickPreset = async (name) => { $('#preset-btn').click(); [...app.document.querySelectorAll('[role^="menuitem"]')].find((b) => b.textContent.includes(name)).click(); await app.settle(30); };
-const presetOff = async () => { await app.settle(20); $('#preset-clear').click(); await app.settle(20); };   // it stays on from one test to the next
+const presetOff = async () => { await app.settle(20); $('#preset-clear').click(); await app.settle(20); };
 const member = (p) => $(`select.ws-src-select[data-project-key="${p.key}"]`);
 
 test('a chat card for a workspace: the member whose list is late shows and starts from the wanted branch', async () => {
@@ -237,7 +234,6 @@ test('a workspace card gets its workflow, also when the setup of the form comes 
   assert.deepEqual([$('#workflowSelect').value, body.workflowId, body.sourceBranchByKey[DOCS.key]], ['wf_default', 'wf_default', 'dev']);
 });
 
-// The fields of each kind of task; `box` is typed into while the card waits for the setup of the form.
 const type = (sel, text) => { $(sel).value = text; $(sel).dispatchEvent(new app.window.Event('input', { bubbles: true })); };
 const boxes = ['#prompt', '#promptMarkdown', '[data-plan-request]', '#title', '#featureBranch'];
 const texts = () => boxes.map((sel) => $(sel).value);

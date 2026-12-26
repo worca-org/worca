@@ -1,6 +1,3 @@
-// test/ui-css-collisions.test.mjs — /style.css is the part files of ui/public/parts.json joined in that order. When two
-// parts give one selector two values for one property, the later file wins on every page and the earlier rule is a lie
-// in the source. A shared rule has one home; a feature that wants another look scopes it under its own class.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,7 +7,6 @@ const PUBLIC = new URL('../ui/public/', import.meta.url);
 const parts = JSON.parse(readFileSync(new URL('parts.json', PUBLIC), 'utf8')).css
   .map((file) => ({ file, css: readFileSync(new URL(file, PUBLIC), 'utf8') }));
 
-/** Split at `sep`, but never inside (), [] or a string: `:is(.a,.b)` is one selector, `url(data:;x)` one value. */
 function splitTop(text, sep) {
   const out = [''];
   let depth = 0; let quote = '';
@@ -28,13 +24,11 @@ function splitTop(text, sep) {
 }
 const squash = (s) => s.replace(/\s+/g, ' ').replace(/\s*([,>+~():;])\s*/g, '$1').trim();
 
-/** Every selector and property that two part files set to different values in the same at-rule context. */
 function collisions(files) {
-  const seen = new Map();   // context | selector | property -> Map(file -> the value that wins inside that file)
+  const seen = new Map();
   for (const { file, css } of files) {
     for (const { sel, body, media } of cssRules(css)) {
       for (const one of splitTop(sel, ',')) {
-        // A descendant's space stays, so `.a :is(.b)` and `.a:is(.b)` are two selectors.
         const selector = one.replace(/\s+/g, ' ').replace(/ ?([,>+~]) ?/g, '$1');
         for (const decl of splitTop(body, ';')) {
           const at = decl.indexOf(':');
@@ -86,10 +80,7 @@ test('the rules that were folded into one part kept the look they had', () => {
     assert.equal(found.length, 1, `${selector} has one home: ${found.map(([file]) => file).join(', ')}`);
     assert.deepEqual(found[0][1], rule, selector);
   }
-  // The run page's Sessions head and the project's readiness card head are two things with two names.
   assert.deepEqual(homes('.rs-head').map(([file]) => file), ['runs/run-page-sessions.css']);
-  // The workspace-home warnings are `hint ws-home-hint warn`: the folded `.hint.warn` decides their colour, and no rule of
-  // their own says it a second time. It has two classes, so the one-class `.ws-home-hint` cannot repaint it.
   assert.deepEqual(homes('.ws-home-hint.warn'), []);
   assert.deepEqual(homes('.hint.warn').map(([, rule]) => rule.color), ['var(--amber-ink-strong)']);
 });

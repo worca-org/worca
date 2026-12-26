@@ -1,5 +1,3 @@
-// test/ui-git-gate.test.mjs — first paint from the shell, a live flip from the git frame and from GET /api/git, and
-// the U4 re-checks when Projects, Add project and New run open.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,7 +13,6 @@ const trackDom = useDomRelease(afterEach);
 const html = readIndexHtml();
 const css = readStyleCss();
 const tick = () => new Promise((r) => setTimeout(r, 0));
-/** `fn()`'s first truthy answer, polled every 10 ms; its last answer after `ms`. */
 async function until(fn, ms = 5000) {
   const end = Date.now() + ms;
   let v = fn();
@@ -69,11 +66,11 @@ test('git gate', async () => {
     { name: 'git goes missing while a Projects filter is selected: back to All (its chips are hidden)', run: async () => {
       const projects = [{ name: 'alpha', path: '/data/alpha', exists: true, key: 'alpha-00000001' }, { name: 'beta', path: '/data/beta', exists: true, key: 'beta-00000002' }];
       const { window, doc, ws } = await bootApp({ git: true, projects });
-      const base = globalThis.fetch;   // alpha answers "no git remote" (the Local only chip), beta has no answer yet
+      const base = globalThis.fetch;
       const fake = (url, o) => (String(url).startsWith('/api/sync/projects') ? json(200, { projects: { 'alpha-00000001': { remote: null } } }) : base(url, o));
       window.fetch = fake; globalThis.fetch = fake;
       window.location.hash = 'projects';
-      const chip = await until(() => doc.querySelector('.filter-chip[data-filter="local"]'));   // a slow runner paints late
+      const chip = await until(() => doc.querySelector('.filter-chip[data-filter="local"]'));
       chip.dispatchEvent(new window.Event('click', { bubbles: true }));
       const beta = () => doc.querySelector('.pl-item[data-key="beta-00000002"]');
       assert.equal(await until(() => beta()?.hidden), true, 'precondition: Local only hides beta');
@@ -82,7 +79,7 @@ test('git gate', async () => {
     } },
     { name: 'git goes missing while a clone runs: the dialog keeps Clone and its progress line', run: async () => {
       const { window, doc, ws } = await bootApp({ git: true });
-      const base = globalThis.fetch;   // the clone job stays running until the WS frame below
+      const base = globalThis.fetch;
       const fake = (url, o = {}) => (String(url).startsWith('/api/projects/clone') ? json(o.method === 'POST' ? 202 : 200, { jobId: 'cln_00000009', job: { id: 'cln_00000009', state: 'running' } }) : base(url, o));
       window.fetch = fake; globalThis.fetch = fake;
       window.location.hash = 'projects'; await tick(); await tick();
@@ -92,7 +89,7 @@ test('git gate', async () => {
       doc.querySelector('#proj-add-save').dispatchEvent(new window.Event('click', { bubbles: true })); await tick(); await tick();
       ws._msg({ type: 'git', git: { available: false, version: null } }); await tick();
       const shown = [doc.querySelector('#proj-add-clone-pane').hidden, doc.querySelector('#proj-add-msg').textContent];
-      ws._msg({ type: 'clone-changed', job: { id: 'cln_00000009', state: 'error', error: 'x' } });   // ends the 2 s poll
+      ws._msg({ type: 'clone-changed', job: { id: 'cln_00000009', state: 'error', error: 'x' } });
       assert.deepEqual(shown, [false, 'Cloning https://github.com/acme/api …']);
     } },
   ]);

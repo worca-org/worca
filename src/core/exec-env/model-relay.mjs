@@ -1,9 +1,3 @@
-// src/core/exec-env/model-relay.mjs
-// Worca's half of the model relay (plans/model-relay-design.md §3, §5): starts sandbox-relay.mjs in the
-// sandbox with stdin open, reads its request frames, and does all the deciding — route, method and path,
-// size, concurrency, header allowlist — then adds the route's credential on this side, forwards to the
-// route's one upstream (no redirects) and streams the reply back as frames via sendStdin, scrubbed of every
-// route's credential.
 import { randomBytes } from 'node:crypto';
 import { shq } from './shell.mjs';
 import { upstreamRequestHeaders, agentResponseHeaders, MAX_REQUEST_BYTES, UPSTREAM_IDLE_MS, CLIENT_DRAIN_MS } from '../../broker/wire.mjs';
@@ -11,48 +5,34 @@ import { scrubText, REMOVED } from '../../broker/scrub.mjs';
 
 const READY_TIMEOUT_MS = 15_000;
 const MAX_ERROR_BODY = 64 << 10;
-// One request frame is at most the base64 body plus method, path and headers (Node's HTTP server caps those at
-// 16 KiB, at most doubled by JSON escaping); a longer line means the relay misbehaves.
 export const MAX_LINE = Math.ceil(MAX_REQUEST_BYTES / 3) * 4 + (64 << 10);
-// Request bodies a relay holds while their calls run. Per sandbox: two bodies of the largest size, or dozens of real
-// ones (Claude Code's largest measured was 443 KB); past it a call gets 429. Across all sandboxes of this worca
-// process: past it a call gets 529. Claude Code retries both.
 const MAX_INFLIGHT_BYTES = 2 * MAX_REQUEST_BYTES;
 const MAX_TOTAL_INFLIGHT_BYTES = 8 * MAX_REQUEST_BYTES;
-// A route without its own `allow` (a Claude route): the Messages API only.
 const CLAUDE_ALLOW = Object.freeze([['POST', '/v1/messages'], ['POST', '/v1/messages/count_tokens']]);
 const NO_BODY = new Set(['GET', 'HEAD']);
-// The error code a Connect client (Cursor) reads for each refusal status.
 const CONNECT_CODES = { 403: 'permission_denied', 413: 'resource_exhausted', 429: 'resource_exhausted', 502: 'unavailable', 504: 'deadline_exceeded', 529: 'unavailable' };
 const SAFE_QUERY = /^[A-Za-z0-9_=&.-]*$/;
 const REMOVED_BYTES = Buffer.from(REMOVED);
-const SEND_BATCH = 1 << 20;            // one sendStdin carries at most this many chars (a longer frame goes alone)
-const SEND_HIGH_WATER = 16 << 20;      // past this many queued chars, an upstream read waits for the queue to drain
-const MIN_SECRET = 8;                  // as scrubText: a shorter value is no secret worth matching
+const SEND_BATCH = 1 << 20;
+const SEND_HIGH_WATER = 16 << 20;
+const MIN_SECRET = 8;
 const secretValues = (secrets) => [...new Set((secrets || []).map((s) => String(s || '')).filter((s) => s.length >= MIN_SECRET))];
 
-/** The first key of `env` whose value holds one of `secrets` (under any name), or null. */
 export function leakedSecret(env, secrets) {
   const values = secretValues(secrets);
   for (const [k, v] of Object.entries(env || {})) if (typeof v === 'string' && values.some((s) => v.includes(s))) return k;
   return null;
 }
 
-/** Response headers minus any whose value holds a secret: the allowlist decides the names, this the values. */
 const cleanHeaders = (headers, secrets) => {
   const values = secretValues(secrets);
   return Object.fromEntries(Object.entries(headers).filter(([, v]) => !values.some((s) => String(v).includes(s))));
 };
 
-/** Exact-value scrub of `secrets` over a byte stream: a value split across chunks is still caught; only bytes
- *  that could begin a value (at most longest − 1) are held back. Never decodes, so UTF-8 split across chunks
- *  passes intact. Values under 8 characters are skipped, as scrubText does. Any chunking gives the same bytes
- *  as one whole-body pass (earliest match first, the longest on a tie). */
 export function createByteScrubber(secrets = []) {
   const keys = secretValues(secrets).map((s) => Buffer.from(s));
   const hold = keys.reduce((m, k) => Math.max(m, k.length - 1), 0);
   let carry = Buffer.alloc(0);
-  // The earliest position from `from` whose tail is a proper prefix of some value: it may finish in the next chunk.
   const pendingFrom = (buf, from) => {
     for (let i = Math.max(from, buf.length - hold); i < buf.length; i++) {
       const tail = buf.subarray(i);
@@ -66,7 +46,6 @@ export function createByteScrubber(secrets = []) {
       const wait = final ? buf.length : pendingFrom(buf, pos);
       let at = -1; let len = 0;
       for (const k of keys) { const i = buf.indexOf(k, pos); if (i !== -1 && (at === -1 || i < at || (i === at && k.length > len))) { at = i; len = k.length; } }
-      // A match at or after `wait` could lose to a longer or earlier value still arriving: decide it next chunk.
       if (at === -1 || at >= wait) { cut = wait; break; }
       out.push(buf.subarray(pos, at), REMOVED_BYTES); pos = at + len;
     }
@@ -80,19 +59,15 @@ export function createByteScrubber(secrets = []) {
   };
 }
 
-/** Bytes in flight against `limit`, shared by the relays that hold it. */
 export const createByteBudget = (limit) => ({ limit, used: 0 });
 const TOTAL_BUDGET = createByteBudget(MAX_TOTAL_INFLIGHT_BYTES);
 const mib = (n) => Math.round(n / (1 << 20));
-/** The decoded size of base64 text, known before decoding it. */
 const b64Bytes = (s) => Math.max(0, Math.floor(s.length * 3 / 4) - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0));
 
 const relayError = (status, type, message) => ({ status, type, message });
 const lowerKeys = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k.toLowerCase(), v]));
-/** Whether `route` takes `method pathname`: its `allow` list of [method, exact path | RegExp] (CLAUDE_ALLOW without one). */
 const allows = (route, method, pathname) => (route.allow || CLAUDE_ALLOW)
   .some(([m, p]) => m === method && (p instanceof RegExp ? p.test(pathname) : p === pathname));
-/** A refusal body in the shape the route's client reads: Anthropic's (the default), OpenAI's or Connect's. */
 function refusalBody(protocol, { status, type, message }) {
   const msg = `worca-relay: ${message}`;
   if (protocol === 'openai') return { error: { message: msg, type, code: null } };
@@ -101,38 +76,26 @@ function refusalBody(protocol, { status, type, message }) {
 }
 
 export class ModelRelay {
-  /** `onDrop()`: a ready relay ended without stop() (it exited, its command stream dropped, a write to it failed or it
-   *  sent a frame too long): the env restarts it at once, so a running step's model calls do not hang (remote-env.mjs).
-   *  `maxInflightBytes`: this relay's budget of request bodies held at once; `budget`: the one all relays share.
-   *  `clientDrainMs`: how long a reply may wait for the sandbox to take its frames before the call counts as hung up. */
   constructor({ log = () => {}, fetchImpl = globalThis.fetch, maxConcurrentPerRoute = 16, upstreamIdleMs = UPSTREAM_IDLE_MS, onDrop = null,
     sendBatch = SEND_BATCH, sendHighWater = SEND_HIGH_WATER, maxInflightBytes = MAX_INFLIGHT_BYTES, budget = TOTAL_BUDGET,
     clientDrainMs = CLIENT_DRAIN_MS } = {}) {
     this.log = log; this.fetchImpl = fetchImpl; this.maxConcurrent = maxConcurrentPerRoute; this.idleMs = upstreamIdleMs; this.onDrop = onDrop;
     this.clientDrainMs = clientDrainMs;
     this.sendBatch = sendBatch; this.sendHighWater = sendHighWater;
-    this.maxBytes = maxInflightBytes; this.budget = budget; this._bytes = 0;   // body bytes of this relay's calls in flight
-    this.routes = new Map();     // route id -> { route, active, idle }; kept when the relay restarts
-    // Every credential any route of this relay attaches, also of routes since removed or rotated away: a reply on one
-    // route is scrubbed of all of them, so an upstream echoing another route's key never brings it into the sandbox.
+    this.maxBytes = maxInflightBytes; this.budget = budget; this._bytes = 0;
+    this.routes = new Map();
     this.secrets = new Set();
-    this.inflight = new Map();   // frame id -> { detach() } for the current relay process
-    // _buf: the pieces of the stdout line not yet complete, _bufLen chars in all.
+    this.inflight = new Map();
     this.handle = null; this.port = null; this._alive = false; this._stopped = false; this._buf = []; this._bufLen = 0; this._gen = 0;
-    // Reply frames of the current relay process, written in order, one sendStdin at a time (_pump).
     this._queue = []; this._queued = 0; this._writing = false; this._waiters = [];
   }
 
   get alive() { return this._alive; }
 
-  /** A route can be added once the relay has a port: also while a dead relay waits for its restart on that port. */
   get _usable() { return this._alive || (this.port != null && !this._stopped); }
 
-  /** The base URL of a registered route, or null. A restart on the remembered port keeps it valid. */
   baseUrlFor(id) { return this._usable && this.routes.has(id) ? `http://127.0.0.1:${this.port}/r/${id}` : null; }
 
-  /** `port` 0 picks a free one; a restart passes the remembered port, because spawn envs already name it. A port
-   *  that cannot be bound fails the start: there is no fallback to another one. */
   async start({ client, box, scriptPath, port = 0 }) {
     if (this.handle) throw new Error('the model relay is already started');
     this._stopped = false;
@@ -147,8 +110,8 @@ export class ModelRelay {
       onStderr: (d) => { if (gen === this._gen) this.log('warn', `model relay: ${String(d).trim().slice(0, 300)}`); },
     });
     // Why: stop() can run while the command starts: without this the relay would outlive it.
-    if (this._stopped) {   // stop() ran while the command started: it must not outlive the stop
-      try { await handle.kill(); } catch { /* already gone */ }
+    if (this._stopped) {
+      try { await handle.kill(); } catch {}
       throw new Error('the model relay was stopped while it started');
     }
     this.handle = handle;
@@ -172,42 +135,33 @@ export class ModelRelay {
     return { id, baseUrl: this.baseUrlFor(id) };
   }
 
-  /** Take route `id` out: no new call reaches it. Resolves once the calls it still has in flight have ended (each one's
-   *  usage is in its meter by then), at once when it has none. */
   removeRoute(id) {
     const entry = this.routes.get(id);
     this.routes.delete(id);
     return entry?.active ? new Promise((r) => entry.idle.push(r)) : Promise.resolve();
   }
 
-  /** End the relay and every route. Calls still running keep reading their upstream until it ends (see _request). */
   async stop() { this.routes.clear(); this.secrets.clear(); this._stopped = true; await this._kill(); }
 
-  /** Forget the current relay process; routes stay for a restart. Its in-flight calls lose their client: they stop
-   *  forwarding and read on (a sandbox that ends its relay mid-reply must not end the metering with it). */
   _drop() {
     const h = this.handle;
     this._alive = false; this.handle = null; this._buf = []; this._bufLen = 0; this._gen++;
     for (const r of this.inflight.values()) r.detach();
     this.inflight.clear();
     this._queue = []; this._queued = 0; this._writing = false;
-    for (const w of this._waiters.splice(0)) w();   // they see the new generation: false
+    for (const w of this._waiters.splice(0)) w();
     return h;
   }
 
   async _kill() {
     const h = this._drop();
-    if (h) { try { await h.kill(); } catch { /* already gone */ } }
+    if (h) { try { await h.kill(); } catch {} }
   }
 
-  /** A relay worca did not stop is gone: tell the env (never after stop()). */
-  _dropped() { if (!this._stopped) { try { this.onDrop?.(); } catch { /* the env's restart never breaks the relay */ } } }
+  _dropped() { if (!this._stopped) { try { this.onDrop?.(); } catch {} } }
 
-  /** End a ready relay that misbehaves or cannot be written to, then report the drop. */
   async _lose() { const was = this._alive; await this._kill(); if (was) this._dropped(); }
 
-  /** Splits stdout into lines, looking for the newline in each new piece only. A line that grows past MAX_LINE
-   *  stops the relay as soon as it does, complete or not. */
   _onStdout(d) {
     let s = String(d); let i;
     while ((i = s.indexOf('\n')) >= 0) {
@@ -226,7 +180,6 @@ export class ModelRelay {
     let f; try { f = JSON.parse(line); } catch { return; }
     if (f?.t === 'ready' && Number.isInteger(f.port) && !this._alive && this._onReady) { const r = this._onReady; this._onReady = null; r(f.port); }
     else if (f?.t === 'req' && this._alive && this.inflight.has(f.id)) {
-      // The relay numbers requests itself, so a reused id means it misbehaves: the call in flight keeps the id.
       if (!this._dupLogged) { this._dupLogged = true; this.log('warn', 'model relay: ignored a request frame whose id is already in flight'); }
     } else if (f?.t === 'req' && this._alive) this._request(f).catch((err) => this.log('warn', `model relay: ${err?.message || err}`));
     else if (f?.t === 'close') this.inflight.get(f.id)?.detach();
@@ -242,7 +195,6 @@ export class ModelRelay {
     return this._alive && gen === this._gen;
   }
 
-  /** One sendStdin at a time, in queue order; what queued meanwhile goes as one batch of at most sendBatch chars. */
   _pump() {
     const h = this.handle;
     if (this._writing || !h || !this._queue.length) return;
@@ -274,7 +226,6 @@ export class ModelRelay {
     await this._reply(f, status, { 'content-type': 'application/json', 'content-length': String(body.length) }, body);
   }
 
-  /** Route id, the rest of the path, and where to log it (never the id). */
   _parse(f) {
     const raw = String(f.path || '');
     const m = /^\/r\/([^/?]*)(.*)$/.exec(raw);
@@ -284,7 +235,6 @@ export class ModelRelay {
   }
 
   async _request(frame) {
-    // The call keeps the decoded body only, never the base64 text.
     const { b64: text, ...meta } = frame; frame.b64 = '';
     const b64 = String(text || '');
     const f = { ...meta, gen: this._gen };
@@ -299,17 +249,12 @@ export class ModelRelay {
     if (!allows(entry.route, f.method, pathname) || !SAFE_QUERY.test(query) || query.includes('..')) {
       return this._refuse(f, where, relayError(403, 'permission_error', `${String(f.method).slice(0, 10)} ${pathname.slice(0, 100)} is not ${entry.route.call || 'a Messages API call'}`), proto);
     }
-    // Every limit is checked on the size the base64 announces, before decoding it.
     const size = b64Bytes(b64);
     if (f.over || size > MAX_REQUEST_BYTES) return this._refuse(f, where, relayError(413, 'request_too_large', `the request body is over ${MAX_REQUEST_BYTES >> 20} MiB`), proto);
     if (entry.active >= this.maxConcurrent) return this._refuse(f, where, relayError(429, 'rate_limit_error', `more than ${this.maxConcurrent} calls at once on one route`), proto);
     if (this._bytes + size > this.maxBytes) return this._refuse(f, where, relayError(429, 'rate_limit_error', `more than ${mib(this.maxBytes)} MiB of request bodies in flight from this sandbox`), proto);
     if (this.budget.used + size > this.budget.limit) return this._refuse(f, where, relayError(529, 'overloaded_error', `worca is relaying more than ${mib(this.budget.limit)} MiB of request bodies at once`), proto);
     const body = Buffer.from(b64, 'base64');
-    // Only upstream silence ends a call early. A client that goes (a 'close' frame, a relay exit or stop(), a sandbox
-    // that stops taking frames) detaches it: nothing more is forwarded, and the upstream is read to its end, so the
-    // meter books what the provider bills. Its usage comes last in a stream (Anthropic's message_delta), so an
-    // aborted reply would book next to nothing (as the broker does, V7). A detached call keeps its slot until then.
     const ac = new AbortController();
     const call = { why: null, gone: false, abort: (why) => { if (!call.why) call.why = why; ac.abort(); }, detach: () => { call.gone = true; } };
     const idle = setTimeout(() => call.abort('idle'), this.idleMs); idle.unref?.();
@@ -323,8 +268,6 @@ export class ModelRelay {
     }
   }
 
-  /** Forward one reply frame of `call`, unless its client is gone. A relay gone, or a sandbox that has not taken the
-   *  queued frames within clientDrainMs, detaches the call; it never waits longer than that. */
   async _pass(f, call, frame) {
     if (call.gone) return;
     let timer;
@@ -337,14 +280,11 @@ export class ModelRelay {
   async _forward(f, route, headers, rest, pathname, body, where, signal, call) {
     const proto = route.protocol;
     const stalled = () => this._refuse(f, where, relayError(504, 'api_error', 'the model endpoint stopped answering'), proto);
-    // The upstream and the auth headers may come from a call worca makes first (a host lookup, a token exchange):
-    // their failure is a refusal, worded without any secret.
     let url; let out;
     try {
       const base = typeof route.upstream === 'function' ? await route.upstream() : route.upstream;
       url = String(base).replace(/\/+$/, '') + rest;
       const auth = lowerKeys(await route.authHeaders(headers));
-      // Whatever worca signs with is scrubbed from every reply, also a token the route derived just now.
       for (const k of ['authorization', 'x-api-key']) {
         if (auth[k] !== undefined) { const s = String(auth[k]); this.secrets.add(s); this.secrets.add(s.replace(/^(Bearer|token)\s+/i, '')); }
       }
@@ -362,9 +302,9 @@ export class ModelRelay {
       return this._refuse(f, where, relayError(502, 'api_error', 'the model endpoint could not be reached'), proto);
     }
     call.touch();
-    try { route.onStatus?.(r.status); } catch { /* a route's bookkeeping never breaks the call */ }
+    try { route.onStatus?.(r.status); } catch {}
     if (r.status >= 300 && r.status < 400) {
-      try { await r.body?.cancel(); } catch { /* ignore */ }
+      try { await r.body?.cancel(); } catch {}
       return this._refuse(f, where, relayError(502, 'api_error', 'the upstream redirected'), proto);
     }
     const secrets = [...this.secrets];
@@ -373,15 +313,13 @@ export class ModelRelay {
     const rh = cleanHeaders({ ...agentResponseHeaders(upHeaders), ...extra }, secrets);
     if (r.status < 200 || r.status >= 300) {
       const parts = []; let n = 0;
-      try { for await (const c of r.body || []) { call.touch(); parts.push(c); n += c.length; if (n >= MAX_ERROR_BODY) break; } } catch { /* what arrived */ }
+      try { for await (const c of r.body || []) { call.touch(); parts.push(c); n += c.length; if (n >= MAX_ERROR_BODY) break; } } catch {}
       if (call.why === 'idle') return stalled();
       if (call.why) return;
       const text = Buffer.from(scrubText(Buffer.concat(parts).subarray(0, MAX_ERROR_BODY).toString('utf8'), secrets));
       this.log('info', `model relay: ${where} → ${r.status}`);
       return this._reply(f, r.status, { ...rh, 'content-length': String(text.length) }, text);
     }
-    // The route's meter (relay-usage.mjs): worca's own count of what the reply used, never the sandbox's. It is fed
-    // every upstream byte, also after the client is gone.
     const meter = route.meter?.(pathname) || null;
     try {
       await this._pass(f, call, { t: 'head', id: f.id, status: r.status, headers: rh });

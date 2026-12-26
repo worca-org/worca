@@ -1,12 +1,3 @@
-// Why a run is paused, in words: one row per reason (src/core/failure-policy.mjs REASON), one column per place that says
-// it. A new reason is one row here. A form a reason leaves out is left out on purpose: the surface then says a plain
-// "paused", or, for `title`, sends no notification.
-//   short     a row of the Runs list                        "Cost limit"
-//   lower     after "paused · " in a line                   "cost limit"
-//   sentence  the pause row of a run's card in the chat      "Cost limit reached"
-//   title     a desktop notification; `drain` has none, because a restart waits on nobody
-//   group     after "Run 3 is paused: " on a group's card    "the run cost limit was reached"
-//   feed      after "paused · " in the Schedules feed        "its cost limit was reached"
 const row = (words) => Object.freeze(words);
 
 export const PAUSE_WORDS = Object.freeze({
@@ -29,7 +20,6 @@ export const PAUSE_WORDS = Object.freeze({
   terminated: row({ title: 'Run paused when worca was stopped' }),
 });
 
-/** The words of `reason` in one form; '' for no reason, an unknown one, or a form it leaves out. */
 export function pauseWord(reason, form) {
   const words = typeof reason === 'string' && Object.hasOwn(PAUSE_WORDS, reason) ? PAUSE_WORDS[reason] : null;
   return words && Object.hasOwn(words, form) ? words[form] : '';

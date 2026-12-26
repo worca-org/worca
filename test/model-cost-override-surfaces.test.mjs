@@ -1,17 +1,3 @@
-// test/model-cost-override-surfaces.test.mjs
-// The per-model cost override (config.mjs) at every surface that books spend,
-// plus the invariants that keep it from misfiring:
-//   1. ONLY a cost-bearing `result` event may be re-priced. Every stream frame
-//      reaches the orchestrator's intake, and a {free} override answers $0 for
-//      any input — resolving unconditionally would book a real $0 per FRAME
-//      (each one a writeState + a 'state' broadcast) instead of once per node.
-//   2. A {perMtok} model is priced from tokens alone, so a result with NO usage
-//      is unpriceable and must be reported, never silently booked at $0.
-//   3. Ask Worca spend feeds the SAME windowed budget as pipeline spend
-//      (cost-budget.mjs combinedWindowedSpendUsd), so it must be re-priced too.
-//   4. The overview agent's sub-agent row is priced like any pipeline node.
-// Sandboxes HOME (settingsFile lives under it) + WORCA_HOME + the catalog
-// test-guard opt-in, exactly like model-cost-override.test.mjs.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir } from 'node:fs/promises';
@@ -64,7 +50,6 @@ const FRAME = (i) => ({
   raw: { type: 'assistant', message: { id: `m${i}`, content: [{ type: 'text', text: `chunk ${i}` }] } },
 });
 
-/** An orchestrator parked mid-'plan', counting every state broadcast. */
 function pausedOrch(name) {
   const orch = createOrchestrator({ projectDir: join(tmpdir(), name) });
   orch._phase('plan', 0, 'start');
@@ -74,8 +59,6 @@ function pausedOrch(name) {
   orch._log = (role, level, msg, attr) => { if (level === 'warn') seen.warns.push(msg); return log(role, level, msg, attr); };
   return { orch, seen };
 }
-
-// ── 1. non-result frames are never re-priced ──────────────────────────────────
 
 test('orchestrator: a {free} or {perMtok} override is inert on non-result frames (never a booked $0)', async () => {
   await checkRows([
@@ -89,7 +72,6 @@ test('orchestrator: a {free} or {perMtok} override is inert on non-result frames
       assert.equal(seen.states, 0,
         'not one state broadcast: _recordCost (writeState + broadcast) must fire once per NODE, never per frame');
 
-      // The terminal result IS re-priced — the whole point of the feature.
       orch._onAgentEvent('planner',
         { type: 'result', costUsd: 0.4625, raw: { type: 'result', total_cost_usd: 0.4625, usage: USAGE } },
         { model: 'onprem', stepKey: 'plan' });
@@ -105,8 +87,6 @@ test('orchestrator: a {free} or {perMtok} override is inert on non-result frames
     } },
   ]);
 });
-
-// ── 2. {perMtok} with nothing to price on ─────────────────────────────────────
 
 test('orchestrator: {perMtok} + a result with NO usage is reported, not silently booked at $0', async () => {
   await addGlobalModel({ id: 'priced', env: { ANTHROPIC_BASE_URL: 'https://p' }, cost: { perMtok: { input: 1, output: 3 } } });
@@ -134,13 +114,10 @@ test('orchestrator: {perMtok} + a usage object of genuine ZEROES prices at $0 (i
   assert.equal(seen.warns.length, 0, 'and no warning — nothing went unaccounted');
 });
 
-// ── 3. sub-agent attribution ──────────────────────────────────────────────────
-
 const spawnFrame = (id, input = {}) => ({
   type: 'assistant',
   raw: { type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Agent', input: { description: 'd', ...input } }] } },
 });
-// The CLI's PostToolUse hook line: the payload rides as the hook's echoed stdout.
 const hookEnvelope = (payload) => {
   const out = JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Agent', ...payload });
   return { type: 'hook-event', raw: { type: 'system', subtype: 'hook_response',
@@ -187,14 +164,12 @@ test('sub-agent: an unpriceable {perMtok} child leaves the row\'s cost UNSET, no
   orch._onAgentEvent('planner', spawnFrame('toolu_D'), attr);
   orch._onAgentEvent('planner', hookEnvelope({
     tool_use_id: 'toolu_D',
-    tool_response: { totalDurationMs: 100, totalTokens: 10, cost_usd: 0.012 }, // cost, but no usage
+    tool_response: { totalDurationMs: 100, totalTokens: 10, cost_usd: 0.012 },
   }), attr);
   const rec = orch.state.subAgents.find((s) => s.id === 'toolu_D');
   assert.equal(rec.costUsd, undefined);
   assert.equal(rec.durationMs, 100, 'the rest of the telemetry still lands');
 });
-
-// ── 4. Ask Worca ──────────────────────────────────────────────────────────────
 
 const ASK_RESULT = (over = {}) => ({
   type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.4625,
@@ -233,7 +208,6 @@ test('ask: a {free} model books $0 in the row, the thread totals, the budget led
   assert.equal(getThread(thread.id).totals.costUsd, 0, 'thread totals');
   assert.deepEqual(askLedger(), [], 'ledger: a $0 turn leaves no row, so the windowed budget sees nothing');
   assert.equal(frames.at(-1).costUsd, 0, 'ask-done frame');
-  // The live frames never showed the fabricated figure either.
   assert.ok(frames.filter((f) => f.type === 'ask-usage').every((f) => f.costUsd === 0 || f.costUsd === null),
     'no ask-usage frame leaked the CLI figure');
 });
@@ -256,7 +230,7 @@ test('ask: §6.2.8 — no `result` frame still means costUsd NULL, an override d
   await addGlobalModel({ id: 'onprem', env: { ANTHROPIC_BASE_URL: 'https://p' }, cost: { free: true } });
   const { turn, frames, asst } = askTurn('onprem', async (opts) => {
     opts.onEvent({ type: 'assistant', raw: { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'hi' }] }, parent_tool_use_id: null } });
-    return { text: 'hi', exitCode: 0 };   // no result event at all
+    return { text: 'hi', exitCode: 0 };
   });
   await turn.run();
   assert.equal(getMessage(asst.id).costUsd, null, 'null means "no cost observed" — not a price to re-price');
@@ -290,8 +264,6 @@ test('ask: a {free} turn\'s sub-agent rows are scaled to $0 too (agents never ou
     'the §6.6 share rides the override — a $0 turn cannot contain a billing agent');
   assert.equal(getMessage(asst.id).costUsd, 0);
 });
-
-// ── 5. the overview agent ─────────────────────────────────────────────────────
 
 test('overview agent: its sub-agent row is priced by the override, like any pipeline node', async () => {
   await addGlobalModel({ id: 'onprem', env: { ANTHROPIC_BASE_URL: 'https://p' }, cost: { free: true } });
@@ -344,7 +316,6 @@ test('overview agent: an unpriceable result (a per-token price, no usage), or no
   assert.ok(row(), 'the overview run is still recorded');
   assert.equal(row().costUsd, null, 'an unknown cost, not the CLI\'s 9');
 
-  // A model with no cost override, on a runner that reported no cost: still unknown, never a made-up $0.
   await generateOverview(key, id, {
     force: true, pickModel: async () => ({ model: 'no-override', effort: null, refusal: null }),
     runClaudeImpl: async () => ({ text: '{"narrative":"did x","diffFindings":[],"diffCheckTruncated":false}' }),
@@ -357,17 +328,14 @@ test('the other helper calls keep their own answer for a cost they cannot price'
   const noUsage = (text) => async (opts) => { opts.onEvent({ type: 'result', text: '', costUsd: 9, isError: false }); return { text }; };
   const { id, dir, key } = await seedPipeline(join(home, 'proj-helpers'));
   await mkdir(dir, { recursive: true });
-  // The PR description and the PR comment check: their rows are booked with no cost.
   await generatePrDescription(key, id, { model: 'per-helper', baseBranch: 'main', runClaudeImpl: noUsage('## Summary\nDid x.') });
   await triagePrComment({ body: 'add a null check', author: 'bot', pipelineId: id, cwd: home, runClaudeImpl: noUsage('FEEDBACK'),
     pickModel: async () => ({ model: 'per-helper', effort: null, refusal: null }) });
   const booked = listSubAgents(id).filter((s) => s.subagentType.startsWith('pr-')).map((s) => [s.subagentType, s.costUsd]).sort();
   assert.deepEqual(booked, [['pr-comment-check', null], ['pr-description', null]]);
-  // A title books the CLI's own figure, as titles always have.
   const seen = [];
   await generateTitle('add rate limiting', { model: 'per-helper', run: noUsage('Add Rate Limiting'), onCost: (c) => seen.push(c.costUsd) });
   assert.deepEqual(seen, [9]);
-  // The Away review stays unpriced, so its caller books a list-price floor instead.
   const r = await runNightAnalysis({ questions: [{ id: 'q1', question: '?', options: ['A'] }], cwd: home, model: 'per-helper', memory: '', task: 't',
     run: noUsage('{"decisions":[]}') });
   assert.deepEqual([r.priced, r.costUsd], [false, 0]);

@@ -1,5 +1,3 @@
-// test/api-run-pr-auto.test.mjs — "open a PR when a run finishes" over HTTP: the decision a run saves at its start,
-// a refused body, schedules, GET /api/run-defaults, GET /api/pipelines/:id/pr-auto, and the server's afterRunSettled step.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -80,7 +78,6 @@ test('POST /api/run saves pr_auto with source project, or run when the body chos
   try {
     const a = await startAndStop();
     const pa = prAutoOf(a);
-    // Plan 08 (Δ70): the project's pr.open alone decides; no slices mode is saved.
     assert.deepEqual([pa.open, pa.scope, pa.source, 'slices' in pa], ['draft', 'project', { open: 'project' }, false]);
     const b = await startAndStop({ pr: { open: 'ready' } });
     assert.deepEqual([prAutoOf(b).open, prAutoOf(b).source], ['ready', { open: 'run' }]);
@@ -197,7 +194,6 @@ test('workspace settings: GET shows own, team and effective; PATCH sets, clears 
   assert.deepEqual(cleared.body.own, {});
 });
 
-// ── afterRunSettled: the server's PR step ────────────────────────────────────────────────────────────────────
 test('afterRunSettled: a done project run with commits opens a draft PR attributed to its starter; an error run logs why', () => withEnv(NO_ADO, async () => {
   const { _testing: gitInfo } = await import('../src/core/git-info.mjs');
   const { writeState, createPipeline } = K;

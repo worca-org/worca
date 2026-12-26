@@ -1,5 +1,3 @@
-// P1/T16: the `ask` mock role (ask-worca-design.md §6.7). Every scenario is fed
-// through the real reducer, proving the mock frames have the probed shapes.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
@@ -26,7 +24,6 @@ const CARD = { projectKey: 'demo-00000001', workflowId: 'wf_default', brief: 'Ad
 const SYS = `You are Chat.\n\nMOCK_ROLE: ask\nMOCK_ASK_CARD: ${JSON.stringify(CARD)}\n`;
 const tmp = () => mkdtemp(join(tmpdir(), 'worca-ask-mock-'));
 
-/** Run the mock and replay every event through the reducer. */
 async function run(prompt, extra = {}) {
   const dir = await tmp();
   const events = [];
@@ -155,7 +152,6 @@ test('MOCK_SLOW waits between frames and aborts cleanly', async () => {
   setTimeout(() => ac.abort(), 350);
   const a = await run('hello MOCK_SLOW', { signal: ac.signal });
   assert.equal(a.rejected?.name, 'AbortError');
-  // a run that is NOT aborted emits 8 events, so only a bound below that proves the abort took effect
   assert.ok(a.events.length <= 4, `stopped early (got ${a.events.length} of 8)`);
 });
 
@@ -168,9 +164,7 @@ test('MOCK_SLOW hold seam: the test holds a frame, an abort while held ends the 
   ac.abort();
   const a = await pending;
   assert.equal(a.rejected?.name, 'AbortError');
-  // session + init + message_start: the abort lands while frame 1 is held, so no later frame is emitted
   assert.ok(a.events.length <= 3, `aborted while held (got ${a.events.length} events)`);
-  // no signal = the background title call, whose prompt carries the user's MOCK_SLOW too
   const t0 = Date.now();
   const r = await run('hello MOCK_SLOW');
   assert.equal(r.resolved.exitCode, 0);
@@ -192,10 +186,6 @@ test('REGRESSION: a chat message containing MOCK_ASK never writes a file; the le
 });
 
 test('REGRESSION: dontAsk is the ask mock, markers or not — no prompt-sourced role can write', async () => {
-  // Rule R-F covered only the MOCK_ASK arm: with the ask markers missing (a P2 turn
-  // that forgot turn.mock) the chat text still reached parseMarkers/inferRole, so
-  // `MOCK_ROLE: planner-plan` + MOCK_OUT wrote a file and "implement the login
-  // feature" made the implementer write src/ and test/ into the scratch cwd.
   const dir = await tmp();
   const evil = join(dir, 'evil.md');
   const r = await runClaude({ cwd: dir, mock: true, systemPrompt: 'no ask markers at all', permissionMode: 'dontAsk',
@@ -205,7 +195,6 @@ test('REGRESSION: dontAsk is the ask mock, markers or not — no prompt-sourced 
   await runClaude({ cwd: dir, mock: true, systemPrompt: 'no ask markers at all', permissionMode: 'dontAsk',
     prompt: 'please implement the login feature', onEvent: () => {} });
   for (const d of ['src', 'test']) assert.ok(!existsSync(join(dir, d)), `inferRole never runs under dontAsk (${d}/ not written)`);
-  // and every other permission mode still infers roles from the prompt exactly as before
   const legacy = await tmp();
   await runClaude({ cwd: legacy, mock: true, systemPrompt: 'plain system prompt', permissionMode: 'acceptEdits',
     prompt: 'please implement the login feature', onEvent: () => {} });
@@ -221,7 +210,6 @@ test('default echo envelope, and mockEnabled honours env or option, never a fals
       assert.equal(r.events[0].type, 'session');
       assert.equal(r.events[0].sessionId, 'mock-session-ask-1');
       assert.ok(r.events.some((e) => e.type === 'text' && e.delta), 'runClaude delivers the text deltas as normalized text events');
-      // The mock's own stream-json frames (what the Claude normalizer reads) keep the probed shapes.
       const rawEvents = [];
       await runMock({ cwd: r.dir, systemPrompt: SYS, prompt: PROMPT, onEvent: (e) => rawEvents.push(e) });
       r.events = rawEvents;

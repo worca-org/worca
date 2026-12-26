@@ -22,14 +22,12 @@ test('checkConflictMerge: the base must be merged, and no added line may be a co
 
   assert.deepEqual(await checkConflictMerge(dir, { baseSha: base, from: head, to: head }), { ok: true, merged: false, markers: [] });
 
-  // A merge committed with its markers still in: merged, but not resolved.
-  try { git('merge', '--no-ff', 'main'); } catch { /* conflicts */ }
+  try { git('merge', '--no-ff', 'main'); } catch {}
   git('add', 'a.txt'); git('commit', '-qm', 'merge with markers');
   const bad = await checkConflictMerge(dir, { baseSha: base, from: head, to: git('rev-parse', 'HEAD') });
   assert.equal(bad.merged, true);
   assert.deepEqual(bad.markers.map((m) => m.split(':')[0]), ['a.txt', 'a.txt', 'a.txt']);
 
-  // Resolved (trailing whitespace is no marker).
   const good = commit('a.txt', 'feat and main  \n', 'resolve');
   assert.deepEqual(await checkConflictMerge(dir, { baseSha: base, from: head, to: good }), { ok: true, merged: true, markers: [] });
   assert.equal((await checkConflictMerge(dir, { baseSha: 'nope', from: head, to: good })).ok, false);

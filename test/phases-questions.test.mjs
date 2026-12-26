@@ -1,4 +1,3 @@
-// test/phases-questions.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile } from 'node:fs/promises';
@@ -69,7 +68,7 @@ test('readQuestionsFile: missing => empty, not malformed; bad JSON => malformed;
   const { questions, malformed } = await readQuestionsFile(join(d, 'q.json'));
   assert.equal(malformed, false);
   assert.equal(questions.length, 1);
-  assert.deepEqual(questions[0].options, ['x', 'y', 'z', 'w']); // blanks dropped, capped at 4
+  assert.deepEqual(questions[0].options, ['x', 'y', 'z', 'w']);
   assert.equal(questions[0].allowFreeText, true);
 });
 

@@ -1,8 +1,3 @@
-// test/server-drain.test.mjs
-// B2 graceful drain and B3 auto-resume (src/core/drain.mjs, ui/server.mjs). The server runs in
-// remote mode with no identity check (WORCA_INSECURE_NO_IDENTITY_CHECK) so a request with the
-// public Host is "from outside the container" for /api/drain. A drain is one-way per process, so
-// the tests run in order: the pure helpers, auto-resume, the /api/drain gate, then the drain.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -37,7 +32,6 @@ async function dir(prefix) {
   return d;
 }
 
-/** A paused (or interrupted) run that resumeRun can actually resume in mock mode. */
 async function resumable(name, { status = 'paused', pauseReason = null, resumeAs = null, startedBy = null } = {}) {
   const proj = await dir(`proj-${name}`);
   const wt = await dir(`wt-${name}`);
@@ -92,15 +86,13 @@ function request(method, path, { host = PUBLIC, headers = {}, body } = {}) {
       let text = '';
       resp.setEncoding('utf8');
       resp.on('data', (c) => { text += c; });
-      resp.on('end', () => { let json = null; try { json = text ? JSON.parse(text) : null; } catch { /* not json */ } res({ status: resp.statusCode, body: json }); });
+      resp.on('end', () => { let json = null; try { json = text ? JSON.parse(text) : null; } catch {} res({ status: resp.statusCode, body: json }); });
     });
     r.on('error', rej);
     if (data) r.write(data);
     r.end();
   });
 }
-
-// ── pure helpers ─────────────────────────────────────────────────────────────
 
 test('drainTimeoutMs: 20 s by default, the env overrides it, junk falls back, capped at 10 min', () => {
   assert.equal(drainTimeoutMs({}), DRAIN_TIMEOUT_DEFAULT_MS);
@@ -143,14 +135,14 @@ test('autoResumeCandidates: drained and freshly interrupted runs only, as whoeve
   const rows = [
     { id: 'a', status: 'paused', started_by: 'bob', resumePoint: rp({ pauseReason: 'drain', resumeAs: 'ada' }) },
     { id: 'b', status: 'paused', started_by: 'bob', resumePoint: rp({ pauseReason: 'drain' }) },
-    { id: 'c', status: 'paused', started_by: 'bob', resumePoint: rp() },                              // a person paused it
+    { id: 'c', status: 'paused', started_by: 'bob', resumePoint: rp() },
     { id: 'd', status: 'paused', resumePoint: rp({ pauseReason: 'cost_pipeline' }) },
     { id: 'e', status: 'paused', resumePoint: rp({ pauseReason: 'usage_limit' }) },
     { id: 'f', status: 'interrupted', started_by: 'cy', resumePoint: rp({ pauseReason: 'cost_total' }) },
-    { id: 'g', status: 'interrupted', resumePoint: rp() },                                            // an older crash
+    { id: 'g', status: 'interrupted', resumePoint: rp() },
     { id: 'h', status: 'paused', resumePoint: rp({ pauseReason: 'drain' }), archived_at: '2026-01-01' },
     { id: 'i', status: 'paused', resumePoint: { version: 1, pauseReason: 'drain' } },
-    { id: 'j', status: 'paused', resumePoint: rp({ pauseReason: 'drain' }) },                          // has a resume ticket
+    { id: 'j', status: 'paused', resumePoint: rp({ pauseReason: 'drain' }) },
     { id: 'k', status: 'done', resumePoint: rp({ pauseReason: 'drain' }) },
   ];
   const picks = autoResumeCandidates(rows, { interruptedNow: new Set(['f']), hasResumeTicket: (id) => id === 'j' });
@@ -161,8 +153,6 @@ test('autoResumeCandidates: drained and freshly interrupted runs only, as whoeve
   ]);
   assert.deepEqual(autoResumeCandidates(rows), [{ pipelineId: 'a', by: 'ada', why: 'drain' }, { pipelineId: 'b', by: 'bob', why: 'drain' }, { pipelineId: 'j', by: 'local', why: 'drain' }]);
 });
-
-// ── B3: auto-resume on boot ──────────────────────────────────────────────────
 
 test('WORCA_AUTO_RESUME=0 resumes nothing', async () => {
   assert.deepEqual(await _testing.autoResumeOnBoot({ interruptedIds: [seeded.crashedNow], env: { WORCA_AUTO_RESUME: '0' } }),
@@ -175,7 +165,6 @@ test('WORCA_AUTO_RESUME=1 resumes the drained run and the run this start found i
   assert.deepEqual(out.failed, []);
   const byId = Object.fromEntries(out.resumed.map((r) => [r.pipelineId, r]));
   assert.deepEqual(Object.keys(byId).sort(), [seeded.drained, seeded.crashedNow].sort());
-  // Each as the person who last resumed it (the drain point's resumeAs), else its starter.
   assert.equal(byId[seeded.drained].by, 'ada@example.com');
   assert.equal(byId[seeded.crashedNow].by, 'cy@example.com');
   assert.equal(runs.get(byId[seeded.drained].runId).lastAction.by, 'ada@example.com');
@@ -195,12 +184,9 @@ test('with no WORCA_AUTO_RESUME a start resumes the drained run only, never the 
   assert.equal(status(seeded.costPaused), 'paused');
 });
 
-// ── The boot resume's picks ──────────────────────────────────────────────────────────────────────────────────────────
-// Each test seeds its own drain-paused rows and archives them at its end, so no later test sees them as picks.
 const archive = (...ids) => {
   for (const id of ids) getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), id);
 };
-/** `fn(ids)` over fresh drain-paused rows; the rows are archived afterwards. */
 async function withDrained(names, fn) {
   const ids = [];
   for (const name of names) ids.push(await resumable(name, { pauseReason: 'drain' }));
@@ -235,18 +221,12 @@ test('autoResumeOnBoot: a failed resume does not stop the others, and every pick
   assert.deepEqual(out.resumed, []);
 }));
 
-// ── A4 (R-qa-2): a stop inside the boot-resume window releases the turn at once ────────────────────────────────────
-// ── B2: /api/drain is not for anyone on the network ─────────────────────────
-
 test('POST /api/drain: refused from outside the container without the heartbeat token', async () => {
   assert.equal((await request('POST', '/api/drain')).status, 403);
   assert.equal((await request('POST', '/api/drain', { headers: { authorization: 'Bearer wrong' } })).status, 403);
   assert.equal(_testing.ctx.DRAIN.on, false, 'a refused call drains nothing');
 });
 
-// ── B2: the drain ────────────────────────────────────────────────────────────
-
-/** A live entry whose fake harness pauses (for a drain) after a short unwind. */
 function fakeRun(id, status = 'running') {
   const calls = [];
   const orch = {
@@ -268,7 +248,7 @@ test('POST /api/drain with the heartbeat token pauses every active run for a dra
   const a = fakeRun('drain-a');
   const b = fakeRun('drain-b');
   const starting = fakeRun('drain-c', 'starting');
-  setTimeout(() => { starting.orch.state.status = 'running'; }, 100);   // paused once it is running
+  setTimeout(() => { starting.orch.state.status = 'running'; }, 100);
   const done = fakeRun('drain-d', 'done');
   const res = await request('POST', '/api/drain', { headers: { authorization: `Bearer ${HB}` } });
   assert.equal(res.status, 200);
@@ -281,7 +261,6 @@ test('POST /api/drain with the heartbeat token pauses every active run for a dra
   }
   assert.deepEqual(done.calls, []);
   assert.equal(runs.get('drain-a').status, 'pausing');
-  // A second call (the SIGTERM after the platform's drain) joins the first.
   const again = await request('POST', '/api/drain', { host: 'localhost' });
   assert.equal(again.status, 200);
   assert.deepEqual(a.calls, ['drain']);

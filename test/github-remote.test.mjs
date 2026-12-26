@@ -1,7 +1,3 @@
-// test/github-remote.test.mjs — one set of pull request URLs through everything that reads one: the GitHub parser
-// (src/shared/github-remote.mjs), forge.mjs, the metrics timeline and git-info's calls to gh. A URL that is a pull
-// request to one of them is one to all. The two exceptions stand in their own column: the strict form (a URL Worca
-// itself would write) and a chat's scope link, which takes https only.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseGithubPrUrl, forgeOfPrUrl, prNumberFromUrl, prIdentity, linkTargetOf } from '../src/core/forge.mjs';
@@ -27,10 +23,6 @@ afterEach(() => gitInfo.reset());
 const PR = 'https://github.com/acme/app/pull/7';
 const GH = { owner: 'acme', repo: 'app', number: 7 };
 
-// url → `gh`: the github.com pull request it names, null for none; `strict`: also the strict form; `link` (as `gh`
-// unless it says otherwise): a chat may take its scope from it; `number`: what prNumberFromUrl reads where `gh` is null
-// (a GitHub Enterprise server is not on any list, but its URL has the same shape); `other`: the forge and the timeline's
-// key of a pull request on another host.
 const URLS = [
   { url: PR, gh: GH, strict: true },
   { url: 'http://github.com/acme/app/pull/7', gh: GH, link: false },
@@ -58,7 +50,7 @@ const URLS = [
   { url: 'https://github.com/acme/app/pulls/7', gh: null, number: null },
   { url: 'https://github.com/acme/app/issues/7', gh: null, number: null, link: true },
   { url: 'https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7', gh: null, number: 7, other: { forge: 'bitbucket-server', metrics: null } },
-  { url: 'https://bbs-else.com/projects/PROJ/repos/api/pull-requests/7', gh: null, number: 7 },   // a server that is not on the host list
+  { url: 'https://bbs-else.com/projects/PROJ/repos/api/pull-requests/7', gh: null, number: 7 },
   { url: 'https://dev.azure.com/acme/Shop/_git/api/pullrequest/9', gh: null, number: 9, link: true,
     other: { forge: 'azure', metrics: { repo: 'dev.azure.com/acme/shop/api', number: 9 } } },
   { url: 'https://bitbucket.org/acme/api/pull-requests/12/diff', gh: null, number: 12, link: true,
@@ -88,7 +80,6 @@ test('one URL is the same pull request to forge.mjs and to the metrics timeline'
   assert.deepEqual(parsePrUrl(url), gh ? { repo: `${gh.owner}/${gh.repo}`, number: gh.number } : other?.metrics ?? null, 'the timeline');
 })));
 
-/** `call()` with gh answering a failure: the arguments of every gh call it made. */
 async function ghCalls(call) {
   const calls = [];
   gitInfo.setRunner(async (cmd, args) => { if (cmd === 'gh') calls.push(args); return { ok: false, stdout: '', stderr: 'no', code: 1 }; });
@@ -99,7 +90,7 @@ const valueOf = (args, name) => args.find((a) => a.startsWith(`${name}=`))?.slic
 const after = (args, flag) => args[args.indexOf(flag) + 1];
 
 test('one URL is the same pull request to every gh call that names its repository', () => withEnv(ENV, () => table(async ({ url, gh, other }) => {
-  if (other) return;   // it goes to that host's own adapter
+  if (other) return;
   const slug = gh && `${gh.owner}/${gh.repo}`;
   const release = await ghCalls(() => createDraftRelease({ prUrl: url, tag: 'v1' }));
   assert.deepEqual(release.map((a) => after(a, '--repo')), gh ? [slug] : [], 'createDraftRelease');

@@ -1,6 +1,3 @@
-// ui/public/run-presets-view.mjs — Settings › Presets (docs/run-presets.md): one card per run preset with Use,
-// Rename, Duplicate, Edit scope and Delete. app.js owns the fetches; this module only renders and calls back.
-// Every name goes through textContent (a preset name is user input).
 import { ago } from './branch-sync.mjs';
 import { h } from './dom.mjs';
 import { setRunButton } from './icons.mjs';
@@ -8,17 +5,12 @@ import { presetSetupSummary } from './run-presets-names.mjs';
 
 export const PRESETS_EMPTY_TEXT = 'No presets yet. Set up a run in New run, then use Preset ▾ › Save as preset';
 
-/** "Any project", "Only api" or "Only workspace Platform"; `names` maps "project:key" / "workspace:id" to a label. */
 export function presetScopeLabel(scope, names = {}) {
   if (!scope || scope.kind === 'global') return 'Any project';
   const label = names[`${scope.kind}:${scope.ref}`] || scope.ref;
   return scope.kind === 'workspace' ? `Only workspace ${label}` : `Only ${label}`;
 }
 
-/**
- * The list element: the empty state, or one divided row per preset. A pinned preset whose target is not in `names`
- * is gone (the badge "Project gone" / "Workspace gone"). `workflowNames` is { id: name } from GET /api/workflows (null: unknown).
- */
 export function renderPresetsList(doc, presets, { names = {}, workflowNames = null, now = Date.now(), onUse, onRename, onDuplicate, onEditScope, onDelete } = {}) {
   const list = h(doc, 'div', 'presets-list drows');
   if (!presets.length) {

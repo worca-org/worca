@@ -1,6 +1,3 @@
-// test/sync-before-run.test.mjs — src/core/sync-before-run.mjs: Sync before run's per-member options and the start's
-// precheck. test/sync-api.test.mjs covers both in depth (runSyncOpts directly, syncPrecheck through the start routes'
-// sync-diverged / sync-fetch-failed answers); this pins the precheck's no-git early outs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

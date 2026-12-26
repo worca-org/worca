@@ -1,7 +1,3 @@
-// src/core/codex-catalog.mjs — Codex built-in model discovery from Codex CLI's local models_cache.json,
-// with CODEX_PRICES as the deterministic static fallback.
-// Zero-core-cycle leaf: imports only node built-ins, the shared model rows, list-prices.mjs, model-env.mjs and
-// role-defaults.mjs (itself a leaf) so config.mjs, settings.mjs, engines/codex.mjs and UI routes can all share one live view without circular imports.
 import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -12,19 +8,14 @@ import { deriveCodexRoleDefaults } from './role-defaults.mjs';
 
 const CODEX_EFFORT_SET = new Set(CODEX_EFFORTS);
 
-/** A models_cache.json fetched longer ago than this (its `fetched_at`, else the file's mtime) is stale: its rows still
- *  count, but a built-in it leaves out is no longer hidden for that. codex refetches the file each time it starts. */
 export const CODEX_CACHE_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
 let defaultIds = null;
-/** The lower-cased ids Worca runs by default on Codex: CODEX_DEFAULT_MODEL and every Codex role default. The cache
- *  never hides one of them, so every picker and every "no model" spawn agree on one default. */
 function codexDefaultIds() {
   return (defaultIds ??= new Set([CODEX_DEFAULT_MODEL, ...Object.values(deriveCodexRoleDefaults()).map((p) => p.model)]
     .map((id) => id.toLowerCase())));
 }
 
-/** Human-readable display label for a Codex model id when no display_name is cached. */
 export function codexModelLabel(id) {
   const s = String(id || '');
   if (!/^gpt-/i.test(s)) return s;
@@ -33,26 +24,13 @@ export function codexModelLabel(id) {
   return `GPT-${version}${rest.length ? ` ${rest.map(word).join(' ')}` : ''}`;
 }
 
-// Each built-in's efforts, where its row states them. The others stay out, never as an empty list, which would read as
-// "takes none": their support is unknown, so they take CODEX_DEFAULT_EFFORTS.
 const CODEX_BUILTIN_EFFORTS = Object.freeze(Object.fromEntries(
   CODEX_BUILTINS.filter((m) => m.efforts).map((m) => [m.id, m.efforts])));
 
-/** Deterministic static Codex built-ins derived from CODEX_PRICES (fallback when models_cache.json is absent). */
 export const CODEX_BUILTIN_MODELS = Object.freeze(Object.keys(CODEX_PRICES).map((id) => Object.freeze({
   id, label: codexModelLabel(id), efforts: Object.freeze([...(CODEX_BUILTIN_EFFORTS[id] || CODEX_DEFAULT_EFFORTS)]),
 })));
 
-/**
- * Parse Codex CLI's `$CODEX_HOME/models_cache.json` document into model rows: the listed ones by priority, then
- * the hidden ones (`visibility: "hide"`, or any visibility other than `"list"` when present) by priority, marked
- * `cacheHidden: true` — kept, so a pick of one keeps resolving while pickers leave it out. One row per id (case
- * ignored; a listed row wins). Null when the document lists no model at all. Per-model `supported_reasoning_levels`
- * are narrowed to CODEX_EFFORTS: a list with none of them (`[]`, or only levels such as `none`) gives no efforts (the
- * spawn then sends none); no list at all (support unknown) gives CODEX_DEFAULT_EFFORTS. Pure; never throws.
- * @param {string|object} raw
- * @returns {Array<{id:string, label:string, efforts:readonly string[], contextWindow?:number, cacheHidden?:true}>|null}
- */
 export function parseCodexModelsCache(raw) {
   let doc = raw;
   if (typeof raw === 'string') {
@@ -101,8 +79,6 @@ export function parseCodexModelsCache(raw) {
   return out.some((r) => !r.cacheHidden) ? Object.freeze(out) : null;
 }
 
-/** Resolve the Codex home to read models_cache.json from. Under `node:test`, skips the real `~/.codex`
- *  unless `CODEX_HOME` (or an explicit `codexHome`) is set, so unit tests never depend on host machine state. */
 function resolveCodexHome({ codexHome, env = process.env } = {}) {
   if (typeof codexHome === 'string' && codexHome.trim()) return codexHome.trim();
   if (typeof env?.CODEX_HOME === 'string' && env.CODEX_HOME.trim()) return env.CODEX_HOME.trim();
@@ -112,10 +88,8 @@ function resolveCodexHome({ codexHome, env = process.env } = {}) {
   return home ? join(home, '.codex') : null;
 }
 
-let cacheEntry = null; // { key, rows, fetchedAt }
+let cacheEntry = null;
 
-/** `$CODEX_HOME/models_cache.json` as `{ rows, fetchedAt }` (codex's `fetched_at`, else the file's mtime, in ms),
- *  cached by path + mtime + size; null when absent or unusable. Never throws. */
 function readCacheEntry(opts = {}) {
   const dir = resolveCodexHome(opts);
   if (!dir) return null;
@@ -133,20 +107,10 @@ function readCacheEntry(opts = {}) {
   return cacheEntry.rows ? cacheEntry : null;
 }
 
-/** Read `$CODEX_HOME/models_cache.json` into parseCodexModelsCache's rows (hidden ones included). Never throws; null
- *  when unavailable. */
 export function readCodexModelsCache(opts = {}) {
   return readCacheEntry(opts)?.rows ?? null;
 }
 
-/**
- * Live Codex built-in models: when `$CODEX_HOME/models_cache.json` is present, Codex's listed models in priority
- * order with their live labels and per-model efforts, then the ones it hides, then the CODEX_PRICES models it does
- * not name. Hidden rows carry `cacheHidden: true`: kept in the catalog so existing pins and runs keep resolving,
- * left out of pickers. A CODEX_PRICES model the cache does not name is hidden only while the cache is fresh
- * (CODEX_CACHE_STALE_MS). A model Worca runs by default (codexDefaultIds) is never hidden.
- * Falls back to `CODEX_BUILTIN_MODELS` when no cache file is available. `opts.now` is for tests.
- */
 export function codexBuiltinModels(opts = {}) {
   const entry = readCacheEntry(opts);
   if (!entry) return CODEX_BUILTIN_MODELS;
@@ -165,7 +129,6 @@ export function codexBuiltinModels(opts = {}) {
   return Object.freeze(rows);
 }
 
-/** True when `id` is any known Codex built-in (live models_cache.json or static CODEX_PRICES), case-insensitive. */
 export function isCodexBuiltinId(id, opts = {}) {
   const lc = typeof id === 'string' ? id.trim().toLowerCase() : '';
   if (!lc) return false;

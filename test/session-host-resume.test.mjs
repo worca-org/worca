@@ -1,4 +1,3 @@
-// test/session-host-resume.test.mjs — a session survives pause, crash, a lost transcript, an engine switch, a usage limit and the kill switch.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -34,8 +33,8 @@ test('REVIEW FOCUS 1 — a usage limit inside the child pauses as usage_limit; r
   const o = createOrchestrator({ projectDir: gitDir('sess-limit'), workflowId: 'wf_sess_resume', prompt: 'demo', auto: true, claude: { mock: true } });
   const r1 = await o.run();
   assert.equal(r1.status, 'paused');
-  const saved = readPipelineForResume(o.getState().id);                // the DB row, as a restarted server reads it
-  assert.equal(saved.state.pauseReason, 'usage_limit');                // readPipelineForResume → { row, resumePoint, steps, state } (artifacts.mjs:1902-1912)
+  const saved = readPipelineForResume(o.getState().id);
+  assert.equal(saved.state.pauseReason, 'usage_limit');
   assert.ok(saved.state.limitResetAt, 'the reset time is parsed, as for an ungrouped step');
   const snap = saved.resumePoint.sessionHosts[SID];
   assert.match(snap.hostSessionId, /^mock-host-/);
@@ -50,7 +49,7 @@ test('REVIEW FOCUS 1 — a usage limit inside the child pauses as usage_limit; r
 
 test('REVIEW FOCUS 1 / C29 — a failed re-dispatch after a pause goes through recovery, never the silent resume fallback', { timeout: 120000 }, async () => {
   const { orch, id } = await pauseMidTurn({ workflowId: 'wf_sess_resume', nodeId: 'n_impl' });
-  const from = mockT.seen.length;                                       // the paused a1 turn is already in `seen`
+  const from = mockT.seen.length;
   mockT.behave = ({ agentType }) => (agentType === 'worca-x-n_impl-1-a2' ? 'no-dispatch' : null);
   const o2 = resumeOf(orch, id);
   assert.equal((await o2.resume()).status, 'done');
@@ -91,7 +90,7 @@ test('a vanished host session: a new host, a restart record, an audit line, the 
 
 test('an engine switch on resume opens a new host on the new engine and re-chooses the mode', { timeout: 120000 }, async () => {
   const { orch, id } = await pauseMidTurn({ workflowId: 'wf_sess_resume', nodeId: 'n_impl' });
-  const o2 = resumeOf(orch, id, { mock: true, engine: 'codex', allowUnguardedEngine: true });   // as test/engine-switch-pause.test.mjs switches a paused run; the run pinned the Normal set
+  const o2 = resumeOf(orch, id, { mock: true, engine: 'codex', allowUnguardedEngine: true });
   assert.equal((await o2.resume()).status, 'done');
   const recs = (await readTrace(tracePath(o2.getState().pipelineDir, SID))).records;
   const r = recs.find((x) => x.kind === 'restart');
@@ -104,10 +103,10 @@ test('an engine switch on resume opens a new host on the new engine and re-choos
 test('C38 — a questions round re-dispatches cold with the follow-up header and the answers', { timeout: 120000 }, async () => {
   const t = structuredClone(SEED_TEMPLATES.find((s) => s.id === 'wf_quick-fix'));
   for (const id of ['n_impl', 'n_review']) t.nodes.find((n) => n.id === id).config.session = SID;
-  t.nodes.find((n) => n.id === 'n_impl').config.askQuestions = true;          // the mock writes its questions through MOCK_ASK
+  t.nodes.find((n) => n.id === 'n_impl').config.askQuestions = true;
   await writeGraphWorkflow({ ...t, id: 'wf_sess_ask', name: 'Sess ask' });
   const o = createOrchestrator({ projectDir: gitDir('sess-ask'), workflowId: 'wf_sess_ask', prompt: 'demo', auto: false, claude: { mock: true } });
-  o.on('question', (q) => setImmediate(() => o.answer(q.id, { answers: [] })));   // test/orchestrator-questions.test.mjs:226
+  o.on('question', (q) => setImmediate(() => o.answer(q.id, { answers: [] })));
   assert.equal((await o.run()).status, 'done');
   const impl = mockT.seen.filter((s) => s.agentType.startsWith('worca-x-n_impl-1-'));
   assert.deepEqual(impl.map((s) => s.agentType), ['worca-x-n_impl-1-a1', 'worca-x-n_impl-1-a2']);
@@ -159,7 +158,6 @@ test('C30 — a degraded session stays degraded across resume', async () => {
   assert.equal(plain.length, 1);
 });
 
-// ── v2: the merge rules one by one (C28), on a trace a first host really wrote ──
 async function firstRun({ turns = 2, pauseLast = false } = {}) {
   const port = fakePort();
   const hosts = createSessionHosts({ specs: [spec()], decisions: decisions(), port, transport: runMockSession });
@@ -218,7 +216,6 @@ test('v2 — C6: the restored live summary is the fold of the whole file, resume
   const recs = readTraceSync(host.trace.path).records;
   assert.deepEqual(reduceTrace(recs), p2.summary);
   assert.equal(p2.summary.status, 'idle');
-  // close()'s own totals come back from the file: the spend per node, the tokens, the active time and the open time.
   const byNode = {};
   for (const r of recs.filter((x) => x.kind === 'cost' && Number.isFinite(x.memberUsd))) byNode[r.nodeId] = (byNode[r.nodeId] ?? 0) + r.memberUsd;
   assert.deepEqual(host.memberUsdByNode, byNode);
@@ -296,7 +293,6 @@ test('v2 — C19: a resumed run resolves its sessions again (the gate\'s line is
   assert.deepEqual(o3.getState().sessionHosts[SID], before, 'a kill-switch resume keeps the history it does not extend');
 });
 
-// ── v3: a snapshot older than the trace after a crash (it is taken when an execution completes) ──
 async function liveRun(turns, behave = null) {
   const port = fakePort();
   const hosts = createSessionHosts({ specs: [spec()], decisions: decisions(), port, transport: runMockSession });
@@ -327,7 +323,7 @@ test('v3 — C28: a crash right after a rotate (its next epoch lost) restores th
   const { port, host, snaps } = await liveRun(1);
   const S = { ...snaps[0], pendingRotate: 'cap', lastContextTokens: 9000, epochDispatches: 1, status: 'running' };
   assert.ok(S.hostSessionId && S.lastCumulativeUsd > 0);
-  host._rotate('cap');                                           // the rotate record lands; the crash takes the rest
+  host._rotate('cap');
   await host.trace.flush();
   const rot = readTraceSync(tracePath(port.pipelineDir, SID_V2)).records.find((r) => r.kind === 'rotate');
   const { p2, host: h2 } = second(port, S);
@@ -355,7 +351,6 @@ test('v3 — C30: a runtime degrade only the trace holds survives the crash (the
   assert.equal((await h.run(mockMember('x:n_a:4'), member('n_a', 4))).text, 'P');
   assert.equal(plain.length, 1);
   assert.equal(p2.records.filter((r) => r.kind === 'degrade').length, 0, 'not degraded a second time');
-  // The gate's own degrade (a resume whose gate said separate: mode + degrade, no dispatch after them) is not a runtime one.
   const one = await liveRun(1);
   const sep = second(one.port, { ...one.snaps[0], status: 'paused' }, { decisions: decisions('separate', { reason: 'the Labs flag sessionGroups is off' }) });
   await sep.host.trace.flush();
@@ -423,14 +418,12 @@ test('v3 — an engine switch resets what the old engine earned: the degrade, th
   assert.deepEqual([sep.host.mode, sep.host.degradeReason], ['separate', 'Codex has no sub-agents here']);
 });
 
-/** wf_sess_resume with a priced main agent, so a held cut is a real figure (the mock's default model has no price). */
 async function writePricedWorkflow(id) {
   const t = structuredClone(SEED_TEMPLATES.find((x) => x.id === 'wf_quick-fix'));
   for (const n of ['n_plan', 'n_impl', 'n_review']) t.nodes.find((x) => x.id === n).config.session = SID;
   t.sessions = { [SID]: { hostModel: 'claude-haiku-4-5' } };
   await writeGraphWorkflow({ ...t, id, name: id });
 }
-/** Every dollar the session's trace booked (member shares, carried shares, estimates and the main agent's overhead). */
 const tracedUsd = (records) => records.filter((r) => r.kind === 'cost').reduce((a, r) => a + (r.memberUsd ?? 0) + (r.hostOverheadUsd ?? 0), 0);
 const spentUsd = () => [...mockT.spent.values()].reduce((a, x) => a + x, 0);
 
@@ -441,7 +434,7 @@ test('a resume that pauses again in its re-preflight keeps every session snapsho
   const cut = hostsBefore[SID].openCut;
   assert.ok(cut?.cutUsd > 0, 'the paused turn holds a priced cut');
   const o2 = createOrchestrator({ projectDir: orch.projectDir, workflowId: 'wf_sess_repause', auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
-  o2._preflightMediaTools = async () => { throw new Error('ffmpeg is not installed'); };   // removed while the run sat paused
+  o2._preflightMediaTools = async () => { throw new Error('ffmpeg is not installed'); };
   assert.equal((await o2.resume()).status, 'paused');
   assert.deepEqual(readPipelineForResume(id).resumePoint.sessionHosts, hostsBefore, 'the re-pause keeps every snapshot, the held cut too');
   const o3 = createOrchestrator({ projectDir: orch.projectDir, workflowId: 'wf_sess_repause', auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
@@ -503,8 +496,6 @@ test('C36 + C9 — a kill-switch resume that ends books the held cut once, as an
   assert.ok(Math.abs(tracedUsd(records) + estimates - spentUsd()) < 1e-9, `every dollar spent is booked once: ${tracedUsd(records)} + ${estimates} vs ${spentUsd()}`);
 });
 
-// ── v4: the crash seam's other half — the rows run ahead of the trace, so the snapshot rides with every booking ──
-/** Drop the trace from the first record `cut` matches: the appends a crash lost after the rows were persisted. */
 function loseTraceFrom(path, cut) {
   const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean);
   const i = lines.findIndex((l) => cut(JSON.parse(l)));
@@ -517,16 +508,15 @@ test('v4 — the crash seam (C9): the snapshot rides with every booking, so a cu
   const port = fakePort({ saveSnapshot: (sid, snap) => saved.push({ sid, snap, booked: port.booked.length }) });
   const hosts = createSessionHosts({ specs: [spec()], decisions: decisions(), port, transport: runMockSession });
   const host = hosts.hosts.get(SID_V2);
-  mockT.behave = ({ turn }) => (turn === 1 ? 'host-error-after-member' : null);   // C12: accepted, its spend held as a cut
+  mockT.behave = ({ turn }) => (turn === 1 ? 'host-error-after-member' : null);
   await host.run(mockMember('x:n_a:1'), member('n_a', 1));
   mockT.behave = null;
   assert.equal(host.openCut.turnId, 't:s_aaaaaaaa:1');
-  await host.run(mockMember('x:n_b:1'), member('n_b', 1));                         // turn 2's Δ carries it
+  await host.run(mockMember('x:n_b:1'), member('n_b', 1));
   await host.trace.flush();
   const at = saved.at(-1);
   assert.deepEqual([at.sid, at.booked, at.snap.openCut, at.snap.turns, at.snap.lastCumulativeUsd], [SID_V2, 1, null, 2, host.lastCumulativeUsd],
     'handed over after turn 2\'s booking (turn 1 had no result to book), the cut no longer held');
-  // The crash: the rows (and the snapshot with them) are persisted, turn 2's turn_end, carry, cost and reconcile are lost.
   loseTraceFrom(tracePath(port.pipelineDir, SID_V2), (r) => r.kind === 'turn_end' && r.turnId === 't:s_aaaaaaaa:2');
   const { p2, host: h2 } = second(port, { ...at.snap, status: 'running' });
   assert.equal(h2.openCut, null, 'not held again');
@@ -543,13 +533,13 @@ test('v4 — the crash seam (C9): a cut booked as an estimate (a rotate) is neve
   mockT.behave = ({ turn }) => (turn === 1 ? 'host-error-after-member' : null);
   await host.run(mockMember('x:n_a:1'), member('n_a', 1));
   mockT.behave = null;
-  await host.run(mockMember('x:n_b:1'), member('n_b', 1));                         // rotates first: the cut is booked as an estimate
+  await host.run(mockMember('x:n_b:1'), member('n_b', 1));
   await host.trace.flush();
   const i = port.booked.findIndex((b) => Number.isFinite(b.cutEstimateUsd));
-  const at = saved.filter((x) => x.booked === i).at(-1);                          // the last one before that booking
+  const at = saved.filter((x) => x.booked === i).at(-1);
   assert.ok(i >= 0 && at, 'the snapshot was handed over before the estimate was booked');
   assert.deepEqual([at.snap.openCut, at.snap.hostEpoch], [null, 1]);
-  loseTraceFrom(tracePath(port.pipelineDir, SID_V2), (r) => r.kind === 'cost' && r.cut);   // the estimate's cost and the rotate lost
+  loseTraceFrom(tracePath(port.pipelineDir, SID_V2), (r) => r.kind === 'cost' && r.cut);
   const p2 = fakePort({ pipelineDir: port.pipelineDir });
   const h2 = createSessionHosts({ specs: [spec()], decisions: decisions(), port: p2, transport: runMockSession, limits, restore: { [SID_V2]: { ...at.snap, status: 'running' } } }).hosts.get(SID_V2);
   assert.equal(h2.openCut, null);
@@ -561,22 +551,22 @@ test('C30 + C9 — a runtime degrade hands over a snapshot that already says sep
   const saved = [];
   const port = fakePort({ saveSnapshot: (sid, snap) => saved.push({ snap, booked: port.booked.length }) });
   const limits = { degradeAfter: 1 };
-  const priced = spec(['n_a', 'n_b'], { hostModel: 'claude-haiku-4-5' });                // a priced main agent: the cut is a real figure
+  const priced = spec(['n_a', 'n_b'], { hostModel: 'claude-haiku-4-5' });
   const host = createSessionHosts({ specs: [priced], decisions: decisions(), port, transport: runMockSession, limits }).hosts.get(SID_V2);
   await host.run(mockMember('x:n_a:1'), member('n_a', 1));
-  mockT.behave = ({ turn }) => (turn === 2 ? 'two-dispatch' : null);                    // killed by the watchdog: its spend is held as a cut
+  mockT.behave = ({ turn }) => (turn === 2 ? 'two-dispatch' : null);
   await host.run(mockMember('x:n_b:1'), member('n_b', 1)).catch(() => {});
   mockT.behave = null;
   await host.trace.flush();
   assert.equal(host.mode, 'separate', 'the watchdog degraded the session');
   const i = port.booked.findIndex((b) => Number.isFinite(b.cutEstimateUsd));
-  const at = saved.filter((x) => x.booked === i).at(-1);                          // the last one before the estimate was booked
+  const at = saved.filter((x) => x.booked === i).at(-1);
   assert.ok(i >= 0 && port.booked[i].cutEstimateUsd > 0 && at, 'the degrade booked the held cut, and handed a snapshot over first');
   assert.deepEqual([at.snap.mode, at.snap.degradeReason, at.snap.openCut], ['separate', 'the main agent did not dispatch', null],
     'the rows that hold the estimate persist with a snapshot that says the session degraded');
   const recs = readTraceSync(tracePath(port.pipelineDir, SID_V2)).records;
   assert.ok(recs.findIndex((r) => r.kind === 'cost' && r.cut) < recs.findIndex((r) => r.kind === 'degrade'), 'the trace still books the cut before it says degrade');
-  loseTraceFrom(tracePath(port.pipelineDir, SID_V2), (r) => r.kind === 'cost' && r.cut);   // the crash: the estimate's cost and the degrade lost
+  loseTraceFrom(tracePath(port.pipelineDir, SID_V2), (r) => r.kind === 'cost' && r.cut);
   const plain = [];
   const p2 = fakePort({ pipelineDir: port.pipelineDir });
   const h2 = createSessionHosts({ specs: [priced], decisions: decisions(), port: p2, transport: runMockSession, limits,

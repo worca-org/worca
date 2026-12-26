@@ -1,4 +1,3 @@
-// test/app-dom.test.mjs — the browser stubs every app boot installs (test/helpers/app-dom.mjs), on a bare jsdom window.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

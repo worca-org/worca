@@ -1,7 +1,3 @@
-// test/ui-design-stage-mock.test.mjs: real frames from P2's mock engine, no browser.
-// The stage model (ui/public/design/stage-model.mjs) reduces every frame a real mock build emits, in emit order, and
-// its list of the agents on stage and its draft paths are checked against P2's own (src/core/design/*).
-// `recordMockBuild` needs a temp WORCA_HOME: run this file through `node tools/test.mjs`, which mints one per call.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

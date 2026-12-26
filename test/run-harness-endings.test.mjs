@@ -1,5 +1,3 @@
-// test/run-harness-endings.test.mjs — how a run ends. A fresh run, a resumed one and a stopped one close
-// through the same steps in the same order, and an end that must not touch the checkouts leaves them alone.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -30,14 +28,12 @@ const untilAborted = (signal) => new Promise((_res, rej) => {
   if (signal.aborted) end(); else signal.addEventListener('abort', end, { once: true });
 });
 
-/** The four ways a run ends. Only a pause needs the real engine (a step to park); the others end where it would return. */
 const ENDS = {
   done: async () => 'done',
   error: async () => { throw markTerminal(new Error('the run broke for good')); },
   stopped: async (orch) => { orch.stop(); throw Object.assign(new Error('aborted'), { name: 'AbortError' }); },
 };
 
-/** An orchestrator that ends as `end` says. */
 function make(dir, end, extra = {}) {
   let orch;
   orch = engine.create({
@@ -48,7 +44,6 @@ function make(dir, end, extra = {}) {
   return orch;
 }
 
-/** A paused run whose worktree holds one uncommitted file. */
 async function paused(dir = repo()) {
   const orch = make(dir, 'paused', { prompt: 'demo' });
   assert.equal((await orch.run()).status, 'paused');
@@ -58,10 +53,9 @@ async function paused(dir = repo()) {
   return { dir, id, wt, feature: branchOf(id).feature, saved: readPipelineForResume(id) };
 }
 
-/** The rows of a table, started at once: each has its own project and run, and a run mostly waits on git. */
 const together = (rows) => checkRows(rows.map(({ name, run }) => {
   const p = run();
-  p.catch(() => {});   // read below, in the order of the table
+  p.catch(() => {});
   return { name, run: () => p };
 }));
 
@@ -70,7 +64,6 @@ const CLOSING = {
   _teardownRunRoot: 'teardown', _keepCheckoutByPolicy: 'keep policy', _checkBaseAfterRun: 'base check', _closeTelemetry: 'telemetry',
 };
 
-/** The outside events of a run (`events`), and the steps it closes with after its last event (`closing`). */
 function trail(orch) {
   const events = []; const closing = [];
   let over = false;
@@ -92,7 +85,6 @@ function trail(orch) {
 }
 
 const START = ['heartbeat', 'run slot', 'graph build'];
-// A run in no sandbox still asks: a resume that failed before it reconnected owns a parked one.
 const ENDED = [...START, 'sandbox: finish', 'sandbox: drop', 'teardown', 'keep policy', 'base check', 'telemetry', 'log'];
 const KEPT = [...START, 'telemetry', 'log'];
 
@@ -179,7 +171,6 @@ test('a commit that fails is on the row before anything is taken out of the chec
       return { extra: { workspace: ws, projectDir: undefined }, dir: projects[0].projectDir };
     },
   };
-  // One run root mode at a time: it comes from the environment.
   for (const mode of ['detached', 'legacy']) {
     process.env.WORCA_RUN_ROOT = mode;
     await together(Object.keys(shapes).map((shape) => ({

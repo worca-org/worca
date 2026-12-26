@@ -1,12 +1,3 @@
-// ui/public/chat/agents-line.mjs — the agents that work now, as the last thing in the chat. One small line on top of the
-// message box for every run the chat follows: a dot that breathes and a count (`2 agents working · 2 runs`). It stays in
-// view while the conversation scrolls, and it is gone while nobody works. A press opens it like a console: each run is a
-// heading (a press on it takes the chat to that run's anchor, run-line-row.mjs), under it its agents (workingAgentsOf,
-// src/shared/run-card.mjs), then the helpers of each agent; every one has a line with an arrow that says what it does
-// now, its newest tool line as written. An agent that waits for the person makes the line stand still and say so first.
-// No timers, no icons, no box: text only. It is never read out as it moves. A paint writes only what changed and keeps
-// a line by its key, so its motion never starts again. No state in module scope: the widgets column owns it
-// (widgets-column.mjs) and paints it with the runs it follows.
 import { icon } from '../icons.mjs';
 import { setText, setAttr, setHidden } from '../dom.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
@@ -14,7 +5,6 @@ import { plural } from '../../../src/shared/text.mjs';
 
 const str = (v) => (typeof v === 'string' ? v : '');
 
-/** The tree's marks, drawn with box characters: a branch, the last branch, and the room under each. */
 const TEE = '├─ ';
 const ELBOW = '└─ ';
 const BAR = '│  ';
@@ -23,16 +13,6 @@ const ARROW = '→ ';
 const WAITS = 'Waits for your answer';
 const WORKING = 'Working';
 
-/**
- * The line as data. Pure.
- * @param {Array<{key:string, title?:string, agents?:Array<object>}>} runs the runs the chat follows that have not ended,
- *   in their order; `agents` is workingAgentsOf's list
- * @returns {{main:string, more:string, still:boolean, groups:Array<{key:string, title:string,
- *   rows:Array<{key:string, kind:'agent'|'sub'|'does', lead:string, name:string, item:string, text:string,
- *   wait:boolean}>}>}|null} null while nobody works. `main` and `more` are the resting line's words; `still` when an
- *   agent waits for the person. A group is one run with agents at work; a row is one console line: an agent or a helper
- *   (`lead`, the tree's marks, then `name` and `item`), or what the one above it does (`lead`, then `text`).
- */
 export function agentsLineOf(runs) {
   const groups = [];
   let working = 0;
@@ -66,13 +46,6 @@ export function agentsLineOf(runs) {
   return { main: plural(working, 'agent working', 'agents working'), more: groups.length > 1 ? `· ${groups.length} runs` : '', still: false, groups };
 }
 
-/**
- * @param {Document} doc
- * @param {{onJump?:(key:string) => void, id?:string}} [opts] `onJump(key)`: a run's name was pressed (its follow's key);
- *   `id`: the console's id, which the line's button names
- * @returns {{el:HTMLElement, paint:(line:object|null) => void, open:() => boolean, setOpen:(on:boolean) => void,
- *   shown:() => boolean}} `el` is `section.chat-agents`, hidden while nobody works; `paint` takes agentsLineOf's data
- */
 export function createAgentsLine(doc, { onJump = null, id = 'chat-agents-console' } = {}) {
   const make = (tag, cls, parent) => {
     const n = doc.createElement(tag);
@@ -95,7 +68,7 @@ export function createAgentsLine(doc, { onJump = null, id = 'chat-agents-console
   box.id = id;
   box.hidden = true;
   let isOpen = false;
-  const groups = new Map();    // a run's key → { el, name, rows: Map key → nodes }
+  const groups = new Map();
 
   head.addEventListener('click', () => setOpen(!isOpen));
 
@@ -146,7 +119,6 @@ export function createAgentsLine(doc, { onJump = null, id = 'chat-agents-console
         setText(r.name, row.name);
         setText(r.item, row.item ? `  ${row.item}` : '');
       }
-      // A line in its place is not moved: a moved node starts its motion again.
       if (prev.nextSibling !== r.ln) g.el.insertBefore(r.ln, prev.nextSibling);
       prev = r.ln;
     }

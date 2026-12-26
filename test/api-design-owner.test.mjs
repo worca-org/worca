@@ -1,12 +1,3 @@
-// test/api-design-owner.test.mjs
-// Design P8 Task 7 (L8.20, L8.21, L3.31): the owner filter, proven on every /api/design route and every design frame.
-// One in-process server behind a trusted identity header: Ada makes D through the route, Bob is another person. Every
-// owner-checked route answers Bob 404 and changes nothing, the list and the chat follow the owner, every design- frame
-// reaches its owner only, an ownerless old design stays visible to all, a frame for a design that does not exist reaches
-// no viewer, and only the owner mints a preview token. The route list is read from Express itself (routeTable +
-// routesFromStack), so a new /api/design route fails here until it is classified in ROUTES or OPEN.
-// Helpers are copied from test/design-server.test.mjs, where they are module-local (importing a test file runs it).
-
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -23,20 +14,16 @@ import { tmpDir } from './helpers/tmp.mjs';
 const ADA = 'ada@example.com';
 const BOB = 'bob@example.com';
 const TITLE = 'Ada private launch page';
-// `tools/test.mjs` deletes WORCA_FLAGS, so the flag is set here, before the import. The identity env is read per
-// request; the in-process server's callers are loopback, so loopback is the trusted proxy.
 const ENV = {
   WORCA_MOCK: '1', WORCA_FLAGS: 'design', WORCA_MOCK_DESIGN_MS: '2', WORCA_CHROME: 'none',
   WORCA_IDENTITY_HEADER: 'x-test-user', WORCA_IDENTITY_TRUSTED_PROXIES: '127.0.0.1,::1',
 };
-// Agent isolation makes the G1 gate answer 403 to every loopback request; the caps would override the defaults.
 const DROPPED = ['WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_DESIGN_MAX_BUILDERS', 'WORCA_DESIGN_MAX_AGENTS'];
 const SAVED_KEYS = [...Object.keys(ENV), ...DROPPED, 'WORCA_HOME'];
 const saved = {};
 let mod, srv, port, wsBase, homeDir;
 const clients = [];
 
-/** Owner-checked: each answers another person 404 `design not found` through `designFor` or the mint's same rule. */
 const ROUTES = [
   { method: 'GET', path: '/api/design/:id' },
   { method: 'PATCH', path: '/api/design/:id', body: { title: 'x' } },
@@ -59,8 +46,6 @@ const ROUTES = [
   { method: 'GET', path: '/api/design/:id/sound/files/:name' },
   { method: 'POST', path: '/api/design/:id/sound/ask' },
 ];
-/** Not about one design: the list filters by viewer, a create makes the caller's own, the limits and a new design's
- *  model choices are the same for all. */
 const OPEN = [
   { method: 'GET', path: '/api/design' },
   { method: 'POST', path: '/api/design' },
@@ -71,11 +56,9 @@ const FRAME_TYPES = ['design-build', 'design-plan', 'design-agent', 'design-sect
   'design-question', 'design-restored', 'design-thumb'];
 const MISSING = 'd_ffffffffffff';
 
-/** D (Ada's, through the route), its finished build B, B's agent A; OLD has no maker. */
 let D, B, A, OLD;
 let previewBase = null;
 
-/** `call(method, url, body, headers)` -> { status, body, text }; http.request sends the path as typed. */
 function call(method, url, body, headers = {}) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? null : JSON.stringify(body);
@@ -88,7 +71,7 @@ function call(method, url, body, headers = {}) {
       res.on('data', (c) => { text += c; });
       res.on('end', () => {
         let json = null;
-        try { json = JSON.parse(text); } catch { /* not JSON */ }
+        try { json = JSON.parse(text); } catch {}
         resolve({ status: res.statusCode, body: json, text });
       });
     });
@@ -99,7 +82,6 @@ function call(method, url, body, headers = {}) {
 }
 const as = (name) => ({ 'x-test-user': name });
 const fill = (path) => path.replace(':id', D.id).replace(':bid', B).replace(':aid', A).replace(':name', 'voice-open.wav').replace(':n', '1').replace(':pictureId', '1');
-/** A design of Ada's made through the route, as D was. */
 async function adaDesign(title) {
   const r = await call('POST', '/api/design', { kind: 'web', title }, as(ADA));
   assert.equal(r.status, 201, r.text);
@@ -144,19 +126,17 @@ after(async () => {
 function connect({ headers = {} } = {}) {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1', ...headers } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const c = { ws, msgs };
   clients.push(c);
   return c;
 }
 const quiet = (ms) => new Promise((r) => setTimeout(r, ms));
-/** Ends a build that hangs on the mock: a drain-style pause, then Stop on the paused row (L2.34). */
 async function endHung(buildId) {
   mod._testing.ctx.designBuilds.pauseAll(); await mod._testing.ctx.designBuilds.settled();
   await mod._testing.ctx.designBuilds.stopBuild(buildId); await mod._testing.ctx.designBuilds.settled();
 }
 
-/** Fake sockets on the server's own set: Ada, Bob, one with no viewer (a local install) and a paired extension. */
 function fakeSockets() {
   const mkSock = (extra) => {
     const got = [];
@@ -167,7 +147,6 @@ function fakeSockets() {
   return { ada: mkSock({ worcaViewer: ADA }), bob: mkSock({ worcaViewer: BOB }), nobody: mkSock({ worcaViewer: null }), ext: mkSock({ worcaExtension: {} }) };
 }
 const dropSockets = (s) => { for (const x of Object.values(s)) mod._testing.sockets.delete(x.ws); };
-/** One frame of every design- type for `designId`, each carrying a `marker` that names this send. */
 function sendFrames(designId, tag) {
   for (const type of FRAME_TYPES) mod._testing.broadcast({ type, designId, buildId: B, seq: 1, ts: 1, marker: `${tag}:${type}` });
 }
@@ -203,7 +182,6 @@ test('the owner reaches them; an ownerless old design stays visible', async () =
   const own = await call('GET', `/api/design/${D.id}`, undefined, as(ADA));
   assert.equal(own.status, 200, own.text);
   assert.equal(own.body.design.id, D.id);
-  // Rows that act run on a throwaway design of Ada's each, never on D.
   const p = await adaDesign('Throwaway to rename');
   const patched = await call('PATCH', `/api/design/${p.id}`, { title: 'x' }, as(ADA));
   assert.equal(patched.status, 200, patched.text);
@@ -236,7 +214,6 @@ test('the list and the chat follow', async () => {
   const open = await call('POST', '/api/ask/threads', { mode: 'design', designId: D.id }, as(BOB));
   assert.equal(open.status, 404, open.text);
   assert.equal(open.text.includes(D.threadId), false, 'the 404 comes before the 409 that names the thread');
-  // The owner reaches both: her chat, and the 409 that names it.
   assert.equal((await call('GET', `/api/ask/threads/${D.threadId}`, undefined, as(ADA))).status, 200);
   const mine = await call('POST', '/api/ask/threads', { mode: 'design', designId: D.id }, as(ADA));
   assert.equal(mine.status, 409, mine.text);
@@ -342,7 +319,7 @@ test('hello and subscribe follow the viewer', async () => {
 
 test('flag off: every route is 404', async () => {
   const prev = process.env.WORCA_FLAGS;
-  process.env.WORCA_FLAGS = '-design';   // read per request
+  process.env.WORCA_FLAGS = '-design';
   try {
     await checkRows([...ROUTES, { method: 'GET', path: '/api/design' }].map((r) => ({
       name: `${r.method} ${r.path}`,
@@ -354,7 +331,7 @@ test('flag off: every route is 404', async () => {
     })));
     assert.equal((await call('GET', `${previewBase}/build/`, undefined, as(ADA))).status, 404, 'the preview mount too');
   } finally {
-    process.env.WORCA_FLAGS = prev;   // the value saved above, never a delete
+    process.env.WORCA_FLAGS = prev;
   }
   assert.equal(getDesign(D.id).title, TITLE, 'nothing acted while the flag was off');
   assert.equal((await call('GET', `/api/design/${D.id}`, undefined, as(ADA))).status, 200, 'on again once restored');

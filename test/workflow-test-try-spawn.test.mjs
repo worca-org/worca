@@ -1,7 +1,3 @@
-// test/workflow-test-try-spawn.test.mjs — workflow tests 3b: the Pretend-try pieces of a Claude spawn, out of
-// engines/claude.mjs (file split): the try's settings payload parts, the settings canary and the carry a Pretend spawn reads.
-// The spawn-level behaviour (the payload, the argv, the canary verdict through runClaudeProcess) stays covered by
-// workflow-test-plugins-off.test.mjs and workflow-test-try-guard.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

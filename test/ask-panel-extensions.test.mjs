@@ -1,6 +1,3 @@
-// test/ask-panel-extensions.test.mjs — worca Chat CONTRACT §2 inside the Ask panel: a registered card builder wins
-// over the built-in one (cache + rebuild rule, the progress family, a throwing builder falls back once), the ONE card
-// ctx (chatDeps read at call time, postCard), and composer add-ons (lead row, update per render, beforeSend).
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -28,7 +25,7 @@ function api(rec) {
     const method = (opts.method || 'GET').toUpperCase();
     (rec.calls ||= []).push(`${method} ${url}`);
     if (/\/cards\/card_/.test(url) && method === 'POST') {
-      if (rec.cardThrows) throw new TypeError('Failed to fetch');           // the browser's offline error
+      if (rec.cardThrows) throw new TypeError('Failed to fetch');
       rec.cardBodies = [...(rec.cardBodies || []), JSON.parse(opts.body)];
       return rec.cardResponse || { ok: true, status: 200, json: async () => ({ ok: true, echo: JSON.parse(opts.body) }) };
     }
@@ -77,7 +74,6 @@ test('a registered type wins over the built-in builder; the element is reused wh
   const first = ctx.doc.querySelector('.x-away');
   assert.ok(first, 'the registered builder rendered the card');
   assert.equal(ctx.doc.querySelector('.ask-awcard'), null, 'the built-in Away card did not');
-  // A notice joins the row: its tail is rebuilt and the card element is reused (same state).
   push(ctx, [{ type: 'ask-block', block: { kind: 'notice', id: 'n_1', text: 'a note' } }], 3);
   assert.equal(ctx.doc.querySelector('.x-away'), first);
   push(ctx, [{ type: 'ask-card', block: card('card_00000002', 'applied', AWAY_CARD) }], 4);
@@ -125,7 +121,7 @@ test('the card ctx: ONE object for every card, the CONTRACT members, chatDeps re
   }
   assert.equal(c.threadId(), TID);
   c.openRun({ runId: 'r1' }, { tab: 'logs' });
-  chatDeps.openRun = (ref, opts) => calls.push(['swapped', ref, opts]);    // read at call time: a later swap is seen
+  chatDeps.openRun = (ref, opts) => calls.push(['swapped', ref, opts]);
   c.openRun({ runId: 'r1' }, {});
   c.openArtifact({ runId: 'r1' }, { relPath: 'plan.md' });
   assert.equal(c.openShipIt({ pipelineId: 'aaaa1111' }), undefined, 'no openShipIt yet: a quiet no-op');
@@ -143,7 +139,6 @@ test('ctx.runLinkFor finds the open chat\'s run link by pipeline id, card id or 
   const rec = { runLinks: [{ runId: '0f0f0f0f-0000-4000-8000-000000000001', pipelineId: 'aaaa1111', cardId: 'card_00000002', status: 'running', phase: 'plan' }] };
   const ctx = await openThread(rec);
   push(ctx, [START, { type: 'ask-card', block: card('card_00000009', 'applied', { type: 'receipt' }) }], 1);
-  // Chat flow C18: the status rides along, so a run's line words the run before its first read.
   const want = { runId: '0f0f0f0f-0000-4000-8000-000000000001', pipelineId: 'aaaa1111', status: 'running' };
   assert.deepEqual(c.runLinkFor({ pipelineId: 'aaaa1111' }), want);
   assert.deepEqual(c.runLinkFor({ cardId: 'card_00000002' }), want);
@@ -306,13 +301,13 @@ test('composer add-ons: mounted once into the lead row with the CONTRACT ctx, up
   assert.deepEqual(log.filter(([k]) => k === 'send'), [['send', 'go left']]);
   assert.equal(input.value, '', 'a taken send clears the input');
   assert.ok(!rec.calls.some((x) => x.endsWith('/messages')), 'and no Ask turn starts');
-  take = 'keep';                                                          // handled, but the input stays (a refusal)
+  take = 'keep';
   input.value = 'go right';
   ctx.doc.querySelector('.ask-send').click();
   await ctx.tick(); await ctx.tick();
   assert.equal(input.value, 'go right', "'keep': the text stays for another try");
   assert.ok(!rec.calls.some((x) => x.endsWith('/messages')), "'keep' starts no Ask turn either");
-  take = 'yes';                                                           // anything but true / 'keep' is not handled
+  take = 'yes';
   input.value = 'hello';
   ctx.doc.querySelector('.ask-send').click();
   await ctx.tick(); await ctx.tick(); await ctx.tick();
@@ -364,8 +359,7 @@ test('New chat hands the add-ons the empty chat at once (update(null)), before a
   assert.equal(seen.at(-1), null, 'the add-ons see the new (empty) chat');
 });
 
-// ── The add-ons' end slot (ctx.endEl): one generic slot in the bottom row, after the model ──────
-const VOICE = { createVoice: () => ({ active: () => false, preload() {}, destroy() {} }) };   // a voice control in the row, as in the app
+const VOICE = { createVoice: () => ({ active: () => false, preload() {}, destroy() {} }) };
 
 test('ctx.endEl: an element at mount time, after the lent end slot and before the voice control, hidden while empty', async () => {
   let atMount;
@@ -407,7 +401,7 @@ test('ctx.refit: shows the end slot once it holds a node, gives its titled butto
   assert.equal(end.hidden, true, 'the node went and a refit: hidden again');
   const row = doc.querySelector('.ask-composer-row');
   Object.defineProperty(row, 'clientWidth', { configurable: true, get: () => 400 });
-  Object.defineProperty(row, 'scrollWidth', { configurable: true, get: () => 900 });   // never fits
+  Object.defineProperty(row, 'scrollWidth', { configurable: true, get: () => 900 });
   delete row.dataset.fit;
   actx.refit();
   assert.equal(row.dataset.fit, '6', 'refit fits the bar');
@@ -447,10 +441,8 @@ test('a design chat\'s lent composer (setComposerExt with end nodes, then null) 
   assert.deepEqual([end.hidden, mine.dataset.tip, mine.hasAttribute('title')], [false, 'Mine', false], 'its tip is not given back as a title: the add-on owns its node');
 });
 
-// ── A send that meets a running turn ───────────────────────────────
 const DONE = { type: 'ask-done', text: 'ok', blocks: [], usage: null, costUsd: 0, durationMs: 5, model: 'm', status: 'done', threadTotals: {} };
 
-/** A stand-in add-on under `id` whose sendFields() answers `box.fields` as it is at the moment of the call. */
 function fieldsAddon(box, id = 'guide') {
   registerComposerAddon({ id, mount: () => ({ sendFields: () => box.fields }) });
 }
@@ -462,9 +454,7 @@ const sendTyped = async (ctx, text) => {
   await ctx.tick(); await ctx.tick(); await ctx.tick();
   ctx.flush();
 };
-/** A reply runs: a send now joins the queue. */
 const replyRuns = (ctx) => push(ctx, [START, { type: 'ask-delta', text: 'thinking' }], 1);
-/** The reply ends cleanly: the queue drains. */
 const replyEnds = async (ctx) => {
   push(ctx, [DONE], 3);
   for (let i = 0; i < 4; i += 1) await ctx.tick();

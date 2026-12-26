@@ -1,4 +1,3 @@
-// test/tag-dimensions-core.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dimensionsForTarget, allTagDimensions, teamTagPolicy, applyTagRules } from '../src/core/tag-dimensions.mjs';

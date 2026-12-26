@@ -6,7 +6,6 @@ const proof = createProof({ checks: proofChecks(import.meta.url), capMs: 15 * 60
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const { base, load } = await startProofServer({ home: await proof.tempDir('worca-settings-links-home-'), env: { WORCA_FLAGS: 'runLabels,toolPanel' } });
-// Expert shows every card (docs/ui-levels.md).
 const pin = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
 if (!pin.ok) throw new Error(`could not pin the interface mode: HTTP ${pin.status}`);
 for (let i = 0; i < 9; i += 1) {
@@ -21,13 +20,11 @@ const chrome = await connectCdp(await launchChrome({ args: ['--headless=new', '-
   '--no-default-browser-check', '--use-mock-keychain', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] }));
 const errors = [];
 
-/** A tab opened on `hash`. `hold`: no answer of the server arrives before `release()`, or before `release(but)` for all but
- *  the ones `but` names; `refuse`: every read fails. */
 async function open(hash, { hold = false, refuse = false } = {}) {
   const tab = await chrome.newTab('about:blank');
   let held = [];
-  let keep = hold ? /./ : null;      // the addresses whose answers are held back
-  let last = Date.now();      // the last request asked or answered
+  let keep = hold ? /./ : null;
+  let last = Date.now();
   const out = new Set();
   tab.on('Runtime.exceptionThrown', (p) => errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text));
   tab.on('Network.requestWillBeSent', (p) => { last = Date.now(); out.add(p.requestId); });
@@ -35,7 +32,7 @@ async function open(hash, { hold = false, refuse = false } = {}) {
   // Why: Answering a request of a tab that closed rejects: unhandled, that ends the whole proof.
   const answer = ({ requestId }) => (refuse
     ? tab.send('Fetch.fulfillRequest', { requestId, responseCode: 500, body: '' })
-    : tab.send('Fetch.continueRequest', { requestId })).catch(() => { /* the tab went on */ });
+    : tab.send('Fetch.continueRequest', { requestId })).catch(() => {});
   tab.on('Fetch.requestPaused', (p) => { if (keep?.test(p.request.url)) held.push(p); else answer(p); });
   await tab.send('Runtime.enable'); await tab.send('Page.enable'); await tab.send('Network.enable');
   await tab.send('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -73,7 +70,7 @@ async function open(hash, { hold = false, refuse = false } = {}) {
     },
     async loaded() { await until('the end of the loading', () => out.size === 0 && Date.now() - last > 400); await still(); },
     // Why: The connection can close before the answer comes: unhandled, that rejection ends the proof.
-    close: () => tab.send('Page.close').catch(() => { /* gone with its answer */ }),
+    close: () => tab.send('Page.close').catch(() => {}),
   };
 }
 
@@ -100,9 +97,7 @@ for (const { href, id } of links) {
   await page.close();
 }
 
-// The rows of these pages have no id, and a list draws all of them anew with every answer that concerns it: which harnesses
-// are ready comes last here.
-const LOW = { width: 1440, height: 560, deviceScaleFactor: 1, mobile: false };   // so that every row has a way to go
+const LOW = { width: 1440, height: 560, deviceScaleFactor: 1, mobile: false };
 for (const [href, at] of [
   ['#models/model/claude-haiku-4-5', '.mdl-row[data-id="claude-haiku-4-5"]'],
   ['#models/providers/sound', '.mv-pv-card[data-row="sound"]'],
@@ -133,8 +128,6 @@ for (const [href, at] of [
   proof.check('a person who scrolled away while the page loads is not pulled back', !landed(before) && !landed(after), { before, after });
   await page.close(); }
 
-// The Jobs tab of Models draws its blocks anew while the page still scrolls to one, and writes the page's position back.
-// Chrome then leaves its smooth scroll standing and sends no `scrollend`.
 { const page = await open('#runs');
   await page.send('Emulation.setDeviceMetricsOverride', LOW);
   const stands = [];
@@ -149,7 +142,6 @@ for (const [href, at] of [
   proof.check('a repaint in the middle of the scroll does not leave it standing', stands.length === 0, stands);
   await page.close(); }
 
-// On a second visit the blocks of the Jobs tab stand there from the first one, and the read behind the link is still to come.
 { const page = await open('#models/jobs');
   await page.send('Emulation.setDeviceMetricsOverride', LOW);
   await page.loaded();

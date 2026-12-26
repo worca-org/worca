@@ -1,5 +1,3 @@
-// test/db-migrate-v64.test.mjs — v64: ask_attachments.source_path, the real path a show_files copy came from (Show in
-// folder, docs/show-files.md). An INCREMENTAL_COLUMNS entry added by the hoisted repairSchemaGaps (a comment rung only).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

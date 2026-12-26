@@ -1,10 +1,3 @@
-// tools/kit/specimens.mjs — the feature surfaces the old theme fixture (test/fixtures/theme-kitchen-sink.html) covered
-// that are not library components: log levels, diff lines, graph nodes, run route, question panel and the rest. /kit draws
-// each as one section after the components, so the theme proof keeps measuring them. The markup is trusted repo text,
-// written with fake names only, and is inserted as it is (render.mjs escapes nothing here). `html` may use any class of
-// ui/public; a test requires every class of the old fixture to appear on the kit page, in a component cell or here.
-//   { id, name, note, html }
-
 export const SPECIMENS = Object.freeze([
   {
     id: "card-head", name: "Card head",

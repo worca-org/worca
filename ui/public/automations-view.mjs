@@ -10,7 +10,6 @@ export const AUTOMATIONS_EMPTY_RULES = 'No rules of your own yet. The switches a
 export const AUTOMATIONS_EMPTY_EVENTS = 'Nothing yet. New issues and pull requests show here with what Worca did.';
 export const AUTOMATIONS_EMPTY_QUEUE = 'Nothing waiting. Issues and pull requests that arrive over a limit wait here and start on their own.';
 export const AUTOMATIONS_EMPTY_PROJECTS = 'No project or workspace automates anything yet. Open one and use its Automations tab.';
-/** A workspace's switches start workspace runs: what changes from a project's, in the words under each switch. */
 const WORKSPACE_HELP = Object.freeze({
   propose: 'Bug: finds the root cause across the workspace and posts a fix plan. Feature request: posts a plan. Nothing changes until someone '
     + 'approves (here, or /worca approve). Questions and unclear issues get a comment, no run.',
@@ -37,7 +36,6 @@ const REASONS = Object.freeze({
 
 const isAzure = (repo) => /^dev\.azure\.com\//i.test(String(repo || ''));
 
-/** "Issue opened → Triage and propose", its filter in one line (`detail`) and its limits in another (`limits`). */
 export function ruleSummary(rule, workflowNames = {}) {
   const what = rule.action === 'run' ? `Run ${workflowNames[rule.workflowId] || rule.workflowId}`
     : rule.action === 'triage' ? `Run ${rule.workflowId ? workflowNames[rule.workflowId] || rule.workflowId : 'the triage workflow'} → one comment and labels`
@@ -59,7 +57,6 @@ export function ruleSummary(rule, workflowNames = {}) {
   return { title: `${EVENT_WORDS[rule.event] || rule.event} → ${what}`, detail: bits.join(' · '), limits: limitsLine(rule.limits) };
 }
 
-/** "Limits: Max 5 runs/day · $15 per run · 1 at a time" and, when the rule exists, its Edit limits button. */
 function limitsRow(doc, limits, onEdit) {
   const row = h(doc, 'div', 'automations-limits');
   row.append(h(doc, 'span', 'hint', `Limits: ${limitsLine(limits)}`));
@@ -69,16 +66,13 @@ function limitsRow(doc, limits, onEdit) {
 
 const AUTO_HANDLE_KEY = Object.freeze({ 'issue.opened:propose': 'propose', 'issue.opened:fix': 'fix', 'pr.opened:review': 'review' });
 export const autoHandleKey = (r) => AUTO_HANDLE_KEY[`${r.event}:${r.action}`] || null;
-/** "Max 10 runs/day · $5 per run · 1 at a time" */
 export function limitsLine(l) {
   if (!l) return '';
   return `Max ${l.dailyRuns} run${l.dailyRuns === 1 ? '' : 's'}/day · $${l.maxCostUsd} per run · ${l.maxConcurrent} at a time`;
 }
 
-/** A question or unclear issue whose triage comment is not on the issue yet (the engine retries it after a wait, then gives up). */
 const commentOwed = (e) => e.status === 'skipped' && (e.reason === 'question' || e.reason === 'needs-info') && e.posted === false;
 
-/** Why Worca stopped trying to post a triage comment (commentStopped: 'attempts' or the refusal's HTTP status). */
 function stoppedWords(e) {
   const host = isAzure(e.repo) ? 'Azure DevOps' : 'GitHub';
   const item = isAzure(e.repo) ? 'work item' : 'issue';
@@ -92,7 +86,6 @@ function stoppedWords(e) {
   return `${host} refused it (HTTP ${code})`;
 }
 
-/** One status badge word + colour, and the reason in words. */
 export function eventStatus(e) {
   if (commentOwed(e)) {
     const what = e.reason === 'question' ? 'a question' : 'unclear';
@@ -104,7 +97,6 @@ export function eventStatus(e) {
   return { word, family, reason };
 }
 
-/** One "Recent" row: the item, what Worca did, and its actions. `projectName` prefixes it in the overview. */
 function eventRow(doc, e, cb, { projectName = null } = {}) {
   const st = eventStatus(e);
   const row = h(doc, 'div', 'drow drow-stack automations-event');
@@ -129,8 +121,6 @@ function eventRow(doc, e, cb, { projectName = null } = {}) {
   return row;
 }
 
-/** View PR for one PR; for a workspace fix's several (one per changed repository) one View PRs ▾ that lists each by
- *  its repository (design system, PR controls). null without an https PR. */
 export function prControl(doc, e) {
   const all = Array.isArray(e.prs) && e.prs.some((p) => p && p.url) ? e.prs : (e.prUrl ? [{ url: e.prUrl }] : []);
   const prs = all.filter((p) => p && /^https:\/\//.test(String(p.url || '')));
@@ -153,8 +143,6 @@ export function prControl(doc, e) {
   return b;
 }
 
-/** What a waiting event waits for, as a status line: the daily limit until 00:00 UTC (in about N hours), the
- *  concurrency limit until a run ends. `now` for tests. */
 export function waitLine(e, now = Date.now()) {
   if (e.reason === 'daily-cap') {
     const next = new Date(now); next.setUTCHours(24, 0, 0, 0);
@@ -163,10 +151,8 @@ export function waitLine(e, now = Date.now()) {
   }
   return 'Waiting · starts when a run ends';
 }
-// The daily-limit line's caveat, in its tooltip: a day whose limit fills again keeps it waiting.
 const DAILY_WAIT_TIP = 'It starts if the next day\'s limit allows; otherwise it waits another day.';
 
-/** "Waiting": the queue, in the order it starts, with Start now (past the limits) and Remove. */
 function waitingSection(doc, queue = [], cb = {}, { names = null } = {}) {
   const sec = h(doc, 'div', 'automations-queue drows');
   sec.append(h(doc, 'h3', '', queue.length ? `Waiting (${queue.length})` : 'Waiting'));
@@ -192,7 +178,6 @@ function waitingSection(doc, queue = [], cb = {}, { names = null } = {}) {
   return sec;
 }
 
-/** How events arrive, in one sentence. */
 function deliveryLine(data, azure) {
   const hooked = azure ? data.azureWebhook?.configured : data.webhook?.configured;
   if (hooked) return `${azure ? 'Azure DevOps service hooks' : 'GitHub webhooks'}, plus a poll every 5 minutes.`;
@@ -200,20 +185,12 @@ function deliveryLine(data, azure) {
   return `Worca checks ${azure ? 'Azure DevOps' : 'GitHub'} every minute.`;
 }
 
-/** "Workspace “Shop” handles new issues in this repository: …" — a project's rules a workspace takes over. */
 export function overrideLine(o) {
   const events = (o.events || []).map((e) => EVENT_NOUNS[e] || e);
   return `Workspace “${o.name}” handles ${events.join(' and ')} in this repository: its rules win, so this project's rules for `
     + `${events.length === 1 ? 'that event' : 'those events'} do nothing while the workspace's are on.`;
 }
 
-/**
- * A project's or a workspace's Automations tab.
- * data: GET /api/automations?projectDir= ({ scope: 'project', rules, events, autoHandle, switches, repo, forge, overriddenBy,
- *   defaultLimits, webhook, azureWebhook, polling }) or ?workspaceId= ({ scope: 'workspace', repos: [{ name, repo, forge }], … })
- * cb: { onSwitch(key, on), onAddRule(), onToggleRule(rule, on), onDeleteRule(rule), onEditLimits(rule), onApprove(event),
- *   onOpenRun(event), onCheckNow(), onStartNow(event), onRemoveQueued(event) }
- */
 export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {}) {
   const root = h(doc, 'div', 'automations');
   const ws = data.scope === 'workspace';
@@ -244,8 +221,6 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
     const sw = makeSwitch(doc, { label: s.label, checked: !!data.autoHandle?.[s.key], rowClass: 'automations-switch', data: { switch: s.key } });
     sw.input.addEventListener('change', () => cb.onSwitch?.(s.key, sw.input.checked));
     ah.append(sw.row);
-    // What the switch does, and the limits its rule runs under: the stored rule's (editable) once the switch was
-    // turned on, else the defaults it will start with.
     const own = (data.rules || []).find((r) => r.origin === 'auto-handle' && autoHandleKey(r) === s.key);
     const help = h(doc, 'div', 'automations-switch-help');
     help.append(h(doc, 'p', 'hint', (ws && WORKSPACE_HELP[s.key]) || s.help || ''),
@@ -261,7 +236,6 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
   const rh = h(doc, 'div', 'pl-head');
   rh.append(h(doc, 'h3', '', 'Rules'), button(doc, 'Add rule', { size: 'sm', onClick: () => cb.onAddRule?.() }));
   rules.append(rh);
-  // An Auto-handle switch IS its rule: the switch above is its only control, so the list holds the rules added here.
   const own = (data.rules || []).filter((r) => r.origin !== 'auto-handle');
   if (!own.length) rules.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_RULES));
   for (const r of own) {
@@ -292,12 +266,6 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
   return root;
 }
 
-/**
- * Settings › Automations: every project and workspace that automates something, how events arrive, and the latest activity.
- * data: GET /api/automations ({ rules, events, switches, webhook, azureWebhook, polling })
- * projects: [{ key, name }] (the registered projects; a workspace's key is `workspaces/<id>`, its rules' owner key).
- * cb: { onOpenProject(key), onApprove(event), onOpenRun(event), onStartNow(event), onRemoveQueued(event) }
- */
 export function renderAutomationsOverview(doc, data, projects = [], cb = {}) {
   const root = h(doc, 'div', 'automations automations-overview');
   const names = new Map(projects.map((p) => [p.key, p.name]));

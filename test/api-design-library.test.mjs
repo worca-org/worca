@@ -1,6 +1,3 @@
-// test/api-design-library.test.mjs — Design P6: `GET /api/design` on the real server, the Library's one read. A row
-// holds exactly what a tile draws, `costKnown` included (an unknown cost reads `cost unknown`, never `$0`), and with no
-// Chrome its `thumb` stays null: `WORCA_CHROME=none` keeps a real Chrome from starting inside `npm test`.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,11 +14,8 @@ after(() => {
 
 const { bootDesignChat } = await import('./helpers/design-chat-boot.mjs');
 const { call, openWs, waitFrame, base } = await bootDesignChat(after);
-// Seeded after the boot, so the design lands in the booted home.
 const { seedDone } = await import('./helpers/design-export-seed.mjs');
 
-// First: the server's thumbnail maker remembers a Chrome lookup that found none for a minute, so the row that has a
-// (fake) Chrome runs before any listing under `WORCA_CHROME=none`.
 test('in the real server: listing a finished design renders its thumbnail, sends design-thumb and serves the PNG', { skip: process.platform === 'win32' && 'the fake Chrome is a sh script' }, async () => {
   const bin = tmpDir('worca-fake-chrome-');
   const fake = join(bin, 'chrome');

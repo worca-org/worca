@@ -1,9 +1,3 @@
-// src/shared/run-line.mjs — the run page's one-line status bar, as a model (run page restyle, plan 1). ONE pure
-// function turns a run and its graph into the line: one stop per workflow step, each step's state and round, the
-// bubble's step, the task cells of a step that fans out, who sent work back to whom and with how many issues, which
-// steps wait under the line, the finished colour, the headline, the footer, each step's text and one sentence for
-// screen readers. The painter (ui/public/run-line.mjs) draws it and keeps whatever it needs between frames: this file
-// has no state, never changes its input and never throws.
 import { stepOrder, loopSpans } from './graph/steps.mjs';
 import { sanitizeIcon } from './graph/manifest.mjs';
 import { DEFAULT_MAX_CYCLES, KEYED_KINDS } from './graph/constants.mjs';
@@ -14,45 +8,33 @@ import { ledgerRows, TERMINAL_ROW } from './run-steps.mjs';
 import { isObj } from './is.mjs';
 import { plural } from './text.mjs';
 
-/** Run statuses in which an in-flight step runs. */
 const LIVE_STATUS = new Set(['running', 'starting', 'pausing']);
 const PARKED_STATUS = new Set(['paused', 'pausing', 'interrupted']);
-/** The line's tone for each runModel state (C9); `needs-you` through a pull request reads `review`. */
 const TONE = Object.freeze({
   starting: 'starting', waiting: 'starting', working: 'running', 'needs-you': 'asking', paused: 'paused',
   failed: 'failed', stopped: 'stopped', ready: 'done', 'in-review': 'review', merged: 'merged',
 });
 const FULL_TONES = new Set(['done', 'review', 'merged']);
-/** Tones in which a step that sent work back waits under the line; an ended run parks nothing. */
 const WAIT_TONES = new Set(['running', 'asking', 'paused']);
-/** The most task cells a step draws: a junk task count (1e12) must not build an array that big. */
 const TASK_CELLS_MAX = 10000;
-/** The headline's verb for a step's stage tag; a step without one says its own name (Q3). */
 const VERB = Object.freeze({ plan: 'Planning', build: 'Building', review: 'Reviewing' });
-/** The sentence's word for the bubble's step, by tone. */
 const SAY_WORD = Object.freeze({ running: 'running', asking: 'waiting for you', paused: 'paused', failed: 'failed',
   stopped: 'stopped' });
 
-/** A timestamp as epoch ms: a token's `firedAt` is a number, a row's `startedAt` an ISO string. NaN if neither. */
 const msOf = (v) => (typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN);
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-/** A status line's " · " parts; none for an empty or missing line. */
 const partsOf = (line) => (typeof line === 'string' && line ? line.split(' · ') : []);
-/** What follows `mark` in `line`, '' when it is not there. */
 const after = (line, mark) => {
   const s = typeof line === 'string' ? line : '';
   const i = s.indexOf(mark);
   return i >= 0 ? s.slice(i + mark.length) : '';
 };
-/** A task count as the line reads it: the whole part of a finite number ≥ 0, else 0 (`Array(8.5)` throws). */
 const countOf = (v) => {
   const x = Number(v);
   return Number.isFinite(x) && x > 0 ? Math.floor(x) : 0;
 };
-/** A span's allowance as the scheduler reads it: a finite number ≥ 1, else the default. */
 const maxCyclesOf = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 1 ? v : DEFAULT_MAX_CYCLES);
 
-/** The graph a v2 manifest carries: its nodes (first of one id wins) and the wires whose ends both name a node. */
 function graphOf(stepper) {
   if (!(stepper && typeof stepper === 'object' && stepper.version === 2 && stepper.graph
     && Array.isArray(stepper.graph.nodes))) return null;
@@ -65,20 +47,12 @@ function graphOf(stepper) {
   return { byId, wires };
 }
 
-/**
- * The part of the line that depends on the graph alone, for a caller that caches it.
- * @param {object} stepper a v2 manifest
- * @returns {{key:string, steps:{id:string, label:string, kind:string, fam:string, icon:string, col:number,
- *   fans:boolean}[], spans:{wireId:string, from:string, fromPort:string, to:string, senders:number[],
- *   targets:number[], maxCycles:number}[]}}
- */
 export function lineSteps(stepper) {
   const g = graphOf(stepper);
   if (!g) return { key: '', steps: [], spans: [] };
   const steps = stepOrder(stepper).map(({ id, col }) => {
     const cell = g.byId.get(id);
     const inputs = cell.ports && Array.isArray(cell.ports.inputs) ? cell.ports.inputs : [];
-    // A step fans out when an `expands` input of it is wired (the scheduler's expandsTrigger).
     const fans = inputs.some((p) => p && p.expands && g.wires.some((w) => w.to.node === id && w.to.port === p.id));
     return {
       id,
@@ -99,13 +73,11 @@ export function lineSteps(stepper) {
     to: s.to,
     senders: at(s.senders),
     targets: at(s.targets),
-    // The scheduler's rule: a wire with no usable maxCycles allows the default (`null - 1` would spend every wire).
     maxCycles: maxCyclesOf(s.maxCycles),
   }));
   return { key: steps.map((s) => s.id).join(','), steps, spans };
 }
 
-/** A graph handed in by the caller, checked: step entries that are objects, span ends that index a step. */
 function graphFrom(input, stepper) {
   const g = isObj(input) && Array.isArray(input.steps) && Array.isArray(input.spans) ? input : lineSteps(stepper);
   const steps = g.steps.filter(isObj);
@@ -115,20 +87,9 @@ function graphFrom(input, stepper) {
   return { key: typeof g.key === 'string' ? g.key : '', steps, spans };
 }
 
-/** The run as runModel reads it: `steps` and `active` that are arrays, so a junk saved state cannot throw there. */
 const modelRun = (run) => ({ ...run, steps: Array.isArray(run.steps) ? run.steps : [],
   active: Array.isArray(run.active) ? run.active : [] });
 
-/**
- * The run's one-line status bar.
- * @param {{run?:object, model?:object, end?:object|null, graph?:object, held?:string}} input
- *   `run`: the state runProgress reads, plus `wireDeliveries` and `gate`; `model`: runModel(run) as the page has it;
- *   `end`: null while live, else the card head's finished words (`{ key, line, base, prBase, pr, pushed }`);
- *   `graph`: lineSteps(run.stepper), when the caller keeps it;
- *   `held` (Shaper slice 8): the words of an answer held for another run's turn. The question is no open question
- *   then: its step reads paused, and the words are the headline and the sentence's. Read only while the run asks.
- * @returns {object} the line (see the plan's C4)
- */
 export function runLine(input) {
   const inp = isObj(input) ? input : {};
   const run = isObj(inp.run) ? inp.run : {};
@@ -141,9 +102,7 @@ export function runLine(input) {
   const full = FULL_TONES.has(tone);
   const status = String(run.status || '');
 
-  // The execution rows that name a step: a stop of the line is a step.
   const rows = ledgerRows(run).filter((r) => r.nodeId != null);
-  // Per node, its executions in the order they began (a fanned-out parent's slices are one), and its last row.
   const execs = new Map();
   const lastAt = new Map();
   rows.forEach((r, i) => {
@@ -155,7 +114,6 @@ export function runLine(input) {
     lastAt.set(r.nodeId, i);
   });
   const latestRun = (id) => (execs.has(id) ? [...execs.get(id).values()].at(-1) : null);
-  // In flight: an `active` entry, unless its own row has already finished (the frame before `active` resyncs).
   const own = new Map(rows.map((r) => [r.executionId, r]));
   const flying = new Map();
   for (const a of Array.isArray(run.active) ? run.active : []) {
@@ -165,11 +123,9 @@ export function runLine(input) {
     if (!flying.has(a.nodeId)) flying.set(a.nodeId, []);
     flying.get(a.nodeId).push(a.executionId);
   }
-  /** Some row belongs to execution `x` (its own row, or a slice of it). */
   const carries = (x) => rows.some((r) => r.executionId === x || r.parentExecutionId === x);
 
   const index = new Map(graph.steps.map((s, i) => [s.id, i]));
-  // The asking step: the step the question names, or the first one reached walking in from the helper card it names.
   const g = graphOf(run.stepper);
   const walkIn = (id, seen) => {
     if (seen.has(id)) return -1;
@@ -207,9 +163,6 @@ export function runLine(input) {
     for (const x of flying.get(id) || []) n = Math.max(n, Number(String(x).split(':')[2]) || 1);
     return n;
   };
-  // The task cells of a step that fans out (C8), from its latest run's slices: one per `phaseOrdinal|taskId`, its
-  // last row counting, placed after the earlier phases' tasks. While the step's newest execution is in flight with no
-  // row yet (a fix listed in `active` before its row), the slices are an older run's: none.
   const taskFacts = isObj(run.progressFacts) && isObj(run.progressFacts.tasks) ? run.progressFacts.tasks : {};
   const tasksOf = (s) => {
     const latest = s.fans && !(flying.get(s.id) || []).some((x) => !carries(x)) ? latestRun(s.id) : null;
@@ -224,7 +177,6 @@ export function runLine(input) {
     const known = Object.hasOwn(taskFacts, s.id) ? countOf(taskFacts[s.id]) : 0;
     const seen = [...phases.values()].reduce((n, p) => n + p.size, 0);
     const total = Math.min(Math.max(known, seen, slices.size), TASK_CELLS_MAX);
-    // Each phase's first position: the tasks of the phases with a smaller ordinal (one sort, then running sums).
     const offset = new Map();
     const byOrd = [...phases.values()].filter((p) => !Number.isNaN(p.ord))
       .sort((a, b) => (a.ord < b.ord ? -1 : a.ord > b.ord ? 1 : 0));
@@ -247,7 +199,6 @@ export function runLine(input) {
     state: stateOf(s.id, j), round: roundOf(s.id), waits: false, tasks: tasksOf(s), text: '',
   }));
 
-  // The bubble's step (C6).
   const newestStep = (pred) => {
     for (let i = rows.length - 1; i >= 0; i -= 1) {
       if (pred(rows[i]) && index.has(rows[i].nodeId)) return index.get(rows[i].nodeId);
@@ -271,9 +222,6 @@ export function runLine(input) {
     return { wireId: sp.wireId, senders: [...sp.senders], targets: [...sp.targets], used, spent: used >= sp.maxCycles - 1 };
   });
 
-  // Send-backs (C7). A delivery of a span is an execution of its `to` node whose trigger holds the loop wire, at
-  // that execution's first row. The gap: the scheduler lists the target in `active` before its row exists, so a
-  // target with no row yet takes the delivery at the end of the ledger once the sender's token fired in its last row.
   const tokens = isObj(run.tokens) ? run.tokens : {};
   const gateWire = isObj(run.gate) ? run.gate.wireId : undefined;
   const deliveredAt = graph.spans.map((sp) => {
@@ -291,7 +239,6 @@ export function runLine(input) {
     }
     return at.length ? Math.max(...at) : -1;
   });
-  // Who waits under the line: a step that sent work back to a step left of it, and has not run since.
   const waiting = [];
   if (WAIT_TONES.has(tone)) {
     steps.forEach((s, j) => {
@@ -306,8 +253,6 @@ export function runLine(input) {
     });
   }
   for (const w of waiting) steps[w.j].waits = true;
-  // The arrow: the newest send-back into the bubble's step (a tie on one OR row: the larger j), until the target
-  // has finished a run since.
   let arrow = null;
   const intoCur = waiting.filter((w) => w.t === cur);
   if (intoCur.length) {
@@ -332,7 +277,6 @@ export function runLine(input) {
   const chip = cur >= 0 && steps[cur].round >= 2 ? { n: steps[cur].round, last: arrow ? arrow.last : false } : null;
   const last = !!chip && chip.last;
 
-  // Words (C10, C11).
   const n = steps.length;
   const S = cur >= 0 ? steps[cur] : null;
   const taskWords = (s) => (s && s.tasks && s.tasks.total >= 2
@@ -375,7 +319,6 @@ export function runLine(input) {
     const sub = S && S.tasks && S.tasks.done < S.tasks.total ? taskWords(S) : '';
     return [S ? `${word} at ${S.label}` : word, sub];
   };
-  // Finished: the card head's words (`end`, the page's), shaped for the line. A sub naming the pull request links it.
   const end = isObj(inp.end) ? inp.end : null;
   const finishedHead = () => {
     const ref = end && isObj(end.pr) ? String(end.pr.ref || '') : '';
@@ -398,14 +341,12 @@ export function runLine(input) {
   };
   const [title, sub, href = ''] = full ? finishedHead() : liveHead();
 
-  // The footer: the bubble's two neighbours, whatever their state.
   const nextAt = full ? -1 : cur >= 0 ? (cur + 1 < n ? cur + 1 : -1) : (n ? 0 : -1);
   const prev = full ? (n ? steps[n - 1].label : '') : cur > 0 ? steps[cur - 1].label : '';
   const next = nextAt >= 0 ? steps[nextAt].label : '';
   const ended = tone === 'failed' || tone === 'stopped';
   const footWord = !next ? '' : ended ? (steps[nextAt].state === 'todo' ? 'Not reached:' : '') : 'Next:';
 
-  // Each step's text: the tooltip and what a screen reader says on it.
   steps.forEach((s, j) => {
     const parked = waiting.find((w) => w.j === j);
     if (parked) s.text = `${s.label} · sent it back to ${steps[parked.t].label}, runs again after the fix`;
@@ -417,7 +358,6 @@ export function runLine(input) {
     else s.text = `${s.label} · ${s.state}`;
   });
 
-  // One sentence for screen readers; the painter speaks it when it changes.
   let say = title;
   if (S) {
     say = [`Step ${cur + 1} of ${n}: ${S.label}`, held || SAY_WORD[tone], taskWords(S), S.round >= 2 ? `round ${S.round}` : '',
@@ -426,7 +366,6 @@ export function runLine(input) {
     if (waiting.length) say += `. Waiting under the line: ${waiting.map((w) => steps[w.j].label).join(', ')}`;
     if (also.length) say += `. Also running: ${also.map((j) => steps[j].label).join(', ')}`;
   } else if (full && n) say = `${title}. ${cap(sub === NOTHING_CHANGED ? sub : countWords)}`;
-  // The held words are part of the sentence, and they change with the reader's wording.
   const sayKey = [S ? S.id : '', tone, S ? S.round : 0, arrow ? steps[arrow.j].id : '', full ? 1 : 0].join('|') + (held ? `|${held}` : '');
 
   return {

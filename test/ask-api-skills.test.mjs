@@ -1,8 +1,3 @@
-// test/ask-api-skills.test.mjs — skills registry §4.4/§7 end to end over WORCA_MOCK: POST /api/ask/mcp-preview's
-// `skills` block, the message route (the turn carries the resolve, the prompt its skills line, the prompt never starts
-// with `/`), the per-chat choices with a skill key, the worktree join notice, the per-message mount removed after the
-// turn. Seeds a library skill through the P1 import API and General through the P2 store API — never by writing files.
-// Boot idiom: test/ask-api-mcp.test.mjs (temp home BEFORE the dynamic import).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
@@ -28,7 +23,6 @@ const turnOf = async (threadId) => {
 };
 const LINE = (names) => `\nSkills from your sets this turn: ${names}\n`;
 
-/** One library skill (P1 stageImport + commitImport), returned as its catalog entry (P1 loadSkillCatalog). */
 async function librarySkill(name) {
   const { stageImport } = await import('../src/core/skills-registry/import.mjs');
   const { commitImport } = await import('../src/core/skills-registry/library.mjs');
@@ -43,11 +37,8 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  // Hermetic host facts: never this machine's managed Claude Code settings (P3 skillHostFacts override).
   prevManaged = process.env.WORCA_CLAUDE_MANAGED_SETTINGS;
   process.env.WORCA_CLAUDE_MANAGED_SETTINGS = join(homeDir, 'no-managed-settings.json');
-  // …nor this machine's Claude Code config: skillHostFacts reads $CLAUDE_CONFIG_DIR/settings.json when it is set, and its
-  // enabled plugin names would rename the set plugins (`general` → `general-set`).
   prevConfigDir = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = join(homeDir, 'claude-config');
   mod = await import('../ui/server.mjs');
@@ -60,7 +51,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) await Promise.race([
     new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
     new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),

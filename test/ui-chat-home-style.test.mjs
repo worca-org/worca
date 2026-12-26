@@ -1,5 +1,3 @@
-// test/ui-chat-home-style.test.mjs — the Chat home CSS: one appended section, tokens only (no hex, no coloured left
-// edges), the feature cards and tabs, the narrow container rule, the top-aligned home, the format chip's look.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -27,7 +25,6 @@ test('cards: one rule, tokens, no images or gradients', () => {
   assert.match(b, /\.chat-feat-card\{[^}]*border:1px solid var\(--line\);border-radius:var\(--r-md\);background:var\(--field\);/);
   assert.match(b, /\.chat-feat-card\{[^}]*min-height:88px;/);
   assert.match(b, /\.chat-feat-card:hover\{border-color:var\(--ink-3\);background:var\(--hover\);\}/);
-  // A wrapping row hung from the left, each card a fifth of it: a tab with fewer than five cards leaves the room at the right.
   assert.match(b, /\n\.chat-feat-panel\{display:flex;flex-wrap:wrap;gap:12px;\}/, 'a bare .chat-feat-panel rule');
   assert.doesNotMatch(b, /\.chat-feat-panel\{[^}]*justify-content/);
   assert.match(b, /\.chat-feat-card-h\{[^}]*-webkit-line-clamp:2;overflow:hidden;min-height:2lh;/);
@@ -63,9 +60,7 @@ test('Your designs foot: three columns placed by hand with the search at the rig
   const narrowAt = b.indexOf('@container chat-feat (max-width:600px){');
   const m = b.match(/@container chat-feat \(max-width:600px\)\{([\s\S]*?)\n\}/);
   assert.ok(narrowAt > 0 && m, 'the container rule');
-  // Wide rules sit above the container block: a container query adds no specificity, so the later narrow rule wins.
   const wide = (re) => { const i = b.search(re); assert.ok(i > 0 && i < narrowAt, String(re)); };
-  // A hidden item is not placed, so auto-placement would move the rest left: every item names its column.
   wide(/\n\.chat-feat-foot\{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;\}/);
   wide(/\n\.chat-feat-designs-btn\{grid-column:2;\}/);
   assert.doesNotMatch(b, /\.chat-feat-more,|\.chat-feat-more\{color/);
@@ -75,13 +70,11 @@ test('Your designs foot: three columns placed by hand with the search at the rig
   wide(/\n\.chat-feat-find \.dz-find\{padding-left:30px;\}/);
   wide(/\n\.chat-feat-find:has\(> \.dz-find\[hidden\]\)\{display:none;\}/);
   wide(/\n\.chat-feat-designs \.dz-designs \.dz-grid\{grid-template-columns:repeat\(5,minmax\(0,1fr\)\);gap:16px 12px;\}/);
-  // The list has no cap or margin of its own to undo: design.css's `.dz-designs` sets only its width.
   assert.deepEqual(css.match(/(?<![\w-])\.dz-designs\{[^}]*\}/g), ['.dz-designs{width:100%;}']);
   wide(/\n\.chat-feat-designs \.dz-lib-foot\{margin-top:0;\}/);
   assert.match(m[1], /\.chat-feat-foot\{display:flex;flex-direction:column;align-items:center;gap:8px;\}/);
   assert.match(m[1], /\.chat-feat-find\{align-self:stretch;width:auto;\}/);
   assert.match(m[1], /\.chat-feat-designs \.dz-designs \.dz-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);\}/);
-  // The old Your designs link is gone: no rule of its own, no place in the focus-ring list.
   assert.doesNotMatch(b, /\.chat-feat-designs(?:\{|:hover|:focus-visible)/);
   assert.doesNotMatch(b, /:is\([^)]*\.chat-feat-designs[,)]/);
   assert.doesNotMatch(b, /\.chat-feat-foot\{display:flex;justify-content:center;\}/);

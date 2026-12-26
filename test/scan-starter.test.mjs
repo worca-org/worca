@@ -1,6 +1,3 @@
-// test/scan-starter.test.mjs
-// Starting a Workspace scan. The first rows drive the starter with a stand-in for the run start; the last
-// ones hold what the server hands it: who asked, the Mock switch, and the automatic tag.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -30,7 +27,7 @@ before(() => {
   sandboxHome = tmpDir('worca-cc-scanstart-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK', 'WORCA_IDENTITY_HEADER', 'WORCA_IDENTITY_TRUSTED_PROXIES']) prevEnv[k] = process.env[k];
   Object.assign(process.env, { HOME: sandboxHome, USERPROFILE: sandboxHome, WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_MOCK: '1',
-    WORCA_IDENTITY_HEADER: 'x-test-user', WORCA_IDENTITY_TRUSTED_PROXIES: '127.0.0.1' });   // the test's own requests name the person
+    WORCA_IDENTITY_HEADER: 'x-test-user', WORCA_IDENTITY_TRUSTED_PROXIES: '127.0.0.1' });
 });
 let server = null;
 after(async () => {
@@ -42,9 +39,6 @@ after(async () => {
   for (const d of [sandboxHome, ...made]) rmSync(d, RM);
 });
 
-// ── the starter alone ─────────────────────────────────────────────────────────
-
-/** A starter over an empty run list. `answer(asked)` is what the run start answers; by default it starts the run. */
 async function rig(answer = null, { mock = true } = {}) {
   const { createScanStarter } = await import('../src/core/workspace-map/start.mjs');
   const runs = new Map();
@@ -211,9 +205,6 @@ test('signed out of Claude: an automatic re-scan does not start, unless its mode
   }
 });
 
-// ── through the server ────────────────────────────────────────────────────────
-
-/** The real server, with every start held back from running further: a row reads the entry and stops it. */
 async function boot() {
   if (!server) {
     server = await import('../ui/server.mjs');
@@ -292,7 +283,7 @@ test('the Mock switch reaches an automatic re-scan a request starts', { timeout:
   const ws = await createWorkspace({ name: 'Mocked again', projectPaths: [repo(), repo()], scanModels: PICK });
   const key = process.env.ANTHROPIC_API_KEY;
   delete process.env.WORCA_MOCK;
-  process.env.ANTHROPIC_API_KEY = 'sk-test';   // signed in, so no claude is asked
+  process.env.ANTHROPIC_API_KEY = 'sk-test';
   let res;
   try { res = await post(`/api/workspaces/${ws.id}/scan`, { autoRescan: true, mock: true }); } finally {
     process.env.WORCA_MOCK = '1';

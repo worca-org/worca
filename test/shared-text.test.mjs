@@ -1,4 +1,3 @@
-// The small text and value helpers src/shared used to define per file.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { plural, pluralWord, clip, andList, stopAfter } from '../src/shared/text.mjs';

@@ -1,7 +1,3 @@
-// test/spawn-argv-limit.test.mjs — GH #380: `spawn claude: ENAMETOOLONG` on
-// Windows (32K command line) / E2BIG on Linux (128 KiB per argument) when the
-// task prompt rode in `-p`. Over ARGV_INLINE_LIMIT the prompt goes on stdin and
-// the system prompt / settings become files; under it the argv is unchanged.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -11,9 +7,6 @@ import { join } from 'node:path';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
 
-// The host guard (see host-guard-wiring.test.mjs for its own coverage) adds
-// --settings / --append-system-prompt / WORCA_HOST_PID to every real spawn;
-// the parity assertions here isolate THIS file's feature, so pin it off.
 process.env.WORCA_HOST_GUARD = '0';
 import {
   ARGV_INLINE_LIMIT, argvLength, buildClaudeArgs, buildSettingsArgs, buildSettingsPayload,
@@ -94,8 +87,6 @@ test('an explicit limit forces staging for a small prompt; a missing dir is an e
   assert.throws(() => planClaudeInvocation(opts, { bin: 'claude', limit: 10 }), /staging dir/);
 });
 
-// Requirements A1.1: `systemPromptMode: 'replace'` swaps Claude Code's own system prompt
-// for ours. Same argv slot, other flag name; anything but 'replace' is today's argv.
 const SMALL = { prompt: 'p', systemPrompt: 'SYS', permissionMode: 'acceptEdits', resumeSessionId: 'sess-9' };
 
 test('systemPromptMode replace, inline: --system-prompt SYS in the --append-system-prompt slot, no append flag', () => {
@@ -159,8 +150,6 @@ test('stageClaudeInvocation writes the files only on the staged branch', async (
   assert.equal(await readFile(join(staged.dir, 'system-prompt.md'), 'utf8'), 'be terse');
 });
 
-/** A fake `claude` that records argv (NUL-separated), its stdin, and the
- *  content of the --append-system-prompt-file it was given. */
 async function fakeBin(dir) {
   const bin = join(dir, 'fake-claude.sh');
   await writeFile(bin,

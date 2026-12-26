@@ -1,6 +1,3 @@
-// test/helpers/marketplace-sheet-harness.mjs — one jsdom window and a fake Marketplace page for P6's sheet controllers
-// (each builds its own P3 sheet layer): a scripted api ("METHOD url" → response or fn(body)), recorded acts / loads /
-// toasts / navigations / cache drops, scripted confirm / prompt answers, and an instant wait() on a fake clock.
 import { JSDOM } from 'jsdom';
 import { settle as settleWindow } from './wait.mjs';
 
@@ -14,7 +11,7 @@ export function sheetHarness({ trackDom = (d) => d, plugins = [], channelStatus 
     { url: 'http://localhost/#marketplace/installed' }));
   const doc = window.document;
   const calls = [];
-  const asked = [];   // the calls marked `asks`: a POST that stores nothing
+  const asked = [];
   const api = async (method, url, body, opts) => {
     calls.push([method, url, body]);
     if (opts?.asks) asked.push([method, url, body]);

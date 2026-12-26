@@ -1,7 +1,3 @@
-// test/newpipeline-config-first-load.test.mjs — what the New run form takes from the first answers of the app's life:
-// an agent list that cannot be read (the app keeps the first one it gets), a fresh install's default guardrails, and when
-// Smart run naming asks (the form keeps the first config it reads). The rest of the form is in newpipeline-config.test.mjs
-// and ui-smart-naming.test.mjs, on an app that has them.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useAppTimers } from './helpers/app-timers.mjs';
@@ -36,9 +32,6 @@ const pick = async (id, value) => {
   await app.settle(4);
 };
 
-// An empty registry is a failed /api/agents fetch, not a real state: painting
-// rows against it silently strips capability (labels degrade to raw keys, all
-// questions toggles vanish). It must paint the could-not-load hint instead.
 test('a failing GET /api/agents paints the could-not-load hint instead of capability-stripped rows', async () => {
   await pick('projectSelect', PROJECT);
   await pick('workflowSelect', 'wf_x');
@@ -47,9 +40,6 @@ test('a failing GET /api/agents paints the could-not-load hint instead of capabi
   assert.equal(host.querySelectorAll('.step-model').length, 0, 'no capability-stripped rows');
 });
 
-// The picker starts on the install's default (GET /api/guardrails `default`) and the form always names its set, so
-// an explicit Permissive pick is never read as "use the default". An upgraded install (default Permissive) is in
-// newpipeline-config-upgraded-install.test.mjs.
 test('default submit posts the install default (normal on a fresh install) and labels it in the picker', async () => {
   await pick('projectSelect', PROJECT);
   const sel = app.document.querySelector('#guardrailsSelect');
@@ -70,7 +60,7 @@ test('Smart run naming on Manual: typing a task asks for no name, the retry butt
   doc.getElementById('prompt').value = 'Login redirects back to /login after SSO on Safari';
   doc.getElementById('prompt').dispatchEvent(new app.window.Event('input', { bubbles: true }));
   await timers.settle();
-  await timers.advance(2000);   // twice the pause after which it asks on its own
+  await timers.advance(2000);
   assert.deepEqual([asked('config'), asked('suggest')], [1, 0]);
   doc.getElementById('titleSnRetry').click();
   await timers.settle();

@@ -1,5 +1,3 @@
-// test/chat-mcp-picker.test.mjs — the sets of a chat on a ctx of its own: when the preview is asked, which answer is shown, how the
-// choices are saved, and the two levels of the menu. What the panel does with them is pinned by ask-panel-mcp and ask-panel-skills.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, LOST } from './helpers/fake-host.mjs';
@@ -15,7 +13,6 @@ const PREVIEW = {
   started: 2,
 };
 
-/** The panel as the picker sees it: a chip, a menu that opens and closes, and the state it shares. */
 function rig(over = {}) {
   page.body('<div id="c"><button id="chip" hidden><span id="n"></span></button></div>');
   const make = (tag, cls, text) => { const n = page.document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };

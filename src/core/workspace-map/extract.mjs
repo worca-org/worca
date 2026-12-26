@@ -1,10 +1,3 @@
-// src/core/workspace-map/extract.mjs
-// Stage 1 (spec §6.1): static boundary facts per member. A bounded pool of members; every
-// detector wrapped in try/catch and timed; a per-member soft budget; the origin-remote alias;
-// coverage level + needs (spec §5.3) that decide what the survey agent investigates; and the
-// graphify graph's presence and freshness. Never throws: a crash yields failedExtract(), where
-// every member is 'none' and the survey investigates everything (D2).
-
 import { realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -22,7 +15,7 @@ const GRAPH_PARSE_MAX_BYTES = 16 * 1024 * 1024;
 const GRAPH_TAIL_BYTES = 65536;
 const UNRESOLVED_MAX = 200;
 const BRIEF_FACTS_MAX = 20;
-const KEY_MAX = 300; // like an LLM fact's key (schema.mjs): a longer static key is unkeyable
+const KEY_MAX = 300;
 const byStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 // Why: Redact before the cut: half a secret matches no rule, so its first part would be stored.
 const msg = (err) => redactSecrets(String((err && err.message) || err || 'unknown error')).slice(0, 300);
@@ -30,8 +23,6 @@ const str = (v, max) => (typeof v === 'string' && v.trim() ? redactSecrets(v.tri
 const relOk = (f) => typeof f === 'string' && f.length > 0 && !f.startsWith('/') && !/^[A-Za-z]:/.test(f)
   && !f.includes('\\') && !f.split('/').includes('..');
 
-/** 1-based numbers of the lines strictly inside a multi-line PEM block (the lines redactLines blanks).
- *  Only computed for a file that holds '-----BEGIN'. */
 function pemBodyLines(text) {
   const lines = text.split(/\r?\n/);
   const out = new Set();
@@ -49,7 +40,7 @@ function cleanMembers(members) {
     .filter((m) => m && typeof m.key === 'string' && m.key && typeof m.dir === 'string' && m.dir && !seen.has(m.key) && seen.add(m.key))
     .map((m) => ({ key: m.key, name: typeof m.name === 'string' && m.name ? m.name : m.key, dir: m.dir,
       projectDir: typeof m.projectDir === 'string' && m.projectDir ? m.projectDir : m.dir,
-      ...(m.workMode === 'folder' ? { workMode: 'folder' } : {}) }))   // P5: a Folder member is never asked of git
+      ...(m.workMode === 'folder' ? { workMode: 'folder' } : {}) }))
     .sort((a, b) => byStr(a.key, b.key));
 }
 
@@ -62,7 +53,6 @@ function failedMember(m, error) {
   };
 }
 
-/** The doc written when extraction crashed: every member level 'none', needs = all four, errors = [message]. */
 export function failedExtract({ name, members, error, now = () => new Date() } = {}) {
   const e = msg(error);
   const out = { version: MAP_VERSION, workspace: { name: String(name ?? '') }, createdAt: iso(now), members: {} };
@@ -70,9 +60,6 @@ export function failedExtract({ name, members, error, now = () => new Date() } =
   return out;
 }
 
-/** Folds one DetectResult into the member accumulator. Malformed items are dropped. A fact or an
- *  unresolved item that cites a line INSIDE a multi-line PEM block keeps no text of that line: its
- *  match / detail / raw become '***' (redactSecrets cannot recognise a bare base64 body line). */
 function merge(acc, r, d, m, limits, st) {
   for (const f of Array.isArray(r.facts) ? r.facts : []) {
     if (!f || !KINDS.includes(f.kind) || !DIRS.includes(f.dir) || typeof f.key !== 'string' || !relOk(f.file)
@@ -108,7 +95,6 @@ function merge(acc, r, d, m, limits, st) {
     if (!u || !KINDS.includes(u.kind) || typeof u.raw !== 'string' || !relOk(u.file) || !Number.isInteger(u.line)) continue;
     if (acc.unresolved.length >= UNRESOLVED_MAX) break;
     const raw = acc.pemBody.get(u.file)?.has(u.line) === true ? '***' : redactSecrets(u.raw).slice(0, 200);
-    // A reason may quote a parser message: redacted like every other string (then clipped).
     acc.unresolved.push({ kind: u.kind, raw, file: u.file, line: u.line, reason: redactSecrets(String(u.reason || 'dynamic')).slice(0, 100) });
   }
   for (const s of Array.isArray(r.stack) ? r.stack : []) if (typeof s === 'string' && s) acc.stack.add(s);
@@ -126,7 +112,6 @@ async function extractMember(m, members, detectors, limits) {
   if (!exists) return { ...failedMember(m, 'checkout unreadable'), foreign: [] };
   const folder = m.workMode === 'folder';
   const listing = await listMemberFiles(m.dir, { maxFiles: limits.MAX_FILES_PER_MEMBER, git: !folder });
-  // The member's real root, resolved once: readText's containment check needs it for every file.
   const realRoot = await realpath(m.dir).catch(() => null);
   const acc = { facts: [], factIds: new Set(), aliases: [], unresolved: [], stack: new Set(), readmeRole: null, manifestRole: null, capped: false,
     pemBody: new Map() };
@@ -138,7 +123,7 @@ async function extractMember(m, members, detectors, limits) {
     try {
       const r = fn();
       if (r && typeof r.then === 'function') {
-        r.then(null, () => {}); // an async detector's rejection must never go unhandled
+        r.then(null, () => {});
         throw new Error('detector returned a promise (detectors are synchronous)');
       }
       if (r && typeof r === 'object') merge(acc, r, d, m, limits, stats.get(d.id));
@@ -163,7 +148,6 @@ async function extractMember(m, members, detectors, limits) {
   }
   for (const d of detectors) if (typeof d.finish === 'function') run(d, () => d.finish(ctxs.get(d.id)));
   if (acc.capped) { truncated = true; errors.push(`fact cap of ${limits.MAX_FACTS_PER_MEMBER} reached`); }
-  // P5: a Folder member has no origin — git there would answer with an enclosing repository's.
   const slug = folder ? null : remoteSlug(redactSecrets((await gitOutput(m.dir, ['remote', 'get-url', 'origin'])) ?? ''));
   if (slug) {
     acc.aliases.push({ value: slug, source: 'git-remote', member: m.key });
@@ -186,7 +170,6 @@ async function extractMember(m, members, detectors, limits) {
   };
 }
 
-/** Spec §5.3: the deterministic coverage level and the survey's needs. */
 function classify(x) {
   const nonTest = [...x.provides, ...x.consumes].filter((f) => !f.test).length;
   const detectorError = Object.values(x.coverage.detectors).some((s) => s.error);
@@ -200,11 +183,8 @@ function classify(x) {
   return { level, needs };
 }
 
-/** {path, bytes, nodes, fresh} of <dir>/graphify-out/graph.json, or null when absent. `fresh` =
- *  built_at_commit === HEAD. Big graphs are not parsed here (only their tail is read). */
 async function probeGraph(dir, head) {
   const path = join(dir, 'graphify-out', 'graph.json');
-  // C10: neither a symlinked graph.json nor a symlinked graphify-out/ is followed out of the member.
   const fh = await realpath(dir).then((root) => openRegularFile(path, { root })).catch(() => null);
   if (!fh) return null;
   let bytes = 0;
@@ -223,15 +203,10 @@ async function probeGraph(dir, head) {
       built = /"built_at_commit"\s*:\s*"([0-9a-fA-F]{7,64})"/.exec(buf.toString('utf8'))?.[1] ?? null;
     }
   // Why: A broken graph.json must not throw here: the extract of every member would fail with it.
-  } catch { /* unreadable graph: present, not fresh */ } finally { await fh.close(); }
+  } catch {} finally { await fh.close(); }
   return { path, bytes, nodes, fresh: !!built && !!head && built === head };
 }
 
-/** members: Member[] (sorted by key). Pool of EXTRACT_POOL members; per-detector try/catch +
- *  timing; per-member MEMBER_BUDGET_MS soft budget (stop reading files → truncated). Adds the
- *  origin-remote alias via `git -C <dir> remote get-url origin`. Computes coverage level + needs
- *  (spec §5.3) and graph presence ({path, bytes, nodes, fresh} from <dir>/graphify-out/graph.json;
- *  fresh = built_at_commit === `git rev-parse HEAD`; null when absent). Never throws. */
 export async function extractWorkspace({ name, members, detectors = DETECTORS, limits = LIMITS, now = () => new Date() } = {}) {
   const list = cleanMembers(members);
   try {
@@ -244,10 +219,6 @@ export async function extractWorkspace({ name, members, detectors = DETECTORS, l
     }
     const out = { version: MAP_VERSION, workspace: { name: String(name ?? '') }, createdAt: iso(now), members: {} };
     for (const x of results) {
-      // One alias per value, its strongest source kept (alias-tiers.mjs): the checkout's own name `billing` never
-      // reaches the catalog tagged `go.mod` because go.mod was read before identity's finish ran.
-      // A member's own default deploy name (`deploy-self`) survives as `selfGuess` when another of its claims of the value
-      // is kept (a package name, a remote, a scope tail read first): the catalog's tie with a peer's deploy name reads it.
       const best = new Map();
       const selfGuessed = new Set();
       for (const a of x.aliases) {
@@ -259,7 +230,6 @@ export async function extractWorkspace({ name, members, detectors = DETECTORS, l
       const { level, needs } = classify(x);
       x.coverage.level = level;
       x.needs = needs;
-      // P5: a Folder member has no HEAD (its graph, if the copy holds one, is never fresh).
       const head = x.workMode === 'folder' ? null : (await gitOutput(x.dir, ['rev-parse', 'HEAD']))?.trim() || null;
       x.graph = await probeGraph(x.dir, head);
       delete x.foreign;
@@ -272,18 +242,9 @@ export async function extractWorkspace({ name, members, detectors = DETECTORS, l
   }
 }
 
-/** One brief line per value: a repo-written string (a package name with an escaped `\n`, a file name
- *  holding a newline, a parser message) never adds a line — nor a fake `## Output rules` section. */
 const one = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '').replace(/[\r\n\v\f\x85\p{Zl}\p{Zp}]+/gu, ' ');
 const factLine = (f) => `  - ${one(f.dir)} ${one(f.kind)} \`${one(f.key)}\` — ${one(f.file)}:${one(f.line)}${f.test ? ' (test)' : ''}`;
 
-/** survey-brief.md (spec §6.2). FIRST LINES are machine-read by the mock and must be exactly:
- *    # Workspace survey brief
- *    <!-- worca:extract=<abs extract.json> -->
- *    <!-- worca:check=<checker command line> -->
- *  then: members needing investigation (key, name, dir, needs, compact known facts ≤ 20 per
- *  member, unresolved), members skipped, the other members' names + aliases, the LlmFact rules.
- *  The output path of survey.json is NOT in the brief (the agent's Ports block gives it). */
 export function surveyBrief(extractDoc, { extractPath, checkerCmd } = {}) {
   const members = Object.values(extractDoc?.members && typeof extractDoc.members === 'object' ? extractDoc.members : {})
     .filter((m) => m && typeof m.key === 'string').sort((a, b) => byStr(a.key, b.key));

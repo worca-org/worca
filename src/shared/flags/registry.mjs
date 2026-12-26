@@ -1,13 +1,3 @@
-// src/shared/flags/registry.mjs — the ONE list of feature flags (docs/feature-flags.md).
-// Browser-safe: no node builtins, no imports. Served at /src/shared, so the server, the UI, the
-// tests and the docs all read this same module (D1). Nothing is a flag unless it is listed here.
-//
-// Entry fields: key (camelCase), title, description (one line), stage (experimental | beta |
-// retiring), default (experimental: always false; beta: may be true; retiring: the value it is
-// forced to), owner (GitHub handle), since (version), added (YYYY-MM-DD), reviewBy (YYYY-MM-DD, at
-// most FLAG_REVIEW_DAYS after added — or after extendedOn, which needs an extendReason), docs
-// (optional docs/*.md), requires (optional: other flag keys that must be on).
-
 export const FLAG_STAGES = Object.freeze(['experimental', 'beta', 'retiring']);
 export const FLAG_KEY_RE = /^[a-z][a-zA-Z0-9]{2,40}$/;
 export const FLAG_REVIEW_DAYS = 90;
@@ -139,9 +129,6 @@ export const FLAGS = Object.freeze([
   }),
 ]);
 
-// The keys that were flags once: the feature is always on now, became a setting, or is gone. The settings.json of an
-// older Worca can still hold one, which is no typing error: nobody is told (resolve.mjs).
-/** Nothing reads what was stored for these any more: the next write of settings.json leaves them out. */
 export const REMOVED_FLAGS = Object.freeze([
   'chatRunReplies', 'chatWidgets', 'chatsColumn', 'flagsDemo', 'proposedPerspectives', 'rail', 'runPresets', 'runTags',
   'shapeFirst', 'shapeRequirements', 'shaperSmallRuns',
@@ -151,24 +138,15 @@ export const UPGRADED_FLAGS = Object.freeze(['corporateProxy', 'gitAutomations',
 export const wasFlag = (key) => REMOVED_FLAGS.includes(key) || UPGRADED_FLAGS.includes(key);
 
 const BY_KEY = new Map(FLAGS.map((f) => [f.key, f]));
-/** The registry entry for `key`, or null. */
 export function flagByKey(key) { return BY_KEY.get(key) || null; }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-/** 'YYYY-MM-DD' → whole UTC days since the epoch; NaN for anything that is not a real date. */
 function dayNum(s) {
   if (typeof s !== 'string' || !DATE_RE.test(s)) return NaN;
   const t = Date.parse(`${s}T00:00:00Z`);
   return Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== s ? NaN : t / 86400000;
 }
 
-/**
- * Every problem with a registry list, as human-readable lines ([] = healthy). Pure: `today`
- * (YYYY-MM-DD) is passed in, so the "past its review date" rule is testable; omit it to skip that rule.
- * @param {ReadonlyArray<object>} list
- * @param {{today?:string}} [o]
- * @returns {string[]}
- */
 export function registryProblems(list, { today } = {}) {
   const out = [];
   const byKey = new Map(list.map((f) => [f && f.key, f]));
@@ -210,7 +188,7 @@ export function registryProblems(list, { today } = {}) {
       else if (byKey.get(r).stage === 'retiring') p(`requires retiring flag ${JSON.stringify(r)}`);
     }
   }
-  const state = new Map();   // key -> 1 visiting | 2 done
+  const state = new Map();
   const visit = (k, path) => {
     if (state.get(k) === 2) return;
     if (state.get(k) === 1) { out.push(`requires cycle: ${[...path.slice(path.indexOf(k)), k].join(' → ')}`); return; }

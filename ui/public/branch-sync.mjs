@@ -1,8 +1,3 @@
-// ui/public/branch-sync.mjs
-// Sync-before-run UI (#527): the words New run's Branches table, the Projects list's sync bar and the Workspaces
-// list say about a branch, the details dialog, and the diverged/offline chooser.
-// Models are pure (unit-tested without a DOM); the dialogs follow modal-guard.mjs
-// (Escape and a real outside click close them; focus returns to the opener).
 import { failureText } from './action-errors.mjs';
 import { hx } from './dom.mjs';
 import { icon, strokeSvg } from './icons.mjs';
@@ -11,34 +6,28 @@ import { layoutDialog } from './dialog-layout.mjs';
 import { relTime } from '../../src/shared/format.mjs';
 import { chipState, RANK } from '../../src/shared/branch-chip.mjs';
 
-/** False for a base the server refuses to sync: the UI paints it Unknown without asking. */
 export { isSafeBranchName as isSyncableBranchName } from '../../src/shared/branch-name.mjs';
 
 const WORD = { diverged: 'diverged', dirty: 'dirty', behind: 'behind', offline: 'offline', local: 'not on the remote', ok: 'up to date' };
 const TONE = { diverged: 'amber', dirty: 'amber', behind: 'blue', offline: 'grey', local: 'grey', ok: 'green' };
 
 export const ago = (iso, now = Date.now()) => relTime(iso, { now, style: 'min', empty: 'never', round: 'each' });
-/** "3 min ago", or — with no fetch time — "never" only when nothing failed: a failed fetch can
- *  wipe FETCH_HEAD, and "never" would then deny a fetch that did happen. */
 export function fetchedAgo(b, now = Date.now()) {
   if (Number.isFinite(Date.parse((b && b.fetchedAt) || ''))) return ago(b.fetchedAt, now);
   return b && (b.stale || b.fetchError) ? 'unknown (the last fetch failed)' : 'never';
 }
 const count = (n, shallow) => `${shallow ? 'at least ' : ''}${n}`;
 
-/** The form's `state.sync`, one complete shape for every reset (a `members` write never hits undefined). */
 export function freshSyncState(gen = 0) {
-  return { block: null, autoSync: null /* null = follow the project default */, busy: false, members: {}, gen };
+  return { block: null, autoSync: null, busy: false, members: {}, gen };
 }
 
-/** CSS.escape with a fallback for jsdom, which has no window.CSS. */
 export function cssEscape(s) {
   s = String(s == null ? '' : s);
   const css = globalThis.CSS;
   return (css && css.escape) ? css.escape(s) : s.replace(/["\\\]]/g, '\\$&');
 }
 
-/** The status pill in the details dialog's head. hidden:true → no remote: no pill (edge case table). */
 export function syncPillModel(sync, { autoSync = true } = {}) {
   if (!sync || !sync.remote) return { hidden: true };
   if (sync.stale || sync.fetchError) return { tone: 'grey', label: 'Offline', state: 'offline' };
@@ -56,15 +45,9 @@ export function syncPillModel(sync, { autoSync = true } = {}) {
 
 const nCommits = (k, adj, shallow) => `${count(k, shallow)} ${adj} commit${k === 1 ? '' : 's'}`;
 
-/** One row of the New pipeline Branches table: what the run will get, in words, for one project
- *  or many (design v3). `origin` = "Use branches from Origin · latest" (sync before run).
- *  `notFound`: the branch list does not hold the base; `member`: the row is one project of a workspace.
- *  → { icon, tone, text, note, retry, blocked }. icon ∈ ok|behind|dirty|diverged|offline|blocked|local|warn|none. */
 export function runOutcomeModel(sync, { origin = true, base = '', notFound = false, member = false } = {}) {
   const o = { icon: 'ok', tone: 'ok', text: 'Up to date', note: '', retry: false, blocked: false };
   if (sync === undefined) return { ...o, icon: 'none', tone: 'muted', text: 'Checking…' };
-  // The list does not hold the base, and the status read knows no such branch. A tag or a commit is in no list either, and a run
-  // can start from one.
   if (notFound && (!sync || !sync.remote || sync.state === 'missing' || sync.state === 'unknown')) return { ...o, icon: 'warn', tone: 'amber', text: `There is no branch ${base} here`,
     note: `Pick another one, unless this is a tag or a commit.${member ? ' Without it, this project starts from its default branch.' : ''}` };
   if (!sync || !sync.remote) return { ...o, icon: 'local', tone: 'muted', text: 'No remote · uses your local copy' };
@@ -93,7 +76,6 @@ export function runOutcomeModel(sync, { origin = true, base = '', notFound = fal
     case 'up-to-date': case 'ahead': break;
     default: return { ...o, icon: 'none', tone: 'muted', text: 'Status unknown' };
   }
-  // Dirty no longer hides behind: a row can state two facts joined by ·.
   if (dirty) {
     if (o.icon === 'ok') Object.assign(o, { icon: 'dirty', tone: 'ink', text: 'Uncommitted changes not included' });
     else o.note = o.note ? `${o.note} · Uncommitted changes not included` : 'Uncommitted changes not included';
@@ -101,12 +83,8 @@ export function runOutcomeModel(sync, { origin = true, base = '', notFound = fal
   return o;
 }
 
-/** An unborn repo (Use git, no commit yet): the no-remote bar's and the Branch card's hint. */
 export const NO_COMMITS_HINT = 'No commits yet · the first run commits these files';
 
-/** One row of the Workspaces list's project table (design board 1): what the repo is, and the one
- *  thing Worca can do about it. action ∈ sync|details|retry|null — Worca never merges or resets.
- *  `dirty` no longer hides `behind`: a dirty repo that is behind says both. */
 export function listRowModel(b) {
   if (!b || !b.remote) return { icon: 'local', tone: 'muted', label: 'No remote', hint: '', action: null, state: 'none' };
   if (b.noCommits) return { icon: 'local', tone: 'ink', label: 'No commits yet', hint: 'The first run commits these files', action: null, state: 'local' };
@@ -132,11 +110,6 @@ export function listRowModel(b) {
 const BAR_TONE = { ok: 'ok', behind: 'blue', diverged: 'amber', dirty: 'peach' };
 const BAR_ACTION = { sync: 'Sync', details: 'Review…', retry: 'Retry' };
 const BAR_GROUP = { ok: 'ok', behind: 'behind', diverged: 'diverged', dirty: 'dirty', offline: 'offline', local: 'local' };
-/** The Projects list's sync bar (branch | origin status | action, design 2026-10-01): listRowModel's
- *  facts in the list's own words. `tone` tints the pill and the bar (none = dashed, no remote);
- *  `vs` is the ref the branch is compared with — refs/remotes/<remote>/<base>, not the configured
- *  upstream — so it is left out where the branch is not on the remote; `group` is the header filter
- *  the row counts toward. `b === undefined` = no answer yet. */
 export function projectBarModel(b) {
   const base = { hint: '', action: null, actionLabel: '', vs: '' };
   if (b === undefined) return { ...base, icon: 'spin', tone: 'grey', label: 'Checking…', state: 'checking', group: null };
@@ -149,7 +122,6 @@ export function projectBarModel(b) {
   return bar;
 }
 
-/** The collapsed workspace header: one sentence with the counts, its tone, and who Sync all moves. */
 export function wsRollupModel(rows) {
   const n = (s) => rows.filter((r) => r.state === s).length;
   const diverged = n('diverged'); const offline = n('offline'); const behind = n('behind');
@@ -168,12 +140,10 @@ export function wsRollupModel(rows) {
   return { text: parts.join(' · '), tone: diverged ? 'amber' : behind ? 'blue' : 'muted' };
 }
 
-/** Projects/Workspaces chip: the worst word of the members' branches (chipState, as the server counts it), or null. */
 export function worstChip(blocks) {
   const states = (blocks || []).map(chipState).filter(Boolean).sort((a, b) => RANK[b] - RANK[a]);
   return states[0] ? { state: states[0], tone: TONE[states[0]], text: WORD[states[0]] } : null;
 }
-/** Ask proposal card suffix: "remote only", "2 behind", "stale". */
 export function sourceRefNote(ref) {
   if (!ref) return '';
   const bits = [];
@@ -183,7 +153,6 @@ export function sourceRefNote(ref) {
   return bits.length ? `from ${ref.ref} (${bits.join(', ')})` : '';
 }
 
-/** Copy for a fetch failure kind — never from stderr. */
 export function fetchFailureCopy(kind, remote = 'origin') {
   return {
     auth: `Sign-in to ${remote} failed. Worca will start from the last fetch instead.`,
@@ -192,8 +161,6 @@ export function fetchFailureCopy(kind, remote = 'origin') {
   }[kind] || `Fetching ${remote} failed. Worca will start from the last fetch instead.`;
 }
 
-/** Why a Sync did not move the base (POST answer's sync.ff), or '' when it did / nothing to say.
- *  The issue's "dirty → fetch only" case: without this the pill just stays "3 behind". */
 export function ffRefusalCopy(ff, base, remote = 'origin') {
   if (!ff || ff.ok) return '';
   return {
@@ -203,8 +170,6 @@ export function ffRefusalCopy(ff, base, remote = 'origin') {
   }[ff.kind] || `Could not update ${base}.`;
 }
 
-/** The run header's Sync button label from a member's sync record (plan D6, §6.5). Short and
- *  branch-free: the source branch already sits on the left of the same row (.rd-base). */
 export function syncStageLabel(record) {
   if (!record) return 'Sync';
   const n = record.commits || 0;
@@ -217,7 +182,6 @@ export function syncStageLabel(record) {
   }
 }
 
-/** The Sync button's tooltip: the long form of syncStageLabel plus what a click does. */
 export function syncStageTitle(record, base = '') {
   const action = 'Show the Sync log';
   if (!record) return action;
@@ -236,12 +200,10 @@ export function syncStageTitle(record, base = '') {
 
 const h = (tag, props, ...kids) => hx(document, tag, props, ...kids);
 
-// The question bubble the Q&A surfaces share, with the mark inside it.
 const questionSvg = () => strokeSvg(document, 'tab-qa', { size: 17, stroke: 1.8 });
 
 const shortSha = (sha) => (sha ? String(sha).slice(0, 7) : '');
 
-/** Shared modal lifecycle: modal-guard's Escape and backdrop rules (`kind`), focus return to the opener. */
 function openModal(modal, { opener, fallbackFocus, focusEl, onClose, kind = 'decision' }) {
   let closed = false;
   function close(result) {
@@ -249,7 +211,7 @@ function openModal(modal, { opener, fallbackFocus, focusEl, onClose, kind = 'dec
     closed = true;
     modal.remove();
     const target = opener && opener.isConnected ? opener : (typeof fallbackFocus === 'function' ? fallbackFocus() : null);
-    if (target && typeof target.focus === 'function') { try { target.focus(); } catch { /* gone */ } }
+    if (target && typeof target.focus === 'function') { try { target.focus(); } catch {} }
     onClose(result);
   }
   document.body.append(modal);
@@ -260,7 +222,6 @@ function openModal(modal, { opener, fallbackFocus, focusEl, onClose, kind = 'dec
 
 const DIVERGED_WORDS = { ask: 'Ask me', origin: 'Start from origin', fail: "Don't run" };
 
-/** The "This project" selects: '' = follow the instance default (named in the option). */
 export function syncPrefsModel(view) {
   const own = (view && view.own) || {};
   const d = (view && view.defaults) || {};
@@ -275,13 +236,11 @@ export function syncPrefsModel(view) {
     },
   };
 }
-/** A select's value as the PUT body: '' resets the key to the instance default. */
 export function syncPrefsPatch(field, value) {
   if (field === 'beforeRun') return { beforeRun: value === '' ? null : value === 'true' };
   return { onDiverged: value === '' ? null : value };
 }
 
-/** "This project": two selects that save on change through prefs.save (PUT .../sync/settings). */
 function buildPrefsSection(prefs) {
   const field = (id, label, key) => {
     const sel = h('select', { id, class: 'select', 'data-pref': key, disabled: true });
@@ -322,13 +281,6 @@ function buildPrefsSection(prefs) {
   return section;
 }
 
-/**
- * The details dialog behind the pill / a chip's Review…. Resolves null when closed.
- * `onSync()` returns the new SyncBlock (or nothing: then the current block stays painted).
- * `prefs` = { load(): Promise<view>, save(patch): Promise<view> } adds the "This project" section,
- * where view = GET /api/projects/:key/sync/settings ({ own, defaults, settings }); save throws an
- * Error whose message is shown under the selects.
- */
 export function openSyncDialog({ title = 'Sync status', subtitle = '', sync, autoSync = true, opener = null, onSync = null, fallbackFocus = null, prefs = null } = {}) {
   return new Promise((resolve) => {
     let cur = sync || {};
@@ -381,7 +333,6 @@ export function openSyncDialog({ title = 'Sync status', subtitle = '', sync, aut
       syncBtn.classList.toggle('busy', busy); syncBtn.disabled = busy;
     }
 
-    // Read-only status: its two selects save on change, so nothing is ever pending.
     const close = openModal(modal, { opener, fallbackFocus, focusEl: xBtn, onClose: resolve, kind: 'viewer' });
     xBtn.addEventListener('click', () => close(null));
     closeBtn.addEventListener('click', () => close(null));
@@ -394,7 +345,7 @@ export function openSyncDialog({ title = 'Sync status', subtitle = '', sync, aut
           cur = next;
           refusal = ffRefusalCopy(next.ff, next.base || cur.base, next.remote || 'origin');
         }
-      } catch { /* the host reports; the dialog keeps its block */ }
+      } catch {}
       busy = false;
       if (modal.isConnected) paint();
     });
@@ -402,10 +353,6 @@ export function openSyncDialog({ title = 'Sync status', subtitle = '', sync, aut
   });
 }
 
-/**
- * The "ask once" card for a 409 from POST /api/run (sync-diverged / sync-fetch-failed).
- * Resolves 'origin' | 'last-fetch' | null (Cancel, Escape, scrim).
- */
 export function chooseSyncRefusal(data = {}) {
   return new Promise((resolve) => {
     const members = Array.isArray(data.members) ? data.members : [];
@@ -446,7 +393,6 @@ export function chooseSyncRefusal(data = {}) {
     const panelHead = h('div', { class: 'qpanel-head' }, questionSvg(), h('b', { id: 'sync-refusal-title', text: head }));
     const panelFoot = h('div', { class: 'qpanel-foot' }, cancelBtn, goBtn);
     const panel = h('div', { class: 'qpanel' }, panelHead, body, panelFoot);
-    // The shared dialog anatomy one level down: the amber panel is the column, its .qbody the one scroller.
     layoutDialog(panel, { head: [panelHead], foot: [panelFoot] });
     const modal = h('div', { class: 'viewer-modal confirm-modal sync-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sync-refusal-title' },
       h('div', { class: 'card' }, panel));

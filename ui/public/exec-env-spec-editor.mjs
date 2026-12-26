@@ -1,9 +1,3 @@
-// ui/public/exec-env-spec-editor.mjs — the project's environment spec as a form (docs/environment-spec.md "On the
-// project page"): Tools are rows of a mise tool name and a pinned version, Apt packages one line of names. Save PUTs
-// { tools, apt }; Clear DELETEs. The server checks the spec (src/core/exec-env/env-spec.mjs) and its message shows
-// inline above the form's actions (.field-error). Not here: base image, env vars, files, secrets (a spec never holds
-// them). Divided rows (`.drow.drow-wide`, docs/design-system.md) inside the exec card's backend block style; the tool
-// rows reuse the Actions env rows (`.ac-env-row`); both actions are secondary (the card's own Save is its primary).
 import { feedbackIcon } from './feedback.mjs';
 import { button, h as el } from './dom.mjs';
 
@@ -12,7 +6,6 @@ const textInput = (doc, cls, value, placeholder, label) => {
   i.setAttribute('aria-label', label); i.spellcheck = false; i.autocomplete = 'off';
   return i;
 };
-/** A wide divided row: label and help on top, the control at full width under them. */
 const wideRow = (doc, label, help, control) => {
   const r = el(doc, 'div', 'drow drow-wide');
   r.append(el(doc, 'span', 'drow-label', label), el(doc, 'small', 'hint drow-help', help));
@@ -21,7 +14,6 @@ const wideRow = (doc, label, help, control) => {
   return r;
 };
 
-/** The spec the form holds: rows with both fields empty are skipped, a half-filled row is sent (the server names it). */
 export function readSpecForm(form) {
   const tools = [...form.querySelectorAll('.exec-env-spec-tool')].map((r) => ({
     name: r.querySelector('.exec-env-tool-name').value.trim(), version: r.querySelector('.exec-env-tool-version').value.trim() }))
@@ -30,12 +22,6 @@ export function readSpecForm(form) {
   return { tools, apt };
 }
 
-/**
- * @param {Document} doc
- * @param {{spec: {tools: {name: string, version: string}[], apt: string[]}|null, projectKey: string,
- *   onSave: (spec: object) => Promise<void>, onClear: () => Promise<void>}} o  each throws Error(message) on refusal
- * @returns {HTMLElement}
- */
 export function renderSpecEditor(doc, { spec, projectKey, onSave, onClear }) {
   const form = el(doc, 'div', 'exec-env-backend exec-env-spec');
   form.append(el(doc, 'h4', null, 'Environment spec'),
@@ -79,7 +65,6 @@ export function renderSpecEditor(doc, { spec, projectKey, onSave, onClear }) {
   clear.addEventListener('click', () => void run(() => onClear()));
   form.append(msg, actions);
   if (!spec) {
-    // The command in <code>; the project key (an id) only in its tooltip.
     const full = `worca exec-env spec --project ${projectKey} --set spec.json`;
     const hint = el(doc, 'p', 'hint exec-env-spec-missing');
     const code = el(doc, 'code', null, 'worca exec-env spec --set spec.json'); code.title = full;

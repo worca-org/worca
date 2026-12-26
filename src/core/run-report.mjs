@@ -29,39 +29,21 @@ const PKG = require('../../package.json');
 
 export const REPORT_SCHEMA_VERSION = 1;
 export const WORCA_VERSION = PKG.version || '';
-/** package.json bugs.url — the single source for every issue link in the app. */
 export const BUGS_URL = (PKG.bugs && PKG.bugs.url) || '';
 
 export const EXPECTATION_MAX = 2000;
 
-/** Pipeline statuses that mean the run is over. 'paused' is parked, not terminal. */
 const TERMINAL_STATUSES = new Set(['done', 'error', 'stopped', 'interrupted']);
 
-// The ONLY stepper node fields that ever ship. A whitelist, not a blacklist: when
-// buildGraphManifest grows a key, this fails closed instead of leaking it.
 const NODE_STRINGS = ['model', 'effort', 'subagentModel', 'subagentEffort', 'engine'];
 const NODE_BOOLS = ['fanOut', 'askQuestions', 'awaitAll'];
 
-// Every workflow id worca itself ships: wf_default, wf_auto and the seven V17 seed
-// recipes, mapped to the name worca ships it under. FIXED vocabulary, zero user text.
-// Every other id is `wf_<slug of a name>` (workflows.mjs writeGraphWorkflow, auto/proposal.mjs mintAutoWorkflowId)
-// and reports as non-builtin. Read from the constants, not copied, so a new shipped
-// recipe classifies itself.
-//
-// The NAME must come from here too, never from the manifest. writeGraphWorkflow
-// reserves only wf_default and wf_auto (workflows.mjs) — the seven seed ids are
-// ordinary rows whose upsert does `ON CONFLICT(id) DO UPDATE SET name = excluded.name`,
-// so an ordinary composer Save over `wf_full` keeps the stock id and replaces its name
-// with user text. Keying off the id is what keeps the builtin arm free of user text.
 const STOCK_WORKFLOW_NAMES = new Map([
   [GRAPH_DEFAULT_WORKFLOW.id, GRAPH_DEFAULT_WORKFLOW.name],
   [AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME],
   ...SEED_TEMPLATES.map((t) => [t.id, t.name]),
 ]);
 
-// ── small pure helpers (exported for direct unit tests) ───────────────────────
-
-/** Tally review issues by severity. Unknown severities fold to 'minor', never drop. */
 export function countIssues(reviews) {
   const counts = {};
   for (const s of SEVERITIES) counts[s] = 0;
@@ -71,11 +53,6 @@ export function countIssues(reviews) {
   return counts;
 }
 
-/**
- * max(step.cycle) per node id. On v2 rows pipeline_steps.cycle holds the execution
- * ORDINAL (orchestrator.mjs `_execStep`), so this reads as "how many times this node ran" —
- * which is the signal a cost/quality report wants (D22).
- */
 export function cyclesByNode(steps) {
   const out = {};
   for (const step of steps || []) {
@@ -92,7 +69,6 @@ function pickNode(node, cyclesUsed, kind = node.kind) {
   const out = { id: node.id, kind: kind || 'agent' };
   if (node.key) out.key = node.key;
   if (node.label) out.label = node.label;
-  // Falsy-guarded on purpose: subagentModel '' means "inherit", not a value.
   for (const f of NODE_STRINGS) if (node[f]) out[f] = node[f];
   for (const f of NODE_BOOLS) if (typeof node[f] === 'boolean') out[f] = node[f];
   if (Number.isInteger(node.arity)) out.arity = node.arity;
@@ -112,32 +88,10 @@ function pickWire(wire) {
   return out;
 }
 
-/**
- * The template block: a CLASS discriminator plus the template's identity.
- *
- * D2 ships node keys and labels verbatim as workflow design, but it does NOT cover
- * this field. On an Auto run the classifier WRITES the template name from the task
- * text (auto/classify.mjs buildClassifierSystemPrompt -> orchestrator.mjs _autoAdopt) and the id is a slug of that
- * same name (auto/proposal.mjs mintAutoWorkflowId) — a paraphrase of the prompt, and it ships, on
- * the same footing as the run title, which is prompt-derived in exactly that way.
- * `builtin` is still computed rather than inferred from the string, because it is
- * the fact a maintainer needs: did this run use a recipe worca ships?
- *
- * On the builtin arm the name is looked up by id in STOCK_WORKFLOW_NAMES rather than
- * read off the manifest, because `template.name` is a copy of the workflow ROW's name
- * and a seed row is renameable — see the map's comment. The id classifies; the
- * constants name.
- *
- * `auto.via === 'created'` overrides the id test: mintAutoWorkflowId avoids the two
- * reserved ids but not a seed id, and on a fresh home no seed row exists at all
- * (db.mjs reconcileV1Workflows seeds pre-existing DBs only), so a minted id CAN slug onto a stock
- * one. What the run did is authoritative over what the string looks like.
- */
 function templateShape(template, auto) {
   if (!template) return null;
   const id = template.id || '';
   const name = template.name || '';
-  // A classifier fallback records what it saved on `saved` (via is 'fallback').
   const builtin = STOCK_WORKFLOW_NAMES.has(id) && auto?.via !== 'created' && auto?.saved !== 'created';
   const out = { builtin, id: builtin ? id : null };
   if (builtin) out.name = STOCK_WORKFLOW_NAMES.get(id) ?? '';
@@ -145,12 +99,6 @@ function templateShape(template, auto) {
   return out;
 }
 
-/**
- * The workflow shape, whitelisted. Handles BOTH manifest generations: v2 carries
- * `graph.nodes`/`graph.wires`; the legacy v1 (73 of 146 persisted steppers) carries
- * only `{version, steps, feedbacks}`. The v2 guard mirrors
- * isGraphManifest in ui/public/graph/run-decor.mjs.
- */
 export function workflowShape(stepper, cyclesUsed = {}) {
   if (!stepper || typeof stepper !== 'object') return null;
   const isV2 = stepper.version === 2 && stepper.graph && Array.isArray(stepper.graph.nodes);
@@ -181,15 +129,12 @@ export function workflowShape(stepper, cyclesUsed = {}) {
   };
 }
 
-/** maxCycles of the loop wire landing on a node, or null. */
 function maxCyclesFor(workflow, nodeId) {
   for (const wire of workflow?.wires || []) {
     if (wire.loop && wire.to.node === nodeId && Number.isFinite(wire.maxCycles)) return wire.maxCycles;
   }
   return null;
 }
-
-// ── fact extractors ───────────────────────────────────────────────────────────
 
 function stepFacts(steps) {
   // Why: A step's key can hold a task id made from the user's words, so it must not ship.
@@ -207,9 +152,6 @@ function stepFacts(steps) {
 }
 
 function subAgentFacts(rows) {
-  // Dropped (D13): `label` (free text, e.g. "investigate auth"), `skills` (user and
-  // plugin skill names), `id` (a tool_use id), `stepKey` (an executionId),
-  // `uiPhase` (redundant with nodeId).
   return (rows || []).map((s) => ({
     nodeId: s.nodeId ?? null,
     cycle: Number.isFinite(Number(s.cycle)) ? Number(s.cycle) : null,
@@ -246,8 +188,6 @@ function fileFacts(results) {
     const n = Number(summary[k]);
     if (Number.isFinite(n)) out[k] = n;
   }
-  // A WORKSPACE run's results.json is { summary, perProject } (run-harness.mjs `_buildResults`)
-  // and perProject is keyed BY PROJECT KEY. Ship the COUNT, never the keys (D9).
   if (results.perProject && typeof results.perProject === 'object') {
     out.projectCount = Object.keys(results.perProject).length;
   }
@@ -261,7 +201,6 @@ function pickFile(f) {
 
 function toolFacts(tools) {
   if (!tools || typeof tools !== 'object') return null;
-  // `instruction` is ~700 chars of fixed English boilerplate — dropped (D12).
   return {
     tool: tools.tool ?? null,
     kind: tools.kind ?? null,
@@ -270,19 +209,11 @@ function toolFacts(tools) {
   };
 }
 
-/**
- * Guardrails as COUNTS, not contents: protectedPaths are user globs and envAllowlist
- * are env var names, and neither ever ships. The set's own id and name do — they are
- * names, and the contents stay behind either way. readGuardrailSet is async and never
- * throws for a bad id — it returns null (readRaw in guardrail-store.mjs).
- */
 async function guardrailFacts(guardrailsId) {
   if (!guardrailsId) return { legacy: true, id: null, builtin: null, origin: null };
   const builtin = isBuiltinGuardrailSetId(guardrailsId);
   const set = await readGuardrailSet(guardrailsId);
   const s = set && set.settings ? set.settings : null;
-  // origin is 'builtin' | 'plugin:<name>' | null (rowToSet in guardrail-store.mjs) — reduce
-  // it to a class so a plugin's name never rides along.
   const origin = set
     ? (set.origin === 'builtin' ? 'builtin'
        : String(set.origin || '').startsWith('plugin:') ? 'plugin' : 'user')
@@ -305,11 +236,8 @@ async function guardrailFacts(guardrailsId) {
   return facts;
 }
 
-// ── evidence blocks ───────────────────────────────────────────────────────────
-
 function costEvidence({ row, steps, subAgents, workflow }) {
   const budget = budgetStatus(new Date(), { scope: row && !row.workspace_key && row.project_key ? { projectKey: row.project_key } : null });
-  // C8: a session member's own dispatch is the step itself (its row holds the cost), never a sub-agent of it.
   const totals = subAgents.filter((s) => !isMemberDispatch(s)).reduce((acc, s) => ({
     count: acc.count + 1,
     tokens: acc.tokens + (Number(s.tokens) || 0),
@@ -340,19 +268,11 @@ function speedEvidence({ steps, workflow, tools, wallClockMs, activeMs }) {
   const byActive = [...steps].sort((a, b) => b.activeMs - a.activeMs);
   const top = byActive[0] || null;
   const share = (ms) => (wallClockMs ? Math.round((ms / wallClockMs) * 1000) / 1000 : null);
-  // `activeMs` is the SUM of per-step active time; `wallClockMs` is elapsed time. With
-  // fan-out — a first-class feature, and fanOutNodes sits in this very block — the sum
-  // EXCEEDS the elapsed time, so the gap is not occupancy and `Math.max(0, …)` would
-  // publish a 60s run as "0s waiting" with an activeShare above 1. Detect it and refuse
-  // to assert: a null reads as "not measured", a clamped 0 reads as a finding.
-  // The exact figure is the union of the step startedAt→endedAt intervals, which the
-  // payload already carries per step for anyone who wants to compute it.
   const overSubscribed = wallClockMs != null && activeMs != null && activeMs > wallClockMs;
   return {
     wallClockMs,
     activeMs,
     overSubscribed,
-    // The GAP is the finding: time the run was waiting rather than working.
     waitingMs: (!overSubscribed && wallClockMs != null && activeMs != null)
       ? Math.max(0, wallClockMs - activeMs) : null,
     activeShare: (!overSubscribed && activeMs != null) ? share(activeMs) : null,
@@ -375,8 +295,6 @@ function failureEvidence({ row, state, steps }) {
     status,
     terminal: TERMINAL_STATUSES.has(status),
     interrupted: status === 'interrupted',
-    // rowToState sets endReached/warnings ONLY inside the outcome branch
-    // (runs/run-state.mjs), so probe with `in`, not for truthiness.
     endReached: state && 'endReached' in state ? !!state.endReached : null,
     warningCount: Array.isArray(state?.warnings) ? state.warnings.length : null,
     failedSteps: failed.map((s) => ({ nodeId: s.nodeId, agentKey: s.agentKey,
@@ -384,16 +302,9 @@ function failureEvidence({ row, state, steps }) {
     lastStepStatus: last ? last.status : null,
     // Why: pauseDetail is raw error text and often holds absolute paths: it must never go into a public issue.
     pauseReason,
-    // describePauseReason returns null ONLY for null/'' (a manual pause). An UNKNOWN
-    // code falls through to the usage-limit row (pauseConsequences in failure-policy.mjs) and returns
-    // 'session/usage limit reached', NOT null — its own JSDoc is wrong about
-    // this. Never write `describePauseReason(x) ?? fallback`: an unrecognised legacy
-    // code would be silently mislabelled as a usage limit rather than falling back.
     pauseReasonLabel: pauseReason ? describePauseReason(pauseReason) : null,
   };
 }
-
-// ── disk ──────────────────────────────────────────────────────────────────────
 
 async function readRunArtifacts(row) {
   let dir;
@@ -401,11 +312,8 @@ async function readRunArtifacts(row) {
   const readJson = async (name) => {
     try { return parseJsonOr(await readRegularText(join(dir, name)), null); } catch { return null; }
   };
-  // results.json and overview.json ONLY. The diff patch is never opened.
   return { results: await readJson(RESULTS_FILE), overview: await readJson(OVERVIEW_FILE) };
 }
-
-// ── the builder ───────────────────────────────────────────────────────────────
 
 function normalizeReason(raw) {
   const id = typeof raw === 'string' ? raw.trim() : '';
@@ -414,19 +322,7 @@ function normalizeReason(raw) {
 
 const parseJson = (value) => (typeof value === 'object' ? value : parseJsonOr(value, null));
 
-/**
- * Build the report payload for one run.
- *
- * @param {string} pipelineId   short 8-hex id, or the `<date>-<slug>-<8hex>` dir name
- * @param {object} [opts]
- * @param {string} [opts.reason]        one of REPORT_REASON_IDS (unknown -> 'something-else')
- * @param {string} [opts.expectation]   the reporter's free text, clamped to EXPECTATION_MAX
- * @param {object} [opts.include]       { paths?, prompt? } — both default false
- * @param {Date}   [opts.now]           injectable clock, for deterministic tests
- * @returns {Promise<object|null>} the payload, or null when the id is unknown
- */
 export async function buildRunReport(pipelineId, opts = {}) {
-  // findPipelineRowById is SYNC and returns the RAW snake_case row (runs/run-rows.mjs).
   const row = findPipelineRowById(pipelineId);
   if (!row) return null;
 
@@ -436,14 +332,10 @@ export async function buildRunReport(pipelineId, opts = {}) {
     ? opts.expectation.trim().slice(0, EXPECTATION_MAX)
     : null;
 
-  // All four of these are synchronous; only runDirForRow (inside readRunArtifacts)
-  // is async. See the reader table in the plan's §2.2.
   const state = readPipelineStateById(row.id);
   const steps = stepFacts(state && state.steps);
   const subAgents = subAgentFacts(listSubAgents(row.id));
   const extras = readPipelineExtras(row.id);
-  // totalsFor returns {cost, active} with each field independently number|null —
-  // the function itself never returns null, so this destructure is safe.
   const totals = totalsFor(row);
   const { results, overview } = await readRunArtifacts(row);
 
@@ -454,7 +346,6 @@ export async function buildRunReport(pipelineId, opts = {}) {
   const workflow = workflowShape(parseJson(row.stepper), cyclesByNode(steps));
   const runEngine = (state && state.runEngine) || 'claude';
   for (const n of workflow?.nodes || []) {
-    // A node's model is judged on its own harness (a step pinned to another one), else the run's.
     if (n.model && !modelForEngine(n.model, n.engine || runEngine, { projectDir: state?.projectDir })) { delete n.model; delete n.effort; delete n.engine; }
   }
   const tools = toolFacts(parseJson(row.tools));
@@ -507,8 +398,6 @@ export async function buildRunReport(pipelineId, opts = {}) {
       payload.evidence = speedEvidence({ steps, workflow, tools, wallClockMs, activeMs: totals.active });
       break;
     case 'poor-quality':
-      // `files` is COPIED, not aliased: the `paths` opt-in below mutates
-      // payload.files, and the evidence block must stay counts-only (§4.1).
       payload.evidence = { ...review, cyclesUsed: cyclesByNode(steps), files: files ? { ...files } : null };
       break;
     case 'wrong-or-unsafe':
@@ -518,15 +407,14 @@ export async function buildRunReport(pipelineId, opts = {}) {
       payload.evidence = failureEvidence({ row, state, steps });
       break;
     default:
-      payload.evidence = null; // 'something-else' leans on the always-on set
+      payload.evidence = null;
   }
 
-  // ── opt-ins: ADD fields, never null them ────────────────────────────────────
   if (include.paths) {
     payload.review.issues = (extras.reviews || []).flatMap((r) => (r.issues || []).map((i) => ({
       severity: normalizeSeverity(i.severity),
       title: i.title ?? '',
-      location: i.location ?? '',   // a file path — this is why it is gated
+      location: i.location ?? '',
       kind: r.kind ?? null,
       cycle: r.cycle ?? null,
     })));
@@ -542,15 +430,10 @@ export async function buildRunReport(pipelineId, opts = {}) {
 
   if (include.prompt && row.prompt) payload.run.prompt = row.prompt;
 
-  // ── names: unconditional ────────────────────────────────────────────────────
-  // Identity is what makes a report actionable. Still ADDED, never nulled, so
-  // `'title' in payload.run` keeps meaning "this run had one".
   if (row.title) payload.run.title = row.title;
   if (row.project_key) payload.run.projectKey = row.project_key;
   const branch = parseJson(row.branch);
   if (branch) {
-    // worktreeDir is an absolute path — NEVER, under any option. This whitelist is
-    // the only reason it stays out, so do not spread `branch` here.
     payload.run.branch = { source: branch.source ?? null, feature: branch.feature ?? null };
   }
   const meta = parseJson(row.workspace_meta);
@@ -566,37 +449,11 @@ export async function buildRunReport(pipelineId, opts = {}) {
 
 export { reasonById, costEvidence };
 
-// ── the GitHub issue body + URL ───────────────────────────────────────────────
-// TWO bodies, because there are two ways an issue gets filed:
-//
-//   * renderIssueBodyFull + `gh issue create --body-file` (the normal path) — no URL
-//     and so no cap worth speaking of, and the whole JSON report ships inside the
-//     issue. That call lives in git-info.mjs#createIssue; nothing here spawns.
-//   * renderIssueBody + buildIssueUrl (the fallback, when gh cannot file it) — a
-//     prefilled issues/new URL, which browser and server URL limits truncate at
-//     roughly 8 KB. Measured across 152 real runs, a metadata-only report is a
-//     median 6.3 KB and a p90 of 20 KB once encoded, so the URL cannot carry the
-//     report at all: the body is a SHORT narrative plus a compact metrics table, and
-//     the FULL JSON goes on the clipboard with the body ASKING for the paste.
-//
-// Either way worca needs no GitHub token of its own — the fallback opens a URL, and
-// the normal path borrows the gh CLI's login.
-//
-// THE CAP (fallback path). Over it we trim by binary-searching the longest fitting
-// prefix (exact and O(log n); a fixed-step shrink loop is O(n) on a long body and
-// can overshoot).
-
 export const ISSUE_URL_MAX = 8000;
 
 const TRUNCATION_NOTICE =
   '\n\n_This prefilled report was truncated to fit a URL. Press **Copy JSON** in Worca and paste the full report here._';
 
-// An UNPAIRED surrogate: a high one not followed by a low, or a low one not preceded
-// by a high. Matching the whole [\uD800-\uDFFF] range instead would replace BOTH halves
-// of every VALID pair as well, so one split emoji at the truncation index would turn
-// every other emoji in the body into a pair of replacement characters — and would make
-// enc()'s length non-monotonic in the slice index, costing the binary search its
-// exactness. Only the genuinely broken code unit is replaced.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 // Why: The cut can split an emoji, and encodeURIComponent throws on half of one: the route would fail.
@@ -632,8 +489,6 @@ function metricRows(p) {
     ['steps / sub-agents', `${p.steps.length} / ${p.subAgents.length}`],
   ];
   if (p.workflow) {
-    // Every v2 template names itself (templateShape); a v1 manifest has no template
-    // block at all, and only that reads as 'custom' here.
     const tpl = p.workflow.template;
     rows.push(['workflow', `${(tpl && tpl.name) || 'custom'} ` +
       `(manifest v${p.workflow.manifestVersion}, ${p.workflow.nodes.length} nodes)`]);
@@ -664,17 +519,11 @@ function metricRows(p) {
   return rows;
 }
 
-/** A title with no user text in it — the title rides the URL and must stay short. */
 export function issueTitle(payload) {
   const reason = reasonById(payload.reason);
   return `Run report: ${reason ? reason.label.toLowerCase() : payload.reason} (worca ${payload.app.worca})`;
 }
 
-/**
- * The narrative + metrics table both bodies open with. Shared so the prefilled-URL
- * body and the `gh`-created body can never disagree about the facts — they differ
- * only in how the full JSON reaches the issue (a paste-ask vs. an embedded block).
- */
 function bodyHead(payload) {
   const reason = reasonById(payload.reason);
   const lines = [
@@ -693,7 +542,6 @@ function bodyHead(payload) {
   return lines;
 }
 
-/** The closing paragraph for a body that could NOT carry the JSON itself. */
 function pasteTail(payload) {
   return [
     '',
@@ -707,35 +555,12 @@ function pasteTail(payload) {
   ];
 }
 
-/**
- * The prefilled issue body: a short narrative + a compact metrics table.
- *
- * The closing paragraph ASKS for the paste (D23). v1 asserted the JSON was already
- * on the clipboard, which was a lie for anyone who clicked the issue link without
- * pressing Copy JSON first; the modal now copies on that click, and this wording
- * still reads correctly when the copy was blocked.
- *
- * This is the FALLBACK body now: it ships only when `gh` cannot create the issue for
- * us (renderIssueBodyFull below is the normal path).
- */
 export function renderIssueBody(payload) {
   return [...bodyHead(payload), ...pasteTail(payload)].join('\n');
 }
 
-// ── the full body, for `gh issue create --body-file` ──────────────────────────
-// No URL, so no 8 KB cap: the only ceiling is GitHub's own issue-body limit. A
-// measured worst case across 152 real runs was 40 007 chars pretty-printed, so the
-// pretty form nearly always fits; the two degradations below exist for the tail.
-
-/** GitHub rejects an issue body longer than this many characters. */
 export const ISSUE_BODY_MAX = 65536;
 
-/**
- * A fence long enough to survive the payload. JSON strings carry the reporter's own
- * text under the `prompt` opt-in, and that text routinely contains ``` — a fixed
- * three-backtick fence would be closed early and the rest of the report would land
- * as prose outside the collapsed block.
- */
 function fenceFor(json) {
   let longest = 0;
   for (const run of json.match(/`+/g) || []) longest = Math.max(longest, run.length);
@@ -762,13 +587,6 @@ function detailsBlock(payload, json) {
   ];
 }
 
-/**
- * The issue body Worca writes to a file and hands to `gh issue create`.
- *
- * Pretty first (a maintainer reads this in a browser), minified if indentation is
- * the only thing pushing it over, and the paste-ask as the last resort — a report
- * too big for a GitHub issue at all still opens a usable issue.
- */
 export function renderIssueBodyFull(payload) {
   const head = bodyHead(payload);
   for (const json of [JSON.stringify(payload, null, 2), JSON.stringify(payload)]) {
@@ -785,16 +603,10 @@ export function repoSlugFromBugsUrl(bugsUrl) {
   return m ? `${m[1]}/${m[2]}` : '';
 }
 
-/**
- * The prefilled issues/new URL, capped.
- *
- * @returns {{url:string, title:string, body:string, truncated:boolean, length:number}}
- */
 export function buildIssueUrl(payload, { bugsUrl = BUGS_URL, maxLength = ISSUE_URL_MAX } = {}) {
   const root = String(bugsUrl || '').replace(/\/+$/, '');
   const title = issueTitle(payload);
   const full = renderIssueBody(payload);
-  // No bugs.url anywhere => no link. A relative "/new?…" would navigate the SPA.
   if (!root) return { url: '', title, body: full, truncated: false, length: 0 };
 
   const base = `${root}/new`;
@@ -804,26 +616,14 @@ export function buildIssueUrl(payload, { bugsUrl = BUGS_URL, maxLength = ISSUE_U
   if (fit(full) <= maxLength) {
     return { url: head + enc(full), title, body: full, truncated: false, length: fit(full) };
   }
-  // Even the notice alone will not fit: drop the body parameter rather than overflow.
-  // Then keep degrading — title, then the query, then the URL itself — because the cap
-  // is unconditional. Dropping only `body=` still overflowed every maxLength below the
-  // ~131-char labels+title head; no production caller gets there (ISSUE_URL_MAX is
-  // 8000 and both labels and title are bounded), but the contract is what is tested.
   if (fit(TRUNCATION_NOTICE) > maxLength) {
     const shed = (url) => ({ url, title, body: '', truncated: true, length: url.length });
     const withTitle = `${base}?labels=${enc(payload.reason)}&title=${enc(title)}`;
     if (withTitle.length <= maxLength) return shed(withTitle);
     const withLabel = `${base}?labels=${enc(payload.reason)}`;
     if (withLabel.length <= maxLength) return shed(withLabel);
-    // A bare base is still a usable "open a new issue" link; below that, nothing is.
     return shed(base.length <= maxLength ? base : '');
   }
-  // Longest prefix of `full` whose encoded length + the notice still fits.
-  // `fit` is monotonic non-decreasing in `mid` (a split pair costs 9 encoded chars as
-  // one U+FFFD, a whole pair 12, neither one 0 — and enc() only rewrites the UNPAIRED
-  // unit), so this is a plain "last true" binary search. Note the safety property that
-  // holds even if that monotonicity were ever lost: `lo` is only ever assigned a `mid`
-  // whose `fit` was TESTED to fit, so the returned body always satisfies the cap.
   let lo = 0;
   let hi = full.length;
   while (lo < hi) {
@@ -834,7 +634,6 @@ export function buildIssueUrl(payload, { bugsUrl = BUGS_URL, maxLength = ISSUE_U
   return { url: head + enc(body), title, body, truncated: true, length: fit(body) };
 }
 
-/** Stable, path-safe filename for the Download JSON button. Shared with the UI. */
 export function reportFilename(payload) {
   const id = String(payload?.run?.id || 'run').replace(/[^a-zA-Z0-9._-]/g, '-');
   const reason = String(payload?.reason || 'report').replace(/[^a-zA-Z0-9._-]/g, '-');

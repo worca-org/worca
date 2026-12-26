@@ -1,4 +1,3 @@
-// test/folder-retain.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync, rmSync, chmodSync } from 'node:fs';
@@ -33,14 +32,12 @@ function folderRoot(id) {
   return { root, copyDir };
 }
 
-/** `fn` while the folder of all run folders is not there. */
 async function withRunsAway(fn) {
   const runs = join(worcaHome(), 'runs');
   renameSync(runs, `${runs}-away`);
   try { return await fn(); } finally { rmSync(runs, { recursive: true, force: true }); renameSync(`${runs}-away`, runs); }
 }
 
-/** A finished run without a project that still has files in its own folder. */
 function noProjectRun(id, { files = ['report.md'], manifest = {} } = {}) {
   seedPipelineRow({ id, projectKey: NO_PROJECT_KEY, title: id, baseName: 'np', datePrefix: '01-01-26', branch: { workMode: 'none' }, updatedAt: '2020-01-01T00:00:00.000Z', startedAt: '2020-01-01T00:00:00.000Z' });
   mkdirSync(join(projectStorePath(NO_PROJECT_KEY), 'pipelines', `01-01-26-np-${id}`), { recursive: true });
@@ -122,7 +119,6 @@ test('the history lists say which runs hold Folder changes nobody applied; a sca
   }
   const said = (rows) => Object.fromEntries(rows.filter((r) => r.title in want).map((r) => [r.title, r.unappliedCopy]));
   assert.deepEqual(said(await listAllPipelines({ withPr: false })), want);
-  // The Archived list too: an archive that was cut short can have left the copy, and Delete then asks about it.
   for (const { id, title } of (await listAllPipelines({ withPr: false })).filter((r) => r.title in want)) assert.ok(claimForArchive(id), title);
   assert.deepEqual(said(await listAllPipelines({ withPr: false, archived: true })), want);
 });
@@ -234,7 +230,7 @@ test('files that Archive could see when it took the run go at the next start: th
     return { id, root };
   }], ['a run without a project', () => noProjectRun('cafe0010')]].map(([name, seed]) => ({ name, run: async () => {
     const { id, root } = await seed();
-    assert.ok(claimForArchive(id));   // and the server stopped there
+    assert.ok(claimForArchive(id));
     assert.ok((await sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} })).removed.includes(root));
   } })));
 });

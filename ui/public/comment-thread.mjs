@@ -1,15 +1,3 @@
-// comment-thread.mjs — pure helpers for the Diff tab's comment layer. DOM-free on
-// purpose (pattern: src/shared/diff-view.mjs and log-line.mjs) so node:test covers them without
-// jsdom. app.js imports both.
-
-/**
- * Group a run's FLAT comment list (server order: path, line, creation) into
- * threads. Roots keep their order; each thread's replies keep theirs. A reply whose
- * root is not in the list (deleted meanwhile, or filtered out) is NEVER dropped —
- * it becomes a one-card thread at the end, so a stale poke can hide nothing.
- * @param {Array<{id:string, parentId?:string|null}>} list
- * @returns {Array<{root: object, replies: object[]}>}
- */
 export function groupCommentThreads(list) {
   const rows = Array.isArray(list) ? list : [];
   const threads = [];
@@ -35,12 +23,6 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
-/**
- * The card's time label (D11): relative for the last seven days, then the calendar
- * date WITH the year, so a fixture from last year renders the same forever. The
- * reader's own day, as in the tooltip it sits under (`stamp`).
- * The absolute stamp belongs in `title`, not here.
- */
 export function commentWhen(iso, now = Date.now()) {
   const t = new Date(iso ?? NaN).getTime();
   if (Number.isNaN(t)) return '';

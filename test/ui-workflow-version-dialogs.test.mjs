@@ -1,4 +1,3 @@
-// test/ui-workflow-version-dialogs.test.mjs — Save version / Use dialogs and the top-bar status line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

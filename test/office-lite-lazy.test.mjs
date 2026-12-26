@@ -1,6 +1,3 @@
-// test/office-lite-lazy.test.mjs — the simplified Office preview stays lazy: no static path reaches its modules (I7), the vendor
-// libraries load only when a fallback render needs them (docx-preview only for .docx), once per window, and docx-preview
-// always finds JSZip whatever format opened first, leaving no global behind (I10).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';

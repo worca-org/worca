@@ -1,6 +1,3 @@
-// test/kit-route-on.test.mjs — with WORCA_KIT on: the /kit pages, the allowlist, the headers, the 404 tail, the jig tag
-// only on `?jig=1`, and the host gate in front of it all. loadDevKit's own cases (a missing folder, a throwing
-// import, the variable off) run here too. Two route files because the variable is read once, at import.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

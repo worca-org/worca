@@ -1,12 +1,3 @@
-// test/stream-timeouts.test.mjs
-// A response that sends no bytes for ~5 min is aborted as "Request timed out."
-// and retried from scratch: by Bun's own fetch timeout (CLI 2.1.281 lifts it
-// only under its stream watchdog, or with API_FORCE_IDLE_TIMEOUT=0), by the CLI
-// watchdog where that runs, and by API_TIMEOUT_MS (600s). A gateway that buffers
-// the stream (Vertex behind a corporate gateway, 2026-09-28) sends nothing until
-// a long xhigh turn is done, so every retry died at the same wall. Every spawn
-// routed off first party now lifts Bun's timeout and carries the CLI's ceiling
-// (30 min) for the rest, unless the operator's env or the model entry sets one.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, chmod } from 'node:fs/promises';
@@ -30,7 +21,6 @@ const withEnv = (kv, fn) => {
 };
 
 const allRaised = () => ({ ...STREAM_TIMEOUT_ENV });
-// The ambient routing a developer shell may export; cleared so each case states its own route.
 const FIRST_PARTY = {
   CLAUDE_CODE_USE_VERTEX: undefined, CLAUDE_CODE_USE_BEDROCK: undefined, CLAUDE_CODE_USE_FOUNDRY: undefined,
   ANTHROPIC_BASE_URL: undefined,
@@ -76,7 +66,6 @@ test('withStreamTimeouts: first party untouched, explicit values kept, input not
   ]);
 });
 
-/** Fake claude recording the timeout knobs it was spawned with, one KEY=value line each. */
 async function fakeBin(dir, envFile) {
   const bin = join(dir, 'fake-claude.sh');
   const lines = STREAM_TIMEOUT_ENV_KEYS.map((k) => `printf '%s=%s\\n' ${k} "\${${k}-unset}" >> ${JSON.stringify(envFile)}`).join('\n');

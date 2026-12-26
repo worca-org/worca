@@ -1,25 +1,9 @@
-// ui/public/chat/question.mjs — Projects, any way P4b: a chat question card built from data alone, with no run tie
-// (C §5: the run card's renderClarifyBody is run-bound). It uses the Runs page's ask-card grammar, which style.css
-// draws white under `:is(.rd-questions,.chat-rc-q)`: the heading outside the card with the `?` disc, one white
-// `.qblock` per question with keyed `.qopt` tiles, and the pill footer. Never an amber wash. Pure: DOM only through `doc`.
 import { wordsFor } from '../../../src/shared/answerer.mjs';
 import { h as make } from '../dom.mjs';
 
 const nonEmpty = (v) => typeof v === 'string' && v !== '';
 const isNode = (v) => !!v && typeof v === 'object' && typeof v.nodeType === 'number';
 
-/** spec = { id, heading, questions: [{ id, text, why?, options: [{ value, label, chip?: Node, sub?: string }] }],
- *          submitLabel(picks: Map<qid,value>) -> string, onSubmit(picks: Map<qid,value>) -> void | Promise<void>,
- *          answered?: Map<qid,value> }   // answered: the card stays, its picks marked, nothing left to press (B9)
- *  Opt-in (absent = the markup above): an option's `recommended: true` appends `span.qrec` (Worca's pick);
- *  `preset: Map<qid,value>` pre-picks a tile and marks it `data-preset="1"` until a person picks in that block;
- *  `foot: false` drops the footer (the host owns the submit), and Enter then picks without submitting;
- *  `head: false` draws no heading (and so no `?` disc), and `heading` names the section through aria-label;
- *  `numbers: false` drops each question's number.
- *  `onPick(picks: Map<qid,value>)` runs after every person's pick, by click or key (the host repaints from it).
- *  opts = { lead?, strip?, register? }: the reader's lead perspective (src/shared/answerer.mjs wordsFor); none = the
- *  entry's words, unless `register: 'plain'`
- *  → { el, picks: () => Map, destroy: () => void } */
 export function buildChatQuestion(doc, spec, { lead = null, strip = false, register } = {}) {
   const h = (tag, cls, text) => make(doc, tag, cls, text);
   const questions = Array.isArray(spec.questions) ? spec.questions : [];
@@ -86,7 +70,6 @@ export function buildChatQuestion(doc, spec, { lead = null, strip = false, regis
     }
   }
 
-  // B9: an answered card keeps its markup, its picks marked and every tile disabled; no footer, no keys.
   if (answered) {
     for (const entry of blocks) {
       if (!answered.has(entry.q.id)) continue;
@@ -137,7 +120,7 @@ export function buildChatQuestion(doc, spec, { lead = null, strip = false, regis
     busy = true;
     paint();
     new Promise((res) => { res(spec.onSubmit(new Map(picks))); })
-      .then(() => { err.hidden = true; })   // the card stays busy: it waits for its answered state
+      .then(() => { err.hidden = true; })
       .catch((e) => {
         busy = false;
         err.textContent = (e && e.message) || 'Answer not sent';
@@ -195,7 +178,6 @@ export function buildChatQuestion(doc, spec, { lead = null, strip = false, regis
   return { el, picks: () => new Map(picks), destroy: () => {} };
 }
 
-/** A question that closed unanswered: one plain line, never the question. */
 export function buildChatReceipt(doc, text) {
   const el = doc.createElement('section');
   el.className = 'chat-rc-q chat-q is-closed';

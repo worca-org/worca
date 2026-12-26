@@ -1,5 +1,3 @@
-// test/ui-workflow-test-by-criterion.test.mjs — board 12: one row per criterion, coloured when it changed and decides; board 5: the
-// "By example · By criterion" tabs and the "Worca's checking" line in Compare.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -77,7 +75,7 @@ test('board 5: with criteria, the tabs and the line; By criterion paints full wi
   assert.equal(line.querySelector('b').textContent, "Worca's checking");
   assert.equal(line.textContent,
     "Worca's checking is reliable for 10 of 12 criteria. 1 unreliable criterion is shown, but does not decide better or worse. See by criterion");
-  tabs()[1].focus();   // a browser focuses a clicked button; jsdom does not
+  tabs()[1].focus();
   click(tabs()[1]);
   const shown = () => [root.querySelector('.wft-by-crit').hidden, root.querySelector('.wft-by .wft-table').hidden,
     root.querySelector('.wft-tiles').hidden, root.querySelector('.wft-changes').hidden];
@@ -85,7 +83,7 @@ test('board 5: with criteria, the tabs and the line; By criterion paints full wi
   assert.match(root.querySelector('.wft-by-crit').textContent, /Can you trust Worca's checking of each criterion\?/);
   assert.equal(root.querySelectorAll('.wft-by-crit .wft-bc-row:not(.is-head):not(.is-more)').length, 3);
   assert.equal(doc.activeElement, tabs()[1]);
-  renderCompare(root, cmp(), actions, { doc, now: NOW });   // a frame repaints the page
+  renderCompare(root, cmp(), actions, { doc, now: NOW });
   assert.deepEqual(tabs().map((t) => t.getAttribute('aria-selected')), ['false', 'true'], 'a repaint keeps By criterion');
   assert.deepEqual(shown(), [false, true, true, true]);
   assert.equal(doc.activeElement, tabs()[1], 'and the focus');
@@ -93,7 +91,7 @@ test('board 5: with criteria, the tabs and the line; By criterion paints full wi
   assert.deepEqual(tabs().map((t) => t.getAttribute('aria-selected')), ['true', 'false']);
   assert.deepEqual(shown(), [true, false, false, false]);
   assert.equal(doc.activeElement, tabs()[0]);
-  click(root.querySelector('.wft-check-line button'));   // See by criterion
+  click(root.querySelector('.wft-check-line button'));
   assert.deepEqual(tabs().map((t) => t.getAttribute('aria-selected')), ['false', 'true']);
   assert.equal(doc.activeElement, tabs()[1]);
   renderCompare(root, { ...cmp(), run: { ...cmp().run, id: 8 } }, actions, { doc, now: NOW });
@@ -109,7 +107,6 @@ test('board 5: with criteria, the tabs and the line; By criterion paints full wi
   assert.equal(none.querySelector('.wft-by-tabs'), null, 'no criteria: no tabs');
 });
 
-// P4-M5 (approved): the states of the criteria lines in Compare, By criterion's not-checked rows, and the progress line.
 test('P4-M5 By criterion: "—" when a side has no checked try; a new criterion is "Not checked yet", added after this test', () => {
   const { document: doc } = new JSDOM('<!doctype html><div id="r"></div>').window;
   const root = doc.getElementById('r');

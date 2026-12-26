@@ -1,8 +1,3 @@
-// test/server-chat-source-branch.test.mjs — "Chat runs: source branch" end to end in ui/server.mjs: POST /api/run
-// re-checks every chat-card Start or Schedule with no branch under the mode at that moment (400
-// `source-branch-required`, before anything is written), and POST /api/settings refuses `chat.sourceBranch`.
-// Each case writes the mode it needs on the project (the cascade's project layer; a value stored in settings.json is
-// ignored), which is why these cases are not in test/ask-api-cards.test.mjs (that file keeps `current` seeded).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -31,7 +26,7 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
   ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -42,7 +37,7 @@ before(async () => {
   const { addProject, getProjectByPath } = await import('../src/core/projects.mjs');
   const { createWorkspace } = await import('../src/core/workspaces.mjs');
   dirA = gitDir('srcbranch-api'); dirB = gitDir('srcbranch-web');
-  branchA = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: dirA, encoding: 'utf8' }).trim(); // the host's init.defaultBranch
+  branchA = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: dirA, encoding: 'utf8' }).trim();
   await addProject({ name: 'api', path: dirA }); await addProject({ name: 'web', path: dirB });
   keyA = getProjectByPath(dirA).key; keyB = getProjectByPath(dirB).key;
   workspaceId = (await createWorkspace({ name: 'srcbranch ws', projectPaths: [dirA, dirB] })).id;
@@ -56,10 +51,9 @@ after(async () => {
   for (const d of [sandboxHome, dirA, dirB]) if (d) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-/** What an older Worca left in settings.json (sandbox HOME; no value = nothing stored): never read. */
 function staleUserValue(mode) {
   mkdirSync(join(sandboxHome, '.worca-cc'), { recursive: true });
-  writeFileSync(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify({ chat: { replyToRuns: false, ...(mode ? { sourceBranch: mode } : {}) } }));   // the reply stays off
+  writeFileSync(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify({ chat: { replyToRuns: false, ...(mode ? { sourceBranch: mode } : {}) } }));
 }
 const projectMode = (dir, mode, fixed) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': mode, ...(fixed === undefined ? {} : { 'chat.sourceBranchFixed': fixed }) });
 const fixedMode = (dir, name) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': name });
@@ -69,7 +63,6 @@ const gitIn = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 
 function setModes({ stale = null, a = null, b = null } = {}) { staleUserValue(stale); projectMode(dirA, a, null); projectMode(dirB, b, null); }
 
 let cardN = 0;
-/** A proposed chat card in a fresh thread, as the chat's turn leaves it. */
 function proposed(card) {
   const thread = createThread();
   const id = `card_5b${String(++cardN).padStart(6, '0')}`;
@@ -79,7 +72,6 @@ function proposed(card) {
 const counts = () => ({ pipelines: getDb().prepare('SELECT COUNT(*) n FROM pipelines').get().n, tickets: getDb().prepare('SELECT COUNT(*) n FROM scheduled_runs').get().n });
 const later = () => new Date(Date.now() + 86_400_000).toISOString();
 async function start(body) { const r = await post('/api/run', body); return { status: r.status, body: await r.json().catch(() => null) }; }
-/** An accepted start: a scheduled one (no live run to settle) is enough — the guard sits before the arms split. */
 async function accepted(body) {
   const r = await start({ scheduledFor: later(), ...body });
   assert.equal(r.status, 202, JSON.stringify(r.body));
@@ -138,9 +130,9 @@ test('a named branch wins in all four modes (the fixed name is not used); New ru
     if (mode === 'fixed') fixedMode(dirA, 'release/x'); else setModes({ a: mode });
     const r = await accepted({ projectDir: dirA, prompt: 'x', sourceBranch: branchA, ...proposed({ projectDir: dirA }) });
     assert.equal(storedRequest(r.body.runId).sourceBranch, branchA, mode);
-    await accepted({ projectDir: dirA, prompt: 'x' });   // no askThreadId: the New run form
+    await accepted({ projectDir: dirA, prompt: 'x' });
   }
-  fixedMode(dirA, 'gone/branch');   // a missing fixed branch does not hold a New run form body
+  fixedMode(dirA, 'gone/branch');
   await accepted({ projectDir: dirA, prompt: 'x' });
   setModes();
 });

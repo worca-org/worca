@@ -1,8 +1,3 @@
-// test/ui-modal-guard.test.mjs
-// The one pop-up rule (ui/public/modal-guard.mjs) without booting app.js: a form never closes on a
-// backdrop click, an outside click needs press AND release on the overlay, only the top pop-up takes
-// Escape, a changed form asks "Discard changes?", busy blocks every way out, Cancel never asks. And its
-// one Tab trap: which elements are a stop, and how Tab turns round at both ends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -14,7 +9,6 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const type = (win, input, v) => { input.value = v; input.dispatchEvent(new win.Event('input', { bubbles: true })); };
 const isOpen = (m) => !m.classList.contains('hidden');
 
-// One overlay (<div class="viewer-modal"> > .card > input + button) under the rules; `add` makes more.
 function page(opts = {}) {
   const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });
   const doc = window.document;
@@ -122,7 +116,7 @@ test('Escape: an untouched form closes; a changed one asks — Keep editing keep
       pressEscape(a.window);
       assert.equal(isOpen(a.modal), false, 'reverted');
       const b = page();
-      b.field.value = 'loaded later';                     // no user event: code filled it
+      b.field.value = 'loaded later';
       pressEscape(b.window);
       assert.equal(isOpen(b.modal), false, 'filled by code');
       const c = page();
@@ -139,7 +133,7 @@ test('Escape: an untouched form closes; a changed one asks — Keep editing keep
       const p = page();
       p.modal.querySelector('.card').insertAdjacentHTML('beforeend', '<select><option>a</option><option>b</option></select>');
       p.select = p.modal.querySelector('select');
-      p.field.value = 'loaded later';                      // code filled both after opened(): a fetch landed
+      p.field.value = 'loaded later';
       act(p);
       pressEscape(p.window);
       assert.equal(discardPrompt(p.doc), null);
@@ -198,7 +192,7 @@ test('Escape: an untouched form closes; a changed one asks — Keep editing keep
     { name: 'a pick on a select, and a button that adds a field, are changes', run: () => {
       const a = page();
       a.modal.querySelector('.card').insertAdjacentHTML('beforeend', '<select><option>a</option><option>b</option></select>');
-      a.g.markClean();                                     // the select is part of the starting state
+      a.g.markClean();
       const sel = a.modal.querySelector('select');
       sel.value = 'b';
       sel.dispatchEvent(new a.window.Event('change', { bubbles: true }));
@@ -206,7 +200,7 @@ test('Escape: an untouched form closes; a changed one asks — Keep editing keep
       assert.ok(discardPrompt(a.doc), 'a pick asks');
       const b = page();
       b.modal.querySelector('.b').addEventListener('click', () => b.modal.querySelector('.card').append(b.doc.createElement('input')));
-      b.modal.querySelector('.b').click();                 // e.g. "Add a row": no input event, the structure changed
+      b.modal.querySelector('.b').click();
       pressEscape(b.window);
       assert.ok(discardPrompt(b.doc), 'a row added by a button asks');
     } },
@@ -216,14 +210,14 @@ test('Escape: an untouched form closes; a changed one asks — Keep editing keep
       t.type = 'button';
       t.setAttribute('aria-pressed', 'false');
       modal.querySelector('.card').append(t);
-      g.markClean();                                       // the toggle is part of the starting state
-      modal.querySelector('.b').click();                  // the user presses a button inside: touched
+      g.markClean();
+      modal.querySelector('.b').click();
       pressEscape(window);
       assert.equal(isOpen(modal), false, 'touched but nothing differs: closes');
       modal.classList.remove('hidden');
       g.opened();
-      t.click();                                           // the user presses the toggle …
-      t.setAttribute('aria-pressed', 'true');              // … and its handler flips it
+      t.click();
+      t.setAttribute('aria-pressed', 'true');
       pressEscape(window);
       assert.ok(discardPrompt(doc), 'a pressed toggle asks');
     } },
@@ -239,7 +233,7 @@ test('only the pop-up on top answers; a pop-up hidden by code drops off; re-open
   assert.ok(isOpen(modal), 'the one under it stays');
   second.classList.remove('hidden');
   g2.opened();
-  second.classList.add('hidden');                          // hidden by code (a view change)
+  second.classList.add('hidden');
   backdropClick(window, modal);
   assert.equal(isOpen(modal), false, 'the lower one answers once the top one is gone');
   assert.equal(dialogOpen(doc), false);
@@ -254,7 +248,7 @@ test('busy blocks Escape, the backdrop and cancel(); cancel() closes a changed f
   d.g.cancel();
   assert.equal(isOpen(d.modal), false);
 
-  const f = page();                                        // default busy(): a withButton() inside is busy
+  const f = page();
   f.modal.querySelector('.b').dataset.fbState = 'busy';
   pressEscape(f.window);
   assert.ok(isOpen(f.modal));
@@ -296,7 +290,7 @@ test('release(), dialogOpen(), and an Escape a field already used (or an IME com
   assert.ok(isOpen(a.modal), 'released: off the rules');
 
   const b = page({ kind: 'decision' });
-  b.field.addEventListener('keydown', (e) => e.preventDefault());   // e.g. an autocomplete closing itself
+  b.field.addEventListener('keydown', (e) => e.preventDefault());
   pressEscape(b.window, b.field);
   assert.ok(isOpen(b.modal), 'the field used that Escape');
   b.doc.dispatchEvent(new b.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true }));
@@ -334,9 +328,6 @@ test('Discard changes?: Keep editing is a plain small button, Discard the danger
   assert.ok(doc.querySelector('dialog.discard-modal .card.dlg > .dlg-foot .discard-go'), 'the shared dialog anatomy');
 });
 
-// ── The Tab trap ──
-
-// A card with `html` inside, focus helpers and a Tab press that says whether it was taken.
 function tabPage(html) {
   const { window } = new JSDOM(`<!doctype html><body><button id="opener">Open</button><div id="card" tabindex="-1">${html}</div><button id="behind">Behind</button></body>`, { url: 'http://localhost/' });
   const doc = window.document;

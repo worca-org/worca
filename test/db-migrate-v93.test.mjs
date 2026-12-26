@@ -1,5 +1,3 @@
-// test/db-migrate-v93.test.mjs — designs.models_json: a design's own lead and builder model picks.
-// First written as v88, then v90; dev took 87 to 91, so the Design tables are v92 and this column is v93.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

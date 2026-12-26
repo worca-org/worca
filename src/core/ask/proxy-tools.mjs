@@ -1,8 +1,3 @@
-// src/core/ask/proxy-tools.mjs
-// The chat's corporate proxy tools (docs/network-proxy.md "From Chat"): read it, test it, and two cards.
-// No imports: the status, the test and the checks of a change come in through deps.proxy (proxy-deps.mjs).
-
-/** The corporate proxy tools: there with deps.proxy. */
 export function proxyToolFamily({ deps, SCHEMA }) {
   const defs = [
     { name: 'get_network_proxy',
@@ -33,7 +28,6 @@ export function proxyToolFamily({ deps, SCHEMA }) {
         return { available: false, text: 'The proxy status cannot be read from this chat turn. Ask again in a new message, or open Settings › General › Network proxy.' };
       }
       const s = await p.status();
-      // Operator-managed (docs/network-proxy.md "A login the operator manages"): nobody logs in from Worca or the chat.
       return s && s.managed ? { ...s, operatorManaged: 'The proxy login is managed by the operator: nobody logs in or out from Worca, and the proxy settings are not changed here. When the proxy rejects the login, the operator must replace the login file (WORCA_EGRESS_LOGIN_FILE).' } : s;
     },
     async test_network_proxy() {

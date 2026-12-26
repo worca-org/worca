@@ -1,8 +1,3 @@
-// test/planted-links.test.mjs
-// Where agents run as another OS user, they can write in a run's folders, its checkout and the repository's git folder
-// while Worca writes there as the server's user. A link planted at a name Worca writes must never carry the write to
-// another file, and a pipe there must never hold the server. One row per kind of write, then a register of every plain
-// write in the server's code: a new one needs a place in it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -27,7 +22,6 @@ const POSIX = { skip: process.platform === 'win32' };
 const mkfifo = (p) => assert.equal(spawnSync('mkfifo', [p]).status, 0);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const repoIn = (dir) => { git(dir, 'init', '-q'); return realpathSync(dir); };
-/** A file of the server's own, and the promise that it is as it was. */
 function privateFile() {
   const file = join(tmpDir('worca-private-'), 'settings.json');
   writeFileSync(file, 'mine');
@@ -73,8 +67,6 @@ test('a spec saved over an older one replaces the file, never what a link swappe
   mine.untouched('specs');
 });
 
-// The two places Worca adds lines to the repository's info/exclude: an engine's own config files, and the approval of a
-// project's MCP servers. The first refuses to go on without its line, the second goes on without it.
 const EXCLUDES = [
   ['project files', 'refuses', async (dir) => writeProjectFiles('cursor', dir, { '.cursor/cli.json': '{}' })],
   ['mcp approval', 'goes on', (dir) => approveCommittedMcp(dir, ['a'])],
@@ -87,13 +79,11 @@ const projectRepo = () => {
   return dir;
 };
 
-/** The links that lead info/exclude out of the repository, each with the file beside `outside` it leads to. */
 const EXCLUDE_LINKS = [
-  ['settings.json', (dir, outside) => symlinkSync(outside, join(dir, '.git', 'info', 'exclude'))],                        // the file
-  ['none', (dir, outside) => symlinkSync(join(dirname(outside), 'none'), join(dir, '.git', 'info', 'exclude'))],          // a link that leads nowhere
-  ['exclude', (dir, outside) => { rmSync(join(dir, '.git', 'info'), { recursive: true }); symlinkSync(dirname(outside), join(dir, '.git', 'info')); }],   // the folder
+  ['settings.json', (dir, outside) => symlinkSync(outside, join(dir, '.git', 'info', 'exclude'))],
+  ['none', (dir, outside) => symlinkSync(join(dirname(outside), 'none'), join(dir, '.git', 'info', 'exclude'))],
+  ['exclude', (dir, outside) => { rmSync(join(dir, '.git', 'info'), { recursive: true }); symlinkSync(dirname(outside), join(dir, '.git', 'info')); }],
 ];
-/** `fn` with agents set to run as another OS user. */
 async function asAgentUser(fn) {
   const user = { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/nonexistent-agent-home' };
   const before = Object.fromEntries(Object.keys(user).map((k) => [k, process.env[k]]));
@@ -148,7 +138,6 @@ test('an info/exclude in the repository\'s own git folder gets its line, whoever
       await add(bare);
       assert.match(readFileSync(join(bare, '.git', 'info', 'exclude'), 'utf8'), /\/\.(?:cursor|claude)\//, `${name}: no info folder yet`);
     }
-    // A linked worktree's lines go to the repository's one info/exclude.
     const main = projectRepo();
     git(main, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
     const wt = join(tmpDir('worca-exclude-wt-'), 'wt');
@@ -160,8 +149,6 @@ test('an info/exclude in the repository\'s own git folder gets its line, whoever
   await asAgentUser(lines);
 });
 
-// These run in the server's own thread, so a wait would stop Worca for everybody: each in a child that must end, and none
-// may take the 10 s a git call is given before it is killed (SYNC_GIT_LIMIT). Loading the modules is not counted.
 test('a pipe in place of a file of git\'s, of an engine\'s config, of the project\'s MCP servers, package.json or lockfile holds nothing up', POSIX, () => {
   const src = (m) => JSON.stringify(new URL(`../src/core/${m}`, import.meta.url).href);
   const piped = () => { const dir = projectRepo(); mkfifo(join(dir, '.git', 'info', 'exclude')); return dir; };
@@ -252,7 +239,7 @@ test('an engine\'s config is not written or cleared through a checkout swapped f
     assert.equal(readFileSync(join(cwd, '.cursor', 'cli.json'), 'utf8'), '{}');
     const victim = join(base, 'victim', swap === 'repos' ? 'app' : '');
     mkdirSync(join(victim, '.cursor'), { recursive: true });
-    writeFileSync(join(victim, '.cursor', 'cli.json'), '{}');           // the text Worca wrote: its ledger takes it for Worca's
+    writeFileSync(join(victim, '.cursor', 'cli.json'), '{}');
     renameSync(join(base, 'runs', 'r1', swap), join(base, 'moved'));
     symlinkSync(join(base, 'victim'), join(base, 'runs', 'r1', swap));
     assert.throws(() => writeProjectFiles('cursor', cwd, {}, { git: false }), { code: 'ENOTDIR' }, swap);
@@ -265,7 +252,7 @@ test('who is away and which agent user a person has are for the server\'s own us
   const home = tmpDir('worca-owner-only-');
   const env = { HOME: home, USERPROFILE: home, WORCA_AWAY_PER_PERSON: '1' };
   const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
-  const umask = process.umask(0o002);   // the hosted server's group may write
+  const umask = process.umask(0o002);
   try {
     Object.assign(process.env, env);
     assert.equal(await setPersonNightModeToggle('ada@acme.dev', 'on'), true);
@@ -281,10 +268,6 @@ test('who is away and which agent user a person has are for the server\'s own us
   }
 });
 
-// ── every plain write ────────────────────────────────────────────────────────
-// A plain write follows a link and waits on a pipe. Into a folder an agent can write in, Worca writes with fs-atomic.mjs
-// (a file made whole beside the old one), appendRegularFile, or in inRealFolder. This lists every plain write that is
-// left, by file, with why it is safe there. A new one fails here: write it one of those ways, or add it with its reason.
 const PLAIN_WRITES = {
   'a folder of this call alone, under a random name (mkdtemp or the like)': {
     'src/cli/container-build.mjs': 1, 'src/core/automation-github.mjs': 1, 'src/core/chat-links.mjs': 1, 'src/core/design/assemble.mjs': 1,
@@ -325,7 +308,7 @@ test('every plain write in the server\'s code is on the register, with why it is
   const HANDLE = /(?:fh|handle|to|client|res)\.(?:writeFile|appendFile)\(/;
   const root = new URL('../', import.meta.url);
   const files = ['src/', 'ui/routes/', 'ui/server/'].flatMap((top) => readdirSync(new URL(top, root), { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => top + f)).concat('ui/server.mjs')
-    .filter((f) => !/(?:^|[/-])(?:mock[^/]*|e2b-fake)\.mjs$/.test(f));   // stand-ins for an engine or a service: no server runs them
+    .filter((f) => !/(?:^|[/-])(?:mock[^/]*|e2b-fake)\.mjs$/.test(f));
   const found = {};
   for (const f of files) {
     const n = readFileSync(new URL(f, root), 'utf8').split('\n').filter((l) => !/^\s*(?:\/\/|\*|\/\*)|^import\b/.test(l) && WRITE.test(l) && !SAFE.test(l) && !HANDLE.test(l)).length;
@@ -335,7 +318,6 @@ test('every plain write in the server\'s code is on the register, with why it is
   assert.deepEqual(sorted(found), sorted(Object.assign({}, ...Object.values(PLAIN_WRITES))));
 });
 
-// The modules whose every read is of a folder an agent can write in: none of them reads plainly.
 test('the modules that read a run\'s folder or a checkout read through the guarded readers only', () => {
   const store = readdirSync(new URL('../src/core/runs/', import.meta.url)).map((f) => `runs/${f.replace(/\.mjs$/, '')}`);
   assert.ok(store.length > 1, 'the run store was listed');

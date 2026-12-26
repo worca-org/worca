@@ -1,4 +1,3 @@
-// test/agent-registry.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -23,7 +22,6 @@ test('loadAgentRegistry returns all shipped agents (10 coding + 8 presentation +
       'workspaceSynthesizer', 'workspaceUsageMapper'].concat('planSizer', 'planWriter', 'planSweep').sort(),
   );
   assert.equal(Object.keys(reg).length, 36);
-  // The four workspace agents are scope:'workspace-only'; the other 32 are 'project'.
   const projectScoped = Object.values(reg).filter((m) => m.scope !== 'workspace-only').map((m) => m.key).sort();
   assert.deepEqual(projectScoped,
     ['architect', 'architectSetup', 'clarify', 'deckAudit', 'deckBuilder', 'deckClarify', 'deckExport', 'deckNarrative', 'deckOutputs', 'deckReviewer', 'deckSystem',
@@ -35,11 +33,11 @@ test('loadAgentRegistry returns all shipped agents (10 coding + 8 presentation +
 
 test('normalizeMeta.domain: default general, sentinel shared, malformed→general, valid kebab passes', () => {
   const base = { key: 'x', order: 1 };
-  assert.equal(normalizeMeta({ ...base }).domain, 'general');                       // absent
-  assert.equal(normalizeMeta({ ...base, domain: 'shared' }).domain, 'shared');      // sentinel
-  assert.equal(normalizeMeta({ ...base, domain: 'Marketing!' }).domain, 'general'); // malformed
-  assert.equal(normalizeMeta({ ...base, domain: 'financing' }).domain, 'financing'); // valid
-  assert.equal(normalizeMeta({ ...base, domain: 'a'.repeat(40) }).domain, 'general'); // too long (>32)
+  assert.equal(normalizeMeta({ ...base }).domain, 'general');
+  assert.equal(normalizeMeta({ ...base, domain: 'shared' }).domain, 'shared');
+  assert.equal(normalizeMeta({ ...base, domain: 'Marketing!' }).domain, 'general');
+  assert.equal(normalizeMeta({ ...base, domain: 'financing' }).domain, 'financing');
+  assert.equal(normalizeMeta({ ...base, domain: 'a'.repeat(40) }).domain, 'general');
 });
 
 test('the registry keeps writesProject: false from a sidecar; the three planning agents carry it', () => {
@@ -58,7 +56,7 @@ test('collectDomains: ordered unique, general pinned last, shared excluded from 
     b: { key: 'b', order: 1, domain: 'shared' },
     c: { key: 'c', order: 2, domain: 'marketing' },
     d: { key: 'd', order: 3, domain: 'general' },
-    e: { key: 'e', order: 4, domain: 'coding' },   // dup
+    e: { key: 'e', order: 4, domain: 'coding' },
   };
   assert.deepEqual(collectDomains(reg), ['coding', 'marketing', 'general']);
 });
@@ -67,11 +65,6 @@ test('registry insertion order follows .order ascending', () => {
   const reg = loadAgentRegistry();
   const orders = Object.values(reg).map((m) => m.order);
   assert.deepEqual(orders, [...orders].sort((a, b) => a - b));
-  // clarify (order 0) sorts first; the scan's workspaceScanner (0.5), workspaceUsageMapper (0.6) and
-  // workspaceSynthesizer (0.7) sort next; workspaceReviewer (order 4.5) sorts between reviewer (4) and
-  // manualTestsChecklist (5). The architecture pair (architectSetup 63, architect 64) follows, and
-  // the promo video crew (70–77, in workflow order) follows, then the requirements stage (78–82); the three
-  // planning agents (83–85) sort last.
   assert.deepEqual(Object.keys(reg), [
     'clarify', 'workspaceScanner', 'workspaceUsageMapper', 'workspaceSynthesizer', 'planner', 'refiner', 'decomposer', 'implementer', 'reviewer', 'workspaceReviewer',
     'manualTestsChecklist', 'manualWebUiTesting', 'planReviewer', 'memoryDefragmenter',
@@ -87,10 +80,6 @@ test('registryToSteps: 32 project steps with labels, fanOut and questions flags,
   const steps = registryToSteps(loadAgentRegistry());
   await checkRows([
     { name: 'registryToSteps keeps the short labels of the original 4', run: () => {
-      // clarify is now steps[0]; the original four keep their labels, but the decomposer
-      // (order 2.5) now sits at steps[3] between refiner and implementer. fanOut now
-      // defaults ON for every agent role (planner/refiner/implementer/reviewer AND the
-      // decomposer splitter).
       assert.deepEqual(steps.slice(1, 6), [
         { key: 'planner', label: 'Plan', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: false },
         { key: 'refiner', label: 'Refine', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: false },
@@ -98,7 +87,6 @@ test('registryToSteps: 32 project steps with labels, fanOut and questions flags,
         { key: 'implementer', label: 'Implement', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: false },
         { key: 'reviewer', label: 'Review', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: false },
       ]);
-      // config.mjs agentSteps() is the same list.
       assert.deepEqual(steps, agentSteps());
     } },
     { name: 'registryToSteps appends the new agents with their display names', run: () => {
@@ -108,9 +96,6 @@ test('registryToSteps: 32 project steps with labels, fanOut and questions flags,
       assert.deepEqual(steps[6], { key: 'manualTestsChecklist', label: 'Manual Tests Checklist', fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: false });
       assert.deepEqual(steps[7], { key: 'manualWebUiTesting', label: 'Manual web UI testing', fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: false });
       assert.deepEqual(steps[8], { key: 'planReviewer', label: 'Plan Review', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: false });
-      // memoryDefragmenter sits at index 9 (upstream's tenth coding step); the eight
-      // presentation steps append after it, then the two architecture steps, then the
-      // eight promo video steps.
       assert.equal(steps[9].key, 'memoryDefragmenter');
       assert.deepEqual(steps.slice(10).map((s) => s.key),
         ['deckClarify', 'deckNarrative', 'deckSystem', 'deckBuilder', 'deckAudit', 'deckReviewer', 'deckExport', 'deckOutputs',
@@ -145,11 +130,6 @@ test('every agentFile points at an existing prompt under agents/', () => {
 });
 
 test('exactly the loop sources carry a verdict, and each declares both arms', () => {
-  // `loopSource` was the v1 way of saying "this agent can send work back". The v2
-  // vocabulary is the VERDICT: whoever declares one also declares a
-  // when:'blocking' output (the loop arm) and a when:'clean' output (the exit).
-  // The refiner is a PRODUCER that loops on itself, which is exactly the case the
-  // v1 `runnerType === 'verifier' => loopSource` rule could not express.
   const reg = loadAgentRegistry();
   const withVerdict = Object.values(reg).filter((m) => m.verdict).map((m) => m.key).sort();
   assert.deepEqual(withVerdict, ['deckAudit', 'deckExport', 'deckReviewer', 'manualWebUiTesting', 'planReviewer', 'promoReview', 'refiner',
@@ -163,10 +143,7 @@ test('exactly the loop sources carry a verdict, and each declares both arms', ()
 });
 
 test('the built-ins declare the typed ports the shipped graphs wire', () => {
-  // The v1 channel spec (consumes/optionalConsumes/produces/connectsTo) is gone:
-  // the sidecar's PORTS are the wiring vocabulary, and a wire is legal because
-  // the two port TYPES match — not because a connectsTo list allows it.
-  const reg = loadAgentRegistry(); // real agents/ dir
+  const reg = loadAgentRegistry();
   const ids = (list) => list.map((p) => p.id);
   assert.deepEqual(ids(reg.planner.inputs), ['task', 'answers', 'revise']);
   assert.deepEqual(ids(reg.planner.outputs), ['plan']);
@@ -177,13 +154,10 @@ test('the built-ins declare the typed ports the shipped graphs wire', () => {
   assert.deepEqual(ids(reg.reviewer.outputs), ['review', 'pass']);
   assert.deepEqual(ids(reg.planReviewer.inputs), ['plan']);
   assert.deepEqual(ids(reg.planReviewer.outputs), ['review', 'pass']);
-  // A loop wire is a type match: the reviewer's blocking `review` (md) feeds the
-  // implementer's `fix` (md) — the v2 replacement for connectsTo.
   assert.equal(reg.reviewer.outputs.find((p) => p.id === 'review').type,
     reg.implementer.inputs.find((p) => p.id === 'fix').type);
 });
 
-// ── iconImage: kept when it passes the deep check, dropped (with a warning) otherwise ──
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
   let c = n;
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -289,8 +263,8 @@ test('vetIconImage: the memo is bounded and evicts the oldest entry', () => {
   const urls = Array.from({ length: 70 }, (_, i) => imageDataUrl('image/png', pngBytes(chunk('tEXt', Uint8Array.from([i, 1])))));
   for (const u of urls) assert.equal(vetIconImage(u), u);
   const settled = _iconImageDecodeCount();
-  assert.equal(vetIconImage(urls[69]), urls[69]);             // newest: still memoised
+  assert.equal(vetIconImage(urls[69]), urls[69]);
   assert.equal(_iconImageDecodeCount(), settled);
-  assert.equal(vetIconImage(urls[0]), urls[0]);               // oldest: evicted, decoded again
+  assert.equal(vetIconImage(urls[0]), urls[0]);
   assert.equal(_iconImageDecodeCount(), settled + 1);
 });

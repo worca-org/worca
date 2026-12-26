@@ -1,5 +1,3 @@
-// test/draft-release.test.mjs — the PR-state pass over runs (exactly one draft release, only after the merge), the
-// version hint, and git-info's latestTag / createDraftRelease.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, rmSync } from 'node:fs';
@@ -19,7 +17,6 @@ after(() => { for (const d of tmp) rmSync(d, { recursive: true, force: true }); 
 afterEach(() => gitInfo.reset());
 const mkTmp = () => { const d = tmpDir('worca-draft-release-repo-'); tmp.push(d); return d; };
 
-// A done run with a pull request and a stored release choice (the single-run Ship it dialog's recordRunRelease).
 let seq = 0;
 function releasedRun({ version = 'v1.12.0', target = 'main' } = {}) {
   const n = ++seq;
@@ -55,7 +52,6 @@ test('a failed create stores release_error and is never called again; a run with
   const r = releasedRun();
   const none = releasedRun({ version: null });
   const seen = []; const calls = [];
-  // Earlier tests' runs may still be pending: count this run's calls only.
   const deps = { prState: async ({ prUrl }) => { seen.push(prUrl); return 'MERGED'; }, createRelease: async (a) => { calls.push(a.prUrl); return { ok: false, error: 'tag exists' }; } };
   const out = await draftReleasesOnMerge(deps);
   assert.ok(out.failed.some((x) => x.id === r.id && x.error === 'tag exists'));

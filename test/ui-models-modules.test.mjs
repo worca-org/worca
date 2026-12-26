@@ -1,6 +1,3 @@
-// test/ui-models-modules.test.mjs — the parts of the Models page on a host of their own: which read wins, what a refused or lost
-// request says, what stops with the page, and that two of them on one page of code keep apart. The page they make together is pinned
-// by the tests that boot the app.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, LOST } from './helpers/fake-host.mjs';
@@ -14,9 +11,7 @@ import { createModelsView } from '../ui/public/models/models-page.mjs';
 const page = usePage({ beforeEach, afterEach });
 const byId = (id) => page.document.getElementById(id);
 const toasts = () => [...page.document.querySelectorAll('.toast')].map((t) => t.textContent);
-/** An answer that waits: `[route, release]`. */
 function held(body) { let release; const gate = new Promise((r) => { release = r; }); return [async () => { await gate; return body; }, release]; }
-/** What the Models page keeps for its parts. */
 const mvState = (extra = {}) => ({
   data: { models: [], predefined: [{ id: 'claude-x', label: 'X' }], plugin: [], efforts: ['low', 'high'] }, providers: null, signIn: null, copilotModels: [], pvOpen: {}, dlg: null, editing: null, prefill: null,
   returnAfterAdd: null, cat: { open: null },
@@ -105,7 +100,6 @@ test('the Jobs tab: Save sends what changed; a refusal keeps the picks and says 
   await tab.loadJobs();
   assert.equal(byId('jobs-root').firstChild, drawn);
 
-  // A read sent before the save's answer is older than it.
   Object.assign(page.answers, JOBS, { 'POST /api/settings': { runEngine: 'claude', saved: true } });
   const [route, release] = held({ runEngine: 'claude', saved: 'before' });
   page.answers['GET /api/settings'] = route;

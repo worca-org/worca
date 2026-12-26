@@ -1,7 +1,3 @@
-// test/secrets-canary.test.mjs — a canary seeded into all four stores never leaves them as text: not in any stdout,
-// stderr or log line, error, the notice file, nor any recorded runner call, across migrate, status, `status --check`,
-// doctor, ack, a refused and a successful export, and the WSL2 DPAPI path. The master key (base64 and hex) never shows
-// either, except as a DPAPI runner's stdin.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -27,7 +23,6 @@ after(() => {
 const TAG = CANARY;
 const REF = 'worca:vault:v1:';
 
-/** No canary, no seeded value, no reference and none of `secrets` (key forms) in `texts`. */
 function assertClean(texts, secrets = []) {
   const all = texts.join('\n');
   for (const s of secretSlots(TAG)) assert.ok(!all.includes(s.value), `leaked ${s.id}`);
@@ -74,7 +69,6 @@ test('the spawned CLI: migrate, status, status --check, doctor, a refused export
   await step(['secrets', 'status']);
   await step(['secrets', 'status', '--check']);
   await step(['doctor']);
-  // export and ack run only in a terminal, with the shown word typed (docs/secrets.md).
   const term = async (args, code = 0) => {
     const r = await runInTerminal(args, { env });
     assert.equal(r.code, code, `${args.join(' ')}: ${r.output}`);

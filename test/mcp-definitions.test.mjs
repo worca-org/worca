@@ -1,5 +1,3 @@
-// test/mcp-definitions.test.mjs — MCP registry definition rules (design §4.1): types, names, field keys,
-// env keys, header names, field refs and their placement, url forms, non-secret text, description.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateMcpDefinition, canonicalJson, sha256Hex, SET_ID_RE, SERVER_ID_RE, MEMBERSHIP_KEY_RE } from '../src/core/mcp/definitions.mjs';
@@ -64,7 +62,7 @@ test('names: ^[a-z][a-z0-9-]{0,19}$, worca reserved', () => {
   for (const name of ['Sentry', 'my_srv', '9x', 'a'.repeat(21), '', undefined, ['worca'], ['srv']]) {
     assert.match(validateMcpDefinition(PG, { name, source: 'manual' }).errors.join(), /name/, String(name));
   }
-  for (const name of [JSON.parse('{"toString":0}'), JSON.parse('[{"toString":0}]'), Object.create(null)]) { // coercing these throws
+  for (const name of [JSON.parse('{"toString":0}'), JSON.parse('[{"toString":0}]'), Object.create(null)]) {
     assert.match(validateMcpDefinition(PG, { name, source: 'policy' }).errors.join(), /name/);
   }
   assert.match(validateMcpDefinition(PG, { name: 'worca', source: 'manual' }).errors.join(), /reserved/);
@@ -175,15 +173,14 @@ test('url forms: string, one field ref, array; loopback http; secrets in path an
   ];
   for (const raw of ok) assert.equal(errorsOf(raw), '', JSON.stringify(raw));
   assert.deepEqual(plain(manual(http({ url: ['https://x.dev/mcp'] })).def.url), 'https://x.dev/mcp');
-  assert.equal(manual(http({ url: ['https://x.dev', '/mcp'] })).def.url, 'https://x.dev/mcp'); // all text: one string
-  assert.deepEqual(plain(manual(stdio({ args: [{ field: 'a', prefix: '', suffix: '' }], fields: [F('a')] })).def.args), [{ field: 'a' }]); // empty = none
-  // text that looks like a placeholder is no field ref: `mcpfield00x` is not ref 0 (`mcpfield0x`)
+  assert.equal(manual(http({ url: ['https://x.dev', '/mcp'] })).def.url, 'https://x.dev/mcp');
+  assert.deepEqual(plain(manual(stdio({ args: [{ field: 'a', prefix: '', suffix: '' }], fields: [F('a')] })).def.args), [{ field: 'a' }]);
   assert.doesNotMatch(errorsOf(http({ url: ['https://x.dev/mcp?org=', { field: 'a' }, '&token=mcpfield00x'], fields: [F('a', { required: true })] })), /field a is the value/);
 });
 
 test('url checks stay linear in the number of field refs (a manifest, a policy entry, the manual form)', () => {
   const query = ['https://x.dev/mcp?'];
-  for (let i = 0; i < 16000; i++) query.push({ field: 'a' }, '&token=mcpfield15999x&'); // every value holds the last ref
+  for (let i = 0; i < 16000; i++) query.push({ field: 'a' }, '&token=mcpfield15999x&');
   const path = ['https://x.dev/'];
   for (let i = 0; i < 40000; i++) path.push({ field: 's' }, '/');
   const cases = [[http({ url: query, fields: [F('a', { required: true })] }), /url: field a is the value of token: make it a secret field/],
@@ -225,7 +222,7 @@ test('id validators stop at 1024 characters and never throw on a long entry (P4 
     assert.equal(SERVER_ID_RE.test(s), false);
     assert.equal(MEMBERSHIP_KEY_RE.test(`x|${s}`), false);
   }
-  const id = (n) => `policy:${'a'.repeat(n - 9)}/x`; // a server id of n characters: at most 1024
+  const id = (n) => `policy:${'a'.repeat(n - 9)}/x`;
   assert.match(id(1024), SERVER_ID_RE);
   assert.match(`x|${id(1024)}`, MEMBERSHIP_KEY_RE);
   assert.doesNotMatch(id(1025), SERVER_ID_RE);

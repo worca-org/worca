@@ -1,5 +1,3 @@
-// test/ui-message-router.test.mjs — which server frame reaches which part of the page. The real app.js under jsdom, booted
-// once; frames come in on the socket, as the server sends them.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';

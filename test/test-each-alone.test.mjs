@@ -1,5 +1,3 @@
-// test/test-each-alone.test.mjs — tools/test-each-alone.mjs, the proof that no test depends on another's leftovers:
-// it runs each top-level test of a file on its own, and a run in which no test (or more than one) ran never counts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -11,8 +9,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const TOOLS = fileURLToPath(new URL('../tools', import.meta.url));
 const tool = () => import('../tools/test-each-alone.mjs');
 
-// The tool and the runner are spawned as a person would run them: without this file's test context or colors,
-// and without a WORCA_HOME, which only tools/test.mjs may provide to a fixture.
 const env = () => ({ ...process.env, NODE_TEST_CONTEXT: undefined, FORCE_COLOR: undefined, WORCA_HOME: undefined });
 const node = (args) => {
   const r = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 90_000, env: env() });
@@ -34,7 +30,6 @@ function withFixtures(sources, fn) {
 const lines = (...l) => `${l.join('\n')}\n`;
 const HEAD = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';";
 
-// ── listTestNames ───────────────────────────────────────────────────────────
 test('listTestNames: top-level test() and it() with a string or a plain template; .skip, .todo and subtests left out', async () => {
   const { listTestNames } = await tool();
   const source = lines(
@@ -88,7 +83,6 @@ test('listTestNames: reports a name used twice', async () => {
   assert.deepEqual(got.duplicates, ['same']);
 });
 
-// ── namePattern ─────────────────────────────────────────────────────────────
 test('namePattern: anchored, with every RegExp metacharacter escaped', async () => {
   const { namePattern } = await tool();
   assert.equal(namePattern('plain name'), '^plain name$');
@@ -104,7 +98,6 @@ test('namePattern: anchored, with every RegExp metacharacter escaped', async () 
   }
 });
 
-// ── judge ───────────────────────────────────────────────────────────────────
 const report = (tests, pass) => `✔ something (1ms)\nℹ tests ${tests}\nℹ suites 0\nℹ pass ${pass}\nℹ fail ${tests - pass}\nℹ skipped 0\n`;
 
 test('judge: exactly one test ran and passed', async () => {
@@ -126,7 +119,6 @@ test('judge: two tests, a test that did not pass, or a non-zero exit is not ok',
   assert.equal(judge({ status: 1, stdout: report(1, 1) }).ok, false, 'a failing after() hook');
 });
 
-// ── the CLI ─────────────────────────────────────────────────────────────────
 const LEFTOVER = lines(
   HEAD,
   'let seeded = false;',
@@ -160,8 +152,6 @@ test('CLI: with several files, one failing file makes the exit 1 and each file g
   assert.ok(r.stdout.includes(`each alone: 2/2 passed in ${clean}`), r.out);
 }));
 
-// A file the tool cannot prove: exit 2, with the offending line in the message. Padding puts it on line 41, and the
-// file's own path is removed before the number is looked for.
 const onLine41 = (line) => lines(HEAD, ...Array.from({ length: 38 }, () => ''), line);
 
 test('CLI: a dynamic test name exits 2 and names the line', () => withFixtures({ dynamic: onLine41('const n = 1; test(`case ${n}`, () => {});') }, ({ dynamic }) => {

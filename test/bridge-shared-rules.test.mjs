@@ -1,6 +1,3 @@
-// test/bridge-shared-rules.test.mjs — two rules the bridge states once for several callers: what a provider patch does
-// with a key (a masked echo keeps the stored one; under the credential broker a real one is refused), for all five
-// patch functions, and the message_start event both stream translators open with, byte for byte.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -33,7 +30,6 @@ const KEY = 'sk-stored-0123456789';
 const ECHO = '••••••6789';
 const block = (name) => readSettings().providers?.[name];
 
-// `seed` stores the key beside another field; `other` is a second save of that field alone.
 const KEYED = [
   { name: 'images', patch: patchImages, seed: { price: 0.04 }, other: { price: 0.05 }, what: 'store an image service key' },
   { name: 'sound', patch: patchSound, seed: {}, other: {}, what: 'store a sound key' },
@@ -132,7 +128,6 @@ test('both stream translators open with the same message_start, once: an empty a
     assert.match(t.id, /^msg_bridge_[0-9a-f]{24}$/);
     assert.equal(events.filter((e) => e.event === 'message_start').length, 1);
   }
-  // A caller that writes into one start event must not change the next one.
   const [a] = new ChatStreamTranslator({ model: 'x' }).push({ choices: [{ delta: { content: 'a' } }] });
   a.data.message.usage.input_tokens = 9;
   const [b] = new ChatStreamTranslator({ model: 'x' }).push({ choices: [{ delta: { content: 'a' } }] });

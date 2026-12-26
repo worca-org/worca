@@ -1,5 +1,3 @@
-// The diff coverage provider (`checklist: 'coverage'`): the Requirements role checks the bound R-ids, every other role
-// keeps the generic diff brief. Pure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

@@ -1,64 +1,32 @@
-// src/shared/graph/script-meta.mjs
-// Script sidecar v2 (`scripts/<key>.meta.json`, spec §3): ONE normalizer +
-// validator for the registry loader (skip + warn), the plugin validator (hard
-// error), the P2 store (400) and the inspector (live hints). Pure like
-// agent-meta.mjs, and it REUSES agent-meta's port readers with `noPromptFields`:
-// a script port is an agent port minus `as`, `directive` and `expands` — never a
-// second port grammar.
 import { PORT_ID_RE, PARAMS_PORT } from './constants.mjs';
 import { readInputs, readOutputs, readVerdict, derivePortSummary, DEFAULT_ORDER } from './agent-meta.mjs';
 import { isObj } from '../is.mjs';
 
-/** Keys share ONE namespace with agents (D16), so the shape is the agent key's.
- *  Exported: the Scripts page derives a key from the name and gates Save on it. */
 export const SCRIPT_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
-/** `#scripts/new` is the create route, and `bench` / `runtimes` are the literal
- *  segments under `/api/scripts/` — a script keyed `runtimes` saves but its own
- *  GET answers with the runtime probe, so it can never be opened. Matched
- *  case-INSENSITIVELY by the store (express routing ignores case). Here, not in
- *  script-store.mjs, so the page can refuse the same keys without src/core. */
 export const RESERVED_SCRIPT_KEYS = Object.freeze(['new', 'bench', 'runtimes']);
 const DOMAIN_RE = /^[a-z][a-z0-9-]{0,31}$/;
-/** The six agent colours, then six of the same lightness that are a SCRIPT's alone
- *  (script-wizard plan S10). Agent sidecars stay on the first six (agent-meta.mjs). */
 export const SCRIPT_COLORS = Object.freeze(['green', 'peach', 'red', 'blue', 'violet', 'amber',
   'teal', 'pink', 'indigo', 'lime', 'cocoa', 'slate']);
 const COLORS = new Set(SCRIPT_COLORS);
 const PLATFORM_KEYS = new Set(['default', 'win32', 'darwin', 'linux']);
 
-/** The three runtimes (base D2 + scripts-workbench W4). An unknown runtime is a
- *  sidecar error, never a run-time surprise. `python` additionally needs an
- *  interpreter at RUN time (workbench spec §7) — that is the runner's and the
- *  preflight's job, not the sidecar's: a python card on a python-less host is a
- *  perfectly valid card, it just cannot execute here. */
 export const SCRIPT_RUNTIMES = Object.freeze(['node', 'shell', 'python']);
-/** The languages a `code` param may declare: one per first-class program runtime. */
 export const CODE_LANGUAGES = Object.freeze(['js', 'python']);
-/** The ONE sentence every surface says when a python card cannot run on this host
- *  (workbench spec §7): the run preflight, the bench result, the composer's V4.
- *  It lives HERE because the validator is shared/isomorphic and cannot reach
- *  src/core, where the probe is. */
 export const pythonMissingSentence = (key) =>
   `script "${key}" needs python 3.8 or newer; none found on this machine (set WORCA_PYTHON)`;
 export const PARAM_TYPES = Object.freeze(['string', 'number', 'boolean', 'enum', 'command', 'code']);
-/** The param types an import shows the user before saving (D18). */
 export const CONFIRM_PARAM_TYPES = Object.freeze(['command', 'code']);
 export const MAX_PARAMS = 16;
 export const DEFAULT_TIMEOUT_MS = 600000;
 export const MIN_TIMEOUT_MS = 1000;
-/** 24 h. A timer delay above 2^31-1 ms (24.8 days) overflows and fires after ONE millisecond, so a
- *  "practically never" timeout would kill the script at once (measured, v4 T3). The cap is far below that. */
 export const MAX_TIMEOUT_MS = 86400000;
-/** Shell exit mapping (D8): 0 clean, 1 blocking, anything else an execution error. */
 export const DEFAULT_EXIT_CODES = Object.freeze({ clean: Object.freeze([0]), blocking: Object.freeze([1]) });
 
 const plainBasename = (s) => typeof s === 'string' && s.trim() !== '' && !/[\\/]/.test(s) && !s.includes('..');
 const nonEmpty = (s) => typeof s === 'string' && s.trim() !== '';
 
-/** Attribution stamps (workbench W19): 'ui' | 'cli' | 'ask:<threadId>'. */
 const MAX_BY = 80;
 
-/** A per-platform value (`file`, `command`): a string, or `{ default, win32?, darwin?, linux? }`. */
 export function resolvePlatformValue(value, platform) {
   if (typeof value === 'string') return value;
   if (!isObj(value)) return null;
@@ -83,8 +51,6 @@ function readPlatformValue(raw, field, err, check, what) {
   return bad ? null : out;
 }
 
-/** '' when `value` fits the param's type, else the reason. Shared by the sidecar
- *  default check and by V22 (a placed card's `config.params`). */
 export function paramValueError(param, value) {
   switch (param?.type) {
     case 'string': case 'command': case 'code':
@@ -155,7 +121,6 @@ export function readExitCodes(raw, err) {
   return { clean, blocking };
 }
 
-/** The §3 `mock` shape against a list of declared output ports. Returns error strings. */
 export function mockErrors(mock, outputs) {
   if (!isObj(mock)) return ['mock must be an object { summary?, verdict?, outputs? }'];
   const errors = [];
@@ -176,7 +141,6 @@ export function mockErrors(mock, outputs) {
   return errors;
 }
 
-/** Two outputs may share one filename template only with an identical type (the agent rule). */
 function sharedFilenameRule(outputs, err) {
   const typeByTemplate = new Map();
   for (const p of outputs) {
@@ -187,13 +151,6 @@ function sharedFilenameRule(outputs, err) {
   }
 }
 
-/**
- * A placed node's `config.ports` for a `ports: "config"` sidecar (D14), or a
- * sidecar's `defaultPorts` — read through the SAME readers a sidecar's own ports
- * go through. The verdict is the SIDECAR's (never in config), so `hasVerdict`
- * decides whether a conditional output is legal here.
- * @returns {{ports: {inputs:Array, outputs:Array}|null, errors: string[]}}
- */
 export function readConfigPorts(raw, { hasVerdict = false } = {}) {
   if (!isObj(raw)) return { ports: null, errors: ['ports config must be an object { inputs: [...], outputs: [...] }'] };
   const errors = [];
@@ -204,16 +161,10 @@ export function readConfigPorts(raw, { hasVerdict = false } = {}) {
   return { ports: errors.length ? null : { inputs, outputs }, errors };
 }
 
-/** Pure validation for the plugin validator and the P2 store. Silent by design — the load path warns. */
 export function validateScriptMetaV2(raw) {
   return { errors: normalizeScriptMeta(raw, { warn: () => {} }).errors };
 }
 
-/**
- * @param {object} raw parsed sidecar
- * @param {{warn?:(msg:string)=>void}} [opts]
- * @returns {{meta:object|null, errors:string[]}} meta is meaningful only when errors is empty
- */
 export function normalizeScriptMeta(raw, opts = {}) {
   const errors = [];
   const err = (msg) => errors.push(msg);
@@ -237,9 +188,6 @@ export function normalizeScriptMeta(raw, opts = {}) {
   if (!runtime) err(`runtime must be one of ${SCRIPT_RUNTIMES.join(', ')}`);
 
   const file = readPlatformValue(raw.file, 'file', err, plainBasename, 'must be a plain basename');
-  // Worded "to run" on purpose (v3 S1): the purity guard scans RAW source — comments included — and reads the
-  // module-loading keyword directly before a quote as a specifier. Keep that keyword out of every string and comment here.
-  // Both harnessed runtimes load a program FILE (node through its loader, python through importlib): both REQUIRE one.
   if ((runtime === 'node' || runtime === 'python') && !file) err(`runtime "${runtime}" requires file: the program to run`);
   const command = readPlatformValue(raw.command, 'command', err, nonEmpty, 'must be a non-empty string');
   if (runtime && runtime !== 'shell' && command) err('command is only legal on the shell runtime');
@@ -310,17 +258,11 @@ export function normalizeScriptMeta(raw, opts = {}) {
   if (verdict) meta.verdict = verdict;
   if (mock) meta.mock = mock;
   if (raw.placeable !== undefined && !raw.placeable) meta.placeable = false;
-  // Who wrote this sidecar (W19). Absent on a hand-written file and on every
-  // built-in; the store stamps both on create and `updatedBy` on every save.
   if (nonEmpty(raw.createdBy)) meta.createdBy = raw.createdBy.trim();
   if (nonEmpty(raw.updatedBy)) meta.updatedBy = raw.updatedBy.trim();
   return { errors, meta };
 }
 
-/** The params a placed card runs with (spec §4.1): sidecar defaults overlaid by
- *  `node.config.params`. No project layer in v1 (D6). Pure; resolveGraph, the
- *  resume path, the import dry-run, the offline test runner and (P1b) the
- *  inspector all read it. */
 export function effectiveScriptParams(meta, config) {
   const out = {};
   for (const p of Array.isArray(meta?.params) ? meta.params : []) if (p && p.default !== undefined) out[p.id] = p.default;
@@ -329,8 +271,6 @@ export function effectiveScriptParams(meta, config) {
   return out;
 }
 
-/** Param types a WIRE may set. `command` and `code` are what the card RUNS: they stay behind the
- *  inspector and the D18 import receipt, so no upstream node — an agent least of all — authors them. */
 export const WIRABLE_PARAM_TYPES = Object.freeze(PARAM_TYPES.filter((t) => !CONFIRM_PARAM_TYPES.includes(t)));
 // Why: cmd.exe expands %VAR% before it parses, so a shell special
 // character allowed here could run a command on Windows.
@@ -340,9 +280,6 @@ export function wirableParams(meta) {
   return (Array.isArray(meta?.params) ? meta.params : []).filter((p) => p && WIRABLE_PARAM_TYPES.includes(p.type));
 }
 
-/** True when the placed card carries the engine `params` input: the card opted in, the script has a
- *  param a wire may set, and no DECLARED input owns the id. `meta` is the REGISTRY entry — a resolved
- *  ports object already lists the port among its inputs and would read as a collision. */
 export function hasParamsPort(meta, config) {
   if (!isObj(config) || config.paramsPort !== true || !wirableParams(meta).length) return false;
   const declared = meta?.ports === 'config'
@@ -351,9 +288,6 @@ export function hasParamsPort(meta, config) {
   return !declared.some((p) => p && p.id === PARAMS_PORT.id);
 }
 
-/** Overlay the JSON a wire delivered on the engine `params` port over the card's effective params.
- *  Pure, never throws: every problem is a sentence in `errors` and the caller refuses the execution.
- *  A `null` value is "not provided" (how an agent says blank) and falls through to the card. */
 export function overlayWiredParams(meta, params, wired) {
   const base = isObj(params) ? { ...params } : {};
   if (!isObj(wired)) return { params: base, wired: [], errors: ['must be a JSON object'] };
@@ -380,11 +314,6 @@ export function overlayWiredParams(meta, params, wired) {
   return errors.length ? { params: base, wired: [], errors } : { params: out, wired: set, errors };
 }
 
-/** The run-time facts of ONE placed script card — what resolveGraph puts in `nodes[id]`, what the
- *  resume path rebuilds from a manifest cell, what the offline test runner and (P1c) the bench build for
- *  a synthetic node. ONE builder, so a fresh run, a resumed run and a bench run cannot drift apart.
- *  `meta` is the registry entry (with its `scriptPath` / `commandResolved` stamps); an absent meta
- *  yields a stub the script preflight refuses. Pure. */
 export function scriptNodeCtx(node, meta) {
   const cfg = isObj(node?.config) ? node.config : {};
   const m = isObj(meta) ? meta : {};
@@ -395,10 +324,10 @@ export function scriptNodeCtx(node, meta) {
     authoredKey: node?.key,
     meta: m,
     runtime: m.runtime ?? null,
-    file: m.scriptPath ?? null,                  // absolute, host platform (registry stamp)
-    command: m.commandResolved ?? null,          // the sidecar's, host platform; a command param overrides at run time
-    params: effectiveScriptParams(m, cfg),       // D6: no project layer in v1
-    paramsPort: hasParamsPort(m, cfg),           // the engine `params` input is on this card: the runner overlays its wire
+    file: m.scriptPath ?? null,
+    command: m.commandResolved ?? null,
+    params: effectiveScriptParams(m, cfg),
+    paramsPort: hasParamsPort(m, cfg),
     timeoutMs: Number.isInteger(cfg.timeoutMs) ? cfg.timeoutMs : (m.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     mock: isObj(cfg.mock) ? cfg.mock : (m.mock ?? null),
     config: { ...cfg },

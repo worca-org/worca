@@ -1,5 +1,3 @@
-// test/api-brand-icons.test.mjs — GET /vendor/brand-icons/:file (models-menu P1 Task 2): the icon pack's svgs one
-// file at a time; anything else, a path outside icons/ above all, is the /vendor tail's plain no-store 404.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -40,7 +38,6 @@ test('a mark of the pack is an svg image, nosniff, sandboxed, cached for a day',
     assert.equal(res.status, 200, file);
     assert.match(res.headers.get('content-type') || '', /^image\/svg\+xml/, file);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff', file);
-    // An svg opened top-level runs no script with the app's origin (the pack's svgs use inline style: no default-src).
     assert.equal(res.headers.get('content-security-policy'), 'sandbox', file);
     assert.equal(res.headers.get('cache-control'), 'public, max-age=86400', file);
     assert.match(await res.text(), /<svg/, file);

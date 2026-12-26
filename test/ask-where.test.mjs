@@ -1,5 +1,3 @@
-// test/ask-where.test.mjs — whereOf names the page a chat context comes from ("on Run · Diff"), for the server's
-// `where` block and the composer's page chip (Ask worca beside the page, Task 1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { whereOf, WHERE_PAGES, RUN_PART_LABELS } from '../src/shared/ask-where.mjs';

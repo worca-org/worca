@@ -1,5 +1,3 @@
-// test/gate-audit-actor.test.mjs — 6.3: a loop gate's audit line names who chose, not always "the user",
-// and 2.1: a gate answer is exactly {decision: 'another' | 'continue'}.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -43,7 +41,6 @@ test('3.6: three state writes failing in a row pause the run instead of running 
   assert.equal(await orch._persist(), false);
   assert.equal(paused?.reason, 'error');
   assert.match(paused.detail, /could not save its state 3 times in a row.*ENOSPC/);
-  // A write that works again resets the count.
   orch._persistWrite = async () => {};
   paused = null;
   assert.equal(await orch._persist(), true);
@@ -52,7 +49,6 @@ test('3.6: three state writes failing in a row pause the run instead of running 
   assert.equal(paused, null);
 });
 
-// Callers fire _persist() without a catch, so its own failure handling must not throw either.
 test('a pause that throws while handling failed state writes still lets _persist() resolve', async () => {
   const orch = createOrchestrator({ projectDir: gitDir('persist-pause-throws'), workflowId: 'wf_default', prompt: 'x', claude: { mock: true } });
   orch.pipeline = { id: 'p-y', dir: gitDir('persist-pause-throws-dir') };
@@ -66,8 +62,6 @@ test('a pause that throws while handling failed state writes still lets _persist
   assert.equal(await orch._persist(), false, 'a log that throws on the first failure');
 });
 
-// appendAudit and _persist never reject, so a `.catch(() => {})` after one only hides where real swallows are.
-// Calls span lines, so the scan walks each call's parentheses (skipping strings and templates) to find its end.
 function skipQuoted(src, i) {
   const q = src[i];
   for (i++; i < src.length; i++) {
@@ -84,7 +78,6 @@ function skipTemplate(src, i) {
   }
   return i;
 }
-/** The index just past the bracket that closes the code starting at i, at depth 0. */
 function skipCode(src, i, close) {
   let depth = 0;
   for (; i < src.length; i++) {
@@ -108,7 +101,7 @@ function noopTails(src) {
   for (const m of src.matchAll(/(?<![\w$])(?:appendAudit|(?:this|host)\._persist)\(/g)) {
     const lineStart = src.lastIndexOf('\n', m.index) + 1;
     const before = src.slice(lineStart, m.index);
-    if (before.includes('//') || /^\s*\/?\*/.test(before)) continue;   // a call named in a comment
+    if (before.includes('//') || /^\s*\/?\*/.test(before)) continue;
     const end = skipCode(src, m.index + m[0].length, ')');
     if (NOOP_TAIL.test(src.slice(end, end + 200))) hits.push(src.slice(0, m.index).split('\n').length);
   }

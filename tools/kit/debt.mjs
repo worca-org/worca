@@ -1,13 +1,3 @@
-// tools/kit/debt.mjs — the list of known look offenders (test/fixtures/ui-debt/), as `npm run ui:debt`.
-//   (no flag)                   counts per feature
-//   --init                      write the first list and start-counts.json; refuses when start-counts.json exists
-//   --prune                     remove entries that are no longer in the code, and lower each folder's ceiling to what
-//                               is left; never adds an entry and never raises a ceiling
-//   --move <old.css> <new.css>  rename a file's entries (and their counts when the folder changes), after checking
-//                               that each selector and property is in the new file
-// The list only shrinks: a new offender is fixed, not added. start-counts.json holds `start` (what each folder began
-// with, for the report) and `counts` (its ceiling: what is listed now, and only ever lowered by --prune), so a folder
-// that was cleared cannot grow back up to its start. See docs/design-system.md › The rule.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -17,13 +7,11 @@ import { LOOK_EXCEPTIONS } from './exceptions.mjs';
 import { debtKey, findOffenders, inlineLooks, markupIndex } from './look-rules.mjs';
 
 const START = 'start-counts.json';
-/** The guide's own lists (field size overrides, solid pressed toggles, type scale…), read by test/ui-design-language.test.mjs. */
 export const GUIDE = 'guide-rules.json';
 const NOT_A_FOLDER = new Set([START, GUIDE]);
 const SKIP_DIRS = new Set(['node_modules', 'vendor', 'fonts', 'assets']);
 const PUBLIC = 'ui/public';
 
-/** The feature folder of a CSS file: `ui/public/runs/x.css` → `runs`, a part in the root → `_root`. */
 export const folderOf = (file) => { const rest = file.replace(`${PUBLIC}/`, ''); return rest.includes('/') ? rest.split('/')[0] : '_root'; };
 
 function scripts(dir, out = []) {
@@ -36,7 +24,6 @@ function scripts(dir, out = []) {
   return out;
 }
 
-/** Read the stylesheets (the parts of /style.css, in parts.json) and every script and page of ui/public. */
 export function collect(root, exceptions = LOOK_EXCEPTIONS) {
   const pub = join(root, PUBLIC);
   const parts = JSON.parse(readFileSync(join(pub, 'parts.json'), 'utf8')).css;
@@ -49,7 +36,6 @@ export function collect(root, exceptions = LOOK_EXCEPTIONS) {
 
 const sortObj = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
 
-/** `{ folder: { file: { selector: [property] } } }` from the listed folders on disk. */
 export function readBaseline(dir) {
   const out = {};
   if (!existsSync(dir)) return out;
@@ -57,7 +43,6 @@ export function readBaseline(dir) {
   return out;
 }
 
-/** The sorted entry keys (`file | selector | property`) of every listed folder. */
 export function baselineKeys(dir) {
   const keys = [];
   for (const files of Object.values(readBaseline(dir))) for (const [file, sels] of Object.entries(files)) for (const [sel, props] of Object.entries(sels)) for (const p of props) keys.push(`${file} | ${sel} | ${p}`);
@@ -75,7 +60,6 @@ const groupByFolder = (offenders) => {
   return sortObj(out);
 };
 
-/** One selector per line, so an added entry shows in review: `"<selector>": ["prop", …]`. */
 const serialize = (files) => `{\n${Object.entries(files).map(([file, sels]) => ` ${JSON.stringify(file)}: {\n${Object.entries(sels)
   .map(([sel, props]) => `  ${JSON.stringify(sel)}: [${props.map((p) => JSON.stringify(p)).join(', ')}]`).join(',\n')}\n }`).join(',\n')}\n}\n`;
 
@@ -90,7 +74,6 @@ const readStart = (dir) => { const s = JSON.parse(readFileSync(join(dir, START),
 const writeStart = (dir, s) => writeFileSync(join(dir, START), `${JSON.stringify({ commit: s.commit, start: sortObj(s.start), counts: sortObj(s.counts) }, null, 1)}\n`);
 const copyCounts = (c) => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { ...v }]));
 
-/** Move one entry's weight from `from` to `to` in a counts map: the total is kept, and never grows past what `from` had. */
 function moveWeight(counts, from, to, kind) {
   const have = counts[from];
   const k = have && have[kind] > 0 ? kind : (have && have[kind === 'outside' ? 'local' : 'outside'] > 0 ? (kind === 'outside' ? 'local' : 'outside') : null);
@@ -99,12 +82,6 @@ function moveWeight(counts, from, to, kind) {
   (counts[to] ??= { outside: 0, local: 0 })[k] += 1;
 }
 
-/**
- * Entries in the lists at `root` that the lists at the base commit `ref` did not hold: an entry added, swapped in for
- * another, or whose value was changed. Compared without the file name, so `--move` (a stylesheet renamed) adds
- * nothing. The guide's lists (guide-rules.json, test/fixtures/design-debt.json before it) are compared by list name.
- * `{ added: [...] }`, or `{ skip: reason }` when the base has no lists yet (the commit that made them).
- */
 export function addedSinceBase(root, ref, git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 })) {
   const DIR = 'test/fixtures/ui-debt';
   let names;
@@ -127,7 +104,6 @@ function head(root) {
   try { return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(); } catch { return 'unknown'; }
 }
 
-/** Run the tool. `root` is the repo root; `log` takes one line. Returns the exit code. */
 export function runDebt(argv, { root = fileURLToPath(new URL('../..', import.meta.url)), log = console.log } = {}) {
   const dir = join(root, 'test/fixtures/ui-debt');
   const flag = argv[0];
@@ -161,7 +137,6 @@ export function runDebt(argv, { root = fileURLToPath(new URL('../..', import.met
       for (const [folder, files] of Object.entries(kept)) for (const [file, sels] of Object.entries(files)) for (const [sel, props] of Object.entries(sels)) for (const p of props) {
         (ceiling[folder] ??= { outside: 0, local: 0 })[kind.get(`${file} | ${sel} | ${p}`)] += 1;
       }
-      // Only ever lower: an entry added to the list by hand keeps its folder at the old ceiling, so the ceiling test still fails.
       for (const [folder, c] of Object.entries(ceiling)) {
         const was = start.counts[folder];
         if (!was) { delete ceiling[folder]; continue; }

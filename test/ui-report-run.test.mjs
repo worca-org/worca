@@ -1,10 +1,3 @@
-// test/ui-report-run.test.mjs — "Report this run": the preview modal History detail's
-// per-run ⋯ menu opens. Running detail does not offer it; a finished run there links
-// to its saved page instead. The modal renders the EXACT payload
-// POST /api/pipelines/:id/report returns, and nothing leaves the machine until the
-// user presses Copy, Download, or the issue link — worca itself never calls GitHub.
-//
-// The real app.js is loaded once for this file (test/helpers/shared-app-boot.mjs); boot() resets it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { previewText, REPORT_PREVIEW_DEBOUNCE_MS } from '../ui/public/report-run.mjs';
@@ -14,8 +7,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
 import { backdropClick, pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
 
-// #report-issue is a real <a href> and two tests click it. jsdom cannot navigate and prints an error for each try, which
-// would bury a real failure: the window, the last to hear a click, cancels the visit after the app has handled it.
 const app = useSharedApp({ before, beforeEach: () => {}, after }, {
   setup: (window) => window.addEventListener('click', (e) => { if (e.target.closest?.('a[href^="https:"]')) e.preventDefault(); }),
 });
@@ -35,8 +26,6 @@ const REPORT = {
 const FILED_URL = 'https://github.com/worca-org/worca/issues/512';
 const FILED = { ok: true, url: FILED_URL, labeled: true };
 
-/** The app, reset. `clipboard`: jsdom ships neither navigator.clipboard nor document.execCommand, so the copy path would
- *  report "copy failed" without one; it goes back when `t` ends. */
 async function boot({ fetchHandler, clipboard = null, t = null } = {}) {
   const ctx = await openPage({ fetchHandler });
   if (clipboard) {
@@ -46,11 +35,9 @@ async function boot({ fetchHandler, clipboard = null, t = null } = {}) {
   return ctx;
 }
 
-// ── local helpers ─────────────────────────────────────────────────────────────
 const click = (w, el) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
 const esc = (w) => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 const settle = async (w, n = 4) => { for (let i = 0; i < n; i += 1) await new Promise((r) => w.setTimeout(r, 0)); };
-/** The narrow layout, where the list and the run take turns, until `t` ends (jsdom lays nothing out). */
 const slideLayout = (w, t) => {
   const shell = w.document.getElementById('runs-shell');
   const was = shell.dataset.layout;
@@ -65,7 +52,6 @@ const jsonRes = (status, body) => Promise.resolve({
   ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body),
 });
 
-// ── the History fixtures, shaped like test/ui-history-detail.test.mjs:113-133 ──
 const DETAIL_HASH = `history/${PKEY}/${PID}`;
 
 const ROW = {
@@ -95,19 +81,9 @@ const BUDGET = {
   remainingUsd: 37.5, blocked: false,
 };
 
-/**
- * The fetch arms. ARM ORDER IS LOAD-BEARING and every history arm matches with
- * `endsWith`, never `includes` — the detail URL is a PREFIX of the /log and /diff
- * URLs, and `/api/history` is a prefix of `POST /api/history/pr`. This is
- * test/ui-history-detail.test.mjs:181-195's rule, verbatim; break it and #hist-detail
- * never paints, so `.hd-report` is null and every assertion below reads off nothing.
- * The report endpoint is matched first because it is the only POST here.
- */
 function arms({ report = REPORT, reportStatus = 200, filed = FILED, filedStatus = 200,
                 rows = [ROW], detail = DETAIL, pid = PID } = {}) {
   return (url) => {
-    // BEFORE the '/report' arm: that one matches with endsWith too, and
-    // '/report-issue' would otherwise be answered by it if the order ever flipped.
     if (url.endsWith('/report-issue')) return jsonRes(filedStatus, filed);
     if (url.endsWith('/report')) return jsonRes(reportStatus, report);
     if (url.endsWith('/api/history/pr')) return jsonRes(200, { ok: true });
@@ -120,12 +96,6 @@ function arms({ report = REPORT, reportStatus = 200, filed = FILED, filedStatus 
   };
 }
 
-/**
- * Land on History detail. Visit the Runs LIST first so /api/history delivers the
- * authoritative row: go straight to the detail hash and `record` is the minimal
- * {id, projectKey} deep-link stub, which is a different (and, for the .hd-report gate,
- * more dangerous) code path — covered separately below.
- */
 async function openHistoryDetail(ctx) {
   go(ctx.window, 'runs');
   await settle(ctx.window, 6);
@@ -142,7 +112,6 @@ async function openHistoryReport(ctx) {
   return btn;
 }
 
-/** Seed one live run and open its Running detail. */
 async function armRunning(ctx, runId) {
   const status = 'running';
   ctx.wsBox.ws.dispatch('open', {});
@@ -158,14 +127,10 @@ async function armRunning(ctx, runId) {
   await settle(ctx.window, 8);
 }
 
-// ── tests ─────────────────────────────────────────────────────────────────────
 test('the History ⋯ menu carries "Report this run"; it opens the preview modal (two opt-ins, six reasons) and reports the run PIPELINE id', async () => {
-  // One page: the ⋯ menu opens and its item is clicked once; what each step shows is
-  // recorded as it happens, and the rows read the records.
   const ctx = await boot({ fetchHandler: arms() });
   await openHistoryDetail(ctx);
   const doc = ctx.window.document;
-  // Slice 2: the bar's one ⋯ (runMoreItems) lists it; its item clicks the hidden .hd-report carrier.
   const more = doc.querySelector('#hist-detail .hd-bar-more');
   const moreHidden = more.hidden;
   click(ctx.window, more);
@@ -202,11 +167,6 @@ test('the History ⋯ menu carries "Report this run"; it opens the preview modal
 });
 
 test('a still-running pipeline reached by DEEP LINK does not offer the button', async () => {
-  // Withhold the list row: `record` is then the minimal {id, projectKey} deep-link stub
-  // with neither `status` nor `live`. isDeletableEntry is a DENY-list, so the stub ALONE
-  // reads as deletable — the gate has to judge on data.state.status (T4c). This is the
-  // one test that distinguishes isDeletableEntry(record) from
-  // isDeletableEntry({ ...record, status: st.status }). Its own pipeline: the app still holds the rows of earlier tests.
   const pid = 'def45678';
   const ctx = await boot({ fetchHandler: arms({
     pid,
@@ -237,7 +197,6 @@ test('nothing is posted until the button is pressed, and worca never calls GitHu
   click(ctx.window, ctx.window.document.querySelector('#hist-detail .hd-report'));
   await settle(ctx.window, 8);
   assert.equal(reportPosts(ctx).length, 1, 'exactly one call, to build the preview');
-  // The ONLY outbound path is the anchor the user clicks; worca itself never fetches GitHub.
   assert.equal(ctx.calls.some((c) => c.url.includes('github.com')), false,
     'worca makes no network call to GitHub');
 });
@@ -272,20 +231,11 @@ test('the issue link is inert while a rebuild is in flight', async () => {
   assert.equal(link.getAttribute('href'), REPORT.issue.url, 'and it arrives with the payload');
 });
 
-// Slice 2: the report flow is reached from the run page's one ⋯ menu, live and saved; its hidden carrier (.rd-report)
-// never shows. Run page restyle 10 (C2, C6): a failed run also offers Report in the header's finished-run group
-// (.rd-bar-result), which asks for the report; a done or stopped run's header offers none.
 test('a failed (error) run\'s Running header shows Report in its group, which asks for the report; a done or stopped one shows none; ⋯ lists Report this run', async () => {
-  // A run per status (the loop's rows): the app keeps what it knows of a run that finished.
   await checkRows(['done', 'stopped', 'error'].map((status) => ({
     name: `a ${status} run's Running header`,
     run: async () => {
-      // Its History row is still `live` (the refetch after the finish has not landed), so
-      // the Running page shows the finished run instead of handing over to the saved one.
       const ctx = await boot({ fetchHandler: arms({ rows: [{ ...ROW, live: true }] }) });
-      // `hello` is what populates `runs` and sets helloSeeded; without it routeRunDetail
-      // mounts a title-only screen, repaintRunDetail never runs, and paintRdTerminal —
-      // the thing that paints the terminal header — is never called at all.
       const runId = `run-report-${status}`;
       await armRunning(ctx, runId);
       const doc = ctx.window.document;
@@ -295,7 +245,6 @@ test('a failed (error) run\'s Running header shows Report in its group, which as
 
       ctx.dispatch({ type: 'state', runId, status });
       await settle(ctx.window, 8);
-      // The bar controls end the header's title row (barIntoHeader), so the hidden ⋯ carrier sits in the header too.
       const header = doc.querySelector('#run-detail .rd-header');
       const shown = (b) => !b.hidden && !b.closest('[hidden]');
       assert.ok(doc.querySelector('#run-detail .rd-row1 > .rd-bar-end .run-menu-carriers[hidden] .rd-report'),
@@ -317,7 +266,7 @@ test('a failed (error) run\'s Running header shows Report in its group, which as
       more.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));
       const items = [...doc.querySelectorAll('body > .wfv-menu .menu-item')].map((b) => b.querySelector('.wfv-menu-l').textContent);
       assert.ok(items.includes('Report this run'), 'the ⋯ lists Report this run');
-      more.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));   // a second ⋯ click closes it
+      more.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));
       if (status === 'error') {
         assert.equal(reportPosts(ctx).length, 0);
         click(ctx.window, heads[0]);
@@ -331,8 +280,6 @@ test('a failed (error) run\'s Running header shows Report in its group, which as
 
 test('Escape closes the report modal WITHOUT navigating the detail screen away', async (t) => {
   const ctx = await boot({ fetchHandler: arms() });
-  // Slide: there the saved run's own Escape WOULD navigate to #runs (side by side it does
-  // nothing on the glance), so a leak past the modal's guard shows in the hash.
   slideLayout(ctx.window, t);
   await openHistoryReport(ctx);
   const before = ctx.window.location.hash;
@@ -344,16 +291,8 @@ test('Escape closes the report modal WITHOUT navigating the detail screen away',
     'the capture-phase guard must bail while the report modal is open');
 });
 
-// #report-modal is a top-level `position:fixed;inset:0` overlay with a live document
-// keydown listener — the same class as #stop-modal and #ship-it-modal, and those are
-// torn down on the way out in three places (router.mjs showView, run-page/live-page.mjs closeRunDetail,
-// closeHistDetail). Leaving the screen with one up floats a full-screen dialog for a
-// run the user has navigated away from over an unrelated view, and a pending debounce
-// can still POST /report for it.
 test('leaving the saved run (back to the Runs list, or another view) tears the report modal down', async (t) => {
   const ctx = await boot({ fetchHandler: arms() });
-  // The detail -> list hop exists in the narrow slide layout only: side by side a bare
-  // #runs reopens the remembered run (this one), so it does not mean "the list" there.
   slideLayout(ctx.window, t);
   await checkRows([
     { name: 'going back to the Runs list tears the report modal down', run: async () => {
@@ -369,7 +308,6 @@ test('leaving the saved run (back to the Runs list, or another view) tears the r
         'detail -> list stays inside the Runs view, so closeHistDetail is what must close it');
     } },
     { name: 'switching views tears the report modal down', run: async () => {
-      // History detail -> another view: the modal must not outlive the screen it opened on.
       await openHistoryReport(ctx);
       const modal = ctx.window.document.getElementById('report-modal');
       assert.equal(modal.classList.contains('hidden'), false, 'the modal is up on History detail');
@@ -382,14 +320,7 @@ test('leaving the saved run (back to the Runs list, or another view) tears the r
   ]);
 });
 
-// D24 covers a rebuild that is in flight; a rebuild that is merely PENDING behind the
-// debounce is exactly as stale. Between the keystroke and the timer the link
-// still carries the href built from the previous text, and mousedown on it fires that
-// href — the precise failure the `input` binding was chosen to avoid.
 test('a pending (debounced) rebuild makes the issue link, Copy JSON and Create inert until the fresh payload lands, which carries the typed text (D24)', async (t) => {
-  // One page: one keystroke, then the link, Copy JSON and Create are all tried inside the
-  // debounce and Create again after it. What each step shows is recorded as it happens,
-  // and the rows read the records.
   const copied = [];
   const ctx = await boot({ t, fetchHandler: arms(),
     clipboard: { writeText: async (text) => { copied.push(text); } } });
@@ -404,8 +335,6 @@ test('a pending (debounced) rebuild makes the issue link, Copy JSON and Create i
     box.value = 'the reviewer looped forever';
     box.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
 
-    // SAME TICK as the keystroke — the debounce has not run, so the payload behind the
-    // link is the one built without this text.
     pendingHasHref = link.hasAttribute('href');
     click(ctx.window, link);
     click(ctx.window, ctx.window.document.getElementById('report-copy'));
@@ -444,8 +373,6 @@ test('a pending (debounced) rebuild makes the issue link, Copy JSON and Create i
 });
 
 test('typing rebuilds the preview once after 1 s of quiet, and a control change inside the wait rebuilds at once and supersedes the queued rebuild', async (t) => {
-  // One page: the first row's rebuild has landed before the second row types, and each
-  // row counts the posts from its own start.
   const ctx = await boot({ fetchHandler: arms() });
   await openHistoryReport(ctx);
   await checkRows([
@@ -458,13 +385,6 @@ test('typing rebuilds the preview once after 1 s of quiet, and a control change 
         const box = ctx.window.document.getElementById('report-expectation');
         box.value = 'the diff swallowed my change';
         box.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
-        // A FRACTION of the window, not a few zero-delay macrotasks and not the full
-        // constant. Settling on zero-delay ticks passes for any delay above ~0, and
-        // waiting the whole constant would move in lockstep with whatever app.js does —
-        // both let a hardcoded 250 back in unnoticed. A quarter of the way in is far
-        // past a regression and far short of the real delay, so the assert polices the
-        // WIRING (app.js must use REPORT_PREVIEW_DEBOUNCE_MS) rather than restating the
-        // number. The `assert.equal` above still pins the value itself.
         await timers.advance(REPORT_PREVIEW_DEBOUNCE_MS / 4);
         await timers.settle(8);
         assert.equal(reportPosts(ctx).length, before,
@@ -489,7 +409,6 @@ test('typing rebuilds the preview once after 1 s of quiet, and a control change 
         box.value = 'the diff swallowed my change';
         box.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
 
-        // Inside the 1s window: switching the reason rebuilds at once, as it always has.
         const reason = ctx.window.document.getElementById('report-reason');
         reason.value = reason.options[1].value;
         reason.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
@@ -498,7 +417,6 @@ test('typing rebuilds the preview once after 1 s of quiet, and a control change 
         assert.equal(preview.textContent, previewText(REPORT.payload),
           'and the fresh JSON is on screen — not the building placeholder');
 
-        // Past the point where the textarea's own timer would have fired.
         await timers.advance(REPORT_PREVIEW_DEBOUNCE_MS + 50);
         await timers.settle(8);
         assert.equal(reportPosts(ctx).length, before + 1,
@@ -525,7 +443,7 @@ test('Copy JSON, and opening the issue link, put the exact preview text on the c
         'clipboard === preview, byte for byte');
     } },
     { name: 'opening the issue link copies the JSON first, so the body is not lying', run: async () => {
-      copied.length = 0;                          // the first row's copy is not this row's
+      copied.length = 0;
       click(ctx.window, ctx.window.document.getElementById('report-issue'));
       await settle(ctx.window, 4);
       assert.equal(copied.length, 1, 'the JSON is on the clipboard before GitHub opens (D23)');
@@ -544,12 +462,6 @@ test('a failed build shows an inline error and leaves the modal usable', async (
     'and the link stays inert');
 });
 
-// ── "Create GitHub issue" ─────────────────────────────────────────────────────
-// The primary action files the issue through the server (`gh issue create`), so the
-// full JSON report rides along instead of being pasted by hand. #report-issue — the
-// prefilled browser link — survives as the fallback, revealed only when gh fails.
-
-/** A stand-in for the tab the click opens; jsdom implements no real window.open. */
 function stubTab(window, t) {
   restoreAfter(t, window, 'open');
   const tab = { location: null, closed: false, close() { this.closed = true; } };
@@ -560,8 +472,6 @@ function stubTab(window, t) {
 const createBtn = (w) => w.document.getElementById('report-create-issue');
 
 test('Create GitHub issue opens the tab synchronously in the click, files via the server (reason/include) and points the tab at the new issue; the browser never calls GitHub', async (t) => {
-  // One page with a gated /report-issue: the click runs once, the tab count is read the
-  // moment the click handler returns, then the gate opens; the rows read what was recorded.
   let release;
   const gate = new Promise((r) => { release = r; });
   const base = arms();
@@ -590,8 +500,6 @@ test('Create GitHub issue opens the tab synchronously in the click, files via th
         'the browser still never talks to GitHub — the server holds the gh login');
     } },
     { name: 'the tab is opened synchronously, before the request is awaited', run: () => {
-      // A popup blocker only honours window.open inside the user gesture. Opening it
-      // after `await fetch` loses the gesture and the new tab is silently eaten.
       assert.equal(openedInClick, 1, 'the tab exists the moment the click handler runs');
     } },
   ]);
@@ -636,7 +544,7 @@ test('a blocked popup still hands the reporter the created issue', async (t) => 
   const ctx = await boot({ fetchHandler: arms() });
   await openHistoryReport(ctx);
   restoreAfter(t, ctx.window, 'open');
-  ctx.window.open = () => null;   // what a popup blocker returns
+  ctx.window.open = () => null;
 
   click(ctx.window, createBtn(ctx.window));
   await settle(ctx.window, 8);
@@ -675,13 +583,12 @@ test('Report this run: while the issue is filing, Cancel and Escape wait; once f
   const doc = ctx.window.document;
   const modal = doc.getElementById('report-modal');
   stubTab(ctx.window, t);
-  // Written before Create: a change until it is filed, then part of the issue — nothing left to lose.
   const timers = useAppTimers(t);
   try {
     const ta = doc.getElementById('report-expectation');
     ta.value = 'it should have stopped';
     ta.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
-    await timers.advance(REPORT_PREVIEW_DEBOUNCE_MS + 50);   // the preview rebuilds with it: Create is ready again
+    await timers.advance(REPORT_PREVIEW_DEBOUNCE_MS + 50);
     await timers.settle(8);
   } finally {
     t.mock.timers.reset();

@@ -1,7 +1,3 @@
-// test/resume-base-check.test.mjs — the opt-in resume base check inside resumeRun (#527, plan
-// §5.5, D7): 409 base-moved / base-missing only for callers that send baseCheck, measured from
-// the recorded remote tip, never for defrag runs, and a cancellable check defers the cost-cap
-// override write. Real bare origin; HOME sandboxed before the server import.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -66,7 +62,6 @@ async function world() {
   await addProject({ name: `p${n}`, path: `${dir}-a` });
   return { a: `${dir}-a`, push, sha: (ref) => g(`${dir}-a`, 'rev-parse', ref) };
 }
-/** A paused, resumable pipeline of `dir` whose branch record is `branch`. */
 const paused = (dir, branch, extra = {}) => seedPipeline(dir, { status: 'paused', branch,
   resumePoint: { version: 2, kind: 'boundary', ...(extra.resumePoint || {}) }, ...(extra.state || {}) });
 const resume = (body) => fetch(`${base}/api/resume`, {
@@ -148,7 +143,7 @@ test('measured from the recorded remote tip: 2 behind at start + 1 new upstream 
   const remoteAtStart = w.sha('origin/dev');
   const { id } = await paused(w.a, { source: 'dev', feature: 'worca/f4', baseSha: localAtStart, sync: { remote: 'origin', remoteSha: remoteAtStart, result: 'disabled' } });
   await w.push(1);
-  await ageFetchHead(w.a);                     // past the 45 s TTL: the check fetches
+  await ageFetchHead(w.a);
   const r = await resume({ pipelineId: id, baseCheck: true });
   assert.equal(r.status, 409);
   assert.equal((await r.json()).members[0].movedBy, 1);
@@ -261,7 +256,6 @@ test('a resume that goes live while the base check fetches: the second resume is
   const start = w.sha('dev');
   const { id } = await paused(w.a, { source: 'dev', feature: 'worca/f7', baseSha: start, sync: { remote: 'origin', remoteSha: start } });
   gitSync.setRunner((args, opts) => {
-    // Another Resume wins the race while this one waits on its fetch.
     if (args[0] === 'fetch') runs.set('racer', { id: 'racer', pipelineId: id, status: 'running', events: [] });
     return gitSync.defaultRun(args, opts);
   });

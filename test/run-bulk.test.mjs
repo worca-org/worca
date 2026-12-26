@@ -1,4 +1,3 @@
-// test/run-bulk.test.mjs — which runs Stop / Archive / Delete apply to (spec §3.2), and the server runner
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bulkVerdict, planBulk, bulkConfirm, heldConfirm, leftAloneText, leftBehindText } from '../src/shared/run-bulk.mjs';

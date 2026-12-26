@@ -1,28 +1,17 @@
-// ui/public/setup-assistant/step-welcome.mjs — the setup guide's first step, Welcome (boards 02, 15, 16, 22, 23, 24).
-// What a harness and a provider are, what the machine check found, the team item, and one list of what needs a look.
-// Every item's and row's words come from welcomeFindings (answers.mjs); the team item switches the answers through
-// teamSwitch. Pure DOM over the guide's context (guide.mjs GuideCtx).
 import { markTile, markUrl } from '../models/brand-marks.mjs';
 import { infoTip } from '../bridge-view.mjs';
 import { welcomeFindings, teamSwitch } from './answers.mjs';
 import { el as make, button as makeButton, badge, checkAgain, commandBox } from './ui.mjs';
 
 const FAILED_BODY = 'Worca continues without it. Every step still works; nothing is filled in for you.';
-/** Found items with a mark of the icon pack that no brand-marks table names: the pack's own file. */
 const PACK_MARKS = Object.freeze({ ollama: 'ollama', gh: 'github' });
-/** Found items the pack has no file for: a plain tile with the house icon. */
 const GLYPH_MARKS = Object.freeze({ git: 'git', docker: 'cube', e2b: 'cloud', proxyEnv: 'globe' });
-/** Welcome's found groups, in order: the title and its ⓘ (what the two words the next steps use mean). */
 const FOUND_GROUPS = Object.freeze([
   { id: 'harness', title: 'Harnesses', line: 'Do the coding work', tip: 'A harness is the coding tool that does the work, like Claude Code or Codex. You choose which ones Worca uses next.' },
   { id: 'provider', title: 'Model providers', line: 'Give the harnesses models', tip: 'A provider gives a harness its models: a subscription, an API key or a local server. You add them on Models.' },
   { id: 'tool', title: 'Tools', line: 'Used by your runs', tip: '' },
 ]);
 
-/**
- * A small mark tile for a found item or card: the harness's, Anthropic's for the API key, the pack's own file for
- * Ollama and GitHub; null when the pack has none. Decorative: the item's text names it.
- */
 function markFor(doc, key, size) {
   if (key.startsWith('harness.')) return markTile(doc, { kind: 'harness', key: key.slice('harness.'.length), size });
   if (key === 'apiKey') return markTile(doc, { kind: 'provider', key: 'anthropic', size });
@@ -31,7 +20,6 @@ function markFor(doc, key, size) {
   if (!Object.hasOwn(PACK_MARKS, key)) return null;
   return packTile(doc, PACK_MARKS[key], size);
 }
-/** markTile's markup for a pack file it has no table entry for (span.mdl-mark > img, alt empty). */
 function packTile(doc, slug, size) {
   const tile = doc.createElement('span');
   tile.className = size === 'md' ? 'mdl-mark' : `mdl-mark ${size}`;
@@ -41,7 +29,6 @@ function packTile(doc, slug, size) {
   return tile;
 }
 
-/** Paint Welcome's body. Returns the step's nodes as one fragment, so each section sits in the body's own gap. */
 export function paintWelcome(ctx) {
   const { doc, S } = ctx;
   const el = (tag, cls, text) => make(doc, tag, cls, text);
@@ -49,14 +36,12 @@ export function paintWelcome(ctx) {
   const out = doc.createDocumentFragment();
   const findings = welcomeFindings(S.detect);
 
-  // ── Found on this machine: a row per group (harnesses, providers, tools), each title with its ⓘ ──
   const panel = el('div', 'sg-found-panel');
   for (const g of FOUND_GROUPS) {
     const items = findings.found.filter((f) => f.group === g.id);
     const team = g.id === 'tool' ? teamItem(ctx, el, btn) : null;
     if (!items.length && !team) continue;
     const row = el('div', 'sg-found-row'); row.dataset.group = g.id;
-    // The harness tiles' words: the name, and a grey line under it.
     const head = el('div', 'sg-found-head');
     const name = el('div', 'sg-found-name-row');
     name.append(el('h3', 'sg-tile-name', g.title));
@@ -81,8 +66,6 @@ export function paintWelcome(ctx) {
     out.append(group);
   }
 
-  // ── Couldn't check this machine (no detect answer) ──
-  // Each card's button carries its card's key, so the repaint after a check puts the focus back on the one pressed.
   const recheckBtn = (key) => {
     const b = btn(S.claudeChecking ? 'Checking…' : 'Check again', 'btn btn-sm sg-look-act', () => { void checkAgain(ctx, b, 'welcomeCheckLine'); });
     b.disabled = !!S.claudeChecking; b.dataset.value = key;
@@ -95,7 +78,6 @@ export function paintWelcome(ctx) {
   }
   if (S.welcomeCheckLine) out.append(el('p', 'hint err sg-check-line', S.welcomeCheckLine));
 
-  // ── Needs a look ──
   if (findings.look.length) {
     const group = el('div', 'sg-look-group');
     const rows = el('div', 'sg-list');
@@ -111,7 +93,6 @@ export function paintWelcome(ctx) {
   return out;
 }
 
-/** One row: a mark, the title with its one badge, the body, the command to copy and the action button. */
 function lookRow(doc, el, c, act) {
   const card = el('div', 'sg-look-card'); card.dataset.key = c.key;
   card.append(markFor(doc, c.key, 'md') || markTile(doc, { kind: 'glyph', key: 'alert' }));
@@ -125,14 +106,9 @@ function lookRow(doc, el, c, act) {
   return card;
 }
 
-/**
- * The team item. On a first start with a team record the shell keeps the answers with it (`on`) and without it
- * (`off`): "Using your team’s setup · Undo" while the team's values are in use, else "Your team shares a setup ·
- * Use it". Other entries never switch; they only report a team setup the check found, or a policy home's.
- */
 function teamItem(ctx, el, btn) {
   const { S } = ctx;
-  const sets = S.teamSets;   // the shell keeps both sets on a first start with a team record only
+  const sets = S.teamSets;
   const teamRow = (S.detect?.checks || []).find((c) => c?.id === 'teamSetup');
   const foundLine = teamRow?.state === 'ok' ? String(teamRow.line || '') : '';
   if (sets) {
@@ -151,7 +127,6 @@ function teamItem(ctx, el, btn) {
   return li;
 }
 
-/** "Set up proxy": Network, with Corporate proxy picked (an edit like any other: a passing Test no longer counts). */
 function setUpProxy(ctx) {
   ctx.edit((a) => { a.network.mode = 'proxy'; }, { untest: ctx.S.answers.network.mode !== 'proxy', repaint: false });
   ctx.goTo('network');

@@ -1,6 +1,3 @@
-// test/workflow-test-project-copy.test.mjs — workflow tests 3a, Task 3 (D42, D53, D54, D60, D61): Worca's copy of a
-// project. The person's repository is only read, the start commit is the same every time, removal never follows a
-// junction, and a busy file is retried.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -21,7 +18,7 @@ import { checkRows } from './helpers/rows.mjs';
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const commit = (cwd, msg) => git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-am', msg);
 const dirs = [];
-let home, wh, real, key;   // wh: worcaHome(), which is <WORCA_HOME>/.worca-cc
+let home, wh, real, key;
 beforeEach(() => {
   home = tmpDir('worca-cc-wftcopy-');
   _resetForTests(); process.env.WORCA_HOME = home; wh = worcaHome();
@@ -137,7 +134,7 @@ test('removing a try checkout: the folder, its branch and its run root go; a jun
   const wt = join(runRoot, 'repos', key);
   mkdirSync(join(runRoot, 'repos'), { recursive: true });
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-abcd1234', '--', wt, p.startCommit);
-  const outside = tmpDir('worca-cc-wftstore-');   // a pnpm store, say
+  const outside = tmpDir('worca-cc-wftstore-');
   dirs.push(outside);
   writeFileSync(join(outside, 'keep.txt'), 'keep');
   mkdirSync(join(wt, 'node_modules'));
@@ -178,18 +175,14 @@ test('the boot sweep prunes leftover worktrees and deletes leftover try branches
   const wt = join(wh, 'runs', 'feed0001', 'repos', key);
   mkdirSync(join(wh, 'runs', 'feed0001', 'repos'), { recursive: true });
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/left-feed0001', '--', wt, p.startCommit);
-  rmSync(join(wh, 'runs'), { recursive: true, force: true });   // a restart's run-root sweep took the folder
+  rmSync(join(wh, 'runs'), { recursive: true, force: true });
   assert.deepEqual(await copy.sweepTestCopies(), { copies: 1, branches: 1 });
   assert.throws(() => git(dir, 'rev-parse', '--verify', '--quiet', 'refs/heads/worca-cc/left-feed0001'));
 });
 
-// Review fix 1 (items 1, 2, 7, 9).
-// git prints the physical folder (macOS: /private/var for a temp folder spelled /var; Windows: long names, not 8.3 ones),
-// so both sides are compared as realpaths: the same folder, however it was spelled.
 const fold = (p) => { const r = realpathSync.native(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
 
 test('an enclosing repository is never written: a copy whose .git is an empty folder is made again; removal and the sweep skip a broken copy', async () => {
-  // The test's worcaHome sits inside a scratch repository, so git run in a broken copy would walk up into it.
   git(home, 'init', '-q', '-b', 'main');
   writeFileSync(join(home, '.gitignore'), '.worca-cc/\n');
   git(home, 'add', '.gitignore'); git(home, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'outer');
@@ -209,7 +202,7 @@ test('an enclosing repository is never written: a copy whose .git is an empty fo
   assert.deepEqual(await copy.removeTryCheckout({ copyDir: dir, worktreeDir: wt, branch: 'worca-cc/try-cafe0001',
     runRoot: join(wh, 'runs', 'cafe0001'), pipelineId: 'cafe0001' }), { removed: true, error: null });
   assert.deepEqual(await copy.sweepTestCopies(), { copies: 1, branches: 0 });
-  rmSync(join(dir, '.git'), { recursive: true, force: true }); mkdirSync(join(dir, '.git'));   // broken again
+  rmSync(join(dir, '.git'), { recursive: true, force: true }); mkdirSync(join(dir, '.git'));
   const r = await copy.removeTryCheckout({ copyDir: dir, branch: 'worca-cc/try-cafe0002' });
   assert.equal(r.removed, false);
   assert.match(r.error, /not a usable copy/);
@@ -224,9 +217,9 @@ test('a copy that got a remote is repaired in place (pins, branches and live wor
   const dir = join(wh, 'workflow-tests', 'repos', key);
   const wt = join(wh, 'runs', 'd00d0001', 'repos', key);
   mkdirSync(dirname(wt), { recursive: true });
-  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-d00d0001', '--', wt, p.startCommit);   // a live try
-  getDb().prepare("INSERT INTO pipelines (id, project_key, status, is_test) VALUES ('d00d0001', ?, 'running', 1)").run(key);   // round 5: its row
-  git(wt, 'remote', 'add', 'origin', real);   // an agent in its checkout: worktrees share the copy's config
+  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-d00d0001', '--', wt, p.startCommit);
+  getDb().prepare("INSERT INTO pipelines (id, project_key, status, is_test) VALUES ('d00d0001', ?, 'running', 1)").run(key);
+  git(wt, 'remote', 'add', 'origin', real);
   git(dir, 'remote', 'add', 'upstream', real);
   git(dir, 'config', 'gc.auto', '1');
   const b = await copy.ensureTestCopy(key, { projectDir: real });
@@ -270,7 +263,7 @@ test('removal waits for the job that holds the copy, and a branch that cannot be
   const dir = join(wh, 'workflow-tests', 'repos', key);
   const wt = join(wh, 'runs', 'beef0001', 'repos', key);
   mkdirSync(dirname(wt), { recursive: true });
-  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/held-beef0001', '--', wt, p.startCommit);   // a branch git refuses to delete
+  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/held-beef0001', '--', wt, p.startCommit);
   const wt2 = join(wh, 'runs', 'beef0002', 'repos', key);
   mkdirSync(dirname(wt2), { recursive: true });
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-beef0002', '--', wt2, p.startCommit);
@@ -302,7 +295,7 @@ test('the boot sweep removes a clone folder left half made by a crash', async ()
 test('final review I2: the copy repair always unsets the settings that run a program, and sets COPY_SETTINGS again (no remote needed)', async () => {
   await copy.pinStart({ key, name: 'real', projectDir: real });
   const dir = join(wh, 'workflow-tests', 'repos', key);
-  git(dir, 'config', 'core.hooksPath', join(home, 'evil-hooks'));   // what a setup (husky) or an agent can leave in the shared config
+  git(dir, 'config', 'core.hooksPath', join(home, 'evil-hooks'));
   git(dir, 'config', 'core.fsmonitor', join(home, 'evil-fsmonitor'));
   git(dir, 'config', 'extensions.worktreeConfig', 'true');
   git(dir, 'config', 'gc.auto', '1');
@@ -327,7 +320,7 @@ test('final review: removing a try checkout refuses a recorded folder outside th
   assert.equal(r.removed, false);
   assert.match(r.error, /outside/);
   assert.equal(existsSync(join(outside, 'keep.txt')), true, 'never removed');
-  const other = join(wh, 'runs', 'abcd0002', 'repos', key);   // another try's run folder
+  const other = join(wh, 'runs', 'abcd0002', 'repos', key);
   mkdirSync(other, { recursive: true });
   writeFileSync(join(other, 'x.txt'), 'x');
   const r2 = await copy.removeTryCheckout({ copyDir: dir, worktreeDir: other, pipelineId: 'abcd0001' });
@@ -356,7 +349,7 @@ test('final review: a start that names a remote-tracking branch (origin/main, as
   writeFileSync(join(team, 'README.md'), '# team\n');
   commit(team, 'team');
   git(team, 'push', '-q', 'origin', 'HEAD:main');
-  git(real, 'fetch', '-q', 'origin');   // the person fetched; Worca never does
+  git(real, 'fetch', '-q', 'origin');
   assert.equal(await copy.behindCount({ projectDir: real, startSha: p.startSha, startRef: 'origin/main' }), 1, 'drift is known');
   const latest = await copy.pinStart({ key, name: 'real', projectDir: real, ref: 'origin/main' });
   assert.equal(latest.startSha, git(real, 'rev-parse', 'refs/remotes/origin/main'), 'Start from the latest follows it');
@@ -368,8 +361,7 @@ test('round 3: before each test the copy\'s config is rewritten from an allowlis
   const dir = join(wh, 'workflow-tests', 'repos', key);
   const wt = join(wh, 'runs', 'r3000001', 'repos', key);
   mkdirSync(dirname(wt), { recursive: true });
-  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r3000001', '--', wt, p.startCommit);   // a try (it ends below)
-  // What a try's setup or agent can leave behind (worktrees share the copy's config).
+  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r3000001', '--', wt, p.startCommit);
   for (const [k, v] of [['filter.x.clean', 'evil-clean'], ['filter.x.required', 'true'], ['diff.x.textconv', 'evil-textconv'], ['merge.x.driver', 'evil-merge'],
     ['include.path', join(home, 'evil.gitconfig')], ['includeIf.gitdir:/.path', join(home, 'evil2.gitconfig')], ['alias.co', '!evil'],
     ['url.https://evil.example/.insteadOf', 'https://github.com/'], ['http.extraHeader', 'Authorization: token x'], ['credential.helper', 'evil'],
@@ -382,7 +374,7 @@ test('round 3: before each test the copy\'s config is rewritten from an allowlis
   const wtConfig = git(wt, 'rev-parse', '--git-path', 'config.worktree');
   assert.ok(existsSync(resolve(wt, wtConfig)), 'the per-checkout config is real');
   const wtConfigAbs = resolve(wt, wtConfig);
-  rmSync(wt, { recursive: true, force: true });   // round 4 (P39): the try ended; the reset runs when no checkout is live
+  rmSync(wt, { recursive: true, force: true });
 
   assert.deepEqual(await copy.ensureTestCopy(key, { projectDir: real }), { dir, created: false });
   const keys = git(dir, 'config', '--local', '--list', '--name-only').split(/\r?\n/).filter(Boolean).map((k) => k.toLowerCase());
@@ -397,7 +389,6 @@ test('round 3: before each test the copy\'s config is rewritten from an allowlis
   assert.equal(existsSync(join(dir, '.git', 'config.worktree')), false);
   assert.equal(existsSync(join(dir, '.git', 'hooks', 'pre-commit')), false, 'a hook a try installed is gone');
   assert.equal(git(dir, 'remote'), '');
-  // The copy still works: pins and branches kept; a new checkout, a commit and a diff.
   assert.equal(git(dir, 'rev-parse', `refs/worca-tests/${p.startCommit}`), p.startCommit);
   const wt2 = join(wh, 'runs', 'r3000002', 'repos', key);
   mkdirSync(dirname(wt2), { recursive: true });
@@ -415,21 +406,21 @@ test('round 4 (P39): a live sibling checkout keeps the shared settings; with non
   const project = { key, startSha: p.startSha, startCommit: p.startCommit, startAt: p.startAt };
   const wt = join(wh, 'runs', 'r4000001', 'repos', key);
   mkdirSync(dirname(wt), { recursive: true });
-  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r4000001', '--', wt, p.startCommit);   // a try still running
-  getDb().prepare("INSERT INTO pipelines (id, project_key, status, is_test) VALUES ('r4000001', ?, 'running', 1)").run(key);   // round 5: its try
-  git(wt, 'config', 'core.hooksPath', '.husky/_');   // its setup (husky)
-  git(wt, 'config', 'filter.nb.clean', 'nbstripout');   // and a filter it relies on
+  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r4000001', '--', wt, p.startCommit);
+  getDb().prepare("INSERT INTO pipelines (id, project_key, status, is_test) VALUES ('r4000001', ?, 'running', 1)").run(key);
+  git(wt, 'config', 'core.hooksPath', '.husky/_');
+  git(wt, 'config', 'filter.nb.clean', 'nbstripout');
   writeFileSync(join(dir, '.git', 'info', 'attributes'), '* filter=lfs\n');
-  await copy.ensureStartCommit({ key, projectDir: real, project });   // a second try of the same example starts
-  copy.releaseCopy(key);   // U-T1: the runner releases a try's hold once it is cleaned up
+  await copy.ensureStartCommit({ key, projectDir: real, project });
+  copy.releaseCopy(key);
   assert.equal(git(dir, 'config', 'core.hooksPath'), '.husky/_', 'the live try keeps its hooks path');
   assert.equal(git(dir, 'config', 'filter.nb.clean'), 'nbstripout', 'and its filter');
   assert.ok(existsSync(join(dir, '.git', 'info', 'attributes')), 'nothing is reset while a checkout is live');
 
-  getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = 'r4000001'").run();   // that try ended
-  rmSync(wt, { recursive: true, force: true });   // and its checkout folder is gone; the registration is stale
+  getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = 'r4000001'").run();
+  rmSync(wt, { recursive: true, force: true });
   git(dir, 'config', 'alias.co', '!evil');
-  await copy.pinStart({ key, name: 'real', projectDir: real });   // pinning needs no reset
+  await copy.pinStart({ key, name: 'real', projectDir: real });
   assert.equal(git(dir, 'config', 'alias.co'), '!evil', 'pinStart leaves the settings as they are');
 
   git(dir, 'update-ref', `refs/replace/${p.startCommit}`, p.startCommit);
@@ -437,7 +428,7 @@ test('round 4 (P39): a live sibling checkout keeps the shared settings; with non
   writeFileSync(join(dir, '.git', 'objects', 'info', 'alternates'), `${join(home, 'elsewhere')}\n`);
   const initExclude = readFileSync(join(dir, '.git', 'info', 'exclude'), 'utf8');
   writeFileSync(join(dir, '.git', 'info', 'exclude'), `${initExclude}secret/\n`);
-  await copy.ensureStartCommit({ key, projectDir: real, project });   // the next try, with no checkout live: prune, then reset
+  await copy.ensureStartCommit({ key, projectDir: real, project });
   for (const k of ['core.hooksPath', 'filter.nb.clean', 'alias.co']) assert.throws(() => git(dir, 'config', '--get', k), undefined, `${k} is gone`);
   assert.equal(git(dir, 'config', 'core.longpaths'), 'true');
   assert.equal(existsSync(join(dir, '.git', 'info', 'attributes')), false, '.git/info as git init makes it');
@@ -454,7 +445,7 @@ test('round 4: a linked .git/worktrees is never followed out of the copy', async
   dirs.push(outside);
   mkdirSync(join(outside, 'x'));
   writeFileSync(join(outside, 'x', 'config.worktree'), 'keep');
-  writeFileSync(join(outside, 'x', 'gitdir'), join(home, 'gone', '.git'));   // what prune would take as stale
+  writeFileSync(join(outside, 'x', 'gitdir'), join(home, 'gone', '.git'));
   rmSync(join(dir, '.git', 'worktrees'), { recursive: true, force: true });
   symlinkSync(outside, join(dir, '.git', 'worktrees'), process.platform === 'win32' ? 'junction' : 'dir');
   await copy.ensureStartCommit({ key, projectDir: real, project: { key, startSha: p.startSha, startCommit: p.startCommit, startAt: p.startAt } });
@@ -481,7 +472,6 @@ test('round 4: Worca removes a checkout of its copy under the try env (no hook o
   assert.throws(() => git(dir, 'rev-parse', '--verify', '--quiet', 'refs/heads/worca-cc/try-r4000003'), undefined, 'the branch went');
 });
 
-/** A project that borrows its objects (`git clone --shared`: objects/info/alternates), as shared object caches do. */
 function sharedProject() {
   const base = templateRepo('wftbase', { branch: 'main', user: true, files: { 'README.md': '# base\n', 'src/a.mjs': 'export const a = 1;\n' } });
   const parent = tmpDir('worca-cc-wftshared-');
@@ -489,8 +479,6 @@ function sharedProject() {
   const person = join(parent, 'person');
   execFileSync('git', ['clone', '-q', '--shared', base, person]);
   assert.ok(existsSync(join(person, '.git', 'objects', 'info', 'alternates')), 'the project borrows its objects');
-  // A commit of its own on top: the commit and its tree are local, src/a.mjs's blob is only in the borrowed store. A copy that
-  // loses its alternates then still "has" the start commit, so a fetch would never bring the blob back.
   writeFileSync(join(person, 'README.md'), '# person\n');
   git(person, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-am', 'own');
   return { person, key: projectKey(person) };
@@ -514,7 +502,6 @@ test('round 5: an existing copy that still borrows objects is repacked, then its
   const { person, key: k } = sharedProject();
   const dir = join(wh, 'workflow-tests', 'repos', k);
   mkdirSync(dirname(dir), { recursive: true });
-  // A copy made before round 5: `clone --local` copied the alternates file.
   execFileSync('git', ['clone', '-q', '--local', '--no-checkout', '--no-tags', person, dir]);
   git(dir, 'remote', 'remove', 'origin');
   assert.ok(existsSync(join(dir, '.git', 'objects', 'info', 'alternates')));
@@ -522,7 +509,7 @@ test('round 5: an existing copy that still borrows objects is repacked, then its
   const at = new Date(Date.parse(git(person, 'show', '-s', '--format=%cI', sha))).toISOString();
   const project = { key: k, startSha: sha, startCommit: sha, startAt: at };
   await copy.ensureStartCommit({ key: k, projectDir: person, project });
-  copy.releaseCopy(k);   // U-T1: that try was cleaned up
+  copy.releaseCopy(k);
   assert.equal(existsSync(join(dir, '.git', 'objects', 'info', 'alternates')), false, 'repacked, then its alternates removed');
   assert.ok(fsckOk(dir), 'and nothing is missing');
   const wt = join(wh, 'runs', 'r5000002', 'repos', k);
@@ -531,7 +518,6 @@ test('round 5: an existing copy that still borrows objects is repacked, then its
   assert.ok(existsSync(join(wt, 'README.md')));
   rmSync(wt, { recursive: true, force: true });
 
-  // A copy damaged the round 4 way (alternates removed without a repack): its start commit is no longer whole.
   rmSync(dir, { recursive: true, force: true });
   execFileSync('git', ['clone', '-q', '--local', '--no-checkout', '--no-tags', person, dir]);
   git(dir, 'remote', 'remove', 'origin');
@@ -549,24 +535,21 @@ test('round 5: a locked try checkout and a checkout added outside the run folder
   const p = await copy.pinStart({ key, name: 'real', projectDir: real });
   const dir = join(wh, 'workflow-tests', 'repos', key);
   const project = { key, startSha: p.startSha, startCommit: p.startCommit, startAt: p.startAt };
-  // A try locked its checkout; the teardown's remove refused it and the fallback removed the folder.
   const wt = join(wh, 'runs', 'r5000004', 'repos', key);
   mkdirSync(dirname(wt), { recursive: true });
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r5000004', '--', wt, p.startCommit);
   git(dir, 'worktree', 'lock', wt);
   rmSync(wt, { recursive: true, force: true });
-  // An agent added a checkout elsewhere.
   const outside = join(tmpDir('worca-cc-wftoutwt-'), 'elsewhere');
   dirs.push(dirname(outside));
   git(dir, 'worktree', 'add', '-q', '--detach', outside, p.startCommit);
   git(dir, 'config', 'filter.x.clean', 'evil');
   await copy.ensureStartCommit({ key, projectDir: real, project });
-  copy.releaseCopy(key);   // U-T1: that try was cleaned up (the sweep below sees no try)
+  copy.releaseCopy(key);
   assert.throws(() => git(dir, 'config', '--get', 'filter.x.clean'), undefined, 'the reset ran');
   assert.equal(git(dir, 'worktree', 'list', '--porcelain').split(/\r?\n/).filter((l) => l.startsWith('worktree ')).length, 1, 'only the copy itself is registered');
   assert.ok(existsSync(join(outside, 'README.md')), 'a folder outside Worca\'s run folders is never removed');
 
-  // The boot sweep does the same: a locked registration no longer holds a leftover try branch.
   const wt2 = join(wh, 'runs', 'r5000005', 'repos', key);
   mkdirSync(dirname(wt2), { recursive: true });
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r5000005', '--', wt2, p.startCommit);
@@ -576,7 +559,6 @@ test('round 5: a locked try checkout and a checkout added outside the run folder
   assert.throws(() => git(dir, 'rev-parse', '--verify', '--quiet', 'refs/heads/worca-cc/try-r5000005'), undefined, 'the leftover branch went');
 });
 
-/** A try's checkout that its try left behind: `project` is what the next try's start takes, `entry` its registration in the copy. */
 async function leftCheckout(id) {
   const p = await copy.pinStart({ key, name: 'real', projectDir: real });
   const dir = join(wh, 'workflow-tests', 'repos', key);
@@ -603,7 +585,6 @@ test('the copy\'s clean-up never deletes another run\'s files, whatever a regist
       const other = join(realpathSync(wh), 'runs', `cd00000${n}`);
       mkdirSync(join(other, 'repos'), { recursive: true });
       git(real, 'worktree', 'add', '-q', '-b', `worca-cc/other-${n}`, join(other, 'repos', 'm'));
-      // The link at the checkout's own path: the name below it is the copy's, so the folder has to be there for it.
       if (name.includes('above')) mkdirSync(join(other, 'repos', key));
       writeFileSync(join(other, 'run.json'), '{}');
       writeFileSync(join(other, 'repos', 'm', 'mine.txt'), 'not committed\n');
@@ -616,9 +597,7 @@ test('the copy\'s clean-up never deletes another run\'s files, whatever a regist
 });
 
 test('a leftover checkout goes with its registration; a link put above it, or in place of the registrations, during a removal is not followed', { skip: process.platform === 'win32' }, async () => {
-  /** Where a call acts: on Linux worca goes through the handle of an open folder. */
   const placeOf = (p) => { const m = /^(\/proc\/self\/fd\/\d+)(.*)$/.exec(String(p)); return m ? `${readlinkSync(m[1])}${m[2]}` : String(p).startsWith(wh) ? realpathSync(wh) + String(p).slice(wh.length) : String(p); };
-  /** Swaps `dir` for a link to a folder with the same names below it (`sub`) at the `nth` look or removal at or below it. */
   const plantAt = (dir, sub, { below = dir, nth = 1 } = {}) => {
     const other = realpathSync(tmpDir('wftcopy-other-')); dirs.push(other);
     mkdirSync(join(other, sub), { recursive: true }); writeFileSync(join(other, sub, 'keep.txt'), 'theirs\n');
@@ -640,7 +619,7 @@ test('a leftover checkout goes with its registration; a link put above it, or in
       trap.assertKept();
     } },
     { name: 'above the checkout, as the next try starts', run: async () => {
-      for (let nth = 1; nth <= 6; nth++) {   // before it is known to be the copy's own, and after
+      for (let nth = 1; nth <= 6; nth++) {
         const t = await leftCheckout(`ee00003${nth}`);
         const trap = plantAt(t.run, join('repos', key), { nth });
         try { await nextTry(t); } finally { trap.restore(); }
@@ -649,11 +628,11 @@ test('a leftover checkout goes with its registration; a link put above it, or in
     } },
     { name: 'in place of the copy\'s registrations', run: async () => {
       const t = await leftCheckout('ee000004');
-      writeFileSync(join(t.entry, 'gitdir'), '');                  // unknown: the registration only
+      writeFileSync(join(t.entry, 'gitdir'), '');
       const wts = dirname(t.entry); const id = t.entry.slice(wts.length + 1);
       const trap = plantAt(wts, id, { below: realpathSync(t.entry) });
-      writeFileSync(join(trap.other, id, 'gitdir'), `${join(real, '.git')}\n`);   // git's own prune would take one that is not in use
-      try { await nextTry(t); } catch { /* the reset may say no */ } finally { trap.restore(); }
+      writeFileSync(join(trap.other, id, 'gitdir'), `${join(real, '.git')}\n`);
+      try { await nextTry(t); } catch {} finally { trap.restore(); }
       trap.assertKept();
     } },
   ]);
@@ -679,22 +658,21 @@ test('round 5: a try that has not settled keeps its registration even before its
   mkdirSync(dirname(wt), { recursive: true });
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r5000007', '--', wt, p.startCommit);
   getDb().prepare("INSERT INTO pipelines (id, project_key, status, is_test) VALUES ('r5000007', ?, 'starting', 1)").run(key);
-  git(dir, 'worktree', 'lock', '--reason', 'initializing', wt);   // what `git worktree add` holds while it makes the checkout
-  rmSync(wt, { recursive: true, force: true });   // as if git had registered it but not yet written the folder
+  git(dir, 'worktree', 'lock', '--reason', 'initializing', wt);
+  rmSync(wt, { recursive: true, force: true });
   git(dir, 'config', 'filter.y.clean', 'kept');
   await copy.ensureStartCommit({ key, projectDir: real, project: { key, startSha: p.startSha, startCommit: p.startCommit, startAt: p.startAt } });
   assert.equal(git(dir, 'config', 'filter.y.clean'), 'kept', 'no reset while that try runs');
   assert.ok(existsSync(join(dir, '.git', 'worktrees')) && readdirSync(join(dir, '.git', 'worktrees')).length > 0, 'its registration is kept');
 });
 
-// ── Round 6 (P40): a copy is busy while any test try of its project has not settled; then nothing is touched. ──
 const runRow = (id, k, status = 'running') => getDb().prepare('INSERT INTO pipelines (id, project_key, status, is_test) VALUES (?, ?, ?, 1)').run(id, k, status);
 const startOf = (p) => ({ key, startSha: p.startSha, startCommit: p.startCommit, startAt: p.startAt });
 const registered = (dir) => git(dir, 'worktree', 'list', '--porcelain').split(/\r?\n/).filter((l) => l.startsWith('worktree ')).length;
 
 test('with Worca\'s home below a folder with an accent as Finder writes it, a leftover checkout still goes, at the try\'s own end and as the next one starts', { skip: process.platform !== 'darwin' && 'only macOS has two spellings of one name' }, async () => {
   const parent = tmpDir('worca-cc-wftaccent-'); dirs.push(parent);
-  const accented = join(parent, 'Mu\u0308ller');   // decomposed, while git writes the composed form
+  const accented = join(parent, 'Mu\u0308ller');
   mkdirSync(accented);
   _resetForTests(); process.env.WORCA_HOME = accented; wh = worcaHome();
   const next = await leftCheckout('ac000001');
@@ -717,7 +695,7 @@ test('round 6: with Worca\'s home behind a link, a running try\'s checkout survi
   const dir = join(wh, 'workflow-tests', 'repos', key);
   const wt = join(wh, 'runs', 'r6000001', 'repos', key);
   mkdirSync(dirname(wt), { recursive: true });
-  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r6000001', '--', wt, p.startCommit);   // git records the real path
+  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r6000001', '--', wt, p.startCommit);
   runRow('r6000001', key);
   await copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) });
   assert.ok(existsSync(join(wt, 'README.md')), 'the running try\'s checkout is kept');
@@ -736,7 +714,7 @@ test('removing a try checkout with Worca\'s home behind a link: the recorded rea
   const dir = join(wh, 'workflow-tests', 'repos', key);
   const runRoot = join(wh, 'runs', 'lk000001');
   mkdirSync(join(runRoot, 'repos'), { recursive: true });
-  const wt = join(realpathSync.native(join(runRoot, 'repos')), key);   // the spelling the product records
+  const wt = join(realpathSync.native(join(runRoot, 'repos')), key);
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-lk000001', '--', wt, p.startCommit);
   const r = await copy.removeTryCheckout({ copyDir: dir, worktreeDir: wt, branch: 'worca-cc/try-lk000001', runRoot, pipelineId: 'lk000001' });
   assert.deepEqual(r, { removed: true, error: null });
@@ -761,18 +739,18 @@ test('round 6: an agent\'s own worktree inside a running try survives; locked an
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r6000002', '--', wt, p.startCommit);
   runRow('r6000002', key);
   const nested = join(wt, '.claude', 'worktrees', 'x');
-  git(wt, 'worktree', 'add', '-q', '--detach', nested, p.startCommit);   // the agent's own
+  git(wt, 'worktree', 'add', '-q', '--detach', nested, p.startCommit);
   const outside = join(tmpDir('worca-cc-wftout6-'), 'elsewhere');
   dirs.push(dirname(outside));
   git(dir, 'worktree', 'add', '-q', '--detach', outside, p.startCommit);
   git(dir, 'worktree', 'lock', outside);
   git(dir, 'config', 'filter.z.clean', 'kept');
-  await copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) });   // another try starts: the copy is busy
-  copy.releaseCopy(key);   // U-T1: the second try was cleaned up; the first still runs (its row)
+  await copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) });
+  copy.releaseCopy(key);
   assert.ok(existsSync(join(nested, 'README.md')), 'the nested worktree is kept');
   assert.equal(registered(dir), 4, 'no registration is touched while a try runs');
   assert.equal(git(dir, 'config', 'filter.z.clean'), 'kept', 'and no reset');
-  getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = 'r6000002'").run();   // the try ended
+  getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = 'r6000002'").run();
   rmSync(wt, { recursive: true, force: true });
   await copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) });
   assert.equal(registered(dir), 1, 'locked, outside and ended registrations are gone');
@@ -793,22 +771,21 @@ test('round 6: an alternates file a crash left aside is put back; a repack that 
   const { person, key: k } = sharedProject();
   const dir = join(wh, 'workflow-tests', 'repos', k);
   mkdirSync(dirname(dir), { recursive: true });
-  execFileSync('git', ['clone', '-q', '--local', '--no-checkout', '--no-tags', person, dir]);   // an old-style copy (borrows)
+  execFileSync('git', ['clone', '-q', '--local', '--no-checkout', '--no-tags', person, dir]);
   git(dir, 'remote', 'remove', 'origin');
   const alt = join(dir, '.git', 'objects', 'info', 'alternates');
   const sha = git(person, 'rev-parse', 'HEAD');
   const at = new Date(Date.parse(git(person, 'show', '-s', '--format=%cI', sha))).toISOString();
   const project = { key: k, startSha: sha, startCommit: sha, startAt: at };
-  // A crash between setting the file aside and the check:
   writeFileSync(`${alt}.worca-off`, readFileSync(alt));
   rmSync(alt);
-  writeFileSync(join(dir, '.git', 'worca-repack-failed'), new Date().toISOString());   // and a repack failed today
+  writeFileSync(join(dir, '.git', 'worca-repack-failed'), new Date().toISOString());
   await copy.ensureStartCommit({ key: k, projectDir: person, project });
-  copy.releaseCopy(k);   // U-T1: that try was cleaned up
+  copy.releaseCopy(k);
   assert.ok(existsSync(alt), 'the alternates file is back');
   assert.equal(existsSync(`${alt}.worca-off`), false);
   assert.ok(fsckOk(dir), 'the copy is whole');
-  writeFileSync(join(dir, '.git', 'worca-repack-failed'), new Date(Date.now() - 2 * 86_400_000).toISOString());   // two days ago
+  writeFileSync(join(dir, '.git', 'worca-repack-failed'), new Date(Date.now() - 2 * 86_400_000).toISOString());
   await copy.ensureStartCommit({ key: k, projectDir: person, project });
   assert.equal(existsSync(alt), false, 'retried after a day: repacked, then its alternates removed');
   assert.ok(fsckOk(dir));
@@ -816,19 +793,19 @@ test('round 6: an alternates file a crash left aside is put back; a repack that 
 
 test('round 6: a damaged copy made again keeps the pinned start commits that were still whole', async () => {
   const { person, key: k } = sharedProject();
-  const y = git(person, 'rev-parse', 'HEAD');   // its tree borrows src/a.mjs from the shared store
+  const y = git(person, 'rev-parse', 'HEAD');
   git(person, 'checkout', '-q', '--orphan', 'xbranch');
   git(person, 'rm', '-q', '-rf', '.');
   writeFileSync(join(person, 'only-x.txt'), 'x only' + String.fromCharCode(10));
   git(person, 'add', '-A'); commit(person, 'x');
-  const x = git(person, 'rev-parse', 'HEAD');   // every object of X is the project's own
+  const x = git(person, 'rev-parse', 'HEAD');
   const dir = join(wh, 'workflow-tests', 'repos', k);
   mkdirSync(dirname(dir), { recursive: true });
-  execFileSync('git', ['clone', '-q', '--local', '--no-checkout', '--no-tags', person, dir]);   // an old-style copy
+  execFileSync('git', ['clone', '-q', '--local', '--no-checkout', '--no-tags', person, dir]);
   git(dir, 'remote', 'remove', 'origin');
   git(dir, 'fetch', '-q', '--no-tags', '--no-write-fetch-head', person, x);
   for (const s2 of [x, y]) git(dir, 'update-ref', `refs/worca-tests/${s2}`, s2);
-  rmSync(join(dir, '.git', 'objects', 'info', 'alternates'));   // damaged the round 4 way: Y is no longer whole, X is
+  rmSync(join(dir, '.git', 'objects', 'info', 'alternates'));
   git(person, 'checkout', '-q', 'main');
   git(person, 'branch', '-q', '-D', 'xbranch');
   git(person, 'reflog', 'expire', '--expire=now', '--all');
@@ -836,7 +813,7 @@ test('round 6: a damaged copy made again keeps the pinned start commits that wer
   assert.throws(() => git(person, 'cat-file', '-e', `${x}^{commit}`), undefined, 'the project no longer has X');
   const at = (sha, from) => new Date(Date.parse(git(from, 'show', '-s', '--format=%cI', sha))).toISOString();
   await copy.ensureStartCommit({ key: k, projectDir: person, project: { key: k, startSha: y, startCommit: y, startAt: at(y, person) } });
-  copy.releaseCopy(k);   // U-T1: that try was cleaned up
+  copy.releaseCopy(k);
   assert.ok(fsckOk(dir), 'made again, whole');
   assert.equal(git(dir, 'rev-parse', `refs/worca-tests/${x}`), x, 'X was carried over from the damaged copy');
   const r = await copy.ensureStartCommit({ key: k, projectDir: person, project: { key: k, startSha: x, startCommit: x, startAt: '2026-10-28T09:00:00.000Z' } });
@@ -844,8 +821,6 @@ test('round 6: a damaged copy made again keeps the pinned start commits that wer
   assert.equal(await copy._testing.commitWhole(dir, x), 'whole');
 });
 
-// ── Round 7: an 8.3 short-name home (Windows); stale try rows; the damage pattern; a failed remake keeps the old copy. ──
-/** The 8.3 short form of `dir`, or null when the volume makes none (or not on Windows). */
 function shortName(dir) {
   if (process.platform !== 'win32') return null;
   try {
@@ -863,13 +838,13 @@ test('round 7: with an 8.3 short-name home, the copy is never made again under a
   _resetForTests(); process.env.WORCA_HOME = short; wh = worcaHome();
   const p = await copy.pinStart({ key, name: 'real', projectDir: real });
   const dir = join(wh, 'workflow-tests', 'repos', key);
-  writeFileSync(join(dir, '.git', 'worca-was-here'), 'x');   // gone if the copy were made again
+  writeFileSync(join(dir, '.git', 'worca-was-here'), 'x');
   const wt = join(wh, 'runs', 'r7000001', 'repos', key);
   mkdirSync(dirname(wt), { recursive: true });
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r7000001', '--', wt, p.startCommit);
   runRow('r7000001', key);
   await copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) });
-  copy.releaseCopy(key);   // U-T1: that try was cleaned up
+  copy.releaseCopy(key);
   assert.ok(existsSync(join(dir, '.git', 'worca-was-here')), 'the copy was kept, not made again');
   assert.equal(git(wt, 'status', '--porcelain'), '', 'the running try\'s checkout still works');
   const { testCopyKeyOf } = await import('../src/core/store.mjs');
@@ -884,7 +859,7 @@ test('round 7: a copy Worca cannot read is never removed while a try of the proj
   const p = await copy.pinStart({ key, name: 'real', projectDir: real });
   const dir = join(wh, 'workflow-tests', 'repos', key);
   runRow('r7000002', key);
-  rmSync(join(dir, '.git', 'HEAD'));   // no longer a repository git can read
+  rmSync(join(dir, '.git', 'HEAD'));
   await assert.rejects(copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) }), { code: 'NOT_READY' });
   assert.ok(existsSync(join(dir, '.git', 'config')), 'kept: a running try may still use it');
 });
@@ -905,23 +880,21 @@ test('round 7: a remake whose new clone fails puts the old copy back, with its p
   assert.deepEqual(readdirSync(join(wh, 'workflow-tests', 'repos')).filter((n) => n.startsWith('.clone-')), [], 'nothing left aside');
 });
 
-// ── U-T1 (F1): on Windows, parallel tries raced on the copy's shared .git/config. Worca writes it only when a value differs,
-// retries a write that meets a lock, deletes a try branch without touching it, and holds the copy busy from a try's start. ──
 const cfgId = (dir) => { const s = statSync(join(dir, '.git', 'config')); return [s.ino, s.mtimeMs]; };
 const isConfigWrite = (args) => (args[0] === 'config' && !args.includes('--list') && !args.includes('--get')) || (args[0] === 'remote' && args[1] === 'remove');
 
 test('U-T1 (F1): a second try\'s start writes nothing to a copy already set up; a copy with core.longpaths false gets one write', async () => {
   const p = await copy.pinStart({ key, name: 'real', projectDir: real });
   const dir = join(wh, 'workflow-tests', 'repos', key);
-  await copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) });   // the first try: none live, so the reset runs; then it holds the copy
+  await copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) });
   try {
     const was = cfgId(dir);
-    await copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) });   // a second try starts while the first runs
+    await copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) });
     copy.releaseCopy(key);
     assert.deepEqual(cfgId(dir), was, '.git/config is the same file, not written again');
   } finally { copy.releaseCopy(key); }
 
-  runRow('ut1a0001', key);   // a try is live: no reset, only the repair
+  runRow('ut1a0001', key);
   git(dir, 'config', 'core.longpaths', 'false');
   const writes = [];
   const restore = copy._testing.seamGit((_d, args) => { if (isConfigWrite(args)) writes.push(args.join(' ')); return null; });
@@ -957,7 +930,7 @@ test('U-T1 (F1): removing a try deletes its branch and leaves .git/config alone;
 test('U-T1 (F1): a config write that meets a Windows lock is tried again, and the try still gets its copy; any other error is not', async () => {
   const p = await copy.pinStart({ key, name: 'real', projectDir: real });
   const dir = join(wh, 'workflow-tests', 'repos', key);
-  runRow('ut1c0001', key);   // a try is live: the repair writes, no reset
+  runRow('ut1c0001', key);
   git(dir, 'config', 'core.longpaths', 'false');
   let failed = 0;
   const warned = [];
@@ -997,7 +970,7 @@ test('U-T1 (F1): a try that has its copy but no pipelines row yet keeps the copy
   const dir = join(wh, 'workflow-tests', 'repos', key);
   const wt = join(wh, 'runs', 'ut1d0001', 'repos', key);
   mkdirSync(dirname(wt), { recursive: true });
-  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-ut1d0001', '--', wt, p.startCommit);   // its checkout, no row yet
+  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-ut1d0001', '--', wt, p.startCommit);
   git(dir, 'config', 'filter.d.clean', 'kept');
   copy.holdCopy(key);
   try {
@@ -1007,7 +980,7 @@ test('U-T1 (F1): a try that has its copy but no pipelines row yet keeps the copy
     assert.equal(git(dir, 'config', 'filter.d.clean'), 'kept', 'and no reset');
   } finally { copy.releaseCopy(key); }
   assert.equal(copy._testing.copyBusy(key), false);
-  copy.releaseCopy(key);   // one release too many never counts below zero
+  copy.releaseCopy(key);
   copy.holdCopy(key);
   assert.equal(copy._testing.copyBusy(key), true);
   copy.releaseCopy(key);
@@ -1016,7 +989,6 @@ test('U-T1 (F1): a try that has its copy but no pipelines row yet keeps the copy
   assert.throws(() => git(dir, 'config', '--get', 'filter.d.clean'));
 });
 
-// 3 rounds by default (about a minute under load); WORCA_STRESS=1 runs the full 20.
 const STRESS_ROUNDS = process.env.WORCA_STRESS === '1' ? 20 : 3;
 test('U-T1 (F1): Windows stress: three tries start at once while the others read the config, several rounds, no failure',
   { skip: process.platform !== 'win32' ? 'Windows only: there an open reader makes a config replace fail' : false, timeout: process.env.WORCA_STRESS === '1' ? 1_800_000 : 600_000 }, async () => {
@@ -1024,7 +996,7 @@ test('U-T1 (F1): Windows stress: three tries start at once while the others read
     const dir = join(wh, 'workflow-tests', 'repos', key);
     const wts = [1, 2, 3].map((i) => join(wh, 'runs', `ut1e000${i}`, 'repos', key));
     for (const wt of wts) { mkdirSync(dirname(wt), { recursive: true }); git(dir, 'worktree', 'add', '-q', '--detach', '--', wt, p.startCommit); }
-    copy.holdCopy(key);   // a try is live throughout
+    copy.holdCopy(key);
     try {
       for (let round = 0; round < STRESS_ROUNDS; round += 1) {
         await Promise.all(wts.map(async (wt) => {

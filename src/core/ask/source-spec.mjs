@@ -1,26 +1,13 @@
-// src/core/ask/source-spec.mjs
-// Plugin task sources in Ask Worca: "fix jira bug PROJ-123" as a run whose task is the ISSUE,
-// not a copy of it. The card stores a reference (plugin, source, task id, profile, inputs) and
-// the run fetches the task when it starts — exactly what New pipeline's source pane sends to
-// POST /api/run, so a scheduled run reads the issue as it is at start time.
-//
-// Pure: every reader is injected (source-deps.mjs binds the real ones), so the MCP child and the
-// parent's authoritative re-validation build the same card. Nothing here writes or fetches; the
-// optional `lookupTask` (the parent only) is how the card learns the task's title and link.
 import { ASK_LIMITS } from './limits.mjs';
 import { redactAskText, redactProse } from './redact.mjs';
 
-// eslint-disable-next-line no-control-regex
 const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 const PROFILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-/** Plugin failures that mean "try again later", not "this task is wrong". */
 export const TRANSIENT_SOURCE_KINDS = Object.freeze(['network', 'rate-limit', 'timeout']);
-/** The input a task browser fills — the task id itself, never a run input. */
 const TASK_INPUT_TYPES = new Set(['task-browser']);
 
-/** The model-facing view of the installed plugin task sources (list_task_sources). */
 export function shapeSources(sources) {
   return (Array.isArray(sources) ? sources : []).filter((s) => s && s.type === 'plugin').map((s) => ({
     plugin: s.plugin, sourceId: s.sourceId, displayName: clip(s.displayName, 120),
@@ -34,12 +21,6 @@ export function shapeSources(sources) {
   }));
 }
 
-/**
- * Validate the `source` of a propose_run input against the installed sources and the target.
- * @param {object|undefined} raw  { plugin, sourceId, taskId, profile?, inputs? }
- * @param {{target:object, listTaskSources:() => Array, resolveProfile:(ref) => {profile, via, candidates?}}} readers
- * @returns {{ok:true, source:object|null}|{ok:false, errors:string[]}}
- */
 export function validateRunSource(raw, { target, listTaskSources, resolveProfile }) {
   if (raw === undefined || raw === null) return { ok: true, source: null };
   if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, errors: ['source must be an object: { plugin, sourceId, taskId, profile?, inputs? }'] };
@@ -57,8 +38,6 @@ export function validateRunSource(raw, { target, listTaskSources, resolveProfile
     return { ok: false, errors: [`no task source ${plugin}/${sourceId} is installed and enabled${known.length ? ` (installed: ${known.join(', ')})` : ' — none is installed'}`] };
   }
   const errors = [];
-  // Inputs: only the ones the source declares (never the task browser), string or boolean
-  // values; a declared default fills an absent one, as the New pipeline pane pre-fills it.
   const inputs = {};
   const declared = (src.inputs || []).filter((i) => i && i.key && !TASK_INPUT_TYPES.has(i.type));
   const given = raw.inputs && typeof raw.inputs === 'object' && !Array.isArray(raw.inputs) ? raw.inputs : {};
@@ -69,7 +48,6 @@ export function validateRunSource(raw, { target, listTaskSources, resolveProfile
     const v = Object.prototype.hasOwnProperty.call(given, i.key) ? given[i.key] : i.default;
     if (v === undefined || v === null) continue;
     if (typeof v !== 'string' && typeof v !== 'boolean' && typeof v !== 'number') { errors.push(`source.inputs.${i.key} must be a string`); continue; }
-    // Normalized options are {value, label}; the value is what a run stores.
     const values = Array.isArray(i.options) ? i.options.map((o) => String(o && typeof o === 'object' ? o.value : o)) : [];
     if (values.length && !values.includes(String(v))) {
       errors.push(`source.inputs.${i.key} must be one of ${values.join(' | ')}`);
@@ -77,8 +55,6 @@ export function validateRunSource(raw, { target, listTaskSources, resolveProfile
     }
     inputs[i.key] = typeof v === 'string' ? clip(v, 500) : v;
   }
-  // Profile: which configuration (tracker instance) of a multi-profile source. The project's
-  // binding decides when the model names none; two candidates are the user's call, never a guess.
   let profile = null;
   let profileVia = null;
   const available = (src.profiles || []).map((p) => (typeof p === 'string' ? p : p && p.id)).filter(Boolean);
@@ -91,7 +67,7 @@ export function validateRunSource(raw, { target, listTaskSources, resolveProfile
       const scope = target.workspaceId ? { scopeType: 'workspace', scopeKey: target.workspaceId, memberKeys: (target.members || []).map((m) => m.projectKey) }
         : { scopeType: 'project', scopeKey: target.projectKey };
       let r = { profile: null, via: 'none' };
-      try { r = resolveProfile({ ...scope, plugin, sourceId, available }) || r; } catch { /* unresolved */ }
+      try { r = resolveProfile({ ...scope, plugin, sourceId, available }) || r; } catch {}
       if (r.profile) { profile = r.profile; profileVia = r.via; }
       else if (!available.length) errors.push(`${src.displayName} has no profile yet — the user sets one up on the Marketplace page`);
       else errors.push(`${src.displayName} has several profiles and this ${target.workspaceId ? 'workspace' : 'project'} is not bound to one — ask the user which: ${(r.candidates && r.candidates.length ? r.candidates : available).join(', ')}`);
@@ -108,12 +84,6 @@ export function validateRunSource(raw, { target, listTaskSources, resolveProfile
   };
 }
 
-/**
- * The parent's check that the task exists, and its title and link for the card. A transient
- * failure keeps the card (the run fetches it again at start) and says so; anything else refuses.
- * @param {(ref) => Promise<object|null>} lookupTask  getTask through the plugin shim
- * @returns {Promise<{ok:true, task:{title, url}|null, warning?:string}|{ok:false, error:string}>}
- */
 export async function checkTask(source, lookupTask) {
   if (typeof lookupTask !== 'function') return { ok: true, task: null };
   try {
@@ -129,10 +99,8 @@ export async function checkTask(source, lookupTask) {
   }
 }
 
-/** The POST /api/run `source` a card's reference becomes: pure, so it lives beside the card's Start body (05-2a Δ1). */
 export { runSourceOf } from '../../shared/run-card-body.mjs';
 
-/** A task as the model reads it (find_tasks rows / get_task): untrusted text, redacted and then clipped. */
 export function shapeTask(t, { redact = (x) => x, withBody = false } = {}) {
   if (!t || typeof t !== 'object') return null;
   const shown = (v, n) => clip(redact(String(v ?? '')), n);
@@ -148,7 +116,7 @@ export function shapeTask(t, { redact = (x) => x, withBody = false } = {}) {
     out.body = body.slice(0, ASK_LIMITS.taskBodyMaxChars ?? 20000);
     if (body.length > (ASK_LIMITS.taskBodyMaxChars ?? 20000)) out.truncated = true;
     if (t.meta && typeof t.meta === 'object') {
-      try { out.meta = JSON.parse(redact(JSON.stringify(t.meta)).slice(0, 4000)); } catch { /* an unparsable clip is dropped */ }
+      try { out.meta = JSON.parse(redact(JSON.stringify(t.meta)).slice(0, 4000)); } catch {}
     }
   }
   return out;

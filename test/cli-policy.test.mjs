@@ -1,6 +1,3 @@
-// test/cli-policy.test.mjs
-// `worca policy` (team-policy design §12) as a child process against a real bare origin, plus
-// the run-entry team-cap refusal and its --past-team-cap / --reason escape.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -114,7 +111,6 @@ test('the run entry refuses on a team total cap and lets --past-team-cap --reaso
   assert.equal(r1.code, 1); assert.match(r1.err, /team total cap reached/); assert.match(r1.err, /--past-team-cap/);
   const r2 = await runCli(['--project', dir, '--prompt', 'x', '--mock', '--past-team-cap'], { WORCA_MOCK: '1' });
   assert.equal(r2.code, 1); assert.match(r2.err, /requires a reason/);
-  // A paused run: resume refuses on the team pipeline cap, then records the override.
   writeTeamPolicyPrefs(projectKey(dir), { doc: { schema: 1, fields: { 'cost.pipelineLimitUsd': { kind: 'soft', value: 1 } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } } });
   const { id: paused } = await seedPipeline(dir, { title: 'paused', status: 'paused', totalCostUsd: 3,
     resumePoint: { version: 2, kind: 'boundary', stepIndex: 0, stepCycle: [], loopState: {}, bus: null, stepModels: null, workflowId: 'wf_default', plan: null, nodes: [], gate: null, pipelineDir: dir, pausedAt: '2026-06-09T00:00:00Z' } });

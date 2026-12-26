@@ -1,7 +1,3 @@
-// test/artifact-view.test.mjs — the PURE, node-testable parts of the artifact
-// viewers. The marked/DOMPurify/hljs render path is browser-only (jsdom UI
-// harness); here we only assert escapeHtml and artifactsByNodeCycle. Which viewer
-// a file opens in is artifact-viewer-kind.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { escapeHtml, artifactsByNodeCycle } from '../ui/public/artifacts/render.mjs';

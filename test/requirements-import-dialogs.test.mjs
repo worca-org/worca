@@ -1,5 +1,3 @@
-// Start from a ticket on its own (ui/public/requirements/import-dialogs.mjs), over a stand-in page: the pick, the preview, and that an
-// answer which comes too late (its dialog closed, or a newer search or connection asked) changes nothing.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage } from './helpers/fake-host.mjs';
@@ -19,7 +17,6 @@ const PREVIEW = { key: 'SHOP-1', url: 'https://acme.test/browse/SHOP-1', tracker
 
 const held = () => { let give; const p = new Promise((r) => { give = r; }); return { route: () => p, give }; };
 
-/** The import over a stand-in page: its dialogs, and the New feature form that opens them (`used` is what the form was given). */
 function rig({ files = { count: 0, bytes: 0 }, targets = { projects: [], workspaces: [] } } = {}) {
   page.body('');
   const state = { gen: 0, dialog: null, refills: 0, closed: [] };

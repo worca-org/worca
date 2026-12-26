@@ -1,6 +1,3 @@
-// ui/public/chat/changes-card.mjs — the "Changes to …" proposal card (type 'changes'). Chrome: .ask-mcard.
-// Plan 08 (C5, 08-3): moved from ui/public/shape/changes-card.mjs, which keeps the feature's wording and wraps
-// buildChangesChatCard with it.
 import { h as make } from '../dom.mjs';
 
 const errorOf = (e) => String((e && e.body && e.body.error) || (e && e.message) || e || 'Something went wrong');
@@ -23,7 +20,6 @@ export function renderChangesCard(doc, { state, card }, { onStart, onNotNow }) {
   root.append(head, body);
   if (state === 'applied') { body.appendChild(h('div', 'ask-changescard-done', (APPLIED[l.kind] || (() => 'Done'))(card.result || {}))); return root; }
   body.appendChild(h('blockquote', 'ask-changescard-quote', card.text));
-  // Shaper requirements s3 (3.C): a shipped feature with agreed requirements updates them before it plans.
   const first = card.requirementsFirst && Number.isInteger(card.requirementsFirst.count) ? card.requirementsFirst.count : 0;
   if (first) body.appendChild(h('div', 'ask-changescard-first', firstLine(first, false)));
   if (l.kind === 'round') body.appendChild(h('div', 'ask-changescard-where', [`Branch ${l.target.sourceBranch}`, l.target.pr && l.target.pr.number ? `PR #${l.target.pr.number}` : ''].filter(Boolean).join(' · ')));
@@ -35,22 +31,18 @@ export function renderChangesCard(doc, { state, card }, { onStart, onNotNow }) {
   const lock = (on) => { nn.disabled = on; go.disabled = on; };
   const act = (fn) => async () => { lock(true); err.textContent = ''; try { await fn(); } catch (e) { err.textContent = errorOf(e); lock(false); } };
   nn.addEventListener('click', act(onNotNow));
-  go.addEventListener('click', act(onStart));            // success stays locked: the flip frame rebuilds the card (Ship card rule)
+  go.addEventListener('click', act(onStart));
   actions.append(nn, go);
   root.append(err, actions);
   return root;
 }
 
-/** The "first" line: today's words, or (slice 12, D18) the story-criteria words for a marked feature with the flag on. */
 function firstLine(n, criteria) {
   return criteria
     ? `Criteria first: the ${n} agreed ${n === 1 ? 'criterion is' : 'criteria are'} updated before the plan.`
     : `Requirements first: the ${n} agreed ${n === 1 ? 'requirement is' : 'requirements are'} updated before the plan.`;
 }
 
-/** The chat card. `criteriaOn(card)` → Promise<boolean> is the feature's wording (the Shaper's wrapper passes it with
- *  its flag on). None: today's line is drawn at once. One: the line is inserted at its place once it resolves, in the
- *  criteria words when it answers true and today's otherwise, so its words never swap on screen. */
 export function buildChangesChatCard(block, ctx, { criteriaOn = null } = {}) {
   const card = { ...(block.card || {}), result: block.card && block.card.result };
   const state = block.state === 'applied' || block.state === 'declined' ? block.state : 'proposed';

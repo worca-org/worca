@@ -1,6 +1,3 @@
-// test/orchestrator-review-stop.test.mjs — what a reviewer stop does and does not change:
-// it beats blocking issues, a clean verdict still ends done, routing without the field is as before,
-// Away mode does not continue it, and a malformed field is ignored with a warning.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -14,7 +11,6 @@ useTempHome(after);
 
 const crit = (n) => Array.from({ length: n }, (_, i) => ({ severity: 'critical', title: `bad ${i}` }));
 
-/** A run whose verifier answers with `verdicts` in order (the last repeats); counts producer runs. */
 async function runWith(verdicts, extra = {}) {
   const seen = { producer: 0, verifier: 0, questions: [] };
   const orch = createOrchestrator({

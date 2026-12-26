@@ -1,8 +1,3 @@
-// test/pr-status-read.test.mjs
-// The one read-through behind every list and run PR read (src/core/pr-status-read.mjs): recorded merged, stored
-// answers, one lookup in flight, the host limit and "PR status unknown", with exact request counts. No host is ever
-// called: git-info's test runner counts gh argv, the Bitbucket and Azure DevOps fake fetches count requests, and both
-// stores live in a temp dir with a faked clock.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -34,11 +29,6 @@ function reset() {
 }
 afterEach(reset);
 
-/**
- * A scripted host and checkout. `list` / `view` answer `gh pr list` / `gh pr view` (an array / object, or a runner
- * result); `pushed` says whether the branch has a remote-tracking ref; `logins` are the hosts gh holds a login for
- * besides github.com. Every gh call but --version lands in `gh`.
- */
 function host({ remote = 'git@github.com:o/r.git', upstream = null, pushed = true, list = [], view = null, delay = 0, logins = [] } = {}) {
   const h = { gh: [], git: [], pushed, list, view, limited: false };
   const remotes = [['origin', remote], ...(upstream ? [['upstream', upstream]] : [])]

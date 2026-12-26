@@ -1,9 +1,3 @@
-// test/orchestrator-ask-forms.test.mjs
-// Gate 2 inside the ask-then-resume loop (spec §5). Harness = the one
-// test/orchestrator-questions.test.mjs uses: a REAL saved v2 graph, the REAL
-// scheduler, auto:false, and an injected `producer` runner standing in for the
-// spawn (opts.runners). The runner writes the ask FILE the loop then reads, so a
-// mock agent produces a {form,data} payload with no live claude anywhere.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir } from 'node:fs/promises';
@@ -63,9 +57,6 @@ const G = {
   ],
 };
 
-/** Build the orchestrator, then GRAFT the form onto the live registry entry the
- *  resolver handed the node — the cheapest way to give a builtin agent a form
- *  without writing a user-layer sidecar the registry would have to re-scan. */
 async function orchWithForm(producer, { tag, auto = false }) {
   await writeGraphWorkflow(G);
   return createOrchestrator({
@@ -74,8 +65,6 @@ async function orchWithForm(producer, { tag, auto = false }) {
   });
 }
 
-/** The registry meta the node ctx carries is `resolved.nodes[id].meta`; patch it
- *  once the run has resolved (the first producer call proves it has). */
 function graftForm(ctx) {
   ctx.meta.ask = { forms: { 'review-mockups': FORM } };
   ctx.askForms = ctx.meta.ask.forms;
@@ -229,12 +218,10 @@ test('AUTO mode never primes the loop: no round file, no form question, no hang'
     if (calls === 1) {
       graftForm(ctx);
       primed = { enabled: !!ctx.questionsEnabled, file: ctx.questionsFile || null };
-      // _primeQuestions hands an auto run NO round file; a producer that wrote to an
-      // undefined path would throw and pause the run, which is not what is under test.
       if (ctx.questionsFile) await writeFile(ctx.questionsFile, JSON.stringify({ form: 'review-mockups', data: { images: [] } }), 'utf8');
     }
     return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
-  }, { tag: 'af5', auto: true });         // auto is a CONSTRUCTOR option (test/orchestrator-questions.test.mjs)
+  }, { tag: 'af5', auto: true });
   const frames = [];
   orch.on('question', (q) => frames.push(q));
   const res = await orch.run();
@@ -249,7 +236,7 @@ test('REGRESSION: a legacy {questions} round is untouched', { timeout: 60000 }, 
   const orch = await orchWithForm(async (ctx) => {
     calls += 1;
     if (calls === 1) {
-      graftForm(ctx);                     // forms DECLARED but not used
+      graftForm(ctx);
       ctx.onEvent({ type: 'session', sessionId: 'sess-legacy' });
       await writeFile(ctx.questionsFile, JSON.stringify({
         questions: [{ id: 'q1', question: 'Which storage?', options: ['Redis', 'Postgres'] }],
@@ -267,11 +254,6 @@ test('REGRESSION: a legacy {questions} round is untouched', { timeout: 60000 }, 
   assert.equal('ask' in rounds[0], false, 'a legacy row gains no form key (Task 9)');
 });
 
-// ── the USER FLOW, with NO injected runner ────────────────────────────────────
-// A user-layer sidecar declares the form (Task 1), the agent .md carries the
-// MOCK_ASK_FORM marker (X10), questionsPromptBlock emits MOCK_ASK (Task 5), the
-// real offline mock writes {form,data} (Task 7), gate 2 snapshots, the human
-// answers, and the resume carries NO MOCK_ASK — so the mock asks exactly once.
 test('USER FLOW: a declared form rides registry -> prompt -> mock -> gate 2 -> answer -> resume, once', { timeout: 60000 }, async () => {
   const userDir = join(worcaHome(), 'agents');
   await mkdir(userDir, { recursive: true });
@@ -300,8 +282,6 @@ test('USER FLOW: a declared form rides registry -> prompt -> mock -> gate 2 -> a
   const projectDir = gitDir('af7');
   await mkdir(join(projectDir, 'mockups'), { recursive: true });
   await writeFile(join(projectDir, 'mockups', 'a.png'), PNG);
-  // The agent runs in the run's WORKTREE, cut from HEAD: an uncommitted file in the
-  // project dir is not there, and gate 2 would refuse the ref (file-path). Commit it.
   execSync('git add -A && git -c user.email=t@t -c user.name=t commit -q -m mockups', { cwd: projectDir });
   const orch = createOrchestrator({ projectDir, workflowId: GU.id, prompt: 'demo', claude: { mock: true }, auto: false });
   const frames = [];
@@ -320,13 +300,9 @@ test('USER FLOW: a declared form rides registry -> prompt -> mock -> gate 2 -> a
 });
 
 test('USER FLOW: a REAL-mock form refused twice downgrades, the free-text answer resumes the run, once', { timeout: 60000 }, async () => {
-  // The offline mock rewrites the SAME payload on the repair spawn (the marker lives in
-  // its system prompt), so this is the downgrade path end to end: gate 2 refuses the
-  // initial ask AND the repair, the user sees ONE legacy question titled with the form,
-  // and the resume prompt carries the legacy answer (so MOCK_ASK is suppressed, E21).
   const userDir = join(worcaHome(), 'agents');
   await mkdir(userDir, { recursive: true });
-  const bad = { form: 'review-mockups', data: { summary: 'no images here' } };   // `images` is required
+  const bad = { form: 'review-mockups', data: { summary: 'no images here' } };
   await writeFile(join(userDir, 'badFormAgent.md'),
     `# Bad form agent\n\nYou review mockups.\n\nMOCK_ROLE: implementer\nMOCK_ASK_FORM: ${JSON.stringify(bad)}\n`, 'utf8');
   await writeFile(join(userDir, 'badFormAgent.meta.json'), JSON.stringify({

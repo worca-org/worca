@@ -6,11 +6,9 @@ const UNREADABLE = 'design write guard: the request could not be read, so it is 
 const refuse = (reason) => {
   process.exitCode = 2;
   // Why: A throw here would end the hook with another exit code, and Claude Code then runs the tool.
-  try { process.stderr.write(`${reason}\n`); } catch { /* the code still blocks */ }
+  try { process.stderr.write(`${reason}\n`); } catch {}
 };
-// An uncaught error would exit 1, which Claude Code treats as "no decision" and runs the tool: refuse instead.
 process.on('uncaughtException', () => { refuse(UNREADABLE); process.exit(2); });
-// A payload that never ends must not outlive Claude Code's own hook timeout (also "no decision").
 setTimeout(() => { refuse(UNREADABLE); process.exit(2); }, 20_000).unref();
 
 const dirs = process.argv.slice(2);

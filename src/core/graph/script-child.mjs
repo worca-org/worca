@@ -4,11 +4,6 @@ import { pathToFileURL } from 'node:url';
 // Why: Bind before the program loads: if it mutes stdout, a later write never calls back and this hangs.
 const outWrite = process.stdout.write.bind(process.stdout);
 const errWrite = process.stderr.write.bind(process.stderr);
-// api.log() lines go straight to stderr (through the real writer) so they stream
-// into the run log as they happen; the frame's `logs` stays empty for protocol
-// compatibility. Live output is capped at STREAM_MAX (script-runner.mjs) while
-// frame logs only shared FRAME_MAX: past the cap the rest of a very chatty log is
-// cut from the live view, though the head and tail are still in the capture.
 const logs = [];
 for (const m of ['log', 'info', 'warn', 'error', 'debug']) {
   console[m] = (...a) => { process.stderr.write(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ') + '\n'); };
@@ -42,9 +37,6 @@ async function main() {
   return frame;
 }
 
-// A pending promise alone does not keep the event loop alive: a hung script with
-// no live handles would exit 0 with NO frame. Hold the loop open so a hung script
-// stays hung and the parent's timeout kill is the only way out.
 setInterval(() => {}, 1 << 30);
 
 main()
@@ -54,19 +46,6 @@ main()
     try { text = JSON.stringify(frame); } catch (err) {
       text = JSON.stringify({ ok: false, error: { message: `frame is not serializable: ${err?.message || err}` }, logs });
     }
-    // BOTH pipes before the exit. console.* rides STDERR, which is asynchronous on
-    // a macOS pipe: exiting on the stdout callback alone discarded every line still
-    // queued there, so a chatty script silently lost most of its live output
-    // whenever the host drained slower than the child wrote it.
-    // BOUNDED, and through the writers captured above: a program that muted or
-    // corked stderr never fires the flush callback, and the flush may never
-    // outlive the frame it is flushing.
-    // The bound is armed FROM the stdout callback, never beside the write: stdout
-    // is a pipe with a 64 KiB kernel buffer, so a frame bigger than that waits for
-    // the parent to read it — a timer racing the write exits mid-frame whenever the
-    // parent's loop is blocked longer than the bound, and the parent then reports
-    // `no result frame (exit 0)` for a run that produced one. The bound belongs to
-    // the STDERR flush, which is the only part the user's program can stall.
     let exited = false;
     const bye = () => { if (!exited) { exited = true; process.exit(0); } };
     // Why: Arm the timer after the frame is out: beside the write it exits mid-frame when the host is slow.

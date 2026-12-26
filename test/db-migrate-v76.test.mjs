@@ -1,4 +1,3 @@
-// test/db-migrate-v76.test.mjs — ask_threads.group_id + ask_chat_groups (issue #948 slice 3, topic groups).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

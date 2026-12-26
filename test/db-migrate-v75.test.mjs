@@ -1,4 +1,3 @@
-// test/db-migrate-v75.test.mjs — ask_threads.archived_at / pinned_at (issue #948 slice 2, the Chats column).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

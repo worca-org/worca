@@ -1,4 +1,3 @@
-// test/workflow-test-judge.test.mjs — the judge call (plans/workflow-tests-part4-plan.md D88–D91), on a fake helperCall: free.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -13,7 +12,6 @@ after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await rm(ho
 
 const RESULT = '## Success metric\n\nCut export-related support tickets by 60% within one quarter, counted by the “Export” tag.\n\n## Risks\n\nLarge accounts.';
 const reply = (o) => JSON.stringify(o);
-/** A fake helperCall: answers from `texts` in turn, each costing `cost`; records every call's arguments. */
 function fake(texts, { cost = 0.01, fail = null } = {}) {
   const calls = [];
   return { calls, d: { scratch: () => home, userSignIn: () => false, mock: () => false, budget: () => ({ blocked: false }),
@@ -46,7 +44,6 @@ test('proofFound: parts of at least 3 characters, in order; CRLF still works', (
 });
 
 test('proofFound in a project diff: code quoted as it reads in the file, without the diff\'s +, - and space marks', () => {
-  // Pre-merge paid check: Haiku quoted the added test as code, every try, and every verdict was "Not checked".
   const subject = ['No written result.', '', CHANGES_HEADING,
     'diff --git a/src/total.mjs b/src/total.mjs', '--- a/src/total.mjs', '+++ b/src/total.mjs', '@@ -3,4 +3,4 @@',
     ' export function lineTotal(qty, unitNet, vatRate) {', '   const gross = qty * unitNet * (1 + vatRate);',
@@ -135,12 +132,10 @@ test('judgeCriterion: met with proof, booked once', async () => {
   assert.deepEqual([j.met, j.proofFound, j.error, j.costUsd], [true, true, null, 0.01]);
   assert.deepEqual(booked, [[0.01, 'billed']]);
   assert.equal(f.calls.length, 1);
-  // P4-Q17: a reply whose cost Worca could not learn is booked as $0 'unknown', never skipped.
   const unknown = { ...f.d, helperCall: async () => ({ text: reply({ verdict: 'met', reason: 'It names 60%.', proof: 'Cut export-related support tickets by 60%' }), costUsd: 0, costKind: 'unknown' }) };
   const seen = [];
   await judgeCriterion({ criterion: 'Names a success metric with a number', subject: RESULT, model: 'm', book: (u, k) => seen.push([u, k]) }, unknown);
   assert.deepEqual(seen, [[0, 'unknown']]);
-  // Final review M2: a failed call whose cost is unknown books a $0 'unknown' row too.
   const failed = { ...f.d, helperCall: async () => { throw Object.assign(new Error('no reply'), { costUsd: 0, costKind: 'unknown' }); } };
   const seen2 = [];
   const jf = await judgeCriterion({ criterion: 'Names a success metric with a number', subject: RESULT, model: 'm', book: (u, k) => seen2.push([u, k]) }, failed);

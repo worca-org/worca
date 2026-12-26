@@ -1,7 +1,3 @@
-// test/ask-people.test.mjs — Ask Worca and people (step 5): list_runs' startedBy filter
-// ("me" only on a shared sign-in), list_people, get_run's human action timeline, the real
-// readers over a temp DB and the MCP child's viewer wiring. Rules 19 and 23 are pinned in
-// test/ask-prompt.test.mjs (the rule-1 tool listing and the hosting-rule gating).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';

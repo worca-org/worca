@@ -1,5 +1,3 @@
-// test/regular-file.test.mjs
-// Files in a folder an agent can write in: a pipe planted at a name Worca reads never holds the reader.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -35,7 +33,7 @@ test('a file swapped for a pipe after the check is refused, not waited on', POSI
     clearTimeout(timer);
     fsp.lstat = real;
     syncBuiltinESMExports();
-    closeSync(openSync(p, fsc.O_RDWR | fsc.O_NONBLOCK));   // lets a reader that did wait go, or the process never ends
+    closeSync(openSync(p, fsc.O_RDWR | fsc.O_NONBLOCK));
   }
 });
 
@@ -49,9 +47,9 @@ test('a small file takes a small buffer however much may be read, and what it sa
   const fh = await open(p);
   try {
     for (const [limit, size, text] of [
-      [10, 3, 'abc'], [10, 2, 'abc'], [10, 1, 'abc'],   // it grew since it was asked
-      [10, 0, 'abc'],                                   // it says 0, as a file under /proc
-      [10, 9, 'abc'],                                   // it was cut
+      [10, 3, 'abc'], [10, 2, 'abc'], [10, 1, 'abc'],
+      [10, 0, 'abc'],
+      [10, 9, 'abc'],
       [2, 3, 'ab'], [2, 0, 'ab'], [3, 3, 'abc'], [10, undefined, 'abc'],
     ]) assert.equal(String(await readAtMost(fh, limit, size)), text, `${limit}, ${size}`);
   } finally { await fh.close(); }
@@ -102,7 +100,7 @@ test('a copy whose source cannot be sized once it is open fails, and leaves neit
   writeFileSync(src, 'x');
   const files = watchOpens((file) => file === src, (fh) => {
     const stat = fh.stat.bind(fh);
-    let looks = 0;   // the first is the open's own check
+    let looks = 0;
     fh.stat = async () => { if ((looks += 1) > 1) throw Object.assign(new Error('EIO: i/o error, fstat'), { code: 'EIO' }); return stat(); };
   });
   try {
@@ -111,7 +109,6 @@ test('a copy whose source cannot be sized once it is open fails, and leaves neit
   } finally { await files.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-// One read of each kind the server makes while nothing else can run: a pipe there would stop Worca for everybody.
 test('a synchronous read never waits on a pipe an agent put in its place', POSIX, () => {
   const dir = tmpDir('worca-regular-pipes-');
   const src = (m) => JSON.stringify(new URL(`../src/core/${m}`, import.meta.url).href);
@@ -137,7 +134,6 @@ test('a synchronous read never waits on a pipe an agent put in its place', POSIX
   assert.deepEqual(r.stdout.trim().split('\n'), ['mcp:"threw"', 'project file:false', 'own checkout:false', 'marker:false', 'pointer:"threw"'], `waited after the last line; ${r.stderr}`);
 });
 
-// Every such read goes through the guarded one: the module table above covers a kind each, this covers the sites.
 test('no plain synchronous read of an MCP config or a .git file is left', async () => {
   const { readFileSync, readdirSync } = await import('node:fs');
   const root = new URL('../src/', import.meta.url).pathname;

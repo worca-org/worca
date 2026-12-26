@@ -1,7 +1,3 @@
-// Base conflicts (#620, D4): POST /api/runs/:id/resolve-terminal checks the run out, starts
-// `git merge --no-ff --no-commit <base>` there (conflicts left in place), opens the run terminal in that
-// checkout and marks the member. Same gates as every run terminal (raw fields, same origin). Pipes mode
-// (WORCA_TERMINAL_PTY=0) so it runs anywhere bash does.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -18,7 +14,6 @@ const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_TERMINAL_PTY', 'SH
 const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 let root, srv, port, base, id, key, mod, projectDir;
 
-/** fetch() drops a caller-set Host and Origin; this sends them as given. */
 function req(method, p, body, headers = { host: `127.0.0.1:${port}` }) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -70,7 +65,7 @@ test('resolve-terminal refuses raw fields like the terminal route (400 RAW_FIELD
 test('resolve-terminal cross-origin is 403 like every terminal route', async () => {
   const r = await req('POST', `/api/runs/${id}/resolve-terminal?projectKey=${key}`, {},
     { host: `127.0.0.1:${port}`, origin: 'http://127.0.0.1:4401' });
-  assert.equal(r.status, 403);   // G10: the global Origin check refuses it before the terminal gate
+  assert.equal(r.status, 403);
   assert.equal(JSON.parse(findPipelineRowById(id).branch).baseResolve, undefined);
 });
 

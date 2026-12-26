@@ -1,5 +1,3 @@
-// test/ui-automations-view.test.mjs — the Automations tab's PR control and Waiting lines (design system: PR controls,
-// status line "State · detail").
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

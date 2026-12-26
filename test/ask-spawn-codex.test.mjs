@@ -1,4 +1,3 @@
-// test/ask-spawn-codex.test.mjs — the Codex chat spawn (cascading-settings-design.md D13, §8 test 14).
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -52,8 +51,6 @@ test('no MCP env value rides the codex argv', POSIX, async () => {
     writeFileSync(cfg, JSON.stringify(buildMcpConfig({ homeBase: dir, threadId: 'ask_00000001', serverPath: ASK_MCP_SERVER_PATH, env: {}, engine: 'codex',
       relay: null, reader: 'Pat Example' })));
     const o = buildAskSpawnOptions({ ...base({ mcpConfigPath: cfg, scratchDir: dir }), engine: 'codex' });
-    // Task 0 (a) was NOT CONFIRMED: CODEX_ASK_LOCKDOWN is null and askLockdown:true refuses (codex-ask-adapter test), so
-    // the spawn passes the candidate list explicitly to reach the argv.
     await runClaude({ ...o, askLockdown: ['--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"'], bin: fake.bin });
     const argv = fake.args().join(' ');
     assert.match(argv, /--sandbox read-only/);

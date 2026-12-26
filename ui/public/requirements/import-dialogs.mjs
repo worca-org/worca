@@ -1,5 +1,3 @@
-// ui/public/requirements/import-dialogs.mjs — start a feature from a tracker's ticket: what can import for a project or workspace, the
-// ticket pick, and the preview of what the new feature takes from it.
 import { icon as sharedIcon } from '../icons.mjs';
 import { REQ_ATTACH } from '../attach-files.mjs';
 import { sizeLabel } from '../../../src/shared/format.mjs';
@@ -7,20 +5,16 @@ import { plural } from '../../../src/shared/text.mjs';
 import { api, h, icon, ICONS, KIND_TITLE, scopeId } from './parts.mjs';
 import { connFrom, connValue, createTrackerForm, exportField, focusLost, mdBlocks, stateBox } from './tracker-form.mjs';
 
-// The caps of the New feature form, said where a ticket's attachment cannot be ticked
 const CAP_FILES_UI = 'A feature takes up to 10 files; 10 are picked.';
 const CAP_BYTES_UI = "Picked files are at 100 MB, a new feature's limit. Add more on the feature page.";
 
 // Why: Ticket text is written by other people: set it as text, never as HTML, or a ticket can run script in Worca.
 export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDialog, errText, targets }) {
   const { live, syncSelect, exportSelect } = createTrackerForm({ dialogGen, shownDialog });
-  let importPrefs = null;   // the connection and project last used, for the page session: { conn, project }
+  let importPrefs = null;
   const importUrl = (s, path = '') => `/api/requirements/import/${s.scopeType}/${encodeURIComponent(s.scopeKey)}${path}`;
-  // What can import for a target (GET import/:scopeType/:scopeKey): asked for when New feature starts to paint, kept for IMPORT_INFO_TTL_MS
-  // and handed to the dialog, so neither the button nor the dialog waits on a request of its own. An answer without a source, or a
-  // failed one, is not kept: a connection added meanwhile shows at the next visit.
   const IMPORT_INFO_TTL_MS = 5 * 60_000;
-  const importInfos = new Map();   // scopeId → { at, p, info }
+  const importInfos = new Map();
   const importInfoFresh = (e) => !!e && Date.now() - e.at < IMPORT_INFO_TTL_MS;
   function importInfoFor(s) {
     const id = scopeId(s);
@@ -34,11 +28,8 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
     }, () => { if (importInfos.get(id) === e) importInfos.delete(id); });
     return e.p;
   }
-  /** A plugin was installed, removed, enabled, disabled or configured, or a source binding changed: what can import is asked again. */
   const importChanged = () => { importInfos.clear(); };
-  /** The answer for a target when one is in hand and fresh, else null. */
   const importInfoCached = (s) => { const e = importInfos.get(scopeId(s)); return importInfoFresh(e) ? e.info : null; };
-  /** The target New feature opens on (the form's first option), or null before the projects are known. */
   const firstTarget = () => (targets().projects.length ? { scopeType: 'project', scopeKey: targets().projects[0].key }
     : targets().workspaces.length ? { scopeType: 'workspace', scopeKey: targets().workspaces[0].id } : null);
   const SEARCH_MS = 300;
@@ -48,20 +39,15 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
     const m = /(?:\/browse\/|[?&]selectedIssue=)([A-Z][A-Z0-9_]*-\d+)\b/i.exec(s);
     return m ? m[1].toUpperCase() : null;
   };
-  /** An import route's refusal: a gone ticket answers 404 with `gone` and its own sentence, which is not the flag's 404.
-   *  Every one of them only reads the tracker. */
   const importErr = (err) => (err && err.data && err.data.gone && typeof err.data.error === 'string' ? err.data.error : errText(err, { asks: true }));
   const sameConnUi = (a, b) => !!a && !!b && a.plugin === b.plugin && a.sourceId === b.sourceId && (a.profile || null) === (b.profile || null);
-  /** The tracker's name for a pick's connection (its source's displayName). */
   const pickTracker = (st) => {
     const src = st && st.info && st.conn ? (st.info.sources || []).find((x) => x.plugin === st.conn.plugin && x.sourceId === st.conn.sourceId) : null;
     return (src && src.name) || 'the tracker';
   };
-  /** A sheet's way back to New feature (shown at 900 px and narrower only, by CSS). */
   const importBack = () => h('button', { type: 'button', class: 'link-btn req-export-back', 'data-ui': 'import-back', 'aria-label': 'Back to New feature',
     onclick: () => { if (shownDialog()?.canClose()) closeDialog(true); } }, '← New feature');
 
-  /** Start from a ticket. `keep`: the pick Back comes back to (its search, results and choice). */
   function openPick(ctx, keep = null) {
     closeDialog(false);
     const s = ctx.scope();
@@ -74,11 +60,10 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
     const projSel = h('select', { id: 'req-pick-project', 'data-ui': 'pick-project' });
     const search = h('input', { type: 'search', id: 'req-pick-search', 'data-ui': 'pick-search', placeholder: 'Search by key or words',
       'aria-describedby': 'req-pick-paste', autocomplete: 'off' });
-    const status = h('p', { class: 'req-import-status', role: 'status' });   // one node: "Searching SHOP…", then the count line
+    const status = h('p', { class: 'req-import-status', role: 'status' });
     const empty = h('p', { class: 'hint req-import-empty', hidden: true, text: "Try other words, or paste the ticket's key or link." });
     const failEl = h('p', { class: 'form-msg err req-export-alert', role: 'alert' });
     const note = h('p', { class: 'hint req-import-note', hidden: true }, 'Nothing was changed.', h('span', { 'data-min-level': 'advanced' }));
-    // Try again re-runs the step that failed: the sources, the connection's projects (then the search), or the search
     const retry = h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'pick-retry', hidden: true,
       onclick: () => { void (!st.info ? load() : projFailed ? projectsThenSearch() : run()); } }, 'Try again');
     const results = h('div', { class: 'req-import-results', role: 'radiogroup', 'aria-label': 'Tickets' });
@@ -96,13 +81,11 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
       status, empty, failEl, note, retry, results, more,
       h('div', { class: 'req-dlg-btns' },
         h('button', { type: 'button', class: 'btn', 'data-ui': 'pick-cancel', onclick: () => closeDialog(true) }, 'Cancel'), cont));
-    openModal(card, { trigger: ctx.trigger, first: title, page: true, isDirty: () => false });   // a search and a picked ticket are quickly made again
+    openModal(card, { trigger: ctx.trigger, first: title, page: true, isDirty: () => false });
     const g = dialogGen();
-    let projFailed = false;   // the last projects call for this connection failed: Try again loads them again
+    let projFailed = false;
     const where = () => st.project || null;
     const searching = () => status.replaceChildren(h('span', { class: 'badge blue', text: where() ? `Searching ${where()}…` : 'Searching all projects…' }));
-    // the server's sentence; for a tracker that could not be reached also "Nothing was changed." and, at the
-    // Advanced level, where the connection is fixed
     const showFail = (err) => {
       status.textContent = '';
       failEl.textContent = importErr(err);
@@ -127,7 +110,6 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
       status.textContent = countText();
       empty.hidden = !(st.searched && !st.tickets.length && !pastedKeyOf(st.searched));
       results.replaceChildren(...st.tickets.map((t, i) => {
-        // the radio's name is the key and title; the rest of the row (type, status, date, the linked feature's chip) describes it
         const hintId = `req-pick-row-${i}-hint`;
         const chipId = `req-pick-row-${i}-link`;
         const radio = h('input', { type: 'radio', name: 'req-pick-ticket', value: t.key, 'data-ui': `pick-${t.key}`, 'aria-label': `${t.key} ${t.title}`,
@@ -152,15 +134,13 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
       try {
         const r = await api('POST', importUrl(s, '/search'), { ...st.conn, ...(st.project ? { project: st.project } : {}), ...(typed ? { search: typed } : {}),
           ...(next && st.cursor ? { cursor: st.cursor } : {}) });
-        if (!live(g) || n !== st.seq) return;   // the dialog is gone, or a newer search (or a Connection change) superseded this one
+        if (!live(g) || n !== st.seq) return;
         const had = next ? st.tickets.length : 0;
         st.searched = typed;
         st.tickets = next ? [...st.tickets, ...(r.tickets || [])] : (r.tickets || []);
         st.cursor = r.cursor || null;
         if (!next && st.chosen && !st.tickets.some((t) => t.key === st.chosen)) st.chosen = null;
         render();
-        // Show more hides itself on the last page: the focus goes to the first ticket it added, not to <body>; only while it is
-        // still on Show more (or left the dialog), never taken from the search box the user went on to type in
         const added = next && st.tickets.length > had ? results.querySelectorAll('input[type="radio"]')[had] : null;
         if (added && (document.activeElement === more || !card.contains(document.activeElement))) added.focus();
       } catch (err) { if (live(g) && n === st.seq) showFail(err); }
@@ -178,7 +158,6 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
       syncSelect(projSel, [{ value: '', label: 'All projects' }, ...st.projects], st.project);
       return true;
     }
-    // The projects, then a search with them (a Connection change, and Try again after a projects call failed)
     const projectsThenSearch = () => {
       clearFail();
       searching();
@@ -211,8 +190,6 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
                 st.project = '';
                 st.chosen = null;
                 importPrefs = { conn: st.conn, project: '' };
-                // the old connection's tickets go at once (none can be picked and previewed through the new one), and its
-                // search in flight is superseded; the select keeps only All projects until the new projects arrive
                 st.seq += 1;
                 st.tickets = [];
                 st.cursor = null;
@@ -224,20 +201,16 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
               } }));
           connField.hidden = false;
         }
-        // Back from the preview (`keep`): its search words, project and tickets are on screen before the projects call, so a
-        // failed call shows its error and Try again under them and Try again searches the same words
         if (keep) {
           search.value = st.search;
           syncSelect(projSel, [{ value: '', label: 'All projects' }, ...st.projects], st.project);
           render();
         }
         if (!keep && !st.project) {
-          // All projects: the search does not need the list, so both go out together. A failed list supersedes the search (as when
-          // the list came first: its error and Try again, no tickets under them).
           const [listed, searched] = await Promise.allSettled([loadProjects(), run()]);
           if (!live(g)) return;
           if (listed.status === 'rejected') {
-            st.seq += 1; st.tickets = []; st.cursor = null; st.searched = ''; st.chosen = null;   // whatever the search got is dropped
+            st.seq += 1; st.tickets = []; st.cursor = null; st.searched = ''; st.chosen = null;
             render();
             throw listed.reason;
           }
@@ -246,20 +219,18 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
         }
         await loadProjects();
         if (!live(g)) return;
-        if (keep) render(); else await run();   // the kept pick again, with the projects as they came back
+        if (keep) render(); else await run();
       } catch (err) { if (live(g)) showFail(err); }
     }
     projSel.addEventListener('change', () => { st.project = projSel.value; importPrefs = { conn: st.conn, project: st.project }; void run(); });
     search.addEventListener('input', () => {
       st.search = search.value;
       clearTimeout(timer);
-      timer = setTimeout(() => { if (live(g)) void run(); }, SEARCH_MS);   // 300 ms after the last key
+      timer = setTimeout(() => { if (live(g)) void run(); }, SEARCH_MS);
     });
     void load();
   }
 
-  /** Start from SHOP-124: what the new feature takes, each part with a checkbox. Nothing is imported
-   *  until Start the interview; Use this ticket only fills the form. */
   function openImportPreview(ctx, pick) {
     closeDialog(false);
     const s = ctx.scope();
@@ -270,8 +241,6 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
     const title = h('h2', { id: 'req-ipv-title', tabindex: '-1', text: `Start from ${key}` });
     const box = stateBox();
     const body = h('div', { class: 'req-import-body' });
-    // a tracker that could not be reached also says nothing changed and, at the Advanced level, where the
-    // connection is fixed — the same persistent line as the pick's
     const note = h('p', { class: 'hint req-import-note', hidden: true }, 'Nothing was changed.', h('span', { 'data-min-level': 'advanced' }));
     const retry = h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'ipv-retry', onclick: () => { void load(); } }, 'Try again');
     const use = h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'ipv-use', disabled: true,
@@ -317,14 +286,13 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
             h('span', { class: 'req-import-cbody', id: `req-ipv-cbody-${c.id}`, text: c.body }))));
       });
       const restricted = Number(L.restrictedComments) || 0;
-      // on a phone: author and date only, three at first; the rest fold behind Show all (CSS shows it at 900 px and narrower)
       const folded = rows.length > 3;
       rows.forEach((li, i) => { if (folded && i >= 3) li.classList.add('folded'); });
       const showAll = folded ? h('button', { type: 'button', class: 'link-btn req-import-showall', 'data-ui': 'ipv-showall',
         onclick: () => {
           for (const li of rows) li.classList.remove('folded');
           showAll.hidden = true;
-          rows[3].querySelector('input').focus();   // the button hid itself: the focus goes to the first comment it unfolded
+          rows[3].querySelector('input').focus();
         } }, `Show all ${rows.length} comments`) : null;
       return h('section', { class: 'req-import-sec' }, ui.comHead,
         rows.length ? h('p', { class: 'hint', text: `Context for the interview, not spec text. Worca puts the picked ones in one file, ${L.key} comments.md, and reads it like your other files. Authors are shown by name only.` }) : null,
@@ -374,7 +342,6 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
           h('div', { class: 'req-import-col' }, commentsSection(L), attachmentsSection(L))));
       sync();
     }
-    /** The ticks as they stand: the criteria's future ids, the headings' counts. */
     function sync() {
       const L = data;
       let n = 0;
@@ -386,14 +353,11 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
       ui.critHead.textContent = items.length ? `Acceptance criteria · ${items.length}` : 'Acceptance criteria · none';
       ui.critHint.textContent = !items.length ? `None found in ${L.key}. Round 1 asks for them.`
         : `Ticked criteria start the spec as ${n === 1 ? 'R-po-1' : `R-po-1 to R-po-${n}`}, kept as your own edits and marked “from ${L.key}”. Unticked ones are left out; they stay in ${name}.`;
-      ui.critHint.hidden = items.length > 0 && n === 0;   // none ticked: the R-po line would be false, so it hides
+      ui.critHint.hidden = items.length > 0 && n === 0;
       const coms = L.comments.filter((c) => ui.comments.get(c.id).checked);
       ui.comHead.textContent = L.comments.length ? `Comments · ${coms.length} of ${L.comments.length}` : 'Comments · none';
       const atts = [...ui.atts.values()].filter((x) => x.cb.checked);
       ui.attHead.textContent = L.attachments.length ? `Attachments · ${atts.length} of ${L.attachments.length}` : 'Attachments · none';
-      // the caps count every file the form would hold: its own files, the comments file, the description file, the ticked attachments.
-      // An unticked attachment whose tick would pass one is disabled with that line (aria-describedby, after its kind and size); room
-      // made frees it again.
       const form = ctx.formFiles();
       const count = form.count + (coms.length ? 1 : 0) + (L.descriptionFile ? 1 : 0) + atts.length;
       const bytes = form.bytes + coms.reduce((sum, c) => sum + (Number(c.bytes) || 0), 0) + (L.descriptionFile ? L.descriptionFile.bytes : 0)
@@ -402,13 +366,12 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
         if (x.a.refused) continue;
         const cap = x.cb.checked ? null : count + 1 > REQ_ATTACH.maxFiles ? CAP_FILES_UI : bytes + x.a.bytes > REQ_ATTACH.maxRequestBytes ? CAP_BYTES_UI : null;
         x.cb.disabled = !!cap;
-        x.cb.closest('li').classList.toggle('req-import-off', !!cap);   // a capped row looks off like a refused one
+        x.cb.closest('li').classList.toggle('req-import-off', !!cap);
         x.why.textContent = cap || '';
         x.why.hidden = !cap;
         x.cb.setAttribute('aria-describedby', cap ? `req-ipv-ameta-${x.a.id} ${x.why.id}` : `req-ipv-ameta-${x.a.id}`);
       }
     }
-    /** What Use this ticket hands the form. */
     function chosen() {
       const L = data;
       const comments = L.comments.filter((c) => ui.comments.get(c.id).checked);
@@ -424,13 +387,13 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
       loading = true;
       try {
         const answer = await api('POST', importUrl(s, '/preview'), { ...pick.conn, key, formFiles: ctx.formFiles() });
-        if (!live(g)) return;   // Back, Cancel or Escape came first
+        if (!live(g)) return;
         data = answer;
         box.clear();
         note.hidden = true;
         dlg.refill(render);
         use.disabled = false;
-        focusLost(title);   // Try again was the focus and is gone
+        focusLost(title);
       } catch (err) {
         if (!live(g)) return;
         const gone = !!(err && err.data && err.data.gone);

@@ -1,4 +1,3 @@
-// test/graph-assemble.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeShape, cleanText, ShapeError, TASK_KINDS, SIZES, SHAPE_LIMITS } from '../src/shared/graph/assemble.mjs';
@@ -42,8 +41,6 @@ test('size is a closed vocabulary with a silent default; signals are cleaned, de
 });
 
 test('cleanText: ANSI, control and format characters are stripped; whitespace collapses to one line; caps apply', () => {
-  // ESC[31m is an ANSI colour code, U+202E a right-to-left override, U+200B a zero-width space:
-  // model output is untrusted and lands in a terminal, a system prompt and a workflow row name.
   assert.equal(cleanText('A\x1b[31mB‮c\nd', 60), 'ABc d');
   assert.equal(cleanText('  x\t\ty​ z  ', 60), 'x y z');
   assert.equal(cleanText('long'.repeat(20), 10), 'longlonglo');
@@ -51,8 +48,6 @@ test('cleanText: ANSI, control and format characters are stripped; whitespace co
   const s = normalizeShape({ name: 'Plan\x1b[2J\nit', reasoning: 'why\n\nnot', stages: [{ agent: 'implementer' }] });
   assert.equal(s.name, 'Plan it');
   assert.equal(s.reasoning, 'why not', 'reasoning is a single line');
-  // Stage ids and model ids are model-authored too and end up in ShapeError messages
-  // that the terminal and the pause card print — cleaned before they get there.
   assert.throws(() => normalizeShape({ stages: [{ id: 'a\x1b[31m', agent: 'implementer' }, { id: 'a', agent: 'reviewer' }] }),
     (e) => e.issues.some((i) => i.code === 'DUP_STAGE_ID' && i.message.includes('"a"') && !i.message.includes('\x1b')));
   assert.equal(normalizeShape({ stages: [{ agent: 'planner', model: ' claude-\x1b[31mopus-5-5 ' }] }).stages[0].tunables.model, 'claude-opus-5-5');
@@ -102,8 +97,6 @@ test('normalizeShape is IDEMPOTENT — assembleShape re-normalizes the classifie
   assert.deepEqual(normalizeShape(once), once, 'a second pass must not drop the tunables (they now live under stage.tunables)');
 });
 
-// ── the assembler ─────────────────────────────────────────────────────────────
-
 import { assembleShape } from '../src/shared/graph/assemble.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
@@ -132,7 +125,6 @@ test('the prompt base shape assembles to the built-in Default graph (isomorphic)
   assert.ok(template.nodes.find((n) => n.id === 'n_planner').x > template.nodes.find((n) => n.id === 'n_clarify').x);
   assert.equal(template.version, 2);
   assert.equal(template.name, 'Prompt base');
-  // The exact wires the rules promise (ids are w1..wN in creation order).
   assert.ok(wire(template, 'n_task', 'task', 'n_clarify', 'task'));
   assert.ok(wire(template, 'n_task', 'task', 'n_planner', 'task'), 'a required md input walks past clarify to the task card');
   assert.ok(wire(template, 'n_clarify', 'answers', 'n_planner', 'answers'), 'an optional input binds from the immediate predecessor');
@@ -210,8 +202,6 @@ test('unknown / unplaceable agents and a missing producer are ShapeErrors with e
     (e) => e.code === 'SHAPE_INVALID' && e.issues.map((i) => i.code).join() === 'UNKNOWN_AGENT,UNPLACEABLE_AGENT');
   assert.throws(() => assembleShape({ stages: [{ agent: 'workspaceReviewer' }] }, { registry: REG }),
     (e) => e.issues.some((i) => i.code === 'WORKSPACE_ONLY_AGENT'), 'a hand-authored shape cannot smuggle a workspace-only agent into a project run');
-  // Every builtin's required inputs are md, which the task card always supplies —
-  // so the NO_PRODUCER path needs an agent with a required json input.
   const REG2 = { ...REG, jsoneater: { key: 'jsoneater', displayName: 'JSON eater', runnerType: 'producer', inputs: [{ id: 'data', type: 'json' }], outputs: [{ id: 'out', type: 'md' }] } };
   assert.throws(() => assembleShape({ stages: [{ agent: 'jsoneater' }] }, { registry: REG2 }),
     (e) => e.issues.some((i) => i.code === 'NO_PRODUCER' && /"data"/.test(i.message)));
@@ -247,12 +237,9 @@ test('ids, awaitAll and graph warnings: w1..wN in creation order, sanitised node
   assert.ok(t.nodes.every((n) => /^n_[a-z0-9]{1,32}$/.test(n.id)));
   assert.deepEqual(t.wires.map((w) => w.id), ['w1', 'w2'], 'wire ids are w1..wN in creation order');
 
-  // Both inputs come from the ONE immediate predecessor: awaitAll, and no double-fire warning.
   const whole = assembleShape({ stages: [{ agent: 'planner' }, { agent: 'twoin' }] }, { registry: REG4 });
   assert.equal(whole.template.nodes.find((n) => n.id === 'n_twoin').config.awaitAll, true, 'rule 3b: a whole-unit successor awaits the wave');
   assert.deepEqual(whole.warnings, []);
-  // Inputs from TWO units (planner.plan two steps back, decomposer.tasks): no awaitAll — and
-  // validateGraph's V18 (two always-sourced payload inputs may double-fire) surfaces as GRAPH_V18.
   const warned = assembleShape({ stages: [{ agent: 'planner' }, { agent: 'decomposer' }, { agent: 'twounits' }] }, { registry: REG4 });
   assert.notEqual(warned.template.nodes.find((n) => n.id === 'n_twounits').config.awaitAll, true);
   assert.deepEqual(warned.warnings.map((w) => w.code), ['GRAPH_V18'], 'validateGraph warnings surface as GRAPH_<code>');

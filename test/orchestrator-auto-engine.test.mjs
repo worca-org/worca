@@ -1,6 +1,3 @@
-// test/orchestrator-auto-engine.test.mjs — Auto on Codex (cascading-settings-design.md §4.5): the
-// classifier sees only Codex models, names no model, and the Claude sign-in is never probed —
-// codex's own readiness (codexPreflight) is checked at run start by the engine gate.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -96,7 +93,7 @@ test('an Auto run that adopts a workflow pinning a step to Codex warns once, and
   const { assembleShape } = await import('../src/shared/graph/assemble.mjs');
   const { writeGraphWorkflow } = await import('../src/core/workflows.mjs');
   const { readPipelineForResume } = await import('../src/core/artifacts.mjs');
-  const SMALL = { name: 'Small change', taskKind: 'prompt', stages: [{ agent: 'implementer' }, { agent: 'reviewer' }] };   // no other test here adopts this topology
+  const SMALL = { name: 'Small change', taskKind: 'prompt', stages: [{ agent: 'implementer' }, { agent: 'reviewer' }] };
   const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
   const template = structuredClone(assembleShape(SMALL, { registry: REG }).template);
   for (const n of template.nodes) if (n.key === 'implementer') n.config = { ...n.config, model: 'gpt-5.5', engine: 'codex' };

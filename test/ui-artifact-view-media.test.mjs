@@ -1,18 +1,9 @@
-// test/ui-artifact-view-media.test.mjs
-// The DOM half of the typed artifact viewer, under the ONE public contract:
-// async renderArtifact(artifact, mount, deps). jsdom pins the two security
-// invariants the module owns — (a) the html iframe carries sandbox="allow-scripts"
-// and NEVER allow-same-origin (the two together let the framed page reach its own
-// frame element and strip the sandbox attribute), and (b) every text kind goes
-// through textContent, never innerHTML.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { renderArtifact, rawArtifactUrl, groupArtifactsByKind, renderAudio, renderVideo } from '../ui/public/artifacts/render.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// The real mount shape: app.js's showViewerHost() puts a <div class="artifact-view">
-// inside <div id="viewer-body">, and renderArtifact renders into that host.
 const mountIn = () => new JSDOM(
   '<!doctype html><body><div id="viewer-body"><div class="artifact-view"></div></div></body>',
   { url: 'http://localhost:4317/' },
@@ -66,7 +57,6 @@ test('a second render into the same host leaves neither the last kind nor its zo
   assert.equal(mount.classList.contains('zoomed'), false);
   await renderArtifact({ kind: 'extra', relPath: 'shots/s01.png', url: '/x/s01.png' }, mount);
   mount.querySelector('img').click();
-  // Only what it does at once: <worca-c4> itself needs a browser, and jsdom never loads its layout script.
   void renderArtifact({ kind: 'c4', relPath: 'model', text: '' }, mount);
   assert.deepEqual(kinds(), ['kind-c4']);
   assert.ok(mount.classList.contains('zoomed'));

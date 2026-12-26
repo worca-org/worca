@@ -1,14 +1,9 @@
-// ui/public/run-progress-bar.mjs — the run progress bar (spec 2026-10-14 P2/P4/P8/P11). The stage bar is four
-// sections (runs redesign §2.3); every bar is neutral.
-// Idempotent painters over a host element: the skeleton is built once per mode, so the
-// fill elements survive every repaint and their widths transition (P2 "glides").
 import { STAGE_LABEL, progressWidth } from '../../src/shared/run-progress.mjs';
 import { h as el } from './dom.mjs';
 
 const MARKS = ['plan', 'build', 'review', 'ready'];
 const STATE_WORD = { done: 'done', current: 'now', waiting: 'waiting', skipped: 'not in this workflow' };
 
-/** The bar for one run. `prog` is runProgress's result, or null to hide it. `pulse`: the working fill's edge pulses. */
 export function paintProgressBar(host, prog, { pulse = false } = {}) {
   if (!host) return;
   host.hidden = !prog;
@@ -39,7 +34,6 @@ export function paintProgressBar(host, prog, { pulse = false } = {}) {
         marks.appendChild(m);
       }
       kids.push(marks);
-      // P11: the breakdown, Advanced and up (the CSS level gate hides it in Simple, hover or not).
       const detail = el(doc, 'div', 'run-prog-detail');
       detail.dataset.minLevel = 'advanced';
       detail.setAttribute('role', 'tooltip');
@@ -65,7 +59,6 @@ export function paintProgressBar(host, prog, { pulse = false } = {}) {
   paintDetail(host.querySelector('.run-prog-detail'), prog);
 }
 
-/** P11: stages with their agents and states, plus the review pass count. No times. */
 function paintDetail(detail, prog) {
   const sig = JSON.stringify([prog.stages, prog.passes]);
   if (!detail || detail.dataset.sig === sig) return;
@@ -88,7 +81,6 @@ function paintDetail(detail, prog) {
   detail.replaceChildren(list);
 }
 
-/** The group's continuous bar (spec §2.3). `chain` has `{ total, fraction, text }` (chainProgress / groupProgress). */
 export function paintChainBar(host, chain) {
   if (!host) return;
   host.hidden = !chain || !(chain.total >= 2);

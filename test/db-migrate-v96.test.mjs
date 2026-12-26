@@ -1,5 +1,3 @@
-// test/db-migrate-v96.test.mjs — Requirements run note: req_starts.note + req_starts.note_overrides.
-// A comment-only rung: both columns come from INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

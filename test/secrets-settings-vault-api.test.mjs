@@ -1,6 +1,3 @@
-// test/secrets-settings-vault-api.test.mjs — the HTTP surfaces with vaulted provider and model keys (the vault on):
-// one getKey for a server start, masks and never a reference or a resolved value in a response, the env-value reveal,
-// and a masked PATCH echo that keeps the stored reference. In process over the file-backed OS-store fake.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -32,7 +29,6 @@ before(async () => {
     HOME, USERPROFILE: HOME, WORCA_HOME: HOME, WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_OS_STORE: STATE,
   });
   delete process.env.WORCA_PROJECTS_ROOT;
-  // Another process vaults first, so this one starts against a present vault and key.
   const r = spawnSync(process.execPath, ['test/fixtures/secrets/settings-child.mjs', 'save-settings-keys', '--value', 'sk-child-value-5555'],
     { cwd: REPO, env: process.env, encoding: 'utf8', timeout: 60_000 });
   assert.equal(r.status, 0, r.stderr);
@@ -63,7 +59,6 @@ const clean = (label, text) => {
 };
 
 test('a server start with a vault makes one getKey', async () => {
-  // The server start: the vault key's prime, then the Settings status probe through its primed store.
   assert.deepEqual(await settings.primeSettingsVaultIfEnabled(), { state: 'ready' });
   const st = JSON.parse((await call('GET', '/api/secrets/status')).text);
   assert.equal(st.state, 'ready');
@@ -108,7 +103,6 @@ test('env-value reveal, by key and whole map, returns resolved values, and 400 w
   assert.deepEqual(JSON.parse(r.text), { key: 'ANTHROPIC_AUTH_TOKEN', value: 'env-api-value-1' });
   r = await call('GET', '/api/models/api-env/env-value');
   assert.deepEqual(JSON.parse(r.text), { env: { ANTHROPIC_AUTH_TOKEN: 'env-api-value-1', ANTHROPIC_BASE_URL: 'https://gw.example.test' } });
-  // A reference that does not resolve here (no entry behind it).
   const { newVaultRef, VAULT_MESSAGES } = await import('../src/core/secrets/refs.mjs');
   const { writeSettingsKeys } = settings;
   const s = settings.readSettings();
@@ -128,7 +122,6 @@ test('PATCH /api/models with a masked echo keeps the stored reference', async ()
   const after = settings.readSettings().models.find((m) => m.id === 'api-up');
   assert.equal(after.label, 'Renamed');
   assert.equal(after.upstream.apiKey, ref);
-  // A copy through the route seals a new entry with the same value.
   const c = await call('POST', '/api/models', { id: 'api-up-copy', copyFrom: 'api-up', upstream: { provider: 'openai', api: 'openai-chat', model: 'm', apiKey: '••••••ue-1' } });
   assert.equal(c.status, 200, c.text);
   const copy = settings.readSettings().models.find((m) => m.id === 'api-up-copy').upstream.apiKey;
@@ -136,13 +129,10 @@ test('PATCH /api/models with a masked echo keeps the stored reference', async ()
   assert.equal(settings.resolveProviderSecret(copy, process.env, 'models.upstream.apiKey'), 'up-api-value-1');
 });
 
-// ---- the secret migration through the server (these reseed settings.json, so they run last) ----
-
 async function poll(fn, ms = 30_000) {
   for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise((r) => setTimeout(r, 50))) if (await fn()) return true;
   return false;
 }
-// Turn on, as the Settings card does it after an export: the setting off, then POST /api/secrets/enable.
 async function turnOn() {
   const { setSecretVaultEnabled } = await import('../src/core/settings.mjs');
   await setSecretVaultEnabled(false);
@@ -180,7 +170,6 @@ test('a failed preflight shows store-check on the Settings secrets route, with n
   const saved = readFileSync(STATE, 'utf8');
   writeFileSync(STATE, JSON.stringify({ ...JSON.parse(saved), failProbe: 'wrong-value' }));
   try {
-    // The start's own move, noted for the status answer as the server start does it.
     const { startSecretVault } = await import('../src/core/secrets/flag.mjs');
     const { noteStoreCheck } = await import('../ui/routes/settings/secrets.mjs');
     noteStoreCheck(await startSecretVault({ reason: 'start', deployment: 'local', log: () => {} }));
@@ -192,7 +181,6 @@ test('a failed preflight shows store-check on the Settings secrets route, with n
     assert.equal(st.code, 'probe-mismatch');
     for (const x of secretSlots('b')) assert.ok(!body.text.includes(x.value));
     for (const needle of ['cnry7d3f', 'worca:vault:v1:', 'vault-probe-', ROOT]) assert.ok(!body.text.includes(needle), needle);
-    // Nothing moved.
     const raw = JSON.parse(readFileSync(secretFiles(HOME, worcaHome()).settings, 'utf8'));
     assert.equal(raw.providers.openai.apiKey, secretSlots('b')[0].value);
   } finally {
@@ -227,8 +215,6 @@ test('a container server (WORCA_CONTAINER=1) makes no OS key store call at all a
     assert.equal(r.status, 409);
     assert.equal((await r.json()).code, 'VAULT_CONTAINER');
     assert.equal((await (await fetch(`http://127.0.0.1:${port}/api/secrets/status`)).json()).state, 'container');
-    // A container has no OS key store (secrets/place.mjs): nothing primes or migrates, so the fake is never asked.
-    // With its server closed the child ends by itself once no work is left, so anything it started has run by then.
     child.stdin.end();
     assert.ok(await poll(() => child.exitCode === 0), 'the child ends by itself');
     assert.deepEqual(readFakeCalls(state), []);

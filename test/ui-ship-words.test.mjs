@@ -1,4 +1,3 @@
-// test/ui-ship-words.test.mjs — the shared ship label and done-state words (audit F-7, F-11).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -34,15 +33,12 @@ test('CREATE_PR_LABEL and doneStatusWord', () => {
 });
 
 const BANS = [
-  // The lookbehind lets the adjective through ("any open PR", "the open pull request"); the verb and the old labels fail.
   [/(?<!\b(?:[Aa]n|[Aa]ny|[Tt]he|[Ii]ts|[Nn]o|[Oo]ne|[Ee]very) )\b[Oo]pen(?:s|ing|ed)? (?:a |the |one |this |\$\{[^}]*\} )?(?:PR|[Pp]ull request)s?\b/, 'open is not a PR verb: say Create PR / create a PR'],
   [/\b(?:PRs?|[Pp]ull requests?) (?:(?:was|were|is|are|can be|cannot be|could not be) )?opened\b/, 'say "PR created"'],
   [/Create pull request/, 'say "Create PR"'],
   [/Could not open Create PR/, 'say "Could not create PR"'],
 ];
 const literals = (src) => src.match(/'[^'\n]*'|"[^"\n]*"|`[^`]*`/g) || [];
-// Sentences a plan of record fixes word for word, each named: plan 04 C11 step 6's run-log line for a run sequence
-// member under "one pull request at the end" (pinned by test/pr-auto-finish.test.mjs). Only the exact literal passes.
 const FIXED_BY_PLAN = new Set([`'${PR_SEQUENCE_WAITING}'`]);
 const walkFrom = (root, dir = '') => readdirSync(new URL(`../${root}/${dir}`, import.meta.url), { withFileTypes: true }).flatMap((e) =>
   e.isDirectory() ? (e.name === 'vendor' ? [] : walkFrom(root, `${dir}${e.name}/`)) : /\.(mjs|js)$/.test(e.name) ? [`${root}/${dir}${e.name}`] : []);
@@ -86,7 +82,6 @@ test('PR wording: buttons and dialog titles in index.html say "PR"; the Create P
 });
 
 test('PR words: no JS module under ui/public or src/shared repeats the Create PR / View PR(s) literal; ship-words.mjs owns them', () => {
-  // index.html keeps 'Create PR' as the static fallback that setShipItLabel overwrites on every open.
   const files = [...walkFrom('ui/public'), ...walkFrom('src/shared')].filter((f) => f !== 'src/shared/ship-words.mjs');
   const hits = files.filter((f) => /['"`](?:Create PR|View PRs?)['"`]/.test(noComments(readRepo(f))));
   assert.deepEqual(hits, [], 'read the label from src/shared/ship-words.mjs');

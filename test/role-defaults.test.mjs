@@ -1,4 +1,3 @@
-// test/role-defaults.test.mjs — Worca's own model per role (#1450): what an empty role runs on Claude Code and Codex.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

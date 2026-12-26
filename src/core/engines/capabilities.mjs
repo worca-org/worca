@@ -1,26 +1,14 @@
-// src/core/engines/capabilities.mjs
-// The capability keys an engine adapter declares.
-// Declared, never probed at spawn. A missing key means capable; only a literal
-// `false` degrades (the first false arrives with a non-Claude adapter).
 export const CAPABILITY_KEYS = Object.freeze([
   'resume', 'systemPromptFlag', 'allowedTools', 'effort', 'cost', 'subagents',
   'hookTelemetry', 'streamEvents', 'skills',
   'mcpTools', 'permissionRules', 'subagentSystemPrompt', 'turnBudget',
 ]);
 
-/** Why an engine cannot attach an MCP server, as an adapter's `unattachableMcp` gives it (engines/index.mjs). */
 export const MCP_NAME_RULE = 'only letters, digits, _ and -, at most 64 characters';
 const MCP_REASON_ORDER = ['remote', 'name', 'incomplete'];
 const mcpReasonText = (reason, engine) => (reason === 'remote' ? `remote, and ${engine} attaches stdio servers only`
   : reason === 'name' ? `a name ${engine} cannot use (${MCP_NAME_RULE})` : 'no command and no url');
 
-/**
- * The servers of an --mcp-config document an engine cannot attach, each with its reason, in the document's order:
- * `incomplete` (no command and no url), `remote` or `name`.
- * @param {object} servers
- * @param {{remote: 'refuse'|'refuse-sse'|'allow', nameRe?: RegExp}} policy  `remote`: whether the engine attaches a url
- *   server ('refuse-sse': all but the legacy SSE ones); `nameRe`: the names it can use (none given: any)
- */
 export function mcpProblems(servers, { remote, nameRe = null }) {
   const out = [];
   for (const [name, srv] of Object.entries(servers && typeof servers === 'object' ? servers : {})) {
@@ -33,8 +21,6 @@ export function mcpProblems(servers, { remote, nameRe = null }) {
   return out;
 }
 
-/** `{name, reason}` entries from an adapter's `unattachableMcp`, grouped by reason in words:
- *  `remote, and codex attaches stdio servers only: web; a name codex cannot use (…): bad.name`. */
 export function describeUnattachableMcp(engine, problems) {
   const by = new Map();
   for (const p of Array.isArray(problems) ? problems : []) by.set(p.reason, [...(by.get(p.reason) || []), p.name]);
@@ -42,8 +28,6 @@ export function describeUnattachableMcp(engine, problems) {
     .map((r) => `${mcpReasonText(r, engine)}: ${by.get(r).join(', ')}`).join('; ');
 }
 
-/** What worca does when an engine declares a capability `false` — one line per
- *  key, written to the run log and the audit trail at run start. */
 export const CAPABILITY_FALLBACKS = Object.freeze({
   resume: 'interrupted nodes re-run fresh; stored session ids are ignored',
   systemPromptFlag: 'the system prompt is folded into the user prompt behind a delimiter',

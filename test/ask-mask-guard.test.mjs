@@ -1,6 +1,3 @@
-// test/ask-mask-guard.test.mjs
-// maskTagged and restoreMarks: text the chat read redacted goes back to the store with its credentials, each one where the
-// chat put its tag, or not at all.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -44,7 +41,6 @@ test('the tags\' secret: one per install, for its owner only, and an empty or cu
   const seen = new Set();
   for (const text of [null, '', 'a1b2']) {
     const home = homeWith(text);
-    // Two at once, then a later one: whichever put its key in place, the later ones all know it.
     await Promise.all([tagIn(home), tagIn(home)]);
     const [one, two] = [await tagIn(home), await tagIn(home)];
     assert.deepEqual([...one.tags, ...two.tags], Array(4).fill(one.tags[0]), JSON.stringify(text));
@@ -53,13 +49,11 @@ test('the tags\' secret: one per install, for its owner only, and an empty or cu
     assert.deepEqual(readdirSync(join(home, '.worca-cc')).filter((n) => n.startsWith(MARK_KEY_FILE)), [MARK_KEY_FILE], 'no temp file is left');
   }
   assert.equal(seen.size, 3, 'another install has another secret: a tag tells nobody the value');
-  // The other process puts its key in place right after this one saw that there was none: that key counts.
   const raced = homeWith(null);
   const theirs = 'b'.repeat(64);
   const { tags } = await tagIn(raced, `const real = fs.readFileSync; let n = 0; fs.readFileSync = (p, ...a) => { try { return real(p, ...a); } finally { if (String(p).endsWith('${MARK_KEY_FILE}') && ++n === 2) fs.writeFileSync(p, '${theirs}'); } }; syncBuiltinESMExports()`);
   assert.equal(readFileSync(join(raced, '.worca-cc', MARK_KEY_FILE), 'utf8'), theirs);
   assert.equal(tags[0], (await tagIn(homeWith(theirs))).tags[0]);
-  // A full disk: one process agrees with itself, says so once, and leaves nothing that stands in a later one's way.
   const full = homeWith(null);
   const out = await tagIn(full, "const real = fs.writeFileSync; fs.writeFileSync = (p, ...a) => { real(p, ''); throw new Error('no space left'); }; syncBuiltinESMExports()");
   assert.equal(out.tags[0], out.tags[1]);
@@ -96,10 +90,8 @@ test('a private key whose first line the chat moved in or out keeps its other li
     const sent = redactTagged(stored).replace(`${from}-----BEGIN`, () => `${to}-----BEGIN`);
     kept(restoreMarks(sent, stored), stored.replace(block(from), () => block(to)), JSON.stringify([from, to]));
   }
-  // A first line that stands after a word has no indent of its own: the block goes back as it was stored.
   const stored = yaml('    ');
   kept(restoreMarks(redactTagged(stored).replace('    -----BEGIN', '    pem: -----BEGIN'), stored), stored.replace('    -----BEGIN', '    pem: -----BEGIN'), 'behind a word');
-  // One value stored at two depths, and one that was never indented the same way throughout, are what they were.
   const uneven = `a:\n    -----BEGIN PRIVATE KEY-----\n  MIIE\n  -----END PRIVATE KEY-----\n`;
   kept(restoreMarks(redactTagged(uneven), uneven), uneven, 'uneven');
 });
@@ -148,7 +140,6 @@ test('a mark that is the text\'s own, or hides nothing, stays; with `strict` onl
   kept(restoreMarks('The log shows AKIA*** twice: AKIA***\n', own), 'The log shows AKIA*** twice: AKIA***\n');
   refused(restoreMarks('AKIA*** AKIA***', own, { strict: true }), 'foreign');
   refused(restoreMarks('<redacted#00000001> <redacted#00000001>', own), 'unknown');
-  // Its own mark and one that hides something, alike: as many go through as the text holds itself.
   const both = `AKIA***\n${url('a1')}\nlog of postgres://***@db\n`;
   kept(restoreMarks(redactTagged(both), both, { strict: true }), both);
   refused(restoreMarks(redactAskText(both), both), 'untagged');

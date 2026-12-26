@@ -1,12 +1,9 @@
-// test/model-uses.test.mjs — who uses a model (U2b, PAN-6) and the clear a delete runs (PAN-7): every user-level
-// job that names a model id, project picks with their project's name, and clearModelUses keeping what is not the pick.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Sandbox BEFORE src/core loads: settings.json lives under HOME, the DB under WORCA_HOME.
 const home = tmpDir('worca-cc-model-uses-home-');
 const whome = tmpDir('worca-cc-model-uses-whome-');
 const dirs = [home, whome];
@@ -64,7 +61,6 @@ test('model-jobs: the helper and Design job tables match the Settings rows they 
   assert.deepEqual(DESIGN_JOBS.map((j) => [j.key, j.label]), Object.entries(DESIGN_ROW_LABELS));
 });
 
-// Plan 08 (08-12a): the guide job is gone, so an old saved top-level guideModel pick is no use of a model any more.
 test('modelUses: an old saved guideModel pick is no use', () => {
   writeSettings({ guideModel: { model: 'm7', effort: 'high' } });
   assert.equal(modelUses({ projects: false }).m7, undefined);
@@ -109,7 +105,6 @@ test('clearModelUses: the defrag pick goes, the defragment thresholds and other 
 });
 
 test('modelUses / clearModelUses: a key or id named after an Object.prototype member is a plain key', async () => {
-  // A hand edit (the validators refuse it), or an id the add route takes (`constructor` on Codex).
   writeSettings({
     utilityModels: { constructor: { title: { model: 'm9' } }, codex: { toString: { model: 'm9' } } },
     modelRoles: { claude: { constructor: { model: 'm9' } } },
@@ -173,7 +168,6 @@ test('projectModelPicks: step and node picks of every project, minus a project w
   ]);
   assert.deepEqual(modelUses({ projects: false })['pm-1'], undefined, 'projects:false = user level only');
 
-  // A node may name a Codex model: its use is on the model's harness.
   await setNodeModel(pA, 'wf_x', 's3_0', { model: 'gpt-6-luna' });
   assert.deepEqual(modelUses()['gpt-6-luna'].map((u) => [u.kind, u.engine, u.key]), [['project-node', 'codex', 's3_0']]);
 });

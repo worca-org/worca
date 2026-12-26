@@ -1,4 +1,3 @@
-// test/projects-create-api.test.mjs — New by name, the folder probe and Use git over HTTP; the default projects root.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -18,7 +17,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 let homeDir, srv, base, root, rootDisplay, runs;
-const made = [];                                                  // fixtures outside homeDir, removed in after()
+const made = [];
 const gitDir = (tag) => { const d = makeGitDir(tag); made.push(d); return d; };
 const prev = {};
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -34,7 +33,7 @@ before(async () => {
   homeDir = tmpDir('worca-cc-pcapi-');
   for (const k of ['WORCA_HOME', 'WORCA_PROJECTS_ROOT', 'WORCA_GIT']) prev[k] = process.env[k];
   process.env.WORCA_HOME = homeDir;
-  delete process.env.WORCA_PROJECTS_ROOT;                    // the default: <worcaHome>/projects
+  delete process.env.WORCA_PROJECTS_ROOT;
   process.env.WORCA_GIT = '1'; gitTesting.reset();
   root = join(homeDir, '.worca-cc', 'projects');
   rootDisplay = displayPath(root);
@@ -165,7 +164,6 @@ test('DELETE /api/projects: a New Folder project goes with its folder only on de
     { name: 'nestedRepo (#693): a repository an older worca git-inited inside the user\'s repository; every other row has none', run: async () => {
       const outer = gitDir('pcapi-outer693');
       const svc = join(outer, 'svc'); mkdirSync(svc);
-      // A 1.10.0 row (registration refuses it now), then what its first run left behind.
       getDb().prepare("INSERT INTO projects (key, name, path, created_at, vcs) VALUES ('svc-0000aaaa', 'svc693', ?, ?, 'git')").run(svc, new Date().toISOString());
       for (const a of [['init', '-q'], ['config', 'user.email', 'orchestrator@local']]) spawnSync('git', a, { cwd: svc });
       try {
@@ -344,7 +342,6 @@ test('POST /api/projects/:key/git-init: Folder → Git, link, refusals, and Remo
       assert.equal((await projectRow(made.project.path)).ownedFolder, true);
       assert.equal((await gitInit(made.project.key)).status, 200);
       assert.equal((await projectRow(made.project.path)).ownedFolder, false);
-      // An old tab could still send the flag: the server decides, and a non-owned folder is never deleted.
       const del = await fetch(`${base}/api/projects?name=gi-own&deleteFolder=1`, { method: 'DELETE' });
       assert.equal(del.status, 200);
       const body = await del.json();

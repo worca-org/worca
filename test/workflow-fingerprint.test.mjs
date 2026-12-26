@@ -1,4 +1,3 @@
-// test/workflow-fingerprint.test.mjs — a version's identity: graph shape + the content of the agents/scripts it uses.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';

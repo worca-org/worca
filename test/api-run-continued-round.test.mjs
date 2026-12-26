@@ -1,5 +1,3 @@
-// test/api-run-continued-round.test.mjs — POST /api/run: a hand-started conflict fix on an earlier run's head branch
-// starts as that run's next round (branch.roundOf, by: 'resolve'); nothing else gets the marker.
 import { test, before, after } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -10,7 +8,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
 
-useTempHome(after);   // outer isolation: the mock run below works ASYNC in-process
+useTempHome(after);
 
 let sandboxHome, projectsRoot, srv, base, runs, project, projectDir;
 const prevEnv = {};
@@ -46,7 +44,7 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_PROJECTS_ROOT = projectsRoot;
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');       // imported ⇒ no port bind
+  const mod = await import('../ui/server.mjs');
   ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -102,7 +100,6 @@ test('no marker: a non-conflict title, a rerunOf start, a workspace start, an un
   await noMarker({ featureBranch: 'feat/plain', title: 'Add a conflict dialog' });
   await noMarker({ featureBranch: 'feat/plain', title: 'Resolve the conflicts with dev', rerunOf: 'c0nt0003' });
   await noMarker({ featureBranch: 'feat/unrelated', title: 'Resolve the conflicts with dev' });
-  // only the headline counts: a spec that mentions merge conflicts further down is new work
   await noMarker({ featureBranch: 'feat/plain', title: '', prompt: 'Add the conflict banner\nWhen a merge leaves conflicts, resolve the banner text from the file list.' });
 });
 
@@ -111,8 +108,6 @@ test('a refused conflict-fix start gives its round number back', { timeout: 1200
   const r = await post('/api/run', { projectDir: project.path, mock: true, prompt: 'demo task', featureBranch: 'feat/refused', title: 'Resolve the conflicts with dev', sourceBranch: 'no-such-branch-x' });
   assert.ok(r.status >= 400, `refused (${r.status})`);
   await r.arrayBuffer();
-  // A git that gives no answer about the branch is not the caller's mistake: a scheduled start tries again, and a
-  // workflow test does not take it for a shutdown (503).
   gitSync.setRunner((args, o) => (args.includes('no-such-branch-x^{commit}') ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : gitSync.defaultRun(args, o)));
   const silent = await post('/api/run', { projectDir: project.path, mock: true, prompt: 'demo task', sourceBranch: 'no-such-branch-x' }).finally(() => gitSync.reset());
   assert.deepEqual([silent.status, /^git gave no answer in /.test((await silent.json()).error)], [500, true]);

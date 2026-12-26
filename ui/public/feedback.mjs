@@ -1,7 +1,3 @@
-// One way to report an action's result (#555): toasts, button states, field errors,
-// card alerts and dirty-state Save. Every helper reaches the DOM through its arguments
-// (or `document`), never through a cached node: app.js jsdom suites boot a fresh DOM per
-// test while this module stays cached by its (un-busted) URL.
 import { h as el, svg } from './dom.mjs';
 
 export const TOAST_MAX = 3;
@@ -11,7 +7,6 @@ export const TOAST_ALERT_ACTION_MS = 20000;
 export const BUTTON_DONE_MS = 2000;
 const TONES = new Set(['ok', 'err', 'warn', 'info']);
 
-// [tag, attrs] per glyph; drawn with currentColor so the tone colour comes from CSS.
 const GLYPHS = {
   ok: [['path', { d: 'M5 12.5l4.2 4.2L19 7' }]],
   err: [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M12 7.5v5.5' }], ['path', { d: 'M12 16.5v.01' }]],
@@ -20,16 +15,12 @@ const GLYPHS = {
   x: [['path', { d: 'M6 6l12 12' }], ['path', { d: 'M18 6L6 18' }]],
 };
 
-/** An aria-hidden stroke icon for `name` (ok | err | warn | info | x). */
 export function feedbackIcon(doc, name, cls = '') {
   return svg(doc, 'svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round',
     'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false', class: cls || null },
   (GLYPHS[name] || GLYPHS.info).map(([tag, map]) => svg(doc, tag, map)));
 }
 
-// ---------------------------------------------------------------- toasts
-
-/** The #toasts live region (index.html ships it; created if a test DOM lacks it). */
 export function toastRegion(doc = globalThis.document) {
   let r = doc.getElementById('toasts');
   if (!r) {
@@ -50,8 +41,6 @@ const mainEl = (doc) => {
   return m;
 };
 
-// A toast that holds focus hands it back (the element focused before it, else main, else the
-// first focusable one) so removing it never drops focus to BODY.
 function dismiss(t) {
   t._fbStop?.();
   const doc = t.ownerDocument;
@@ -74,7 +63,7 @@ function armAutoClose(t, ms) {
     if (timer || !t.isConnected) return;
     started = Date.now();
     timer = setTimeout(() => dismiss(t), left);
-    timer?.unref?.();                       // never keep a node:test process alive
+    timer?.unref?.();
   };
   const pause = () => {
     if (!timer) return;
@@ -90,13 +79,6 @@ function armAutoClose(t, ms) {
   start();
 }
 
-/**
- * Raise a toast. ok/info close after 5 s, err/warn after 10 s (20 s with an action); hover or
- * focus pauses the timer, and an explicit `timeout` wins (0 = stays). `action` = { label, run }
- * (Undo | Open | Retry | Details). A toast with the same `key` replaces the older one.
- * `subject` names what it is about (projectSubject, chatSubject): dismissSubject removes it
- * with that thing. Never moves focus. Returns { el, close }.
- */
 export function notify({ tone = 'info', title = '', detail = '', action = null, key = null, timeout, subject } = {}, { doc = globalThis.document } = {}) {
   const t0 = TONES.has(tone) ? tone : 'info';
   const r = toastRegion(doc);
@@ -130,7 +112,6 @@ export function notify({ tone = 'info', title = '', detail = '', action = null, 
   });
   r.append(t);
 
-  // At most TOAST_MAX: drop the oldest non-error first (never the one just added).
   for (let list = toastsIn(r); list.length > TOAST_MAX; list = toastsIn(r)) {
     dismiss(list.slice(0, -1).find((n) => !n.classList.contains('err') && !n.classList.contains('warn')) || list[0]);
   }
@@ -144,8 +125,6 @@ export function notify({ tone = 'info', title = '', detail = '', action = null, 
 export const projectSubject = (key) => `project:${key}`;
 export const chatSubject = (id) => `chat:${id}`;
 
-/** Remove every toast about something that is gone. `match` is one subject, a list of them, or a
- *  predicate over a subject; a toast without a subject never matches. Returns how many it removed. */
 export function dismissSubject(match, { doc = globalThis.document } = {}) {
   if (!match) return 0;
   const hit = typeof match === 'function' ? match
@@ -155,11 +134,6 @@ export function dismissSubject(match, { doc = globalThis.document } = {}) {
   return gone.length;
 }
 
-// ---------------------------------------------------------------- toast placement
-// The stack rests at the bottom (the CSS `bottom` / `right` of each context). While it would cover a
-// primary action row, it lifts clear: one geometric rule keyed on .btn-primary, the same on every page.
-
-/** How far to lift the resting `stack` rect so that it covers none of `rows` (rects). 0 = it stays. */
 export function toastLift(stack, rows, { gap = 12, minTop = 8 } = {}) {
   const inColumn = rows.filter((r) => r.left < stack.right && r.right > stack.left);
   const covered = (lift) => inColumn.filter((r) => stack.bottom - lift + gap > r.top && stack.top - lift - gap < r.bottom).length;
@@ -167,15 +141,12 @@ export function toastLift(stack, rows, { gap = 12, minTop = 8 } = {}) {
   const lifts = [0, ...inColumn.map((r) => stack.bottom - r.top + gap).filter((l) => l > 0).sort((a, b) => a - b)];
   const clear = lifts.find((l) => onScreen(l) && !covered(l));
   if (clear !== undefined) return clear;
-  // No room to clear them all: of the lifts that keep the stack on screen, the one covering fewest.
   return lifts.filter((l) => l === 0 || onScreen(l)).reduce((best, l) => (covered(l) < covered(best) ? l : best), 0);
 }
 
 const ROW_CONTROLS = 'button, .btn, .btn-primary, a';
 const shown = (n) => n.getClientRects().length > 0;
 
-// One band per parent of a visible primary button: as wide as the parent, as tall as its line of
-// controls, so a button in a form or a card body never counts the whole box.
 function primaryRows(doc, region) {
   const height = doc.defaultView.innerHeight;
   const parents = new Set();
@@ -191,14 +162,11 @@ function primaryRows(doc, region) {
   });
 }
 
-/** Apply the placement rule now; returns the lift written to `--toast-lift`. */
 export function placeToasts(doc = globalThis.document) {
   const region = doc.getElementById('toasts');
   if (!region || !doc.defaultView) return 0;
   let lift = 0;
   if (toastsIn(region).length) {
-    // The resting box from the layout offsets: they ignore the transform, so a lift still in
-    // transition never feeds back into the next one.
     const { offsetLeft: left, offsetTop: top, offsetWidth, offsetHeight } = region;
     lift = toastLift({ left, top, right: left + offsetWidth, bottom: top + offsetHeight }, primaryRows(doc, region));
   }
@@ -209,9 +177,8 @@ export function placeToasts(doc = globalThis.document) {
   return lift;
 }
 
-const watched = new WeakMap();   // document -> { stop() } while its region holds toasts
+const watched = new WeakMap();
 
-// Re-place on anything that can move a row, at most once per frame.
 function watchPlacement(doc, win) {
   let pending = false;
   let stopped = false;
@@ -249,14 +216,13 @@ function scheduleToastPlacement(doc) {
   if (!toastsIn(region).length) {
     watch?.stop();
     watched.delete(doc);
-    placeToasts(doc);                       // empty: the lift goes with the last toast
+    placeToasts(doc);
     return;
   }
   if (!watch) watched.set(doc, watch = watchPlacement(doc, win));
   watch.request();
 }
 
-/** Polite screen-reader line in the toast region (button "Saved" states). */
 export function announce(text, doc = globalThis.document) {
   const r = toastRegion(doc);
   let s = [...r.children].find((c) => c.classList.contains('toasts-sr'));
@@ -272,8 +238,6 @@ export function announce(text, doc = globalThis.document) {
   }
   s._fbLast = text;
 }
-
-// ---------------------------------------------------------------- buttons
 
 function paintButton(btn, state, label) {
   const doc = btn.ownerDocument;
@@ -293,32 +257,26 @@ function paintButton(btn, state, label) {
   stateChanged(btn);
 }
 
-// (v4) Tell the card's dirty tracker that a button changed state, so a Save gated on a busy
-// sibling (Reset, Test) re-enables when that sibling settles, success or failure.
 function stateChanged(btn) {
   const Ev = btn.ownerDocument.defaultView?.Event;
   if (Ev) btn.dispatchEvent(new Ev('fb-state', { bubbles: true }));
 }
 
-// A Save tracked by trackDirty carries `_fbIsClean`; a clean card keeps it disabled.
 const gated = (btn, idleDisabled) => !!idleDisabled() || !!btn._fbIsClean?.();
 
 function toIdle(btn, idleDisabled) {
   clearTimeout(btn._fbTimer);
   btn._fbTimer = null;
-  // (v4) Re-attach the ORIGINAL nodes, never clones: app.js caches children (el.startBtnLabel)
-  // and keeps writing to them; a write made while busy lands on the held node.
   if (btn._fbIdle) { btn.replaceChildren(...btn._fbIdle); btn._fbIdle = null; }
   btn.classList.remove('is-busy', 'is-done');
   btn.removeAttribute('aria-busy');
   btn.removeAttribute('aria-disabled');
   delete btn.dataset.fbState;
   btn.disabled = gated(btn, idleDisabled);
-  btn._fbRepaint?.();                      // the dirty marker catches up with the idle state
-  stateChanged(btn);                       // (v4) a Save waiting on this sibling repaints
+  btn._fbRepaint?.();
+  stateChanged(btn);
 }
 
-// Disabling a focused button drops focus to <body> in Chromium; give it back when we can.
 function refocus(btn, hadFocus) {
   const doc = btn.ownerDocument;
   if (hadFocus && !btn.disabled && (doc.activeElement === doc.body || doc.activeElement == null)) btn.focus?.();
@@ -329,24 +287,14 @@ async function settle(fn) {
     const v = await fn();
     return v === undefined ? { ok: true } : v;
   } catch (e) {
-    // The status (0: no answer came) goes with the words, for the title over them.
     return { ok: false, error: (e && e.message) || String(e), ...(Number.isInteger(e?.status) ? { status: e.status } : {}) };
   }
 }
 
-/**
- * busy ("Saving…", spinner, disabled) → done ("✓ Saved", 2 s) → idle. Never throws:
- * fn's result is returned as-is (undefined → {ok:true}); a throw becomes {ok:false, error}.
- * A result with ok === false skips "done" and returns to idle at once.
- * The idle button is disabled when `idleDisabled()` is true or, for a Save that trackDirty
- * owns, when its card is clean. A click on a "Saved" button whose card is clean is ignored.
- */
 export async function withButton(btn, fn, { busy = 'Saving…', done = 'Saved', doneMs = BUTTON_DONE_MS, idleDisabled = () => false } = {}) {
   if (!btn) return settle(fn);
   if (btn.dataset.fbState === 'busy') return { ok: false, skipped: true };
   if (btn.dataset.fbState === 'done' && gated(btn, idleDisabled)) return { ok: false, skipped: true };
-  // (v4) Hold the original children (detached while busy/done, re-attached by toIdle). During
-  // "done" they are already held, so a second click keeps the first capture.
   if (!btn._fbIdle) btn._fbIdle = [...btn.childNodes];
   const hadFocus = btn.ownerDocument.activeElement === btn;
   clearTimeout(btn._fbTimer);
@@ -361,8 +309,6 @@ export async function withButton(btn, fn, { busy = 'Saving…', done = 'Saved', 
   btn._fbTimer?.unref?.();
   return r;
 }
-
-// ---------------------------------------------------------------- field errors
 
 let feSeq = 0;
 const tokens = (n, a) => (n.getAttribute(a) || '').split(/\s+/).filter(Boolean);
@@ -380,11 +326,6 @@ function clearOne(msg) {
   msg.remove();
 }
 
-/**
- * Mark one field (or several that share one rule, e.g. a port range) invalid: red border,
- * aria-invalid, a sentence under the field linked by aria-describedby, focus on the first.
- * Editing any of them clears the error. Returns the message node.
- */
 export function fieldError(target, message, { focus = true } = {}) {
   const fields = (Array.isArray(target) ? target : [target]).filter(Boolean);
   if (!fields.length) return null;
@@ -410,25 +351,15 @@ export function fieldError(target, message, { focus = true } = {}) {
   return msg;
 }
 
-/** Remove every field error inside `root`. */
 export function clearFieldErrors(root) {
   if (!root) return;
   for (const m of root.querySelectorAll('.field-error')) clearOne(m);
 }
 
-// ---------------------------------------------------------------- card alerts
-
 const ACTION_ROW = '.add-project-actions, .ac-foot, [data-card-actions]';
-// (v5) The card's OWN row first: #run-form holds the hidden inline add-project panel, whose
-// .add-project-actions (new-run/new.html) comes before the form's div.actions in document order.
 const OWN_ROW = ACTION_ROW.split(', ').map((s) => `:scope > ${s}`).join(', ');
 const actionRowOf = (card) => card.querySelector(OWN_ROW) || card.querySelector(ACTION_ROW);
 
-/**
- * One alert per card, directly above its own action row (a direct child first, else the first
- * descendant row, else at the end): tinted box, icon,
- * bold title, detail, Dismiss. err/warn are role=alert. `null` removes it.
- */
 export function cardAlert(card, opts) {
   if (!card) return null;
   for (const old of card.querySelectorAll('.card-alert')) old.remove();
@@ -451,34 +382,21 @@ export function cardAlert(card, opts) {
   x.addEventListener('click', () => box.remove());
   box.append(ic, body, x);
   const row = actionRowOf(card);
-  // A .dlg card (dialog-layout.mjs) with no action row: the alert goes to the end of its pinned foot,
-  // else its body — never a fourth direct child after the regions.
   const tail = card.querySelector(':scope > .dlg-foot') || card.querySelector(':scope > .dlg-body') || card;
   if (row) row.before(box); else tail.append(box);
   return box;
 }
 
-// ---------------------------------------------------------------- dirty-state Save
-
 const CONTROLS = 'input, select, textarea';
 const valueOf = (n) => (n.type === 'checkbox' || n.type === 'radio' ? n.checked : n.value);
 
-/** Each control of `root` with its value (a checkbox or radio: checked), skipping [data-dirty-ignore] subtrees, buttons
- *  and file inputs. trackDirty and modal-guard.mjs share it. */
 export function controlValues(root) {
   return new Map([...root.querySelectorAll(CONTROLS)]
     .filter((n) => !n.closest('[data-dirty-ignore]') && n.type !== 'button' && n.type !== 'file')
     .map((n) => [n, valueOf(n)]));
 }
-/** The dirty baseline of `root`: those values alone. */
 export const controlSnapshot = (root) => JSON.stringify([...controlValues(root).values()]);
 
-/**
- * Save stays disabled until a control in `card` differs from the last clean snapshot; an
- * "Unsaved changes" marker shows beside the buttons while it does. Controls inside
- * [data-dirty-ignore] (pickers that reset themselves) do not count. Structural edits
- * (Add / Remove rows) are caught by re-checking after any click.
- */
 export function trackDirty(card, { saveBtn = null, marker = 'Unsaved changes' } = {}) {
   const doc = card.ownerDocument;
   let mark = card.querySelector('.dirty-mark');
@@ -499,23 +417,21 @@ export function trackDirty(card, { saveBtn = null, marker = 'Unsaved changes' } 
   function paint() {
     const d = api.isDirty();
     mark.hidden = !d;
-    // busy/done own the Save itself; (v4) while a sibling (Reset, Test) is busy, Save waits too.
     if (saveBtn && !saveBtn.dataset.fbState) saveBtn.disabled = !d || !!card.querySelector('[data-fb-state="busy"]');
   }
   if (saveBtn) {
-    saveBtn._fbIsClean = () => !api.isDirty();   // read by withButton's idle state
+    saveBtn._fbIsClean = () => !api.isDirty();
     saveBtn._fbRepaint = paint;
   }
   card.addEventListener('input', paint);
   card.addEventListener('change', paint);
-  card.addEventListener('fb-state', paint);                 // (v4) a sibling went busy / idle
+  card.addEventListener('fb-state', paint);
   // Why: Removing a row fires no input event; without this Save stays disabled and it cannot be saved.
   card.addEventListener('click', () => setTimeout(paint, 0));
   paint();
   return api;
 }
 
-/** "Install failed: 401 …" → { title: 'Install failed', detail: '401 …' } (short head only). */
 export function splitMessage(text) {
   const s = String(text || '');
   const i = s.indexOf(': ');

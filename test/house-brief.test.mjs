@@ -1,4 +1,3 @@
-// test/house-brief.test.mjs — the deterministic house brief (slice 2): sources, word budget, pins, hash gate.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';

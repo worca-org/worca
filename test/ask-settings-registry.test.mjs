@@ -1,5 +1,3 @@
-// test/ask-settings-registry.test.mjs — worca Chat P2 Task 2: the settings the chat may read and change (U4), each
-// change a receipt (R6). Pure: every reader and writer is a fake; the validators are the Settings page's own.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSettingsRegistry, SETTING_EXCLUSIONS, sameValue } from '../src/core/ask/settings-registry.mjs';
@@ -13,7 +11,6 @@ const MODELS = [
   { id: 'claude-sonnet-5', efforts: ['medium', 'high'] },
 ];
 const SCHED = { graceMin: 'scheduleGraceMin', ifMissed: 'scheduleIfMissed', maxFailures: 'scheduleMaxFailures' };
-/** Just enough of the real setters for these rows (one key per body, like applySettingsPatch is handed). */
 function applyBody(s, body) {
   const [[key, v]] = Object.entries(body);
   if (key === 'schedule') { for (const [k, x] of Object.entries(v)) { if (x === null || x === '') delete s[SCHED[k]]; else s[SCHED[k]] = x; } return; }
@@ -62,7 +59,7 @@ test('list_settings rows: user scope lists the Settings page, never a secret, a 
   for (const id of ids) assert.ok(!/^(root|projectsRoot|actions|askWeb|chat\.scriptTools|chat\.channels|nightMode|providers|speech)(\.|$)/.test(id), `never listed: ${id}`);
   const theme = out.settings.find((r) => r.id === 'theme');
   assert.deepEqual(theme, { id: 'theme', label: 'Theme', group: 'General', value: 'System (default)', stored: null, allowed: '"system" | "light" | "dark" | null (default)' });
-  assert.equal(out.settings.find((r) => r.id === 'models.claude.steps.planner').label, 'Planner model (Claude Code)');   // engineLabel('claude')
+  assert.equal(out.settings.find((r) => r.id === 'models.claude.steps.planner').label, 'Planner model (Claude Code)');
   assert.deepEqual(out.excluded, SETTING_EXCLUSIONS.map((e) => e.what));
   assert.deepEqual((await reg.list({ scope: 'user', query: 'sync.' })).settings.map((r) => r.id), ['sync.beforeRun', 'sync.onDiverged', 'sync.remote', 'sync.refreshMinutes']);
 });
@@ -255,15 +252,12 @@ test('receipt helpers: the card shape, its context line, the actor, the same-val
   assert.equal(chatActionSummary(card), 'Run (Fix login): Running → Paused');
   assert.equal(chatActionSummary({ type: 'run-stop', title: 'Fix login' }), 'Stop Fix login');
   assert.equal(chatActionSummary({ type: 'pull-request', title: 'Fix login', result: { url: 'https://x/pull/1' } }), 'Pull request for Fix login: https://x/pull/1');
-  // Plan 08 (08-8a): the old Shaper's Ship, Route and requirement-change cards have no summary line any more.
   for (const c of [{ type: 'ship', title: 'Charts', result: { mode: 'one' } }, { type: 'route', text: 'x', result: { verb: 'save' } }, { type: 'req-change', requirement: 'R-po-2', to: 'two' }]) assert.equal(chatActionSummary(c), '', c.type);
-  // Shaper s5: the round number is the one taken at Start (result.round), never landing.target.round
   const round = { type: 'changes', landing: { kind: 'round', title: 'Changes to Run 2 · same branch, same PR', target: { round: 2 } } };
   assert.equal(chatActionSummary(round), 'Changes to Run 2 · same branch, same PR');
   assert.equal(chatActionSummary({ ...round, result: { round: 3, pr: 41 } }), 'Changes to Run 2 · same branch, same PR: Round 3 started');
   assert.equal(chatActionSummary({ type: 'changes', landing: { kind: 'next-plan', title: "Changes to Charts · into Run 3's plan" }, result: { index: 3 } }),
     "Changes to Charts · into Run 3's plan: Added to Run 3's plan");
-  // Plan 04 C8: a stopped run sequence's card reads its head while proposed, then the answer and the member's title.
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed' }), '“Invites” failed');
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'not-started' }), '“Invites” could not start');
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'stopped', reviewReason: 'the plan\nsaid stop.' }), '“Invites” was stopped by the reviewer: the plan said stop');
@@ -272,7 +266,6 @@ test('receipt helpers: the card shape, its context line, the actor, the same-val
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed', result: { verb: 'retry', at: 'x' } }), 'Retried: Invites');
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Billing data', reason: 'stopped', result: { verb: 'cancel' } }), 'Canceled the rest: Billing data');
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed', result: { verb: 'none' } }), 'No longer stopped: Invites');
-  // Chat flow C15: a growth stop's head, Plan again reads "Planning again", Build anyway "Building anyway".
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Plan: X', reason: 'open-plans', grow: true }), '“Plan: X” has plans with open points');
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Plan: X', reason: 'no-plans', grow: true, result: { verb: 'retry' } }), 'Planning again: Plan: X');
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Plan: X', reason: 'open-plans', grow: true, result: { verb: 'build' } }), 'Building anyway: Plan: X');
@@ -290,9 +283,9 @@ test('apply and revert run one at a time: two changes in flight at once both lan
   const reg = createSettingsRegistry({
     readSettings: () => stored,
     applyUser: async (body) => {
-      const next = { ...stored };                          // a setter reads settings.json …
-      await new Promise((r) => setImmediate(r));           // … awaits its write …
-      applyBody(next, body); stored = next;                // … and writes back what it read, plus its key
+      const next = { ...stored };
+      await new Promise((r) => setImmediate(r));
+      applyBody(next, body); stored = next;
     },
   });
   const [a, b] = await Promise.all([reg.apply({ id: 'theme', value: 'dark' }), reg.apply({ id: 'uiLevel', value: 'expert' })]);
@@ -568,7 +561,6 @@ test('team memory (1a): the project defs leave out the memory.team opt-in and la
   }
   const cap = await reg.check({ id: 'memory.teamMaxFiles', scope: 'project', projectKey: PROJECT.key, value: 7 });
   assert.equal(cap.ok, true, cap.error);
-  // The exclusion matches memory.team and memory.team.* only: the cap beside it is a per-project setting, not "published".
   assert.match((await reg.check({ id: 'memory.teamMaxFiles', scope: 'user', value: 7 })).error, /^unknown setting "memory\.teamMaxFiles".*\(it is set per project: scope "project"\)$/);
 });
 

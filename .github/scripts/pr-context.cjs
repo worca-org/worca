@@ -1,20 +1,7 @@
-// Makes it clear what a pull request is for. Used by .github/workflows/pr-context.yml.
-//
-//   area:* labels  added from the feature folders the pull request touches, and from the
-//                  page and server modules that sit beside those folders (see AREAS)
-//   linked issue   the description must name an issue: "Closes #123", or "Refs #123"
-//                  when the issue should stay open. The check fails without one.
-//
-// Bots are skipped. A maintainer adds the no-issue label to skip the check for a pull
-// request that needs no issue. Area labels are only ever added, never removed.
 'use strict';
 
-// A feature area is the same folder name under each of these roots.
 const FEATURE_ROOTS = ['src/core/', 'ui/public/', 'ui/routes/', 'ui/server/'];
 const feature = (...folders) => folders.flatMap((f) => FEATURE_ROOTS.map((root) => `${root}${f}/`));
-// An area's `prefixes` name its modules that sit directly in ui/public/ or ui/server/, by the start of the file name:
-// 'run-' is every ui/public/run-* and ui/server/run-*. A full name ends with its dot. Shared modules and the app shell
-// belong to no area.
 const rootFiles = (...names) => names.flatMap((n) => [`ui/public/${n}`, `ui/server/${n}`]);
 
 const AREAS = [
@@ -46,12 +33,10 @@ const NO_ISSUE = { name: 'no-issue', color: 'BFD4F2', description: 'PR needs no 
 
 const ISSUE_REF = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|part of|related to):?\s+(?:(?:[\w.-]+\/[\w.-]+)?#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)/i;
 
-/** The area labels for a list of changed file paths. Pure. */
 function areasFor(files) {
   return AREAS.filter((a) => files.some((f) => [...a.paths, ...(a.prefixes || [])].some((p) => f.startsWith(p)))).map((a) => a.name);
 }
 
-/** True when the description names an issue. HTML comments (the template's hints) do not count. Pure. */
 function hasLinkedIssue(body) {
   return ISSUE_REF.test(String(body || '').replace(/<!--[\s\S]*?-->/g, ''));
 }

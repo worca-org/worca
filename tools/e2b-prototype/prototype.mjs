@@ -22,7 +22,6 @@ const args = process.argv.slice(2);
 const outArg = args.includes('--out') ? args[args.indexOf('--out') + 1] : null;
 const tryPause = !args.includes('--no-pause');
 
-// ---- credentials and redaction -------------------------------------------------------------
 async function readExports(file) {
   const out = {};
   for (const line of (await readFile(file, 'utf8')).split('\n')) {
@@ -44,7 +43,6 @@ const record = (step, ok, detail) => { results.push({ step, ok, detail }); log(o
 const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 const git = async (cwd, ...a) => (await execFileP('git', ['-c', 'user.name=prototype', '-c', 'user.email=prototype@worca.invalid', ...a], { cwd, maxBuffer: 64 << 20 })).stdout;
 
-// ---- sandbox helpers ------------------------------------------------------------------------
 async function sh(sbx, cmd, opts = {}) {
   try {
     const r = await sbx.commands.run(cmd, { cwd: SB_REPO, timeoutMs: 120_000, ...opts });
@@ -60,7 +58,6 @@ async function mustSh(sbx, cmd, opts) {
   return r.stdout;
 }
 
-/** One `claude -p` run in the sandbox clone, its stream-json stdout parsed line by line as it arrives. */
 async function claudeStep(sbx, { label, prompt, resume, token }) {
   const cmd = ['claude', '-p', shq(prompt), '--output-format', 'stream-json', '--verbose',
     '--dangerously-skip-permissions', '--max-turns', '30', ...(resume ? ['--resume', shq(resume)] : [])].join(' ');
@@ -99,10 +96,8 @@ async function claudeStep(sbx, { label, prompt, resume, token }) {
   if (buf) onLine(buf);
   const ended = Date.now();
   if (stderr.trim()) log(`${label}: stderr tail: ${stderr.trim().slice(-500)}`);
-  // Live, not buffered: most events arrived well before the command returned.
   const early = arrivals.filter((t) => ended - t > 1000).length;
   const live = arrivals.length >= 3 && early >= Math.ceil(arrivals.length / 2);
-  // The gap between the first event and the process exit: a buffered stream would make it ~0.
   const firstToExit = arrivals.length ? (ended - arrivals[0]) / 1000 : 0;
   log(`${label}: exit ${code} after ${((ended - started) / 1000).toFixed(1)}s; ${arrivals.length} events, ${early} of them more than 1 s before exit`
     + (arrivals.length ? `, first after ${((arrivals[0] - started) / 1000).toFixed(1)}s (${firstToExit.toFixed(1)}s before exit), last ${((ended - arrivals.at(-1)) / 1000).toFixed(1)}s before exit` : '')
@@ -131,7 +126,6 @@ async function sweepLeftovers(conn) {
   return ids;
 }
 
-// ---- main -----------------------------------------------------------------------------------
 async function main() {
   const cfg = join(homedir(), '.config', 'worca-e2b');
   const e2b = await readExports(join(cfg, 'e2b.sh'));
@@ -150,11 +144,9 @@ async function main() {
   let sbx = null;
 
   try {
-    // a. throwaway repo
     const base = await makeRepo(repo);
     record('a. local repo', true, `${repo} at ${base.slice(0, 8)} (5 files, 1 commit)`);
 
-    // b. sandbox + bundle clone
     let t = Date.now();
     sbx = await Sandbox.create(TEMPLATE, { ...conn, ...CONTROL, metadata: { purpose: PURPOSE }, timeoutMs: 30 * 60_000 });
     log(`sandbox ${sbx.sandboxId} created from ${TEMPLATE} in ${((Date.now() - t) / 1000).toFixed(1)}s`);
@@ -169,8 +161,6 @@ async function main() {
     const noRemote = (await sh(sbx, 'git remote get-url origin')).stdout.trim();
     log(`sandbox clone's origin is the bundle file: ${noRemote}`);
 
-    // c. one real streamed claude step: a longer turn (reads, an edit, two commands, a write) so the
-    // stream has to deliver events across many seconds, not in one burst at exit
     const s1 = await claudeStep(sbx, {
       label: 'step1', token,
       prompt: `You are in a small JavaScript repo. Remember this code word for later: ${codeword}. Do not write it anywhere yet.\n`
@@ -190,8 +180,6 @@ async function main() {
       `exit ${s1.code}, session ${s1.sessionId}, ${s1.events} events (${s1.early} more than 1 s before exit), ${s1.tools.length} tool calls, live=${s1.live}, `
       + `first event ${s1.firstToExit.toFixed(1)}s before exit, ${s1.seconds.toFixed(1)}s total; greet.js changed=${changed1}; check.mjs output before/after=${ranCheck}; step1.txt: ${JSON.stringify(step1Out)}`);
 
-    // d. question round-trip
-    // Step 2 already resumes step 1, so the code-word check in step 3 spans two resumes.
     const s2 = await claudeStep(sbx, {
       label: 'step2', token, resume: s1.sessionId,
       prompt: 'Next I want a farewell(name) function in src/greet.js, but you must not pick its greeting word yourself. '
@@ -199,7 +187,7 @@ async function main() {
         + 'asking which word farewell should use, and then stop. Do not change any other file.',
     });
     const qRaw = (await sh(sbx, `cat ${SB_OUT}/question.json`)).stdout;
-    let question = null; try { question = JSON.parse(qRaw); } catch { /* reported below */ }
+    let question = null; try { question = JSON.parse(qRaw); } catch {}
     log(`question.json: ${qRaw.trim()}`);
     const greet2 = (await sh(sbx, 'cat src/greet.js')).stdout;
     record('d1. question written', s2.code === 0 && question?.id === 'q1' && greet2 === greet1,
@@ -216,7 +204,6 @@ async function main() {
     record('d2. resume used earlier context', s3.code === 0 && used[0]?.includes(answer) && used[1]?.includes(codeword) && greet3.includes('farewell'),
       `exit ${s3.code}, session ${s3.sessionId} (resumed ${s2.sessionId || s1.sessionId}), answer-used.txt=${JSON.stringify(used)}, expected code word ${codeword}, farewell added=${greet3.includes('farewell')}`);
 
-    // e. download /home/user/worca-out
     t = Date.now();
     await mustSh(sbx, `tar -czf /tmp/worca-out.tgz -C ${SB_HOME} worca-out`, { cwd: SB_HOME });
     const tgz = join(work, 'worca-out.tgz');
@@ -226,10 +213,7 @@ async function main() {
     const listed = (await execFileP('find', [outDir, '-type', 'f'])).stdout.trim().split('\n').filter(Boolean);
     record('e. download worca-out', listed.length >= 3, `${listed.length} files to ${outDir} in ${((Date.now() - t) / 1000).toFixed(1)}s: ${listed.map((f) => f.slice(outDir.length + 1)).join(', ')}`);
 
-    // f. commit in the sandbox, bundle back, fast-forward locally
     t = Date.now();
-    // When the agent changed nothing (e.g. it could not sign in), the prototype makes its own change
-    // so the bundle-back path is still exercised; the log says so.
     if (!(await mustSh(sbx, 'git status --porcelain')).trim()) {
       log('f: the agent left no changes; writing a fallback change so the transfer is still tested');
       await mustSh(sbx, "printf 'export const fallback = true;\\n' > src/fallback.js && printf '\\nChanged in the sandbox.\\n' >> README.md");
@@ -252,9 +236,6 @@ async function main() {
     record('f. bundle back + fast-forward', localNew === sbNew && localSum === sbSum && /Fast-forward/.test(merge),
       `sandbox HEAD ${sbNew.slice(0, 8)}, local HEAD ${localNew.slice(0, 8)}, diff sha256 sandbox ${sbSum.slice(0, 12)} local ${localSum.slice(0, 12)}, ${((Date.now() - t) / 1000).toFixed(1)}s`);
 
-    // g. pause + connect (optional; a failure is a finding). pause() returning true is not proof:
-    // the API must report the sandbox as paused, and a process started before the pause shows
-    // whether memory survived (a full snapshot) or the sandbox rebooted from disk.
     if (tryPause) {
       try {
         const id = sbx.sandboxId;
@@ -274,7 +255,6 @@ async function main() {
         const tp = (Date.now() - t) / 1000;
         const stateDuring = await stateOf();
         const listedPaused = (await pausedIds()).includes(id);
-        // A command on the old handle must fail while the sandbox is paused.
         const probe = await sh(sbx, 'true', { cwd: SB_HOME, timeoutMs: 15_000, requestTimeoutMs: 15_000 })
           .then((r) => `answered (exit ${r.code})`, (e) => `refused (${e?.name || 'Error'})`);
         log(`pause() returned ${paused} after ${tp.toFixed(1)}s; state before ${stateBefore}, after ${stateDuring}; listed as paused=${listedPaused}; command on the paused sandbox ${probe}`);
@@ -298,7 +278,6 @@ async function main() {
   } catch (err) {
     record('run', false, `${err?.name || 'Error'}: ${err?.stack || err?.message}`);
   } finally {
-    // h. cleanup: this sandbox, then anything else tagged with the prototype's metadata
     if (sbx) {
       const ok = await Sandbox.kill(sbx.sandboxId, { ...conn, ...CONTROL }).catch((e) => `error ${e?.message}`);
       log(`removed sandbox ${sbx.sandboxId}: ${ok}`);

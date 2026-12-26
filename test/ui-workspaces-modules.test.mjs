@@ -1,6 +1,3 @@
-// test/ui-workspaces-modules.test.mjs — the parts of the Workspaces page on a host of their own: the wizard, the scan model window,
-// the map, the re-scan box, the overview and the page around them. Which answer wins, what a refused or lost request leaves behind,
-// and that two of them in one window keep apart. The page they make together is pinned by the tests that boot the app.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, LOST } from './helpers/fake-host.mjs';
@@ -13,7 +10,6 @@ import { createWorkspacesView, parseWsParam, wsParamFor } from '../ui/public/wor
 
 const page = usePage({ beforeEach, afterEach });
 const byId = (id) => page.document.getElementById(id);
-/** An answer that waits: `[route, release]`. */
 function held(body) { let release; const gate = new Promise((r) => { release = r; }); return [async () => { await gate; return body; }, release]; }
 const add = (tag, attrs = {}, into = page.document.body) => into.appendChild(Object.assign(page.document.createElement(tag), attrs));
 const lost = /could not be reached/;
@@ -23,8 +19,6 @@ const PROJECTS = [{ key: 'api-1', name: 'api', path: '/w/api', exists: true }, {
 const wsState = (extra = {}) => ({ workspaces: [structuredClone(WS)], projects: structuredClone(PROJECTS), syncChips: {}, runTarget: 'project', selectedWorkspaceId: '', ...extra });
 const known = (state) => ({ state, workspaceById: (id) => state.workspaces.find((w) => w.id === id) || null, projectByKey: (k) => state.projects.find((p) => p.key === k) || null });
 const CATALOG = { 'GET /api/config': { models: [{ id: 'claude-x', label: 'X', efforts: ['low', 'medium', 'high'] }] } };
-
-// ---- the scan model ------------------------------------------------------------
 
 test('the scan model a surface starts from: the saved one over the server\'s, else the fallback', () => {
   assert.equal(scanModelsFrom({ workspaceScanDefault: { scanModel: 'a', scanEffort: 'low' }, workspaceScan: { scanModel: 'b' } }).scanModel, 'b');
@@ -75,8 +69,6 @@ test('a workspace\'s own scan model: a refusal is said and keeps the old one; th
   assert.deepEqual(await box.putWorkspaceScanModels('ws1', { scanModel: 'x' }), { ok: true });
   assert.deepEqual(state.workspaces.map((w) => w.scanModels?.scanModel), ['x', undefined]);
 });
-
-// ---- the wizard ------------------------------------------------------------------
 
 function wizard(state, extra = {}) {
   const box = add('div');
@@ -142,8 +134,6 @@ test('the wizard: new folders become projects before the scan; one that did not 
   assert.deepEqual(page.sent('POST').at(-1)[1].projectPaths, ['/w/api', '/x/api']);
   assert.deepEqual(asked.find(([n]) => n === 'beginRun').slice(1), ['r1', '', 'Workspace scan: Shop', { workspaceId: 'ws9', workspaceName: 'Shop', projectNames: ['api', 'x-api'] }]);
 });
-
-// ---- the map ----------------------------------------------------------------------
 
 const EDGE = { id: 'e1', from: 'api-1', to: 'ui-1', kind: 'http', display: 'GET /x', confidence: 'high', state: 'auto' };
 const MAP = { map: { members: [{ key: 'api-1', name: 'api' }, { key: 'ui-1', name: 'ui' }], pairs: [] }, edges: [EDGE] };
@@ -212,8 +202,6 @@ test('the map: what is typed in the add form outlives a new map; an unfinished e
   assert.equal(page.sent('POST').length, 0);
 });
 
-// ---- the re-scan --------------------------------------------------------------------
-
 function rescan(state, extra = {}) {
   const screen = add('div');
   screen.innerHTML = '<div class="pd-error" hidden></div><button class="ws-rescan"></button><section class="wd-members"></section>';
@@ -277,7 +265,6 @@ test('removing a member: every Remove is off while the advice is awaited, and a 
   const btns = [false, false, true].map((disabled) => add('button', { className: 'wd-member-remove', disabled }, a.screen));
   const off = () => btns.map((b) => b.disabled);
   const advice = { recommendation: { level: 'full', reason: 'A re-scan is under way.', partialAvailable: false } };
-  // The last one leaves the page and opens the same workspace again.
   for (const [left, asked] of [['', 1], ['ws2', 1], ['ws1', 1]]) {
     a.deps.wsDetail = { id: 'ws1', screen: a.screen };
     const [late, release] = held(advice);
@@ -289,8 +276,6 @@ test('removing a member: every Remove is off while the advice is awaited, and a 
     assert.deepEqual([off(), asks.length], [[false, false, true], asked], 'one that was off before stays off');
   }
 });
-
-// ---- the overview ---------------------------------------------------------------------
 
 function overview(state, extra = {}) {
   const screen = add('div');
@@ -339,8 +324,6 @@ test('the metrics home: a refused save stays in the window with its reason; a sa
   await opened[0]['Clear home']();
   assert.deepEqual([a.names().includes('closePluginModal'), a.asked.at(-1)], [true, ['paintWsMetricsRows', true]]);
 });
-
-// ---- the page ---------------------------------------------------------------------------
 
 test('a workspace address: its id and tab; the overview is written without a tab', () => {
   assert.deepEqual([parseWsParam(''), parseWsParam('ws1'), parseWsParam('ws1/map'), parseWsParam('ws1/nope')], [null, { id: 'ws1', tab: 'overview' }, { id: 'ws1', tab: 'map' }, { id: 'ws1', tab: 'overview' }]);

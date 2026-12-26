@@ -1,4 +1,3 @@
-// test/db-migrate-v63.test.mjs — v63 (#712 slice 3): schedules and scheduled_runs gain preset_id (the preset a schedule follows).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

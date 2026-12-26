@@ -1,4 +1,3 @@
-// test/ui-label-picker.test.mjs — the run label chip and picker (slice 1): create, indeterminate, filter mode, one at a time.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -49,7 +48,7 @@ test('Enter on a known prefix picks the existing label, not Create; Create then 
   assert.equal(list.lastElementChild.textContent, 'Create "spi"');
   f.p.el.querySelector('.lp-search').dispatchEvent(new f.window.KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
   assert.deepEqual(f.calls, [['spike', true]]);
-  f.type('ike');   // a contains-only match is not a prefix: Create stays first and Enter creates
+  f.type('ike');
   assert.equal(list.firstElementChild.textContent, 'Create "ike"');
 });
 

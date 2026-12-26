@@ -1,25 +1,14 @@
-// src/shared/graph/layout.mjs
-// Auto-layout for the composer's header button: longest-path ranks with LOOP
-// WIRES EXCLUDED (a card fed only by loop wires goes one column after the cards
-// it collects from), columns at x = 60 + rank*320, barycenter ordering inside each
-// column, y stacked so no two cards touch and snapped to the 11px grid.
-// Deterministic by construction — same template in, same positions out, and
-// re-running over an already laid-out template reproduces it exactly.
 import { classifyLoops } from './loops.mjs';
 import { nodeSize, snap } from './geometry.mjs';
 
 export const RANK_X0 = 60;
-export const RANK_DX = 320;                // 100px column gap: two 24px clearance bands + laned verticals
+export const RANK_DX = 320;
 export const RANK_Y0 = 60;
-export const ROW_GAP = 64;                 // > 2×ROUTE_CLEARANCE so a wire corridor survives between stacked cards
+export const ROW_GAP = 64;
 const SWEEPS = 2;
 
-/** A layoutable node: an object with a string id. `filter(Boolean)` let a truthy
- *  non-object through and indexed an id-less node under `undefined`, so a wire
- *  with a missing endpoint resolved through it and threw. */
 const isNode = (n) => Boolean(n) && typeof n === 'object' && !Array.isArray(n) && typeof n.id === 'string';
 
-/** @param {object} tpl @param {{loopWireIds:Set<string>}} loops classifyLoops() output */
 export function rankNodes(tpl, loops) {
   const nodes = (Array.isArray(tpl?.nodes) ? tpl.nodes : []).filter(isNode);
   const ids = new Set(nodes.map((n) => n.id));
@@ -34,8 +23,6 @@ export function rankNodes(tpl, loops) {
     out.get(e.from).push(e.to);
     indegree[e.to] += 1;
   }
-  // Kahn with a SORTED frontier: ties break by node id, so the walk order — and
-  // therefore the result — never depends on declaration order.
   const ready = [...ids].filter((id) => indegree[id] === 0).sort();
   const settled = new Set();
   while (ready.length) {
@@ -47,9 +34,6 @@ export function rankNodes(tpl, loops) {
       if (indegree[next] === 0) insertSorted(ready, next);
     }
   }
-  // A residual cycle survives only when no loop wire cuts it (V10 blocks SAVING
-  // such a graph, but the editor still has to draw it). Rank the leftovers from
-  // whatever settled feeds them, in id order — bounded, never a hang.
   for (const id of [...ids].filter((n) => !settled.has(n)).sort()) {
     rank[id] = edges.filter((e) => e.to === id && settled.has(e.from))
       .reduce((best, e) => Math.max(best, rank[e.from] + 1), 0);
@@ -58,8 +42,6 @@ export function rankNodes(tpl, loops) {
   return rank;
 }
 
-/** @returns {{[nodeId:string]: {x:number, y:number}}} — the caller applies them. `describe` bills the description
- *  footer (edit hosts, the chat's proposal well); `band` the chip band under agent heads (the chat's Auto cards). */
 export function autoLayout(tpl, portsFn, { x0 = RANK_X0, dx = RANK_DX, y0 = RANK_Y0, gap = ROW_GAP, describe = false, band = false } = {}) {
   const nodes = (Array.isArray(tpl?.nodes) ? tpl.nodes : []).filter(isNode);
   const loops = classifyLoops(tpl, portsFn);
@@ -84,10 +66,7 @@ export function autoLayout(tpl, portsFn, { x0 = RANK_X0, dx = RANK_DX, y0 = RANK
   }
   const ranksAscending = [...columns.keys()].sort((a, b) => a - b);
 
-  // Barycenter: sweep left to right, ordering each column by the mean row index
-  // of its predecessors. A node with no ranked predecessor keeps its index, so
-  // the pass is stable.
-  const preds = new Map(loopFrom);           // a loop-only card sits by the cards it collects from
+  const preds = new Map(loopFrom);
   for (const e of edges) {
     if (!preds.has(e.to)) preds.set(e.to, []);
     preds.get(e.to).push(e.from);
@@ -100,7 +79,7 @@ export function autoLayout(tpl, portsFn, { x0 = RANK_X0, dx = RANK_DX, y0 = RANK
         columns.get(prevRank).forEach((id, i) => rowOf.set(id, i));
       }
       const keyed = columns.get(r).map((id, i) => ({ id, i, late: loopFrom.has(id) ? 1 : 0, bary: barycenter(preds.get(id), rowOf, i) }));
-      keyed.sort((a, b) => a.bary - b.bary || a.late - b.late || a.i - b.i);   // on a tie it stacks UNDER the main row
+      keyed.sort((a, b) => a.bary - b.bary || a.late - b.late || a.i - b.i);
       columns.set(r, keyed.map((k) => k.id));
     }
   }
@@ -108,7 +87,7 @@ export function autoLayout(tpl, portsFn, { x0 = RANK_X0, dx = RANK_DX, y0 = RANK
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const heightOf = (node) => {
     const ports = (typeof portsFn === 'function' ? portsFn(node) : null) || { inputs: [], outputs: [] };
-    return nodeSize(node, ports, { describe, band }).h;   // edit hosts bill the description footer; a chip band its row
+    return nodeSize(node, ports, { describe, band }).h;
   };
   const positions = {};
   for (const r of ranksAscending) {
@@ -116,19 +95,17 @@ export function autoLayout(tpl, portsFn, { x0 = RANK_X0, dx = RANK_DX, y0 = RANK
     for (const id of columns.get(r)) {
       const node = byId.get(id);
       const h = heightOf(node);
-      // A loop-only card clears the bottoms of the cards it collects from: its loops come DOWN to it.
       for (const src of loopFrom.get(id) || []) {
         if (positions[src]) cursor = Math.max(cursor, positions[src].y + heightOf(byId.get(src)) + gap);
       }
       const y = snap(cursor);
       positions[id] = { x: x0 + r * dx, y };
-      cursor = y + h + gap;                 // stack from the SNAPPED row: idempotent
+      cursor = y + h + gap;
     }
   }
   return positions;
 }
 
-/** card id -> the sources of its loop wires, for every card that NO other wire feeds (sorted: deterministic). */
 function loopOnlyCards(tpl, loops, ids, edges) {
   const loopWireIds = loops?.loopWireIds instanceof Set ? loops.loopWireIds : new Set();
   const fed = new Set(edges.map((e) => e.to));

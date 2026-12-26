@@ -1,6 +1,3 @@
-// test/ask-ref-chips.test.mjs — ui/public/ask-ref-chips.mjs, the Chat answer chips: how a rendered answer turns into
-// chips (which refs: src/shared/chip-refs.mjs, test/chip-refs.test.mjs) and how the chips fill in, over the REAL
-// marked + DOMPurify output the chat renders.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -25,7 +22,7 @@ async function world({ results = {}, store = null, fail = false, visible } = {})
     return { ok: true, status: 200, json: async () => ({ refs: Object.fromEntries(asked.filter((k) => k in results).map((k) => [k, results[k]])) }) };
   };
   let t = 1_000_000;
-  const scans = { n: 0 };                  // every pass over the transcript starts with root()
+  const scans = { n: 0 };
   const chips = createRefChips({ doc, fetch, runStore: store, now: () => t, root: () => { scans.n++; return doc.querySelector('.ask-transcript'); }, rehydrateMs: 0, visible });
   const host = doc.querySelector('.ask-transcript');
   const answer = (text, { live = false } = {}) => {
@@ -185,7 +182,7 @@ test('ask-ref-chips: run chips follow the run store; an unfinished REST run is r
   const pill = () => div.querySelector('.ask-ref-pill');
   assert.equal(pill().textContent, 'Running');
   const host = w.doc.querySelector('.ask-transcript');
-  host.classList.add('hidden');            // router.mjs showView hides a page with the class
+  host.classList.add('hidden');
   w.chips.tick();
   host.classList.remove('hidden');
   host.hidden = true;
@@ -252,8 +249,8 @@ test('ask-ref-chips: a run store event while a bare id is being asked about neve
   w.advance(60_001);
   const div = w.answer('run 5c40dcc6 again');
   assert.equal(div.querySelectorAll('.ask-ref-cand').length, 1, 'an expired miss waits as a candidate and is asked again');
-  await Promise.resolve();                 // send() goes out
-  for (const fn of listeners) fn('other-run', 'state');   // a frame of some other run lands before the answer
+  await Promise.resolve();
+  for (const fn of listeners) fn('other-run', 'state');
   await w.settle(); await w.settle();
   assert.equal(w.calls.length, 2);
   assert.equal(div.querySelector('a.ask-ref-chip-run')?.getAttribute('href'), '#history/k-1234abcd/5c40dcc6', 'the answer still finds the candidate and promotes it');

@@ -1,6 +1,3 @@
-// test/workflow-test-connectors.test.mjs — D35: a pretend try's stand-ins, the dialog's notes, what a try would have
-// sent, the spawn flags and the script env; then a real pipeline run (mock engine, custom runners, the pattern of
-// test/mcp-pipeline-run.test.mjs) in pretend and in real mode.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -69,7 +66,7 @@ test('the dialog notes (board 30): pretend, switched off and why, script steps',
     scripts: ['Publish to wiki'],
     quickScripts: [],
     engines: [],
-    personalOff: false,   // 3b (D78): no step on Claude Code named here
+    personalOff: false,
   });
 });
 
@@ -80,7 +77,7 @@ test('script steps: their names, and the ones the free quick check runs for real
     { id: 'n_4', kind: 'script', key: 'gone' }, { id: 'n_5', kind: 'script', key: 'odd' }, { id: 'n_a', kind: 'agent', key: 'planner' }] };
   assert.deepEqual(scriptSteps(graph, registry), {
     names: ['Publish to wiki', 'Markdown lint', 'Publish to wiki', 'gone', 'odd'],
-    quick: ['Publish to wiki', 'gone', 'odd'],   // a mock that is not an object is not run as a mock (script-runner.mjs)
+    quick: ['Publish to wiki', 'gone', 'odd'],
   });
   assert.deepEqual(scriptSteps(null, registry), { names: [], quick: [] });
   assert.deepEqual(connectorNotes({ scripts: ['Publish to wiki', 'Markdown lint'], quickScripts: ['Publish to wiki', 'Publish to wiki'] }).quickScripts,
@@ -91,21 +88,17 @@ test('the dialog notes: a project-file server has its own reason; steps on anoth
   const n = connectorNotes({ copies: [{ name: 'slack_team', untested: false }], fileServers: ['files_srv', 'slack_team'],
     engines: ['codex', 'claude', 'codex', 'goose'] });
   assert.deepEqual(n.off, [{ name: 'files_srv', reason: 'file-server' }], 'a registry copy of the same name is not a file server');
-  assert.deepEqual(n.engines, ['OpenAI Codex', 'Goose']);   // the engine catalog's own names (dev renamed Codex)
+  assert.deepEqual(n.engines, ['OpenAI Codex', 'Goose']);
   assert.equal(fileServerOffLine('files_srv'), "files_srv is switched off: Worca can't pretend for servers from a project file.");
   assert.equal(engineNoteLine('Codex'), "Steps on Codex can still use connectors from Codex's own settings. Pretend can't stop those.");
-  // One engine per run (workflows.mjs resolveGraph `engine`): the agent steps run on the run's engine; scripts and flow
-  // cards on none.
   const agentic = { nodes: [{ id: 'n_task', kind: 'task' }, { id: 'n_a', kind: 'agent' }, { id: 'n_s', kind: 'script' }] };
   assert.deepEqual(stepEngines(agentic, { runEngine: 'codex' }), ['codex']);
   assert.deepEqual(stepEngines(agentic, { runEngine: 'claude' }), ['claude']);
   assert.deepEqual(stepEngines({ nodes: [{ id: 'n_s', kind: 'script' }] }, { runEngine: 'codex' }), []);
   assert.deepEqual(stepEngines(agentic), ['claude'], 'no run.engine setting: Claude');
   assert.deepEqual(connectorNotes({ engines: stepEngines(agentic, { runEngine: 'claude' }) }).engines, []);
-  // The engine is checked as a run checks it (selectRunEngine): one a try could not start on names no engine.
   assert.deepEqual(stepEngines(agentic, { runEngine: 'mock' }), ['claude']);
   assert.deepEqual(stepEngines(agentic, { runEngine: 'no-such-engine' }), ['claude']);
-  // A project-file server of the same name as a ~/.claude.json one is listed once, as the file server.
   assert.deepEqual(connectorNotes({ fileServers: ['shared_db'], userScope: ['shared_db', 'my-db'] }).off,
     [{ name: 'shared_db', reason: 'file-server' }, { name: 'my-db', reason: 'own-settings' }]);
 });
@@ -180,7 +173,6 @@ test('a script step learns it runs in a test, and never inherits that from the s
   assert.deepEqual([plain.WORCA_TEST, plain.WORCA_TEST_CONNECTORS], [undefined, undefined]);
 });
 
-// ── A real pipeline run (mock engine): the registry layer of test/mcp-pipeline-run.test.mjs ──
 const PG_SECRET = 'pg-secret-value-1';
 const SENTRY_SECRET = 'sntrys_token_value_2';
 const rand = () => Math.random().toString(36).slice(2, 7);
@@ -201,10 +193,9 @@ async function fixture() {
   await putMember(set.id, 'manual:pg', { enabled: true, values: {}, secrets: { password: PG_SECRET } }, { def: defs.pg });
   await putMember(set.id, 'manual:sentry', { enabled: true, values: {}, secrets: { token: SENTRY_SECRET } }, { def: defs.sentry });
   await setProjectAssignment(projectKey(dir), { sets: [set.id], includeGeneral: false });
-  // pg passed a Test (its tools are recorded); sentry never did.
   const m = materializeForTest(await viewContext(), set.id, 'manual:pg');
   await recordTest(set.id, 'manual:pg', { at: new Date().toISOString(), ok: true, error: null, fingerprint: m.fingerprint,
-    tools: ['query'],   // flag-off review: names where dev reads them, the details beside them
+    tools: ['query'],
     toolDefs: [{ name: 'query', description: 'Run a read-only query', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }] });
   return { dir, set };
 }
@@ -223,8 +214,6 @@ test('a pretend try: only stand-ins in mcp.json, no secret anywhere in the spawn
   const r = runners(seen);
   const producer = r.producer;
   let orch = null;
-  // The CLI's init lists only the stand-in. The mock engine sends no mcpServers, so the event is built here, while the
-  // run is live (the run's MCP chain closes when it ends).
   r.producer = async (ctx) => {
     orch._onSessionEvent('producer', { init: true, mcpServers: [{ name: pg, status: 'connected' }] }, {});
     await orch._mcpTail;
@@ -249,15 +238,12 @@ test('a pretend try: only stand-ins in mcp.json, no secret anywhere in the spawn
   assert.ok(o.disallowedTools.includes('mcp__claude_ai_*'));
   assert.ok(!JSON.stringify(o.spawnEnv || {}).includes(PG_SECRET));
   assert.ok((await readRunManifest(pipelineDir)).warnings.some((w) => w.includes(`sentry_${set.slug}`) && w.includes('switched off')));
-  // The layer the run watches is what it loaded: the stand-in, not the switched-off copy or the real server.
   assert.deepEqual(orch.mcpLayer.copies.map((c) => c.name), [pg]);
   assert.deepEqual(Object.keys(orch.mcpLayer.servers), [pg]);
   assert.equal(orch.mcpLayer.servers[pg].command, process.execPath);
-  // An engine that attaches stdio servers only judges the stand-in, never sentry's http server it never starts.
   const engine = orch.claude.engine;
   orch.claude.engine = 'codex';
   try { assert.equal(orch._engineMcpRefusal(orch.mcpLayer), null); } finally { orch.claude.engine = engine; }
-  // After that init, the switched-off copy is not "blocked by managed MCP policy"; only the stand-in has a status.
   const m = await readRunManifest(pipelineDir);
   assert.deepEqual((m.warnings || []).filter((w) => w.includes('blocked by managed MCP policy')), []);
   assert.deepEqual(m.mcpStatus, { [pg]: 'connected' });
@@ -271,8 +257,6 @@ test('a real try is a normal run: the real servers, the strict config a normal r
   assert.equal((await orch.run()).status, 'done');
   assert.deepEqual(Object.keys(JSON.parse(seen[0].file).mcpServers).sort(), [`pg_${set.slug}`, `sentry_${set.slug}`]);
   assert.deepEqual([seen[0].ctx.testConnectors, seen[0].ctx.mcpStrict], ['real', false]);
-  // No pretend strictness: only the rule every detached run has (#943, strictMcpFor: strict when mcp.json holds every
-  // server the node names), the same as a normal run of the same project.
   const normal = [];
   assert.equal((await createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, runners: runners(normal) }).run()).status, 'done');
   const opts = { role: 'producer', prompt: 'p', systemPrompt: 's', allowedTools: [] };
@@ -282,15 +266,11 @@ test('a real try is a normal run: the real servers, the strict config a normal r
 test('the early engine gates judge a pretend try by its stand-ins: codex is not refused for an http copy it never starts; a real try still is', async () => {
   const { dir, set } = await fixture();
   const sentry = `sentry_${set.slug}`;
-  // Permissive (as dev's engine-gate tests since G13): a new install's Normal set has rules codex cannot enforce, which
-  // would refuse both tries before their MCP layer is judged.
   const make = (testConnectors) => createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, guardrailsId: 'permissive', claude: { mock: true, engine: 'codex' },
     workflowTest: true, testConnectors });
-  // Real: sentry's http copy is attached, and codex attaches stdio servers only.
   await assert.rejects(() => make('real')._engineMcpGate(), new RegExp(`codex attaches stdio servers only: ${sentry}$`));
   const refused = await make('real').engineStartRefusal();
   assert.ok(refused && refused.error.includes(sentry), JSON.stringify(refused));
-  // Pretend: sentry has no recorded tools, so it gets no stand-in; pg's stand-in is stdio.
   await make('pretend')._engineMcpGate();
   assert.equal(await make('pretend').engineStartRefusal(), null);
 });
@@ -302,7 +282,6 @@ test('connectorNotes: a Real test lists no pretend names; a pretend test still d
   assert.deepEqual(connectorNotes({ copies, mode: 'real' }).pretend, []);
 });
 
-// ── Workflow tests 3b, Task 5 (M13): the calls a try wrote down are shown redacted, like its transcript ──────────────────
 test('M13: readConnectorCalls redacts broker tokens in every entry, keys and nested values included; the arguments stay', async () => {
   const home = await tmp();
   const { id, dir } = await createPipeline(join(home, 'proj'), { prompt: 'p', title: 't', isTest: true });
@@ -314,7 +293,6 @@ test('M13: readConnectorCalls redacts broker tokens in every entry, keys and nes
   assert.equal((await wouldHaveSent(id)).sent[0].preview, 'token wbt_[redacted]');
 });
 
-// ── Task 5 fix review (I-1): a log Worca could not rewrite is still shown redacted, from the redactors held in memory ──────
 test('I-1: readConnectorCalls applies the redactors still held for a try log that could not be rewritten', async () => {
   const home = await tmp();
   const { id, dir } = await createPipeline(join(home, 'proj'), { prompt: 'p', title: 't', isTest: true });

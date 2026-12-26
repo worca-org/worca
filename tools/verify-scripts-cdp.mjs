@@ -10,12 +10,10 @@ const proof = createProof({ checks: proofChecks(import.meta.url) });
 const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- a home of the proof's own + a one-commit project + the app server in process. It listens with its /ws: the bench
-// streams over it (checks 4-7). Nothing here spawns claude; the bench ignores the mock mode.
 const proj = await proof.tempDir('worca-scripts-proj-');
 const { base, load } = await startProofServer({ home: await proof.tempDir('worca-scripts-home-'),
   // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
-  async seed() {   // once HOME has moved: git then reads no setting of this machine
+  async seed() {
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
     }
@@ -23,20 +21,14 @@ const { base, load } = await startProofServer({ home: await proof.tempDir('worca
     execFileSync('git', ['add', '-A'], { cwd: proj });
     execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
   } });
-// Scripts is an EXPERT view (docs/ui-levels.md) and a fresh WORCA_HOME serves Simple, which
-// hides the rail entry and bounces the route — pin the mode.
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
   if (!r.ok) throw new Error(`could not pin the interface mode: HTTP ${r.status}`); }
-// AFTER the server import, so db.mjs has migrated the temp home this proof owns.
 const { addProject } = await load('src/core/projects.mjs');
 const store = await load('src/core/script-store.mjs');
 await addProject({ name: 'scriptproof', path: proj });
 log(`server ${base} · project ${proj}`);
 
-const KEY = 'proofScript';                         // = keyFromName('Proof script'): the wizard derives it, the proof types the NAME
-// What the page's inference must read off this program: inputs.plan (optional — the proof also runs it
-// UNBOUND, so the read is guarded), outputs.out (md: no JSON near the write) and params.limit (?? 3 → number).
-// Checks 3–5 assert on the three quoted strings; keep them.
+const KEY = 'proofScript';
 const SOURCE = [
   'export default async function ({ inputs, outputs, params, ctx, log }) {',
   "  const fs = await import('node:fs');",
@@ -49,7 +41,6 @@ const SOURCE = [
   '',
 ].join('\n');
 
-// ---- chrome + cdp ----------------------------------------------------------
 const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,960', '--hide-scrollbars',
   '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] }),
   { timeoutMs: 20_000 });
@@ -91,7 +82,6 @@ async function until(expr, tag, tries = 150) {
 }
 const VIEW = '[data-view="workflows"]:not(.hidden) .wfv-pane[data-pane="script"]:not([hidden])';
 const PANE = '.wfv-pane[data-pane="script"]';
-// Every field write goes through the event the page listens to, never .value alone.
 const setField = (name, value, evName = 'input') => ev(
   `(()=>{const n=document.querySelector('${VIEW} [data-field="${name}"]');if(!n)throw new Error('no field ${name}');`
   + `n.value=${JSON.stringify(value)};n.dispatchEvent(new Event(${JSON.stringify(evName)},{bubbles:true}));return 1;})()`);
@@ -103,11 +93,9 @@ const setTheme = async (attr) => {
   await until('!document.getAnimations().some((a) => a instanceof CSSTransition)', `theme ${attr}: its transitions ended`);
 };
 
-// ---- (1) the Library's Scripts section lists the built-ins by domain folder; no sheet is open ----------
 await go('workflows/scripts', { first: true });
 await until(`document.querySelector('#wfv-library .wfl-folder[data-folder="scripts/general"]')`, 'the Library\'s Scripts folders painted');
 {
-  // Folders expand in place (a click toggles one): expand a domain, read the rows in its fold, then fold it back.
   const sel = (folder) => `'#wfv-library .wfl-folder[data-folder="scripts/${folder}"]'`;
   const fold = (folder) => ev(`(()=>{const q=()=>document.querySelector(${sel(folder)});const f=q();if(!f)return null;if(f.getAttribute('aria-expanded')!=='true')f.click();
     const rows=[...document.querySelectorAll('#wfv-library .wfl-fold[data-fold="scripts/${folder}"] .wfl-item[data-item^="script:"]')].map((c)=>c.dataset.item.slice(7));
@@ -123,13 +111,11 @@ await until(`document.querySelector('#wfv-library .wfl-folder[data-folder="scrip
     && ['shell', 'js'].every((k) => list.general.rows.includes(k)) && list.coding.rows.includes('gitDiff') && list.general.closed && list.coding.closed, list);
 }
 
-// ---- (2) the no-prose rule, in the LIVE app -------------------------------
 const prose = await ev(`(()=>{const v=document.querySelector('${PANE}');
   return {p:[...v.querySelectorAll('p')].filter(n=>!n.closest('.bench-out-body')).length,msg:document.getElementById('scripts-msg').tagName};})()`);
 check('2', 'the script pane carries no explanatory prose: zero <p> in the pane, and the message line is a div',
   prose.p === 0 && prose.msg === 'DIV', prose);
 
-// ---- (3) the wizard: pick node, name it, type a program, watch the rows appear, Save
 await go('workflows/scripts/new');
 await until(`document.querySelector('${VIEW} .wz-step-1 .rt[data-runtime="node"]')`, 'the runtime step');
 const sheetTitle = await ev(`document.getElementById('wfv-sheet-title').textContent`);
@@ -139,11 +125,10 @@ await clickIn('.wz-continue');
 await until(`location.hash === '#workflows/scripts/new/node' && document.querySelector('${VIEW} .wz-step-2 [data-field="meta:displayName"]')`, 'step 2');
 await setField('meta:displayName', 'Proof script');
 await until(`document.querySelector('${VIEW} [data-field="meta:key"]').value === '${KEY}'`, 'the derived key');
-await setField('script:source', SOURCE);        // the code editor's textarea: its input event is the live-inference hook (150 ms debounce)
+await setField('script:source', SOURCE);
 await until(`document.querySelector('${VIEW} .wz-prow[data-side="inputs"][data-id="plan"]') && document.querySelector('${VIEW} .wz-prow[data-side="outputs"][data-id="out"]')`
   + ` && (document.querySelector('${VIEW} [data-field="iface:param:limit:default"]')||{}).value === '3'`, 'the interface read from the code');
 await until(`document.querySelector('${VIEW} .script-test-mount .bench[data-unsaved="true"] [data-field="in:plan:bound"]')`, 'the bench mounted for the draft');
-// For a key that is NOT on disk yet: Test runs the draft through the real bench BEFORE any Save.
 await clickIn('.bench-run');
 await until(`document.querySelector('${VIEW} .bench-status-text').textContent === 'clean'`, 'the draft ran clean', 300);
 const draftRun = await ev(`(()=>{const b=document.querySelector('${VIEW} .bench');return {
@@ -166,7 +151,6 @@ check('3', 'the page created a node script on the user layer: the meta, the .mjs
   && (saved.meta.outputs || []).some((o) => o.id === 'out' && o.type === 'md'),
   { onDisk, outputs: saved && saved.meta.outputs, dir: store.userScriptsDir() });
 
-// ---- (4) run it in the bench ---------------------------------------------
 await go(`workflows/scripts/${KEY}/test`);
 await until(`document.querySelector('${VIEW} .bench .bench-run')`, 'the Test tab mounted');
 await clickIn('.bench-run');
@@ -183,7 +167,6 @@ check('4', 'the bench ran the real program: a streamed line reached the Log pane
   && ran.logText.includes('streamed from the proof') && ran.tabs.includes('out') && ran.fired.includes('out'),
   { ...ran, logText: ran.logText.slice(0, 120) });
 
-// ---- (5) the output tab renders what the script wrote ---------------------
 await clickIn('.bench-tabs button[data-rtab="out"]');
 await until(`document.querySelector('${VIEW} .bench-pane[data-rpane="out"]:not([hidden])')`, 'the out pane');
 const out = await ev(`(()=>{const p=document.querySelector('${VIEW} .bench-pane[data-rpane="out"]');return {
@@ -191,9 +174,6 @@ const out = await ev(`(()=>{const p=document.querySelector('${VIEW} .bench-pane[
 check('5', 'the md output renders through the app`s markdown pipeline, with a Raw toggle beside it',
   out.text.includes('it ran in the bench') && out.md === true && out.raw === 'Raw', out);
 
-// ---- (6) author the expectation and save a case, ALL through the page ------
-// `Use result` copies the verdict and the fired ports off the run that just
-// finished — the loop the spec describes: run once, keep what it did.
 await clickIn('.bench-expect-from-result');
 await until(`document.querySelector('${VIEW} [data-field="expect:fired:out"]')`, 'the expect chips');
 const expectRow = await ev(`(()=>{const b=document.querySelector('${VIEW} .bench');return {
@@ -212,7 +192,6 @@ check('6', 'Use result + Save as case wrote <key>.tests.json beside the script, 
   && cases.cases[0].expect && cases.cases[0].expect.verdict === 'clean'
   && (cases.cases[0].expect.fired || []).join(',') === 'out', { expectRow, cases });
 
-// ---- (7) Run all against the expectation the page just authored -----------
 await clickIn('.bench-run-all');
 await until(`/passed 1/.test(document.querySelector('${VIEW} .bench-status-text').textContent)`, 'Run all finished', 300);
 const all = await ev(`(()=>{const b=document.querySelector('${VIEW} .bench');return {
@@ -220,14 +199,11 @@ const all = await ev(`(()=>{const b=document.querySelector('${VIEW} .bench');ret
   dots:[...b.querySelectorAll('.bench-case-row .script-dot')].map(d=>d.dataset.state),
   dotPx:[...b.querySelectorAll('.bench-case-row .script-dot')].map(d=>{const c=getComputedStyle(d);return c.width+' '+c.backgroundColor;}),
   expect:(b.querySelector('.bench-expect-state')||{}).textContent||''};})()`);
-// PIXELS, not only the data attribute: the dot once rendered 0x0 and transparent
-// (its rule was scoped to the list card) while `dataset.state` read `pass`.
 const painted = (s) => /^8px rgba?\(/.test(s) && !/,\s*0\)$/.test(s);
 check('7', 'Run all passes the saved case: the aggregate counts it, its dot is green AND really painted, and the expect line agrees',
   all.status === 'passed 1 · failed 0 · unchecked 0' && all.dots.join(',') === 'pass' && all.dotPx.every(painted)
   && all.expect === 'expect pass', all);
 
-// ---- (7b) rename and delete the case, both through the page ---------------
 await ev(`(()=>{const r=document.querySelector('${VIEW} .bench-case-row[data-case-id="first-run"]');
   r.querySelector('.bench-case-rename').click();
   const box=r.querySelector('.bench-case-rename-input');box.value='renamed run';
@@ -239,23 +215,18 @@ await until(`!document.getElementById('confirm-modal').classList.contains('hidde
 const copy = await ev(`document.getElementById('confirm-message').textContent`);
 await ev(`document.getElementById('confirm-ok').click();0`);
 await until(`!document.querySelector('${VIEW} .bench-case-row')`, 'the case row went');
-// The store REMOVES <key>.tests.json with its last case (script-store.mjs writeCases), it does not leave `cases: []`.
 const fileGone = !existsSync(casesFile);
 check('7b', 'Rename keeps the id and rewrites the file; Delete asks by name through the app`s own confirm modal and the emptied file is removed',
   renamed.cases.length === 1 && renamed.cases[0].id === 'first-run' && renamed.cases[0].name === 'renamed run'
   && copy === 'Delete case "renamed run"?' && fileGone === true,
   { renamed: renamed.cases, copy, fileGone });
 
-// ---- (8) `[hidden]` really means not displayed -----------------------------
-// jsdom reports the ATTRIBUTE; only a computed style catches an author
-// `display` rule winning over it (the .btn{display:inline-flex} trap).
 const hidden = await ev(`(()=>{const d=(sel)=>{const n=document.querySelector('${VIEW} '+sel);
     return n?{present:true,attr:n.hidden,display:getComputedStyle(n).display}:{present:false};};
   return {adv:d('.wz-adv-body'),dirty:d('.script-dirty'),file:d('.bench-port input[type="file"].bench-file')};})()`);
 check('8', 'every [hidden] control on the page is really not displayed (computed style, not the attribute)',
   ['adv', 'dirty', 'file'].every((k) => hidden[k].present && hidden[k].attr === true && hidden[k].display === 'none'), hidden);
 
-// ---- (9) the dark theme ----------------------------------------------------
 const readShell = () => ev(`(()=>{const v=document.querySelector('${PANE}');const b=v.querySelector('.bench');
   return {p:[...v.querySelectorAll('p')].filter(n=>!n.closest('.bench-out-body')).length,colBg:getComputedStyle(v.querySelector('.bench-col')).backgroundColor,
     ink:getComputedStyle(v.querySelector('.bench-status-text')).color,

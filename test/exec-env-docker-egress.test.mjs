@@ -1,7 +1,3 @@
-// test/exec-env-docker-egress.test.mjs — the Local sandbox (Docker) network (backends/docker-egress.mjs and the in-container
-// relay docker-egress-relay.mjs): which addresses a sandbox may reach in open and allow mode, and the relay end to end —
-// the in-container script run here as a local process, framing connections to the host-side policy proxy, which
-// dials through a stand-in for Worca's local proxy (the corporate-login path). No Docker needed.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -31,7 +27,6 @@ test('addresses: never this machine, loopback, link-local or multicast; private 
 test('an IPv6 address that carries a local IPv4 one is refused in both modes: NAT64, IPv4-compatible and 6to4', () => {
   const kinds = {
     'loopback, link-local or multicast': ['64:ff9b::a9fe:a9fe', '::7f00:1', '::127.0.0.1', '2002:7f00:1::', '2002:a9fe:a9fe::', '64:ff9b::e000:1'],
-    // A private IPv4 behind a translator is not the address somebody listed: refused in allow mode too.
     reserved: ['64:ff9b::a00:1', '::a00:1', '2002:c0a8:101::', '2002:808:808::', '2001:db8::1', '203.0.113.7', '::ffff:0:a00:1',
       '192.88.99.1', '240.0.0.1', '64:ff9b:1::1', '100::1', '2001::1', 'fec0::1'],
   };
@@ -66,7 +61,6 @@ test('routeFor with a proxy in the server env: through it, credential-free; unre
   assert.deepEqual(await routeFor('outside.example', { env, lookup, own }), { proxy: 'http://127.0.0.1:3999' }, 'the corporate proxy resolves what this machine cannot');
   assert.deepEqual(await routeFor('direct.acme.example', { env, lookup, own }), { address: '93.184.216.35' }, 'NO_PROXY goes direct');
   await assert.rejects(routeFor('evil.acme.example', { env, lookup, own }), (e) => e.status === 403, 'the address check comes before the proxy');
-  // A login in the env's proxy URL is never used for a sandbox (env-proxy.mjs withoutProxyLogin): direct then.
   assert.deepEqual(await routeFor('pub.acme.example', { env: { HTTPS_PROXY: 'http://u:p@proxy.acme.example:8080' }, lookup, own }), { address: '93.184.216.34' });
 });
 
@@ -75,12 +69,9 @@ test('sandboxPolicy: open, or the listed hosts (".x" is x and its subdomains) mi
   assert.deepEqual(sandboxPolicy({ allowOut: ['.acme.example', 'a.b'], denyOut: ['x.acme.example'] }), { mode: 'allow', allow: ['.acme.example', 'acme.example', 'a.b'], deny: ['x.acme.example'] });
 });
 
-// ── end to end ──
 const closers = []; after(async () => { for (const c of closers.reverse()) await c(); });
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 
-/** A stand-in for Worca's local proxy (which, with a corporate proxy, does the login): it answers every CONNECT by
- *  connecting to `echoPort` and records the targets it was asked for. */
 async function fakeLocalProxy(echoPort) {
   const targets = [];
   const srv = http.createServer();
@@ -94,7 +85,6 @@ async function fakeLocalProxy(echoPort) {
   return { port, targets };
 }
 
-/** CONNECT through the in-container relay's port, then send `msg` and read the echo (or the refusal). */
 function connectThrough(port, target, msg) {
   return new Promise((resolve, reject) => {
     const s = net.connect(port, '127.0.0.1', () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
@@ -108,7 +98,6 @@ function connectThrough(port, target, msg) {
       } else if (sent && buf.length >= msg.length) { s.end(); resolve({ status: 200, echo: buf }); }
     });
     s.on('error', reject);
-    // A tunnel that closes before the whole echo came back fails the echo check instead of waiting for the timeout.
     s.on('close', () => resolve(sent ? { status: 200, echo: buf } : { status: Number(buf.split(' ')[1]) || 0, body: buf }));
   });
 }
@@ -120,7 +109,6 @@ test('the relay end to end: an allowed host is reached through the proxy, others
   const proxy = await fakeLocalProxy(echoPort);
   const lookup = lookupOf({ 'api.acme.example': ['93.184.216.34'], 'other.acme.example': ['93.184.216.35'], 'evil.acme.example': ['127.0.0.1'] });
   const logs = [];
-  // `exec` is what the docker client hands it: here the in-container script runs as a plain local process, port 0.
   const relay = new EgressRelay({ network: { allowOut: ['api.acme.example'], denyOut: [] }, env: { HTTPS_PROXY: `http://127.0.0.1:${proxy.port}` }, lookup,
     log: (l) => logs.push(l), exec: async () => spawn(process.execPath, [RELAY, '0'], { stdio: ['pipe', 'pipe', 'pipe'] }) });
   await relay.start();
@@ -140,10 +128,8 @@ test('the relay end to end: an allowed host is reached through the proxy, others
   assert.deepEqual(proxy.targets, ['api.acme.example:443'], 'refused targets never reached the proxy');
   const refused = logs.find((l) => /refused other\.acme\.example/.test(l));
   assert.ok(refused, `the refusal is logged: ${logs.join('\n')}`);
-  // Either name can hold the list in force (sandbox-egress.mjs sandboxAllowList).
   for (const name of ['WORCA_SANDBOX_EGRESS_ALLOW', 'WORCA_EGRESS_ALLOW', 'WORCA_EGRESS_DENY']) assert.match(refused, new RegExp(`\\b${name}\\b`));
 
-  // Open mode: any public host, still never this machine.
   const open = new EgressRelay({ network: null, env: { HTTPS_PROXY: `http://127.0.0.1:${proxy.port}` }, lookup, exec: async () => spawn(process.execPath, [RELAY, '0'], { stdio: ['pipe', 'pipe', 'pipe'] }) });
   await open.start(); closers.push(() => open.stop());
   assert.equal((await connectThrough(open.port, 'other.acme.example:443', 'open')).echo, 'open');

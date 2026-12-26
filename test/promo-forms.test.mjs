@@ -1,9 +1,3 @@
-// test/promo-forms.test.mjs
-// The Promo video workflow's two clarifier forms (promoSetup → promo-setup, promoVoice →
-// promo-voice), held to the contract every other lane reads: the setup values and their
-// defaults, the `when` rules that hide the mascot and audio fields, the masked ElevenLabs key
-// (never shown, never stored), the attached-image gallery, the voice picker with one preview
-// player per voice, and the MOCK_ASK_FORM lines that make a mock run raise the real forms.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
@@ -27,8 +21,6 @@ const NARRATED = 'Narrated (ElevenLabs)';
 const SILENT = 'Silent video';
 const ENVKEY = 'env-SECRET-promo-123456';
 
-/** The defaults every other lane relies on (plan "Setup values"). voiceGender and music are
- *  `when`-hidden on a silent run, so an unattended answer does not carry them. */
 const SETUP_DEFAULTS = {
   tone: 'Playful', length: '60 s', pace: 'Lively', mascots: true,
   mascotSource: 'Design one for me', mascotAmount: 40, audio: SILENT,
@@ -54,7 +46,6 @@ const withEnv = async (vars, fn) => {
   }
 };
 
-/** gate 3 against a form's data, exactly as the engine runs it. */
 const collect = (def, data, values) => collectAnswer(def, resolveAnswerSchema(def.answer, data), values);
 const item = (def, field) => {
   const out = [];
@@ -62,13 +53,11 @@ const item = (def, field) => {
   return out[0];
 };
 
-/** The agent's prompt body (frontmatter stripped) — what production stamps on node.agentPrompt. */
 async function agentBody(key) {
   const text = await readFile(join(DEFAULT_AGENTS_DIR, REGISTRY[key].agentFile), 'utf8');
   return text.replace(/^---\s*\n[\s\S]*?\n---\s*\n/, '');
 }
 
-/** A clarifier ctx through the REAL executor in mock mode, driven by the real sidecar + body. */
 async function clarifierCtx(key, { askImpl, pipelineDir }) {
   const dir = pipelineDir || await scratch('worca-promo-clarify-');
   const meta = REGISTRY[key];
@@ -85,7 +74,6 @@ async function clarifierCtx(key, { askImpl, pipelineDir }) {
   };
 }
 
-/** One transparent 1×1 PNG and a byte run the ask-files sniffer reads as MPEG audio (ID3v2). */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const MP3 = Buffer.concat([Buffer.from('ID3', 'latin1'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), Buffer.alloc(256)]);
 
@@ -209,7 +197,6 @@ test('promo-setup through the real clarifier (mock): the form is raised, an env 
     assert.equal(file.values.voiceGender, 'Female');
     assert.equal(ctx.runCtx.secretEnv.ELEVENLABS_API_KEY, ENVKEY, 'held in memory for the script children');
     assert.ok(!JSON.stringify(out.values).includes(ENVKEY));
-    // splitSecretAnswers is the one place a typed key is swapped: typed wins, and is never stored
     const typed = splitSecretAnswers({ audio: NARRATED, apiKey: 'typed-key-999' }, { apiKey: { env: 'ELEVENLABS_API_KEY', value: ENVKEY } });
     assert.equal(typed.values.apiKey, '[typed]');
   });
@@ -221,7 +208,6 @@ test('promo-setup unattended through the real clarifier: the defaults land in pr
     await runClarifierExecution(ctx);
     const file = JSON.parse(await readFile(ctx.outputs.answers.path, 'utf8'));
     assert.deepEqual({ form: file.form, version: file.version }, { form: 'promo-setup', version: 1 });
-    // splitSecretAnswers stamps a secret field's marker even when nothing is held: '' = no key anywhere
     const { apiKey, ...rest } = file.values;
     assert.equal(apiKey ?? '', '', 'no key: an empty marker (or none), never a value');
     assert.deepEqual(rest, SETUP_DEFAULTS);
@@ -271,7 +257,7 @@ test('promo-voice: the unattended pick is the first voice; no voices cannot be a
       assert.deepEqual(REGISTRY.promoVoice.inputs.map((p) => [p.id, p.type, p.as, p.required]), [['voices', 'json', 'file', true]]);
     } },
     { name: 'two voices: auto picks the first id, with or without defaultVoice', run: () => {
-      for (const data of [{ voices: VOICES, defaultVoice: 'voice-a1' }, { voices: VOICES }, { voices: VOICES.map(({ preview, ...v }) => v) }]) { // eslint-disable-line no-unused-vars
+      for (const data of [{ voices: VOICES, defaultVoice: 'voice-a1' }, { voices: VOICES }, { voices: VOICES.map(({ preview, ...v }) => v) }]) {
         assert.equal(checkAskData(VOICE, data).ok, true, JSON.stringify(checkAskData(VOICE, data).errors));
         assert.deepEqual(autoAnswer(VOICE, data), { voiceId: 'voice-a1' });
       }

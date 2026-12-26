@@ -1,8 +1,3 @@
-// test/ui-question-workflow.test.mjs — the `workflow` question arm (spec §7.4/§5.4): Auto's proposal
-// rendered in the run page's question panel ("Review the workflow"): the name row, the always-visible
-// preview button (opens the pan/zoom popup), the "Customize agents" tunables and "Why this?" facts
-// disclosures, and the Accept / Revise / Cancel payloads. The panel mounts only on the run page
-// (test/helpers/run-page-boot.mjs); the Runs list row just reads "Workflow review" in Needs you.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { confirmDialog, cancelDialog, dialogText } from './helpers/confirm-modal.mjs';
@@ -23,7 +18,7 @@ async function boot({ answerOk = true } = {}) {
         if (!answerOk) return Promise.resolve({ ok: false, status: 503, json: async () => ({ error: 'the run went away' }) });
         return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
       }
-      return null;                                   // falsy => the default 200 for the boot fetches
+      return null;
     },
   });
   return { ...ctx, answers };
@@ -36,8 +31,6 @@ const DECIDING = { version: 2, template: { id: 'wf_auto', name: 'Auto' }, auto: 
 
 const ask = (ctx, p = proposalFor()) => { ctx.dispatch({ type: 'question', runId: RUN_ID, id: `auto-${p.round}`, kind: 'workflow', workflow: p }); return p; };
 const panelOf = (ctx) => runPanel(ctx);
-// hello a deciding Auto run, open its run page, then park it on the round-1 proposal.
-// The "Why this?" facts are a <dl>: the value <dd> following the <dt> with this label.
 const factOf = (panel, label) => {
   const dt = [...panel.querySelectorAll('.wf-facts dt')].find((n) => n.textContent === label);
   return dt ? dt.nextElementSibling.textContent : null;
@@ -52,8 +45,6 @@ async function openWf(ctx) {
 test('Accept posts the §5.4 payload with only the changed tunables and the edited name', async () => {
   const ctx = await boot(); const panel = await openWf(ctx); const p = proposalFor();
   const row = panel.querySelector(`.qtune tr[data-node-id="${p.order[1]}"]`);
-  // the model `change` re-fills the effort select from the fixture's MODELS (opus: medium/high/max)
-  // BEFORE `.value = 'max'` — jsdom silently drops a value the select does not offer
   const model = row.querySelector('select[aria-label^="Model"]'); model.value = 'claude-opus-5-5'; model.dispatchEvent(new ctx.window.Event('change'));
   const effort = row.querySelector('select[aria-label^="Effort"]');
   assert.equal(effort.value, 'high', 'the mockup rule: the planner had no effort, so the new model\'s SECOND effort is picked');
@@ -70,8 +61,6 @@ test('Accept posts the §5.4 payload with only the changed tunables and the edit
 
 test('B1: a model change posts its effort even when that effort equals the base\'s (the resolver would otherwise drop it)', async () => {
   const ctx = await boot(); const panel = await openWf(ctx); const p = proposalFor();
-  // the fixture's FIRST node (clarify) carries model claude-sonnet-5 + effort medium; opus offers medium too, so
-  // the "keep the current effort" rule leaves effort at the BASE value — and the old diff dropped it.
   const row = panel.querySelector(`.qtune tr[data-node-id="${p.order[0]}"]`);
   assert.deepEqual([p.nodes[p.order[0]].model, p.nodes[p.order[0]].effort], ['claude-sonnet-5', 'medium'], 'fixture precondition');
   const model = row.querySelector('select[aria-label^="Model"]'); model.value = 'claude-opus-5-5'; model.dispatchEvent(new ctx.window.Event('change'));
@@ -96,9 +85,6 @@ test('Revise reveals the box, refuses empty text, posts the text; the next round
   assert.equal(p2.querySelector('.wf-accept').disabled, false, 'a new round re-arms the panel');
 });
 
-// The echo is a claim about what the SERVER was told (A23). A transport/HTTP failure
-// re-enables the panel and logs — it must not leave the next round quoting text the
-// classifier never saw.
 test('a revise that fails to POST leaves the panel usable and records no echo', async () => {
   const ctx = await boot({ answerOk: false }); const panel = await openWf(ctx);
   panel.querySelector('.wf-revise').click();
@@ -134,8 +120,6 @@ test('B5: the cost line is max(Σ auto-classify rows, proposal.costUsd) — rows
   const ctx = await boot();
   helloRun(ctx, { runId: RUN_ID, stepper: DECIDING });
   ctx.go(`running/${RUN_ID}`); await settle(ctx.window);
-  // resume() rehydrates no sub-agent rows: a resumed run's state carries only the rounds spawned since (here round 2's $0.01),
-  // while the proposal's own costUsd (restored from the resume point) is the whole spend ($0.02).
   ctx.dispatch({ type: 'state', runId: RUN_ID, status: 'running', steps: [], stepper: DECIDING, subAgents: [{ id: 'auto-classify-2', label: 'Auto workflow (round 2)', subagentType: 'auto-classify', status: 'finished', nodeId: 'preflight', uiPhase: 'preflight', stepKey: 'x:preflight:1', costUsd: 0.01 }] });
   ask(ctx, proposalFor(WEB_TASK, { round: 2 })); await settle(ctx.window);
   assert.equal(factOf(panelOf(ctx), 'Classifier cost'), '≈ $0.02 · 2 rounds');

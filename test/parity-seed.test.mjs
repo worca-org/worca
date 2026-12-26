@@ -1,4 +1,3 @@
-// test/parity-seed.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -44,8 +43,6 @@ test('seed: settings, onboarding, project, thread, one finished run and one run 
   assert.equal(typeof SEED_PROMPT, 'string');
 });
 
-// The first browser load shows the one-time role-defaults toast and records it seen; the shots reload the page, so
-// whether the toast is on the first shot depended on that POST beating the reload (chat-home/light: 72,592 px).
 test('seed: one-time onboarding notices are seen before any browser loads', async () => {
   const f = fakeServer();
   await seed({ base: 'http://x', projectPath: '/p' }, { fetchImpl: f.fetchImpl, helloImpl: f.helloImpl, pollMs: 1 });
